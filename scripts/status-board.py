@@ -100,10 +100,15 @@ def prompt(i: dict, mine: bool) -> str:
 
 
 def session_link(i: dict, mine: bool) -> str:
-    url = SESSION + urllib.parse.quote(prompt(i, mine), safe="")
+    text = prompt(i, mine)
+    url = SESSION + urllib.parse.quote(text, safe="")
     word = "Do my part" if mine else "Start session"
     cls = "go you" if mine else "go"
-    return f'<a class="{cls}" href="{url}" target="_blank" rel="noopener" title="Opens a new Claude Code session with this step\'s context">{word} ↗</a>'
+    return (
+        f'<span class="act"><button type="button" class="{cls}" data-prompt="{html.escape(text, quote=True)}" '
+        f'title="Copies a ready prompt for a new Claude Code session">{word}</button>'
+        f'<a class="web" href="{url}" target="_blank" rel="noopener" title="Opens claude.ai/code in a browser with the prompt filled in">web ↗</a></span>'
+    )
 
 
 def step_no(title: str) -> tuple[int, str]:
@@ -309,12 +314,21 @@ h1{{margin:6px 0 0;color:var(--strong);font-size:clamp(1.8rem,4vw,2.6rem);letter
 .next b{{color:var(--strong);font-weight:600}}
 .next.you{{color:var(--strong)}} .next.you b{{color:var(--accent)}}
 .next.later{{color:var(--muted);font-size:13px}}
-.go{{margin-left:auto;display:inline-flex;align-items:center;gap:4px;font:600 12.5px/1 var(--body);padding:7px 11px;border-radius:8px;border:1px solid var(--line-strong);background:var(--raised);color:var(--strong);text-decoration:none;white-space:nowrap}}
+.act{{margin-left:auto;display:inline-flex;align-items:center;gap:8px}}
+.web{{font:12px var(--mono);color:var(--muted);text-decoration:none}}
+.web:hover{{color:var(--link);text-decoration:underline}}
+.go{{cursor:pointer;display:inline-flex;align-items:center;gap:4px;font:600 12.5px/1 var(--body);padding:7px 11px;border-radius:8px;border:1px solid var(--line-strong);background:var(--raised);color:var(--strong);text-decoration:none;white-space:nowrap}}
 .go:hover{{border-color:var(--accent);color:var(--strong)}}
 .go.you{{background:var(--accent);border-color:var(--accent);color:#fff}}
 .go.you:hover{{filter:brightness(1.08);color:#fff}}
 .mini .go{{padding:5px 9px;font-size:12px}}
 .how{{font-size:13.5px;color:var(--muted);margin:0}}
+.copied{{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--strong);color:var(--ground);font:600 13px var(--body);padding:10px 16px;border-radius:10px;z-index:10;max-width:calc(100% - 32px)}}
+.fallback{{position:fixed;inset:auto 16px calc(16px + env(safe-area-inset-bottom,0px)) 16px;max-width:720px;margin:0 auto;background:var(--card);border:1px solid var(--accent);border-radius:12px;padding:14px;z-index:11;display:flex;flex-direction:column;gap:8px}}
+.fallback[hidden]{{display:none}}
+.fallback p{{margin:0;font-size:14px;color:var(--strong)}}
+.fallback textarea{{width:100%;font:12.5px/1.5 var(--mono);background:var(--raised);color:var(--text);border:1px solid var(--line-strong);border-radius:8px;padding:8px;resize:vertical}}
+.fallback .go{{align-self:flex-end}}
 footer{{font-size:13px;color:var(--muted);border-top:1px solid var(--line);padding-top:14px}}
 </style>
 <div class="shell">
@@ -323,7 +337,9 @@ footer{{font-size:13px;color:var(--muted);border-top:1px solid var(--line);paddi
   <div class="asof">Snapshot of <b>{repo}</b> issues<br>{stamp}</div>
 </header>
 <div class="summary" aria-label="All steps by state">{stat}</div>
-<p class="how"><b>How to act:</b> each open step says what happens next and who does it. <b>Do my part</b> and <b>Start session</b> open a new Claude Code session with the step's issue, gate, design links and rules already written in. Pick the repo, check the prompt, send.</p>
+<p class="how"><b>How to act:</b> each open step says what happens next and who does it. <b>Do my part</b> and <b>Start session</b> copy a ready prompt with the step's issue, gate, design links and rules. Paste it into a new Claude Code session (desktop app or terminal) and send. <b>web ↗</b> opens claude.ai/code in a browser with the prompt filled in.</p>
+<div class="copied" id="copied" role="status" aria-live="polite" hidden></div>
+<div class="fallback" id="fallback" hidden><p>Copy this prompt into a new Claude Code session:</p><textarea id="fbtext" rows="9" readonly></textarea><button type="button" class="go" id="fbclose">Close</button></div>
 <div class="side">
   <div class="box you"><h3>Needs you</h3>{needs}</div>
   <div class="box"><h3>Break-glass and drift</h3>{alerts}</div>
@@ -332,6 +348,21 @@ footer{{font-size:13px;color:var(--muted);border-top:1px solid var(--line);paddi
 <div class="tracks">{tracks}</div>
 <footer>Each step is an issue in <a href="https://github.com/{repo}/issues">{repo}</a>. State comes from the issue: closed is done, and the <code>in-progress</code> and <code>blocked</code> labels set the rest. Agents refresh this page with <code>scripts/status-board.py</code> after they change a step.</footer>
 </div>
+<script>
+(function(){{
+  var toast=document.getElementById("copied"), fb=document.getElementById("fallback"), fbt=document.getElementById("fbtext"), timer=null;
+  function show(msg){{toast.textContent=msg;toast.hidden=false;clearTimeout(timer);timer=setTimeout(function(){{toast.hidden=true;}},3500);}}
+  function fallback(text){{fbt.value=text;fb.hidden=false;fbt.focus();fbt.select();}}
+  document.getElementById("fbclose").addEventListener("click",function(){{fb.hidden=true;}});
+  document.addEventListener("click",function(e){{
+    var b=e.target.closest("button[data-prompt]"); if(!b) return;
+    var text=b.getAttribute("data-prompt");
+    try{{
+      navigator.clipboard.writeText(text).then(function(){{show("Prompt copied. Paste it into a new Claude Code session.");}},function(){{fallback(text);}});
+    }}catch(err){{fallback(text);}}
+  }});
+}})();
+</script>
 """
 
 
