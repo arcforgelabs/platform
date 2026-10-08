@@ -1,0 +1,42 @@
+# How work and deploys are tracked
+
+Every piece of build-out work and every deploy is a GitHub issue in this repo. Pull requests carry the change and its evidence. Nothing about the state of the build lives only in a chat or a transcript.
+
+## Tracks
+
+Each track is a milestone. Each step in a track is one issue, made from the **Build step** form.
+
+| Milestone | What it covers | Design |
+|---|---|---|
+| Security rollout | Operator agent environment, workstation cleanup, rotation, lock-down, enrolment drill (Keys and Trust steps 0 to 14) | [Keys and Trust](https://claude.ai/artifact/DLT5rsvJokyxqxnMkGzpmS#cleanup), [Security End Design](https://claude.ai/artifact/FYrVDzbJnTeHcjm2byiv3R) |
+| GitOps framework | This repo, the gateway runner, OpenTofu stacks, Flux, Ansible, drift jobs (GitOps Plan steps 1 to 9) | [GitOps Plan](https://claude.ai/artifact/TbXFgVhPSxYBDCHC6LiuRS#order) |
+| Secrets | OpenBao on the gateway, Secret drop, moving every secret in once, retiring Bitwarden SM | [Security End Design](https://claude.ai/artifact/FYrVDzbJnTeHcjm2byiv3R#openbao), [GitOps Plan](https://claude.ai/artifact/TbXFgVhPSxYBDCHC6LiuRS#openbao) |
+
+A step is done when its gate passes and the evidence is in the issue. Close it then, not before.
+
+## Labels
+
+| Label | Use it when |
+|---|---|
+| `step` | The issue is one step of a track. |
+| `in-progress` | An agent or person is working on it now. Say who in a comment. |
+| `blocked` | It cannot move. The first comment says what blocks it. |
+| `needs-samuel` | Only Samuel can move it: an approval, a key touch, a supplier call, a secret only he holds. |
+| `supplier-gate` | It waits on a `Supplier change:` issue in arcforgelabs/business. Link the issue. |
+| `deploy` | A deploy record (see below). |
+| `break-glass` | A manual change to production is about to happen. Open it first. |
+| `drift` | Git and the real system differ. |
+
+## Progress
+
+Comment on the step issue when something real changes: started, a PR opened, a gate result, a blocker, done. One comment per change, with the PR or commit. Do not narrate.
+
+## Deploys
+
+Until the gateway runner and the locked deploy log exist, every change to a live host, provider or cluster gets a **Deploy record** issue: what changed, where, the PR or commit, the command, the result, and how to undo it. Close it when the result is verified. When the runner and the R2 deploy log exist, they write these records instead, and this form retires.
+
+A manual change outside a merged PR needs a `break-glass` issue first. Within 24 hours a PR writes the change into git, or the change is reverted.
+
+## Secrets
+
+Never put a secret value in an issue, a PR, a commit or a log. Names, ids and fingerprints only. Privileged provider writes run from prod-forge-gateway, never from a workstation (infrastructure `docs/DEPLOYMENT-POLICY.md`).

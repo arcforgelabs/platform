@@ -1,0 +1,53 @@
+name: Deploy record
+description: Record a change to a live host, provider or cluster. Names and ids only, never a secret value.
+title: "Deploy: <target> — <change>"
+labels: ["deploy"]
+body:
+  - type: input
+    id: target
+    attributes:
+      label: Target
+      description: Host, provider, cluster or stack.
+      placeholder: prod-forge-gateway
+    validations:
+      required: true
+  - type: textarea
+    id: change
+    attributes:
+      label: Change
+      description: What changed, in one or two sentences.
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Source
+      description: The merged PR or the commit that was applied. A break-glass change links its break-glass issue instead.
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How it was applied
+      description: The command or workflow run, and where it ran. Privileged provider writes run from prod-forge-gateway.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Result
+      description: What was checked after the change, and what it showed.
+    validations:
+      required: true
+  - type: textarea
+    id: undo
+    attributes:
+      label: How to undo
+    validations:
+      required: true
+  - type: input
+    id: step
+    attributes:
+      label: Step
+      description: The step issue this deploy belongs to, if any.
+      placeholder: "#12"

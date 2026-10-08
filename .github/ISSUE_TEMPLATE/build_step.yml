@@ -1,0 +1,35 @@
+name: Build step
+description: One step of a build-out track (Security rollout, GitOps framework, Secrets).
+labels: ["step"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What
+      description: What this step builds, moves, deletes or proves.
+    validations:
+      required: true
+  - type: textarea
+    id: gate
+    attributes:
+      label: Gate
+      description: The test that says this step is done. Close the issue only when it passes, with the evidence in a comment.
+    validations:
+      required: true
+  - type: textarea
+    id: way-back
+    attributes:
+      label: Way back
+      description: How to undo it if the gate fails.
+    validations:
+      required: true
+  - type: textarea
+    id: links
+    attributes:
+      label: Links
+      description: Design pages, related issues and PRs in this and other repos.
+  - type: textarea
+    id: needs
+    attributes:
+      label: Needs Samuel
+      description: Anything only Samuel can do here (approval, key touch, supplier call). Leave empty if nothing.

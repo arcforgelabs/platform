@@ -1,0 +1,14 @@
+# OpenTofu working files and state never go in git.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+
+# Decrypted secrets and local env files.
+*.dec.yaml
+*.dec.json
+.env
+.env.*
+!.env.example
+.crabbox/

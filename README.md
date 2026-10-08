@@ -1,0 +1,32 @@
+# platform
+
+All Arc Forge infrastructure as code, and the tracker for building it. Merge is the deploy. Read [VISION.md](VISION.md) first.
+
+## Status
+
+Bootstrap. The repo holds the tracker and no stacks yet. The gateway runner does not exist yet, so nothing deploys on merge. Until it does, every live change gets a deploy record issue ([docs/tracking.md](docs/tracking.md)).
+
+## What lives here
+
+| Path | What it holds | State |
+|---|---|---|
+| `tofu/` | OpenTofu stacks for every provider resource: Linode, Cloudflare, Tailscale, GitHub, the OCE cluster. One encrypted state file per stack. | Not started |
+| `clusters/` | What Flux installs in each Kubernetes cluster. | Not started |
+| `ansible/` | Roles for the hosts outside the cluster: the gateway, monitoring, and the customer hosts until they retire. | Not started |
+| `secrets/` | SOPS-encrypted bootstrap secrets only. Every other secret lives in OpenBao. | Not started |
+| `versions.yaml` | Every tool, with its version and checksum. | Not started |
+| `docs/` | How this repo is used. Runbooks and wider docs stay in arcforgelabs/infrastructure. | [tracking.md](docs/tracking.md) |
+
+## Where things are
+
+- **Work and deploys:** issues in this repo, grouped by milestone. How: [docs/tracking.md](docs/tracking.md).
+- **Design:** [GitOps Plan](https://claude.ai/artifact/TbXFgVhPSxYBDCHC6LiuRS), [Security End Design](https://claude.ai/artifact/FYrVDzbJnTeHcjm2byiv3R), [Keys and Trust](https://claude.ai/artifact/DLT5rsvJokyxqxnMkGzpmS). They are private pages for Samuel; the decisions in them land here as issues.
+- **Documentation and runbooks:** arcforgelabs/infrastructure.
+- **Issues and pull requests:** [CONTRIBUTING.md](CONTRIBUTING.md) and `.github/pull_request_template.md`.
+- **Suppliers:** a new tool, even a free one, needs an approved `Supplier change:` issue in arcforgelabs/business first.
+
+## Rules that do not bend
+
+- No secret value in git, an issue, a PR or a log. Names and ids only.
+- Privileged provider writes run from prod-forge-gateway, never a workstation (infrastructure `docs/DEPLOYMENT-POLICY.md`).
+- Production changes through a merged PR. A manual change needs a `break-glass` issue first and a PR within 24 hours.
