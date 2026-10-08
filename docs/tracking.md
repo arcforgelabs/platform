@@ -31,6 +31,17 @@ A step is done when its gate passes and the evidence is in the issue. Close it t
 
 Comment on the step issue when something real changes: started, a PR opened, a gate result, a blocker, done. One comment per change, with the PR or commit. Do not narrate.
 
+## Status board
+
+[Platform Build](https://claude.ai/artifact/Ga4Uv5TaerEHsNmi2JsCLE) shows every step, its state and what waits on Samuel. It is a snapshot of these issues, not a second source of truth: closed is done, and the `in-progress` and `blocked` labels set the rest.
+
+After you change a step (label, comment with a result, close), refresh it:
+
+1. Run `python3 scripts/status-board.py <file>.html` from this repo. It reads the issues with `gh`.
+2. Publish that file to the board's URL above with your Artifact tool, as an update to the existing artifact.
+
+If you cannot publish, say so in the step issue. The board catches up at the next refresh.
+
 ## Deploys
 
 Until the gateway runner and the locked deploy log exist, every change to a live host, provider or cluster gets a **Deploy record** issue: what changed, where, the PR or commit, the command, the result, and how to undo it. Close it when the result is verified. When the runner and the R2 deploy log exist, they write these records instead, and this form retires.

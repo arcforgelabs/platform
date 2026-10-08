@@ -15,11 +15,13 @@ Bootstrap. The repo holds the tracker and no stacks yet. The gateway runner does
 | `ansible/` | Roles for the hosts outside the cluster: the gateway, monitoring, and the customer hosts until they retire. | Not started |
 | `secrets/` | SOPS-encrypted bootstrap secrets only. Every other secret lives in OpenBao. | Not started |
 | `versions.yaml` | Every tool, with its version and checksum. | Not started |
+| `scripts/` | Repo tooling: `status-board.py` renders the status board from the issues. | Started |
 | `docs/` | How this repo is used. Runbooks and wider docs stay in arcforgelabs/infrastructure. | [tracking.md](docs/tracking.md) |
 
 ## Where things are
 
 - **Work and deploys:** issues in this repo, grouped by milestone. How: [docs/tracking.md](docs/tracking.md).
+- **Status board:** [Platform Build](https://claude.ai/artifact/Ga4Uv5TaerEHsNmi2JsCLE), a private page for Samuel, generated from these issues by `scripts/status-board.py`.
 - **Design:** [GitOps Plan](https://claude.ai/artifact/TbXFgVhPSxYBDCHC6LiuRS), [Security End Design](https://claude.ai/artifact/FYrVDzbJnTeHcjm2byiv3R), [Keys and Trust](https://claude.ai/artifact/DLT5rsvJokyxqxnMkGzpmS). They are private pages for Samuel; the decisions in them land here as issues.
 - **Documentation and runbooks:** arcforgelabs/infrastructure.
 - **Issues and pull requests:** [CONTRIBUTING.md](CONTRIBUTING.md) and `.github/pull_request_template.md`.
