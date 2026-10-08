@@ -16,8 +16,11 @@ import json
 import re
 import subprocess
 import sys
+import urllib.parse
 
 REPO = "arcforgelabs/platform"
+BOARD = "https://claude.ai/artifact/Ga4Uv5TaerEHsNmi2JsCLE"
+SESSION = "https://claude.ai/code?q="
 TRACKS = [
     ("Security rollout", "Operator agent environment, workstation cleanup, rotation, lock-down, enrolment drill."),
     ("GitOps framework", "This repo, the gateway runner, OpenTofu stacks, Flux, Ansible, drift jobs."),
@@ -67,6 +70,42 @@ def inline(md: str) -> str:
     return t
 
 
+def plain(md: str) -> str:
+    t = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r"\1 (\2)", md or "")
+    return re.sub(r"\s+", " ", t.replace("`", "")).strip()
+
+
+def prompt(i: dict, mine: bool) -> str:
+    body = i.get("body", "")
+    gate = plain(section(body, "Gate"))
+    links = plain(section(body, "Links"))
+    needs = plain(section(body, "Needs Samuel"))
+    if mine:
+        return (
+            f"I'm Samuel. Step \"{i['title']}\" in {REPO} is waiting on me: {needs}\n"
+            f"Issue: {i['url']}\nGate: {gate}\nDesign: {links}\n\n"
+            f"Read the issue and all its comments, and docs/tracking.md in {REPO}. Tell me exactly what I need to do, in order, "
+            "and what you will do around it. Do the parts you can do yourself, then stop and wait for me before anything that needs "
+            "my approval, my key or a secret. Never put a secret value in an issue, PR, commit or log. "
+            f"Comment on the issue with the outcome, then refresh the Platform Build board ({BOARD}) with scripts/status-board.py."
+        )
+    return (
+        f"Work on step \"{i['title']}\" in {REPO}.\n"
+        f"Issue: {i['url']}\nGate: {gate}\nDesign: {links}\n\n"
+        f"First read VISION.md, README.md and docs/tracking.md in {REPO}, then the issue and all its comments. "
+        "Label the issue in-progress, comment when something real changes, and close it only when the gate passes, with the evidence. "
+        "Never put a secret value in an issue, PR, commit or log; privileged provider writes run from prod-forge-gateway only. "
+        f"After each change to the step, refresh the Platform Build board ({BOARD}): run scripts/status-board.py and publish the page to that URL."
+    )
+
+
+def session_link(i: dict, mine: bool) -> str:
+    url = SESSION + urllib.parse.quote(prompt(i, mine), safe="")
+    word = "Do my part" if mine else "Start session"
+    cls = "go you" if mine else "go"
+    return f'<a class="{cls}" href="{url}" target="_blank" rel="noopener" title="Opens a new Claude Code session with this step\'s context">{word} ↗</a>'
+
+
 def step_no(title: str) -> tuple[int, str]:
     m = re.match(r"^\S+\s+(\d+)\s*·\s*(.*)$", title)
     return (int(m.group(1)), m.group(2)) if m else (999, title)
@@ -92,11 +131,12 @@ def render(items: list[dict], now: dt.datetime) -> str:
     alerts = [i for i in items if i["state"] == "OPEN" and labels(i) & {"break-glass", "drift"}]
     # Needs you: steps waiting on Samuel that are live now, either started or the
     # next open step of their track. Later key-touch steps stay on the track list.
-    nxt = set()
+    first: dict[str, int] = {}
     for name, _ in TRACKS:
         open_steps = sorted((i for i in steps if i["state"] == "OPEN" and (i.get("milestone") or {}).get("title") == name), key=lambda i: step_no(i["title"])[0])
         if open_steps:
-            nxt.add(open_steps[0]["number"])
+            first[name] = open_steps[0]["number"]
+    nxt = set(first.values())
     needs = [i for i in steps if i["state"] == "OPEN" and "needs-samuel" in labels(i)
              and (state(i) in ("in-progress", "blocked") or i["number"] in nxt)]
     counts = {k: sum(1 for i in steps if state(i) == k) for k, _, _ in STATES}
@@ -111,18 +151,41 @@ def render(items: list[dict], now: dt.datetime) -> str:
         for i in ts:
             n, label = step_no(i["title"])
             s = state(i)
-            flags = ""
             ls = labels(i)
+            live = s in ("in-progress", "blocked") or i["number"] == first.get(name)
+            flags = ""
             if "needs-samuel" in ls and s != "done":
-                flags += '<span class="chip you">Needs you</span>'
+                flags += '<span class="chip you">Needs you</span>' if live else '<span class="chip neutral">Your part later</span>'
             if "supplier-gate" in ls and s != "done":
                 flags += '<span class="chip warn">Supplier gate</span>'
             gate = section(i.get("body", ""), "Gate")
+            first_open = first.get(name)
+            live = s in ("in-progress", "blocked") or i["number"] == first_open
+            mine = "needs-samuel" in ls and s != "done" and live
+            if s == "done":
+                nxt_line, btn = "", ""
+            elif mine:
+                nxt_line = f'<span class="next you"><b>You:</b> {inline(section(i.get("body", ""), "Needs Samuel"))}</span>'
+                btn = session_link(i, True)
+            elif s == "blocked":
+                nxt_line = '<span class="next"><b>Unblock:</b> the first comment on the issue says what blocks it.</span>'
+                btn = session_link(i, False)
+            elif s == "in-progress":
+                nxt_line = '<span class="next"><b>Agent:</b> continue from the latest comment on the issue.</span>'
+                btn = session_link(i, False)
+            elif i["number"] == first_open:
+                nxt_line = '<span class="next"><b>Agent:</b> start this step.</span>'
+                btn = session_link(i, False)
+            else:
+                later = section(i.get("body", ""), "Needs Samuel") if "needs-samuel" in ls else ""
+                later = f' Your part when it starts: {inline(later)}' if later else ""
+                nxt_line = f'<span class="next later">Queued behind step {step_no(next(x["title"] for x in steps if x["number"] == first_open))[0]} in this track. Can start early if it does not depend on it.{later}</span>'
+                btn = session_link(i, False)
             rows.append(
                 f'<li class="step s-{s}"><span class="n">{n}</span>'
                 f'<div class="what"><a class="t" href="{i["url"]}">{html.escape(label)}</a>'
-                f'<span class="gate">Gate: {inline(gate)}</span></div>'
-                f'<div class="st">{chip(s)}{flags}<span class="upd">#{i["number"]} · {when(i["updatedAt"])}</span></div></li>'
+                f'<span class="gate">Gate: {inline(gate)}</span>{nxt_line}</div>'
+                f'<div class="st">{chip(s)}{flags}<span class="upd">#{i["number"]} · {when(i["updatedAt"])}</span>{btn}</div></li>'
             )
         segs = "".join(f'<i class="seg s-{state(i)}" title="{html.escape(i["title"])}"></i>' for i in ts)
         tracks_html.append(
@@ -131,11 +194,11 @@ def render(items: list[dict], now: dt.datetime) -> str:
             f'<div class="bar" aria-hidden="true">{segs}</div><ol class="steps">{"".join(rows)}</ol></section>'
         )
 
-    def mini(lst: list[dict], empty: str) -> str:
+    def mini(lst: list[dict], empty: str, mine: bool = False) -> str:
         if not lst:
             return f'<p class="empty">{empty}</p>'
         return "<ul class=\"mini\">" + "".join(
-            f'<li><a href="{i["url"]}">#{i["number"]} {html.escape(i["title"])}</a><span>{when(i["updatedAt"])}</span></li>' for i in lst
+            f'<li><a href="{i["url"]}">#{i["number"]} {html.escape(i["title"])}</a><span>{session_link(i, True) if mine else when(i["updatedAt"])}</span></li>' for i in lst
         ) + "</ul>"
 
     stat = "".join(
@@ -145,7 +208,7 @@ def render(items: list[dict], now: dt.datetime) -> str:
     stamp = now.astimezone(dt.timezone(dt.timedelta(hours=10, minutes=30))).strftime("%-d %B %Y, %H:%M ACDT")
     return TEMPLATE.format(
         stamp=stamp, repo=REPO, stat=stat,
-        needs=mini(needs, "Nothing is waiting on you."),
+        needs=mini(needs, "Nothing is waiting on you.", True),
         alerts=mini(alerts, "No open break-glass or drift issue."),
         deploys=mini(deploys, "No deploy recorded yet. Every live change gets a Deploy record issue until the gateway runner exists."),
         tracks="".join(tracks_html),
@@ -242,6 +305,16 @@ h1{{margin:6px 0 0;color:var(--strong);font-size:clamp(1.8rem,4vw,2.6rem);letter
 .chip.ok{{background:var(--ok-soft);color:var(--ok)}} .chip.info{{background:var(--info-soft);color:var(--info)}}
 .chip.danger{{background:var(--danger-soft);color:var(--danger)}} .chip.neutral{{background:var(--neutral-soft);color:var(--neutral)}}
 .chip.warn{{background:var(--warn-soft);color:var(--warn)}} .chip.you{{background:var(--accent-soft);color:var(--accent)}}
+.next{{display:block;font-size:13.5px;color:var(--text);margin-top:6px}}
+.next b{{color:var(--strong);font-weight:600}}
+.next.you{{color:var(--strong)}} .next.you b{{color:var(--accent)}}
+.next.later{{color:var(--muted);font-size:13px}}
+.go{{margin-left:auto;display:inline-flex;align-items:center;gap:4px;font:600 12.5px/1 var(--body);padding:7px 11px;border-radius:8px;border:1px solid var(--line-strong);background:var(--raised);color:var(--strong);text-decoration:none;white-space:nowrap}}
+.go:hover{{border-color:var(--accent);color:var(--strong)}}
+.go.you{{background:var(--accent);border-color:var(--accent);color:#fff}}
+.go.you:hover{{filter:brightness(1.08);color:#fff}}
+.mini .go{{padding:5px 9px;font-size:12px}}
+.how{{font-size:13.5px;color:var(--muted);margin:0}}
 footer{{font-size:13px;color:var(--muted);border-top:1px solid var(--line);padding-top:14px}}
 </style>
 <div class="shell">
@@ -250,6 +323,7 @@ footer{{font-size:13px;color:var(--muted);border-top:1px solid var(--line);paddi
   <div class="asof">Snapshot of <b>{repo}</b> issues<br>{stamp}</div>
 </header>
 <div class="summary" aria-label="All steps by state">{stat}</div>
+<p class="how"><b>How to act:</b> each open step says what happens next and who does it. <b>Do my part</b> and <b>Start session</b> open a new Claude Code session with the step's issue, gate, design links and rules already written in. Pick the repo, check the prompt, send.</p>
 <div class="side">
   <div class="box you"><h3>Needs you</h3>{needs}</div>
   <div class="box"><h3>Break-glass and drift</h3>{alerts}</div>
