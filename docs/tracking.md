@@ -48,6 +48,10 @@ Until the gateway runner and the locked deploy log exist, every change to a live
 
 A manual change outside a merged PR needs a `break-glass` issue first. Within 24 hours a PR writes the change into git, or the change is reverted.
 
+## Samuel's part: one sign-in, no copy-paste
+
+When a step needs Samuel, he authenticates once (a Bitwarden unlock, a Google sign-in with the key, a PR merge) or runs one command, and a script does the rest. Never ask him to copy a value, paste at a prompt, or click through account setup by hand. If a tool can only be set up by hand in a web console, say so in the step issue and treat it as a reason to choose a tool with an API. Approving a plan in the session is fine; typing a secret is not.
+
 ## Secrets
 
 Never put a secret value in an issue, a PR, a commit or a log. Names, ids and fingerprints only. Privileged provider writes run from prod-forge-gateway, never from a workstation (infrastructure `docs/DEPLOYMENT-POLICY.md`).
