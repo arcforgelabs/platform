@@ -8,9 +8,9 @@ Each track is a milestone. Each step in a track is one issue, made from the **Bu
 
 | Milestone | What it covers | Design |
 |---|---|---|
-| Security rollout | Operator agent environment, workstation cleanup, rotation, lock-down, enrolment drill (Keys and Trust steps 0 to 14) | [Keys and Trust](https://claude.ai/artifact/DLT5rsvJokyxqxnMkGzpmS#cleanup), [Security End Design](https://claude.ai/artifact/FYrVDzbJnTeHcjm2byiv3R) |
+| Security rollout | Operator agent environment, workstation cleanup, rotation, lock-down, enrolment drill (Keys and Trust steps 0 to 14) | [Keys and Trust](https://claude.ai/artifact/DLT5rsvJokyxqxnMkGzpmS#cleanup) (the end design is one of its views) |
 | GitOps framework | This repo, the gateway runner, OpenTofu stacks, Flux, Ansible, drift jobs (GitOps Plan steps 1 to 9) | [GitOps Plan](https://claude.ai/artifact/TbXFgVhPSxYBDCHC6LiuRS#order) |
-| Secrets | OpenBao on the gateway, Secret drop, moving every secret in once, retiring Bitwarden SM | [Security End Design](https://claude.ai/artifact/FYrVDzbJnTeHcjm2byiv3R#openbao), [GitOps Plan](https://claude.ai/artifact/TbXFgVhPSxYBDCHC6LiuRS#openbao) |
+| Secrets | OpenBao on the gateway, Secret drop, moving every secret in once, retiring Bitwarden SM | [Keys and Trust](https://claude.ai/artifact/DLT5rsvJokyxqxnMkGzpmS) (end design view), [GitOps Plan](https://claude.ai/artifact/TbXFgVhPSxYBDCHC6LiuRS#openbao) |
 
 A step is done when its gate passes and the evidence is in the issue. Close it then, not before.
 

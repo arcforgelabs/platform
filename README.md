@@ -22,7 +22,7 @@ Bootstrap. The repo holds the tracker and no stacks yet. The gateway runner does
 
 - **Work and deploys:** issues in this repo, grouped by milestone. How: [docs/tracking.md](docs/tracking.md).
 - **Status board:** [Platform Build](https://claude.ai/artifact/Ga4Uv5TaerEHsNmi2JsCLE), a private page for Samuel, generated from these issues by `scripts/status-board.py`.
-- **Design:** [GitOps Plan](https://claude.ai/artifact/TbXFgVhPSxYBDCHC6LiuRS), [Security End Design](https://claude.ai/artifact/FYrVDzbJnTeHcjm2byiv3R), [Keys and Trust](https://claude.ai/artifact/DLT5rsvJokyxqxnMkGzpmS). They are private pages for Samuel; the decisions in them land here as issues.
+- **Design:** [GitOps Plan](https://claude.ai/artifact/TbXFgVhPSxYBDCHC6LiuRS) and [Keys and Trust](https://claude.ai/artifact/DLT5rsvJokyxqxnMkGzpmS), whose views include the security end design. Start from the [Arc Forge Hub](https://claude.ai/artifact/AnhU499oL8fWsr97wmii9y), which lists every page. They are private pages for Samuel; the decisions in them land here as issues.
 - **Documentation and runbooks:** arcforgelabs/infrastructure.
 - **Issues and pull requests:** [CONTRIBUTING.md](CONTRIBUTING.md) and `.github/pull_request_template.md`.
 - **Suppliers:** a new tool, even a free one, needs an approved `Supplier change:` issue in arcforgelabs/business first.
