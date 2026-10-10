@@ -54,4 +54,4 @@ When a step needs Samuel, he authenticates once (a Bitwarden unlock, a Google si
 
 ## Secrets
 
-Never put a secret value in an issue, a PR, a commit or a log. Names, ids and fingerprints only. Privileged provider writes run from prod-forge-gateway, never from a workstation (infrastructure `docs/DEPLOYMENT-POLICY.md`).
+Never put a secret value in an issue, a PR, a commit or a log. Names, ids and fingerprints only. Privileged provider writes run from prod-forge-gateway, never from a workstation (infrastructure `SECURITY.md`, Deployment Assumptions).
