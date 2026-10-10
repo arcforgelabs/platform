@@ -30,5 +30,5 @@ Bootstrap. The repo holds the tracker and no stacks yet. The gateway runner does
 ## Rules that do not bend
 
 - No secret value in git, an issue, a PR or a log. Names and ids only.
-- Privileged provider writes run from prod-forge-gateway, never a workstation (infrastructure `docs/DEPLOYMENT-POLICY.md`).
+- Privileged provider writes run from prod-forge-gateway, never a workstation (infrastructure `SECURITY.md`, Deployment Assumptions).
 - Production changes through a merged PR. A manual change needs a `break-glass` issue first and a PR within 24 hours.
