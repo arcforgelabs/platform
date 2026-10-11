@@ -24,7 +24,7 @@ SESSION = "https://claude.ai/code?q="
 TRACKS = [
     ("Security rollout", "Operator agent environment, workstation cleanup, rotation, lock-down, enrolment drill."),
     ("GitOps framework", "This repo, the gateway runner, OpenTofu stacks, Flux, Ansible, drift jobs."),
-    ("Secrets", "OpenBao on the gateway, Secret drop, every secret moved in once, Bitwarden SM retired."),
+    ("Secrets", "OpenBao on its own host, Secret drop, every secret moved in once, Bitwarden SM retired."),
 ]
 STATES = [  # (key, word, chip class) in display priority
     ("done", "Done", "ok"),
