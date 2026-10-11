@@ -12,3 +12,6 @@ crash.log
 .env.*
 !.env.example
 .crabbox/
+
+# Python bytecode.
+__pycache__/
