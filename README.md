@@ -10,7 +10,7 @@ Bootstrap. The repo holds the tracker and no stacks yet. The gateway runner does
 
 | Path | What it holds | State |
 |---|---|---|
-| `tofu/` | OpenTofu stacks for every provider resource: Linode, Cloudflare, Tailscale, GitHub, the OCE cluster. One encrypted state file per stack. | Not started |
+| `tofu/` | OpenTofu stacks for every provider resource: Linode, Cloudflare, Tailscale, GitHub, the OCE cluster. One encrypted state file per stack. | Started: [`tofu/oce-canary`](tofu/oce-canary/README.md) |
 | `clusters/` | What Flux installs in each Kubernetes cluster. | Not started |
 | `ansible/` | Roles for the hosts outside the cluster: the gateway, monitoring, and the customer hosts until they retire. | Not started |
 | `secrets/` | SOPS-encrypted bootstrap secrets only. Every other secret lives in OpenBao. | Not started |
