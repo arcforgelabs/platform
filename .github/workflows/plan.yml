@@ -1,0 +1,88 @@
+name: Plan
+
+# Every pull request gets a static check on a GitHub-hosted runner and an
+# OpenTofu plan on prod-forge-gateway. The plan job holds no credential: it
+# runs `sudo platform-tofu plan`, which gives OpenTofu the stack's read-only
+# keys inside a throwaway systemd unit (ansible/roles/gateway-runner). Apply
+# on merge is a later step.
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plan-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  # The stacks the gateway runner plans. Each needs plan/<stack>.env on the
+  # gateway. The OCE canary stacks still run through scripts/tofu-azure-gateway.sh.
+  PLAN_STACKS: tofu/bootstrap
+
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Full commit SHA. This org rejects a floating tag such as @v4.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install OpenTofu from versions.yaml, by checksum
+        run: |
+          url="$(yq -r '.tools.tofu.url' versions.yaml)"
+          sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+          curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+          echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Format
+        run: tofu fmt -check -recursive -diff tofu/
+
+      - name: Validate each stack
+        run: |
+          for stack in $PLAN_STACKS; do
+            echo "::group::$stack"
+            tofu -chdir="$stack" init -backend=false -input=false -lockfile=readonly
+            tofu -chdir="$stack" validate
+            echo "::endgroup::"
+          done
+
+  plan:
+    # Never a fork: the repo is private and takes no fork pull requests, and
+    # this check makes sure of it.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, platform-gateway]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Plan each stack on the gateway
+        run: |
+          status=0
+          for stack in $PLAN_STACKS; do
+            echo "::group::$stack"
+            if sudo -n /usr/local/sbin/platform-tofu plan "$stack" > "$RUNNER_TEMP/plan.txt" 2>&1; then
+              result=ok
+            else
+              result=failed
+              status=1
+            fi
+            cat "$RUNNER_TEMP/plan.txt"
+            echo "::endgroup::"
+            {
+              echo "### \`$stack\`: plan $result"
+              echo '```'
+              grep -E '^(Plan:|No changes\.|Error:|  [#~+-] )' "$RUNNER_TEMP/plan.txt" || true
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit "$status"
