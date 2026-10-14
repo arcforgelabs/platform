@@ -1,7 +1,7 @@
 variable "state_passphrase" {
   type        = string
   sensitive   = true
-  description = "The OpenTofu state passphrase from secrets/tofu-state.sops.yaml. platform-tofu sets it; never type it."
+  description = "This stack's own state passphrase, from secrets/tofu-state/github.sops.yaml. platform-tofu sets it; never type it."
 
   validation {
     condition     = length(var.state_passphrase) >= 32
@@ -50,7 +50,12 @@ resource "github_repository_ruleset" "main" {
     required_signatures = true
 
     pull_request {
-      required_approving_review_count   = 1
+      required_approving_review_count = 1
+      # Every path has a code owner (.github/CODEOWNERS), so every pull
+      # request needs Samuel's review or his bypass. That includes
+      # .github/workflows/, where a pull request could otherwise weaken its
+      # own required checks, and tofu/github/, where it could weaken these
+      # rules.
       require_code_owner_review         = true
       dismiss_stale_reviews_on_push     = true
       require_last_push_approval        = false
