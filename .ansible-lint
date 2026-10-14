@@ -1,0 +1,10 @@
+# ansible-lint settings for ansible/.
+profile: production
+offline: true
+exclude_paths:
+  - .github/
+  - tofu/
+skip_list:
+  # The GitOps Plan names the roles with hyphens (gateway-runner,
+  # gateway-console, openclaw-host); the path is the design's name.
+  - role-name

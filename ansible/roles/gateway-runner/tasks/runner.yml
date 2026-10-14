@@ -1,0 +1,183 @@
+---
+- name: Set the runner paths
+  ansible.builtin.set_fact:
+    platform_runner_version: "{{ platform_versions.runner['actions-runner'].version }}"
+    platform_runner_dist: "{{ platform_runner_dist_dir }}/actions-runner-{{ platform_versions.runner['actions-runner'].version }}"
+
+# The runner's own files stay root-owned. Each job runs from a fresh copy of
+# hard links in the runner home (platform-runner-prepare), so a job cannot
+# change the runner that takes the next job.
+- name: Make the runner version directory
+  ansible.builtin.file:
+    path: "{{ platform_runner_dist }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Download the runner
+  ansible.builtin.get_url:
+    url: "{{ platform_versions.runner['actions-runner'].url }}"
+    dest: "{{ platform_runner_dist_dir }}/{{ platform_versions.runner['actions-runner'].url | basename }}"
+    checksum: "sha256:{{ platform_versions.runner['actions-runner'].sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Unpack the runner
+  ansible.builtin.unarchive:
+    src: "{{ platform_runner_dist_dir }}/{{ platform_versions.runner['actions-runner'].url | basename }}"
+    dest: "{{ platform_runner_dist }}"
+    remote_src: true
+    owner: root
+    group: root
+    creates: "{{ platform_runner_dist }}/run.sh"
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: Install the runner's system packages
+  ansible.builtin.command:
+    cmd: "{{ platform_runner_dist }}/bin/installdependencies.sh"
+    creates: "{{ platform_runner_dist }}/.dependencies-installed"
+  when: not ansible_check_mode
+
+- name: Mark the runner's packages as installed
+  ansible.builtin.file:
+    path: "{{ platform_runner_dist }}/.dependencies-installed"
+    state: touch
+    owner: root
+    group: root
+    mode: "0644"
+    modification_time: preserve
+    access_time: preserve
+  when: not ansible_check_mode
+
+- name: Make the script and config directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ platform_libexec_dir }}"
+    - "{{ platform_config_dir }}"
+
+# Credentials, root only. Names only in git; values come from the secret path
+# at the gateway egress (see the role README).
+- name: Make the credentials directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - "{{ platform_secrets_dir }}"
+    - "{{ platform_secrets_dir }}/plan"
+    - "{{ platform_secrets_dir }}/apply"
+
+- name: Install the root scripts
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {src: platform-runner-prepare, dest: "{{ platform_libexec_dir }}/platform-runner-prepare", mode: "0700"}
+    - {src: platform-github-token, dest: "{{ platform_libexec_dir }}/platform-github-token", mode: "0700"}
+    - {src: platform-tofu-sandbox, dest: "{{ platform_libexec_dir }}/platform-tofu-sandbox", mode: "0755"}
+    - {src: platform-tofu, dest: /usr/local/sbin/platform-tofu, mode: "0755"}
+
+- name: Write the runner settings
+  ansible.builtin.template:
+    src: runner.json.j2
+    dest: "{{ platform_config_dir }}/runner.json"
+    owner: root
+    group: root
+    mode: "0644"
+
+# The gateway's own age key. It is made here and never leaves the host. Its
+# public recipient goes to secrets/host-recipients/ by pull request, so that
+# SOPS files such as secrets/tofu-state.sops.yaml can be decrypted here.
+- name: Make the gateway's age identity
+  ansible.builtin.shell:
+    cmd: umask 077 && {{ platform_tools_dir }}/bin/age-keygen -o {{ platform_secrets_dir }}/age-identity.txt 2>/dev/null
+    creates: "{{ platform_secrets_dir }}/age-identity.txt"
+  when: not ansible_check_mode
+
+- name: Read the gateway's age recipient
+  ansible.builtin.command:
+    cmd: "{{ platform_tools_dir }}/bin/age-keygen -y {{ platform_secrets_dir }}/age-identity.txt"
+  register: platform_age_recipient
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Write the gateway's age recipient (public)
+  ansible.builtin.copy:
+    content: |
+      # prod-forge-gateway, made by the gateway-runner role. Public recipient only.
+      {{ platform_age_recipient.stdout }}
+    dest: "{{ platform_config_dir }}/age-recipient.txt"
+    owner: root
+    group: root
+    mode: "0644"
+  when: not ansible_check_mode
+
+- name: Show the recipient for secrets/host-recipients/prod-forge-gateway.txt
+  ansible.builtin.debug:
+    msg: "{{ platform_age_recipient.stdout }}"
+  when: not ansible_check_mode
+
+# The OpenTofu state passphrase, encrypted. platform-tofu decrypts it at job
+# time with the identity above. It exists after the state key step
+# (tofu/bootstrap/README.md).
+- name: Install the encrypted state passphrase
+  ansible.builtin.copy:
+    src: "{{ platform_repo_root }}/secrets/tofu-state.sops.yaml"
+    dest: "{{ platform_config_dir }}/tofu-state.sops.yaml"
+    owner: root
+    group: root
+    mode: "0600"
+  when: (platform_repo_root ~ '/secrets/tofu-state.sops.yaml') is file
+
+- name: Allow the runner user to run plans, and nothing else, as root
+  ansible.builtin.template:
+    src: sudoers.j2
+    dest: /etc/sudoers.d/platform-runner
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
+
+- name: Install the runner service
+  ansible.builtin.template:
+    src: platform-runner.service.j2
+    dest: /etc/systemd/system/platform-runner.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Look for the runner's GitHub App key
+  ansible.builtin.stat:
+    path: "{{ platform_secrets_dir }}/github-app.pem"
+  register: platform_app_key
+
+- name: Flush handlers before starting the runner
+  ansible.builtin.meta: flush_handlers
+
+- name: Start the runner
+  ansible.builtin.systemd_service:
+    name: platform-runner.service
+    enabled: true
+    state: started
+  when: platform_app_key.stat.exists
+
+- name: Say why the runner did not start
+  ansible.builtin.debug:
+    msg: >-
+      The runner is installed but not started: {{ platform_secrets_dir }}/github-app.pem
+      and github-app.json are missing. Put them there (role README), then run
+      this playbook again.
+  when: not platform_app_key.stat.exists

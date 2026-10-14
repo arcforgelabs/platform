@@ -1,0 +1,28 @@
+---
+# The repo this runner serves. It serves no other repo: the runner is
+# registered on the repo, not on the organisation.
+platform_runner_repo: arcforgelabs/platform
+# Jobs pick this runner with `runs-on: [self-hosted, platform-gateway]`.
+# `platform-gateway` is unique to it; the field runner on the same host uses
+# `arcforge-gateway`.
+platform_runner_labels: [self-hosted, Linux, X64, platform-gateway]
+
+# Its own unprivileged account. uid 999 is taken twice on this host (the
+# container secret owner and github-runner-field, audit T18), so the uid is
+# fixed outside the system range that useradd allocates from.
+platform_runner_user: platform-runner
+platform_runner_uid: 1990
+platform_runner_home: /var/lib/platform-runner
+
+# Where things go on the host.
+platform_tools_dir: /opt/platform-tools
+platform_runner_dist_dir: /opt/platform-runner
+platform_libexec_dir: /usr/local/libexec/platform-runner
+platform_config_dir: /etc/arcforge/platform
+platform_secrets_dir: /etc/arcforge/secrets/platform
+
+# A cap so that a runaway job cannot starve the production gateway.
+platform_runner_memory_max: 1536M
+
+# The repo checkout that holds versions.yaml and secrets/.
+platform_repo_root: "{{ playbook_dir }}/../.."

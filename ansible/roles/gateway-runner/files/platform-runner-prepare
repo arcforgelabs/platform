@@ -1,0 +1,137 @@
+#!/usr/bin/python3 -I
+"""Prepare one ephemeral runner for arcforgelabs/platform. Root only.
+
+systemd runs this before each start of platform-runner.service (and with
+--clean after each stop):
+
+1. Delete the last job's runner copy and, if it never took a job, its
+   registration.
+2. Make a fresh runner copy in the runner home from root-owned hard links.
+   The runner user can add files but cannot change the runner's own files,
+   so no job can tamper with the runner that takes the next job.
+3. Register a just-in-time runner with the repo's generate-jitconfig API,
+   using a GitHub App token that holds `administration: write` on this one
+   repo for under an hour. The runner takes one job and exits.
+
+The App key is read here, as root, and never reaches the runner user.
+"""
+import base64
+import json
+import os
+import pwd
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+
+import importlib.machinery
+import importlib.util
+
+# The token helper is a script without a .py name, so load it by path.
+_loader = importlib.machinery.SourceFileLoader(
+    "platform_github_token", "/usr/local/libexec/platform-runner/platform-github-token"
+)
+_spec = importlib.util.spec_from_loader(_loader.name, _loader)
+token_tool = importlib.util.module_from_spec(_spec)
+_loader.exec_module(token_tool)
+
+CONFIG = "/etc/arcforge/platform/runner.json"
+STATE = "/run/platform-runner"
+SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+
+def load_config() -> dict:
+    with open(CONFIG) as f:
+        return json.load(f)
+
+
+def clean(config: dict) -> None:
+    shutil.rmtree(os.path.join(config["home"], "runner"), ignore_errors=True)
+    id_file = os.path.join(STATE, "runner-id")
+    if not os.path.exists(id_file):
+        return
+    with open(id_file) as f:
+        runner_id = f.read().strip()
+    os.unlink(id_file)
+    # A runner that took its job is already gone; one that did not is removed
+    # here so that offline registrations do not pile up.
+    try:
+        token = token_tool.installation_token({"administration": "write"})
+        token_tool.github("DELETE", f"/repos/{config['repo']}/actions/runners/{runner_id}", token)
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            print(f"could not remove runner {runner_id}: HTTP {error.code}", file=sys.stderr)
+
+
+def fresh_copy(config: dict, user: pwd.struct_passwd) -> str:
+    runner = os.path.join(config["home"], "runner")
+    subprocess.run(["cp", "-al", config["dist"], runner], check=True)
+    # Directories go to the runner user so it can write its own files beside
+    # the linked ones. The linked files keep root ownership.
+    for root, dirs, _ in os.walk(runner):
+        for name in dirs:
+            os.chown(os.path.join(root, name), user.pw_uid, user.pw_gid)
+    os.chown(runner, user.pw_uid, user.pw_gid)
+    for name in ("_work", "_diag"):
+        path = os.path.join(runner, name)
+        os.makedirs(path, exist_ok=True)
+        os.chown(path, user.pw_uid, user.pw_gid)
+    write(runner, ".path", f"{config['tools_bin']}:{SYSTEM_PATH}\n", user, 0o644)
+    write(runner, ".env", "LANG=C.UTF-8\n", user, 0o644)
+    return runner
+
+
+def write(directory: str, name: str, content, user: pwd.struct_passwd, mode: int) -> None:
+    path = os.path.join(directory, name)
+    data = content if isinstance(content, bytes) else content.encode()
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    os.chown(path, user.pw_uid, user.pw_gid)
+
+
+def register(config: dict, runner: str, user: pwd.struct_passwd) -> None:
+    token = token_tool.installation_token({"administration": "write"})
+    name = f"prod-forge-gateway-{secrets.token_hex(4)}"
+    result = token_tool.github(
+        "POST",
+        f"/repos/{config['repo']}/actions/runners/generate-jitconfig",
+        token,
+        {"name": name, "runner_group_id": 1, "labels": config["labels"], "work_folder": "_work"},
+    )
+    files = json.loads(base64.b64decode(result["encoded_jit_config"]))
+    for file_name, content in files.items():
+        if not re.fullmatch(r"\.[A-Za-z_]+", file_name):
+            raise SystemExit(f"unexpected file name in the runner config: {file_name!r}")
+        write(runner, file_name, base64.b64decode(content), user, 0o600)
+    settings = json.loads(base64.b64decode(files[".runner"]).decode("utf-8-sig"))
+    if not any(k.lower() == "ephemeral" and v is True for k, v in settings.items()):
+        raise SystemExit("GitHub did not register an ephemeral runner; refusing to start")
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    with open(os.path.join(STATE, "runner-id"), "w") as f:
+        f.write(str(result["runner"]["id"]))
+    print(f"registered {name} (id {result['runner']['id']}) for {config['repo']}")
+
+
+def main() -> None:
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    config = load_config()
+    clean(config)
+    if sys.argv[1:] == ["--clean"]:
+        return
+    user = pwd.getpwnam(config["user"])
+    try:
+        runner = fresh_copy(config, user)
+        register(config, runner, user)
+    except Exception:
+        # Slow the restart loop down when GitHub or the key is not there.
+        time.sleep(30)
+        raise
+
+
+if __name__ == "__main__":
+    main()

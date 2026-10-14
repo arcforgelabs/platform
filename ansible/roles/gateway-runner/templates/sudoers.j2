@@ -1,0 +1,5 @@
+# {{ ansible_managed }}
+# The platform runner may run OpenTofu plans through platform-tofu, and nothing
+# else, as root. platform-tofu refuses any other form for this user.
+Defaults:{{ platform_runner_user }} env_reset, !requiretty
+{{ platform_runner_user }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-tofu plan tofu/*

@@ -1,0 +1,35 @@
+---
+- name: Read versions.yaml
+  ansible.builtin.set_fact:
+    platform_versions: "{{ lookup('ansible.builtin.file', platform_repo_root ~ '/versions.yaml') | from_yaml }}"
+
+- name: Check the host before changing it
+  ansible.builtin.include_tasks: preflight.yml
+
+- name: Make the runner account
+  ansible.builtin.include_tasks: user.yml
+
+# unzip unpacks tflint; libpcsclite1 is the one library age-plugin-yubikey
+# needs, even to encrypt.
+- name: Install the packages the tools need
+  ansible.builtin.apt:
+    name: [unzip, libpcsclite1]
+    state: present
+
+- name: Make the tools path
+  ansible.builtin.file:
+    path: "{{ platform_tools_dir }}/bin"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the toolchain from versions.yaml
+  ansible.builtin.include_tasks: tools.yml
+  loop: "{{ platform_versions.tools | dict2items }}"
+  loop_control:
+    loop_var: platform_tool
+    label: "{{ platform_tool.key }} {{ platform_tool.value.version }}"
+
+- name: Install the runner, its scripts and its credentials layout
+  ansible.builtin.include_tasks: runner.yml

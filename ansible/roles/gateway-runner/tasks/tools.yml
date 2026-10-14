@@ -1,0 +1,59 @@
+---
+# One tool from versions.yaml. get_url refuses the download unless its SHA-256
+# matches, so nothing unverified reaches the host's paths. Each version gets
+# its own directory, and /opt/platform-tools/bin links to the current one.
+- name: Set the paths for {{ platform_tool.key }}
+  ansible.builtin.set_fact:
+    platform_tool_dir: "{{ platform_tools_dir }}/{{ platform_tool.key }}-{{ platform_tool.value.version }}"
+    platform_tool_archive: "{{ platform_tool.value.files is defined }}"
+
+- name: Make the version directory for {{ platform_tool.key }}
+  ansible.builtin.file:
+    path: "{{ platform_tool_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Download the single binary {{ platform_tool.key }}
+  ansible.builtin.get_url:
+    url: "{{ platform_tool.value.url }}"
+    dest: "{{ platform_tool_dir }}/{{ platform_tool.key }}"
+    checksum: "sha256:{{ platform_tool.value.sha256 }}"
+    owner: root
+    group: root
+    mode: "0755"
+  when: not (platform_tool_archive | bool)
+
+- name: Download the archive for {{ platform_tool.key }}
+  ansible.builtin.get_url:
+    url: "{{ platform_tool.value.url }}"
+    dest: "{{ platform_tool_dir }}/{{ platform_tool.value.url | basename }}"
+    checksum: "sha256:{{ platform_tool.value.sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: platform_tool_archive | bool
+
+- name: Unpack {{ platform_tool.key }}
+  ansible.builtin.unarchive:
+    src: "{{ platform_tool_dir }}/{{ platform_tool.value.url | basename }}"
+    dest: "{{ platform_tool_dir }}"
+    remote_src: true
+    include: "{{ platform_tool.value.files }}"
+    owner: root
+    group: root
+    creates: "{{ platform_tool_dir }}/{{ platform_tool.value.files | first }}"
+  when: platform_tool_archive | bool
+  # In check mode get_url downloads nothing, so there is nothing to unpack.
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: Link into the tools path, {{ platform_tool.key }}
+  ansible.builtin.file:
+    src: "{{ platform_tool_dir }}/{{ item }}"
+    dest: "{{ platform_tools_dir }}/bin/{{ item | basename }}"
+    state: link
+    force: true
+    owner: root
+    group: root
+  loop: "{{ platform_tool.value.files | default([platform_tool.key]) }}"

@@ -1,0 +1,51 @@
+# {{ ansible_managed }}
+# GitHub Actions runner for {{ platform_runner_repo }} only. Ephemeral: each
+# start registers a new just-in-time runner that takes one job and exits, and
+# systemd starts the next one from a clean copy.
+[Unit]
+Description=GitHub Actions runner for {{ platform_runner_repo }} (one job per start)
+After=network-online.target
+Wants=network-online.target
+# No start limit: an ephemeral runner restarts after every job.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User={{ platform_runner_user }}
+Group={{ platform_runner_user }}
+WorkingDirectory={{ platform_runner_home }}
+# "+" runs these as root, outside the sandbox below. prepare reads the GitHub
+# App key, registers the runner and writes a fresh runner copy; --clean
+# deletes it after the job.
+ExecStartPre=+{{ platform_libexec_dir }}/platform-runner-prepare
+ExecStart={{ platform_runner_home }}/runner/run.sh
+ExecStopPost=+{{ platform_libexec_dir }}/platform-runner-prepare --clean
+Restart=always
+RestartSec=10
+KillMode=control-group
+TimeoutStopSec=120
+UMask=0022
+
+# Jobs share this host with the production gateway: cap them.
+MemoryMax={{ platform_runner_memory_max }}
+CPUWeight=50
+Nice=10
+TasksMax=512
+
+# Jobs call `sudo platform-tofu plan`, so NoNewPrivileges and a capability
+# bound cannot be set here. The plan itself runs in its own locked-down unit.
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+RestrictRealtime=yes
+InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock -/run/containerd
+
+[Install]
+WantedBy=multi-user.target
