@@ -1,0 +1,19 @@
+#cloud-config
+# First boot only: set the host name, install Tailscale and join the tailnet
+# as tag:openbao with Tailscale SSH on. Everything else is Ansible.
+hostname: ${hostname}
+preserve_hostname: false
+package_update: true
+write_files:
+  - path: /run/tailscale-join.key
+    permissions: "0600"
+    owner: root:root
+    content: ${authkey}
+runcmd:
+  - [sh, -c, "install -d -m 0755 /usr/share/keyrings"]
+  - [sh, -c, "curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg -o /usr/share/keyrings/tailscale-archive-keyring.gpg"]
+  - [sh, -c, "echo 'deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/ubuntu noble main' > /etc/apt/sources.list.d/tailscale.list"]
+  - [sh, -c, "apt-get update && apt-get install -y tailscale=${tailscale_version}"]
+  - [sh, -c, "apt-mark hold tailscale"]
+  - [sh, -c, "tailscale up --auth-key=file:/run/tailscale-join.key --hostname=${hostname} --advertise-tags=tag:openbao --ssh"]
+  - [sh, -c, "rm -f /run/tailscale-join.key"]

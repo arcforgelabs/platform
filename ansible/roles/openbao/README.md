@@ -1,0 +1,42 @@
+# Role: openbao
+
+Configures `prod-forge-openbao` (platform#25). The host comes from
+[`tofu/prod-forge-openbao`](../../../tofu/prod-forge-openbao/README.md).
+
+| Part | How |
+|---|---|
+| OpenBao | 2.7.1 from the GitHub release `.deb`, checked by sha256, held at that version. Own systemd unit: user `openbao`, no core dumps, read-only system |
+| Storage | Integrated Raft at `/var/lib/openbao/raft`, one node |
+| Seal | Static seal. The 32-byte key comes from `secrets/openbao/seal-key.sops.yaml`, decrypted on the gateway and passed on stdin to `/etc/openbao/seal/<id>.key` (`root:openbao 0440`). It is never in argv, a log or a diff |
+| TLS | Tailscale HTTPS certificate for the tailnet name, renewed weekly. The private key is made on the host |
+| Network | Listens on 8200. The Linode Cloud Firewall drops all inbound traffic; the `openbao_guard` nftables table drops 8200 and 8201 on every interface except `lo` and `tailscale0`. sshd is masked: Tailscale SSH only |
+| Snapshots | `openbao-snapshot.timer`, hourly: signs in with the host's own client certificate (cert role `openbao-snapshot`, policy `raft-snapshot`), saves a Raft snapshot and uploads it to R2 `arcforge-openbao-snapshots/<host>/YYYY/MM/DD/` |
+| Audit | File audit device declared in the config. `openbao-audit-ship.timer`, hourly: rotates the file (SIGHUP), gzips it and uploads it to the locked bucket `arcforge-deploy-log/openbao-audit/<host>/` |
+| Updates | Unattended security updates. OpenBao and Tailscale are held |
+
+## SOPS inputs
+
+`secrets/` holds SOPS files only. `scripts/openbao/gateway-bootstrap.sh`
+writes them on the gateway; no person handles a value.
+
+| File | Keys |
+|---|---|
+| `secrets/openbao/seal-key.sops.yaml` | `seal_key_id_unencrypted`, `seal_key_b64` |
+| `secrets/openbao/r2-writer.sops.yaml` | `r2_account_id`, `r2_access_key_id`, `r2_secret_access_key` |
+| `secrets/tofu/state-passphrase.sops.yaml` | `state_passphrase` |
+| `secrets/recovery/openbao-init-<UTC>.sops.json` | the init output; YubiKeys and the paper key only |
+
+The recipients are in [`.sops.yaml`](../../../.sops.yaml).
+
+## Identities in OpenBao
+
+`scripts/openbao/init.sh` sets these up, then revokes the root token.
+
+| Cert role | Key lives | Policy |
+|---|---|---|
+| `prod-forge-gateway` | `/etc/arcforge/secrets/openbao/` on the gateway | `platform-gateway`: secrets engines, `secret/*`, `svc-*` policies, snapshot read. No auth changes, no change to its own or the default policy |
+| `openbao-snapshot` | `/etc/openbao/client/` on the OpenBao host | `raft-snapshot`: snapshot read only |
+
+People sign in through Google with the key in a later step: it needs a
+Google OAuth client. Until then, a change to sign-in needs a root token
+from the recovery key (`bao operator generate-root`), revoked after use.

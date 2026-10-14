@@ -1,0 +1,61 @@
+# prod-forge-openbao: one OpenBao, alone on its own Linode (platform#25,
+# business#85). Tailnet only: the Cloud Firewall drops every inbound packet
+# from the internet, and the host joins the tailnet at first boot. Ansible
+# (ansible/playbooks/openbao.yml) configures it over the tailnet afterwards;
+# OpenTofu does not configure the inside of the host.
+
+# A one-off key to join the tailnet, tagged tag:openbao. It is single use,
+# pre-approved and expires after an hour. It is in the encrypted state and in
+# the instance's Metadata user data; after first boot it is spent.
+resource "tailscale_tailnet_key" "join" {
+  reusable            = false
+  ephemeral           = false
+  preauthorized       = true
+  expiry              = 3600
+  tags                = ["tag:openbao"]
+  description         = "${var.label} first boot"
+  recreate_if_invalid = "never"
+}
+
+resource "linode_instance" "openbao" {
+  label  = var.label
+  region = var.region
+  type   = var.instance_type
+  image  = var.image
+  tags   = ["prod", "openbao", "platform"]
+
+  # No swap: OpenBao does not lock memory, so secrets must never be paged to
+  # disk.
+  swap_size = 0
+
+  # No public SSH key: nobody signs in over the internet. Ansible uses
+  # Tailscale SSH from tag:gateway. The root password is random and is not
+  # kept in state; the Linode console (Lish) plus a password reset from the
+  # gateway is the break-glass path.
+  backups_enabled = false # Raft snapshots go to R2 every hour instead.
+
+  metadata {
+    user_data = base64encode(templatefile("${path.module}/cloud-init.yaml.tftpl", {
+      hostname          = var.label
+      tailscale_version = var.tailscale_version
+      authkey           = tailscale_tailnet_key.join.key
+    }))
+  }
+
+  lifecycle {
+    # The join key is spent after first boot. A new key must never replace
+    # the host and its Raft data.
+    ignore_changes = [metadata]
+  }
+}
+
+# Inbound: drop everything. Tailscale needs no inbound port; it connects out
+# and traverses NAT. Outbound stays open for apt, Tailscale, the OpenBao
+# release download and R2.
+resource "linode_firewall" "openbao" {
+  label           = "${var.label}-fw"
+  tags            = ["prod", "openbao", "platform"]
+  inbound_policy  = "DROP"
+  outbound_policy = "ACCEPT"
+  linodes         = [linode_instance.openbao.id]
+}

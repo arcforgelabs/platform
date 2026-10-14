@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Gate check 1 for platform#25: a snapshot restores on a throwaway host.
+#
+#   sudo scripts/openbao/restore-drill.sh            # latest snapshot in R2
+#   sudo scripts/openbao/restore-drill.sh --live     # a fresh snapshot instead
+#
+# Before: the drill host exists and is configured, with the same seal key:
+#   scripts/tofu-openbao-gateway.sh workspace select -or-create drill
+#   scripts/tofu-openbao-gateway.sh apply -var label=prod-forge-openbao-drill
+#   cd ansible && ansible-playbook -i inventory/drill.yml playbooks/openbao.yml
+# After: destroy it with `destroy -var label=prod-forge-openbao-drill` in the
+# drill workspace.
+#
+# The drill host is initialised with a throwaway init whose output is never
+# kept: the restore replaces its keyring with production's, which the shared
+# static seal key opens. Then the gateway signs in to the drill host with its
+# production identity and reads the latest gate/ secret back.
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+. "$(dirname "$0")/lib.sh"
+
+need_root
+need_tools bao jq tailscale curl
+DRILL=prod-forge-openbao-drill
+READER=/etc/arcforge/secrets/openbao/r2-reader.curlrc
+R2_ENV=/etc/arcforge/secrets/openbao/r2-reader.env
+
+work="$(mktemp -d /run/openbao-drill.XXXXXX)"
+trap 'rm -rf "$work"' EXIT
+
+if [ "${1:-}" = --live ]; then
+  BAO_ADDR="$(bao_addr "$OPENBAO_HOST")"
+  export BAO_ADDR
+  BAO_TOKEN="$(gateway_login)"
+  export BAO_TOKEN
+  bao operator raft snapshot save "$work/raft.snap"
+  bao token revoke -self >/dev/null
+  unset BAO_TOKEN
+  say "took a live snapshot from $OPENBAO_HOST"
+else
+  if [ ! -f "$READER" ] || [ ! -f "$R2_ENV" ]; then die "no R2 reader at $READER (GitOps 2); use --live"; fi
+  # shellcheck disable=SC1090
+  . "$R2_ENV" # R2_ENDPOINT, OPENBAO_SNAPSHOT_BUCKET
+  latest="$(curl -K "$READER" "$R2_ENDPOINT/$OPENBAO_SNAPSHOT_BUCKET?list-type=2&prefix=$OPENBAO_HOST/" |
+    grep -o '<Key>[^<]*</Key>' | sed 's/<[^>]*>//g' | sort | tail -n 1)"
+  [ -n "$latest" ] || die "no snapshot in R2 under $OPENBAO_HOST/"
+  curl -K "$READER" -o "$work/raft.snap" "$R2_ENDPOINT/$OPENBAO_SNAPSHOT_BUCKET/$latest"
+  say "fetched $latest ($(stat -c %s "$work/raft.snap") bytes)"
+fi
+
+BAO_ADDR="$(bao_addr "$DRILL")"
+export BAO_ADDR
+[ "$(bao status -format=json | jq -r .initialized)" = false ] || die "$DRILL is already initialised; rebuild it"
+
+# Throwaway init: only its root token is used, in memory, for the restore.
+BAO_TOKEN="$(bao operator init -recovery-shares=1 -recovery-threshold=1 -format=json | jq -r .root_token)"
+export BAO_TOKEN
+for _ in $(seq 30); do
+  [ "$(bao status -format=json | jq -r .sealed)" = false ] && break
+  sleep 2
+done
+bao operator raft snapshot restore -force "$work/raft.snap"
+unset BAO_TOKEN
+say "restored on $DRILL"
+
+for _ in $(seq 30); do
+  [ "$(bao status -format=json | jq -r .sealed)" = false ] && break
+  sleep 2
+done
+[ "$(bao status -format=json | jq -r .sealed)" = false ] || die "$DRILL is sealed after restore: seal key mismatch?"
+
+BAO_TOKEN="$(gateway_login)" || die "gateway cannot sign in to the restored data"
+export BAO_TOKEN
+gate="$(bao kv list -mount=secret -format=json gate/ | jq -r '.[]' | sort | tail -n 1)"
+[ -n "$gate" ] || die "no gate/ secret in the restored data; run gate-audit.sh on production first"
+[ "$(bao kv get -mount=secret -field=result "gate/$gate")" = ok ] || die "gate/$gate did not read back"
+bao token revoke -self >/dev/null
+say "gate: snapshot restored on $DRILL; gateway signed in and read secret/gate/$gate"
+say "next: destroy $DRILL in the tofu workspace drill"

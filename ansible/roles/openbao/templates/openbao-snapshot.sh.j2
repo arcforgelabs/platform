@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# {{ ansible_managed }}
+# Hourly Raft snapshot to R2 {{ openbao_snapshot_bucket }}/{{ openbao_snapshot_prefix }}/.
+# Signs in with this host's own client certificate (cert role
+# openbao-snapshot, policy raft-snapshot). Prints names and sizes only.
+# The snapshot is encrypted by OpenBao's keyring: restoring it needs the
+# static seal key.
+set -euo pipefail
+umask 077
+export BAO_ADDR="https://{{ openbao_fqdn }}:{{ openbao_port }}"
+# shellcheck disable=SC1091
+. /etc/openbao/backup/r2.env
+
+work="$(mktemp -d /var/lib/openbao-backup/snapshot.XXXXXX)"
+trap 'rm -rf "$work"' EXIT
+
+BAO_TOKEN="$(bao login -method=cert -token-only \
+  -client-cert=/etc/openbao/client/snapshot.crt \
+  -client-key=/etc/openbao/client/snapshot.key name=openbao-snapshot)"
+export BAO_TOKEN
+trap 'bao token revoke -self >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+echo "login ok"
+
+bao operator raft snapshot save "$work/raft.snap"
+key="{{ openbao_snapshot_prefix }}/$(date -u +%Y/%m/%d/%Y%m%dT%H%M%SZ).snap"
+curl -K /etc/openbao/backup/r2.curlrc -o /dev/null \
+  -T "$work/raft.snap" "$R2_ENDPOINT/{{ openbao_snapshot_bucket }}/$key"
+echo "uploaded {{ openbao_snapshot_bucket }}/$key ($(stat -c %s "$work/raft.snap") bytes)"

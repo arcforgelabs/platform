@@ -1,0 +1,10 @@
+---
+# OpenBao on its own host (platform#25). Run on prod-forge-gateway from a
+# copy of a merged commit, with the gateway's SOPS age key:
+#   cd ansible && SOPS_AGE_KEY_FILE=/etc/arcforge/secrets/sops/platform.agekey \
+#     ansible-playbook playbooks/openbao.yml
+- name: OpenBao host
+  hosts: openbao
+  gather_facts: true
+  roles:
+    - openbao

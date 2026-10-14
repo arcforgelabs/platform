@@ -1,0 +1,28 @@
+---
+# OpenBao, pinned by version and by the sha256 of the release package. The
+# digest is the one GitHub lists for the v2.7.1 release asset.
+openbao_version: "2.7.1"
+openbao_deb_url: "https://github.com/openbao/openbao/releases/download/v{{ openbao_version }}/openbao_{{ openbao_version }}_linux_amd64.deb"
+openbao_deb_sha256: "aa5dd78f590a89256dffae7c7f8664b11e4380478da86454d8030020f6af0add"
+
+openbao_port: 8200
+openbao_cluster_port: 8201
+openbao_data_dir: /var/lib/openbao/raft
+openbao_audit_dir: /var/log/openbao
+
+# SOPS files in this repo, decrypted on the controller (prod-forge-gateway).
+# scripts/openbao/gateway-bootstrap.sh writes them; see the role README.
+openbao_secrets_dir: "{{ playbook_dir }}/../../secrets/openbao"
+openbao_seal_sops_file: "{{ openbao_secrets_dir }}/seal-key.sops.yaml"
+openbao_r2_sops_file: "{{ openbao_secrets_dir }}/r2-writer.sops.yaml"
+
+# R2 targets. The buckets come from GitOps 2 (platform#17); change the names
+# here if that stack names them differently.
+openbao_snapshot_bucket: arcforge-openbao-snapshots
+openbao_snapshot_prefix: "{{ inventory_hostname }}"
+openbao_audit_bucket: arcforge-deploy-log
+openbao_audit_prefix: "openbao-audit/{{ inventory_hostname }}"
+
+# Nothing else runs on this host: no sshd. Ansible and people reach it with
+# Tailscale SSH; the Linode console (Lish) is the break-glass path.
+openbao_disable_sshd: true

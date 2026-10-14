@@ -1,0 +1,8 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Renew the OpenBao TLS certificate
+After=tailscaled.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/openbao-tls-renew

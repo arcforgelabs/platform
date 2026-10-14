@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# {{ ansible_managed }}
+# Get or renew the Tailscale HTTPS certificate for {{ openbao_fqdn }}, then
+# make OpenBao reload it. `tailscale cert` renews only when it is near expiry.
+set -euo pipefail
+umask 077
+tailscale cert --cert-file /etc/openbao/tls/tls.crt --key-file /etc/openbao/tls/tls.key "{{ openbao_fqdn }}"
+chown root:openbao /etc/openbao/tls/tls.crt /etc/openbao/tls/tls.key
+chmod 0640 /etc/openbao/tls/tls.crt /etc/openbao/tls/tls.key
+if systemctl is-active --quiet openbao.service; then
+  systemctl reload openbao.service
+fi
