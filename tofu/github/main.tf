@@ -15,9 +15,10 @@ locals {
   # token can post a status with the same name.
   github_actions_app_id = 15368
   required_checks = [
-    "context", # pr-context.yml: the four pull request sections
-    "static",  # plan.yml: format and validate
-    "plan",    # plan.yml: tofu plan on the gateway runner
+    "context",   # pr-context.yml: the four pull request sections
+    "static",    # plan.yml: format and validate
+    "plan",      # plan.yml: tofu plan on the gateway runner
+    "role-test", # role-tests.yml: attack tests on the gateway runner's root scripts
   ]
 }
 
