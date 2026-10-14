@@ -1,0 +1,89 @@
+variable "state_passphrase" {
+  type        = string
+  sensitive   = true
+  description = "The OpenTofu state passphrase from secrets/tofu-state.sops.yaml. platform-tofu sets it; never type it."
+
+  validation {
+    condition     = length(var.state_passphrase) >= 32
+    error_message = "The state passphrase must be at least 32 characters."
+  }
+}
+
+locals {
+  # Checks that must pass before a merge. Each name is a job in
+  # .github/workflows/. 15368 is the GitHub Actions app, so no other app or
+  # token can post a status with the same name.
+  github_actions_app_id = 15368
+  required_checks = [
+    "context", # pr-context.yml: the four pull request sections
+    "static",  # plan.yml: format and validate
+    "plan",    # plan.yml: tofu plan on the gateway runner
+  ]
+}
+
+# Ruleset "main" was made by hand on 8 October 2026. This import brings it
+# under this stack; the first apply then changes it to the rules below.
+import {
+  to = github_repository_ruleset.main
+  id = "platform:24701994"
+}
+
+resource "github_repository_ruleset" "main" {
+  name        = "main"
+  repository  = "platform"
+  target      = "branch"
+  enforcement = "active"
+
+  conditions {
+    ref_name {
+      include = ["~DEFAULT_BRANCH"]
+      exclude = []
+    }
+  }
+
+  rules {
+    deletion                = true
+    non_fast_forward        = true
+    required_linear_history = true
+    # A squash merge made on github.com is signed by GitHub, so this holds
+    # for every merge through a pull request.
+    required_signatures = true
+
+    pull_request {
+      required_approving_review_count   = 1
+      require_code_owner_review         = true
+      dismiss_stale_reviews_on_push     = true
+      require_last_push_approval        = false
+      required_review_thread_resolution = false
+      allowed_merge_methods             = ["squash"]
+    }
+
+    required_status_checks {
+      strict_required_status_checks_policy = true
+      do_not_enforce_on_create             = false
+
+      dynamic "required_check" {
+        for_each = local.required_checks
+        content {
+          context        = required_check.value
+          integration_id = local.github_actions_app_id
+        }
+      }
+    }
+  }
+
+  # Admins may bypass only inside a pull request: GitHub does not let Samuel
+  # approve his own pull request, so he merges his own with the bypass. Nobody
+  # can push to main directly or force-push, and the bypass is in the audit
+  # log.
+  bypass_actors {
+    actor_type  = "OrganizationAdmin"
+    bypass_mode = "pull_request"
+  }
+
+  bypass_actors {
+    actor_id    = 5 # the repository admin role
+    actor_type  = "RepositoryRole"
+    bypass_mode = "pull_request"
+  }
+}

@@ -20,7 +20,7 @@ concurrency:
 env:
   # The stacks the gateway runner plans. Each needs plan/<stack>.env on the
   # gateway. The OCE canary stacks still run through scripts/tofu-azure-gateway.sh.
-  PLAN_STACKS: tofu/bootstrap
+  PLAN_STACKS: tofu/bootstrap tofu/github
 
 jobs:
   static:
