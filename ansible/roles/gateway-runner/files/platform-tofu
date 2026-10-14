@@ -1,0 +1,254 @@
+#!/usr/bin/env bash
+# Run OpenTofu for one platform stack on prod-forge-gateway. Root only.
+#
+#   sudo platform-tofu plan tofu/<stack>      the runner, from its checkout
+#   platform-tofu plan  tofu/<stack>          root, from any checkout
+#   platform-tofu apply tofu/<stack>          root, from a copy of merged main
+#   platform-tofu tofu  tofu/<stack> <args>   root: any tofu command, write keys
+#   platform-tofu new-state-key tofu/<stack>  root: print a new encrypted
+#                                             secrets/tofu-state/<stack>.sops.yaml
+#
+# plan treats the checkout as untrusted: a pull request can change any file,
+# and `tofu plan` runs provider code from it. So OpenTofu runs in a throwaway
+# systemd unit as a dynamic user that owns nothing on this host. Root never
+# reads the checkout: the runner user packs it with tar, and the unit unpacks
+# that stream from stdin. The unit cannot see /etc/arcforge, may open only
+# IPv4 and IPv6 sockets, cannot connect to loopback, private networks or this
+# host's own addresses, and gets two systemd credentials: the stack's
+# read-only keys (plan/<stack>.env) and that stack's own state passphrase. A
+# plan never gets a write key.
+#
+# Limit (an open issue): which stack is planned is the caller's choice. A
+# branch can edit .github/workflows/plan.yml to plan any stack that has
+# plan keys here, and so read that stack's state and use its read-only keys.
+# Per-stack keys stop one plan from reading another stack's state; they do not
+# stop a branch from choosing the stack.
+#
+# apply and tofu use the stack's write keys (apply/<stack>.env). They run only
+# as root from a root shell; the runner's sudo rule allows `plan` alone.
+#
+# Credentials, root:root 0600 in /etc/arcforge/secrets/platform/:
+#   plan/<stack>.env, apply/<stack>.env   KEY=value lines, names in the
+#       allowlist below. GITHUB_APP_PERMISSIONS=administration=read (for
+#       example) mints a GitHub App token for the job instead of storing one.
+# The gateway's SOPS key, /etc/arcforge/secrets/sops/platform.agekey (made by
+# scripts/openbao/gateway-bootstrap.sh), decrypts
+# /etc/arcforge/platform/tofu-state/<stack>.sops.yaml.
+#
+# Before it runs anything as root, it checks that every directory on PATH,
+# and every tool it calls, is root-owned and not writable by anyone else.
+set -euo pipefail
+umask 077
+export PATH=/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+SECRETS=/etc/arcforge/secrets/platform
+SOPS_KEY=/etc/arcforge/secrets/sops/platform.agekey
+CONFIG=/etc/arcforge/platform
+LIBEXEC=/usr/local/libexec/platform-runner
+RUNNER_USER=platform-runner
+RUNNER_WORK=/var/lib/platform-runner/runner/_work
+# Root-only (0700, made by tmpfiles.d): no job can pre-create a lock or plant
+# a link that root then writes through.
+LOCK_DIR=/run/platform-tofu
+ALLOWED='^(CLOUDFLARE_API_TOKEN|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|GITHUB_OWNER|TF_VAR_[a-z0-9_]+)$'
+
+die() { echo "platform-tofu: $*" >&2; exit 1; }
+usage() { sed -n '2,10p' "$0" >&2; exit 2; }
+
+[ "$(id -u)" = 0 ] || die "run as root"
+
+# A path is trusted when it and each directory above it are root-owned and
+# not writable by group or others. Symlinks are resolved first.
+trusted() {
+  local p owner mode
+  p="$(readlink -f -- "$1")" || die "cannot resolve $1"
+  while :; do
+    read -r owner mode < <(stat -c '%u %a' -- "$p") || die "cannot stat $p"
+    if [ "$owner" != 0 ] || (((8#$mode & 8#022) != 0)); then
+      die "$p is not root-owned and closed to others; refusing to run as root"
+    fi
+    [ "$p" = / ] && break
+    p="$(dirname -- "$p")"
+  done
+}
+check_path() {
+  local dir tool dirs
+  IFS=: read -r -a dirs <<<"$PATH"
+  for dir in "${dirs[@]}"; do
+    if [ -e "$dir" ]; then trusted "$dir"; fi
+  done
+  for tool in tofu sops age-plugin-yubikey openssl systemd-run systemctl flock; do
+    if tool="$(command -v "$tool")"; then trusted "$tool"; fi
+  done
+  trusted "$0"
+  if [ -e "$LIBEXEC" ]; then trusted "$LIBEXEC"; fi
+}
+check_path
+mode="${1:-}"
+from_runner=false
+[ "${SUDO_USER:-}" = "$RUNNER_USER" ] && from_runner=true
+
+tmp="$(mktemp -d /run/platform-tofu.XXXXXX)"
+trap 'rm -rf "$tmp"' EXIT
+
+# One stack's state passphrase, decrypted with the gateway's SOPS key.
+# Each stack has its own file, so a plan gets only its own stack's key.
+state_passphrase() { # <stack name> <out file>
+  local file="$CONFIG/tofu-state/$1.sops.yaml"
+  [ -f "$file" ] || die "no $file; see tofu/bootstrap/README.md, state keys"
+  (cd / && SOPS_AGE_KEY_FILE="$SOPS_KEY" \
+    sops decrypt --extract '["passphrase"]' "$file") >"$2"
+}
+
+# The stack's credentials, as an env file with allowlisted names only.
+credentials() { # <plan|apply> <stack name> <out file>
+  local file="$SECRETS/$1/$2.env" key value
+  [ -f "$file" ] || die "no $file; the stack has no $1 keys on this host"
+  : >"$3"
+  while IFS='=' read -r key value; do
+    case "$key" in '' | '#'*) continue ;; esac
+    if [ "$key" = GITHUB_APP_PERMISSIONS ]; then
+      if [ "$1" = plan ] && [[ "$value" == *=write* ]]; then
+        die "$file asks for a write permission; plan keys are read-only"
+      fi
+      printf 'GITHUB_TOKEN=%s\n' "$("$LIBEXEC/platform-github-token" "$value")" >>"$3"
+      continue
+    fi
+    [[ "$key" =~ $ALLOWED ]] || die "$file: $key is not an allowed name"
+    printf '%s=%s\n' "$key" "$value" >>"$3"
+  done <"$file"
+}
+
+stack_name() { # tofu/<a>[/<b>] -> <a>[-<b>]
+  [[ "${1:-}" =~ ^tofu/[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)?$ ]] ||
+    die "the stack must look like tofu/<name>, not '${1:-}'"
+  local name="${1#tofu/}"
+  echo "${name//\//-}"
+}
+
+# Write the checkout as a tar stream to stdout, without .git.
+pack() { # <dir>
+  local who=()
+  $from_runner && who=(setpriv "--reuid=$RUNNER_USER" "--regid=$RUNNER_USER" --clear-groups --)
+  "${who[@]}" tar -C "$1" --exclude=./.git -cf - .
+}
+
+plan() {
+  [ $# -eq 1 ] || usage
+  local stack="$1" name src unit
+  name="$(stack_name "$stack")"
+  src="$(pwd -P)"
+  if $from_runner; then
+    case "$src/" in "$RUNNER_WORK"/*) ;; *) die "the runner may plan only inside $RUNNER_WORK" ;; esac
+  fi
+  state_passphrase "$name" "$tmp/state-passphrase"
+  credentials plan "$name" "$tmp/provider.env"
+  unit="platform-plan-$name-$(date +%s)-$$"
+  trap 'systemctl stop "$unit" 2>/dev/null || true; rm -rf "$tmp"' EXIT
+  # No path goes to systemd, so nothing can change between a check and a
+  # bind. From the runner, tar runs as the runner user and reads only what
+  # that user can read; root never opens a file in the checkout.
+  pack "$src" | systemd-run --quiet --wait --pipe --collect --service-type=exec \
+    --unit="$unit" \
+    -p DynamicUser=yes \
+    -p RuntimeDirectory="$unit" \
+    -p LoadCredential="provider:$tmp/provider.env" \
+    -p LoadCredential="state-passphrase:$tmp/state-passphrase" \
+    -p InaccessiblePaths=/etc/arcforge \
+    -p InaccessiblePaths=-/run/docker.sock \
+    -p InaccessiblePaths=-/run/containerd \
+    -p ProtectSystem=strict -p ProtectHome=yes -p PrivateTmp=yes -p PrivateDevices=yes \
+    -p NoNewPrivileges=yes -p CapabilityBoundingSet= -p RestrictSUIDSGID=yes \
+    -p ProtectKernelTunables=yes -p ProtectKernelModules=yes -p ProtectKernelLogs=yes \
+    -p ProtectControlGroups=yes -p ProtectClock=yes -p ProtectHostname=yes \
+    -p RestrictNamespaces=yes -p LockPersonality=yes -p RestrictRealtime=yes \
+    -p SystemCallArchitectures=native \
+    -p RestrictAddressFamilies="AF_INET AF_INET6" \
+    -p IPAddressAllow=127.0.0.53/32 \
+    -p IPAddressDeny="$(<"$CONFIG/ip-deny")" \
+    -p MemoryMax=1G -p CPUWeight=50 -p TasksMax=256 -p RuntimeMaxSec=1200 \
+    "$LIBEXEC/platform-tofu-sandbox" "$stack"
+}
+
+# Root, interactive, in a copy of merged main. Never from the runner.
+root_only() {
+  $from_runner && die "the runner may only plan"
+  [ -t 0 ] || die "$mode is interactive: run it from a root shell on the gateway"
+  case "$(pwd -P)/" in /var/lib/platform-runner/*) die "never $mode from the runner's checkout" ;; esac
+}
+
+load_write_env() { # <stack name>
+  local key value
+  state_passphrase "$1" "$tmp/state-passphrase"
+  TF_VAR_state_passphrase="$(<"$tmp/state-passphrase")"
+  export TF_VAR_state_passphrase
+  credentials apply "$1" "$tmp/provider.env"
+  while IFS='=' read -r key value; do export "$key=$value"; done <"$tmp/provider.env"
+  export TF_IN_AUTOMATION=1
+}
+
+lock() { # one OpenTofu run per stack on this host
+  local owner mode
+  if [ -L "$LOCK_DIR" ] || [ ! -d "$LOCK_DIR" ]; then
+    die "$LOCK_DIR is missing or not a directory (tmpfiles.d makes it)"
+  fi
+  read -r owner mode < <(stat -c '%u %a' -- "$LOCK_DIR")
+  if [ "$owner" != 0 ] || [ "$mode" != 700 ]; then
+    die "$LOCK_DIR must be root:root 0700, not $owner $mode"
+  fi
+  exec 9>"$LOCK_DIR/$1.lock"
+  flock -n 9 || die "another run on this stack holds $LOCK_DIR/$1.lock"
+}
+
+apply() {
+  [ $# -eq 1 ] || usage
+  local stack="$1" name answer
+  name="$(stack_name "$stack")"
+  root_only
+  lock "$name"
+  load_write_env "$name"
+  cd "$stack"
+  tofu init -input=false -lockfile=readonly
+  tofu plan -input=false -out="$tmp/tfplan"
+  read -r -p "Apply this plan to $stack? Type yes: " answer
+  [ "$answer" = yes ] || die "not applied"
+  tofu apply -input=false "$tmp/tfplan"
+}
+
+raw() {
+  [ $# -ge 2 ] || usage
+  local stack="$1" name
+  name="$(stack_name "$stack")"
+  shift
+  root_only
+  lock "$name"
+  load_write_env "$name"
+  cd "$stack"
+  tofu "$@"
+}
+
+# A new random state passphrase, encrypted to the recipients in the
+# checkout's .sops.yaml. The plain value exists only in a 0600 file on /run
+# for the second it takes to encrypt it.
+new_state_key() {
+  [ $# -eq 1 ] || usage
+  local name config
+  name="$(stack_name "$1")"
+  $from_runner && die "the runner may only plan"
+  config="$(pwd -P)/.sops.yaml"
+  [ -f "$config" ] || die "run from the root of a platform checkout"
+  trusted "$config"
+  ! grep -q 'REPLACE_ME_' "$config" || die ".sops.yaml still has placeholder recipients"
+  printf 'passphrase: %s\n' "$(openssl rand -hex 32)" >"$tmp/state.yaml"
+  (cd / && sops --config "$config" encrypt \
+    --filename-override "secrets/tofu-state/$name.sops.yaml" "$tmp/state.yaml")
+}
+
+shift || true
+case "$mode" in
+  plan) plan "$@" ;;
+  apply) apply "$@" ;;
+  tofu) raw "$@" ;;
+  new-state-key) new_state_key "$@" ;;
+  *) usage ;;
+esac

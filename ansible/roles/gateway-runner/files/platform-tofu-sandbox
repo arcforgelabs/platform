@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Inside the throwaway unit that platform-tofu starts for a plan. Runs as a
+# dynamic user. stdin is the checkout as a tar stream. The credentials are in
+# $CREDENTIALS_DIRECTORY; the only writable place is $RUNTIME_DIRECTORY,
+# which systemd deletes when the unit ends.
+#
+#   platform-tofu-sandbox tofu/<stack>
+set -euo pipefail
+export PATH=/opt/platform-tools/bin:/usr/bin:/bin
+
+stack="$1"
+work="$RUNTIME_DIRECTORY/src"
+mkdir -p "$work"
+tar -C "$work" -xf - --no-same-owner --no-same-permissions
+
+export HOME="$RUNTIME_DIRECTORY" TF_IN_AUTOMATION=1 TF_INPUT=0
+while IFS='=' read -r key value; do
+  export "$key=$value"
+done <"$CREDENTIALS_DIRECTORY/provider"
+TF_VAR_state_passphrase="$(<"$CREDENTIALS_DIRECTORY/state-passphrase")"
+export TF_VAR_state_passphrase
+
+cd "$work/$stack"
+tofu init -input=false -lockfile=readonly -no-color
+# -lock=false: a plan writes no state, and the plan keys cannot write the lock.
+tofu plan -input=false -lock=false -no-color

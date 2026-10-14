@@ -1,0 +1,29 @@
+name: Role tests
+
+# Attack tests for the gateway-runner role's root scripts. Each runs in a
+# throwaway container on a GitHub-hosted runner, never on the gateway.
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+  # No path filter: role-test is a required check, so it must report on every
+  # pull request. It takes about a minute.
+
+permissions:
+  contents: read
+
+jobs:
+  role-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Full commit SHA. This org rejects a floating tag such as @v4.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Attacks on platform-runner-prepare, platform-tofu and the sudo rule
+        run: |
+          docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
+            ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b \
+            /role/tests/symlink-attack.sh

@@ -1,0 +1,11 @@
+---
+# The GitHub Actions runner for arcforgelabs/platform on prod-forge-gateway.
+# Check first, then apply:
+#   cd ansible
+#   ansible-playbook playbooks/gateway-runner.yml --check --diff
+#   ansible-playbook playbooks/gateway-runner.yml --diff
+- name: Install the platform runner on prod-forge-gateway
+  hosts: prod-forge-gateway
+  gather_facts: true
+  roles:
+    - role: gateway-runner

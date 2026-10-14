@@ -1,0 +1,45 @@
+---
+- name: Make the runner group
+  ansible.builtin.group:
+    name: "{{ platform_runner_user }}"
+    gid: "{{ platform_runner_uid }}"
+    system: true
+
+# No other group: not docker (root on this host), not sudo, not adm.
+- name: Make the runner user
+  ansible.builtin.user:
+    name: "{{ platform_runner_user }}"
+    uid: "{{ platform_runner_uid }}"
+    group: "{{ platform_runner_user }}"
+    groups: []
+    append: false
+    system: true
+    home: "{{ platform_runner_home }}"
+    create_home: false
+    shell: /usr/sbin/nologin
+    password: "!"
+    comment: GitHub Actions runner for arcforgelabs/platform
+
+# The home is root's. The runner user writes only inside runner/, which
+# platform-runner-prepare makes fresh for each job. If the runner user owned
+# the home, a job could swap runner/ for a symlink that root then follows.
+- name: Make the runner home, owned by root
+  ansible.builtin.file:
+    path: "{{ platform_runner_home }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# A job must not leave anything behind that runs later.
+- name: Deny cron and at to the runner user
+  ansible.builtin.lineinfile:
+    path: "{{ item }}"
+    line: "{{ platform_runner_user }}"
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - /etc/cron.deny
+    - /etc/at.deny
