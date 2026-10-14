@@ -72,19 +72,25 @@ are the token's id and the SHA-256 of its value (Cloudflare R2 tokens).
 | `apply/<stack>.env`, other stacks | the same, write | Workers R2 Storage Bucket Item Write, same bucket |
 | deploy-log writer (a later step) | | Workers R2 Storage Bucket Item Write, `--bucket arcforge-platform-deploy-log` only: object read and write, no bucket settings, so it cannot remove the lock |
 
-The state passphrases are encrypted to Samuel's YubiKeys and to the gateway
-(`.sops.yaml`). The gateway decrypts one at job time with its own age key.
+The state passphrases fall under the `secrets/` rule in `.sops.yaml`: the
+gateway's SOPS key and Samuel's keys. The gateway decrypts one at job time
+with `/etc/arcforge/secrets/sops/platform.agekey`.
+
+`scripts/openbao/gateway-bootstrap.sh` (platform#25) also keeps one shared
+passphrase, `secrets/tofu/state-passphrase.sops.yaml`, for the OpenBao stack's
+local state. When that stack moves to R2, it gets its own bucket and its own
+passphrase here, like every other stack.
 
 ## First run
 
 Order matters. Every live step gets a deploy record issue (docs/tracking.md).
 Steps 1 to 3 make no Cloudflare change.
 
-1. Install the runner: `ansible/roles/gateway-runner/README.md`. Its first run
-   prints the gateway's age recipient.
-2. Pull request: the recipient in `secrets/host-recipients/prod-forge-gateway.txt`,
-   and the four placeholders in `.sops.yaml` replaced from
-   `secrets/age-recipients/yubikey-*.txt` and that file.
+1. The gateway's SOPS key and the real recipients in `.sops.yaml`: the
+   OpenBao bootstrap (platform#25) and the YubiKey setup do this. Nothing
+   here waits on the paper key, but `new-state-key` stops while any
+   `REPLACE_ME_` is left, so the paper recipient must be in place too.
+2. Install the runner: `ansible/roles/gateway-runner/README.md`.
 3. Make the bootstrap stack's state passphrase on the gateway, from a copy of
    merged main. The plain value never leaves the host; only the encrypted
    file comes back:
