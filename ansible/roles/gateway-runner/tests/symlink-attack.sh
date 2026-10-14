@@ -94,12 +94,12 @@ echo "== 5. If the tools path were ever given away, platform-tofu refuses"
 chown platform-runner /opt/platform-tools/bin
 rm -f /tmp/fake-sops-ran-as-root
 out="$(cd /tmp && platform-tofu plan tofu/bootstrap 2>&1)"
-if echo "$out" | grep -q 'not root-owned'; then pass "platform-tofu: $out"; else fail "platform-tofu ran: $out"; fi
+if grep -q 'not root-owned' <<<"$out"; then pass "platform-tofu: $out"; else fail "platform-tofu ran: $out"; fi
 [ ! -e /tmp/fake-sops-ran-as-root ] && pass "the fake sops never ran" || fail "the fake sops ran as root"
 chown root /opt/platform-tools/bin
 chmod 0775 /opt/platform-tools/bin
 out="$(cd /tmp && platform-tofu plan tofu/bootstrap 2>&1)"
-echo "$out" | grep -q 'not root-owned' && pass "group-writable tools path refused too" || fail "group-writable: $out"
+grep -q 'not root-owned' <<<"$out" && pass "group-writable tools path refused too" || fail "group-writable: $out"
 
 chmod 0755 /opt/platform-tools/bin
 
@@ -136,11 +136,14 @@ if [ -s /tmp/sdrun.args ]; then pass "sudo platform-tofu plan started a plan uni
 grep -q '^BindReadOnlyPaths=' /tmp/sdrun.args && fail "the plan unit binds a path" || pass "no BindReadOnlyPaths: no path to race"
 grep -q '^RestrictAddressFamilies=AF_INET AF_INET6$' /tmp/sdrun.args && pass "plan unit: IPv4 and IPv6 sockets only" || fail "plan unit address families"
 grep -q '^IPAddressDeny=localhost 172.105.161.15/32$' /tmp/sdrun.args && pass "plan unit: IPAddressDeny from ip-deny" || fail "plan unit IPAddressDeny"
-tar -tvf /tmp/sdrun.tar 2>/dev/null | grep -q 'tofu/bootstrap/main.tf' && pass "the checkout arrives on stdin" || fail "checkout not in the stream"
-if tar -tvf /tmp/sdrun.tar 2>/dev/null | grep -q '^l.*tofu/bootstrap/leak'; then
+# List once into a variable: `tar | grep -q` with pipefail is flaky, because
+# grep can exit before tar finishes writing.
+listing="$(tar -tvf /tmp/sdrun.tar 2>&1 || true)"
+grep -q 'tofu/bootstrap/main.tf' <<<"$listing" && pass "the checkout arrives on stdin" || fail "checkout not in the stream"
+if grep -q '^l.*tofu/bootstrap/leak' <<<"$listing"; then
   pass "a planted symlink arrives as a link, not its target"
 else
-  fail "symlink handling: $(tar -tvf /tmp/sdrun.tar 2>&1 | tr '\n' ';')"
+  fail "symlink handling: ${listing//$'\n'/;}"
 fi
 grep -aq 'plan-id' /tmp/sdrun.tar && fail "a root-only file reached the stream" || pass "no root-only content in the stream"
 grep -aq 'ONLY-THE-RUNNER-OWNER-MAY-READ' /tmp/sdrun.tar && fail "root read a directory the runner user cannot" || pass "tar ran as the runner user: a directory it cannot read stays out"
@@ -153,10 +156,10 @@ mkdir -p /root/copy/tofu/bootstrap
 in_tty() { script -qec "$*" /dev/null; }
 chown platform-runner /run/platform-tofu
 out="$(cd /root/copy && in_tty platform-tofu tofu tofu/bootstrap version 2>&1)"
-echo "$out" | grep -q 'must be root:root 0700' && pass "apply refuses a lock directory root does not own" || fail "lock dir owner: $out"
+grep -q 'must be root:root 0700' <<<"$out" && pass "apply refuses a lock directory root does not own" || fail "lock dir owner: $out"
 chown root /run/platform-tofu && rmdir /run/platform-tofu && ln -s /tmp /run/platform-tofu
 out="$(cd /root/copy && in_tty platform-tofu tofu tofu/bootstrap version 2>&1)"
-echo "$out" | grep -q 'missing or not a directory' && pass "apply refuses a symlinked lock directory" || fail "lock dir symlink: $out"
+grep -q 'missing or not a directory' <<<"$out" && pass "apply refuses a symlinked lock directory" || fail "lock dir symlink: $out"
 rm /run/platform-tofu && install -d -o root -g root -m 0700 /run/platform-tofu
 (cd /root/copy && in_tty platform-tofu tofu tofu/bootstrap version >/dev/null 2>&1) || true
 [ "$(owner_mode /run/platform-tofu/bootstrap.lock 2>/dev/null)" = "0 600" ] && pass "the lock is made in /run/platform-tofu, root 0600" || fail "lock file: $(ls -l /run/platform-tofu)"
