@@ -1,0 +1,32 @@
+# Which files SOPS encrypts, and to which age keys. Public keys only.
+#
+# The people recipients are the files in secrets/age-recipients/ (see its
+# README.md). Copy each recipient line here, in place of its named
+# placeholder, in the same pull request that adds the file; then run
+# `sops updatekeys` on every SOPS file. sops refuses a REPLACE_ME value, and
+# scripts/openbao/ stop until none is left:
+#   REPLACE_ME_platform          the gateway's SOPS key, /etc/arcforge/secrets/sops/platform.agekey
+#                                (scripts/openbao/gateway-bootstrap.sh makes it and prints its public key)
+#   REPLACE_ME_yubikey_keychain  secrets/age-recipients/yubikey-keychain.txt
+#   REPLACE_ME_yubikey_safe      secrets/age-recipients/yubikey-safe.txt
+#   REPLACE_ME_yubikey_offsite   secrets/age-recipients/yubikey-offsite.txt
+#   REPLACE_ME_paper             secrets/age-recipients/paper.txt
+# YubiKey recipients need SOPS 3.10 or later and age-plugin-yubikey.
+creation_rules:
+  # The recovery kit: people only. The gateway cannot decrypt it.
+  # (scripts/openbao/init.sh passes these four from the files directly.)
+  - path_regex: secrets/recovery/.*\.sops\.(yaml|json)$
+    age: >-
+      REPLACE_ME_yubikey_keychain,
+      REPLACE_ME_yubikey_safe,
+      REPLACE_ME_yubikey_offsite,
+      REPLACE_ME_paper
+  # Bootstrap secrets: the gateway decrypts them to apply; any one of the
+  # people keys can always recover them.
+  - path_regex: secrets/.*\.sops\.(yaml|json)$
+    age: >-
+      REPLACE_ME_platform,
+      REPLACE_ME_yubikey_keychain,
+      REPLACE_ME_yubikey_safe,
+      REPLACE_ME_yubikey_offsite,
+      REPLACE_ME_paper

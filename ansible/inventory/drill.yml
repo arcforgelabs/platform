@@ -1,0 +1,9 @@
+---
+# Only for the OpenBao restore drill (tofu workspace "drill"). A throwaway
+# host with the same seal key; destroy it after the drill.
+all:
+  children:
+    openbao:
+      hosts:
+        prod-forge-openbao-drill:
+          ansible_user: root

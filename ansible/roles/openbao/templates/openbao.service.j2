@@ -1,0 +1,35 @@
+# {{ ansible_managed }}
+[Unit]
+Description=OpenBao
+Documentation=https://openbao.org/docs/
+# OpenBao never runs without the nftables port guard.
+Requires=network-online.target openbao-guard.service
+After=network-online.target tailscaled.service openbao-guard.service
+ConditionFileNotEmpty=/etc/openbao/openbao.hcl
+
+[Service]
+User=openbao
+Group=openbao
+ExecStart=/usr/bin/bao server -config=/etc/openbao/openbao.hcl
+ExecReload=/bin/kill --signal HUP $MAINPID
+KillMode=process
+KillSignal=SIGINT
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+LimitNOFILE=65536
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ReadWritePaths=/var/lib/openbao {{ openbao_audit_dir }}
+
+[Install]
+WantedBy=multi-user.target

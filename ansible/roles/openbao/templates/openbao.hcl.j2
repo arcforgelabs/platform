@@ -1,0 +1,43 @@
+# {{ ansible_managed }}
+# One node, integrated Raft storage, static seal key from SOPS (platform#25).
+ui        = false
+log_level = "info"
+# OpenBao does not use mlock. The host has no swap (swap_size = 0 in the
+# stack), so memory is never paged to disk.
+
+api_addr     = "https://{{ openbao_fqdn }}:{{ openbao_port }}"
+cluster_addr = "https://127.0.0.1:{{ openbao_cluster_port }}"
+
+storage "raft" {
+  path    = "{{ openbao_data_dir }}"
+  node_id = "{{ inventory_hostname }}"
+}
+
+# All interfaces, so a slow tailnet start cannot stop OpenBao. The Linode
+# Cloud Firewall and the openbao_guard nftables table drop the port everywhere
+# except loopback and tailscale0.
+listener "tcp" {
+  address         = "0.0.0.0:{{ openbao_port }}"
+  cluster_address = "127.0.0.1:{{ openbao_cluster_port }}"
+  tls_cert_file   = "/etc/openbao/tls/tls.crt"
+  tls_key_file    = "/etc/openbao/tls/tls.key"
+  tls_min_version = "tls13"
+}
+
+seal "static" {
+  current_key_id = "{{ openbao_seal_key_id }}"
+  current_key    = "file:///etc/openbao/seal/{{ openbao_seal_key_id }}.key"
+}
+
+# Every request and response, with secret values HMACed. The file is rotated
+# and shipped to the locked R2 bucket every hour (openbao-audit-ship).
+# Keep this stanza the same on every host: a Raft snapshot carries the audit
+# device, and a restore fails if the target's stanza differs (seen in the
+# rehearsal for platform#25).
+audit "file" "file" {
+  description = "Audit log, shipped hourly to R2"
+  options {
+    file_path = "{{ openbao_audit_dir }}/audit.log"
+    mode      = "0600"
+  }
+}
