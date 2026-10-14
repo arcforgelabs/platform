@@ -5,15 +5,17 @@
 #   platform-tofu plan  tofu/<stack>          root, from any checkout
 #   platform-tofu apply tofu/<stack>          root, from a copy of merged main
 #   platform-tofu tofu  tofu/<stack> <args>   root: any tofu command, write keys
-#   platform-tofu new-state-key               root: print a new encrypted
-#                                             secrets/tofu-state.sops.yaml
+#   platform-tofu new-state-key tofu/<stack>  root: print a new encrypted
+#                                             secrets/tofu-state/<stack>.sops.yaml
 #
 # plan treats the checkout as untrusted: a pull request can change any file,
 # and `tofu plan` runs provider code from it. So OpenTofu runs in a throwaway
 # systemd unit as a dynamic user that owns nothing on this host. The unit sees
 # the checkout read-only, cannot see /etc/arcforge, and gets two systemd
-# credentials: the stack's read-only keys (plan/<stack>.env) and the state
-# passphrase. No write key reaches a pull request.
+# credentials: the stack's read-only keys (plan/<stack>.env) and that
+# stack's own state passphrase. No write key, and no other stack's
+# passphrase, reaches a pull request. The unit cannot connect to loopback,
+# private networks or this host's own address.
 #
 # apply and tofu use the stack's write keys (apply/<stack>.env). They run only
 # as root from a root shell; the runner's sudo rule allows `plan` alone.
@@ -22,7 +24,10 @@
 #   plan/<stack>.env, apply/<stack>.env   KEY=value lines, names in the
 #       allowlist below. GITHUB_APP_PERMISSIONS=administration=read (for
 #       example) mints a GitHub App token for the job instead of storing one.
-#   age-identity.txt   decrypts /etc/arcforge/platform/tofu-state.sops.yaml
+#   age-identity.txt   decrypts /etc/arcforge/platform/tofu-state/<stack>.sops.yaml
+#
+# Before it runs anything as root, it checks that every directory on PATH,
+# and every tool it calls, is root-owned and not writable by anyone else.
 set -euo pipefail
 umask 077
 export PATH=/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -38,6 +43,34 @@ die() { echo "platform-tofu: $*" >&2; exit 1; }
 usage() { sed -n '2,10p' "$0" >&2; exit 2; }
 
 [ "$(id -u)" = 0 ] || die "run as root"
+
+# A path is trusted when it and each directory above it are root-owned and
+# not writable by group or others. Symlinks are resolved first.
+trusted() {
+  local p owner mode
+  p="$(readlink -f -- "$1")" || die "cannot resolve $1"
+  while :; do
+    read -r owner mode < <(stat -c '%u %a' -- "$p") || die "cannot stat $p"
+    if [ "$owner" != 0 ] || (((8#$mode & 8#022) != 0)); then
+      die "$p is not root-owned and closed to others; refusing to run as root"
+    fi
+    [ "$p" = / ] && break
+    p="$(dirname -- "$p")"
+  done
+}
+check_path() {
+  local dir tool dirs
+  IFS=: read -r -a dirs <<<"$PATH"
+  for dir in "${dirs[@]}"; do
+    if [ -e "$dir" ]; then trusted "$dir"; fi
+  done
+  for tool in tofu sops age-plugin-yubikey openssl systemd-run systemctl flock; do
+    if tool="$(command -v "$tool")"; then trusted "$tool"; fi
+  done
+  trusted "$0"
+  if [ -e "$LIBEXEC" ]; then trusted "$LIBEXEC"; fi
+}
+check_path
 mode="${1:-}"
 from_runner=false
 [ "${SUDO_USER:-}" = "$RUNNER_USER" ] && from_runner=true
@@ -45,12 +78,13 @@ from_runner=false
 tmp="$(mktemp -d /run/platform-tofu.XXXXXX)"
 trap 'rm -rf "$tmp"' EXIT
 
-# The state passphrase, decrypted with this host's age identity.
-state_passphrase() {
-  [ -f "$CONFIG/tofu-state.sops.yaml" ] ||
-    die "no $CONFIG/tofu-state.sops.yaml; see tofu/bootstrap/README.md, state key"
-  SOPS_AGE_KEY_FILE="$SECRETS/age-identity.txt" \
-    sops decrypt --extract '["passphrase"]' "$CONFIG/tofu-state.sops.yaml" >"$1"
+# One stack's state passphrase, decrypted with this host's age identity.
+# Each stack has its own file, so a plan gets only its own stack's key.
+state_passphrase() { # <stack name> <out file>
+  local file="$CONFIG/tofu-state/$1.sops.yaml"
+  [ -f "$file" ] || die "no $file; see tofu/bootstrap/README.md, state keys"
+  (cd / && SOPS_AGE_KEY_FILE="$SECRETS/age-identity.txt" \
+    sops decrypt --extract '["passphrase"]' "$file") >"$2"
 }
 
 # The stack's credentials, as an env file with allowlisted names only.
@@ -88,7 +122,7 @@ plan() {
     case "$src/" in "$RUNNER_WORK"/*) ;; *) die "the runner may plan only inside $RUNNER_WORK" ;; esac
   fi
   [[ "$src" =~ ^/[A-Za-z0-9._/-]+$ ]] || die "the checkout path has characters systemd cannot bind: $src"
-  state_passphrase "$tmp/state-passphrase"
+  state_passphrase "$name" "$tmp/state-passphrase"
   credentials plan "$name" "$tmp/provider.env"
   unit="platform-plan-$name-$(date +%s)-$$"
   trap 'systemctl stop "$unit" 2>/dev/null || true; rm -rf "$tmp"' EXIT
@@ -108,6 +142,8 @@ plan() {
     -p ProtectControlGroups=yes -p ProtectClock=yes -p ProtectHostname=yes \
     -p RestrictNamespaces=yes -p LockPersonality=yes -p RestrictRealtime=yes \
     -p SystemCallArchitectures=native \
+    -p IPAddressAllow=127.0.0.53/32 \
+    -p IPAddressDeny="$(<"$CONFIG/ip-deny")" \
     -p MemoryMax=1G -p CPUWeight=50 -p TasksMax=256 -p RuntimeMaxSec=1200 \
     "$LIBEXEC/platform-tofu-sandbox" "$stack"
 }
@@ -121,7 +157,7 @@ root_only() {
 
 load_write_env() { # <stack name>
   local key value
-  state_passphrase "$tmp/state-passphrase"
+  state_passphrase "$1" "$tmp/state-passphrase"
   TF_VAR_state_passphrase="$(<"$tmp/state-passphrase")"
   export TF_VAR_state_passphrase
   credentials apply "$1" "$tmp/provider.env"
@@ -165,12 +201,17 @@ raw() {
 # checkout's .sops.yaml. The plain value exists only in a 0600 file on /run
 # for the second it takes to encrypt it.
 new_state_key() {
-  [ $# -eq 0 ] || usage
+  [ $# -eq 1 ] || usage
+  local name config
+  name="$(stack_name "$1")"
   $from_runner && die "the runner may only plan"
-  [ -f .sops.yaml ] || die "run from the root of a platform checkout"
-  ! grep -q 'REPLACE_WITH_' .sops.yaml || die ".sops.yaml still has placeholder recipients"
-  printf 'passphrase: %s\n' "$(openssl rand -hex 32)" >"$tmp/tofu-state.yaml"
-  sops encrypt --filename-override secrets/tofu-state.sops.yaml "$tmp/tofu-state.yaml"
+  config="$(pwd -P)/.sops.yaml"
+  [ -f "$config" ] || die "run from the root of a platform checkout"
+  trusted "$config"
+  ! grep -q 'REPLACE_WITH_' "$config" || die ".sops.yaml still has placeholder recipients"
+  printf 'passphrase: %s\n' "$(openssl rand -hex 32)" >"$tmp/state.yaml"
+  (cd / && sops --config "$config" encrypt \
+    --filename-override "secrets/tofu-state/$name.sops.yaml" "$tmp/state.yaml")
 }
 
 shift || true

@@ -129,17 +129,34 @@
     msg: "{{ platform_age_recipient.stdout }}"
   when: not ansible_check_mode
 
-# The OpenTofu state passphrase, encrypted. platform-tofu decrypts it at job
-# time with the identity above. It exists after the state key step
-# (tofu/bootstrap/README.md).
-- name: Install the encrypted state passphrase
+# The OpenTofu state passphrases, encrypted, one file per stack. platform-tofu
+# decrypts only the planned stack's file, at job time, with the identity above.
+# They exist after the state key step (tofu/bootstrap/README.md).
+- name: Make the state key directory
+  ansible.builtin.file:
+    path: "{{ platform_config_dir }}/tofu-state"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Install the encrypted state passphrases
   ansible.builtin.copy:
-    src: "{{ platform_repo_root }}/secrets/tofu-state.sops.yaml"
-    dest: "{{ platform_config_dir }}/tofu-state.sops.yaml"
+    src: "{{ item }}"
+    dest: "{{ platform_config_dir }}/tofu-state/{{ item | basename }}"
     owner: root
     group: root
     mode: "0600"
-  when: (platform_repo_root ~ '/secrets/tofu-state.sops.yaml') is file
+  with_fileglob:
+    - "{{ platform_repo_root }}/secrets/tofu-state/*.sops.yaml"
+
+- name: Write the addresses that plans may not reach
+  ansible.builtin.copy:
+    content: "{{ platform_ip_deny | join(' ') }}\n"
+    dest: "{{ platform_config_dir }}/ip-deny"
+    owner: root
+    group: root
+    mode: "0644"
 
 - name: Allow the runner user to run plans, and nothing else, as root
   ansible.builtin.template:

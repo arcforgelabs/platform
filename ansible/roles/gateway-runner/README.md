@@ -8,15 +8,16 @@ add the apply on merge and the drift jobs.
 
 | Item | Where | Owner |
 |---|---|---|
-| Account `platform-runner`, uid 1990, no login, no other groups | home `/var/lib/platform-runner` (`0750`) | itself |
-| Every tool in `versions.yaml` `tools`, each checked against its SHA-256 before use | `/opt/platform-tools/<tool>-<version>/`, linked from `/opt/platform-tools/bin/` | root |
+| Account `platform-runner`, uid 1990, no login, no other groups | home `/var/lib/platform-runner` (`root:root 0755`); it writes only in `runner/`, made fresh for each job, where `HOME` points | root (home), itself (`runner/`) |
+| Every tool in `versions.yaml` `tools`, each checked against its SHA-256 before use | `/opt/platform-tools/<tool>-<version>/`, linked from `/opt/platform-tools/bin/` | root, `0755`, closed to others |
 | The Actions runner from `versions.yaml` `runner` | `/opt/platform-runner/actions-runner-<version>/` | root |
 | `platform-runner.service` | `/etc/systemd/system/` | root |
 | `platform-runner-prepare`, `platform-github-token`, `platform-tofu-sandbox` | `/usr/local/libexec/platform-runner/` | root |
 | `platform-tofu` | `/usr/local/sbin/` | root |
 | Sudo rule: `platform-runner` may run `platform-tofu plan tofu/*` and nothing else | `/etc/sudoers.d/platform-runner` | root |
 | The host's age identity, made on the host if it is missing | `/etc/arcforge/secrets/platform/age-identity.txt` (`0600`); public recipient in `/etc/arcforge/platform/age-recipient.txt` | root |
-| The encrypted state passphrase, when `secrets/tofu-state.sops.yaml` exists | `/etc/arcforge/platform/tofu-state.sops.yaml` | root |
+| One encrypted state passphrase per stack, from `secrets/tofu-state/<stack>.sops.yaml` | `/etc/arcforge/platform/tofu-state/` (`0700`) | root |
+| The addresses no job or plan may reach (`platform_ip_deny`) | `/etc/arcforge/platform/ip-deny` | root |
 
 uid 1990 is fixed because uid 999 is taken twice on this host (audit T18 in
 infrastructure `servers/prod-forge-gateway/docs/host-audit-2026-10-14.md`).
@@ -28,16 +29,26 @@ The role stops if another account holds 1990.
    GitHub App key, gets a token for this repo only, and registers a
    just-in-time runner with the labels `self-hosted`, `Linux`, `X64`,
    `platform-gateway`. GitHub makes it ephemeral: it takes one job and exits.
-2. The runner runs from a fresh copy of root-owned hard links. A job can add
-   files but cannot change the runner's own files. After the job, systemd
-   kills every process the job left, the copy is deleted, and the next start
-   registers a new runner.
+2. The runner runs from a fresh copy of root-owned hard links in
+   `runner/`. A job can add files but cannot change the runner's own files.
+   After the job, systemd kills every process the job left, the copy is
+   deleted, and the next start registers a new runner. The home above
+   `runner/` is root's, and prepare refuses to run if it is not; it removes
+   the old copy and makes the new one without following any symlink.
 3. The runner user holds no credential. A plan step runs
    `sudo platform-tofu plan tofu/<stack>`. `platform-tofu` reads the stack's
    read-only keys and decrypts the state passphrase as root, then starts
    OpenTofu in a throwaway systemd unit as a dynamic user that sees the
    checkout read-only, cannot see `/etc/arcforge`, and gets the two values as
-   systemd credentials. The values exist only while that unit runs.
+   systemd credentials. The values exist only while that unit runs. A plan
+   gets only its own stack's passphrase and keys.
+4. Before it runs anything as root, `platform-tofu` checks that each
+   directory on its `PATH`, each tool it calls and every directory above
+   them is root-owned and closed to others, and runs `sops` from `/`.
+5. Neither the runner unit nor a plan unit can connect to loopback (except
+   the DNS stub `127.0.0.53`), link-local, private, Docker, WireGuard or
+   tailnet addresses, or the gateway's public address. Internet egress stays
+   open: GitHub, the registry and provider APIs have no fixed address list.
 
 The runner is registered on the repo, so no other repo can send it a job.
 `platform-gateway` is its own label; the field runner on this host uses
@@ -60,6 +71,19 @@ Allowed names in an `.env` file: `CLOUDFLARE_API_TOKEN`, `AWS_ACCESS_KEY_ID`,
 `AWS_SECRET_ACCESS_KEY`, `GITHUB_TOKEN`, `GITHUB_OWNER`, `TF_VAR_*`, and
 `GITHUB_APP_PERMISSIONS` (for example `administration=read`), which mints a
 token from the App for that run instead of storing one.
+
+## Tests
+
+`tests/symlink-attack.sh` runs, in a throwaway container, the attack from the
+security review: a job swaps `runner/` (or a directory inside it) for a
+symlink to `/opt/platform-tools/bin`, hoping root follows it and gives the
+tools to the runner user. It checks that each attempt fails and that
+`platform-tofu` refuses a tools path another user can write. The **Role
+tests** workflow runs it on each pull request that changes this role.
+
+```bash
+docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" ubuntu:24.04 /role/tests/symlink-attack.sh
+```
 
 ## The GitHub App
 

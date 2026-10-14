@@ -16,13 +16,18 @@
     name: [unzip, libpcsclite1]
     state: present
 
-- name: Make the tools path
+# Root-owned all the way down: platform-tofu runs these tools as root and
+# refuses to start if any directory on its PATH is writable by another user.
+- name: Make the tools directories, owned by root
   ansible.builtin.file:
-    path: "{{ platform_tools_dir }}/bin"
+    path: "{{ item }}"
     state: directory
     owner: root
     group: root
     mode: "0755"
+  loop:
+    - "{{ platform_tools_dir }}"
+    - "{{ platform_tools_dir }}/bin"
 
 - name: Install the toolchain from versions.yaml
   ansible.builtin.include_tasks: tools.yml

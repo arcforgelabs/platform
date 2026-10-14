@@ -20,13 +20,16 @@
     password: "!"
     comment: GitHub Actions runner for arcforgelabs/platform
 
-- name: Make the runner home, closed to other accounts
+# The home is root's. The runner user writes only inside runner/, which
+# platform-runner-prepare makes fresh for each job. If the runner user owned
+# the home, a job could swap runner/ for a symlink that root then follows.
+- name: Make the runner home, owned by root
   ansible.builtin.file:
     path: "{{ platform_runner_home }}"
     state: directory
-    owner: "{{ platform_runner_user }}"
-    group: "{{ platform_runner_user }}"
-    mode: "0750"
+    owner: root
+    group: root
+    mode: "0755"
 
 # A job must not leave anything behind that runs later.
 - name: Deny cron and at to the runner user

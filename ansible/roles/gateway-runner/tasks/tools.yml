@@ -48,6 +48,16 @@
   # In check mode get_url downloads nothing, so there is nothing to unpack.
   ignore_errors: "{{ ansible_check_mode }}"
 
+# platform-tofu runs these as root and refuses any that another user can write.
+- name: Close the files to other users, {{ platform_tool.key }}
+  ansible.builtin.file:
+    path: "{{ platform_tool_dir }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ platform_tool.value.files | default([platform_tool.key]) }}"
+  ignore_errors: "{{ ansible_check_mode }}"
+
 - name: Link into the tools path, {{ platform_tool.key }}
   ansible.builtin.file:
     src: "{{ platform_tool_dir }}/{{ item }}"

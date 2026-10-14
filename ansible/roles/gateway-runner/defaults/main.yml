@@ -21,6 +21,19 @@ platform_libexec_dir: /usr/local/libexec/platform-runner
 platform_config_dir: /etc/arcforge/platform
 platform_secrets_dir: /etc/arcforge/secrets/platform
 
+# Addresses that no job and no plan may connect to. 172.105.161.15 is the
+# gateway's public address; services bound to all addresses answer on it.
+platform_ip_deny:
+  - localhost
+  - link-local
+  - multicast
+  - 10.0.0.0/8
+  - 172.16.0.0/12
+  - 192.168.0.0/16
+  - 100.64.0.0/10
+  - fc00::/7
+  - 172.105.161.15/32
+
 # A cap so that a runaway job cannot starve the production gateway.
 platform_runner_memory_max: 1536M
 

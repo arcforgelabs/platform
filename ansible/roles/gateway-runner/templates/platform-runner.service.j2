@@ -25,6 +25,8 @@ RestartSec=10
 KillMode=control-group
 TimeoutStopSec=120
 UMask=0022
+# The home is root-owned; the job's own HOME is inside its runner copy.
+Environment=HOME={{ platform_runner_home }}/runner
 
 # Jobs share this host with the production gateway: cap them.
 MemoryMax={{ platform_runner_memory_max }}
@@ -46,6 +48,13 @@ ProtectHostname=yes
 LockPersonality=yes
 RestrictRealtime=yes
 InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock -/run/containerd
+
+# No job may reach the production services on this host: loopback, the
+# Docker, WireGuard and tailnet networks, and the host's own addresses. Only
+# the systemd-resolved stub is allowed, for DNS. Internet egress (GitHub, the
+# OpenTofu registry, provider APIs) has no fixed address list.
+IPAddressAllow=127.0.0.53/32
+IPAddressDeny={{ platform_ip_deny | join(' ') }}
 
 [Install]
 WantedBy=multi-user.target
