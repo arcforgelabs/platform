@@ -4,9 +4,11 @@
 #   sudo scripts/openbao/gateway-bootstrap.sh
 #
 # Run it from a checkout of main on the gateway. Each step skips when its
-# output exists, so a second run changes nothing. It makes:
-#   1. /etc/arcforge/secrets/sops/platform.agekey   the gateway's SOPS key
-#      (prints the public key for .sops.yaml; the private key stays here)
+# output exists, so a second run changes nothing. It needs, and never makes:
+#   1. /etc/arcforge/secrets/sops/platform.agekey   the gateway's SOPS key,
+#      made once by hand (ansible/roles/gateway-runner/README.md). It prints
+#      the public key; the private key stays there.
+# It makes:
 #   2. /etc/arcforge/secrets/tofu/state-passphrase  OpenTofu state encryption,
 #      with a SOPS copy at secrets/tofu/state-passphrase.sops.yaml
 #   3. secrets/openbao/seal-key.sops.yaml            the 32-byte static seal key,
@@ -47,14 +49,8 @@ elif [ ! -f "$REPO/$SEAL_SOPS" ] && [ -f "$SEAL_MARKER" ]; then
   die "seal key $(cat "$SEAL_MARKER") was made here but $SEAL_SOPS is not on main; merge its pull request (or, if it was never pushed, remove $SEAL_MARKER on purpose) before running again"
 fi
 
-# 1. The gateway's SOPS key.
-if [ ! -f "$SOPS_AGE_KEY_FILE" ]; then
-  install -d -m 0700 "$(dirname "$SOPS_AGE_KEY_FILE")"
-  age-keygen -o "$SOPS_AGE_KEY_FILE" 2>/dev/null
-  chmod 0600 "$SOPS_AGE_KEY_FILE"
-  say "made $SOPS_AGE_KEY_FILE"
-fi
-say "platform recipient (public): $(age-keygen -y "$SOPS_AGE_KEY_FILE")"
+# 1. The gateway's SOPS key: reuse it, never make it (lib.sh).
+need_gateway_key
 need_recipients
 need_tools age-plugin-yubikey # sops needs it to encrypt to age1yubikey1 recipients
 

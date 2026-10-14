@@ -75,7 +75,7 @@ The role makes the directories and never writes a value.
 | `github-app.pem` | The App's private key | same | same |
 | `plan/<stack>.env` | Read-only keys for one stack's plan | `platform-tofu plan` | The stack's README |
 | `apply/<stack>.env` | Write keys for one stack | `platform-tofu apply` and `tofu`, root shell only | The stack's README |
-| `/etc/arcforge/secrets/sops/platform.agekey` (outside this directory) | The gateway's SOPS key; decrypts the state passphrases | `platform-tofu` | `scripts/openbao/gateway-bootstrap.sh` |
+| `/etc/arcforge/secrets/sops/platform.agekey` (outside this directory) | The gateway's SOPS key; decrypts the state passphrases | `platform-tofu`, `scripts/openbao/` | By hand, once (below) |
 
 Allowed names in an `.env` file: `CLOUDFLARE_API_TOKEN`, `AWS_ACCESS_KEY_ID`,
 `AWS_SECRET_ACCESS_KEY`, `GITHUB_TOKEN`, `GITHUB_OWNER`, `TF_VAR_*`, and
@@ -136,8 +136,26 @@ ansible-playbook playbooks/gateway-runner.yml --diff
 ```
 
 The runner starts only when the App key is on the host. Plans also need the
-gateway's SOPS key from `scripts/openbao/gateway-bootstrap.sh`. Every run on the live host gets a
+gateway's SOPS key (below). Every run on the live host gets a
 deploy record issue (docs/tracking.md).
+
+## The gateway's SOPS key
+
+Make it once, after the first role run, with the role's `age-keygen`. Print
+only its public recipient, for `.sops.yaml`:
+
+```bash
+umask 077
+install -d -o root -g root -m 0700 /etc/arcforge/secrets/sops
+/opt/platform-tools/bin/age-keygen -o /etc/arcforge/secrets/sops/platform.agekey 2>/dev/null
+/opt/platform-tools/bin/age-keygen -y /etc/arcforge/secrets/sops/platform.agekey
+```
+
+Nothing else makes it. `scripts/openbao/gateway-bootstrap.sh` reuses it and
+stops if it is missing or not root-owned `0600` in a `0700` folder
+(`scripts/openbao/test-gateway-key.sh`). A new key would leave every file
+encrypted to the old one unreadable here, so replacing it is a rotation: add
+the new recipient, `sops updatekeys` every file, then remove the old one.
 
 ## Way back
 

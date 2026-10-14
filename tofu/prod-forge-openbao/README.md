@@ -55,7 +55,7 @@ and `.sops.yaml` holds the same recipients in place of its placeholders.
 
 | # | Who | What |
 |---|---|---|
-| 1 | Agent | `scripts/openbao/gateway-bootstrap.sh`: makes the gateway's SOPS key, the state passphrase, the seal key (encrypted only), the gateway's client certificate and the R2 SOPS file, then opens a pull request with the SOPS files |
+| 1 | Agent | `scripts/openbao/gateway-bootstrap.sh`: reuses the gateway's SOPS key (made once by hand, gateway-runner README), makes the state passphrase, the seal key (encrypted only), the gateway's client certificate and the R2 SOPS file, then opens a pull request with the SOPS files |
 | 2 | **Samuel** | Merge that pull request |
 | 3 | Agent | This stack: `init`, `plan`, `apply` (above) |
 | 4 | Agent | `cd ansible && ansible-playbook playbooks/openbao.yml` |

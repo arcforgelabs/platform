@@ -26,6 +26,27 @@ need_tools() {
   for t in "$@"; do command -v "$t" >/dev/null || die "missing tool: $t (pinned in versions.yaml once GitOps 1 lands)"; done
 }
 
+# The gateway's SOPS key is made once, by hand, with the gateway-runner
+# role's age-keygen (ansible/roles/gateway-runner/README.md, "The gateway's
+# SOPS key"). Scripts here reuse it and never make a new one: a second key
+# would leave every file encrypted to the first one unreadable on this host.
+# Stop unless it is a regular file, root-owned 0600, in a root-owned 0700
+# folder. Then print its public recipient only.
+GATEWAY_KEY_OWNER="${GATEWAY_KEY_OWNER:-0}"
+need_gateway_key() {
+  local key="$SOPS_AGE_KEY_FILE" dir
+  dir="$(dirname "$key")"
+  if [ -L "$key" ] || [ ! -f "$key" ]; then
+    die "no gateway SOPS key at $key; make it once as ansible/roles/gateway-runner/README.md says (this script never makes one)"
+  fi
+  if [ -L "$dir" ] || [ "$(stat -c '%u %a' "$dir")" != "$GATEWAY_KEY_OWNER 700" ]; then
+    die "$dir must be a root-owned 0700 folder"
+  fi
+  [ "$(stat -c '%u %a' "$key")" = "$GATEWAY_KEY_OWNER 600" ] ||
+    die "$key must be root-owned 0600"
+  say "platform recipient (public): $(age-keygen -y "$key")"
+}
+
 # The four people recipients: three YubiKeys and the paper key, one public
 # age recipient per file in secrets/age-recipients/ (see its README.md).
 RECIPIENT_FILES=(yubikey-keychain yubikey-safe yubikey-offsite paper)
