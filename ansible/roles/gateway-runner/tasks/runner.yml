@@ -99,8 +99,8 @@
 
 # The OpenTofu state passphrases, encrypted, one file per stack. platform-tofu
 # decrypts only the planned stack's file, at job time, with the gateway's
-# SOPS key (/etc/arcforge/secrets/sops/platform.agekey, made by
-# scripts/openbao/gateway-bootstrap.sh; this role never makes or reads it).
+# SOPS key (/etc/arcforge/secrets/sops/platform.agekey, made by hand once,
+# see the README; this role never makes or reads it).
 # They exist after the state key step (tofu/bootstrap/README.md).
 - name: Make the state key directory
   ansible.builtin.file:

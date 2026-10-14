@@ -32,7 +32,7 @@
 #       allowlist below. GITHUB_APP_PERMISSIONS=administration=read (for
 #       example) mints a GitHub App token for the job instead of storing one.
 # The gateway's SOPS key, /etc/arcforge/secrets/sops/platform.agekey (made by
-# scripts/openbao/gateway-bootstrap.sh), decrypts
+# hand once, gateway-runner README), decrypts
 # /etc/arcforge/platform/tofu-state/<stack>.sops.yaml.
 #
 # Before it runs anything as root, it checks that every directory on PATH,
