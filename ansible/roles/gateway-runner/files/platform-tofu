@@ -5,7 +5,8 @@
 #   platform-tofu plan  tofu/<stack>          root, from any checkout
 #   platform-tofu apply tofu/<stack>          root, from a copy of merged main
 #   platform-tofu tofu  tofu/<stack> <args>   root: any tofu command, write keys
-#   platform-tofu new-state-key tofu/<stack>  root: print a new encrypted
+#   platform-tofu new-state-key [--allow-missing-paper] tofu/<stack>
+#                                             root: print a new encrypted
 #                                             secrets/tofu-state/<stack>.sops.yaml
 #
 # plan treats the checkout as untrusted: a pull request can change any file,
@@ -53,7 +54,7 @@ LOCK_DIR=/run/platform-tofu
 ALLOWED='^(CLOUDFLARE_API_TOKEN|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|GITHUB_OWNER|TF_VAR_[a-z0-9_]+)$'
 
 die() { echo "platform-tofu: $*" >&2; exit 1; }
-usage() { sed -n '2,10p' "$0" >&2; exit 2; }
+usage() { sed -n '2,11p' "$0" >&2; exit 2; }
 
 [ "$(id -u)" = 0 ] || die "run as root"
 
@@ -230,15 +231,51 @@ raw() {
 # A new random state passphrase, encrypted to the recipients in the
 # checkout's .sops.yaml. The plain value exists only in a 0600 file on /run
 # for the second it takes to encrypt it.
+#
+# Every recipient must be real. --allow-missing-paper tolerates one gap: the
+# paper key's placeholder, REPLACE_ME_paper, while the paper key does not
+# exist yet. The file is then encrypted without it, and Security 11
+# (platform#12) adds it later with `sops updatekeys`. Any other placeholder
+# still stops this. The OpenBao scripts keep their own check for all four
+# people recipients (scripts/openbao/lib.sh).
 new_state_key() {
+  local name config placeholders allow_missing_paper=false
+  if [ "${1:-}" = --allow-missing-paper ]; then
+    allow_missing_paper=true
+    shift
+  fi
   [ $# -eq 1 ] || usage
-  local name config
   name="$(stack_name "$1")"
   $from_runner && die "the runner may only plan"
   config="$(pwd -P)/.sops.yaml"
   [ -f "$config" ] || die "run from the root of a platform checkout"
   trusted "$config"
-  ! grep -q 'REPLACE_ME_' "$config" || die ".sops.yaml still has placeholder recipients"
+  # Placeholders in the rules only; comment lines may name them.
+  placeholders="$(grep -v '^[[:space:]]*#' "$config" | grep -o 'REPLACE_ME_[A-Za-z0-9_]*' | sort -u | tr '\n' ' ')" || true
+  if [ -n "$placeholders" ]; then
+    if ! $allow_missing_paper || [ "$placeholders" != "REPLACE_ME_paper " ]; then
+      die ".sops.yaml still has placeholder recipients: ${placeholders% }"
+    fi
+    cat >&2 <<'WARN'
+platform-tofu: ************************************************************
+platform-tofu: WARNING: --allow-missing-paper. .sops.yaml has no paper
+platform-tofu: recipient yet (REPLACE_ME_paper). This state key is encrypted
+platform-tofu: WITHOUT the paper key. Add it in Security 11 (platform#12):
+platform-tofu: replace the placeholder, then run `sops updatekeys` on every
+platform-tofu: file in secrets/tofu-state/.
+platform-tofu: ************************************************************
+WARN
+    # The same rules without the paper placeholder, and without the comma
+    # before it when it ends a list.
+    awk '
+      /^[[:space:]]*REPLACE_ME_paper,?[[:space:]]*$/ { if (prev != "" && $0 !~ /,[[:space:]]*$/) sub(/,[[:space:]]*$/, "", prev); next }
+      { if (have) print prev; prev = $0; have = 1 }
+      END { if (have) print prev }
+    ' "$config" >"$tmp/sops.yaml"
+    ! grep -v '^[[:space:]]*#' "$tmp/sops.yaml" | grep -q 'REPLACE_ME_' ||
+      die "could not remove the paper placeholder from .sops.yaml"
+    config="$tmp/sops.yaml"
+  fi
   printf 'passphrase: %s\n' "$(openssl rand -hex 32)" >"$tmp/state.yaml"
   (cd / && sops --config "$config" encrypt \
     --filename-override "secrets/tofu-state/$name.sops.yaml" "$tmp/state.yaml")
