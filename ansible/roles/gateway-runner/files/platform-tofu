@@ -24,7 +24,9 @@
 #   plan/<stack>.env, apply/<stack>.env   KEY=value lines, names in the
 #       allowlist below. GITHUB_APP_PERMISSIONS=administration=read (for
 #       example) mints a GitHub App token for the job instead of storing one.
-#   age-identity.txt   decrypts /etc/arcforge/platform/tofu-state/<stack>.sops.yaml
+# The gateway's SOPS key, /etc/arcforge/secrets/sops/platform.agekey (made by
+# scripts/openbao/gateway-bootstrap.sh), decrypts
+# /etc/arcforge/platform/tofu-state/<stack>.sops.yaml.
 #
 # Before it runs anything as root, it checks that every directory on PATH,
 # and every tool it calls, is root-owned and not writable by anyone else.
@@ -33,6 +35,7 @@ umask 077
 export PATH=/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 SECRETS=/etc/arcforge/secrets/platform
+SOPS_KEY=/etc/arcforge/secrets/sops/platform.agekey
 CONFIG=/etc/arcforge/platform
 LIBEXEC=/usr/local/libexec/platform-runner
 RUNNER_USER=platform-runner
@@ -78,12 +81,12 @@ from_runner=false
 tmp="$(mktemp -d /run/platform-tofu.XXXXXX)"
 trap 'rm -rf "$tmp"' EXIT
 
-# One stack's state passphrase, decrypted with this host's age identity.
+# One stack's state passphrase, decrypted with the gateway's SOPS key.
 # Each stack has its own file, so a plan gets only its own stack's key.
 state_passphrase() { # <stack name> <out file>
   local file="$CONFIG/tofu-state/$1.sops.yaml"
   [ -f "$file" ] || die "no $file; see tofu/bootstrap/README.md, state keys"
-  (cd / && SOPS_AGE_KEY_FILE="$SECRETS/age-identity.txt" \
+  (cd / && SOPS_AGE_KEY_FILE="$SOPS_KEY" \
     sops decrypt --extract '["passphrase"]' "$file") >"$2"
 }
 
@@ -208,7 +211,7 @@ new_state_key() {
   config="$(pwd -P)/.sops.yaml"
   [ -f "$config" ] || die "run from the root of a platform checkout"
   trusted "$config"
-  ! grep -q 'REPLACE_WITH_' "$config" || die ".sops.yaml still has placeholder recipients"
+  ! grep -q 'REPLACE_ME_' "$config" || die ".sops.yaml still has placeholder recipients"
   printf 'passphrase: %s\n' "$(openssl rand -hex 32)" >"$tmp/state.yaml"
   (cd / && sops --config "$config" encrypt \
     --filename-override "secrets/tofu-state/$name.sops.yaml" "$tmp/state.yaml")

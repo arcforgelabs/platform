@@ -15,7 +15,6 @@ add the apply on merge and the drift jobs.
 | `platform-runner-prepare`, `platform-github-token`, `platform-tofu-sandbox` | `/usr/local/libexec/platform-runner/` | root |
 | `platform-tofu` | `/usr/local/sbin/` | root |
 | Sudo rule: `platform-runner` may run `platform-tofu plan tofu/*` and nothing else | `/etc/sudoers.d/platform-runner` | root |
-| The host's age identity, made on the host if it is missing | `/etc/arcforge/secrets/platform/age-identity.txt` (`0600`); public recipient in `/etc/arcforge/platform/age-recipient.txt` | root |
 | One encrypted state passphrase per stack, from `secrets/tofu-state/<stack>.sops.yaml` | `/etc/arcforge/platform/tofu-state/` (`0700`) | root |
 | The addresses no job or plan may reach (`platform_ip_deny`) | `/etc/arcforge/platform/ip-deny` | root |
 
@@ -65,7 +64,7 @@ The role makes the directories and never writes a value.
 | `github-app.pem` | The App's private key | same | same |
 | `plan/<stack>.env` | Read-only keys for one stack's plan | `platform-tofu plan` | The stack's README |
 | `apply/<stack>.env` | Write keys for one stack | `platform-tofu apply` and `tofu`, root shell only | The stack's README |
-| `age-identity.txt` | This host's age key | `platform-tofu` | This role |
+| `/etc/arcforge/secrets/sops/platform.agekey` (outside this directory) | The gateway's SOPS key; decrypts the state passphrases | `platform-tofu` | `scripts/openbao/gateway-bootstrap.sh` |
 
 Allowed names in an `.env` file: `CLOUDFLARE_API_TOKEN`, `AWS_ACCESS_KEY_ID`,
 `AWS_SECRET_ACCESS_KEY`, `GITHUB_TOKEN`, `GITHUB_OWNER`, `TF_VAR_*`, and
@@ -108,16 +107,16 @@ credential, so the local copy must not outlive step 2.
 
 ## Run it
 
-From a checkout of merged `main`, in `ansible/`:
+On prod-forge-gateway, as root, from a copy of merged `main`, in `ansible/`
+(the inventory runs the gateway with `ansible_connection: local`):
 
 ```bash
 ansible-playbook playbooks/gateway-runner.yml --check --diff
 ansible-playbook playbooks/gateway-runner.yml --diff
 ```
 
-The first run prints the host's age recipient. Put it in
-`secrets/host-recipients/prod-forge-gateway.txt` by pull request. The runner
-starts only when the App key is on the host. Every run on the live host gets a
+The runner starts only when the App key is on the host. Plans also need the
+gateway's SOPS key from `scripts/openbao/gateway-bootstrap.sh`. Every run on the live host gets a
 deploy record issue (docs/tracking.md).
 
 ## Way back
@@ -130,5 +129,4 @@ userdel platform-runner
 ```
 
 Then remove the runner from the repo's Actions settings, and revoke the App
-key in GitHub. Keep `/etc/arcforge/secrets/platform/age-identity.txt` until
-every SOPS file is re-encrypted without this host's recipient.
+key in GitHub.

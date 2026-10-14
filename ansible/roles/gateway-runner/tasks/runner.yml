@@ -97,40 +97,10 @@
     group: root
     mode: "0644"
 
-# The gateway's own age key. It is made here and never leaves the host. Its
-# public recipient goes to secrets/host-recipients/ by pull request, so that
-# SOPS files such as secrets/tofu-state.sops.yaml can be decrypted here.
-- name: Make the gateway's age identity
-  ansible.builtin.shell:
-    cmd: umask 077 && {{ platform_tools_dir }}/bin/age-keygen -o {{ platform_secrets_dir }}/age-identity.txt 2>/dev/null
-    creates: "{{ platform_secrets_dir }}/age-identity.txt"
-  when: not ansible_check_mode
-
-- name: Read the gateway's age recipient
-  ansible.builtin.command:
-    cmd: "{{ platform_tools_dir }}/bin/age-keygen -y {{ platform_secrets_dir }}/age-identity.txt"
-  register: platform_age_recipient
-  changed_when: false
-  when: not ansible_check_mode
-
-- name: Write the gateway's age recipient (public)
-  ansible.builtin.copy:
-    content: |
-      # prod-forge-gateway, made by the gateway-runner role. Public recipient only.
-      {{ platform_age_recipient.stdout }}
-    dest: "{{ platform_config_dir }}/age-recipient.txt"
-    owner: root
-    group: root
-    mode: "0644"
-  when: not ansible_check_mode
-
-- name: Show the recipient for secrets/host-recipients/prod-forge-gateway.txt
-  ansible.builtin.debug:
-    msg: "{{ platform_age_recipient.stdout }}"
-  when: not ansible_check_mode
-
 # The OpenTofu state passphrases, encrypted, one file per stack. platform-tofu
-# decrypts only the planned stack's file, at job time, with the identity above.
+# decrypts only the planned stack's file, at job time, with the gateway's
+# SOPS key (/etc/arcforge/secrets/sops/platform.agekey, made by
+# scripts/openbao/gateway-bootstrap.sh; this role never makes or reads it).
 # They exist after the state key step (tofu/bootstrap/README.md).
 - name: Make the state key directory
   ansible.builtin.file:
