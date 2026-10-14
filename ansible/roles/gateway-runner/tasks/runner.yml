@@ -120,9 +120,28 @@
   with_fileglob:
     - "{{ platform_repo_root }}/secrets/tofu-state/*.sops.yaml"
 
+# The fixed list plus every address this host has, IPv4 and IPv6, from facts:
+# its public addresses and the Docker, WireGuard and tailnet interfaces.
+- name: Add this host's own addresses to the deny list
+  ansible.builtin.set_fact:
+    platform_ip_deny_all: >-
+      {{ (platform_ip_deny
+          + (ansible_facts.all_ipv4_addresses | map('regex_replace', '$', '/32') | list)
+          + (ansible_facts.all_ipv6_addresses | reject('match', '^fe80:') | map('regex_replace', '$', '/128') | list))
+         | unique }}
+
+- name: Make the root-only lock directory, now and at each boot
+  ansible.builtin.copy:
+    content: "d /run/platform-tofu 0700 root root -\n"
+    dest: /etc/tmpfiles.d/platform-tofu.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Create tmpfiles
+
 - name: Write the addresses that plans may not reach
   ansible.builtin.copy:
-    content: "{{ platform_ip_deny | join(' ') }}\n"
+    content: "{{ platform_ip_deny_all | join(' ') }}\n"
     dest: "{{ platform_config_dir }}/ip-deny"
     owner: root
     group: root

@@ -10,12 +10,19 @@
 #
 # plan treats the checkout as untrusted: a pull request can change any file,
 # and `tofu plan` runs provider code from it. So OpenTofu runs in a throwaway
-# systemd unit as a dynamic user that owns nothing on this host. The unit sees
-# the checkout read-only, cannot see /etc/arcforge, and gets two systemd
-# credentials: the stack's read-only keys (plan/<stack>.env) and that
-# stack's own state passphrase. No write key, and no other stack's
-# passphrase, reaches a pull request. The unit cannot connect to loopback,
-# private networks or this host's own address.
+# systemd unit as a dynamic user that owns nothing on this host. Root never
+# reads the checkout: the runner user packs it with tar, and the unit unpacks
+# that stream from stdin. The unit cannot see /etc/arcforge, may open only
+# IPv4 and IPv6 sockets, cannot connect to loopback, private networks or this
+# host's own addresses, and gets two systemd credentials: the stack's
+# read-only keys (plan/<stack>.env) and that stack's own state passphrase. A
+# plan never gets a write key.
+#
+# Limit (an open issue): which stack is planned is the caller's choice. A
+# branch can edit .github/workflows/plan.yml to plan any stack that has
+# plan keys here, and so read that stack's state and use its read-only keys.
+# Per-stack keys stop one plan from reading another stack's state; they do not
+# stop a branch from choosing the stack.
 #
 # apply and tofu use the stack's write keys (apply/<stack>.env). They run only
 # as root from a root shell; the runner's sudo rule allows `plan` alone.
@@ -40,6 +47,9 @@ CONFIG=/etc/arcforge/platform
 LIBEXEC=/usr/local/libexec/platform-runner
 RUNNER_USER=platform-runner
 RUNNER_WORK=/var/lib/platform-runner/runner/_work
+# Root-only (0700, made by tmpfiles.d): no job can pre-create a lock or plant
+# a link that root then writes through.
+LOCK_DIR=/run/platform-tofu
 ALLOWED='^(CLOUDFLARE_API_TOKEN|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|GITHUB_OWNER|TF_VAR_[a-z0-9_]+)$'
 
 die() { echo "platform-tofu: $*" >&2; exit 1; }
@@ -116,6 +126,13 @@ stack_name() { # tofu/<a>[/<b>] -> <a>[-<b>]
   echo "${name//\//-}"
 }
 
+# Write the checkout as a tar stream to stdout, without .git.
+pack() { # <dir>
+  local who=()
+  $from_runner && who=(setpriv "--reuid=$RUNNER_USER" "--regid=$RUNNER_USER" --clear-groups --)
+  "${who[@]}" tar -C "$1" --exclude=./.git -cf - .
+}
+
 plan() {
   [ $# -eq 1 ] || usage
   local stack="$1" name src unit
@@ -124,16 +141,17 @@ plan() {
   if $from_runner; then
     case "$src/" in "$RUNNER_WORK"/*) ;; *) die "the runner may plan only inside $RUNNER_WORK" ;; esac
   fi
-  [[ "$src" =~ ^/[A-Za-z0-9._/-]+$ ]] || die "the checkout path has characters systemd cannot bind: $src"
   state_passphrase "$name" "$tmp/state-passphrase"
   credentials plan "$name" "$tmp/provider.env"
   unit="platform-plan-$name-$(date +%s)-$$"
   trap 'systemctl stop "$unit" 2>/dev/null || true; rm -rf "$tmp"' EXIT
-  systemd-run --quiet --wait --pipe --collect --service-type=exec \
+  # No path goes to systemd, so nothing can change between a check and a
+  # bind. From the runner, tar runs as the runner user and reads only what
+  # that user can read; root never opens a file in the checkout.
+  pack "$src" | systemd-run --quiet --wait --pipe --collect --service-type=exec \
     --unit="$unit" \
     -p DynamicUser=yes \
     -p RuntimeDirectory="$unit" \
-    -p BindReadOnlyPaths="$src:/src" \
     -p LoadCredential="provider:$tmp/provider.env" \
     -p LoadCredential="state-passphrase:$tmp/state-passphrase" \
     -p InaccessiblePaths=/etc/arcforge \
@@ -145,6 +163,7 @@ plan() {
     -p ProtectControlGroups=yes -p ProtectClock=yes -p ProtectHostname=yes \
     -p RestrictNamespaces=yes -p LockPersonality=yes -p RestrictRealtime=yes \
     -p SystemCallArchitectures=native \
+    -p RestrictAddressFamilies="AF_INET AF_INET6" \
     -p IPAddressAllow=127.0.0.53/32 \
     -p IPAddressDeny="$(<"$CONFIG/ip-deny")" \
     -p MemoryMax=1G -p CPUWeight=50 -p TasksMax=256 -p RuntimeMaxSec=1200 \
@@ -169,8 +188,16 @@ load_write_env() { # <stack name>
 }
 
 lock() { # one OpenTofu run per stack on this host
-  exec 9>"/run/lock/platform-tofu-$1.lock"
-  flock -n 9 || die "another run on this stack holds /run/lock/platform-tofu-$1.lock"
+  local owner mode
+  if [ -L "$LOCK_DIR" ] || [ ! -d "$LOCK_DIR" ]; then
+    die "$LOCK_DIR is missing or not a directory (tmpfiles.d makes it)"
+  fi
+  read -r owner mode < <(stat -c '%u %a' -- "$LOCK_DIR")
+  if [ "$owner" != 0 ] || [ "$mode" != 700 ]; then
+    die "$LOCK_DIR must be root:root 0700, not $owner $mode"
+  fi
+  exec 9>"$LOCK_DIR/$1.lock"
+  flock -n 9 || die "another run on this stack holds $LOCK_DIR/$1.lock"
 }
 
 apply() {

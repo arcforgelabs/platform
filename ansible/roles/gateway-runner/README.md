@@ -16,7 +16,8 @@ add the apply on merge and the drift jobs.
 | `platform-tofu` | `/usr/local/sbin/` | root |
 | Sudo rule: `platform-runner` may run `platform-tofu plan tofu/*` and nothing else | `/etc/sudoers.d/platform-runner` | root |
 | One encrypted state passphrase per stack, from `secrets/tofu-state/<stack>.sops.yaml` | `/etc/arcforge/platform/tofu-state/` (`0700`) | root |
-| The addresses no job or plan may reach (`platform_ip_deny`) | `/etc/arcforge/platform/ip-deny` | root |
+| The addresses no job or plan may reach (`platform_ip_deny` plus every address of the host, from facts) | `/etc/arcforge/platform/ip-deny` | root |
+| Lock directory for applies, `root:root 0700` | `/run/platform-tofu`, from `/etc/tmpfiles.d/platform-tofu.conf` | root |
 
 uid 1990 is fixed because uid 999 is taken twice on this host (audit T18 in
 infrastructure `servers/prod-forge-gateway/docs/host-audit-2026-10-14.md`).
@@ -37,17 +38,27 @@ The role stops if another account holds 1990.
 3. The runner user holds no credential. A plan step runs
    `sudo platform-tofu plan tofu/<stack>`. `platform-tofu` reads the stack's
    read-only keys and decrypts the state passphrase as root, then starts
-   OpenTofu in a throwaway systemd unit as a dynamic user that sees the
-   checkout read-only, cannot see `/etc/arcforge`, and gets the two values as
-   systemd credentials. The values exist only while that unit runs. A plan
-   gets only its own stack's passphrase and keys.
+   OpenTofu in a throwaway systemd unit as a dynamic user. Root never reads
+   the checkout: the runner user packs it with `tar`, and the unit unpacks it
+   from stdin, so no path is checked and then bound. The unit cannot see
+   `/etc/arcforge` and gets the two values as systemd credentials, which
+   exist only while it runs. A plan gets only its own stack's passphrase and
+   keys. **Limit (open issue):** a branch can edit the workflow and so choose
+   which stack it plans.
 4. Before it runs anything as root, `platform-tofu` checks that each
    directory on its `PATH`, each tool it calls and every directory above
    them is root-owned and closed to others, and runs `sops` from `/`.
 5. Neither the runner unit nor a plan unit can connect to loopback (except
    the DNS stub `127.0.0.53`), link-local, private, Docker, WireGuard or
-   tailnet addresses, or the gateway's public address. Internet egress stays
-   open: GitHub, the registry and provider APIs have no fixed address list.
+   tailnet addresses, or any address of the gateway, IPv4 or IPv6. Internet
+   egress stays open: GitHub, the registry and provider APIs have no fixed
+   address list. A plan unit may open IPv4 and IPv6 sockets only. The runner
+   unit also keeps Unix sockets, because `sudo platform-tofu` inside it must
+   reach systemd; the Tailscale, Docker, containerd and per-user sockets are
+   hidden from it.
+6. `apply` and `tofu` lock each stack in `/run/platform-tofu/` (`root:root
+   0700`, from tmpfiles.d) and refuse to run if that directory is anything
+   else.
 
 The runner is registered on the repo, so no other repo can send it a job.
 `platform-gateway` is its own label; the field runner on this host uses
@@ -73,12 +84,21 @@ token from the App for that run instead of storing one.
 
 ## Tests
 
-`tests/symlink-attack.sh` runs, in a throwaway container, the attack from the
-security review: a job swaps `runner/` (or a directory inside it) for a
-symlink to `/opt/platform-tools/bin`, hoping root follows it and gives the
-tools to the runner user. It checks that each attempt fails and that
-`platform-tofu` refuses a tools path another user can write. The **Role
-tests** workflow runs it on each pull request that changes this role.
+`tests/symlink-attack.sh` runs the attacks from the security reviews in a
+throwaway container, and checks that each one fails:
+
+- a job swaps `runner/` (or a directory inside it) for a symlink to
+  `/opt/platform-tools/bin`, hoping root follows it and gives the tools to the
+  runner user;
+- `platform-tofu` runs with a tools path another user can write;
+- the runner user asks sudo for anything but `platform-tofu plan tofu/<stack>`;
+- a plan tries to make root read the checkout (a symlink to a root-only file,
+  a directory only root could read) or to race a path check (no path is
+  bound at all now);
+- a job pre-creates an apply lock or plants a link in `/run/lock`.
+
+The **Role tests** workflow runs it on every pull request as the required
+check `role-test`.
 
 ```bash
 docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" ubuntu:24.04 /role/tests/symlink-attack.sh

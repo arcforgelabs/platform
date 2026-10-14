@@ -54,7 +54,14 @@ InaccessiblePaths=-/run/docker.sock -/var/run/docker.sock -/run/containerd
 # the systemd-resolved stub is allowed, for DNS. Internet egress (GitHub, the
 # OpenTofu registry, provider APIs) has no fixed address list.
 IPAddressAllow=127.0.0.53/32
-IPAddressDeny={{ platform_ip_deny | join(' ') }}
+IPAddressDeny={{ platform_ip_deny_all | join(' ') }}
+
+# IPv4, IPv6 and Unix sockets only. Unix stays because `sudo platform-tofu`
+# runs inside this unit and must reach systemd to start the plan unit; the
+# plan unit itself gets IPv4 and IPv6 only. World-open sockets that a job has
+# no use for are hidden.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+InaccessiblePaths=-/run/tailscale -/var/run/tailscale -/run/user -/run/containerd -/var/lib/tailscale
 
 [Install]
 WantedBy=multi-user.target

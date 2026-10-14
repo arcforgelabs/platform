@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Inside the throwaway unit that platform-tofu starts for a plan. Runs as a
-# dynamic user. /src is the checkout, read-only. The credentials are in
+# dynamic user. stdin is the checkout as a tar stream. The credentials are in
 # $CREDENTIALS_DIRECTORY; the only writable place is $RUNTIME_DIRECTORY,
 # which systemd deletes when the unit ends.
 #
@@ -11,7 +11,7 @@ export PATH=/opt/platform-tools/bin:/usr/bin:/bin
 stack="$1"
 work="$RUNTIME_DIRECTORY/src"
 mkdir -p "$work"
-tar -C /src --exclude=./.git -cf - . | tar -C "$work" -xf - --no-same-owner --no-same-permissions
+tar -C "$work" -xf - --no-same-owner --no-same-permissions
 
 export HOME="$RUNTIME_DIRECTORY" TF_IN_AUTOMATION=1 TF_INPUT=0
 while IFS='=' read -r key value; do

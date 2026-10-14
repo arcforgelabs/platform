@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # pass and fail always succeed, so A && pass || fail is safe here.
 # shellcheck disable=SC2015
-# Attack test for platform-runner-prepare and platform-tofu (security review
-# of platform#53, finding 1). Run it as root in a throwaway container, never
-# on a real host:
+# Attack tests for platform-runner-prepare and platform-tofu (security
+# reviews of platform#53). Run it as root in a throwaway container, never on a
+# real host:
 #
 #   docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" ubuntu:24.04 /role/tests/symlink-attack.sh
 #
 # The attack: a job (as platform-runner) puts a symlink where root makes the
 # next runner copy, so that root follows it and gives /opt/platform-tools/bin
 # to platform-runner. A fake sops there would then run as root through
-# `sudo platform-tofu`. Each step below must fail for the attacker.
+# `sudo platform-tofu`. Then: the sudo rule, the plan path (root must never
+# read the checkout, and nothing is bound by path), and the apply lock
+# directory. Each step below must fail for the attacker.
 set -uo pipefail
 
 [ -f /.dockerenv ] || { echo "run this only in a throwaway container" >&2; exit 2; }
@@ -23,13 +25,16 @@ owner_mode() { stat -c '%u %a' "$1"; }
 if ! command -v python3 >/dev/null; then
   apt-get update -qq >/dev/null && apt-get install -y -qq python3 openssl >/dev/null
 fi
+if ! command -v sudo >/dev/null; then
+  apt-get install -y -qq sudo >/dev/null 2>&1 || { apt-get update -qq >/dev/null && apt-get install -y -qq sudo >/dev/null; }
+fi
 
 # The layout the role makes, without the network parts.
 groupadd -g 1990 platform-runner && useradd -u 1990 -g 1990 -d /var/lib/platform-runner -M -s /usr/sbin/nologin platform-runner
 install -d -o root -g root -m 0755 /var/lib/platform-runner /opt/platform-tools/bin /opt/platform-runner/actions-runner-test/bin \
   /usr/local/libexec/platform-runner /etc/arcforge/platform
 install -d -o root -g root -m 0700 /etc/arcforge/secrets/platform
-printf '#!/bin/sh\ntouch /tmp/fake-sops-ran-as-root\n' >/tmp/fake-sops
+printf '#!/bin/sh\ntouch /tmp/fake-sops-ran-as-root\necho test-passphrase-0123456789abcdef0123456789\n' >/tmp/fake-sops
 install -o root -g root -m 0755 /tmp/fake-sops /opt/platform-tools/bin/sops
 printf '#!/bin/sh\n' >/opt/platform-runner/actions-runner-test/run.sh
 touch /opt/platform-runner/actions-runner-test/bin/Runner.Listener
@@ -95,6 +100,63 @@ chown root /opt/platform-tools/bin
 chmod 0775 /opt/platform-tools/bin
 out="$(cd /tmp && platform-tofu plan tofu/bootstrap 2>&1)"
 echo "$out" | grep -q 'not root-owned' && pass "group-writable tools path refused too" || fail "group-writable: $out"
+
+chmod 0755 /opt/platform-tools/bin
+
+# The rest of the plan path, with systemd-run replaced by a recorder (root-owned,
+# so platform-tofu's own PATH check accepts it).
+install -d -o root -g root -m 0700 /run/platform-tofu /etc/arcforge/secrets/platform/plan /etc/arcforge/secrets/platform/apply /etc/arcforge/platform/tofu-state
+printf 'AWS_ACCESS_KEY_ID=plan-id\n' >/etc/arcforge/secrets/platform/plan/bootstrap.env
+printf 'AWS_ACCESS_KEY_ID=apply-id\n' >/etc/arcforge/secrets/platform/apply/bootstrap.env
+echo 'passphrase: ENC[test]' >/etc/arcforge/platform/tofu-state/bootstrap.sops.yaml
+echo 'localhost 172.105.161.15/32' >/etc/arcforge/platform/ip-deny
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" >/tmp/sdrun.args\ncat >/tmp/sdrun.tar\n' >/tmp/fake-systemd-run
+install -o root -g root -m 0755 /tmp/fake-systemd-run /usr/local/bin/systemd-run
+sed -e 's/{{ ansible_managed }}/test/' -e 's/{{ platform_runner_user }}/platform-runner/g' /role/templates/sudoers.j2 >/etc/sudoers.d/platform-runner
+chmod 0440 /etc/sudoers.d/platform-runner
+visudo -cf /etc/sudoers.d/platform-runner >/dev/null && pass "sudo rule parses" || fail "sudo rule does not parse"
+prepare  # a fresh runner copy for the next job, as before each start
+co=/var/lib/platform-runner/runner/_work/platform/platform
+as_runner sh -c "mkdir -p $co/tofu/bootstrap $co/tofu/hidden && echo 'terraform {}' >$co/tofu/bootstrap/main.tf && echo ONLY-THE-RUNNER-OWNER-MAY-READ >$co/tofu/hidden/marker && chmod 0 $co/tofu/hidden && ln -s /etc/arcforge/secrets/platform/plan/bootstrap.env $co/tofu/bootstrap/leak && ln -s /etc/arcforge/secrets/platform $co/tofu/leakdir"
+runner_sudo() { (cd "$co" && as_runner env HOME=/var/lib/platform-runner/runner sudo -n "$@"); }
+
+echo "== 6. The sudo rule: plan tofu/<stack> only"
+runner_sudo platform-tofu apply tofu/bootstrap >/dev/null 2>&1 && fail "sudo allowed apply" || pass "sudo refuses apply"
+runner_sudo platform-tofu tofu tofu/bootstrap version >/dev/null 2>&1 && fail "sudo allowed tofu" || pass "sudo refuses tofu"
+runner_sudo platform-tofu plan /etc >/dev/null 2>&1 && fail "sudo allowed plan /etc" || pass "sudo refuses a plan outside tofu/"
+runner_sudo /bin/sh -c id >/dev/null 2>&1 && fail "sudo allowed a shell" || pass "sudo refuses a shell"
+rm -f /tmp/sdrun.args
+runner_sudo platform-tofu plan tofu/bootstrap apply >/dev/null 2>&1 && fail "plan with an extra argument ran" || pass "platform-tofu refuses an extra argument after plan"
+[ ! -e /tmp/sdrun.args ] && pass "no plan unit was started for it" || fail "a plan unit started for an extra argument"
+
+echo "== 7. The plan path: root never reads the checkout, nothing is bound by path"
+rm -f /tmp/sdrun.args /tmp/sdrun.tar
+runner_sudo platform-tofu plan tofu/bootstrap >/tmp/plan.out 2>&1 || true
+if [ -s /tmp/sdrun.args ]; then pass "sudo platform-tofu plan started a plan unit"; else fail "no plan unit: $(cat /tmp/plan.out)"; fi
+grep -q '^BindReadOnlyPaths=' /tmp/sdrun.args && fail "the plan unit binds a path" || pass "no BindReadOnlyPaths: no path to race"
+grep -q '^RestrictAddressFamilies=AF_INET AF_INET6$' /tmp/sdrun.args && pass "plan unit: IPv4 and IPv6 sockets only" || fail "plan unit address families"
+grep -q '^IPAddressDeny=localhost 172.105.161.15/32$' /tmp/sdrun.args && pass "plan unit: IPAddressDeny from ip-deny" || fail "plan unit IPAddressDeny"
+tar -tvf /tmp/sdrun.tar 2>/dev/null | grep -q 'tofu/bootstrap/main.tf' && pass "the checkout arrives on stdin" || fail "checkout not in the stream"
+tar -tvf /tmp/sdrun.tar 2>/dev/null | grep -q '^l.*tofu/bootstrap/leak -> ' && pass "a planted symlink arrives as a link, not its target" || fail "symlink handling"
+grep -aq 'plan-id' /tmp/sdrun.tar && fail "a root-only file reached the stream" || pass "no root-only content in the stream"
+grep -aq 'ONLY-THE-RUNNER-OWNER-MAY-READ' /tmp/sdrun.tar && fail "root read a directory the runner user cannot" || pass "tar ran as the runner user: a directory it cannot read stays out"
+
+echo "== 8. The apply lock directory"
+as_runner touch /run/platform-tofu/bootstrap.lock 2>/dev/null && fail "the runner user can create a lock" || pass "the runner user cannot create files in /run/platform-tofu"
+touch /tmp/victim && chmod 0644 /tmp/victim
+as_runner ln -sf /tmp/victim /run/lock/platform-tofu-bootstrap.lock 2>/dev/null || true
+mkdir -p /root/copy/tofu/bootstrap
+in_tty() { script -qec "$*" /dev/null; }
+chown platform-runner /run/platform-tofu
+out="$(cd /root/copy && in_tty platform-tofu tofu tofu/bootstrap version 2>&1)"
+echo "$out" | grep -q 'must be root:root 0700' && pass "apply refuses a lock directory root does not own" || fail "lock dir owner: $out"
+chown root /run/platform-tofu && rmdir /run/platform-tofu && ln -s /tmp /run/platform-tofu
+out="$(cd /root/copy && in_tty platform-tofu tofu tofu/bootstrap version 2>&1)"
+echo "$out" | grep -q 'missing or not a directory' && pass "apply refuses a symlinked lock directory" || fail "lock dir symlink: $out"
+rm /run/platform-tofu && install -d -o root -g root -m 0700 /run/platform-tofu
+(cd /root/copy && in_tty platform-tofu tofu tofu/bootstrap version >/dev/null 2>&1) || true
+[ "$(owner_mode /run/platform-tofu/bootstrap.lock 2>/dev/null)" = "0 600" ] && pass "the lock is made in /run/platform-tofu, root 0600" || fail "lock file: $(ls -l /run/platform-tofu)"
+[ ! -s /tmp/victim ] && pass "nothing was written through a link planted in /run/lock" || fail "wrote through /run/lock"
 
 echo
 [ "$fails" = 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }
