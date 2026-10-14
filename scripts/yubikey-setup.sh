@@ -100,7 +100,7 @@ check_model() {
 
 setup_fido_pin() {
   local serial="$1"
-  if ykman --device "$serial" fido info | grep -Eqi '^PIN:[[:space:]]+not set'; then
+  if ykman --device "$serial" fido info | grep -Eqi '^PIN( is)?:?[[:space:]]+not set'; then
     say "FIDO2: set a PIN. ykman asks for it twice. Use 6 to 63 characters."
     ykman --device "$serial" fido access change-pin
   else
