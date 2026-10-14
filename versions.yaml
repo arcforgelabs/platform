@@ -96,6 +96,17 @@ python:
     version: 8.4.0
     sha256: db4a5010cb245bf831390071bd3a00a7ecb8b3b79d432dec0253e790452f75dd
 
+# Ubuntu packages, installed with apt and signed by the Ubuntu archive key.
+# Ansible has to exist on the gateway before the first gateway-runner run, so
+# the gateway uses the distro package, not the pip pin under `python` above
+# (Ansible approved in arcforgelabs/business#84; installed 14 October 2026,
+# deploy record platform#61). The role and playbooks run on this version.
+apt:
+  ansible-core:
+    version: 2.16.3-0ubuntu2
+    suite: noble/universe
+    hosts: [prod-forge-gateway]
+
 # npm registry integrity (SHA-512).
 npm:
   renovate:
