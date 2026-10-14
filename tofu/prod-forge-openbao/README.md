@@ -7,11 +7,14 @@ US$12 a month.
 | Resource | What it is |
 |---|---|
 | `linode_instance.openbao` | Ubuntu 24.04, no swap, no public SSH key, no Linode backups (Raft snapshots go to R2 every hour) |
-| `linode_firewall.openbao` | Inbound: drop everything. Outbound: open (apt, Tailscale, the OpenBao release, R2) |
+| `linode_firewall.openbao` | Inbound: drop everything. Outbound: open (apt, Tailscale, the OpenBao release, R2). Attached through the instance's `firewall_id`, so it is in place at first boot |
 | `tailscale_tailnet_key.join` | A single-use, pre-approved key tagged `tag:openbao` that expires after one hour. The host uses it at first boot |
 
 The stack builds the host and nothing inside it. At first boot, cloud-init
 installs Tailscale and joins the tailnet as `tag:openbao` with Tailscale SSH.
+It first checks that the apt key's fingerprint is Tailscale's
+(`2596A99EAAB33821893C0A79458CA832957F5868`); on a mismatch it installs
+nothing.
 Ansible does the rest over the tailnet:
 [`ansible/roles/openbao`](../../ansible/roles/openbao/README.md).
 
@@ -60,9 +63,14 @@ and `.sops.yaml` holds the same recipients in place of its placeholders.
 | 6 | **Samuel** | Touch a YubiKey for `sops --decrypt secrets/recovery/openbao-init-<UTC>.sops.json >/dev/null` (proves the kit opens; prints nothing), then merge the kit pull request |
 | 7 | Agent | The gate: `scripts/openbao/gate-audit.sh`, then the restore drill |
 
-If `init.sh` stops after `bao operator init` and before the kit file is
-written, nothing is stored in OpenBao yet. Stop OpenBao, empty
-`/var/lib/openbao/raft` and run step 5 again.
+If `init.sh` stops, it says which state OpenBao is in. After the kit file is
+written and before the root token is revoked, the root token is only in the
+kit file: a YubiKey or paper-key holder must finish, or OpenBao is wiped
+(nothing is stored yet) and step 5 runs again. An agent cannot finish alone.
+
+Before a change to the policies, run `scripts/openbao/test-local.sh` on any
+machine with `bao`: it starts a throwaway OpenBao on loopback and checks what
+the gateway may and may not do.
 
 ## Gate
 

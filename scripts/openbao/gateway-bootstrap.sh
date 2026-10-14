@@ -10,7 +10,10 @@
 #   2. /etc/arcforge/secrets/tofu/state-passphrase  OpenTofu state encryption,
 #      with a SOPS copy at secrets/tofu/state-passphrase.sops.yaml
 #   3. secrets/openbao/seal-key.sops.yaml            the 32-byte static seal key,
-#      made inside a pipe and written only encrypted
+#      made inside a pipe and written only encrypted. Its id goes to the
+#      root-only marker /etc/arcforge/secrets/openbao/seal-key-id, and a
+#      second key is never made while the marker or an open bootstrap pull
+#      request exists
 #   4. /etc/arcforge/secrets/openbao/gateway-client.{key,crt}
 #      the gateway's OpenBao identity (cert auth); the key never leaves
 #   5. secrets/openbao/r2-writer.sops.yaml           from the R2 writer token
@@ -22,6 +25,27 @@
 
 need_root
 need_tools age-keygen sops openssl git
+
+SEAL_SOPS=secrets/openbao/seal-key.sops.yaml
+SEAL_MARKER=/etc/arcforge/secrets/openbao/seal-key-id
+
+# Stop while an earlier run's pull request is still open: its files are not
+# on main yet, and running again could make a second seal key.
+open_branches="$(git -C "$REPO" ls-remote --heads origin 'chore/openbao-bootstrap-*' | awk '{print $2}')"
+[ -z "$open_branches" ] || die "a bootstrap branch exists: ${open_branches//$'\n'/ }; merge or close its pull request, delete the branch, then run again"
+if gh auth status >/dev/null 2>&1; then
+  open_prs="$(gh pr list -R arcforgelabs/platform --state open --search 'head:chore/openbao-bootstrap-' --json number --jq '.[].number')"
+  [ -z "$open_prs" ] || die "a bootstrap pull request is open: #${open_prs//$'\n'/ #}; merge or close it first"
+fi
+
+# The seal key in git and the marker on this host must agree.
+if [ -f "$REPO/$SEAL_SOPS" ] && [ -f "$SEAL_MARKER" ]; then
+  in_git="$(sops --decrypt --extract '["seal_key_id_unencrypted"]' "$REPO/$SEAL_SOPS")"
+  [ "$in_git" = "$(cat "$SEAL_MARKER")" ] ||
+    die "seal key id in git ($in_git) differs from $SEAL_MARKER ($(cat "$SEAL_MARKER")); stop and find out why"
+elif [ ! -f "$REPO/$SEAL_SOPS" ] && [ -f "$SEAL_MARKER" ]; then
+  die "seal key $(cat "$SEAL_MARKER") was made here but $SEAL_SOPS is not on main; merge its pull request (or, if it was never pushed, remove $SEAL_MARKER on purpose) before running again"
+fi
 
 # 1. The gateway's SOPS key.
 if [ ! -f "$SOPS_AGE_KEY_FILE" ]; then
@@ -52,12 +76,15 @@ fi
 
 # 3. The static seal key. It exists only inside this pipe and, encrypted, in
 # the SOPS file. A new key id means a rotation, which is a separate change.
-if [ ! -f "$REPO/secrets/openbao/seal-key.sops.yaml" ]; then
-  id="$(date -u +%Y%m%d)-1"
+if [ ! -f "$REPO/$SEAL_SOPS" ]; then
+  id="$(date -u +%Y%m%dT%H%M%SZ)"
+  install -d -m 0700 "$(dirname "$SEAL_MARKER")"
   printf 'seal_key_id_unencrypted: "%s"\nseal_key_b64: %s\n' "$id" "$(openssl rand -base64 32)" |
-    sops_encrypt_to secrets/openbao/seal-key.sops.yaml yaml
-  changed+=(secrets/openbao/seal-key.sops.yaml)
-  say "made seal key $id (encrypted only)"
+    sops_encrypt_to "$SEAL_SOPS" yaml
+  printf '%s\n' "$id" >"$SEAL_MARKER"
+  chmod 0600 "$SEAL_MARKER"
+  changed+=("$SEAL_SOPS")
+  say "made seal key $id (encrypted only; id in $SEAL_MARKER)"
 fi
 
 # 4. The gateway's OpenBao client identity.

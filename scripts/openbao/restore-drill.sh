@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # Gate check 1 for platform#25: a snapshot restores on a throwaway host.
+# It takes the newest snapshot under today's (else yesterday's) UTC prefix,
+# refuses one older than 2 hours, and checks the file is a Raft snapshot
+# before it restores anything.
 #
 #   sudo scripts/openbao/restore-drill.sh            # latest snapshot in R2
 #   sudo scripts/openbao/restore-drill.sh --live     # a fresh snapshot instead
@@ -27,6 +30,23 @@ R2_ENV=/etc/arcforge/secrets/openbao/r2-reader.env
 work="$(mktemp -d /run/openbao-drill.XXXXXX)"
 trap 'rm -rf "$work"' EXIT
 
+# Newest snapshot key under one day's prefix (one day is at most 24 keys,
+# far below ListObjectsV2's 1000-key page; a truncated page stops the drill).
+newest_on() {
+  local prefix="$OPENBAO_HOST/$1/" xml
+  xml="$(curl -f -K "$READER" "$R2_ENDPOINT/$OPENBAO_SNAPSHOT_BUCKET?list-type=2&prefix=${prefix//\//%2F}")"
+  if grep -q '<IsTruncated>true</IsTruncated>' <<<"$xml"; then die "listing of $prefix is truncated"; fi
+  grep -o '<Key>[^<]*</Key>' <<<"$xml" | sed 's/<[^>]*>//g' | grep '\.snap$' | sort | tail -n 1 || true
+}
+
+# Seconds since the UTC stamp in a key such as host/2026/10/14/20261014T101500Z.snap.
+snapshot_age() {
+  local stamp
+  stamp="$(basename "$1" .snap)"
+  [[ "$stamp" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || die "cannot read a time from $1"
+  echo $(($(date -u +%s) - $(date -u -d "${stamp:0:8} ${stamp:9:2}:${stamp:11:2}:${stamp:13:2}" +%s)))
+}
+
 if [ "${1:-}" = --live ]; then
   BAO_ADDR="$(bao_addr "$OPENBAO_HOST")"
   export BAO_ADDR
@@ -40,33 +60,30 @@ else
   if [ ! -f "$READER" ] || [ ! -f "$R2_ENV" ]; then die "no R2 reader at $READER (GitOps 2); use --live"; fi
   # shellcheck disable=SC1090
   . "$R2_ENV" # R2_ENDPOINT, OPENBAO_SNAPSHOT_BUCKET
-  latest="$(curl -K "$READER" "$R2_ENDPOINT/$OPENBAO_SNAPSHOT_BUCKET?list-type=2&prefix=$OPENBAO_HOST/" |
-    grep -o '<Key>[^<]*</Key>' | sed 's/<[^>]*>//g' | sort | tail -n 1)"
-  [ -n "$latest" ] || die "no snapshot in R2 under $OPENBAO_HOST/"
-  curl -K "$READER" -o "$work/raft.snap" "$R2_ENDPOINT/$OPENBAO_SNAPSHOT_BUCKET/$latest"
-  say "fetched $latest ($(stat -c %s "$work/raft.snap") bytes)"
+  latest="$(newest_on "$(date -u +%Y/%m/%d)")"
+  [ -n "$latest" ] || latest="$(newest_on "$(date -u -d yesterday +%Y/%m/%d)")"
+  [ -n "$latest" ] || die "no snapshot in R2 under $OPENBAO_HOST/ for today or yesterday (UTC)"
+  snap_age="$(snapshot_age "$latest")"
+  [ "$snap_age" -lt 7200 ] || die "newest snapshot $latest is $((snap_age / 60)) minutes old: the hourly job is failing"
+  curl -f -K "$READER" -o "$work/raft.snap" "$R2_ENDPOINT/$OPENBAO_SNAPSHOT_BUCKET/$latest"
+  say "fetched $latest ($(stat -c %s "$work/raft.snap") bytes, $((snap_age / 60)) minutes old)"
 fi
+check_snapshot "$work/raft.snap"
+say "snapshot header ok"
 
 BAO_ADDR="$(bao_addr "$DRILL")"
 export BAO_ADDR
-[ "$(bao status -format=json | jq -r .initialized)" = false ] || die "$DRILL is already initialised; rebuild it"
+[ "$(bao_state)" = uninitialised ] || die "$DRILL is already initialised; rebuild it"
 
 # Throwaway init: only its root token is used, in memory, for the restore.
 BAO_TOKEN="$(bao operator init -recovery-shares=1 -recovery-threshold=1 -format=json | jq -r .root_token)"
 export BAO_TOKEN
-for _ in $(seq 30); do
-  [ "$(bao status -format=json | jq -r .sealed)" = false ] && break
-  sleep 2
-done
+wait_unsealed || die "$DRILL did not unseal after the throwaway init"
 bao operator raft snapshot restore -force "$work/raft.snap"
 unset BAO_TOKEN
 say "restored on $DRILL"
 
-for _ in $(seq 30); do
-  [ "$(bao status -format=json | jq -r .sealed)" = false ] && break
-  sleep 2
-done
-[ "$(bao status -format=json | jq -r .sealed)" = false ] || die "$DRILL is sealed after restore: seal key mismatch?"
+wait_unsealed || die "$DRILL is sealed after restore: seal key mismatch?"
 
 BAO_TOKEN="$(gateway_login)" || die "gateway cannot sign in to the restored data"
 export BAO_TOKEN

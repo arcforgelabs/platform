@@ -34,11 +34,18 @@ resource "linode_instance" "openbao" {
   # gateway is the break-glass path.
   backups_enabled = false # Raft snapshots go to R2 every hour instead.
 
+  # The firewall is attached when the Linode is created, so the host is never
+  # reachable from the internet, not even during first boot.
+  firewall_id = linode_firewall.openbao.id
+
   metadata {
     user_data = base64encode(templatefile("${path.module}/cloud-init.yaml.tftpl", {
       hostname          = var.label
       tailscale_version = var.tailscale_version
-      authkey           = tailscale_tailnet_key.join.key
+      # Tailscale's package signing key, checked with gpg --show-keys before
+      # the repo is trusted. Read from pkgs.tailscale.com on 2026-10-14.
+      tailscale_apt_key_fpr = "2596A99EAAB33821893C0A79458CA832957F5868" # gitleaks:allow (public key fingerprint)
+      authkey               = tailscale_tailnet_key.join.key
     }))
   }
 
@@ -57,5 +64,5 @@ resource "linode_firewall" "openbao" {
   tags            = ["prod", "openbao", "platform"]
   inbound_policy  = "DROP"
   outbound_policy = "ACCEPT"
-  linodes         = [linode_instance.openbao.id]
+  # Attached through linode_instance.openbao.firewall_id, at create time.
 }

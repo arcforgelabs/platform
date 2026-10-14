@@ -134,9 +134,27 @@
     - { path: "{{ openbao_audit_dir }}", owner: openbao, group: openbao, mode: "0700" }
     - { path: /var/lib/openbao-backup, owner: root, group: root, mode: "0700" }
 
+# The host must hold exactly the seal key that is in SOPS: same id, same
+# bytes. A different key would leave OpenBao sealed, or sealed to a key that
+# git does not hold. Rotation (previous_key) is a separate change.
+- name: List the seal keys on the host
+  ansible.builtin.find:
+    paths: /etc/openbao/seal
+    patterns: "*.key"
+  register: openbao_seal_files
+
+- name: Stop if the host has a seal key with another id
+  ansible.builtin.assert:
+    that:
+      - openbao_seal_files.files | map(attribute='path') | map('basename') | reject('equalto', openbao_seal_key_id ~ '.key') | list | length == 0
+    fail_msg: >-
+      The host has seal key(s) {{ openbao_seal_files.files | map(attribute='path') | map('basename') | list }},
+      but SOPS holds id {{ openbao_seal_key_id }}. Nothing was changed. Find out which key encrypts the Raft data first.
+    quiet: true
+
 # The key goes from SOPS on the gateway, through Ansible's stdin, to the file.
-# It is never in argv, a log or the diff. A rotation is a new key id, and so a
-# new file; an existing key file is never rewritten.
+# It is never in argv, a log or the diff. An existing key file is never
+# rewritten; it is compared instead (next task).
 - name: Write the static seal key
   ansible.builtin.shell:
     cmd: >-
@@ -150,11 +168,25 @@
     creates: "/etc/openbao/seal/{{ openbao_seal_key_id }}.key"
   no_log: true
 
-- name: Check the seal key length
+- name: Read the seal key file on the host
   ansible.builtin.stat:
     path: "/etc/openbao/seal/{{ openbao_seal_key_id }}.key"
+    checksum_algorithm: sha256
   register: openbao_seal_stat
-  failed_when: not openbao_seal_stat.stat.exists or openbao_seal_stat.stat.size != 32
+
+- name: Stop if the host's seal key differs from the one in SOPS
+  ansible.builtin.assert:
+    that:
+      - openbao_seal_stat.stat.exists
+      - openbao_seal_stat.stat.size == 32
+      - openbao_seal_stat.stat.checksum ==
+        lookup('ansible.builtin.pipe',
+          'sops --decrypt --extract ' ~ ('["seal_key_b64"]' | quote) ~ ' ' ~ (openbao_seal_sops_file | quote) ~
+          ' | base64 -d | sha256sum | cut -d " " -f 1')
+    fail_msg: >-
+      /etc/openbao/seal/{{ openbao_seal_key_id }}.key is not the 32-byte key in SOPS.
+      Nothing was changed. Do not start OpenBao until the right key is found.
+    quiet: true
 
 - name: Install the TLS renewal script and timer
   ansible.builtin.template:

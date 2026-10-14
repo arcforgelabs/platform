@@ -11,8 +11,9 @@ SOPS_AGE_KEY_FILE="${SOPS_AGE_KEY_FILE:-/etc/arcforge/secrets/sops/platform.agek
 export SOPS_AGE_KEY_FILE
 # sops finds .sops.yaml from the working directory.
 cd "$REPO"
-GATEWAY_CERT=/etc/arcforge/secrets/openbao/gateway-client.crt
-GATEWAY_KEY=/etc/arcforge/secrets/openbao/gateway-client.key
+GATEWAY_CERT="${GATEWAY_CERT:-/etc/arcforge/secrets/openbao/gateway-client.crt}"
+GATEWAY_KEY="${GATEWAY_KEY:-/etc/arcforge/secrets/openbao/gateway-client.key}"
+RECOVERY_COPY_DIR="${RECOVERY_COPY_DIR:-/var/lib/arcforge/recovery-kit}"
 OPENBAO_HOST="${OPENBAO_HOST:-prod-forge-openbao}"
 
 say() { printf '%s\n' "$*"; }
@@ -63,6 +64,48 @@ bao_addr() {
   suffix="$(tailscale status --json | jq -r .MagicDNSSuffix)"
   if [ -z "$suffix" ] || [ "$suffix" = null ]; then die "no MagicDNS suffix; is tailscale up?"; fi
   printf 'https://%s.%s:8200' "$host" "$suffix"
+}
+
+# Print uninitialised, sealed or unsealed for $BAO_ADDR. Stop with a clear
+# message when OpenBao cannot be reached, so "unreachable" is never read as
+# "already initialised". bao status exits 0 when unsealed, 2 when sealed and
+# 1 on an error.
+bao_state() {
+  local out rc=0
+  out="$(bao status -format=json 2>/dev/null)" || rc=$?
+  if [ "$rc" = 1 ] || ! printf '%s' "$out" | jq -e 'has("initialized")' >/dev/null 2>&1; then
+    die "cannot reach OpenBao at $BAO_ADDR (tailnet, MagicDNS or TLS); nothing done"
+  fi
+  if [ "$(printf '%s' "$out" | jq -r .initialized)" = false ]; then
+    echo uninitialised
+  elif [ "$(printf '%s' "$out" | jq -r .sealed)" = true ]; then
+    echo sealed
+  else
+    echo unsealed
+  fi
+}
+
+# Wait up to a minute for the static seal to unseal $BAO_ADDR.
+wait_unsealed() {
+  local _
+  for _ in $(seq 30); do
+    [ "$(bao_state)" = unsealed ] && return 0
+    sleep 2
+  done
+  return 1
+}
+
+# A Raft snapshot is a gzip tar that holds meta.json, state.bin and a
+# checksum file. Check that before anything restores it.
+check_snapshot() {
+  local f="$1" list name
+  [ -s "$f" ] || die "$f is empty"
+  [ "$(head -c 2 "$f" | od -An -tx1 | tr -d ' \n')" = 1f8b ] || die "$f is not gzip: not a Raft snapshot"
+  list="$(tar -tzf "$f" 2>/dev/null)" || die "$f is not a readable tar archive"
+  for name in meta.json state.bin; do
+    printf '%s\n' "$list" | grep -qx "$name" || die "$f has no $name: not a Raft snapshot"
+  done
+  printf '%s\n' "$list" | grep -q '^SHA256SUMS' || die "$f has no checksum file"
 }
 
 # Sign in as the gateway (cert auth) and print the token on stdout, for

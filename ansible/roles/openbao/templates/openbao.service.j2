@@ -2,9 +2,9 @@
 [Unit]
 Description=OpenBao
 Documentation=https://openbao.org/docs/
-Requires=network-online.target
+# OpenBao never runs without the nftables port guard.
+Requires=network-online.target openbao-guard.service
 After=network-online.target tailscaled.service openbao-guard.service
-Wants=openbao-guard.service
 ConditionFileNotEmpty=/etc/openbao/openbao.hcl
 
 [Service]
