@@ -165,5 +165,45 @@ rm /run/platform-tofu && install -d -o root -g root -m 0700 /run/platform-tofu
 [ "$(owner_mode /run/platform-tofu/bootstrap.lock 2>/dev/null)" = "0 600" ] && pass "the lock is made in /run/platform-tofu, root 0600" || fail "lock file: $(ls -l /run/platform-tofu)"
 [ ! -s /tmp/victim ] && pass "nothing was written through a link planted in /run/lock" || fail "wrote through /run/lock"
 
+echo "== 7. new-state-key: only the paper placeholder may be missing, and only with the flag"
+# shellcheck disable=SC2016 # the fake script's own variables
+printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = --config ] && cp "$2" /tmp/sops-config-used; shift; done\necho "passphrase: ENC[test]"\n' >/tmp/fake-sops-enc
+install -o root -g root -m 0755 /tmp/fake-sops-enc /opt/platform-tools/bin/sops
+install -d -o root -g root -m 0755 /root/sk
+# Word splitting is the point: one recipient per line.
+# shellcheck disable=SC2086
+sops_rules() { # <first list> <second list>, one recipient per line
+  printf '# REPLACE_ME_platform in a comment is fine\ncreation_rules:\n  - path_regex: secrets/recovery/.*\\.sops\\.(yaml|json)$\n    age: >-\n'
+  printf '      %s\n' $1
+  printf '  - path_regex: secrets/.*\\.sops\\.(yaml|json)$\n    age: >-\n'
+  printf '      %s\n' $2
+}
+new_key() { (cd /root/sk && platform-tofu new-state-key "$@" tofu/bootstrap 2>&1); }
+sops_rules "age1k1, age1k2, age1k3, REPLACE_ME_paper" "age1gw, age1k1, age1k2, age1k3, REPLACE_ME_paper" >/root/sk/.sops.yaml
+out="$(new_key)" && fail "new-state-key ran with the paper placeholder and no flag" ||
+  { grep -q 'REPLACE_ME_paper' <<<"$out" && pass "no flag: the paper placeholder still refuses" || fail "no flag: $out"; }
+rm -f /tmp/sops-config-used
+out="$(new_key --allow-missing-paper)"
+grep -q 'passphrase: ENC\[test\]' <<<"$out" && pass "--allow-missing-paper: encrypted" || fail "--allow-missing-paper: $out"
+grep -q 'WARNING: --allow-missing-paper' <<<"$out" && pass "--allow-missing-paper warns" || fail "no warning: $out"
+used="$(grep -v '^[[:space:]]*#' /tmp/sops-config-used 2>/dev/null)"
+if [ -n "$used" ] && ! grep -q REPLACE_ME_ <<<"$used" && ! grep -q 'age1k3,' <<<"$used" && [ "$(grep -c 'age1k2,' <<<"$used")" = 2 ]; then
+  pass "sops got the rules without the paper placeholder or a dangling comma"
+else
+  fail "rules given to sops: $used"
+fi
+sops_rules "age1k1, REPLACE_ME_paper, age1k3" "age1gw, REPLACE_ME_paper, age1k3" >/root/sk/.sops.yaml
+rm -f /tmp/sops-config-used
+new_key --allow-missing-paper >/dev/null
+used="$(grep -v '^[[:space:]]*#' /tmp/sops-config-used 2>/dev/null)"
+[ -n "$used" ] && ! grep -q REPLACE_ME_ <<<"$used" && [ "$(grep -c 'age1k1,' <<<"$used")" = 1 ] && [ "$(grep -c 'age1gw,' <<<"$used")" = 1 ] &&
+  pass "a paper placeholder inside a list is removed cleanly" || fail "rules given to sops: $used"
+sops_rules "age1k1, age1k2, age1k3, REPLACE_ME_paper" "REPLACE_ME_platform, age1k1, age1k2, age1k3, REPLACE_ME_paper" >/root/sk/.sops.yaml
+out="$(new_key --allow-missing-paper)" && fail "the flag let another placeholder through" ||
+  { grep -q 'REPLACE_ME_platform' <<<"$out" && pass "the flag still refuses any other placeholder" || fail "other placeholder: $out"; }
+sops_rules "age1k1, age1k2, age1k3, age1paper" "age1gw, age1k1, age1k2, age1k3, age1paper" >/root/sk/.sops.yaml
+out="$(new_key)"
+grep -q 'passphrase: ENC\[test\]' <<<"$out" && ! grep -q WARNING <<<"$out" && pass "complete recipients: encrypted with no flag and no warning" || fail "complete: $out"
+
 echo
 [ "$fails" = 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }
