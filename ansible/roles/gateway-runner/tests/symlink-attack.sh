@@ -137,7 +137,11 @@ grep -q '^BindReadOnlyPaths=' /tmp/sdrun.args && fail "the plan unit binds a pat
 grep -q '^RestrictAddressFamilies=AF_INET AF_INET6$' /tmp/sdrun.args && pass "plan unit: IPv4 and IPv6 sockets only" || fail "plan unit address families"
 grep -q '^IPAddressDeny=localhost 172.105.161.15/32$' /tmp/sdrun.args && pass "plan unit: IPAddressDeny from ip-deny" || fail "plan unit IPAddressDeny"
 tar -tvf /tmp/sdrun.tar 2>/dev/null | grep -q 'tofu/bootstrap/main.tf' && pass "the checkout arrives on stdin" || fail "checkout not in the stream"
-tar -tvf /tmp/sdrun.tar 2>/dev/null | grep -q '^l.*tofu/bootstrap/leak -> ' && pass "a planted symlink arrives as a link, not its target" || fail "symlink handling"
+if tar -tvf /tmp/sdrun.tar 2>/dev/null | grep -q '^l.*tofu/bootstrap/leak'; then
+  pass "a planted symlink arrives as a link, not its target"
+else
+  fail "symlink handling: $(tar -tvf /tmp/sdrun.tar 2>&1 | tr '\n' ';')"
+fi
 grep -aq 'plan-id' /tmp/sdrun.tar && fail "a root-only file reached the stream" || pass "no root-only content in the stream"
 grep -aq 'ONLY-THE-RUNNER-OWNER-MAY-READ' /tmp/sdrun.tar && fail "root read a directory the runner user cannot" || pass "tar ran as the runner user: a directory it cannot read stays out"
 
