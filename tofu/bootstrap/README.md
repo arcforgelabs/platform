@@ -1,21 +1,44 @@
 # Bootstrap stack
 
-The two R2 buckets that every other stack depends on (GitOps 2, platform#17).
+The R2 buckets that every other stack depends on (GitOps 2, platform#17).
 Cloudflare account `fdc03af65091401927c0557d895df743`, location hint `oc`.
 
 | Bucket | Holds | Protection |
 |---|---|---|
-| `arcforge-platform-tfstate` | OpenTofu state for every stack, key `<stack>/terraform.tfstate` | OpenTofu encrypts each state and plan file (AES-GCM, key from a PBKDF2 passphrase) before upload. Plan keys are read-only. `prevent_destroy`. |
-| `arcforge-platform-deploy-log` | One record for each plan, apply, reconcile and bypass, keyed by commit | R2 bucket lock: no record can be deleted or overwritten for 400 days. `prevent_destroy`. |
+| `arcforge-platform-tfstate-<stack>`, one per entry in `state_stacks` | That stack's OpenTofu state, key `terraform.tfstate` | OpenTofu encrypts each state and plan file (AES-GCM, key from that stack's own PBKDF2 passphrase) before upload. Each plan token reads one bucket only. `prevent_destroy`. |
+| `arcforge-platform-deploy-log` | One record for each plan, apply, reconcile and bypass, keyed by commit | R2 bucket lock: no record can be deleted or overwritten for 400 days while the rule stands. `prevent_destroy` on the bucket and on the lock. |
 
-This stack keeps its own state in the bucket it makes.
+This stack keeps its own state in `arcforge-platform-tfstate-bootstrap`.
 
-## Settings for other stacks
+## Why one bucket and one passphrase per stack
+
+A plan runs code from a pull request, with network access. If every stack
+shared one passphrase and one account-wide read token, any plan could
+download and decrypt every stack's state. So:
+
+- Each stack has its own passphrase, `secrets/tofu-state/<stack>.sops.yaml`.
+  `platform-tofu` decrypts only the planned stack's file.
+- Each stack has its own state bucket. A Cloudflare token can be limited to
+  one bucket but not to a prefix inside one, so the bucket is the boundary.
+  Each stack's plan S3 keys can read its own bucket and nothing else.
+
+The bootstrap stack's own plan token is the exception: it must read the
+settings of every bucket it manages, so it holds account-wide R2 read. It can
+read other stacks' state objects, which are ciphertext under passphrases its
+plan never gets.
+
+## Add a stack
+
+1. Add the stack name to `state_stacks` (pull request; apply as below).
+2. `platform-tofu new-state-key tofu/<stack>` on the gateway for its passphrase.
+3. Mint its plan and apply tokens for its bucket only.
+
+Its backend block:
 
 ```hcl
 backend "s3" {
-  bucket = "arcforge-platform-tfstate"
-  key    = "<stack>/terraform.tfstate"
+  bucket = "arcforge-platform-tfstate-<stack>"
+  key    = "terraform.tfstate"
   region = "auto"
   endpoints = { s3 = "https://fdc03af65091401927c0557d895df743.r2.cloudflarestorage.com" }
   use_path_style              = true
@@ -36,21 +59,21 @@ without encryption.
 
 Names only. Each file is `root:root 0600` on prod-forge-gateway in
 `/etc/arcforge/secrets/platform/`. `platform-tofu` reads them
-(`ansible/roles/gateway-runner`).
+(`ansible/roles/gateway-runner`). Mint every token with `cf token mint` at the
+gateway egress, with `--allow-ip 172.105.161.15/32`, and write it straight
+into its file; no value passes through a workstation or a chat. The S3 keys
+are the token's id and the SHA-256 of its value (Cloudflare R2 tokens).
 
-| File | Holds | Cloudflare token |
+| File | Holds | Token |
 |---|---|---|
-| `plan/bootstrap.env` | `CLOUDFLARE_API_TOKEN`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | `platform-bootstrap-plan`: Workers R2 Storage Read, `--allow-ip 172.105.161.15/32` |
-| `apply/bootstrap.env` | the same names | `platform-bootstrap-apply`: Workers R2 Storage Write, `--allow-ip 172.105.161.15/32` |
+| `plan/bootstrap.env` | `CLOUDFLARE_API_TOKEN`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | `platform-bootstrap-plan`: Workers R2 Storage Read (account; see above) |
+| `apply/bootstrap.env` | the same names | `platform-bootstrap-apply`: Workers R2 Storage Write, `--ttl 1d`. **Revoke it after each apply** (`cf token revoke platform-bootstrap-apply`) and delete the file. Any token with R2 write on the account can remove the deploy-log lock, so none stays alive. |
+| `plan/<stack>.env`, other stacks | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` for its state, plus that stack's provider keys | Workers R2 Storage Bucket Item Read, `--bucket arcforge-platform-tfstate-<stack>` |
+| `apply/<stack>.env`, other stacks | the same, write | Workers R2 Storage Bucket Item Write, same bucket |
+| deploy-log writer (a later step) | | Workers R2 Storage Bucket Item Write, `--bucket arcforge-platform-deploy-log` only: object read and write, no bucket settings, so it cannot remove the lock |
 
-The S3 keys are the token's id and the SHA-256 of its value (Cloudflare R2
-tokens). Mint both tokens with `cf token mint` at the gateway egress and write
-them straight into the files; no value passes through a workstation or a
-chat.
-
-The state passphrase is `secrets/tofu-state.sops.yaml`, encrypted to Samuel's
-YubiKeys and to the gateway (`.sops.yaml`). The gateway decrypts it at job
-time with its own age key.
+The state passphrases are encrypted to Samuel's YubiKeys and to the gateway
+(`.sops.yaml`). The gateway decrypts one at job time with its own age key.
 
 ## First run
 
@@ -62,17 +85,18 @@ Steps 1 to 3 make no Cloudflare change.
 2. Pull request: the recipient in `secrets/host-recipients/prod-forge-gateway.txt`,
    and the four placeholders in `.sops.yaml` replaced from
    `secrets/age-recipients/yubikey-*.txt` and that file.
-3. Make the state passphrase on the gateway, from a copy of merged main. The
-   plain value never leaves the host; only the encrypted file comes back:
+3. Make the bootstrap stack's state passphrase on the gateway, from a copy of
+   merged main. The plain value never leaves the host; only the encrypted
+   file comes back:
 
    ```bash
-   ssh prod-forge-gateway 'cd <copy> && platform-tofu new-state-key' > secrets/tofu-state.sops.yaml
+   ssh prod-forge-gateway 'cd <copy> && platform-tofu new-state-key tofu/bootstrap' > secrets/tofu-state/bootstrap.sops.yaml
    ```
 
    Open a pull request with that file, merge it, and run the role again to
    install it.
-4. Mint the two Cloudflare tokens at the gateway egress into
-   `plan/bootstrap.env` and `apply/bootstrap.env`.
+4. Mint `platform-bootstrap-plan` and `platform-bootstrap-apply` at the
+   gateway egress into `plan/bootstrap.env` and `apply/bootstrap.env`.
 5. First apply, from a root shell on the gateway in a copy of merged main. The
    state bucket does not exist yet, so the first apply uses local state, then
    moves it:
@@ -84,23 +108,26 @@ Steps 1 to 3 make no Cloudflare change.
    platform-tofu tofu tofu/bootstrap init -migrate-state -force-copy
    ```
 
-   Check that `bootstrap/terraform.tfstate` is in the bucket, then delete the
-   local `terraform.tfstate`. It is encrypted, but it is no longer needed.
-6. Open any pull request. The `plan` job must run on the gateway and show
+   Check that `terraform.tfstate` is in `arcforge-platform-tfstate-bootstrap`,
+   then delete the local `terraform.tfstate`.
+6. Revoke `platform-bootstrap-apply` and delete `apply/bootstrap.env`.
+7. Open any pull request. The `plan` job must run on the gateway and show
    `No changes.` for `tofu/bootstrap`. That is the gate of platform#17.
 
 ## Way back
 
 Nothing depends on these buckets until the next stack moves in. Remove
-`prevent_destroy`, then `platform-tofu tofu tofu/bootstrap destroy`. The
-deploy-log bucket cannot be emptied until its records are 400 days old; to
-delete it sooner, remove the lock rule first (this stack's apply token can).
+`prevent_destroy`, then `platform-tofu tofu tofu/bootstrap destroy` with a
+fresh apply token. The deploy-log bucket cannot be emptied until its records
+are 400 days old; to delete it sooner, remove the lock rule first.
 
 ## Not proven yet
 
 - Whether R2 honours the S3 conditional write that `use_lockfile` needs.
   `platform-tofu` also holds a lock file per stack on the gateway, which is
   enough while the gateway runner is the only writer.
+- Whether a bucket-scoped `Workers R2 Storage Bucket Item Read` token's S3
+  keys can do everything `tofu init` and `plan` need on the state bucket.
 - R2 has no object versioning. A bad state write cannot be rolled back from
   R2; the deploy log will keep a copy of each state after each apply (a later
   step).

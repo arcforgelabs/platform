@@ -4,10 +4,16 @@ variable "account_id" {
   default     = "fdc03af65091401927c0557d895df743"
 }
 
+variable "state_stacks" {
+  type        = set(string)
+  description = "Each stack that keeps its state in R2. Each gets its own bucket, so its plan token can read its own state and nothing else."
+  default     = ["bootstrap"]
+}
+
 variable "state_passphrase" {
   type        = string
   sensitive   = true
-  description = "The OpenTofu state passphrase from secrets/tofu-state.sops.yaml. platform-tofu sets it; never type it."
+  description = "This stack's own state passphrase, from secrets/tofu-state/bootstrap.sops.yaml. platform-tofu sets it; never type it."
 
   validation {
     condition     = length(var.state_passphrase) >= 32
@@ -18,19 +24,24 @@ variable "state_passphrase" {
 locals {
   # The deploy log keeps each record for at least 400 days (GitOps Plan, Audit
   # and drift). While the lock rule is in place, R2 refuses to delete or
-  # overwrite a record younger than that. A token that can write bucket
-  # settings can remove the rule; only this stack's apply token can, and it
-  # lives root-only on the gateway.
+  # overwrite a record younger than that. Any token with R2 write on the
+  # account can remove the rule, so: the deploy-log writer gets a token for
+  # this bucket only, with object read and write and no bucket admin; and
+  # this stack's apply token is revoked after each apply (README.md).
   deploy_log_retention_days = 400
 }
 
-# OpenTofu state for every platform stack, one key per stack:
-# <stack>/terraform.tfstate. Each state file is encrypted by OpenTofu before
-# upload, so R2 holds ciphertext only. R2 has no object versioning, so this
-# bucket has no lock: a lock would also stop OpenTofu from writing new state.
+# OpenTofu state, one bucket per stack, key terraform.tfstate. A Cloudflare
+# token can be limited to one bucket but not to a prefix, so a bucket per
+# stack is what lets each stack's plan read only its own state. Each state
+# file is also encrypted by OpenTofu with that stack's own passphrase, so R2
+# holds ciphertext only. R2 has no object versioning, and these buckets have
+# no lock: a lock would also stop OpenTofu from writing new state.
 resource "cloudflare_r2_bucket" "state" {
+  for_each = var.state_stacks
+
   account_id    = var.account_id
-  name          = "arcforge-platform-tfstate"
+  name          = "arcforge-platform-tfstate-${each.key}"
   location      = "oc"
   storage_class = "Standard"
 
@@ -66,4 +77,8 @@ resource "cloudflare_r2_bucket_lock" "deploy_log" {
       }
     },
   ]
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }

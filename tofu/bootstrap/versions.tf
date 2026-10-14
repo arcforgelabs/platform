@@ -11,8 +11,8 @@ terraform {
   # The state bucket that this stack makes. The first apply runs with
   # backend_override.tf (local state), then migrates; see README.md.
   backend "s3" {
-    bucket = "arcforge-platform-tfstate"
-    key    = "bootstrap/terraform.tfstate"
+    bucket = "arcforge-platform-tfstate-bootstrap"
+    key    = "terraform.tfstate"
     region = "auto"
     endpoints = {
       s3 = "https://fdc03af65091401927c0557d895df743.r2.cloudflarestorage.com"
@@ -29,8 +29,9 @@ terraform {
   }
 
   # State and plan files are encrypted before they leave OpenTofu. The key
-  # comes from the passphrase in secrets/tofu-state.sops.yaml; platform-tofu
-  # decrypts it on the gateway and passes it as TF_VAR_state_passphrase.
+  # comes from this stack's own passphrase,
+  # secrets/tofu-state/bootstrap.sops.yaml; platform-tofu decrypts it on the
+  # gateway and passes it as TF_VAR_state_passphrase.
   encryption {
     key_provider "pbkdf2" "state" {
       passphrase = var.state_passphrase

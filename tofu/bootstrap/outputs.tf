@@ -1,5 +1,5 @@
-output "state_bucket" {
-  value = cloudflare_r2_bucket.state.name
+output "state_buckets" {
+  value = { for stack, bucket in cloudflare_r2_bucket.state : stack => bucket.name }
 }
 
 output "deploy_log_bucket" {
