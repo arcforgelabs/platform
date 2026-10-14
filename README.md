@@ -13,9 +13,9 @@ Bootstrap. The repo holds the tracker and no stacks yet. The gateway runner does
 | `tofu/` | OpenTofu stacks for every provider resource: Linode, Cloudflare, Tailscale, GitHub, the OCE cluster. One encrypted state file per stack. | Started: [`tofu/oce-canary`](tofu/oce-canary/README.md) |
 | `clusters/` | What Flux installs in each Kubernetes cluster. | Not started |
 | `ansible/` | Roles for the hosts outside the cluster: the gateway, monitoring, and the customer hosts until they retire. | Not started |
-| `secrets/` | SOPS-encrypted bootstrap secrets only. Every other secret lives in OpenBao. | Not started |
+| `secrets/` | SOPS-encrypted bootstrap secrets only. Every other secret lives in OpenBao. | Started: [`age-recipients/`](secrets/age-recipients/README.md), public keys only |
 | `versions.yaml` | Every tool, with its version and checksum. | Not started |
-| `scripts/` | Repo tooling: `status-board.py` renders the status board from the issues. | Started |
+| `scripts/` | Repo tooling: `status-board.py` renders the status board from the issues. `yubikey-setup.sh` sets up each YubiKey's age and SSH keys. | Started |
 | `docs/` | How this repo is used. Runbooks and wider docs stay in arcforgelabs/infrastructure. | [tracking.md](docs/tracking.md) |
 
 ## Where things are
