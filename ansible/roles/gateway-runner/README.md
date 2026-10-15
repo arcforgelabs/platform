@@ -52,10 +52,15 @@ The role stops if another account holds 1990.
    the DNS stub `127.0.0.53`), link-local, private, Docker, WireGuard or
    tailnet addresses, or any address of the gateway, IPv4 or IPv6. Internet
    egress stays open: GitHub, the registry and provider APIs have no fixed
-   address list. A plan unit may open IPv4 and IPv6 sockets only. The runner
-   unit also keeps Unix sockets, because `sudo platform-tofu` inside it must
-   reach systemd; the Tailscale, Docker, containerd and per-user sockets are
-   hidden from it.
+   address list. Both units may open IPv4, IPv6 and Unix sockets only. The
+   runner unit needs Unix sockets because `sudo platform-tofu` inside it must
+   reach systemd. A plan unit needs them because OpenTofu talks to each
+   provider over a Unix socket in the unit's private `/tmp`. The Tailscale,
+   Docker, containerd and per-user sockets are hidden from both.
+   A plan unit unpacks the checkout, and `tofu init` installs providers, in
+   its private `/tmp`, which systemd deletes when the unit ends. Not in
+   `/run`: it is mounted `noexec` on the gateway, and a provider is a
+   program.
 6. `apply` and `tofu` lock each stack in `/run/platform-tofu/` (`root:root
    0700`, from tmpfiles.d) and refuse to run if that directory is anything
    else.

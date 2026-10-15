@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # Inside the throwaway unit that platform-tofu starts for a plan. Runs as a
 # dynamic user. stdin is the checkout as a tar stream. The credentials are in
-# $CREDENTIALS_DIRECTORY; the only writable place is $RUNTIME_DIRECTORY,
-# which systemd deletes when the unit ends.
+# $CREDENTIALS_DIRECTORY. The writable places are $RUNTIME_DIRECTORY and the
+# unit's private /tmp (PrivateTmp=yes); systemd deletes both when the unit
+# ends. The checkout and OpenTofu's providers go in /tmp, because /run is
+# mounted noexec on the gateway and a provider is a program OpenTofu runs.
 #
 #   platform-tofu-sandbox tofu/<stack>
 set -euo pipefail
 export PATH=/opt/platform-tools/bin:/usr/bin:/bin
 
 stack="$1"
-work="$RUNTIME_DIRECTORY/src"
-mkdir -p "$work"
+work="$(mktemp -d /tmp/plan.XXXXXX)/src"
+mkdir "$work"
 tar -C "$work" -xf - --no-same-owner --no-same-permissions
 
 export HOME="$RUNTIME_DIRECTORY" TF_IN_AUTOMATION=1 TF_INPUT=0

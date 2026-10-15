@@ -14,8 +14,10 @@
 # systemd unit as a dynamic user that owns nothing on this host. Root never
 # reads the checkout: the runner user packs it with tar, and the unit unpacks
 # that stream from stdin. The unit cannot see /etc/arcforge, may open only
-# IPv4 and IPv6 sockets, cannot connect to loopback, private networks or this
-# host's own addresses, and gets two systemd credentials: the stack's
+# IPv4, IPv6 and Unix sockets (OpenTofu talks to each provider over a Unix
+# socket in the unit's private /tmp; the host's own sockets that matter are
+# hidden), cannot connect to loopback, private networks or this host's own
+# addresses, and gets two systemd credentials: the stack's
 # read-only keys (plan/<stack>.env) and that stack's own state passphrase. A
 # plan never gets a write key.
 #
@@ -183,13 +185,15 @@ plan() {
     -p InaccessiblePaths=/etc/arcforge \
     -p InaccessiblePaths=-/run/docker.sock \
     -p InaccessiblePaths=-/run/containerd \
+    -p InaccessiblePaths=-/run/tailscale -p InaccessiblePaths=-/var/run/tailscale \
+    -p InaccessiblePaths=-/var/lib/tailscale -p InaccessiblePaths=-/run/user \
     -p ProtectSystem=strict -p ProtectHome=yes -p PrivateTmp=yes -p PrivateDevices=yes \
     -p NoNewPrivileges=yes -p CapabilityBoundingSet= -p RestrictSUIDSGID=yes \
     -p ProtectKernelTunables=yes -p ProtectKernelModules=yes -p ProtectKernelLogs=yes \
     -p ProtectControlGroups=yes -p ProtectClock=yes -p ProtectHostname=yes \
     -p RestrictNamespaces=yes -p LockPersonality=yes -p RestrictRealtime=yes \
     -p SystemCallArchitectures=native \
-    -p RestrictAddressFamilies="AF_INET AF_INET6" \
+    -p RestrictAddressFamilies="AF_INET AF_INET6 AF_UNIX" \
     -p IPAddressAllow=127.0.0.53/32 \
     -p IPAddressDeny="$deny" \
     -p MemoryMax=1G -p CPUWeight=50 -p TasksMax=256 -p RuntimeMaxSec=1200 \
