@@ -52,6 +52,16 @@ blocked.
 4. Open any pull request and check that it shows `context`, `static`, `plan`
    and `role-test` as required.
 
+## Known limit: the plan never shows "No changes"
+
+The plan token is an App token with `administration: read`. GitHub returns a
+ruleset's bypass list only to a caller that can administer the repo, so a
+plan reads `bypass_actors` as empty and always shows both entries as added:
+`Plan: 0 to add, 1 to change`. The ruleset itself matches this stack: a plan
+with the apply keys (`platform-tofu tofu tofu/github plan`, administration
+write) shows `No changes.` (2026-10-15, deploy record #81). Read the plan's
+diff, not its summary line, until this is resolved.
+
 ## Way back
 
 `platform-tofu tofu tofu/github state rm github_repository_ruleset.main`
