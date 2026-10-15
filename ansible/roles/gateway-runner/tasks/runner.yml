@@ -124,10 +124,13 @@
 # its public addresses and the Docker, WireGuard and tailnet interfaces.
 - name: Add this host's own addresses to the deny list
   ansible.builtin.set_fact:
+    # Facts list the host's addresses in a different order on each run, so
+    # they are sorted: a re-run with the same addresses changes nothing.
     platform_ip_deny_all: >-
       {{ (platform_ip_deny
-          + (ansible_facts.all_ipv4_addresses | map('regex_replace', '$', '/32') | list)
-          + (ansible_facts.all_ipv6_addresses | reject('match', '^fe80:') | map('regex_replace', '$', '/128') | list))
+          + ((ansible_facts.all_ipv4_addresses | map('regex_replace', '$', '/32') | list)
+             + (ansible_facts.all_ipv6_addresses | reject('match', '^fe80:') | map('regex_replace', '$', '/128') | list))
+            | sort)
          | unique }}
 
 - name: Make the root-only lock directory, now and at each boot
