@@ -135,7 +135,7 @@ runner_sudo platform-tofu plan tofu/bootstrap >/tmp/plan.out 2>&1 || true
 if [ -s /tmp/sdrun.args ]; then pass "sudo platform-tofu plan started a plan unit"; else fail "no plan unit: $(cat /tmp/plan.out)"; fi
 grep -q '^BindReadOnlyPaths=' /tmp/sdrun.args && fail "the plan unit binds a path" || pass "no BindReadOnlyPaths: no path to race"
 grep -q '^RestrictAddressFamilies=AF_INET AF_INET6$' /tmp/sdrun.args && pass "plan unit: IPv4 and IPv6 sockets only" || fail "plan unit address families"
-grep -q '^IPAddressDeny=localhost 172.105.161.15/32$' /tmp/sdrun.args && pass "plan unit: IPAddressDeny from ip-deny" || fail "plan unit IPAddressDeny"
+grep -q '^IPAddressDeny=127.0.0.0/8 ::1/128 172.105.161.15/32$' /tmp/sdrun.args && pass "plan unit: IPAddressDeny from ip-deny, keywords as prefixes" || fail "plan unit IPAddressDeny: $(grep IPAddressDeny /tmp/sdrun.args)"
 # List once into a variable: `tar | grep -q` with pipefail is flaky, because
 # grep can exit before tar finishes writing.
 listing="$(tar -tvf /tmp/sdrun.tar 2>&1 || true)"

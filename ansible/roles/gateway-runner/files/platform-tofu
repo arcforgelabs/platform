@@ -134,9 +134,33 @@ pack() { # <dir>
   "${who[@]}" tar -C "$1" --exclude=./.git -cf - .
 }
 
+# The deny list for the plan unit, as address prefixes only. The role's
+# ip-deny file starts with systemd's keywords (localhost, link-local,
+# multicast). A unit file accepts them in a list, but `systemd-run -p` in
+# systemd 255 accepts a keyword only on its own ("Failed to parse IP address
+# prefix: localhost"), so each keyword becomes the prefixes it stands for.
+deny_prefixes() {
+  local word out=()
+  for word in $(<"$CONFIG/ip-deny"); do
+    case "$word" in
+      localhost) out+=(127.0.0.0/8 ::1/128) ;;
+      link-local) out+=(169.254.0.0/16 fe80::/64) ;;
+      multicast) out+=(224.0.0.0/4 ff00::/8) ;;
+      any) die "ip-deny must not deny any" ;;
+      *[!0-9a-fA-F.:/]*) die "ip-deny: $word is not an address prefix or a known keyword" ;;
+      *) out+=("$word") ;;
+    esac
+  done
+  [ ${#out[@]} -gt 0 ] || die "ip-deny is empty"
+  echo "${out[*]}"
+}
+
+# Global, so the EXIT trap can still read it after plan() returns.
+unit=""
+
 plan() {
   [ $# -eq 1 ] || usage
-  local stack="$1" name src unit
+  local stack="$1" name src deny
   name="$(stack_name "$stack")"
   src="$(pwd -P)"
   if $from_runner; then
@@ -144,8 +168,9 @@ plan() {
   fi
   state_passphrase "$name" "$tmp/state-passphrase"
   credentials plan "$name" "$tmp/provider.env"
+  deny="$(deny_prefixes)"
   unit="platform-plan-$name-$(date +%s)-$$"
-  trap 'systemctl stop "$unit" 2>/dev/null || true; rm -rf "$tmp"' EXIT
+  trap 'if [ -n "$unit" ]; then systemctl stop "$unit" 2>/dev/null || true; fi; rm -rf "$tmp"' EXIT
   # No path goes to systemd, so nothing can change between a check and a
   # bind. From the runner, tar runs as the runner user and reads only what
   # that user can read; root never opens a file in the checkout.
@@ -166,7 +191,7 @@ plan() {
     -p SystemCallArchitectures=native \
     -p RestrictAddressFamilies="AF_INET AF_INET6" \
     -p IPAddressAllow=127.0.0.53/32 \
-    -p IPAddressDeny="$(<"$CONFIG/ip-deny")" \
+    -p IPAddressDeny="$deny" \
     -p MemoryMax=1G -p CPUWeight=50 -p TasksMax=256 -p RuntimeMaxSec=1200 \
     "$LIBEXEC/platform-tofu-sandbox" "$stack"
 }
