@@ -1,0 +1,264 @@
+---
+- name: Check that this is prod-arc-node on Debian 13
+  ansible.builtin.assert:
+    that:
+      - inventory_hostname == 'prod-arc-node'
+      - ansible_distribution == 'Debian'
+      - ansible_distribution_release == 'trixie'
+      - ansible_architecture == 'x86_64'
+    quiet: true
+
+- name: Read versions.yaml
+  ansible.builtin.set_fact:
+    agent_node_versions: "{{ lookup('ansible.builtin.file', agent_node_repo_root ~ '/versions.yaml') | from_yaml }}"
+
+- name: Set the pinned versions
+  ansible.builtin.set_fact:
+    agent_node_nodejs: "{{ agent_node_versions['agent-node'].nodejs }}"
+    agent_node_openclaw: "{{ agent_node_versions['agent-node'].openclaw }}"
+    agent_node_apt: "{{ agent_node_versions.apt }}"
+    agent_node_lock: "{{ lookup('ansible.builtin.file', role_path ~ '/files/openclaw/package-lock.json') | from_json }}"
+
+# The lock file and versions.yaml must name the same OpenClaw, or a bump has
+# been done in one place only.
+- name: Check that the lock file pins the OpenClaw in versions.yaml
+  ansible.builtin.assert:
+    that:
+      - agent_node_lock.packages['node_modules/openclaw'].version == agent_node_openclaw.version
+      - agent_node_lock.packages['node_modules/openclaw'].integrity == agent_node_openclaw.integrity
+    fail_msg: files/openclaw/package-lock.json and versions.yaml name different OpenClaw packages.
+    quiet: true
+
+- name: Install the base packages
+  ansible.builtin.apt:
+    name: "{{ ['unattended-upgrades'] + agent_node_shell_packages + agent_node_font_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Turn on unattended security updates
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Stop and mask sshd (Tailscale SSH only)
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: false
+    state: stopped
+    masked: true
+  loop: [ssh.socket, ssh.service]
+  when: agent_node_disable_sshd | bool
+
+# Chromium and Xvfb from Debian's security suite, at the versions in
+# versions.yaml. apt checks each package against the archive's signed index.
+# If Debian has replaced the version, this task fails: move the pin.
+- name: Install the pinned Chromium and Xvfb
+  ansible.builtin.apt:
+    name:
+      - "chromium={{ agent_node_apt.chromium.version }}"
+      - "chromium-common={{ agent_node_apt.chromium.version }}"
+      - "xvfb={{ agent_node_apt.xvfb.version }}"
+    state: present
+    allow_change_held_packages: true
+
+- name: Hold Chromium, Xvfb and Tailscale at their pins
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: hold
+  loop: [chromium, chromium-common, xvfb, tailscale]
+
+- name: Read the installed versions
+  ansible.builtin.command:
+    argv: [dpkg-query, -W, "-f=${Package}=${Version}\n", chromium, xvfb, tailscale]
+  register: agent_node_installed
+  changed_when: false
+
+- name: Check the installed versions against versions.yaml
+  ansible.builtin.assert:
+    that:
+      - ('chromium=' ~ agent_node_apt.chromium.version) in agent_node_installed.stdout_lines
+      - ('xvfb=' ~ agent_node_apt.xvfb.version) in agent_node_installed.stdout_lines
+      - ('tailscale=' ~ agent_node_apt.tailscale.version) in agent_node_installed.stdout_lines
+    fail_msg: "Installed: {{ agent_node_installed.stdout_lines | join(', ') }}"
+    quiet: true
+
+- name: Make the runtime and cache directories, owned by root
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ agent_node_nodejs_root }}"
+    - "{{ agent_node_openclaw_root }}"
+    - "{{ agent_node_cache_dir }}"
+
+- name: Download Node.js (checked by sha256)
+  ansible.builtin.get_url:
+    url: "{{ agent_node_nodejs.url }}"
+    dest: "{{ agent_node_cache_dir }}/{{ agent_node_nodejs.url | basename }}"
+    checksum: "sha256:{{ agent_node_nodejs.sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Unpack Node.js
+  ansible.builtin.unarchive:
+    src: "{{ agent_node_cache_dir }}/{{ agent_node_nodejs.url | basename }}"
+    dest: "{{ agent_node_nodejs_root }}"
+    remote_src: true
+    owner: root
+    group: root
+    creates: "{{ agent_node_nodejs_root }}/node-v{{ agent_node_nodejs.version }}-linux-x64/bin/node"
+  # In check mode get_url downloads nothing, so there is nothing to unpack.
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: Point the current Node.js at this version
+  ansible.builtin.file:
+    src: "{{ agent_node_nodejs_root }}/node-v{{ agent_node_nodejs.version }}-linux-x64"
+    dest: "{{ agent_node_nodejs_root }}/current"
+    state: link
+    force: true
+    owner: root
+    group: root
+  notify: Restart the node host
+
+- name: Set the OpenClaw install directory
+  ansible.builtin.set_fact:
+    agent_node_openclaw_dir: "{{ agent_node_openclaw_root }}/{{ agent_node_openclaw.version }}"
+
+- name: Make the OpenClaw install directory
+  ansible.builtin.file:
+    path: "{{ agent_node_openclaw_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Copy the OpenClaw package and lock file
+  ansible.builtin.copy:
+    src: "openclaw/{{ item }}"
+    dest: "{{ agent_node_openclaw_dir }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [package.json, package-lock.json]
+  register: agent_node_openclaw_files
+
+# npm ci installs exactly the lock file and refuses any tarball whose hash
+# differs from the lock. The packages' own install scripts run as root, in a
+# root-owned directory; they are pinned by the same hashes.
+- name: Install OpenClaw from the lock file
+  ansible.builtin.command:
+    cmd: "{{ agent_node_nodejs_root }}/current/bin/npm ci --omit=dev --no-audit --no-fund"
+    chdir: "{{ agent_node_openclaw_dir }}"
+    creates: "{{ omit if agent_node_openclaw_files is changed else agent_node_openclaw_dir ~ '/node_modules/openclaw/package.json' }}"
+  environment:
+    PATH: "{{ agent_node_nodejs_root }}/current/bin:/usr/bin:/bin"
+    HOME: "{{ agent_node_cache_dir }}"
+    npm_config_cache: "{{ agent_node_cache_dir }}/npm"
+    npm_config_update_notifier: "false"
+    OPENCLAW_NO_AUTO_UPDATE: "1"
+  when: not ansible_check_mode
+  notify: Restart the node host
+
+- name: Check the installed OpenClaw version
+  ansible.builtin.command:
+    cmd: "{{ agent_node_nodejs_root }}/current/bin/node {{ agent_node_openclaw_dir }}/node_modules/openclaw/openclaw.mjs --version"
+  environment:
+    HOME: "{{ agent_node_cache_dir }}"
+    OPENCLAW_NO_AUTO_UPDATE: "1"
+  register: agent_node_openclaw_version
+  changed_when: false
+  failed_when: agent_node_openclaw.version not in agent_node_openclaw_version.stdout
+  when: not ansible_check_mode
+
+- name: Point the current OpenClaw at this version
+  ansible.builtin.file:
+    src: "{{ agent_node_openclaw_dir }}"
+    dest: "{{ agent_node_openclaw_root }}/current"
+    state: link
+    force: true
+    owner: root
+    group: root
+  notify: Restart the node host
+
+- name: Make the node host account
+  ansible.builtin.user:
+    name: "{{ agent_node_user }}"
+    system: true
+    shell: /bin/bash
+    home: "{{ agent_node_home }}"
+    create_home: false
+
+- name: Make the node host's state directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ agent_node_user }}"
+    group: "{{ agent_node_user }}"
+    mode: "0700"
+  loop:
+    - "{{ agent_node_home }}"
+    - "{{ agent_node_home }}/.openclaw"
+
+# Node-side settings only. The pairing identity is in the node's own SQLite
+# state, which this role never reads or writes.
+- name: Write the node host's OpenClaw config
+  ansible.builtin.template:
+    src: openclaw.json.j2
+    dest: "{{ agent_node_home }}/.openclaw/openclaw.json"
+    owner: "{{ agent_node_user }}"
+    group: "{{ agent_node_user }}"
+    mode: "0600"
+  notify: Restart the node host
+
+- name: Install the display and node host units
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "/etc/systemd/system/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - { src: openclaw-agent-display.service.j2, dest: openclaw-agent-display.service }
+    - { src: openclaw-node.service.j2, dest: openclaw-node.service }
+  notify:
+    - Restart the display
+    - Restart the node host
+
+- name: Enable and start the display and the node host
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop: [openclaw-agent-display.service, openclaw-node.service]
+  when: not ansible_check_mode
+
+# The host has no public port. The Cloud Firewall drops inbound traffic; this
+# checks the host too: no TCP listener outside loopback, except tailscaled
+# (Tailscale SSH, on the tailnet address only).
+- name: List TCP listeners outside loopback
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail;
+      ss -Htlnp
+      | awk '$4 !~ /^(127\.|\[::1\]|\[::ffff:127\.)/'
+      | grep -v '"tailscaled"' || true
+    executable: /bin/bash
+  register: agent_node_listeners
+  changed_when: false
+
+- name: Stop if anything else listens
+  ansible.builtin.assert:
+    that: agent_node_listeners.stdout | length == 0
+    fail_msg: "Unexpected listeners: {{ agent_node_listeners.stdout_lines }}"
+    quiet: true

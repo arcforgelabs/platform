@@ -1,0 +1,52 @@
+---
+# The repo checkout that holds versions.yaml.
+agent_node_repo_root: "{{ playbook_dir }}/../.."
+
+# Arc's Gateway on prod-arc-haven. The node dials its Tailscale Serve
+# endpoint with TLS; the tailnet grant allows tcp 443 to tag:openclaw-gateway
+# and nothing else (infrastructure configs/tailscale/policy.hujson).
+agent_node_gateway_host: prod-arc-haven.tail652898.ts.net
+agent_node_gateway_port: 443
+
+# The name Arc's Gateway shows for this node, and the value Claw manager puts
+# in gateway.nodes.browser.node on Haven.
+agent_node_display_name: prod-arc-node
+
+# The node host's own account. It owns only its state directory.
+agent_node_user: openclaw-node
+agent_node_home: /var/lib/openclaw-node
+
+# Where the pinned runtimes go. Root-owned and read-only to the node.
+agent_node_nodejs_root: /opt/nodejs
+agent_node_openclaw_root: /opt/openclaw
+agent_node_cache_dir: /var/cache/agent-node
+
+# The hidden X display that Chromium renders on. Headful Chromium passes
+# more bot checks than headless (the same reason as on the workstation).
+agent_node_display: ":99"
+agent_node_screen: 1920x1080x24
+
+# Tools for Arc's unattended shell work, from Debian's signed archive with
+# unattended security updates. Claw manager owns this list.
+agent_node_shell_packages:
+  - ca-certificates
+  - curl
+  - git
+  - jq
+  - python3
+  - unzip
+  - xz-utils
+
+# Fonts so that pages render as on a desktop.
+agent_node_font_packages:
+  - fonts-liberation
+  - fonts-dejavu-core
+  - fonts-noto-color-emoji
+
+# A cap so that a runaway browser cannot take the whole host.
+agent_node_memory_high: 2816M
+agent_node_memory_max: 3328M
+
+# Nothing listens on this host except tailscaled. sshd is masked: Ansible and
+# Samuel use Tailscale SSH; the Linode console (Lish) is the break-glass path.
+agent_node_disable_sshd: true

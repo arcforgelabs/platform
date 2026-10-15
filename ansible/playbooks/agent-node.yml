@@ -1,0 +1,12 @@
+---
+# Arc's worker host, prod-arc-node (platform#6). Run on prod-forge-gateway
+# from a copy of a merged commit. It reaches the host over Tailscale SSH.
+# Check first, then apply:
+#   cd ansible
+#   ansible-playbook playbooks/agent-node.yml --check --diff
+#   ansible-playbook playbooks/agent-node.yml --diff
+- name: OpenClaw node host for Arc
+  hosts: agent_node
+  gather_facts: true
+  roles:
+    - agent-node

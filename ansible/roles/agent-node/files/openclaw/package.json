@@ -1,0 +1,7 @@
+{
+  "name": "openclaw-node-host",
+  "private": true,
+  "dependencies": {
+    "openclaw": "2026.10.2"
+  }
+}
