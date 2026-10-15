@@ -1,10 +1,13 @@
 #!/usr/bin/python3 -I
-"""Decide whether a runner job may plan one stack. Root only.
+"""Decide whether a runner job may plan or apply one stack. Root only.
 
-    platform-plan-gate <stack name>   < the job's GitHub OIDC token
+    platform-plan-gate <stack name>           < the job's GitHub OIDC token
+    platform-plan-gate --apply <stack name>   < the job's GitHub OIDC token
+                                              (prints the checked commit)
 
-platform-tofu runs this before it decrypts anything for a plan that the
-runner asked for. It exits 0 to allow the plan, or prints why not and exits 1.
+platform-tofu runs this before it decrypts anything for a plan or an apply
+that the runner asked for. It exits 0 to allow it, or prints why not and
+exits 1.
 It trusts nothing that the job controls: not its environment (sudo resets it),
 not its checkout, not its arguments beyond the stack name. It trusts:
 
@@ -18,15 +21,21 @@ not its checkout, not its arguments beyond the stack name. It trusts:
    - the workflow file at the token's commit must be byte for byte the same
      git blob as WORKFLOW on main. A branch that edits the workflow gets a
      different blob, and so no plan.
-   - the check run in the token must be a job named JOB that is running now
-     on this host's runner (runner id in /run/platform-runner, written by
-     platform-runner-prepare). A token copied out of another job fails here.
+   - the check run in the token must be the job named for the mode ("plan"
+     or "apply") that is running now on this host's runner (runner id in
+     /run/platform-runner, written by platform-runner-prepare). A token
+     copied out of another job fails here.
 3. The stack policy, /etc/arcforge/platform/plan-stacks, written by the role
    from merged main. A stack missing from it is never planned from the
    runner. "pull_request" lets pull-request code plan it. "main" allows only
    a run on refs/heads/main (push, schedule, workflow_dispatch): a pull
    request's code never gets that stack's passphrase or keys, whatever
    workflow it runs.
+4. For --apply: the stack must be in /etc/arcforge/platform/apply-stacks
+   (also from merged main through the role), the event must be a push to
+   refs/heads/main, and the token's commit must be main's head now. An old
+   run, re-run after a newer merge, cannot apply older code over it; the
+   newer merge's own run applies instead.
 
 The class policy is the real boundary. Checks 1 and 2 make sure the plan
 runs main's workflow, but a pull request's plan still runs that pull
@@ -72,11 +81,13 @@ JWKS_URL = "https://token.actions.githubusercontent.com/.well-known/jwks"
 # The workflow asks for its token with this audience (.github/workflows/plan.yml).
 AUDIENCE = "arcforge-platform-tofu"
 WORKFLOW = ".github/workflows/plan.yml"
-JOB = "plan"
+# The job in WORKFLOW that may ask for each mode.
+JOBS = {"plan": "plan", "apply": "apply"}
 MAIN = "refs/heads/main"
 MAIN_EVENTS = ("push", "schedule", "workflow_dispatch")
 CONFIG = "/etc/arcforge/platform/runner.json"
 POLICY = "/etc/arcforge/platform/plan-stacks"
+APPLY_POLICY = "/etc/arcforge/platform/apply-stacks"
 RUNNER_ID = "/run/platform-runner/runner-id"
 MAX_TOKEN = 16384
 MAX_AGE = 900  # seconds since the token was issued
@@ -149,7 +160,7 @@ def verify_token(token: str, now: float) -> dict:
     return claims
 
 
-def check_claims(claims: dict, repo: str, stack: str, policy: dict) -> None:
+def check_claims(claims: dict, repo: str, stack: str, policy: dict, apply_policy: list | None = None) -> None:
     def want(name: str, value) -> None:
         if claims.get(name) != value:
             raise Refused(f"{name} is {claims.get(name)!r}, not {value!r}")
@@ -180,6 +191,15 @@ def check_claims(claims: dict, repo: str, stack: str, policy: dict) -> None:
         and re.fullmatch(r"refs/pull/[0-9]+/merge", str(claims.get("ref", "")))
         and claims.get("base_ref") == MAIN.removeprefix("refs/heads/")
     )
+    if apply_policy is not None:
+        # An apply runs only from a push to main, for a stack listed for it.
+        if stack not in apply_policy:
+            raise Refused(f"the stack {stack} is not in {APPLY_POLICY}; the runner may not apply it")
+        if not (on_main and claims.get("event_name") == "push"):
+            raise Refused(f"an apply runs only on a push to main, not from {claims.get('event_name')} on {claims.get('ref')}")
+        if not re.fullmatch(r"[0-9a-f]{40}", str(claims.get("sha", ""))) or claims.get("sha") != claims.get("workflow_sha"):
+            raise Refused("the token's commit is not the workflow's commit")
+        return
     allowed = policy.get(stack)
     if allowed is None:
         raise Refused(f"the stack {stack} is not in {POLICY}; the runner may not plan it")
@@ -207,7 +227,7 @@ def root_file(path: str, directory_mode: int | None = None) -> str:
         return f.read()
 
 
-def check_github(claims: dict, repo: str) -> None:
+def check_github(claims: dict, repo: str, job: str, need_head: bool) -> None:
     token = token_tool.installation_token({"contents": "read", "actions": "read"})
 
     def blob(git_ref: str) -> str:
@@ -224,6 +244,8 @@ def check_github(claims: dict, repo: str) -> None:
         raise Refused("cannot read main's commit")
     if blob(claims["workflow_sha"]) != blob(main_sha):
         raise Refused(f"{WORKFLOW} at {claims['workflow_sha'][:12]} is not the one on main")
+    if need_head and claims.get("sha") != main_sha:
+        raise Refused(f"commit {str(claims.get('sha'))[:12]} is not main's head {main_sha[:12]}; the newer merge's run applies it")
 
     runner_id = root_file(RUNNER_ID, 0o700).strip()
     if not runner_id.isdigit():
@@ -241,19 +263,24 @@ def check_github(claims: dict, repo: str) -> None:
         if str(j.get("run_id")) == str(run_id)
         and str(j.get("run_attempt", attempt)) == str(attempt)
         and j.get("status") == "in_progress"
-        and j.get("name") == JOB
+        and j.get("name") == job
         and str(j.get("runner_id")) == runner_id
     ]
     if len(live) != 1:
-        raise Refused(f"the token is not from the {JOB} job running now on this runner (id {runner_id})")
+        raise Refused(f"the token is not from the {job} job running now on this runner (id {runner_id})")
 
 
 def main() -> None:
     if os.geteuid() != 0:
         raise SystemExit("run as root")
-    if len(sys.argv) != 2 or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", sys.argv[1]):
-        raise SystemExit("usage: platform-plan-gate <stack name>  < oidc-token")
-    stack = sys.argv[1]
+    args = sys.argv[1:]
+    mode = "plan"
+    if args[:1] == ["--apply"]:
+        mode = "apply"
+        args = args[1:]
+    if len(args) != 1 or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", args[0]):
+        raise SystemExit("usage: platform-plan-gate [--apply] <stack name>  < oidc-token")
+    stack = args[0]
     try:
         raw = sys.stdin.buffer.read(MAX_TOKEN + 1)
         if len(raw) > MAX_TOKEN:
@@ -263,9 +290,14 @@ def main() -> None:
         policy = json.loads(root_file(POLICY))
         if not isinstance(policy, dict):
             raise Refused(f"{POLICY} must be a JSON object")
+        apply_policy = None
+        if mode == "apply":
+            apply_policy = json.loads(root_file(APPLY_POLICY))
+            if not isinstance(apply_policy, list) or not all(isinstance(s, str) for s in apply_policy):
+                raise Refused(f"{APPLY_POLICY} must be a JSON list of stack names")
         claims = verify_token(token, time.time())
-        check_claims(claims, repo, stack, policy)
-        check_github(claims, repo)
+        check_claims(claims, repo, stack, policy, apply_policy)
+        check_github(claims, repo, JOBS[mode], need_head=mode == "apply")
     except Refused as reason:
         print(f"platform-plan-gate: refused: {reason}", file=sys.stderr)
         sys.exit(1)
@@ -273,7 +305,10 @@ def main() -> None:
         # HTTPError and URLError are OSErrors; a JSON error is a ValueError.
         print(f"platform-plan-gate: refused: {type(error).__name__}: {error}", file=sys.stderr)
         sys.exit(1)
-    print(f"platform-plan-gate: {claims['event_name']} {claims['ref']} run {claims['run_id']} may plan {stack}", file=sys.stderr)
+    print(f"platform-plan-gate: {claims['event_name']} {claims['ref']} run {claims['run_id']} may {mode} {stack}", file=sys.stderr)
+    if mode == "apply":
+        # platform-tofu records it as the stack's last applied commit.
+        print(claims["sha"])
 
 
 if __name__ == "__main__":

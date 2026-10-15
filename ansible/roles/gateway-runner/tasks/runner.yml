@@ -143,6 +143,14 @@
     mode: "0644"
   notify: Create tmpfiles
 
+- name: Make the root-only folder for each stack's last applied commit
+  ansible.builtin.file:
+    path: /var/lib/platform-tofu
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
 - name: Write the addresses that plans may not reach
   ansible.builtin.copy:
     content: "{{ platform_ip_deny_all | join(' ') }}\n"
@@ -161,7 +169,17 @@
     group: root
     mode: "0644"
 
-- name: Allow the runner user to run plans, and nothing else, as root
+# Which stacks the runner may apply on a push to main (platform-plan-gate
+# --apply). Also from merged main through this role, never from a job.
+- name: Write the stacks the runner may apply on merge
+  ansible.builtin.copy:
+    content: "{{ platform_apply_stacks | to_nice_json }}\n"
+    dest: "{{ platform_config_dir }}/apply-stacks"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Allow the runner user to run plans and applies of merged main, and nothing else, as root
   ansible.builtin.template:
     src: sudoers.j2
     dest: /etc/sudoers.d/platform-runner

@@ -46,6 +46,8 @@ If you cannot publish, say so in the step issue. The board catches up at the nex
 
 Until the gateway runner and the locked deploy log exist, every change to a live host, provider or cluster gets a **Deploy record** issue: what changed, where, the PR or commit, the command, the result, and how to undo it. Close it when the result is verified. When the runner and the R2 deploy log exist, they write these records instead, and this form retires.
 
+A stack in `APPLY_STACKS` (`.github/workflows/plan.yml`) is applied by the gateway runner when its PR merges. The workflow's `record` job writes its Deploy record issue, and closes it when the plan after the apply showed no changes. A failed apply's record stays open. Every other live change still gets a record by hand.
+
 A manual change outside a merged PR needs a `break-glass` issue first. Within 24 hours a PR writes the change into git, or the change is reverted.
 
 ## Samuel's part: one sign-in, no copy-paste

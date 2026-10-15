@@ -1,5 +1,7 @@
 # {{ ansible_managed }}
-# The platform runner may run OpenTofu plans through platform-tofu, and nothing
-# else, as root. platform-tofu refuses any other form for this user.
+# The platform runner may run OpenTofu plans, and applies of merged main,
+# through platform-tofu, and nothing else, as root. platform-tofu refuses any
+# other form for this user, and platform-plan-gate checks each job's OIDC
+# token before anything is decrypted.
 Defaults:{{ platform_runner_user }} env_reset, !requiretty
-{{ platform_runner_user }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-tofu plan tofu/*
+{{ platform_runner_user }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-tofu plan tofu/*, /usr/local/sbin/platform-tofu apply-merged tofu/*

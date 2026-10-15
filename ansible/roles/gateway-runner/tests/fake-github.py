@@ -33,6 +33,7 @@ COMMITS = {  # commit -> the workflow file in it
     "a" * 40: "main.yml",    # main
     "b" * 40: "main.yml",    # an honest pull request's merge commit
     "e" * 40: "branch.yml",  # a branch that edits the plan workflow
+    "c" * 40: "main.yml",    # an older commit on main
 }
 MAIN = "a" * 40
 
@@ -43,6 +44,8 @@ JOBS = {
     5003: {"run_id": 1001, "run_attempt": 1, "name": "static", "status": "in_progress", "runner_id": 3},
     5004: {"run_id": 1000, "run_attempt": 1, "name": "plan", "status": "completed", "runner_id": 70},
     5005: {"run_id": 1005, "run_attempt": 1, "name": "plan", "status": "in_progress", "runner_id": OUR_RUNNER},
+    5006: {"run_id": 1005, "run_attempt": 1, "name": "apply", "status": "in_progress", "runner_id": OUR_RUNNER},
+    5007: {"run_id": 1006, "run_attempt": 1, "name": "apply", "status": "in_progress", "runner_id": OUR_RUNNER},
 }
 for job_id, job in JOBS.items():
     job["id"] = job_id
@@ -54,7 +57,7 @@ def pr_claims(commit: str, run: int, check: int) -> dict:
         "repository": REPO, "repository_owner": "arcforgelabs", "repository_id": "1",
         "runner_environment": "self-hosted", "event_name": "pull_request",
         "ref": ref, "ref_type": "branch", "base_ref": "main", "head_ref": "attack",
-        "workflow_ref": f"{REPO}/{WORKFLOW}@{ref}", "workflow_sha": commit,
+        "sha": commit, "workflow_ref": f"{REPO}/{WORKFLOW}@{ref}", "workflow_sha": commit,
         "job_workflow_ref": f"{REPO}/{WORKFLOW}@{ref}", "job_workflow_sha": commit,
         "run_id": str(run), "run_attempt": "1", "check_run_id": str(check),
     }
@@ -70,6 +73,14 @@ def scenario(name: str) -> dict:
         c.update(event_name="push", ref="refs/heads/main", base_ref="", head_ref="",
                  workflow_ref=f"{REPO}/{WORKFLOW}@refs/heads/main",
                  job_workflow_ref=f"{REPO}/{WORKFLOW}@refs/heads/main")
+        return c
+    if name == "apply":    # the apply job of that same run, on main's head
+        c = scenario("push")
+        c.update(check_run_id="5006")
+        return c
+    if name == "apply-stale":  # an apply job of an older run on main, re-run
+        c = scenario("push")
+        c.update(sha="c" * 40, workflow_sha="c" * 40, job_workflow_sha="c" * 40, run_id="1006", check_run_id="5007")
         return c
     raise SystemExit(f"unknown scenario {name}")
 

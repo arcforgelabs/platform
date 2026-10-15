@@ -114,8 +114,13 @@ printf '#!/bin/sh\nprintf "%%s\\n" "$@" >/tmp/sdrun.args\ncat >/tmp/sdrun.tar\n'
 install -o root -g root -m 0755 /tmp/fake-systemd-run /usr/local/bin/systemd-run
 # The OIDC gate has its own attack test (plan-gate-attack.sh). Here it lets
 # every plan through, so the sandbox below is what is tested.
-printf '#!/bin/sh\ncat >/dev/null\n' >/tmp/allow-gate
+printf '#!/bin/sh\ncat >/dev/null\necho aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n' >/tmp/allow-gate
 install -o root -g root -m 0700 /tmp/allow-gate /usr/local/libexec/platform-runner/platform-plan-gate
+# systemctl stand-in: an apply unit is "running" while /tmp/apply-unit-active exists.
+# shellcheck disable=SC2016 # the fake script's own variables
+printf '#!/bin/sh\n[ "$1" = list-units ] && [ -e /tmp/apply-unit-active ] && echo "platform-apply-tailscale-1-2.service loaded active running"\nexit 0\n' >/tmp/fake-systemctl
+install -o root -g root -m 0755 /tmp/fake-systemctl /usr/local/bin/systemctl
+install -d -o root -g root -m 0700 /var/lib/platform-tofu
 sed -e 's/{{ ansible_managed }}/test/' -e 's/{{ platform_runner_user }}/platform-runner/g' /role/templates/sudoers.j2 >/etc/sudoers.d/platform-runner
 chmod 0440 /etc/sudoers.d/platform-runner
 visudo -cf /etc/sudoers.d/platform-runner >/dev/null && pass "sudo rule parses" || fail "sudo rule does not parse"
@@ -124,14 +129,18 @@ co=/var/lib/platform-runner/runner/_work/platform/platform
 as_runner sh -c "mkdir -p $co/tofu/bootstrap $co/tofu/hidden && echo 'terraform {}' >$co/tofu/bootstrap/main.tf && echo ONLY-THE-RUNNER-OWNER-MAY-READ >$co/tofu/hidden/marker && chmod 0 $co/tofu/hidden && ln -s /etc/arcforge/secrets/platform/plan/bootstrap.env $co/tofu/bootstrap/leak && ln -s /etc/arcforge/secrets/platform $co/tofu/leakdir"
 runner_sudo() { (cd "$co" && as_runner env HOME=/var/lib/platform-runner/runner sudo -n "$@"); }
 
-echo "== 6. The sudo rule: plan tofu/<stack> only"
+echo "== 6. The sudo rule: plan and apply-merged tofu/<stack> only"
 runner_sudo platform-tofu apply tofu/bootstrap >/dev/null 2>&1 && fail "sudo allowed apply" || pass "sudo refuses apply"
 runner_sudo platform-tofu tofu tofu/bootstrap version >/dev/null 2>&1 && fail "sudo allowed tofu" || pass "sudo refuses tofu"
 runner_sudo platform-tofu plan /etc >/dev/null 2>&1 && fail "sudo allowed plan /etc" || pass "sudo refuses a plan outside tofu/"
+runner_sudo platform-tofu apply-merged /etc >/dev/null 2>&1 && fail "sudo allowed apply-merged /etc" || pass "sudo refuses an apply-merged outside tofu/"
+runner_sudo platform-tofu new-state-key tofu/bootstrap >/dev/null 2>&1 && fail "sudo allowed new-state-key" || pass "sudo refuses new-state-key"
 runner_sudo /bin/sh -c id >/dev/null 2>&1 && fail "sudo allowed a shell" || pass "sudo refuses a shell"
 rm -f /tmp/sdrun.args
 runner_sudo platform-tofu plan tofu/bootstrap apply >/dev/null 2>&1 && fail "plan with an extra argument ran" || pass "platform-tofu refuses an extra argument after plan"
 [ ! -e /tmp/sdrun.args ] && pass "no plan unit was started for it" || fail "a plan unit started for an extra argument"
+runner_sudo platform-tofu apply-merged tofu/bootstrap extra >/dev/null 2>&1 && fail "apply-merged with an extra argument ran" || pass "platform-tofu refuses an extra argument after apply-merged"
+[ ! -e /tmp/sdrun.args ] && pass "no unit was started for it" || fail "a unit started for an extra argument"
 
 echo "== 7. The plan path: root never reads the checkout, nothing is bound by path"
 rm -f /tmp/sdrun.args /tmp/sdrun.tar
@@ -156,6 +165,30 @@ else
 fi
 grep -aq 'plan-id' /tmp/sdrun.tar && fail "a root-only file reached the stream" || pass "no root-only content in the stream"
 grep -aq 'ONLY-THE-RUNNER-OWNER-MAY-READ' /tmp/sdrun.tar && fail "root read a directory the runner user cannot" || pass "tar ran as the runner user: a directory it cannot read stays out"
+
+echo "== 7b. apply-merged runs in the same sandbox, with the write keys"
+# The gate stub above lets it through; plan-gate-attack.sh tests the gate.
+rm -f /tmp/sdrun.args /tmp/sdrun.tar
+runner_sudo platform-tofu apply-merged tofu/bootstrap >/tmp/apply.out 2>&1 || true
+grep -qx apply /tmp/sdrun.args 2>/dev/null && grep -qx tofu/bootstrap /tmp/sdrun.args && pass "apply-merged started an apply unit" || fail "no apply unit: $(cat /tmp/apply.out)"
+for prop in 'DynamicUser=yes' 'InaccessiblePaths=/etc/arcforge' 'TemporaryFileSystem=/run:ro' 'PrivateTmp=yes' 'NoNewPrivileges=yes' \
+  'RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX' 'IPAddressDeny=127.0.0.0/8 ::1/128 172.105.161.15/32'; do
+  grep -qx "$prop" /tmp/sdrun.args 2>/dev/null && pass "apply unit: $prop" || fail "apply unit lacks $prop"
+done
+grep -aq 'apply-id' /tmp/sdrun.tar && fail "a write key reached the checkout stream" || pass "no write key in the checkout stream"
+[ -e /run/platform-tofu/bootstrap.lock ] && pass "apply-merged takes the stack's host lock" || fail "no lock for apply-merged"
+rm -f /run/platform-tofu/bootstrap.lock
+touch /tmp/apply-unit-active
+rm -f /tmp/sdrun.args
+out="$(runner_sudo platform-tofu apply-merged tofu/bootstrap 2>&1)" && fail "apply-merged ran beside a running apply unit" ||
+  { grep -q 'an apply unit is still running' <<<"$out" && [ ! -e /tmp/sdrun.args ] && pass "apply-merged refuses while an apply unit still runs" || fail "running unit: $out"; }
+rm -f /tmp/apply-unit-active /run/platform-tofu/bootstrap.lock
+chmod 0755 /var/lib/platform-tofu
+out="$(runner_sudo platform-tofu apply-merged tofu/bootstrap 2>&1)" && fail "apply-merged ran with an open record folder" ||
+  { grep -q '/var/lib/platform-tofu must be root:root 0700' <<<"$out" && pass "apply-merged refuses a record folder others can read" || fail "record folder: $out"; }
+chmod 0700 /var/lib/platform-tofu
+out="$(cd /tmp && platform-tofu apply-merged tofu/bootstrap </dev/null 2>&1)" && fail "root shell ran apply-merged" ||
+  { grep -q "apply-merged is the runner's apply" <<<"$out" && pass "apply-merged refuses a root shell" || fail "root apply-merged: $out"; }
 
 echo "== 8. The apply lock directory"
 as_runner touch /run/platform-tofu/bootstrap.lock 2>/dev/null && fail "the runner user can create a lock" || pass "the runner user cannot create files in /run/platform-tofu"

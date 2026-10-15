@@ -59,6 +59,16 @@ platform_plan_stacks:
   # Arc's worker host (#94): its state holds a tailnet join key.
   prod-arc-node: main
 
+# The stacks the runner applies on each push to main (platform-tofu
+# apply-merged, platform#18). platform-plan-gate --apply refuses any other
+# stack, any other event, and any commit that is not main's head. A stack
+# here needs apply/<stack>.env on the gateway: its write keys, which only
+# main's code ever gets. A stack that is not listed is applied from a root
+# shell only (`platform-tofu apply`), for example bootstrap, whose apply token
+# can remove the deploy-log lock and is revoked after each apply. Keep
+# .github/workflows/plan.yml's APPLY_STACKS in step with this list.
+platform_apply_stacks: []
+
 # A cap so that a runaway job cannot starve the production gateway.
 platform_runner_memory_max: 1536M
 
