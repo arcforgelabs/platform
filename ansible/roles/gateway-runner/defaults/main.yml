@@ -37,16 +37,27 @@ platform_ip_deny:
   - 172.105.161.15/32
 
 # The stacks the runner may plan (platform-plan-gate, platform#56). A stack
-# that is not listed is never planned from the runner.
-# - pull_request: a pull request's plan runs its own code with this stack's
-#   passphrase and read-only keys, so that code can read them. Only for a
-#   stack whose state holds no secret.
+# that is not listed is never planned from the runner. This class is the real
+# boundary, not the gate's other checks:
+# - pull_request: a pull request's plan runs that pull request's own code,
+#   with network access, holding this stack's passphrase, its state and its
+#   plan keys. Treat all three as public. Only for a stack whose state and
+#   plan keys hold nothing that harms us if it leaks.
 # - main: planned only by a run on main (push, schedule, workflow_dispatch),
-#   never with pull-request code. Every stack whose state holds a secret (a
-#   join key, a password, a private key) is main.
+#   so only reviewed code gets its passphrase and keys. Every stack whose
+#   state or plan keys hold a secret (a join key, a password, a private key,
+#   a provider key that can read more than its own state) is main.
+# Keep .github/workflows/plan.yml's PLAN_STACKS (pull_request) and
+# PLAN_STACKS_MAIN (main) in step with this.
 platform_plan_stacks:
-  bootstrap: pull_request  # bucket names and settings only
-  github: pull_request     # the ruleset only
+  # Bucket names and settings. Plan keys: its own state bucket, read only,
+  # and no Cloudflare key (PLAN_REFRESH=false; tofu/bootstrap/README.md).
+  bootstrap: pull_request
+  # The ruleset. Plan keys: its own state bucket, read only, and an App
+  # token that can read this repo's administration settings for an hour.
+  github: pull_request
+  # Arc's worker host (#94): its state holds a tailnet join key.
+  prod-arc-node: main
 
 # A cap so that a runaway job cannot starve the production gateway.
 platform_runner_memory_max: 1536M

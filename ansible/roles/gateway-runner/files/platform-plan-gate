@@ -23,10 +23,28 @@ not its checkout, not its arguments beyond the stack name. It trusts:
      platform-runner-prepare). A token copied out of another job fails here.
 3. The stack policy, /etc/arcforge/platform/plan-stacks, written by the role
    from merged main. A stack missing from it is never planned from the
-   runner. "pull_request" lets pull-request code plan it (its state holds no
-   secret). "main" allows only a run on refs/heads/main (push, schedule,
-   workflow_dispatch): a pull request's code never gets that stack's
-   passphrase or keys, whatever workflow it runs.
+   runner. "pull_request" lets pull-request code plan it. "main" allows only
+   a run on refs/heads/main (push, schedule, workflow_dispatch): a pull
+   request's code never gets that stack's passphrase or keys, whatever
+   workflow it runs.
+
+The class policy is the real boundary. Checks 1 and 2 make sure the plan
+runs main's workflow, but a pull request's plan still runs that pull
+request's OpenTofu code in the sandbox, which can reach the internet, with
+the stack's passphrase, its state and its plan keys. So a "pull_request"
+stack must hold nothing, in its state or its plan keys, that harms us if it
+leaks. Anything else is "main".
+
+A "main" plan is safe only while nothing a pull request ran is still alive
+on this host when it starts. That rests on the runner, not on this gate:
+- the runner is ephemeral and takes one job (platform-runner-prepare refuses
+  to start one that GitHub did not register as ephemeral), and each job
+  starts from a fresh runner copy;
+- systemd kills every process a job left (KillMode=control-group in
+  platform-runner.service) before the next registration;
+- the runner user may not use cron or at (/etc/cron.deny, /etc/at.deny), and
+  a plan unit's dynamic user owns nothing that outlives the unit.
+If any of these changes, "main" stacks are exposed to pull-request code.
 """
 import base64
 import hashlib

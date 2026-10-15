@@ -122,7 +122,15 @@ credentials() { # <plan|apply> <stack name> <out file>
       printf 'GITHUB_TOKEN=%s\n' "$("$LIBEXEC/platform-github-token" "$value")" >>"$3"
       continue
     fi
-    [[ "$key" =~ $ALLOWED ]] || die "$file: $key is not an allowed name"
+    if [ "$key" = PLAN_REFRESH ]; then
+      # A plan with no provider reads: the stack's plan keys can then be its
+      # own state bucket's read key and nothing else (tofu/bootstrap).
+      if [ "$1" != plan ] || [ "$value" != false ]; then
+        die "$file: PLAN_REFRESH=false is the only form, and only in plan keys"
+      fi
+    else
+      [[ "$key" =~ $ALLOWED ]] || die "$file: $key is not an allowed name"
+    fi
     printf '%s=%s\n' "$key" "$value" >>"$3"
   done <"$file"
 }
