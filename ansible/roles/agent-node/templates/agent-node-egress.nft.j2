@@ -1,0 +1,16 @@
+#!/usr/sbin/nft -f
+# {{ ansible_managed }}
+# The node user (OpenClaw, Chromium and Arc's shell work) cannot reach
+# link-local addresses (the Linode metadata service, which still holds the
+# spent join key in the user data) or private networks. The tailnet stays
+# open: the tailnet policy lets this host reach Haven on 443 only.
+destroy table inet agent_node_egress
+table inet agent_node_egress {
+  chain output {
+    type filter hook output priority filter; policy accept;
+    meta skuid != "{{ agent_node_user }}" accept
+    ip6 daddr fd7a:115c:a1e0::/48 accept
+    ip daddr { 169.254.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } reject
+    ip6 daddr { fe80::/10, fc00::/7 } reject
+  }
+}

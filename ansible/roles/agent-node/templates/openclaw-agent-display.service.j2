@@ -1,43 +1,22 @@
 # {{ ansible_managed }}
+# A user unit beside the stock node unit, as on workstation-01-x-forge.
 [Unit]
 Description=Hidden X display ({{ agent_node_display }}) for Arc's browser
-# Chromium runs headful here, so it passes more bot checks than headless.
-# openclaw-node.service shares this unit's private /tmp, where the X socket is.
 
 [Service]
-User={{ agent_node_user }}
-Group={{ agent_node_user }}
-ExecStart=/usr/bin/Xvfb {{ agent_node_display }} -screen 0 {{ agent_node_screen }} -nolisten tcp -nolisten local
+ExecStart=/usr/bin/Xvfb {{ agent_node_display }} -screen 0 {{ agent_node_screen }} -nolisten tcp
 Restart=always
 RestartSec=2
-
-# Hardening baseline. Xvfb needs no network and no state.
 NoNewPrivileges=yes
-CapabilityBoundingSet=
-AmbientCapabilities=
-PrivateTmp=yes
-PrivateNetwork=yes
-PrivateDevices=yes
-ProtectSystem=strict
-ProtectHome=yes
-ProtectProc=invisible
-ProtectKernelTunables=yes
-ProtectKernelModules=yes
-ProtectKernelLogs=yes
-ProtectControlGroups=yes
-ProtectClock=yes
-ProtectHostname=yes
-RestrictNamespaces=yes
 RestrictSUIDSGID=yes
 RestrictRealtime=yes
 LockPersonality=yes
+RestrictNamespaces=yes
 RestrictAddressFamilies=AF_UNIX
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged
-UMask=0077
-MemoryMax=512M
 LimitCORE=0
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=default.target

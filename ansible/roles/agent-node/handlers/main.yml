@@ -1,12 +1,16 @@
 ---
-- name: Restart the node host
+- name: Reload the egress guard
   ansible.builtin.systemd_service:
-    name: openclaw-node.service
+    name: agent-node-egress.service
     state: restarted
     daemon_reload: true
 
-- name: Restart the display
+- name: Restart the node host
   ansible.builtin.systemd_service:
-    name: openclaw-agent-display.service
+    name: openclaw-node.service
+    scope: user
     state: restarted
     daemon_reload: true
+  become: true
+  become_user: "{{ agent_node_user }}"
+  environment: "{{ agent_node_user_env }}"

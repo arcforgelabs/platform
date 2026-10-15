@@ -12,26 +12,16 @@
   ansible.builtin.set_fact:
     agent_node_versions: "{{ lookup('ansible.builtin.file', agent_node_repo_root ~ '/versions.yaml') | from_yaml }}"
 
-- name: Set the pinned versions
+- name: Set the versions
   ansible.builtin.set_fact:
-    agent_node_nodejs: "{{ agent_node_versions['agent-node'].nodejs }}"
     agent_node_openclaw: "{{ agent_node_versions['agent-node'].openclaw }}"
     agent_node_apt: "{{ agent_node_versions.apt }}"
-    agent_node_lock: "{{ lookup('ansible.builtin.file', role_path ~ '/files/openclaw/package-lock.json') | from_json }}"
 
-# The lock file and versions.yaml must name the same OpenClaw, or a bump has
-# been done in one place only.
-- name: Check that the lock file pins the OpenClaw in versions.yaml
-  ansible.builtin.assert:
-    that:
-      - agent_node_lock.packages['node_modules/openclaw'].version == agent_node_openclaw.version
-      - agent_node_lock.packages['node_modules/openclaw'].integrity == agent_node_openclaw.integrity
-    fail_msg: files/openclaw/package-lock.json and versions.yaml name different OpenClaw packages.
-    quiet: true
-
+# acl lets Ansible become the unprivileged node user; dbus-user-session gives
+# that user's systemd manager a bus.
 - name: Install the base packages
   ansible.builtin.apt:
-    name: "{{ ['unattended-upgrades'] + agent_node_shell_packages + agent_node_font_packages }}"
+    name: "{{ ['acl', 'dbus-user-session', 'nftables', 'unattended-upgrades'] + agent_node_shell_packages + agent_node_font_packages }}"
     state: present
     update_cache: true
     cache_valid_time: 3600
@@ -88,108 +78,6 @@
     fail_msg: "Installed: {{ agent_node_installed.stdout_lines | join(', ') }}"
     quiet: true
 
-- name: Make the runtime and cache directories, owned by root
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
-  loop:
-    - "{{ agent_node_nodejs_root }}"
-    - "{{ agent_node_openclaw_root }}"
-    - "{{ agent_node_cache_dir }}"
-
-- name: Download Node.js (checked by sha256)
-  ansible.builtin.get_url:
-    url: "{{ agent_node_nodejs.url }}"
-    dest: "{{ agent_node_cache_dir }}/{{ agent_node_nodejs.url | basename }}"
-    checksum: "sha256:{{ agent_node_nodejs.sha256 }}"
-    owner: root
-    group: root
-    mode: "0644"
-
-- name: Unpack Node.js
-  ansible.builtin.unarchive:
-    src: "{{ agent_node_cache_dir }}/{{ agent_node_nodejs.url | basename }}"
-    dest: "{{ agent_node_nodejs_root }}"
-    remote_src: true
-    owner: root
-    group: root
-    creates: "{{ agent_node_nodejs_root }}/node-v{{ agent_node_nodejs.version }}-linux-x64/bin/node"
-  # In check mode get_url downloads nothing, so there is nothing to unpack.
-  ignore_errors: "{{ ansible_check_mode }}"
-
-- name: Point the current Node.js at this version
-  ansible.builtin.file:
-    src: "{{ agent_node_nodejs_root }}/node-v{{ agent_node_nodejs.version }}-linux-x64"
-    dest: "{{ agent_node_nodejs_root }}/current"
-    state: link
-    force: true
-    owner: root
-    group: root
-  notify: Restart the node host
-
-- name: Set the OpenClaw install directory
-  ansible.builtin.set_fact:
-    agent_node_openclaw_dir: "{{ agent_node_openclaw_root }}/{{ agent_node_openclaw.version }}"
-
-- name: Make the OpenClaw install directory
-  ansible.builtin.file:
-    path: "{{ agent_node_openclaw_dir }}"
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
-
-- name: Copy the OpenClaw package and lock file
-  ansible.builtin.copy:
-    src: "openclaw/{{ item }}"
-    dest: "{{ agent_node_openclaw_dir }}/{{ item }}"
-    owner: root
-    group: root
-    mode: "0644"
-  loop: [package.json, package-lock.json]
-  register: agent_node_openclaw_files
-
-# npm ci installs exactly the lock file and refuses any tarball whose hash
-# differs from the lock. The packages' own install scripts run as root, in a
-# root-owned directory; they are pinned by the same hashes.
-- name: Install OpenClaw from the lock file
-  ansible.builtin.command:
-    cmd: "{{ agent_node_nodejs_root }}/current/bin/npm ci --omit=dev --no-audit --no-fund"
-    chdir: "{{ agent_node_openclaw_dir }}"
-    creates: "{{ omit if agent_node_openclaw_files is changed else agent_node_openclaw_dir ~ '/node_modules/openclaw/package.json' }}"
-  environment:
-    PATH: "{{ agent_node_nodejs_root }}/current/bin:/usr/bin:/bin"
-    HOME: "{{ agent_node_cache_dir }}"
-    npm_config_cache: "{{ agent_node_cache_dir }}/npm"
-    npm_config_update_notifier: "false"
-    OPENCLAW_NO_AUTO_UPDATE: "1"
-  when: not ansible_check_mode
-  notify: Restart the node host
-
-- name: Check the installed OpenClaw version
-  ansible.builtin.command:
-    cmd: "{{ agent_node_nodejs_root }}/current/bin/node {{ agent_node_openclaw_dir }}/node_modules/openclaw/openclaw.mjs --version"
-  environment:
-    HOME: "{{ agent_node_cache_dir }}"
-    OPENCLAW_NO_AUTO_UPDATE: "1"
-  register: agent_node_openclaw_version
-  changed_when: false
-  failed_when: agent_node_openclaw.version not in agent_node_openclaw_version.stdout
-  when: not ansible_check_mode
-
-- name: Point the current OpenClaw at this version
-  ansible.builtin.file:
-    src: "{{ agent_node_openclaw_dir }}"
-    dest: "{{ agent_node_openclaw_root }}/current"
-    state: link
-    force: true
-    owner: root
-    group: root
-  notify: Restart the node host
-
 - name: Make the node host account
   ansible.builtin.user:
     name: "{{ agent_node_user }}"
@@ -197,8 +85,182 @@
     shell: /bin/bash
     home: "{{ agent_node_home }}"
     create_home: false
+  register: agent_node_account
 
-- name: Make the node host's state directories
+- name: Make the node host's home
+  ansible.builtin.file:
+    path: "{{ agent_node_home }}"
+    state: directory
+    owner: "{{ agent_node_user }}"
+    group: "{{ agent_node_user }}"
+    mode: "0700"
+
+- name: Set the node user's environment
+  ansible.builtin.set_fact:
+    agent_node_user_env:
+      HOME: "{{ agent_node_home }}"
+      XDG_RUNTIME_DIR: "/run/user/{{ agent_node_account.uid }}"
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ agent_node_account.uid }}/bus"
+      PATH: "{{ agent_node_home }}/.openclaw/bin:/usr/local/bin:/usr/bin:/bin"
+    agent_node_openclaw_bin: "{{ agent_node_home }}/.openclaw/bin/openclaw"
+
+# The node user's own egress guard (see the template). It takes the place of
+# IPAddressDeny, which a systemd user unit cannot use.
+- name: Install the egress guard
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - { src: agent-node-egress.nft.j2, dest: /etc/agent-node-egress.nft }
+    - { src: agent-node-egress.service.j2, dest: /etc/systemd/system/agent-node-egress.service }
+  notify: Reload the egress guard
+
+- name: Enable the egress guard
+  ansible.builtin.systemd_service:
+    name: agent-node-egress.service
+    enabled: true
+    state: started
+    daemon_reload: true
+
+# The stock node service is a systemd user unit. Lingering keeps the user's
+# manager, and so the node, running with nobody signed in.
+- name: Enable lingering for the node user
+  ansible.builtin.command:
+    cmd: "loginctl enable-linger {{ agent_node_user }}"
+    creates: "/var/lib/systemd/linger/{{ agent_node_user }}"
+
+- name: Start the node user's systemd manager
+  ansible.builtin.systemd_service:
+    name: "user@{{ agent_node_account.uid }}.service"
+    state: started
+
+- name: Make the cache directory
+  ansible.builtin.file:
+    path: "{{ agent_node_cache_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# The stock install: OpenClaw's own installer, as the node user, into
+# ~/.openclaw. It runs once. After that the stock node update owns the
+# version (nodeHost.autoUpdate, on by default).
+- name: Download OpenClaw's installer
+  ansible.builtin.get_url:
+    url: "{{ agent_node_installer_url }}"
+    dest: "{{ agent_node_cache_dir }}/install-cli.sh"
+    owner: root
+    group: root
+    mode: "0644"
+    force: false
+
+- name: Install OpenClaw the stock way, first time only
+  ansible.builtin.command:
+    argv:
+      - bash
+      - "{{ agent_node_cache_dir }}/install-cli.sh"
+      - --version
+      - "{{ agent_node_openclaw.version }}"
+      - --runtime-only
+      - --no-onboard
+    chdir: "{{ agent_node_home }}"
+    creates: "{{ agent_node_openclaw_bin }}"
+  become: true
+  become_user: "{{ agent_node_user }}"
+  environment: "{{ agent_node_user_env }}"
+  when: not ansible_check_mode
+
+- name: Read the installed OpenClaw version
+  ansible.builtin.command:
+    argv: ["{{ agent_node_openclaw_bin }}", --version]
+  become: true
+  become_user: "{{ agent_node_user }}"
+  environment: "{{ agent_node_user_env }}"
+  register: agent_node_openclaw_version
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Show the installed OpenClaw version (stock updates move it)
+  ansible.builtin.debug:
+    msg: "OpenClaw {{ agent_node_openclaw_version.stdout | default('not installed') }}; first install was {{ agent_node_openclaw.version }}"
+
+- name: Read the node's OpenClaw settings
+  ansible.builtin.command:
+    argv: ["{{ agent_node_openclaw_bin }}", config, get, "{{ item.key }}", --json]
+  become: true
+  become_user: "{{ agent_node_user }}"
+  environment: "{{ agent_node_user_env }}"
+  loop: "{{ agent_node_openclaw_config | dict2items }}"
+  register: agent_node_config_now
+  changed_when: false
+  failed_when: false
+  when: not ansible_check_mode
+
+# Set with the stock CLI, not a template: OpenClaw writes its own config file
+# too.
+- name: Set the node's OpenClaw settings
+  ansible.builtin.command:
+    argv: ["{{ agent_node_openclaw_bin }}", config, set, "{{ item.item.key }}", "{{ item.item.value | to_json }}"]
+  become: true
+  become_user: "{{ agent_node_user }}"
+  environment: "{{ agent_node_user_env }}"
+  loop: "{{ agent_node_config_now.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.key }}"
+  when:
+    - not ansible_check_mode
+    - item.rc != 0 or (item.stdout | from_json) != item.item.value
+  changed_when: true
+  notify: Restart the node host
+
+- name: Read the node's exec approvals
+  ansible.builtin.command:
+    argv: ["{{ agent_node_openclaw_bin }}", approvals, get, --json]
+  become: true
+  become_user: "{{ agent_node_user }}"
+  environment: "{{ agent_node_user_env }}"
+  register: agent_node_approvals_now
+  changed_when: false
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Set the node's exec approvals (full, no prompt)
+  ansible.builtin.command:
+    argv: ["{{ agent_node_openclaw_bin }}", approvals, set, --stdin]
+    stdin: "{{ agent_node_exec_approvals | to_json }}"
+  become: true
+  become_user: "{{ agent_node_user }}"
+  environment: "{{ agent_node_user_env }}"
+  when:
+    - not ansible_check_mode
+    - agent_node_approvals_now.rc != 0 or
+      ((agent_node_approvals_now.stdout | from_json).file.defaults | default({})) != agent_node_exec_approvals.defaults
+  changed_when: true
+
+- name: Install the stock node service
+  ansible.builtin.command:
+    argv:
+      - "{{ agent_node_openclaw_bin }}"
+      - node
+      - install
+      - --host
+      - "{{ agent_node_gateway_host }}"
+      - --port
+      - "{{ agent_node_gateway_port | string }}"
+      - --tls
+      - --display-name
+      - "{{ agent_node_display_name }}"
+    chdir: "{{ agent_node_home }}"
+    creates: "{{ agent_node_home }}/.config/systemd/user/openclaw-node.service"
+  become: true
+  become_user: "{{ agent_node_user }}"
+  environment: "{{ agent_node_user_env }}"
+  when: not ansible_check_mode
+
+- name: Make the user unit directories
   ansible.builtin.file:
     path: "{{ item }}"
     state: directory
@@ -206,41 +268,34 @@
     group: "{{ agent_node_user }}"
     mode: "0700"
   loop:
-    - "{{ agent_node_home }}"
-    - "{{ agent_node_home }}/.openclaw"
+    - "{{ agent_node_home }}/.config"
+    - "{{ agent_node_home }}/.config/systemd"
+    - "{{ agent_node_home }}/.config/systemd/user"
+    - "{{ agent_node_home }}/.config/systemd/user/openclaw-node.service.d"
 
-# Node-side settings only. The pairing identity is in the node's own SQLite
-# state, which this role never reads or writes.
-- name: Write the node host's OpenClaw config
-  ansible.builtin.template:
-    src: openclaw.json.j2
-    dest: "{{ agent_node_home }}/.openclaw/openclaw.json"
-    owner: "{{ agent_node_user }}"
-    group: "{{ agent_node_user }}"
-    mode: "0600"
-  notify: Restart the node host
-
-- name: Install the display and node host units
+- name: Install the display unit and the one drop-in on the stock unit
   ansible.builtin.template:
     src: "{{ item.src }}"
-    dest: "/etc/systemd/system/{{ item.dest }}"
-    owner: root
-    group: root
+    dest: "{{ agent_node_home }}/.config/systemd/user/{{ item.dest }}"
+    owner: "{{ agent_node_user }}"
+    group: "{{ agent_node_user }}"
     mode: "0644"
   loop:
     - { src: openclaw-agent-display.service.j2, dest: openclaw-agent-display.service }
-    - { src: openclaw-node.service.j2, dest: openclaw-node.service }
-  notify:
-    - Restart the display
-    - Restart the node host
+    - { src: arcforge.conf.j2, dest: openclaw-node.service.d/arcforge.conf }
+  notify: Restart the node host
 
 - name: Enable and start the display and the node host
   ansible.builtin.systemd_service:
     name: "{{ item }}"
+    scope: user
     enabled: true
     state: started
     daemon_reload: true
   loop: [openclaw-agent-display.service, openclaw-node.service]
+  become: true
+  become_user: "{{ agent_node_user }}"
+  environment: "{{ agent_node_user_env }}"
   when: not ansible_check_mode
 
 # The host has no public port. The Cloud Firewall drops inbound traffic; this

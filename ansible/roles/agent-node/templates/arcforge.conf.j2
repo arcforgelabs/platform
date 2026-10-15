@@ -1,0 +1,36 @@
+# {{ ansible_managed }}
+# The one Arc Forge drop-in on the stock unit that `openclaw node install`
+# writes (~/.config/systemd/user/openclaw-node.service). It adds the hidden
+# display and a hardening baseline. It changes nothing in how OpenClaw runs
+# or updates.
+#
+# This is a user unit, so the directives that need root do not apply here:
+# ProtectSystem, ProtectHome, PrivateTmp, PrivateDevices, CapabilityBoundingSet
+# and IPAddressDeny, among others. The boundary is the dedicated VM, the
+# tailnet grant (443 to Haven only), the egress guard for this user
+# (agent-node-egress.service) and no secrets on the host.
+[Unit]
+Requires=openclaw-agent-display.service
+After=openclaw-agent-display.service
+
+[Service]
+Environment=DISPLAY={{ agent_node_display }}
+UnsetEnvironment=XAUTHORITY
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+# Chromium's sandbox makes user, PID and network namespaces. Every other
+# namespace type is refused.
+RestrictNamespaces=user pid net
+# Chromium watches network changes over netlink.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# Not MemoryDenyWriteExecute: Node.js and Chromium compile JavaScript at run
+# time. Not @privileged or @mount: Chromium's sandbox calls chroot in its own
+# user namespace.
+SystemCallFilter=~@clock @cpu-emulation @module @obsolete @raw-io @reboot @swap
+UMask=0077
+LimitCORE=0
+MemoryHigh={{ agent_node_memory_high }}
+MemoryMax={{ agent_node_memory_max }}

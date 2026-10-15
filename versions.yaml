@@ -130,27 +130,23 @@ apt:
     suite: pkgs.tailscale.com stable/debian trixie
     hosts: [prod-arc-node]
 
-# prod-arc-node (ansible/roles/agent-node): the OpenClaw node host, pinned to
-# the OpenClaw version on prod-arc-haven
+# prod-arc-node (ansible/roles/agent-node): the OpenClaw node host. Installed
+# by stock; auto-updates. The role runs OpenClaw's own installer
+# (openclaw.ai/install-cli.sh) once, as the openclaw-node user, with
+# --version set to the OpenClaw on prod-arc-haven
 # (infrastructure environments/prod-arc-haven/manifest.yaml,
-# openclaw_runtime_version). Not installed on the gateway.
-# - nodejs: the official build, checked against nodejs.org's signed
-#   SHASUMS256.txt. v24.21.0 (7 September 2026) is the newest Node 24 LTS
-#   that was at least 7 days old on 15 October 2026. OpenClaw 2026.10.2 needs
-#   Node >= 24.16.0.
-# - openclaw: npm registry integrity of the package. It and its 561 dependencies are
-#   pinned by integrity in ansible/roles/agent-node/files/openclaw/package-lock.json,
-#   and the role installs with `npm ci`, which refuses any tarball whose hash
-#   differs. To move the version, change it here and on Haven together, and
-#   make the lock file again (role README).
+# openclaw_runtime_version). From then on the stock node update
+# (nodeHost.autoUpdate, on) owns the version: it waits until the node is idle,
+# activates at most every 12 hours and keeps the pairing. The installer brings
+# its own Node.js and checks its SHA-256. Nothing here is a checksum pin; the
+# versions record the first install.
 agent-node:
-  nodejs:
-    version: 24.21.0
-    url: https://nodejs.org/dist/v24.21.0/node-v24.21.0-linux-x64.tar.xz
-    sha256: fd8e59d5a511510f6a298afb548f18c7d2b1be404d8b4a27d94fbe49f56cb2d6
   openclaw:
     version: 2026.10.2
-    integrity: sha512-FuLLF+WI12ypwQ0r+pcKDcmB+kXus5N4QClaKEnaAn6GN4I1AitkOhwv0GFl2rVKpvuUBDQWIfglHNy6Trv/EQ==
+    install: stock install-cli.sh --version, first install only; auto-updates
+  nodejs:
+    version: 24.21.0
+    install: stock install-cli.sh default; the installer checks its sha256
 
 # npm registry integrity (SHA-512).
 npm:

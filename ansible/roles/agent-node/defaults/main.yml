@@ -12,19 +12,41 @@ agent_node_gateway_port: 443
 # in gateway.nodes.browser.node on Haven.
 agent_node_display_name: prod-arc-node
 
-# The node host's own account. It owns only its state directory.
+# The node host's own account. OpenClaw lives in its home, the stock way
+# (~/.openclaw), and runs as its systemd user service.
 agent_node_user: openclaw-node
 agent_node_home: /var/lib/openclaw-node
 
-# Where the pinned runtimes go. Root-owned and read-only to the node.
-agent_node_nodejs_root: /opt/nodejs
-agent_node_openclaw_root: /opt/openclaw
+# OpenClaw's own installer. It is the stock entry point and changes with
+# releases, so it has no checksum pin; it checks the Node.js it downloads.
+agent_node_installer_url: https://openclaw.ai/install-cli.sh
 agent_node_cache_dir: /var/cache/agent-node
 
 # The hidden X display that Chromium renders on. Headful Chromium passes
 # more bot checks than headless (the same reason as on the workstation).
 agent_node_display: ":99"
 agent_node_screen: 1920x1080x24
+
+# Node-side OpenClaw settings, set with `openclaw config set`. The sandbox
+# stays on. The node's own config decides how its browser launches.
+agent_node_openclaw_config:
+  browser.enabled: true
+  browser.defaultProfile: openclaw
+  browser.headless: false
+  browser.noSandbox: false
+  browser.executablePath: /usr/bin/chromium
+  nodeHost.browserProxy.enabled: true
+  nodeHost.browserProxy.allowProfiles: [openclaw]
+
+# The node's local exec approvals: Arc's unattended shell work runs with no
+# prompt. Acceptable because the host holds no secret except its own pairing
+# identity, and the tailnet lets it reach Haven's Gateway only.
+agent_node_exec_approvals:
+  version: 1
+  defaults:
+    security: full
+    ask: "off"
+    askFallback: full
 
 # Tools for Arc's unattended shell work, from Debian's signed archive with
 # unattended security updates. Claw manager owns this list.
@@ -34,6 +56,7 @@ agent_node_shell_packages:
   - git
   - jq
   - python3
+  - ripgrep
   - unzip
   - xz-utils
 

@@ -1,0 +1,15 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Egress guard for the OpenClaw node user
+DefaultDependencies=no
+Before=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/agent-node-egress.nft
+ExecStop=/usr/sbin/nft destroy table inet agent_node_egress
+
+[Install]
+WantedBy=multi-user.target

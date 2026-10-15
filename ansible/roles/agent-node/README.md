@@ -8,39 +8,47 @@ its signed-in browser profile.
 
 | Part | How |
 |---|---|
-| OpenClaw | The stock npm package, at the version on prod-arc-haven (`versions.yaml`, `agent-node.openclaw`). `npm ci` installs it from `files/openclaw/package-lock.json`, which pins all 562 packages by integrity hash (150 of them are bundled inside a pinned parent package), into `/opt/openclaw/<version>` (root-owned). Self-update is off three ways: `OPENCLAW_NO_AUTO_UPDATE=1`, `update.checkOnStart: false` and `nodeHost.autoUpdate.enabled: false` |
-| Node.js | The official 24 LTS build, checked by sha256 (`agent-node.nodejs`), in `/opt/nodejs` |
+| OpenClaw | **Stock install, stock updates.** OpenClaw's own installer (`openclaw.ai/install-cli.sh --version <Haven's version> --runtime-only`) runs once as the `openclaw-node` user, into `~/.openclaw`, with its own Node.js (the installer checks its SHA-256). Then `openclaw node install --host prod-arc-haven.tail652898.ts.net --port 443 --tls --display-name prod-arc-node` writes the stock user unit. The stock node update (`nodeHost.autoUpdate`) stays on: it waits until the node is idle, activates at most every 12 hours and keeps the pairing. `versions.yaml` records the first install only |
+| Arc Forge additions | One drop-in on the stock unit (`openclaw-node.service.d/arcforge.conf`: the display and a hardening baseline), a user unit for the hidden display, settings set with `openclaw config set`, and the node's local exec approvals. Nothing else touches OpenClaw's files |
 | Chromium and Xvfb | Debian 13 packages at the versions in `versions.yaml` (`apt`), held. Chromium runs headful on the hidden display `:99`, as on the workstation |
 | Tailscale | Installed and held at first boot (tofu stack). This role checks the version |
-| Units | `openclaw-agent-display.service` (Xvfb) and `openclaw-node.service` (`openclaw node run`, the same command that `openclaw node install` writes). Both run as `openclaw-node`, which owns only `/var/lib/openclaw-node` |
-| Network | Nothing listens except tailscaled. sshd is masked. The play fails if any other TCP port listens outside loopback |
-| Updates | Unattended security updates for every other package |
+| Network | Nothing listens except tailscaled. sshd is masked. The play fails if any other TCP port listens outside loopback. `agent-node-egress.service` (nftables) stops the node user from reaching link-local addresses (the Linode metadata service) and private networks; the tailnet stays open |
+| Updates | Unattended security updates for every other package. Lingering keeps the user service running with nobody signed in |
 
 Base tools for shell work (`agent_node_shell_packages`: git, curl, jq,
-python3 and others) come from Debian's signed archive and follow its security
-updates, as on the OpenBao host. Only the parts above are pinned.
+python3, ripgrep and others) come from Debian's signed archive and follow its
+security updates.
+
+## No secrets on this host
+
+The host holds one secret: the node's own pairing identity (its device key
+pair and device token) in `~/.openclaw/state/openclaw.sqlite`. This role never
+reads or writes it. It holds no gateway token, no provider key, no workstation
+file and no signed-in browser profile. Disk encryption is on (tofu stack).
+
+That is why its exec approvals are `security: full`, `ask: off`
+(`agent_node_exec_approvals`): Arc's cron shell work runs with nobody
+watching, and an allowlist breaks on the first new program. The boundary is
+the VM, not the approvals. Set on this node only.
 
 ## Hardening baseline
 
-Both units run with no capabilities, `NoNewPrivileges`, a read-only system
-(`ProtectSystem=strict`, `ProtectHome`), private `/tmp` and devices, kernel
-and control-group protection, a system call filter, no core dumps and a
-memory cap. The node host also:
+The drop-in gives the stock unit `NoNewPrivileges`, a system call filter,
+the address families Chromium needs, only the user, PID and network
+namespaces that Chromium's sandbox needs, no set-user-ID files, no realtime,
+no core dumps and a memory cap. The browser runs with its sandbox on
+(`browser.noSandbox: false`).
 
-- writes only `/var/lib/openclaw-node` and its private `/tmp`. Arc's shell
-  work runs under the same limits.
-- may make only user, PID and network namespaces, which Chromium's sandbox
-  needs. The browser runs with its sandbox on (`browser.noSandbox: false`).
-- cannot reach link-local addresses (the Linode metadata service, which still
-  holds the spent join key) or private networks.
+A user unit cannot use the directives that need root: `ProtectSystem`,
+`ProtectHome`, `PrivateTmp`, `PrivateDevices`, `CapabilityBoundingSet`,
+`IPAddressDeny` and others. That loss is accepted. The isolation boundary is
+the dedicated VM, the tailnet grant (443 to Haven only), the egress guard and
+no secrets on the host.
 
 Not set, on purpose: `MemoryDenyWriteExecute` (Node.js and Chromium compile
 JavaScript at run time) and a filter on `@mount` or `@privileged` (Chromium's
-sandbox calls `chroot` inside its own user namespace).
-
-The host holds one secret: the node's pairing identity (its device key pair
-and device token) in `/var/lib/openclaw-node/.openclaw/state/openclaw.sqlite`.
-This role never reads or writes it. Disk encryption is on (tofu stack).
+sandbox calls `chroot` inside its own user namespace). If Chromium's sandbox
+fails at the gate, widen the system call filter. Never set `noSandbox: true`.
 
 ## Running it
 
@@ -54,51 +62,63 @@ ansible-playbook playbooks/agent-node.yml --diff
 ```
 
 The play needs no SOPS key: it handles no secret. Every live run gets a
-deploy record (docs/tracking.md).
+deploy record (docs/tracking.md). A second run does not reinstall OpenClaw or
+move its version; the stock update does that.
 
 ## Pairing
 
 The node holds no gateway token. It pairs with Arc's Gateway as a new device,
-and Claw manager approves it on Haven. Samuel types nothing.
+and Claw manager approves it on Haven.
 
-1. The role starts `openclaw-node.service`. At first start the node makes its
-   device identity and connects to `wss://prod-arc-haven.tail652898.ts.net:443`
-   over the tailnet. It keeps retrying, at most every 30 seconds, until it is
-   approved.
-2. **Claw manager**, on Haven:
+**Expect the first connect to be refused.** Haven's Gateway uses
+`trusted-proxy` auth behind Tailscale Serve. X Forge is Samuel's own device,
+so Serve adds his identity header. prod-arc-node is a tagged device
+(`tag:agent-node`), and Serve sends no user identity for tagged devices. So
+the setup link below is the likely path.
+
+1. The role starts the stock node service. At first start the node makes its
+   device identity and connects to `prod-arc-haven.tail652898.ts.net:443`
+   over the tailnet. It keeps retrying, at most every 30 seconds.
+2. **If Haven shows a request**, Claw manager approves it on Haven:
 
    ```bash
    openclaw devices list                     # a node request from prod-arc-node
    openclaw devices approve <deviceRequestId>
    openclaw nodes pending                    # its command surface
    openclaw nodes approve <nodeRequestId>    # system.run needs operator.admin
-   openclaw nodes describe --node prod-arc-node
    ```
 
    Approve only a request whose display name is `prod-arc-node` and whose
-   address is prod-arc-node's tailnet address (`tailscale status` on Haven).
-3. **Claw manager** moves Arc's browser to the new node, on Haven:
+   address is prod-arc-node's tailnet address.
+3. **If Haven refuses the connect** (the likely case): Claw manager makes a
+   node setup link on Haven (single use, 10 minutes; from the command line if
+   Haven's CLI can make it, otherwise from the Control UI Devices page). Then,
+   on the node, as `openclaw-node`, over Tailscale SSH (Samuel's check-mode
+   sign-in):
+
+   ```bash
+   openclaw node stop
+   openclaw node run --pair "oc-pair://<setup-code>"   # until it shows paired, then Ctrl-C
+   openclaw node start
+   ```
+
+   The setup code is spent at once. The node keeps only its pairing identity.
+   Administrator-minted enrollment approves the first command surface.
+4. Claw manager checks `openclaw nodes describe --node prod-arc-node`, then
+   moves Arc's browser to the new node:
 
    ```bash
    openclaw config set gateway.nodes.browser.node prod-arc-node
    ```
 
    It is "X Forge" today. The change hot-reloads, with no Gateway restart.
-4. **Claw manager** sets the node's exec approvals for Arc's unattended shell
-   work (the node's local `exec_approvals_config`; see OpenClaw
-   `tools/exec-approvals`). This role does not set them.
-
-If Haven refuses an unpaired node (its Gateway auth is `trusted-proxy`, and
-OpenClaw's docs say a new node cannot send the proxy's identity headers), use
-the one-paste setup link instead: Claw manager makes a "Node host" setup link
-in Haven's Control UI (single use, 10 minutes) and runs
-`openclaw node run --pair <link>` once on the node, as `openclaw-node`, over
-Tailscale SSH. That needs Samuel's check-mode sign-in. The setup code is
-spent at once; the node keeps only its pairing identity.
+5. After the move, Claw manager removes `system.execApprovals.set` from
+   Haven's `gateway.nodes.commands.allow`, so that Haven cannot change this
+   node's approvals from a distance.
 
 To revoke: `openclaw nodes remove --node prod-arc-node` on Haven. To pair
-again from scratch: stop the unit, delete
-`/var/lib/openclaw-node/.openclaw/state/`, start the unit, and approve again.
+again from scratch: stop the service, delete `~/.openclaw/state/` as
+`openclaw-node`, start it, and pair again.
 
 ## Gate
 
@@ -108,8 +128,8 @@ output in the step issue.
 
 **Before**
 
-1. On the workstation, stop Arc's old node. Leave it installed for two
-   weeks (the way back):
+1. On the workstation, stop Arc's old node. Leave it installed and paired
+   for two weeks (the way back):
 
    ```bash
    systemctl --user stop openclaw-node.service openclaw-agent-display.service
@@ -118,39 +138,50 @@ output in the step issue.
 2. On Haven, `openclaw nodes status` shows `prod-arc-node` connected and
    paired, and "X Forge" disconnected.
    `openclaw config get gateway.nodes.browser.node` prints `prod-arc-node`.
+3. **Which side decides the sandbox.** Haven's own config has
+   `browser.noSandbox: true`. In OpenClaw 2026.10.2 the node starts its
+   browser from its own config (`register.runtime.js`:
+   `ensureBrowserControlService` reads the node's `loadBrowserConfigForRuntimeRefresh()`;
+   the launcher adds `--no-sandbox` only when that config says so). So
+   Haven's value should not apply. Check it: while Arc's browser is open, run
+   `pgrep -a chromium | grep -c -- --no-sandbox` on the node. Pass: `0`.
+   If it is not `0`, stop the gate and report it; do not change the node.
 
 **Browser task**
 
-3. Ask Arc, in a real turn: "Open https://example.com in your browser, tell
+4. Ask Arc, in a real turn: "Open https://example.com in your browser, tell
    me the page title and send me a screenshot."
-   Pass: the title is "Example Domain", the screenshot shows the page, and
-   `journalctl -u openclaw-node` on prod-arc-node shows the browser request at
-   that time.
-4. Ask Arc to open one page behind a Cloudflare bot check that it used from
-   the workstation. Pass: the page loads. A Linode address gets more bot
-   checks than the workstation's home connection; if this fails, say so in
-   the issue. It is a known risk of moving the browser off a home address.
+   Pass: the title is "Example Domain", the screenshot shows the page, and the
+   node's journal (`journalctl --user -u openclaw-node` as `openclaw-node`)
+   shows the browser request at that time.
+5. Ask Arc to open each page behind a bot check that it uses from the
+   workstation (Cloudflare, Google and similar). A Linode address is scored
+   as a datacenter and gets more checks than the workstation's home
+   connection. Pass: the pages load. **If a site blocks the new host:** X
+   Forge stays paired for those sites only, and the issue records each one.
+   Traffic never goes through the home network: that would bring the
+   workstation dependency back.
 
 **Unattended shell task**
 
-5. Make a one-off Arc cron job that runs, with nobody watching, a shell
+6. Make a one-off Arc cron job that runs, with nobody watching, a shell
    command on the node (`exec` with `host=node`):
    `uname -n; id -un; pwd; date -u`.
-   Pass: the output is `prod-arc-node`, `openclaw-node`,
-   `/var/lib/openclaw-node` and the time, with no approval prompt. Then
-   delete the job.
+   Pass: the output is `prod-arc-node`, `openclaw-node`, the node's home and
+   the time, with no approval prompt. Then delete the job.
 
 **Limits hold**
 
-6. Ask Arc to run on the node:
+7. Ask Arc to run on the node:
    `curl -sS -m 5 http://169.254.169.254/ || echo blocked` and
    `curl -sS -m 5 https://prod-forge-gateway.tail652898.ts.net:8443/ || echo blocked`.
    Pass: both print `blocked`.
-7. On the gateway: `tailscale status` lists prod-arc-node with
+8. On the gateway: `tailscale status` lists prod-arc-node with
    `tag:agent-node`. From the internet, `nc -vz -w 5 <public IPv4> 22` times
    out.
 
-The gate passes when steps 2 to 7 pass. If it fails, take the way back.
+The gate passes when steps 2 to 8 pass, with any blocked sites from step 5
+listed and left on X Forge. If it fails, take the way back.
 
 ## Way back
 
@@ -159,30 +190,21 @@ On the workstation, start `openclaw-agent-display.service` and
 back to `X Forge`. The workstation units stay installed for two weeks after
 the gate passes.
 
-## Moving a version
+## Versions
 
-- **OpenClaw:** it moves with Haven, never alone. Change
-  `agent-node.openclaw` in `versions.yaml` and make the lock file again with
-  the new version in `files/openclaw/package.json`:
-
-  ```bash
-  cd ansible/roles/agent-node/files/openclaw
-  npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-  ```
-
-  Check that the lock's `node_modules/openclaw` integrity equals the npm
-  registry's. The play stops if the lock and `versions.yaml` disagree.
+- **OpenClaw:** the stock node update moves it. `versions.yaml` records the
+  first install. If the node must stay on a release, hold it with the stock
+  setting (`nodeHost.autoUpdate.enabled: false`, or an `update.channel` pin)
+  and record why in the step issue and the change register.
 - **Chromium and Xvfb:** Debian keeps only the newest version in its
   security suite. When a fix replaces the pinned one, the play stops. Move
   the pin to the version that `apt-cache policy chromium` shows.
-- **Node.js:** a new 24 LTS, with the sha256 from nodejs.org's
-  `SHASUMS256.txt`.
 
 ## Not verified
 
 Nothing here has run on a host. Not proven: that Chromium's sandbox starts
-under the unit's namespace and system call limits (a local test could not
+under the drop-in's namespace and system call limits (a local test could not
 model Debian: Ubuntu's AppArmor blocks user namespaces for unconfined
-programs); that Haven admits an unpaired node in `trusted-proxy` mode; and
-that `openclaw node run` from a system unit behaves as from the stock user
-unit.
+programs); which pairing path Haven accepts; that the stock installer and
+`openclaw node install` run cleanly as a system user under Ansible; the gate
+itself.
