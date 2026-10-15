@@ -2,7 +2,9 @@
 # pass and fail always succeed, so A && pass || fail is safe here.
 # shellcheck disable=SC2015
 # Attack test for platform#56: a branch must not get any stack's state
-# passphrase by editing the plan workflow. Run it as root in a throwaway
+# passphrase by editing the plan workflow. Section 8 does the same for the
+# apply on merge (platform#18): only main's apply job, on main's head, for a
+# listed stack, gets the write keys. Run it as root in a throwaway
 # container, never on a real host, with the role and the workflows mounted:
 #
 #   docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
@@ -65,7 +67,8 @@ echo '{"app_id": 1, "installation_id": 2}' >/etc/arcforge/secrets/platform/githu
 openssl genrsa -out /etc/arcforge/secrets/platform/github-app.pem 2048 2>/dev/null
 chmod 0600 /etc/arcforge/secrets/platform/github-app.*
 echo 77 >/run/platform-runner/runner-id  # prepare writes this at registration
-for stack in bootstrap github worker prod-arc-node; do
+# Every stack the role knows, plus one it does not (worker).
+for stack in worker $(python3 -c 'import sys, yaml; print(" ".join(yaml.safe_load(open(sys.argv[1]))["platform_plan_stacks"]))' /role/defaults/main.yml); do
   printf 'AWS_ACCESS_KEY_ID=plan-id-%s\n' "$stack" >"/etc/arcforge/secrets/platform/plan/$stack.env"
   echo 'passphrase: ENC[test]' >"/etc/arcforge/platform/tofu-state/$stack.sops.yaml"
 done
@@ -79,13 +82,16 @@ install -o root -g root -m 0755 /tmp/fake-sops /opt/platform-tools/bin/sops
 cat >/tmp/fake-systemd-run <<'SH'
 #!/bin/sh
 printf '%s\n' "$@" >>/tmp/sdrun.args
+mode=plan
 for arg in "$@"; do
-  case "$arg" in LoadCredential=provider:*) provider="${arg#LoadCredential=provider:}" ;; esac
+  case "$arg" in LoadCredential=provider:*) provider="${arg#LoadCredential=provider:}" ;; apply) mode=apply ;; esac
   stack="$arg"  # the last argument
 done
 cp "$provider" "/tmp/sdrun.provider.${stack#tofu/}"
 cat >/dev/null
 echo '::warning::INJECTED-BY-THE-BRANCH'
+[ "$mode" = apply ] && echo 'Apply complete! Resources: 0 added, 1 changed, 0 destroyed.'
+exit 0
 SH
 install -o root -g root -m 0755 /tmp/fake-systemd-run /usr/local/bin/systemd-run
 sed -e 's/{{ ansible_managed }}/test/' -e 's/{{ platform_runner_user }}/platform-runner/g' /role/templates/sudoers.j2 >/etc/sudoers.d/platform-runner
@@ -105,19 +111,21 @@ mint() { python3 -I "$fake/fake-github.py" mint "$fake" "$@"; }
 work=/var/lib/platform-runner/runner/_work
 co=$work/platform/platform
 install -d -o platform-runner -g platform-runner -m 0755 /var/lib/platform-runner/runner "$work" /var/lib/platform-runner/runner/_temp
-as_runner mkdir -p "$co/tofu/bootstrap" "$co/tofu/github" "$co/tofu/worker" "$co/tofu/prod-arc-node"
+as_runner mkdir -p "$co/tofu/bootstrap" "$co/tofu/github" "$co/tofu/worker" "$co/tofu/prod-arc-node" "$co/tofu/tailscale" "$co/tofu/xforge-b2"
 runner_temp=/var/lib/platform-runner/runner/_temp
 
 # Run one step's script the way the runner does: bash -e -o pipefail, as the
-# runner user, in the checkout, with the job's environment.
+# runner user, in the checkout, with the job's environment. STEP_JOB and
+# STEP_NAME pick the step; the default is the plan job's plan step.
 run_step() { # <workflow file> <scenario for the token service> <event> [KEY=value...]
   local script env_file workflow="$1" scenario="$2" event="$3"
   shift 3
   script="$(mktemp /tmp/step.XXXXXX)" env_file="$(mktemp /tmp/env.XXXXXX)"
-  python3 -I - "$workflow" "$script" "$env_file" "$@" <<'PY'
-import shlex, sys, yaml
+  STEP_JOB="${STEP_JOB:-plan}" STEP_NAME="${STEP_NAME:-Plan each stack on the gateway}" \
+    python3 -I - "$workflow" "$script" "$env_file" "$@" <<'PY'
+import os, shlex, sys, yaml
 doc = yaml.safe_load(open(sys.argv[1]))
-step = next(s for s in doc["jobs"]["plan"]["steps"] if s.get("name") == "Plan each stack on the gateway")
+step = next(s for s in doc["jobs"][os.environ["STEP_JOB"]]["steps"] if s.get("name") == os.environ["STEP_NAME"])
 open(sys.argv[2], "w").write(step["run"])
 env = {**doc.get("env", {}), **step.get("env", {})}
 env.update(item.split("=", 1) for item in sys.argv[4:])  # what a later commit on main sets
@@ -128,6 +136,7 @@ PY
   # shellcheck disable=SC2016 # expanded by the inner bash
   (cd "$co" && as_runner env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     HOME=/var/lib/platform-runner/runner RUNNER_TEMP="$runner_temp" GITHUB_STEP_SUMMARY="$runner_temp/summary.md" \
+    GITHUB_OUTPUT="$runner_temp/output" \
     ACTIONS_ID_TOKEN_REQUEST_URL="http://127.0.0.1:8765/oidc?scenario=$scenario" \
     ACTIONS_ID_TOKEN_REQUEST_TOKEN=test-request-token GITHUB_EVENT_NAME="$event" \
     bash -c 'set -a; . "$1"; set +a; exec bash --noprofile --norc -eo pipefail "$2"' step "$env_file" "$script")
@@ -144,8 +153,9 @@ grep -qx tofu/prod-arc-node /tmp/sdrun.args && fail "a pull request planned the 
 grep -qx PLAN_REFRESH=false /tmp/sdrun.provider.bootstrap 2>/dev/null && ! grep -q CLOUDFLARE /tmp/sdrun.provider.bootstrap &&
   pass "bootstrap's PLAN_REFRESH=false reaches its plan unit" || fail "provider credential: $(cat /tmp/sdrun.provider.bootstrap 2>&1)"
 # Each plan's output must sit between ::stop-commands::<token> and ::<token>::.
-printf '%s\n' "$out" >/tmp/step.out
-if python3 -I - /tmp/step.out <<'PY'
+fenced() { # <step output> <how many units printed the injected command>
+  printf '%s\n' "$1" >/tmp/step.out
+  python3 -I - /tmp/step.out "$2" <<'PY'
 import re, sys
 lines, stopped, ok = open(sys.argv[1]).read().splitlines(), None, 0
 for line in lines:
@@ -158,9 +168,11 @@ for line in lines:
         if stopped is None:
             sys.exit(1)
         ok += 1
-sys.exit(0 if ok == 2 else 1)
+sys.exit(0 if ok == int(sys.argv[2]) else 1)
 PY
-then pass "the plan output's workflow command is printed only while commands are stopped"; else fail "workflow command not fenced: $out"; fi
+}
+# One injected command per plan unit that ran.
+if fenced "$out" "$(grep -c '^tofu/' /tmp/sdrun.args)"; then pass "the plan output's workflow command is printed only while commands are stopped"; else fail "workflow command not fenced: $out"; fi
 grep -q 'may plan bootstrap' <<<"$out" && pass "the gate let it through: $(grep -m1 'may plan bootstrap' <<<"$out")" || fail "gate output: $out"
 perms="$(sort -u "$fake/app-token-requests" 2>/dev/null)"
 [ "$perms" = '{"permissions": {"actions": "read", "contents": "read"}, "repositories": ["platform"]}' ] &&
@@ -244,8 +256,8 @@ out="$(run_step "$fake/main.yml" push push PLAN_STACKS_MAIN=tofu/prod-arc-node 2
 [ "$code" = 0 ] && grep -qx tofu/prod-arc-node /tmp/sdrun.args && pass "main's plan step on a push to main plans prod-arc-node" || fail "push to main ($code): $out"
 grep -qxE 'tofu/(bootstrap|github)' /tmp/sdrun.args && fail "a push planned pull_request stacks" || pass "a push plans only the main stacks"
 grep -q 'push refs/heads/main run 1005 may plan prod-arc-node' <<<"$out" && pass "gate: $(grep -m1 'may plan prod-arc-node' <<<"$out")" || fail "gate on push: $out"
-# As main is today: no main stack yet.
-out="$(run_step "$fake/main.yml" push push 2>&1)"; code=$?
+# With no main stack.
+out="$(run_step "$fake/main.yml" push push PLAN_STACKS_MAIN= 2>&1)"; code=$?
 [ "$code" = 0 ] && [ ! -e /tmp/sdrun.args ] && grep -q 'No stack to plan for push' <<<"$out" &&
   pass "a push with no main stack plans nothing and passes" || fail "empty push ($code): $out"
 
@@ -274,12 +286,91 @@ install -d -m 0700 /tmp/creds /tmp/src/tofu/bootstrap
 printf 'AWS_ACCESS_KEY_ID=x\nPLAN_REFRESH=false\n' >/tmp/creds/provider
 echo passphrase-for-the-test >/tmp/creds/state-passphrase
 rm -f /tmp/tofu.args
-tar -C /tmp/src -cf - . | CREDENTIALS_DIRECTORY=/tmp/creds bash /role/files/platform-tofu-sandbox tofu/bootstrap >/dev/null 2>&1
+tar -C /tmp/src -cf - . | CREDENTIALS_DIRECTORY=/tmp/creds bash /role/files/platform-tofu-sandbox plan tofu/bootstrap >/dev/null 2>&1
 grep -qx 'tofu plan -input=false -lock=false -no-color -refresh=false' /tmp/tofu.args && pass "sandbox plans with -refresh=false" || fail "sandbox: $(cat /tmp/tofu.args)"
 sed -i '/^PLAN_REFRESH/d' /tmp/creds/provider
 rm -f /tmp/tofu.args
-tar -C /tmp/src -cf - . | CREDENTIALS_DIRECTORY=/tmp/creds bash /role/files/platform-tofu-sandbox tofu/bootstrap >/dev/null 2>&1
+tar -C /tmp/src -cf - . | CREDENTIALS_DIRECTORY=/tmp/creds bash /role/files/platform-tofu-sandbox plan tofu/bootstrap >/dev/null 2>&1
 grep -qx 'tofu plan -input=false -lock=false -no-color' /tmp/tofu.args && pass "without it, the sandbox refreshes as before" || fail "sandbox: $(cat /tmp/tofu.args)"
+# apply: plan, apply that saved plan only when it changes something, then
+# plan again, which must be empty. The fake tofu reports changes until it has
+# applied (or always, with /tmp/tofu.drift).
+# shellcheck disable=SC2016 # the fake script's own variables
+printf '#!/bin/sh\necho "tofu $*" >>/tmp/tofu.args\ncase "$*" in\n  apply*) touch /tmp/tofu.applied ;;\n  *-detailed-exitcode*) [ -e /tmp/tofu.drift ] && exit 2; [ -e /tmp/tofu.applied ] && exit 0; exit 2 ;;\nesac\n' >/tmp/fake-tofu
+install -o root -g root -m 0755 /tmp/fake-tofu /opt/platform-tools/bin/tofu
+sandbox_apply() { tar -C /tmp/src -cf - . | CREDENTIALS_DIRECTORY=/tmp/creds bash /role/files/platform-tofu-sandbox apply tofu/bootstrap >/tmp/sandbox.out 2>&1; }
+rm -f /tmp/tofu.args /tmp/tofu.applied /tmp/tofu.drift
+sandbox_apply; code=$?
+calls="$(sed -E 's#/tmp/plan\.[A-Za-z0-9]+/#/TOP/#g' /tmp/tofu.args)"
+expected='tofu init -input=false -lockfile=readonly -no-color
+tofu plan -input=false -no-color -detailed-exitcode -out=/TOP/tfplan
+tofu apply -input=false -no-color /TOP/tfplan
+tofu plan -input=false -no-color -detailed-exitcode'
+[ "$code" = 0 ] && [ "$calls" = "$expected" ] && pass "sandbox apply: plan, apply the saved plan, plan again" || fail "sandbox apply ($code): ${calls//$'\n'/;}"
+rm -f /tmp/tofu.args
+sandbox_apply; code=$?
+[ "$code" = 0 ] && ! grep -q '^tofu apply' /tmp/tofu.args && grep -q 'no changes, nothing applied' /tmp/sandbox.out &&
+  pass "sandbox apply: no changes, nothing applied" || fail "no-change apply ($code): $(cat /tmp/tofu.args)"
+rm -f /tmp/tofu.args /tmp/tofu.applied
+touch /tmp/tofu.drift
+sandbox_apply; code=$?
+[ "$code" = 3 ] && grep -q 'the plan after the apply still shows changes' /tmp/sandbox.out &&
+  pass "sandbox apply fails when the plan after the apply is not empty" || fail "drift after apply ($code): $(cat /tmp/sandbox.out)"
+rm -f /tmp/tofu.drift /tmp/tofu.applied
+out="$(tar -C /tmp/src -cf - . | CREDENTIALS_DIRECTORY=/tmp/creds bash /role/files/platform-tofu-sandbox destroy tofu/bootstrap 2>&1)" &&
+  fail "the sandbox ran an unknown mode" || pass "the sandbox runs plan or apply only"
+
+echo "== 8. Apply on merge (platform#18): main's apply job, main's head, listed stacks only"
+install -d -o root -g root -m 0700 /etc/arcforge/secrets/platform/apply
+printf 'AWS_ACCESS_KEY_ID=apply-id-github\n' >/etc/arcforge/secrets/platform/apply/github.env
+printf 'AWS_ACCESS_KEY_ID=apply-id-bootstrap\n' >/etc/arcforge/secrets/platform/apply/bootstrap.env
+python3 -c 'import sys, yaml; sys.exit(not isinstance(yaml.safe_load(open(sys.argv[1]))["platform_apply_stacks"], list))' /role/defaults/main.yml &&
+  pass "the role's platform_apply_stacks is a list" || fail "platform_apply_stacks is not a list"
+# The apply policy for this test: github only. bootstrap has apply keys here,
+# but is not listed, as in the role.
+echo '["github"]' >/etc/arcforge/platform/apply-stacks
+apply_step() { STEP_JOB=apply STEP_NAME="Apply each stack on the gateway" run_step "$@"; }
+out="$(apply_step "$fake/main.yml" apply push APPLY_STACKS=tofu/github 2>&1)"; code=$?
+[ "$code" = 0 ] && grep -qx tofu/github /tmp/sdrun.args && grep -qx apply /tmp/sdrun.args &&
+  pass "main's apply step on a push to main applies github" || fail "apply step ($code): $out"
+grep -qx AWS_ACCESS_KEY_ID=apply-id-github /tmp/sdrun.provider.github 2>/dev/null &&
+  pass "the apply unit gets the stack's write keys" || fail "apply credential: $(cat /tmp/sdrun.provider.github 2>&1)"
+grep -q 'push refs/heads/main run 1005 may apply github' <<<"$out" && pass "gate: $(grep -m1 'may apply github' <<<"$out")" || fail "gate on apply: $out"
+grep -qx 'applied=tofu/github' "$runner_temp/output" 2>/dev/null && grep -qx 'failed=' "$runner_temp/output" &&
+  pass "the step reports github as applied, for the deploy record" || fail "step output: $(cat "$runner_temp/output" 2>&1)"
+if fenced "$out" 1; then pass "the apply output's workflow command is printed only while commands are stopped"; else fail "apply output not fenced: $out"; fi
+out="$(apply_step "$fake/main.yml" apply push APPLY_STACKS= 2>&1)"; code=$?
+[ "$code" = 0 ] && [ ! -e /tmp/sdrun.args ] && grep -q 'No stack to apply' <<<"$out" &&
+  pass "a push with no APPLY_STACKS applies nothing and passes" || fail "empty apply ($code): $out"
+
+try_apply() { # <expected reason> <stack> <mint args...>
+  local reason="$1" stack="$2" token out
+  shift 2
+  rm -f /tmp/sops-ran /tmp/sdrun.args
+  token="$(mint "$@")"
+  out="$(runner_sudo /usr/local/sbin/platform-tofu apply-merged "$stack" <<<"$token" 2>&1)" && { fail "applied with $*: $out"; return; }
+  if grep -q -- "$reason" <<<"$out" && [ ! -e /tmp/sops-ran ] && [ ! -e /tmp/sdrun.args ]; then
+    pass "apply refused, nothing decrypted: $reason"
+  else
+    fail "expected '$reason', nothing decrypted: $out"
+  fi
+}
+try_apply "an apply runs only on a push to main" tofu/github honest
+try_apply "an apply runs only on a push to main" tofu/github apply '{"event_name": "workflow_dispatch"}'
+try_apply "not from the apply job running now" tofu/github push
+try_apply "is not main's head" tofu/github apply-stale
+try_apply "not in /etc/arcforge/platform/apply-stacks" tofu/bootstrap apply
+try_apply "is not the one on main" tofu/github apply "{\"sha\": \"$(printf 'e%.0s' $(seq 40))\", \"workflow_sha\": \"$(printf 'e%.0s' $(seq 40))\", \"job_workflow_sha\": \"$(printf 'e%.0s' $(seq 40))\"}"
+try_apply "signature does not verify" tofu/github apply --key other
+# The plan mode never takes an apply job's token, and an apply token never
+# plans a main stack it should not: the job name is checked per mode.
+rm -f /tmp/sdrun.args
+out="$(runner_sudo /usr/local/sbin/platform-tofu plan tofu/github <<<"$(mint apply)" 2>&1)" && fail "an apply job's token planned: $out" ||
+  { grep -q 'not from the plan job running now' <<<"$out" && pass "an apply job's token cannot plan" || fail "apply token in plan: $out"; }
+out="$(cd /tmp && platform-tofu apply-merged tofu/github </dev/null 2>&1)" && fail "root shell ran apply-merged" ||
+  { grep -q "apply-merged is the runner's apply" <<<"$out" && pass "apply-merged refuses a root shell: root uses apply" || fail "root apply-merged: $out"; }
+rm -f /etc/arcforge/platform/apply-stacks
+try_apply "apply-stacks" tofu/github apply
 
 echo
 [ "$fails" = 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

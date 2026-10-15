@@ -124,14 +124,18 @@ co=/var/lib/platform-runner/runner/_work/platform/platform
 as_runner sh -c "mkdir -p $co/tofu/bootstrap $co/tofu/hidden && echo 'terraform {}' >$co/tofu/bootstrap/main.tf && echo ONLY-THE-RUNNER-OWNER-MAY-READ >$co/tofu/hidden/marker && chmod 0 $co/tofu/hidden && ln -s /etc/arcforge/secrets/platform/plan/bootstrap.env $co/tofu/bootstrap/leak && ln -s /etc/arcforge/secrets/platform $co/tofu/leakdir"
 runner_sudo() { (cd "$co" && as_runner env HOME=/var/lib/platform-runner/runner sudo -n "$@"); }
 
-echo "== 6. The sudo rule: plan tofu/<stack> only"
+echo "== 6. The sudo rule: plan and apply-merged tofu/<stack> only"
 runner_sudo platform-tofu apply tofu/bootstrap >/dev/null 2>&1 && fail "sudo allowed apply" || pass "sudo refuses apply"
 runner_sudo platform-tofu tofu tofu/bootstrap version >/dev/null 2>&1 && fail "sudo allowed tofu" || pass "sudo refuses tofu"
 runner_sudo platform-tofu plan /etc >/dev/null 2>&1 && fail "sudo allowed plan /etc" || pass "sudo refuses a plan outside tofu/"
+runner_sudo platform-tofu apply-merged /etc >/dev/null 2>&1 && fail "sudo allowed apply-merged /etc" || pass "sudo refuses an apply-merged outside tofu/"
+runner_sudo platform-tofu new-state-key tofu/bootstrap >/dev/null 2>&1 && fail "sudo allowed new-state-key" || pass "sudo refuses new-state-key"
 runner_sudo /bin/sh -c id >/dev/null 2>&1 && fail "sudo allowed a shell" || pass "sudo refuses a shell"
 rm -f /tmp/sdrun.args
 runner_sudo platform-tofu plan tofu/bootstrap apply >/dev/null 2>&1 && fail "plan with an extra argument ran" || pass "platform-tofu refuses an extra argument after plan"
 [ ! -e /tmp/sdrun.args ] && pass "no plan unit was started for it" || fail "a plan unit started for an extra argument"
+runner_sudo platform-tofu apply-merged tofu/bootstrap extra >/dev/null 2>&1 && fail "apply-merged with an extra argument ran" || pass "platform-tofu refuses an extra argument after apply-merged"
+[ ! -e /tmp/sdrun.args ] && pass "no unit was started for it" || fail "a unit started for an extra argument"
 
 echo "== 7. The plan path: root never reads the checkout, nothing is bound by path"
 rm -f /tmp/sdrun.args /tmp/sdrun.tar
@@ -156,6 +160,21 @@ else
 fi
 grep -aq 'plan-id' /tmp/sdrun.tar && fail "a root-only file reached the stream" || pass "no root-only content in the stream"
 grep -aq 'ONLY-THE-RUNNER-OWNER-MAY-READ' /tmp/sdrun.tar && fail "root read a directory the runner user cannot" || pass "tar ran as the runner user: a directory it cannot read stays out"
+
+echo "== 7b. apply-merged runs in the same sandbox, with the write keys"
+# The gate stub above lets it through; plan-gate-attack.sh tests the gate.
+rm -f /tmp/sdrun.args /tmp/sdrun.tar
+runner_sudo platform-tofu apply-merged tofu/bootstrap >/tmp/apply.out 2>&1 || true
+grep -qx apply /tmp/sdrun.args 2>/dev/null && grep -qx tofu/bootstrap /tmp/sdrun.args && pass "apply-merged started an apply unit" || fail "no apply unit: $(cat /tmp/apply.out)"
+for prop in 'DynamicUser=yes' 'InaccessiblePaths=/etc/arcforge' 'TemporaryFileSystem=/run:ro' 'PrivateTmp=yes' 'NoNewPrivileges=yes' \
+  'RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX' 'IPAddressDeny=127.0.0.0/8 ::1/128 172.105.161.15/32'; do
+  grep -qx "$prop" /tmp/sdrun.args 2>/dev/null && pass "apply unit: $prop" || fail "apply unit lacks $prop"
+done
+grep -aq 'apply-id' /tmp/sdrun.tar && fail "a write key reached the checkout stream" || pass "no write key in the checkout stream"
+[ -e /run/platform-tofu/bootstrap.lock ] && pass "apply-merged takes the stack's host lock" || fail "no lock for apply-merged"
+rm -f /run/platform-tofu/bootstrap.lock
+out="$(cd /tmp && platform-tofu apply-merged tofu/bootstrap </dev/null 2>&1)" && fail "root shell ran apply-merged" ||
+  { grep -q "apply-merged is the runner's apply" <<<"$out" && pass "apply-merged refuses a root shell" || fail "root apply-merged: $out"; }
 
 echo "== 8. The apply lock directory"
 as_runner touch /run/platform-tofu/bootstrap.lock 2>/dev/null && fail "the runner user can create a lock" || pass "the runner user cannot create files in /run/platform-tofu"

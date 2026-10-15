@@ -1,8 +1,9 @@
 # gateway-runner
 
 The GitHub Actions runner for `arcforgelabs/platform` on prod-forge-gateway
-(GitOps 2, platform#17). It runs the plan for each pull request. Later steps
-add the apply on merge and the drift jobs.
+(GitOps 2, platform#17). It runs the plan for each pull request, and the
+apply on each merge to main for the stacks listed for it (GitOps 3,
+platform#18). A later step adds the drift jobs.
 
 ## What it installs
 
@@ -14,9 +15,10 @@ add the apply on merge and the drift jobs.
 | `platform-runner.service` | `/etc/systemd/system/` | root |
 | `platform-runner-prepare`, `platform-github-token`, `platform-plan-gate`, `platform-tofu-sandbox` | `/usr/local/libexec/platform-runner/` | root |
 | `platform-tofu` | `/usr/local/sbin/` | root |
-| Sudo rule: `platform-runner` may run `platform-tofu plan tofu/*` and nothing else | `/etc/sudoers.d/platform-runner` | root |
+| Sudo rule: `platform-runner` may run `platform-tofu plan tofu/*` and `platform-tofu apply-merged tofu/*`, and nothing else | `/etc/sudoers.d/platform-runner` | root |
 | One encrypted state passphrase per stack, from `secrets/tofu-state/<stack>.sops.yaml` | `/etc/arcforge/platform/tofu-state/` (`0700`) | root |
 | The stacks the runner may plan, and from what (`platform_plan_stacks`) | `/etc/arcforge/platform/plan-stacks` | root |
+| The stacks the runner applies on merge (`platform_apply_stacks`) | `/etc/arcforge/platform/apply-stacks` | root |
 | The addresses no job or plan may reach (`platform_ip_deny` plus every address of the host, from facts) | `/etc/arcforge/platform/ip-deny` | root |
 | Lock directory for applies, `root:root 0700` | `/run/platform-tofu`, from `/etc/tmpfiles.d/platform-tofu.conf` | root |
 
@@ -79,6 +81,43 @@ The role stops if another account holds 1990.
 The runner is registered on the repo, so no other repo can send it a job.
 `platform-gateway` is its own label; the field runner on this host uses
 `arcforge-gateway`.
+
+## Apply on merge
+
+On each push to `main`, the `apply` job in `.github/workflows/plan.yml` runs
+after the plan. For each stack in `APPLY_STACKS` it pipes its OIDC token into
+`sudo platform-tofu apply-merged tofu/<stack>`. `platform-plan-gate --apply`
+checks the token as for a plan (signature, repo, main's `plan.yml`, the job
+running now on this runner, here the `apply` job), and also:
+
+| Check | Stops |
+|---|---|
+| The event is a push to `refs/heads/main` | A pull request, a schedule or a manual run applying anything |
+| The token's commit is `main`'s head now (GitHub API) | A re-run of an old run applying older code over a newer merge. The newer merge's own run applies instead. |
+| The stack is in `apply-stacks` (`platform_apply_stacks`) | Any stack not listed for apply on merge, for example `bootstrap` |
+
+Then `platform-tofu` takes the stack's host lock, decrypts its passphrase,
+reads its write keys (`apply/<stack>.env`) and starts the same throwaway
+unit as a plan. In the unit, OpenTofu plans with the write keys, applies that
+saved plan only when it changes something, and plans again. The second plan
+must show no changes, or the job fails. That is the gate of platform#18,
+checked on every apply.
+
+The code it applies is the job's checkout of `main`'s head. That rests on
+the same runner properties as a `main` plan (below): nothing a pull request
+ran is alive when the apply job starts.
+
+The `record` job then opens a **Deploy record** issue for each run whose
+apply changed something or failed, on a GitHub-hosted runner, so the gateway
+job never holds a token that can write issues. A passed apply already showed
+an empty plan after it, so its record is closed at once. A failed apply's
+record stays open.
+
+A stack that is not in `platform_apply_stacks` is applied from a root shell
+only (`platform-tofu apply`), with a deploy record by hand.
+
+The workflow never cancels a run on `main`, and the `apply` job has its own
+concurrency group, so two applies never overlap and none stops half way.
 
 ## Which job may plan which stack
 
@@ -181,7 +220,12 @@ must be refused before root decrypts anything. It also tries forged, expired,
 misdirected and copied tokens, a stack missing from the policy, and a `main`
 stack from a pull request. It runs the same plan step for a push to main,
 which plans a `main` stack, and checks that a workflow command in the plan
-output is not obeyed.
+output is not obeyed. Section 8 runs main's apply step on a push to main,
+which must apply a listed stack with its write keys, and then tries a pull
+request's token, a manual run, the plan job's token, an old commit on main,
+an unlisted stack and a branch's workflow, which must all be refused before
+anything is decrypted. It also checks that the sandbox applies only a saved
+plan with changes, and fails when the plan after the apply is not empty.
 
 The **Role tests** workflow runs both on every pull request as the required
 check `role-test`.

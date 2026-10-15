@@ -3,8 +3,14 @@ name: Plan
 # Every pull request gets a static check on a GitHub-hosted runner and an
 # OpenTofu plan on prod-forge-gateway. The plan job holds no credential: it
 # runs `sudo platform-tofu plan`, which gives OpenTofu the stack's read-only
-# keys inside a throwaway systemd unit (ansible/roles/gateway-runner). Apply
-# on merge is a later step.
+# keys inside a throwaway systemd unit (ansible/roles/gateway-runner).
+#
+# Merge is the deploy (platform#18). On each push to main, after the plan,
+# the apply job runs `sudo platform-tofu apply-merged` for each stack in
+# APPLY_STACKS: it applies main's head with the stack's write keys only when
+# the plan changes something, then plans again, which must show no changes.
+# The record job then opens a deploy record issue for each apply that changed
+# something or failed, and closes it when the apply passed.
 #
 # platform-tofu plans only for this file as it is on main (platform#56). It
 # checks the job's OIDC token as root: a branch that changes this file gets
@@ -24,9 +30,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels its old plan. A push to main never
+# cancels: an apply stopped half way leaves a stack half applied. The apply
+# job also has its own group, so only one apply runs at a time.
 concurrency:
   group: plan-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # The stacks the gateway runner plans. Each needs plan/<stack>.env on the
@@ -38,6 +47,10 @@ env:
   # `main` stacks: planned only on a push to main. tofu/prod-arc-node (#94)
   # goes here.
   PLAN_STACKS_MAIN: ""
+  # Stacks applied on each push to main. Each must be in
+  # platform_apply_stacks (the role's defaults) and have apply/<stack>.env
+  # on the gateway. bootstrap and github are applied from a root shell only.
+  APPLY_STACKS: ""
 
 jobs:
   static:
@@ -134,3 +147,153 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           done
           exit "$status"
+
+  apply:
+    if: github.event_name == 'push'
+    needs: plan
+    runs-on: [self-hosted, platform-gateway]
+    timeout-minutes: 30
+    concurrency:
+      group: apply-main
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      applied: ${{ steps.apply.outputs.applied }}
+      failed: ${{ steps.apply.outputs.failed }}
+      summary: ${{ steps.apply.outputs.summary }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Apply each stack on the gateway
+        id: apply
+        env:
+          # platform-plan-gate accepts a token for this audience only.
+          AUDIENCE: arcforge-platform-tofu
+        run: |
+          # As in the plan job: a fresh token for each stack, never printed.
+          oidc_token() {
+            curl -fsS -H @<(printf 'Authorization: bearer %s\n' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN") \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUDIENCE" |
+              python3 -I -c 'import json, sys; print(json.load(sys.stdin)["value"])'
+          }
+          if [ -z "$APPLY_STACKS" ]; then
+            echo "No stack to apply."
+            echo "No stack to apply on merge." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          status=0
+          applied=""
+          failed=""
+          : > "$RUNNER_TEMP/apply-summary.md"
+          for stack in $APPLY_STACKS; do
+            echo "::group::$stack"
+            if oidc_token | sudo -n /usr/local/sbin/platform-tofu apply-merged "$stack" > "$RUNNER_TEMP/apply.txt" 2>&1; then
+              result=passed
+            else
+              result=failed
+              status=1
+              failed="$failed $stack"
+            fi
+            if grep -q '^Apply complete!' "$RUNNER_TEMP/apply.txt"; then
+              applied="$applied $stack"
+            fi
+            # The output may not act as a workflow command (see the plan job).
+            resume="$(python3 -I -c 'import secrets; print(secrets.token_hex(16))')"
+            echo "::stop-commands::$resume"
+            cat "$RUNNER_TEMP/apply.txt"
+            echo "::$resume::"
+            echo "::endgroup::"
+            {
+              echo "### \`$stack\`: apply $result"
+              echo '```'
+              grep -E '^(Plan:|No changes\.|Apply complete!|Error:|platform-tofu: |  [#~+-] )' "$RUNNER_TEMP/apply.txt" || true
+              echo '```'
+            } >> "$RUNNER_TEMP/apply-summary.md"
+          done
+          cat "$RUNNER_TEMP/apply-summary.md" >> "$GITHUB_STEP_SUMMARY"
+          delimiter="$(python3 -I -c 'import secrets; print(secrets.token_hex(16))')"
+          {
+            echo "applied=${applied# }"
+            echo "failed=${failed# }"
+            echo "summary<<$delimiter"
+            cat "$RUNNER_TEMP/apply-summary.md"
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
+          exit "$status"
+
+  # The deploy record (docs/tracking.md, Deploys), written for each apply that
+  # changed something or failed. It runs on a GitHub-hosted runner, so the
+  # gateway job never holds a token that can write issues. A passed apply has
+  # already shown an empty plan after it, so its record is closed at once; a
+  # failed one stays open.
+  record:
+    needs: apply
+    if: always() && github.event_name == 'push' && (needs.apply.outputs.applied != '' || needs.apply.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - name: Open the deploy record
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPLIED: ${{ needs.apply.outputs.applied }}
+          FAILED: ${{ needs.apply.outputs.failed }}
+          SUMMARY: ${{ needs.apply.outputs.summary }}
+          RESULT: ${{ needs.apply.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          pr="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[0].number // empty')"
+          title="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq '.commit.message | split("\n")[0]')"
+          source="commit $GITHUB_SHA"
+          [ -n "$pr" ] && source="#$pr, commit $GITHUB_SHA"
+          stacks="$(printf '%s %s\n' "$APPLIED" "$FAILED" | tr ' ' '\n' | sed '/^$/d' | sort -u | tr '\n' ' ')"
+          stacks="${stacks% }"
+          if [ "$RESULT" = success ]; then
+            verb=Deploy
+          else
+            verb="Deploy failed"
+          fi
+          {
+            echo "### Target"
+            echo
+            echo "${stacks:-the stacks in APPLY_STACKS}, applied on prod-forge-gateway"
+            echo
+            echo "### Change"
+            echo
+            echo "Applied on merge: $title"
+            echo
+            echo "### Source"
+            echo
+            echo "$source"
+            echo
+            echo "### How it was applied"
+            echo
+            echo "The \`apply\` job of $RUN_URL on the gateway runner: \`sudo platform-tofu apply-merged tofu/<stack>\` for each stack in \`APPLY_STACKS\`. Written by the \`record\` job."
+            echo
+            echo "### Result"
+            echo
+            echo "Apply job: $RESULT. Applied: ${APPLIED:-none}. Failed: ${FAILED:-none}."
+            echo
+            printf '%s\n' "$SUMMARY"
+            echo
+            echo "### How to undo"
+            echo
+            echo "Revert ${pr:+#$pr }in a new pull request. Its merge applies the old code. A failed apply may have applied part of its plan: read the run before you revert."
+            echo
+            echo "### Step"
+            echo
+            echo "_No response_"
+          } > "$RUNNER_TEMP/record.md"
+          url="$(gh issue create --repo "$GITHUB_REPOSITORY" --label deploy \
+            --title "$verb: ${stacks:-apply on merge} — $title" --body-file "$RUNNER_TEMP/record.md")"
+          echo "Deploy record: $url" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$RESULT" = success ]; then
+            gh issue close "$url" --repo "$GITHUB_REPOSITORY" \
+              --comment "Verified by the apply job: the plan after each apply showed no changes."
+          fi

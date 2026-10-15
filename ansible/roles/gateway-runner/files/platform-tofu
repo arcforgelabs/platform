@@ -3,6 +3,9 @@
 #
 #   sudo platform-tofu plan tofu/<stack> < token   the runner, from its
 #                                             checkout, with its OIDC token
+#   sudo platform-tofu apply-merged tofu/<stack> < token
+#                                             the runner's apply job, on a
+#                                             push to main, with its OIDC token
 #   platform-tofu plan  tofu/<stack>          root, from any checkout
 #   platform-tofu apply tofu/<stack>          root, from a copy of merged main
 #   platform-tofu tofu  tofu/<stack> <args>   root: any tofu command, write keys
@@ -33,7 +36,19 @@
 # never gets its passphrase or keys.
 #
 # apply and tofu use the stack's write keys (apply/<stack>.env). They run only
-# as root from a root shell; the runner's sudo rule allows `plan` alone.
+# as root from a root shell.
+#
+# apply-merged is the apply on merge (platform#18). The runner's apply job
+# runs it on a push to main, for each stack in APPLY_STACKS. platform-plan-gate
+# --apply first checks the job's OIDC token: main's workflow, the apply job
+# running now on this runner, a push to main whose commit is main's head now,
+# and a stack listed in the root-owned /etc/arcforge/platform/apply-stacks.
+# OpenTofu then runs in the same throwaway unit as a plan, with the stack's
+# write keys: it plans, applies that plan only when it changes something, and
+# plans again, which must show no changes. The code is the job's checkout of
+# main's head, which rests on the same runner properties as a "main" plan
+# (platform-plan-gate's docstring). The runner's sudo rule allows `plan` and
+# `apply-merged`, nothing else.
 #
 # Credentials, root:root 0600 in /etc/arcforge/secrets/platform/:
 #   plan/<stack>.env, apply/<stack>.env   KEY=value lines, names in the
@@ -61,7 +76,7 @@ LOCK_DIR=/run/platform-tofu
 ALLOWED='^(CLOUDFLARE_API_TOKEN|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|GITHUB_OWNER|TF_VAR_[a-z0-9_]+)$'
 
 die() { echo "platform-tofu: $*" >&2; exit 1; }
-usage() { sed -n '2,11p' "$0" >&2; exit 2; }
+usage() { sed -n '2,14p' "$0" >&2; exit 2; }
 
 [ "$(id -u)" = 0 ] || die "run as root"
 
@@ -173,21 +188,12 @@ deny_prefixes() {
 # Global, so the EXIT trap can still read it after plan() returns.
 unit=""
 
-plan() {
-  [ $# -eq 1 ] || usage
-  local stack="$1" name src deny
-  name="$(stack_name "$stack")"
-  src="$(pwd -P)"
-  if $from_runner; then
-    case "$src/" in "$RUNNER_WORK"/*) ;; *) die "the runner may plan only inside $RUNNER_WORK" ;; esac
-    # Before any secret is read. stdin is the job's OIDC token.
-    trusted "$LIBEXEC/platform-plan-gate"
-    "$LIBEXEC/platform-plan-gate" "$name" || die "plan of $stack refused"
-  fi
-  state_passphrase "$name" "$tmp/state-passphrase"
-  credentials plan "$name" "$tmp/provider.env"
+# Start OpenTofu for one stack in a throwaway unit, with the credentials in
+# $tmp. <what> is plan or apply; the sandbox does the rest.
+sandbox() { # <plan|apply> <stack> <stack name> <checkout>
+  local what="$1" stack="$2" name="$3" src="$4" deny
   deny="$(deny_prefixes)"
-  unit="platform-plan-$name-$(date +%s)-$$"
+  unit="platform-$what-$name-$(date +%s)-$$"
   trap 'if [ -n "$unit" ]; then systemctl stop "$unit" 2>/dev/null || true; fi; rm -rf "$tmp"' EXIT
   # No path goes to systemd, so nothing can change between a check and a
   # bind. From the runner, tar runs as the runner user and reads only what
@@ -211,7 +217,40 @@ plan() {
     -p IPAddressAllow=127.0.0.53/32 \
     -p IPAddressDeny="$deny" \
     -p MemoryMax=1G -p CPUWeight=50 -p TasksMax=256 -p RuntimeMaxSec=1200 \
-    "$LIBEXEC/platform-tofu-sandbox" "$stack"
+    "$LIBEXEC/platform-tofu-sandbox" "$what" "$stack"
+}
+
+plan() {
+  [ $# -eq 1 ] || usage
+  local stack="$1" name src
+  name="$(stack_name "$stack")"
+  src="$(pwd -P)"
+  if $from_runner; then
+    case "$src/" in "$RUNNER_WORK"/*) ;; *) die "the runner may plan only inside $RUNNER_WORK" ;; esac
+    # Before any secret is read. stdin is the job's OIDC token.
+    trusted "$LIBEXEC/platform-plan-gate"
+    "$LIBEXEC/platform-plan-gate" "$name" || die "plan of $stack refused"
+  fi
+  state_passphrase "$name" "$tmp/state-passphrase"
+  credentials plan "$name" "$tmp/provider.env"
+  sandbox plan "$stack" "$name" "$src"
+}
+
+# The apply on merge, from the runner's apply job only (see the header).
+apply_merged() {
+  [ $# -eq 1 ] || usage
+  local stack="$1" name src
+  name="$(stack_name "$stack")"
+  $from_runner || die "apply-merged is the runner's apply on a push to main; from a root shell, use apply"
+  src="$(pwd -P)"
+  case "$src/" in "$RUNNER_WORK"/*) ;; *) die "the runner may apply only inside $RUNNER_WORK" ;; esac
+  # Before any secret is read. stdin is the job's OIDC token.
+  trusted "$LIBEXEC/platform-plan-gate"
+  "$LIBEXEC/platform-plan-gate" --apply "$name" || die "apply of $stack refused"
+  lock "$name"
+  state_passphrase "$name" "$tmp/state-passphrase"
+  credentials apply "$name" "$tmp/provider.env"
+  sandbox apply "$stack" "$name" "$src"
 }
 
 # Root, interactive, in a copy of merged main. Never from the runner.
@@ -327,6 +366,7 @@ WARN
 shift || true
 case "$mode" in
   plan) plan "$@" ;;
+  apply-merged) apply_merged "$@" ;;
   apply) apply "$@" ;;
   tofu) raw "$@" ;;
   new-state-key) new_state_key "$@" ;;

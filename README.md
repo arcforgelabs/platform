@@ -4,7 +4,7 @@ All Arc Forge infrastructure as code, and the tracker for building it. Merge is 
 
 ## Status
 
-Bootstrap. The repo holds the tracker and no stacks yet. The gateway runner does not exist yet, so nothing deploys on merge. Until it does, every live change gets a deploy record issue ([docs/tracking.md](docs/tracking.md)).
+Bootstrap. The gateway runner plans every pull request. It applies on merge only the stacks in `APPLY_STACKS` (`.github/workflows/plan.yml`), and writes their deploy records. Every other live change gets a deploy record issue by hand ([docs/tracking.md](docs/tracking.md)).
 
 ## What lives here
 
