@@ -133,11 +133,12 @@ echo "== 7. The plan path: root never reads the checkout, nothing is bound by pa
 rm -f /tmp/sdrun.args /tmp/sdrun.tar
 runner_sudo platform-tofu plan tofu/bootstrap >/tmp/plan.out 2>&1 || true
 if [ -s /tmp/sdrun.args ]; then pass "sudo platform-tofu plan started a plan unit"; else fail "no plan unit: $(cat /tmp/plan.out)"; fi
-grep -q '^BindReadOnlyPaths=' /tmp/sdrun.args && fail "the plan unit binds a path" || pass "no BindReadOnlyPaths: no path to race"
+grep '^BindReadOnlyPaths=' /tmp/sdrun.args | grep -vqx 'BindReadOnlyPaths=/run/systemd/resolve/stub-resolv.conf' && fail "the plan unit binds a checkout path" || pass "no checkout path is bound: no path to race"
 grep -q '^RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX$' /tmp/sdrun.args && pass "plan unit: IPv4, IPv6 and Unix sockets only" || fail "plan unit address families"
-for hidden in /run/docker.sock /run/containerd /run/tailscale /run/user /var/lib/tailscale; do
-  grep -q "^InaccessiblePaths=-$hidden$" /tmp/sdrun.args && pass "plan unit: $hidden hidden" || fail "plan unit: $hidden not hidden"
-done
+grep -q '^TemporaryFileSystem=/run:ro$' /tmp/sdrun.args && pass "plan unit: /run is an empty read-only tmpfs" || fail "plan unit: host /run visible"
+binds="$(grep '^BindReadOnlyPaths=' /tmp/sdrun.args || true)"
+[ "$binds" = "BindReadOnlyPaths=/run/systemd/resolve/stub-resolv.conf" ] && pass "plan unit: only the DNS stub file is bound from /run" || fail "plan unit binds: ${binds//$'\n'/;}"
+grep -q '^RuntimeDirectory=' /tmp/sdrun.args && fail "plan unit has a RuntimeDirectory under /run" || pass "plan unit: no RuntimeDirectory"
 grep -q '^PrivateTmp=yes$' /tmp/sdrun.args && pass "plan unit: private /tmp" || fail "plan unit: no private /tmp"
 grep -q '^IPAddressDeny=127.0.0.0/8 ::1/128 172.105.161.15/32$' /tmp/sdrun.args && pass "plan unit: IPAddressDeny from ip-deny, keywords as prefixes" || fail "plan unit IPAddressDeny: $(grep IPAddressDeny /tmp/sdrun.args)"
 # List once into a variable: `tar | grep -q` with pipefail is flaky, because

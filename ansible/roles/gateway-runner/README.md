@@ -54,13 +54,23 @@ The role stops if another account holds 1990.
    egress stays open: GitHub, the registry and provider APIs have no fixed
    address list. Both units may open IPv4, IPv6 and Unix sockets only. The
    runner unit needs Unix sockets because `sudo platform-tofu` inside it must
-   reach systemd. A plan unit needs them because OpenTofu talks to each
-   provider over a Unix socket in the unit's private `/tmp`. The Tailscale,
-   Docker, containerd and per-user sockets are hidden from both.
-   A plan unit unpacks the checkout, and `tofu init` installs providers, in
-   its private `/tmp`, which systemd deletes when the unit ends. Not in
-   `/run`: it is mounted `noexec` on the gateway, and a provider is a
-   program.
+   reach systemd; the Tailscale, Docker, containerd and per-user sockets are
+   hidden from it.
+   A plan unit runs pull-request code, so it gets no host socket at all: its
+   `/run` (and so `/var/run`) is an empty read-only tmpfs. Only its two
+   credentials and `/run/systemd/resolve/stub-resolv.conf` (where
+   `/etc/resolv.conf` points, for DNS through `127.0.0.53`) are bound in;
+   systemd also adds its own `/run/systemd/incoming`, which the unit cannot open. It needs Unix
+   sockets only because OpenTofu talks to each provider over one in the
+   unit's private `/tmp`. The checkout, `HOME` and the providers are in that
+   private `/tmp`, which systemd deletes when the unit ends; the host's `/run`
+   is mounted `noexec`, and a provider is a program.
+   **Remaining risk:** abstract Unix sockets are not files, so an empty `/run`
+   does not hide them; they belong to the network namespace, which a plan
+   unit shares with the host because it needs the internet. On 2026-10-15
+   one host process listened on one: `systemd` (`@ISCSIADM_ABSTRACT_NAMESPACE`,
+   the iSCSI admin socket). Check again with `ss -xlp | grep '@'` when
+   services change. `tests/plan-unit-live.sh` proves the rest on the host.
 6. `apply` and `tofu` lock each stack in `/run/platform-tofu/` (`root:root
    0700`, from tmpfiles.d) and refuse to run if that directory is anything
    else.

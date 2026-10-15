@@ -13,11 +13,11 @@
 # and `tofu plan` runs provider code from it. So OpenTofu runs in a throwaway
 # systemd unit as a dynamic user that owns nothing on this host. Root never
 # reads the checkout: the runner user packs it with tar, and the unit unpacks
-# that stream from stdin. The unit cannot see /etc/arcforge, may open only
-# IPv4, IPv6 and Unix sockets (OpenTofu talks to each provider over a Unix
-# socket in the unit's private /tmp; the host's own sockets that matter are
-# hidden), cannot connect to loopback, private networks or this host's own
-# addresses, and gets two systemd credentials: the stack's
+# that stream from stdin. The unit cannot see /etc/arcforge, sees an empty
+# read-only /run (only its credentials and the DNS stub's resolv.conf are
+# bound in), may open only IPv4, IPv6 and Unix sockets (OpenTofu talks to
+# each provider over a Unix socket in the unit's private /tmp), cannot
+# connect to loopback, private networks or this host's own addresses, and gets two systemd credentials: the stack's
 # read-only keys (plan/<stack>.env) and that stack's own state passphrase. A
 # plan never gets a write key.
 #
@@ -179,14 +179,12 @@ plan() {
   pack "$src" | systemd-run --quiet --wait --pipe --collect --service-type=exec \
     --unit="$unit" \
     -p DynamicUser=yes \
-    -p RuntimeDirectory="$unit" \
     -p LoadCredential="provider:$tmp/provider.env" \
     -p LoadCredential="state-passphrase:$tmp/state-passphrase" \
     -p InaccessiblePaths=/etc/arcforge \
-    -p InaccessiblePaths=-/run/docker.sock \
-    -p InaccessiblePaths=-/run/containerd \
-    -p InaccessiblePaths=-/run/tailscale -p InaccessiblePaths=-/var/run/tailscale \
-    -p InaccessiblePaths=-/var/lib/tailscale -p InaccessiblePaths=-/run/user \
+    -p TemporaryFileSystem=/run:ro \
+    -p BindReadOnlyPaths=/run/systemd/resolve/stub-resolv.conf \
+    -p InaccessiblePaths=-/var/lib/tailscale \
     -p ProtectSystem=strict -p ProtectHome=yes -p PrivateTmp=yes -p PrivateDevices=yes \
     -p NoNewPrivileges=yes -p CapabilityBoundingSet= -p RestrictSUIDSGID=yes \
     -p ProtectKernelTunables=yes -p ProtectKernelModules=yes -p ProtectKernelLogs=yes \
