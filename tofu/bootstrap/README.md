@@ -22,16 +22,26 @@ download and decrypt every stack's state. So:
   one bucket but not to a prefix inside one, so the bucket is the boundary.
   Each stack's plan S3 keys can read its own bucket and nothing else.
 
-The bootstrap stack's own plan token is the exception: it must read the
-settings of every bucket it manages, so it holds account-wide R2 read. It can
-read other stacks' state objects, which are ciphertext under passphrases its
-plan never gets.
+The bootstrap stack's plan holds no Cloudflare API key at all. It plans with
+`PLAN_REFRESH=false`: it compares the code with its state and does not read
+the buckets' settings, because reading them needs account-wide R2 read, and
+a pull request's plan runs that pull request's code with its plan keys
+(platform#56). So a pull request's plan of this stack does not show drift
+made outside OpenTofu. The nightly drift check (GitOps 5, platform#20) and
+every apply refresh with the apply key from a root shell.
 
 ## Add a stack
 
 1. Add the stack name to `state_stacks` (pull request; apply as below).
 2. `platform-tofu new-state-key tofu/<stack>` on the gateway for its passphrase.
 3. Mint its plan and apply tokens for its bucket only.
+4. Add it to `platform_plan_stacks` in `ansible/roles/gateway-runner/defaults/main.yml`
+   and run the role. A pull request's plan runs that pull request's code with
+   the stack's passphrase and plan keys, so a stack whose state holds a secret
+   (a join key, a password, a private key) is `main`: it is never planned
+   from a pull request (platform#56; the role README, Which job may plan
+   which stack). Better still, keep the secret out of state and read it from
+   OpenBao at apply time.
 
 Its backend block:
 
@@ -73,8 +83,8 @@ the tokens again.
 
 | File | Holds | Token |
 |---|---|---|
-| `plan/bootstrap.env` | `CLOUDFLARE_API_TOKEN`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | `platform-bootstrap-plan`: Workers R2 Storage Read (account; see above) |
-| `apply/bootstrap.env` | the same names | `platform-bootstrap-apply`: Workers R2 Storage Write, `--ttl 1d`. **Revoke it after each apply** (`cf token revoke platform-bootstrap-apply`) and delete the file. Any token with R2 write on the account can remove the deploy-log lock, so none stays alive. |
+| `plan/bootstrap.env` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `PLAN_REFRESH=false`. No `CLOUDFLARE_API_TOKEN`. | `platform-bootstrap-plan`: Workers R2 Storage Bucket Item Read, `--bucket arcforge-platform-tfstate-bootstrap` only (see above) |
+| `apply/bootstrap.env` | `CLOUDFLARE_API_TOKEN`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | `platform-bootstrap-apply`: Workers R2 Storage Write, `--ttl 1d`. **Revoke it after each apply** (`cf token revoke platform-bootstrap-apply`) and delete the file. Any token with R2 write on the account can remove the deploy-log lock, so none stays alive. |
 | `plan/<stack>.env`, other stacks | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` for its state, plus that stack's provider keys | Workers R2 Storage Bucket Item Read, `--bucket arcforge-platform-tfstate-<stack>` |
 | `apply/<stack>.env`, other stacks | the same, write | Workers R2 Storage Bucket Item Write, same bucket |
 | deploy-log writer (a later step) | | Workers R2 Storage Bucket Item Write, `--bucket arcforge-platform-deploy-log` only: object read and write, no bucket settings, so it cannot remove the lock |

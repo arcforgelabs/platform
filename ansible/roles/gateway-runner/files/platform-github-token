@@ -20,6 +20,7 @@ import time
 import urllib.request
 
 CONFIG = "/etc/arcforge/platform/runner.json"
+API = "https://api.github.com"
 
 
 def b64url(data: bytes) -> str:
@@ -40,7 +41,7 @@ def app_jwt(app_id: str, key_path: str) -> str:
 
 def github(method: str, path: str, token: str, body: dict | None = None) -> dict:
     request = urllib.request.Request(
-        "https://api.github.com" + path,
+        API + path,
         method=method,
         data=json.dumps(body).encode() if body is not None else None,
         headers={

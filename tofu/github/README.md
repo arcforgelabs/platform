@@ -32,9 +32,12 @@ State: bucket `arcforge-platform-tfstate-github` (from `state_stacks` in
 `tofu/bootstrap`), encrypted with this stack's own passphrase,
 `secrets/tofu-state/github.sops.yaml` (`platform-tofu new-state-key tofu/github`).
 
-A pull request can still change `.github/workflows/plan.yml` and so pass its
-own `plan` check. Code owner review is what stops that: such a change needs
-Samuel's approval, or his own bypass on his own pull request.
+A pull request can still change `.github/workflows/plan.yml`. It then gets no
+plan on the gateway and no stack's passphrase: `platform-tofu` plans only for
+the workflow file on `main` (platform#56). The branch's own workflow could
+still skip that step and report `plan` as passed, so code owner review is
+what stops it weakening the check: such a change needs Samuel's approval, or
+his own bypass on his own pull request.
 
 ## Apply
 

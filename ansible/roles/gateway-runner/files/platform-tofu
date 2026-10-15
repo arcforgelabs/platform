@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run OpenTofu for one platform stack on prod-forge-gateway. Root only.
 #
-#   sudo platform-tofu plan tofu/<stack>      the runner, from its checkout
+#   sudo platform-tofu plan tofu/<stack> < token   the runner, from its
+#                                             checkout, with its OIDC token
 #   platform-tofu plan  tofu/<stack>          root, from any checkout
 #   platform-tofu apply tofu/<stack>          root, from a copy of merged main
 #   platform-tofu tofu  tofu/<stack> <args>   root: any tofu command, write keys
@@ -21,11 +22,15 @@
 # read-only keys (plan/<stack>.env) and that stack's own state passphrase. A
 # plan never gets a write key.
 #
-# Limit (an open issue): which stack is planned is the caller's choice. A
-# branch can edit .github/workflows/plan.yml to plan any stack that has
-# plan keys here, and so read that stack's state and use its read-only keys.
-# Per-stack keys stop one plan from reading another stack's state; they do not
-# stop a branch from choosing the stack.
+# A plan from the runner first passes platform-plan-gate (platform#56). The
+# job pipes its GitHub OIDC token to stdin; the gate checks GitHub's signature
+# and that the job runs main's .github/workflows/plan.yml, is the plan job
+# running now on this runner, and may plan this stack under the root-owned
+# policy /etc/arcforge/platform/plan-stacks. Only then does root decrypt the
+# passphrase. A branch that edits the workflow, or this script in the repo
+# (only the copy the role installs from main runs), gets nothing. A stack
+# whose state holds a secret is "main" in that policy, so pull-request code
+# never gets its passphrase or keys.
 #
 # apply and tofu use the stack's write keys (apply/<stack>.env). They run only
 # as root from a root shell; the runner's sudo rule allows `plan` alone.
@@ -80,7 +85,7 @@ check_path() {
   for dir in "${dirs[@]}"; do
     if [ -e "$dir" ]; then trusted "$dir"; fi
   done
-  for tool in tofu sops age-plugin-yubikey openssl systemd-run systemctl flock; do
+  for tool in tofu sops age-plugin-yubikey openssl python3 systemd-run systemctl flock; do
     if tool="$(command -v "$tool")"; then trusted "$tool"; fi
   done
   trusted "$0"
@@ -117,7 +122,15 @@ credentials() { # <plan|apply> <stack name> <out file>
       printf 'GITHUB_TOKEN=%s\n' "$("$LIBEXEC/platform-github-token" "$value")" >>"$3"
       continue
     fi
-    [[ "$key" =~ $ALLOWED ]] || die "$file: $key is not an allowed name"
+    if [ "$key" = PLAN_REFRESH ]; then
+      # A plan with no provider reads: the stack's plan keys can then be its
+      # own state bucket's read key and nothing else (tofu/bootstrap).
+      if [ "$1" != plan ] || [ "$value" != false ]; then
+        die "$file: PLAN_REFRESH=false is the only form, and only in plan keys"
+      fi
+    else
+      [[ "$key" =~ $ALLOWED ]] || die "$file: $key is not an allowed name"
+    fi
     printf '%s=%s\n' "$key" "$value" >>"$3"
   done <"$file"
 }
@@ -167,6 +180,9 @@ plan() {
   src="$(pwd -P)"
   if $from_runner; then
     case "$src/" in "$RUNNER_WORK"/*) ;; *) die "the runner may plan only inside $RUNNER_WORK" ;; esac
+    # Before any secret is read. stdin is the job's OIDC token.
+    trusted "$LIBEXEC/platform-plan-gate"
+    "$LIBEXEC/platform-plan-gate" "$name" || die "plan of $stack refused"
   fi
   state_passphrase "$name" "$tmp/state-passphrase"
   credentials plan "$name" "$tmp/provider.env"

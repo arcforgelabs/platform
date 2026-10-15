@@ -112,6 +112,10 @@ echo 'passphrase: ENC[test]' >/etc/arcforge/platform/tofu-state/bootstrap.sops.y
 echo 'localhost 172.105.161.15/32' >/etc/arcforge/platform/ip-deny
 printf '#!/bin/sh\nprintf "%%s\\n" "$@" >/tmp/sdrun.args\ncat >/tmp/sdrun.tar\n' >/tmp/fake-systemd-run
 install -o root -g root -m 0755 /tmp/fake-systemd-run /usr/local/bin/systemd-run
+# The OIDC gate has its own attack test (plan-gate-attack.sh). Here it lets
+# every plan through, so the sandbox below is what is tested.
+printf '#!/bin/sh\ncat >/dev/null\n' >/tmp/allow-gate
+install -o root -g root -m 0700 /tmp/allow-gate /usr/local/libexec/platform-runner/platform-plan-gate
 sed -e 's/{{ ansible_managed }}/test/' -e 's/{{ platform_runner_user }}/platform-runner/g' /role/templates/sudoers.j2 >/etc/sudoers.d/platform-runner
 chmod 0440 /etc/sudoers.d/platform-runner
 visudo -cf /etc/sudoers.d/platform-runner >/dev/null && pass "sudo rule parses" || fail "sudo rule does not parse"

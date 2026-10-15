@@ -26,4 +26,9 @@ export TF_VAR_state_passphrase
 cd "$work/$stack"
 tofu init -input=false -lockfile=readonly -no-color
 # -lock=false: a plan writes no state, and the plan keys cannot write the lock.
-tofu plan -input=false -lock=false -no-color
+# PLAN_REFRESH=false (from the stack's plan keys): compare the code with the
+# state only, without reading the provider, for a stack whose plan holds no
+# provider key.
+refresh=()
+[ "${PLAN_REFRESH:-}" = false ] && refresh=(-refresh=false)
+tofu plan -input=false -lock=false -no-color "${refresh[@]}"

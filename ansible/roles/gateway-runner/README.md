@@ -12,10 +12,11 @@ add the apply on merge and the drift jobs.
 | Every tool in `versions.yaml` `tools`, each checked against its SHA-256 before use | `/opt/platform-tools/<tool>-<version>/`, linked from `/opt/platform-tools/bin/` | root, `0755`, closed to others |
 | The Actions runner from `versions.yaml` `runner` | `/opt/platform-runner/actions-runner-<version>/` | root |
 | `platform-runner.service` | `/etc/systemd/system/` | root |
-| `platform-runner-prepare`, `platform-github-token`, `platform-tofu-sandbox` | `/usr/local/libexec/platform-runner/` | root |
+| `platform-runner-prepare`, `platform-github-token`, `platform-plan-gate`, `platform-tofu-sandbox` | `/usr/local/libexec/platform-runner/` | root |
 | `platform-tofu` | `/usr/local/sbin/` | root |
 | Sudo rule: `platform-runner` may run `platform-tofu plan tofu/*` and nothing else | `/etc/sudoers.d/platform-runner` | root |
 | One encrypted state passphrase per stack, from `secrets/tofu-state/<stack>.sops.yaml` | `/etc/arcforge/platform/tofu-state/` (`0700`) | root |
+| The stacks the runner may plan, and from what (`platform_plan_stacks`) | `/etc/arcforge/platform/plan-stacks` | root |
 | The addresses no job or plan may reach (`platform_ip_deny` plus every address of the host, from facts) | `/etc/arcforge/platform/ip-deny` | root |
 | Lock directory for applies, `root:root 0700` | `/run/platform-tofu`, from `/etc/tmpfiles.d/platform-tofu.conf` | root |
 
@@ -35,16 +36,16 @@ The role stops if another account holds 1990.
    deleted, and the next start registers a new runner. The home above
    `runner/` is root's, and prepare refuses to run if it is not; it removes
    the old copy and makes the new one without following any symlink.
-3. The runner user holds no credential. A plan step runs
-   `sudo platform-tofu plan tofu/<stack>`. `platform-tofu` reads the stack's
+3. The runner user holds no credential. A plan step pipes the job's GitHub
+   OIDC token into `sudo platform-tofu plan tofu/<stack>`, and
+   `platform-plan-gate` decides first (below). Then `platform-tofu` reads the stack's
    read-only keys and decrypts the state passphrase as root, then starts
    OpenTofu in a throwaway systemd unit as a dynamic user. Root never reads
    the checkout: the runner user packs it with `tar`, and the unit unpacks it
    from stdin, so no path is checked and then bound. The unit cannot see
    `/etc/arcforge` and gets the two values as systemd credentials, which
    exist only while it runs. A plan gets only its own stack's passphrase and
-   keys. **Limit (open issue):** a branch can edit the workflow and so choose
-   which stack it plans.
+   keys.
 4. Before it runs anything as root, `platform-tofu` checks that each
    directory on its `PATH`, each tool it calls and every directory above
    them is root-owned and closed to others, and runs `sops` from `/`.
@@ -79,6 +80,62 @@ The runner is registered on the repo, so no other repo can send it a job.
 `platform-gateway` is its own label; the field runner on this host uses
 `arcforge-gateway`.
 
+## Which job may plan which stack
+
+A plan step runs as root through sudo, and a branch can change any file in
+the repo, the workflows included. So `platform-tofu` trusts nothing the job
+says about itself: sudo resets its environment, and root never reads its
+checkout. Before it decrypts anything, `platform-plan-gate` checks the job's
+GitHub OIDC token (platform#56):
+
+| Check | Stops |
+|---|---|
+| Signed by GitHub's Actions key (from `token.actions.githubusercontent.com`, RS256), issuer GitHub, audience `arcforge-platform-tofu`, at most 15 minutes old | A made-up token, or one a job got for another service |
+| `repository` is this repo, `runner_environment` is `self-hosted`, the workflow is `.github/workflows/plan.yml` itself (no reusable workflow) | Another repo, a hosted job, another workflow file |
+| `.github/workflows/plan.yml` at the token's commit is the same git blob as on `main` (GitHub API) | **A branch that edits the workflow.** Its commit holds a different file, so it gets no plan. |
+| The token's check run is the `plan` job, in progress, on the runner id that prepare registered (`/run/platform-runner/runner-id`) | A token copied out of another job |
+| The stack's class in `plan-stacks` allows the event | A pull request planning a stack whose state holds a secret |
+
+A job cannot change any claim in the token: GitHub writes them from where
+the job really runs. Setting `GITHUB_WORKFLOW_REF` or any other variable does
+nothing, because the gate never reads the environment. `platform-tofu` itself
+is the copy this role installs from merged `main`; a branch's copy of it is
+never run as root.
+
+`plan-stacks` comes from `platform_plan_stacks` in `defaults/main.yml`.
+**This class is the real boundary.** The checks above make sure the plan
+runs main's workflow, but a pull request's plan still runs that pull
+request's OpenTofu code, with internet access, holding the stack's
+passphrase, its state and its plan keys:
+
+- `pull_request`: a pull request may plan it. Treat its passphrase, state and
+  plan keys as public. Only for a stack whose state and plan keys hold
+  nothing that harms us if it leaks. Today: `bootstrap` (its plan keys read
+  its own state bucket only, and it plans without a Cloudflare key) and
+  `github`.
+- `main`: planned only by a run on `refs/heads/main`, so only reviewed code
+  gets its passphrase and keys. Every stack whose state or plan keys hold a
+  secret is `main`, for example `prod-arc-node` (#94: a tailnet join key).
+  `plan.yml` plans these stacks on each push to main (`PLAN_STACKS_MAIN`),
+  never for a pull request (`PLAN_STACKS`).
+
+A stack that is not listed is never planned from the runner. A pull request
+that changes `plan.yml` fails `plan` until it merges.
+
+A `main` plan is safe only while nothing a pull request ran is still alive
+when it starts. That rests on the runner, not on the gate: it is ephemeral
+and takes one job (prepare refuses a runner GitHub did not register as
+ephemeral), systemd kills every process a job left (`KillMode=control-group`),
+and the runner user may not use cron or at (`tasks/user.yml`). Keep all three.
+
+The plan step prints the plan output between `::stop-commands::` and a
+random token made after the plan ended, so the branch's code cannot write
+workflow commands.
+
+The gate's GitHub calls use an App token with `contents: read` and
+`actions: read` on this repo only, minted for each plan and never given to
+the job.
+
 ## Credentials it reads
 
 Names only. Each file is `root:root 0600` in `/etc/arcforge/secrets/platform/`.
@@ -95,7 +152,9 @@ The role makes the directories and never writes a value.
 Allowed names in an `.env` file: `CLOUDFLARE_API_TOKEN`, `AWS_ACCESS_KEY_ID`,
 `AWS_SECRET_ACCESS_KEY`, `GITHUB_TOKEN`, `GITHUB_OWNER`, `TF_VAR_*`, and
 `GITHUB_APP_PERMISSIONS` (for example `administration=read`), which mints a
-token from the App for that run instead of storing one.
+token from the App for that run instead of storing one. A plan file may also
+hold `PLAN_REFRESH=false`: the plan then reads no provider, so its keys can be
+the stack's own state bucket read key and nothing else.
 
 ## Tests
 
@@ -112,25 +171,43 @@ throwaway container, and checks that each one fails:
   bound at all now);
 - a job pre-creates an apply lock or plants a link in `/run/lock`.
 
-The **Role tests** workflow runs it on every pull request as the required
+`tests/plan-gate-attack.sh` runs the platform#56 attack against the real
+`platform-tofu`, `platform-plan-gate` and sudo rule, with
+`tests/fake-github.py` standing in for GitHub (it signs tokens with a
+throwaway key). It runs the plan step from main's `plan.yml`, which must
+plan, then a branch's edit of that step that dumps the job's environment,
+mints its own token and runs `sudo platform-tofu plan tofu/bootstrap`, which
+must be refused before root decrypts anything. It also tries forged, expired,
+misdirected and copied tokens, a stack missing from the policy, and a `main`
+stack from a pull request. It runs the same plan step for a push to main,
+which plans a `main` stack, and checks that a workflow command in the plan
+output is not obeyed.
+
+The **Role tests** workflow runs both on every pull request as the required
 check `role-test`.
 
 ```bash
 docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" ubuntu:24.04 /role/tests/symlink-attack.sh
+docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" -v "$PWD/.github/workflows:/workflows:ro" \
+  ubuntu:24.04 /role/tests/plan-gate-attack.sh
 ```
 
 ## The GitHub App
 
 The runner registers itself with a GitHub App, so no person's token is on the
-host. The App needs one permission, **Administration: read and write**, on
-`arcforgelabs/platform` only.
+host. The App needs these permissions, on `arcforgelabs/platform` only:
+**Administration: read and write** (registers the runner), and **Contents:
+read** and **Actions: read** (`platform-plan-gate` compares the workflow file
+with main's and finds the job on this runner).
 
 GitHub makes Apps only in the web console. This is a hand step and needs
 Samuel's GitHub sign-in:
 
 1. Create the App `arcforge-platform-runner` in the arcforgelabs organisation:
-   no webhook, permission Administration read and write, installable on this
-   organisation only. Install it on `arcforgelabs/platform` only.
+   no webhook, the three permissions above, installable on this
+   organisation only. Install it on `arcforgelabs/platform` only. (An App
+   made before platform#56 needs Contents read and Actions read added, and
+   the organisation must accept the new permissions on the installation.)
 2. Generate a private key. The browser saves it in the workstation's
    downloads. Move it to the gateway at once and delete the local copy:
    `ssh prod-forge-gateway 'install -m 0600 -o root -g root /dev/stdin /etc/arcforge/secrets/platform/github-app.pem' < key.pem && shred -u key.pem`.

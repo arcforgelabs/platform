@@ -1,0 +1,280 @@
+#!/usr/bin/python3 -I
+"""Decide whether a runner job may plan one stack. Root only.
+
+    platform-plan-gate <stack name>   < the job's GitHub OIDC token
+
+platform-tofu runs this before it decrypts anything for a plan that the
+runner asked for. It exits 0 to allow the plan, or prints why not and exits 1.
+It trusts nothing that the job controls: not its environment (sudo resets it),
+not its checkout, not its arguments beyond the stack name. It trusts:
+
+1. The OIDC token, which GitHub signs for each job. The signature is checked
+   against GitHub's published keys, fetched here over HTTPS. The token says
+   which repo, workflow file, commit, event, run and check run the job
+   belongs to, and a job cannot change any of that. Its audience must be
+   AUDIENCE, so a token that a job got for another service does not work here.
+2. GitHub's API, with a short-lived App token (contents and actions, read)
+   that only root holds:
+   - the workflow file at the token's commit must be byte for byte the same
+     git blob as WORKFLOW on main. A branch that edits the workflow gets a
+     different blob, and so no plan.
+   - the check run in the token must be a job named JOB that is running now
+     on this host's runner (runner id in /run/platform-runner, written by
+     platform-runner-prepare). A token copied out of another job fails here.
+3. The stack policy, /etc/arcforge/platform/plan-stacks, written by the role
+   from merged main. A stack missing from it is never planned from the
+   runner. "pull_request" lets pull-request code plan it. "main" allows only
+   a run on refs/heads/main (push, schedule, workflow_dispatch): a pull
+   request's code never gets that stack's passphrase or keys, whatever
+   workflow it runs.
+
+The class policy is the real boundary. Checks 1 and 2 make sure the plan
+runs main's workflow, but a pull request's plan still runs that pull
+request's OpenTofu code in the sandbox, which can reach the internet, with
+the stack's passphrase, its state and its plan keys. So a "pull_request"
+stack must hold nothing, in its state or its plan keys, that harms us if it
+leaks. Anything else is "main".
+
+A "main" plan is safe only while nothing a pull request ran is still alive
+on this host when it starts. That rests on the runner, not on this gate:
+- the runner is ephemeral and takes one job (platform-runner-prepare refuses
+  to start one that GitHub did not register as ephemeral), and each job
+  starts from a fresh runner copy;
+- systemd kills every process a job left (KillMode=control-group in
+  platform-runner.service) before the next registration;
+- the runner user may not use cron or at (/etc/cron.deny, /etc/at.deny), and
+  a plan unit's dynamic user owns nothing that outlives the unit.
+If any of these changes, "main" stacks are exposed to pull-request code.
+"""
+import base64
+import hashlib
+import hmac
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import time
+import urllib.request
+
+import importlib.machinery
+import importlib.util
+
+LIBEXEC = "/usr/local/libexec/platform-runner"
+_loader = importlib.machinery.SourceFileLoader("platform_github_token", f"{LIBEXEC}/platform-github-token")
+_spec = importlib.util.spec_from_loader(_loader.name, _loader)
+token_tool = importlib.util.module_from_spec(_spec)
+_loader.exec_module(token_tool)
+
+ISSUER = "https://token.actions.githubusercontent.com"
+JWKS_URL = "https://token.actions.githubusercontent.com/.well-known/jwks"
+# The workflow asks for its token with this audience (.github/workflows/plan.yml).
+AUDIENCE = "arcforge-platform-tofu"
+WORKFLOW = ".github/workflows/plan.yml"
+JOB = "plan"
+MAIN = "refs/heads/main"
+MAIN_EVENTS = ("push", "schedule", "workflow_dispatch")
+CONFIG = "/etc/arcforge/platform/runner.json"
+POLICY = "/etc/arcforge/platform/plan-stacks"
+RUNNER_ID = "/run/platform-runner/runner-id"
+MAX_TOKEN = 16384
+MAX_AGE = 900  # seconds since the token was issued
+SKEW = 60
+
+# DER prefix of a SHA-256 DigestInfo (RFC 8017, section 9.2, note 1).
+SHA256_PREFIX = bytes.fromhex("3031300d060960864801650304020105000420")
+
+
+class Refused(Exception):
+    pass
+
+
+def b64url_decode(text: str) -> bytes:
+    if not re.fullmatch(r"[A-Za-z0-9_-]*", text):
+        raise Refused("the token is not base64url")
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def fetch_json(url: str) -> dict:
+    request = urllib.request.Request(url, headers={"User-Agent": "arcforge-platform-runner"})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return json.load(response)
+
+
+def rsa_sha256_verify(n: int, e: int, message: bytes, signature: bytes) -> bool:
+    """RSASSA-PKCS1-v1_5 with SHA-256. The whole encoded block is rebuilt and
+    compared, never parsed, so a forged padding cannot pass."""
+    k = (n.bit_length() + 7) // 8
+    if k < 256 or len(signature) != k:  # 2048-bit keys or larger
+        return False
+    s = int.from_bytes(signature, "big")
+    if s >= n:
+        return False
+    em = pow(s, e, n).to_bytes(k, "big")
+    t = SHA256_PREFIX + hashlib.sha256(message).digest()
+    expected = b"\x00\x01" + b"\xff" * (k - len(t) - 3) + b"\x00" + t
+    return hmac.compare_digest(em, expected)
+
+
+def verify_token(token: str, now: float) -> dict:
+    parts = token.split(".")
+    if len(parts) != 3:
+        raise Refused("no OIDC token on stdin (the workflow pipes one in)")
+    header = json.loads(b64url_decode(parts[0]))
+    if header.get("alg") != "RS256" or not isinstance(header.get("kid"), str):
+        raise Refused(f"the token must be RS256 with a key id, not {header.get('alg')!r}")
+    keys = [k for k in fetch_json(JWKS_URL).get("keys", []) if k.get("kid") == header["kid"]]
+    if len(keys) != 1 or keys[0].get("kty") != "RSA" or keys[0].get("alg", "RS256") != "RS256":
+        raise Refused("the token's key is not one of GitHub's Actions signing keys")
+    n = int.from_bytes(b64url_decode(keys[0]["n"]), "big")
+    e = int.from_bytes(b64url_decode(keys[0]["e"]), "big")
+    if not rsa_sha256_verify(n, e, f"{parts[0]}.{parts[1]}".encode(), b64url_decode(parts[2])):
+        raise Refused("the token's signature does not verify")
+    claims = json.loads(b64url_decode(parts[1]))
+    if claims.get("iss") != ISSUER:
+        raise Refused(f"wrong issuer {claims.get('iss')!r}")
+    aud = claims.get("aud")
+    if aud != AUDIENCE and not (isinstance(aud, list) and aud == [AUDIENCE]):
+        raise Refused(f"wrong audience {aud!r}")
+    for name in ("exp", "iat"):
+        if not isinstance(claims.get(name), (int, float)):
+            raise Refused(f"the token has no {name}")
+    if claims["exp"] <= now:
+        raise Refused("the token has expired")
+    if claims["iat"] > now + SKEW or claims.get("nbf", 0) > now + SKEW:
+        raise Refused("the token is not valid yet")
+    if now - claims["iat"] > MAX_AGE:
+        raise Refused("the token is too old")
+    return claims
+
+
+def check_claims(claims: dict, repo: str, stack: str, policy: dict) -> None:
+    def want(name: str, value) -> None:
+        if claims.get(name) != value:
+            raise Refused(f"{name} is {claims.get(name)!r}, not {value!r}")
+
+    want("repository", repo)
+    want("repository_owner", repo.split("/", 1)[0])
+    want("runner_environment", "self-hosted")
+    # The job's own workflow file, not a reusable workflow that another file
+    # calls: the top-level workflow and the job's workflow must be the same.
+    ref = claims.get("workflow_ref", "")
+    if claims.get("job_workflow_ref", ref) != ref or claims.get("job_workflow_sha", claims.get("workflow_sha")) != claims.get("workflow_sha"):
+        raise Refused("the job runs a reusable workflow, not the plan workflow itself")
+    path, _, workflow_git_ref = ref.partition("@")
+    if path != f"{repo}/{WORKFLOW}":
+        raise Refused(f"the workflow is {path!r}, not {repo}/{WORKFLOW}")
+    if workflow_git_ref != claims.get("ref"):
+        raise Refused("the workflow's ref is not the job's ref")
+    if not re.fullmatch(r"[0-9a-f]{40}", str(claims.get("workflow_sha", ""))):
+        raise Refused("the token has no workflow commit")
+
+    on_main = (
+        claims.get("event_name") in MAIN_EVENTS
+        and claims.get("ref") == MAIN
+        and claims.get("ref_type") == "branch"
+    )
+    from_pull_request = (
+        claims.get("event_name") == "pull_request"
+        and re.fullmatch(r"refs/pull/[0-9]+/merge", str(claims.get("ref", "")))
+        and claims.get("base_ref") == MAIN.removeprefix("refs/heads/")
+    )
+    allowed = policy.get(stack)
+    if allowed is None:
+        raise Refused(f"the stack {stack} is not in {POLICY}; the runner may not plan it")
+    if allowed == "main":
+        if not on_main:
+            raise Refused(f"the stack {stack} is planned only from main, not from {claims.get('event_name')} on {claims.get('ref')}")
+    elif allowed == "pull_request":
+        if not (on_main or from_pull_request):
+            raise Refused(f"{claims.get('event_name')} on {claims.get('ref')} may not plan")
+    else:
+        raise Refused(f"{POLICY}: unknown class {allowed!r} for {stack}")
+
+
+def root_file(path: str, directory_mode: int | None = None) -> str:
+    """Read a small file that only root could have written."""
+    parent = os.lstat(os.path.dirname(path))
+    if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != 0 or parent.st_mode & 0o022:
+        raise Refused(f"{os.path.dirname(path)} is not a root-owned directory")
+    if directory_mode is not None and stat.S_IMODE(parent.st_mode) != directory_mode:
+        raise Refused(f"{os.path.dirname(path)} must be mode {directory_mode:o}")
+    st = os.lstat(path)
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
+        raise Refused(f"{path} is not a root-owned file")
+    with open(path) as f:
+        return f.read()
+
+
+def check_github(claims: dict, repo: str) -> None:
+    token = token_tool.installation_token({"contents": "read", "actions": "read"})
+
+    def blob(git_ref: str) -> str:
+        result = token_tool.github("GET", f"/repos/{repo}/contents/{WORKFLOW}?ref={git_ref}", token)
+        if result.get("type") != "file" or not re.fullmatch(r"[0-9a-f]{40}", str(result.get("sha", ""))):
+            raise Refused(f"{WORKFLOW} at {git_ref} is not a file")
+        return result["sha"]
+
+    # main's commit from the branches API, never "ref=main": git resolves a
+    # tag named main before the branch, and a branch can push a tag.
+    branch = token_tool.github("GET", f"/repos/{repo}/branches/{MAIN.removeprefix('refs/heads/')}", token)
+    main_sha = str(branch.get("commit", {}).get("sha", ""))
+    if branch.get("name") != MAIN.removeprefix("refs/heads/") or not re.fullmatch(r"[0-9a-f]{40}", main_sha):
+        raise Refused("cannot read main's commit")
+    if blob(claims["workflow_sha"]) != blob(main_sha):
+        raise Refused(f"{WORKFLOW} at {claims['workflow_sha'][:12]} is not the one on main")
+
+    runner_id = root_file(RUNNER_ID, 0o700).strip()
+    if not runner_id.isdigit():
+        raise Refused(f"{RUNNER_ID} holds no runner id")
+    run_id, attempt = claims.get("run_id"), claims.get("run_attempt")
+    if claims.get("check_run_id"):
+        jobs = [token_tool.github("GET", f"/repos/{repo}/actions/jobs/{int(claims['check_run_id'])}", token)]
+    else:
+        jobs = token_tool.github(
+            "GET", f"/repos/{repo}/actions/runs/{int(run_id)}/attempts/{int(attempt)}/jobs?per_page=100", token
+        ).get("jobs", [])
+        jobs = [j for j in jobs if str(j.get("runner_id")) == runner_id]
+    live = [
+        j for j in jobs
+        if str(j.get("run_id")) == str(run_id)
+        and str(j.get("run_attempt", attempt)) == str(attempt)
+        and j.get("status") == "in_progress"
+        and j.get("name") == JOB
+        and str(j.get("runner_id")) == runner_id
+    ]
+    if len(live) != 1:
+        raise Refused(f"the token is not from the {JOB} job running now on this runner (id {runner_id})")
+
+
+def main() -> None:
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    if len(sys.argv) != 2 or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", sys.argv[1]):
+        raise SystemExit("usage: platform-plan-gate <stack name>  < oidc-token")
+    stack = sys.argv[1]
+    try:
+        raw = sys.stdin.buffer.read(MAX_TOKEN + 1)
+        if len(raw) > MAX_TOKEN:
+            raise Refused("the token on stdin is too long")
+        token = raw.decode("ascii", "strict").strip()
+        repo = json.loads(root_file(CONFIG))["repo"]
+        policy = json.loads(root_file(POLICY))
+        if not isinstance(policy, dict):
+            raise Refused(f"{POLICY} must be a JSON object")
+        claims = verify_token(token, time.time())
+        check_claims(claims, repo, stack, policy)
+        check_github(claims, repo)
+    except Refused as reason:
+        print(f"platform-plan-gate: refused: {reason}", file=sys.stderr)
+        sys.exit(1)
+    except (ValueError, KeyError, TypeError, UnicodeError, OSError, subprocess.CalledProcessError) as error:
+        # HTTPError and URLError are OSErrors; a JSON error is a ValueError.
+        print(f"platform-plan-gate: refused: {type(error).__name__}: {error}", file=sys.stderr)
+        sys.exit(1)
+    print(f"platform-plan-gate: {claims['event_name']} {claims['ref']} run {claims['run_id']} may plan {stack}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

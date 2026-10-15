@@ -27,3 +27,10 @@ jobs:
           docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
             ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b \
             /role/tests/symlink-attack.sh
+
+      - name: A branch's workflow cannot get a stack's passphrase (platform#56)
+        run: |
+          docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
+            -v "$PWD/.github/workflows:/workflows:ro" \
+            ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b \
+            /role/tests/plan-gate-attack.sh

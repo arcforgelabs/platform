@@ -5,22 +5,39 @@ name: Plan
 # runs `sudo platform-tofu plan`, which gives OpenTofu the stack's read-only
 # keys inside a throwaway systemd unit (ansible/roles/gateway-runner). Apply
 # on merge is a later step.
+#
+# platform-tofu plans only for this file as it is on main (platform#56). It
+# checks the job's OIDC token as root: a branch that changes this file gets
+# no plan, and so no stack's passphrase. A pull request that changes this
+# file therefore fails `plan` until it merges.
+#
+# A push to main plans the `main` stacks: those whose state holds a secret.
+# A pull request never plans them, because its plan would run its own code
+# with their passphrase (role README, Which job may plan which stack).
 
 on:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
 concurrency:
-  group: plan-${{ github.event.pull_request.number }}
+  group: plan-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:
   # The stacks the gateway runner plans. Each needs plan/<stack>.env on the
-  # gateway. The OCE canary stacks still run through scripts/tofu-azure-gateway.sh.
+  # gateway, and its class in platform_plan_stacks
+  # (ansible/roles/gateway-runner/defaults/main.yml) must match the list.
+  # The OCE canary stacks still run through scripts/tofu-azure-gateway.sh.
+  # `pull_request` stacks: planned for each pull request.
   PLAN_STACKS: tofu/bootstrap tofu/github
+  # `main` stacks: planned only on a push to main. tofu/prod-arc-node (#94)
+  # goes here.
+  PLAN_STACKS_MAIN: ""
 
 jobs:
   static:
@@ -47,7 +64,7 @@ jobs:
 
       - name: Validate each stack
         run: |
-          for stack in $PLAN_STACKS; do
+          for stack in $PLAN_STACKS $PLAN_STACKS_MAIN; do
             echo "::group::$stack"
             tofu -chdir="$stack" init -backend=false -input=false -lockfile=readonly
             tofu -chdir="$stack" validate
@@ -57,26 +74,57 @@ jobs:
   plan:
     # Never a fork: the repo is private and takes no fork pull requests, and
     # this check makes sure of it.
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, platform-gateway]
     timeout-minutes: 30
+    # Only this job may ask for an OIDC token. The static job runs
+    # pull-request code on a GitHub-hosted runner and must not get one.
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
 
       - name: Plan each stack on the gateway
+        env:
+          # platform-plan-gate accepts a token for this audience only.
+          AUDIENCE: arcforge-platform-tofu
         run: |
+          # A fresh token for each stack, piped to platform-tofu, never
+          # printed. The request token goes to curl through a file
+          # descriptor, so it is never in a process's argv either.
+          oidc_token() {
+            curl -fsS -H @<(printf 'Authorization: bearer %s\n' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN") \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUDIENCE" |
+              python3 -I -c 'import json, sys; print(json.load(sys.stdin)["value"])'
+          }
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            stacks="$PLAN_STACKS_MAIN"
+          else
+            stacks="$PLAN_STACKS"
+          fi
+          if [ -z "$stacks" ]; then
+            echo "No stack to plan for $GITHUB_EVENT_NAME."
+            echo "No stack to plan for \`$GITHUB_EVENT_NAME\`." >> "$GITHUB_STEP_SUMMARY"
+          fi
           status=0
-          for stack in $PLAN_STACKS; do
+          for stack in $stacks; do
             echo "::group::$stack"
-            if sudo -n /usr/local/sbin/platform-tofu plan "$stack" > "$RUNNER_TEMP/plan.txt" 2>&1; then
+            if oidc_token | sudo -n /usr/local/sbin/platform-tofu plan "$stack" > "$RUNNER_TEMP/plan.txt" 2>&1; then
               result=ok
             else
               result=failed
               status=1
             fi
+            # The plan output is the branch's code talking. No line of it may
+            # act as a workflow command: the runner ignores commands until it
+            # sees this token, made after the plan ended.
+            resume="$(python3 -I -c 'import secrets; print(secrets.token_hex(16))')"
+            echo "::stop-commands::$resume"
             cat "$RUNNER_TEMP/plan.txt"
+            echo "::$resume::"
             echo "::endgroup::"
             {
               echo "### \`$stack\`: plan $result"
