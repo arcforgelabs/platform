@@ -44,9 +44,9 @@ env:
   # The OCE canary stacks still run through scripts/tofu-azure-gateway.sh.
   # `pull_request` stacks: planned for each pull request.
   PLAN_STACKS: tofu/bootstrap tofu/github
-  # `main` stacks: planned only on a push to main. tofu/prod-arc-node (#94)
-  # goes here.
-  PLAN_STACKS_MAIN: ""
+  # `main` stacks: planned only on a push to main. tofu/prod-arc-node (#94):
+  # its state holds a tailnet join key until the host spends it.
+  PLAN_STACKS_MAIN: tofu/prod-arc-node
   # Stacks applied on each push to main. Each must be in
   # platform_apply_stacks (the role's defaults) and have apply/<stack>.env
   # on the gateway. bootstrap and github are applied from a root shell only.

@@ -10,7 +10,7 @@ Bootstrap. The gateway runner plans every pull request. It applies on merge only
 
 | Path | What it holds | State |
 |---|---|---|
-| `tofu/` | OpenTofu stacks for every provider resource: Linode, Cloudflare, Tailscale, GitHub, the OCE cluster. One encrypted state file per stack. | Started: [`tofu/bootstrap`](tofu/bootstrap/README.md) (per-stack state buckets and the deploy log), [`tofu/github`](tofu/github/README.md) (the `main` ruleset), [`tofu/oce-canary`](tofu/oce-canary/README.md), [`tofu/prod-forge-openbao`](tofu/prod-forge-openbao/README.md) |
+| `tofu/` | OpenTofu stacks for every provider resource: Linode, Cloudflare, Tailscale, GitHub, the OCE cluster. One encrypted state file per stack. | Started: [`tofu/bootstrap`](tofu/bootstrap/README.md) (per-stack state buckets and the deploy log), [`tofu/github`](tofu/github/README.md) (the `main` ruleset), [`tofu/oce-canary`](tofu/oce-canary/README.md), [`tofu/prod-forge-openbao`](tofu/prod-forge-openbao/README.md), [`tofu/prod-arc-node`](tofu/prod-arc-node/README.md) |
 | `clusters/` | What Flux installs in each Kubernetes cluster. | Not started |
 | `ansible/` | Roles for the hosts outside the cluster: the gateway, OpenBao, monitoring, and the customer hosts until they retire. | Started: [`roles/openbao`](ansible/roles/openbao/README.md), [`roles/gateway-runner`](ansible/roles/gateway-runner/README.md) |
 | `secrets/` | SOPS-encrypted bootstrap secrets only. Every other secret lives in OpenBao. | Started: [`age-recipients/`](secrets/age-recipients/README.md), public keys only. `.sops.yaml` holds named placeholders until those keys exist. `tofu-state/<stack>.sops.yaml`: one OpenTofu state passphrase per stack |

@@ -1,0 +1,45 @@
+#cloud-config
+# First boot only: set the host name, install Tailscale and join the tailnet
+# as tag:agent-node with Tailscale SSH on. Everything else is Ansible.
+hostname: ${hostname}
+preserve_hostname: false
+# gpg checks the Tailscale apt key below. The Debian image may not have it.
+package_update: true
+packages: [ca-certificates, curl, gnupg]
+write_files:
+  - path: /run/tailscale-join.key
+    permissions: "0600"
+    owner: root:root
+    content: ${authkey}
+  - path: /run/tailscale-firstboot.sh
+    permissions: "0700"
+    owner: root:root
+    content: |
+      #!/bin/bash
+      # Stops at the first error. If the apt key is not Tailscale's, nothing
+      # is installed and the host never joins the tailnet.
+      set -euo pipefail
+      want=${tailscale_apt_key_fpr}
+      key=/run/tailscale-archive-keyring.gpg
+      curl -fsSL https://pkgs.tailscale.com/stable/debian/trixie.noarmor.gpg -o "$key"
+      GNUPGHOME="$(mktemp -d)"
+      export GNUPGHOME
+      pubs="$(gpg --show-keys --with-colons "$key" | grep -c '^pub:')"
+      got="$(gpg --show-keys --with-colons "$key" | awk -F: '/^fpr:/ {print $10; exit}')"
+      rm -rf "$GNUPGHOME"
+      if [ "$pubs" != 1 ] || [ "$got" != "$want" ]; then
+        echo "tailscale apt key fingerprint mismatch: got $got ($pubs keys), want $want" >&2
+        rm -f "$key" /run/tailscale-join.key
+        exit 1
+      fi
+      install -D -m 0644 "$key" /usr/share/keyrings/tailscale-archive-keyring.gpg
+      echo 'deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/debian trixie main' \
+        >/etc/apt/sources.list.d/tailscale.list
+      apt-get update
+      apt-get install -y "tailscale=${tailscale_version}"
+      apt-mark hold tailscale
+      tailscale up --auth-key=file:/run/tailscale-join.key --hostname=${hostname} \
+        --advertise-tags=tag:agent-node --ssh
+      rm -f /run/tailscale-join.key
+runcmd:
+  - [bash, /run/tailscale-firstboot.sh]
