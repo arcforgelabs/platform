@@ -73,6 +73,10 @@ RUNNER_WORK=/var/lib/platform-runner/runner/_work
 # Root-only (0700, made by tmpfiles.d): no job can pre-create a lock or plant
 # a link that root then writes through.
 LOCK_DIR=/run/platform-tofu
+# The last commit that apply-merged applied to each stack, one file per stack
+# (<stack>.applied), root:root 0700, made by the role. The deploy record lists
+# every pull request merged since. Kept across reboots.
+APPLIED_DIR=/var/lib/platform-tofu
 ALLOWED='^(CLOUDFLARE_API_TOKEN|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|GITHUB_OWNER|TF_VAR_[a-z0-9_]+)$'
 
 die() { echo "platform-tofu: $*" >&2; exit 1; }
@@ -239,18 +243,24 @@ plan() {
 # The apply on merge, from the runner's apply job only (see the header).
 apply_merged() {
   [ $# -eq 1 ] || usage
-  local stack="$1" name src
+  local stack="$1" name src sha
   name="$(stack_name "$stack")"
   $from_runner || die "apply-merged is the runner's apply on a push to main; from a root shell, use apply"
   src="$(pwd -P)"
   case "$src/" in "$RUNNER_WORK"/*) ;; *) die "the runner may apply only inside $RUNNER_WORK" ;; esac
-  # Before any secret is read. stdin is the job's OIDC token.
+  # Before any secret is read. stdin is the job's OIDC token. The gate prints
+  # the commit it checked: main's head.
   trusted "$LIBEXEC/platform-plan-gate"
-  "$LIBEXEC/platform-plan-gate" --apply "$name" || die "apply of $stack refused"
+  sha="$("$LIBEXEC/platform-plan-gate" --apply "$name")" || die "apply of $stack refused"
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "the gate gave no commit for $stack"
+  root_dir "$APPLIED_DIR"
   lock "$name"
+  echo "platform-tofu: last applied commit for $name: $(last_applied "$name")" >&2
   state_passphrase "$name" "$tmp/state-passphrase"
   credentials apply "$name" "$tmp/provider.env"
   sandbox apply "$stack" "$name" "$src"
+  record_applied "$name" "$sha"
+  echo "platform-tofu: applied commit for $name: $sha" >&2
 }
 
 # Root, interactive, in a copy of merged main. Never from the runner.
@@ -270,17 +280,52 @@ load_write_env() { # <stack name>
   export TF_IN_AUTOMATION=1
 }
 
-lock() { # one OpenTofu run per stack on this host
+root_dir() { # <dir>: a real directory, root:root 0700
   local owner mode
-  if [ -L "$LOCK_DIR" ] || [ ! -d "$LOCK_DIR" ]; then
-    die "$LOCK_DIR is missing or not a directory (tmpfiles.d makes it)"
+  if [ -L "$1" ] || [ ! -d "$1" ]; then
+    die "$1 is missing or not a directory (the role makes it)"
   fi
-  read -r owner mode < <(stat -c '%u %a' -- "$LOCK_DIR")
+  read -r owner mode < <(stat -c '%u %a' -- "$1")
   if [ "$owner" != 0 ] || [ "$mode" != 700 ]; then
-    die "$LOCK_DIR must be root:root 0700, not $owner $mode"
+    die "$1 must be root:root 0700, not $owner $mode"
   fi
+}
+
+# An apply unit outlives a platform-tofu that was killed (a cancelled job, a
+# runner crash): systemd-run --wait does not take its unit down with it, and
+# the EXIT trap does not run on SIGKILL. The host lock goes with the killed
+# process, so without this check the next run could write a stack while the
+# old unit still does. Any running apply unit, for any stack, stops every
+# write path. Fail closed when systemd cannot be asked.
+no_apply_running() {
+  local units
+  units="$(systemctl list-units --plain --no-legend --type=service \
+    --state=active,activating,deactivating,reloading 'platform-apply-*')" ||
+    die "cannot list platform-apply units; refusing to start"
+  if [ -n "$units" ]; then
+    die "an apply unit is still running (${units%% *}); wait for it, or stop it and plan before anything else"
+  fi
+}
+
+lock() { # one OpenTofu run per stack on this host
+  root_dir "$LOCK_DIR"
+  no_apply_running
   exec 9>"$LOCK_DIR/$1.lock"
   flock -n 9 || die "another run on this stack holds $LOCK_DIR/$1.lock"
+}
+
+last_applied() { # <stack name>
+  local file="$APPLIED_DIR/$1.applied" sha=none
+  if [ -f "$file" ] && [ ! -L "$file" ]; then
+    sha="$(<"$file")"
+    [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || sha=none
+  fi
+  echo "$sha"
+}
+
+record_applied() { # <stack name> <commit>
+  printf '%s\n' "$2" >"$APPLIED_DIR/.$1.applied.new"
+  mv -f -- "$APPLIED_DIR/.$1.applied.new" "$APPLIED_DIR/$1.applied"
 }
 
 apply() {

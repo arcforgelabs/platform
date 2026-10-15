@@ -94,6 +94,11 @@ echo '::warning::INJECTED-BY-THE-BRANCH'
 exit 0
 SH
 install -o root -g root -m 0755 /tmp/fake-systemd-run /usr/local/bin/systemd-run
+# systemctl stand-in: an apply unit is "running" while /tmp/apply-unit-active exists.
+# shellcheck disable=SC2016 # the fake script's own variables
+printf '#!/bin/sh\n[ "$1" = list-units ] && [ -e /tmp/apply-unit-active ] && echo "platform-apply-tailscale-1-2.service loaded active running"\nexit 0\n' >/tmp/fake-systemctl
+install -o root -g root -m 0755 /tmp/fake-systemctl /usr/local/bin/systemctl
+install -d -o root -g root -m 0700 /var/lib/platform-tofu
 sed -e 's/{{ ansible_managed }}/test/' -e 's/{{ platform_runner_user }}/platform-runner/g' /role/templates/sudoers.j2 >/etc/sudoers.d/platform-runner
 chmod 0440 /etc/sudoers.d/platform-runner
 
@@ -338,6 +343,13 @@ grep -qx AWS_ACCESS_KEY_ID=apply-id-github /tmp/sdrun.provider.github 2>/dev/nul
 grep -q 'push refs/heads/main run 1005 may apply github' <<<"$out" && pass "gate: $(grep -m1 'may apply github' <<<"$out")" || fail "gate on apply: $out"
 grep -qx 'applied=tofu/github' "$runner_temp/output" 2>/dev/null && grep -qx 'failed=' "$runner_temp/output" &&
   pass "the step reports github as applied, for the deploy record" || fail "step output: $(cat "$runner_temp/output" 2>&1)"
+main_sha="$(printf 'a%.0s' $(seq 40))"
+[ "$(cat /var/lib/platform-tofu/github.applied 2>/dev/null)" = "$main_sha" ] && [ "$(stat -c '%u %a' /var/lib/platform-tofu/github.applied)" = "0 600" ] &&
+  pass "the applied commit is recorded, root 0600" || fail "applied record: $(ls -l /var/lib/platform-tofu 2>&1)"
+grep -q 'last applied commit for github: none' <<<"$out" && pass "the first apply reports no last applied commit" || fail "first apply: $out"
+out="$(apply_step "$fake/main.yml" apply push APPLY_STACKS=tofu/github 2>&1)"
+grep -qx "since=$main_sha" "$runner_temp/output" 2>/dev/null &&
+  pass "the next apply reports the last applied commit, for the deploy record's pull request list" || fail "since: $(cat "$runner_temp/output" 2>&1)"
 if fenced "$out" 1; then pass "the apply output's workflow command is printed only while commands are stopped"; else fail "apply output not fenced: $out"; fi
 out="$(apply_step "$fake/main.yml" apply push APPLY_STACKS= 2>&1)"; code=$?
 [ "$code" = 0 ] && [ ! -e /tmp/sdrun.args ] && grep -q 'No stack to apply' <<<"$out" &&
@@ -362,6 +374,12 @@ try_apply "is not main's head" tofu/github apply-stale
 try_apply "not in /etc/arcforge/platform/apply-stacks" tofu/bootstrap apply
 try_apply "is not the one on main" tofu/github apply "{\"sha\": \"$(printf 'e%.0s' $(seq 40))\", \"workflow_sha\": \"$(printf 'e%.0s' $(seq 40))\", \"job_workflow_sha\": \"$(printf 'e%.0s' $(seq 40))\"}"
 try_apply "signature does not verify" tofu/github apply --key other
+# A killed apply leaves its unit running: no write may start beside it.
+touch /tmp/apply-unit-active
+try_apply "an apply unit is still running" tofu/github apply
+out="$(cd /tmp && script -qec 'platform-tofu tofu tofu/github version' /dev/null 2>&1)"
+grep -q 'an apply unit is still running' <<<"$out" && pass "a root shell's tofu also waits for a running apply unit" || fail "root tofu beside a running unit: $out"
+rm -f /tmp/apply-unit-active
 # The plan mode never takes an apply job's token, and an apply token never
 # plans a main stack it should not: the job name is checked per mode.
 rm -f /tmp/sdrun.args

@@ -114,8 +114,13 @@ printf '#!/bin/sh\nprintf "%%s\\n" "$@" >/tmp/sdrun.args\ncat >/tmp/sdrun.tar\n'
 install -o root -g root -m 0755 /tmp/fake-systemd-run /usr/local/bin/systemd-run
 # The OIDC gate has its own attack test (plan-gate-attack.sh). Here it lets
 # every plan through, so the sandbox below is what is tested.
-printf '#!/bin/sh\ncat >/dev/null\n' >/tmp/allow-gate
+printf '#!/bin/sh\ncat >/dev/null\necho aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n' >/tmp/allow-gate
 install -o root -g root -m 0700 /tmp/allow-gate /usr/local/libexec/platform-runner/platform-plan-gate
+# systemctl stand-in: an apply unit is "running" while /tmp/apply-unit-active exists.
+# shellcheck disable=SC2016 # the fake script's own variables
+printf '#!/bin/sh\n[ "$1" = list-units ] && [ -e /tmp/apply-unit-active ] && echo "platform-apply-tailscale-1-2.service loaded active running"\nexit 0\n' >/tmp/fake-systemctl
+install -o root -g root -m 0755 /tmp/fake-systemctl /usr/local/bin/systemctl
+install -d -o root -g root -m 0700 /var/lib/platform-tofu
 sed -e 's/{{ ansible_managed }}/test/' -e 's/{{ platform_runner_user }}/platform-runner/g' /role/templates/sudoers.j2 >/etc/sudoers.d/platform-runner
 chmod 0440 /etc/sudoers.d/platform-runner
 visudo -cf /etc/sudoers.d/platform-runner >/dev/null && pass "sudo rule parses" || fail "sudo rule does not parse"
@@ -173,6 +178,15 @@ done
 grep -aq 'apply-id' /tmp/sdrun.tar && fail "a write key reached the checkout stream" || pass "no write key in the checkout stream"
 [ -e /run/platform-tofu/bootstrap.lock ] && pass "apply-merged takes the stack's host lock" || fail "no lock for apply-merged"
 rm -f /run/platform-tofu/bootstrap.lock
+touch /tmp/apply-unit-active
+rm -f /tmp/sdrun.args
+out="$(runner_sudo platform-tofu apply-merged tofu/bootstrap 2>&1)" && fail "apply-merged ran beside a running apply unit" ||
+  { grep -q 'an apply unit is still running' <<<"$out" && [ ! -e /tmp/sdrun.args ] && pass "apply-merged refuses while an apply unit still runs" || fail "running unit: $out"; }
+rm -f /tmp/apply-unit-active /run/platform-tofu/bootstrap.lock
+chmod 0755 /var/lib/platform-tofu
+out="$(runner_sudo platform-tofu apply-merged tofu/bootstrap 2>&1)" && fail "apply-merged ran with an open record folder" ||
+  { grep -q '/var/lib/platform-tofu must be root:root 0700' <<<"$out" && pass "apply-merged refuses a record folder others can read" || fail "record folder: $out"; }
+chmod 0700 /var/lib/platform-tofu
 out="$(cd /tmp && platform-tofu apply-merged tofu/bootstrap </dev/null 2>&1)" && fail "root shell ran apply-merged" ||
   { grep -q "apply-merged is the runner's apply" <<<"$out" && pass "apply-merged refuses a root shell" || fail "root apply-merged: $out"; }
 

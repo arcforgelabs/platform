@@ -21,6 +21,7 @@ platform#18). A later step adds the drift jobs.
 | The stacks the runner applies on merge (`platform_apply_stacks`) | `/etc/arcforge/platform/apply-stacks` | root |
 | The addresses no job or plan may reach (`platform_ip_deny` plus every address of the host, from facts) | `/etc/arcforge/platform/ip-deny` | root |
 | Lock directory for applies, `root:root 0700` | `/run/platform-tofu`, from `/etc/tmpfiles.d/platform-tofu.conf` | root |
+| Each stack's last applied commit (`<stack>.applied`), `root:root 0700` | `/var/lib/platform-tofu` | root |
 
 uid 1990 is fixed because uid 999 is taken twice on this host (audit T18 in
 infrastructure `servers/prod-forge-gateway/docs/host-audit-2026-10-14.md`).
@@ -103,15 +104,28 @@ saved plan only when it changes something, and plans again. The second plan
 must show no changes, or the job fails. That is the gate of platform#18,
 checked on every apply.
 
+Before it takes the lock, `platform-tofu` refuses to start while any
+`platform-apply-*` unit is still running, for any stack. A killed
+`platform-tofu` (a cancelled job, a runner crash) does not take its unit down
+with it, and its host lock goes with it, so without this check the next apply
+could write beside the old one. Root's `apply` and `tofu` make the same check.
+
+After a whole apply, `platform-tofu` writes the commit to
+`/var/lib/platform-tofu/<stack>.applied`, and prints the previous one before
+it starts. The `record` job uses it to list every pull request merged since
+the stack's last apply, not only the newest: one apply can carry several
+merges.
+
 The code it applies is the job's checkout of `main`'s head. That rests on
 the same runner properties as a `main` plan (below): nothing a pull request
 ran is alive when the apply job starts.
 
 The `record` job then opens a **Deploy record** issue for each run whose
-apply changed something or failed, on a GitHub-hosted runner, so the gateway
+apply changed something, failed or was cancelled, on a GitHub-hosted runner, so the gateway
 job never holds a token that can write issues. A passed apply already showed
-an empty plan after it, so its record is closed at once. A failed apply's
-record stays open.
+an empty plan after it, so its record is closed at once. A failed or
+cancelled apply's record stays open; a cancelled one says it may be half
+applied.
 
 A stack that is not in `platform_apply_stacks` is applied from a root shell
 only (`platform-tofu apply`), with a deploy record by hand.
@@ -298,7 +312,7 @@ the new recipient, `sops updatekeys` every file, then remove the old one.
 ```bash
 systemctl disable --now platform-runner.service
 rm -f /etc/systemd/system/platform-runner.service /etc/sudoers.d/platform-runner /usr/local/sbin/platform-tofu
-rm -rf /usr/local/libexec/platform-runner /opt/platform-runner /opt/platform-tools /var/lib/platform-runner /etc/arcforge/platform
+rm -rf /usr/local/libexec/platform-runner /opt/platform-runner /opt/platform-tools /var/lib/platform-runner /var/lib/platform-tofu /etc/arcforge/platform
 userdel platform-runner
 ```
 

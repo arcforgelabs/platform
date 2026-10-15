@@ -152,7 +152,7 @@ jobs:
     if: github.event_name == 'push'
     needs: plan
     runs-on: [self-hosted, platform-gateway]
-    timeout-minutes: 30
+    timeout-minutes: 50
     concurrency:
       group: apply-main
       cancel-in-progress: false
@@ -162,6 +162,7 @@ jobs:
     outputs:
       applied: ${{ steps.apply.outputs.applied }}
       failed: ${{ steps.apply.outputs.failed }}
+      since: ${{ steps.apply.outputs.since }}
       summary: ${{ steps.apply.outputs.summary }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -187,6 +188,7 @@ jobs:
           status=0
           applied=""
           failed=""
+          since=""
           : > "$RUNNER_TEMP/apply-summary.md"
           for stack in $APPLY_STACKS; do
             echo "::group::$stack"
@@ -199,6 +201,12 @@ jobs:
             fi
             if grep -q '^Apply complete!' "$RUNNER_TEMP/apply.txt"; then
               applied="$applied $stack"
+            fi
+            # platform-tofu prints the stack's last applied commit, from its
+            # root-only record, before it applies.
+            last="$(sed -n 's/^platform-tofu: last applied commit for [a-z0-9-]*: \([0-9a-f]\{40\}\)$/\1/p' "$RUNNER_TEMP/apply.txt" | head -n 1)"
+            if [ -n "$last" ]; then
+              since="$since $last"
             fi
             # The output may not act as a workflow command (see the plan job).
             resume="$(python3 -I -c 'import secrets; print(secrets.token_hex(16))')"
@@ -218,6 +226,7 @@ jobs:
           {
             echo "applied=${applied# }"
             echo "failed=${failed# }"
+            echo "since=${since# }"
             echo "summary<<$delimiter"
             cat "$RUNNER_TEMP/apply-summary.md"
             echo "$delimiter"
@@ -225,13 +234,16 @@ jobs:
           exit "$status"
 
   # The deploy record (docs/tracking.md, Deploys), written for each apply that
-  # changed something or failed. It runs on a GitHub-hosted runner, so the
-  # gateway job never holds a token that can write issues. A passed apply has
-  # already shown an empty plan after it, so its record is closed at once; a
-  # failed one stays open.
+  # changed something, failed or was cancelled. It runs on a GitHub-hosted
+  # runner, so the gateway job never holds a token that can write issues. A
+  # passed apply has already shown an empty plan after it, so its record is
+  # closed at once; a failed or cancelled one stays open. It lists every pull
+  # request merged since each stack's last applied commit, because one apply
+  # can carry several merges (a run cancelled by a newer one, or a failed
+  # apply that the next merge repairs).
   record:
     needs: apply
-    if: always() && github.event_name == 'push' && (needs.apply.outputs.applied != '' || needs.apply.result == 'failure')
+    if: always() && github.event_name == 'push' && (needs.apply.outputs.applied != '' || needs.apply.result == 'failure' || needs.apply.result == 'cancelled')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -244,21 +256,36 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           APPLIED: ${{ needs.apply.outputs.applied }}
           FAILED: ${{ needs.apply.outputs.failed }}
+          SINCE: ${{ needs.apply.outputs.since }}
           SUMMARY: ${{ needs.apply.outputs.summary }}
           RESULT: ${{ needs.apply.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          pr="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[0].number // empty')"
           title="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq '.commit.message | split("\n")[0]')"
-          source="commit $GITHUB_SHA"
-          [ -n "$pr" ] && source="#$pr, commit $GITHUB_SHA"
+          # Every commit from each stack's last applied commit to this one,
+          # then every merged pull request behind them. With no record yet
+          # (the first apply), this commit alone.
+          {
+            for base in $SINCE; do
+              [[ "$base" =~ ^[0-9a-f]{40}$ ]] || continue
+              gh api "repos/$GITHUB_REPOSITORY/compare/$base...$GITHUB_SHA" --jq '.commits[].sha'
+            done
+            echo "$GITHUB_SHA"
+          } | sort -u > "$RUNNER_TEMP/commits.txt"
+          while read -r commit; do
+            gh api "repos/$GITHUB_REPOSITORY/commits/$commit/pulls" \
+              --jq '.[] | select(.merged_at != null) | "\(.number)\t\(.title)"'
+          done < "$RUNNER_TEMP/commits.txt" | sort -n -u > "$RUNNER_TEMP/prs.tsv"
+          prs="$(cut -f1 "$RUNNER_TEMP/prs.tsv" | sed 's/^/#/' | tr '\n' ' ')"
+          prs="${prs% }"
+          source="${prs:+$prs, }commit $GITHUB_SHA (last applied: ${SINCE:-none recorded})"
           stacks="$(printf '%s %s\n' "$APPLIED" "$FAILED" | tr ' ' '\n' | sed '/^$/d' | sort -u | tr '\n' ' ')"
           stacks="${stacks% }"
-          if [ "$RESULT" = success ]; then
-            verb=Deploy
-          else
-            verb="Deploy failed"
-          fi
+          case "$RESULT" in
+            success) verb=Deploy ;;
+            cancelled) verb="Deploy cancelled" ;;
+            *) verb="Deploy failed" ;;
+          esac
           {
             echo "### Target"
             echo
@@ -266,7 +293,17 @@ jobs:
             echo
             echo "### Change"
             echo
-            echo "Applied on merge: $title"
+            echo "Applied on merge, up to: $title"
+            echo
+            echo "Merged pull requests in this apply:"
+            echo
+            if [ -s "$RUNNER_TEMP/prs.tsv" ]; then
+              while IFS="$(printf '\t')" read -r number pr_title; do
+                echo "- #$number $pr_title"
+              done < "$RUNNER_TEMP/prs.tsv"
+            else
+              echo "- none found; commit $GITHUB_SHA"
+            fi
             echo
             echo "### Source"
             echo
@@ -279,12 +316,16 @@ jobs:
             echo "### Result"
             echo
             echo "Apply job: $RESULT. Applied: ${APPLIED:-none}. Failed: ${FAILED:-none}."
+            if [ "$RESULT" = cancelled ]; then
+              echo
+              echo "**The apply was cancelled and may be half applied.** A stack's last applied commit moves only after a whole apply. platform-tofu refuses every write while an apply unit still runs. Read the run, then let the next merge's apply, or a re-run of this one, finish it."
+            fi
             echo
             printf '%s\n' "$SUMMARY"
             echo
             echo "### How to undo"
             echo
-            echo "Revert ${pr:+#$pr }in a new pull request. Its merge applies the old code. A failed apply may have applied part of its plan: read the run before you revert."
+            echo "Revert ${prs:-the change} in a new pull request. Its merge applies the old code. A failed or cancelled apply may have applied part of its plan: read the run before you revert."
             echo
             echo "### Step"
             echo

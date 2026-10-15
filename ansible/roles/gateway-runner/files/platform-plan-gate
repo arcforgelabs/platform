@@ -3,6 +3,7 @@
 
     platform-plan-gate <stack name>           < the job's GitHub OIDC token
     platform-plan-gate --apply <stack name>   < the job's GitHub OIDC token
+                                              (prints the checked commit)
 
 platform-tofu runs this before it decrypts anything for a plan or an apply
 that the runner asked for. It exits 0 to allow it, or prints why not and
@@ -305,6 +306,9 @@ def main() -> None:
         print(f"platform-plan-gate: refused: {type(error).__name__}: {error}", file=sys.stderr)
         sys.exit(1)
     print(f"platform-plan-gate: {claims['event_name']} {claims['ref']} run {claims['run_id']} may {mode} {stack}", file=sys.stderr)
+    if mode == "apply":
+        # platform-tofu records it as the stack's last applied commit.
+        print(claims["sha"])
 
 
 if __name__ == "__main__":
