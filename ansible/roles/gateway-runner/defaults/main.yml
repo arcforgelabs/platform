@@ -36,6 +36,18 @@ platform_ip_deny:
   - fc00::/7
   - 172.105.161.15/32
 
+# The stacks the runner may plan (platform-plan-gate, platform#56). A stack
+# that is not listed is never planned from the runner.
+# - pull_request: a pull request's plan runs its own code with this stack's
+#   passphrase and read-only keys, so that code can read them. Only for a
+#   stack whose state holds no secret.
+# - main: planned only by a run on main (push, schedule, workflow_dispatch),
+#   never with pull-request code. Every stack whose state holds a secret (a
+#   join key, a password, a private key) is main.
+platform_plan_stacks:
+  bootstrap: pull_request  # bucket names and settings only
+  github: pull_request     # the ruleset only
+
 # A cap so that a runaway job cannot starve the production gateway.
 platform_runner_memory_max: 1536M
 

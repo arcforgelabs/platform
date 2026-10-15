@@ -5,6 +5,11 @@ name: Plan
 # runs `sudo platform-tofu plan`, which gives OpenTofu the stack's read-only
 # keys inside a throwaway systemd unit (ansible/roles/gateway-runner). Apply
 # on merge is a later step.
+#
+# platform-tofu plans only for this file as it is on main (platform#56). It
+# checks the job's OIDC token as root: a branch that changes this file gets
+# no plan, and so no stack's passphrase. A pull request that changes this
+# file therefore fails `plan` until it merges.
 
 on:
   pull_request:
@@ -60,17 +65,33 @@ jobs:
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, platform-gateway]
     timeout-minutes: 30
+    # Only this job may ask for an OIDC token. The static job runs
+    # pull-request code on a GitHub-hosted runner and must not get one.
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
 
       - name: Plan each stack on the gateway
+        env:
+          # platform-plan-gate accepts a token for this audience only.
+          AUDIENCE: arcforge-platform-tofu
         run: |
+          # A fresh token for each stack, piped to platform-tofu, never
+          # printed. The request token goes to curl through a file
+          # descriptor, so it is never in a process's argv either.
+          oidc_token() {
+            curl -fsS -H @<(printf 'Authorization: bearer %s\n' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN") \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUDIENCE" |
+              python3 -I -c 'import json, sys; print(json.load(sys.stdin)["value"])'
+          }
           status=0
           for stack in $PLAN_STACKS; do
             echo "::group::$stack"
-            if sudo -n /usr/local/sbin/platform-tofu plan "$stack" > "$RUNNER_TEMP/plan.txt" 2>&1; then
+            if oidc_token | sudo -n /usr/local/sbin/platform-tofu plan "$stack" > "$RUNNER_TEMP/plan.txt" 2>&1; then
               result=ok
             else
               result=failed

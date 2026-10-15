@@ -32,6 +32,13 @@ plan never gets.
 1. Add the stack name to `state_stacks` (pull request; apply as below).
 2. `platform-tofu new-state-key tofu/<stack>` on the gateway for its passphrase.
 3. Mint its plan and apply tokens for its bucket only.
+4. Add it to `platform_plan_stacks` in `ansible/roles/gateway-runner/defaults/main.yml`
+   and run the role. A pull request's plan runs that pull request's code with
+   the stack's passphrase and plan keys, so a stack whose state holds a secret
+   (a join key, a password, a private key) is `main`: it is never planned
+   from a pull request (platform#56; the role README, Which job may plan
+   which stack). Better still, keep the secret out of state and read it from
+   OpenBao at apply time.
 
 Its backend block:
 
