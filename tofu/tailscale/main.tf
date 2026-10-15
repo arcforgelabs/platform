@@ -1,0 +1,55 @@
+variable "state_passphrase" {
+  type        = string
+  sensitive   = true
+  description = "This stack's own state passphrase, from secrets/tofu-state/tailscale.sops.yaml. platform-tofu sets it; never type it."
+
+  validation {
+    condition     = length(var.state_passphrase) >= 32
+    error_message = "The state passphrase must be at least 32 characters."
+  }
+}
+
+# The whole policy file. policy.hujson, beside this file, is the source of
+# truth. Tailscale checks it and runs its "tests" section when the apply sets
+# it; a failing test stops the apply, and the tailnet keeps its old policy.
+resource "tailscale_acl" "policy" {
+  acl = file("${path.module}/policy.hujson")
+}
+
+# MagicDNS only: no global nameservers, search domains or split DNS.
+resource "tailscale_dns_configuration" "tailnet" {
+  magic_dns          = true
+  override_local_dns = false
+}
+
+# Only the settings recorded here are managed. Unset attributes keep whatever
+# the tailnet has, so the Premium-only ones (regional routing, network flow
+# logs) are left alone.
+resource "tailscale_tailnet_settings" "tailnet" {
+  devices_approval_on                         = false
+  devices_auto_updates_on                     = true
+  devices_key_duration_days                   = 180
+  users_approval_on                           = true
+  users_role_allowed_to_join_external_tailnet = "admin"
+  posture_identity_collection_on              = false
+  https_enabled                               = true
+}
+
+# Adopt the live tailnet instead of creating over it. With the state moved
+# from arcforgelabs/infrastructure (README.md, Move the state), these are
+# no-ops. They stay so that a lost state can be rebuilt by import: the plan
+# then shows 3 to import and nothing else.
+import {
+  to = tailscale_acl.policy
+  id = "acl"
+}
+
+import {
+  to = tailscale_dns_configuration.tailnet
+  id = "dns_configuration"
+}
+
+import {
+  to = tailscale_tailnet_settings.tailnet
+  id = "tailnet_settings"
+}

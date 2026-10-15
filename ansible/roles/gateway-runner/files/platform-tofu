@@ -77,7 +77,7 @@ LOCK_DIR=/run/platform-tofu
 # (<stack>.applied), root:root 0700, made by the role. The deploy record lists
 # every pull request merged since. Kept across reboots.
 APPLIED_DIR=/var/lib/platform-tofu
-ALLOWED='^(CLOUDFLARE_API_TOKEN|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|GITHUB_OWNER|TF_VAR_[a-z0-9_]+)$'
+ALLOWED='^(CLOUDFLARE_API_TOKEN|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|GITHUB_OWNER|TAILSCALE_OAUTH_CLIENT_ID|TAILSCALE_OAUTH_CLIENT_SECRET|B2_APPLICATION_KEY_ID|B2_APPLICATION_KEY|TF_VAR_[a-z0-9_]+)$'
 
 die() { echo "platform-tofu: $*" >&2; exit 1; }
 usage() { sed -n '2,14p' "$0" >&2; exit 2; }

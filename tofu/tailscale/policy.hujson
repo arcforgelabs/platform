@@ -1,0 +1,340 @@
+// Least-privilege policy for the hosted arcforge.au tailnet.
+// Operator workstations may reach only the named service ports below. Tagged
+// workstations have no lateral workstation-to-workstation grant.
+//
+// Applied by terraform/tailscale (tailscale_acl). Change it here and run
+// `./tf.sh plan` then `./tf.sh apply` there; an edit made in the admin console
+// is overwritten by the next apply. Tailscale runs the "tests" section on every
+// plan, so a failing test stops the change before it reaches the tailnet.
+{
+  "groups": {
+    "group:operators": ["samuel@arcforge.au"],
+  },
+
+  "tagOwners": {
+    "tag:canary": ["autogroup:owner"],
+    "tag:gateway": ["autogroup:owner"],
+    "tag:home": ["autogroup:owner"],
+    "tag:monitoring": ["autogroup:owner"],
+    "tag:operator-admin-target": ["autogroup:owner"],
+    "tag:server": ["autogroup:owner"],
+    "tag:workstation": ["autogroup:owner"],
+    "tag:openclaw-gateway": ["autogroup:owner"],
+    "tag:database": ["autogroup:owner"],
+    "tag:database-client": ["autogroup:owner"],
+    "tag:operator-workstation": ["autogroup:owner"],
+    // Arc Forge-managed customer OpenClaw hosts (Embark, Horizon, Haven).
+    // Reached by operators, the gateway and monitoring; they reach nothing.
+    "tag:customer": ["autogroup:owner"],
+    // Short-lived host where an AI agent does privileged work (credential
+    // rotation) under operator approval. See docs/security/operator-agent-environment.md.
+    "tag:operator-agent": ["autogroup:owner"],
+  },
+
+  "grants": [
+    {
+      "src": ["group:operators", "tag:operator-workstation"],
+      "dst": ["tag:workstation"],
+      "ip": ["tcp:1666"],
+    },
+    {
+      // Only explicitly approved operator devices may administer explicitly
+      // approved operator targets. This is normal SSH over Tailscale, not
+      // Tailscale SSH, and does not grant any other workstation lateral path.
+      "src": ["group:operators", "tag:operator-workstation"],
+      "dst": ["tag:operator-admin-target"],
+      "ip": ["tcp:22"],
+    },
+    {
+      "src": ["group:operators", "tag:workstation", "tag:operator-workstation"],
+      "dst": ["tag:canary"],
+      "ip": ["tcp:22", "tcp:9100", "icmp:*"],
+    },
+    {
+      "src": ["group:operators", "tag:workstation", "tag:operator-workstation"],
+      "dst": ["tag:monitoring"],
+      "ip": ["tcp:22", "tcp:3000", "tcp:9090", "tcp:9093", "icmp:*"],
+    },
+    {
+      "src": ["group:operators", "tag:workstation", "tag:operator-workstation"],
+      "dst": ["tag:gateway"],
+      "ip": ["tcp:2222", "tcp:8443", "icmp:*"],
+    },
+    {
+      "src": ["group:operators", "tag:workstation", "tag:operator-workstation"],
+      "dst": ["tag:server"],
+      "ip": ["tcp:2222", "icmp:*"],
+    },
+    {
+      "src": ["group:operators", "tag:workstation", "tag:operator-workstation"],
+      "dst": ["tag:home"],
+      "ip": ["tcp:22", "tcp:80", "tcp:443", "tcp:8443", "icmp:*"],
+    },
+    {
+      "src": ["tag:monitoring"],
+      "dst": ["tag:canary"],
+      "ip": ["tcp:9100"],
+    },
+    {
+      // 9097: Alertmanager posts to alert-receiver on prod-forge-gateway
+      // (docs/automation/alert-triage.md).
+      "src": ["tag:monitoring"],
+      "dst": ["tag:gateway"],
+      "ip": ["tcp:8080", "tcp:8443", "tcp:9097", "tcp:9100", "tcp:19090"],
+    },
+    {
+      "src": ["tag:monitoring"],
+      "dst": ["tag:server"],
+      "ip": ["tcp:9100"],
+    },
+    {
+      "src": ["tag:monitoring"],
+      "dst": ["tag:home"],
+      "ip": ["tcp:9100", "tcp:9666"],
+    },
+    {
+      // Monitoring scrapes workstation host metrics (9100) and the Ollama API
+      // (11434). It receives no shell or desktop access to operator devices.
+      "src": ["tag:monitoring"],
+      "dst": ["tag:workstation"],
+      "ip": ["tcp:9100", "tcp:11434"],
+    },
+    {
+      "src": ["group:operators", "tag:workstation", "tag:operator-workstation"],
+      "dst": ["tag:openclaw-gateway"],
+      "ip": ["tcp:443"],
+    },
+    {
+      // The LiteLLM on prod-forge-gateway serves X Forge's local models:
+      // Ollama on 11434 and Bonsai on 11436 (consolidated from Haven on
+      // 2026-09-29; Haven no longer runs LiteLLM and gets no grant here).
+      "src": ["tag:gateway"],
+      "dst": ["tag:workstation"],
+      "ip": ["tcp:11434", "tcp:11436"],
+    },
+    {
+      "src": ["group:operators", "tag:operator-workstation"],
+      "dst": ["tag:workstation"],
+      "ip": ["tcp:11434"],
+    },
+    {
+      "src": ["kayla@arcforge.au"],
+      "dst": ["tag:openclaw-gateway"],
+      "ip": ["tcp:443"],
+    },
+    {
+      // Support Postgres on prod-forge-postgres. No shell.
+      "src": ["tag:database-client"],
+      "dst": ["tag:database"],
+      "ip": ["tcp:5432"],
+    },
+    {
+      // GitHub's US-East ranges via prod-forge-gateway's subnet route: the
+      // workstation's Starlink link loses its US-East route (2026-09-28) and the
+      // self-hosted runner VMs behind it need results-receiver to finish jobs.
+      "src": ["tag:workstation"],
+      "dst": ["140.82.112.0/20", "143.55.64.0/20", "192.30.252.0/22"],
+      "ip": ["tcp:443", "tcp:80"],
+    },
+    {
+      // Customer hosts replace the WireGuard control lane (#250). Operators
+      // have standing SSH; Arc Forge accesses customer hosts by decision of
+      // 2026-10-04. Customer hosts get no grant to anything.
+      "src": ["group:operators", "tag:operator-workstation"],
+      "dst": ["tag:customer"],
+      "ip": ["tcp:2222", "icmp:*"],
+    },
+    {
+      // The Console on prod-forge-gateway: SSH for the access reconciler,
+      // admin probes and OAuth, and the OpenClaw relay ports.
+      "src": ["tag:gateway"],
+      "dst": ["tag:customer"],
+      "ip": ["tcp:2222", "tcp:3333", "tcp:19189"],
+    },
+    {
+      // prod-monitoring scrapes node_exporter and cAdvisor directly.
+      "src": ["tag:monitoring"],
+      "dst": ["tag:customer"],
+      "ip": ["tcp:9100", "tcp:8080"],
+    },
+    {
+      // Operators reach the operator agent host only through Tailscale SSH in
+      // check mode (see "ssh" below). It runs no sshd and has no public port.
+      "src": ["group:operators"],
+      "dst": ["tag:operator-agent"],
+      "ip": ["tcp:22"],
+    },
+  ],
+
+  // Tailscale SSH. Check mode asks the operator to sign in again through the
+  // identity provider; the session then lasts at most checkPeriod. 12h means
+  // about one sign-in per working day: low friction, and no standing access.
+  // The operator agent's check-mode rule and the rotation-window grant
+  // (tag:operator-agent -> tag:gateway:2222) were removed in Security 2
+  // (arcforgelabs/platform#3). The PR that opens the next rotation window
+  // (Security 3) adds both back.
+  "ssh": [],
+
+  "tests": [
+    {
+      "src": "group:operators",
+      "accept": [
+        "tag:operator-admin-target:22",
+        "tag:canary:22",
+        "tag:monitoring:22",
+        "tag:gateway:2222",
+        "tag:server:2222",
+        "tag:home:22",
+        "tag:workstation:1666",
+      ],
+      "deny": [
+        "tag:operator-admin-target:9100",
+        "tag:operator-admin-target:3000",
+        "tag:operator-admin-target:3389",
+        "tag:workstation:22",
+      ],
+    },
+    {
+      "src": "tag:workstation",
+      "accept": [
+        "tag:canary:22",
+        "tag:canary:9100",
+        "tag:monitoring:22",
+        "tag:monitoring:3000",
+        "tag:monitoring:9090",
+        "tag:monitoring:9093",
+        "tag:gateway:2222",
+        "tag:gateway:8443",
+        "tag:server:2222",
+        "tag:home:22",
+        "tag:home:80",
+        "tag:home:443",
+        "tag:home:8443",
+      ],
+      "deny": [
+        "tag:operator-admin-target:22",
+        "tag:workstation:22",
+        "tag:workstation:3000",
+        "tag:canary:80",
+        "tag:monitoring:80",
+        "tag:gateway:80",
+        "tag:server:22",
+        "tag:server:80",
+        "tag:home:3000",
+        "tag:home:9090",
+      ],
+    },
+    {
+      "src": "tag:monitoring",
+      "accept": ["tag:canary:9100", "tag:server:9100", "tag:home:9100", "tag:home:9666"],
+      "deny": ["tag:canary:22", "tag:canary:80", "tag:server:22", "tag:server:2222", "tag:home:22", "tag:home:3000", "tag:home:9090"],
+    },
+    {
+      "src": "tag:monitoring",
+      "accept": ["tag:gateway:8080", "tag:gateway:8443", "tag:gateway:9097", "tag:gateway:9100", "tag:gateway:19090"],
+      "deny": ["tag:gateway:22", "tag:gateway:2222"],
+    },
+    {
+      "src": "tag:monitoring",
+      "accept": ["tag:workstation:9100"],
+      "deny": ["tag:operator-admin-target:22", "tag:workstation:22", "tag:workstation:3000", "tag:workstation:9090"],
+    },
+    {
+      "src": "tag:operator-workstation",
+      "accept": [
+        "tag:operator-admin-target:22",
+        "tag:canary:22",
+        "tag:monitoring:22",
+        "tag:gateway:2222",
+        "tag:server:2222",
+        "tag:home:22",
+      ],
+      "deny": [
+        "tag:operator-admin-target:9100",
+        "tag:operator-admin-target:3000",
+        "tag:operator-admin-target:3389",
+        "tag:workstation:22",
+      ],
+    },
+    {
+      "src": "tag:database-client",
+      "accept": ["tag:database:5432"],
+      "deny": ["tag:database:22", "tag:database:2222", "tag:database:9100"],
+    },
+    {
+      "src": "tag:server",
+      "deny": ["tag:database:5432"],
+    },
+    {
+      "src": "tag:monitoring",
+      "deny": ["tag:database:5432"],
+    },
+    {
+      "src": "kayla@arcforge.au",
+      "deny": ["tag:database:5432"],
+    },
+    {
+      "src": "group:operators",
+      "accept": ["tag:customer:2222"],
+      "deny": ["tag:customer:22", "tag:customer:9100", "tag:customer:19189"],
+    },
+    {
+      "src": "tag:gateway",
+      "accept": ["tag:workstation:11434", "tag:workstation:11436"],
+      "deny": ["tag:workstation:22", "tag:workstation:3000"],
+    },
+    {
+      "src": "tag:openclaw-gateway",
+      "deny": ["tag:workstation:11434", "tag:workstation:11436", "tag:workstation:22"],
+    },
+    {
+      "src": "tag:gateway",
+      "accept": ["tag:customer:2222", "tag:customer:3333", "tag:customer:19189"],
+      "deny": ["tag:customer:22", "tag:customer:9100"],
+    },
+    {
+      "src": "tag:monitoring",
+      "accept": ["tag:customer:9100", "tag:customer:8080"],
+      "deny": ["tag:customer:2222", "tag:customer:19189"],
+    },
+    {
+      "src": "group:operators",
+      "accept": ["tag:operator-agent:22"],
+    },
+    {
+      // No rotation window is open: the operator agent reaches nothing.
+      "src": "tag:operator-agent",
+      "deny": [
+        "tag:gateway:2222",
+        "tag:gateway:8443",
+        "tag:customer:2222",
+        "tag:monitoring:22",
+        "tag:workstation:22",
+        "tag:database:5432",
+        "tag:server:2222",
+      ],
+    },
+    {
+      "src": "tag:workstation",
+      "deny": ["tag:operator-agent:22"],
+    },
+    {
+      // Customer hosts reach nothing on the tailnet, including each other.
+      "src": "tag:customer",
+      "deny": [
+        "tag:operator-agent:22",
+        "tag:customer:2222",
+        "tag:customer:9100",
+        "tag:gateway:2222",
+        "tag:gateway:8443",
+        "tag:gateway:19090",
+        "tag:monitoring:22",
+        "tag:monitoring:9090",
+        "tag:database:5432",
+        "tag:workstation:22",
+        "tag:home:22",
+        "tag:server:2222",
+      ],
+    },
+  ],
+}

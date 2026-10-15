@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Put a Tailscale OAuth client made in the admin console into the tofu/tailscale
+# stack's key file on prod-forge-gateway, with no paste. Run it on the
+# workstation:
+#
+#   scripts/tailscale/place-oauth-client plan  <client id>
+#   scripts/tailscale/place-oauth-client apply <client id>
+#
+# Tailscale makes OAuth clients with fixed scopes only in the console
+# (tofu/tailscale/README.md, Credentials). Generate the client there, click
+# Copy next to its secret, then press Enter here. The script reads the secret
+# from the clipboard, sends it over SSH stdin to the gateway, appends
+# TAILSCALE_OAUTH_CLIENT_ID and TAILSCALE_OAUTH_CLIENT_SECRET to
+# /etc/arcforge/secrets/platform/<plan|apply>/tailscale.env (root 0600, after
+# the R2 keys that mint-token wrote), and clears the clipboard. The secret is
+# never printed and never in argv. The client id is not secret.
+set -euo pipefail
+umask 077
+
+GATEWAY_HOST="${GATEWAY_HOST:-prod-forge-gateway}"
+mode="${1:-}"
+client_id="${2:-}"
+die() { printf 'place-oauth-client: %s\n' "$*" >&2; exit 1; }
+case "$mode" in plan | apply) ;; *) die "usage: place-oauth-client plan|apply <client id>" ;; esac
+[[ "$client_id" =~ ^[A-Za-z0-9]{8,40}$ ]] || die "the client id is letters and digits"
+file="/etc/arcforge/secrets/platform/$mode/tailscale.env"
+
+clip_read() {
+  if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wl-paste >/dev/null; then wl-paste --no-newline
+  elif command -v xclip >/dev/null; then xclip -o -selection clipboard
+  else die "no clipboard tool (wl-paste or xclip)"; fi
+}
+clip_clear() {
+  if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wl-copy >/dev/null; then wl-copy --clear
+  else printf '' | xclip -selection clipboard; fi
+}
+
+read -r -p "Click Copy next to the $mode client's secret in the Tailscale console, then press Enter. " _ </dev/tty
+secret="$(clip_read)"
+[[ "$secret" =~ ^tskey-client-[A-Za-z0-9-]+$ ]] || { secret=""; die "the clipboard does not hold a Tailscale OAuth client secret"; }
+# On the gateway: the file must exist (its R2 keys come first), be root's and
+# 0600, and hold no Tailscale client yet.
+# shellcheck disable=SC2029 # $file and $client_id are checked above; expanded here on purpose
+printf 'TAILSCALE_OAUTH_CLIENT_ID=%s\nTAILSCALE_OAUTH_CLIENT_SECRET=%s\n' "$client_id" "$secret" |
+  ssh -o BatchMode=yes "$GATEWAY_HOST" "sudo -n sh -c '
+    f=$file
+    [ -f \"\$f\" ] && [ ! -L \"\$f\" ] && [ \"\$(stat -c %u:%a \"\$f\")\" = 0:600 ] || { echo \"\$f must exist, root 0600; mint its R2 keys first\" >&2; exit 1; }
+    ! grep -q ^TAILSCALE_ \"\$f\" || { echo \"\$f already holds a Tailscale client\" >&2; exit 1; }
+    cat >> \"\$f\"'" ||
+  { secret=""; die "could not write $file on $GATEWAY_HOST; the clipboard still holds the secret"; }
+secret=""
+clip_clear
+echo "place-oauth-client: $mode client $client_id is in $GATEWAY_HOST:$file; clipboard cleared"
