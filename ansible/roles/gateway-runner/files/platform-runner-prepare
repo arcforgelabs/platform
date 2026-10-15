@@ -148,7 +148,8 @@ def register(config: dict, runner: str, user: pwd.struct_passwd) -> None:
             raise SystemExit(f"unexpected file name in the runner config: {file_name!r}")
         write(runner, file_name, base64.b64decode(content), user, 0o600)
     settings = json.loads(base64.b64decode(files[".runner"]).decode("utf-8-sig"))
-    if not any(k.lower() == "ephemeral" and v is True for k, v in settings.items()):
+    # GitHub writes the flag as the string "True" in a just-in-time config.
+    if not any(k.lower() == "ephemeral" and str(v).lower() == "true" for k, v in settings.items()):
         raise SystemExit("GitHub did not register an ephemeral runner; refusing to start")
     os.makedirs(STATE, mode=0o700, exist_ok=True)
     with open(os.path.join(STATE, "runner-id"), "w") as f:
