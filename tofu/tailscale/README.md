@@ -192,6 +192,12 @@ and its docs. The workstation's state file is then deleted by hand.
 - That a read-only OAuth client can refresh `tailscale_tailnet_settings`
   (the HTTPS setting may need Networking Settings read). The first plan on the
   gateway shows it.
+
+  **If the first plan fails on a scope, do not widen the plan client to
+  `all:read`.** `all:read` can read every device, user and key in the
+  tailnet. A pull request's plan runs its own code with this client, so that
+  would leak them, and the stack would have to become `main`. Add only the
+  one read scope the error names, and record it in the table above.
 - That `tofu state push` into the encrypted R2 backend works first time, as
   the code says it should (OpenTofu 1.13.1 reads the pushed file without
   encryption and writes with it).

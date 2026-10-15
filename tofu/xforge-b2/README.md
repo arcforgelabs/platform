@@ -47,7 +47,14 @@ Names only. Each file is `root:root 0600` on prod-forge-gateway in
 | | `B2_APPLICATION_KEY_ID`, `B2_APPLICATION_KEY` | B2 key `platform-xforge-b2-apply`: the plan key's capabilities, and `writeBuckets`, `writeBucketEncryption`, `writeBucketRetentions`, `writeKeys`, `deleteKeys`. No `deleteBuckets`, no file access. |
 
 Both B2 keys are for the whole account: a key that can list or write keys
-cannot be limited to one bucket. Neither can read or write a file.
+cannot be limited to one bucket. Neither can read or write a file. **The
+apply key can create keys for the whole account**, with any capability it
+holds itself, for any bucket. It lives only in `apply/xforge-b2.env`, and only
+`apply-merged` on main's head reads it.
+
+Known limit, not changed here: the restic key has `deleteFiles`, and the
+bucket has no Object Lock. Whoever holds the restic key, or this stack's
+state, can delete every backup. Backup immutability has its own issue.
 
 The B2 web console cannot make a key with `listKeys` or `writeKeys`, so
 `scripts/b2/mint-key` makes both keys through the B2 API, on the gateway,
