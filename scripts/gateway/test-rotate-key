@@ -1,0 +1,236 @@
+#!/usr/bin/env bash
+# Tests for rotate-key, with a fake ssh, sudo, docker, clipboard, terminal and
+# provider API. Nothing leaves this machine. Run: scripts/gateway/test-rotate-key
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+t="$(mktemp -d)"
+trap 'rm -rf "$t"' EXIT
+mkdir -p "$t/bin" "$t/run" "$t/secrets" "$t/app"
+chmod 700 "$t/secrets"
+
+# The clipboard is a file.
+cat >"$t/bin/xclip" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-}" = -o ]; then cat "$t/clip"; else cat >"$t/clip"; fi
+EOF
+# sudo: the first stdin line must be the password, then run the command.
+cat >"$t/bin/sudo" <<'EOF'
+#!/usr/bin/env bash
+[ "$1 $2 $3 $4" = "-k -S -p " ] || { echo "fake sudo: expected -k -S -p ''" >&2; exit 1; }
+shift 4
+IFS= read -r pw
+[ "$pw" = test-sudo-password ] || { echo "fake sudo: wrong password" >&2; exit 1; }
+exec "$@"
+EOF
+# ssh: log argv, run the command here with the gateway's paths moved into $t,
+# and map $t/run back to /run on the way out.
+cat >"$t/bin/ssh" <<EOF
+#!/usr/bin/env bash
+set -o pipefail
+printf '%s\n' "\$*" >>"$t/argv.log"
+while [ "\${1#-}" != "\$1" ]; do shift 2; done
+shift
+cmd="\$*"
+cmd="\${cmd//\/etc\/arcforge\/secrets\/forge-llm-gateway/$t/secrets}"
+cmd="\${cmd//\/run/$t/run}"
+bash -c "\$cmd" | sed "s#$t/run#/run#g"
+EOF
+# docker: Compose labels, a health state, a recreate that loads the env file
+# into the "container", and printenv from it. Every argv is logged.
+cat >"$t/bin/docker" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"$t/argv.log"
+case "\$1" in
+  inspect)
+    case "\$3" in
+      *'"com.docker.compose.project.working_dir"'*) echo "$t/app" ;;
+      *'"com.docker.compose.project.config_files"'*) echo "$t/app/docker-compose.yml,$t/app/docker-compose.gateway-topology.yml" ;;
+      *'"com.docker.compose.service"'*) echo forge-llm-gateway ;;
+      *'"com.docker.compose.project"'*) echo forge-llm-gateway ;;
+      *State*) cat "$t/health" ;;
+      *) exit 1 ;;
+    esac ;;
+  compose)
+    [ "\$PWD" = "$t/app" ] || { echo "fake docker: compose ran outside the project dir" >&2; exit 1; }
+    printf '%s\n' "\$*" >>"$t/compose.log"
+    [ ! -e "$t/compose-fail" ] || exit 1
+    cp "$t/secrets/.env.gateway" "$t/container.env" ;;
+  exec)
+    [ "\$2" = forge-llm-gateway ] && [ "\$3" = printenv ] || exit 1
+    grep "^\$4=" "$t/container.env" | cut -d= -f2- ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$t/bin/"*
+
+# The provider API: 200 for a Bearer key listed in $t/good-keys, else 401.
+cat >"$t/server.py" <<'EOF'
+import http.server, sys
+good = sys.argv[1]
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        keys = open(good).read().split()
+        auth = self.headers.get("Authorization", "")
+        ok = auth.startswith("Bearer ") and auth[7:] in keys
+        self.send_response(200 if ok else 401); self.end_headers(); self.wfile.write(b"{}")
+    def log_message(self, *a): pass
+s = http.server.HTTPServer(("127.0.0.1", 0), H)
+print(s.server_address[1], flush=True)
+s.serve_forever()
+EOF
+: >"$t/good-keys"
+coproc SERVER { python3 -I "$t/server.py" "$t/good-keys" 2>/dev/null; }
+read -r port <&"${SERVER[0]}"
+trap 'kill "$SERVER_PID" 2>/dev/null; rm -rf "$t"' EXIT
+
+export PATH="$t/bin:$PATH" GATEWAY_SUDO_PASSWORD_CMD='echo test-sudo-password'
+export ROTATE_KEY_STRIPE_URL="http://127.0.0.1:$port/v1/balance"
+export ROTATE_KEY_OPENAI_URL="http://127.0.0.1:$port/v1/organization/projects?limit=1"
+export ROTATE_KEY_WAIT_SECONDS=2 ROTATE_KEY_TTY="$t/tty"
+unset WAYLAND_DISPLAY
+env_file="$t/secrets/.env.gateway"
+fail() { echo "FAIL: $*"; cat "$t/out"; exit 1; }
+run() { "$here/rotate-key" --copied "$@" >"$t/out" 2>&1 </dev/null; }
+
+old_sk=sk_live_OLDoldOLDold0123456789abcdefABCD
+new_sk=sk_live_NEWnewNEWnew0123456789abcdefWXYZ
+old_wh=whsec_OLDoldOLDold0123456789abcdefABCD
+new_wh=whsec_NEWnewNEWnew0123456789abcdefWXYZ
+old_oa=sk-admin-OLDoldOLDold0123456789_abc-ABCD
+new_oa=sk-admin-NEWnewNEWnew0123456789_abc-WXYZ
+reset() { # a settings file, mode 0640, and a container that has loaded it
+  printf 'DATABASE_URL_FILE=/run/secrets/database_url\nSTRIPE_API_KEY=%s\nSTRIPE_WEBHOOK_SECRET=%s\nOPENAI_ADMIN_KEY=%s\nPLAN_CATALOG_JSON={"a":1}\n' \
+    "$old_sk" "$old_wh" "$old_oa" >"$env_file"
+  chmod 640 "$env_file"
+  cp "$env_file" "$t/container.env"
+  cp "$env_file" "$t/original"
+  echo healthy >"$t/health"
+  rm -f "$t/compose.log" "$t/compose-fail" "$t/argv.log"
+  : >"$t/good-keys"
+}
+unchanged() { cmp -s "$env_file" "$t/original" || fail "$1: the settings file changed"; }
+no_leftovers() {
+  [ -z "$(ls -A "$t/run")" ] || fail "$1: a file was left on /run"
+  [ -z "$(find "$t/secrets" -name '.*rotate*')" ] || fail "$1: a temp file was left next to the settings file"
+}
+no_secret_out() {
+  ! grep -Eq 'NEWnew|OLDold|test-sudo-password' "$t/out" || fail "$1: a secret was printed"
+  [ ! -e "$t/argv.log" ] || ! grep -Eq 'NEWnew|OLDold|test-sudo-password' "$t/argv.log" || fail "$1: a secret was in argv"
+}
+recreates() { local n=0; [ ! -e "$t/compose.log" ] || n=$(wc -l <"$t/compose.log"); [ "$n" = "$1" ] || fail "expected $1 recreate(s), saw $n"; }
+
+# 1. stripe-key: only that line changes, mode kept, container recreated with
+#    its own Compose files, verify passes, clipboard cleared.
+reset; echo "$new_sk" >"$t/good-keys"; printf '%s' "$new_sk" >"$t/clip"
+run --var STRIPE_API_KEY stripe-key || fail "stripe-key was refused"
+[ "$(cat "$env_file")" = "$(sed "s/^STRIPE_API_KEY=.*/STRIPE_API_KEY=$new_sk/" "$t/original")" ] || fail "settings file is wrong"
+[ "$(stat -c %a "$env_file")" = 640 ] || fail "mode not kept"
+grep -q "^STRIPE_API_KEY=$new_sk\$" "$t/container.env" || fail "container not recreated with the new key"
+grep -qx -- "compose -p forge-llm-gateway -f $t/app/docker-compose.yml -f $t/app/docker-compose.gateway-topology.yml up -d --no-deps --force-recreate forge-llm-gateway" "$t/compose.log" ||
+  fail "wrong compose call: $(cat "$t/compose.log")"
+recreates 1
+[ ! -s "$t/clip" ] || fail "clipboard not cleared"
+grep -q 'answered HTTP 200' "$t/out" || fail "verify result not shown"
+no_secret_out 1; no_leftovers 1
+echo "ok 1 stripe-key: one line replaced, mode kept, recreated, verified, clipboard cleared"
+
+# 2. openai-admin, same path.
+reset; echo "$new_oa" >"$t/good-keys"; printf '%s' "$new_oa" >"$t/clip"
+run --var OPENAI_ADMIN_KEY openai-admin || fail "openai-admin was refused"
+grep -q "^OPENAI_ADMIN_KEY=$new_oa\$" "$env_file" || fail "openai key not written"
+[ ! -s "$t/clip" ] || fail "clipboard not cleared"
+no_secret_out 2; no_leftovers 2
+echo "ok 2 openai-admin: replaced and verified"
+
+# 3. The provider refuses the new key: the file is restored byte for byte and
+#    the container recreated again; the clipboard is kept.
+reset; printf '%s' "$new_sk" >"$t/clip"
+! run --var STRIPE_API_KEY stripe-key || fail "a refused key was accepted"
+unchanged 3; recreates 2
+grep -q "^STRIPE_API_KEY=$old_sk\$" "$t/container.env" || fail "container not back on the old key"
+[ "$(stat -c %a "$env_file")" = 640 ] || fail "mode not kept on restore"
+[ -s "$t/clip" ] || fail "clipboard cleared on failure"
+grep -q 'answered HTTP 401' "$t/out" || fail "verify result not shown"
+no_secret_out 3; no_leftovers 3
+echo "ok 3 a key the provider refuses is rolled back, clipboard kept"
+
+# 4. The container does not come back healthy: rolled back.
+reset; echo "$new_sk" >"$t/good-keys"; echo unhealthy >"$t/health"; printf '%s' "$new_sk" >"$t/clip"
+! run --var STRIPE_API_KEY stripe-key || fail "an unhealthy container was accepted"
+unchanged 4; [ -s "$t/clip" ] || fail "clipboard cleared on failure"; no_leftovers 4
+echo "ok 4 an unhealthy container is rolled back"
+
+# 5. The recreate fails: rolled back.
+reset; echo "$new_sk" >"$t/good-keys"; touch "$t/compose-fail"; printf '%s' "$new_sk" >"$t/clip"
+! run --var STRIPE_API_KEY stripe-key || fail "a failed recreate was accepted"
+unchanged 5; no_leftovers 5
+echo "ok 5 a failed recreate is rolled back"
+
+# 6. A wrong --var (its value is not a Stripe key), a missing one and a
+#    repeated one are refused before any write or recreate.
+reset; printf '%s' "$new_sk" >"$t/clip"
+! run --var OPENAI_ADMIN_KEY stripe-key || fail "a variable of another kind was accepted"
+grep -q 'wrong --var' "$t/out" || fail "wrong message for a variable of another kind"
+! run --var STRIPE_SECRET_KEY stripe-key || fail "a missing variable was accepted"
+printf 'STRIPE_API_KEY=%s\n' "$old_sk" >>"$env_file"; cp "$env_file" "$t/original"
+! run --var STRIPE_API_KEY stripe-key || fail "a repeated variable was accepted"
+grep -q 'exactly once' "$t/out" || fail "wrong message for a repeated variable"
+unchanged 6; recreates 0; no_secret_out 6; no_leftovers 6
+echo "ok 6 a wrong, missing or repeated variable is refused, nothing written"
+
+# 7. The value it already holds is refused.
+reset; printf '%s' "$old_sk" >"$t/clip"
+! run --var STRIPE_API_KEY stripe-key || fail "the same value was accepted"
+grep -q 'already holds' "$t/out" || fail "wrong message for the same value"
+unchanged 7; recreates 0
+echo "ok 7 the current value is refused"
+
+# 8. A clipboard of the wrong shape never reaches the gateway.
+for bad in sk_test_abcdefghijklmnopqrstuvwxyz0123 "sk_live_short" "$new_wh" "hello"; do
+  reset; printf '%s' "$bad" >"$t/clip"
+  ! run --var STRIPE_API_KEY stripe-key || fail "clipboard '$bad' was accepted"
+  [ ! -e "$t/argv.log" ] || fail "clipboard '$bad' reached ssh"
+  grep -q 'checked prefix and length only' "$t/out" || fail "wrong message for a bad clipboard"
+done
+reset; printf '%s' "sk-proj-abcdefghijklmnopqrstuvwxyz" >"$t/clip"
+! run --var OPENAI_ADMIN_KEY openai-admin || fail "a project key was accepted as an admin key"
+echo "ok 8 a test key, a short key, a key of another kind and text are refused locally"
+
+# 9. stripe-webhook, confirmed: the console step is shown, the backup removed
+#    only after the answer, clipboard cleared.
+reset; printf '%s' "$new_wh" >"$t/clip"; echo y >"$t/tty"
+run --var STRIPE_WEBHOOK_SECRET stripe-webhook || fail "confirmed webhook rotation failed"
+grep -q "^STRIPE_WEBHOOK_SECRET=$new_wh\$" "$env_file" || fail "webhook secret not written"
+grep -q "^STRIPE_WEBHOOK_SECRET=$new_wh\$" "$t/container.env" || fail "container not on the new webhook secret"
+grep -q 'click Resend' "$t/out" || fail "console step not shown"
+[ ! -s "$t/clip" ] || fail "clipboard not cleared"
+grep -q ' rotate-key commit stripe-webhook ' "$t/argv.log" || fail "no commit call"
+recreates 1
+no_secret_out 9; no_leftovers 9
+echo "ok 9 stripe-webhook confirmed: rotated, backup removed, clipboard cleared"
+
+# 10. stripe-webhook, not confirmed: rolled back, clipboard kept.
+reset; printf '%s' "$new_wh" >"$t/clip"; echo n >"$t/tty"
+! run --var STRIPE_WEBHOOK_SECRET stripe-webhook || fail "an unconfirmed webhook rotation succeeded"
+unchanged 10; recreates 2
+grep -q ' rotate-key rollback stripe-webhook ' "$t/argv.log" || fail "no rollback call"
+grep -q "^STRIPE_WEBHOOK_SECRET=$old_wh\$" "$t/container.env" || fail "container not back on the old webhook secret"
+[ -s "$t/clip" ] || fail "clipboard cleared on rollback"
+no_secret_out 10; no_leftovers 10
+echo "ok 10 stripe-webhook not confirmed: rolled back, clipboard kept"
+
+# 11. stripe-webhook with no terminal stops before anything.
+reset; printf '%s' "$new_wh" >"$t/clip"
+! ROTATE_KEY_TTY="$t/no-such-tty" run --var STRIPE_WEBHOOK_SECRET stripe-webhook || fail "webhook ran without a terminal"
+[ ! -e "$t/argv.log" ] || fail "webhook without a terminal reached ssh"
+echo "ok 11 stripe-webhook without a terminal is refused"
+
+# 12. Bad arguments.
+! "$here/rotate-key" --copied stripe-key >/dev/null 2>&1 || fail "missing --var accepted"
+! "$here/rotate-key" --copied --var stripe_api_key stripe-key >/dev/null 2>&1 || fail "lower-case --var accepted"
+! "$here/rotate-key" --copied --var STRIPE_API_KEY other >/dev/null 2>&1 || fail "unknown kind accepted"
+! "$here/rotate-key" --copied --var STRIPE_API_KEY --file 'rel/path' stripe-key >/dev/null 2>&1 || fail "relative --file accepted"
+echo "ok 12 a missing or bad --var, an unknown kind and a relative --file are refused"
+
+echo "ALL PASS"
