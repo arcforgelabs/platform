@@ -29,6 +29,10 @@
     // Short-lived host where an AI agent does privileged work (credential
     // rotation) under operator approval. See docs/security/operator-agent-environment.md.
     "tag:operator-agent": ["autogroup:owner"],
+    // Arc's worker host, prod-arc-node (arcforgelabs/platform#6): a stock
+    // OpenClaw node host with Chromium. It dials Arc's Gateway on Haven and
+    // reaches nothing else on the tailnet. No secret but its node pairing.
+    "tag:agent-node": ["autogroup:owner"],
   },
 
   "grants": [
@@ -164,6 +168,22 @@
       "dst": ["tag:operator-agent"],
       "ip": ["tcp:22"],
     },
+    {
+      // Arc's node host dials the Gateway's Tailscale Serve endpoint on Haven
+      // (prod-arc-haven.tail652898.ts.net:443). The Gateway sends browser and
+      // shell work back over that connection, so Haven needs no grant to the
+      // node.
+      "src": ["tag:agent-node"],
+      "dst": ["tag:openclaw-gateway"],
+      "ip": ["tcp:443"],
+    },
+    {
+      // Tailscale SSH to the node host (see "ssh" below): Ansible from the
+      // gateway, and Samuel in check mode. It runs no sshd.
+      "src": ["tag:gateway", "group:operators"],
+      "dst": ["tag:agent-node"],
+      "ip": ["tcp:22"],
+    },
   ],
 
   // Tailscale SSH. Check mode asks the operator to sign in again through the
@@ -173,7 +193,44 @@
   // (tag:operator-agent -> tag:gateway:2222) were removed in Security 2
   // (arcforgelabs/platform#3). The PR that opens the next rotation window
   // (Security 3) adds both back.
-  "ssh": [],
+  "ssh": [
+    {
+      // Ansible configures prod-arc-node from prod-forge-gateway
+      // (arcforgelabs/platform ansible/roles/agent-node). A tagged machine
+      // cannot sign in again, so this rule is accept, as root only.
+      "action": "accept",
+      "src": ["tag:gateway"],
+      "dst": ["tag:agent-node"],
+      "users": ["root"],
+    },
+    {
+      // Samuel, for break-glass work on the node host only, in check mode.
+      "action": "check",
+      "src": ["group:operators"],
+      "dst": ["tag:agent-node"],
+      "users": ["root", "openclaw-node"],
+      "checkPeriod": "12h",
+    },
+  ],
+
+  "sshTests": [
+    {
+      "src": "tag:gateway",
+      "dst": ["tag:agent-node"],
+      "accept": ["root"],
+      "deny": ["openclaw-node"],
+    },
+    {
+      "src": "samuel@arcforge.au",
+      "dst": ["tag:agent-node"],
+      "check": ["root", "openclaw-node"],
+    },
+    {
+      "src": "tag:openclaw-gateway",
+      "dst": ["tag:agent-node"],
+      "deny": ["root", "openclaw-node"],
+    },
+  ],
 
   "tests": [
     {
@@ -317,6 +374,49 @@
     {
       "src": "tag:workstation",
       "deny": ["tag:operator-agent:22"],
+    },
+    {
+      // Arc's node host reaches Haven's Gateway on 443 and nothing else.
+      "src": "tag:agent-node",
+      "accept": ["tag:openclaw-gateway:443"],
+      "deny": [
+        "tag:openclaw-gateway:22",
+        "tag:openclaw-gateway:2222",
+        "tag:openclaw-gateway:8443",
+        "tag:gateway:2222",
+        "tag:gateway:8443",
+        "tag:gateway:9097",
+        "tag:monitoring:22",
+        "tag:monitoring:9090",
+        "tag:workstation:22",
+        "tag:workstation:11434",
+        "tag:workstation:11436",
+        "tag:database:5432",
+        "tag:customer:2222",
+        "tag:server:2222",
+        "tag:operator-agent:22",
+        "tag:home:22",
+        "tag:agent-node:22",
+      ],
+    },
+    {
+      // Haven reaches nothing on the node host.
+      "src": "tag:openclaw-gateway",
+      "deny": ["tag:agent-node:22", "tag:agent-node:443", "tag:agent-node:18789"],
+    },
+    {
+      "src": "tag:gateway",
+      "accept": ["tag:agent-node:22"],
+      "deny": ["tag:agent-node:443", "tag:agent-node:18789"],
+    },
+    {
+      "src": "group:operators",
+      "accept": ["tag:agent-node:22"],
+      "deny": ["tag:agent-node:443", "tag:agent-node:18789"],
+    },
+    {
+      "src": "tag:workstation",
+      "deny": ["tag:agent-node:22", "tag:agent-node:443"],
     },
     {
       // Customer hosts reach nothing on the tailnet, including each other.
