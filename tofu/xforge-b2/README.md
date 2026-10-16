@@ -61,14 +61,17 @@ The B2 web console cannot make a key with `listKeys` or `writeKeys`, so
 with the admin key that infrastructure `tf.sh` uses today. The admin key comes
 from Bitwarden on stdin; it is never in argv, a file or the output. Run it on
 the gateway, as root, after `mint-token` has written each file, with the admin
-key piped from the workstation's unlocked Bitwarden. The call to B2 goes out
+key piped from the workstation's unlocked Bitwarden. Root SSH is closed, so
+the first stdin line is the operator account's sudo password, which `sudo -k
+-S` reads every time; the rest is the admin key. The call to B2 goes out
 from the gateway:
 
 ```bash
-bw get item 'Backblaze | B2 xforge-b2-admin' --nointeraction | jq -r '.login.username, .login.password' |
-  ssh prod-forge-gateway 'sudo -n <copy>/scripts/b2/mint-key mint platform-xforge-b2-plan \
+{ bitwarden-guard get password 'prod-forge-gateway samuel sudo'; echo
+  bitwarden-guard get item 'Backblaze | B2 xforge-b2-admin' | jq -r '.login.username, .login.password'; } |
+  ssh prod-forge-gateway "sudo -k -S -p '' <copy>/scripts/b2/mint-key mint platform-xforge-b2-plan \
     --cap listBuckets --cap readBuckets --cap readBucketEncryption --cap readBucketRetentions --cap listKeys \
-    --env-file /etc/arcforge/secrets/platform/plan/xforge-b2.env'
+    --env-file /etc/arcforge/secrets/platform/plan/xforge-b2.env"
 ```
 
 and the same with `mint platform-xforge-b2-apply`, the apply capabilities and
@@ -98,8 +101,8 @@ run infrastructure `terraform/xforge-b2/tf.sh`.
 1. On workstation-01:
 
    ```bash
-   ssh prod-forge-gateway 'sudo -n install -d -m 0700 -o root -g root /root/state-migration && sudo -n install -m 0600 -o root -g root /dev/stdin /root/state-migration/xforge-b2.tfstate' \
-     < ~/repos/infrastructure/terraform/xforge-b2/terraform.tfstate
+   { bitwarden-guard get password 'prod-forge-gateway samuel sudo'; echo; cat ~/repos/infrastructure/terraform/xforge-b2/terraform.tfstate; } |
+     ssh prod-forge-gateway "sudo -k -S -p '' sh -c 'install -d -m 0700 -o root -g root /root/state-migration && install -m 0600 -o root -g root /dev/stdin /root/state-migration/xforge-b2.tfstate'"
    ```
 
 2. On the gateway, in a root shell, in a copy of this pull request's head

@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Tests for place-oauth-client, with a fake ssh, sudo and clipboard. Nothing
+# leaves this machine. Run: scripts/tailscale/test-place-oauth-client
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+t="$(mktemp -d)"
+trap 'rm -rf "$t"' EXIT
+mkdir -p "$t/bin" "$t/run" "$t/secrets/plan" "$t/secrets/apply"
+chmod 700 "$t/secrets" "$t/secrets/plan" "$t/secrets/apply"
+
+# The clipboard is a file.
+cat >"$t/bin/xclip" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-}" = -o ]; then cat "$t/clip"; else cat >"$t/clip"; fi
+EOF
+# sudo: the first stdin line must be the password, then run the command.
+cat >"$t/bin/sudo" <<'EOF'
+#!/usr/bin/env bash
+[ "$1 $2 $3 $4" = "-k -S -p " ] || { echo "fake sudo: expected -k -S -p ''" >&2; exit 1; }
+shift 4
+IFS= read -r pw
+[ "$pw" = test-sudo-password ] || { echo "fake sudo: wrong password" >&2; exit 1; }
+exec "$@"
+EOF
+# ssh: run the command here, with the gateway's paths moved into $t.
+cat >"$t/bin/ssh" <<EOF
+#!/usr/bin/env bash
+while [ "\${1#-}" != "\$1" ]; do shift 2; done
+shift
+cmd="\$*"
+cmd="\${cmd//\/etc\/arcforge\/secrets\/platform/$t/secrets}"
+cmd="\${cmd//-p \/run /-p $t/run }"
+cmd="\${cmd//= 0:600/= $(id -u):600}"
+exec bash -c "\$cmd"
+EOF
+chmod +x "$t/bin/"*
+
+export PATH="$t/bin:$PATH" GATEWAY_SUDO_PASSWORD_CMD='echo test-sudo-password'
+unset WAYLAND_DISPLAY
+run() { "$here/place-oauth-client" --copied "$@" >"$t/out" 2>&1; }
+fail() { echo "FAIL: $*"; cat "$t/out"; exit 1; }
+id=kTestClient1CNTRL
+secret="tskey-client-$id-SecretPart0123456789abcdef"
+new_file() { printf 'AWS_ACCESS_KEY_ID=x\nAWS_SECRET_ACCESS_KEY=y\n' >"$1"; chmod 600 "$1"; }
+
+# 1. tailscale plan: two lines appended after the R2 keys, clipboard cleared.
+new_file "$t/secrets/plan/tailscale.env"
+printf '%s' "$secret" >"$t/clip"
+run plan "$id" || fail "tailscale plan was refused"
+[ "$(cat "$t/secrets/plan/tailscale.env")" = "$(printf 'AWS_ACCESS_KEY_ID=x\nAWS_SECRET_ACCESS_KEY=y\nTAILSCALE_OAUTH_CLIENT_ID=%s\nTAILSCALE_OAUTH_CLIENT_SECRET=%s' "$id" "$secret")" ] ||
+  fail "tailscale plan file is wrong"
+[ ! -s "$t/clip" ] || fail "clipboard not cleared"
+! grep -q SecretPart "$t/out" || fail "secret printed"
+echo "ok 1 tailscale plan: appended, clipboard cleared, no secret printed"
+
+# 2. A second client for the same file is refused.
+printf '%s' "$secret" >"$t/clip"
+! run plan "$id" || fail "second client was accepted"
+[ "$(grep -c ^TAILSCALE_ "$t/secrets/plan/tailscale.env")" = 2 ] || fail "second client was written"
+[ -s "$t/clip" ] || fail "clipboard cleared on failure"
+echo "ok 2 a second client is refused, clipboard kept"
+
+# 3. prod-arc-node apply: the secret only, as TF_VAR_tailscale_oauth_client.
+new_file "$t/secrets/apply/prod-arc-node.env"
+run --stack prod-arc-node apply "$id" || fail "prod-arc-node apply was refused"
+[ "$(tail -n 1 "$t/secrets/apply/prod-arc-node.env")" = "TF_VAR_tailscale_oauth_client=$secret" ] ||
+  fail "prod-arc-node file is wrong"
+[ "$(wc -l <"$t/secrets/apply/prod-arc-node.env")" = 3 ] || fail "prod-arc-node file has extra lines"
+! grep -q test-sudo-password "$t/secrets/apply/prod-arc-node.env" "$t/secrets/plan/tailscale.env" ||
+  fail "sudo password in a file"
+echo "ok 3 prod-arc-node apply: one line, no password in any file"
+
+# 4. A secret for another client is refused before anything is sent.
+new_file "$t/secrets/plan/prod-arc-node.env"
+printf '%s' "tskey-client-kOtherClientCNTRL-abc123" >"$t/clip"
+! run --stack prod-arc-node plan "$id" || fail "secret of another client accepted"
+grep -q 'not for client' "$t/out" || fail "wrong message for another client"
+[ "$(wc -l <"$t/secrets/plan/prod-arc-node.env")" = 2 ] || fail "another client's secret was written"
+echo "ok 4 a secret for another client is refused"
+
+# 5. Not a client secret on the clipboard.
+printf '%s' "hello" >"$t/clip"
+! run --stack prod-arc-node plan "$id" || fail "non-secret accepted"
+echo "ok 5 a clipboard without a client secret is refused"
+
+# 6. The file must exist first (mint-token makes it).
+printf '%s' "$secret" >"$t/clip"
+! run apply "$id" || fail "missing apply/tailscale.env accepted"
+[ ! -e "$t/secrets/apply/tailscale.env" ] || fail "apply/tailscale.env was created"
+echo "ok 6 a missing key file is refused, not created"
+
+# 7. Bad arguments.
+! "$here/place-oauth-client" --stack other plan "$id" >/dev/null 2>&1 || fail "unknown stack accepted"
+! "$here/place-oauth-client" --copied plan 'bad id!' >/dev/null 2>&1 || fail "bad client id accepted"
+echo "ok 7 an unknown stack and a bad client id are refused"
+
+[ -z "$(ls -A "$t/run")" ] || fail "a temporary file was left on /run"
+echo "ALL PASS"

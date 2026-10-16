@@ -92,7 +92,11 @@ Tailscale makes an OAuth client with fixed scopes only in the admin console
 (Settings, Trust credentials). That is the one hand step: Samuel signs in,
 generates each client, and clicks **Copy** next to its secret.
 `place-oauth-client`, run on the workstation, reads the secret from the
-clipboard, sends it over SSH stdin to the gateway, and clears the clipboard.
+clipboard, checks that it belongs to the client id given, sends it over SSH
+stdin to the gateway (after the operator account's sudo password, from
+Bitwarden), and clears the clipboard. `--copied` skips the Enter prompt when
+the secret is on the clipboard already. `--stack prod-arc-node` places the
+`tofu/prod-arc-node` clients the same way (that stack's README).
 Nothing is pasted or printed. The old client `Tailscale | terraform-oauth`
 (Bitwarden, used by infrastructure `tf.sh` from the workstation) is revoked
 in the console after the gate below passes.
@@ -121,8 +125,8 @@ made from the other.
 1. On workstation-01, copy the file to the gateway (root only, 0600):
 
    ```bash
-   ssh prod-forge-gateway 'sudo -n install -d -m 0700 -o root -g root /root/state-migration && sudo -n install -m 0600 -o root -g root /dev/stdin /root/state-migration/tailscale.tfstate' \
-     < ~/repos/infrastructure/terraform/tailscale/terraform.tfstate
+   { bitwarden-guard get password 'prod-forge-gateway samuel sudo'; echo; cat ~/repos/infrastructure/terraform/tailscale/terraform.tfstate; } |
+     ssh prod-forge-gateway "sudo -k -S -p '' sh -c 'install -d -m 0700 -o root -g root /root/state-migration && install -m 0600 -o root -g root /dev/stdin /root/state-migration/tailscale.tfstate'"
    ```
 
 2. On the gateway, in a root shell, in a copy of this pull request's head

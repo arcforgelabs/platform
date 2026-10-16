@@ -1,29 +1,60 @@
 #!/usr/bin/env bash
-# Put a Tailscale OAuth client made in the admin console into the tofu/tailscale
-# stack's key file on prod-forge-gateway, with no paste. Run it on the
-# workstation:
+# Put a Tailscale OAuth client made in the admin console into a stack's key
+# file on prod-forge-gateway, with no paste. Run it on the workstation:
 #
-#   scripts/tailscale/place-oauth-client plan  <client id>
-#   scripts/tailscale/place-oauth-client apply <client id>
+#   scripts/tailscale/place-oauth-client [--stack <stack>] [--copied] plan|apply <client id>
+#
+#   --stack tailscale       (the default) appends TAILSCALE_OAUTH_CLIENT_ID and
+#                           TAILSCALE_OAUTH_CLIENT_SECRET (tofu/tailscale)
+#   --stack prod-arc-node   appends TF_VAR_tailscale_oauth_client, the secret
+#                           only; the stack reads the client id from it
+#                           (tofu/prod-arc-node)
+#   --copied                the secret is on the clipboard already: do not
+#                           wait for Enter (for a run with no terminal)
 #
 # Tailscale makes OAuth clients with fixed scopes only in the console
-# (tofu/tailscale/README.md, Credentials). Generate the client there, click
-# Copy next to its secret, then press Enter here. The script reads the secret
-# from the clipboard, sends it over SSH stdin to the gateway, appends
-# TAILSCALE_OAUTH_CLIENT_ID and TAILSCALE_OAUTH_CLIENT_SECRET to
-# /etc/arcforge/secrets/platform/<plan|apply>/tailscale.env (root 0600, after
-# the R2 keys that mint-token wrote), and clears the clipboard. The secret is
-# never printed and never in argv. The client id is not secret.
+# (tofu/tailscale/README.md, Credentials). Generate the client there and click
+# Copy next to its secret. The script reads the secret from the clipboard,
+# checks that it belongs to <client id>, sends it over SSH stdin to the
+# gateway, appends it to /etc/arcforge/secrets/platform/<plan|apply>/<stack>.env
+# (root 0600, after the R2 keys that mint-token wrote), and clears the
+# clipboard. The secret is never printed and never in argv. The client id is
+# not secret.
+#
+# Root SSH to the gateway is closed. The script signs in as the operator
+# account and runs sudo with the password on the first line of stdin, read
+# from Bitwarden (GATEWAY_SUDO_PASSWORD_CMD). `sudo -k` makes sudo read that
+# line every time, so it can never land in the file; the gateway also refuses
+# any line that is not one of the expected names.
 set -euo pipefail
 umask 077
 
 GATEWAY_HOST="${GATEWAY_HOST:-prod-forge-gateway}"
-mode="${1:-}"
-client_id="${2:-}"
+GATEWAY_SUDO_PASSWORD_CMD="${GATEWAY_SUDO_PASSWORD_CMD:-bitwarden-guard get password 'prod-forge-gateway samuel sudo'}"
 die() { printf 'place-oauth-client: %s\n' "$*" >&2; exit 1; }
-case "$mode" in plan | apply) ;; *) die "usage: place-oauth-client plan|apply <client id>" ;; esac
+usage() { die "usage: place-oauth-client [--stack tailscale|prod-arc-node] [--copied] plan|apply <client id>"; }
+
+stack=tailscale
+copied=false
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --stack) [ $# -ge 2 ] || usage; stack="$2"; shift 2 ;;
+    --copied) copied=true; shift ;;
+    -*) usage ;;
+    *) break ;;
+  esac
+done
+[ $# -eq 2 ] || usage
+mode="$1"
+client_id="$2"
+case "$mode" in plan | apply) ;; *) usage ;; esac
+case "$stack" in
+  tailscale) names='TAILSCALE_OAUTH_CLIENT_ID|TAILSCALE_OAUTH_CLIENT_SECRET'; guard='^TAILSCALE_'; lines=2 ;;
+  prod-arc-node) names='TF_VAR_tailscale_oauth_client'; guard='^TF_VAR_tailscale_oauth_client='; lines=1 ;;
+  *) usage ;;
+esac
 [[ "$client_id" =~ ^[A-Za-z0-9]{8,40}$ ]] || die "the client id is letters and digits"
-file="/etc/arcforge/secrets/platform/$mode/tailscale.env"
+file="/etc/arcforge/secrets/platform/$mode/$stack.env"
 
 clip_read() {
   if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wl-paste >/dev/null; then wl-paste --no-newline
@@ -35,19 +66,39 @@ clip_clear() {
   else printf '' | xclip -selection clipboard; fi
 }
 
-read -r -p "Click Copy next to the $mode client's secret in the Tailscale console, then press Enter. " _ </dev/tty
+if ! $copied; then
+  read -r -p "Click Copy next to the $mode client's secret in the Tailscale console, then press Enter. " _ </dev/tty
+fi
 secret="$(clip_read)"
-[[ "$secret" =~ ^tskey-client-[A-Za-z0-9-]+$ ]] || { secret=""; die "the clipboard does not hold a Tailscale OAuth client secret"; }
+# A client secret is tskey-client-<client id>-<secret part>.
+[[ "$secret" =~ ^tskey-client-([A-Za-z0-9]+)-[A-Za-z0-9-]+$ ]] ||
+  { secret=""; die "the clipboard does not hold a Tailscale OAuth client secret"; }
+[ "${BASH_REMATCH[1]}" = "$client_id" ] ||
+  { secret=""; die "the secret on the clipboard is not for client $client_id"; }
+
+password="$(eval "$GATEWAY_SUDO_PASSWORD_CMD")" || { secret=""; die "could not read the gateway sudo password"; }
+[ -n "$password" ] || { secret=""; die "the gateway sudo password is empty"; }
+
 # On the gateway: the file must exist (its R2 keys come first), be root's and
-# 0600, and hold no Tailscale client yet.
-# shellcheck disable=SC2029 # $file and $client_id are checked above; expanded here on purpose
-printf 'TAILSCALE_OAUTH_CLIENT_ID=%s\nTAILSCALE_OAUTH_CLIENT_SECRET=%s\n' "$client_id" "$secret" |
-  ssh -o BatchMode=yes "$GATEWAY_HOST" "sudo -n sh -c '
-    f=$file
-    [ -f \"\$f\" ] && [ ! -L \"\$f\" ] && [ \"\$(stat -c %u:%a \"\$f\")\" = 0:600 ] || { echo \"\$f must exist, root 0600; mint its R2 keys first\" >&2; exit 1; }
-    ! grep -q ^TAILSCALE_ \"\$f\" || { echo \"\$f already holds a Tailscale client\" >&2; exit 1; }
-    cat >> \"\$f\"'" ||
-  { secret=""; die "could not write $file on $GATEWAY_HOST; the clipboard still holds the secret"; }
+# 0600, and hold no Tailscale client yet. The client lines are checked in a
+# root-only file on /run (memory) before they are appended.
+remote="f=$file; n=$lines
+  [ -f \"\$f\" ] && [ ! -L \"\$f\" ] && [ \"\$(stat -c %u:%a \"\$f\")\" = 0:600 ] || { echo \"\$f must exist, root 0600; mint its R2 keys first\" >&2; exit 1; }
+  ! grep -Eq '$guard' \"\$f\" || { echo \"\$f already holds a Tailscale client\" >&2; exit 1; }
+  t=\$(mktemp -p /run place-oauth-client.XXXXXX); trap 'shred -u \"\$t\" 2>/dev/null' EXIT
+  cat > \"\$t\"
+  [ \"\$(wc -l < \"\$t\")\" -eq \"\$n\" ] && ! grep -Evq '^($names)=[A-Za-z0-9-]+\$' \"\$t\" || { echo 'the client lines are not as expected; nothing written' >&2; exit 1; }
+  cat \"\$t\" >> \"\$f\""
+
+{
+  printf '%s\n' "$password"
+  case "$stack" in
+    tailscale) printf 'TAILSCALE_OAUTH_CLIENT_ID=%s\nTAILSCALE_OAUTH_CLIENT_SECRET=%s\n' "$client_id" "$secret" ;;
+    prod-arc-node) printf 'TF_VAR_tailscale_oauth_client=%s\n' "$secret" ;;
+  esac
+} | ssh -o BatchMode=yes "$GATEWAY_HOST" "sudo -k -S -p '' sh -c $(printf '%q' "$remote")" ||
+  { secret=""; password=""; die "could not write $file on $GATEWAY_HOST; the clipboard still holds the secret"; }
 secret=""
+password=""
 clip_clear
 echo "place-oauth-client: $mode client $client_id is in $GATEWAY_HOST:$file; clipboard cleared"
