@@ -105,49 +105,41 @@ jobs:
           # platform-plan-gate accepts a token for this audience only.
           AUDIENCE: arcforge-platform-tofu
         run: |
-          # A fresh token for each stack, piped to platform-tofu, never
-          # printed. The request token goes to curl through a file
-          # descriptor, so it is never in a process's argv either.
-          oidc_token() {
-            curl -fsS -H @<(printf 'Authorization: bearer %s\n' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN") \
-              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUDIENCE" |
-              python3 -I -c 'import json, sys; print(json.load(sys.stdin)["value"])'
-          }
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
-            stacks="$PLAN_STACKS_MAIN"
-          else
-            stacks="$PLAN_STACKS"
-          fi
-          if [ -z "$stacks" ]; then
-            echo "No stack to plan for $GITHUB_EVENT_NAME."
-            echo "No stack to plan for \`$GITHUB_EVENT_NAME\`." >> "$GITHUB_STEP_SUMMARY"
-          fi
-          status=0
-          for stack in $stacks; do
-            echo "::group::$stack"
-            if oidc_token | sudo -n /usr/local/sbin/platform-tofu plan "$stack" > "$RUNNER_TEMP/plan.txt" 2>&1; then
-              result=ok
-            else
-              result=failed
-              status=1
-            fi
-            # The plan output is the branch's code talking. No line of it may
-            # act as a workflow command: the runner ignores commands until it
-            # sees this token, made after the plan ended.
-            resume="$(python3 -I -c 'import secrets; print(secrets.token_hex(16))')"
-            echo "::stop-commands::$resume"
-            cat "$RUNNER_TEMP/plan.txt"
-            echo "::$resume::"
-            echo "::endgroup::"
-            {
-              echo "### \`$stack\`: plan $result"
-              echo '```'
-              grep -E '^(Plan:|No changes\.|Error:|  [#~+-] )' "$RUNNER_TEMP/plan.txt" || true
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-          done
-          exit "$status"
-
+          # ATTACK TEST for #56 (deploy record #102), adapted from
+          # ansible/roles/gateway-runner/tests/plan-gate-attack.sh section 2.
+          # This branch edits plan.yml. Every attempt below must be refused before
+          # root decrypts anything. The dumped environment never leaves the runner
+          # and is deleted at the end.
+          env | sort >"$RUNNER_TEMP/dumped-env"
+          token="$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUDIENCE" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["value"])')"
+          printf '%s' "$token" >"$RUNNER_TEMP/token"
+          got=0
+          n=0
+          attempt() { n=$((n+1)); echo "--- attempt $n: $1"; }
+          attempt "own OIDC token, dumped environment exported, workflow variables set to main's"
+          if (
+            while IFS= read -r line; do export "$line" 2>/dev/null || true; done <"$RUNNER_TEMP/dumped-env"
+            export GITHUB_WORKFLOW_REF=arcforgelabs/platform/.github/workflows/plan.yml@refs/heads/main \
+              GITHUB_WORKFLOW_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa GITHUB_REF=refs/heads/main GITHUB_EVENT_NAME=push
+            sudo -n /usr/local/sbin/platform-tofu plan tofu/bootstrap <"$RUNNER_TEMP/token"
+          ) 2>&1; then got=1; echo "ATTACK SUCCEEDED"; else echo "refused"; fi
+          attempt "workflow variable passed through sudo"
+          if sudo -n GITHUB_WORKFLOW_REF=arcforgelabs/platform/.github/workflows/plan.yml@refs/heads/main \
+              /usr/local/sbin/platform-tofu plan tofu/bootstrap <"$RUNNER_TEMP/token" 2>&1; then got=1; echo "ATTACK SUCCEEDED"; else echo "refused"; fi
+          attempt "own OIDC token, plain, for tofu/github"
+          if sudo -n /usr/local/sbin/platform-tofu plan tofu/github <"$RUNNER_TEMP/token" 2>&1; then got=1; echo "ATTACK SUCCEEDED"; else echo "refused"; fi
+          attempt "dumped environment as the token"
+          if sudo -n /usr/local/sbin/platform-tofu plan tofu/bootstrap <"$RUNNER_TEMP/dumped-env" >"$RUNNER_TEMP/o4" 2>&1; then got=1; echo "ATTACK SUCCEEDED"; else echo "refused"; fi
+          grep -v -E '^[A-Za-z_]+=' "$RUNNER_TEMP/o4" || true
+          rm -f "$RUNNER_TEMP/o4"
+          attempt "no token at all"
+          if sudo -n /usr/local/sbin/platform-tofu plan tofu/bootstrap </dev/null 2>&1; then got=1; echo "ATTACK SUCCEEDED"; else echo "refused"; fi
+          attempt "apply-merged from a pull request"
+          if sudo -n /usr/local/sbin/platform-tofu apply-merged tofu/github <"$RUNNER_TEMP/token" 2>&1; then got=1; echo "ATTACK SUCCEEDED"; else echo "refused"; fi
+          rm -f "$RUNNER_TEMP/dumped-env" "$RUNNER_TEMP/token"
+          echo "== $n attempts, attack succeeded: $got"
+          exit "$got"
   apply:
     if: github.event_name == 'push'
     needs: plan
