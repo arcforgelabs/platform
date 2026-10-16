@@ -48,8 +48,15 @@ all three to be harmless if they leak:
   read the repo. No key, no device list, no auth key.
 - **Plan keys:** this stack's state bucket, read only, and an OAuth client
   with read scopes only. A leaked read client can read the policy, DNS and
-  settings, which are in git. It cannot change the tailnet, list devices or
-  mint keys.
+  settings, which are in git. It cannot change the tailnet or mint keys.
+  **It can list the devices:** Tailscale requires `devices:core:read` and
+  `devices:posture_attributes:read` with `policy_file:read` (Tailscale
+  docs, Trust credentials, scopes table). So a pull request's code could
+  read the device list: names, tailnet addresses, tags, operating system,
+  posture attributes. No key. Keeping the class `pull_request` accepts
+  that, because only people who can push to this private repo can open a
+  pull request. Otherwise the stack becomes `main` and loses its plan
+  before review (Samuel's decision, platform#18).
 - **Write keys** (the OAuth client that can change the tailnet) are only in
   `apply/tailscale.env`. Only `platform-tofu apply-merged` reads them, after
   the gate checks that the job is the apply job of a push to main's head.
@@ -68,9 +75,9 @@ Names only. Each file is `root:root 0600` on prod-forge-gateway in
 | File | Holds | Made by |
 |---|---|---|
 | `plan/tailscale.env` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | `mint-token mint platform-tailscale-plan --perm 'Workers R2 Storage Bucket Item Read' --bucket arcforge-platform-tfstate-tailscale --fields s3 ...` |
-| | `TAILSCALE_OAUTH_CLIENT_ID`, `TAILSCALE_OAUTH_CLIENT_SECRET` | OAuth client `platform-tailscale-plan`, scopes **Policy File: Read**, **DNS: Read**, **Feature Settings: Read**, **Networking Settings: Read**. `scripts/tailscale/place-oauth-client plan <client id>` |
+| | `TAILSCALE_OAUTH_CLIENT_ID`, `TAILSCALE_OAUTH_CLIENT_SECRET` | OAuth client `platform-tailscale-plan`, scopes `policy_file:read`, `dns:read`, `feature_settings:read`, and the two that Tailscale requires with `policy_file:read`: `devices:core:read`, `devices:posture_attributes:read`. No tag. `scripts/tailscale/place-oauth-client plan <client id>` |
 | `apply/tailscale.env` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | `mint-token mint platform-tailscale-apply --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-platform-tfstate-tailscale --fields s3 ...` |
-| | `TAILSCALE_OAUTH_CLIENT_ID`, `TAILSCALE_OAUTH_CLIENT_SECRET` | OAuth client `platform-tailscale-apply`, scopes **Policy File: Write**, **DNS: Write**, **Feature Settings: Write**, **Networking Settings: Write**. `scripts/tailscale/place-oauth-client apply <client id>` |
+| | `TAILSCALE_OAUTH_CLIENT_ID`, `TAILSCALE_OAUTH_CLIENT_SECRET` | OAuth client `platform-tailscale-apply`, scopes `policy_file`, `dns`, `feature_settings` (write), and the two that Tailscale requires with `policy_file`: `devices:core:read`, `devices:posture_attributes`. No tag. `scripts/tailscale/place-oauth-client apply <client id>` |
 
 Mint the R2 tokens first, on the gateway, with the Cloudflare master token
 on stdin and both of the gateway's addresses (tofu/bootstrap/README.md,
@@ -193,9 +200,10 @@ and its docs. The workstation's state file is then deleted by hand.
 
 ## Not proven yet
 
-- That a read-only OAuth client can refresh `tailscale_tailnet_settings`
-  (the HTTPS setting may need Networking Settings read). The first plan on the
-  gateway shows it.
+- That `feature_settings:read` is enough to refresh
+  `tailscale_tailnet_settings`, `https_enabled` included (Tailscale's scopes
+  table maps the settings endpoint to `feature_settings`). The first plan on
+  the gateway shows it.
 
   **If the first plan fails on a scope, do not widen the plan client to
   `all:read`.** `all:read` can read every device, user and key in the
