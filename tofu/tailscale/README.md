@@ -99,9 +99,11 @@ Tailscale makes an OAuth client with fixed scopes only in the admin console
 (Settings, Trust credentials). That is the one hand step: Samuel signs in,
 generates each client, and clicks **Copy** next to its secret.
 `place-oauth-client`, run on the workstation, reads the secret from the
-clipboard, checks that it belongs to the client id given, sends it over SSH
-stdin to the gateway (after the operator account's sudo password, from
-Bitwarden), and clears the clipboard. `--copied` skips the Enter prompt when
+clipboard and sends it over SSH stdin to the gateway (after the operator
+account's sudo password, from Bitwarden). The gateway trades it for a token
+and refuses a client whose scopes are not the ones in the table above (a
+plan client must hold read scopes only). Then it writes the file, and the
+script clears the clipboard. `--copied` skips the Enter prompt when
 the secret is on the clipboard already. `--stack prod-arc-node` places the
 `tofu/prod-arc-node` clients the same way (that stack's README).
 Nothing is pasted or printed. The old client `Tailscale | terraform-oauth`
