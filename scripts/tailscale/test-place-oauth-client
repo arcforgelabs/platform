@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests for place-oauth-client, with a fake ssh, sudo and clipboard. Nothing
-# leaves this machine. Run: scripts/tailscale/test-place-oauth-client
+# Tests for place-oauth-client, with a fake ssh, sudo, clipboard and Tailscale
+# token endpoint. Nothing leaves this machine. Run: scripts/tailscale/test-place-oauth-client
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -36,7 +36,35 @@ exec bash -c "\$cmd"
 EOF
 chmod +x "$t/bin/"*
 
+# Tailscale's token endpoint: answers with the scopes in $t/scopes, a JSON map
+# from client id to scope string. An unknown client gets HTTP 401.
+cat >"$t/server.py" <<'EOF'
+import http.server, json, sys, urllib.parse
+scopes_file = sys.argv[1]
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        form = urllib.parse.parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
+        scopes = json.load(open(scopes_file))
+        cid = form["client_id"][0]
+        if cid not in scopes or not form["client_secret"][0].startswith(f"tskey-client-{cid}-"):
+            self.send_response(401); self.end_headers(); return
+        body = {"access_token": "tskey-api-fake", "token_type": "Bearer", "expires_in": 3600}
+        if scopes[cid] is not None:
+            body["scope"] = scopes[cid]
+        self.send_response(200); self.end_headers(); self.wfile.write(json.dumps(body).encode())
+    def log_message(self, *a): pass
+s = http.server.HTTPServer(("127.0.0.1", 0), H)
+print(s.server_address[1], flush=True)
+s.serve_forever()
+EOF
+echo '{}' >"$t/scopes"
+coproc SERVER { python3 -I "$t/server.py" "$t/scopes"; }
+read -r port <&"${SERVER[0]}"
+trap 'kill "$SERVER_PID" 2>/dev/null; rm -rf "$t"' EXIT
+scopes() { printf '%s' "$1" >"$t/scopes"; }
+
 export PATH="$t/bin:$PATH" GATEWAY_SUDO_PASSWORD_CMD='echo test-sudo-password'
+export TAILSCALE_TOKEN_URL="http://127.0.0.1:$port/token"
 unset WAYLAND_DISPLAY
 run() { "$here/place-oauth-client" --copied "$@" >"$t/out" 2>&1; }
 fail() { echo "FAIL: $*"; cat "$t/out"; exit 1; }
@@ -44,7 +72,9 @@ id=kTestClient1CNTRL
 secret="tskey-client-$id-SecretPart0123456789abcdef"
 new_file() { printf 'AWS_ACCESS_KEY_ID=x\nAWS_SECRET_ACCESS_KEY=y\n' >"$1"; chmod 600 "$1"; }
 
+ts_plan='policy_file:read dns:read feature_settings:read devices:core:read devices:posture_attributes:read'
 # 1. tailscale plan: two lines appended after the R2 keys, clipboard cleared.
+scopes "{\"$id\": \"$ts_plan\"}"
 new_file "$t/secrets/plan/tailscale.env"
 printf '%s' "$secret" >"$t/clip"
 run plan "$id" || fail "tailscale plan was refused"
@@ -62,8 +92,10 @@ printf '%s' "$secret" >"$t/clip"
 echo "ok 2 a second client is refused, clipboard kept"
 
 # 3. prod-arc-node apply: the secret only, as TF_VAR_tailscale_oauth_client.
+#    The client id comes from the secret.
+scopes "{\"$id\": \"auth_keys\"}"
 new_file "$t/secrets/apply/prod-arc-node.env"
-run --stack prod-arc-node apply "$id" || fail "prod-arc-node apply was refused"
+run --stack prod-arc-node apply || fail "prod-arc-node apply was refused"
 [ "$(tail -n 1 "$t/secrets/apply/prod-arc-node.env")" = "TF_VAR_tailscale_oauth_client=$secret" ] ||
   fail "prod-arc-node file is wrong"
 [ "$(wc -l <"$t/secrets/apply/prod-arc-node.env")" = 3 ] || fail "prod-arc-node file has extra lines"
@@ -94,6 +126,35 @@ echo "ok 6 a missing key file is refused, not created"
 ! "$here/place-oauth-client" --stack other plan "$id" >/dev/null 2>&1 || fail "unknown stack accepted"
 ! "$here/place-oauth-client" --copied plan 'bad id!' >/dev/null 2>&1 || fail "bad client id accepted"
 echo "ok 7 an unknown stack and a bad client id are refused"
+
+# 8. A plan client with a write scope is refused, nothing written.
+scopes "{\"$id\": \"auth_keys\"}"
+printf '%s' "$secret" >"$t/clip"
+! run --stack prod-arc-node plan "$id" || fail "plan client with a write scope accepted"
+grep -q 'not allowed' "$t/out" || fail "wrong message for a write scope"
+[ "$(wc -l <"$t/secrets/plan/prod-arc-node.env")" = 2 ] || fail "write-scope client was written"
+echo "ok 8 a plan client with a write scope is refused"
+
+# 9. A tailscale apply client without dns is refused; all:read too.
+new_file "$t/secrets/apply/tailscale.env"
+scopes "{\"$id\": \"policy_file feature_settings devices:core:read devices:posture_attributes\"}"
+! run apply "$id" || fail "apply client without dns accepted"
+grep -q "missing \['dns'\]" "$t/out" || fail "wrong message for a missing scope"
+new_file "$t/secrets/plan/tailscale.env"
+scopes "{\"$id\": \"$ts_plan all:read\"}"
+! run plan "$id" || fail "plan client with all:read accepted"
+grep -q "not allowed \['all:read'\]" "$t/out" || fail "wrong message for all:read"
+[ "$(wc -l <"$t/secrets/plan/tailscale.env")" = 2 ] || fail "all:read client was written"
+echo "ok 9 a missing scope, and all:read on a plan client, are refused"
+
+# 10. A token answer with no scopes, or a refused secret, writes nothing.
+scopes "{\"$id\": null}"
+! run apply "$id" || fail "answer without scopes accepted"
+scopes '{}'
+! run apply "$id" || fail "refused secret accepted"
+grep -q 'Tailscale refused the client' "$t/out" || fail "wrong message for a refused secret"
+[ "$(wc -l <"$t/secrets/apply/tailscale.env")" = 2 ] || fail "apply/tailscale.env was written"
+echo "ok 10 no scopes or a refused secret writes nothing"
 
 [ -z "$(ls -A "$t/run")" ] || fail "a temporary file was left on /run"
 echo "ALL PASS"
