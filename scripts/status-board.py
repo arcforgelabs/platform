@@ -6,13 +6,10 @@ and writes one self-contained HTML page (stdout, or the path given as the
 first argument). An agent publishes that page to the status board URL in
 README.md with its Artifact tool.
 
-Each step shows a short why line, its dependencies and its open decisions
-inbox cards. It opens in place to show the goal, the gate, who moves next,
-the latest update, related pull requests and deploy records, and the design
-links. With `--inbox <dir>` (an ArtifactData export of the manager crew
-decisions inbox: `<dir>/items/<id>.json`), the Platform manager's open cards
-show on their steps and in the Needs you box. Every value from an issue or a
-card is escaped, only http and https links get an href, and anything shaped
+Each step shows a short why line and its dependencies. It opens in place to
+show the goal, the gate, who moves next, the latest update, related pull
+requests and deploy records, and the design links. Every value from an issue
+is escaped, only http and https links get an href, and anything shaped
 like a credential is replaced with `[redacted]`.
 """
 
@@ -30,8 +27,6 @@ import urllib.parse
 
 REPO = "arcforgelabs/platform"
 BOARD = "https://claude.ai/artifact/Ga4Uv5TaerEHsNmi2JsCLE"
-INBOX = "https://claude.ai/artifact/R5vZZ9uGeg3uLNEnYHEVxM"
-MANAGER = "Platform manager"
 TRACKS = [
     ("Security rollout", "Operator agent environment, workstation cleanup, rotation, lock-down, enrolment drill."),
     ("GitOps framework", "This repo, the gateway runner, OpenTofu stacks, Flux, Ansible, drift jobs."),
@@ -87,25 +82,6 @@ def native_blockers() -> dict[int, set[int]]:
             if (b.get("repository") or {}).get("nameWithOwner") == REPO:
                 out.setdefault(n["number"], set()).add(b["number"])
     return out
-
-
-def inbox_cards(folder: str | None) -> list[dict] | None:
-    """Open Platform manager cards from an ArtifactData export, or None without --inbox."""
-    if not folder:
-        return None
-    root = pathlib.Path(folder)
-    items = root / "items" if (root / "items").is_dir() else root
-    cards = []
-    for f in sorted(items.glob("*.json")):
-        try:
-            c = json.loads(f.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            continue
-        if not isinstance(c, dict) or c.get("manager") != MANAGER or c.get("status") == "done":
-            continue
-        c["id"] = str(c.get("id") or f.stem)
-        cards.append(c)
-    return sorted(cards, key=lambda c: (c.get("order") if isinstance(c.get("order"), (int, float)) else 999, str(c.get("title", ""))))
 
 
 # ---------- Text helpers ----------
@@ -300,62 +276,6 @@ def prompt(i: dict) -> str:
     )
 
 
-def waits_on_samuel(c: dict) -> bool:
-    if re.match(r"^\s*you\s*:", str(c.get("next") or ""), flags=re.I):
-        return True
-    return bool(c.get("choices")) and not c.get("answer") and not c.get("blocked")
-
-
-def short_choice(c: dict, n: int) -> str:
-    labs = c.get("labels") or []
-    if n < len(labs) and labs[n]:
-        return str(labs[n])
-    head = re.split(r"[,:;(]| — | - ", str((c.get("choices") or [""])[n]))[0].strip()
-    words = head.split()
-    return " ".join(words[:5]) + "…" if len(words) > 5 else head
-
-
-def card_html(c: dict, step: dict | None = None) -> str:
-    href = f"{INBOX}#{urllib.parse.quote(c['id'], safe='')}"
-    kind = "Do yourself" if c.get("kind") == "do" else "Decide"
-    parts = [f'<div class="qh"><span class="qk">{kind}</span>'
-             + (f'{link("#step-" + str(step["number"]), short_name(step), "qs", False, "Go to this step on the page")}' if step else "")
-             + "</div>",
-             f'<a class="qt" href="{esc(href)}" target="_blank" rel="noopener" title="Open this card in the decisions inbox">{esc(c.get("title"))}</a>']
-    if c.get("why"):
-        parts.append(f'<p class="qw">{esc(c["why"])}</p>')
-    choices = [str(x) for x in (c.get("choices") or [])]
-    if choices:
-        answer = str(c.get("answer") or "")
-        answered = answer in choices
-        pills = []
-        for n, ch in enumerate(choices):
-            if answered and ch != answer:
-                continue
-            rec = n == 0 and len(choices) > 1
-            cls = "chosen" if answered else ("rec" if rec else "")
-            tip = ch + (" (recommended)" if rec else "") + (" (your answer)" if answered else "")
-            extra = '<span class="sr">, your answer</span>' if answered else ('<span class="sr">, recommended</span>' if rec else "")
-            pills.append(f'<a class="{cls}" href="{esc(href)}" target="_blank" rel="noopener" title="{esc(tip)}">{esc(short_choice(c, n))}{extra}</a>')
-        parts.append(f'<div class="answers">{"".join(pills)}</div>')
-    if c.get("blocked"):
-        why = c["blocked"] if isinstance(c["blocked"], str) else "waits on something outside the crew"
-        parts.append(f'<p class="blocked">Blocked: {esc(why)}</p>')
-    if c.get("working"):
-        parts.append(f'<p class="now">Now: {esc(c["working"])}</p>')
-    if c.get("kind") == "do" and c.get("command"):
-        parts.append(f'<div class="cmd"><pre><code>{esc(c["command"])}</code></pre>'
-                     f'<button type="button" class="go" data-copy="{esc(c["command"])}" data-msg="Command copied.">Copy</button></div>')
-    more = []
-    if safe_href(c.get("context")):
-        more.append(link(c["context"], "Why this matters ↗", "ctx"))
-    if safe_href(c.get("link")):
-        more.append(link(c["link"], "Open page ↗", "ctx"))
-    if more:
-        parts.append(f'<div class="qlinks">{"".join(more)}</div>')
-    return f'<li class="qc" data-card="{esc(c["id"])}">{"".join(parts)}</li>'
-
-
 def ref_list(nums: list[int], items: dict[int, dict], prs: dict[int, dict], external: list[tuple[str, str]]) -> tuple[str, str]:
     pr_rows, dep_rows = [], []
     for n in sorted(set(nums), reverse=True):
@@ -378,7 +298,7 @@ def ref_list(nums: list[int], items: dict[int, dict], prs: dict[int, dict], exte
 
 
 def render(items: list[dict], now: dt.datetime, prs: dict[int, dict] | None = None,
-           native: dict[int, set[int]] | None = None, cards: list[dict] | None = None) -> str:
+           native: dict[int, set[int]] | None = None) -> str:
     prs = prs or {}
     native = native or {}
     by_no = {i["number"]: i for i in items}
@@ -409,13 +329,6 @@ def render(items: list[dict], now: dt.datetime, prs: dict[int, dict] | None = No
         for w in ws:
             blocks_map[w].add(n)
 
-    # Inbox cards by step number (card id plat-<issue>-...).
-    by_step: dict[int, list[dict]] = {}
-    for c in cards or []:
-        m = re.match(r"^plat-(\d+)-", c["id"])
-        if m and int(m.group(1)) in step_nos:
-            by_step.setdefault(int(m.group(1)), []).append(c)
-
     first: dict[str, int] = {}
     for name, _ in TRACKS:
         open_steps = sorted((i for i in steps if i["state"] == "OPEN" and (i.get("milestone") or {}).get("title") == name), key=lambda i: step_no(i["title"])[0])
@@ -443,7 +356,6 @@ def render(items: list[dict], now: dt.datetime, prs: dict[int, dict] | None = No
             body = i.get("body") or ""
             live = s in ("in-progress", "blocked") or i["number"] == first_open
             mine = "needs-samuel" in ls and s != "done" and live
-            open_cards = by_step.get(i["number"], []) if s != "done" else []
             open_waits = sorted((w for w in waits[i["number"]] if by_no[w]["state"] == "OPEN"), key=lambda w: step_no(by_no[w]["title"])[0])
             open_blocks = sorted((b for b in blocks_map[i["number"]] if by_no[b]["state"] == "OPEN"), key=lambda b: step_no(by_no[b]["title"])[0])
 
@@ -454,16 +366,16 @@ def render(items: list[dict], now: dt.datetime, prs: dict[int, dict] | None = No
                 flags += '<span class="chip warn">Supplier gate</span>'
 
             ftags = []
-            if s != "done" and (mine or any(waits_on_samuel(c) for c in open_cards)):
+            if s != "done" and mine:
                 ftags.append("you")
-            if s != "done" and (s == "blocked" or open_waits or any(c.get("blocked") for c in open_cards)):
+            if s != "done" and (s == "blocked" or open_waits):
                 ftags.append("blocked")
             if s == "in-progress":
                 ftags.append("progress")
             for t in ftags:
                 fcount[t] += 1
 
-            # Collapsed view: why, why this matters, blocked by, blocks, open cards.
+            # Collapsed view: why, why this matters, blocked by, blocks.
             what = section(body, "What")
             design = links_in(section(body, "Links"))
             top = []
@@ -475,14 +387,12 @@ def render(items: list[dict], now: dt.datetime, prs: dict[int, dict] | None = No
                 top.append('<p class="deps">Blocked by: ' + ", ".join(step_ref(w) for w in open_waits) + "</p>")
             if open_blocks and s != "done":
                 top.append('<p class="blocks">Blocks: ' + ", ".join(step_ref(b) for b in open_blocks) + "</p>")
-            if open_cards:
-                top.append('<ul class="cards">' + "".join(card_html(c) for c in open_cards) + "</ul>")
 
             # Who moves next.
             if s == "done":
                 nxt_line = f'<p class="next">Done {esc(when(i.get("closedAt")))}. The evidence is in the issue.</p>'
             elif mine:
-                nxt_line = f'<p class="next you"><b>You:</b> {inline(section(body, "Needs Samuel")) or "see the cards above."}</p>'
+                nxt_line = f'<p class="next you"><b>You:</b> {inline(section(body, "Needs Samuel")) or "see the issue."}</p>'
             elif s == "blocked":
                 nxt_line = '<p class="next"><b>Unblock:</b> the first comment on the issue says what blocks it.</p>'
             elif s == "in-progress":
@@ -552,23 +462,11 @@ def render(items: list[dict], now: dt.datetime, prs: dict[int, dict] | None = No
             f'<li>{link(i["url"], "#%d %s" % (i["number"], i["title"]))}<span>{when(i["updatedAt"])}</span></li>' for i in lst
         ) + "</ul>"
 
-    # Needs you: every open Platform manager card that waits on Samuel. Without --inbox,
-    # the steps waiting on Samuel that are live now (started, or next in their track).
-    if cards is not None:
-        mine_cards = [c for c in cards if waits_on_samuel(c)]
-        if mine_cards:
-            def step_of(c: dict) -> dict | None:
-                m = re.match(r"^plat-(\d+)-", c["id"])
-                return by_no.get(int(m.group(1))) if m and int(m.group(1)) in step_nos else None
-            needs = ('<ul class="cards grid">' + "".join(card_html(c, step_of(c)) for c in mine_cards) + "</ul>")
-        else:
-            needs = '<p class="empty">Nothing in the decisions inbox waits on you.</p>'
-        needs_n = len(mine_cards)
-    else:
-        lst = [i for i in steps if i["state"] == "OPEN" and "needs-samuel" in labels(i)
-               and (state(i) in ("in-progress", "blocked") or i["number"] in nxt)]
-        needs = mini(lst, "Nothing is waiting on you.")
-        needs_n = len(lst)
+    # Needs you: the steps waiting on Samuel that are live now (started, or next in their track).
+    lst = [i for i in steps if i["state"] == "OPEN" and "needs-samuel" in labels(i)
+           and (state(i) in ("in-progress", "blocked") or i["number"] in nxt)]
+    needs = mini(lst, "Nothing is waiting on you.")
+    needs_n = len(lst)
 
     stat = "".join(
         f'<div class="stat"><span class="v">{counts[k]}</span><span class="k">{word}</span><i class="meter {cls}" style="--w:{100*counts[k]/total:.0f}%"></i></div>'
@@ -580,7 +478,7 @@ def render(items: list[dict], now: dt.datetime, prs: dict[int, dict] | None = No
     )
     stamp = now.astimezone(ACDT).strftime("%-d %B %Y, %H:%M ACDT")
     return TEMPLATE.format(
-        stamp=stamp, repo=REPO, stat=stat, inbox=INBOX, needs_n=needs_n,
+        stamp=stamp, repo=REPO, stat=stat, needs_n=needs_n,
         needs=needs, filters=filters,
         alerts=mini(alerts, "No open break-glass or drift issue."),
         deploys=mini(deploys, "No deploy recorded yet. Every live change gets a Deploy record issue until the gateway runner exists."),
@@ -696,26 +594,6 @@ h1{{margin:6px 0 0;color:var(--strong);font-size:clamp(1.8rem,4vw,2.6rem);letter
 .chip.ok{{background:var(--ok-soft);color:var(--ok)}} .chip.info{{background:var(--info-soft);color:var(--info)}}
 .chip.danger{{background:var(--danger-soft);color:var(--danger)}} .chip.neutral{{background:var(--neutral-soft);color:var(--neutral)}}
 .chip.warn{{background:var(--warn-soft);color:var(--warn)}} .chip.you{{background:var(--accent-soft);color:var(--accent)}}
-/* Inbox cards: title, short why, answer pills (red outline = recommended, filled = your answer), blocked or Now line. */
-.cards{{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:8px;width:100%;min-width:0}}
-.cards.grid{{grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));margin:0}}
-.qc{{display:flex;flex-direction:column;gap:6px;min-width:0;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--raised)}}
-.qh{{display:flex;justify-content:space-between;gap:8px;font:500 10.5px/1.5 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}}
-.qh .qk{{color:var(--accent)}}
-.qh .qs{{color:var(--muted);white-space:nowrap}}
-.qt{{color:var(--strong);font-weight:600;font-size:14px;line-height:1.35;text-decoration:none;overflow-wrap:anywhere}}
-.qt:hover{{text-decoration:underline}}
-.qw{{margin:0;font-size:13px;color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}}
-.answers{{display:flex;flex-wrap:wrap;gap:6px}}
-.answers a{{display:inline-flex;align-items:center;min-height:34px;max-width:100%;padding:6px 12px;border-radius:999px;border:1px solid var(--line-strong);color:var(--strong);font-size:13px;line-height:1.3;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
-.answers a:hover{{background:var(--hover)}}
-.answers a.rec{{border-color:var(--accent)}}
-.answers a.chosen{{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}}
-.qlinks{{display:flex;flex-wrap:wrap;gap:4px 14px}}
-.cmd{{display:flex;flex-direction:column;gap:6px;min-width:0}}
-.cmd pre{{margin:0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--ground);overflow-x:auto;max-width:100%}}
-.cmd code{{border:0;padding:0;background:none;white-space:pre;overflow-wrap:normal;color:var(--strong)}}
-.cmd .go{{align-self:flex-start}}
 /* Step details: open in place. */
 .more{{grid-column:2;min-width:0}}
 .more summary{{cursor:pointer;display:inline-flex;align-items:center;gap:6px;font:500 12px/1 var(--mono);color:var(--muted);padding:6px 0;list-style:none}}
@@ -753,13 +631,13 @@ footer{{font-size:13px;color:var(--muted);border-top:1px solid var(--line);paddi
 <div class="copied" id="copied" role="status" aria-live="polite" hidden></div>
 <div class="fallback" id="fallback" hidden><p>Copy this text:</p><textarea id="fbtext" rows="9" readonly></textarea><button type="button" class="go" id="fbclose">Close</button></div>
 <div class="side">
-  <div class="box you"><h3><span>Needs you · {needs_n}</span><a href="{inbox}" target="_blank" rel="noopener">Decisions inbox ↗</a></h3>{needs}</div>
+  <div class="box you"><h3><span>Needs you · {needs_n}</span></h3>{needs}</div>
   <div class="box alerts"><h3>Break-glass and drift</h3>{alerts}</div>
   <div class="box deploys"><h3>Recent deploys</h3>{deploys}</div>
 </div>
 <div class="filters" role="group" aria-label="Show steps">{filters}</div>
 <div class="tracks">{tracks}</div>
-<footer>Each step is an issue in <a href="https://github.com/{repo}/issues">{repo}</a>. State comes from the issue: closed is done, and the <code>in-progress</code> and <code>blocked</code> labels set the rest. Blocked by comes only from what the issue writes, or GitHub's own Blocked by links. A pill opens its card in the <a href="{inbox}" target="_blank" rel="noopener">decisions inbox</a>, where you answer. Agents refresh this page with <code>scripts/status-board.py</code> after they change a step.</footer>
+<footer>Each step is an issue in <a href="https://github.com/{repo}/issues">{repo}</a>. State comes from the issue: closed is done, and the <code>in-progress</code> and <code>blocked</code> labels set the rest. Blocked by comes only from what the issue writes, or GitHub's own Blocked by links. Agents refresh this page with <code>scripts/status-board.py</code> after they change a step.</footer>
 </div>
 <script>
 (function(){{
@@ -809,8 +687,6 @@ footer{{font-size:13px;color:var(--muted);border-top:1px solid var(--line);paddi
 def main() -> None:
     ap = argparse.ArgumentParser(description="Render the Platform Build status board from this repo's issues.")
     ap.add_argument("out", nargs="?", help="HTML file to write (default: stdout)")
-    ap.add_argument("--inbox", metavar="DIR",
-                    help="ArtifactData export of the decisions inbox (DIR/items/<id>.json); shows the Platform manager's open cards")
     ap.add_argument("--issues", metavar="FILE", help=argparse.SUPPRESS)  # saved `gh issue list` JSON, for tests
     args = ap.parse_args()
     if args.issues:
@@ -819,7 +695,7 @@ def main() -> None:
         prs, native = {}, {}
     else:
         items, prs, native = issues(), pulls(), native_blockers()
-    page = render(items, dt.datetime.now(dt.timezone.utc), prs, native, inbox_cards(args.inbox))
+    page = render(items, dt.datetime.now(dt.timezone.utc), prs, native)
     if args.out:
         with open(args.out, "w", encoding="utf-8") as fh:
             fh.write(page)

@@ -15,7 +15,7 @@ Bootstrap. The gateway runner plans every pull request. It applies on merge only
 | `ansible/` | Roles for the hosts outside the cluster: the gateway, OpenBao, monitoring, and the customer hosts until they retire. | Started: [`roles/openbao`](ansible/roles/openbao/README.md), [`roles/gateway-runner`](ansible/roles/gateway-runner/README.md) |
 | `secrets/` | SOPS-encrypted bootstrap secrets only. Every other secret lives in OpenBao. | Started: [`age-recipients/`](secrets/age-recipients/README.md), public keys only. `.sops.yaml` holds named placeholders until those keys exist. `tofu-state/<stack>.sops.yaml`: one OpenTofu state passphrase per stack |
 | `versions.yaml` | Every tool, with its version and checksum. | [Started](versions.yaml): the gateway runner installs the tools from it |
-| `scripts/` | Repo tooling: `status-board.py` renders the status board from the issues and an export of the decisions inbox. `yubikey-setup.sh` sets up each YubiKey's age and SSH keys. `tofu-openbao-gateway.sh` runs the OpenBao stack on the gateway; `openbao/` holds its bootstrap, init and gate scripts. | Started |
+| `scripts/` | Repo tooling: `status-board.py` renders the status board from the issues. `yubikey-setup.sh` sets up each YubiKey's age and SSH keys. `tofu-openbao-gateway.sh` runs the OpenBao stack on the gateway; `openbao/` holds its bootstrap, init and gate scripts. | Started |
 | `docs/` | How this repo is used. Runbooks and wider docs stay in arcforgelabs/infrastructure. | [tracking.md](docs/tracking.md) |
 
 ## Where things are
