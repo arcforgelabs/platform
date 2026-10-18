@@ -11,23 +11,12 @@ makes from fixed data.
 <dir> holds oidc.pem (GitHub's signing key here), other.pem (an attacker's
 key), and the workflow files that the fake commits hold:
 main.yml (main and the honest pull request) and branch.yml (the branch's edit).
-
-For platform-plan-source it also answers the compare, contents and tarball
-calls: each pull request commit in CHANGED changes the files listed, and
-main's tarball (MAIN_TREE) is served from /codeload/, where the tarball API
-redirects. Flag files in <dir> change that: redirect-elsewhere (the
-redirect points to another host) and tarball-unsafe (a member climbs out of
-the top directory). codeload-auth records any Authorization header sent to
-/codeload/.
 """
 import base64
 import hashlib
-import io
 import json
-import os
 import subprocess
 import sys
-import tarfile
 import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -45,44 +34,8 @@ COMMITS = {  # commit -> the workflow file in it
     "b" * 40: "main.yml",    # an honest pull request's merge commit
     "e" * 40: "branch.yml",  # a branch that edits the plan workflow
     "c" * 40: "main.yml",    # an older commit on main
-    "d" * 40: "main.yml",    # a pull request that changes customer files only
-    "f" * 40: "main.yml",    # one that changes a customer file and code
-    "1" * 40: "main.yml",    # one that changes code only
-    "2" * 40: "main.yml",    # one that changes a customer file and a bad name
-    "3" * 40: "main.yml",    # one whose customer file is a symlink
 }
 MAIN = "a" * 40
-
-# main's tree, as its tarball holds it
-MAIN_TREE = {
-    "AGENTS.md": b"rules\n",
-    "CLAUDE.md": ("symlink", "AGENTS.md"),
-    "tofu/customers/main.tf": b"# MAIN-CODE\n",
-    "customers/README.md": b"format\n",
-    "customers/acme.yaml": b"name: acme # MAIN-ACME\n",
-    "customers/old.yaml": b"name: old\n",
-}
-# pull request commit -> its changes against main, and the new contents
-CHANGED = {
-    "d" * 40: [
-        {"filename": "customers/acme.yaml", "status": "modified"},
-        {"filename": "customers/zed.yaml", "status": "renamed", "previous_filename": "customers/old.yaml"},
-    ],
-    "f" * 40: [
-        {"filename": "customers/acme.yaml", "status": "modified"},
-        {"filename": "tofu/customers/main.tf", "status": "modified"},
-    ],
-    "1" * 40: [{"filename": "customers/README.md", "status": "modified"}],
-    "2" * 40: [
-        {"filename": "customers/acme.yaml", "status": "modified"},
-        {"filename": "customers/Acme.yaml", "status": "added"},
-    ],
-    "3" * 40: [{"filename": "customers/link.yaml", "status": "added"}],
-}
-PR_FILES = {
-    "customers/acme.yaml": b"name: acme # PR-ACME\n",
-    "customers/zed.yaml": b"name: zed # PR-ZED\n",
-}
 
 # check run (job) id -> job, as /repos/{repo}/actions/jobs/{id} returns it
 JOBS = {
@@ -115,9 +68,6 @@ def scenario(name: str) -> dict:
         return pr_claims("b" * 40, 1001, 5001)
     if name == "branch":   # the branch's edited workflow, on our runner
         return pr_claims("e" * 40, 1002, 5002)
-    commits = {"data": "d", "mixed": "f", "code": "1", "badname": "2", "symlink": "3"}
-    if name in commits:    # main's workflow on a customer-file pull request
-        return pr_claims(commits[name] * 40, 1001, 5001)
     if name == "push":     # main's workflow on a push to main
         c = pr_claims(MAIN, 1005, 5005)
         c.update(event_name="push", ref="refs/heads/main", base_ref="", head_ref="",
@@ -169,31 +119,6 @@ def blob_sha(path: str) -> str:
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
-def main_tarball(directory: str) -> bytes:
-    top = f"arcforgelabs-platform-{MAIN[:7]}"
-    out = io.BytesIO()
-    with tarfile.open(fileobj=out, mode="w:gz", format=tarfile.PAX_FORMAT) as tar:
-        tar.pax_headers = {"comment": MAIN}
-        dirs = sorted({"/".join(p.split("/")[:i]) for p in MAIN_TREE for i in range(1, p.count("/") + 1)})
-        for name in [""] + dirs:
-            info = tarfile.TarInfo(f"{top}/{name}".rstrip("/") + "/")
-            info.type, info.mode = tarfile.DIRTYPE, 0o775
-            tar.addfile(info)
-        for name, body in MAIN_TREE.items():
-            info = tarfile.TarInfo(f"{top}/{name}")
-            if isinstance(body, tuple):
-                info.type, info.linkname = tarfile.SYMTYPE, body[1]
-                tar.addfile(info)
-            else:
-                info.size, info.mode = len(body), 0o664
-                tar.addfile(info, io.BytesIO(body))
-        if os.path.exists(f"{directory}/tarball-unsafe"):
-            info = tarfile.TarInfo(f"{top}/../escape")
-            info.size = 3
-            tar.addfile(info, io.BytesIO(b"bad"))
-    return out.getvalue()
-
-
 def serve(directory: str) -> None:
     keys = jwks(directory)
 
@@ -218,17 +143,6 @@ def serve(directory: str) -> None:
             parts = url.path.strip("/").split("/")
             if url.path == "/jwks":
                 return self.reply(200, keys)
-            if url.path == f"/codeload/{MAIN}":  # where the tarball redirects
-                if self.headers.get("Authorization"):
-                    with open(f"{directory}/codeload-auth", "a") as f:
-                        f.write(self.headers["Authorization"] + "\n")
-                data = main_tarball(directory)
-                self.send_response(200)
-                self.send_header("Content-Type", "application/x-gzip")
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
-                return None
             if url.path == "/oidc":  # ACTIONS_ID_TOKEN_REQUEST_URL
                 if self.headers.get("Authorization", "").lower() != f"bearer {REQUEST_TOKEN}":
                     return self.reply(401, {"message": "bad request token"})
@@ -244,28 +158,6 @@ def serve(directory: str) -> None:
                 if name is None:
                     return self.reply(404, {"message": "No commit found"})
                 return self.reply(200, {"type": "file", "path": WORKFLOW, "sha": blob_sha(f"{directory}/{name}")})
-            if url.path == f"/repos/{REPO}/tarball/{MAIN}":
-                host = "127.0.0.2:8765" if os.path.exists(f"{directory}/redirect-elsewhere") else "127.0.0.1:8765"
-                self.send_response(302)
-                self.send_header("Location", f"http://{host}/codeload/{MAIN}")
-                self.send_header("Content-Length", "0")
-                self.end_headers()
-                return None
-            if url.path.startswith(f"/repos/{REPO}/compare/{MAIN}..."):
-                files = CHANGED.get(url.path.rsplit("...", 1)[1])
-                if files is None:
-                    return self.reply(404, {"message": "Not Found"})
-                return self.reply(200, {"status": "ahead", "files": files})
-            if url.path.startswith(f"/repos/{REPO}/contents/customers/"):
-                path = urllib.parse.unquote(url.path.split("/contents/", 1)[1])
-                ref = query.get("ref", "")
-                if ref == "3" * 40 and path == "customers/link.yaml":
-                    return self.reply(200, {"type": "symlink", "path": path, "target": "/etc/shadow", "size": 11})
-                body = PR_FILES.get(path) if ref in CHANGED else None
-                if body is None:
-                    return self.reply(404, {"message": "Not Found"})
-                return self.reply(200, {"type": "file", "path": path, "size": len(body), "encoding": "base64",
-                                        "content": base64.encodebytes(body).decode()})
             if url.path == f"/repos/{REPO}/branches/main":
                 return self.reply(200, {"name": "main", "commit": {"sha": MAIN}})
             if url.path.startswith(f"/repos/{REPO}/actions/jobs/"):
