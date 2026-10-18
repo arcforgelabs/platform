@@ -153,6 +153,7 @@ say() { printf 'rotate-key (gateway): %s\n' "$*" >&2 2>/dev/null || true; }
 new="" newf="" out="" tmp="" log="" keep="" placed="" finished=""
 backup_re='^/run/rotate-key-backup\.[A-Za-z0-9]{6}$'
 cleanup() {
+  trap '' TERM INT # a second signal must not cut the restore or the shredding short
   # Stopped after the new file was written and before it was verified or
   # restored: put the old one back first.
   if [ -n "$placed" ] && [ -z "$finished" ]; then keep=""; restore || true; fi
@@ -175,6 +176,9 @@ case "$real" in "$root"/*/*) ;; *) die "$f resolves outside /etc/arcforge/secret
 own=$(stat -c %u:%g "$f") mode=$(stat -c %a "$f")
 
 place() { # $1: the file whose content becomes $f, by rename, keeping owner and mode
+  # A place cut short by a signal leaves its temp file (a secret, on disk): remove it first.
+  [ -z "$tmp" ] || shred -u "$tmp" 2>/dev/null || rm -f "$tmp"
+  tmp=""
   tmp=$(mktemp -p "$(dirname "$f")" ".$(basename "$f").rotate.XXXXXX") || return 1
   cat "$1" >"$tmp" && chown "$own" "$tmp" && chmod "$mode" "$tmp" && sync "$tmp" && mv -f "$tmp" "$f" || return 1
   tmp=""
