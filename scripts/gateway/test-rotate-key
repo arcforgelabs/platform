@@ -6,7 +6,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 t="$(mktemp -d)"
 trap 'rm -rf "$t"' EXIT
-mkdir -p "$t/bin" "$t/run" "$t/secrets" "$t/app"
+mkdir -p "$t/bin" "$t/run" "$t/secrets/forge-llm-gateway" "$t/app" "$t/outside"
 chmod 700 "$t/secrets"
 
 # The clipboard is a file.
@@ -32,7 +32,7 @@ printf '%s\n' "\$*" >>"$t/argv.log"
 while [ "\${1#-}" != "\$1" ]; do shift 2; done
 shift
 cmd="\$*"
-cmd="\${cmd//\/etc\/arcforge\/secrets\/forge-llm-gateway/$t/secrets}"
+cmd="\${cmd//\/etc\/arcforge\/secrets/$t/secrets}"
 cmd="\${cmd//\/run/$t/run}"
 bash -c "\$cmd" | sed "s#$t/run#/run#g"
 EOF
@@ -55,9 +55,12 @@ case "\$1" in
     [ "\$PWD" = "$t/app" ] || { echo "fake docker: compose ran outside the project dir" >&2; exit 1; }
     printf '%s\n' "\$*" >>"$t/compose.log"
     [ ! -e "$t/compose-fail" ] || exit 1
-    cp "$t/secrets/.env.gateway" "$t/container.env" ;;
+    cp "$t/secrets/forge-llm-gateway/.env.gateway" "$t/container.env" ;;
   exec)
     [ "\$2" = forge-llm-gateway ] && [ "\$3" = printenv ] || exit 1
+    # Stop the gateway side between the write and the verify, as a lost
+    # session or a kill would.
+    if [ -e "$t/kill-on-exec" ]; then rm -f "$t/kill-on-exec"; pkill -TERM -f '^bash -c .* rotate-key apply ' && touch "$t/killed"; exit 1; fi
     grep "^\$4=" "$t/container.env" | cut -d= -f2- ;;
   *) exit 1 ;;
 esac
@@ -87,9 +90,9 @@ trap 'kill "$SERVER_PID" 2>/dev/null; rm -rf "$t"' EXIT
 export PATH="$t/bin:$PATH" GATEWAY_SUDO_PASSWORD_CMD='echo test-sudo-password'
 export ROTATE_KEY_STRIPE_URL="http://127.0.0.1:$port/v1/balance"
 export ROTATE_KEY_OPENAI_URL="http://127.0.0.1:$port/v1/organization/projects?limit=1"
-export ROTATE_KEY_WAIT_SECONDS=2 ROTATE_KEY_TTY="$t/tty"
+export ROTATE_KEY_WAIT_SECONDS=2 ROTATE_KEY_TTY="$t/tty" ROTATE_KEY_TEST_URLS=1
 unset WAYLAND_DISPLAY
-env_file="$t/secrets/.env.gateway"
+env_file="$t/secrets/forge-llm-gateway/.env.gateway"
 fail() { echo "FAIL: $*"; cat "$t/out"; exit 1; }
 run() { "$here/rotate-key" --copied "$@" >"$t/out" 2>&1 </dev/null; }
 
@@ -106,7 +109,7 @@ reset() { # a settings file, mode 0640, and a container that has loaded it
   cp "$env_file" "$t/container.env"
   cp "$env_file" "$t/original"
   echo healthy >"$t/health"
-  rm -f "$t/compose.log" "$t/compose-fail" "$t/argv.log"
+  rm -f "$t/compose.log" "$t/compose-fail" "$t/argv.log" "$t/kill-on-exec" "$t/killed"
   : >"$t/good-keys"
 }
 unchanged() { cmp -s "$env_file" "$t/original" || fail "$1: the settings file changed"; }
@@ -231,6 +234,40 @@ echo "ok 11 stripe-webhook without a terminal is refused"
 ! "$here/rotate-key" --copied --var stripe_api_key stripe-key >/dev/null 2>&1 || fail "lower-case --var accepted"
 ! "$here/rotate-key" --copied --var STRIPE_API_KEY other >/dev/null 2>&1 || fail "unknown kind accepted"
 ! "$here/rotate-key" --copied --var STRIPE_API_KEY --file 'rel/path' stripe-key >/dev/null 2>&1 || fail "relative --file accepted"
-echo "ok 12 a missing or bad --var, an unknown kind and a relative --file are refused"
+for bad in /etc/passwd /etc/arcforge/secrets/../../etc/shadow /etc/arcforge/secrets/x/../y /etc/arcforge/secrets/f; do
+  ! "$here/rotate-key" --copied --var STRIPE_API_KEY --file "$bad" stripe-key >/dev/null 2>&1 || fail "--file $bad accepted"
+done
+! ROTATE_KEY_STRIPE_URL=https://evil.example/v1/balance "$here/rotate-key" --copied --var STRIPE_API_KEY stripe-key >/dev/null 2>&1 ||
+  fail "a verify URL off the provider was accepted"
+! ROTATE_KEY_TEST_URLS=0 "$here/rotate-key" --copied --var STRIPE_API_KEY stripe-key >/dev/null 2>&1 || fail "a loopback URL was accepted without the test flag"
+echo "ok 12 bad arguments, a --file outside /etc/arcforge/secrets and a verify URL off the provider are refused"
+
+# 13. A settings file that links outside /etc/arcforge/secrets is refused on
+#     the gateway, after resolving the link of its directory.
+reset; printf 'STRIPE_API_KEY=%s\n' "$old_sk" >"$t/outside/env"; cp "$t/outside/env" "$t/outside/original"
+ln -s "$t/outside" "$t/secrets/linked"; printf '%s' "$new_sk" >"$t/clip"
+! run --var STRIPE_API_KEY --file /etc/arcforge/secrets/linked/env stripe-key || fail "a file through a link outside was accepted"
+grep -q 'resolves outside' "$t/out" || fail "wrong message for a file outside"
+cmp -s "$t/outside/env" "$t/outside/original" || fail "the file outside changed"
+rm "$t/secrets/linked"; recreates 0
+echo "ok 13 a settings file that resolves outside /etc/arcforge/secrets is refused"
+
+# 14. A wrong sudo password: the key never goes to the gateway.
+reset; printf '%s' "$new_sk" >"$t/clip"
+! GATEWAY_SUDO_PASSWORD_CMD='echo wrong-password' run --var STRIPE_API_KEY stripe-key || fail "a wrong password went on"
+grep -q 'the key was not sent' "$t/out" || fail "wrong message for a wrong password"
+! grep -q ' rotate-key apply ' "$t/argv.log" || fail "the apply ran after a wrong password"
+unchanged 14; [ -s "$t/clip" ] || fail "clipboard cleared on a wrong password"
+echo "ok 14 a wrong sudo password stops before the key is sent"
+
+# 15. The gateway side is stopped after the write, before the verify: its exit
+#     trap restores the old file and removes the backup.
+reset; echo "$new_sk" >"$t/good-keys"; printf '%s' "$new_sk" >"$t/clip"; touch "$t/kill-on-exec"
+! run --var STRIPE_API_KEY stripe-key || fail "a stopped rotation reported success"
+for _ in $(seq 50); do pgrep -f '^bash -c .* rotate-key apply ' >/dev/null || break; sleep 0.2; done
+[ -e "$t/killed" ] || fail "the gateway side was not stopped"
+unchanged 15; recreates 2; no_leftovers 15
+grep -q "^STRIPE_API_KEY=$old_sk\$" "$t/container.env" || fail "container not back on the old key after a stop"
+echo "ok 15 a gateway side stopped after the write restores the old file"
 
 echo "ALL PASS"

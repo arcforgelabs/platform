@@ -20,7 +20,9 @@
 #                 value is not the same kind of key, before it writes anything.
 #   --file PATH   default /etc/arcforge/secrets/forge-llm-gateway/.env.gateway,
 #                 the env_file of forge-llm-gateway (infrastructure
-#                 servers/prod-forge-gateway/docker/docker-compose.yml)
+#                 servers/prod-forge-gateway/docker/docker-compose.yml).
+#                 Only /etc/arcforge/secrets/<service>/<file>: the gateway
+#                 refuses any other path, after resolving links.
 #   --service C   default forge-llm-gateway: the container that reads the file.
 #                 Only it is recreated.
 #   --copied      the key is on the clipboard already: do not wait for Enter
@@ -47,6 +49,12 @@
 #                       step and asks whether the delivery got HTTP 200
 #   6. any failure puts the backup back the same way and recreates the
 #      container again. The backup is shredded at the end either way.
+#      A dropped SSH session does not stop the gateway side (it ignores HUP
+#      and PIPE); if it is stopped after the write anyway, its exit trap puts
+#      the backup back before it removes it.
+# The sudo password is checked on its own first, so a wrong password never
+# sends the key to sudo as a second try. The verify request goes only to
+# https://api.stripe.com/ or https://api.openai.com/ and follows no redirect.
 # The clipboard is cleared after success and kept on failure. The key and the
 # sudo password are never printed, never in argv and never in a file on disk
 # other than the settings file.
@@ -64,6 +72,7 @@ ROTATE_KEY_STRIPE_URL="${ROTATE_KEY_STRIPE_URL:-https://api.stripe.com/v1/balanc
 ROTATE_KEY_OPENAI_URL="${ROTATE_KEY_OPENAI_URL:-https://api.openai.com/v1/organization/projects?limit=1}"
 ROTATE_KEY_WAIT_SECONDS="${ROTATE_KEY_WAIT_SECONDS:-180}"
 ROTATE_KEY_TTY="${ROTATE_KEY_TTY:-/dev/tty}"
+ROTATE_KEY_TEST_URLS="${ROTATE_KEY_TEST_URLS:-0}" # 1 lets the tests verify against http://127.0.0.1
 die() { printf 'rotate-key: %s\n' "$*" >&2; exit 1; }
 usage() { die "usage: rotate-key --var NAME [--file PATH] [--service CONTAINER] [--copied] stripe-key|stripe-webhook|openai-admin"; }
 
@@ -91,9 +100,20 @@ case "$kind" in
 esac
 [ -n "$var" ] || die "--var is required: the variable's name in the settings file (see the header of this script)"
 [[ "$var" =~ ^[A-Z][A-Z0-9_]{0,63}$ ]] || die "--var is upper-case letters, digits and _"
-[[ "$file" =~ ^/[A-Za-z0-9._/-]+$ ]] || die "--file is an absolute path"
+[[ "$file" =~ ^/etc/arcforge/secrets/[A-Za-z0-9_-][A-Za-z0-9._-]*/[A-Za-z0-9_.-]+$ ]] && [[ "$file" != */..* ]] ||
+  die "--file is /etc/arcforge/secrets/<service>/<file>"
 [[ "$service" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$ ]] || die "--service is a container name"
 [[ "$ROTATE_KEY_WAIT_SECONDS" =~ ^[0-9]{1,4}$ ]] || die "ROTATE_KEY_WAIT_SECONDS is a number"
+[[ "$ROTATE_KEY_TEST_URLS" =~ ^[01]$ ]] || die "ROTATE_KEY_TEST_URLS is 0 or 1"
+# The same check runs on the gateway.
+url_ok() {
+  case "$1" in
+    - | https://api.stripe.com/* | https://api.openai.com/*) return 0 ;;
+    http://127.0.0.1:*/*) [ "$ROTATE_KEY_TEST_URLS" = 1 ] ;;
+    *) return 1 ;;
+  esac
+}
+url_ok "$verify_url" || die "the verify URL must be https://api.stripe.com/ or https://api.openai.com/"
 
 # The same checks run on the gateway, on the new value and the current one.
 shape() {
@@ -120,28 +140,45 @@ if [ "$kind" = stripe-webhook ] && ! { : <"$ROTATE_KEY_TTY"; } 2>/dev/null; then
 fi
 
 # Runs on the gateway as root. Arguments (none secret): phase kind file name
-# service backup verify_url wait_seconds shape. stdin after sudo's line: the
+# service backup verify_url wait_seconds shape test_urls. stdin after sudo's line: the
 # new value (apply only). stdout: "backup=<path>" when a backup is kept for
 # a later commit or rollback.
 read -r -d '' remote <<'REMOTE' || true
 set -euo pipefail
 umask 077
-phase=$1 kind=$2 f=$3 name=$4 svc=$5 bk=$6 url=$7 wait=$8 re=$9
-say() { printf 'rotate-key (gateway): %s\n' "$*" >&2; }
-new="" newf="" out="" tmp="" keep=""
+phase=$1 kind=$2 f=$3 name=$4 svc=$5 bk=$6 url=$7 wait=$8 re=$9 test_urls=${10}
+# A dropped SSH session sends HUP and closes stderr: carry on, so the checks
+# and any rollback still run. Writes to the closed stderr fail quietly.
+trap '' HUP PIPE
+say() { printf 'rotate-key (gateway): %s\n' "$*" >&2 2>/dev/null || true; }
+new="" newf="" out="" tmp="" keep="" placed="" finished=""
+backup_re='^/run/rotate-key-backup\.[A-Za-z0-9]{6}$'
 cleanup() {
+  # Stopped after the new file was written and before it was verified or
+  # restored: put the old one back first.
+  if [ -n "$placed" ] && [ -z "$finished" ]; then placed=""; keep=""; restore || true; fi
   for x in "$newf" "$out" "$tmp"; do [ -z "$x" ] || shred -u "$x" 2>/dev/null || rm -f "$x"; done
   if [ -n "$bk" ] && [ "$bk" != - ] && [ "$keep" != "$bk" ] && [ -f "$bk" ]; then shred -u "$bk" 2>/dev/null || rm -f "$bk"; fi
 }
 trap cleanup EXIT
+trap 'exit 143' TERM INT
 die() { say "$*"; exit 1; }
 
+case "$url" in
+  - | https://api.stripe.com/* | https://api.openai.com/*) ;;
+  http://127.0.0.1:*/*) [ "$test_urls" = 1 ] || die "verify URL refused; nothing written" ;;
+  *) die "verify URL refused; nothing written" ;;
+esac
+[[ $f =~ ^/etc/arcforge/secrets/[A-Za-z0-9_-][A-Za-z0-9._-]*/[A-Za-z0-9_.-]+$ ]] && [[ $f != */..* ]] ||
+  die "$f is not in /etc/arcforge/secrets/<service>/; nothing written"
 [ -f "$f" ] && [ ! -L "$f" ] || die "$f is not a regular file; nothing written"
+root=$(realpath -e /etc/arcforge/secrets) && real=$(realpath -e "$f") || die "cannot resolve $f; nothing written"
+case "$real" in "$root"/*/*) ;; *) die "$f resolves outside /etc/arcforge/secrets; nothing written" ;; esac
 own=$(stat -c %u:%g "$f") mode=$(stat -c %a "$f")
 
 place() { # $1: the file whose content becomes $f, by rename, keeping owner and mode
   tmp=$(mktemp -p "$(dirname "$f")" ".$(basename "$f").rotate.XXXXXX") || return 1
-  cat "$1" >"$tmp" && chown "$own" "$tmp" && chmod "$mode" "$tmp" && mv -f "$tmp" "$f" || return 1
+  cat "$1" >"$tmp" && chown "$own" "$tmp" && chmod "$mode" "$tmp" && sync "$tmp" && mv -f "$tmp" "$f" || return 1
   tmp=""
 }
 label() { docker inspect -f "{{index .Config.Labels \"$1\"}}" "$svc"; }
@@ -175,9 +212,13 @@ verify() {
 import sys, urllib.error, urllib.parse, urllib.request
 url, path = sys.argv[1:3]
 key = open(path).read().strip()
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None  # a redirect answers as its own 3xx, and the key goes nowhere else
+opener = urllib.request.build_opener(NoRedirect)
 request = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}", "User-Agent": "arcforge-rotate-key"})
 try:
-    with urllib.request.urlopen(request, timeout=60) as response:
+    with opener.open(request, timeout=60) as response:
         code = response.status
 except urllib.error.HTTPError as error:
     code = error.code
@@ -212,21 +253,24 @@ case "$phase" in
       if [[ $line == "$name="* ]]; then printf '%s=%s\n' "$name" "$new"; else printf '%s\n' "$line"; fi
     done <"$f" >"$out"
     new=""
-    place "$out" || { restore; die "could not write $f; restored"; }
+    placed=1
+    place "$out" || { placed=""; restore; die "could not write $f; restored"; }
     say "replaced $name in $f (owner $own, mode $mode kept)"
     if recreate && has_new && verify; then
       if [ "$url" = - ]; then keep=$bk; echo "backup=$bk"; fi
+      finished=1
       exit 0
     fi
+    placed=""
     restore
     die "the new $name did not work; $f restored"
     ;;
   commit)
-    [[ $bk == /run/rotate-key-backup.* ]] && [ -f "$bk" ] || die "no backup $bk"
+    [[ $bk =~ $backup_re ]] && [ -f "$bk" ] && [ ! -L "$bk" ] || die "no backup $bk"
     say "removed the backup"
     ;;
   rollback)
-    [[ $bk == /run/rotate-key-backup.* ]] && [ -f "$bk" ] || die "no backup $bk"
+    [[ $bk =~ $backup_re ]] && [ -f "$bk" ] && [ ! -L "$bk" ] || die "no backup $bk"
     restore
     say "rolled back $name in $f"
     ;;
@@ -236,7 +280,7 @@ REMOTE
 
 on_gateway() { # $1 phase, $2 backup; stdin goes to sudo, then the remote script
   ssh -o BatchMode=yes "$GATEWAY_HOST" \
-    "sudo -k -S -p '' bash -c $(printf '%q' "$remote") rotate-key $(printf '%q ' "$1" "$kind" "$file" "$var" "$service" "$2" "$verify_url" "$ROTATE_KEY_WAIT_SECONDS" "$(shape "$kind")")"
+    "sudo -k -S -p '' bash -c $(printf '%q' "$remote") rotate-key $(printf '%q ' "$1" "$kind" "$file" "$var" "$service" "$2" "$verify_url" "$ROTATE_KEY_WAIT_SECONDS" "$(shape "$kind")" "$ROTATE_KEY_TEST_URLS")"
 }
 
 if ! $copied; then
@@ -248,6 +292,10 @@ echo "rotate-key: the clipboard holds a $label of ${#secret} characters"
 
 password="$(eval "$GATEWAY_SUDO_PASSWORD_CMD")" || { secret=""; die "could not read the gateway sudo password"; }
 [ -n "$password" ] || { secret=""; die "the gateway sudo password is empty"; }
+# Check the password alone first: with a wrong one, sudo would read the next
+# line, the key, as its second try.
+printf '%s\n' "$password" | ssh -o BatchMode=yes "$GATEWAY_HOST" "sudo -k -S -p '' true" ||
+  { secret=""; password=""; die "sudo on $GATEWAY_HOST refused the password; the key was not sent"; }
 
 result="$(printf '%s\n%s\n' "$password" "$secret" | on_gateway apply -)" ||
   { secret=""; password=""; die "$var on $GATEWAY_HOST is unchanged or restored; the clipboard still holds the key"; }
@@ -255,7 +303,11 @@ secret=""
 
 if [ "$kind" = stripe-webhook ]; then
   backup="${result#backup=}"
-  [[ "$backup" == /run/rotate-key-backup.* ]] || { password=""; die "the gateway did not report its backup"; }
+  [[ "$backup" =~ ^/run/rotate-key-backup\.[A-Za-z0-9]{6}$ ]] || { password=""; die "the gateway did not report its backup"; }
+  # Stopped at the question: roll back, so no old secret stays on /run.
+  trap 'trap - INT TERM; printf "%s\n" "$password" | on_gateway rollback "$backup" >/dev/null ||
+    echo "rotate-key: rollback failed; the old file is at $GATEWAY_HOST:$backup" >&2
+    password=""; die "stopped; $var rolled back on $GATEWAY_HOST if the line above says nothing"' INT TERM
   cat >&2 <<EOF
 
 $service now has the new webhook signing secret. Verify it with a Stripe event:
@@ -269,9 +321,11 @@ EOF
   read -r -p "Did the resent delivery get HTTP 200? [y/N] " answer <"$ROTATE_KEY_TTY" || true
   case "$answer" in
     y | Y | yes)
+      trap - INT TERM
       printf '%s\n' "$password" | on_gateway commit "$backup" >/dev/null ||
         echo "rotate-key: could not remove the backup $backup on $GATEWAY_HOST; remove it by hand (it holds the old secret)" >&2 ;;
     *)
+      trap - INT TERM
       printf '%s\n' "$password" | on_gateway rollback "$backup" >/dev/null ||
         { password=""; die "rollback failed; the old file is at $GATEWAY_HOST:$backup; the clipboard still holds the key"; }
       password=""
