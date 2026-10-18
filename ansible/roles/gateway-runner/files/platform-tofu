@@ -241,10 +241,11 @@ plan() {
   if $from_runner; then
     case "$src/" in "$RUNNER_WORK"/*) ;; *) die "the runner may plan only inside $RUNNER_WORK" ;; esac
     # Before any secret is read. stdin is the job's OIDC token. The gate
-    # prints nothing (plan the checkout) or which source to build.
+    # prints `checkout` (plan the checkout) or which source to build; any
+    # other output, none included, plans nothing.
     trusted "$LIBEXEC/platform-plan-gate"
     how="$("$LIBEXEC/platform-plan-gate" "$name")" || die "plan of $stack refused"
-    if [ -n "$how" ]; then
+    if [ "$how" != checkout ]; then
       [[ "$how" =~ ^main-code\ ([0-9a-f]{40})\ ([0-9a-f]{40})\ ([a-z][a-z0-9-]*)$ ]] ||
         die "the gate gave no source for $stack"
       trusted "$LIBEXEC/platform-plan-source"

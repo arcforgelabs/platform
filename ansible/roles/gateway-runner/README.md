@@ -186,6 +186,24 @@ passphrase, its state and its plan keys:
   | `<dir>/<name>.yaml` files and any other file | Refused: put the code change in its own pull request |
   | A renamed or removed data file, a symlink, another mode, or a name with `..` | Refused; a rename or a removal plans on main after its merge |
 
+  `platform-plan-source` also checks each data file against its directory's
+  schema (`SCHEMAS`): only the known keys, each value against a strict
+  pattern, and no YAML anchors or aliases. A new data directory needs a
+  schema there first. The data still meets the stack's passphrase and plan
+  keys, so main's code for such a stack must use it only as plain values in
+  resource arguments: never as a path (`file()`, `templatefile()`,
+  `fileset()`), a URL, a provider setting, a module source, an `http` or
+  `external` data source, a provisioner or `local-exec` command. Outputs may
+  carry only values the schema limits to names, such as `name`.
+  A reviewer of a change to that code checks this.
+
+  For every other allowed plan the gate prints `checkout`. `platform-tofu`
+  accepts only `checkout` or `main-code ...`, so any other line plans
+  nothing. One pull request job can plan a `pull_request` stack with the
+  pull request's own code and then this stack; each plan runs in its own
+  throwaway unit, which systemd ends with all its processes before the next
+  passphrase is decrypted.
+
   The data reaches only main's code, which checks it (`tofu/customers`). The
   stack goes in both `PLAN_STACKS` and `PLAN_STACKS_MAIN`, once the gateway
   has its state key and plan keys (#117); until then a listed stack would
@@ -265,9 +283,12 @@ that changes only customer files gets main's code with its files and none of
 the branch's code; one that changes no customer file plans nothing. Refused
 before anything is decrypted: customer files with code or a non-data name, a
 rename, a removal, a symlink, mode 100755, a tree blob that differs from the
-compared one, a `customers/../x.yaml` name, bad YAML, a redirect to another
-host and a tarball with an unsafe path. It also checks that the gate prints
-a source line only for a `pull_request_data` stack on a pull request.
+compared one, a `customers/../x.yaml` name, bad YAML, an extra key, a bad email, a name
+that is not the file name, a YAML anchor, a redirect to another host or
+another commit, and a tarball with an unsafe path. It also checks that the
+gate prints `main-code` only for a `pull_request_data` stack on a pull
+request and `checkout` otherwise, and that any other gate line plans
+nothing.
 
 The **Role tests** workflow runs both on every pull request as the required
 check `role-test`.

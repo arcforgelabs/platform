@@ -39,6 +39,17 @@ def app_jwt(app_id: str, key_path: str) -> str:
     return f"{header}.{claims}.{b64url(signature)}"
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib would send the Authorization header on to any host a redirect
+    names. A redirect is an error here instead."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+_opener = urllib.request.build_opener(_NoRedirect)
+
+
 def github(method: str, path: str, token: str, body: dict | None = None) -> dict:
     request = urllib.request.Request(
         API + path,
@@ -51,7 +62,7 @@ def github(method: str, path: str, token: str, body: dict | None = None) -> dict
             "User-Agent": "arcforge-platform-runner",
         },
     )
-    with urllib.request.urlopen(request, timeout=30) as response:
+    with _opener.open(request, timeout=30) as response:
         return json.load(response)
 
 

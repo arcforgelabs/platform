@@ -36,7 +36,15 @@ not its checkout, not its arguments beyond the stack name. It trusts:
    files. The gate then prints `main-code <main commit> <pull request
    commit> <dir>`, and platform-tofu builds that source with
    platform-plan-source (which refuses a pull request that changes other
-   files too) instead of packing the checkout.
+   files too) instead of packing the checkout. For every other allowed
+   plan the gate prints `checkout`.
+
+   In one pull request job, the plan job may first plan a "pull_request"
+   stack with the pull request's own code, then this stack. That is safe
+   only because each plan runs in its own throwaway unit (DynamicUser,
+   PrivateTmp, KillMode of a transient service), which systemd ends with
+   every process in it before platform-tofu returns: nothing of the earlier
+   plan is alive when this stack's passphrase is decrypted. Keep it so.
 4. For --apply: the stack must be in /etc/arcforge/platform/apply-stacks
    (also from merged main through the role), the event must be a push to
    refs/heads/main, and the token's commit must be main's head now. An old
@@ -335,6 +343,10 @@ def main() -> None:
     elif data is not None and claims["event_name"] == "pull_request":
         # platform-tofu plans main's code with the pull request's data files.
         print(f"main-code {main_sha} {claims['sha']} {data}")
+    else:
+        # platform-tofu plans the job's checkout. It accepts only this line
+        # or main-code, so a gate that prints nothing plans nothing.
+        print("checkout")
 
 
 if __name__ == "__main__":

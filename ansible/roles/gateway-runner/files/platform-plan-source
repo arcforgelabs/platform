@@ -20,10 +20,13 @@ on main (platform-plan-gate, class "pull_request_data").
      main after its merge.
 2. Each data file is read by the blob sha that the compare API gave, never
    by a ref. In the pull request's tree it must be mode 100644 with that
-   same sha; its bytes must hash to that sha, be at most 64 KiB, and parse
-   as one YAML mapping (yaml.safe_load).
-3. The tar is main's tarball at <main commit>, the commit the gate checked,
-   with those data files put in place of main's.
+   same sha; its bytes must hash to that sha, be at most 64 KiB, parse as
+   YAML with no anchor or alias, and pass the data directory's schema
+   (SCHEMAS: every key and every value checked against a strict pattern).
+3. The tar is main's tarball at <main commit>, the commit the gate checked:
+   the redirect must name this repo and that commit, and the tarball's top
+   directory must be <owner>-<repo>-<commit, 7 characters>. The data files
+   are put in place of main's.
 
 Nothing here reads the runner's checkout, and nothing is written but the out
 file: the tar goes from GitHub's stream to it in memory, member by member.
@@ -153,12 +156,57 @@ def content(repo: str, token: str, path: str, sha: str, entry: dict | None) -> b
     if len(data) != entry["size"] or hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest() != sha:
         raise Refused(f"{path}: the blob does not match its sha")
     try:
-        doc = yaml.safe_load(data.decode("utf-8", "strict"))
+        text = data.decode("utf-8", "strict")
+        for event in yaml.parse(text, Loader=yaml.SafeLoader):
+            if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None) is not None:
+                raise Refused(f"{path} uses a YAML anchor or alias")
+        doc = yaml.safe_load(text)
     except (UnicodeError, yaml.YAMLError) as error:
         raise Refused(f"{path} is not YAML: {type(error).__name__}") from None
-    if not isinstance(doc, dict):
-        raise Refused(f"{path} must hold one YAML mapping")
+    SCHEMAS[path.split("/", 1)[0]](path, doc)
     return data
+
+
+# The schema of each data directory. The data meets main's code with the
+# stack's passphrase and plan keys, so every value is checked here, before
+# the sandbox, against a strict pattern. A new data directory needs its own
+# schema here first. What main's code may then do with the data is in the
+# role README (Which job may plan which stack).
+EMAIL = re.compile(r"[a-z0-9._%+-]{1,64}@[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63}){1,8}")
+DOMAIN = re.compile(r"[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63}){1,8}")
+
+
+def check_customer(path: str, doc) -> None:
+    """customers/<name>.yaml (tofu/customers, customers/README.md)."""
+    def need(ok: bool, what: str) -> None:
+        if not ok:
+            raise Refused(f"{path}: {what}")
+
+    def text(value, pattern) -> bool:
+        return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+    need(isinstance(doc, dict), "must hold one YAML mapping")
+    need(set(doc) == {"name", "login", "staff", "support_email", "agent_name"},
+         "the keys must be name, login, staff, support_email and agent_name, and nothing else")
+    stem = path.rsplit("/", 1)[1].removesuffix(".yaml")
+    need(text(doc["name"], re.compile(r"[a-z][a-z0-9]{1,20}")) and doc["name"] == stem,
+         "name must be the file name: lower-case letters and digits, 2 to 21, starting with a letter")
+    need(doc["login"] == "email_code", "login must be email_code")
+    staff = doc["staff"]
+    need(isinstance(staff, dict) and len(staff) == 1 and set(staff) <= {"email_domain", "emails"},
+         "staff must hold exactly one of email_domain or emails")
+    if "email_domain" in staff:
+        need(text(staff["email_domain"], DOMAIN) and len(staff["email_domain"]) <= 253, "staff.email_domain is not a domain")
+    else:
+        emails = staff["emails"]
+        need(isinstance(emails, list) and 1 <= len(emails) <= 200 and all(text(e, EMAIL) for e in emails),
+             "staff.emails must be 1 to 200 lower-case email addresses")
+    need(text(doc["support_email"], EMAIL), "support_email is not a lower-case email address")
+    need(text(doc["agent_name"], re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._'-]{0,39}")),
+         "agent_name must be 1 to 40 letters, digits, spaces or . _ ' -")
+
+
+SCHEMAS = {"customers": check_customer}
 
 
 def tarball(repo: str, token: str, main_sha: str):
@@ -183,9 +231,11 @@ def tarball(repo: str, token: str, main_sha: str):
         location = error.headers.get("Location", "")
     if not location.startswith(CODELOAD):
         raise Refused(f"the tarball redirects to {urllib.parse.urlsplit(location).netloc!r}, not {CODELOAD}")
-    return urllib.request.urlopen(
-        urllib.request.Request(location, headers={"User-Agent": "arcforge-platform-runner"}), timeout=120
-    )
+    # The redirect must name this repo and main's commit itself.
+    path = location[len(CODELOAD):].split("?", 1)[0]
+    if path != f"{repo}/legacy.tar.gz/{main_sha}":
+        raise Refused(f"the tarball redirect is for {path!r}, not {repo} at {main_sha[:12]}")
+    return opener.open(urllib.request.Request(location, headers={"User-Agent": "arcforge-platform-runner"}), timeout=120)
 
 
 def clean(name: str, top: str) -> str:
@@ -201,16 +251,18 @@ def clean(name: str, top: str) -> str:
     return path
 
 
-def compose(stream, out, data: dict, put: dict) -> None:
-    """main's tree, without the changed data files, then the new ones."""
+def compose(stream, out, data: dict, put: dict, want_top: str) -> None:
+    """main's tree, without the changed data files, then the new ones.
+    want_top is the top directory GitHub gives main's tarball:
+    <owner>-<repo>-<main commit, 7 characters>."""
     total = 0
     top = None
     with tarfile.open(fileobj=stream, mode="r|gz") as source, tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as tar:
         for member in source:
             if top is None:
                 top = member.name.rstrip("/").split("/", 1)[0]
-                if not re.fullmatch(r"[A-Za-z0-9._-]+-[0-9a-f]{7,40}", top):
-                    raise Refused(f"the tarball's top directory is {top!r}")
+                if top != want_top:
+                    raise Refused(f"the tarball's top directory is {top!r}, not {want_top!r}")
             path = clean(member.name, top)
             if not path or path in data:
                 continue
@@ -248,6 +300,8 @@ def main() -> None:
     try:
         with open(CONFIG) as f:
             repo = json.load(f)["repo"]
+        if data_dir not in SCHEMAS:
+            raise Refused(f"{data_dir}/ has no schema in platform-plan-source")
         token = token_tool.installation_token({"contents": "read"})
         data = changes(repo, token, main_sha, pr_sha, data_dir)
         if not data:
@@ -257,7 +311,7 @@ def main() -> None:
         put = {path: content(repo, token, path, sha, entries.get(path.rsplit("/", 1)[1])) for path, sha in data.items()}
         fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "wb") as out, tarball(repo, token, main_sha) as stream:
-            compose(stream, out, data, put)
+            compose(stream, out, data, put, f"{repo.replace('/', '-')}-{main_sha[:7]}")
     except Refused as reason:
         print(f"platform-plan-source: refused: {reason}", file=sys.stderr)
         sys.exit(1)
