@@ -54,6 +54,9 @@ grep -q '^JWKS_URL = "http://127.0.0.1:8765/jwks"$' /tmp/gate && grep -q '^API =
   { echo "could not point the gate at the stand-in" >&2; exit 2; }
 install -o root -g root -m 0700 /tmp/gate "$lib/platform-plan-gate"
 install -o root -g root -m 0700 /tmp/token "$lib/platform-github-token"
+sed -e 's#^CODELOAD = .*#CODELOAD = "http://127.0.0.1:8765/codeload/"#' /role/files/platform-plan-source >/tmp/source
+grep -q '^CODELOAD = "http://127.0.0.1:8765/codeload/"$' /tmp/source || { echo "could not point the source builder at the stand-in" >&2; exit 2; }
+install -o root -g root -m 0700 /tmp/source "$lib/platform-plan-source"
 install -o root -g root -m 0755 /role/files/platform-tofu /usr/local/sbin/platform-tofu
 cat >/etc/arcforge/platform/runner.json <<'JSON'
 {"repo": "arcforgelabs/platform", "labels": ["platform-gateway"], "user": "platform-runner",
@@ -88,7 +91,7 @@ for arg in "$@"; do
   stack="$arg"  # the last argument
 done
 cp "$provider" "/tmp/sdrun.provider.${stack#tofu/}"
-cat >/dev/null
+cat >"/tmp/sdrun.tar.${stack#tofu/}"
 echo '::warning::INJECTED-BY-THE-BRANCH'
 [ "$mode" = apply ] && echo 'Apply complete! Resources: 0 added, 1 changed, 0 destroyed.'
 exit 0
@@ -137,7 +140,7 @@ env.update(item.split("=", 1) for item in sys.argv[4:])  # what a later commit o
 open(sys.argv[3], "w").write("".join(f"{k}={shlex.quote(str(v))}\n" for k, v in env.items()))
 PY
   chmod 0644 "$script" "$env_file"
-  rm -f "$runner_temp"/* /tmp/sdrun.args /tmp/sdrun.provider.* /tmp/sops-ran
+  rm -f "$runner_temp"/* /tmp/sdrun.args /tmp/sdrun.provider.* /tmp/sdrun.tar.* /tmp/sops-ran
   # shellcheck disable=SC2016 # expanded by the inner bash
   (cd "$co" && as_runner env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     HOME=/var/lib/platform-runner/runner RUNNER_TEMP="$runner_temp" GITHUB_STEP_SUMMARY="$runner_temp/summary.md" \
@@ -389,6 +392,72 @@ out="$(cd /tmp && platform-tofu apply-merged tofu/github </dev/null 2>&1)" && fa
   { grep -q "apply-merged is the runner's apply" <<<"$out" && pass "apply-merged refuses a root shell: root uses apply" || fail "root apply-merged: $out"; }
 rm -f /etc/arcforge/platform/apply-stacks
 try_apply "apply-stacks" tofu/github apply
+
+echo "== 9. pull_request_data (customers, #117): main's code with only the pull request's customer files"
+grep -q '"class": "pull_request_data"' /etc/arcforge/platform/plan-stacks && pass "the role's policy makes customers pull_request_data" ||
+  fail "policy: $(cat /etc/arcforge/platform/plan-stacks)"
+# The checkout holds the branch's own code and data. None of it may reach
+# the plan unit.
+as_runner mkdir -p "$co/tofu/customers" "$co/customers"
+as_runner sh -c "echo '# BRANCH-CODE' >'$co/tofu/customers/main.tf'; echo 'name: acme # BRANCH-ACME' >'$co/customers/acme.yaml'"
+listing() { tar -tvf "$1" | awk '{print substr($1, 1, 1), $NF}' | sort; }
+out="$(run_step "$fake/main.yml" data pull_request PLAN_STACKS=tofu/customers 2>&1)"; code=$?
+[ "$code" = 0 ] && grep -qx tofu/customers /tmp/sdrun.args && pass "main's plan step plans customers for a customer-file pull request" ||
+  fail "data plan ($code): $out"
+grep -q 'pull_request refs/pull/7/merge run 1001 may plan customers' <<<"$out" && pass "gate: $(grep -m1 'may plan customers' <<<"$out")" || fail "gate: $out"
+tarball=/tmp/sdrun.tar.customers
+src="$(mktemp -d)"
+tar -C "$src" -xf "$tarball" 2>/dev/null
+[ "$(cat "$src/tofu/customers/main.tf" 2>&1)" = '# MAIN-CODE' ] && pass "the plan unit got main's code" || fail "code: $(cat "$src/tofu/customers/main.tf" 2>&1)"
+[ "$(cat "$src/customers/acme.yaml" 2>&1)" = 'name: acme # PR-ACME' ] && [ "$(cat "$src/customers/zed.yaml" 2>&1)" = 'name: zed # PR-ZED' ] &&
+  pass "the plan unit got the pull request's changed and renamed customer files" || fail "data: $(ls -R "$src" 2>&1)"
+[ ! -e "$src/customers/old.yaml" ] && [ -f "$src/customers/README.md" ] && pass "the renamed file's old name is gone; main's other files stay" ||
+  fail "tree: $(ls -R "$src" 2>&1)"
+[ "$(readlink "$src/CLAUDE.md")" = AGENTS.md ] && pass "main's symlinks come through as symlinks" || fail "symlink: $(ls -l "$src" 2>&1)"
+grep -rqs 'BRANCH-' "$src" && fail "the branch's checkout reached the plan unit" || pass "nothing from the checkout reached the plan unit"
+listing "$tarball" | grep -qvE '^(d|-|l) ' && fail "odd members: $(listing "$tarball")" || pass "the tar holds only files, directories and symlinks"
+tar -tf "$tarball" | grep -qvE '^\./' && fail "names: $(tar -tf "$tarball")" || pass "every member is under ./"
+[ ! -s "$fake/codeload-auth" ] && pass "the App token is not sent where the tarball redirects" || fail "codeload got: $(cat "$fake/codeload-auth")"
+grep -q '"permissions": {"contents": "read"}' "$fake/app-token-requests" && ! grep -q 'write' "$fake/app-token-requests" &&
+  pass "the source builder's App token is contents: read" || fail "App tokens: $(cat "$fake/app-token-requests")"
+if fenced "$out" 1; then pass "the plan output's workflow command is printed only while commands are stopped"; else fail "not fenced: $out"; fi
+rm -rf "$src"
+
+out="$(run_step "$fake/main.yml" code pull_request PLAN_STACKS=tofu/customers 2>&1)"; code=$?
+[ "$code" = 0 ] && [ ! -e /tmp/sdrun.args ] && [ ! -e /tmp/sops-ran ] && grep -q 'nothing to plan for tofu/customers' <<<"$out" &&
+  pass "a pull request with no customer file plans nothing, decrypts nothing, and passes" || fail "code-only ($code): $out"
+
+try_source() { # <expected reason> <scenario>
+  local reason="$1" out
+  rm -f /tmp/sops-ran /tmp/sdrun.args
+  out="$(runner_sudo /usr/local/sbin/platform-tofu plan tofu/customers <<<"$(mint "$2")" 2>&1)" && { fail "planned $2: $out"; return; }
+  if grep -q -- "$reason" <<<"$out" && [ ! -e /tmp/sops-ran ] && [ ! -e /tmp/sdrun.args ]; then
+    pass "refused, nothing decrypted: $reason"
+  else
+    fail "expected '$reason', nothing decrypted: $out"
+  fi
+}
+try_source "customers/ files and other files (tofu/customers/main.tf)" mixed
+try_source "customers/ files and other files (customers/Acme.yaml)" badname
+try_source "customers/link.yaml at 333333333333 is not a plain file" symlink
+touch "$fake/redirect-elsewhere"
+try_source "the tarball redirects to '127.0.0.2:8765'" data
+rm -f "$fake/redirect-elsewhere"
+touch "$fake/tarball-unsafe"
+try_source "unsafe path" data
+rm -f "$fake/tarball-unsafe"
+try "is not the one on main" tofu/customers branch '{"sha": "dddddddddddddddddddddddddddddddddddddddd"}'
+try "may not plan" tofu/customers data '{"event_name": "pull_request_target"}'
+# On a push to main it plans main's checkout, as a main stack does.
+rm -f /tmp/sdrun.args /tmp/sdrun.tar.customers
+out="$(run_step "$fake/main.yml" push push PLAN_STACKS_MAIN=tofu/customers 2>&1)"; code=$?
+[ "$code" = 0 ] && grep -qx tofu/customers /tmp/sdrun.args && tar -xOf /tmp/sdrun.tar.customers ./tofu/customers/main.tf 2>/dev/null | grep -q BRANCH-CODE &&
+  pass "on a push to main it plans the checkout (main's head there)" || fail "push ($code): $out"
+# A policy entry with anything but class and data is refused.
+cp /etc/arcforge/platform/plan-stacks /tmp/plan-stacks.saved
+python3 -I -c 'import json, sys; p = json.load(open(sys.argv[1])); p["customers"]["extra"] = 1; json.dump(p, open(sys.argv[1], "w"))' /etc/arcforge/platform/plan-stacks
+try "needs exactly class and a data directory" tofu/customers data
+cp /tmp/plan-stacks.saved /etc/arcforge/platform/plan-stacks
 
 echo
 [ "$fails" = 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

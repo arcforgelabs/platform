@@ -30,7 +30,13 @@ not its checkout, not its arguments beyond the stack name. It trusts:
    runner. "pull_request" lets pull-request code plan it. "main" allows only
    a run on refs/heads/main (push, schedule, workflow_dispatch): a pull
    request's code never gets that stack's passphrase or keys, whatever
-   workflow it runs.
+   workflow it runs. {"class": "pull_request_data", "data": "<dir>"} is
+   "main" for its code: on main it plans the checkout, and for a pull
+   request it plans main's code with only the pull request's <dir>/*.yaml
+   files. The gate then prints `main-code <main commit> <pull request
+   commit> <dir>`, and platform-tofu builds that source with
+   platform-plan-source (which refuses a pull request that changes other
+   files too) instead of packing the checkout.
 4. For --apply: the stack must be in /etc/arcforge/platform/apply-stacks
    (also from merged main through the role), the event must be a push to
    refs/heads/main, and the token's commit must be main's head now. An old
@@ -209,8 +215,22 @@ def check_claims(claims: dict, repo: str, stack: str, policy: dict, apply_policy
     elif allowed == "pull_request":
         if not (on_main or from_pull_request):
             raise Refused(f"{claims.get('event_name')} on {claims.get('ref')} may not plan")
+    elif data_dir(allowed, stack) is not None:
+        if not (on_main or from_pull_request):
+            raise Refused(f"{claims.get('event_name')} on {claims.get('ref')} may not plan")
+        if not on_main and not re.fullmatch(r"[0-9a-f]{40}", str(claims.get("sha", ""))):
+            raise Refused("the token has no commit")
     else:
         raise Refused(f"{POLICY}: unknown class {allowed!r} for {stack}")
+
+
+def data_dir(allowed, stack: str) -> str | None:
+    """The data directory of a "pull_request_data" stack, or None."""
+    if not isinstance(allowed, dict) or allowed.get("class") != "pull_request_data":
+        return None
+    if set(allowed) != {"class", "data"} or not re.fullmatch(r"[a-z][a-z0-9-]*", str(allowed.get("data", ""))):
+        raise Refused(f"{POLICY}: {stack} needs exactly class and a data directory name")
+    return allowed["data"]
 
 
 def root_file(path: str, directory_mode: int | None = None) -> str:
@@ -227,7 +247,8 @@ def root_file(path: str, directory_mode: int | None = None) -> str:
         return f.read()
 
 
-def check_github(claims: dict, repo: str, job: str, need_head: bool) -> None:
+def check_github(claims: dict, repo: str, job: str, need_head: bool) -> str:
+    """Returns main's commit."""
     token = token_tool.installation_token({"contents": "read", "actions": "read"})
 
     def blob(git_ref: str) -> str:
@@ -268,6 +289,7 @@ def check_github(claims: dict, repo: str, job: str, need_head: bool) -> None:
     ]
     if len(live) != 1:
         raise Refused(f"the token is not from the {job} job running now on this runner (id {runner_id})")
+    return main_sha
 
 
 def main() -> None:
@@ -297,7 +319,8 @@ def main() -> None:
                 raise Refused(f"{APPLY_POLICY} must be a JSON list of stack names")
         claims = verify_token(token, time.time())
         check_claims(claims, repo, stack, policy, apply_policy)
-        check_github(claims, repo, JOBS[mode], need_head=mode == "apply")
+        main_sha = check_github(claims, repo, JOBS[mode], need_head=mode == "apply")
+        data = data_dir(policy.get(stack), stack) if mode == "plan" else None
     except Refused as reason:
         print(f"platform-plan-gate: refused: {reason}", file=sys.stderr)
         sys.exit(1)
@@ -309,6 +332,9 @@ def main() -> None:
     if mode == "apply":
         # platform-tofu records it as the stack's last applied commit.
         print(claims["sha"])
+    elif data is not None and claims["event_name"] == "pull_request":
+        # platform-tofu plans main's code with the pull request's data files.
+        print(f"main-code {main_sha} {claims['sha']} {data}")
 
 
 if __name__ == "__main__":
