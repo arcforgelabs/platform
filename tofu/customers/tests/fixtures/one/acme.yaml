@@ -1,0 +1,6 @@
+name: acme
+login: email_code
+staff:
+  emails: [ann@acme.example, bob@acme.example]
+support_email: support@arcforge.example
+agent_name: Acme
