@@ -1,0 +1,87 @@
+---
+# The acceptance checks that run on the host. Reading only. The others
+# (302 to Access, the tunnel health, a restore) run from the gateway in
+# playbooks/openclaw-gateway.yml.
+- name: Gateway status
+  ansible.builtin.command:
+    argv: "{{ openclaw_gateway_cli + ['gateway', 'status', '--deep'] }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  changed_when: false
+  check_mode: false
+  tags: [checks]
+
+- name: Security audit
+  ansible.builtin.command:
+    argv: "{{ openclaw_gateway_cli + ['security', 'audit', '--json'] }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  register: openclaw_gateway_audit
+  changed_when: false
+  check_mode: false
+  tags: [checks]
+
+- name: Only the expected trusted-proxy warnings remain
+  vars:
+    findings: "{{ (openclaw_gateway_audit.stdout | from_json).findings | default([]) }}"
+  ansible.builtin.assert:
+    that:
+      - findings | selectattr('severity', 'equalto', 'critical') | list | length == 0
+      - findings | selectattr('severity', 'equalto', 'warn') | list | length <= openclaw_gateway_audit_max_warnings
+    fail_msg: "Audit: {{ findings | map(attribute='checkId') | list }}"
+    quiet: true
+  tags: [checks]
+
+- name: Nothing listens outside loopback except sshd on 2222 and tailscaled
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail;
+      ss -Htlnp
+      | awk '$4 !~ /^(127\.|\[::1\]|\[::ffff:127\.)/'
+      | grep -v '"tailscaled"'
+      | grep -v -E ':{{ openclaw_gateway_ssh_port }} .*"(sshd|systemd)"' || true
+    executable: /bin/bash
+  register: openclaw_gateway_listeners
+  changed_when: false
+  check_mode: false
+  tags: [checks]
+
+- name: Stop if anything else listens
+  ansible.builtin.assert:
+    that: openclaw_gateway_listeners.stdout | length == 0
+    fail_msg: "Unexpected listeners: {{ openclaw_gateway_listeners.stdout_lines }}"
+    quiet: true
+  tags: [checks]
+
+# A real backup and a restore into a spare folder. It writes to R2, so it
+# runs only when asked: --tags restore-check.
+- name: Create and verify a backup
+  ansible.builtin.command:
+    argv: "{{ openclaw_gateway_cli + ['backup', 'create', '--verify'] }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  changed_when: true
+  tags: [never, restore-check]
+
+- name: Make a spare folder for the restore
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: openclaw-restore-
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  register: openclaw_gateway_restore_dir
+  tags: [never, restore-check]
+
+- name: Restore the latest offsite backup into it
+  ansible.builtin.command:
+    argv: >-
+      {{ openclaw_gateway_cli + ['backup', 'restore', '--from', 'offsite', '--namespace', inventory_hostname,
+         'latest', '--target', openclaw_gateway_restore_dir.path] }}
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  changed_when: true
+  tags: [never, restore-check]

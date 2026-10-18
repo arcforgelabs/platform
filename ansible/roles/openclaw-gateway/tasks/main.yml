@@ -1,0 +1,40 @@
+---
+- name: Check the host and the customer file
+  ansible.builtin.assert:
+    that:
+      - ansible_distribution == 'Ubuntu'
+      - ansible_distribution_release == 'noble'
+      - openclaw_gateway_customer.name is match('^[a-z][a-z0-9]{1,20}$')
+      - inventory_hostname == 'prod-' ~ openclaw_gateway_customer.name
+      - openclaw_gateway_customer.login == 'email_code'
+    quiet: true
+
+- name: Set the customer facts
+  ansible.builtin.set_fact:
+    openclaw_gateway_hostname: "{{ openclaw_gateway_customer.name }}.{{ openclaw_gateway_zone }}"
+    openclaw_gateway_widget_hostname: "{{ openclaw_gateway_customer.name }}-widgets.{{ openclaw_gateway_zone }}"
+    openclaw_gateway_bucket: "{{ openclaw_gateway_customer.name }}-openclaw-backups"
+    # Runs the stock CLI from the service user's login shell, wherever the
+    # installer put it. Arguments go after the script, never into it.
+    openclaw_gateway_cli: [bash, -lc, 'exec openclaw "$@"', openclaw]
+
+- name: Base setup
+  ansible.builtin.import_tasks: base.yml
+
+- name: Node and stock OpenClaw
+  ansible.builtin.import_tasks: openclaw.yml
+
+- name: Secrets file
+  ansible.builtin.import_tasks: secrets.yml
+
+- name: Golden configuration
+  ansible.builtin.import_tasks: golden.yml
+
+- name: Backups to R2
+  ansible.builtin.import_tasks: backups.yml
+
+- name: Cloudflare Tunnel connector
+  ansible.builtin.import_tasks: cloudflared.yml
+
+- name: Acceptance checks
+  ansible.builtin.import_tasks: checks.yml
