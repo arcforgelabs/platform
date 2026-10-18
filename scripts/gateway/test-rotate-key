@@ -239,6 +239,8 @@ for bad in /etc/passwd /etc/arcforge/secrets/../../etc/shadow /etc/arcforge/secr
 done
 ! ROTATE_KEY_STRIPE_URL=https://evil.example/v1/balance "$here/rotate-key" --copied --var STRIPE_API_KEY stripe-key >/dev/null 2>&1 ||
   fail "a verify URL off the provider was accepted"
+! ROTATE_KEY_STRIPE_URL="http://127.0.0.1:1@evil.example/v1/balance" "$here/rotate-key" --copied --var STRIPE_API_KEY stripe-key >/dev/null 2>&1 ||
+  fail "a loopback-looking URL to another host was accepted"
 ! ROTATE_KEY_TEST_URLS=0 "$here/rotate-key" --copied --var STRIPE_API_KEY stripe-key >/dev/null 2>&1 || fail "a loopback URL was accepted without the test flag"
 echo "ok 12 bad arguments, a --file outside /etc/arcforge/secrets and a verify URL off the provider are refused"
 

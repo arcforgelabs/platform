@@ -109,8 +109,7 @@ esac
 url_ok() {
   case "$1" in
     - | https://api.stripe.com/* | https://api.openai.com/*) return 0 ;;
-    http://127.0.0.1:*/*) [ "$ROTATE_KEY_TEST_URLS" = 1 ] ;;
-    *) return 1 ;;
+    *) [ "$ROTATE_KEY_TEST_URLS" = 1 ] && [[ "$1" =~ ^http://127\.0\.0\.1:[0-9]{1,5}/ ]] ;;
   esac
 }
 url_ok "$verify_url" || die "the verify URL must be https://api.stripe.com/ or https://api.openai.com/"
@@ -151,13 +150,13 @@ phase=$1 kind=$2 f=$3 name=$4 svc=$5 bk=$6 url=$7 wait=$8 re=$9 test_urls=${10}
 # and any rollback still run. Writes to the closed stderr fail quietly.
 trap '' HUP PIPE
 say() { printf 'rotate-key (gateway): %s\n' "$*" >&2 2>/dev/null || true; }
-new="" newf="" out="" tmp="" keep="" placed="" finished=""
+new="" newf="" out="" tmp="" log="" keep="" placed="" finished=""
 backup_re='^/run/rotate-key-backup\.[A-Za-z0-9]{6}$'
 cleanup() {
   # Stopped after the new file was written and before it was verified or
   # restored: put the old one back first.
-  if [ -n "$placed" ] && [ -z "$finished" ]; then placed=""; keep=""; restore || true; fi
-  for x in "$newf" "$out" "$tmp"; do [ -z "$x" ] || shred -u "$x" 2>/dev/null || rm -f "$x"; done
+  if [ -n "$placed" ] && [ -z "$finished" ]; then keep=""; restore || true; fi
+  for x in "$newf" "$out" "$tmp" "$log"; do [ -z "$x" ] || shred -u "$x" 2>/dev/null || rm -f "$x"; done
   if [ -n "$bk" ] && [ "$bk" != - ] && [ "$keep" != "$bk" ] && [ -f "$bk" ]; then shred -u "$bk" 2>/dev/null || rm -f "$bk"; fi
 }
 trap cleanup EXIT
@@ -166,8 +165,7 @@ die() { say "$*"; exit 1; }
 
 case "$url" in
   - | https://api.stripe.com/* | https://api.openai.com/*) ;;
-  http://127.0.0.1:*/*) [ "$test_urls" = 1 ] || die "verify URL refused; nothing written" ;;
-  *) die "verify URL refused; nothing written" ;;
+  *) [ "$test_urls" = 1 ] && [[ $url =~ ^http://127\.0\.0\.1:[0-9]{1,5}/ ]] || die "verify URL refused; nothing written" ;;
 esac
 [[ $f =~ ^/etc/arcforge/secrets/[A-Za-z0-9_-][A-Za-z0-9._-]*/[A-Za-z0-9_.-]+$ ]] && [[ $f != */..* ]] ||
   die "$f is not in /etc/arcforge/secrets/<service>/; nothing written"
@@ -190,7 +188,11 @@ recreate() { # with the container's own Compose project, files and service
   IFS=, read -r -a fl <<<"$files"
   for x in "${fl[@]}"; do args+=(-f "$x"); done
   say "recreating $svc (project $proj, service $csvc)"
-  (cd "$wd" && docker compose -p "$proj" "${args[@]}" up -d --no-deps --force-recreate "$csvc") >&2 || return 1
+  # Compose writes to a root-only log, not to stderr: if the session dropped,
+  # a write to the closed stderr could stop it halfway.
+  [ -n "$log" ] || log=$(mktemp -p /run rotate-key-compose.XXXXXX) || return 1
+  (cd "$wd" && docker compose -p "$proj" "${args[@]}" up -d --no-deps --force-recreate "$csvc") >"$log" 2>&1 ||
+    { say "docker compose up failed:"; tail -n 20 "$log" >&2 2>/dev/null || true; return 1; }
   for ((i = 0; i <= wait; i += 2)); do
     s=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$svc" 2>/dev/null) || s=missing
     case "$s" in
@@ -225,13 +227,17 @@ except urllib.error.HTTPError as error:
 except Exception as error:
     sys.exit(f"rotate-key (gateway): verify request failed ({type(error).__name__})")
 where = urllib.parse.urlparse(url)
-print(f"rotate-key (gateway): verify GET {where.netloc}{where.path} answered HTTP {code}", file=sys.stderr)
+try:
+    print(f"rotate-key (gateway): verify GET {where.netloc}{where.path} answered HTTP {code}", file=sys.stderr)
+except OSError:
+    pass  # the session dropped; the exit code still decides
 sys.exit(0 if code == 200 else 1)
 PY
 }
-restore() {
+restore() { # never exits, so the exit trap can call it and still clean up
   say "restoring $f from the backup"
-  place "$bk" || { keep=$bk; die "could not restore $f; the old file is at $bk (root 0600, memory only)"; }
+  place "$bk" || { keep=$bk; say "could not restore $f; the old file is at $bk (root 0600, memory only)"; return 1; }
+  placed=""
   recreate || say "$f is restored but $svc did not come back; recreate it by hand"
 }
 
@@ -254,15 +260,14 @@ case "$phase" in
     done <"$f" >"$out"
     new=""
     placed=1
-    place "$out" || { placed=""; restore; die "could not write $f; restored"; }
+    place "$out" || { restore || die "could not write $f, nor restore it"; die "could not write $f; restored"; }
     say "replaced $name in $f (owner $own, mode $mode kept)"
     if recreate && has_new && verify; then
       if [ "$url" = - ]; then keep=$bk; echo "backup=$bk"; fi
       finished=1
       exit 0
     fi
-    placed=""
-    restore
+    restore || die "the new $name did not work, and the restore failed"
     die "the new $name did not work; $f restored"
     ;;
   commit)
@@ -271,7 +276,8 @@ case "$phase" in
     ;;
   rollback)
     [[ $bk =~ $backup_re ]] && [ -f "$bk" ] && [ ! -L "$bk" ] || die "no backup $bk"
-    restore
+    placed=1 # the file holds the new value until the restore succeeds
+    restore || die "rollback failed"
     say "rolled back $name in $f"
     ;;
   *) die "unknown phase $phase" ;;
@@ -298,16 +304,16 @@ printf '%s\n' "$password" | ssh -o BatchMode=yes "$GATEWAY_HOST" "sudo -k -S -p 
   { secret=""; password=""; die "sudo on $GATEWAY_HOST refused the password; the key was not sent"; }
 
 result="$(printf '%s\n%s\n' "$password" "$secret" | on_gateway apply -)" ||
-  { secret=""; password=""; die "$var on $GATEWAY_HOST is unchanged or restored; the clipboard still holds the key"; }
+  { secret=""; password=""; die "the gateway did not report success. It restores the old value on any failure it sees, but if the connection dropped, check $var on $GATEWAY_HOST before you roll again. The clipboard still holds the key"; }
 secret=""
 
 if [ "$kind" = stripe-webhook ]; then
   backup="${result#backup=}"
   [[ "$backup" =~ ^/run/rotate-key-backup\.[A-Za-z0-9]{6}$ ]] || { password=""; die "the gateway did not report its backup"; }
   # Stopped at the question: roll back, so no old secret stays on /run.
-  trap 'trap - INT TERM; printf "%s\n" "$password" | on_gateway rollback "$backup" >/dev/null ||
+  trap 'trap - INT TERM HUP; printf "%s\n" "$password" | on_gateway rollback "$backup" >/dev/null ||
     echo "rotate-key: rollback failed; the old file is at $GATEWAY_HOST:$backup" >&2
-    password=""; die "stopped; $var rolled back on $GATEWAY_HOST if the line above says nothing"' INT TERM
+    password=""; die "stopped; $var rolled back on $GATEWAY_HOST if the line above says nothing"' INT TERM HUP
   cat >&2 <<EOF
 
 $service now has the new webhook signing secret. Verify it with a Stripe event:
@@ -321,11 +327,11 @@ EOF
   read -r -p "Did the resent delivery get HTTP 200? [y/N] " answer <"$ROTATE_KEY_TTY" || true
   case "$answer" in
     y | Y | yes)
-      trap - INT TERM
+      trap - INT TERM HUP
       printf '%s\n' "$password" | on_gateway commit "$backup" >/dev/null ||
         echo "rotate-key: could not remove the backup $backup on $GATEWAY_HOST; remove it by hand (it holds the old secret)" >&2 ;;
     *)
-      trap - INT TERM
+      trap - INT TERM HUP
       printf '%s\n' "$password" | on_gateway rollback "$backup" >/dev/null ||
         { password=""; die "rollback failed; the old file is at $GATEWAY_HOST:$backup; the clipboard still holds the key"; }
       password=""
