@@ -10,14 +10,20 @@ stack's state holds a secret, so its passphrase may only meet code that is
 on main (platform-plan-gate, class "pull_request_data").
 
 1. GitHub's compare API lists the files that the pull request changes
-   (main...pull request commit). Each one, and each old name of a renamed
-   one, must be a data file: <data dir>/<name>.yaml, with a lowercase name.
+   (main...pull request commit). A name that is not a plain relative path
+   (.., an empty part, odd characters) is refused. A data file is
+   <data dir>/<name>.yaml, with a lowercase name.
    - No data file changed: exit 3. There is nothing for this stack to plan.
    - A data file and any other file changed: refused (exit 1). Split the
      pull request: the code plans on main after its merge.
-2. The tar is main's tarball at <main commit>, from GitHub, with each changed
-   data file taken out, and each one that the pull request adds or changes
-   put back with its content at <pull request commit>.
+   - A data file renamed, removed or with a new mode: refused. That plans on
+     main after its merge.
+2. Each data file is read by the blob sha that the compare API gave, never
+   by a ref. In the pull request's tree it must be mode 100644 with that
+   same sha; its bytes must hash to that sha, be at most 64 KiB, and parse
+   as one YAML mapping (yaml.safe_load).
+3. The tar is main's tarball at <main commit>, the commit the gate checked,
+   with those data files put in place of main's.
 
 Nothing here reads the runner's checkout, and nothing is written but the out
 file: the tar goes from GitHub's stream to it in memory, member by member.
@@ -25,6 +31,7 @@ The sandbox unpacks it as its dynamic user. The App token is contents:read
 for this repo only, and is never sent to a host other than GitHub's API.
 """
 import base64
+import hashlib
 import io
 import json
 import os
@@ -44,6 +51,8 @@ _spec = importlib.util.spec_from_loader(_loader.name, _loader)
 token_tool = importlib.util.module_from_spec(_spec)
 _loader.exec_module(token_tool)
 
+import yaml  # noqa: E402  python3-yaml, from the role
+
 CONFIG = "/etc/arcforge/platform/runner.json"
 # The tarball API redirects here. The redirect URL carries its own short
 # token, so the App token is not sent.
@@ -53,7 +62,6 @@ DATA_DIR = re.compile(r"[a-z][a-z0-9-]*")
 MAX_FILES = 300  # the compare API lists at most 300 files
 MAX_DATA = 64 * 1024  # one data file
 MAX_TAR = 64 * 1024 * 1024  # main's whole tree, unpacked
-CHANGES = ("added", "modified", "removed", "renamed", "copied", "changed")
 
 
 class Refused(Exception):
@@ -69,29 +77,44 @@ def data_file(path: str, data_dir: str) -> bool:
     return re.fullmatch(rf"{re.escape(data_dir)}/[a-z][a-z0-9-]*\.yaml", path) is not None
 
 
+def safe_path(path: str) -> bool:
+    parts = path.split("/")
+    return (
+        re.fullmatch(r"[A-Za-z0-9._/-]+", path) is not None
+        and not path.startswith("/")
+        and all(p not in ("", ".", "..") for p in parts)
+    )
+
+
 def changes(repo: str, token: str, main_sha: str, pr_sha: str, data_dir: str) -> dict:
-    """{data file: "put" or "drop"} for the pull request's changes."""
+    """{data file: its blob sha} for the pull request's changes."""
     result = token_tool.github("GET", f"/repos/{repo}/compare/{main_sha}...{pr_sha}?per_page=1", token)
     files = result.get("files")
     if not isinstance(files, list):
         raise Refused("the compare API gave no file list")
     if len(files) >= MAX_FILES:
         raise Refused(f"the pull request changes {MAX_FILES} or more files; the compare API may not list them all")
-    found, other = {}, []
+    data, other = {}, []
     for item in files:
-        name, status = str(item.get("filename", "")), item.get("status")
-        if status not in CHANGES:
-            raise Refused(f"{name}: unknown change {status!r}")
-        old = item.get("previous_filename")
-        for path in [name] + ([str(old)] if status == "renamed" and old else []):
-            if not data_file(path, data_dir):
-                other.append(path)
-        if status == "renamed" and old:
-            found[str(old)] = "drop"
-        found[name] = "drop" if status == "removed" else "put"
-    data = {path: how for path, how in found.items() if data_file(path, data_dir)}
+        names = [str(item.get("filename", ""))]
+        if item.get("previous_filename"):
+            names.append(str(item["previous_filename"]))
+        for path in names:
+            if not safe_path(path):
+                raise Refused(f"the pull request changes a file with an unsafe name {path!r}")
+        if not all(data_file(path, data_dir) for path in names):
+            other.extend(path for path in names if not data_file(path, data_dir))
+            continue
+        name, status = names[0], item.get("status")
+        if status not in ("added", "modified"):
+            # A rename, a delete or a mode change of a data file is planned on
+            # main, after its merge.
+            raise Refused(f"{name} is {status}; only an added or changed {data_dir}/ file plans from a pull request")
+        if not SHA.fullmatch(str(item.get("sha", ""))):
+            raise Refused(f"{name}: the compare API gave no blob")
+        data[name] = item["sha"]
     if data and other:
-        shown = ", ".join(sorted(other)[:5]) + (" and more" if len(other) > 5 else "")
+        shown = ", ".join(sorted(set(other))[:5]) + (" and more" if len(set(other)) > 5 else "")
         raise Refused(
             f"the pull request changes {data_dir}/ files and other files ({shown}). This stack plans main's code "
             f"with the pull request's {data_dir}/ files only: put the code change in its own pull request"
@@ -99,15 +122,42 @@ def changes(repo: str, token: str, main_sha: str, pr_sha: str, data_dir: str) ->
     return data
 
 
-def content(repo: str, token: str, path: str, pr_sha: str) -> bytes:
-    result = token_tool.github("GET", f"/repos/{repo}/contents/{urllib.parse.quote(path)}?ref={pr_sha}", token)
-    if result.get("type") != "file" or result.get("path") != path or result.get("encoding") != "base64":
-        raise Refused(f"{path} at {pr_sha[:12]} is not a plain file")
-    if not isinstance(result.get("size"), int) or result["size"] > MAX_DATA:
+def tree_entries(repo: str, token: str, pr_sha: str, data_dir: str) -> dict:
+    """{file name: tree entry} of <data dir> in the pull request commit."""
+    commit = token_tool.github("GET", f"/repos/{repo}/git/commits/{pr_sha}", token)
+    root = str(commit.get("tree", {}).get("sha", ""))
+    if commit.get("sha") != pr_sha or not SHA.fullmatch(root):
+        raise Refused(f"cannot read the tree of {pr_sha[:12]}")
+    top = token_tool.github("GET", f"/repos/{repo}/git/trees/{root}", token)
+    found = [e for e in top.get("tree", []) if e.get("path") == data_dir]
+    if len(found) != 1 or found[0].get("type") != "tree" or found[0].get("mode") != "040000":
+        raise Refused(f"{data_dir} is not a directory in {pr_sha[:12]}")
+    sub = token_tool.github("GET", f"/repos/{repo}/git/trees/{found[0]['sha']}", token)
+    if sub.get("truncated"):
+        raise Refused(f"the tree of {data_dir} is truncated")
+    return {str(e.get("path")): e for e in sub.get("tree", [])}
+
+
+def content(repo: str, token: str, path: str, sha: str, entry: dict | None) -> bytes:
+    """The data file's blob, by the sha the compare API gave, checked against
+    the pull request's tree and its own git hash, and parsed as YAML."""
+    if entry is None or entry.get("type") != "blob" or entry.get("mode") != "100644" or entry.get("sha") != sha:
+        mode = None if entry is None else entry.get("mode")
+        raise Refused(f"{path} is not a plain file (mode 100644) with the compared content in the pull request (mode {mode!r})")
+    if not isinstance(entry.get("size"), int) or entry["size"] > MAX_DATA:
         raise Refused(f"{path} is larger than {MAX_DATA} bytes")
+    result = token_tool.github("GET", f"/repos/{repo}/git/blobs/{sha}", token)
+    if result.get("encoding") != "base64":
+        raise Refused(f"{path}: the blob is not base64")
     data = base64.b64decode(result.get("content", ""), validate=False)
-    if len(data) != result["size"]:
-        raise Refused(f"{path}: the content is not {result['size']} bytes")
+    if len(data) != entry["size"] or hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest() != sha:
+        raise Refused(f"{path}: the blob does not match its sha")
+    try:
+        doc = yaml.safe_load(data.decode("utf-8", "strict"))
+    except (UnicodeError, yaml.YAMLError) as error:
+        raise Refused(f"{path} is not YAML: {type(error).__name__}") from None
+    if not isinstance(doc, dict):
+        raise Refused(f"{path} must hold one YAML mapping")
     return data
 
 
@@ -203,18 +253,19 @@ def main() -> None:
         if not data:
             print(f"platform-plan-source: the pull request changes no {data_dir}/ file; nothing to plan", file=sys.stderr)
             sys.exit(3)
-        put = {path: content(repo, token, path, pr_sha) for path, how in data.items() if how == "put"}
+        entries = tree_entries(repo, token, pr_sha, data_dir)
+        put = {path: content(repo, token, path, sha, entries.get(path.rsplit("/", 1)[1])) for path, sha in data.items()}
         fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "wb") as out, tarball(repo, token, main_sha) as stream:
             compose(stream, out, data, put)
     except Refused as reason:
         print(f"platform-plan-source: refused: {reason}", file=sys.stderr)
         sys.exit(1)
-    except (ValueError, KeyError, TypeError, UnicodeError, OSError, tarfile.TarError) as error:
+    except (ValueError, KeyError, TypeError, UnicodeError, OSError, tarfile.TarError, yaml.YAMLError) as error:
         print(f"platform-plan-source: refused: {type(error).__name__}: {error}", file=sys.stderr)
         sys.exit(1)
-    for path, how in sorted(data.items()):
-        print(f"platform-plan-source: {'from the pull request' if how == 'put' else 'removed by the pull request'}: {path}", file=sys.stderr)
+    for path, sha in sorted(data.items()):
+        print(f"platform-plan-source: from the pull request: {path} (blob {sha[:12]})", file=sys.stderr)
     print(f"platform-plan-source: main's code at {main_sha[:12]}, with the pull request's {data_dir}/ files", file=sys.stderr)
 
 

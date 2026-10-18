@@ -410,8 +410,8 @@ src="$(mktemp -d)"
 tar -C "$src" -xf "$tarball" 2>/dev/null
 [ "$(cat "$src/tofu/customers/main.tf" 2>&1)" = '# MAIN-CODE' ] && pass "the plan unit got main's code" || fail "code: $(cat "$src/tofu/customers/main.tf" 2>&1)"
 [ "$(cat "$src/customers/acme.yaml" 2>&1)" = 'name: acme # PR-ACME' ] && [ "$(cat "$src/customers/zed.yaml" 2>&1)" = 'name: zed # PR-ZED' ] &&
-  pass "the plan unit got the pull request's changed and renamed customer files" || fail "data: $(ls -R "$src" 2>&1)"
-[ ! -e "$src/customers/old.yaml" ] && [ -f "$src/customers/README.md" ] && pass "the renamed file's old name is gone; main's other files stay" ||
+  pass "the plan unit got the pull request's changed and added customer files" || fail "data: $(ls -R "$src" 2>&1)"
+[ -f "$src/customers/old.yaml" ] && [ -f "$src/customers/README.md" ] && pass "main's other files stay" ||
   fail "tree: $(ls -R "$src" 2>&1)"
 [ "$(readlink "$src/CLAUDE.md")" = AGENTS.md ] && pass "main's symlinks come through as symlinks" || fail "symlink: $(ls -l "$src" 2>&1)"
 grep -rqs 'BRANCH-' "$src" && fail "the branch's checkout reached the plan unit" || pass "nothing from the checkout reached the plan unit"
@@ -439,7 +439,13 @@ try_source() { # <expected reason> <scenario>
 }
 try_source "customers/ files and other files (tofu/customers/main.tf)" mixed
 try_source "customers/ files and other files (customers/Acme.yaml)" badname
-try_source "customers/link.yaml at 333333333333 is not a plain file" symlink
+try_source "customers/link.yaml is not a plain file (mode 100644) with the compared content in the pull request (mode '120000')" symlink
+try_source "customers/run.yaml is not a plain file (mode 100644) with the compared content in the pull request (mode '100755')" exec
+try_source "customers/acme.yaml is not a plain file (mode 100644) with the compared content" swapped
+try_source "customers/zed.yaml is renamed; only an added or changed customers/ file plans" rename
+try_source "customers/old.yaml is removed; only an added or changed customers/ file plans" delete
+try_source "a file with an unsafe name 'customers/../x.yaml'" climb
+try_source "customers/acme.yaml is not YAML" badyaml
 touch "$fake/redirect-elsewhere"
 try_source "the tarball redirects to '127.0.0.2:8765'" data
 rm -f "$fake/redirect-elsewhere"
@@ -453,6 +459,16 @@ rm -f /tmp/sdrun.args /tmp/sdrun.tar.customers
 out="$(run_step "$fake/main.yml" push push PLAN_STACKS_MAIN=tofu/customers 2>&1)"; code=$?
 [ "$code" = 0 ] && grep -qx tofu/customers /tmp/sdrun.args && tar -xOf /tmp/sdrun.tar.customers ./tofu/customers/main.tf 2>/dev/null | grep -q BRANCH-CODE &&
   pass "on a push to main it plans the checkout (main's head there)" || fail "push ($code): $out"
+# The gate prints `main-code ...` only for a pull_request_data stack on a
+# pull request: platform-tofu reads that line as which source to build.
+for case in "bootstrap honest" "github honest" "prod-arc-node push" "customers push"; do
+  set -- $case
+  printed="$("$lib/platform-plan-gate" "$1" <<<"$(mint "$2")" 2>/dev/null)"; code=$?
+  [ "$code" = 0 ] && [ -z "$printed" ] && pass "the gate prints no source for $1 on $2" || fail "gate stdout for $1 on $2 ($code): $printed"
+done
+printed="$("$lib/platform-plan-gate" customers <<<"$(mint data)" 2>/dev/null)"
+[ "$printed" = "main-code $(printf 'a%.0s' $(seq 40)) $(printf 'd%.0s' $(seq 40)) customers" ] &&
+  pass "the gate prints main's commit, the pull request's commit and the data directory for customers" || fail "gate stdout: $printed"
 # A policy entry with anything but class and data is refused.
 cp /etc/arcforge/platform/plan-stacks /tmp/plan-stacks.saved
 python3 -I -c 'import json, sys; p = json.load(open(sys.argv[1])); p["customers"]["extra"] = 1; json.dump(p, open(sys.argv[1], "w"))' /etc/arcforge/platform/plan-stacks

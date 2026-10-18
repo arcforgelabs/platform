@@ -181,9 +181,10 @@ passphrase, its state and its plan keys:
 
   | The pull request changes | The plan |
   |---|---|
-  | Only `<dir>/<name>.yaml` files | Main's tarball at the gate's main commit, with those files as they are in the pull request (removed ones taken out) |
+  | Only added or changed `<dir>/<name>.yaml` files | Main's tarball at the commit the gate checked, with those files put in. Each is read by the blob sha from the compare API, must be mode `100644` with that sha in the pull request's tree, hash to that sha, be at most 64 KiB and parse as one YAML mapping. |
   | No `<dir>/<name>.yaml` file | Nothing to plan; the step passes |
   | `<dir>/<name>.yaml` files and any other file | Refused: put the code change in its own pull request |
+  | A renamed or removed data file, a symlink, another mode, or a name with `..` | Refused; a rename or a removal plans on main after its merge |
 
   The data reaches only main's code, which checks it (`tofu/customers`). The
   stack goes in both `PLAN_STACKS` and `PLAN_STACKS_MAIN`, once the gateway
@@ -261,9 +262,12 @@ anything is decrypted. It also checks that the sandbox applies only a saved
 plan with changes, and fails when the plan after the apply is not empty.
 Section 9 plans the `pull_request_data` stack `customers`: a pull request
 that changes only customer files gets main's code with its files and none of
-the branch's code; one that changes no customer file plans nothing; one that
-also changes code, a non-data name, a redirect to another host or a tarball
-with an unsafe path is refused before anything is decrypted.
+the branch's code; one that changes no customer file plans nothing. Refused
+before anything is decrypted: customer files with code or a non-data name, a
+rename, a removal, a symlink, mode 100755, a tree blob that differs from the
+compared one, a `customers/../x.yaml` name, bad YAML, a redirect to another
+host and a tarball with an unsafe path. It also checks that the gate prints
+a source line only for a `pull_request_data` stack on a pull request.
 
 The **Role tests** workflow runs both on every pull request as the required
 check `role-test`.

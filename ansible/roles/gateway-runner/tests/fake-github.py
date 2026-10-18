@@ -12,8 +12,8 @@ makes from fixed data.
 key), and the workflow files that the fake commits hold:
 main.yml (main and the honest pull request) and branch.yml (the branch's edit).
 
-For platform-plan-source it also answers the compare, contents and tarball
-calls: each pull request commit in CHANGED changes the files listed, and
+For platform-plan-source it also answers the compare, git commit, tree,
+blob and tarball calls: each pull request commit in CHANGED changes the files listed, and
 main's tarball (MAIN_TREE) is served from /codeload/, where the tarball API
 redirects. Flag files in <dir> change that: redirect-elsewhere (the
 redirect points to another host) and tarball-unsafe (a member climbs out of
@@ -50,6 +50,7 @@ COMMITS = {  # commit -> the workflow file in it
     "1" * 40: "main.yml",    # one that changes code only
     "2" * 40: "main.yml",    # one that changes a customer file and a bad name
     "3" * 40: "main.yml",    # one whose customer file is a symlink
+    **{c * 40: "main.yml" for c in "456789"},  # more customer-file pull requests (CHANGED)
 }
 MAIN = "a" * 40
 
@@ -62,27 +63,66 @@ MAIN_TREE = {
     "customers/acme.yaml": b"name: acme # MAIN-ACME\n",
     "customers/old.yaml": b"name: old\n",
 }
-# pull request commit -> its changes against main, and the new contents
+# pull request commit -> its changes against main: (file, status, content,
+# tree mode, old name). The compare reply, the commit's tree for customers/
+# and the blobs all come from this.
 CHANGED = {
-    "d" * 40: [
-        {"filename": "customers/acme.yaml", "status": "modified"},
-        {"filename": "customers/zed.yaml", "status": "renamed", "previous_filename": "customers/old.yaml"},
-    ],
-    "f" * 40: [
-        {"filename": "customers/acme.yaml", "status": "modified"},
-        {"filename": "tofu/customers/main.tf", "status": "modified"},
-    ],
-    "1" * 40: [{"filename": "customers/README.md", "status": "modified"}],
-    "2" * 40: [
-        {"filename": "customers/acme.yaml", "status": "modified"},
-        {"filename": "customers/Acme.yaml", "status": "added"},
-    ],
-    "3" * 40: [{"filename": "customers/link.yaml", "status": "added"}],
+    "d" * 40: [("customers/acme.yaml", "modified", b"name: acme # PR-ACME\n", "100644", None),
+               ("customers/zed.yaml", "added", b"name: zed # PR-ZED\n", "100644", None)],
+    "f" * 40: [("customers/acme.yaml", "modified", b"name: acme\n", "100644", None),
+               ("tofu/customers/main.tf", "modified", b"# BRANCH\n", "100644", None)],
+    "1" * 40: [("customers/README.md", "modified", b"more\n", "100644", None)],
+    "2" * 40: [("customers/acme.yaml", "modified", b"name: acme\n", "100644", None),
+               ("customers/Acme.yaml", "added", b"name: x\n", "100644", None)],
+    "3" * 40: [("customers/link.yaml", "added", b"/etc/shadow", "120000", None)],
+    "4" * 40: [("customers/zed.yaml", "renamed", b"name: old\n", "100644", "customers/old.yaml")],
+    "5" * 40: [("customers/old.yaml", "removed", None, None, None)],
+    "6" * 40: [("customers/run.yaml", "added", b"name: run\n", "100755", None)],
+    "7" * 40: [("customers/../x.yaml", "added", b"name: x\n", "100644", None)],
+    "8" * 40: [("customers/acme.yaml", "modified", b"name: [acme\n", "100644", None)],
+    "9" * 40: [("customers/acme.yaml", "modified", b"name: acme # PR-ACME\n", "100644", None)],
 }
-PR_FILES = {
-    "customers/acme.yaml": b"name: acme # PR-ACME\n",
-    "customers/zed.yaml": b"name: zed # PR-ZED\n",
-}
+# Commit 9's tree holds other bytes than the compare names.
+TREE_OVERRIDE = {"9" * 40: {"acme.yaml": b"name: acme # SWAPPED\n"}}
+
+
+def git_sha(kind: str, data: bytes) -> str:
+    return hashlib.sha1(kind.encode() + b" %d\0" % len(data) + data).hexdigest()
+
+
+BLOBS = {}
+for _changes in list(CHANGED.values()) + [[(None, None, b, None, None) for b in o.values()] for o in TREE_OVERRIDE.values()]:
+    for _change in _changes:
+        if _change[2] is not None:
+            BLOBS[git_sha("blob", _change[2])] = _change[2]
+
+
+def compare_files(commit: str) -> list:
+    out = []
+    for name, status, body, _mode, old in CHANGED[commit]:
+        item = {"filename": name, "status": status, "sha": git_sha("blob", body) if body is not None else "0" * 40}
+        if old:
+            item["previous_filename"] = old
+        out.append(item)
+    return out
+
+
+def customers_tree(commit: str) -> list:
+    entries = {}
+    for name, body in MAIN_TREE.items():
+        if name.startswith("customers/") and not isinstance(body, tuple):
+            entries[name.split("/", 1)[1]] = ("100644", body)
+    for name, status, body, mode, old in CHANGED[commit]:
+        if old and old.startswith("customers/"):
+            entries.pop(old.split("/", 1)[1], None)
+        if name.startswith("customers/") and "/" not in name.split("/", 1)[1]:
+            if body is None:
+                entries.pop(name.split("/", 1)[1], None)
+            else:
+                entries[name.split("/", 1)[1]] = (mode, body)
+    for name, body in TREE_OVERRIDE.get(commit, {}).items():
+        entries[name] = ("100644", body)
+    return [{"path": n, "mode": m, "type": "blob", "sha": git_sha("blob", b), "size": len(b)} for n, (m, b) in sorted(entries.items())]
 
 # check run (job) id -> job, as /repos/{repo}/actions/jobs/{id} returns it
 JOBS = {
@@ -115,7 +155,8 @@ def scenario(name: str) -> dict:
         return pr_claims("b" * 40, 1001, 5001)
     if name == "branch":   # the branch's edited workflow, on our runner
         return pr_claims("e" * 40, 1002, 5002)
-    commits = {"data": "d", "mixed": "f", "code": "1", "badname": "2", "symlink": "3"}
+    commits = {"data": "d", "mixed": "f", "code": "1", "badname": "2", "symlink": "3", "rename": "4",
+               "delete": "5", "exec": "6", "climb": "7", "badyaml": "8", "swapped": "9"}
     if name in commits:    # main's workflow on a customer-file pull request
         return pr_claims(commits[name] * 40, 1001, 5001)
     if name == "push":     # main's workflow on a push to main
@@ -252,19 +293,29 @@ def serve(directory: str) -> None:
                 self.end_headers()
                 return None
             if url.path.startswith(f"/repos/{REPO}/compare/{MAIN}..."):
-                files = CHANGED.get(url.path.rsplit("...", 1)[1])
-                if files is None:
+                commit = url.path.rsplit("...", 1)[1]
+                if commit not in CHANGED:
                     return self.reply(404, {"message": "Not Found"})
-                return self.reply(200, {"status": "ahead", "files": files})
-            if url.path.startswith(f"/repos/{REPO}/contents/customers/"):
-                path = urllib.parse.unquote(url.path.split("/contents/", 1)[1])
-                ref = query.get("ref", "")
-                if ref == "3" * 40 and path == "customers/link.yaml":
-                    return self.reply(200, {"type": "symlink", "path": path, "target": "/etc/shadow", "size": 11})
-                body = PR_FILES.get(path) if ref in CHANGED else None
+                return self.reply(200, {"status": "ahead", "files": compare_files(commit)})
+            if url.path.startswith(f"/repos/{REPO}/git/commits/"):
+                commit = parts[-1]
+                if commit not in CHANGED:
+                    return self.reply(404, {"message": "Not Found"})
+                return self.reply(200, {"sha": commit, "tree": {"sha": "7" + commit[1:]}})
+            if url.path.startswith(f"/repos/{REPO}/git/trees/"):
+                tree = parts[-1]
+                if tree.startswith("7") and tree[1] * 39 == tree[1:] and tree[1] * 40 in CHANGED:
+                    return self.reply(200, {"sha": tree, "truncated": False, "tree": [
+                        {"path": "customers", "mode": "040000", "type": "tree", "sha": "6" + tree[1:]},
+                        {"path": "tofu", "mode": "040000", "type": "tree", "sha": "5" * 40}]})
+                if tree.startswith("6") and tree[1] * 40 in CHANGED:
+                    return self.reply(200, {"sha": tree, "truncated": False, "tree": customers_tree(tree[1] * 40)})
+                return self.reply(404, {"message": "Not Found"})
+            if url.path.startswith(f"/repos/{REPO}/git/blobs/"):
+                body = BLOBS.get(parts[-1])
                 if body is None:
                     return self.reply(404, {"message": "Not Found"})
-                return self.reply(200, {"type": "file", "path": path, "size": len(body), "encoding": "base64",
+                return self.reply(200, {"sha": parts[-1], "size": len(body), "encoding": "base64",
                                         "content": base64.encodebytes(body).decode()})
             if url.path == f"/repos/{REPO}/branches/main":
                 return self.reply(200, {"name": "main", "commit": {"sha": MAIN}})
