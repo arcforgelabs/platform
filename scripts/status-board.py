@@ -13,7 +13,9 @@ links. With `--inbox <dir>` (an ArtifactData export of the manager crew
 decisions inbox: `<dir>/items/<id>.json`), the Platform manager's open cards
 show on their steps and in the Needs you box. Every value from an issue or a
 card is escaped, only http and https links get an href, and anything shaped
-like a credential is replaced with `[redacted]`.
+like a credential is replaced with `[redacted]`. Each card, each open step and
+the board header have a Copy context button: it copies a short plain-text brief
+to paste to Claude to start a thread.
 """
 
 from __future__ import annotations
@@ -315,11 +317,45 @@ def short_choice(c: dict, n: int) -> str:
     return " ".join(words[:5]) + "…" if len(words) > 5 else head
 
 
-def card_html(c: dict, step: dict | None = None) -> str:
+def card_context(c: dict, step: dict | None = None) -> str:
+    """Plain-text brief of one inbox card, for the Copy context button."""
+    href = f"{INBOX}#{urllib.parse.quote(c['id'], safe='')}"
+    kind = "Do yourself" if c.get("kind") == "do" else "Decide"
+    lines = [f"{kind}: {c.get('title')}", f"Card: {c['id']} in the decisions inbox ({href})"]
+    if step:
+        lines.append(f"Step: {step['title']} ({step['url']})")
+    if c.get("why"):
+        lines.append(f"Why: {c['why']}")
+    choices = [str(x) for x in (c.get("choices") or [])]
+    if choices:
+        lines.append("Choices: " + "; ".join(ch + (" (recommended)" if n == 0 and len(choices) > 1 else "") for n, ch in enumerate(choices)))
+    if c.get("answer"):
+        lines.append(f"Answer: {c['answer']}")
+    if c.get("blocked"):
+        lines.append("Blocked: " + (c["blocked"] if isinstance(c["blocked"], str) else "waits on something outside the crew"))
+    if c.get("working"):
+        lines.append(f"Now: {c['working']}")
+    if c.get("next"):
+        lines.append(f"Next: {c['next']}")
+    for key, word in (("context", "Context page"), ("link", "Action page")):
+        if safe_href(c.get(key)):
+            lines.append(f"{word}: {c[key]}")
+    lines.append(f"Board: {BOARD}")
+    lines.append("Start a thread in the Platform project to move this card. Read the card and its step first.")
+    return redact("\n".join(str(x) for x in lines))
+
+
+def copy_button(text: str, label: str = "Copy context") -> str:
+    return (f'<button type="button" class="go cc" data-copy="{esc(text)}" '
+            'data-msg="Context copied. Paste it to Claude to start a thread." '
+            f'title="Copies a short plain-text brief to paste to Claude">{esc(label)}</button>')
+
+
+def card_html(c: dict, step: dict | None = None, tag: bool = True) -> str:
     href = f"{INBOX}#{urllib.parse.quote(c['id'], safe='')}"
     kind = "Do yourself" if c.get("kind") == "do" else "Decide"
     parts = [f'<div class="qh"><span class="qk">{kind}</span>'
-             + (f'{link("#step-" + str(step["number"]), short_name(step), "qs", False, "Go to this step on the page")}' if step else "")
+             + (f'{link("#step-" + str(step["number"]), short_name(step), "qs", False, "Go to this step on the page")}' if step and tag else "")
              + "</div>",
              f'<a class="qt" href="{esc(href)}" target="_blank" rel="noopener" title="Open this card in the decisions inbox">{esc(c.get("title"))}</a>']
     if c.get("why"):
@@ -346,14 +382,17 @@ def card_html(c: dict, step: dict | None = None) -> str:
     if c.get("kind") == "do" and c.get("command"):
         parts.append(f'<div class="cmd"><pre><code>{esc(c["command"])}</code></pre>'
                      f'<button type="button" class="go" data-copy="{esc(c["command"])}" data-msg="Command copied.">Copy</button></div>')
-    more = []
+    more = [copy_button(card_context(c, step))]
     if safe_href(c.get("context")):
         more.append(link(c["context"], "Why this matters ↗", "ctx"))
     if safe_href(c.get("link")):
         more.append(link(c["link"], "Open page ↗", "ctx"))
-    if more:
-        parts.append(f'<div class="qlinks">{"".join(more)}</div>')
+    parts.append(f'<div class="qlinks">{"".join(more)}</div>')
     return f'<li class="qc" data-card="{esc(c["id"])}">{"".join(parts)}</li>'
+
+
+def untag(fragment: str) -> str:
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", fragment))).strip()
 
 
 def ref_list(nums: list[int], items: dict[int, dict], prs: dict[int, dict], external: list[tuple[str, str]]) -> tuple[str, str]:
@@ -425,6 +464,7 @@ def render(items: list[dict], now: dt.datetime, prs: dict[int, dict] | None = No
     counts = {k: sum(1 for i in steps if state(i) == k) for k, _, _ in STATES}
     total = len(steps) or 1
     fcount = {"all": len(steps), "you": 0, "blocked": 0, "progress": 0}
+    board_lines: dict[str, list[str]] = {name: [] for name, _ in TRACKS}
 
     def step_ref(n: int) -> str:
         return link(f"#step-{n}", short_name(by_no[n]), "", False, by_no[n]["title"])
@@ -476,7 +516,7 @@ def render(items: list[dict], now: dt.datetime, prs: dict[int, dict] | None = No
             if open_blocks and s != "done":
                 top.append('<p class="blocks">Blocks: ' + ", ".join(step_ref(b) for b in open_blocks) + "</p>")
             if open_cards:
-                top.append('<ul class="cards">' + "".join(card_html(c) for c in open_cards) + "</ul>")
+                top.append('<ul class="cards">' + "".join(card_html(c, i, False) for c in open_cards) + "</ul>")
 
             # Who moves next.
             if s == "done":
@@ -525,6 +565,32 @@ def render(items: list[dict], now: dt.datetime, prs: dict[int, dict] | None = No
                     step_ref(w) + (" (done)" if by_no[w]["state"] == "CLOSED" else "") for w in all_waits) + "</p></div>")
             if design:
                 facts.append('<div class="fact"><h4>Design and context</h4><p>' + " · ".join(link(u, t) for t, u in design) + "</p></div>")
+            word = next(w for k, w, _ in STATES if k == s)
+            ctx = [f"Step: {i['title']} ({name})", f"State: {word}", f"Issue: {i['url']}"]
+            if what:
+                ctx.append("Why: " + first_sentences(readable(what), 300))
+            if gate:
+                ctx.append("Gate: " + plain(gate))
+            ctx.append("Next: " + untag(nxt_line))
+            if open_waits:
+                ctx.append("Blocked by: " + ", ".join(f"{by_no[w]['title']} ({by_no[w]['url']})" for w in open_waits))
+            if open_blocks:
+                ctx.append("Blocks: " + ", ".join(by_no[b]["title"] for b in open_blocks))
+            if comments and text:
+                ctx.append(f"Latest update ({when(last.get('createdAt'))}): {text} {last.get('url') or ''}".rstrip())
+            for c in open_cards:
+                ctx.append(f"Open card: {c.get('title')} ({INBOX}#{urllib.parse.quote(c['id'], safe='')})")
+            if design:
+                ctx.append("Design: " + "; ".join(f"{t} ({u})" for t, u in design))
+            ctx.append(f"Board: {BOARD}")
+            ctx.append("Start a thread in the Platform project to work on this step. Read the issue and all its comments first.")
+            step_ctx = redact("\n".join(ctx))
+            if s != "done":
+                board_lines[name].append(f"- {short_name(i)} {label}: {word}"
+                                         + (", needs Samuel" if "you" in ftags else "")
+                                         + (", blocked by " + ", ".join(short_name(by_no[w]) for w in open_waits) if open_waits else "")
+                                         + f" ({i['url']})")
+
             if s != "done" and not mine:
                 facts.append(f'<div class="fact"><button type="button" class="go" data-copy="{esc(prompt(i))}" '
                              'data-msg="Prompt copied. Paste it into a new Claude Code session." '
@@ -534,7 +600,7 @@ def render(items: list[dict], now: dt.datetime, prs: dict[int, dict] | None = No
                 f'<li class="step s-{s}" id="step-{i["number"]}" data-f="{" ".join(ftags)}">'
                 f'<span class="n">{n if n != 999 else "·"}</span>'
                 f'<div class="what">{link(i["url"], label, "t", title="Open issue #%d on GitHub" % i["number"])}{"".join(top)}</div>'
-                f'<div class="st">{chip(s)}{flags}<span class="upd">#{i["number"]} · {when(i["updatedAt"])}</span></div>'
+                f'<div class="st">{chip(s)}{flags}<span class="upd">#{i["number"]} · {when(i["updatedAt"])}</span>{copy_button(step_ctx) if s != "done" else ""}</div>'
                 f'<details class="more"><summary>Details</summary><div class="facts">{"".join(facts)}</div></details></li>'
             )
         segs = "".join(f'<i class="seg s-{state(i)}" title="{esc(i["title"])}"></i>' for i in ts)
@@ -579,8 +645,23 @@ def render(items: list[dict], now: dt.datetime, prs: dict[int, dict] | None = No
         for k, word in (("all", "All"), ("you", "Needs you"), ("blocked", "Blocked"), ("progress", "In progress"))
     )
     stamp = now.astimezone(ACDT).strftime("%-d %B %Y, %H:%M ACDT")
+    brief = [f"Platform Build board, snapshot {stamp}: {BOARD}",
+             "Steps: " + ", ".join(f"{counts[k]} {w.lower()}" for k, w, _ in STATES),
+             f"Needs Samuel ({needs_n}), answer in the decisions inbox ({INBOX}):"]
+    if cards is not None:
+        brief += [f"- {c.get('title')} ({c['id']})" for c in cards if waits_on_samuel(c)] or ["- nothing"]
+    else:
+        brief += [f"- {i['title']} ({i['url']})" for i in lst] or ["- nothing"]
+    for name, _ in TRACKS:
+        brief.append(f"{name}, open steps:")
+        brief += board_lines[name] or ["- none"]
+    if alerts:
+        brief.append("Open break-glass or drift: " + ", ".join(f"#{i['number']} {i['title']}" for i in alerts))
+    brief.append(f"Repo: https://github.com/{REPO}. Read VISION.md, README.md and docs/tracking.md first.")
+    brief.append("Start a thread in the Platform project. Tell me what to work on from this board.")
+    board_copy = copy_button(redact("\n".join(brief)), "Copy board context")
     return TEMPLATE.format(
-        stamp=stamp, repo=REPO, stat=stat, inbox=INBOX, needs_n=needs_n,
+        stamp=stamp, repo=REPO, board_copy=board_copy, stat=stat, inbox=INBOX, needs_n=needs_n,
         needs=needs, filters=filters,
         alerts=mini(alerts, "No open break-glass or drift issue."),
         deploys=mini(deploys, "No deploy recorded yet. Every live change gets a Deploy record issue until the gateway runner exists."),
@@ -716,6 +797,11 @@ h1{{margin:6px 0 0;color:var(--strong);font-size:clamp(1.8rem,4vw,2.6rem);letter
 .cmd pre{{margin:0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--ground);overflow-x:auto;max-width:100%}}
 .cmd code{{border:0;padding:0;background:none;white-space:pre;overflow-wrap:normal;color:var(--strong)}}
 .cmd .go{{align-self:flex-start}}
+/* Copy context: a quiet button that copies a plain-text brief to paste to Claude. */
+.go.cc{{font:500 12px/1 var(--body);padding:6px 10px;color:var(--text)}}
+.go.cc::before{{content:"⧉";color:var(--accent)}}
+.asof .go.cc{{margin-top:8px}}
+.qlinks{{align-items:center}}
 /* Step details: open in place. */
 .more{{grid-column:2;min-width:0}}
 .more summary{{cursor:pointer;display:inline-flex;align-items:center;gap:6px;font:500 12px/1 var(--mono);color:var(--muted);padding:6px 0;list-style:none}}
@@ -747,7 +833,7 @@ footer{{font-size:13px;color:var(--muted);border-top:1px solid var(--line);paddi
 <div class="shell">
 <header>
   <div><span class="eyebrow">Arc Forge · build-out</span><h1>Platform Build</h1></div>
-  <div class="asof">Snapshot of <b>{repo}</b> issues<br>{stamp}</div>
+  <div class="asof">Snapshot of <b>{repo}</b> issues<br>{stamp}<br>{board_copy}</div>
 </header>
 <div class="summary" aria-label="All steps by state">{stat}</div>
 <div class="copied" id="copied" role="status" aria-live="polite" hidden></div>
