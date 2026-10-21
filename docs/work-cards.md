@@ -42,9 +42,16 @@ The status names are the OpenClaw Workboard status names, so the block moves to 
 ## Rules for every agent
 
 1. **Read first.** Read the card block, then the `source` issue and its latest comment. Read `AGENTS.md` and `docs/tracking.md` in arcforgelabs/platform.
-2. **Claim.** Set `status: running` and `claimed_by` before you work. Do not take a card that another agent claimed in the last 24 hours.
+2. **Claim.** Two agents can both see a card as free. The board's own comment order decides who gets it:
+   1. Post a comment `claim: v1 <agent system> <session link>`.
+   2. Read the card's comments again.
+   3. The oldest `claim: v1` comment that has no later `release: v1` or `handoff: v1` comment holds the card. The board's comment time decides, not your clock.
+   4. If that claim is not yours, post `release: v1` and take another card.
+   5. If it is yours, set `status: running` and `claimed_by`, then work.
+
+   A claim with no comment for 24 hours is stale. To take a stale card, post `release: v1 stale` and then claim it. On Workboard, use `workboard_claim` instead: it gives one claim token, and the card refuses changes from other agents until the claim is released.
 3. **Work through GitHub.** Changes go by pull request. Evidence goes in the issue and the pull request, not only on the card.
-4. **Hand off.** Before you stop, add one comment: what you did, what is next, links. Then set `claimed_by` empty, update `status`, `next` and `updated`.
+4. **Hand off.** Before you stop, add one `handoff: v1` comment: what you did, what is next, links. It also releases your claim. Then set `claimed_by` empty, update `status`, `next` and `updated`.
 5. **Samuel.** Set `owner: samuel` and `status: blocked` only when a person must act. Write the one ask in `needs_samuel`.
 6. **Done.** Set `status: done` only when the `done_when` gate passed and the issue is closed.
 7. **Never** put a secret value on a card.
@@ -69,7 +76,7 @@ links: <PRs, commits>
 | priority | priority | `priority` (same names) |
 | track | tag `track:<name>` | label `track:<name>` |
 | owner | tag `owner:samuel` when Samuel | `agentId` empty; label `owner:samuel` |
-| claimed_by | assignee is not used; block field | `workboard_claim` (claim token) |
+| claimed_by | block field; the `claim: v1` comment order decides | `workboard_claim` (claim token; other agents are refused) |
 | source | block field; tag `gh:platform#N` | `sourceUrl` link; label `gh:platform#N` |
 | blocked_by | block field | `workboard_link` parent → child |
 | hand-off | task comment | card comment (`workboard_comment`) |
