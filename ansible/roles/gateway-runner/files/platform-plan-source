@@ -1,0 +1,327 @@
+#!/usr/bin/python3 -I
+"""Build the source of a "pull_request_data" plan as a tar file. Root only.
+
+    platform-plan-source <main commit> <pull request commit> <data dir> <out file>
+
+platform-tofu runs this after platform-plan-gate allowed the plan and named
+the two commits and the stack's data directory. The plan then runs main's
+code with the pull request's data files, never the pull request's code: the
+stack's state holds a secret, so its passphrase may only meet code that is
+on main (platform-plan-gate, class "pull_request_data").
+
+1. GitHub's compare API lists the files that the pull request changes
+   (main...pull request commit). A name that is not a plain relative path
+   (.., an empty part, odd characters) is refused. A data file is
+   <data dir>/<name>.yaml, with a lowercase name.
+   - No data file changed: exit 3. There is nothing for this stack to plan.
+   - A data file and any other file changed: refused (exit 1). Split the
+     pull request: the code plans on main after its merge.
+   - A data file renamed, removed or with a new mode: refused. That plans on
+     main after its merge.
+2. Each data file is read by the blob sha that the compare API gave, never
+   by a ref. In the pull request's tree it must be mode 100644 with that
+   same sha; its bytes must hash to that sha, be at most 64 KiB, parse as
+   YAML with no anchor or alias, and pass the data directory's schema
+   (SCHEMAS: every key and every value checked against a strict pattern).
+3. The tar is main's tarball at <main commit>, the commit the gate checked:
+   the redirect must name this repo and that commit, and the tarball's top
+   directory must be <owner>-<repo>-<commit, 7 characters>. The data files
+   are put in place of main's.
+
+Nothing here reads the runner's checkout, and nothing is written but the out
+file: the tar goes from GitHub's stream to it in memory, member by member.
+The sandbox unpacks it as its dynamic user. The App token is contents:read
+for this repo only, and is never sent to a host other than GitHub's API.
+"""
+import base64
+import hashlib
+import io
+import json
+import os
+import re
+import sys
+import tarfile
+import urllib.error
+import urllib.parse
+import urllib.request
+
+import importlib.machinery
+import importlib.util
+
+LIBEXEC = "/usr/local/libexec/platform-runner"
+_loader = importlib.machinery.SourceFileLoader("platform_github_token", f"{LIBEXEC}/platform-github-token")
+_spec = importlib.util.spec_from_loader(_loader.name, _loader)
+token_tool = importlib.util.module_from_spec(_spec)
+_loader.exec_module(token_tool)
+
+import yaml  # noqa: E402  python3-yaml, from the role
+
+CONFIG = "/etc/arcforge/platform/runner.json"
+# The tarball API redirects here. The redirect URL carries its own short
+# token, so the App token is not sent.
+CODELOAD = "https://codeload.github.com/"
+SHA = re.compile(r"[0-9a-f]{40}")
+DATA_DIR = re.compile(r"[a-z][a-z0-9-]*")
+MAX_FILES = 300  # the compare API lists at most 300 files
+MAX_DATA = 64 * 1024  # one data file
+MAX_TAR = 64 * 1024 * 1024  # main's whole tree, unpacked
+
+
+class Refused(Exception):
+    pass
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def data_file(path: str, data_dir: str) -> bool:
+    return re.fullmatch(rf"{re.escape(data_dir)}/[a-z][a-z0-9-]*\.yaml", path) is not None
+
+
+def safe_path(path: str) -> bool:
+    parts = path.split("/")
+    return (
+        re.fullmatch(r"[A-Za-z0-9._/-]+", path) is not None
+        and not path.startswith("/")
+        and all(p not in ("", ".", "..") for p in parts)
+    )
+
+
+def changes(repo: str, token: str, main_sha: str, pr_sha: str, data_dir: str) -> dict:
+    """{data file: its blob sha} for the pull request's changes."""
+    result = token_tool.github("GET", f"/repos/{repo}/compare/{main_sha}...{pr_sha}?per_page=1", token)
+    files = result.get("files")
+    if not isinstance(files, list):
+        raise Refused("the compare API gave no file list")
+    if len(files) >= MAX_FILES:
+        raise Refused(f"the pull request changes {MAX_FILES} or more files; the compare API may not list them all")
+    data, other = {}, []
+    for item in files:
+        names = [str(item.get("filename", ""))]
+        if item.get("previous_filename"):
+            names.append(str(item["previous_filename"]))
+        for path in names:
+            if not safe_path(path):
+                raise Refused(f"the pull request changes a file with an unsafe name {path!r}")
+        if not all(data_file(path, data_dir) for path in names):
+            other.extend(path for path in names if not data_file(path, data_dir))
+            continue
+        name, status = names[0], item.get("status")
+        if status not in ("added", "modified"):
+            # A rename, a delete or a mode change of a data file is planned on
+            # main, after its merge.
+            raise Refused(f"{name} is {status}; only an added or changed {data_dir}/ file plans from a pull request")
+        if not SHA.fullmatch(str(item.get("sha", ""))):
+            raise Refused(f"{name}: the compare API gave no blob")
+        data[name] = item["sha"]
+    if data and other:
+        shown = ", ".join(sorted(set(other))[:5]) + (" and more" if len(set(other)) > 5 else "")
+        raise Refused(
+            f"the pull request changes {data_dir}/ files and other files ({shown}). This stack plans main's code "
+            f"with the pull request's {data_dir}/ files only: put the code change in its own pull request"
+        )
+    return data
+
+
+def tree_entries(repo: str, token: str, pr_sha: str, data_dir: str) -> dict:
+    """{file name: tree entry} of <data dir> in the pull request commit."""
+    commit = token_tool.github("GET", f"/repos/{repo}/git/commits/{pr_sha}", token)
+    root = str(commit.get("tree", {}).get("sha", ""))
+    if commit.get("sha") != pr_sha or not SHA.fullmatch(root):
+        raise Refused(f"cannot read the tree of {pr_sha[:12]}")
+    top = token_tool.github("GET", f"/repos/{repo}/git/trees/{root}", token)
+    found = [e for e in top.get("tree", []) if e.get("path") == data_dir]
+    if len(found) != 1 or found[0].get("type") != "tree" or found[0].get("mode") != "040000":
+        raise Refused(f"{data_dir} is not a directory in {pr_sha[:12]}")
+    sub = token_tool.github("GET", f"/repos/{repo}/git/trees/{found[0]['sha']}", token)
+    if sub.get("truncated"):
+        raise Refused(f"the tree of {data_dir} is truncated")
+    return {str(e.get("path")): e for e in sub.get("tree", [])}
+
+
+def content(repo: str, token: str, path: str, sha: str, entry: dict | None) -> bytes:
+    """The data file's blob, by the sha the compare API gave, checked against
+    the pull request's tree and its own git hash, and parsed as YAML."""
+    if entry is None or entry.get("type") != "blob" or entry.get("mode") != "100644" or entry.get("sha") != sha:
+        mode = None if entry is None else entry.get("mode")
+        raise Refused(f"{path} is not a plain file (mode 100644) with the compared content in the pull request (mode {mode!r})")
+    if not isinstance(entry.get("size"), int) or entry["size"] > MAX_DATA:
+        raise Refused(f"{path} is larger than {MAX_DATA} bytes")
+    result = token_tool.github("GET", f"/repos/{repo}/git/blobs/{sha}", token)
+    if result.get("encoding") != "base64":
+        raise Refused(f"{path}: the blob is not base64")
+    data = base64.b64decode(result.get("content", ""), validate=False)
+    if len(data) != entry["size"] or hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest() != sha:
+        raise Refused(f"{path}: the blob does not match its sha")
+    try:
+        text = data.decode("utf-8", "strict")
+        for event in yaml.parse(text, Loader=yaml.SafeLoader):
+            if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None) is not None:
+                raise Refused(f"{path} uses a YAML anchor or alias")
+        doc = yaml.safe_load(text)
+    except (UnicodeError, yaml.YAMLError) as error:
+        raise Refused(f"{path} is not YAML: {type(error).__name__}") from None
+    SCHEMAS[path.split("/", 1)[0]](path, doc)
+    return data
+
+
+# The schema of each data directory. The data meets main's code with the
+# stack's passphrase and plan keys, so every value is checked here, before
+# the sandbox, against a strict pattern. A new data directory needs its own
+# schema here first. What main's code may then do with the data is in the
+# role README (Which job may plan which stack).
+EMAIL = re.compile(r"[a-z0-9._%+-]{1,64}@[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63}){1,8}")
+DOMAIN = re.compile(r"[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63}){1,8}")
+
+
+def check_customer(path: str, doc) -> None:
+    """customers/<name>.yaml (tofu/customers, customers/README.md)."""
+    def need(ok: bool, what: str) -> None:
+        if not ok:
+            raise Refused(f"{path}: {what}")
+
+    def text(value, pattern) -> bool:
+        return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+    need(isinstance(doc, dict), "must hold one YAML mapping")
+    need(set(doc) == {"name", "login", "staff", "support_email", "agent_name"},
+         "the keys must be name, login, staff, support_email and agent_name, and nothing else")
+    stem = path.rsplit("/", 1)[1].removesuffix(".yaml")
+    need(text(doc["name"], re.compile(r"[a-z][a-z0-9]{1,20}")) and doc["name"] == stem,
+         "name must be the file name: lower-case letters and digits, 2 to 21, starting with a letter")
+    need(doc["login"] == "email_code", "login must be email_code")
+    staff = doc["staff"]
+    need(isinstance(staff, dict) and len(staff) == 1 and set(staff) <= {"email_domain", "emails"},
+         "staff must hold exactly one of email_domain or emails")
+    if "email_domain" in staff:
+        need(text(staff["email_domain"], DOMAIN) and len(staff["email_domain"]) <= 253, "staff.email_domain is not a domain")
+    else:
+        emails = staff["emails"]
+        need(isinstance(emails, list) and 1 <= len(emails) <= 200 and all(text(e, EMAIL) for e in emails),
+             "staff.emails must be 1 to 200 lower-case email addresses")
+    need(text(doc["support_email"], EMAIL), "support_email is not a lower-case email address")
+    need(text(doc["agent_name"], re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._'-]{0,39}")),
+         "agent_name must be 1 to 40 letters, digits, spaces or . _ ' -")
+
+
+SCHEMAS = {"customers": check_customer}
+
+
+def tarball(repo: str, token: str, main_sha: str):
+    """main's tarball as a stream. The API answers with a redirect to
+    CODELOAD, which is followed without the App token."""
+    opener = urllib.request.build_opener(NoRedirect)
+    request = urllib.request.Request(
+        f"{token_tool.API}/repos/{repo}/tarball/{main_sha}",
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "arcforge-platform-runner",
+        },
+    )
+    try:
+        opener.open(request, timeout=30)
+        raise Refused("the tarball API did not redirect")
+    except urllib.error.HTTPError as error:
+        if error.code not in (301, 302, 307):
+            raise
+        location = error.headers.get("Location", "")
+    if not location.startswith(CODELOAD):
+        raise Refused(f"the tarball redirects to {urllib.parse.urlsplit(location).netloc!r}, not {CODELOAD}")
+    # The redirect must name this repo and main's commit itself.
+    path = location[len(CODELOAD):].split("?", 1)[0]
+    if path != f"{repo}/legacy.tar.gz/{main_sha}":
+        raise Refused(f"the tarball redirect is for {path!r}, not {repo} at {main_sha[:12]}")
+    return opener.open(urllib.request.Request(location, headers={"User-Agent": "arcforge-platform-runner"}), timeout=120)
+
+
+def clean(name: str, top: str) -> str:
+    """A member's path without the tarball's top directory, or "" for it."""
+    if name.rstrip("/") == top:
+        return ""
+    if not name.startswith(top + "/"):
+        raise Refused(f"the tarball has {name!r} outside its top directory")
+    path = name[len(top) + 1:].rstrip("/")
+    parts = path.split("/")
+    if path.startswith("/") or any(p in ("", ".", "..") for p in parts):
+        raise Refused(f"the tarball has an unsafe path {name!r}")
+    return path
+
+
+def compose(stream, out, data: dict, put: dict, want_top: str) -> None:
+    """main's tree, without the changed data files, then the new ones.
+    want_top is the top directory GitHub gives main's tarball:
+    <owner>-<repo>-<main commit, 7 characters>."""
+    total = 0
+    top = None
+    with tarfile.open(fileobj=stream, mode="r|gz") as source, tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as tar:
+        for member in source:
+            if top is None:
+                top = member.name.rstrip("/").split("/", 1)[0]
+                if top != want_top:
+                    raise Refused(f"the tarball's top directory is {top!r}, not {want_top!r}")
+            path = clean(member.name, top)
+            if not path or path in data:
+                continue
+            info = tarfile.TarInfo(f"./{path}")
+            info.mtime = member.mtime
+            if member.isdir():
+                info.type, info.mode = tarfile.DIRTYPE, 0o755
+                tar.addfile(info)
+            elif member.issym():
+                info.type, info.mode, info.linkname = tarfile.SYMTYPE, 0o777, member.linkname
+                tar.addfile(info)
+            elif member.isreg():
+                total += member.size
+                if total > MAX_TAR:
+                    raise Refused(f"main's tree is larger than {MAX_TAR} bytes")
+                info.size, info.mode = member.size, 0o755 if member.mode & 0o100 else 0o644
+                tar.addfile(info, source.extractfile(member))
+            else:
+                raise Refused(f"the tarball has {path!r}, which is not a file, a directory or a symlink")
+        if top is None:
+            raise Refused("the tarball is empty")
+        for path, body in sorted(put.items()):
+            info = tarfile.TarInfo(f"./{path}")
+            info.size, info.mode = len(body), 0o644
+            tar.addfile(info, io.BytesIO(body))
+
+
+def main() -> None:
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    args = sys.argv[1:]
+    if len(args) != 4 or not SHA.fullmatch(args[0]) or not SHA.fullmatch(args[1]) or not DATA_DIR.fullmatch(args[2]):
+        raise SystemExit(__doc__)
+    main_sha, pr_sha, data_dir, out_path = args
+    try:
+        with open(CONFIG) as f:
+            repo = json.load(f)["repo"]
+        if data_dir not in SCHEMAS:
+            raise Refused(f"{data_dir}/ has no schema in platform-plan-source")
+        token = token_tool.installation_token({"contents": "read"})
+        data = changes(repo, token, main_sha, pr_sha, data_dir)
+        if not data:
+            print(f"platform-plan-source: the pull request changes no {data_dir}/ file; nothing to plan", file=sys.stderr)
+            sys.exit(3)
+        entries = tree_entries(repo, token, pr_sha, data_dir)
+        put = {path: content(repo, token, path, sha, entries.get(path.rsplit("/", 1)[1])) for path, sha in data.items()}
+        fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "wb") as out, tarball(repo, token, main_sha) as stream:
+            compose(stream, out, data, put, f"{repo.replace('/', '-')}-{main_sha[:7]}")
+    except Refused as reason:
+        print(f"platform-plan-source: refused: {reason}", file=sys.stderr)
+        sys.exit(1)
+    except (ValueError, KeyError, TypeError, UnicodeError, OSError, tarfile.TarError, yaml.YAMLError) as error:
+        print(f"platform-plan-source: refused: {type(error).__name__}: {error}", file=sys.stderr)
+        sys.exit(1)
+    for path, sha in sorted(data.items()):
+        print(f"platform-plan-source: from the pull request: {path} (blob {sha[:12]})", file=sys.stderr)
+    print(f"platform-plan-source: main's code at {main_sha[:12]}, with the pull request's {data_dir}/ files", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

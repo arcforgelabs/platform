@@ -47,8 +47,13 @@ platform_ip_deny:
 #   so only reviewed code gets its passphrase and keys. Every stack whose
 #   state or plan keys hold a secret (a join key, a password, a private key,
 #   a provider key that can read more than its own state) is main.
+# - {class: pull_request_data, data: <dir>}: main for its code. A pull
+#   request that changes only <dir>/*.yaml files plans main's code with those
+#   files (platform-plan-source); one that changes nothing there plans
+#   nothing; one that changes them and other files is refused.
 # Keep .github/workflows/plan.yml's PLAN_STACKS (pull_request) and
-# PLAN_STACKS_MAIN (main) in step with this.
+# PLAN_STACKS_MAIN (main) in step with this. A pull_request_data stack goes
+# in both.
 platform_plan_stacks:
   # Bucket names and settings. Plan keys: its own state bucket, read only,
   # and no Cloudflare key (PLAN_REFRESH=false; tofu/bootstrap/README.md).
@@ -58,6 +63,11 @@ platform_plan_stacks:
   github: pull_request
   # Arc's worker host (#94): its state holds a tailnet join key.
   prod-arc-node: main
+  # Customer Gateways (#117): its state holds tailnet join keys, tunnel
+  # tokens and R2 keys. A pull request adds or changes customers/<name>.yaml.
+  customers:
+    class: pull_request_data
+    data: customers
 
 # The stacks the runner applies on each push to main (platform-tofu
 # apply-merged, platform#18). platform-plan-gate --apply refuses any other
