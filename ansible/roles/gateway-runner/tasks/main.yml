@@ -10,10 +10,11 @@
   ansible.builtin.include_tasks: user.yml
 
 # unzip unpacks tflint; libpcsclite1 is the one library age-plugin-yubikey
-# needs, even to encrypt.
+# needs, even to encrypt; platform-plan-source parses data files with
+# python3-yaml.
 - name: Install the packages the tools need
   ansible.builtin.apt:
-    name: [unzip, libpcsclite1]
+    name: [unzip, libpcsclite1, python3-yaml]
     state: present
 
 # Root-owned all the way down: platform-tofu runs these tools as root and

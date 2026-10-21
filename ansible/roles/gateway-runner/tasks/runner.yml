@@ -87,6 +87,7 @@
     - {src: platform-runner-prepare, dest: "{{ platform_libexec_dir }}/platform-runner-prepare", mode: "0700"}
     - {src: platform-github-token, dest: "{{ platform_libexec_dir }}/platform-github-token", mode: "0700"}
     - {src: platform-plan-gate, dest: "{{ platform_libexec_dir }}/platform-plan-gate", mode: "0700"}
+    - {src: platform-plan-source, dest: "{{ platform_libexec_dir }}/platform-plan-source", mode: "0700"}
     - {src: platform-tofu-sandbox, dest: "{{ platform_libexec_dir }}/platform-tofu-sandbox", mode: "0755"}
     - {src: platform-tofu, dest: /usr/local/sbin/platform-tofu, mode: "0755"}
 

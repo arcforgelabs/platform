@@ -13,7 +13,7 @@ platform#18). A later step adds the drift jobs.
 | Every tool in `versions.yaml` `tools`, each checked against its SHA-256 before use | `/opt/platform-tools/<tool>-<version>/`, linked from `/opt/platform-tools/bin/` | root, `0755`, closed to others |
 | The Actions runner from `versions.yaml` `runner` | `/opt/platform-runner/actions-runner-<version>/` | root |
 | `platform-runner.service` | `/etc/systemd/system/` | root |
-| `platform-runner-prepare`, `platform-github-token`, `platform-plan-gate`, `platform-tofu-sandbox` | `/usr/local/libexec/platform-runner/` | root |
+| `platform-runner-prepare`, `platform-github-token`, `platform-plan-gate`, `platform-plan-source`, `platform-tofu-sandbox` | `/usr/local/libexec/platform-runner/` | root |
 | `platform-tofu` | `/usr/local/sbin/` | root |
 | Sudo rule: `platform-runner` may run `platform-tofu plan tofu/*` and `platform-tofu apply-merged tofu/*`, and nothing else | `/etc/sudoers.d/platform-runner` | root |
 | One encrypted state passphrase per stack, from `secrets/tofu-state/<stack>.sops.yaml` | `/etc/arcforge/platform/tofu-state/` (`0700`) | root |
@@ -173,6 +173,43 @@ passphrase, its state and its plan keys:
   and `xforge-b2` (the restic data key's secret).
   `plan.yml` plans these stacks on each push to main (`PLAN_STACKS_MAIN`),
   never for a pull request (`PLAN_STACKS`).
+- `{class: pull_request_data, data: <dir>}`: `main` for its code, but a pull
+  request can still see a plan of its data. Today: `customers` (#117), whose
+  state holds each customer's tailnet join key, tunnel token and R2 key. On
+  main it plans the checkout. For a pull request, the gate prints
+  `main-code <main commit> <pull request commit> <dir>`, and
+  `platform-plan-source` builds the source as root from GitHub, never from
+  the checkout:
+
+  | The pull request changes | The plan |
+  |---|---|
+  | Only added or changed `<dir>/<name>.yaml` files | Main's tarball at the commit the gate checked, with those files put in. Each is read by the blob sha from the compare API, must be mode `100644` with that sha in the pull request's tree, hash to that sha, be at most 64 KiB and parse as one YAML mapping. |
+  | No `<dir>/<name>.yaml` file | Nothing to plan; the step passes |
+  | `<dir>/<name>.yaml` files and any other file | Refused: put the code change in its own pull request |
+  | A renamed or removed data file, a symlink, another mode, or a name with `..` | Refused; a rename or a removal plans on main after its merge |
+
+  `platform-plan-source` also checks each data file against its directory's
+  schema (`SCHEMAS`): only the known keys, each value against a strict
+  pattern, and no YAML anchors or aliases. A new data directory needs a
+  schema there first. The data still meets the stack's passphrase and plan
+  keys, so main's code for such a stack must use it only as plain values in
+  resource arguments: never as a path (`file()`, `templatefile()`,
+  `fileset()`), a URL, a provider setting, a module source, an `http` or
+  `external` data source, a provisioner or `local-exec` command. Outputs may
+  carry only values the schema limits to names, such as `name`.
+  A reviewer of a change to that code checks this.
+
+  For every other allowed plan the gate prints `checkout`. `platform-tofu`
+  accepts only `checkout` or `main-code ...`, so any other line plans
+  nothing. One pull request job can plan a `pull_request` stack with the
+  pull request's own code and then this stack; each plan runs in its own
+  throwaway unit, which systemd ends with all its processes before the next
+  passphrase is decrypted.
+
+  The data reaches only main's code, which checks it (`tofu/customers`). The
+  stack goes in both `PLAN_STACKS` and `PLAN_STACKS_MAIN`, once the gateway
+  has its state key and plan keys (#117); until then a listed stack would
+  fail every plan.
 
 A stack that is not listed is never planned from the runner. A pull request
 that changes `plan.yml` fails `plan` until it merges.
@@ -189,7 +226,8 @@ workflow commands.
 
 The gate's GitHub calls use an App token with `contents: read` and
 `actions: read` on this repo only, minted for each plan and never given to
-the job.
+the job. `platform-plan-source` mints its own, `contents: read` only, and
+follows the tarball redirect to `codeload.github.com` without it.
 
 ## Credentials it reads
 
@@ -244,6 +282,17 @@ request's token, a manual run, the plan job's token, an old commit on main,
 an unlisted stack and a branch's workflow, which must all be refused before
 anything is decrypted. It also checks that the sandbox applies only a saved
 plan with changes, and fails when the plan after the apply is not empty.
+Section 9 plans the `pull_request_data` stack `customers`: a pull request
+that changes only customer files gets main's code with its files and none of
+the branch's code; one that changes no customer file plans nothing. Refused
+before anything is decrypted: customer files with code or a non-data name, a
+rename, a removal, a symlink, mode 100755, a tree blob that differs from the
+compared one, a `customers/../x.yaml` name, bad YAML, an extra key, a bad email, a name
+that is not the file name, a YAML anchor, a redirect to another host or
+another commit, and a tarball with an unsafe path. It also checks that the
+gate prints `main-code` only for a `pull_request_data` stack on a pull
+request and `checkout` otherwise, and that any other gate line plans
+nothing.
 
 The **Role tests** workflow runs both on every pull request as the required
 check `role-test`.
