@@ -113,8 +113,9 @@ echo 'localhost 172.105.161.15/32' >/etc/arcforge/platform/ip-deny
 printf '#!/bin/sh\nprintf "%%s\\n" "$@" >/tmp/sdrun.args\ncat >/tmp/sdrun.tar\n' >/tmp/fake-systemd-run
 install -o root -g root -m 0755 /tmp/fake-systemd-run /usr/local/bin/systemd-run
 # The OIDC gate has its own attack test (plan-gate-attack.sh). Here it lets
-# every plan through, so the sandbox below is what is tested.
-printf '#!/bin/sh\ncat >/dev/null\necho aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n' >/tmp/allow-gate
+# every plan through, so the sandbox below is what is tested. Like the real
+# gate, it prints the commit for an apply and `checkout` for a plan.
+printf '#!/bin/sh\ncat >/dev/null\nif [ "$1" = --apply ]; then echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; else echo checkout; fi\n' >/tmp/allow-gate
 install -o root -g root -m 0700 /tmp/allow-gate /usr/local/libexec/platform-runner/platform-plan-gate
 # systemctl stand-in: an apply unit is "running" while /tmp/apply-unit-active exists.
 # shellcheck disable=SC2016 # the fake script's own variables
