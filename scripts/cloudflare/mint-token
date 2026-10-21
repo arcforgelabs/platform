@@ -132,7 +132,7 @@ def token_body(name: str, groups: list[dict], perms: list[str], buckets: list[st
     zone_groups = [g for g in selected if ZONE_SCOPE in g.get("scopes", [])]
     account_groups = [g for g in selected if g not in bucket_groups and g not in zone_groups]
     for zone in zones:
-        if not ZONE_ID_RE.match(zone):
+        if not ZONE_ID_RE.fullmatch(zone):
             die(f"--zone takes a 32-character zone id, not {zone!r}")
     if zones and not zone_groups:
         die("--zone needs a zone permission")
