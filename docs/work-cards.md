@@ -15,6 +15,23 @@ GitHub (`arcforgelabs/platform`) stays the source of truth for gates, evidence, 
 
 The card block is the same in both. Moving a card from ClickUp to Workboard copies the block and the hand-off comments. Nothing else is needed.
 
+## Decisions
+
+Samuel made these decisions on 21 Oct 2026. Follow them. Do not change one without his approval in an issue.
+
+| # | Decision | Why |
+|---|---|---|
+| 1 | Cards are tool-neutral. Claude projects, Cursor projects, ChatGPT spaces and OpenClaw agents must all be able to pick up a card. | At cutover, any agent system can do the work. |
+| 2 | The target board is open source and under our control: OpenClaw Workboard. No closed source board is the final home. | We do not depend on a platform that we do not control. |
+| 3 | ClickUp is only the interim board. Archive the list when Workboard is ready. | It is the fastest board we have now. |
+| 4 | Workboard runs on a fresh, dedicated business OpenClaw Gateway with no history. prod-arc-haven is not confirmed. | Old configs and history on Arc's Gateway can slow work down in ways nobody can see. |
+| 5 | GitHub issues stay the source of truth for gates, evidence, deploy records and serious issues. A card only says what is next and who has it. | Evidence must survive a change of board. |
+| 6 | Card status values are the Workboard status names. | Cards move to Workboard with no mapping. |
+| 7 | In ClickUp, never change the task status. Every card stays in `to do`. The card status goes in the **Card status** dropdown field. | Task statuses roll up into space and global views and make them a mess. |
+| 8 | In ClickUp, create custom fields on the work cards list only. Do not add space or workspace fields, statuses or views for cards. | Other lists and global views stay clean. |
+| 9 | Tags are only `gh:platform#N`, `track:<name>` and `owner:samuel`. No `status:` tags. | The Card status field holds status. One place per fact. |
+| 10 | Two agents never work on one card. The board's comment order decides a claim race (see Rules). On Workboard, `workboard_claim` decides. | A card that two agents think is free must still go to one agent. |
+
 ## The card block
 
 Put this fenced block first in the card description (ClickUp) or the card notes (Workboard). Keep keys in this order. Keys with no value can be left out, except the required ones.
