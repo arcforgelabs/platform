@@ -43,6 +43,7 @@ GROUPS = [
     {"id": "g-r2-read", "name": "Workers R2 Storage Read", "scopes": ["com.cloudflare.api.account"]},
     {"id": "g-r2-write", "name": "Workers R2 Storage Write", "scopes": ["com.cloudflare.api.account"]},
     {"id": "g-item-read", "name": "Workers R2 Storage Bucket Item Read", "scopes": ["com.cloudflare.edge.r2.bucket"]},
+    {"id": "g-dns-write", "name": "DNS Write", "scopes": ["com.cloudflare.api.account.zone"]},
 ]
 
 FAKE_CURL = r'''#!/usr/bin/env python3
@@ -142,6 +143,19 @@ class MintTokenTest(unittest.TestCase):
         self.assertNotIn("CLOUDFLARE_API_TOKEN", content)
         self.assertIn("GITHUB_APP_PERMISSIONS=administration=read\n", content)
 
+    def test_zone_scope(self):
+        env = os.path.join(self.secrets, "customers.env")
+        zone = "a" * 32
+        self.run_cli(["mint", "platform-customers-apply", "--perm", "Workers R2 Storage Write",
+                      "--perm", "DNS Write", "--zone", zone,
+                      "--allow-ip", "172.105.161.15/32", "--env-file", env])
+        body = json.loads(read(os.path.join(self.state, "post.json")))
+        self.assertEqual(len(body["policies"]), 2)
+        self.assertEqual(body["policies"][0]["permission_groups"], [{"id": "g-r2-write"}])
+        self.assertEqual(body["policies"][1],
+                         {"effect": "allow", "resources": {f"com.cloudflare.api.account.zone.{zone}": "*"},
+                          "permission_groups": [{"id": "g-dns-write"}]})
+
     def test_dry_run_makes_no_write(self):
         env = os.path.join(self.secrets, "x.env")
         out = self.run_cli(["mint", "x", "--perm", "Workers R2 Storage Write", "--ttl", "1d",
@@ -158,6 +172,12 @@ class MintTokenTest(unittest.TestCase):
             ["mint", "y", "--perm", "Workers R2 Storage Bucket Item Read", "--allow-ip", "1.2.3.4/32",
              "--env-file", env],  # bucket-item permission on every bucket
             ["mint", "y", "--perm", "No Such Group", "--allow-ip", "1.2.3.4/32", "--env-file", env],
+            ["mint", "y", "--perm", "DNS Write", "--allow-ip", "1.2.3.4/32",
+             "--env-file", env],  # zone permission on every zone
+            ["mint", "y", "--perm", "Workers R2 Storage Read", "--zone", "a" * 32, "--allow-ip", "1.2.3.4/32",
+             "--env-file", env],  # --zone with no zone permission
+            ["mint", "y", "--perm", "DNS Write", "--zone", "example.com", "--allow-ip", "1.2.3.4/32",
+             "--env-file", env],  # a zone name, not a zone id
         ]
         for argv in cases:
             with self.assertRaises(SystemExit):
