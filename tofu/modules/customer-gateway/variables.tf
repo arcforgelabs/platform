@@ -1,0 +1,100 @@
+variable "name" {
+  type        = string
+  description = "The customer's short name. It names the address, the Access app, the tunnel, the bucket and the host."
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9]{1,20}$", var.name))
+    error_message = "Lower-case letters and digits only, 2 to 21 characters, starting with a letter. The name goes into a hostname and a bucket name."
+  }
+}
+
+variable "login" {
+  type        = string
+  description = "How staff sign in. email_code is Cloudflare's one-time PIN. Google and Microsoft come later, when the customer's admin makes the login."
+
+  validation {
+    condition     = var.login == "email_code"
+    error_message = "Only email_code is built today. Google and Microsoft need the customer's own identity provider first."
+  }
+}
+
+variable "staff_email_domain" {
+  type        = string
+  description = "Staff email domain, for example acme.com.au. Empty when staff_emails is used."
+  default     = ""
+}
+
+variable "staff_emails" {
+  type        = list(string)
+  description = "Staff email addresses. Also OpenClaw's allowUsers list."
+  default     = []
+}
+
+variable "agent_name" {
+  type        = string
+  description = "The agent's name. Used by the Ansible role, kept here so the host record is complete."
+}
+
+variable "support_group_id" {
+  type        = string
+  description = "The shared Arc Forge support Access group, made once by the root stack."
+}
+
+variable "account_id" {
+  type        = string
+  description = "Cloudflare account."
+}
+
+variable "zone_id" {
+  type        = string
+  description = "The arcforge.space zone."
+}
+
+variable "zone_name" {
+  type        = string
+  description = "The customer-only domain."
+}
+
+variable "team_name" {
+  type        = string
+  description = "The Zero Trust team name. cloudflared checks the Access token for this team."
+}
+
+variable "identity_provider_id" {
+  type        = string
+  description = "The Access login method for this customer. The only one on the app, so Access skips the chooser."
+}
+
+variable "r2_write_permission_group_id" {
+  type        = string
+  description = "Id of the 'Workers R2 Storage Bucket Item Write' permission group."
+}
+
+variable "operator_ssh_public_key" {
+  type        = string
+  description = "The operator public key, the only SSH key on the host. Not secret."
+}
+
+variable "region" {
+  type        = string
+  description = "Sydney."
+  default     = "ap-southeast"
+}
+
+variable "instance_type" {
+  type        = string
+  description = "Linode 4GB (2 shared vCPU, 4 GB, 80 GB), US$24 a month, the reference build's size."
+  default     = "g6-standard-2"
+}
+
+variable "image" {
+  type        = string
+  description = "Ubuntu 24.04 LTS, with cloud-init for the Metadata service."
+  default     = "linode/ubuntu24.04"
+}
+
+variable "tailscale_version" {
+  type        = string
+  description = "Tailscale package installed at first boot."
+  default     = "1.104.1"
+}

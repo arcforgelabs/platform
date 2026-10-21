@@ -1,0 +1,67 @@
+{#- The golden standard (New Customer Gateway, phase 5). Only stock settings;
+    every secret is a file SecretRef into ~/.openclaw/secrets.json. -#}
+{%- set c = openclaw_gateway_customer -%}
+{%- set agent_id = c.agent_id | default(c.agent_name | lower) -%}
+{%- set main_ref = {'source': 'file', 'provider': 'main'} -%}
+{%- set trusted_proxy = {
+  'userHeader': 'cf-access-authenticated-user-email',
+  'requiredHeaders': ['cf-access-jwt-assertion'],
+  'allowLoopback': true,
+  'deviceAutoApprove': {
+    'enabled': true,
+    'scopes': ['operator.read', 'operator.write', 'operator.approvals', 'operator.questions'],
+  },
+} -%}
+{%- if c.staff.emails | default([]) | length > 0 -%}
+{%- set _ = trusted_proxy.update({'allowUsers': c.staff.emails}) -%}
+{%- endif -%}
+{%- set golden = {
+  'secrets': {'providers': {'main': {'source': 'file', 'path': '~/.openclaw/secrets.json', 'mode': 'json'}}},
+  'gateway': {
+    'mode': 'local',
+    'bind': 'loopback',
+    'publicOrigin': 'https://' ~ openclaw_gateway_hostname,
+    'trustedProxies': ['127.0.0.1', '::1'],
+    'auth': {
+      'mode': 'trusted-proxy',
+      'password': main_ref | combine({'id': '/gateway/password'}),
+      'identityScopes': {c.support_email: ['operator.admin']},
+      'trustedProxy': trusted_proxy,
+    },
+    'roles': {
+      'default': 'observer',
+      'definitions': {
+        'observer': {'sessions': {'others': 'view'}, 'agents': [], 'scopes': ['operator.read']},
+        'member': {'sessions': {'others': 'write'}, 'agents': [agent_id], 'scopes': ['operator.read', 'operator.write', 'operator.approvals', 'operator.questions']},
+        'administrator': {'sessions': {'others': 'write'}, 'agents': '*', 'scopes': ['operator.admin']},
+      },
+    },
+  },
+  'mcp': {'apps': {'sandboxOrigin': 'https://' ~ openclaw_gateway_widget_hostname}},
+  'agents': {'defaults': {'sandbox': {'mode': 'all', 'backend': 'docker', 'scope': 'agent'}}},
+  'tools': {'elevated': {'enabled': false}},
+  'session': {'dmScope': 'per-channel-peer'},
+  'skills': {'workshop': {'autonomous': {'mode': 'propose'}}},
+  'dreaming': {'timezone': openclaw_gateway_dreaming_timezone},
+  'storage': {'locations': {'offsite': {
+    'provider': 'r2',
+    'settings': {
+      'accountId': openclaw_gateway_r2_account_id,
+      'bucket': openclaw_gateway_bucket,
+      'prefix': 'openclaw',
+      'accessKeyId': main_ref | combine({'id': '/storage/offsite/accessKeyId'}),
+      'secretAccessKey': main_ref | combine({'id': '/storage/offsite/secretAccessKey'}),
+    },
+    'encryption': {'passphrase': main_ref | combine({'id': '/storage/offsite/passphrase'})},
+  }}},
+} -%}
+{#- Memory search needs the customer's OpenAI key, which a person adds. -#}
+{%- if openclaw_gateway_has_openai_key | bool -%}
+{%- set _ = golden.update({'memory': {'search': {
+  'provider': 'openai-compatible',
+  'model': 'text-embedding-3-small',
+  'sources': ['memory', 'sessions'],
+  'remote': {'baseUrl': 'https://api.openai.com/v1/', 'apiKey': main_ref | combine({'id': '/memory/openaiKey'})},
+}}}) -%}
+{%- endif -%}
+{{ golden | to_json }}

@@ -1,0 +1,47 @@
+---
+# The customer file this host serves, customers/<name>.yaml. The playbook
+# sets openclaw_gateway_customer from it; nothing here names a customer.
+openclaw_gateway_repo_root: "{{ playbook_dir }}/../.."
+
+# Where the runner keeps this customer's provider secrets on the gateway
+# (the controller): a root-only JSON file with tunnel_token,
+# r2_access_key_id and r2_secret_access_key. Written from the customers
+# stack's sensitive host_secrets output (platform#117, open). Read with
+# no_log; no value goes in argv or a log.
+openclaw_gateway_controller_secrets: "/etc/arcforge/secrets/customers/{{ openclaw_gateway_customer.name }}.json"
+
+# Upstream's installer and version (New Customer Gateway, phase 3).
+openclaw_gateway_version: 2026.10.4
+openclaw_gateway_installer_url: https://openclaw.ai/install.sh
+openclaw_gateway_cache_dir: /var/cache/openclaw-gateway
+
+# Accounts. Ubuntu already has an "operator" group, so the admin is arcforge.
+openclaw_gateway_admin_user: arcforge
+openclaw_gateway_user: openclaw
+openclaw_gateway_home: /home/openclaw
+
+openclaw_gateway_ssh_port: 2222
+openclaw_gateway_swap_size_mb: 2048
+
+# Node 24 from NodeSource, as root. The repo key is checked by fingerprint
+# before apt trusts it (read from deb.nodesource.com on 2026-10-18).
+openclaw_gateway_node_major: 24
+openclaw_gateway_nodesource_key_url: https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key
+openclaw_gateway_nodesource_key_fpr: 6F71F525282841EEDAF851B42F59B5F99B1BE0B4 # gitleaks:allow (public key fingerprint)
+
+# Cloudflare Access, as tofu/customers makes it.
+openclaw_gateway_zone: arcforge.space
+openclaw_gateway_r2_account_id: fdc03af65091401927c0557d895df743
+
+# The upstream default sandbox image, from the inline Dockerfile in
+# docs.openclaw.ai/gateway/sandboxing/images-and-setup (read 2026-10-18).
+openclaw_gateway_sandbox_image: openclaw-sandbox:bookworm-slim
+
+openclaw_gateway_dreaming_timezone: Australia/Adelaide
+
+# Backups to the customer's own R2 bucket (phase 5).
+openclaw_gateway_backup_args: [--to, offsite, --every, 6h, --keep-daily, "7", --keep-weekly, "4", --keep-monthly, "12"]
+
+# The audit warnings upstream expects behind Cloudflare Access. Any more,
+# or any critical finding, fails the role.
+openclaw_gateway_audit_max_warnings: 3
