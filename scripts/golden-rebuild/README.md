@@ -1,0 +1,52 @@
+# golden-rebuild
+
+Rebuild the golden OpenClaw Gateway setup on one warm test Linode and time
+it (platform#122). Each run removes the OpenClaw layer and installs it again
+with the `openclaw-gateway` role, so no new Linode is made and no new Linode
+hour is billed.
+
+Linode bills by the hour, rounds a part hour up, and bills a powered-off
+Linode too. A new `g6-standard-2` for each test costs at least one hour
+(about US$0.036). The warm test host costs its monthly price (US$24) and
+nothing more per rebuild.
+
+| File | Runs on | What |
+|---|---|---|
+| `rebuild.sh` | prod-forge-gateway | Wipe, playbook, wait for the 302 to Access, write a JSON result |
+| `wipe-openclaw.sh` | the test host, as root (piped by `rebuild.sh`) | Remove the OpenClaw user and data, Node, the sandbox image, the cloudflared unit and token, the swap file |
+
+Both scripts refuse every host whose name does not start with
+`prod-goldtest`. prod-golden is never touched.
+
+## Before the first run
+
+1. `customers/goldtest.yaml` merged, and the customers stack applied from
+   the gateway under a Deploy record: it makes `prod-goldtest`, its tunnel,
+   Access app and R2 bucket.
+2. `/etc/arcforge/secrets/customers/goldtest.json` on the gateway (see the
+   role's README).
+
+## Run
+
+```bash
+scripts/golden-rebuild/rebuild.sh                 # wipe, then rebuild
+scripts/golden-rebuild/rebuild.sh --no-wipe       # rerun on what is there
+```
+
+The result is `~/golden-rebuild-results/<UTC time>.json`:
+
+- `seconds`: `wipe`, `playbook`, `tunnel_after_playbook`, `total`
+- `slowest_tasks`: the ten slowest role tasks (Ansible `profile_tasks`)
+- `host_metrics`: peak load, peak memory used, memory total, disk used at
+  start and end (sampled every 5 s over SSH)
+
+The exit code is 0 only when the playbook passed and the address answered
+302 to Cloudflare Access.
+
+## Crabbox
+
+Crabbox's Linode provider is direct-only: the coordinator does not broker
+it, so the machine that runs `crabbox` must hold the Linode token. Our rule
+keeps provider tokens on prod-forge-gateway. Crabbox's static SSH provider
+can point at `prod-goldtest` for ad hoc runs and its telemetry, but it does
+not make or delete the Linode.
