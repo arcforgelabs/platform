@@ -116,6 +116,9 @@ print(json.dumps({
 }, indent=2))
 PY
 
+# The same read-only snapshot a legacy Gateway gets, for comparison.
+[ "$rc" = 0 ] && "$here/measure.sh" "$host" --out "$out" >/dev/null || true
+
 echo "result: $out/$stamp.json"
 cat "$out/$stamp.json"
 [ "$rc" = 0 ] && [ "$tunnel_s" != -1 ]

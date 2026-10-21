@@ -50,3 +50,17 @@ it, so the machine that runs `crabbox` must hold the Linode token. Our rule
 keeps provider tokens on prod-forge-gateway. Crabbox's static SSH provider
 can point at `prod-goldtest` for ad hoc runs and its telemetry, but it does
 not make or delete the Linode.
+
+## Compare with a legacy Gateway
+
+`measure.sh <host>` takes a read-only snapshot: memory, swap, load, disk,
+the size and file count of `~/.openclaw`, the Gateway's memory, process and
+container counts, and the median time of `openclaw --version` and
+`openclaw gateway status --deep` over five runs. `rebuild.sh` runs it after
+each passing rebuild, so the fresh control box and a legacy host (for
+example prod-arc-haven, with its owner's yes) give the same numbers.
+
+```bash
+scripts/golden-rebuild/measure.sh prod-goldtest
+scripts/golden-rebuild/measure.sh <legacy host> --user <admin> --port 22
+```
