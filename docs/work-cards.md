@@ -72,7 +72,7 @@ links: <PRs, commits>
 |---|---|---|
 | title | task name | card title |
 | card block | first block of the description | first block of the notes |
-| status | coarse list status: backlog → backlog; todo, ready, running, review, blocked → to do; done → complete. The exact value is in the block and in a `status:<name>` tag | `status` (same names) |
+| status | dropdown custom field **Card status** (same names). Never change the ClickUp task status: every card stays in `to do`, because task statuses roll up into space and global views | `status` (same names) |
 | priority | priority | `priority` (same names) |
 | track | tag `track:<name>` | label `track:<name>` |
 | owner | tag `owner:samuel` when Samuel | `agentId` empty; label `owner:samuel` |
