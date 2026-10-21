@@ -10,22 +10,31 @@ The stack also makes the one Access group that every Gateway shares,
 ## State and class
 
 Its state holds secrets: tailnet join keys, tunnel tokens and R2 tokens. So
-it is a `main` stack (gateway-runner README, Which job may plan which
-stack): only a run on `main` gets its passphrase and keys. A pull request
-cannot get a live plan of it today. How a customer pull request gets its plan
-is the open decision in platform#117.
+its code is planned only from `main`. It is a `pull_request_data` stack
+(#119; gateway-runner README, Which job may plan which stack): a pull request
+that changes only `customers/<name>.yaml` files gets a plan of main's code
+with those files. Each file must first pass the `customers` schema in
+`platform-plan-source`. Keep that schema and `customers/README.md` the same.
+
+Main's code here may use customer file values only as plain resource
+arguments, never as a path, URL, provider setting or command (the same
+README).
 
 Before the runner can plan it:
 
-1. Add `customers` to `state_stacks` in `tofu/bootstrap` (its state bucket).
-2. Make `secrets/tofu-state/customers.sops.yaml` on the gateway.
+1. Done: `customers` is in `state_stacks` in `tofu/bootstrap`. Apply
+   `tofu/bootstrap` from a root shell on the gateway to make the bucket.
+2. Make `secrets/tofu-state/customers.sops.yaml` on the gateway
+   (`platform-tofu new-state-key tofu/customers`), and merge it.
 3. Write `plan/customers.env` and `apply/customers.env` on the gateway:
    `CLOUDFLARE_API_TOKEN` (Access, Tunnel, DNS for arcforge.space, R2, and
    account token write for apply), `TF_VAR_linode_token`,
    `TF_VAR_tailscale_oauth_client` (auth_keys with `tag:customer`), and
    `TF_VAR_operator_ssh_public_key`.
-4. Add `customers: main` to `platform_plan_stacks`, and the stack to
-   `PLAN_STACKS_MAIN`. Nothing applies until it is also in `APPLY_STACKS`.
+4. Run the gateway-runner role on the gateway, so it has #119's code and
+   policy entry.
+5. Add `tofu/customers` to both `PLAN_STACKS` and `PLAN_STACKS_MAIN` in
+   `plan.yml`. Nothing applies until it is also in `APPLY_STACKS`.
 
 ## Tests
 
