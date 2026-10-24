@@ -34,7 +34,7 @@ rename. GitHub OAuth and other callbacks are tied to it.
 | Secrets | Never paste tokens, tunnel tokens, R2 keys, passphrases, or decrypted SOPS |
 | Tooling | Open-source / portable (OpenTofu, Ansible, stock OpenClaw, Cloudflare, Tailscale, Linode) |
 | Access team | Keep **steep-queen-0096** |
-| Cutover secrets | **Gate B2** (go/no-go): full gateway credential rotation at cutover — see below |
+| Cutover secrets | **Gate B2** (go/no-go): Ark r2 §4 B2 full rotation inventory at cutover — see below; old secrets **retired**, not "exposed" |
 | Old host | Leave the current Haven Linode **untouched** until Samuel sign-off after cutover |
 | Customer reuse | Do **not** use this migration pattern for customer boxes until the **Customer-use gate** below is closed |
 | Platform harden | **Gate §3** (go/no-go): gateway + monitoring hardening before Phase 0 secrets bridge — see below |
@@ -46,22 +46,53 @@ rename. GitHub OAuth and other callbacks are tied to it.
 These are **blocking**. A failed gate means **stop** — no secrets bridge, no
 goldtest apply, no Haven DNS flip.
 
-### Gate B2 — full gateway credential rotation at cutover
+### Gate B2 — rotation scope (Ark design r2 §4 B2)
 
-At Haven cutover the new host gets **freshly issued** credentials only —
-**never copied** from the old host. Old credentials are **revoked where they
-were issued** (provider revoke), not merely superseded on paper:
+Source: `/workspace/security/designs/host-hardening-gateway-monitoring.md`
+**r2 §4 B2**, by Ark. Landed here **verbatim** in substance (no secret
+values — fingerprint / last-4 only if any register examples ever appear).
 
-| Credential | At cutover |
-|---|---|
-| Cloudflare **tunnel token** | New issue on new host; old token **revoked** at Cloudflare |
-| **R2** host/backup key | New issue on new host; old key **revoked** where minted |
-| OpenClaw **gateway password** | Freshly issued on new host; old password retired (no copy onto new host) |
+**Rotation inventory** (to be confirmed by Yak; values never written down,
+fingerprint / last-4 only):
 
-**No-go** if any of those is copied from old → new, or if an old token/key
-still works after cutover when it should have been revoked (except the
-§1.6 rollback window rules for deliberately keeping old-host reachability
-until sign-off — then finish revoke in §1.8).
+- **SSH host keys** (new host generates fresh ones; don't copy
+  `/etc/ssh/ssh_host_*`) and every user **`authorized_keys`** entry
+  (re-issued from the credential register, not copied)
+- **Local account passwords**, including the **sudo password**
+- **Tailscale node identity** (new node; remove the old node from the
+  tailnet at decommission) and any Tailscale auth/API keys on the host
+- **WireGuard private keys** and the peer configs that trust them
+- **TLS private keys / Cloudflare origin certs**, Cloudflare **tunnel
+  tokens**, and **API tokens** on the host
+- **Database passwords** (Postgres) and any **service credentials** in env
+  files
+- **Per-customer secrets** in the root-only gateway file: **re-issued, not
+  moved**, whichever delivery design wins
+- Any **cloud/provider tokens** on the host (Linode, GitHub, Grafana Cloud
+  push keys, age/sops keys)
+
+**Order:**
+
+1. Issue **new** credentials on the **new** host.
+2. **Cut over**.
+3. **Revoke** the old credentials **at the issuer** (not only deleted from
+   the old disk).
+
+Keep the old Linode **powered but isolated** as the rollback until Samuel
+signs off. **Revoking the old external tokens is the last step before
+decommission**, and **Samuel decides when**.
+
+**Done when:** every item in the rotation inventory has a
+`rotated on` / `revoked on` date in the credential register.
+
+**Framing:** the old host's secrets are treated as **retired** (standard
+migration hygiene), **not as exposed**. Samuel confirmed the **15–18 Oct
+logins were him**.
+
+**No-go** if any inventory item is copied from old → new, or if an old
+external credential still works after the revoke step when it should have
+been revoked at the issuer. During the §1.6 rollback window the old host
+stays reachable; external revoke waits for Samuel (§1.8).
 
 Cutover is built on the **hardened target state** (Gate §3 done): operators
 reach the gateway over the hardened path (tailnet SSH, root off, firewalls
@@ -114,11 +145,11 @@ Samuel schedules it — still not a green light for customer cutover until
 | Plan | **g6-standard-4** (8 GB) |
 | Public IPv4 | 45.79.239.239 (inventory) |
 | WireGuard (`wg-arcforge`) | **10.248.0.19** |
-| Cloud Firewall | **11170949** (`prod-arc-haven-fw`). Yak confirms: admits only **14.1.95.135** and the **tailnet** on **tcp 2222**. The new host's Cloud Firewall **must match** this allowlist (same sources, same port only). |
+| Cloud Firewall | **11170949** (`prod-arc-haven-fw`). Yak's **raw rules** (corrected): **80/443 open to the world**; **tcp 22 on the tailnet**; plus **14.1.95.135** and the **tailnet** on **tcp 2222**. Do **not** treat "2222-only" as the live shape. Whether the new host should **close 80/443** (traffic arrives via Cloudflare tunnel) is an **unknown** below. |
 | OpenClaw | Stock **2026.10.4** ("Arc"); gateway on loopback (typical :18789) |
 | Also on box | Local **LiteLLM** (not only OpenClaw) |
-| Public hostnames | `team.arcforge.au`, `widgets.arcforge.au` (CF tunnel; both behind Access) |
-| Access | Team domain **steep-queen-0096** (do not rename). `team.arcforge.au` and `widgets.arcforge.au` use Samuel's **security-key** Access policy — the new host's Access app(s) **must keep that exact policy**; verification must confirm it. |
+| Public hostnames | `team.arcforge.au`, `widgets.arcforge.au` (CF tunnel) |
+| Access | Team domain **steep-queen-0096** (do not rename). `team.arcforge.au` uses Samuel's **security-key** Access policy (keep that exact policy on the new host). **`widgets.arcforge.au` today:** unauthenticated GET returns **404 with no Access redirect** — whether security-key is actually on widgets, and what should serve it, is an **unknown** below. |
 | Tailscale (per network notes; not re-read live) | Tags **`tag:openclaw-gateway`**, **`tag:database-client`**; grants involving tcp **11434/11436** exist live and are **not** in the repo policy |
 | Workstation node | Samuel's workstation runs an **`openclaw-node`** service **connected to Haven** (repoint + re-pair on cutover; reverse on rollback) |
 | Backups | 6-hourly OpenClaw backup to R2; **Litestream removed** in 17 Oct stock cutover; restore-drill status since then **unknown** |
@@ -130,7 +161,7 @@ Linode Backup Service copies are in **Sydney** (`ap-southeast`). Do not treat
 Linode Backup alone as geographic DR.
 
 **Linode API token gaps (list as unknowns):** the inventory token could not
-read **firewall rules** (Haven's allowlist above is from Yak's confirmation,
+read **firewall rules** (Haven **11170949** raw rules above are from Yak,
 not that token), **DNS**, or **alert definitions**. Those gaps stay until a
 broader read-only token or console check for other hosts / alert defs.
 
@@ -405,9 +436,9 @@ Capture before any write. Prefer live reads from the gateway over stale docs.
 | Area | What to record (ids/names only) |
 |---|---|
 | Compute | Linode **103359198**, plan g6-standard-4, disks, configs, Backup Service window |
-| Firewall | ID **11170949**; allow **only** **14.1.95.135** and the **tailnet** on **tcp 2222** (Yak). Confirm still true at cutover time. |
+| Firewall | ID **11170949**; re-read raw rules at cutover — expect world **80/443**, tailnet **22**, and **14.1.95.135** + tailnet **2222** (Yak). Decide whether new host keeps or closes 80/443. |
 | Network | Public IP; WG **10.248.0.19**; Tailscale node id/tags; stale **UFW** rules on host |
-| Edge | Tunnel name/id; CNAMEs `team.arcforge.au`, `widgets.arcforge.au`; Access app(s); team **steep-queen-0096**; confirm both hostnames use Samuel's **security-key** policy (ids/names only) |
+| Edge | Tunnel name/id; CNAMEs `team.arcforge.au`, `widgets.arcforge.au`; Access app(s); team **steep-queen-0096**; confirm **team** security-key policy; resolve **widgets** Access/404 unknown |
 | OpenClaw | Version confirm; agent name; listeners; sandbox; backup schedule to R2; last backup object names (not keys) |
 | LiteLLM | Local service unit/ports; what depends on it (Haven vs workstation grants) |
 | Widgets | Process/port (module expects :18790 on customer shape — confirm Haven) |
@@ -428,10 +459,14 @@ Intended end state (adjust only with Samuel yes):
   domain wiring may need a small follow-on (separate from the Access-policy
   PR unless Samuel folds them).
 - Cloudflare Access app + tunnel + DNS managed by OpenTofu; **same** Access
-  team domain **steep-queen-0096**; Access policies for `team` / `widgets`
-  remain Samuel's **security-key** policy (exact match, not a weaker stand-in).
-- Cloud Firewall on the new host **matches** Haven today: only **14.1.95.135**
-  and the **tailnet** on **tcp 2222**.
+  team domain **steep-queen-0096**; `team.arcforge.au` keeps Samuel's
+  **security-key** policy (exact match). **widgets** Access/serving target
+  follows the unknown resolution (do not assume security-key is live there
+  today).
+- Cloud Firewall on the new host: carry over needed SSH paths (**14.1.95.135**
+  + tailnet **2222**; tailnet **22** only if still required). **80/443 to the
+  world** — keep or **close** after the unknown is answered (tunnel-fronted
+  traffic may not need them).
 - Host configured by `ansible/roles/openclaw-gateway` (stock OpenClaw), plus
   **explicit** handling for LiteLLM, widgets, workstation **`openclaw-node`**,
   and any non-module Tailscale tags/grants until those are folded into code.
@@ -456,22 +491,22 @@ Intended end state (adjust only with Samuel yes):
 | **B. In-place adopt** | Import existing Linode/CF/Tailscale objects into state; Ansible converge on **103359198** | No second box; keeps WG IP | Import sharp edges (tunnel tokens, Access); harder rollback; first live role run on the real internal agent; stale UFW/firewall drift |
 
 **Recommendation: A (new host + cutover).** Phase 0 already proves A.
-Rollback keeps the old Linode untouched. Option B only if Samuel accepts
-import risk and a break-glass window on the live agent — and still must
-**re-issue** tunnel token and host secrets rather than keep possibly exposed
-values (Ark: treat the old host as **possibly exposed**).
+Rollback keeps the old Linode **powered but isolated**. Option B only if
+Samuel accepts import risk and a break-glass window on the live agent — and
+still must follow **Gate B2** (re-issue the full rotation inventory; never
+copy). Old-host secrets are **retired** (migration hygiene), **not** treated
+as exposed (Samuel: 15–18 Oct logins were him).
 
 Whichever option: take a fresh OpenClaw backup and confirm Linode snapshot /
 Backup freshness **before** cutover. Restore-drill status since Litestream
 removal is **unknown** — run a restore into a spare path on the **new** host
 before users are pointed at it.
 
-**Gate B2 at cutover (go/no-go):** the new Haven host receives **freshly
-issued** Cloudflare **tunnel token**, **R2** key, and OpenClaw **gateway
-password** — **never copied** from Linode **103359198**. Old ones are
-**revoked where they were issued**. Treat the old host as **possibly
-exposed**. Build the cutover session on the **Gate §3 hardened** gateway
-(tailnet SSH, root off), not the pre-harden public posture.
+**Gate B2 at cutover (go/no-go):** apply the full Ark r2 §4 B2 inventory
+above — issue new credentials on the new host (never copy from
+**103359198**), cut over, then revoke old credentials **at the issuer** when
+Samuel says so. Old Linode stays powered/isolated for rollback until
+sign-off. Build the session on the **Gate §3 hardened** gateway.
 
 ### 1.4a Monitoring enrolment **before** cutover
 
@@ -504,28 +539,38 @@ Also:
 Operate from the **Gate §3 hardened** prod-forge-gateway. Confirm Gate **B2**
 checklist before flipping DNS.
 
-1. **Gate B2:** on the **new** host only, install **freshly issued** Cloudflare
-   **tunnel token**, **R2** key, and OpenClaw **gateway password** (never copy
-   from **103359198**). **Revoke** the old tunnel token and R2 key **where
-   they were issued** (subject to §1.6 rollback-window rules if rollback is
-   still possible — otherwise revoke at cutover and re-issue fresh for
-   rollback if needed). Treat anything that lived on the old host as
-   **possibly exposed**.
+1. **Gate B2:** on the **new** host only, issue the full Ark r2 §4 B2
+   rotation inventory (SSH host keys + `authorized_keys`, local/sudo
+   passwords, Tailscale node identity + any host Tailscale keys, WireGuard
+   private keys + trusting peer configs, TLS/origin certs, Cloudflare tunnel
+   + API tokens, DB/service env credentials, per-customer gateway-file
+   secrets re-issued not moved, cloud/provider tokens including Linode /
+   GitHub / Grafana Cloud push / age-sops). **Never copy** from
+   **103359198** (including `/etc/ssh/ssh_host_*`). Yak confirms the live
+   inventory; register entries use fingerprint / last-4 only. Keep the old
+   Linode powered/isolated for rollback. **Do not** revoke old external
+   tokens until after cutover + Samuel's timing (§1.8) — revoke **at the
+   issuer**, not only by deleting files on the old disk.
 2. Pre-create or import Access app and policies on **steep-queen-0096** (no
-   rename). Attach Samuel's **security-key** policy to both `team.arcforge.au`
-   and `widgets.arcforge.au` exactly as today — do not substitute email-only
-   or weaker MFA.
+   rename). Attach Samuel's **security-key** policy to `team.arcforge.au`
+   exactly as today. For **widgets**, apply the resolved target (Access on /
+   Access off / what serves it) — do not assume today's 404-without-Access
+   is intentional until the unknown is closed. Do not substitute weaker MFA
+   on team.
 3. Bring tunnel + ingress on the **new** host with the **new** token.
-   Ensure Cloud Firewall matches §Facts (14.1.95.135 + tailnet, tcp 2222 only).
+   Cloud Firewall: SSH paths as decided; **80/443** only if the unknown
+   says keep them (else close — traffic via tunnel).
 4. Lower TTLs ahead of time if DNS is not already Cloudflare-proxied only.
 5. **Blocking — Access proof through the new host before DNS flip:** with
    traffic still able to hit the new tunnel (temporary hostname, tunnel test
    URL, or equivalent that does **not** yet move production DNS), prove
-   Samuel's **security-key** Access policy is enforced on both
-   `team.arcforge.au` and `widgets.arcforge.au` **as served by the new host**:
-   unauthenticated → Access challenge/302 to **steep-queen-0096**; security-key
-   login succeeds under that policy only. Record policy name/id in the Deploy
-   record. **If this fails, do not flip DNS.**
+   Samuel's **security-key** Access policy is enforced on **`team.arcforge.au`
+   as served by the new host**, and prove **widgets** matches the resolved
+   intended behaviour (Access challenge if required, or documented non-Access
+   response — not a silent regression). Unauthenticated team → Access
+   challenge/302 to **steep-queen-0096**; security-key login succeeds under
+   that policy only. Record policy name/id (and widgets decision) in the
+   Deploy record. **If this fails, do not flip DNS.**
 6. Cut CNAMEs / tunnel routes for `team.arcforge.au` and `widgets.arcforge.au`
    in one controlled window (**Samuel: Yes**) only after Gate B2 + step 5
    pass.
@@ -537,16 +582,19 @@ checklist before flipping DNS.
 
 ### 1.5 Verification
 
-- **Gate B2 passed:** fresh tunnel token, R2 key, gateway password on new
-  host; old ones revoked where issued (or held only for §1.6 then §1.8).
+- **Gate B2 passed:** every item in the Ark r2 §4 B2 rotation inventory is
+  freshly issued on the new host (nothing copied); credential register will
+  gain `rotated on` / `revoked on` dates through §1.8. Old secrets framed as
+  **retired**, not exposed.
 - **Blocking Access gate already passed in §1.4 step 5** before DNS flip;
-  after flip, re-check Access 302 / security-key enforcement on public
-  `team` and `widgets` (policy name/id — no secrets); team domain still
+  after flip, re-check team security-key enforcement and widgets intended
+  behaviour (policy name/id — no secrets); team domain still
   **steep-queen-0096**.
 - Cutover operated from **Gate §3** hardened gateway (root off, ssh-rsa
   retired, SSH tailnet-only, Cloud Firewall + nftables).
-- Cloud Firewall on the serving Haven host matches: only **14.1.95.135** and
-  the **tailnet** on **tcp 2222**.
+- Cloud Firewall on the serving Haven host matches the **decided** target
+  (SSH paths; 80/443 open or closed per unknown resolution) — not the old
+  incorrect "2222-only" summary.
 - `gateway status --deep`; security audit bounds; no unexpected public
   listeners.
 - **Real agent turn** on Haven (same bar as Phase 0).
@@ -600,24 +648,33 @@ goldtest first (including §0.3a rotation / re-issue / Access proof).
 
 ### 1.8 Post-soak credential revocation (Samuel: **Yes**)
 
-Only after soak and explicit sign-off that the new host is permanent.
-**Not** during the §1.6 rollback window.
+**Revoking the old external tokens is the last step before decommission**,
+and **Samuel decides when**. Not during the §1.6 rollback window. Old Linode
+stays **powered but isolated** until then.
 
-Cutover already put **fresh** secrets and a **new** tunnel token on the new
-host (Ark). Treat the old Haven as **possibly exposed**. After sign-off,
-**revoke** (provider revoke — not only delete files or power off):
+Gate B2 already **issued** new credentials on the new host. Old-host secrets
+are **retired** (standard migration hygiene), **not** treated as exposed
+(Samuel: 15–18 Oct logins were him). After Samuel's yes, **revoke at the
+issuer** for every Gate B2 inventory item that still works externally — not
+only by deleting files on the old disk. Include at least:
 
-1. Old Haven **Cloudflare tunnel token**.
-2. Old Haven **R2** backup / host key.
-3. Old Haven **Tailscale node** key (remove/expire the node).
-4. Old Haven **WireGuard peer** on `wg-arcforge` (**10.248.0.19** removed from
-   the hub on prod-forge-gateway under a Deploy record).
+1. Cloudflare tunnel tokens and API tokens / origin certs that were on the
+   old host.
+2. R2 / other object-storage keys.
+3. Tailscale node identity (remove old node from the tailnet) and any
+   Tailscale auth/API keys.
+4. WireGuard private keys and peer configs that trust them (remove
+   **10.248.0.19** from the hub when applicable).
+5. Provider tokens (Linode, GitHub, Grafana Cloud push, age/sops) that were
+   bound to the old host.
+6. Any other Gate B2 inventory item still live at an issuer.
+
+**Done when:** every rotation-inventory row in the credential register has
+`rotated on` / `revoked on` dates (fingerprint / last-4 only — no secret
+values in issues or this runbook).
 
 Then power off / delete Linode **103359198** only with a further Samuel yes
 (may be the same window if he says so in one Deploy record).
-
-Never paste secret values into the Deploy record — names, ids, and
-"revoked" / "removed" only.
 
 ---
 
@@ -637,40 +694,48 @@ Do not invent answers; resolve with a read or Samuel.
    recovery test** before any real apply (§0.0a) — procedures and pass
    criteria to be written with Yak/Ark; status of either test today:
    **not run**.
+4. Haven firewall **11170949**: **why are 80/443 open to the world**, and
+   should the **new host close** them since traffic comes through the
+   Cloudflare tunnel?
+5. **`widgets.arcforge.au`:** today returns **404 with no Access redirect**.
+   Is Samuel's **security-key** Access policy actually on widgets today, and
+   **what should serve it** (Access-fronted app vs intentional public/empty)?
+6. Yak confirmation of the live Gate **B2** rotation inventory against
+   Ark r2 §4 B2 (scope is landed; host-by-host presence still to confirm).
 
 ### Still open from earlier inventory / design
 
-4. Cloudflare live Access/tunnel/DNS detail beyond Samuel's confirmed
-   **security-key** policy on team/widgets — inventory could not read CF API
-   (token gap as of 24 Oct notes). Re-confirm policy ids at cutover.
-5. Live Tailscale ACL and device list — not re-read; drift vs repo is asserted
+7. Cloudflare live Access/tunnel/DNS detail beyond confirmed **team**
+   security-key — inventory could not read CF API (token gap as of 24 Oct
+   notes). Re-confirm policy ids at cutover; widgets per unknown #5.
+8. Live Tailscale ACL and device list — not re-read; drift vs repo is asserted
    from network notes.
-6. Cloud Firewall rule bodies for **other** hosts — Linode token cannot read
-   firewall rules. Haven **11170949** allowlist is Yak-confirmed
-   (14.1.95.135 + tailnet, tcp 2222); still re-check at cutover.
-7. Linode DNS and **alert definitions** — token cannot read.
-8. Restore-drill status for Haven (and peers) **since 17 Oct** Litestream
-   removal.
-9. Exact on-host process list / OpenClaw version verify (inventory was not
-   SSH-verified on 24 Oct).
-10. How widgets and LiteLLM are supervised on Haven (unit names, ports).
-11. Whether workstation-01 local-model grant must remain during/after cutover.
-12. Exact `openclaw-node` pair/repoint procedure on Samuel's workstation
+9. Cloud Firewall rule bodies for **other** hosts — Linode token cannot read
+   firewall rules. Haven **11170949** raw shape corrected above (80/443 world,
+   tailnet 22, 14.1.95.135 + tailnet 2222); still re-check at cutover.
+10. Linode DNS and **alert definitions** — token cannot read.
+11. Restore-drill status for Haven (and peers) **since 17 Oct** Litestream
+    removal.
+12. Exact on-host process list / OpenClaw version verify (inventory was not
+    SSH-verified on 24 Oct).
+13. How widgets and LiteLLM are supervised on Haven (unit names, ports).
+14. Whether workstation-01 local-model grant must remain during/after cutover.
+15. Exact `openclaw-node` pair/repoint procedure on Samuel's workstation
     (commands stay on the workstation; document outcome only).
-13. Whether R2 bucket for Haven backups already matches platform naming.
-14. infrastructure#317 full text / acceptance criteria — **unknown** if the
+16. Whether R2 bucket for Haven backups already matches platform naming.
+17. infrastructure#317 full text / acceptance criteria — **unknown** if the
     infrastructure repo is not readable; requirement for a real agent turn
     remains.
-15. Ark's Wazuh / Alloy enrolment design for customer/internal Gateways
+18. Ark's Wazuh / Alloy enrolment design for customer/internal Gateways
     (placeholder until it lands); per-tenant Wazuh/Loki blocked by
     Customer-use gate **(d)**.
-16. Paper age recipient / per-customer state passphrase readiness on gateway
+19. Paper age recipient / per-customer state passphrase readiness on gateway
     under the interim secrets decision.
-17. Whether customer R2 state bucket(s) and gateway env files already exist.
-18. prod-golden long-term: import vs delete after goldtest proof (#117 gate).
-19. When Customer-use gates **(b)–(d)** close relative to first customer
+20. Whether customer R2 state bucket(s) and gateway env files already exist.
+21. prod-golden long-term: import vs delete after goldtest proof (#117 gate).
+22. When Customer-use gates **(b)–(d)** close relative to first customer
     migration (**(a)** interim shape is decided; implementation still open).
-20. Whether Haven `*.arcforge.au` domain wiring lands in the Access-policy
+23. Whether Haven `*.arcforge.au` domain wiring lands in the Access-policy
     follow-up PR or a separate small change.
 
 ---
@@ -689,7 +754,9 @@ Do not invent answers; resolve with a read or Samuel.
 | 8 | Build interim secrets delivery (per-host age keys, per-customer state, delete gateway secrets file after each run); OpenBao #28 later |
 | 9 | Data-move choice: **A new host + cutover** (recommended) vs **B in-place adopt** |
 | 10 | DNS / Access / tunnel **cutover** on hardened gateway — only after Gate **B2** + blocking Access proof |
-| 11 | **Gate B2:** fresh tunnel token, R2 key, gateway password; revoke old where issued |
+| 11 | **Gate B2** (Ark r2 §4 B2): issue full rotation inventory on new host; cut over; Samuel times issuer revoke; register `rotated on` / `revoked on` |
+| 11a | Decide Haven fw **80/443** keep vs close; resolve **widgets** Access/serving target |
+| 11b | Yak confirms live Gate B2 inventory against the Ark list (fingerprint / last-4 only) |
 | 12 | Enrol monitoring per **#7** + probes (and later Wazuh/Alloy per Ark) before cutover |
 | 13 | Workstation **`openclaw-node`** re-pair with a **fresh** credential (and fresh re-pair on rollback) |
 | 14 | Full restore onto a host that will serve users (beyond spare-folder drill) |
@@ -719,9 +786,12 @@ Do not invent answers; resolve with a read or Samuel.
 ## What this runbook deliberately does not do
 
 - No live infrastructure changes.
-- No secrets, tokens, or decrypted values.
+- No secrets, tokens, or decrypted values (fingerprint / last-4 only if
+  registers cite examples).
 - No rename of **steep-queen-0096**.
-- No reuse of old-host credentials on the new Haven (Ark).
+- No reuse / copy of old-host credentials on the new Haven (Gate B2).
+- No framing of old-host secrets as "exposed" — they are **retired** (Samuel:
+  15–18 Oct logins were him).
 - No customer-box migration until Customer-use gates **(a)–(d)** close.
 - No multi-region DR design (Sydney single failure domain noted only).
 - No customer (Embark/Horizon) migration — Haven first, internal only.
