@@ -36,6 +36,23 @@ rename. GitHub OAuth and other callbacks are tied to it.
 | Access team | Keep **steep-queen-0096** |
 | Cutover secrets | Haven gets **freshly issued** secrets and a **new Cloudflare tunnel token** at cutover. The new host **never reuses** the old host's credentials. Treat the old host as **possibly exposed**. |
 | Old host | Leave the current Haven Linode **untouched** until Samuel sign-off after cutover |
+| Customer reuse | Do **not** use this migration pattern for customer boxes until the **Customer-use gate** below is closed |
+
+---
+
+## Customer-use gate (Ark)
+
+This runbook migrates **internal** Haven only. The same pattern is **not** used
+for customer boxes until **all four** are closed:
+
+| # | Gate | Why (today on `main`) |
+|---|---|---|
+| **(a)** | **Per-customer state**, or secrets kept **out of** state | `tofu/customers` holds every tenant's sensitive `host_secrets` in **one** state via `for_each` |
+| **(b)** | **Per-tenant Access groups**, **mandatory MFA**, **device posture** on the support policy, and Access **audit logging** | Template is **`email_code` only**; one shared **Arc Forge support** group reaches every tenant |
+| **(c)** | A documented **rotation** and **customer-offboarding** procedure | Not proven end-to-end beyond this Haven-oriented runbook |
+| **(d)** | **Per-tenant Wazuh** and **Loki** tenancy | Not designed/landed for customer Gateways yet |
+
+Until then: Embark, Horizon, and any future customer VPS stay off this path.
 
 ---
 
@@ -70,7 +87,26 @@ broader read-only token or console check for other hosts / alert defs.
 
 ---
 
-## Prerequisite — reconcile live Tailscale policy into code
+## Prerequisites (before Phase 0 secrets bridge)
+
+### Harden prod-forge-gateway (Yak + Ark; Samuel: **Yes**)
+
+**Before** minting customers state keys, writing `plan/`/`apply/customers.env`,
+or bridging `host_secrets` for goldtest/Haven:
+
+Inventory notes prod-forge-gateway has **no Linode Cloud Firewall**, DNS-only
+origin exposure on public hostnames, and root SSH still on (14 Oct audit).
+Harden it first, coordinated with **Yak** and **Ark**:
+
+1. Attach a **Linode Cloud Firewall** appropriate to the gateway role.
+2. **Root SSH** off (operator key / agreed path only).
+3. **Origin-IP** fixes (stop leaving gateway/api/console/llm origins exposed
+   DNS-only without an agreed edge plan — exact design with Yak/Ark).
+
+Record the Deploy. Do not start the Phase 0 secrets bridge until this lands
+or Samuel explicitly waives it in writing on the step issue.
+
+### Reconcile live Tailscale policy into code
 
 **Before any Tailscale ACL apply that could affect Haven or customer tags:**
 
@@ -90,6 +126,19 @@ checked into the repos that agents can see on `main`.
 This is a **Phase 0 and Phase 1 prerequisite**. Do not skip it because
 `tag:customer` is the long-term customer shape — Haven today is not on that
 tag.
+
+### Open decision — how Haven is represented in git (Samuel: **Yes**)
+
+The current `customer-gateway` module has **nowhere to hold** Haven's
+**security-key** Access policy that §1.4 requires (template login is
+`email_code`; policies are staff 24h / shared support 8h).
+
+**Proposed resolution (for Samuel to accept or reject):** give the module a
+**per-tenant Access policy** input (so Haven can select security-key; customers
+later get per-tenant groups/MFA/posture under the Customer-use gate).
+Alternatives: a dedicated internal stack outside `tofu/customers`, or
+hand-managed Access until the module grows. **Do not invent the shape in
+live apply** — decide in the issue before Phase 1 cutover code.
 
 ---
 
@@ -129,11 +178,13 @@ Prove the path end-to-end **before** touching Haven. All commands from
 
 | Step | Needs Samuel yes? |
 |---|---|
+| **Harden prod-forge-gateway** (Cloud Firewall, root SSH off, origin-IP fixes) with Yak + Ark — **before** secrets bridge | **Yes** (or written waive) |
 | Reconcile live Tailscale policy into code (see above); do not apply a drifted ACL | **Yes** before any ACL apply |
-| Mint / merge `secrets/tofu-state/customers.sops.yaml` if still missing; gateway `plan/` + `apply/customers.env` | Gateway work; Samuel for secrets unlock as usual |
+| Decide how Haven is represented in git / per-tenant Access policy input (see above) | **Yes** before Phase 1 cutover code (Phase 0 goldtest can use module defaults) |
+| Mint / merge `secrets/tofu-state/customers.sops.yaml` if still missing; gateway `plan/` + `apply/customers.env` | **Only after** gateway harden; Samuel for secrets unlock as usual |
 | Confirm R2 state bucket for `customers` exists (bootstrap) | If bootstrap apply needed: **Yes** + Deploy record |
 | Wire `tofu/customers` into plan lists when ready; keep **out** of `APPLY_STACKS` until proof | Process yes on apply enable later |
-| Merge or land enough of #117 / host_secrets bridge that Ansible can get tunnel + R2 credentials | Code may land without live apply |
+| Merge or land enough of #117 / host_secrets bridge that Ansible can get tunnel + R2 credentials | Code may land without live apply; bridge runs only after gateway harden |
 
 ### 0.1 Create the throwaway (Samuel: **Yes**)
 
@@ -209,19 +260,30 @@ If any of the three fails, **stop**. Fix in a code/Deploy follow-up; do not proc
   the turn check here. Capture evidence without pasting secrets or full
   customer/personal content.
 
-### 0.6 Teardown (Samuel: **Yes**)
+### 0.6 Teardown — revoke, do not only delete files (Samuel: **Yes**)
 
-Remove `customers/goldtest.yaml` (or destroy path per #117 way-back), apply
-from gateway so Linode / tunnel / Access / R2 for goldtest go away, revoke
-any leftover goldtest tunnel tokens and host secret files (both the original
-and the rotated set), delete gateway secrets files for goldtest. Confirm
-prod-golden and prod-arc-haven were never targeted.
+Destroy is not enough if credentials still work. For goldtest, **revoke** each
+of the following (provider/API revoke or equivalent), then remove local copies:
+
+1. **Cloudflare tunnel token(s)** — original and any re-issued token (both
+   sets from §0.3a).
+2. **R2 host key / backup token** — revoke account token access for the
+   goldtest bucket credentials (do not delete unrelated backup objects).
+3. **Tailscale node** — revoke/expire the goldtest node key.
+4. **WireGuard peer** — if goldtest was on `wg-arcforge`, **remove the peer**
+   from the hub; do not leave a dead IP with a live key.
+
+Also remove `customers/goldtest.yaml` (or destroy path per #117 way-back),
+apply from the gateway so Linode / tunnel / Access / R2 resources go away,
+and delete gateway secrets files for goldtest (both original and rotated
+sets). Confirm prod-golden and prod-arc-haven were never targeted.
 
 **Phase 0 exit:** written evidence that plan/apply, role, host_secrets,
 Access/tunnel, Tailscale join, **secret rotation**, **tunnel re-issue**,
 **Access carry-over with enforcement checked before cutover**, real R2
 restore, and real agent turn all passed on the throwaway, then teardown
-completed.
+with **revokes** (tunnel, R2, Tailscale, WG) completed — not merely file
+deletes.
 
 ---
 
@@ -253,8 +315,10 @@ Capture before any write. Prefer live reads from the gateway over stale docs.
 Intended end state (adjust only with Samuel yes):
 
 - Haven represented in git (likely `customers/<name>.yaml` **or** a dedicated
-  internal stack — **Samuel decides**; domains today are `*.arcforge.au`,
-  while `tofu/customers` on `main` names `*.arcforge.space`).
+  internal stack — **open Samuel decision** above; domains today are
+  `*.arcforge.au`, while `tofu/customers` on `main` names `*.arcforge.space`).
+  **Proposed:** module gains a **per-tenant Access policy** input so §1.4 can
+  require security-key without weakening to `email_code`.
 - Cloudflare Access app + tunnel + DNS managed by OpenTofu; **same** Access
   team domain **steep-queen-0096**; Access policies for `team` / `widgets`
   remain Samuel's **security-key** policy (exact match, not a weaker stand-in).
@@ -267,7 +331,8 @@ Intended end state (adjust only with Samuel yes):
   sign-off.
 - Operator access: Tailscale SSH 2222 from gateway (and/or WG control lane
   during transition — do not drop WG until Tailscale path is proven).
-- Monitoring enrolled on the **new** host **before** cutover (see §1.4a).
+- Monitoring enrolled on the **new** host **before** cutover (see §1.4a),
+  following **platform#7** (below).
 
 ### 1.3 Data move — recommend with tradeoffs (Samuel decides)
 
@@ -297,7 +362,17 @@ behind the public names.
 ### 1.4a Monitoring enrolment **before** cutover
 
 Enrol the **new** host in monitoring **before** users are pointed at it
-(**Samuel: Yes** for any live probe/config change under a Deploy record):
+(**Samuel: Yes** for any live probe/config change under a Deploy record).
+
+Follow **platform#7** (Security 6 · Alerts off the workstation):
+
+- **Alertmanager** files a **GitHub issue** (alerts repos) **assigned to
+  Samuel** when an alert fires (urgent in contact hours per that step).
+- A **dead-man check** covers pipeline silence.
+- **No agent** (and no custom Gateway-host alert code) sits in the alert
+  path.
+
+Also:
 
 1. Blackbox / control-UI (or equivalent) **probes for `team.arcforge.au` and
    `widgets.arcforge.au`** aimed at the new front door once it can answer
@@ -305,7 +380,8 @@ Enrol the **new** host in monitoring **before** users are pointed at it
    cutover. Do not drop existing probes on the old host until after soak.
 2. Placeholder for **Wazuh** and **Alloy** (Grafana) enrolment: follow
    **Ark's design** when it lands; until then record "pending Ark design" in
-   the Deploy record and do not invent a one-off agent install.
+   the Deploy record and do not invent a one-off agent install. Customer
+   tenancy for Wazuh/Loki is blocked by Customer-use gate **(d)**.
 3. Confirm Grafana Cloud (or self-hosted path) sees the new host's intended
    signals before cutover.
 
@@ -364,11 +440,13 @@ Enrol the **new** host in monitoring **before** users are pointed at it
 Until Samuel signs off. Prefer rolling public names back to **103359198**
 without re-using the **new** host's tunnel token on the old box.
 
-1. Point `team` / `widgets` DNS and tunnel ingress back to **103359198**
-   (old host still has its pre-cutover tunnel until §1.8 leftovers are
-   cleaned — if that tunnel was already revoked at cutover, re-issue a
-   **fresh** token for the old host only for the rollback window, still
-   never copy the new host's token onto the old disk).
+**Rollback window — keep old credentials alive:** during §1.6, do **not**
+revoke the old Haven tunnel token, R2 key, Tailscale node, or WG peer. Those
+revokes wait for §1.8 **after** soak sign-off. If the old tunnel was already
+revoked too early, re-issue a **fresh** token for the old host only for this
+window — still never copy the new host's token onto the old disk.
+
+1. Point `team` / `widgets` DNS and tunnel ingress back to **103359198**.
 2. Confirm Access still on **steep-queen-0096** with the **security-key**
    policy on both hostnames (**blocking:** prove enforcement through the
    host that is serving again before calling rollback done).
@@ -378,8 +456,7 @@ without re-using the **new** host's tunnel token on the old box.
 4. Leave the new host up for forensics or destroy only with yes; its
    credentials stay distinct.
 5. **Do not** delete, rebuild, or power off Linode **103359198** without an
-   explicit Samuel yes after soak. Leftover old-host credentials and WG peer
-   cleanup stay in §1.8 after a successful (non-rolled-back) cutover sign-off.
+   explicit Samuel yes after soak.
 
 ### 1.7 Expected downtime and what users notice
 
@@ -395,26 +472,23 @@ Aim for a short announced window. Exact minutes depend on Cloudflare proxy
 (usually fast) and whether tunnel connector restart is required — measure on
 goldtest first (including §0.3a rotation / re-issue / Access proof).
 
-### 1.8 Decommission after sign-off (Samuel: **Yes**)
+### 1.8 Post-soak credential revocation (Samuel: **Yes**)
 
 Only after soak and explicit sign-off that the new host is permanent.
+**Not** during the §1.6 rollback window.
 
-Cutover already **superseded** the old host's secrets and tunnel token with
-fresh ones on the new host (Ark). Decommission is **not** the first rotation —
-it **finishes leftover revoke/remove** so a possibly exposed old box cannot
-use anything that still works.
+Cutover already put **fresh** secrets and a **new** tunnel token on the new
+host (Ark). Treat the old Haven as **possibly exposed**. After sign-off,
+**revoke** (provider revoke — not only delete files or power off):
 
-1. Confirm the old host's **Cloudflare tunnel** credential is **revoked** /
-   unused (if not already revoked when the new token took over at cutover,
-   revoke it now).
-2. Confirm the old host's **R2 backup** token is **revoked** (do not delete
-   backup objects here).
-3. **Revoke** the old host's **Tailscale node key** (remove/expire the node).
-4. **Remove** the old host's **WireGuard peer** from `wg-arcforge` (drop
-   **10.248.0.19** from the hub config on prod-forge-gateway under a Deploy
-   record).
-5. Then power off / delete Linode **103359198** only with a further Samuel
-   yes (may be the same window if he says so in one Deploy record).
+1. Old Haven **Cloudflare tunnel token**.
+2. Old Haven **R2** backup / host key.
+3. Old Haven **Tailscale node** key (remove/expire the node).
+4. Old Haven **WireGuard peer** on `wg-arcforge` (**10.248.0.19** removed from
+   the hub on prod-forge-gateway under a Deploy record).
+
+Then power off / delete Linode **103359198** only with a further Samuel yes
+(may be the same window if he says so in one Deploy record).
 
 Never paste secret values into the Deploy record — names, ids, and
 "revoked" / "removed" only.
@@ -442,18 +516,23 @@ Do not invent answers; resolve with a read or Samuel.
 8. Whether workstation-01 local-model grant must remain during/after cutover.
 9. Exact `openclaw-node` pair/repoint procedure on Samuel's workstation
    (commands stay on the workstation; document outcome only).
-10. Whether Haven is modeled as `customers/haven.yaml` (with `.au` exceptions)
-    or a non-customer stack.
+10. **Open decision:** how Haven is represented in git, and whether the module
+    gains a **per-tenant Access policy** input (proposed) so security-key fits
+    §1.4 — Samuel yes-gate.
 11. Whether R2 bucket for Haven backups already matches platform naming.
 12. infrastructure#317 full text / acceptance criteria — **unknown** if the
     infrastructure repo is not readable; requirement for a real agent turn
     remains.
 13. Ark's Wazuh / Alloy enrolment design for customer/internal Gateways
-    (placeholder until it lands).
-14. Paper age recipient / customers state passphrase readiness on gateway.
-15. Whether `tofu/customers` R2 state bucket and gateway env files already
+    (placeholder until it lands); per-tenant Wazuh/Loki blocked by
+    Customer-use gate **(d)**.
+14. Exact prod-forge-gateway Cloud Firewall / origin-IP design with Yak + Ark.
+15. Paper age recipient / customers state passphrase readiness on gateway.
+16. Whether `tofu/customers` R2 state bucket and gateway env files already
     exist.
-16. prod-golden long-term: import vs delete after goldtest proof (#117 gate).
+17. prod-golden long-term: import vs delete after goldtest proof (#117 gate).
+18. When Customer-use gates **(a)–(d)** close relative to first customer
+    migration.
 
 ---
 
@@ -461,21 +540,23 @@ Do not invent answers; resolve with a read or Samuel.
 
 | # | Decision / action |
 |---|---|
-| 1 | Create **prod-goldtest** (Linode + CF + R2 + Tailscale) from gateway |
-| 2 | Any live **plan/apply** of provider stacks (customers, bootstrap, Tailscale policy) |
-| 3 | Apply reconciled Tailscale ACL that could affect Haven |
-| 4 | Data-move choice: **A new host + cutover** (recommended) vs **B in-place adopt** |
-| 5 | How Haven is represented in git (customers file vs internal stack; `.au` vs `.space`) |
-| 6 | DNS / Access / tunnel **cutover** window (only after blocking Access proof on new host) |
-| 7 | Issue **fresh** Haven secrets + **new** tunnel token at cutover (never reuse old host) |
-| 8 | Enrol monitoring probes (and later Wazuh/Alloy per Ark) on the new host before cutover |
-| 9 | Workstation **`openclaw-node`** re-pair with a **fresh** credential (and fresh re-pair on rollback) |
-| 10 | Full restore onto a host that will serve users (beyond spare-folder drill) |
-| 11 | Post-sign-off decommission: finish revoke of superseded old tunnel / R2 / Tailscale; remove WG peer **10.248.0.19** |
-| 12 | Destroy / power off / delete old Linode **103359198** (only after soak + sign-off) |
-| 13 | Teardown of goldtest (including rotated secret sets + re-issued tunnel leftovers) |
-| 14 | Import or delete **prod-golden** (separate from Haven; do not mix into Phase 0) |
-| 15 | Broader Linode/Cloudflare/Tailscale read-only tokens if agents must close unknowns |
+| 1 | Harden **prod-forge-gateway** (firewall, root SSH, origin-IP) with Yak + Ark before secrets bridge |
+| 2 | Create **prod-goldtest** (Linode + CF + R2 + Tailscale) from gateway |
+| 3 | Any live **plan/apply** of provider stacks (customers, bootstrap, Tailscale policy) |
+| 4 | Apply reconciled Tailscale ACL that could affect Haven |
+| 5 | **How Haven is represented in git** / accept **per-tenant Access policy** module input (or alternative) |
+| 6 | Data-move choice: **A new host + cutover** (recommended) vs **B in-place adopt** |
+| 7 | DNS / Access / tunnel **cutover** window (only after blocking Access proof on new host) |
+| 8 | Issue **fresh** Haven secrets + **new** tunnel token at cutover (never reuse old host) |
+| 9 | Enrol monitoring per **#7** + probes (and later Wazuh/Alloy per Ark) before cutover |
+| 10 | Workstation **`openclaw-node`** re-pair with a **fresh** credential (and fresh re-pair on rollback) |
+| 11 | Full restore onto a host that will serve users (beyond spare-folder drill) |
+| 12 | Post-soak (§1.8): **revoke** old Haven tunnel / R2 / Tailscale / WG peer (after rollback window) |
+| 13 | Destroy / power off / delete old Linode **103359198** (only after soak + sign-off) |
+| 14 | Teardown of goldtest: **revoke** tunnel, R2, Tailscale, WG — not file-delete only |
+| 15 | Import or delete **prod-golden** (separate from Haven; do not mix into Phase 0) |
+| 16 | Close Customer-use gates **(a)–(d)** before any customer-box reuse of this pattern |
+| 17 | Broader Linode/Cloudflare/Tailscale read-only tokens if agents must close unknowns |
 
 ---
 
@@ -486,6 +567,7 @@ Do not invent answers; resolve with a read or Samuel.
 | #117 | Customer file → tofu + ansible path; host_secrets bridge still open |
 | #122 | Warm goldtest rebuild goals |
 | [PR #123](https://github.com/arcforgelabs/platform/pull/123) | In-flight `scripts/golden-rebuild/` (prefer what lands on `main`) |
+| #7 | Alerts off the workstation: Alertmanager → GitHub issue to Samuel, dead-man, **no agent** in path |
 | #88 #89 #91 | Historical Haven deploys (alerts/heartbeat); context only |
 
 ---
@@ -496,5 +578,6 @@ Do not invent answers; resolve with a read or Samuel.
 - No secrets, tokens, or decrypted values.
 - No rename of **steep-queen-0096**.
 - No reuse of old-host credentials on the new Haven (Ark).
+- No customer-box migration until Customer-use gates **(a)–(d)** close.
 - No multi-region DR design (Sydney single failure domain noted only).
 - No customer (Embark/Horizon) migration — Haven first, internal only.
