@@ -45,14 +45,17 @@ rename. GitHub OAuth and other callbacks are tied to it.
 This runbook migrates **internal** Haven only. The same pattern is **not** used
 for customer boxes until **all four** are closed:
 
-| # | Gate | Why (today on `main`) |
+| # | Gate | Why (today on `main`) / status |
 |---|---|---|
-| **(a)** | **Per-customer state**, or secrets kept **out of** state | `tofu/customers` holds every tenant's sensitive `host_secrets` in **one** state via `for_each` |
-| **(b)** | **Per-tenant Access groups**, **mandatory MFA**, **device posture** on the support policy, and Access **audit logging** | Template is **`email_code` only**; one shared **Arc Forge support** group reaches every tenant |
+| **(a)** | **Per-customer state**, or secrets kept **out of** state | Today: `tofu/customers` holds every tenant's sensitive `host_secrets` in **one** state via `for_each`. **Decided (interim for first customer):** **per-host age keys** plus **per-customer OpenTofu state**; the gateway secrets file is **deleted after each run**. **OpenBao (#28) comes later** — do not wait on OpenBao for the interim path. |
+| **(b)** | **Per-tenant Access groups**, **mandatory MFA**, **device posture** on the support policy, and Access **audit logging** | Template is **`email_code` only**; one shared **Arc Forge support** group reaches every tenant. Vehicle for Ark's per-tenant MFA fix: the **per-tenant Access policy** module input (**decided** below). |
 | **(c)** | A documented **rotation** and **customer-offboarding** procedure | Not proven end-to-end beyond this Haven-oriented runbook |
 | **(d)** | **Per-tenant Wazuh** and **Loki** tenancy | Not designed/landed for customer Gateways yet |
 
-Until then: Embark, Horizon, and any future customer VPS stay off this path.
+Until then: Embark, Horizon, and any future customer VPS stay off this path
+(except that **(a)**'s interim shape is decided and may be built as code when
+Samuel schedules it — still not a green light for customer cutover until
+**(b)–(d)** close too).
 
 ---
 
@@ -127,18 +130,59 @@ This is a **Phase 0 and Phase 1 prerequisite**. Do not skip it because
 `tag:customer` is the long-term customer shape — Haven today is not on that
 tag.
 
-### Open decision — how Haven is represented in git (Samuel: **Yes**)
+### Decided — Haven representation + per-tenant Access policy
 
-The current `customer-gateway` module has **nowhere to hold** Haven's
-**security-key** Access policy that §1.4 requires (template login is
-`email_code`; policies are staff 24h / shared support 8h).
+**Samuel decided:** Haven uses the same `customer-gateway` module customers
+will use. The module gets a **per-tenant Access policy** input covering:
 
-**Proposed resolution (for Samuel to accept or reject):** give the module a
-**per-tenant Access policy** input (so Haven can select security-key; customers
-later get per-tenant groups/MFA/posture under the Customer-use gate).
-Alternatives: a dedicated internal stack outside `tofu/customers`, or
-hand-managed Access until the module grows. **Do not invent the shape in
-live apply** — decide in the issue before Phase 1 cutover code.
+- MFA requirement
+- Allowed methods (so Haven can express **security-key**; not locked to
+  `email_code`)
+- Staff rules
+
+That input is also the vehicle for **Ark's per-tenant MFA fix** (Customer-use
+gate **(b)**).
+
+**Code prerequisite before goldtest uses the module:** this Access-policy
+input must land on `main` (or the Deploy-recorded commit goldtest applies)
+**before** Phase 0 creates `prod-goldtest` through `tofu/customers`. Do not
+apply goldtest against today's module defaults and hope to retrofit
+security-key later for Haven.
+
+#### Follow-up PR (proposed — **do not open yet**)
+
+Separate code PR, not this docs PR. Suggested title and scope for when Samuel
+asks for it:
+
+- **Suggested title:** `feat: per-tenant Access policy input on customer-gateway`
+- **Scope:**
+  - Add a typed input on `tofu/modules/customer-gateway` for per-tenant Access
+    policy (MFA requirement, allowed methods, staff rules).
+  - Wire it from `customers/<name>.yaml` (schema + `platform-plan-source`
+    customers schema).
+  - Express Haven-capable **security-key** (and keep `email_code` for tenants
+    that still use it).
+  - Offline `tofu/customers` tests updated; no live plan/apply in that PR
+    unless Samuel asks.
+  - Docs cross-link from `customers/README.md` and the module README.
+- **Out of scope for that PR:** live goldtest/Haven apply; OpenBao; splitting
+  `tofu/customers` state (see interim secrets decision below).
+- **Opens later:** only when Samuel (or the coordinator) asks — **not** as
+  part of landing this runbook.
+
+### Decided — interim secret delivery (first customer / goldtest)
+
+**Samuel decided:** until OpenBao is ready, deliver host secrets as:
+
+1. **Per-host age keys**, and
+2. **Per-customer OpenTofu state** (not one shared state holding every
+   tenant's `host_secrets`), and
+3. The **gateway secrets file deleted after each run** (no lingering
+   `/etc/arcforge/secrets/customers/<name>.json` between runs).
+
+**OpenBao (#28)** comes **later** — do not block goldtest/Haven interim path
+on OpenBao Agent. Implement the interim shape in follow-up code when
+scheduled; this runbook only records the decision.
 
 ---
 
@@ -180,23 +224,31 @@ Prove the path end-to-end **before** touching Haven. All commands from
 |---|---|
 | **Harden prod-forge-gateway** (Cloud Firewall, root SSH off, origin-IP fixes) with Yak + Ark — **before** secrets bridge | **Yes** (or written waive) |
 | Reconcile live Tailscale policy into code (see above); do not apply a drifted ACL | **Yes** before any ACL apply |
-| Decide how Haven is represented in git / per-tenant Access policy input (see above) | **Yes** before Phase 1 cutover code (Phase 0 goldtest can use module defaults) |
-| Mint / merge `secrets/tofu-state/customers.sops.yaml` if still missing; gateway `plan/` + `apply/customers.env` | **Only after** gateway harden; Samuel for secrets unlock as usual |
-| Confirm R2 state bucket for `customers` exists (bootstrap) | If bootstrap apply needed: **Yes** + Deploy record |
-| Wire `tofu/customers` into plan lists when ready; keep **out** of `APPLY_STACKS` until proof | Process yes on apply enable later |
-| Merge or land enough of #117 / host_secrets bridge that Ansible can get tunnel + R2 credentials | Code may land without live apply; bridge runs only after gateway harden |
+| Land **per-tenant Access policy** module input (decided; follow-up code PR — not opened yet) | **Code prerequisite before goldtest uses the module** |
+| Interim secrets: per-host age keys, per-customer state, delete gateway secrets file after each run (OpenBao #28 later) | Build when scheduled; **decided** shape |
+| Mint / merge per-customer state keys / gateway env as the interim shape requires | **Only after** gateway harden; Samuel for secrets unlock as usual |
+| Confirm R2 state bucket(s) for customers exist (bootstrap) | If bootstrap apply needed: **Yes** + Deploy record |
+| Wire customers stack(s) into plan lists when ready; keep **out** of `APPLY_STACKS` until proof | Process yes on apply enable later |
+| host_secrets bridge (#117) aligned with interim delete-after-each-run | Code may land without live apply; bridge runs only after gateway harden |
 
 ### 0.1 Create the throwaway (Samuel: **Yes**)
 
-1. Add `customers/goldtest.yaml` by PR (no secrets; staff/support from Samuel).
-2. From prod-forge-gateway, under a **Deploy record**: plan then apply
-   `tofu/customers` for goldtest only → Linode `prod-goldtest`, Access app,
+**Blocked on** the follow-up code PR for **per-tenant Access policy** input
+(proposed above — **not opened yet**). Do not apply goldtest through today's
+module until that lands.
+
+1. Add `customers/goldtest.yaml` by PR (no secrets; staff/support from Samuel;
+   Access policy fields once the schema exists).
+2. From prod-forge-gateway, under a **Deploy record**: plan then apply the
+   customers path for goldtest only → Linode `prod-goldtest`, Access app,
    tunnel, DNS on `*.arcforge.space`, R2 backup bucket, Tailscale join key
-   with **`tag:customer`**, firewall.
-3. Bridge sensitive `host_secrets` →
-   `/etc/arcforge/secrets/customers/goldtest.json` on the gateway (root only).
-   This is the open #117 runner step — implement minimally if still open.
-   Never print the file.
+   with **`tag:customer`**, firewall — using **per-customer state** per the
+   interim secrets decision.
+3. Bridge sensitive `host_secrets` onto the gateway for the Ansible run only
+   (root-only path), then **delete the gateway secrets file after the run**
+   (interim decision). Prefer the decided **per-customer state** + **per-host
+   age keys** shape over one shared multi-tenant state. Align #117's bridge
+   with delete-after-each-run. Never print secret values.
 
 ### 0.2 First live run of `openclaw-gateway`
 
@@ -314,11 +366,12 @@ Capture before any write. Prefer live reads from the gateway over stale docs.
 
 Intended end state (adjust only with Samuel yes):
 
-- Haven represented in git (likely `customers/<name>.yaml` **or** a dedicated
-  internal stack — **open Samuel decision** above; domains today are
-  `*.arcforge.au`, while `tofu/customers` on `main` names `*.arcforge.space`).
-  **Proposed:** module gains a **per-tenant Access policy** input so §1.4 can
-  require security-key without weakening to `email_code`.
+- Haven represented in git via the **same** `customer-gateway` module
+  customers use (**decided**), with a **per-tenant Access policy** input so
+  §1.4 can require **security-key** without weakening to `email_code`. Domains
+  today are `*.arcforge.au`; module on `main` still names `*.arcforge.space` —
+  domain wiring may need a small follow-on (separate from the Access-policy
+  PR unless Samuel folds them).
 - Cloudflare Access app + tunnel + DNS managed by OpenTofu; **same** Access
   team domain **steep-queen-0096**; Access policies for `team` / `widgets`
   remain Samuel's **security-key** policy (exact match, not a weaker stand-in).
@@ -327,6 +380,8 @@ Intended end state (adjust only with Samuel yes):
 - Host configured by `ansible/roles/openclaw-gateway` (stock OpenClaw), plus
   **explicit** handling for LiteLLM, widgets, workstation **`openclaw-node`**,
   and any non-module Tailscale tags/grants until those are folded into code.
+- Secrets path: **interim decided** — per-host age keys, per-customer state,
+  gateway secrets file **deleted after each run**; OpenBao (#28) later.
 - R2 OpenClaw backups on the platform pattern; Linode Backup retained until
   sign-off.
 - Operator access: Tailscale SSH 2222 from gateway (and/or WG control lane
@@ -432,8 +487,10 @@ Also:
   replacement documented.
 - Workstation **`openclaw-node`** is paired to the **new** Haven with the
   **fresh** credential and completes a node-path check Samuel accepts.
-- Monitoring: probes for team/widgets green against the new path; Wazuh/Alloy
-  status noted (enrolled per Ark design, or explicitly still pending).
+- Monitoring: probes for team/widgets green against the new path; alert path
+  matches **#7** (Alertmanager → GitHub issue to Samuel, dead-man, no agent);
+  Wazuh/Alloy status noted (enrolled per Ark design, or explicitly still
+  pending).
 
 ### 1.6 Rollback (old Linode untouched)
 
@@ -516,23 +573,22 @@ Do not invent answers; resolve with a read or Samuel.
 8. Whether workstation-01 local-model grant must remain during/after cutover.
 9. Exact `openclaw-node` pair/repoint procedure on Samuel's workstation
    (commands stay on the workstation; document outcome only).
-10. **Open decision:** how Haven is represented in git, and whether the module
-    gains a **per-tenant Access policy** input (proposed) so security-key fits
-    §1.4 — Samuel yes-gate.
-11. Whether R2 bucket for Haven backups already matches platform naming.
-12. infrastructure#317 full text / acceptance criteria — **unknown** if the
+10. Whether R2 bucket for Haven backups already matches platform naming.
+11. infrastructure#317 full text / acceptance criteria — **unknown** if the
     infrastructure repo is not readable; requirement for a real agent turn
     remains.
-13. Ark's Wazuh / Alloy enrolment design for customer/internal Gateways
+12. Ark's Wazuh / Alloy enrolment design for customer/internal Gateways
     (placeholder until it lands); per-tenant Wazuh/Loki blocked by
     Customer-use gate **(d)**.
-14. Exact prod-forge-gateway Cloud Firewall / origin-IP design with Yak + Ark.
-15. Paper age recipient / customers state passphrase readiness on gateway.
-16. Whether `tofu/customers` R2 state bucket and gateway env files already
-    exist.
-17. prod-golden long-term: import vs delete after goldtest proof (#117 gate).
-18. When Customer-use gates **(a)–(d)** close relative to first customer
-    migration.
+13. Exact prod-forge-gateway Cloud Firewall / origin-IP design with Yak + Ark.
+14. Paper age recipient / per-customer state passphrase readiness on gateway
+    under the interim secrets decision.
+15. Whether customer R2 state bucket(s) and gateway env files already exist.
+16. prod-golden long-term: import vs delete after goldtest proof (#117 gate).
+17. When Customer-use gates **(b)–(d)** close relative to first customer
+    migration (**(a)** interim shape is decided; implementation still open).
+18. Whether Haven `*.arcforge.au` domain wiring lands in the Access-policy
+    follow-up PR or a separate small change.
 
 ---
 
@@ -541,22 +597,23 @@ Do not invent answers; resolve with a read or Samuel.
 | # | Decision / action |
 |---|---|
 | 1 | Harden **prod-forge-gateway** (firewall, root SSH, origin-IP) with Yak + Ark before secrets bridge |
-| 2 | Create **prod-goldtest** (Linode + CF + R2 + Tailscale) from gateway |
-| 3 | Any live **plan/apply** of provider stacks (customers, bootstrap, Tailscale policy) |
-| 4 | Apply reconciled Tailscale ACL that could affect Haven |
-| 5 | **How Haven is represented in git** / accept **per-tenant Access policy** module input (or alternative) |
-| 6 | Data-move choice: **A new host + cutover** (recommended) vs **B in-place adopt** |
-| 7 | DNS / Access / tunnel **cutover** window (only after blocking Access proof on new host) |
-| 8 | Issue **fresh** Haven secrets + **new** tunnel token at cutover (never reuse old host) |
-| 9 | Enrol monitoring per **#7** + probes (and later Wazuh/Alloy per Ark) before cutover |
-| 10 | Workstation **`openclaw-node`** re-pair with a **fresh** credential (and fresh re-pair on rollback) |
-| 11 | Full restore onto a host that will serve users (beyond spare-folder drill) |
-| 12 | Post-soak (§1.8): **revoke** old Haven tunnel / R2 / Tailscale / WG peer (after rollback window) |
-| 13 | Destroy / power off / delete old Linode **103359198** (only after soak + sign-off) |
-| 14 | Teardown of goldtest: **revoke** tunnel, R2, Tailscale, WG — not file-delete only |
-| 15 | Import or delete **prod-golden** (separate from Haven; do not mix into Phase 0) |
-| 16 | Close Customer-use gates **(a)–(d)** before any customer-box reuse of this pattern |
-| 17 | Broader Linode/Cloudflare/Tailscale read-only tokens if agents must close unknowns |
+| 2 | Ask for / approve the follow-up code PR: **per-tenant Access policy** on `customer-gateway` (**decided** — prerequisite before goldtest uses the module; **not opened yet**) |
+| 3 | Create **prod-goldtest** (Linode + CF + R2 + Tailscale) from gateway — only after Access-policy code is available |
+| 4 | Any live **plan/apply** of provider stacks (customers, bootstrap, Tailscale policy) |
+| 5 | Apply reconciled Tailscale ACL that could affect Haven |
+| 6 | Build interim secrets delivery (per-host age keys, per-customer state, delete gateway secrets file after each run); OpenBao #28 later |
+| 7 | Data-move choice: **A new host + cutover** (recommended) vs **B in-place adopt** |
+| 8 | DNS / Access / tunnel **cutover** window (only after blocking Access proof on new host) |
+| 9 | Issue **fresh** Haven secrets + **new** tunnel token at cutover (never reuse old host) |
+| 10 | Enrol monitoring per **#7** + probes (and later Wazuh/Alloy per Ark) before cutover |
+| 11 | Workstation **`openclaw-node`** re-pair with a **fresh** credential (and fresh re-pair on rollback) |
+| 12 | Full restore onto a host that will serve users (beyond spare-folder drill) |
+| 13 | Post-soak (§1.8): **revoke** old Haven tunnel / R2 / Tailscale / WG peer (after rollback window) |
+| 14 | Destroy / power off / delete old Linode **103359198** (only after soak + sign-off) |
+| 15 | Teardown of goldtest: **revoke** tunnel, R2, Tailscale, WG — not file-delete only |
+| 16 | Import or delete **prod-golden** (separate from Haven; do not mix into Phase 0) |
+| 17 | Close Customer-use gates **(b)–(d)** (and land **(a)** interim) before any customer-box reuse |
+| 18 | Broader Linode/Cloudflare/Tailscale read-only tokens if agents must close unknowns |
 
 ---
 
@@ -564,10 +621,12 @@ Do not invent answers; resolve with a read or Samuel.
 
 | Issue / PR | Role |
 |---|---|
-| #117 | Customer file → tofu + ansible path; host_secrets bridge still open |
+| #117 | Customer file → tofu + ansible path; host_secrets bridge still open (align with delete-after-each-run) |
 | #122 | Warm goldtest rebuild goals |
 | [PR #123](https://github.com/arcforgelabs/platform/pull/123) | In-flight `scripts/golden-rebuild/` (prefer what lands on `main`) |
 | #7 | Alerts off the workstation: Alertmanager → GitHub issue to Samuel, dead-man, **no agent** in path |
+| #28 | OpenBao Agent on each host — **later**; interim secrets decided without waiting on it |
+| Follow-up (not opened) | Proposed: `feat: per-tenant Access policy input on customer-gateway` — prerequisite before goldtest uses the module |
 | #88 #89 #91 | Historical Haven deploys (alerts/heartbeat); context only |
 
 ---
