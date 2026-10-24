@@ -102,18 +102,63 @@ up), not the pre-harden public posture.
 
 **Before** minting customer state keys, writing gateway env files, or
 bridging `host_secrets` for goldtest/Haven, the platform must match this
-hardened target (Yak + Ark design; Samuel: **Yes** + Deploy records):
+hardened target (Yak + Ark; Samuel: **Yes** + Deploy records).
 
 | Host | Required |
 |---|---|
-| **prod-forge-gateway** | Linode **Cloud Firewall** **plus** host **nftables**; **SSH tailnet-only**; **root login off** by Haven cutover; old **ssh-rsa** key **retired** |
+| **prod-forge-gateway** | Linode **Cloud Firewall** **plus** host **nftables**; **SSH tailnet-only**; **root login off** by Haven cutover; old **ssh-rsa** key **retired**. **Not tunnelled** — see firewall proposals below (different from Haven). |
 | **prod-monitoring** | Linode **Cloud Firewall** **plus** host **nftables**; **SSH tailnet-only**; **RustDesk taken off the public internet** |
-
-Also settle origin exposure using the unknowns below (what serves 80/443).
 
 **No-go** for Phase 0 secrets bridge until Gate §3 is evidenced or Samuel
 waives it in writing on the step issue. **No-go** for Haven cutover until
 gateway **root login is off** and the **ssh-rsa** key is retired.
+
+### Firewall rule set — proposals pending Samuel's approval (Ark)
+
+Source: `/workspace/security/designs/firewall-rules-platform.md`, by Ark.
+Everything in this subsection is a **proposal** until Samuel approves.
+
+#### New Haven host (proposed target)
+
+- **Default-deny inbound** Linode **Cloud Firewall**, declared in **OpenTofu**.
+- Only allowed inbound: **udp 41641** (**optional**).
+- **No host firewall**.
+- Every service must bind to **127.0.0.1**, enforced by a **build check that
+  fails if anything listens on `0.0.0.0`**.
+
+**Three checks before trusting zero-inbound** (must pass before calling the
+model proven for Haven):
+
+1. Nothing listening on **80/443**.
+2. Logs show **no direct origin hits**.
+3. Nothing needs **ACME http-01** on **:80**.
+
+#### prod-forge-gateway (proposed; different — not tunnelled)
+
+prod-forge-gateway is **not** behind a Cloudflare tunnel. It serves
+`gateway` / `api` / `console` / `llm` / `docs` / `agents`.arcforge.au
+**directly** via **Caddy** at **172.105.161.15**. Its rules therefore
+differ from Haven:
+
+- Allow **80/443**
+- Allow **udp 51820** from **known peers only**, and **udp 41641**
+- **Remove 2222**
+- Add **nftables** (with the Cloud Firewall)
+
+Wire this into Gate §3 evidence for the gateway host.
+
+#### Follow-up code PR (proposed — **do not open yet**)
+
+Separate from this docs PR and from the Access-policy follow-up:
+
+- **Suggested title:** `feat: default-deny customer-gateway firewall and loopback bind check`
+- **Scope:** `customer-gateway` module — default-deny Cloud Firewall with
+  **no inbound rules** (optional udp 41641 only if Samuel approves);
+  build/check that fails on any **`0.0.0.0`** listener; keep the **outbound
+  WireGuard admin lane** working.
+- **Out of scope:** live Haven/goldtest apply; changing prod-forge-gateway
+  in the same PR unless Samuel asks.
+- **Opens later:** only when Samuel (or the coordinator) asks.
 
 ---
 
@@ -145,7 +190,7 @@ Samuel schedules it — still not a green light for customer cutover until
 | Plan | **g6-standard-4** (8 GB) |
 | Public IPv4 | 45.79.239.239 (inventory) |
 | WireGuard (`wg-arcforge`) | **10.248.0.19** |
-| Cloud Firewall | **11170949** (`prod-arc-haven-fw`). Yak's **raw rules** (corrected): **80/443 open to the world**; **tcp 22 on the tailnet**; plus **14.1.95.135** and the **tailnet** on **tcp 2222**. Do **not** treat "2222-only" as the live shape. Whether the new host should **close 80/443** (traffic arrives via Cloudflare tunnel) is an **unknown** below. |
+| Cloud Firewall | **11170949** (`prod-arc-haven-fw`). Current-state (Ark firewall design, Yak raw rules): **80/443 open to the world**; **2222 open to 14.1.95.135**; a **`100.64.0.0/10` SSH rule that never matches** (tailnet packets hit the Linode edge from the peer's **public** IP) — treat that rule as **misleading**, not as “SSH locked to the CGNAT range”. Proposed new-host shape: default-deny / optional udp 41641 only (**pending Samuel**). |
 | OpenClaw | Stock **2026.10.4** ("Arc"); gateway on loopback (typical :18789) |
 | Also on box | Local **LiteLLM** (not only OpenClaw) |
 | Public hostnames | `team.arcforge.au`, `widgets.arcforge.au` (CF tunnel) |
@@ -256,11 +301,11 @@ scheduled; this runbook only records the decision.
 
 | Live box | Linode ID | Plan | Notes |
 |---|---|---|---|
-| **prod-golden** | **108467671** | **g6-standard-2** | Hand-built 18 Oct 2026; **`golden.arcforge.space`** live behind Access; **not in any repo** as code; tags `customer`, `golden-test`; reference for module/role design |
+| **prod-golden** | **108467671** | **g6-standard-2** | Hand-built 18 Oct 2026; **`golden.arcforge.space`** live behind Access; **not in any repo** as code; tags `customer`, `golden-test`. Firewall **212351051** is **block-all with zero rules** and already serves the hostname through **tunnel + Access** — proof of the default-deny model and the **test bed for T-1** (Ark firewall design). |
 | **prod-goldtest** | (does not exist yet) | intended g6-standard-2 | Named in #122 / PR #123; wipe/rebuild scripts **refuse** any host whose name does not start with `prod-goldtest` |
 
 **Decision recorded in this runbook: create `prod-goldtest`. Do not reuse or
-replace `prod-golden` for Phase 0.**
+replace `prod-golden` for Phase 0 wipe/rebuild.**
 
 Why:
 
@@ -273,9 +318,10 @@ Why:
   import-or-retire track under #117's gate.
 - #122 already asks Samuel for a yes to **build** `prod-goldtest`.
 
-Retire or import **prod-golden** later as its own step — out of scope for
-Haven cutover except as a comparison measure target (`measure.sh`, owner's
-yes).
+**prod-golden as firewall proof / T-1 bed:** keep it for Ark's zero-inbound
+checks and T-1 tests (owner yes). Retire or import into tofu later as its
+own step — out of scope for Haven wipe; use `measure.sh` only with owner's
+yes.
 
 ---
 
@@ -305,10 +351,10 @@ Prove the path end-to-end **before** touching Haven. All commands from
 goldtest, pass both drills from the hardened gateway (Deploy record; no
 secrets in comments):
 
-1. **Goldtest edge-firewall test** — prove the intended Cloud Firewall +
-   nftables posture (or a documented dry-run against a throwaway/rule plan)
-   so a mis-applied edge rule cannot strand the first live goldtest apply
-   without a known recovery path.
+1. **Goldtest / T-1 edge-firewall test** — prove the intended default-deny
+   Cloud Firewall posture (prod-golden fw **212351051** is the proof bed /
+   T-1 test bed per Ark). Include the three zero-inbound checks. Confirm a
+   mis-applied edge rule cannot strand apply without LISH recovery.
 2. **LISH recovery test** — prove Linode LISH (or equivalent out-of-band
    console) recovery works for the operator path that will be used if
    tailnet/SSH/firewall locks the host out.
@@ -436,7 +482,7 @@ Capture before any write. Prefer live reads from the gateway over stale docs.
 | Area | What to record (ids/names only) |
 |---|---|
 | Compute | Linode **103359198**, plan g6-standard-4, disks, configs, Backup Service window |
-| Firewall | ID **11170949**; re-read raw rules at cutover — expect world **80/443**, tailnet **22**, and **14.1.95.135** + tailnet **2222** (Yak). Decide whether new host keeps or closes 80/443. |
+| Firewall | ID **11170949**; expect world **80/443**, **2222→14.1.95.135**, and a **misleading** `100.64.0.0/10` SSH rule (never matches). Proposed new-host: default-deny + optional udp **41641** (**pending Samuel**). |
 | Network | Public IP; WG **10.248.0.19**; Tailscale node id/tags; stale **UFW** rules on host |
 | Edge | Tunnel name/id; CNAMEs `team.arcforge.au`, `widgets.arcforge.au`; Access app(s); team **steep-queen-0096**; confirm **team** security-key policy; resolve **widgets** Access/404 unknown |
 | OpenClaw | Version confirm; agent name; listeners; sandbox; backup schedule to R2; last backup object names (not keys) |
@@ -463,10 +509,12 @@ Intended end state (adjust only with Samuel yes):
   **security-key** policy (exact match). **widgets** Access/serving target
   follows the unknown resolution (do not assume security-key is live there
   today).
-- Cloud Firewall on the new host: carry over needed SSH paths (**14.1.95.135**
-  + tailnet **2222**; tailnet **22** only if still required). **80/443 to the
-  world** — keep or **close** after the unknown is answered (tunnel-fronted
-  traffic may not need them).
+- Cloud Firewall on the new Haven host (**proposal pending Samuel**, Ark
+  firewall design): **default-deny inbound** in OpenTofu; only optional
+  inbound **udp 41641**; **no host firewall**; all services on **127.0.0.1**
+  with a build check failing on **`0.0.0.0`** listeners. Pass the three
+  zero-inbound checks before trusting the model. Keep outbound WireGuard
+  admin lane working.
 - Host configured by `ansible/roles/openclaw-gateway` (stock OpenClaw), plus
   **explicit** handling for LiteLLM, widgets, workstation **`openclaw-node`**,
   and any non-module Tailscale tags/grants until those are folded into code.
@@ -558,8 +606,10 @@ checklist before flipping DNS.
    is intentional until the unknown is closed. Do not substitute weaker MFA
    on team.
 3. Bring tunnel + ingress on the **new** host with the **new** token.
-   Cloud Firewall: SSH paths as decided; **80/443** only if the unknown
-   says keep them (else close — traffic via tunnel).
+   Cloud Firewall per **Samuel-approved** Ark proposal (intended:
+   default-deny, optional udp 41641 only; no host firewall; loopback-only
+   listeners). Do not copy old Haven's world **80/443** or misleading
+   `100.64.0.0/10` SSH rule.
 4. Lower TTLs ahead of time if DNS is not already Cloudflare-proxied only.
 5. **Blocking — Access proof through the new host before DNS flip:** with
    traffic still able to hit the new tunnel (temporary hostname, tunnel test
@@ -591,10 +641,11 @@ checklist before flipping DNS.
   behaviour (policy name/id — no secrets); team domain still
   **steep-queen-0096**.
 - Cutover operated from **Gate §3** hardened gateway (root off, ssh-rsa
-  retired, SSH tailnet-only, Cloud Firewall + nftables).
-- Cloud Firewall on the serving Haven host matches the **decided** target
-  (SSH paths; 80/443 open or closed per unknown resolution) — not the old
-  incorrect "2222-only" summary.
+  retired, SSH tailnet-only, Cloud Firewall + nftables; gateway rules allow
+  **80/443** because it is **not** tunnelled).
+- Haven Cloud Firewall matches the **Samuel-approved** target (proposed:
+  default-deny / optional udp 41641; no `0.0.0.0` listeners; three
+  zero-inbound checks green). Not a copy of **11170949**.
 - `gateway status --deep`; security audit bounds; no unexpected public
   listeners.
 - **Real agent turn** on Haven (same bar as Phase 0).
@@ -694,48 +745,53 @@ Do not invent answers; resolve with a read or Samuel.
    recovery test** before any real apply (§0.0a) — procedures and pass
    criteria to be written with Yak/Ark; status of either test today:
    **not run**.
-4. Haven firewall **11170949**: **why are 80/443 open to the world**, and
-   should the **new host close** them since traffic comes through the
-   Cloudflare tunnel?
-5. **`widgets.arcforge.au`:** today returns **404 with no Access redirect**.
-   Is Samuel's **security-key** Access policy actually on widgets today, and
-   **what should serve it** (Access-fronted app vs intentional public/empty)?
-6. Yak confirmation of the live Gate **B2** rotation inventory against
+4. Whether **14.1.95.135** is still needed for Haven SSH (LISH is the
+   recovery path under the Ark firewall proposal).
+5. Whether **`widgets.arcforge.au`** is **public by design** or a **gap**
+   (today: **404 with no Access redirect**).
+6. Whether the **Linode private network** and the shared **192.168** range
+   are filtered — **test in T-1** on prod-golden (fw **212351051**).
+7. Yak confirmation of the live Gate **B2** rotation inventory against
    Ark r2 §4 B2 (scope is landed; host-by-host presence still to confirm).
+8. Samuel approval of the Ark **firewall-rules-platform** proposals
+   (Haven default-deny; gateway allow 80/443 + udp 51820 known peers +
+   41641, remove 2222, nftables).
 
 ### Still open from earlier inventory / design
 
-7. Cloudflare live Access/tunnel/DNS detail beyond confirmed **team**
+9. Cloudflare live Access/tunnel/DNS detail beyond confirmed **team**
    security-key — inventory could not read CF API (token gap as of 24 Oct
    notes). Re-confirm policy ids at cutover; widgets per unknown #5.
-8. Live Tailscale ACL and device list — not re-read; drift vs repo is asserted
-   from network notes.
-9. Cloud Firewall rule bodies for **other** hosts — Linode token cannot read
-   firewall rules. Haven **11170949** raw shape corrected above (80/443 world,
-   tailnet 22, 14.1.95.135 + tailnet 2222); still re-check at cutover.
-10. Linode DNS and **alert definitions** — token cannot read.
-11. Restore-drill status for Haven (and peers) **since 17 Oct** Litestream
+10. Live Tailscale ACL and device list — not re-read; drift vs repo is asserted
+    from network notes.
+11. Cloud Firewall rule bodies for **other** hosts — Linode token cannot read
+    firewall rules. Haven **11170949** current-state corrected above (world
+    80/443; 2222→14.1.95.135; misleading `100.64.0.0/10` SSH); still re-check
+    at cutover.
+12. Linode DNS and **alert definitions** — token cannot read.
+13. Restore-drill status for Haven (and peers) **since 17 Oct** Litestream
     removal.
-12. Exact on-host process list / OpenClaw version verify (inventory was not
+14. Exact on-host process list / OpenClaw version verify (inventory was not
     SSH-verified on 24 Oct).
-13. How widgets and LiteLLM are supervised on Haven (unit names, ports).
-14. Whether workstation-01 local-model grant must remain during/after cutover.
-15. Exact `openclaw-node` pair/repoint procedure on Samuel's workstation
+15. How widgets and LiteLLM are supervised on Haven (unit names, ports).
+16. Whether workstation-01 local-model grant must remain during/after cutover.
+17. Exact `openclaw-node` pair/repoint procedure on Samuel's workstation
     (commands stay on the workstation; document outcome only).
-16. Whether R2 bucket for Haven backups already matches platform naming.
-17. infrastructure#317 full text / acceptance criteria — **unknown** if the
+18. Whether R2 bucket for Haven backups already matches platform naming.
+19. infrastructure#317 full text / acceptance criteria — **unknown** if the
     infrastructure repo is not readable; requirement for a real agent turn
     remains.
-18. Ark's Wazuh / Alloy enrolment design for customer/internal Gateways
+20. Ark's Wazuh / Alloy enrolment design for customer/internal Gateways
     (placeholder until it lands); per-tenant Wazuh/Loki blocked by
     Customer-use gate **(d)**.
-19. Paper age recipient / per-customer state passphrase readiness on gateway
+21. Paper age recipient / per-customer state passphrase readiness on gateway
     under the interim secrets decision.
-20. Whether customer R2 state bucket(s) and gateway env files already exist.
-21. prod-golden long-term: import vs delete after goldtest proof (#117 gate).
-22. When Customer-use gates **(b)–(d)** close relative to first customer
+22. Whether customer R2 state bucket(s) and gateway env files already exist.
+23. prod-golden long-term: import vs delete after goldtest / T-1 proof
+    (#117 gate).
+24. When Customer-use gates **(b)–(d)** close relative to first customer
     migration (**(a)** interim shape is decided; implementation still open).
-23. Whether Haven `*.arcforge.au` domain wiring lands in the Access-policy
+25. Whether Haven `*.arcforge.au` domain wiring lands in the Access-policy
     follow-up PR or a separate small change.
 
 ---
@@ -744,28 +800,29 @@ Do not invent answers; resolve with a read or Samuel.
 
 | # | Decision / action |
 |---|---|
-| 1 | **Gate §3** go/no-go: harden gateway + monitoring (Cloud Firewall + nftables, RustDesk off public net, SSH tailnet-only, root off by cutover, retire ssh-rsa) |
-| 2 | Read-only sudo check of gateway host firewall rules; settle 80/443 origin (Cloudflare vs tunnel) |
-| 3 | Pass **goldtest edge-firewall** + **LISH recovery** drills before any real Phase 0 apply |
-| 4 | Ask for / approve the follow-up code PR: **per-tenant Access policy** on `customer-gateway` (**decided** — prerequisite before goldtest uses the module; **not opened yet**) |
-| 5 | Create **prod-goldtest** from gateway — only after Gate §3, §0.0a drills, and Access-policy code |
-| 6 | Any live **plan/apply** of provider stacks (customers, bootstrap, Tailscale policy) |
-| 7 | Apply reconciled Tailscale ACL that could affect Haven |
-| 8 | Build interim secrets delivery (per-host age keys, per-customer state, delete gateway secrets file after each run); OpenBao #28 later |
-| 9 | Data-move choice: **A new host + cutover** (recommended) vs **B in-place adopt** |
-| 10 | DNS / Access / tunnel **cutover** on hardened gateway — only after Gate **B2** + blocking Access proof |
-| 11 | **Gate B2** (Ark r2 §4 B2): issue full rotation inventory on new host; cut over; Samuel times issuer revoke; register `rotated on` / `revoked on` |
-| 11a | Decide Haven fw **80/443** keep vs close; resolve **widgets** Access/serving target |
-| 11b | Yak confirms live Gate B2 inventory against the Ark list (fingerprint / last-4 only) |
-| 12 | Enrol monitoring per **#7** + probes (and later Wazuh/Alloy per Ark) before cutover |
-| 13 | Workstation **`openclaw-node`** re-pair with a **fresh** credential (and fresh re-pair on rollback) |
-| 14 | Full restore onto a host that will serve users (beyond spare-folder drill) |
-| 15 | Post-soak (§1.8): **revoke** old Haven tunnel / R2 / Tailscale / WG peer (after rollback window) |
-| 16 | Destroy / power off / delete old Linode **103359198** (only after soak + sign-off) |
-| 17 | Teardown of goldtest: **revoke** tunnel, R2, Tailscale, WG — not file-delete only |
-| 18 | Import or delete **prod-golden** (separate from Haven; do not mix into Phase 0) |
-| 19 | Close Customer-use gates **(b)–(d)** (and land **(a)** interim) before any customer-box reuse |
-| 20 | Broader Linode/Cloudflare/Tailscale read-only tokens if agents must close unknowns |
+| 1 | **Gate §3** go/no-go: harden gateway + monitoring; gateway rules differ (not tunnelled — allow 80/443, udp 51820 known peers + 41641, remove 2222, nftables) |
+| 2 | **Approve or reject** Ark firewall proposals (`firewall-rules-platform.md`): Haven default-deny / optional 41641 / loopback-only; three zero-inbound checks |
+| 3 | Read-only sudo check of gateway host firewall rules |
+| 4 | Pass **goldtest edge-firewall** + **LISH recovery** drills; use **prod-golden** (fw 212351051) as T-1 / zero-inbound proof bed |
+| 5 | Ask for / approve follow-up code PRs (**not opened yet**): per-tenant Access policy; default-deny firewall + `0.0.0.0` listener check on `customer-gateway` |
+| 6 | Create **prod-goldtest** from gateway — only after Gate §3, firewall approval, §0.0a drills, and prerequisite module code |
+| 7 | Any live **plan/apply** of provider stacks (customers, bootstrap, Tailscale policy) |
+| 8 | Apply reconciled Tailscale ACL that could affect Haven |
+| 9 | Build interim secrets delivery (per-host age keys, per-customer state, delete gateway secrets file after each run); OpenBao #28 later |
+| 10 | Data-move choice: **A new host + cutover** (recommended) vs **B in-place adopt** |
+| 11 | DNS / Access / tunnel **cutover** on hardened gateway — only after Gate **B2** + blocking Access proof |
+| 12 | **Gate B2** (Ark r2 §4 B2): issue full rotation inventory on new host; cut over; Samuel times issuer revoke; register `rotated on` / `revoked on` |
+| 13 | Resolve **widgets** public-by-design vs gap; whether **14.1.95.135** is still needed |
+| 14 | Yak confirms live Gate B2 inventory against the Ark list (fingerprint / last-4 only) |
+| 15 | Enrol monitoring per **#7** + probes (and later Wazuh/Alloy per Ark) before cutover |
+| 16 | Workstation **`openclaw-node`** re-pair with a **fresh** credential (and fresh re-pair on rollback) |
+| 17 | Full restore onto a host that will serve users (beyond spare-folder drill) |
+| 18 | Post-soak (§1.8): **revoke** old Haven credentials at issuer (after rollback window); Samuel times |
+| 19 | Destroy / power off / delete old Linode **103359198** (only after soak + sign-off) |
+| 20 | Teardown of goldtest: **revoke** tunnel, R2, Tailscale, WG — not file-delete only |
+| 21 | Import or delete **prod-golden** after T-1 / measure use (separate from Haven wipe) |
+| 22 | Close Customer-use gates **(b)–(d)** (and land **(a)** interim) before any customer-box reuse |
+| 23 | Broader Linode/Cloudflare/Tailscale read-only tokens if agents must close unknowns |
 
 ---
 
@@ -779,6 +836,7 @@ Do not invent answers; resolve with a read or Samuel.
 | #7 | Alerts off the workstation: Alertmanager → GitHub issue to Samuel, dead-man, **no agent** in path |
 | #28 | OpenBao Agent on each host — **later**; interim secrets decided without waiting on it |
 | Follow-up (not opened) | Proposed: `feat: per-tenant Access policy input on customer-gateway` — prerequisite before goldtest uses the module |
+| Follow-up (not opened) | Proposed: `feat: default-deny customer-gateway firewall and loopback bind check` — Ark `firewall-rules-platform.md`; pending Samuel approval |
 | #88 #89 #91 | Historical Haven deploys (alerts/heartbeat); context only |
 
 ---
