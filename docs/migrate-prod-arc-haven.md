@@ -106,7 +106,7 @@ hardened target (Yak + Ark; Samuel: **Yes** + Deploy records).
 
 | Host | Required |
 |---|---|
-| **prod-forge-gateway** | Linode **Cloud Firewall** **plus** host **nftables**; **SSH tailnet-only**; **root login off** by Haven cutover; old **ssh-rsa** key **retired**. **Not tunnelled** — see firewall proposals below (different from Haven). |
+| **prod-forge-gateway** | Linode **Cloud Firewall** **plus** host **nftables** (nftables for **non-Docker** traffic — Docker publishes skip host INPUT); **SSH tailnet-only**; **root login off** by Haven cutover; old **ssh-rsa** key **retired**. **Not tunnelled** — edge rules in firewall proposals (keep tcp/udp 443, remove 2222, **51820** unscoped until NetBird vs Tailscale). |
 | **prod-monitoring** | Linode **Cloud Firewall** **plus** host **nftables**; **SSH tailnet-only**; **RustDesk taken off the public internet** |
 
 **No-go** for Phase 0 secrets bridge until Gate §3 is evidenced or Samuel
@@ -122,9 +122,17 @@ Everything in this subsection is a **proposal** until Samuel approves.
 
 - **Default-deny inbound** Linode **Cloud Firewall**, declared in **OpenTofu**.
 - Only allowed inbound: **udp 41641** (**optional**).
-- **No host firewall**.
-- Every service must bind to **127.0.0.1**, enforced by a **build check that
-  fails if anything listens on `0.0.0.0`**.
+- **No host firewall** on the Haven/customer OpenClaw box (edge + bind are
+  the controls — see Docker note below).
+- Every service must bind to **127.0.0.1**.
+
+**Docker-published ports skip the host firewall (Ark):** ports Docker
+publishes go in through Docker's **nat** and **DOCKER-USER** chains, which
+run **before** the **INPUT** chain that **ufw** and **nftables** use. Plainly:
+for anything Docker publishes, the real controls are the **Linode edge Cloud
+Firewall** and the **bind address**, **not** host nftables. Host nftables
+still matters on **prod-forge-gateway** for traffic that does **not** go
+through Docker.
 
 **Three checks before trusting zero-inbound** (must pass before calling the
 model proven for Haven):
@@ -136,7 +144,7 @@ model proven for Haven):
 **OpenClaw network exposure (Yak check of stock OpenClaw v2026.10.7):**
 zero inbound holds on the **default channel modes** — Telegram long polling
 (`webhookUrl` unset), Slack mode socket, Discord gateway (`activities`
-unset), WhatsApp as a linked device with no webhook. Upstream refs:
+unset), WhatsApp as a **linked device** with no webhook. Upstream refs:
 
 - https://docs.openclaw.ai/channels/telegram/transports
 - https://docs.openclaw.ai/channels/slack/transports
@@ -144,16 +152,29 @@ unset), WhatsApp as a linked device with no webhook. Upstream refs:
 - https://docs.openclaw.ai/channels/whatsapp
 - https://docs.openclaw.ai/gateway/security/network-exposure
 
-**Build and verification checks** (Haven target state **and** the proposed
-module plan below):
+**Hard-fail build checks** (Haven target state **and** the proposed module
+plan below):
 
-1. Set **`gateway.bind: loopback`** explicitly. In Docker, **unset means
-   `0.0.0.0`**, and **published ports bypass ufw**.
-2. **No Tailscale Funnel**; **Serve only**.
-3. **No Telegram `/controlui` Mini App** unless Samuel approves.
-4. Run **`openclaw doctor`** to catch a legacy Telegram webhook pin on
-   **`127.0.0.1:8787`**.
-5. **Fail the build** on any **`0.0.0.0`** listener.
+1. **`gateway.bind: loopback`** must be set explicitly — **hard failure** if
+   missing/wrong. In Docker, **unset means `0.0.0.0`**, and published ports
+   bypass ufw.
+2. **Hard failure:** no Docker port may be published on **`0.0.0.0` or `::`**
+   unless that port is on the **edge-firewall allowlist**.
+3. **Fail the build** on any other **`0.0.0.0` / `::`** listener.
+4. **Tailscale Funnel must be off** unless a channel deliberately needs it
+   (the default **Gmail webhook** is the trap). Serve only when Funnel is
+   off.
+5. **`/controlui` Mini App** only if Samuel approves, and then **only behind
+   Access** — **never on a raw port**.
+6. Legacy Telegram webhook on **`127.0.0.1:8787`** is **harmless on
+   loopback** — **leave it**, but **fail the build if it ever binds
+   `0.0.0.0`**.
+
+**Webhook channels** (Gmail PubSub, Twilio, Synology) follow the standing
+rule: their **own hostname**, an **Access bypass scoped to that path**,
+provider **signature verification** with a **replay window**, signing secret
+in the credential register. **Never a host port.** **Drop any WhatsApp
+webhook bypass** — WhatsApp is a linked device.
 
 **Version note:** Haven today is stock **2026.10.4**; stock latest checked
 by Yak is **2026.10.7**. Pin/upgrade decision is separate — do not assume
@@ -163,15 +184,29 @@ by Yak is **2026.10.7**. Pin/upgrade decision is separate — do not assume
 
 prod-forge-gateway is **not** behind a Cloudflare tunnel. It serves
 `gateway` / `api` / `console` / `llm` / `docs` / `agents`.arcforge.au
-**directly** via **Caddy** at **172.105.161.15**. Its rules therefore
-differ from Haven:
+**directly** via **Caddy** at **172.105.161.15**. Its edge rules therefore
+differ from Haven (**proposal pending Samuel**):
 
-- Allow **80/443**
-- Allow **udp 51820** from **known peers only**, and **udp 41641**
+- Keep **tcp 80**, **tcp 443**, and **udp 443** (HTTP/3 in use)
+- Keep **41641/udp**
 - **Remove 2222**
-- Add **nftables** (with the Cloud Firewall)
+- Caddy **8443** stays **tailnet-only**
+- Add **nftables** (with the Cloud Firewall) for non-Docker traffic
+- **Do not** scope **51820/udp** to known peers **yet** — if it is
+  **NetBird**'s WireGuard port, scoping breaks roaming NetBird peers.
+  Waiting on Samuel's decision between **NetBird** and **Tailscale** (open
+  decision below).
 
 Wire this into Gate §3 evidence for the gateway host.
+
+#### Open decisions for Samuel (Ark review)
+
+1. **NetBird** running alongside **Tailscale**, and which one is the **mesh
+   of record** (blocks scoping **51820/udp** on the gateway).
+2. Whether **`field.embarkearthworks.au`** (customer-facing Embark app on
+   the gateway's **public 443**) should sit **behind Access** or stay
+   **deliberately public**, alongside the existing **`widgets.arcforge.au`**
+   question (public by design vs gap).
 
 #### Follow-up code PR (proposed — **do not open yet**)
 
@@ -182,16 +217,24 @@ Separate from this docs PR and from the Access-policy follow-up:
   - default-deny Cloud Firewall with **no inbound rules** (optional udp
     41641 only if Samuel approves);
   - keep the **outbound WireGuard admin lane** working;
-  - set **`gateway.bind: loopback`** explicitly (Docker unset = `0.0.0.0`;
-    published ports bypass ufw);
-  - **no Tailscale Funnel** (Serve only);
-  - **no Telegram `/controlui` Mini App** unless approved;
-  - run / gate on **`openclaw doctor`** (legacy Telegram webhook pin on
-    `127.0.0.1:8787`);
-  - **fail the build** on any **`0.0.0.0`** listener.
+  - document that Docker-published ports are controlled by **edge firewall +
+    bind**, not host nftables;
+  - **hard-fail** unless **`gateway.bind: loopback`**;
+  - **hard-fail** if any Docker publish is on **`0.0.0.0` / `::`** unless
+    edge-allowlisted;
+  - **hard-fail** on other **`0.0.0.0` / `::`** listeners;
+  - Tailscale **Funnel off** unless a deliberate channel need (watch Gmail
+    webhook trap); Serve only otherwise;
+  - `/controlui` only if approved and **only behind Access** (never raw
+    port);
+  - leave legacy Telegram webhook on **`127.0.0.1:8787`**; **fail** if it
+    binds **`0.0.0.0`**;
+  - webhook channels: own hostname + scoped Access bypass + signed replay
+    window; **no WhatsApp webhook bypass**.
 - **Out of scope:** live Haven/goldtest apply; changing prod-forge-gateway
   in the same PR unless Samuel asks; bumping OpenClaw **2026.10.4 →
-  2026.10.7** unless Samuel asks.
+  2026.10.7** unless Samuel asks; scoping **51820/udp** until NetBird vs
+  Tailscale is decided.
 - **Opens later:** only when Samuel (or the coordinator) asks.
 
 ---
@@ -545,14 +588,15 @@ Intended end state (adjust only with Samuel yes):
   today).
 - Cloud Firewall on the new Haven host (**proposal pending Samuel**, Ark
   firewall design): **default-deny inbound** in OpenTofu; only optional
-  inbound **udp 41641**; **no host firewall**; all services on **127.0.0.1**
-  with a build check failing on **`0.0.0.0`** listeners. Pass the three
-  zero-inbound checks **and** the OpenClaw bind/channel checks
-  (`gateway.bind: loopback`, no Funnel, no unapproved `/controlui`,
-  `openclaw doctor`, fail on `0.0.0.0`) before trusting the model. Keep
-  outbound WireGuard admin lane working. Zero inbound holds on default
-  channel modes per OpenClaw docs (Telegram polling, Slack socket, Discord
-  gateway, WhatsApp linked device).
+  inbound **udp 41641**; **no host firewall** on the OpenClaw box (Docker
+  publishes are controlled by **edge + bind**, not host nftables). Pass
+  the three zero-inbound checks **and** the hard-fail OpenClaw/Docker
+  checks (`gateway.bind: loopback`; no Docker publish on `0.0.0.0`/`::`
+  unless edge-allowlisted; Funnel off unless deliberate; `/controlui` only
+  behind Access; legacy Telegram webhook may stay on `127.0.0.1:8787` but
+  fail if it binds `0.0.0.0`). Webhook channels: own hostname + scoped
+  Access bypass + signed replay — never a host port; no WhatsApp webhook
+  bypass. Keep outbound WireGuard admin lane working.
 - Host configured by `ansible/roles/openclaw-gateway` (stock OpenClaw), plus
   **explicit** handling for LiteLLM, widgets, workstation **`openclaw-node`**,
   and any non-module Tailscale tags/grants until those are folded into code.
@@ -679,14 +723,17 @@ checklist before flipping DNS.
   behaviour (policy name/id — no secrets); team domain still
   **steep-queen-0096**.
 - Cutover operated from **Gate §3** hardened gateway (root off, ssh-rsa
-  retired, SSH tailnet-only, Cloud Firewall + nftables; gateway rules allow
-  **80/443** because it is **not** tunnelled).
+  retired, SSH tailnet-only, Cloud Firewall + nftables for non-Docker;
+  gateway keeps **tcp 80/443** and **udp 443**, **41641/udp**, Caddy
+  **8443** tailnet-only, **2222** removed; **51820/udp** not peer-scoped
+  until NetBird vs Tailscale).
 - Haven Cloud Firewall matches the **Samuel-approved** target (proposed:
-  default-deny / optional udp 41641; no `0.0.0.0` listeners; three
-  zero-inbound checks green). Not a copy of **11170949**.
-- OpenClaw: `gateway.bind: loopback` set; no Tailscale Funnel; no unapproved
-  Telegram `/controlui`; `openclaw doctor` clean of legacy webhook pin on
-  `127.0.0.1:8787`; build fails on any `0.0.0.0` listener.
+  default-deny / optional udp 41641; three zero-inbound checks green). Not
+  a copy of **11170949**.
+- OpenClaw/Docker hard-fails green: `gateway.bind: loopback`; no Docker
+  publish on `0.0.0.0`/`::` unless edge-allowlisted; Funnel off unless
+  deliberate; `/controlui` only behind Access if approved; legacy Telegram
+  webhook on loopback `8787` OK, fail if bound to `0.0.0.0`.
 - `gateway status --deep`; security audit bounds; no unexpected public
   listeners.
 - **Real agent turn** on Haven (same bar as Phase 0).
@@ -790,22 +837,26 @@ Do not invent answers; resolve with a read or Samuel.
    recovery path under the Ark firewall proposal).
 5. Whether **`widgets.arcforge.au`** is **public by design** or a **gap**
    (today: **404 with no Access redirect**).
-6. Whether the **Linode private network** and the shared **192.168** range
+6. Whether **`field.embarkearthworks.au`** (Embark on gateway public 443)
+   should be **behind Access** or stay **deliberately public** (with #5).
+7. **NetBird** vs **Tailscale** as mesh of record (and whether both stay);
+   blocks scoping gateway **51820/udp**.
+8. Whether the **Linode private network** and the shared **192.168** range
    are filtered — **test in T-1** on prod-golden (fw **212351051**).
-7. Yak confirmation of the live Gate **B2** rotation inventory against
+9. Yak confirmation of the live Gate **B2** rotation inventory against
    Ark r2 §4 B2 (scope is landed; host-by-host presence still to confirm).
-8. Samuel approval of the Ark **firewall-rules-platform** proposals
-   (Haven default-deny; gateway allow 80/443 + udp 51820 known peers +
-   41641, remove 2222, nftables).
+10. Samuel approval of the Ark **firewall-rules-platform** proposals
+    (Haven default-deny; gateway tcp/udp 443 + 41641, remove 2222,
+    nftables; 51820 unscoped until #7).
 
 ### Still open from earlier inventory / design
 
-9. Cloudflare live Access/tunnel/DNS detail beyond confirmed **team**
-   security-key — inventory could not read CF API (token gap as of 24 Oct
-   notes). Re-confirm policy ids at cutover; widgets per unknown #5.
-10. Live Tailscale ACL and device list — not re-read; drift vs repo is asserted
-    from network notes.
-11. Cloud Firewall rule bodies for **other** hosts — Linode token cannot read
+11. Cloudflare live Access/tunnel/DNS detail beyond confirmed **team**
+    security-key — inventory could not read CF API (token gap as of 24 Oct
+    notes). Re-confirm policy ids at cutover; widgets / field.embark per #5–6.
+12. Live Tailscale ACL and device list — not re-read; drift vs repo is asserted
+    from network notes. NetBird live state also unknown (#7).
+13. Cloud Firewall rule bodies for **other** hosts — Linode token cannot read
     firewall rules. Haven **11170949** current-state corrected above (world
     80/443; 2222→14.1.95.135; misleading `100.64.0.0/10` SSH); still re-check
     at cutover.
@@ -841,11 +892,12 @@ Do not invent answers; resolve with a read or Samuel.
 
 | # | Decision / action |
 |---|---|
-| 1 | **Gate §3** go/no-go: harden gateway + monitoring; gateway rules differ (not tunnelled — allow 80/443, udp 51820 known peers + 41641, remove 2222, nftables) |
-| 2 | **Approve or reject** Ark firewall proposals (`firewall-rules-platform.md`): Haven default-deny / optional 41641 / loopback-only; three zero-inbound checks |
-| 3 | Read-only sudo check of gateway host firewall rules |
-| 4 | Pass **goldtest edge-firewall** + **LISH recovery** drills; use **prod-golden** (fw 212351051) as T-1 / zero-inbound proof bed |
-| 5 | Ask for / approve follow-up code PRs (**not opened yet**): per-tenant Access policy; default-deny firewall + `0.0.0.0` listener check on `customer-gateway` |
+| 1 | **Gate §3** go/no-go: harden gateway + monitoring; gateway keeps tcp/udp 443 + 41641, remove 2222, Caddy 8443 tailnet-only; **do not** peer-scope 51820 until NetBird vs Tailscale |
+| 2 | **Approve or reject** Ark firewall proposals: Haven default-deny / optional 41641; Docker = edge+bind not host nftables; hard-fail bind/publish checks |
+| 3 | Decide **NetBird vs Tailscale** (mesh of record); whether **field.embarkearthworks.au** is Access or deliberately public (with widgets) |
+| 4 | Read-only sudo check of gateway host firewall rules |
+| 5 | Pass **goldtest edge-firewall** + **LISH recovery** drills; use **prod-golden** (fw 212351051) as T-1 / zero-inbound proof bed |
+| 5a | Ask for / approve follow-up code PRs (**not opened yet**): per-tenant Access policy; default-deny firewall + hard-fail loopback/Docker-publish checks |
 | 6 | Create **prod-goldtest** from gateway — only after Gate §3, firewall approval, §0.0a drills, and prerequisite module code |
 | 7 | Any live **plan/apply** of provider stacks (customers, bootstrap, Tailscale policy) |
 | 8 | Apply reconciled Tailscale ACL that could affect Haven |
@@ -853,7 +905,7 @@ Do not invent answers; resolve with a read or Samuel.
 | 10 | Data-move choice: **A new host + cutover** (recommended) vs **B in-place adopt** |
 | 11 | DNS / Access / tunnel **cutover** on hardened gateway — only after Gate **B2** + blocking Access proof |
 | 12 | **Gate B2** (Ark r2 §4 B2): issue full rotation inventory on new host; cut over; Samuel times issuer revoke; register `rotated on` / `revoked on` |
-| 13 | Resolve **widgets** public-by-design vs gap; whether **14.1.95.135** is still needed |
+| 13 | Resolve **widgets** / **field.embarkearthworks.au** public-vs-Access; whether **14.1.95.135** is still needed |
 | 14 | Yak confirms live Gate B2 inventory against the Ark list (fingerprint / last-4 only) |
 | 15 | Enrol monitoring per **#7** + probes (and later Wazuh/Alloy per Ark) before cutover |
 | 16 | Workstation **`openclaw-node`** re-pair with a **fresh** credential (and fresh re-pair on rollback) |
