@@ -2,8 +2,39 @@
 
 GitHub settings as code. It holds the ruleset on this repo's `main` branch,
 which was made by hand on 8 October 2026 (id `24701994`) and is brought in by
-the `import` block in `main.tf`. Later steps add organisation settings and
-runner groups (GitOps Plan, Repo).
+the `import` block in `main.tf`. It also imports the `platform` and `security`
+repositories so `security_and_analysis` (secret scanning and push protection)
+is set in code. Later steps add organisation settings and runner groups
+(GitOps Plan, Repo).
+
+## Secret scanning on private repos
+
+| Setting | Value |
+|---|---|
+| Repositories | `platform`, `security` (both private; imported, not created) |
+| `secret_scanning` | `enabled` |
+| `secret_scanning_push_protection` | `enabled` |
+| Other repo settings | Ignored after import (`lifecycle.ignore_changes`) so the stack does not rewrite hand-managed merge, wiki, topics, and similar flags |
+
+### Licensing
+
+Both repositories are **private**. GitHub documents that secret scanning and
+push protection on organisation-owned private/internal repositories require
+**GitHub Secret Protection** on GitHub Team or GitHub Enterprise Cloud (public
+repos get them free). Evidence:
+
+- [About secret scanning](https://docs.github.com/en/code-security/secret-scanning/introduction/about-secret-scanning) — "Organization-owned private and internal repositories: Available with GitHub Secret Protection enabled on GitHub Team or GitHub Enterprise Cloud."
+- [About GitHub Advanced Security](https://docs.github.com/en/get-started/learning-about-github/about-github-advanced-security) — Secret Protection includes secret scanning and push protection; Team or Enterprise plan required to purchase.
+- [GitHub Advanced Security license billing](https://docs.github.com/en/billing/concepts/product-billing/github-advanced-security) — paid use for private repositories on GitHub.com.
+- Provider `github_repository` docs: enabling `secret_scanning` / `secret_scanning_push_protection` on a non-public repo requires `advanced_security` enabled **or** split Advanced Security licensing. This stack omits `advanced_security` for the split Secret Protection SKU (setting that block errors under split licensing). If the org still uses classic unified Advanced Security, the first gateway apply may need `advanced_security { status = "enabled" }` added before secret scanning will take.
+
+Samuel approved enabling these two features for `platform` and `security`. Confirm the org has Secret Protection (or classic GHAS) seats before apply; this stack does not purchase licenses.
+
+The gateway GitHub App is installed on `arcforgelabs/platform` only today
+(see `ansible/roles/gateway-runner/README.md`). Before the first apply that
+touches `github_repository.security`, install that App on
+`arcforgelabs/security` as well (same Administration permission). Without
+that, import/update of `security` fails with Not Found / 403.
 
 ## The ruleset on `main`
 
@@ -50,10 +81,16 @@ blocked.
    tokens. Write the two files above on the gateway.
 2. Merge this pull request.
 3. From a root shell on the gateway, in a copy of merged main:
-   `platform-tofu apply tofu/github`. Read the plan: one import and one
-   in-place update of `github_repository_ruleset.main`, nothing else.
+   `platform-tofu apply tofu/github`. Read the plan before confirming.
+   For secret-scanning enablement: expect import of
+   `github_repository.this["platform"]` and
+   `github_repository.this["security"]`, then in-place updates that set
+   `security_and_analysis` only on those two.
+   The ruleset resource should show no intentional change (PR plans may
+   still show the known `bypass_actors` noise; see below and platform#90).
 4. Open any pull request and check that it shows `context`, `static`, `plan`
-   and `role-test` as required.
+   and `role-test` as required. Confirm secret scanning and push protection
+   show as enabled on both repos in GitHub settings.
 
 ## Known limit: the plan never shows "No changes"
 

@@ -54,6 +54,7 @@ terraform {
 
 provider "github" {
   owner = "arcforgelabs"
-  # GITHUB_TOKEN comes from platform-tofu: a GitHub App token for this repo
-  # only, with administration read for a plan and write for an apply.
+  # GITHUB_TOKEN comes from platform-tofu: a GitHub App token with
+  # administration read for a plan and write for an apply. The App must be
+  # installed on every repository this stack manages (platform and security).
 }
