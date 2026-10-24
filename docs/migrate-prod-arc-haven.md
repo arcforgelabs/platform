@@ -34,6 +34,7 @@ rename. GitHub OAuth and other callbacks are tied to it.
 | Secrets | Never paste tokens, tunnel tokens, R2 keys, passphrases, or decrypted SOPS |
 | Tooling | Open-source / portable (OpenTofu, Ansible, stock OpenClaw, Cloudflare, Tailscale, Linode) |
 | Access team | Keep **steep-queen-0096** |
+| Cutover secrets | Haven gets **freshly issued** secrets and a **new Cloudflare tunnel token** at cutover. The new host **never reuses** the old host's credentials. Treat the old host as **possibly exposed**. |
 | Old host | Leave the current Haven Linode **untouched** until Samuel sign-off after cutover |
 
 ---
@@ -167,9 +168,24 @@ Optional timing loop once PR #123 scripts are on `main`:
 - Unauthenticated GET to the goldtest hostname → **302** to Access
   (`steep-queen-0096`).
 - Tunnel healthy; widgets hostname behaviour per module (no Access on widgets
-  path in the customer module design).
+  path in the customer module design — goldtest may differ from Haven's
+  security-key-on-both pattern; still prove Access enforcement on the
+  hostname(s) that *are* Access-fronted).
 - Host joined with **`tag:customer`**; SSH from gateway as `arcforge` on
   **2222** over the tailnet grant `tag:gateway` → `tag:customer` tcp:2222.
+
+### 0.3a Must exercise before Phase 0 exit (Ark)
+
+Phase 0 is incomplete unless all three are proven on the throwaway. Do not
+hand-wave these into Phase 1.
+
+| Exercise | What to do on `prod-goldtest` | Rollback note |
+|---|---|---|
+| **1. Secret rotation** | Issue a **second** set of host secrets (Gateway password / backup passphrase / R2 host credentials as the role allows) and apply them so the host no longer depends on the first set. Confirm the old set no longer works for the paths you rotated. Never print values. | Keep the pre-rotation secrets file (or Bitwarden refs) on the gateway long enough to re-apply the previous set if the rotation breaks the throwaway; then destroy both sets at teardown. |
+| **2. Tunnel re-issue** | Mint a **new** Cloudflare tunnel token for goldtest, install it on the host, restart cloudflared, confirm the hostname still answers. Confirm the **previous** token is revoked or unused (old connector cannot serve). | Re-issue again from the stack/host_secrets path, or destroy the tunnel with goldtest teardown. Do not fall back to copying a token from another host. |
+| **3. Access carry-over + enforcement before "cutover"** | Attach the intended Access policy (for goldtest: the policy Samuel chooses as the stand-in; for Haven later: **security-key**). **Blocking:** before any DNS flip that would make the throwaway the public name (or before declaring tunnel cutover done on goldtest), prove Access is enforced **through this host** — unauthenticated request gets Access challenge/302 to **steep-queen-0096**, and a security-key (or chosen) login succeeds only under that policy. | Roll Access app/policy attachment back to the prior policy id; leave DNS on the previous target. Do not flip DNS if enforcement failed. |
+
+If any of the three fails, **stop**. Fix in a code/Deploy follow-up; do not proceed to Haven.
 
 ### 0.4 Restore a **real** R2 backup onto the throwaway
 
@@ -196,13 +212,16 @@ Optional timing loop once PR #123 scripts are on `main`:
 ### 0.6 Teardown (Samuel: **Yes**)
 
 Remove `customers/goldtest.yaml` (or destroy path per #117 way-back), apply
-from gateway so Linode / tunnel / Access / R2 for goldtest go away, delete
-gateway secrets file for goldtest. Confirm prod-golden and prod-arc-haven
-were never targeted.
+from gateway so Linode / tunnel / Access / R2 for goldtest go away, revoke
+any leftover goldtest tunnel tokens and host secret files (both the original
+and the rotated set), delete gateway secrets files for goldtest. Confirm
+prod-golden and prod-arc-haven were never targeted.
 
 **Phase 0 exit:** written evidence that plan/apply, role, host_secrets,
-Access/tunnel, Tailscale join, real R2 restore, and real agent turn all
-passed on the throwaway, then teardown completed.
+Access/tunnel, Tailscale join, **secret rotation**, **tunnel re-issue**,
+**Access carry-over with enforcement checked before cutover**, real R2
+restore, and real agent turn all passed on the throwaway, then teardown
+completed.
 
 ---
 
@@ -259,12 +278,21 @@ Intended end state (adjust only with Samuel yes):
 
 **Recommendation: A (new host + cutover).** Phase 0 already proves A.
 Rollback keeps the old Linode untouched. Option B only if Samuel accepts
-import risk and a break-glass window on the live agent.
+import risk and a break-glass window on the live agent — and still must
+**re-issue** tunnel token and host secrets rather than keep possibly exposed
+values (Ark: treat the old host as **possibly exposed**).
 
 Whichever option: take a fresh OpenClaw backup and confirm Linode snapshot /
 Backup freshness **before** cutover. Restore-drill status since Litestream
 removal is **unknown** — run a restore into a spare path on the **new** host
 before users are pointed at it.
+
+**Fresh secrets at cutover (not only at decommission):** the new Haven host
+receives **freshly issued** secrets (Gateway password, backup passphrase, R2
+host token as applicable) and a **new Cloudflare tunnel token**. It **never
+reuses** credentials copied from Linode **103359198**. Old-host credentials
+are treated as superseded and suspect from the moment the new host is live
+behind the public names.
 
 ### 1.4a Monitoring enrolment **before** cutover
 
@@ -283,26 +311,40 @@ Enrol the **new** host in monitoring **before** users are pointed at it
 
 ### 1.4 DNS / Access / tunnel cutover
 
-1. Pre-create or import Access app and policies on **steep-queen-0096** (no
+1. On the **new** host only: install **freshly issued** host secrets and a
+   **new Cloudflare tunnel token** (never copy from **103359198**). Treat
+   anything that lived on the old host as **possibly exposed**.
+2. Pre-create or import Access app and policies on **steep-queen-0096** (no
    rename). Attach Samuel's **security-key** policy to both `team.arcforge.au`
    and `widgets.arcforge.au` exactly as today — do not substitute email-only
    or weaker MFA.
-2. Bring tunnel + ingress on the **new** host (or updated ingress on adopt).
+3. Bring tunnel + ingress on the **new** host with the **new** token.
    Ensure Cloud Firewall matches §Facts (14.1.95.135 + tailnet, tcp 2222 only).
-3. Lower TTLs ahead of time if DNS is not already Cloudflare-proxied only.
-4. Cut CNAMEs / tunnel routes for `team.arcforge.au` and `widgets.arcforge.au`
-   in one controlled window (**Samuel: Yes**).
-5. **Workstation `openclaw-node`:** repoint at the new Haven gateway and
-   **re-pair** the node (Samuel present for workstation unlock / pairing).
-   Do not leave the workstation paired only to the old host after cutover.
-6. Do not recreate OAuth callbacks that embed the Access team hostname.
+4. Lower TTLs ahead of time if DNS is not already Cloudflare-proxied only.
+5. **Blocking — Access proof through the new host before DNS flip:** with
+   traffic still able to hit the new tunnel (temporary hostname, tunnel test
+   URL, or equivalent that does **not** yet move production DNS), prove
+   Samuel's **security-key** Access policy is enforced on both
+   `team.arcforge.au` and `widgets.arcforge.au` **as served by the new host**:
+   unauthenticated → Access challenge/302 to **steep-queen-0096**; security-key
+   login succeeds under that policy only. Record policy name/id in the Deploy
+   record. **If this fails, do not flip DNS.**
+6. Cut CNAMEs / tunnel routes for `team.arcforge.au` and `widgets.arcforge.au`
+   in one controlled window (**Samuel: Yes**) only after step 5 passes.
+7. **Workstation `openclaw-node`:** repoint at the new Haven gateway and
+   **re-pair with a freshly issued credential** — never a credential copied
+   from the old host or from a backup of the old pair (Samuel present for
+   workstation unlock / pairing).
+8. Do not recreate OAuth callbacks that embed the Access team hostname.
 
 ### 1.5 Verification
 
-- Access 302 on `team.arcforge.au` and expected Access behaviour on
-  `widgets.arcforge.au`; confirm both still enforce Samuel's **security-key**
-  policy (policy name/id in evidence — no secrets); team domain still
+- **Blocking gate already passed in §1.4 step 5** before DNS flip; after flip,
+  re-check Access 302 / security-key enforcement on public `team` and
+  `widgets` (policy name/id — no secrets); team domain still
   **steep-queen-0096**.
+- New host uses only freshly issued secrets and the new tunnel token (no
+  old-host credential reuse).
 - Cloud Firewall on the serving host matches: only **14.1.95.135** and the
   **tailnet** on **tcp 2222**.
 - `gateway status --deep`; security audit bounds; no unexpected public
@@ -312,43 +354,61 @@ Enrol the **new** host in monitoring **before** users are pointed at it
 - Tailscale SSH from gateway; WG path still available until decommission.
 - LiteLLM and workstation-01 local-model grant still work, or agreed
   replacement documented.
-- Workstation **`openclaw-node`** is paired to the **new** Haven and completes
-  a node-path check Samuel accepts.
+- Workstation **`openclaw-node`** is paired to the **new** Haven with the
+  **fresh** credential and completes a node-path check Samuel accepts.
 - Monitoring: probes for team/widgets green against the new path; Wazuh/Alloy
   status noted (enrolled per Ark design, or explicitly still pending).
 
 ### 1.6 Rollback (old Linode untouched)
 
-Until Samuel signs off:
+Until Samuel signs off. Prefer rolling public names back to **103359198**
+without re-using the **new** host's tunnel token on the old box.
 
-1. Point `team` / `widgets` DNS and tunnel ingress back to **103359198**.
+1. Point `team` / `widgets` DNS and tunnel ingress back to **103359198**
+   (old host still has its pre-cutover tunnel until §1.8 leftovers are
+   cleaned — if that tunnel was already revoked at cutover, re-issue a
+   **fresh** token for the old host only for the rollback window, still
+   never copy the new host's token onto the old disk).
 2. Confirm Access still on **steep-queen-0096** with the **security-key**
-   policy on both hostnames.
-3. **Re-pair** workstation **`openclaw-node`** back to the old Haven gateway.
-4. Leave the new host up for forensics or destroy only with yes.
+   policy on both hostnames (**blocking:** prove enforcement through the
+   host that is serving again before calling rollback done).
+3. **Re-pair** workstation **`openclaw-node`** back to the rollback Haven
+   target with a **freshly issued** credential (not the cutover pair, not a
+   copied old value).
+4. Leave the new host up for forensics or destroy only with yes; its
+   credentials stay distinct.
 5. **Do not** delete, rebuild, or power off Linode **103359198** without an
-   explicit Samuel yes after soak. Do not revoke old-host credentials until
-   §1.8.
+   explicit Samuel yes after soak. Leftover old-host credentials and WG peer
+   cleanup stay in §1.8 after a successful (non-rolled-back) cutover sign-off.
 
 ### 1.7 Expected downtime and what users notice
 
 | Window | What users notice |
 |---|---|
-| Pre-cutover backup / restore / monitoring enrol on new host | None on team.arcforge.au |
+| Pre-cutover backup / restore / monitoring enrol / Access proof on new host | None on public team/widgets if proof uses a non-production path |
 | DNS / tunnel cutover (option A) | Brief errors or Access retries on `team.arcforge.au` and widgets; active sessions may need re-login; agent mid-turn may fail once |
-| Workstation `openclaw-node` repoint / re-pair | Node work from the workstation pauses until re-paired |
+| Workstation `openclaw-node` fresh re-pair | Node work from the workstation pauses until re-paired with the new credential |
 | LiteLLM / local-model gap if not moved first | Model calls that depended on Haven LiteLLM or workstation grants fail until restored |
-| Rollback | Second short blip; `openclaw-node` re-pair again; then behaviour returns to pre-cutover Haven |
+| Rollback | Second short blip; fresh `openclaw-node` re-pair to rollback target; then behaviour returns toward pre-cutover Haven |
+
+Aim for a short announced window. Exact minutes depend on Cloudflare proxy
+(usually fast) and whether tunnel connector restart is required — measure on
+goldtest first (including §0.3a rotation / re-issue / Access proof).
 
 ### 1.8 Decommission after sign-off (Samuel: **Yes**)
 
-Only after soak and explicit sign-off that the new host is permanent. Old
-Linode may still be powered on until this step finishes credential revoke.
+Only after soak and explicit sign-off that the new host is permanent.
 
-1. **Rotate / revoke** the old host's **Cloudflare tunnel** credentials (so a
-   powered-on old box cannot steal traffic).
-2. **Rotate / revoke** the old host's **R2 backup** token (bucket access for
-   that host only; do not delete backup objects here).
+Cutover already **superseded** the old host's secrets and tunnel token with
+fresh ones on the new host (Ark). Decommission is **not** the first rotation —
+it **finishes leftover revoke/remove** so a possibly exposed old box cannot
+use anything that still works.
+
+1. Confirm the old host's **Cloudflare tunnel** credential is **revoked** /
+   unused (if not already revoked when the new token took over at cutover,
+   revoke it now).
+2. Confirm the old host's **R2 backup** token is **revoked** (do not delete
+   backup objects here).
 3. **Revoke** the old host's **Tailscale node key** (remove/expire the node).
 4. **Remove** the old host's **WireGuard peer** from `wg-arcforge` (drop
    **10.248.0.19** from the hub config on prod-forge-gateway under a Deploy
@@ -356,12 +416,8 @@ Linode may still be powered on until this step finishes credential revoke.
 5. Then power off / delete Linode **103359198** only with a further Samuel
    yes (may be the same window if he says so in one Deploy record).
 
-Never paste rotated secret values into the Deploy record — names, ids, and
-"revoked" only.
-
-Aim for a short announced window. Exact minutes depend on Cloudflare proxy
-(usually fast) and whether tunnel connector restart is required — measure on
-goldtest first.
+Never paste secret values into the Deploy record — names, ids, and
+"revoked" / "removed" only.
 
 ---
 
@@ -410,15 +466,16 @@ Do not invent answers; resolve with a read or Samuel.
 | 3 | Apply reconciled Tailscale ACL that could affect Haven |
 | 4 | Data-move choice: **A new host + cutover** (recommended) vs **B in-place adopt** |
 | 5 | How Haven is represented in git (customers file vs internal stack; `.au` vs `.space`) |
-| 6 | DNS / Access / tunnel **cutover** window |
-| 7 | Enrol monitoring probes (and later Wazuh/Alloy per Ark) on the new host before cutover |
-| 8 | Workstation **`openclaw-node`** repoint + re-pair (and reverse on rollback) |
-| 9 | Full restore onto a host that will serve users (beyond spare-folder drill) |
-| 10 | Post-sign-off decommission: revoke old tunnel / R2 token / Tailscale node key; remove WG peer **10.248.0.19** |
-| 11 | Destroy / power off / delete old Linode **103359198** (only after soak + sign-off) |
-| 12 | Teardown of goldtest |
-| 13 | Import or delete **prod-golden** (separate from Haven; do not mix into Phase 0) |
-| 14 | Broader Linode/Cloudflare/Tailscale read-only tokens if agents must close unknowns |
+| 6 | DNS / Access / tunnel **cutover** window (only after blocking Access proof on new host) |
+| 7 | Issue **fresh** Haven secrets + **new** tunnel token at cutover (never reuse old host) |
+| 8 | Enrol monitoring probes (and later Wazuh/Alloy per Ark) on the new host before cutover |
+| 9 | Workstation **`openclaw-node`** re-pair with a **fresh** credential (and fresh re-pair on rollback) |
+| 10 | Full restore onto a host that will serve users (beyond spare-folder drill) |
+| 11 | Post-sign-off decommission: finish revoke of superseded old tunnel / R2 / Tailscale; remove WG peer **10.248.0.19** |
+| 12 | Destroy / power off / delete old Linode **103359198** (only after soak + sign-off) |
+| 13 | Teardown of goldtest (including rotated secret sets + re-issued tunnel leftovers) |
+| 14 | Import or delete **prod-golden** (separate from Haven; do not mix into Phase 0) |
+| 15 | Broader Linode/Cloudflare/Tailscale read-only tokens if agents must close unknowns |
 
 ---
 
@@ -438,5 +495,6 @@ Do not invent answers; resolve with a read or Samuel.
 - No live infrastructure changes.
 - No secrets, tokens, or decrypted values.
 - No rename of **steep-queen-0096**.
+- No reuse of old-host credentials on the new Haven (Ark).
 - No multi-region DR design (Sydney single failure domain noted only).
 - No customer (Embark/Horizon) migration — Haven first, internal only.
