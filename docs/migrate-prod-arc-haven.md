@@ -30,7 +30,7 @@ rename. GitHub OAuth and other callbacks are tied to it.
 | Rule | Detail |
 |---|---|
 | Live plan/apply | **Only** from prod-forge-gateway under a Deploy record |
-| OpenClaw | Stock upstream only (pin in role: **2026.10.4**) |
+| OpenClaw | Stock upstream only (role pin today: **2026.10.4**; stock latest Yak-checked: **2026.10.7**) |
 | Secrets | Never paste tokens, tunnel tokens, R2 keys, passphrases, or decrypted SOPS |
 | Tooling | Open-source / portable (OpenTofu, Ansible, stock OpenClaw, Cloudflare, Tailscale, Linode) |
 | Access team | Keep **steep-queen-0096** |
@@ -133,6 +133,32 @@ model proven for Haven):
 2. Logs show **no direct origin hits**.
 3. Nothing needs **ACME http-01** on **:80**.
 
+**OpenClaw network exposure (Yak check of stock OpenClaw v2026.10.7):**
+zero inbound holds on the **default channel modes** — Telegram long polling
+(`webhookUrl` unset), Slack mode socket, Discord gateway (`activities`
+unset), WhatsApp as a linked device with no webhook. Upstream refs:
+
+- https://docs.openclaw.ai/channels/telegram/transports
+- https://docs.openclaw.ai/channels/slack/transports
+- https://docs.openclaw.ai/channels/discord
+- https://docs.openclaw.ai/channels/whatsapp
+- https://docs.openclaw.ai/gateway/security/network-exposure
+
+**Build and verification checks** (Haven target state **and** the proposed
+module plan below):
+
+1. Set **`gateway.bind: loopback`** explicitly. In Docker, **unset means
+   `0.0.0.0`**, and **published ports bypass ufw**.
+2. **No Tailscale Funnel**; **Serve only**.
+3. **No Telegram `/controlui` Mini App** unless Samuel approves.
+4. Run **`openclaw doctor`** to catch a legacy Telegram webhook pin on
+   **`127.0.0.1:8787`**.
+5. **Fail the build** on any **`0.0.0.0`** listener.
+
+**Version note:** Haven today is stock **2026.10.4**; stock latest checked
+by Yak is **2026.10.7**. Pin/upgrade decision is separate — do not assume
+10.4 matches 10.7 docs without a bump.
+
 #### prod-forge-gateway (proposed; different — not tunnelled)
 
 prod-forge-gateway is **not** behind a Cloudflare tunnel. It serves
@@ -152,12 +178,20 @@ Wire this into Gate §3 evidence for the gateway host.
 Separate from this docs PR and from the Access-policy follow-up:
 
 - **Suggested title:** `feat: default-deny customer-gateway firewall and loopback bind check`
-- **Scope:** `customer-gateway` module — default-deny Cloud Firewall with
-  **no inbound rules** (optional udp 41641 only if Samuel approves);
-  build/check that fails on any **`0.0.0.0`** listener; keep the **outbound
-  WireGuard admin lane** working.
+- **Scope:** `customer-gateway` / `openclaw-gateway` path —
+  - default-deny Cloud Firewall with **no inbound rules** (optional udp
+    41641 only if Samuel approves);
+  - keep the **outbound WireGuard admin lane** working;
+  - set **`gateway.bind: loopback`** explicitly (Docker unset = `0.0.0.0`;
+    published ports bypass ufw);
+  - **no Tailscale Funnel** (Serve only);
+  - **no Telegram `/controlui` Mini App** unless approved;
+  - run / gate on **`openclaw doctor`** (legacy Telegram webhook pin on
+    `127.0.0.1:8787`);
+  - **fail the build** on any **`0.0.0.0`** listener.
 - **Out of scope:** live Haven/goldtest apply; changing prod-forge-gateway
-  in the same PR unless Samuel asks.
+  in the same PR unless Samuel asks; bumping OpenClaw **2026.10.4 →
+  2026.10.7** unless Samuel asks.
 - **Opens later:** only when Samuel (or the coordinator) asks.
 
 ---
@@ -191,7 +225,7 @@ Samuel schedules it — still not a green light for customer cutover until
 | Public IPv4 | 45.79.239.239 (inventory) |
 | WireGuard (`wg-arcforge`) | **10.248.0.19** |
 | Cloud Firewall | **11170949** (`prod-arc-haven-fw`). Current-state (Ark firewall design, Yak raw rules): **80/443 open to the world**; **2222 open to 14.1.95.135**; a **`100.64.0.0/10` SSH rule that never matches** (tailnet packets hit the Linode edge from the peer's **public** IP) — treat that rule as **misleading**, not as “SSH locked to the CGNAT range”. Proposed new-host shape: default-deny / optional udp 41641 only (**pending Samuel**). |
-| OpenClaw | Stock **2026.10.4** ("Arc"); gateway on loopback (typical :18789) |
+| OpenClaw | Stock **2026.10.4** ("Arc") on Haven today; stock latest Yak-checked **2026.10.7**. Gateway should be loopback (`gateway.bind: loopback` explicit — see firewall proposals). |
 | Also on box | Local **LiteLLM** (not only OpenClaw) |
 | Public hostnames | `team.arcforge.au`, `widgets.arcforge.au` (CF tunnel) |
 | Access | Team domain **steep-queen-0096** (do not rename). `team.arcforge.au` uses Samuel's **security-key** Access policy (keep that exact policy on the new host). **`widgets.arcforge.au` today:** unauthenticated GET returns **404 with no Access redirect** — whether security-key is actually on widgets, and what should serve it, is an **unknown** below. |
@@ -513,8 +547,12 @@ Intended end state (adjust only with Samuel yes):
   firewall design): **default-deny inbound** in OpenTofu; only optional
   inbound **udp 41641**; **no host firewall**; all services on **127.0.0.1**
   with a build check failing on **`0.0.0.0`** listeners. Pass the three
-  zero-inbound checks before trusting the model. Keep outbound WireGuard
-  admin lane working.
+  zero-inbound checks **and** the OpenClaw bind/channel checks
+  (`gateway.bind: loopback`, no Funnel, no unapproved `/controlui`,
+  `openclaw doctor`, fail on `0.0.0.0`) before trusting the model. Keep
+  outbound WireGuard admin lane working. Zero inbound holds on default
+  channel modes per OpenClaw docs (Telegram polling, Slack socket, Discord
+  gateway, WhatsApp linked device).
 - Host configured by `ansible/roles/openclaw-gateway` (stock OpenClaw), plus
   **explicit** handling for LiteLLM, widgets, workstation **`openclaw-node`**,
   and any non-module Tailscale tags/grants until those are folded into code.
@@ -646,6 +684,9 @@ checklist before flipping DNS.
 - Haven Cloud Firewall matches the **Samuel-approved** target (proposed:
   default-deny / optional udp 41641; no `0.0.0.0` listeners; three
   zero-inbound checks green). Not a copy of **11170949**.
+- OpenClaw: `gateway.bind: loopback` set; no Tailscale Funnel; no unapproved
+  Telegram `/controlui`; `openclaw doctor` clean of legacy webhook pin on
+  `127.0.0.1:8787`; build fails on any `0.0.0.0` listener.
 - `gateway status --deep`; security audit bounds; no unexpected public
   listeners.
 - **Real agent turn** on Haven (same bar as Phase 0).
@@ -836,7 +877,7 @@ Do not invent answers; resolve with a read or Samuel.
 | #7 | Alerts off the workstation: Alertmanager → GitHub issue to Samuel, dead-man, **no agent** in path |
 | #28 | OpenBao Agent on each host — **later**; interim secrets decided without waiting on it |
 | Follow-up (not opened) | Proposed: `feat: per-tenant Access policy input on customer-gateway` — prerequisite before goldtest uses the module |
-| Follow-up (not opened) | Proposed: `feat: default-deny customer-gateway firewall and loopback bind check` — Ark `firewall-rules-platform.md`; pending Samuel approval |
+| Follow-up (not opened) | Proposed: `feat: default-deny customer-gateway firewall and loopback bind check` — Ark firewall design + Yak OpenClaw **v2026.10.7** bind/channel checks; pending Samuel approval |
 | #88 #89 #91 | Historical Haven deploys (alerts/heartbeat); context only |
 
 ---
