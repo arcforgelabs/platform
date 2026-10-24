@@ -32,7 +32,7 @@ Samuel approved enabling these two features for `platform` and `security`. Confi
 
 The gateway GitHub App is installed on `arcforgelabs/platform` only today
 (see `ansible/roles/gateway-runner/README.md`). Before the first apply that
-touches `github_repository.security`, install that App on
+touches `github_repository.this["security"]`, install that App on
 `arcforgelabs/security` as well (same Administration permission). Without
 that, import/update of `security` fails with Not Found / 403.
 
