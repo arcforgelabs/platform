@@ -15,6 +15,16 @@ is set in code. Later steps add organisation settings and runner groups
 | `secret_scanning` | `enabled` |
 | `secret_scanning_push_protection` | `enabled` |
 | Other repo settings | Ignored after import (`lifecycle.ignore_changes`) so the stack does not rewrite hand-managed merge, wiki, topics, and similar flags |
+| Destroy | `lifecycle.prevent_destroy = true`. Removing a repo from `secret_protection_repos` (or changing a key) must use `tofu state rm`, never a destroy. |
+
+### Rollback
+
+To turn secret scanning and push protection off again:
+
+1. Set both `secret_scanning` and `secret_scanning_push_protection` statuses to `disabled` in `repositories.tf`, merge, and apply from prod-forge-gateway — **or** turn both off by hand in each repo's GitHub settings (a `break-glass` issue first if outside a merged PR).
+2. To stop managing a repository in this stack without deleting it:
+   `platform-tofu tofu tofu/github state rm 'github_repository.this["platform"]'`
+   (and the same for `security`), then drop its name from `secret_protection_repos` and the matching `import` entry. Never plan a destroy of these resources.
 
 ### Licensing
 

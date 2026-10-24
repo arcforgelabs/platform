@@ -33,6 +33,11 @@ resource "github_repository" "this" {
   }
 
   lifecycle {
+    # Dropping a name from secret_protection_repos (or renaming a key) must
+    # not delete the real GitHub repository. Remove from state instead; see
+    # README.
+    prevent_destroy = true
+
     ignore_changes = [
       description,
       homepage_url,
