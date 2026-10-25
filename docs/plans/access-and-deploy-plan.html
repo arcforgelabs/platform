@@ -308,7 +308,8 @@ body{background:var(--bg-accent);color:var(--text)}
     <li><a href="https://github.com/arcforgelabs/platform/issues/148">platform#148: one approved Ubuntu release</a></li>
     <li><a href="https://github.com/arcforgelabs/infrastructure/issues/427">infrastructure#427: old console shutdown</a></li>
     <li><a href="https://github.com/arcforgelabs/infrastructure/issues/441">infrastructure#441: LiteLLM retirement</a></li>
-    <li><a href="https://tailscale.com/kb/1246/tailscale-ssh-session-recording">Tailscale: SSH session recording (Personal and Enterprise plans, beta)</a></li>
+    <li><a href="https://tailscale.com/kb/1219/network-flow-logs">Tailscale: network flow logs (Premium and Enterprise)</a></li>
+    <li><a href="https://tailscale.com/kb/1246/tailscale-ssh-session-recording">Tailscale: SSH session recording (no longer offered to new users)</a></li>
   </ul>
 </section>
 </div>
@@ -667,7 +668,7 @@ window.EX = {
   "n.support": {"t": "Arc Forge support (web)", "l": "WHO", "d": "Arc Forge support is our staff group that can open any customer's Gateway web page.", "x": ["Its sign-in lasts 8 hours.", "It is one shared group for all customers."]},
   "n.us": {"t": "Our staff and agents (shell)", "l": "WHO", "d": "These are the people and agents who need a shell on a customer box.", "x": ["Today they reach port 2222 directly over the tailnet.", "Today nothing records what they type."]},
   "n.access": {"t": "Cloudflare Access", "l": "DOOR · DONE IN CODE", "d": "Cloudflare Access is the sign-in page in front of each customer's Gateway.", "x": ["It uses a one-time email code today.", "Staff sign-in lasts 24 hours.", "It is made before the tunnel route, so the page is never open."]},
-  "n.tail2": {"t": "Tailnet", "l": "DOOR · DONE", "d": "The tailnet is the private Tailscale network.", "x": ["Only tagged devices reach port 2222."]},
+  "n.tail2": {"t": "Tailnet", "l": "DOOR · DONE", "d": "The tailnet is the private Tailscale network.", "x": ["Only tagged devices reach port 2222.", "Our Premium plan can log every connection as a network flow log.", "Flow logs are not turned on in code yet.", "Log streaming sends them to the write-once log store."]},
   "n.bao": {"t": "OpenBao short certificate", "l": "DOOR · NO PLAN", "d": "A short certificate is an SSH login that OpenBao signs for one ticket and a few hours.", "x": ["The OpenBao code is in the platform repo; its host is not built yet.", "Each certificate names the person and the ticket.", "It ends by itself, so no key stays behind."]},
   "n.jump": {"t": "Support jump host", "l": "RECORD · NO PLAN", "d": "A support jump host is one small server that every support shell must pass through.", "x": ["It is the only host that can reach customer port 2222.", "It records each session: what was typed and what came back.", "It logs each network connection."]},
   "n.log": {"t": "Write-once log store", "l": "RECORD · NO PLAN", "d": "The log store is a bucket where a record cannot be changed or deleted for a set time.", "x": ["It uses B2 or R2 Object Lock.", "B2 Object Lock is already planned on platform 101.", "A customer can get a copy of their own records."]},
@@ -677,7 +678,7 @@ window.EX = {
   "e.rec": {"t": "Session record", "l": "ARROW", "d": "Each finished session goes to the log store.", "x": ["The jump host cannot delete it later."]},
 
   /* Gaps */
-  "gap.rec": {"t": "Recorded support sessions", "l": "GAP · NO PLAN", "d": "No plan records what our staff and agents do inside a customer box.", "x": ["Recommendation: one support jump host, OpenBao short certificates, and a write-once log store.", "It keeps Tailscale SSH off, so the Tailworm risk stays closed.", "It adds no new vendor.", "Tailscale session recording needs Tailscale SSH on and a paid plan, and it is in beta.", "A record kept on the customer box proves less, because we hold root there.", "Decision card: in this thread."]},
+  "gap.rec": {"t": "Recorded support sessions", "l": "GAP · NO PLAN", "d": "No plan records what our staff and agents do inside a customer box.", "x": ["Recommendation: one support jump host, OpenBao short certificates, and a write-once log store.", "It keeps Tailscale SSH off, so the Tailworm risk stays closed.", "It adds no new vendor.", "Network log: our Tailscale Premium plan includes network flow logs, with no Tailscale SSH needed.", "Flow logs show who connected to what, the port and the bytes, for 30 days.", "Tailscale session recording needs Tailscale SSH on, and Tailscale no longer offers it to new users.", "A record kept on the customer box proves less, because we hold root there.", "Decision card: in this thread."]},
   "gap.wg": {"t": "WireGuard lane removal", "l": "GAP · NO ISSUE", "d": "No issue tracks the removal of the old WireGuard lanes.", "x": ["Recommendation: one removal issue with a list of lanes and their users.", "Remove each lane when its user has a tagged Tailscale node.", "An agent can open it with no approval."]},
   "gap.113": {"t": "Agent node on hold", "l": "GAP · BLOCKED", "d": "platform 113 adds the tagged node that lets Arc's worker leave WireGuard.", "x": ["It is on hold because it adds Tailscale SSH rules.", "Recommendation: remove the Tailscale SSH rules and use plain sshd on 2222, like customer boxes.", "Then it no longer touches the Tailworm risk.", "Decision card: in this thread."]},
   "gap.forge": {"t": "Forge server firewall", "l": "GAP · NO OWNER", "d": "security 10 lists the forge server items still open.", "x": ["The items are the Linode firewall, Docker firewall rules and root login.", "It is assigned to Samuel, and no agent has claimed it.", "Recommendation: the fresh forge server closes all three by its build: drop-all firewall, no Docker, root login off.", "Decision card: in this thread."]},
@@ -781,7 +782,7 @@ ExCharts.connection(document.getElementById('fig-users'), {
     {id: 'support', col: 0, row: 1, title: 'Arc Forge support', sub: 'web, 8 hours', ex: 'n.support'},
     {id: 'us', col: 0, row: 2, title: 'Our staff and agents', sub: 'shell', layer: 'alt', ex: 'n.us'},
     {id: 'access', col: 1, row: 0, title: 'Cloudflare Access', sub: 'done in code', ex: 'n.access'},
-    {id: 'tail', col: 1, row: 2, title: 'Tailnet', sub: 'done · by tag', ex: 'n.tail2'},
+    {id: 'tail', col: 1, row: 2, title: 'Tailnet', sub: 'Premium · flow logs', ex: 'n.tail2'},
     {id: 'bao', col: 1, row: 3, title: 'OpenBao certificate', sub: 'no plan · per ticket', layer: 'off', ex: 'n.bao'},
     {id: 'jump', col: 2, row: 2, title: 'Support jump host', sub: 'no plan · records all', layer: 'key', ex: 'n.jump'},
     {id: 'log', col: 2, row: 3, title: 'Write-once log store', sub: 'no plan', layer: 'off', ex: 'n.log'},

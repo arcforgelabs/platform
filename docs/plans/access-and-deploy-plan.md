@@ -1,6 +1,6 @@
 # Access and deploy plan
 
-State on 25 October 2026, 23:20 UTC. Visual page: [access-and-deploy-plan.html](access-and-deploy-plan.html) (open it in a browser).
+State on 25 October 2026, 23:35 UTC. Visual page: [access-and-deploy-plan.html](access-and-deploy-plan.html) (open it in a browser).
 Tracking issue: see the issue that links this file.
 
 Three goals, plus one design change:
@@ -62,9 +62,11 @@ Recommended design for recorded sessions (decision card in the project thread):
 - The jump host records each session (input and output) and logs each connection.
 - Each record goes to a write-once bucket (B2 or R2 Object Lock; see platform#101). A customer can get a copy of their own records.
 
+- Network layer: our tailnet is on Tailscale **Premium** (US$18 a month, 1 seat, billed on the 8th). Premium includes network flow logs (source, destination, port, protocol, bytes; 30 days; contents are not logged; denied attempts are not logged) and log streaming. Turn flow logs on by code (`tofu/tailscale`, `tailscale_tailnet_settings`; not managed there today) and stream them into the same write-once bucket. These logs need no Tailscale SSH.
+
 Why not the other ways:
 
-- Tailscale SSH session recording needs Tailscale SSH on (now off for Tailworm), a Personal or Enterprise plan, and is in beta ([docs](https://tailscale.com/kb/1246/tailscale-ssh-session-recording)).
+- Tailscale's own SSH session recording records only Tailscale SSH sessions, so it needs Tailscale SSH on (now off for Tailworm). Tailscale no longer offers it to new users (`tsrecorder` support ends August 2027) and points to its paid Privileged Access Management add-on ([docs](https://tailscale.com/kb/1246/tailscale-ssh-session-recording)).
 - A record kept on the customer box proves less, because we hold root there.
 
 ## Fresh forge server
