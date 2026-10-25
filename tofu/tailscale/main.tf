@@ -32,7 +32,10 @@ resource "tailscale_tailnet_settings" "tailnet" {
   users_approval_on                           = true
   users_role_allowed_to_join_external_tailnet = "admin"
   posture_identity_collection_on              = false
-  https_enabled                               = true
+  # Off on the live tailnet (25 Oct 2026). A *.ts.net certificate puts the
+  # device name in public Certificate Transparency logs, and nothing needs one:
+  # Haven's Serve is raw TCP. Turn on only with a pull request that says why.
+  https_enabled = false
 }
 
 # Adopt the live tailnet instead of creating over it. With the state moved
