@@ -137,8 +137,8 @@
       "ip": ["tcp:443", "tcp:80"],
     },
     {
-      // Customer hosts replace the WireGuard control lane (#250). Operators
-      // have standing SSH; Arc Forge accesses customer hosts by decision of
+      // Customer hosts are on the Tailscale mesh (#250). Operators have
+      // standing SSH; Arc Forge accesses customer hosts by decision of
       // 2026-10-04. Customer hosts get no grant to anything.
       "src": ["group:operators", "tag:operator-workstation"],
       "dst": ["tag:customer"],
