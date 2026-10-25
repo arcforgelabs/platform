@@ -30,7 +30,7 @@
     function stWord(n) { return n.stLabel || (n.st ? ST[n.st] : 'Live'); }
     function stLine(n) {
       var s = stWord(n);
-      return 'Status: ' + s + (n.only === 'target' ? ', in the target only.' : n.only === 'current' ? ', today only; it goes in the target.' : '.');
+      return 'Status: ' + s + (n.only === 'target' ? ', in the target only.' : n.only === 'current' ? ', today only. It is not in the target.' : '.');
     }
     G.actors.concat(G.systems, G.parts, G.fns).forEach(function (n) {
       var x = [];
@@ -43,10 +43,9 @@
       else x.push('Links: ' + G.edges.filter(function (e) { return e.a === n.id || e.b === n.id; }).map(function (e) { return e.l; }).join(', ') + '.');
       if (n.q) x.push(qLine(n.q));
       if (base.mapHref) x.push('System map: Open it in the system map [' + base.mapHref((n.part || n.sys ? 'function=' : 'focus=') + n.id) + '].');
-      if (x.length < 3) x.push(kind(n) === 'Actor' ? 'Kind: An actor outside the systems.' : 'Kind: A ' + kind(n).toLowerCase() + '.');
-      if (x.length < 3 && !(n.sys || n.part || G.systems.indexOf(n) >= 0)) x.push(stLine(n));
+      x.push(kind(n) === 'Actor' ? 'Earns a box: it acts on the systems, from outside them.' : 'Earns a box: Arc Forge operates it and is accountable for it.');
       x.push(srcs(n.src));
-      EX['n.' + n.id] = { t: n.t, l: kind(n) + (n.stLabel || n.st ? ' · ' + stWord(n) : ''), d: n.d, x: x.slice(0, 8) };
+      EX['n.' + n.id] = { t: n.t, l: kind(n) + (n.stLabel || n.st ? ' · ' + stWord(n) : ''), d: n.d, x: x.slice(0, 9) };
     });
     G.journeys.forEach(function (j) {
       var unk = j.steps.filter(function (s) { return typeof s !== 'string'; }).length, sk = [];

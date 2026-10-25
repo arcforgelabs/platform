@@ -178,9 +178,21 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
 #sm-root, #sm-root > div, .ex-head:has(#sm-root) { min-width: 0; max-width: 100%; }
 .sm-scroll { overflow: auto; max-height: 82vh; max-width: 100%; min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
 .sm-svg { display: block; font-family: inherit; }
-.sm-n rect { fill: var(--card); stroke: var(--text); stroke-opacity: .55; stroke-width: 1.2; }
-.sm-n--act rect { fill: var(--bg-accent); }
-.sm-n--ext rect { stroke-opacity: .3; }
+.sm-n rect.sm-body { fill: var(--card); stroke: var(--text); stroke-opacity: .85; stroke-width: 1.6; }
+.sm-k-actor rect.sm-body { fill: var(--bg-accent); }
+.sm-k-sys rect.sm-body { fill: color-mix(in srgb, var(--key-ours) 12%, var(--card)); }
+.sm-k-fn rect.sm-body { fill: color-mix(in srgb, var(--key-conf) 8%, var(--card)); }
+.sm-st-live rect.sm-body { stroke: var(--key-ours); }
+.sm-st-test rect.sm-body { stroke: var(--accent-2); stroke-dasharray: 5 4; }
+.sm-st-plan rect.sm-body { stroke: var(--key-exp); stroke-dasharray: 5 4; }
+.sm-st-gap rect.sm-body { stroke: var(--key-risk); stroke-dasharray: 2 3; }
+.sm-n--ext rect.sm-body { stroke-opacity: .45; }
+.sm-bar { fill: var(--key-ours); }
+.sm-st-test .sm-bar, .sm-st-test .sm-glyph { fill: var(--accent-2); }
+.sm-st-plan .sm-bar, .sm-st-plan .sm-glyph { fill: var(--key-exp); }
+.sm-st-gap .sm-bar, .sm-st-gap .sm-glyph { fill: var(--key-risk); }
+.sm-glyph { fill: var(--key-ours); }
+.sm-kind { font: 500 9px "JetBrains Mono", monospace; letter-spacing: .06em; fill: var(--muted); }
 .sm-cl rect { fill: var(--text); fill-opacity: .03; stroke: var(--text); stroke-opacity: .35; }
 .sm-cl--sys rect { fill-opacity: .015; stroke-opacity: .5; stroke-width: 1.4; }
 .sm-clt { font-size: 12px; font-weight: 600; fill: var(--text); }
@@ -214,10 +226,10 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
 <nav class="ex-rail" aria-label="Sections"></nav>
 <div class="ex-shell">
 <section class="ex-section" id="top" style="padding-top:0">
-  <div class="ex-title"><h1>Arc Forge system map</h1><p>The system map shows what Arc Forge runs, from the five systems down to the functions inside them, and which product does each job; every box opens what it does, who provides it and its status.</p><div class="ex-meta">Drawn 25 October 2026 · Same data as the <a href="../vendor-landscape/vendor-landscape.html">vendor landscape</a> · Proposal parts are marked planned or with a question mark</div></div>
+  <div class="ex-title"><h1>Arc Forge system map</h1><p>A box is something Arc Forge operates and is accountable for. A pill is a person or agent, a wide card is a system, a rounded card is a service, and a square card is a function. Colour is the status, and the logos are the products that do the job.</p><div class="ex-meta">Drawn 25 October 2026 · Same data as the <a href="../vendor-landscape/vendor-landscape.html">vendor landscape</a> · Proposal parts are marked planned or with a question mark</div></div>
 </section>
 <section class="ex-section" id="map">
-  <div class="ex-head"><span class="ex-n">01</span><h2>The map</h2><p>A box is a system, service or function, an arrow is a labelled flow between them, and the logos in a box are the products that do that job.</p></div>
+  <div class="ex-head"><span class="ex-n">01</span><h2>The map</h2><p>What earns a box: Arc Forge operates it and is accountable for it. A product does not become a box. It appears as a logo inside the box whose job it does.</p></div>
   <div id="sm-root" class="vl-dim">
     <div id="sm-bar"></div>
     <div class="sm-scroll" id="sm-svg"></div>
@@ -232,8 +244,11 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
 <section class="ex-section" id="read">
   <div class="ex-head"><span class="ex-n">03</span><h2>How to read it</h2><p>A solid box is live today, a dashed box is planned, testing or still open, and a question mark means a step nobody has confirmed yet.</p></div>
   <div class="ex-figure"><dl class="vl-kl">
-    <dt>Current and Target</dt><dd>Current shows what runs today. Target adds the planned parts and hides what is being retired; where nothing has been chosen the box says so.</dd>
+    <dt>What earns a box</dt><dd>Arc Forge operates it and is accountable for it. A person or agent earns a pill because they act on the systems from outside them. A product does not earn a box. It appears as a logo inside the box whose job it does.</dd>
+    <dt>Current and Target</dt><dd>Current shows what runs today, including wg-customers. Target adds the planned parts and hides a part that is removed there, such as WireGuard. Where nothing has been chosen the box says so.</dd>
     <dt>Genuine gap</dt><dd>A job the target needs where no options have been discussed yet. The page does not invent options.</dd>
+    <dt>Shape</dt><dd>A pill is a person or agent. A wide card is a system. A rounded card is a service. A square card is a function.</dd>
+    <dt>Colour</dt><dd>A solid edge is live. A dashed edge is testing or planned. A risk-coloured edge is a genuine gap. The status word sits in the corner.</dd>
     <dt>Levels</dt><dd>Level 1 is systems and the people and agents around them, Level 2 is the services inside each system, and Level 3 is the functions each service performs.</dd>
     <dt>Zoom</dt><dd>Double-click a system or service, or use the Zoom line in its pop-up, to open it in place. The path above the map takes you back out.</dd>
     <dt>Links</dt><dd>Each product pop-up links to the vendor landscape, and the vendor landscape links back here. The address keeps what is selected, so a link opens the same view.</dd>
@@ -333,7 +348,9 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
   }
   function stTag(n) { if (n.gap) return 'Genuine gap'; if (n.only === 'target' || n.st === 'planned') return 'Planned'; return ST[n.st] || ''; }
   function solidBox(n) { return !n.gap && n.only !== 'target' && (!n.st || n.st === 'live'); }
-  function nodeSize(n) { var a = G.actors.indexOf(n) >= 0, s = SYSIDS.indexOf(n.id) >= 0; return a ? [170, 56] : s ? [220, 74] : n.part ? [180, 62] : [190, 64]; }
+  function nodeSize(n) { var a = G.actors.indexOf(n) >= 0, s = SYSIDS.indexOf(n.id) >= 0; return a ? [210, 64] : s ? [248, 92] : n.part ? [206, 78] : [220, 84]; }
+  function kindOf(n) { return G.actors.indexOf(n) >= 0 ? 'actor' : SYSIDS.indexOf(n.id) >= 0 ? 'sys' : n.part ? 'fn' : 'svc'; }
+  function kindWord(k) { return k === 'actor' ? 'ACTOR' : k === 'sys' ? 'SYSTEM' : k === 'fn' ? 'FUNCTION' : 'SERVICE'; }
   function wrap(t, max) { var w = t.split(' '), lines = [''], i; for (i = 0; i < w.length; i++) { var l = lines[lines.length - 1]; if ((l + ' ' + w[i]).trim().length > max && l) lines.push(w[i]); else lines[lines.length - 1] = (l + ' ' + w[i]).trim(); } return lines.slice(0, 2); }
 
   function draw() {
@@ -387,18 +404,27 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
       labs += '<g class="vl-nd sm-el" data-id="e:' + e.a + '>' + e.b + '" data-a="' + e.a.replace(/^C:/, '') + '" data-b="' + e.b.replace(/^C:/, '') + '"><text x="' + (p1.x + p2.x) / 2 + '" y="' + ((p1.y + p2.y) / 2 - 4) + '" text-anchor="middle">' + esc(e.lab) + '</text></g>';
     });
     Object.keys(md.nodes).forEach(function (id) {
-      var n = md.nodes[id], p = g.node(id), w = p.width, h = p.height, x = p.x - w / 2, y = p.y - h / 2, tag = stTag(n), ps = prods(id), act = G.actors.indexOf(n) >= 0;
-      var dash = n.gap || tag === 'Planned' || tag === 'Testing' || n.q;
-      out += '<g class="vl-nd sm-n' + (act ? ' sm-n--act' : '') + (md.ext[id] ? ' sm-n--ext' : '') + '" data-id="' + id + '" data-p="' + ps.join(' ') + '"><rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + (act ? h / 2 : 10) + '"' + (dash ? ' style="stroke-dasharray:5 4"' : '') + '/>';
-      var lx = x + 12, ty = y + 22;
-      ps.slice(0, 5).forEach(function (pid, i) { out += '<image href="' + L[pid] + '" x="' + (lx + i * 22) + '" y="' + (y + 8) + '" width="18" height="18" preserveAspectRatio="xMidYMid meet"><title>' + esc(short(by[pid])) + '</title></image>'; });
-      if (ps.length > 5) out += '<text class="sm-tg" x="' + (lx + 5 * 22) + '" y="' + (y + 21) + '">+' + (ps.length - 5) + '</text>';
-      if (n.gap) out += '<text class="sm-q" x="' + (lx + 4) + '" y="' + (y + 22) + '">?</text>';
-      if (ps.length || n.gap) ty = y + 42;
-      wrap(n.t, act ? 22 : 26).forEach(function (t, i) { out += '<text class="sm-t" x="' + lx + '" y="' + (ty + i * 15) + '">' + esc(t) + (i === 0 && n.q && !n.gap ? ' ?' : '') + '</text>'; });
-      if (tag && !act) out += '<text class="sm-tg" x="' + (x + w - 10) + '" y="' + (y + 18) + '" text-anchor="end">' + esc(tag.toUpperCase()) + '</text>';
+      var n = md.nodes[id], p = g.node(id), w = p.width, h = p.height, x = p.x - w / 2, y = p.y - h / 2, tag = stTag(n), ps = prods(id);
+      var kind = kindOf(n), st = n.gap ? 'gap' : tag === 'Planned' ? 'plan' : tag === 'Testing' ? 'test' : 'live';
+      var rx = kind === 'actor' ? h / 2 : kind === 'fn' ? 4 : kind === 'sys' ? 18 : 12;
+      out += '<g class="vl-nd sm-n sm-k-' + kind + ' sm-st-' + st + (md.ext[id] ? ' sm-n--ext' : '') + '" data-id="' + id + '" data-p="' + ps.join(' ') + '">';
+      out += '<rect class="sm-body" x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + rx + '"/>';
+      if (kind !== 'actor') out += '<rect class="sm-bar" x="' + (x + 1) + '" y="' + (y + 10) + '" width="5" height="' + (h - 20) + '" rx="2"/>';
+      var lx = x + (kind === 'actor' ? 16 : 16);
+      if (!ps.length) {
+        var gx = lx, gy = y + 10;
+        if (kind === 'fn') out += '<polygon class="sm-glyph" points="' + (gx + 8) + ',' + gy + ' ' + (gx + 16) + ',' + (gy + 8) + ' ' + (gx + 8) + ',' + (gy + 16) + ' ' + gx + ',' + (gy + 8) + '"/>';
+        else if (kind === 'svc') out += '<rect class="sm-glyph" x="' + gx + '" y="' + gy + '" width="16" height="16" rx="4"/>';
+        else out += '<circle class="sm-glyph" cx="' + (gx + 8) + '" cy="' + (gy + 8) + '" r="8"/>';
+      }
+      ps.slice(0, 4).forEach(function (pid, i) { out += '<image href="' + L[pid] + '" x="' + (lx + i * 22) + '" y="' + (y + 8) + '" width="18" height="18" preserveAspectRatio="xMidYMid meet"><title>' + esc(short(by[pid])) + '</title></image>'; });
+      if (ps.length > 4) out += '<text class="sm-tg" x="' + (lx + 4 * 22) + '" y="' + (y + 21) + '">+' + (ps.length - 4) + '</text>';
+      var ty = y + (ps.length || kind !== 'actor' ? 40 : 28);
+      wrap(n.t, kind === 'actor' ? 24 : 22).forEach(function (t, i) { out += '<text class="sm-t" x="' + lx + '" y="' + (ty + i * 15) + '">' + esc(t) + (i === 0 && n.q && !n.gap ? ' ?' : '') + '</text>'; });
+      out += '<text class="sm-kind" x="' + lx + '" y="' + (y + h - 10) + '">' + kindWord(kind) + '</text>';
+      if (tag) out += '<text class="sm-tg" x="' + (x + w - 12) + '" y="' + (y + 18) + '" text-anchor="end">' + esc(tag.toUpperCase()) + '</text>';
       out += '</g>';
-      hots += '<rect class="ex-hot" data-ex="n.' + id + '" data-id="' + id + '" x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="10"/>';
+      hots += '<rect class="ex-hot" data-ex="n.' + id + '" data-id="' + id + '" x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + rx + '"/>';
     });
     var W = maxX - minX, H = maxY - minY;
     document.getElementById('sm-svg').innerHTML = '<svg class="sm-svg" viewBox="' + minX + ' ' + minY + ' ' + W + ' ' + H + '"' + (S.fit ? ' width="100%"' : ' width="' + W + '" height="' + H + '"') + ' role="img" aria-label="System map, ' + (S.mode === 'current' ? 'current' : 'target') + ', level ' + S.level + '">' + out + labs + '<g>' + hots + '</g></svg>';

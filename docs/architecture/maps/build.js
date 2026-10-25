@@ -127,6 +127,19 @@ function assertProviderView() {
     console.error('vendor-landscape.src.html does not use the shared field guards.');
     process.exit(1);
   }
+  const wireguard = vendors.find((vendor) => vendor.id === 'wireguard');
+  if (!wireguard || wireguard.only !== 'current' || !String(wireguard.note).includes('claim under test')) {
+    console.error('WireGuard must stay current-only, and a monitoring-box claim must be marked under test.');
+    process.exit(1);
+  }
+  if (/tg:\s*\[\s*\[[^\]]*wireguard/.test(page) || page.includes('slot:wg') || page.includes('Remove WireGuard?')) {
+    console.error('Target still places WireGuard or asks whether to remove it.');
+    process.exit(1);
+  }
+  if (!page.includes('Removed in Target')) {
+    console.error('The target note for WireGuard is missing.');
+    process.exit(1);
+  }
   console.log('Providers view: ' + vendors.length + ' vendors, ' + Object.keys(byGroup).length + ' groups, no throw.');
 }
 

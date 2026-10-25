@@ -199,9 +199,12 @@
     var max = o.max || Math.max.apply(null, o.rows.map(function (r) { return r.value; }));
     var W = pad * 2 + lw + bw + 70, H = top + o.rows.length * (bh + gy) + 6;
     body += '<text class="ex-tm" x="' + (pad + lw) + '" y="18">0</text><text class="ex-tm" x="' + (pad + lw + bw) + '" y="18" text-anchor="end">' + esc(max + u) + '</text>';
+    var labClip = 'exc-barlab-' + (++ctx.n);
+    body += '<clipPath id="' + labClip + '"><rect x="' + pad + '" y="0" width="' + (lw - 10) + '" height="' + H + '"/></clipPath>';
     o.rows.forEach(function (r, i) {
       var y = top + i * (bh + gy), w = Math.max(2, bw * r.value / max), s = r.layer === 'key' ? 'ex-bar--key' : 'ex-bar--s' + (i % 5 + 1);
-      body += '<text class="ex-t" x="' + pad + '" y="' + (y + 18) + '">' + esc(r.label) + '</text>';
+      var maxChars = Math.max(8, Math.floor((lw - 16) / 7.2)), lab = r.label.length > maxChars ? r.label.slice(0, maxChars - 1) + '\u2026' : r.label;
+      body += '<text class="ex-t" clip-path="url(#' + labClip + ')" x="' + pad + '" y="' + (y + 18) + '">' + esc(lab) + '</text>';
       body += '<rect class="ex-bar ' + s + '" x="' + (pad + lw) + '" y="' + y + '" width="' + w + '" height="' + bh + '" rx="4"/>';
       body += '<text class="ex-tl" x="' + (pad + lw + w + 8) + '" y="' + (y + 17) + '">' + esc(r.value + u) + '</text>';
       hots += hot(key(r.ex || { t: r.label, l: o.layer || 'Value', d: r.label + ' is one row of ' + (o.label || 'this data') + '.', x: ['Its value is ' + r.value + u + '.'] }, 'row' + i), pad, y - 4, lw + w + 60, bh + 8, 4);
