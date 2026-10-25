@@ -20,6 +20,8 @@
     "tag:operator-admin-target": ["autogroup:owner"],
     "tag:server": ["autogroup:owner"],
     "tag:workstation": ["autogroup:owner"],
+    // Haven (prod-arc-haven) live tags per inventory 2026-10-24.
+    // TODO-verify-live: confirm devices still carry these before any apply.
     "tag:openclaw-gateway": ["autogroup:owner"],
     "tag:database": ["autogroup:owner"],
     "tag:database-client": ["autogroup:owner"],
@@ -106,9 +108,19 @@
       "ip": ["tcp:443"],
     },
     {
+      // Haven (prod-arc-haven) tailnet SSH on the stock OpenClaw control port.
+      // Yak 2026-10: tcp 2222 was blocked only by this missing grant. Keep this
+      // grant before public 2222 closes. Rollback: delete this grant object.
+      "src": ["group:operators", "tag:workstation", "tag:operator-workstation"],
+      "dst": ["tag:openclaw-gateway"],
+      "ip": ["tcp:2222", "icmp:*"],
+    },
+    {
       // The LiteLLM on prod-forge-gateway serves X Forge's local models:
       // Ollama on 11434 and Bonsai on 11436 (consolidated from Haven on
       // 2026-09-29; Haven no longer runs LiteLLM and gets no grant here).
+      // TODO-verify-live: confirm live ACL has no extra Haven-sourced
+      // 11434/11436 grant that this file would drop on apply.
       "src": ["tag:gateway"],
       "dst": ["tag:workstation"],
       "ip": ["tcp:11434", "tcp:11436"],
@@ -185,6 +197,7 @@
         "tag:monitoring:22",
         "tag:gateway:2222",
         "tag:server:2222",
+        "tag:openclaw-gateway:2222",
         "tag:home:22",
         "tag:workstation:1666",
       ],
@@ -207,6 +220,7 @@
         "tag:gateway:2222",
         "tag:gateway:8443",
         "tag:server:2222",
+        "tag:openclaw-gateway:2222",
         "tag:home:22",
         "tag:home:80",
         "tag:home:443",
@@ -248,6 +262,7 @@
         "tag:monitoring:22",
         "tag:gateway:2222",
         "tag:server:2222",
+        "tag:openclaw-gateway:2222",
         "tag:home:22",
       ],
       "deny": [
@@ -272,7 +287,7 @@
     },
     {
       "src": "kayla@arcforge.au",
-      "deny": ["tag:database:5432"],
+      "deny": ["tag:database:5432", "tag:openclaw-gateway:2222"],
     },
     {
       "src": "group:operators",
