@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Tests for mint-key. No network: a fake B2 API answers from canned replies.
+
+    python3 scripts/b2/test-mint-key
+
+Checks that the admin key and a minted key never reach stdout; that a minted
+key goes only into the env file, appended after its R2 lines; that dry-run
+makes no key; that a failed write deletes the new key; and that unsafe input
+is refused.
+"""
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+loader = importlib.machinery.SourceFileLoader("mint_key", os.path.join(HERE, "mint-key"))
+spec = importlib.util.spec_from_loader(loader.name, loader)
+mint_key = importlib.util.module_from_spec(spec)
+loader.exec_module(mint_key)
+
+ADMIN_ID = "0051234567890ab0000000001"
+ADMIN_KEY = "K005ADMINSECRETADMINSECRETADMIN"
+NEW_ID = "0051234567890ab0000000009"
+NEW_KEY = "K005NEWSECRETNEWSECRETNEWSECRE"
+
+
+class FakeB2:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, url, headers, body=None):
+        self.calls.append((url, body))
+        if url == mint_key.AUTH_URL:
+            assert headers["Authorization"].startswith("Basic ")
+            return {"accountId": "1234567890ab", "authorizationToken": "4_auth",
+                    "apiInfo": {"storageApi": {"apiUrl": "https://api005.example"}}}
+        assert headers["Authorization"] == "4_auth"
+        op = url.rsplit("/", 1)[1]
+        if op == "b2_create_key":
+            return {"keyName": body["keyName"], "applicationKeyId": NEW_ID, "applicationKey": NEW_KEY,
+                    "capabilities": body["capabilities"]}
+        if op == "b2_delete_key":
+            return {"keyName": "x", "applicationKeyId": body["applicationKeyId"], "capabilities": []}
+        if op == "b2_list_keys":
+            return {"keys": [{"keyName": "xforge-b2-admin", "applicationKeyId": ADMIN_ID, "capabilities": ["writeKeys"]}]}
+        raise AssertionError(op)
+
+
+class MintKeyTests(unittest.TestCase):
+    def setUp(self):
+        self.fake = FakeB2()
+        mint_key.call = self.fake
+        self.dir = tempfile.mkdtemp()
+        os.chmod(self.dir, 0o700)
+        self.env = os.path.join(self.dir, "xforge-b2.env")
+        with open(self.env, "w") as f:
+            f.write("AWS_ACCESS_KEY_ID=r2-id\n")
+        os.chmod(self.env, 0o600)
+
+    def run_main(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        code = 0
+        with redirect_stdout(out), redirect_stderr(err):
+            try:
+                mint_key.main(argv, stdin=io.StringIO(f"{ADMIN_ID}\n{ADMIN_KEY}\n"))
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue() + err.getvalue()
+
+    def test_mint_appends_to_the_env_file_and_prints_no_secret(self):
+        code, out = self.run_main(["mint", "platform-xforge-b2-plan", "--cap", "readBuckets", "--cap", "listKeys", "--env-file", self.env])
+        self.assertEqual(code, 0)
+        with open(self.env) as f:
+            self.assertEqual(f.read(), f"AWS_ACCESS_KEY_ID=r2-id\nB2_APPLICATION_KEY_ID={NEW_ID}\nB2_APPLICATION_KEY={NEW_KEY}\n")
+        self.assertNotIn(NEW_KEY, out)
+        self.assertNotIn(ADMIN_KEY, out)
+        self.assertIn(NEW_ID, out)
+        created = [b for u, b in self.fake.calls if u.endswith("b2_create_key")]
+        self.assertEqual(created, [{"accountId": "1234567890ab", "keyName": "platform-xforge-b2-plan", "capabilities": ["listKeys", "readBuckets"]}])
+
+    def test_dry_run_makes_no_key(self):
+        code, out = self.run_main(["mint", "k", "--cap", "readBuckets", "--env-file", self.env, "--dry-run"])
+        self.assertEqual(code, 0)
+        self.assertFalse(any(u.endswith("b2_create_key") for u, _ in self.fake.calls))
+        with open(self.env) as f:
+            self.assertNotIn("B2_", f.read())
+
+    def test_failed_write_deletes_the_new_key(self):
+        os.unlink(self.env)
+        os.symlink("/dev/null", self.env)
+        code, out = self.run_main(["mint", "k", "--cap", "readBuckets", "--env-file", self.env])
+        self.assertEqual(code, 1)
+        self.assertIn("the new key was deleted", out)
+        self.assertTrue(any(u.endswith("b2_delete_key") and b["applicationKeyId"] == NEW_ID for u, b in self.fake.calls))
+
+    def test_refuses_bad_input(self):
+        for argv in (["mint", "bad name", "--cap", "readBuckets", "--env-file", self.env],
+                     ["mint", "k", "--cap", "read;Buckets", "--env-file", self.env],
+                     ["delete", "not-hex"]):
+            code, _ = self.run_main(argv)
+            self.assertEqual(code, 1, argv)
+        self.assertEqual(self.fake.calls, [])
+
+    def test_env_file_checks(self):
+        # Not root here: the file is not root-owned, so the root check refuses it.
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            mint_key.check_env_file(self.env)
+
+    def test_list_prints_names_and_ids(self):
+        code, out = self.run_main(["list"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)[0]["keyName"], "xforge-b2-admin")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

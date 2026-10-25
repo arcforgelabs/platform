@@ -164,11 +164,13 @@ passphrase, its state and its plan keys:
 - `pull_request`: a pull request may plan it. Treat its passphrase, state and
   plan keys as public. Only for a stack whose state and plan keys hold
   nothing that harms us if it leaks. Today: `bootstrap` (its plan keys read
-  its own state bucket only, and it plans without a Cloudflare key) and
-  `github`.
+  its own state bucket only, and it plans without a Cloudflare key),
+  `github`, and `tailscale` (read-only OAuth scopes; its state is the policy
+  file and settings, which are in git).
 - `main`: planned only by a run on `refs/heads/main`, so only reviewed code
   gets its passphrase and keys. Every stack whose state or plan keys hold a
-  secret is `main`, for example `prod-arc-node` (#94: a tailnet join key).
+  secret is `main`, for example `prod-arc-node` (#94: a tailnet join key)
+  and `xforge-b2` (the restic data key's secret).
   `plan.yml` plans these stacks on each push to main (`PLAN_STACKS_MAIN`),
   never for a pull request (`PLAN_STACKS`).
 - `{class: pull_request_data, data: <dir>}`: `main` for its code, but a pull
@@ -241,7 +243,9 @@ The role makes the directories and never writes a value.
 | `/etc/arcforge/secrets/sops/platform.agekey` (outside this directory) | The gateway's SOPS key; decrypts the state passphrases | `platform-tofu`, `scripts/openbao/` | By hand, once (below) |
 
 Allowed names in an `.env` file: `CLOUDFLARE_API_TOKEN`, `AWS_ACCESS_KEY_ID`,
-`AWS_SECRET_ACCESS_KEY`, `GITHUB_TOKEN`, `GITHUB_OWNER`, `TF_VAR_*`, and
+`AWS_SECRET_ACCESS_KEY`, `GITHUB_TOKEN`, `GITHUB_OWNER`,
+`TAILSCALE_OAUTH_CLIENT_ID`, `TAILSCALE_OAUTH_CLIENT_SECRET`,
+`B2_APPLICATION_KEY_ID`, `B2_APPLICATION_KEY`, `TF_VAR_*`, and
 `GITHUB_APP_PERMISSIONS` (for example `administration=read`), which mints a
 token from the App for that run instead of storing one. A plan file may also
 hold `PLAN_REFRESH=false`: the plan then reads no provider, so its keys can be
