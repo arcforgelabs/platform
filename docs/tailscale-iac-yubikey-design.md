@@ -1,6 +1,7 @@
 # Tailscale policy under OpenTofu with YubiKey guard
 
-**Status:** design for review (Samuel + Ark). Docs only in this pull request.  
+**Status:** accepted by Ark (25 Oct 2026) with required changes **R1–R4** below. Docs only in this pull request.  
+Gateway apply remains the **default**, provided **R1** is in.  
 **Do not** live plan or apply from a cloud agent. Live runs only from **prod-forge-gateway** on Samuel's go.  
 **Never** rename Access team domain `steep-queen-0096`. **No** secrets in git, PRs, or logs.
 
@@ -62,20 +63,20 @@ The `tailscale_acl` resource docs state: *“this resource will completely overw
 
 **Rule:** never set `overwrite_existing_content = true` for this stack. Import + zero-diff plan first.
 
-Cloud agents and CI **must not** run live plan/apply against the write path. Plan/drift may use the read-only client when Samuel places it for that purpose.
+Cloud agents and CI **must not** run live plan/apply. The read-only client is **never** in GitHub Actions secrets or on `pull_request` runners (**R3**). Plans and drift run **only on the gateway**.
 
 ---
 
 ## 3. YubiKey guard (core)
 
-### Combination (Ark 25 Oct, with Rig’s gateway default)
+### Combination (Ark 25 Oct, with Rig’s gateway default; accepted with R1–R4)
 
 | Control | Role |
 |---|---|
 | **(a) Core** | Write OAuth **client secret** is SOPS-encrypted **only** to YubiKey age recipients (`age-plugin-yubikey`, `pin-policy=once`, `touch-policy=always` — same as `scripts/yubikey-setup.sh`). Secret **never** leaves Samuel's workstation. |
-| **Default apply** | Workstation: YubiKey decrypt → mint **1-hour** API access token → pass **only that token** to prod-forge-gateway for one apply. Gateway never holds the client secret. |
-| **Alternative (Samuel only)** | Run the apply from the workstation (Ark preference). Conflicts with README “writes from gateway”; Samuel decides. |
-| **(b) If gateway is in the apply path** | Apply wrapper refuses unless a saved plan is signed with an `ed25519-sk` key (`ssh-keygen -Y verify`), touch + `verify-required` (PIN). Signature covers **plan hash + commit SHA + target** (stack / tailnet). Proves what Samuel approved. **Does not** stop a malicious write during the token’s hour → **drift check is mandatory**. |
+| **Default apply** | Workstation: YubiKey decrypt → mint **1-hour** API access token → pass **only that token** to prod-forge-gateway for one apply. Gateway never holds the client secret. **Accepted as default if R1 is in.** |
+| **Alternative (Samuel only)** | Run the apply from the workstation (Ark preference). Conflicts with README “writes from gateway”; **Samuel still decides (§8 item 1).** |
+| **(b) If gateway is in the apply path** | Apply wrapper refuses unless a saved plan is signed with an `ed25519-sk` key (`ssh-keygen -Y verify`), touch + `verify-required` (PIN). Signature covers **plan hash + commit SHA + target** (stack / tailnet). Proves what Samuel approved. **Does not** stop a malicious write during the token’s hour → **R1 + gateway drift** cover the window. |
 | **(c) Not a guard** | GitHub “Require signed commits” accepts any verified GPG/SSH/S/MIME key on the account ([GitHub: commit signature verification](https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification); [protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)). Use **CODEOWNERS** on the policy path with Samuel as required reviewer as **process** only (already `* @IAMSamuelRodda`; add an explicit `tofu/tailscale/` / `policy.hujson` line so intent stays if the catch-all changes). |
 
 ### What each stop / does not stop
@@ -85,8 +86,8 @@ Cloud agents and CI **must not** run live plan/apply against the write path. Pla
 | Compromised gateway (root, runner, stolen `apply/*.env`) | Stops lasting write: no client secret on box; at most one stolen 1h token if an apply is in flight | Limits *which* plan that token may apply | Does not stop API writes |
 | Stolen Bitwarden session (old `tf.sh` path) | Stops: write secret not in Bitwarden; only YubiKey decrypt | N/A if Bitwarden never holds write secret | Process only |
 | Rogue agent / PR with apply keys | Stops: agents never decrypt YubiKey age; no write secret in repo or BWS | Stops unattended apply of an unsigned plan | Process: review, not crypto bound to YubiKey |
-| Malicious write inside the 1h token window | **Does not fully stop** | **Does not stop** | Does not stop → **mandatory drift alert** |
-| Admin console policy edit | Separate: IdP MFA + GitOps editor lock (§3.1) | N/A | N/A |
+| Malicious write inside the 1h token window | **Does not fully stop** (R4: no early token revoke) | **Does not stop** | Does not stop → **R1 audit-stream alert + gateway drift** |
+| Admin console policy edit | Separate: IdP MFA + GitOps editor lock (§3.1) | N/A | N/A → **R1 flags unmatched console edits** |
 
 ### 3.1 Admin console bypass and GitOps edit lock
 
@@ -111,31 +112,62 @@ New path (example): `secrets/tailscale/write-oauth.sops.yaml` (name only in docs
 
 Lost key: re-encrypt to the remaining two the same day; rotate the OAuth client the same day.
 
-### 3.4 Read-only credential (plan / drift / export)
+### 3.4 Read-only credential (plan / drift / export) — **R3**
 
 Separate OAuth client for plan, drift, and export.
 
-**Scope correction (docs, not assumption):** Ark’s shorthand “`policy_file:read` only” is the *intent*, but Tailscale requires companions:
+**Scope correction (docs, not assumption):** intent is least privilege for policy read, but Tailscale requires companions:
 
 > `policy_file:read` — *“`devices:posture_attributes:read` and `devices:core:read` are required when using this scope.”*  
 > Source: [Trust credentials · scopes](https://tailscale.com/docs/reference/trust-credentials)
 
-**Minimal read client:** `policy_file:read` + `devices:core:read` + `devices:posture_attributes:read`. Do **not** grant `policy_file` (write), `all`, or `all:read`.
+Because the stack also manages DNS and tailnet settings (`tailscale_dns_configuration`, `tailscale_tailnet_settings` in #100), the **read** client also needs `dns:read` and `feature_settings:read` for plans that refresh those resources (same mapping as #100 README; settings endpoints sit under `feature_settings` in the scopes table).
 
-This client can list devices (names, tags, addresses) — sensitive network map. Store in **Bitwarden Secrets Manager** under its **own machine account**, never in git. Gateway may hold it for scheduled drift and PR plans if Samuel places it; it cannot change the policy.
+**Minimal read client:** `policy_file:read` + `devices:core:read` + `devices:posture_attributes:read` + `dns:read` + `feature_settings:read`. Never `policy_file` (write), `all`, or `all:read`.
 
-### 3.5 Default token mint → gateway apply
+**Placement (Ark §8 item 4 + R3):** BWS machine account **`tailscale-policy-read`**, scoped to that one secret. The gateway may hold it in a file mode **0600** owned by a **dedicated drift user**, not root. Accepted risk: device map exposure.
 
-Documented token lifetime: *“An API access token expires after one hour. This time cannot be modified.”* ([OAuth clients](https://tailscale.com/docs/features/oauth-clients); example `expires_in: 3600`).
+**R3 — never in CI:** the read client must **not** appear in GitHub Actions secrets, repository secrets, or on any `pull_request` runner. **Plans and drift run only on prod-forge-gateway.** §8 item 9 is **decided: no pull-request plans** with this client (stack is not `pull_request` class for Tailscale).
 
-Provider auth: OAuth client id+secret **or** `api_key` / `TAILSCALE_API_KEY` ([provider docs](https://registry.terraform.io/providers/tailscale/tailscale/latest/docs)). The minted access token is passed to the gateway as **`TAILSCALE_API_KEY` for one apply**, then shredded. Client secret never copied to the gateway, CI, or chat.
+### 3.5 Write client scopes and token mint — **R2**, **R4**
 
-Workstation steps (build PR scripts):
+#### R2 — minimal write scopes
+
+The stack manages policy, DNS, and tailnet settings. Write OAuth client scopes (never `all`):
+
+| Scope | Why |
+|---|---|
+| `policy_file` | ACL / policy file write |
+| `devices:core:read` | Required companion of `policy_file` ([trust credentials](https://tailscale.com/docs/reference/trust-credentials)) |
+| `devices:posture_attributes` | Required companion of `policy_file` (write form of the posture companion) |
+| `dns` | Stack owns `tailscale_dns_configuration` |
+| `feature_settings` | Stack owns `tailscale_tailnet_settings` |
+
+Do **not** add scopes “just in case.” If a first plan fails naming a missing scope, widen by that named scope only and record it.
+
+**Narrower scope per apply:** yes — `/api/v2/oauth/token` accepts a `scope` request parameter (space-delimited). The OAuth client must already hold those scopes; the minted token can request a **subset** ([OAuth clients](https://tailscale.com/docs/features/oauth-clients): *“Requests to the OAuth token endpoint can include `scope` and `tags`…”*). Mint with only the scopes needed for that apply (e.g. omit `dns` / `feature_settings` when the plan touches ACL only).
+
+#### R4 — can a minted access token be revoked early?
+
+**No practical early revoke for the apply wrapper.**
+
+- OAuth access tokens expire after **one hour**; that lifetime cannot be modified ([OAuth clients](https://tailscale.com/docs/features/oauth-clients)).
+- There is **no** documented self-revoke / RFC 7009 endpoint for a token the client just minted. An open feature request asks for it ([tailscale/tailscale#14421](https://github.com/tailscale/tailscale/issues/14421)).
+- `DELETE /api/v2/tailnet/:tailnet/keys/:keyId` can revoke API access tokens, but needs `api_access_tokens` scope ([trust credentials](https://tailscale.com/docs/reference/trust-credentials)) — **not** on the minimal write client — and the OAuth token response does not hand a ready key id for self-revoke (same FR).
+- Revoking the **OAuth client** itself revokes all tokens it minted, but destroys the write credential (break-glass only).
+
+**Therefore:** the wrapper **shreds** the token from memory/env after apply; it does **not** call a revoke API. **R1** (config audit stream + unmatched-change alert) covers the remaining hour window. Gateway drift is second line.
+
+#### Mint → gateway apply (default)
+
+Provider auth: OAuth client id+secret **or** `api_key` / `TAILSCALE_API_KEY` ([provider docs](https://registry.terraform.io/providers/tailscale/tailscale/latest/docs)). Pass the minted access token as **`TAILSCALE_API_KEY` for one apply**, then shred. Client secret never copied to the gateway, CI, or chat.
+
+Workstation steps (later build PR):
 
 1. Decrypt write secret with YubiKey (touch).
-2. `POST https://api.tailscale.com/api/v2/oauth/token` (client credentials).
+2. `POST …/oauth/token` with client credentials and a **narrow `scope=`** subset (**R2**).
 3. Sign plan metadata if (b) is in force.
-4. Deliver token (+ signature) to gateway over an operator channel that does not log secrets (e.g. SSH stdin), run apply wrapper, shred token.
+4. Deliver token (+ signature) to gateway (e.g. SSH stdin), run apply wrapper, shred token (no API revoke — **R4**).
 
 ### 3.6 Keys and break-glass
 
@@ -147,7 +179,22 @@ Workstation steps (build PR scripts):
 
 ---
 
-## 4. Policy tests, drift alert, Headscale
+## 4. Detection (R1), policy tests, Headscale
+
+### R1 — Detection off the gateway (required for default gateway apply)
+
+**Config audit log streaming on Premium — verified:**
+
+- [Log streaming](https://tailscale.com/docs/features/logging/log-streaming): *“Log streaming is available for the Premium and Enterprise plans.”* It *“lets you collect and send **configuration audit logs** or network flow logs.”* Section **Configuration log streaming** covers exporting audit/admin activity (SIEM, S3, GCS, Azure, etc.).
+- [Pricing](https://tailscale.com/pricing) (Premium FAQ): Premium includes log streaming to send **configuration audit logs** or network flow logs to a SIEM.
+- [Configuration audit logging](https://tailscale.com/docs/features/logging/audit-logging): logs are on all plans in-console / API; streaming is via the log-streaming feature. Events include **Update policy file**, **Update DNS configuration**, and settings-class changes (who + what + when; policy changes include a full diff).
+
+**Design:**
+
+1. Stream Tailscale **configuration** audit logs to **Grafana Cloud** (path: Tailscale → SIEM/HEC-compatible endpoint, or Vector Splunk-HEC source → Grafana Loki sink per Tailscale’s Vector note on the log-streaming page).
+2. Alert **Samuel by name** through a **Grafana Cloud contact point** (Ark §8 item 3; Samuel picks email or phone push).
+3. Fire on every policy / DNS / settings change event; include **who** made it; **flag any change with no matching guarded apply** (catches console **Edit anyway** and stolen-token writes in the 1h window).
+4. Gateway drift job (compare live policy to `main` HEAD) remains **second line**, with a **heartbeat**: a **missed run** alerts Samuel on the same contact point.
 
 ### HuJSON `tests` + `test-policy.py`
 
@@ -164,10 +211,6 @@ Must assert at least:
 
 Expand beyond #100’s operator-agent-only `test-policy.py`.
 
-### Mandatory named drift alert
-
-Scheduled job (gateway): read-only client fetches live policy; compare to `main`’s `tofu/tailscale/policy.hujson`. On any difference, alert a **named** person (Samuel — confirm paging path: email / Alertmanager / other). Drift is mandatory because (b) cannot bound the token hour.
-
 ### Headscale exit path
 
 Inventory: Headscale **retired 11 Aug (legacy)**; `headscale.rodda.xyz` still noted in DNS on the lapsing `rodda.xyz` zone (Project INVENTORY §3 / §4). Tailscale hosted (`samuel@arcforge.au`, MagicDNS `tail652898.ts.net`) is the mesh; Samuel 25 Oct preference: Tailscale only unless a box cannot move.
@@ -182,12 +225,13 @@ Policy IaC does **not** replace Tailnet Lock. Lock governs **which devices** may
 
 | Topic | Design | Source |
 |---|---|---|
-| Signing nodes | ≥2: Samuel’s workstation + a second device he controls (**not** gateway, **not** an agent box) | [Tailnet Lock](https://tailscale.com/docs/features/tailnet-lock) — must select at least two signing nodes |
-| Key storage | TLK private keys are **stored on the node**; compromise of the device exposes the key | Same doc, limitations: *“Tailnet Lock keys are stored on the device.”* |
-| YubiKey for TLK? | **Not supported.** Early blog hoped for TPM/FIDO2 later; current docs still say on-device only. **Gap:** signing strength is disk-on-trusted-node, not hardware-bound like age/SSH sk keys | [Introducing tailnet lock](https://tailscale.com/blog/tailnet-lock); [Tailnet Lock](https://tailscale.com/docs/features/tailnet-lock) |
-| Disablement secrets | From `tailscale lock init`; store **offline** with break-glass material; **not** Bitwarden / BWS. Loss without a support-held secret can make the tailnet unrecoverable | [Tailnet Lock](https://tailscale.com/docs/features/tailnet-lock); [`tailscale lock`](https://tailscale.com/docs/reference/tailscale-cli/lock) |
+| When | **Ark §8 item 5:** enable **later**, after stack land (D) and Haven / WireGuard migration is stable | Ark |
+| Signing nodes | ≥2: Samuel’s workstation + a second Samuel-controlled device chosen at enable time (**not** gateway, **not** an agent box) | [Tailnet Lock](https://tailscale.com/docs/features/tailnet-lock) |
+| Key storage | TLK private keys are **stored on the node**; compromise of the device exposes the key | Same doc limitations |
+| YubiKey for TLK? | **Not supported** (on-device only). **Gap:** not hardware-bound like age/SSH sk keys | [Introducing tailnet lock](https://tailscale.com/blog/tailnet-lock); [Tailnet Lock](https://tailscale.com/docs/features/tailnet-lock) |
+| Disablement secrets | Offline only; **not** Bitwarden / BWS; **no** copy to Tailscale support. ≥2 offline copies (home safe + offsite with third YubiKey). Accepted risk: total loss ⇒ rebuild tailnet | Ark + [Tailnet Lock](https://tailscale.com/docs/features/tailnet-lock) |
 | Device approval | Mutually exclusive with Tailnet Lock | Tailnet Lock limitations |
-| Customer join | Prefer sign node keys at enrolment from a signing node. **Pre-signed auth keys:** Tailscale warns: signed auth key embeds a signing private key; *“we do not recommend using signed auth keys”* even if single-use ([`tailscale lock sign`](https://tailscale.com/docs/reference/tailscale-cli/lock)). **Open decision** for Samuel: accept that risk for short-lived tagged keys minted on the workstation, or sign each node key instead. Never store reusable signed keys in BWS | CLI lock docs warning |
+| Customer join | **Ark §8 item 6 (decided):** sign each node key individually — **never** pre-signed auth keys. Box joins with a tagged auth key and stays locked out until Samuel runs `tailscale lock sign` from a signing node. Revisit at volume. Aligns with Tailscale’s warning against signed auth keys ([`tailscale lock sign`](https://tailscale.com/docs/reference/tailscale-cli/lock)). Never store reusable signed keys in BWS | CLI lock docs + Ark |
 
 ---
 
@@ -212,28 +256,34 @@ Detailed scripts land in stacked build PRs. Sequence:
 
 | PR | Contents | Base |
 |---|---|---|
-| **A (this)** | Design note only | `main` |
-| **B** | Export + diff scripts; drift check stub + alert hook; apply wrapper (token env + optional `ssh-keygen -Y verify`); YubiKey-only `.sops.yaml` rule stub; CODEOWNERS explicit policy paths; CI recipient check | **A’s branch** |
-| **C** | Runbook (`docs/tailscale-iac-runbook.md`); expanded HuJSON tests + `test-policy.py`; Headscale DNS retirement checklist | **B** (or A if B not ready) |
-| **D** | `tofu/tailscale` land **or** stub + migration from #100 (reconciled policy; remove gateway-resident write secret; wire plan to read-only client only) — **needs Samuel go** after export | **C** |
+| **A (this, #134)** | Design note only (now includes Ark verdict R1–R4) | `main` |
+| **Next (export)** | Read-only **export-live** + **diff-policy** for Samuel on prod-forge-gateway — **no write path** | **A’s branch** |
+| Later | R1 Grafana stream + heartbeat drift; YubiKey write path / apply-guard; runbook; policy tests; land reconciled `tofu/tailscale` | stacked behind export |
+| After cutover | infrastructure delete PR | Yak (recommendation) |
 
-Do **not** merge until Samuel + Ark accept the design and the drift gate passes. Rebase / reshape #100 and #130 onto this stack after A is accepted so they do not reintroduce an unattended write client on the gateway.
+Do **not** merge until the drift gate passes and Samuel’s remaining §8 items are answered. **Ark §8 item 7:** rebase #100 and #130 under this design; #100’s gateway-resident write client must **not** merge.
 
 ---
 
-## 8. Open decisions (Samuel + Ark)
+## 8. Decisions (Samuel + Ark)
 
-Every item below was checked against public docs where possible; remaining gaps need Samuel.
+### Still open — Samuel
 
-1. **Apply locus:** accept **default** (workstation mints 1h token → gateway apply) vs Ark’s alternative (apply on workstation)? (README says gateway-only privileged writes.)
-2. **IdP behind `samuel@arcforge.au`:** which provider? Confirm YubiKey FIDO2 required, no SMS/app fallback, and recovery-code flow. (Not answered by inventory; Tailscale MFA is IdP-side — [docs](https://tailscale.com/docs/multifactor-auth).)
-3. **Drift alert channel and named owner:** Samuel via which path?
-4. **Read client placement:** BWS machine account name; may the gateway hold the read client for scheduled drift and PR plans?
-5. **Tailnet Lock enable now vs later?** Second signing node identity? Send a disablement secret to Tailscale support (`--gen-disablement-for-support`) or not?
-6. **Pre-signed auth keys vs per-node `tailscale lock sign`:** Tailscale recommends against signed auth keys ([CLI warning](https://tailscale.com/docs/reference/tailscale-cli/lock)). Which enrolment UX do we accept?
-7. **Relationship to #100 / #130:** rebase under this design (recommended) vs park #100’s Tailscale half until D?
-8. **infrastructure delete PR:** who opens it after cutover (this agent cannot see that repo with the current token)?
-9. **`pull_request` vs `main` plan class** once only the read client is used for plans (device list visibility on PR runners) — still Samuel’s call from #18 / #100.
+1. **Apply locus:** keep **default** (1h token → gateway apply, with R1) vs Ark’s alternative (apply on workstation)?
+2. **IdP behind `samuel@arcforge.au`:** which provider? Confirm YubiKey FIDO2 required, no SMS/app fallback, and recovery-code flow. (Tailscale MFA is IdP-side — [docs](https://tailscale.com/docs/multifactor-auth).)
+
+### Ark decided (25 Oct)
+
+3. **Alert channel:** Samuel by name via a **Grafana Cloud contact point** (same as R1). Samuel picks email or phone push.
+4. **Read client:** BWS machine account **`tailscale-policy-read`**, one secret. Gateway may hold it, **0600**, dedicated **drift user** (not root). Device-map exposure accepted. **R3:** never in CI / GHA / PR runners.
+5. **Tailnet Lock:** enable **later**, after step D and once Haven / WireGuard migration is stable. Second signing node = Samuel-controlled device chosen at enable time. **No** disablement secret to Tailscale support; ≥2 offline copies (home safe + offsite with third YubiKey). Accepted risk: losing everything means rebuilding the tailnet.
+6. **Enrolment:** sign each node key; **never** pre-signed auth keys. Revisit at volume.
+7. **#100 / #130:** rebase under this design. #100’s gateway-resident write client must not merge.
+9. **Plan class:** **no** pull-request plans with the read client. Plans + drift only on the gateway.
+
+### Item 8 — recommendation
+
+**infrastructure delete PR after cutover:** Rig recommends **Yak** opens it (Yak owns that repo). Samuel still confirms.
 
 ---
 
@@ -244,7 +294,10 @@ Every item below was checked against public docs where possible; remaining gaps 
 | Prevent edits + Edit anyway | [GitOps GitHub Actions](https://tailscale.com/docs/integrations/github/gitops) |
 | ACL resource overwrites whole file; `overwrite_existing_content` | [tailscale_acl](https://registry.terraform.io/providers/tailscale/tailscale/latest/docs/resources/acl) |
 | OAuth access token 1 hour, fixed | [OAuth clients](https://tailscale.com/docs/features/oauth-clients) |
-| `policy_file:read` requires device read scopes | [Trust credentials](https://tailscale.com/docs/reference/trust-credentials) |
+| Token endpoint accepts narrower `scope=` | [OAuth clients](https://tailscale.com/docs/features/oauth-clients) |
+| No documented OAuth self-revoke; FR open | [OAuth clients](https://tailscale.com/docs/features/oauth-clients); [tailscale#14421](https://github.com/tailscale/tailscale/issues/14421); `api_access_tokens` DELETE in [trust credentials](https://tailscale.com/docs/reference/trust-credentials) |
+| `policy_file` / `:read` companion device scopes | [Trust credentials](https://tailscale.com/docs/reference/trust-credentials) |
+| Config audit log streaming on Premium | [Log streaming](https://tailscale.com/docs/features/logging/log-streaming); [Pricing](https://tailscale.com/pricing); [Audit logging](https://tailscale.com/docs/features/logging/audit-logging) |
 | Provider accepts OAuth secret or API key | [Provider overview](https://registry.terraform.io/providers/tailscale/tailscale/latest/docs) |
 | Tailnet Lock keys on device; ≥2 signers; disablement secrets | [Tailnet Lock](https://tailscale.com/docs/features/tailnet-lock) |
 | Signed auth keys not recommended | [`tailscale lock sign`](https://tailscale.com/docs/reference/tailscale-cli/lock) |
@@ -252,3 +305,4 @@ Every item below was checked against public docs where possible; remaining gaps 
 | GitHub signed commits = any verified key | [Commit signature verification](https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification) |
 | Live ≠ repo / Haven risk | Project INVENTORY §4.7; platform #100 policy copy; preferences (Tailscale-only) |
 | infrastructure paths | platform #100 README / `main.tf` comments (direct clone of infrastructure failed: repo not visible to this token) |
+| Ark verdict R1–R4 + §8 | Project `internal/ark-verdict-pr134-2026-10-25.md` (25 Oct) |
