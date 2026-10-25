@@ -25,5 +25,8 @@ token_expires_at=…
 ```
 
 `ssh-keygen -Y verify` namespace `tailscale-acl-apply`. Missing signature = fail.
+`token_expires_at - token_minted_at` must be **≤ 1 hour** (Tailscale OAuth
+access-token lifetime) — a validly signed longer window is rejected.
 `signature_present: true` is not verification. `push-receipt-grafana` includes
-the signature blob in the Loki line.
+the signature blob in the Loki line. `GRAFANA_LOKI_SCOPES=logs:write` is an
+operator-declared marker, not a live Access Policy proof.

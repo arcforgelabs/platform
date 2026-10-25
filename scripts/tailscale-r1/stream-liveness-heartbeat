@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Accident-guard only: marker that the log stream path is still receiving
+# *something*. Ark's real control is poll-config-audit + reconcile-stream-vs-pull.
+# Provision nothing. Dry-run unless ARCFORGE_R1_HEARTBEAT_LIVE=1.
+set -euo pipefail
+TOKEN_FILE=""
+ENDPOINT="${ARCFORGE_R1_LOKI_PUSH_URL:-}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+die() { echo "stream-liveness-heartbeat: $*" >&2; exit 1; }
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --token-file) TOKEN_FILE="${2:-}"; shift 2 ;;
+    --endpoint) ENDPOINT="${2:-}"; shift 2 ;;
+    *) die "unknown arg: $1" ;;
+  esac
+done
+[[ "${ARCFORGE_R1_HEARTBEAT_PUSH_OK:-}" == "1" ]] || die "set ARCFORGE_R1_HEARTBEAT_PUSH_OK=1"
+[[ -f "$TOKEN_FILE" && -n "$ENDPOINT" ]] || die "need --token-file and --endpoint"
+ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+LIVE="${ARCFORGE_R1_HEARTBEAT_LIVE:-0}"
+export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
+python3 - "$TOKEN_FILE" "$ENDPOINT" "$LIVE" "$ts" <<'PY'
+import sys
+from loki_push import push_loki
+token_path, endpoint, live, ts = sys.argv[1:5]
+push_loki(
+    prefix="stream-liveness-heartbeat",
+    endpoint=endpoint,
+    token_path=token_path,
+    stream_labels={"job": "arcforge_tailscale_stream_liveness"},
+    line_obj={"schema": "arcforge.tailscale.stream_liveness/v1", "ts": ts, "role": "accident-guard"},
+    live=(live == "1"),
+)
+PY

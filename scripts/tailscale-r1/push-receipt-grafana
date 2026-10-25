@@ -1,33 +1,32 @@
 #!/usr/bin/env bash
 # Push an apply receipt (+ SSH signature) to Grafana Cloud Loki (workstation only).
 #
-# ## Write-only token (how it is proved)
-# Create a Grafana Cloud **Access Policy** with scope **logs:write only**
-# (no logs:read, no logs:delete, no metrics/admin). Mint a token from that
-# policy. Store as KEY=VALUE (never sourced):
+# ## logs:write marker (operator-declared — not a live proof)
+# Create a Grafana Cloud Access Policy with scope logs:write only. Store:
 #   GRAFANA_LOKI_USER=<instanceId>
 #   GRAFANA_LOKI_TOKEN=<token>
-#   GRAFANA_LOKI_SCOPES=logs:write   # documentation marker; script checks it
-# Operator proves write-only by: Access Policy UI/API listing scopes =
-# logs:write only; rotating if any broader scope appears.
+#   GRAFANA_LOKI_SCOPES=logs:write   # operator-declared marker; script checks the string
+# This is **not** a live Access Policy API proof — rotate if broader scopes appear.
 #
-# Endpoint must be https:// and a Grafana Cloud Loki host
-# (*.grafana.net/.../loki/api/v1/push).
+# Pin exact Loki host (not *.grafana.net):
+#   export ARCFORGE_R1_LOKI_HOST=logs-prod-us-central1.grafana.net
+#   export ARCFORGE_R1_LOKI_PUSH_URL=https://$ARCFORGE_R1_LOKI_HOST/loki/api/v1/push
+#
+# Live POST uses ProxyHandler({}) + system CA + no-redirect (same as #137).
 #
 #   ARCFORGE_R1_RECEIPT_PUSH_OK=1 \
 #     push-receipt-grafana --receipt ./receipt.json --signature ./receipt.sig \
 #       --token-file ~/.config/arcforge/grafana-loki-write.env
-#
-# Live POST when ARCFORGE_R1_RECEIPT_LIVE=1; otherwise dry-run.
 set -euo pipefail
 
 RECEIPT=""
 SIGNATURE=""
 TOKEN_FILE=""
 ENDPOINT="${ARCFORGE_R1_LOKI_PUSH_URL:-}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 die() { echo "push-receipt-grafana: $*" >&2; exit 1; }
-usage() { sed -n '2,24p' "$0" >&2; exit 2; }
+usage() { sed -n '2,22p' "$0" >&2; exit 2; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -44,7 +43,7 @@ done
   die "set ARCFORGE_R1_RECEIPT_PUSH_OK=1 (workstation honour flag)"
 [[ -f "$RECEIPT" ]] || die "need --receipt FILE"
 [[ -f "$SIGNATURE" ]] || die "need --signature FILE (mandatory; push includes sig)"
-[[ -f "$TOKEN_FILE" ]] || die "need --token-file FILE (write-only Grafana logs token)"
+[[ -f "$TOKEN_FILE" ]] || die "need --token-file FILE"
 [[ -n "$ENDPOINT" ]] || die "need --endpoint or ARCFORGE_R1_LOKI_PUSH_URL"
 
 host_now="$(hostname -f 2>/dev/null || hostname)"
@@ -56,108 +55,37 @@ case "$host_lc" in
 esac
 
 LIVE="${ARCFORGE_R1_RECEIPT_LIVE:-0}"
+export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
 python3 - "$RECEIPT" "$SIGNATURE" "$TOKEN_FILE" "$ENDPOINT" "$LIVE" <<'PY'
-import base64, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
+import json, sys
+from loki_push import push_loki
 
 receipt_path, sig_path, token_path, endpoint, live = sys.argv[1:6]
-
-def die(msg, code=1):
-    print(f"push-receipt-grafana: {msg}", file=sys.stderr)
-    raise SystemExit(code)
-
-# HTTPS + Grafana Cloud Loki pin
-p = urllib.parse.urlparse(endpoint)
-if p.scheme != "https":
-    die(f"endpoint must be https:// (got {endpoint!r})")
-host = (p.hostname or "").lower()
-if not (host.endswith(".grafana.net") or host == "grafana.net"):
-    die(
-        f"endpoint host must be Grafana Cloud (*.grafana.net); got {host!r}"
-    )
-if "/loki/api/v1/push" not in (p.path or ""):
-    die("endpoint path must include /loki/api/v1/push")
-
-allowed = {"GRAFANA_LOKI_USER", "GRAFANA_LOKI_TOKEN", "GRAFANA_LOKI_SCOPES"}
-vals = {}
-for raw in open(token_path, encoding="utf-8"):
-    line = raw.strip()
-    if not line or line.startswith("#") or "=" not in line:
-        continue
-    k, _, v = line.partition("=")
-    k, v = k.strip(), v.strip().strip("\"'")
-    if k in allowed:
-        vals[k] = v
-user, token = vals.get("GRAFANA_LOKI_USER"), vals.get("GRAFANA_LOKI_TOKEN")
-if not user or not token:
-    die("token file must set GRAFANA_LOKI_USER and GRAFANA_LOKI_TOKEN")
-scopes = vals.get("GRAFANA_LOKI_SCOPES", "")
-# Prove write-only: marker must be exactly logs:write (no extras).
-scope_parts = {s.strip() for s in scopes.replace(",", " ").split() if s.strip()}
-if scope_parts != {"logs:write"}:
-    die(
-        "GRAFANA_LOKI_SCOPES must be exactly 'logs:write' (Access Policy "
-        f"write-only proof); got {scopes!r}"
-    )
-
 receipt = json.load(open(receipt_path, encoding="utf-8"))
 sig_text = open(sig_path, encoding="utf-8").read()
 if "SSH SIGNATURE" not in sig_text:
-    die("signature file does not look like an ssh signature")
-
-line = json.dumps(
-    {
-        "schema": receipt.get("schema", "arcforge.tailscale.apply_receipt/v1"),
-        "plan_sha256": receipt.get("plan_sha256"),
-        "commit": receipt.get("commit"),
-        "policy_sha256": receipt.get("policy_sha256"),
-        "token_minted_at": receipt.get("token_minted_at"),
-        "token_expires_at": receipt.get("token_expires_at"),
-        "target": receipt.get("target"),
-        "operator": receipt.get("operator"),
-        "ssh_signature": sig_text,
-    },
-    separators=(",", ":"),
-)
-ns = int(time.time() * 1e9)
-body = {
-    "streams": [
-        {
-            "stream": {
-                "job": "arcforge_tailscale_apply_receipt",
-                "schema": str(receipt.get("schema", "v1")),
-            },
-            "values": [[str(ns), line]],
-        }
-    ]
+    print("push-receipt-grafana: signature file does not look like an ssh signature", file=sys.stderr)
+    raise SystemExit(1)
+line = {
+    "schema": receipt.get("schema", "arcforge.tailscale.apply_receipt/v1"),
+    "plan_sha256": receipt.get("plan_sha256"),
+    "commit": receipt.get("commit"),
+    "policy_sha256": receipt.get("policy_sha256"),
+    "token_minted_at": receipt.get("token_minted_at"),
+    "token_expires_at": receipt.get("token_expires_at"),
+    "target": receipt.get("target"),
+    "operator": receipt.get("operator"),
+    "ssh_signature": sig_text,
 }
-payload = json.dumps(body).encode()
-auth = base64.b64encode(f"{user}:{token}".encode()).decode()
-print(
-    f"push-receipt-grafana: POST {endpoint} "
-    f"plan_sha256={receipt.get('plan_sha256')} "
-    f"(https Grafana Cloud; logs:write only; sig included; token not logged)",
-    file=sys.stderr,
-)
-if live != "1":
-    print("push-receipt-grafana: dry-run OK (set ARCFORGE_R1_RECEIPT_LIVE=1 to send)")
-    raise SystemExit(0)
-
-req = urllib.request.Request(
-    endpoint,
-    data=payload,
-    method="POST",
-    headers={
-        "Content-Type": "application/json",
-        "Authorization": f"Basic {auth}",
+push_loki(
+    prefix="push-receipt-grafana",
+    endpoint=endpoint,
+    token_path=token_path,
+    stream_labels={
+        "job": "arcforge_tailscale_apply_receipt",
+        "schema": str(receipt.get("schema", "v1")),
     },
+    line_obj=line,
+    live=(live == "1"),
 )
-try:
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        print(f"push-receipt-grafana: live HTTP {resp.status}")
-except urllib.error.HTTPError as e:
-    print(f"push-receipt-grafana: LIVE FAIL HTTP {e.code}", file=sys.stderr)
-    raise SystemExit(1)
-except urllib.error.URLError as e:
-    print(f"push-receipt-grafana: LIVE FAIL {e.reason}", file=sys.stderr)
-    raise SystemExit(1)
 PY

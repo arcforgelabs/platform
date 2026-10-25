@@ -1,24 +1,21 @@
 #!/usr/bin/env bash
-# Gateway drift-job heartbeat → Grafana Cloud Loki (absence alert).
+# Gateway drift-job heartbeat → Grafana Cloud Loki (absence alert as code).
 #
-# After drift-check on prod-forge-gateway:
-#   ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 \
-#     drift-job-heartbeat --token-file … --endpoint https://…/loki/api/v1/push
+# Pin exact Loki host: ARCFORGE_R1_LOKI_HOST + ARCFORGE_R1_LOKI_PUSH_URL.
+# GRAFANA_LOKI_SCOPES=logs:write is an operator-declared marker (not live proof).
+# Live POST: ProxyHandler({}) + system CA + no-redirect.
 #
-# Grafana: alert when series job=arcforge_tailscale_drift_heartbeat is absent
-# longer than 2× the timer (contact Samuel). Alerts fire from Grafana Cloud
-# directly — never routed via the gateway.
-#
-# NOTE (Rig): a compromised gateway can keep this stamp fresh. The **relay's
-# own heartbeat** + the audit stream are the independent detection line.
+# NOTE: compromised gateway can keep this stamp fresh — relay heartbeat +
+# Ark pull-based audit poll are the independent line.
 set -euo pipefail
 
 TOKEN_FILE=""
 ENDPOINT="${ARCFORGE_R1_LOKI_PUSH_URL:-}"
 STAMP=""
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 die() { echo "drift-job-heartbeat: $*" >&2; exit 1; }
-usage() { sed -n '2,16p' "$0" >&2; exit 2; }
+usage() { sed -n '2,12p' "$0" >&2; exit 2; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -32,7 +29,7 @@ done
 
 [[ "${ARCFORGE_R1_HEARTBEAT_PUSH_OK:-}" == "1" ]] ||
   die "set ARCFORGE_R1_HEARTBEAT_PUSH_OK=1"
-[[ -f "$TOKEN_FILE" ]] || die "need --token-file (Grafana logs:write only)"
+[[ -f "$TOKEN_FILE" ]] || die "need --token-file"
 [[ -n "$ENDPOINT" ]] || die "need --endpoint or ARCFORGE_R1_LOKI_PUSH_URL"
 
 ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -43,52 +40,23 @@ if [[ -n "$STAMP" ]]; then
 fi
 
 LIVE="${ARCFORGE_R1_HEARTBEAT_LIVE:-0}"
-# Reuse push-receipt endpoint/https/scope checks via small Python helper.
+export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
 python3 - "$TOKEN_FILE" "$ENDPOINT" "$LIVE" "$ts" "$host_now" <<'PY'
-import base64, json, sys, time, urllib.error, urllib.parse, urllib.request
+import sys
+from loki_push import push_loki
 
 token_path, endpoint, live, ts, host = sys.argv[1:6]
-
-def die(msg, code=1):
-    print(f"drift-job-heartbeat: {msg}", file=sys.stderr)
-    raise SystemExit(code)
-
-p = urllib.parse.urlparse(endpoint)
-if p.scheme != "https" or not (p.hostname or "").endswith(".grafana.net"):
-    die("endpoint must be https://*.grafana.net/.../loki/api/v1/push")
-if "/loki/api/v1/push" not in (p.path or ""):
-    die("endpoint path must include /loki/api/v1/push")
-
-vals = {}
-for raw in open(token_path, encoding="utf-8"):
-    line = raw.strip()
-    if not line or line.startswith("#") or "=" not in line:
-        continue
-    k, _, v = line.partition("=")
-    vals[k.strip()] = v.strip().strip("\"'")
-user, token = vals.get("GRAFANA_LOKI_USER"), vals.get("GRAFANA_LOKI_TOKEN")
-scopes = {s.strip() for s in vals.get("GRAFANA_LOKI_SCOPES", "").replace(",", " ").split() if s.strip()}
-if not user or not token or scopes != {"logs:write"}:
-    die("token file needs USER+TOKEN and GRAFANA_LOKI_SCOPES=logs:write exactly")
-
-line = json.dumps(
-    {"schema": "arcforge.tailscale.drift_heartbeat/v1", "ts": ts, "host": host, "job": "tailscale-drift-check"},
-    separators=(",", ":"),
+push_loki(
+    prefix="drift-job-heartbeat",
+    endpoint=endpoint,
+    token_path=token_path,
+    stream_labels={"job": "arcforge_tailscale_drift_heartbeat"},
+    line_obj={
+        "schema": "arcforge.tailscale.drift_heartbeat/v1",
+        "ts": ts,
+        "host": host,
+        "job": "tailscale-drift-check",
+    },
+    live=(live == "1"),
 )
-ns = int(time.time() * 1e9)
-body = {"streams": [{"stream": {"job": "arcforge_tailscale_drift_heartbeat"}, "values": [[str(ns), line]]}]}
-print(f"drift-job-heartbeat: POST {endpoint} host={host}", file=sys.stderr)
-if live != "1":
-    print("drift-job-heartbeat: dry-run OK (set ARCFORGE_R1_HEARTBEAT_LIVE=1 to send)")
-    raise SystemExit(0)
-auth = base64.b64encode(f"{user}:{token}".encode()).decode()
-req = urllib.request.Request(
-    endpoint, data=json.dumps(body).encode(), method="POST",
-    headers={"Content-Type": "application/json", "Authorization": f"Basic {auth}"},
-)
-try:
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        print(f"drift-job-heartbeat: live HTTP {resp.status}")
-except Exception as e:
-    die(f"LIVE FAIL {e}")
 PY

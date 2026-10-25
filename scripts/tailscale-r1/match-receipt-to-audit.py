@@ -9,6 +9,9 @@ Hash canonical ``new`` vs policy at ``receipt.commit``.
 window timestamps. Events outside ``token_minted_at``…``token_expires_at``
 are rejected for matching (a September event cannot match an October receipt).
 
+Token window (``expires_at - minted_at``) must be **≤ 1 hour** (Tailscale
+OAuth access-token lifetime). A validly signed 5-month window is rejected.
+
 Exit: 0 match+sig OK; 1 mismatch; 2 usage; 3 parse/sig tool error.
 """
 from __future__ import annotations
@@ -20,9 +23,12 @@ import os
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+
+# Tailscale OAuth access tokens expire after one hour (fixed).
+MAX_TOKEN_WINDOW = timedelta(hours=1)
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
 _TS = _SCRIPT_DIR.parent / "tailscale"
@@ -230,6 +236,13 @@ def main() -> None:
     expires = parse_ts(str(receipt["token_expires_at"]))
     if expires <= minted:
         die("token_expires_at must be after token_minted_at", 1)
+    window = expires - minted
+    if window > MAX_TOKEN_WINDOW:
+        die(
+            f"token window {window} exceeds OAuth 1h lifetime "
+            f"(max {MAX_TOKEN_WINDOW}); refuse even if signature verifies",
+            1,
+        )
 
     audit_raw = load_json(args.audit)
     if isinstance(audit_raw, dict) and "logs" in audit_raw:

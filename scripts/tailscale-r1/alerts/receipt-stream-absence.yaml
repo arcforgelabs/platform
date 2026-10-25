@@ -1,0 +1,13 @@
+# Unprovisioned — Grafana Cloud alert sketch (do not apply from CI).
+apiVersion: arcforge.alerts/v1
+kind: LogAbsence
+metadata:
+  name: arcforge-tailscale-receipt-stream-absent
+spec:
+  description: No apply receipts observed in the expected window after a guarded apply.
+  logql: |
+    absent_over_time({job="arcforge_tailscale_apply_receipt"}[24h])
+  for: 24h
+  labels:
+    severity: warning
+    surface: tailscale-r1

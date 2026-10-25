@@ -1,0 +1,15 @@
+# Unprovisioned — accident-guard only (Ark pull path is the real control).
+apiVersion: arcforge.alerts/v1
+kind: LogAbsence
+metadata:
+  name: arcforge-tailscale-stream-liveness-absent
+spec:
+  description: >
+    Stream liveness marker absent. Cheap extra if logstream@tailscale grant
+    is removed; does not replace poll-config-audit reconcile.
+  logql: |
+    absent_over_time({job="arcforge_tailscale_stream_liveness"}[2h])
+  for: 2h
+  labels:
+    severity: warning
+    surface: tailscale-r1

@@ -1,22 +1,19 @@
-# Tailscale R1 detection / relay
+# R1 Tailscale audit detection (offline)
 
-Relay: **`prod-arc-ts-audit-relay`** / `tag:ts-audit-relay`  
-Gateway tag: **`tag:gateway`** (infrastructure `configs/tailscale/policy.hujson`)
+Design docs: [`docs/tailscale-r1-detection-relay.md`](../../docs/tailscale-r1-detection-relay.md).
 
-See [`docs/tailscale-r1-detection-relay.md`](../../docs/tailscale-r1-detection-relay.md).
-**Rig+Ark pick:** separate-account Nanode (option i). Do not provision here.
-
-| Path | Role |
+| Script | Role |
 |---|---|
-| `match-receipt-to-audit.py` | Mandatory sig; window-bound; hash `new` vs policy-at-commit |
-| `scan-unmatched-audit.py` | Default-deny; validated allow-list; no eventGroupID-only exempt |
-| `post-apply-drift-check` | Real `diff-policy` |
-| `push-receipt-grafana` | https Grafana pin; logs:write proof; signature in payload |
-| `test-relay-policy.py` | Deny tagged/IP/alias/monitoring→Vector; optional logstream |
-| `drift-job-heartbeat` | Gateway→Grafana (compromisable) |
-| `relay-heartbeat` | Relay→Grafana (independent) |
-| Live enable / provision | **NOT DONE** |
+| `match-receipt-to-audit.py` | One receipt ↔ one in-window policy update; ≤1h window; mandatory SSH sig |
+| `scan-unmatched-audit.py` | Default-deny; property required; ACL/logstream never allow-listed; verified receipts only |
+| `test-relay-policy.py` | Deny **every** gateway→relay port; CIDR/IPv6/alias; logstream accident-guard |
+| `push-receipt-grafana` / `*-heartbeat` | Exact `ARCFORGE_R1_LOKI_HOST`; operator-declared `logs:write` marker; secure opener |
+| `poll-config-audit.py` | Ark pull: `logs:configuration:read` → `/logging/configuration` |
+| `reconcile-stream-vs-pull.py` | Alert when stream missed API events |
+| `alerts/*.yaml` | Absence / gap alert sketches — **unprovisioned** |
+| `test-r1-offline.sh` | Offline suite |
 
-```bash
-bash scripts/tailscale-r1/test-r1-offline.sh
-```
+**Loki pin:** `export ARCFORGE_R1_LOKI_HOST=logs-prod-us-central1.grafana.net`  
+**Premium:** Samuel’s tailnet is Premium - Self Serve (log streaming covered).
+
+Live enable / provision: **NOT DONE**.

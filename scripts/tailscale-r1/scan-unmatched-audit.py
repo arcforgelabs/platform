@@ -2,25 +2,66 @@
 """Alert on every unmatched config-audit change at any time (default deny).
 
 Allow-list (JSON array) may exempt known-noisy actions. Each rule **must**
-include at least ``action`` and ``target_type`` (non-empty). Rejects ``[{}]``,
-bare ``{action}``, or empty strings.
+include non-empty ``action``, ``target_type``, and ``property``. Rejects
+``[{}]``, bare ``{action}``, or ``{action,target_type}`` without property.
 
-Do **not** exempt by ``eventGroupID`` alone — a token mint sharing a group
-with a matched policy update must still alert.
+Policy-file properties (ACL / POLICY / POLICY_FILE / empty ACL updates) can
+**never** be allow-listed.
+
+Any event that touches ``logstream@tailscale`` (grant add/remove/change) is
+**never** allow-listed and is never silenced by a verified receipt — Ark
+control so gateway apply cannot quietly stop audit delivery.
+
+Matched event IDs are derived from **verified receipts** (``--verified-receipt``
++ signature + policy-at-commit). Caller-passed ``--matched-event-id`` is
+refused.
 
 Non-object ``target`` → exit 3 (not traceback).
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import subprocess
 import sys
+import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
+
+_SCRIPT_DIR = Path(__file__).resolve().parent
+_TS = _SCRIPT_DIR.parent / "tailscale"
+if _TS.is_dir():
+    sys.path.insert(0, str(_TS))
+
+try:
+    from hujson_util import canonical, load_hujson  # type: ignore
+except ImportError:
+
+    def load_hujson(text: str) -> Any:
+        return json.loads(text)
+
+    def canonical(obj: Any) -> str:
+        return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+MAX_TOKEN_WINDOW = timedelta(hours=1)
+# Policy-file properties — never allow-listable.
+FORBIDDEN_ALLOW_PROPERTIES = frozenset(
+    {"", "ACL", "POLICY", "POLICY_FILE", "ACLS", "HUJSON"}
+)
 
 
 def die(msg: str, code: int = 2) -> None:
     print(f"scan-unmatched-audit: {msg}", file=sys.stderr)
     raise SystemExit(code)
+
+
+def parse_ts(s: str) -> datetime:
+    dt = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
 
 
 def load_events(path: str) -> list[dict]:
@@ -37,6 +78,37 @@ def load_events(path: str) -> list[dict]:
     return out
 
 
+def event_composite_id(ev: dict) -> str:
+    target = ev.get("target") or {}
+    if not isinstance(target, dict):
+        die(f"audit event target must be object, got {type(target).__name__}", 3)
+    return (
+        f"{ev.get('eventTime')}|{ev.get('action')}|"
+        f"{target.get('name')}|{target.get('type')}|{target.get('property')}"
+    )
+
+
+def touches_logstream(ev: dict) -> bool:
+    """True if the event is about the logstream@tailscale grant or embeds it."""
+    blob = json.dumps(ev, sort_keys=True, default=str).lower()
+    if "logstream@tailscale" in blob:
+        return True
+    target = ev.get("target") or {}
+    if isinstance(target, dict):
+        name = str(target.get("name") or "").lower()
+        if "logstream" in name:
+            return True
+    return False
+
+
+def is_policy_file_property(prop: str) -> bool:
+    return prop.upper() in FORBIDDEN_ALLOW_PROPERTIES or prop.upper() in {
+        "ACL",
+        "POLICY",
+        "POLICY_FILE",
+    }
+
+
 def validate_allow_list(rules: list) -> list[dict]:
     if not isinstance(rules, list):
         die("allow-list must be a JSON array", 3)
@@ -46,26 +118,40 @@ def validate_allow_list(rules: list) -> list[dict]:
             die(f"allow-list[{i}] must be object", 3)
         action = str(r.get("action") or "").strip()
         target_type = str(r.get("target_type") or "").strip()
+        prop_raw = r.get("property")
+        if prop_raw is None or not str(prop_raw).strip():
+            die(
+                f"allow-list[{i}] must set non-empty action, target_type, and "
+                f"property (got {r!r}); refuse {{action,target_type}} without "
+                f"property and catch-alls like {{}} or action-only",
+                1,
+            )
+        prop = str(prop_raw).strip()
         if not action or not target_type:
             die(
                 f"allow-list[{i}] must set non-empty action and target_type "
-                f"(got {r!r}); refuse catch-alls like {{}} or action-only",
+                f"(got {r!r})",
                 1,
             )
-        prop = r.get("property")
-        if prop is not None and not str(prop).strip():
-            die(f"allow-list[{i}].property must be non-empty when present", 1)
+        if is_policy_file_property(prop):
+            die(
+                f"allow-list[{i}] refuses policy-file property {prop!r} "
+                f"(ACL/POLICY/POLICY_FILE can never be allow-listed)",
+                1,
+            )
         validated.append(
             {
                 "action": action.upper(),
                 "target_type": target_type.upper(),
-                "property": str(prop).upper() if prop is not None else None,
+                "property": prop.upper(),
             }
         )
     return validated
 
 
 def allow_hit(ev: dict, rules: list[dict]) -> bool:
+    if touches_logstream(ev):
+        return False
     action = str(ev.get("action") or "").upper()
     target = ev.get("target")
     if target is None:
@@ -74,15 +160,148 @@ def allow_hit(ev: dict, rules: list[dict]) -> bool:
         die(f"audit event target must be object, got {type(target).__name__}", 3)
     ttype = str(target.get("type") or "").upper()
     prop = str(target.get("property") or "").upper()
+    if is_policy_file_property(prop) and ttype in {
+        "TAILNET",
+        "ACL",
+        "POLICY",
+        "ACL_POLICY",
+    }:
+        # Policy-file updates are never allow-listed even if a bad rule slipped in.
+        return False
     for r in rules:
         if r["action"] != action:
             continue
         if r["target_type"] != ttype:
             continue
-        if r["property"] is not None and r["property"] != prop:
+        if r["property"] != prop:
             continue
         return True
     return False
+
+
+def policy_hash(obj: Any) -> str:
+    return hashlib.sha256(canonical(obj).encode("utf-8")).hexdigest()
+
+
+def load_policy_file(path: str) -> Any:
+    raw = Path(path).read_text(encoding="utf-8")
+    try:
+        obj = json.loads(raw)
+    except json.JSONDecodeError:
+        obj = load_hujson(raw)
+    if not isinstance(obj, dict):
+        die(f"policy at {path} must be object", 3)
+    return obj
+
+
+def receipt_signed_message(receipt: dict) -> str:
+    required = (
+        "plan_sha256",
+        "commit",
+        "policy_sha256",
+        "token_minted_at",
+        "token_expires_at",
+    )
+    missing = [k for k in required if not receipt.get(k)]
+    if missing:
+        die(f"receipt missing required fields for signature: {missing}", 1)
+    return (
+        f"plan_sha256={receipt['plan_sha256']}\n"
+        f"commit={receipt['commit']}\n"
+        f"target={receipt.get('target', 'tofu/tailscale')}\n"
+        f"policy_sha256={receipt['policy_sha256']}\n"
+        f"token_minted_at={receipt['token_minted_at']}\n"
+        f"token_expires_at={receipt['token_expires_at']}\n"
+    )
+
+
+def verify_receipt(
+    receipt_path: str,
+    sig_path: str,
+    allowed_signers: str,
+    identity: str,
+    policy_at_commit: str,
+    events: list[dict],
+) -> set[str]:
+    """Verify receipt; return composite ids of matched in-window policy updates.
+
+    logstream-touching matches are returned but the caller still alerts on them.
+    """
+    receipt = json.loads(Path(receipt_path).read_text(encoding="utf-8"))
+    if not isinstance(receipt, dict):
+        die("verified receipt must be object", 1)
+    msg = receipt_signed_message(receipt)
+    r = subprocess.run(
+        [
+            "ssh-keygen",
+            "-Y",
+            "verify",
+            "-f",
+            allowed_signers,
+            "-I",
+            identity,
+            "-n",
+            "tailscale-acl-apply",
+            "-s",
+            sig_path,
+        ],
+        input=msg.encode(),
+        capture_output=True,
+    )
+    if r.returncode != 0:
+        die(f"verified-receipt SIGNATURE FAIL: {r.stderr.decode()}", 1)
+    minted = parse_ts(str(receipt["token_minted_at"]))
+    expires = parse_ts(str(receipt["token_expires_at"]))
+    if expires - minted > MAX_TOKEN_WINDOW:
+        die("verified-receipt token window exceeds 1h", 1)
+    expect = policy_hash(load_policy_file(policy_at_commit))
+    if receipt.get("policy_sha256") != expect:
+        die("verified-receipt policy_sha256 mismatch", 1)
+
+    matched: set[str] = set()
+    for ev in events:
+        target = ev.get("target")
+        if target is not None and not isinstance(target, dict):
+            die(f"audit event target must be object, got {type(target).__name__}", 3)
+        # Policy-update heuristic (same family as match-receipt-to-audit).
+        action = str(ev.get("action") or "").upper()
+        if action not in {"UPDATE", "CREATE", "PATCH"}:
+            continue
+        ttype = str((target or {}).get("type") or "").upper()
+        prop = str((target or {}).get("property") or "").upper()
+        if ttype not in {"TAILNET", "ACL", "POLICY", "ACL_POLICY"}:
+            continue
+        if prop and prop not in {"ACL", "POLICY", "POLICY_FILE", ""}:
+            # still consider empty/ACL-like
+            if prop not in FORBIDDEN_ALLOW_PROPERTIES and ttype == "TAILNET":
+                if prop not in {"ACL", "POLICY", "POLICY_FILE"}:
+                    continue
+        raw_ts = ev.get("eventTime") or ev.get("timestamp")
+        if not raw_ts:
+            continue
+        try:
+            ts = parse_ts(str(raw_ts))
+        except ValueError:
+            continue
+        if not (minted <= ts <= expires):
+            continue
+        new = ev.get("new")
+        if new is None:
+            continue
+        if isinstance(new, str):
+            try:
+                new = json.loads(new)
+            except json.JSONDecodeError:
+                try:
+                    new = load_hujson(new)
+                except Exception:
+                    continue
+        if not isinstance(new, dict):
+            continue
+        if policy_hash(new) != expect:
+            continue
+        matched.add(event_composite_id(ev))
+    return matched
 
 
 def main() -> None:
@@ -96,38 +315,66 @@ def main() -> None:
     ap.add_argument(
         "--matched-event-id",
         default="",
-        help="Exempt one specific matched policy-update by composite "
-        "eventTime+action+target.name (not eventGroupID alone)",
+        help="REFUSED — derive matches from --verified-receipt instead",
     )
+    ap.add_argument("--verified-receipt", default="")
+    ap.add_argument("--signature", default="")
+    ap.add_argument("--allowed-signers", default="")
+    ap.add_argument("--signer-identity", default="samuel")
+    ap.add_argument("--policy-at-commit", default="")
     args = ap.parse_args()
+
+    if args.matched_event_id:
+        die(
+            "refusing --matched-event-id (caller-trusted); pass "
+            "--verified-receipt + --signature + --allowed-signers + "
+            "--policy-at-commit so matched ids are derived after verify",
+            1,
+        )
 
     rules: list[dict] = []
     if args.allow_list:
         raw_rules = json.loads(Path(args.allow_list).read_text(encoding="utf-8"))
         rules = validate_allow_list(raw_rules)
 
+    events = load_events(args.audit)
+    matched_ids: set[str] = set()
+    if args.verified_receipt:
+        if not (args.signature and args.allowed_signers and args.policy_at_commit):
+            die(
+                "--verified-receipt requires --signature, --allowed-signers, "
+                "and --policy-at-commit",
+                2,
+            )
+        matched_ids = verify_receipt(
+            args.verified_receipt,
+            args.signature,
+            args.allowed_signers,
+            args.signer_identity,
+            args.policy_at_commit,
+            events,
+        )
+
     alerts = []
-    for ev in load_events(args.audit):
+    for ev in events:
         target = ev.get("target")
         if target is not None and not isinstance(target, dict):
             die(f"audit event target must be object, got {type(target).__name__}", 3)
-        if args.matched_event_id:
-            # Composite id — never eventGroupID alone.
-            tid = (
-                f"{ev.get('eventTime')}|{ev.get('action')}|"
-                f"{(target or {}).get('name')}|{(target or {}).get('type')}|"
-                f"{(target or {}).get('property')}"
-            )
-            if tid == args.matched_event_id:
-                continue
+        eid = event_composite_id(ev)
+        # logstream-touching events always alert (never silenced by receipt).
+        if eid in matched_ids and not touches_logstream(ev):
+            continue
         if allow_hit(ev, rules):
             continue
         t = target or {}
+        note = ""
+        if touches_logstream(ev):
+            note = " [logstream@tailscale — never allow-listed]"
         alerts.append(
             f"{ev.get('eventTime')} action={ev.get('action')} "
             f"target.type={t.get('type')} "
             f"target.property={t.get('property')} "
-            f"target.name={t.get('name')}"
+            f"target.name={t.get('name')}{note}"
         )
 
     if alerts:
