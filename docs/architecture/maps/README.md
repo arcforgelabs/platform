@@ -4,6 +4,8 @@ Samuel uses these pages to picture the platform he wants, to see where today's a
 
 Open the built HTML files in a browser. They are self-contained, apart from the font stylesheet.
 
+Samuel's private copies on claude.ai: [vendor landscape](https://claude.ai/artifact/3vAY6QXccVvLqRwuMuM21h) and [system map](https://claude.ai/artifact/4cyKa4eGF2pcwEmeMRg6zg). They are snapshots of the built files, with the cross-links pointed at each other. This folder is the source. After a rebuild that changes a fact, publish both again to the same links.
+
 | Page | What it is for |
 |---|---|
 | [vendor-landscape/vendor-landscape.html](vendor-landscape/vendor-landscape.html) | Every vendor and tool: what it does, what it holds, its status, and how to leave it. Current and Target, three levels of detail, trust and data boundaries, blast radius, the dependency matrix, open questions, and who holds which key. |

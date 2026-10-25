@@ -106,66 +106,36 @@ plan client must hold read scopes only). Then it writes the file, and the
 script clears the clipboard. `--copied` skips the Enter prompt when
 the secret is on the clipboard already. `--stack prod-arc-node` places the
 `tofu/prod-arc-node` clients the same way (that stack's README).
-Nothing is pasted or printed. The old client `Tailscale | terraform-oauth`
-(Bitwarden, used by infrastructure `tf.sh` from the workstation) is revoked
-in the console after the gate below passes.
+Nothing is pasted or printed. The clients in use since 25 October 2026 are
+`koxMeJ1bFc11CNTRL` (plan) and `khWs2NoQUq11CNTRL` (apply). The old clients
+were revoked in the console that day: `Tailscale | terraform-oauth` (used by
+infrastructure `tf.sh`), and two other clients that are not replaced.
 
 State: bucket `arcforge-platform-tfstate-tailscale` (from `state_stacks` in
 `tofu/bootstrap`), encrypted with this stack's own passphrase,
 `secrets/tofu-state/tailscale.sops.yaml` (`platform-tofu new-state-key
 tofu/tailscale`).
 
-## Move the state
+## Cutover record (25 October 2026)
 
-The state is now a plain local file, `terraform/tailscale/terraform.tfstate`,
-in the Linux clone of arcforgelabs/infrastructure on workstation-01. It moves
-once, from that file to this stack's R2 bucket, encrypted on the way in. The
-resource addresses are the same as in infrastructure, so no `moved` block is
-needed, and the `import` blocks are no-ops once the state is in. Nobody reads
-or prints the state: it goes from file to file over SSH stdin, and
-`tofu state push` encrypts it with this stack's passphrase as it writes it.
+Done. The state moved once, from the local file in the workstation's clone
+of arcforgelabs/infrastructure to this stack's R2 bucket, with `tofu state
+push`. The plan after the push said `No changes.` The gateway's copy of the
+file was shredded.
 
-Before: the bucket exists, the passphrase is merged and installed by the
-role, and both key files above are on the gateway. From this point on, do not
-run infrastructure `terraform/tailscale/tf.sh` or
-`servers/operator-agent/prepare.sh`: a second state could roll back changes
-made from the other.
+| Step | Result | Record |
+|---|---|---|
+| Merge | pull request #100, commit `6cfb5c4` | platform#18 |
+| Role run (installs the stack lists and `platform-tofu`) | `ok=102 changed=3 failed=0` | Deploy #141 |
+| First apply on merge | applied, the plan after it shows no changes | Deploy #142 |
+| Gate test: a comment-only policy change | plan `1 to change`, applied on merge, record closed | #143, Deploy #144 |
+| Gate step 5: a later pull request plans `No changes.` | passed after the R2 state keys were minted again | #145 |
 
-1. On workstation-01, copy the file to the gateway (root only, 0600):
+If the state is ever lost, rebuild it by import: run `platform-tofu apply
+tofu/tailscale`. The plan must show `3 to import` and no change. Then plan
+again: `No changes.`
 
-   ```bash
-   { bitwarden-guard get password 'prod-forge-gateway samuel sudo'; echo; cat ~/repos/infrastructure/terraform/tailscale/terraform.tfstate; } |
-     ssh prod-forge-gateway "sudo -k -S -p '' sh -c 'install -d -m 0700 -o root -g root /root/state-migration && install -m 0600 -o root -g root /dev/stdin /root/state-migration/tailscale.tfstate'"
-   ```
-
-2. On the gateway, in a root shell, in a copy of this pull request's head
-   commit (or of merged main):
-
-   ```bash
-   platform-tofu tofu tofu/tailscale init -input=false -lockfile=readonly
-   platform-tofu tofu tofu/tailscale state list            # must print nothing: the bucket is empty
-   platform-tofu tofu tofu/tailscale state push /root/state-migration/tailscale.tfstate
-   platform-tofu tofu tofu/tailscale state list            # the three addresses in the table above
-   platform-tofu tofu tofu/tailscale plan -input=false -detailed-exitcode
-   ```
-
-   The plan must say `No changes.` and exit 0. `state push` reads the old
-   file as unencrypted and writes it to R2 encrypted. It refuses if the
-   bucket already holds a state with another lineage.
-
-3. Delete the gateway's copy: `shred -u /root/state-migration/tailscale.tfstate`.
-   Keep the workstation's file until the gate passes (Way back).
-
-If the plan is not empty, the tailnet changed after the last apply from the
-workstation, or the copied file is stale. Do not apply. Compare the diff with
-the console, fix `policy.hujson` or `main.tf` in a pull request, and plan
-again.
-
-If the old file is lost, rebuild the state by import instead: skip steps 1
-and 3, and run `platform-tofu apply tofu/tailscale`. The plan must show
-`3 to import` and no change. Then plan again: `No changes.`
-
-## Gate test (platform#18)
+## Gate test (platform#18): passed 25 October 2026
 
 A policy change goes pull request, plan, merge, apply, with no hand step, and
 the plan after the apply shows no changes. The change: the comment at the
@@ -191,27 +161,24 @@ the run and the deploy record issue in platform#18.
 
 ## Way back
 
-Until the gate passes, the old stack and its local state stay in
-arcforgelabs/infrastructure, unused. To go back: remove `tofu/tailscale` from
-`APPLY_STACKS` and `PLAN_STACKS` and from the role's lists (pull request), run
-the role, and use infrastructure `tf.sh` with its local state again. If an
-apply ran here first, plan there before any apply: its state is older.
+The gate passed, so this stack is the only home of the tailnet policy. The
+old `terraform/tailscale` stack in arcforgelabs/infrastructure is removed by
+infrastructure pull request #411, and the workstation's state file is
+shredded. Do not run infrastructure `tf.sh` for the tailnet again: its
+client is revoked.
 
-After the gate passes, the infrastructure pull request deletes the old stack
-and its docs. The workstation's state file is then deleted by hand.
+To undo one change, revert its pull request. The revert is applied on merge
+like any other change.
 
-## Not proven yet
+## Proven at the cutover
 
-- That `feature_settings:read` is enough to refresh
-  `tailscale_tailnet_settings`, `https_enabled` included (Tailscale's scopes
-  table maps the settings endpoint to `feature_settings`). The first plan on
-  the gateway shows it.
+- `feature_settings:read` is enough to refresh `tailscale_tailnet_settings`,
+  `https_enabled` included. The plan client holds read scopes only.
+- `tofu state push` into the encrypted R2 backend worked first time.
+- `https_enabled` is `false`: a `*.ts.net` certificate would put device names
+  in public Certificate Transparency logs, and nothing needs one.
 
-  **If the first plan fails on a scope, do not widen the plan client to
-  `all:read`.** `all:read` can read every device, user and key in the
-  tailnet. A pull request's plan runs its own code with this client, so that
-  would leak them, and the stack would have to become `main`. Add only the
-  one read scope the error names, and record it in the table above.
-- That `tofu state push` into the encrypted R2 backend works first time, as
-  the code says it should (OpenTofu 1.13.1 reads the pushed file without
-  encryption and writes with it).
+Never widen the plan client to `all:read`. It can read every device, user
+and key in the tailnet, and a pull request's plan runs its own code with
+this client. If a later plan fails on a scope, add only the one read scope
+the error names, and record it in the Credentials table.
