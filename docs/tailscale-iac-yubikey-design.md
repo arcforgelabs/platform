@@ -245,10 +245,11 @@ Detailed scripts land in stacked build PRs. Sequence:
 4. **Inventory / revoke** extra API keys and OAuth clients (§3.2).
 5. **Enrol YubiKeys** (age + FIDO2); encrypt write OAuth secret to YubiKey-only SOPS rule; CI recipient lock green.
 6. **Enable** Prevent edits + external repo URL; confirm IdP MFA.
-7. **First guarded apply:** mint 1h token on workstation → gateway apply (or workstation apply if Samuel chose the alternative) → verify reachability (Haven 2222, gateway models, monitoring) → shred token.
-8. **Verify** drift job green; policy tests green.
-9. **Rollback:** re-apply previous policy version from git (same guarded path). Console **Edit anyway** only as break-glass, then PR within 24h.
-10. **Delete** infrastructure twin and stop `tf.sh` for Tailscale.
+7. **R1 live:** config audit stream → Grafana Cloud; unmatched-change alert + drift heartbeat to Samuel.
+8. **First guarded apply:** mint 1h token (narrow `scope=`) → gateway apply (or workstation if Samuel chose) → verify → shred token (**no** API revoke — R4).
+9. **Verify** R1 alerts + gateway drift green; policy tests green.
+10. **Rollback:** re-apply previous policy version (same guarded path). Console **Edit anyway** only as break-glass; R1 flags it; PR within 24h.
+11. **Delete** infrastructure twin (Yak recommended) and stop `tf.sh` for Tailscale.
 
 ---
 
