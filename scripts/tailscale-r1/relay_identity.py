@@ -365,16 +365,12 @@ def _relay_membership_keys(cands: list, primary: list) -> tuple[str, ...]:
     return tuple(sorted(set(keys)))
 
 
-def relay_identity_fingerprint(pol: dict | None) -> Any:
-    """Canonical fingerprint of relay identity for scanner diff (never allow-listable).
+def relay_membership_fingerprint(pol: dict | None) -> Any:
+    """Hosts/ipset membership of primary relay nets + relay tagOwners.
 
-    Rig round-10: an alias/ipset change is relay-identity only when it changes
-    **whether any relay address is a member**. Broad-alias edits that leave
-    relay membership unchanged are ordinary ACL changes (receipt-silenceable).
-    Policy tests still deny every gateway path to the relay regardless.
-
-    Tracks: hosts aliases → which primary relay nets they cover; tagOwners
-    for the relay tag; ipsets → which primary relay nets they contain.
+    Alone this is **not** enough to silence (Ark (a)): a new src → existing
+    broad alias that already covers the relay leaves membership unchanged but
+    changes the reach set. Pair with ``relay_reach_fingerprint``.
     """
     if not pol or not isinstance(pol, dict):
         return None
@@ -399,6 +395,230 @@ def relay_identity_fingerprint(pol: dict | None) -> Any:
         if is_relay_alias(name) or "ts-audit-relay" in name or members:
             ipset_items.append((name, members))
     return (tuple(host_items), tag_val, tuple(ipset_items))
+
+
+def _is_port_spec(spec: str) -> bool:
+    s = spec.strip()
+    if not s:
+        return False
+    if s == "*":
+        return True
+    for part in s.split(","):
+        part = part.strip()
+        if not part:
+            return False
+        if part == "*":
+            continue
+        if part.isdigit():
+            continue
+        if "-" in part:
+            a, _, b = part.partition("-")
+            if a.isdigit() and b.isdigit():
+                continue
+        return False
+    return True
+
+
+def _expand_port_spec(spec: str) -> tuple[int, ...] | None:
+    """Expand a port list; ``None`` means wildcard / all ports."""
+    out: set[int] = set()
+    for part in spec.split(","):
+        part = part.strip()
+        if part == "*":
+            return None
+        if part.isdigit():
+            out.add(int(part))
+        elif "-" in part:
+            a, _, b = part.partition("-")
+            if a.isdigit() and b.isdigit():
+                lo, hi = int(a), int(b)
+                # Cap expansion for fingerprint size; huge ranges → wildcard key.
+                if hi - lo + 1 > 4096:
+                    return None
+                out.update(range(lo, hi + 1))
+    return tuple(sorted(out)) if out else None
+
+
+def _dst_hostpart(dst: str, *, kind: str = "acl") -> str:
+    raw = dst.strip()
+    if kind != "acl":
+        return raw
+    if raw.startswith("ipset:"):
+        return raw
+    if raw.startswith("[") and "]" in raw:
+        return raw[1 : raw.index("]")]
+    if raw.startswith("tag:") or raw.startswith("autogroup:"):
+        if raw.count(":") >= 2:
+            left, right = raw.rsplit(":", 1)
+            if _is_port_spec(right):
+                return left
+        return raw
+    if ":" not in raw:
+        return raw
+    left, right = raw.rsplit(":", 1)
+    if not _is_port_spec(right):
+        return raw
+    got = as_network(left)
+    if got is not None:
+        return left
+    if left and ":" not in left and " " not in left:
+        return left
+    return raw
+
+
+def _acl_ports_key(dst: str) -> tuple[int, ...] | str:
+    raw = dst.strip()
+    if raw in {"*", "*:*"} or raw.endswith(":*"):
+        return "*"
+    if raw.startswith("[") and "]:" in raw:
+        after = raw.rsplit("]:", 1)[-1]
+        if after == "*":
+            return "*"
+        if _is_port_spec(after):
+            got = _expand_port_spec(after)
+            return "*" if got is None else got
+        return "*"
+    if ":" not in raw:
+        return "*"
+    _, right = raw.rsplit(":", 1)
+    if right == "*":
+        return "*"
+    if _is_port_spec(right):
+        got = _expand_port_spec(right)
+        return "*" if got is None else got
+    return "*"
+
+
+def _grant_ports_key(ip_list: list) -> tuple[int, ...] | str:
+    if not ip_list:
+        return "*"
+    out: set[int] = set()
+    for spec in ip_list:
+        s = str(spec).strip().lower()
+        if s in {"*", "tcp:*", "udp:*"}:
+            return "*"
+        if s.startswith("tcp:") or s.startswith("udp:"):
+            rest = s.split(":", 1)[1]
+            if rest == "*":
+                return "*"
+            for part in rest.split(","):
+                if part.strip().isdigit():
+                    out.add(int(part.strip()))
+            continue
+        if s.isdigit():
+            out.add(int(s))
+    return tuple(sorted(out)) if out else "*"
+
+
+def _dst_hits_relay(
+    dst: str, names: set[str], nets: list, policy: dict, *, kind: str = "acl"
+) -> bool:
+    """True when destination covers any relay name/net (policy-derived)."""
+    raw = dst.strip()
+    if raw in {"*", "*:*", "autogroup:tagged"} or raw.startswith("*:"):
+        return True
+    if raw.startswith("autogroup:tagged:"):
+        return True
+    hosts = hosts_map(policy)
+    ipsets = ipsets_map(policy)
+    if raw.startswith("ipset:"):
+        set_name = strip_ipset_dest(raw)
+        if set_name in names or f"ipset:{set_name}" in names:
+            return True
+        member_nets = expand_ipset_members(set_name, ipsets, hosts)
+        return any(addr_in_nets(mn, nets) for mn in member_nets)
+    hostpart = _dst_hostpart(raw, kind=kind)
+    if hostpart.startswith("[") and "]" in hostpart:
+        hostpart = hostpart[1 : hostpart.index("]")]
+    if hostpart in names or raw in names:
+        return True
+    if hostpart in hosts and addr_in_nets(hosts[hostpart], nets):
+        return True
+    if is_relay_alias(hostpart) or hostpart == RELAY_TAG:
+        return True
+    for n in names:
+        if raw == n or raw.startswith(str(n) + ":"):
+            return True
+    if addr_in_nets(hostpart, nets):
+        return True
+    return False
+
+
+def relay_reach_fingerprint(pol: dict | None) -> Any:
+    """Computed reach set into the relay: srcs×ports + ssh + nodeAttrs.
+
+    Ark (a): never silence a change to this set (old vs new). A receipt may
+    silence a broad-alias edit only when membership **and** reach are both
+    unchanged.
+    """
+    if not pol or not isinstance(pol, dict):
+        return None
+    nets = relay_address_set(pol)
+    names = relay_names(pol)
+    entries: list[tuple] = []
+
+    for g in pol.get("grants") or []:
+        if not isinstance(g, dict):
+            continue
+        srcs = tuple(sorted(str(s) for s in (g.get("src") or [])))
+        ports = _grant_ports_key(list(g.get("ip") or []))
+        for d in g.get("dst") or []:
+            ds = str(d)
+            if _dst_hits_relay(ds, names, nets, pol, kind="grant"):
+                entries.append(("grant", srcs, ports, ds))
+
+    for a in pol.get("acls") or []:
+        if not isinstance(a, dict):
+            continue
+        if str(a.get("action", "accept")).lower() == "deny":
+            continue
+        srcs = tuple(sorted(str(s) for s in (a.get("src") or [])))
+        for d in a.get("dst") or []:
+            ds = str(d)
+            if _dst_hits_relay(ds, names, nets, pol, kind="acl"):
+                entries.append(("acl", srcs, _acl_ports_key(ds), ds))
+
+    for s in pol.get("ssh") or []:
+        if not isinstance(s, dict):
+            continue
+        srcs = tuple(sorted(str(x) for x in (s.get("src") or [])))
+        users = tuple(sorted(str(x) for x in (s.get("users") or [])))
+        action = str(s.get("action") or "")
+        for d in s.get("dst") or []:
+            ds = str(d)
+            if _dst_hits_relay(ds, names, nets, pol, kind="grant"):
+                entries.append(("ssh", srcs, users, action, ds))
+
+    for na in pol.get("nodeAttrs") or []:
+        if not isinstance(na, dict):
+            continue
+        attrs = tuple(sorted(str(x) for x in (na.get("attr") or [])))
+        targets: list[str] = []
+        for t in na.get("target") or []:
+            ts = str(t)
+            if _dst_hits_relay(ts, names, nets, pol, kind="grant") or ts in names:
+                targets.append(ts)
+        if targets:
+            entries.append(("nodeAttrs", tuple(sorted(targets)), attrs))
+
+    return tuple(sorted(entries))
+
+
+def relay_identity_fingerprint(pol: dict | None) -> Any:
+    """Relay control surface for scanner diff — never allow-listable / silenceable.
+
+    Ark (a) replaces Rig's membership-only rule: fingerprint is
+    ``(membership, reach)``. Membership alone must not silence. A receipt may
+    silence a broad-alias change only when **both** are unchanged.
+
+    Membership: hosts aliases / ipsets → which primary relay nets they cover;
+    ``tagOwners`` for the relay tag.
+    Reach: grants/ACLs srcs×ports into the relay, plus ssh rules and nodeAttrs
+    targeting the relay.
+    """
+    if not pol or not isinstance(pol, dict):
+        return None
+    return (relay_membership_fingerprint(pol), relay_reach_fingerprint(pol))
 
 
 def policy_obj(val: Any) -> dict | None:
