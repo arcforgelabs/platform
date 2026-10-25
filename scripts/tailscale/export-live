@@ -9,33 +9,43 @@
 #   - mode 0400 or 0600
 #   - KEY=VALUE lines parsed in Python (never sourced, never eval'd)
 #
-# Hostname: exact match against one line in
+# Hostname: exact match against one line in the fixed path
 #   /etc/arcforge/tailscale/export-expected-hostname
-# (open item — Samuel confirms hostname -f and writes that file).
+# That file must be root-owned and not writable by the runner (mode not
+# group/world-writable). Open item: Samuel confirms hostname -f and writes it.
+# No --host-file / env override of that path.
 #
 # Drill (tests only): ARCFORGE_TAILSCALE_EXPORT_DRILL=1 skips the hostname
-# file check but refuses any non-localhost API base URL.
+# file check but requires localhost API base (normal mode pins
+# https://api.tailscale.com).
 set -euo pipefail
 
 CREDS_FILE="${ARCFORGE_TAILSCALE_READ_CREDS:-/etc/arcforge/secrets/tailscale/policy-read.env}"
-HOST_FILE="${ARCFORGE_TAILSCALE_EXPORT_HOST_FILE:-/etc/arcforge/tailscale/export-expected-hostname}"
+HOST_FILE="/etc/arcforge/tailscale/export-expected-hostname"
 OUT=""
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 die() { echo "export-live: $*" >&2; exit 1; }
-usage() { sed -n '2,20p' "$0" >&2; exit 2; }
+usage() { sed -n '2,22p' "$0" >&2; exit 2; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) OUT="${2:-}"; shift 2 ;;
     --creds) CREDS_FILE="${2:-}"; shift 2 ;;
-    --host-file) HOST_FILE="${2:-}"; shift 2 ;;
+    --host-file)
+      die "refusing --host-file override; expected hostname is only $HOST_FILE (root-owned)"
+      ;;
     -h|--help) usage ;;
     *) die "unknown arg: $1" ;;
   esac
 done
 [[ -n "$OUT" ]] || die "need --out DIR"
 command -v python3 >/dev/null || die "python3 is required"
+
+# Env override of host file path is intentionally ignored / refused.
+if [[ -n "${ARCFORGE_TAILSCALE_EXPORT_HOST_FILE:-}" ]]; then
+  die "refusing ARCFORGE_TAILSCALE_EXPORT_HOST_FILE; expected hostname is only $HOST_FILE"
+fi
 
 host_now="$(hostname -f 2>/dev/null || hostname)"
 drill=0
@@ -45,6 +55,18 @@ if [[ "${ARCFORGE_TAILSCALE_EXPORT_DRILL:-}" == "1" ]]; then
 else
   [[ -f "$HOST_FILE" ]] || die \
     "missing expected-hostname file $HOST_FILE (open item: Samuel confirms hostname -f on prod-forge-gateway and writes the exact name as one line)"
+  host_owner="$(stat -c '%u' "$HOST_FILE" 2>/dev/null || stat -f '%u' "$HOST_FILE")"
+  host_mode="$(stat -c '%a' "$HOST_FILE" 2>/dev/null || stat -f '%OLp' "$HOST_FILE")"
+  host_mode="$(printf '%s' "$host_mode" | sed 's/^0*//;s/^$/0/')"
+  [[ "$host_owner" == "0" ]] || die \
+    "expected-hostname file $HOST_FILE must be root-owned (uid 0), got uid ${host_owner}"
+  # Not group/world writable (020/002); runner must not rewrite the pin.
+  python3 -c "import sys; m=int(sys.argv[1],8); sys.exit(1 if (m & 0o022) else 0)" "$host_mode" ||
+    die "expected-hostname file $HOST_FILE mode ${host_mode} is group/world-writable"
+  me="$(id -u)"
+  if [[ -w "$HOST_FILE" ]] && [[ "$me" != "0" ]]; then
+    die "expected-hostname file $HOST_FILE is writable by runner; refuse"
+  fi
   expected="$(tr -d '[:space:]' <"$HOST_FILE")"
   [[ -n "$expected" ]] || die "empty expected-hostname file $HOST_FILE"
   [[ "$host_now" == "$expected" ]] || die \

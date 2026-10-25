@@ -131,14 +131,40 @@ _PORT_RE = re.compile(
 )
 
 
-def ports_cover(spec: str, want: int) -> bool:
-    """True if an ip/acl port spec includes want (handles ranges, bare, wildcards)."""
+def ports_cover(spec: str, want: int, *, proto: str = "tcp") -> bool:
+    """True if an ip/acl port spec includes want for the given proto (tcp|udp|any).
+
+    proto='tcp' (default): tcp:N and bare N / host:N match; udp:N does not.
+    proto='udp': only udp:N (and * / udp:*).
+    proto='any': either protocol or bare/wildcard.
+    """
     spec = spec.strip()
-    if spec in {"*", "tcp:*", "udp:*"}:
+    proto = proto.lower()
+    if spec == "*":
         return True
+    low = spec.lower()
+    if low == "tcp:*":
+        return proto in {"tcp", "any"}
+    if low == "udp:*":
+        return proto in {"udp", "any"}
+    if low.startswith("tcp:") or low.startswith("udp:"):
+        spec_proto, rest = low.split(":", 1)
+        if proto not in {"any", spec_proto}:
+            return False
+        if rest == "*":
+            return True
+        m = _PORT_RE.match(f"{spec_proto}:{rest}")
+        if not m:
+            # range form already in _PORT_RE
+            m = _PORT_RE.match(spec)
+        if not m:
+            return False
+        a = int(m.group("a") or m.group("bare"))
+        b = int(m.group("b") or a)
+        return a <= want <= b
     # host:port,port legacy fragments — take last colon segment list
-    if ":" in spec and not spec.lower().startswith(("tcp:", "udp:")):
-        # e.g. tag:x:22,443 or *:22 or tag:x:*
+    # e.g. tag:x:22,443 or *:22 or *:* or tag:x:*
+    if ":" in spec:
         after = spec.rsplit(":", 1)[-1]
         if after == "*":
             return True
@@ -147,26 +173,31 @@ def ports_cover(spec: str, want: int) -> bool:
             if part == "*":
                 return True
             if part.isdigit() and int(part) == want:
-                return True
+                return proto in {"tcp", "any"}  # bare ports in acl dst are TCP
             m = _PORT_RE.match(f"tcp:{part}" if part.isdigit() or "-" in part else part)
             if m:
                 a = int(m.group("a") or m.group("bare"))
                 b = int(m.group("b") or a)
                 if a <= want <= b:
-                    return True
+                    return proto in {"tcp", "any"}
         return False
     m = _PORT_RE.match(spec)
     if not m:
         return False
     a = int(m.group("a") or m.group("bare"))
     b = int(m.group("b") or a)
-    return a <= want <= b
+    return a <= want <= b and proto in {"tcp", "any"}
 
 
 def dst_matches_tags(dst: str, tags: set[str]) -> bool:
-    """True if a grant/acl dst entry covers any of the tags (incl. wildcards)."""
+    """True if a grant/acl dst entry covers any of the tags (incl. wildcards).
+
+    Legacy acls `*`, `*:*`, `*:port` are treated as covering every tag
+    (Haven-flagged when those ports match).
+    """
     if dst in {"*", "autogroup:internet"}:
-        # Broad dst — caller may treat as Haven-covering for flag purposes
+        return True
+    if dst.startswith("*:") or dst == "*:*":
         return True
     if dst in tags:
         return True
@@ -180,6 +211,8 @@ def dst_matches_tags(dst: str, tags: set[str]) -> bool:
 
 
 def grant_covers_dst(grant: dict, tags: set[str]) -> bool:
+    if not isinstance(grant, dict):
+        raise ValueError(f"grants entry must be object, got {type(grant).__name__}")
     for d in grant.get("dst") or []:
         if dst_matches_tags(str(d), tags):
             return True

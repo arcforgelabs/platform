@@ -7,11 +7,11 @@
 #   2  usage / missing repo / missing TSV
 #   3  parse error (HuJSON/JSON) or top-level non-object policy
 #
-# Haven flags cover tag destinations (incl. wildcards *, tcp:*, tag:x:*).
-# Legacy acls whose dst is only an IP or host-alias (not a Haven tag) are
-# covered by the general canonical JSON diff, not by Haven port flags.
+# Haven flags: tag destinations plus legacy wildcards (*, *:*, *:port),
+# grant ip tcp:*/udp:* (protocol-aware — udp:11434 is not reported as tcp).
+# Pure IP / host-alias acl dsts (no tag/wildcard) → canonical JSON diff only.
 # Model-port Haven flags use Haven device tags only (not pooled with
-# tag:workstation — workstation model ports are a separate flag).
+# tag:workstation). Non-object grants → exit 3.
 set -euo pipefail
 
 EXPORT=""
@@ -75,9 +75,23 @@ def load_policy(path: str):
         )
     return obj
 
+def validate_grants(policy: dict, label: str) -> None:
+    grants = policy.get("grants")
+    if grants is None:
+        return
+    if not isinstance(grants, list):
+        raise ValueError(f"{label} grants must be a list")
+    for i, g in enumerate(grants):
+        if not isinstance(g, dict):
+            raise ValueError(
+                f"{label} grants[{i}] must be object, got {type(g).__name__}"
+            )
+
 try:
     live = load_policy(live_path)
     repo = load_policy(repo_path)
+    validate_grants(live, "live")
+    validate_grants(repo, "repo")
 except ValueError as e:
     print(f"diff-policy: PARSE_ERROR: {e}", file=sys.stderr)
     sys.exit(3)
@@ -134,20 +148,22 @@ def policy_has_model_port(policy, port: int, dst_tags: set) -> bool:
         if not grant_covers_dst(g, dst_tags):
             continue
         for ip in g.get("ip") or []:
-            if ports_cover(str(ip), port):
+            # Protocol-aware: udp:11434 must not count as tcp:11434.
+            if ports_cover(str(ip), port, proto="tcp"):
                 return True
     for a in policy.get("acls") or []:
         if not isinstance(a, dict):
             continue
         dsts = [str(d) for d in (a.get("dst") or [])]
-        # Haven flags only when a dst matches Haven/workstation tags (or wildcard).
-        # Pure IP / host-alias destinations are left to canonical JSON diff.
+        # Wildcards *, *:*, *:port cover Haven tags for flag purposes.
         if not any(dst_matches_tags(d, dst_tags) for d in dsts):
             continue
         for d in dsts:
-            if ports_cover(d, port):
+            if ports_cover(d, port, proto="tcp"):
                 return True
-            if ":" in d and ports_cover("tcp:" + d.rsplit(":", 1)[-1], port):
+            if ":" in d and ports_cover(
+                "tcp:" + d.rsplit(":", 1)[-1], port, proto="tcp"
+            ):
                 return True
     return False
 
@@ -169,7 +185,7 @@ def has_2222_openclaw(policy) -> bool:
     for g in policy.get("grants") or []:
         if grant_covers_dst(g, {"tag:openclaw-gateway"}):
             for ip in g.get("ip") or []:
-                if ports_cover(str(ip), 2222):
+                if ports_cover(str(ip), 2222, proto="tcp"):
                     return True
     return False
 

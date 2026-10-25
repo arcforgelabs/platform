@@ -36,7 +36,11 @@ assert ports_cover("tcp:*", 11434)
 assert ports_cover("*", 22)
 assert ports_cover("tag:x:*", 11434)
 assert not ports_cover("tcp:22", 11434)
+assert not ports_cover("udp:11434", 11434, proto="tcp")
+assert ports_cover("udp:11434", 11434, proto="udp")
 assert dst_matches_tags("*", {"tag:openclaw-gateway"})
+assert dst_matches_tags("*:*", {"tag:openclaw-gateway"})
+assert dst_matches_tags("*:11434", {"tag:openclaw-gateway"})
 assert dst_matches_tags("tag:openclaw-gateway:*", {"tag:openclaw-gateway"})
 print("hujson_util unit OK")
 PY
@@ -167,6 +171,52 @@ ec=$?
 set -e
 [[ "$ec" -eq 1 ]] || fail "untagged Haven want 1 got $ec"
 ok "untagged Haven device"
+
+# Legacy acl *:* / *:11434 must Haven-flag when repo lacks tcp model port
+mkdir -p "$tmp/wild/export"
+cat >"$tmp/wild/export/policy.live.json" <<'EOF'
+{
+  "tagOwners": {"tag:openclaw-gateway": ["autogroup:owner"]},
+  "acls": [{"action": "accept", "src": ["*"], "dst": ["*:11434"]}]
+}
+EOF
+cat >"$tmp/wild/repo.hujson" <<'EOF'
+{ "tagOwners": {"tag:openclaw-gateway": ["autogroup:owner"]}, "grants": [], "acls": [] }
+EOF
+printf '%s\n' '# name	tags	addresses' 'prod-arc-haven	tag:openclaw-gateway	1' >"$tmp/wild/export/devices.live.tsv"
+set +e
+out="$("$HERE/diff-policy" --export "$tmp/wild/export" --repo "$tmp/wild/repo.hujson" 2>&1)"
+ec=$?
+set -e
+[[ "$ec" -eq 1 ]] || fail "wildcard acl want 1 got $ec"
+echo "$out" | grep -q 'tcp:11434' || fail "wildcard *:11434 should flag tcp Haven: $out"
+ok "legacy *:11434 Haven flag"
+
+# udp:11434 must NOT be reported as tcp Haven drift when policies equal on tcp
+mkdir -p "$tmp/udp/export"
+cat >"$tmp/udp/export/policy.live.json" <<'EOF'
+{
+  "tagOwners": {"tag:openclaw-gateway": ["autogroup:owner"]},
+  "grants": [{"src": ["tag:gateway"], "dst": ["tag:openclaw-gateway"], "ip": ["udp:11434"]}]
+}
+EOF
+cp "$tmp/udp/export/policy.live.json" "$tmp/udp/repo.json"
+printf '%s\n' '# name	tags	addresses' 'prod-arc-haven	tag:openclaw-gateway	1' >"$tmp/udp/export/devices.live.tsv"
+"$HERE/diff-policy" --export "$tmp/udp/export" --repo "$tmp/udp/repo.json"
+ok "udp:11434 does not invent tcp Haven drift"
+
+# Non-object grants → exit 3
+mkdir -p "$tmp/gobj/export"
+echo '{ "grants": ["nope"] }' >"$tmp/gobj/export/policy.live.json"
+echo '{ "grants": [] }' >"$tmp/gobj/repo.json"
+printf '%s\n' '# name	tags	addresses' 'prod-arc-haven	tag:openclaw-gateway	1' >"$tmp/gobj/export/devices.live.tsv"
+set +e
+"$HERE/diff-policy" --export "$tmp/gobj/export" --repo "$tmp/gobj/repo.json" 2>"$tmp/gobj.err"
+ec=$?
+set -e
+[[ "$ec" -eq 3 ]] || fail "non-object grant want 3 got $ec"
+grep -q PARSE_ERROR "$tmp/gobj.err" || fail "non-object grant missing PARSE_ERROR"
+ok "non-object grants exit 3"
 
 # String with // inside must not break equality
 mkdir -p "$tmp/str/export"
@@ -332,36 +382,46 @@ set -e
 grep -qi 'localhost\|drill' "$tmp/drill.err" || fail "drill refuse message missing"
 ok "drill refuses non-localhost API"
 
-# Hostname pin: without drill, missing host file fails
-unset ARCFORGE_TAILSCALE_EXPORT_DRILL
+# --host-file override refused
+export ARCFORGE_TAILSCALE_EXPORT_DRILL=1
 set +e
-"$HERE/export-live" --out "$tmp/host-fail" --creds "$tmp/creds.env" --host-file "$tmp/missing-host" 2>"$tmp/host.err"
+"$HERE/export-live" --out "$tmp/hf" --creds "$tmp/creds.env" --host-file /tmp/x 2>"$tmp/hf.err"
 ec=$?
 set -e
-[[ "$ec" -ne 0 ]] || fail "missing host file should fail"
-grep -qi 'open item\|expected-hostname\|missing' "$tmp/host.err" || fail "host open-item message missing"
-ok "hostname file required (open item)"
+[[ "$ec" -ne 0 ]] || fail "--host-file should be refused"
+grep -qi 'refusing --host-file' "$tmp/hf.err" || fail "--host-file refuse message missing"
+ok "refuses --host-file override"
 
-# Exact hostname match
-host_now="$(hostname -f 2>/dev/null || hostname)"
-printf '%s\n' "$host_now" >"$tmp/expected-host"
-export ARCFORGE_TAILSCALE_READ_OK=1
-# Need localhost API still — use drill? No: with host file we should not need drill.
-# But API is localhost from creds — fine without drill.
-unset ARCFORGE_TAILSCALE_EXPORT_DRILL
-# Wait — without drill, we don't require localhost. Creds point at fake local API. OK.
-"$HERE/export-live" --out "$tmp/e2e-host" --creds "$tmp/creds.env" --host-file "$tmp/expected-host"
-[[ -f "$tmp/e2e-host/policy.live.json" ]] || fail "host-match export failed"
-ok "exact hostname pin from host file"
-
-# Wrong hostname refused
-echo "not-the-gateway.example" >"$tmp/wrong-host"
+# Env host-file override refused
+export ARCFORGE_TAILSCALE_EXPORT_HOST_FILE=/tmp/x
 set +e
-"$HERE/export-live" --out "$tmp/wrong-out" --creds "$tmp/creds.env" --host-file "$tmp/wrong-host" 2>"$tmp/wrong.err"
+"$HERE/export-live" --out "$tmp/hfe" --creds "$tmp/creds.env" 2>"$tmp/hfe.err"
 ec=$?
 set -e
-[[ "$ec" -ne 0 ]] || fail "wrong hostname should fail"
-ok "wrong hostname refused"
+[[ "$ec" -ne 0 ]] || fail "HOST_FILE env should be refused"
+grep -qi 'ARCFORGE_TAILSCALE_EXPORT_HOST_FILE\|refusing' "$tmp/hfe.err" || fail "env host-file refuse missing"
+unset ARCFORGE_TAILSCALE_EXPORT_HOST_FILE
+ok "refuses ARCFORGE_TAILSCALE_EXPORT_HOST_FILE"
+
+# Without drill: missing fixed host file fails (open item); also pin blocks localhost redirect
+unset ARCFORGE_TAILSCALE_EXPORT_DRILL
+set +e
+"$HERE/export-live" --out "$tmp/host-fail" --creds "$tmp/creds.env" 2>"$tmp/host.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "missing fixed host file / pin should fail"
+grep -qiE 'open item|expected-hostname|missing|non-pinned|pins' "$tmp/host.err" || fail "host/pin message missing: $(cat "$tmp/host.err")"
+ok "non-drill: host file required and/or API pin blocks redirect"
+
+# Explicit: non-drill with redirected BASE_URL is refused even if host file existed —
+# unit-test via export_fetch.py directly
+set +e
+python3 "$HERE/export_fetch.py" --creds "$tmp/creds.env" --out "$tmp/pin-out" --read-ok --host-now x 2>"$tmp/pin.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "non-drill should refuse localhost BASE_URL redirect"
+grep -qi 'pin\|refusing' "$tmp/pin.err" || fail "pin message missing"
+ok "normal mode pins https://api.tailscale.com"
 
 kill "$FAKE_PID" 2>/dev/null || true
 FAKE_PID=

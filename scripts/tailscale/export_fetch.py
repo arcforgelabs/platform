@@ -134,16 +134,29 @@ def main() -> None:
     args = ap.parse_args()
 
     creds = parse_creds(args.creds)
-    api = creds.get("TAILSCALE_BASE_URL") or os.environ.get(
-        "TAILSCALE_BASE_URL", "https://api.tailscale.com"
-    )
-    tailnet = creds.get("TAILSCALE_TAILNET") or os.environ.get("TAILSCALE_TAILNET", "-")
-
-    if args.drill and not is_localhost_url(api):
-        die(
-            f"drill mode refuses non-localhost API base {api!r}; "
-            "set TAILSCALE_BASE_URL in the creds file to http://127.0.0.1:<port>"
+    pinned = "https://api.tailscale.com"
+    # Outside drill: always pin production API (ignore creds/env redirect).
+    # Drill only: allow localhost BASE_URL from creds/env for fake-API tests.
+    if args.drill:
+        api = creds.get("TAILSCALE_BASE_URL") or os.environ.get(
+            "TAILSCALE_BASE_URL", ""
         )
+        if not api or not is_localhost_url(api):
+            die(
+                f"drill mode requires localhost TAILSCALE_BASE_URL in creds "
+                f"(got {api!r})"
+            )
+    else:
+        redirected = creds.get("TAILSCALE_BASE_URL") or os.environ.get(
+            "TAILSCALE_BASE_URL", ""
+        )
+        if redirected and redirected.rstrip("/") != pinned:
+            die(
+                f"refusing non-pinned API base {redirected!r}; "
+                f"normal mode pins {pinned} (use drill + localhost for tests)"
+            )
+        api = pinned
+    tailnet = creds.get("TAILSCALE_TAILNET") or os.environ.get("TAILSCALE_TAILNET", "-")
 
     token = creds.get("TAILSCALE_API_KEY", "")
     if not token:

@@ -15,26 +15,25 @@ scripts (including `drift-check`) stay on held **#135** until R1 exists.
 
 **Creds:** `/etc/arcforge/secrets/tailscale/policy-read.env` — owner = runner
 (drift user), not root; mode 0400 or 0600; KEY=VALUE parsed in Python only
-(never `source`, never `eval`). OAuth client id/secret come from the file;
-they are not required in the environment.
+(never `source`, never `eval`). OAuth client id/secret come from the file.
 
-**Hostname:** exact match to one line in
-`/etc/arcforge/tailscale/export-expected-hostname` (override path with
-`--host-file` / `ARCFORGE_TAILSCALE_EXPORT_HOST_FILE`). **Open item:** Samuel
-confirms `hostname -f` and writes that file. No pattern match; no env override
-of the expected name.
+**API base:** normal mode **pins** `https://api.tailscale.com` (creds/env
+redirect refused). Drill requires localhost `TAILSCALE_BASE_URL`.
 
-**Drill:** `ARCFORGE_TAILSCALE_EXPORT_DRILL=1` skips the hostname file check
-but **refuses any non-localhost API base URL** (tests / fake API only).
+**Hostname:** exact match to fixed path
+`/etc/arcforge/tailscale/export-expected-hostname` (root-owned, not
+group/world-writable, not writable by runner). **No** `--host-file` /
+`ARCFORGE_TAILSCALE_EXPORT_HOST_FILE` override. **Open item:** Samuel confirms
+`hostname -f` and writes that file.
 
-**Haven flags:** tag destinations including wildcards (`*`, `tcp:*`,
-`tag:x:*`). Workstation model ports are flagged separately from Haven tags
-(not pooled). Legacy acls whose dst is only an IP or host-alias are covered by
-the general canonical JSON diff, not by Haven port flags.
+**Drill:** `ARCFORGE_TAILSCALE_EXPORT_DRILL=1` skips hostname file check but
+requires localhost API base (tests / fake API only).
+
+**Haven flags:** tag destinations; legacy `*`, `*:`, `*:port`; grant `tcp:*`
+(protocol-aware — `udp:N` is not reported as `tcp:N`). Pure IP / host-alias
+acl dsts → canonical JSON diff only. Non-object grants → exit 3.
 
 **Plan check on this PR:** base is #134’s branch, not `main`. Per platform#56,
-gateway `plan` may not evaluate stacked workflow the same as a PR onto main —
-and this PR does not change `plan.yml`. A red or empty plan against main-only
-stacks is expected until the stack lands on main; that is not a merge signal.
+a red or empty plan against main-only stacks is expected; not a merge signal.
 
 Reviews of this PR are **Rig** reviews (not Samuel), unless Samuel writes them.
