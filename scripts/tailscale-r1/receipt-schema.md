@@ -58,11 +58,3 @@ root-owned path, never under the receipts tree.
 `scan-unmatched-audit` / `match-receipt-to-audit` require **exactly one**
 in-window policy update whose `new` hashes to `policy_sha256`. Zero matches
 after window+lag → alert; more than one → alert (ambiguous).
-
-## `plan_sha256` ↔ `policy_sha256` (#135)
-
-The relay verifies `policy_sha256` against the policy-at-commit file. Binding
-`plan_sha256` to the same apply (plan bytes → policy) is a **#135 write-path**
-requirement — the relay cannot recompute plan bytes. Presence of `plan_sha256`
-in the signed message is required; semantic plan→policy binding lands with
-#135.

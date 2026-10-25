@@ -2487,7 +2487,7 @@ set -e
 grep -qi 'symlink' "$tmp/symlink.err" || fail "want symlink message: $(cat "$tmp/symlink.err")"
 ok "Ark 7: refuse symlink in trust-anchor path"
 
-# Ark 8: stream-liveness requires dump path (drill skips systemctl)
+# Ark 8: stream-liveness requires dump path (drill skips systemctl); stale ≠ green
 mkdir -p "$tmp/stream-events-live"
 : >"$tmp/stream-events-live/$(date -u +%Y-%m-%d).json"
 ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 \
@@ -2501,7 +2501,22 @@ ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 \
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "missing dump dir must fail"
-ok "Ark 8: stream-liveness fails when dump dir missing"
+mkdir -p "$tmp/stream-events-stale"
+: >"$tmp/stream-events-stale/2020-01-01.json"
+touch -d '2020-01-01 00:00:00 UTC' "$tmp/stream-events-stale/2020-01-01.json" 2>/dev/null \
+  || touch -t 202001010000 "$tmp/stream-events-stale/2020-01-01.json"
+set +e
+ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 \
+  "$HERE/stream-liveness-heartbeat" --token-file "$tmp/tok.env" \
+  --dump "$tmp/stream-events-stale" --drill --max-age-secs 60 2>"$tmp/live-stale.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "stale dump must not emit green liveness"
+grep -qi 'stale\|mtime' "$tmp/live-stale.err" \
+  || fail "want stale message: $(cat "$tmp/live-stale.err")"
+[[ -f "$HERE/systemd/r1-stream-liveness.timer" ]] || fail "missing stream-liveness timer"
+[[ -f "$HERE/systemd/r1-relay-heartbeat.timer" ]] || fail "missing relay-heartbeat timer"
+ok "Ark 8: stream-liveness fails on missing/stale dump; timers shipped"
 
 # Ark 9 paste present (docs-only; no provision)
 grep -q 'Option A' "$HERE/../../docs/tailscale-r1-detection-relay.md" \
