@@ -14,7 +14,8 @@ Samuel writes them.
 | `export_fetch.py` | Parse creds in Python; OAuth fetch (no shell `eval`) |
 | `diff-policy` | Canonical compare + Haven drift (exit 0/1/2/3) |
 | `hujson_util.py` | String-aware HuJSON parse + port/dst helpers |
-| `test-export-diff.sh` | Offline + fake-API e2e tests |
+| `test-export-diff.sh` | Offline + fake-API e2e tests (#137) |
+| `test-mint-apply.sh` | Offline mint-apply-token scope/opener tests (#135) |
 
 **Creds:** `/etc/arcforge/secrets/tailscale/policy-read.env` — owner = runner
 (drift user), not root; mode 0400 or 0600; KEY=VALUE parsed in Python only
@@ -61,6 +62,16 @@ no path overrides. Open item: Samuel `hostname -f`.
 
 Rules: no live `tofu plan`/`apply` from a cloud agent; no secret values in
 git/issues/PRs/logs; write OAuth **client secret** never on the gateway.
+
+**Apply token vs log-streaming:** `mint-apply-token` requests explicit scopes
+`policy_file devices:core:read devices:posture_attributes dns:read
+feature_settings:read` and refuses missing/empty/broader returned scope,
+`all`, and `log_streaming` / `log_streaming:read`. Per
+[trust credentials](https://tailscale.com/docs/reference/trust-credentials),
+**`log_streaming` is the scope that can modify log-streaming settings** — so
+this apply token **cannot** change Tailscale log-streaming. (R2 state tokens
+are Workers R2 only and also cannot.) API base pinned; same no-proxy /
+system-CA / no-redirect opener as #137.
 
 **Plan check:** this PR edits `plan.yml`, so per platform#56 its own `plan`
 job is expected to fail until that change is on `main` — not a merge signal.
