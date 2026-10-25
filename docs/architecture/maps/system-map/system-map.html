@@ -446,7 +446,6 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
 #sm-list ul, #sm-outline ul { padding-left: 16px; margin: 4px 0; } #sm-list li, #sm-outline li { margin: 3px 0; }
 #sm-list li img { width: 16px; height: 16px; object-fit: contain; vertical-align: -3px; margin-right: 3px; }
 .sm-phone { display: none; }
-@media (max-width: 720px) { .sm-scroll { display: none; } .sm-phone { display: block; } }
 @media (prefers-reduced-motion: reduce) { .sm-pill, .vl-dim .sm-el { transition: none; } }
 </style>
 </head>
@@ -466,7 +465,7 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
   <p class="vl-note">Hovering, focusing or selecting lights up the item and its links and dims everything else. Click to pin, and press Escape or click empty space to clear. Selecting a product pill lights every box that uses it; selecting a box lights its products.</p>
 </section>
 <section class="ex-section" id="outline">
-  <div class="ex-head"><span class="ex-n">02</span><h2>The same map as an outline</h2><p>The outline lists the same systems, services and functions as nested lines, which is easier to scan and is what a phone shows instead of the diagram.</p></div>
+  <div class="ex-head"><span class="ex-n">02</span><h2>The same map as an outline</h2><p>The outline lists the same systems, services and functions as nested lines, which is easier to scan than the diagram.</p></div>
   <div class="ex-figure" id="sm-outline"></div>
 </section>
 <section class="ex-section" id="read">
@@ -2315,9 +2314,7 @@ window.ExThemes = {
   function zoom(id) { S.focus = id || null; if (id) S.level = Math.max(S.level, N[id].sys ? 3 : 2); draw(); }
   function select(id) {
     function find() {
-      var el = root.querySelector('.ex-hot[data-id="' + id + '"]') || root.querySelector('.sm-pill[data-id="' + id + '"]');
-      if (matchMedia('(max-width: 720px)').matches) el = root.querySelector('#sm-list [data-id="' + id + '"] button') || el;
-      return el;
+      return root.querySelector('.ex-hot[data-id="' + id + '"]') || root.querySelector('.sm-pill[data-id="' + id + '"]');
     }
     var el = find(); if (!el) return;
     el.scrollIntoView({ block: 'center', inline: 'center' });
