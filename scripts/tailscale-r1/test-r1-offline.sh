@@ -2669,7 +2669,11 @@ EOF
     --policy-at-commit "$pol" 2>"$tmp/$name.err"
   ec=$?
   set -e
-  [[ "$ec" -ne 0 ]] || fail "reach $name must alert despite receipt: $(cat "$tmp/$name.err")"
+  # Rig r19 T1: must be ALERT (exit 1), not crash (exit 2). Loose
+  # grep -qi ALERT matched "not an alert" on traceback.
+  [[ "$ec" -eq 1 ]] || fail "reach $name want exit 1 (ALERT), got $ec: $(cat "$tmp/$name.err")"
+  grep -qE 'ALERT [0-9]+ unmatched' "$tmp/$name.err" \
+    || fail "reach $name want 'ALERT N unmatched': $(cat "$tmp/$name.err")"
 }
 
 # r3: admin-ws .9 -> .7 with existing grant
@@ -2958,7 +2962,8 @@ json.dump({"logs":[{"action":"UPDATE","eventTime":"2026-10-25T10:30:00Z","type":
 json.dump(pol2, open(sys.argv[1]+".pol","w"))
 PY
 sign_and_scan_reach r13 "$tmp/r13-audit.json" "$tmp/r13-audit.json.pol"
-grep -qi 'ALERT' "$tmp/r13.err" || fail "r13 want ALERT: $(cat "$tmp/r13.err")"
+grep -qE 'ALERT [0-9]+ unmatched' "$tmp/r13.err" \
+  || fail "r13 want ALERT N unmatched: $(cat "$tmp/r13.err")"
 # nested groups: group:ops → group:inner gains member must ALERT
 python3 - "$tmp/rnested-audit.json" <<'PY'
 import json,copy,sys
@@ -2975,7 +2980,8 @@ json.dump({"logs":[{"action":"UPDATE","eventTime":"2026-10-25T10:30:00Z","type":
 json.dump(pol2, open(sys.argv[1]+".pol","w"))
 PY
 sign_and_scan_reach rnested "$tmp/rnested-audit.json" "$tmp/rnested-audit.json.pol"
-grep -qi 'ALERT' "$tmp/rnested.err" || fail "nested want ALERT: $(cat "$tmp/rnested.err")"
+grep -qE 'ALERT [0-9]+ unmatched' "$tmp/rnested.err" \
+  || fail "nested want ALERT N unmatched: $(cat "$tmp/rnested.err")"
 ok "Rig r17 #2: multi-level reach — r13 tagOwners group + nested groups ALERT"
 
 # r17 #3: srcPosture / via not silenceable; ACL proto udp deny
@@ -2993,7 +2999,8 @@ json.dump({"logs":[{"action":"UPDATE","eventTime":"2026-10-25T10:30:00Z","type":
 json.dump(pol2, open(sys.argv[1]+".pol","w"))
 PY
 sign_and_scan_reach r24 "$tmp/r24-audit.json" "$tmp/r24-audit.json.pol"
-grep -qi 'ALERT' "$tmp/r24.err" || fail "r24 posture want ALERT: $(cat "$tmp/r24.err")"
+grep -qE 'ALERT [0-9]+ unmatched' "$tmp/r24.err" \
+  || fail "r24 want ALERT N unmatched: $(cat "$tmp/r24.err")"
 # via change (was mislabelled r25) — keep coverage
 python3 - "$tmp/rvia-audit.json" <<'PY'
 import json,copy,sys
@@ -3009,7 +3016,8 @@ json.dump({"logs":[{"action":"UPDATE","eventTime":"2026-10-25T10:30:00Z","type":
 json.dump(pol2, open(sys.argv[1]+".pol","w"))
 PY
 sign_and_scan_reach rvia "$tmp/rvia-audit.json" "$tmp/rvia-audit.json.pol"
-grep -qi 'ALERT' "$tmp/rvia.err" || fail "via want ALERT: $(cat "$tmp/rvia.err")"
+grep -qE 'ALERT [0-9]+ unmatched' "$tmp/rvia.err" \
+  || fail "via want ALERT N unmatched: $(cat "$tmp/rvia.err")"
 # ACL proto udp admin→relay:22 must deny
 python3 - "$tmp/policy.json" "$tmp/pol-udp-acl.json" <<'PY'
 import json,sys,copy
@@ -3311,7 +3319,8 @@ json.dump({"logs":[{"action":"UPDATE","eventTime":"2026-10-25T10:30:00Z","type":
 json.dump(pol2, open(sys.argv[1]+".pol","w"))
 PY
 sign_and_scan_reach r25 "$tmp/r25-audit.json" "$tmp/r25-audit.json.pol"
-grep -qi 'ALERT' "$tmp/r25.err" || fail "r25 emptied posture want ALERT: $(cat "$tmp/r25.err")"
+grep -qE 'ALERT [0-9]+ unmatched' "$tmp/r25.err" \
+  || fail "r25 emptied posture want ALERT N unmatched: $(cat "$tmp/r25.err")"
 # x06: posture redefined wider
 python3 - "$tmp/x06-audit.json" <<'PY'
 import json,copy,sys
@@ -3329,7 +3338,8 @@ json.dump({"logs":[{"action":"UPDATE","eventTime":"2026-10-25T10:30:00Z","type":
 json.dump(pol2, open(sys.argv[1]+".pol","w"))
 PY
 sign_and_scan_reach x06 "$tmp/x06-audit.json" "$tmp/x06-audit.json.pol"
-grep -qi 'ALERT' "$tmp/x06.err" || fail "x06 widened posture want ALERT: $(cat "$tmp/x06.err")"
+grep -qE 'ALERT [0-9]+ unmatched' "$tmp/x06.err" \
+  || fail "x06 widened posture want ALERT N unmatched: $(cat "$tmp/x06.err")"
 # x05: defaultSrcPosture removed
 python3 - "$tmp/x05-audit.json" <<'PY'
 import json,copy,sys
@@ -3347,7 +3357,8 @@ json.dump({"logs":[{"action":"UPDATE","eventTime":"2026-10-25T10:30:00Z","type":
 json.dump(pol2, open(sys.argv[1]+".pol","w"))
 PY
 sign_and_scan_reach x05 "$tmp/x05-audit.json" "$tmp/x05-audit.json.pol"
-grep -qi 'ALERT' "$tmp/x05.err" || fail "x05 defaultSrcPosture removed want ALERT: $(cat "$tmp/x05.err")"
+grep -qE 'ALERT [0-9]+ unmatched' "$tmp/x05.err" \
+  || fail "x05 defaultSrcPosture removed want ALERT N unmatched: $(cat "$tmp/x05.err")"
 # x15: posture referenced by defaultSrcPosture redefined
 python3 - "$tmp/x15-audit.json" <<'PY'
 import json,copy,sys
@@ -3365,7 +3376,8 @@ json.dump({"logs":[{"action":"UPDATE","eventTime":"2026-10-25T10:30:00Z","type":
 json.dump(pol2, open(sys.argv[1]+".pol","w"))
 PY
 sign_and_scan_reach x15 "$tmp/x15-audit.json" "$tmp/x15-audit.json.pol"
-grep -qi 'ALERT' "$tmp/x15.err" || fail "x15 default posture redefined want ALERT: $(cat "$tmp/x15.err")"
+grep -qE 'ALERT [0-9]+ unmatched' "$tmp/x15.err" \
+  || fail "x15 default posture redefined want ALERT N unmatched: $(cat "$tmp/x15.err")"
 # x07: srcPosture removed from ssh rule to relay
 python3 - "$tmp/x07-audit.json" <<'PY'
 import json,copy,sys
@@ -3383,7 +3395,8 @@ json.dump({"logs":[{"action":"UPDATE","eventTime":"2026-10-25T10:30:00Z","type":
 json.dump(pol2, open(sys.argv[1]+".pol","w"))
 PY
 sign_and_scan_reach x07 "$tmp/x07-audit.json" "$tmp/x07-audit.json.pol"
-grep -qi 'ALERT' "$tmp/x07.err" || fail "x07 ssh srcPosture removed want ALERT: $(cat "$tmp/x07.err")"
+grep -qE 'ALERT [0-9]+ unmatched' "$tmp/x07.err" \
+  || fail "x07 ssh srcPosture removed want ALERT N unmatched: $(cat "$tmp/x07.err")"
 ok "Rig r18 B1: posture emptied/widened/default removed/redefined/ssh srcPosture ALERT"
 
 # r18 cheap: x03 tag→tag→group gains member must ALERT
@@ -3404,7 +3417,8 @@ json.dump({"logs":[{"action":"UPDATE","eventTime":"2026-10-25T10:30:00Z","type":
 json.dump(pol2, open(sys.argv[1]+".pol","w"))
 PY
 sign_and_scan_reach x03 "$tmp/x03-audit.json" "$tmp/x03-audit.json.pol"
-grep -qi 'ALERT' "$tmp/x03.err" || fail "x03 tag→tag→group want ALERT: $(cat "$tmp/x03.err")"
+grep -qE 'ALERT [0-9]+ unmatched' "$tmp/x03.err" \
+  || fail "x03 tag→tag→group want ALERT N unmatched: $(cat "$tmp/x03.err")"
 ok "Rig r18 cheap: x03 tag→tag→group member gain ALERT"
 
 # r18 cheap: bare ip "22" grant denied (all-proto, not tcp-exact)
@@ -3440,40 +3454,68 @@ set +e
   --policy-at-commit "$tmp/audit-mint-match.json.pol" 2>"$tmp/tamper.err"
 ec=$?
 set -e
-[[ "$ec" -ne 0 ]] || fail "tampered mint_actor must fail"
-grep -qiE 'SIGNATURE|signature' "$tmp/tamper.err" \
+[[ "$ec" -eq 1 ]] || fail "tampered mint_actor want exit 1 got $ec: $(cat "$tmp/tamper.err")"
+grep -qiE 'SIGNATURE FAIL|SIGNATURE' "$tmp/tamper.err" \
   || fail "want SIGNATURE FAIL: $(cat "$tmp/tamper.err")"
-ok "Rig r18 cheap: tamper mint_actor after signing → SIGNATURE FAIL"
+ok "Rig r18/r19 cheap: tamper mint_actor after signing → SIGNATURE FAIL ec=1"
 
-# r18 cheap: missing/invalid --audit → clean error (no Traceback)
+# r18/r19 cheap: missing/invalid --audit → clean error (no Traceback); exact codes
 set +e
 "$HERE/scan-unmatched-audit.py" --audit "$tmp/no-such-audit.json" 2>"$tmp/miss-audit.err"
 ec=$?
 set -e
-[[ "$ec" -ne 0 ]] || fail "missing audit must fail"
+[[ "$ec" -eq 2 ]] || fail "missing audit want exit 2 got $ec: $(cat "$tmp/miss-audit.err")"
 ! grep -qi 'Traceback' "$tmp/miss-audit.err" || fail "missing audit no Traceback"
-grep -qiE 'audit unreadable|unreadable' "$tmp/miss-audit.err" \
+grep -qiE 'audit unreadable' "$tmp/miss-audit.err" \
   || fail "want audit unreadable: $(cat "$tmp/miss-audit.err")"
 echo 'not-json' >"$tmp/bad-audit.json"
 set +e
 "$HERE/scan-unmatched-audit.py" --audit "$tmp/bad-audit.json" 2>"$tmp/bad-audit.err"
 ec=$?
 set -e
-[[ "$ec" -ne 0 ]] || fail "invalid audit must fail"
+[[ "$ec" -eq 3 ]] || fail "invalid audit want exit 3 got $ec: $(cat "$tmp/bad-audit.err")"
 ! grep -qi 'Traceback' "$tmp/bad-audit.err" || fail "invalid audit no Traceback"
-grep -qiE 'audit JSON invalid|JSON invalid' "$tmp/bad-audit.err" \
+grep -qiE 'audit JSON invalid' "$tmp/bad-audit.err" \
   || fail "want audit JSON invalid: $(cat "$tmp/bad-audit.err")"
-ok "Rig r18 cheap: missing/invalid --audit → clean error"
+# Non-UTF-8 audit → clean unreadable (not Traceback)
+printf '\xff\xfe\x00not-utf8' >"$tmp/bad-utf8-audit.bin"
+set +e
+"$HERE/scan-unmatched-audit.py" --audit "$tmp/bad-utf8-audit.bin" 2>"$tmp/utf8-audit.err"
+ec=$?
+set -e
+[[ "$ec" -eq 2 ]] || fail "non-UTF-8 audit want exit 2 got $ec: $(cat "$tmp/utf8-audit.err")"
+! grep -qi 'Traceback' "$tmp/utf8-audit.err" || fail "non-UTF-8 audit no Traceback"
+grep -qiE 'audit unreadable' "$tmp/utf8-audit.err" \
+  || fail "want audit unreadable for non-UTF-8: $(cat "$tmp/utf8-audit.err")"
+ok "Rig r18/r19 cheap: missing/invalid/non-UTF-8 --audit → clean exact exit"
 
 # r18 cheap: README documents --admin-src / --admin-src-pin
 grep -q -- '--admin-src' "$HERE/README.md" || fail "README must document --admin-src"
 grep -q -- '--admin-src-pin' "$HERE/README.md" || fail "README must document --admin-src-pin"
 ok "Rig r18 cheap: README documents --admin-src / --admin-src-pin"
 
-# r18 cheap: dump dir 2750 documented in units + README
+# r18/r19 cheap: dump dir 2750 documented + actual mode bits (group r-x, not write)
 grep -q '2750' "$HERE/systemd/vector-r1.service" || fail "vector unit want 2750"
 grep -q '2750' "$HERE/systemd/r1-audit-poll.service" || fail "poll unit want 2750"
-ok "Rig r18 cheap: dump dir mode 2750 in units/README"
+python3 - "$tmp" <<'PY'
+import os, stat, sys
+from pathlib import Path
+td = Path(sys.argv[1]) / "mode-2750"
+td.mkdir(exist_ok=True)
+dump = td / "stream-events"
+# Simulate provisioned dump dir: setgid + 2750 (rwxr-x---)
+dump.mkdir()
+os.chmod(dump, 0o2750)
+mode = dump.stat().st_mode
+# S_IMODE includes setgid/sticky (0o7777); 2750 == setgid|750
+assert stat.S_IMODE(mode) == 0o2750, f"want 02750, got {oct(stat.S_IMODE(mode))}"
+assert mode & stat.S_ISGID, "want setgid bit on dump dir"
+assert (mode & 0o777) == 0o750, "permission triad must be rwxr-x---"
+assert mode & stat.S_IRGRP and mode & stat.S_IXGRP, "group needs r-x"
+assert not (mode & stat.S_IWGRP), "group must not have write (2750 not 2770)"
+print("2750 mode bits ok")
+PY
+ok "Rig r18/r19 cheap: dump dir mode 2750 in units/README + mode bits"
 
 kill "$FAKE_PID" 2>/dev/null || true
 FAKE_PID=

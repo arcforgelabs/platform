@@ -127,6 +127,9 @@ def load_events(path: str) -> list[dict]:
         text = Path(path).read_text(encoding="utf-8")
     except OSError as e:
         die(f"audit unreadable: {e}", 2)
+    except UnicodeError as e:
+        # Non-UTF-8 bytes — fail closed without Traceback (Rig r19 cheap).
+        die(f"audit unreadable: {e}", 2)
     try:
         raw = json.loads(text)
     except json.JSONDecodeError as e:
