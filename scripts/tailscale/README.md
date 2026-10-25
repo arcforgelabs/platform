@@ -2,17 +2,20 @@
 
 Design: [`docs/tailscale-iac-yubikey-design.md`](../../docs/tailscale-iac-yubikey-design.md).
 
-This pull request ships **read-only** helpers only. Samuel runs them on
-**prod-forge-gateway**. No write OAuth client, no token mint, no apply.
+**This PR (#137) is the home** for read-only export/diff under `scripts/tailscale/`.
+Write-path scripts (`mint-apply-token`, `apply-guarded`, …) stay on held #135
+until R1 detection exists; restack #135 onto this branch and drop duplicates.
+
+Samuel runs these on **prod-forge-gateway** only (hostname guard). Diff runs
+here too — not on a workstation.
 
 | Script | What it does |
 |---|---|
-| `export-live` | Fetches live policy HuJSON + device list (names, tags, addresses) |
-| `diff-policy` | Compares an export to a repo `policy.hujson` (normalized) |
+| `export-live` | Live policy HuJSON + stripped devices TSV (name/tags/addresses only) |
+| `diff-policy` | Canonical JSON compare + Haven drift flags (tags, 11434/11436, 2222) |
+| `test-export-diff.sh` | Offline smoke test (no API) |
 
-**Credentials:** read-only OAuth / access token only
-(`policy_file:read` + required companions; never `policy_file` write).
-Per design **R3**, that client must not live in GitHub Actions secrets.
+**Credentials:** `/etc/arcforge/secrets/tailscale/policy-read.env` (0600, drift
+user — not root). Never put the secret on curl argv. Never in GHA secrets (R3).
 
-**Do not** run `tofu plan` / `apply` from a cloud agent. No secrets in git,
-PRs, or logs.
+**Do not** plan/apply from a cloud agent. No secrets in git, PRs, or logs.

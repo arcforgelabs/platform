@@ -1,37 +1,33 @@
 #!/usr/bin/env bash
-# Export the live Tailscale policy and a device/tag inventory (read-only).
-# Run on prod-forge-gateway as Samuel. Never logs tokens or secrets.
+# Export the live Tailscale policy and a stripped device/tag inventory.
+# Read-only. Run on prod-forge-gateway only (hostname guard).
 #
 #   export-live --out /var/tmp/tailscale-export-$(date +%F)
 #
-# Auth (pick one):
-#   TAILSCALE_API_KEY   one-hour (or longer) token from the read-only client
-#   TAILSCALE_OAUTH_CLIENT_ID + TAILSCALE_OAUTH_CLIENT_SECRET
-#     read client only — this script refuses if the secret looks like a
-#     write path by requiring you set ARCFORGE_TAILSCALE_READ_OK=1 when
-#     using OAuth client credentials on the gateway.
+# Credentials: the 0600 drift-user file from design §8 item 4 / R3 — default
+#   /etc/arcforge/secrets/tailscale/policy-read.env
+# owned by the dedicated drift user (not root), mode 0600. The file holds
+# either TAILSCALE_API_KEY=… or TAILSCALE_OAUTH_CLIENT_ID=… and
+# TAILSCALE_OAUTH_CLIENT_SECRET=… for the *read* client only.
 #
-# Scopes (design §3.4): policy_file:read, devices:core:read,
-# devices:posture_attributes:read, and dns:read / feature_settings:read
-# when you also want DNS/settings in later plans — not required for a
-# policy+devices export.
-#
-# Does not write to git. Hand the directory to diff-policy for reconcile.
+# Secrets never appear on curl's argv (same fd/file pattern as
+# .github/workflows/plan.yml). Does not write to git. No keys in the
+# device export (no machineKey / nodeKey / tailnetLockKey / user).
 set -euo pipefail
 
 API="${TAILSCALE_BASE_URL:-https://api.tailscale.com}"
 TAILNET="${TAILSCALE_TAILNET:--}"
+CREDS_FILE="${ARCFORGE_TAILSCALE_READ_CREDS:-/etc/arcforge/secrets/tailscale/policy-read.env}"
+EXPECTED_HOST="${ARCFORGE_TAILSCALE_EXPORT_HOST:-prod-forge-gateway}"
 OUT=""
 
 die() { echo "export-live: $*" >&2; exit 1; }
-usage() {
-  sed -n '2,22p' "$0" >&2
-  exit 2
-}
+usage() { sed -n '2,20p' "$0" >&2; exit 2; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) OUT="${2:-}"; shift 2 ;;
+    --creds) CREDS_FILE="${2:-}"; shift 2 ;;
     -h|--help) usage ;;
     *) die "unknown arg: $1" ;;
   esac
@@ -39,46 +35,85 @@ done
 [[ -n "$OUT" ]] || die "need --out DIR"
 command -v curl >/dev/null || die "curl is required"
 command -v jq >/dev/null || die "jq is required"
+command -v python3 >/dev/null || die "python3 is required"
 
-mint_token() {
-  local id="${TAILSCALE_OAUTH_CLIENT_ID:-}" secret="${TAILSCALE_OAUTH_CLIENT_SECRET:-}"
-  [[ -n "$id" && -n "$secret" ]] || die "set TAILSCALE_API_KEY or OAuth client id+secret"
-  if [[ "${ARCFORGE_TAILSCALE_READ_OK:-}" != "1" ]]; then
-    die "refusing OAuth client_secret unless ARCFORGE_TAILSCALE_READ_OK=1 (read client only; never the write secret)"
-  fi
-  # Request read scopes only (narrower token — design R2 pattern for read path).
-  curl -fsS -X POST "$API/api/v2/oauth/token" \
-    -d "client_id=${id}" \
-    -d "client_secret=${secret}" \
-    --data-urlencode "scope=policy_file:read devices:core:read devices:posture_attributes:read" \
-    | jq -r .access_token
-}
+# Hostname guard: live export belongs on the gateway, not a workstation/agent.
+host_now="$(hostname -f 2>/dev/null || hostname)"
+host_short="$(hostname -s 2>/dev/null || hostname)"
+if [[ "$host_now" != "$EXPECTED_HOST" && "$host_short" != "$EXPECTED_HOST" && \
+      "$host_now" != "${EXPECTED_HOST}."* ]]; then
+  die "refusing to run on host '${host_now}' (want ${EXPECTED_HOST}; set ARCFORGE_TAILSCALE_EXPORT_HOST only for a documented drill)"
+fi
+
+[[ -f "$CREDS_FILE" ]] || die "missing creds file $CREDS_FILE"
+# Owner must not be root; mode must be 0600 (or stricter: no group/other bits).
+owner_uid="$(stat -c '%u' "$CREDS_FILE" 2>/dev/null || stat -f '%u' "$CREDS_FILE")"
+mode="$(stat -c '%a' "$CREDS_FILE" 2>/dev/null || stat -f '%OLp' "$CREDS_FILE")"
+[[ "$owner_uid" != "0" ]] || die "creds file $CREDS_FILE is owned by root; want dedicated drift user (design §8.4)"
+[[ "$mode" == "600" || "$mode" == "0600" ]] || die "creds file $CREDS_FILE mode is ${mode}; want 0600"
+
+# Load into this shell only; never export to children via the environment for curl argv.
+# shellcheck disable=SC1090
+set -a
+# shellcheck source=/dev/null
+source "$CREDS_FILE"
+set +a
+
+tmp="$(mktemp -d)"
+# shellcheck disable=SC2064
+trap 'rm -rf "$tmp"; unset TAILSCALE_API_KEY TAILSCALE_OAUTH_CLIENT_ID TAILSCALE_OAUTH_CLIENT_SECRET TOKEN' EXIT
 
 TOKEN="${TAILSCALE_API_KEY:-}"
 if [[ -z "$TOKEN" ]]; then
-  TOKEN="$(mint_token)"
+  [[ -n "${TAILSCALE_OAUTH_CLIENT_ID:-}" && -n "${TAILSCALE_OAUTH_CLIENT_SECRET:-}" ]] ||
+    die "$CREDS_FILE must set TAILSCALE_API_KEY or OAuth client id+secret (read client)"
+  # Honour flag only — does not detect write vs read client. Operator must
+  # ensure this file holds the read client from BWS tailscale-policy-read.
+  [[ "${ARCFORGE_TAILSCALE_READ_OK:-}" == "1" ]] ||
+    die "set ARCFORGE_TAILSCALE_READ_OK=1 to confirm $CREDS_FILE is the *read* client (honour flag, not detection)"
+
+  # Body from a file so client_secret is not on curl argv.
+  {
+    printf 'client_id=%s&' "${TAILSCALE_OAUTH_CLIENT_ID}"
+    printf 'client_secret=%s&' "${TAILSCALE_OAUTH_CLIENT_SECRET}"
+    printf 'scope=%s' "policy_file:read devices:core:read devices:posture_attributes:read"
+  } >"$tmp/token.body"
+  unset TAILSCALE_OAUTH_CLIENT_SECRET
+  # Header via process substitution / fd — same pattern as plan.yml oidc_token.
+  TOKEN="$(
+    curl -fsS \
+      -H @<(printf 'Content-Type: application/x-www-form-urlencoded\n') \
+      --data-binary @"$tmp/token.body" \
+      "$API/api/v2/oauth/token" |
+      jq -r .access_token
+  )"
+  rm -f "$tmp/token.body"
 fi
 [[ -n "$TOKEN" && "$TOKEN" != null ]] || die "empty access token"
+unset TAILSCALE_API_KEY TAILSCALE_OAUTH_CLIENT_ID TAILSCALE_OAUTH_CLIENT_SECRET
 
-mkdir -p "$OUT"
-chmod 700 "$OUT"
-
-# shellcheck disable=SC2064
-trap 'TOKEN=; unset TOKEN TAILSCALE_API_KEY TAILSCALE_OAUTH_CLIENT_SECRET' EXIT
+# Authorization header via fd, never argv.
+printf 'Authorization: Bearer %s\n' "$TOKEN" >"$tmp/auth.hdr"
+TOKEN=
 
 auth_get() {
-  local path="$1" dest="$2"
-  local code
-  code="$(curl -sS -o "$dest" -w '%{http_code}' \
-    -H "Authorization: Bearer ${TOKEN}" \
-    "$API/api/v2/tailnet/${TAILNET}/${path}")"
+  local path="$1" dest="$2" code
+  code="$(
+    curl -sS -o "$dest" -w '%{http_code}' \
+      -H @"$tmp/auth.hdr" \
+      "$API/api/v2/tailnet/${TAILNET}/${path}"
+  )"
   [[ "$code" == "200" ]] || die "GET ${path} failed HTTP ${code}"
 }
 
+mkdir -p "$OUT"
+chmod 700 "$OUT"
 auth_get "acl" "$OUT/policy.live.hujson"
-auth_get "devices" "$OUT/devices.live.json"
+auth_get "devices" "$tmp/devices.raw.json"
+rm -f "$tmp/auth.hdr"
 
-python3 - "$OUT/devices.live.json" "$OUT/devices.live.tsv" <<'PY'
+# Strip to TSV fields only — no machineKey, nodeKey, tailnetLockKey, user, etc.
+python3 - "$tmp/devices.raw.json" "$OUT/devices.live.tsv" <<'PY'
 import json, sys
 src, dst = sys.argv[1], sys.argv[2]
 data = json.load(open(src, encoding="utf-8"))
@@ -93,13 +128,16 @@ with open(dst, "w", encoding="utf-8") as out:
         addrs = " ".join(d.get("addresses") or [])
         out.write(f"{name}\t{tags}\t{addrs}\n")
 PY
+# Do not keep the raw JSON (may contain keys).
+rm -f "$tmp/devices.raw.json"
 
 {
   echo "exported_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "tailnet=${TAILNET}"
-  echo "host=$(hostname -f 2>/dev/null || hostname)"
-  echo "files=policy.live.hujson devices.live.json devices.live.tsv"
+  echo "host=${host_now}"
+  echo "files=policy.live.hujson devices.live.tsv"
   echo "mode=read-only"
+  echo "note=devices.live.json omitted; TSV has name/tags/addresses only"
 } >"$OUT/MANIFEST.txt"
 
-echo "export-live: wrote $OUT (policy + devices). Diff on a workstation; do not commit tokens."
+echo "export-live: wrote $OUT (policy + stripped devices TSV). Run diff-policy on this host."

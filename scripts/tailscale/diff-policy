@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# Diff a live export (export-live) against a repo policy file.
+# Diff a live export (export-live) against a repo policy file on the gateway.
 #
-#   diff-policy --export /path/to/export --repo /path/to/policy.hujson
+#   diff-policy --export /path/to/export [--repo /path/to/policy.hujson]
 #
-# When --repo is omitted and tofu/tailscale/policy.hujson is missing (stack
-# not landed yet), compares against nothing useful and exits 2 with guidance.
+# Parses HuJSON to canonical JSON (sorted keys) and compares structurally.
+# Explicitly flags Haven drift: prod-arc-haven tags and tcp 11434/11436 grants.
 #
-# Exit 0 if normalized policy text matches; 1 if it differs; 2 on usage error.
-# Does not call the Tailscale API. Does not print credentials.
+# Exit 0 match; 1 differ; 2 usage / missing repo.
 set -euo pipefail
 
 EXPORT=""
@@ -36,33 +35,145 @@ if [[ ! -f "$REPO" ]]; then
   exit 2
 fi
 
-normalize() {
-  python3 - "$1" <<'PY'
-import re, sys
-text = open(sys.argv[1], encoding="utf-8").read()
-text = re.sub(r"^\s*//.*$", "", text, flags=re.M)
-text = re.sub(r",(\s*[}\]])", r"\1", text)
-print(text)
-PY
-}
+command -v python3 >/dev/null || die "python3 is required"
 
 tmp="$(mktemp -d)"
 # shellcheck disable=SC2064
 trap 'rm -rf "$tmp"' EXIT
-normalize "$EXPORT/policy.live.hujson" >"$tmp/live.json"
-normalize "$REPO" >"$tmp/repo.json"
 
-if cmp -s "$tmp/live.json" "$tmp/repo.json"; then
-  echo "diff-policy: policy content matches (normalized)."
+# Canonicalize HuJSON → sorted JSON; also emit Haven drift signals.
+python3 - "$EXPORT/policy.live.hujson" "$REPO" "$EXPORT/devices.live.tsv" "$tmp" <<'PY'
+import json, re, sys, pathlib
+
+def load_hujson(path: str) -> dict:
+    text = pathlib.Path(path).read_text(encoding="utf-8")
+    text = re.sub(r"^\s*//.*$", "", text, flags=re.M)
+    text = re.sub(r",(\s*[}\]])", r"\1", text)
+    return json.loads(text)
+
+def normalize(obj):
+    """Order-independent shape for policy compare (grants/tests/ssh/ip lists)."""
+    if isinstance(obj, dict):
+        out = {k: normalize(v) for k, v in obj.items()}
+        for key in ("grants", "tests", "ssh", "acls"):
+            if key in out and isinstance(out[key], list):
+                out[key] = sorted(out[key], key=lambda x: json.dumps(x, sort_keys=True))
+        for key in ("src", "dst", "ip", "accept", "deny"):
+            if key in out and isinstance(out[key], list):
+                out[key] = sorted(out[key], key=lambda x: json.dumps(x, sort_keys=True) if not isinstance(x, str) else x)
+        return out
+    if isinstance(obj, list):
+        return [normalize(x) for x in obj]
+    return obj
+
+def canonical(obj) -> str:
+    return json.dumps(normalize(obj), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+live_path, repo_path, tsv_path, out_dir = sys.argv[1:5]
+live = load_hujson(live_path)
+repo = load_hujson(repo_path)
+pathlib.Path(out_dir, "live.json").write_text(canonical(live) + "\n", encoding="utf-8")
+pathlib.Path(out_dir, "repo.json").write_text(canonical(repo) + "\n", encoding="utf-8")
+
+def grant_ips(policy, src=None, dst=None):
+    for g in policy.get("grants") or []:
+        if src and src not in (g.get("src") or []):
+            continue
+        if dst and dst not in (g.get("dst") or []):
+            continue
+        yield tuple(sorted(g.get("ip") or []))
+
+haven_flags = []
+# Live device tags for prod-arc-haven (MagicDNS / hostname variants).
+haven_tags = set()
+tsv = pathlib.Path(tsv_path)
+if tsv.is_file():
+    for line in tsv.read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        name = parts[0] if parts else ""
+        tags = parts[1].split(",") if len(parts) > 1 and parts[1] else []
+        if re.search(r"haven|prod-arc-haven", name, re.I):
+            haven_tags.update(t for t in tags if t)
+
+repo_owners = set((repo.get("tagOwners") or {}).keys())
+live_only_tags = sorted(t for t in haven_tags if t and t not in repo_owners)
+if live_only_tags:
+    haven_flags.append(
+        "HAVEN_DRIFT: prod-arc-haven live tags not in repo tagOwners: " + ", ".join(live_only_tags)
+    )
+
+# Model ports: inventory says live may need 11434/11436; repo may place them
+# gateway→workstation only. Flag if live grants include those ports toward
+# Haven-ish tags that repo lacks, or if repo lacks the gateway→workstation pair.
+live_model = set()
+repo_model = set()
+for ips in grant_ips(live):
+    for p in ips:
+        if p in ("tcp:11434", "tcp:11436"):
+            live_model.add(p)
+for ips in grant_ips(repo):
+    for p in ips:
+        if p in ("tcp:11434", "tcp:11436"):
+            repo_model.add(p)
+if live_model - repo_model:
+    haven_flags.append(
+        "HAVEN_DRIFT: live policy has model ports missing from repo: "
+        + ", ".join(sorted(live_model - repo_model))
+        + " (tcp 11434/11436 — do not apply until reconciled)"
+    )
+notes = []
+if "tcp:11434" not in repo_model or "tcp:11436" not in repo_model:
+    notes.append(
+        "HAVEN_CHECK: repo lacks tcp:11434 and/or tcp:11436 — confirm against live before apply"
+    )
+
+def has_2222_to_openclaw(policy):
+    for g in policy.get("grants") or []:
+        if "tag:openclaw-gateway" in (g.get("dst") or []) and "tcp:2222" in (g.get("ip") or []):
+            return True
+    return False
+
+if has_2222_to_openclaw(live) and not has_2222_to_openclaw(repo):
+    haven_flags.append(
+        "HAVEN_DRIFT: live grants tcp:2222 to tag:openclaw-gateway; repo does not"
+    )
+
+pathlib.Path(out_dir, "haven.flags").write_text(
+    "\n".join(haven_flags) + ("\n" if haven_flags else ""), encoding="utf-8"
+)
+pathlib.Path(out_dir, "haven.notes").write_text(
+    "\n".join(notes) + ("\n" if notes else ""), encoding="utf-8"
+)
+match = canonical(live) == canonical(repo)
+pathlib.Path(out_dir, "match").write_text("1\n" if match else "0\n", encoding="utf-8")
+PY
+
+if [[ -s "$tmp/haven.flags" ]]; then
+  echo "diff-policy: Haven / model-port DRIFT:" >&2
+  cat "$tmp/haven.flags" >&2
+fi
+if [[ -s "$tmp/haven.notes" ]]; then
+  echo "diff-policy: Haven checks:" >&2
+  cat "$tmp/haven.notes" >&2
+fi
+
+if [[ "$(cat "$tmp/match")" == "1" ]]; then
+  if [[ -s "$tmp/haven.flags" ]]; then
+    echo "diff-policy: canonical policy JSON matches, but Haven DRIFT flags remain — do not apply." >&2
+    exit 1
+  fi
+  echo "diff-policy: policy content matches (canonical JSON)."
   if [[ -f "$EXPORT/devices.live.tsv" ]]; then
     echo "diff-policy: also review device tags in $EXPORT/devices.live.tsv vs tagOwners."
   fi
   exit 0
 fi
 
-echo "diff-policy: POLICY DIFFERS (normalized). Do not apply until reconcile PR lands." >&2
+echo "diff-policy: POLICY DIFFERS (canonical JSON). Do not apply until reconcile PR lands." >&2
 diff -u "$tmp/repo.json" "$tmp/live.json" | head -n 200 >&2 || true
 if [[ -f "$EXPORT/devices.live.tsv" ]]; then
-  echo "diff-policy: device inventory at $EXPORT/devices.live.tsv (review tags by hand)." >&2
+  echo "diff-policy: device inventory at $EXPORT/devices.live.tsv (name/tags/addresses only)." >&2
 fi
 exit 1
