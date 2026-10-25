@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Mint a one-hour Tailscale API access token for a single guarded apply.
+# Run on Samuel's workstation only. Requires YubiKey touch to decrypt.
+#
+#   mint-apply-token --sops secrets/tailscale/write-oauth.sops.yaml
+#
+# Prints ONLY the access token on stdout (so it can be piped). Diagnostics
+# go to stderr. Never prints the client secret. Never writes the secret to
+# disk unencrypted. Shreds temp files on exit.
+#
+# The SOPS file must decrypt only with age1yubikey1 recipients (see
+# check-sops-yubikey-only and .sops.yaml). Expected decrypted YAML keys:
+#   client_id: ...
+#   client_secret: ...
+set -euo pipefail
+
+SOPS_FILE=""
+API="${TAILSCALE_BASE_URL:-https://api.tailscale.com}"
+
+die() { echo "mint-apply-token: $*" >&2; exit 1; }
+usage() { sed -n '2,16p' "$0" >&2; exit 2; }
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --sops) SOPS_FILE="${2:-}"; shift 2 ;;
+    -h|--help) usage ;;
+    *) die "unknown arg: $1" ;;
+  esac
+done
+
+[[ -n "$SOPS_FILE" && -f "$SOPS_FILE" ]] || die "need --sops FILE"
+command -v sops >/dev/null || die "sops is required"
+command -v curl >/dev/null || die "curl is required"
+command -v jq >/dev/null || die "jq is required"
+command -v age-plugin-yubikey >/dev/null || die "age-plugin-yubikey is required (YubiKey decrypt)"
+
+tmp="$(mktemp)"
+# shellcheck disable=SC2064
+trap 'rm -f "$tmp"; unset CLIENT_ID CLIENT_SECRET' EXIT
+
+echo "mint-apply-token: decrypting with YubiKey (PIN + touch)…" >&2
+sops -d --output-type json "$SOPS_FILE" >"$tmp" || die "sops decrypt failed"
+
+CLIENT_ID="$(jq -r '.client_id // empty' "$tmp")"
+CLIENT_SECRET="$(jq -r '.client_secret // empty' "$tmp")"
+rm -f "$tmp"
+[[ -n "$CLIENT_ID" && -n "$CLIENT_SECRET" ]] || die "sops file missing client_id/client_secret"
+
+echo "mint-apply-token: requesting one-hour access token…" >&2
+RESP="$(curl -fsS -X POST "$API/api/v2/oauth/token" \
+  -d "client_id=${CLIENT_ID}" -d "client_secret=${CLIENT_SECRET}")"
+CLIENT_SECRET=
+TOKEN="$(jq -r .access_token <<<"$RESP")"
+EXPIRES="$(jq -r .expires_in <<<"$RESP")"
+[[ -n "$TOKEN" && "$TOKEN" != null ]] || die "token mint failed"
+echo "mint-apply-token: expires_in=${EXPIRES:-?}s — pass to apply-guarded; do not store." >&2
+printf '%s\n' "$TOKEN"
+TOKEN=

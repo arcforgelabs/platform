@@ -7,3 +7,9 @@
 /.github/workflows/ @IAMSamuelRodda
 /.github/CODEOWNERS @IAMSamuelRodda
 /tofu/github/ @IAMSamuelRodda
+# Tailscale policy path: process control only (design §3 (c)), not a YubiKey
+# crypto guard. Explicit so ownership survives if the catch-all ever changes.
+/tofu/tailscale/ @IAMSamuelRodda
+/secrets/tailscale/ @IAMSamuelRodda
+/scripts/tailscale/ @IAMSamuelRodda
+/docs/tailscale-iac-yubikey-design.md @IAMSamuelRodda

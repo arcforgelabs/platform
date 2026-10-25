@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Apply the Tailscale OpenTofu stack on prod-forge-gateway with a one-hour
+# token minted on the workstation. Refuses if a client secret is present.
+#
+#   TAILSCALE_API_KEY=$(ssh … 'cat') \
+#     apply-guarded --commit <sha> --plan /path/to/tfplan \
+#     [--signature /path/to/plan.sig] [--allowed-signers /etc/arcforge/tailscale/allowed_signers]
+#
+# Signature (design §3 (b)): required when --signature is passed or when
+# ARCFORGE_TAILSCALE_REQUIRE_PLAN_SIG=1. Message is:
+#   plan_sha256=<hex>
+#   commit=<sha>
+#   target=tofu/tailscale
+# verified with: ssh-keygen -Y verify -f allowed_signers -I samuel -n tailscale-acl-apply
+#
+# Does not mint tokens. Does not decrypt SOPS. Shreds TAILSCALE_API_KEY from
+# the environment on exit as best-effort.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+COMMIT=""
+PLAN=""
+SIG=""
+ALLOWED_SIGNERS="${ARCFORGE_TAILSCALE_ALLOWED_SIGNERS:-/etc/arcforge/tailscale/allowed_signers}"
+STACK="tofu/tailscale"
+REQUIRE_SIG="${ARCFORGE_TAILSCALE_REQUIRE_PLAN_SIG:-0}"
+
+die() { echo "apply-guarded: $*" >&2; exit 1; }
+usage() { sed -n '2,18p' "$0" >&2; exit 2; }
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --commit) COMMIT="${2:-}"; shift 2 ;;
+    --plan) PLAN="${2:-}"; shift 2 ;;
+    --signature) SIG="${2:-}"; REQUIRE_SIG=1; shift 2 ;;
+    --allowed-signers) ALLOWED_SIGNERS="${2:-}"; shift 2 ;;
+    -h|--help) usage ;;
+    *) die "unknown arg: $1" ;;
+  esac
+done
+
+[[ -n "$COMMIT" ]] || die "need --commit SHA"
+[[ -n "$PLAN" && -f "$PLAN" ]] || die "need --plan FILE"
+[[ -n "${TAILSCALE_API_KEY:-}" ]] || die "TAILSCALE_API_KEY (one-hour token) is required"
+# Refuse lasting write material on this host.
+if [[ -n "${TAILSCALE_OAUTH_CLIENT_SECRET:-}" ]]; then
+  die "TAILSCALE_OAUTH_CLIENT_SECRET must not be set on the gateway apply path"
+fi
+if [[ -f /etc/arcforge/secrets/platform/apply/tailscale.env ]] &&
+   grep -q '^TAILSCALE_OAUTH_CLIENT_SECRET=' /etc/arcforge/secrets/platform/apply/tailscale.env 2>/dev/null; then
+  die "refuse apply: write OAuth client secret file present; remove it (design: secret stays on workstation)"
+fi
+
+# shellcheck disable=SC2064
+trap 'unset TAILSCALE_API_KEY' EXIT
+
+PLAN_HASH="$(sha256sum "$PLAN" | awk '{print $1}')"
+MSG_FILE="$(mktemp)"
+# shellcheck disable=SC2064
+trap 'rm -f "$MSG_FILE"; unset TAILSCALE_API_KEY' EXIT
+{
+  echo "plan_sha256=${PLAN_HASH}"
+  echo "commit=${COMMIT}"
+  echo "target=${STACK}"
+} >"$MSG_FILE"
+
+if [[ "$REQUIRE_SIG" == "1" ]]; then
+  [[ -n "$SIG" && -f "$SIG" ]] || die "plan signature required"
+  [[ -f "$ALLOWED_SIGNERS" ]] || die "missing allowed_signers: $ALLOWED_SIGNERS"
+  command -v ssh-keygen >/dev/null || die "ssh-keygen is required"
+  ssh-keygen -Y verify -f "$ALLOWED_SIGNERS" -I samuel -n tailscale-acl-apply \
+    -s "$SIG" <"$MSG_FILE" || die "plan signature verification failed"
+  echo "apply-guarded: plan signature ok (commit=$COMMIT plan_sha256=$PLAN_HASH)"
+else
+  echo "apply-guarded: WARNING: plan signature not required (set ARCFORGE_TAILSCALE_REQUIRE_PLAN_SIG=1)" >&2
+fi
+
+# Actual tofu apply is Samuel's go via platform-tofu once the stack lands.
+# This wrapper stops at verification + env gate until that cutover.
+if [[ ! -d "$ROOT/$STACK" ]]; then
+  die "stack $STACK not in this checkout yet; signature/env gates passed — land reconciled tofu/tailscale before apply"
+fi
+
+die "refusing to invoke tofu apply from this stub until Samuel's go after zero-diff plan (design gate). Gates passed: token present, no client secret, commit=$COMMIT"

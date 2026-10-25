@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Compare live Tailscale policy to main's repo file. Alert on any difference.
+# Intended as a scheduled job on prod-forge-gateway (read-only credential).
+#
+#   drift-check --repo /path/to/platform --alert-email samuel@arcforge.au
+#
+# Uses export-live + diff-policy. On mismatch, prints a clear ALERT line naming
+# the owner (design §4 — mandatory named drift alert). Wire the scheduler and
+# mail/Alertmanager path when Samuel confirms the channel.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO=""
+ALERT_EMAIL="${ARCFORGE_TAILSCALE_DRIFT_EMAIL:-}"
+OUT=""
+
+die() { echo "drift-check: $*" >&2; exit 1; }
+usage() { sed -n '2,12p' "$0" >&2; exit 2; }
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --repo) REPO="${2:-}"; shift 2 ;;
+    --alert-email) ALERT_EMAIL="${2:-}"; shift 2 ;;
+    --out) OUT="${2:-}"; shift 2 ;;
+    -h|--help) usage ;;
+    *) die "unknown arg: $1" ;;
+  esac
+done
+
+[[ -n "$REPO" && -d "$REPO" ]] || die "need --repo DIR (platform checkout on main)"
+[[ -n "$ALERT_EMAIL" ]] || die "need --alert-email (named owner for drift)"
+OUT="${OUT:-$(mktemp -d /var/tmp/tailscale-drift.XXXXXX)}"
+
+"$HERE/export-live" --out "$OUT"
+if "$HERE/diff-policy" --export "$OUT" --repo "$REPO/tofu/tailscale/policy.hujson"; then
+  echo "drift-check: no drift"
+  exit 0
+fi
+
+echo "ALERT drift-check: live Tailscale policy != ${REPO}/tofu/tailscale/policy.hujson — notify ${ALERT_EMAIL}" >&2
+# Placeholder: until mail/Alertmanager is wired, exit non-zero so the timer unit fails loudly.
+exit 1

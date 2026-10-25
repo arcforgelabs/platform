@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Sign a saved OpenTofu plan for apply-guarded (design §3 (b)).
+# Run on Samuel's workstation with the FIDO2 ed25519-sk key
+# (ssh-keygen -t ed25519-sk -O verify-required … from yubikey-setup.sh).
+#
+#   sign-plan --plan /path/to/tfplan --commit <sha> --key ~/.ssh/arc-keychain-yk \
+#     --out /path/to/tfplan.sig
+#
+# Touch + PIN (verify-required) happen inside ssh-keygen -Y sign.
+set -euo pipefail
+
+PLAN="" COMMIT="" KEY="" OUT="" STACK="tofu/tailscale"
+
+die() { echo "sign-plan: $*" >&2; exit 1; }
+usage() { sed -n '2,12p' "$0" >&2; exit 2; }
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --plan) PLAN="${2:-}"; shift 2 ;;
+    --commit) COMMIT="${2:-}"; shift 2 ;;
+    --key) KEY="${2:-}"; shift 2 ;;
+    --out) OUT="${2:-}"; shift 2 ;;
+    -h|--help) usage ;;
+    *) die "unknown arg: $1" ;;
+  esac
+done
+
+[[ -f "$PLAN" ]] || die "need --plan FILE"
+[[ -n "$COMMIT" ]] || die "need --commit SHA"
+[[ -n "$KEY" && -f "$KEY" ]] || die "need --key private sk key"
+[[ -n "$OUT" ]] || die "need --out FILE"
+command -v ssh-keygen >/dev/null || die "ssh-keygen is required"
+
+PLAN_HASH="$(sha256sum "$PLAN" | awk '{print $1}')"
+MSG="$(mktemp)"
+# shellcheck disable=SC2064
+trap 'rm -f "$MSG"' EXIT
+{
+  echo "plan_sha256=${PLAN_HASH}"
+  echo "commit=${COMMIT}"
+  echo "target=${STACK}"
+} >"$MSG"
+
+echo "sign-plan: touch YubiKey (verify-required) to sign plan_sha256=$PLAN_HASH commit=$COMMIT" >&2
+ssh-keygen -Y sign -f "$KEY" -n tailscale-acl-apply "$MSG"
+# ssh-keygen writes ${MSG}.sig
+mv "${MSG}.sig" "$OUT"
+echo "sign-plan: wrote $OUT" >&2

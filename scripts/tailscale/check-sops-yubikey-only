@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# CI / local: the Tailscale write-credential SOPS rule must list only
+# age1yubikey1 recipients (no host, paper, or software age keys).
+#
+#   check-sops-yubikey-only
+#
+# Reads .sops.yaml at the repo root. Fails if the path_regex for
+# secrets/tailscale/ is missing or if any age recipient on that rule does
+# not match ^age1yubikey1…
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+SOPS_YAML="$ROOT/.sops.yaml"
+PATH_RE='secrets/tailscale/.*\.sops\.(yaml|json)$'
+
+die() { echo "check-sops-yubikey-only: $*" >&2; exit 1; }
+[[ -f "$SOPS_YAML" ]] || die "missing $SOPS_YAML"
+command -v python3 >/dev/null || die "python3 is required"
+
+python3 - "$SOPS_YAML" "$PATH_RE" <<'PY'
+import re, sys, pathlib
+text = pathlib.Path(sys.argv[1]).read_text()
+want = sys.argv[2]
+# Minimal YAML scrape: find creation_rules blocks with our path_regex.
+blocks = re.split(r"\n\s*-\s+path_regex:", text)
+found = False
+for block in blocks[1:]:
+    m = re.match(r"\s*(.+)", block)
+    if not m:
+        continue
+    # First line is the regex value (possibly >- folded later — we use a plain string in .sops.yaml).
+    first = m.group(1).strip().strip('"').strip("'")
+    if first != want and want not in first:
+        # Allow YAML double-quoted form
+        if first.strip('"') != want:
+            continue
+    found = True
+    # Collect age: recipients until next top-level key-ish line
+    age_m = re.search(r"age:\s*>-\s*\n((?:\s+[^\n]+\n)+)", block)
+    if not age_m:
+        age_m = re.search(r"age:\s*\n((?:\s+-\s+[^\n]+\n)+)", block)
+    if not age_m:
+        # single-line age: a, b, c
+        age_m = re.search(r"age:\s*(.+)", block)
+        raw = age_m.group(1) if age_m else ""
+    else:
+        raw = age_m.group(1)
+    recipients = re.findall(r"age1[0-9a-z]+", raw)
+    if not recipients:
+        print("check-sops-yubikey-only: no age recipients on secrets/tailscale rule", file=sys.stderr)
+        sys.exit(1)
+    bad = [r for r in recipients if not r.startswith("age1yubikey1")]
+    if bad:
+        print("check-sops-yubikey-only: non-YubiKey recipients forbidden:", ", ".join(bad), file=sys.stderr)
+        sys.exit(1)
+    print(f"check-sops-yubikey-only: ok ({len(recipients)} YubiKey recipient(s))")
+    break
+if not found:
+    print("check-sops-yubikey-only: missing creation_rules path_regex for secrets/tailscale/", file=sys.stderr)
+    sys.exit(1)
+PY

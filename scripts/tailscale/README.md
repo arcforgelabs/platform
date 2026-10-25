@@ -1,9 +1,12 @@
-# Tailscale policy tooling (read-only export)
+# Tailscale policy tooling
 
 Design: [`docs/tailscale-iac-yubikey-design.md`](../../docs/tailscale-iac-yubikey-design.md).
 
-**#137 is the home** for read-only `scripts/tailscale/` export/diff. Write-path
-scripts (including `drift-check`) stay on held **#135** until R1 exists.
+**Stack:** read-only export/diff on **#137**; write path on held **#135**. Do
+not merge #135 until R1 detection exists. Reviews are **Rig** reviews unless
+Samuel writes them.
+
+## Read-only (from #137)
 
 | Script | Role |
 |---|---|
@@ -35,29 +38,29 @@ explicit system CA bundle (refuse if none found — no `SSL_CERT_FILE`
 fallback), and a no-redirect handler (any 30x is an error so the Bearer
 never follows to another host).
 
-**API base:** normal mode **pins** `https://api.tailscale.com` (creds/env
-redirect refused). Drill requires localhost `TAILSCALE_BASE_URL`.
+**API:** normal mode pins `https://api.tailscale.com`. Drill = localhost only
+plus `DRILL=1` marker in the creds file (refuses unmarked / production path
+reuse without the marker).
 
-**Hostname:** exact match to fixed path
-`/etc/arcforge/tailscale/export-expected-hostname` (root-owned, not
-group/world-writable, not writable by runner). **No** `--host-file` /
-`ARCFORGE_TAILSCALE_EXPORT_HOST_FILE` override. **Open item:** Samuel confirms
-`hostname -f` and writes that file.
-
-**Drill:** `ARCFORGE_TAILSCALE_EXPORT_DRILL=1` skips hostname file check but
-requires localhost API base **and** a `DRILL=1` marker inside the creds file.
-Drill also refuses the production creds path without that marker (tests /
-fake API only).
+**Hostname:** fixed `/etc/arcforge/tailscale/export-expected-hostname` (root-owned);
+no path overrides. Open item: Samuel `hostname -f`.
 
 **Export files:** one ACL fetch (`Accept: application/hujson`) → write
 `policy.live.hujson` and **derive** `policy.live.json` from the same bytes
 (same policy version). Diff stays on canonical JSON.
 
-**Haven flags:** tag destinations; legacy `*`, `*:`, `*:port`; grant `tcp:*`
-(protocol-aware — `udp:N` is not reported as `tcp:N`). Pure IP / host-alias
-acl dsts → canonical JSON diff only. Non-object grants → exit 3.
+## Write path (this PR — #135, hold until R1)
 
-**Plan check on this PR:** base is #134’s branch, not `main`. Per platform#56,
-a red or empty plan against main-only stacks is expected; not a merge signal.
+| Script | Runs where | Credential |
+|---|---|---|
+| `mint-apply-token` | Samuel's workstation | YubiKey decrypt of write secret |
+| `apply-guarded` | prod-forge-gateway | One-hour token + optional plan signature |
+| `sign-plan` | Samuel's workstation | FIDO2 ed25519-sk |
+| `check-sops-yubikey-only` | CI (`static`) | None (public `.sops.yaml` + ciphertext headers) |
+| `drift-check` | gateway timer | Read-only OAuth (wraps #137 export-live + diff-policy) |
 
-Reviews of this PR are **Rig** reviews (not Samuel), unless Samuel writes them.
+Rules: no live `tofu plan`/`apply` from a cloud agent; no secret values in
+git/issues/PRs/logs; write OAuth **client secret** never on the gateway.
+
+**Plan check:** this PR edits `plan.yml`, so per platform#56 its own `plan`
+job is expected to fail until that change is on `main` — not a merge signal.

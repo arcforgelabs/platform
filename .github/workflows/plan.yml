@@ -75,6 +75,9 @@ jobs:
       - name: Format
         run: tofu fmt -check -recursive -diff tofu/
 
+      - name: Tailscale write-credential SOPS recipients are YubiKey-only
+        run: bash scripts/tailscale/check-sops-yubikey-only
+
       - name: Validate each stack
         run: |
           for stack in $PLAN_STACKS $PLAN_STACKS_MAIN; do
