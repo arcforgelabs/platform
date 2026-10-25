@@ -16,9 +16,10 @@ sources:
     # REPLACE with this relay's Tailscale IPv4 (or [v6]):port — never 0.0.0.0.
     # Example: "100.64.0.50:8088"
     address: "${ARCFORGE_R1_RELAY_TAILNET_ADDR}"
-    # Replace before provision — never commit a live token.
+    # From EnvironmentFile /etc/arcforge/r1/vector.env (0640 root:vector).
+    # Never commit a live token; never inline secrets in this YAML.
     valid_tokens:
-      - REPLACE_HEC_TOKEN
+      - "${ARCFORGE_R1_HEC_TOKEN}"
 
 transforms:
   r1_audit_parse:

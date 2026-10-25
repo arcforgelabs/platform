@@ -1,0 +1,13 @@
+# Unprovisioned — every 10 minutes (pairs with 2h absence alert).
+[Unit]
+Description=Arc Forge R1 stream liveness timer
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=10min
+AccuracySec=1m
+Persistent=true
+Unit=r1-stream-liveness.service
+
+[Install]
+WantedBy=timers.target

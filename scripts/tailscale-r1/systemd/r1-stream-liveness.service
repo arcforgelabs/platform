@@ -1,0 +1,31 @@
+# Unprovisioned — stream liveness based on Vector unit + dump mtime (+ optional metrics).
+[Unit]
+Description=Arc Forge R1 stream liveness heartbeat
+After=network-online.target vector-r1.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=arcforge-r1
+Group=arcforge-r1
+Environment=ARCFORGE_R1_HEARTBEAT_PUSH_OK=1
+Environment=ARCFORGE_R1_STREAM_DUMP=/var/lib/arcforge/r1/stream-events
+Environment=ARCFORGE_R1_VECTOR_UNIT=vector-r1
+# Optional: Environment=ARCFORGE_R1_VECTOR_METRICS_URL=http://127.0.0.1:8686/metrics
+EnvironmentFile=-/etc/arcforge/r1/stream-liveness.env
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+UMask=0077
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/arcforge/r1
+ReadOnlyPaths=/etc/arcforge /usr/local/lib/arcforge /var/lib/arcforge/r1/stream-events
+ExecStart=/usr/local/lib/arcforge/tailscale-r1/stream-liveness-heartbeat \
+  --token-file /etc/arcforge/secrets/grafana/loki-write.env \
+  --dump /var/lib/arcforge/r1/stream-events
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

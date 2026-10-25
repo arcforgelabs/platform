@@ -1,0 +1,13 @@
+# Unprovisioned — every 5 minutes.
+[Unit]
+Description=Timer for Arc Forge R1 relay heartbeat (Tailworm)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=30s
+Persistent=true
+Unit=r1-relay-heartbeat.service
+
+[Install]
+WantedBy=timers.target

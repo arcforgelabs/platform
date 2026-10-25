@@ -15,6 +15,16 @@ Environment=ARCFORGE_R1_HEARTBEAT_PUSH_OK=1
 # --stream-dump is the directory of Vector's date-templated NDJSON files.
 # Trust anchor is a separate root-owned allowed_signers — never under the
 # synced receipts tree. Without receipts, every legitimate ACL apply alerts.
+# Hardening (Ark 10): no new privileges; strict FS; empty caps; AF limit.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+UMask=0077
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/arcforge/r1
+ReadOnlyPaths=/etc/arcforge /usr/local/lib/arcforge
 ExecStart=/usr/local/lib/arcforge/tailscale-r1/run-audit-poll \
   --creds /etc/arcforge/secrets/tailscale/relay-audit-read.env \
   --token-file /etc/arcforge/secrets/grafana/loki-write.env \

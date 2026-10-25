@@ -1,6 +1,12 @@
 # Unprovisioned — example unit so Vector starts only after Tailscale has an
 # address to bind the HEC listener (ARCFORGE_R1_RELAY_TAILNET_ADDR).
 # Point ExecStart at the installed Vector binary + r1-stream-dump.yaml.
+#
+# EnvironmentFile /etc/arcforge/r1/vector.env must be mode 0640 root:vector and
+# set ARCFORGE_R1_RELAY_TAILNET_ADDR plus ARCFORGE_R1_HEC_TOKEN (never inline
+# in the YAML). Dump dir /var/lib/arcforge/r1/stream-events is group=vector
+# with setgid (2770) so Vector can append dated NDJSON; receipts dir is NOT
+# writable by vector (see README / docs).
 [Unit]
 Description=Arc Forge R1 Vector (Tailscale HEC → dated stream dump)
 After=network-online.target tailscaled.service
@@ -12,7 +18,16 @@ Type=simple
 User=vector
 Group=vector
 EnvironmentFile=-/etc/arcforge/r1/vector.env
-# vector.env must set ARCFORGE_R1_RELAY_TAILNET_ADDR=100.x.y.z:8088 (not 0.0.0.0).
+# Hardening (Ark 10).
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+UMask=0077
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/arcforge/r1/stream-events /var/lib/vector
+ReadOnlyPaths=/etc/vector /etc/arcforge/r1
 ExecStart=/usr/bin/vector --config /etc/vector/r1-stream-dump.yaml
 Restart=on-failure
 RestartSec=5

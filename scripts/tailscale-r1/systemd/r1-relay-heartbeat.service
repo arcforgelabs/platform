@@ -1,0 +1,28 @@
+# Unprovisioned — relay node heartbeat (Tailworm: RunSSH + version pin).
+[Unit]
+Description=Arc Forge R1 relay heartbeat (RunSSH + Tailscale version)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=arcforge-r1
+Group=arcforge-r1
+Environment=ARCFORGE_R1_HEARTBEAT_PUSH_OK=1
+# ARCFORGE_R1_TAILSCALE_VERSION_PIN must match apt-held package (Samuel sets pin).
+EnvironmentFile=-/etc/arcforge/r1/relay-heartbeat.env
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+UMask=0077
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/arcforge/r1
+ReadOnlyPaths=/etc/arcforge /usr/local/lib/arcforge
+ExecStart=/usr/local/lib/arcforge/tailscale-r1/relay-heartbeat \
+  --token-file /etc/arcforge/secrets/grafana/loki-write.env
+Nice=10
+
+[Install]
+WantedBy=multi-user.target
