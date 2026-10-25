@@ -76,10 +76,10 @@ def serve_summary(cfg) -> dict:
 
 def main() -> int:
     if shutil.which("tailscale") is None:
-        print(json.dumps({"host": socket.getfqdn(), "error": "tailscale CLI not found"}))
+        print(json.dumps({"host": socket.gethostname(), "error": "tailscale CLI not found"}))
         return 2
 
-    report: dict = {"host": socket.getfqdn(), "findings": [], "unknown": []}
+    report: dict = {"host": socket.gethostname(), "findings": [], "unknown": []}
 
     code, out = run(["version"])
     report["tailscale_version"] = out.splitlines()[0].strip() if code == 0 and out else None
@@ -116,6 +116,9 @@ def main() -> int:
         report["tailnet_lock"] = bool(lock.get("Enabled"))
 
     self_node = status.get("Self") or {}
+    # getfqdn() can return "localhost" on a host with no FQDN in /etc/hosts;
+    # the tailnet name is the one that matches the peer list.
+    report["host"] = (self_node.get("DNSName") or "").rstrip(".") or socket.gethostname()
     report["self_advertises_ssh"] = bool(self_node.get("sshHostKeys"))
     if report["self_advertises_ssh"] and not report.get("run_ssh"):
         report["findings"].append("this host advertises a Tailscale SSH host key")

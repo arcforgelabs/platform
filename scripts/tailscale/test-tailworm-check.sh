@@ -57,6 +57,7 @@ FAKE_PEER_SSH=1 host; check "host key value not printed" 1 $? '"ssh_host_key_cou
 if grep -q AAAAFAKE "$WORK/out"; then echo "FAIL host key leaked"; fail=$((fail + 1)); else echo "PASS host key not in output"; pass=$((pass + 1)); fi
 FAKE_FUNNEL=1 host; check "funnel on" 1 $? 'Funnel is on'
 host; check "tailnet lock read" 0 $? '"tailnet_lock": false'
+host; check "host named by tailnet name" 0 $? '"host": "prod-forge-gateway.tail.ts.net"'
 FAKE_DOWN=1 host; check "tailscaled down" 2 $? 'tailscale status failed'
 PATH="/usr/bin:/bin" python3 -I "$HERE/tailworm_host_check.py" >"$WORK/out" 2>&1
 check "no tailscale CLI" 2 $? 'tailscale CLI not found'
