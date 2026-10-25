@@ -2536,10 +2536,8 @@ ok "Ark 9: Loki isolation Option A documented (no provision)"
 
 # r16 #2: admin-src containment one-way — /10 must not pass as admin
 ADMIN=100.70.0.9
-for bad_src in \
-  '100.64.0.0/10' \
-  ; do
-  python3 - "$tmp/policy.json" "$tmp/pol-admin-broad.json" "$bad_src" <<'PY'
+bad_src="100.64.0.0/10"
+python3 - "$tmp/policy.json" "$tmp/pol-admin-broad.json" "$bad_src" <<'PY'
 import json,sys,copy
 pol=json.load(open(sys.argv[1])); p=copy.deepcopy(pol)
 src=sys.argv[3]
@@ -2549,12 +2547,11 @@ p["grants"]=list(p.get("grants") or [])+[
 ]
 json.dump(p, open(sys.argv[2],"w"))
 PY
-  set +e
-  out=$(relay_policy --admin-src "$ADMIN" --fixture "$tmp/pol-admin-broad.json" 2>&1)
-  ec=$?
-  set -e
-  [[ "$ec" -ne 0 ]] || fail "admin /10 src $bad_src must be denied: $out"
-done
+set +e
+out=$(relay_policy --admin-src "$ADMIN" --fixture "$tmp/pol-admin-broad.json" 2>&1)
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "admin /10 src $bad_src must be denied: $out"
 # hosts alias set to /10
 python3 - "$tmp/policy.json" "$tmp/pol-admin-alias.json" <<'PY'
 import json,sys,copy
