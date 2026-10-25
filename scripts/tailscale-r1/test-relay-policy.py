@@ -113,11 +113,29 @@ def _is_port_spec(spec: str) -> bool:
     return True
 
 
+def _norm_addr_key(text: str) -> str | None:
+    """Canonical string for an address/CIDR (compressed IPv6 etc.), or None."""
+    got = as_network(text)
+    if got is None:
+        return None
+    if isinstance(got, list):
+        if len(got) != 1 or isinstance(got[0], tuple):
+            return None
+        got = got[0]
+    if isinstance(got, tuple):
+        return repr(got)
+    return str(got)
+
+
 def dst_hostpart(dst: str) -> str:
     """Strip ``:port`` / ``:ports`` / ``:*`` from a destination, leaving host/CIDR.
 
     Handles v4 CIDR port lists/ranges, unbracketed v6 CIDR with the same,
     ``[v6]:port``, and host/alias forms.
+
+    Never strip a trailing digit group from a bare IPv6 address: if the whole
+    string parses as an address/CIDR, return it unchanged. Only strip a port
+    suffix when the left side is a valid address/CIDR or a colon-free hostname.
     """
     raw = dst.strip()
     if raw.startswith("ipset:"):
@@ -126,26 +144,31 @@ def dst_hostpart(dst: str) -> str:
         # [v6addr]:ports → host inside brackets
         return raw[1 : raw.index("]")]
     if raw.startswith("tag:") or raw.startswith("autogroup:"):
-        # tag:foo:22 is uncommon; leave intact for tag matching
         if raw.count(":") >= 2:
             left, right = raw.rsplit(":", 1)
             if _is_port_spec(right):
                 return left
         return raw
-    # alias:* / host:* / cidr:* / anything:*
+    # Whole string is already an address/CIDR (incl. bare IPv6 ending in digits).
+    if as_network(raw) is not None:
+        return raw
     if raw.endswith(":*"):
-        return raw[:-2]
+        candidate = raw[:-2]
+        if as_network(candidate) is not None:
+            return candidate
+        if candidate and ":" not in candidate and " " not in candidate:
+            return candidate
+        return raw
     if ":" not in raw:
         return raw
-    # v4 CIDR/host/alias with one colon, or v6 with many — strip trailing port spec
     left, right = raw.rsplit(":", 1)
-    if _is_port_spec(right):
-        # Prefer stripping when left is a network OR a simple alias/hostname
-        if as_network(left) is not None:
-            return left
-        if left and "/" not in left and " " not in left:
-            # alias / hostname / single v4 — not a bare port-looking left
-            return left
+    if not _is_port_spec(right):
+        return raw
+    # Strip only when left is address/CIDR, or a colon-free hostname/alias.
+    if as_network(left) is not None:
+        return left
+    if left and ":" not in left and " " not in left:
+        return left
     return raw
 
 
@@ -167,7 +190,13 @@ def dst_hits_relay(dst: str, names: set[str], nets: list, policy: dict) -> bool:
                 return True
         return False
     hostpart = dst_hostpart(raw)
+    # Normalise addresses before name/set compares (compressed vs expanded v6).
+    host_key = _norm_addr_key(hostpart)
+    name_keys = {_norm_addr_key(n) for n in names}
+    name_keys.discard(None)
     if hostpart in names or raw in names:
+        return True
+    if host_key is not None and host_key in name_keys:
         return True
     # hosts alias used as dst (including alias:*)
     if hostpart in hosts and addr_in_nets(hosts[hostpart], nets):
@@ -176,6 +205,9 @@ def dst_hits_relay(dst: str, names: set[str], nets: list, policy: dict) -> bool:
         return True
     for n in names:
         if raw == n or raw.startswith(str(n) + ":"):
+            return True
+        nk = _norm_addr_key(str(n))
+        if nk and host_key and raw.startswith(nk + ":"):
             return True
     # CIDR, single IP, or IP-range destination (a.b.c.d-a.b.c.e)
     if addr_in_nets(hostpart, nets):

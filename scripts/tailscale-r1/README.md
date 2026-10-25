@@ -21,11 +21,15 @@ Design docs: [`docs/tailscale-r1-detection-relay.md`](../../docs/tailscale-r1-de
 **Loki pin:** committed `loki_config` host + port `443` + path `/loki/api/v1/push`
 (`logs-prod-us-central1.grafana.net`). Value is **unverified until checked live**.
 
-**Stream dump:** Vector sole writer — date-templated
-`/var/lib/arcforge/r1/stream-events/%Y-%m-%d.json`. Poll `--stream-dump` is that
-directory; reads every file overlapping the window; prunes past retention
-(`ARCFORGE_R1_STREAM_RETENTION_DAYS`, default 7). Incomplete final NDJSON lines
-ignored. Reconcile/scanner crashes exit 2; exit 1 with no gap lines is fail-closed.
+**Stream dump:** Vector sole writer — date-templated UTC
+`/var/lib/arcforge/r1/stream-events/%Y-%m-%d.json` (`timezone: UTC`). Poll
+`--stream-dump` is that directory; reads day-before(window start)→today UTC so
+late midnight delivery cannot false-gap. Quiet days (dir exists, no dated file)
+are an empty stream — not `dump_missing`. Retention
+(`ARCFORGE_R1_STREAM_RETENTION_DAYS`, default 7) must be an integer ≥ 2,
+validated before any state change; prune by UTC date. Incomplete final NDJSON
+lines ignored. Reconcile/scanner crashes exit 2; exit 1 with no/whitespace/
+non-JSON gap lines is fail-closed.
 
 **Pull path receipts:** `run-audit-poll --receipts-dir` plus a separate
 root-owned `--allowed-signers` (uid 0, no group/other write on file **or

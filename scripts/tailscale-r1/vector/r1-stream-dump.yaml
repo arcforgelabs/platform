@@ -34,8 +34,11 @@ sinks:
   r1_stream_dump:
     type: file
     inputs: [r1_audit_parse]
-    # Date-templated NDJSON — one file per UTC day. Poll reads every file
-    # overlapping its window (cross-midnight safe). Never copytruncate.
+    # Date-templated NDJSON — one file per UTC day. Poll reads day-before
+    # window start through today (UTC) so late midnight delivery cannot gap.
+    # Never copytruncate.
     path: /var/lib/arcforge/r1/stream-events/%Y-%m-%d.json
+    # Pin UTC so %Y-%m-%d matches poll's UTC day window (not host local).
+    timezone: UTC
     encoding:
       codec: json

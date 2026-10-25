@@ -4,7 +4,8 @@
 # Every 5–15m (see systemd/r1-audit-poll.timer):
 #   0. Vector (sole dump writer) appends NDJSON under --stream-dump:
 #      either a directory of date-templated files (YYYY-MM-DD.json) or one file
-#      (offline drill). Poll reads every dated file overlapping the window.
+#      (offline drill). Poll reads day-before(window start)→today UTC. Quiet
+#      days (dir exists, no dated file) are an empty stream — not dump_missing.
 #   1. Poll config audit API (logs:configuration:read); lag margin + overlap
 #   2. POST audit_poll_heartbeat; advance saved position only after pushes OK
 #   3. Reconcile vs stream dump(s); push every NEW gap line (deduped).
@@ -74,7 +75,23 @@ RECONCILE_FAIL="$STATE_DIR/reconcile-failed-alert.jsonl"
 SCAN_FAIL="$STATE_DIR/scan-failed-alert.jsonl"
 DEDUPED="$STATE_DIR/alerted-keys.txt"
 export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
-RETENTION_DAYS="${ARCFORGE_R1_STREAM_RETENTION_DAYS:-7}"
+# Default 7 only when unset — empty string must fail validation (not silently
+# become 7 via ${VAR:-7}).
+if [[ -n "${ARCFORGE_R1_STREAM_RETENTION_DAYS+x}" ]]; then
+  RETENTION_DAYS="${ARCFORGE_R1_STREAM_RETENTION_DAYS}"
+else
+  RETENTION_DAYS="7"
+fi
+# Validate retention before any state change. 0/-1 can delete live dumps;
+# non-integers (e.g. 7d) used to crash after last-polled advanced.
+case "$RETENTION_DAYS" in
+  ''|*[!0-9]*)
+    die "ARCFORGE_R1_STREAM_RETENTION_DAYS must be an integer ≥ 2 (got ${RETENTION_DAYS:-<empty>})"
+    ;;
+esac
+if [[ "$RETENTION_DAYS" -lt 2 ]]; then
+  die "ARCFORGE_R1_STREAM_RETENTION_DAYS must be an integer ≥ 2 (got ${RETENTION_DAYS})"
+fi
 # Offline suite runs as non-root; relax is drill-only (scanner refuses otherwise).
 if [[ "$DRILL" == "1" ]]; then
   export ARCFORGE_R1_DRILL=1
@@ -184,6 +201,13 @@ fi
 if [[ ! -f "$STREAM_DUMP" && ! -d "$STREAM_DUMP" ]]; then
   die "stream dump must be a file or directory: $STREAM_DUMP"
 fi
+if [[ -d "$STREAM_DUMP" && ! -r "$STREAM_DUMP" ]]; then
+  echo "run-audit-poll: ERROR stream dump directory unreadable" >&2
+  write_alert_argv "arcforge.tailscale.stream_dump_missing/v1" "$STREAM_DUMP" "$DUMP_ALERT" \
+    "directory unreadable"
+  push_json_lines "run-audit-poll-dump-missing" "arcforge_tailscale_stream_dump_missing" "$DUMP_ALERT" || true
+  die "stream dump directory unreadable"
+fi
 
 # Compute window via argv (no interpolating state into Python source).
 WINDOW_OUT="$STATE_DIR/window.env"
@@ -242,23 +266,27 @@ if [[ "$win_ec" -eq 2 || "${CORRUPT:-0}" == "1" ]]; then
   push_json_lines "run-audit-poll-state" "arcforge_tailscale_poll_state_corrupt" "$STATE_ALERT" || true
 fi
 
-# Resolve dated dump files overlapping START..END (or a single drill file).
+# Resolve dated dump files: day before window start through today (UTC).
+# Vector only creates a day's file when an event arrives; a quiet day is an
+# empty stream (not dump_missing). dump_missing stays for missing/unreadable dir.
 STREAM_LIST="$STATE_DIR/stream-files.list"
 python3 - "$STREAM_DUMP" "$START" "$END" "$STREAM_LIST" <<'PY'
 import sys
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 dump, start_s, end_s, out_path = sys.argv[1:5]
 p = Path(dump)
 start = datetime.fromisoformat(start_s.replace("Z", "+00:00"))
-end = datetime.fromisoformat(end_s.replace("Z", "+00:00"))
+# end_s kept for argv stability; read window is day-before(start)→today UTC.
+_ = end_s
 paths: list[Path] = []
 if p.is_file():
     paths = [p]
 elif p.is_dir():
-    d0 = start.date()
-    d1 = end.date()
+    today = datetime.now(timezone.utc).date()
+    d0 = start.date() - timedelta(days=1)
+    d1 = today
     d = d0
     while d <= d1:
         cand = p / f"{d.isoformat()}.json"
@@ -274,11 +302,19 @@ print(f"run-audit-poll: {len(paths)} stream dump file(s) for window", file=sys.s
 PY
 mapfile -t STREAM_FILES <"$STREAM_LIST"
 if [[ "${#STREAM_FILES[@]}" -eq 0 ]]; then
-  echo "run-audit-poll: ERROR no stream dump files overlapping window $START..$END" >&2
-  write_alert_argv "arcforge.tailscale.stream_dump_missing/v1" "$STREAM_DUMP" "$DUMP_ALERT" \
-    "no dated files for window"
-  push_json_lines "run-audit-poll-dump-missing" "arcforge_tailscale_stream_dump_missing" "$DUMP_ALERT" || true
-  die "stream dump missing for window"
+  if [[ -d "$STREAM_DUMP" ]]; then
+    # Quiet days: directory exists, no dated file yet → empty stream.
+    EMPTY_STREAM="$STATE_DIR/empty-stream.json"
+    : >"$EMPTY_STREAM"
+    STREAM_FILES=("$EMPTY_STREAM")
+    echo "run-audit-poll: 0 dated dump files — treating as empty stream" >&2
+  else
+    echo "run-audit-poll: ERROR no stream dump files overlapping window $START..$END" >&2
+    write_alert_argv "arcforge.tailscale.stream_dump_missing/v1" "$STREAM_DUMP" "$DUMP_ALERT" \
+      "no dated files for window"
+    push_json_lines "run-audit-poll-dump-missing" "arcforge_tailscale_stream_dump_missing" "$DUMP_ALERT" || true
+    die "stream dump missing for window"
+  fi
 fi
 
 poll_args=(--creds "$CREDS" --out "$PULL_OUT" --start "$START" --end "$END" --heartbeat-json "$HB_JSON")
@@ -335,7 +371,35 @@ reconcile_hard_fail() {
   rm -f "$DEDUPED.pending"
 }
 if [[ "$rec_ec" -eq 1 ]]; then
-  if [[ -s "$GAP_LINES.raw" ]]; then
+  # Exit 1 must carry ≥1 valid JSON gap line. Whitespace-only or non-JSON
+  # stdout used to advance (or crash dedupe) with no reconcile_failed alert.
+  set +e
+  python3 - "$GAP_LINES.raw" <<'PY'
+import json, sys
+path = sys.argv[1]
+try:
+    raw = open(path, encoding="utf-8").read()
+except OSError:
+    raise SystemExit(2)
+if not raw.strip():
+    raise SystemExit(2)
+n = 0
+for i, line in enumerate(raw.splitlines(), 1):
+    line = line.strip()
+    if not line:
+        continue
+    try:
+        obj = json.loads(line)
+    except json.JSONDecodeError:
+        raise SystemExit(3)
+    if not isinstance(obj, dict):
+        raise SystemExit(3)
+    n += 1
+raise SystemExit(0 if n else 2)
+PY
+  gap_valid_ec=$?
+  set -e
+  if [[ "$gap_valid_ec" -eq 0 ]]; then
     dedupe_lines "$DEDUPED" "missing" "$GAP_LINES.raw" >"$GAP_LINES"
     if [[ -s "$GAP_LINES" ]]; then
       if push_json_lines "run-audit-poll-gap" "arcforge_tailscale_stream_vs_pull" "$GAP_LINES"; then
@@ -349,8 +413,11 @@ if [[ "$rec_ec" -eq 1 ]]; then
       rm -f "$DEDUPED.pending"
     fi
   else
-    # Exit 1 with no gap lines → crash/misuse treated as gap; fail closed.
-    detail="reconcile exit 1 with no gap lines"
+    if [[ "$gap_valid_ec" -eq 3 ]]; then
+      detail="reconcile exit 1 with non-JSON stdout"
+    else
+      detail="reconcile exit 1 with no gap lines"
+    fi
     if [[ -s "$STATE_DIR/reconcile.err" ]]; then
       detail="$detail: $(head -c 400 "$STATE_DIR/reconcile.err" | tr '\n' ' ')"
     fi
@@ -440,15 +507,15 @@ if [[ "$scan_ec" -ne 0 && "$scan_ec" -ne 1 ]]; then
 fi
 if [[ "${ARCFORGE_R1_HEARTBEAT_PUSH_OK:-}" != "1" || "$PUSH_OK" -eq 1 ]]; then
   printf '%s\n' "$END" >"$STATE"
-  # Prune dated dump files past retention (directory mode only).
+  # Prune dated dump files past retention (directory mode only; UTC date).
   if [[ -d "$STREAM_DUMP" ]]; then
     python3 - "$STREAM_DUMP" "$RETENTION_DAYS" <<'PY'
 import sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 dump_dir = Path(sys.argv[1])
 keep_days = int(sys.argv[2])
-cutoff = date.today() - timedelta(days=keep_days)
+cutoff = datetime.now(timezone.utc).date() - timedelta(days=keep_days)
 for p in sorted(dump_dir.glob("????-??-??.json")):
     try:
         d = date.fromisoformat(p.stem)

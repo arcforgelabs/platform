@@ -201,7 +201,8 @@ def main() -> None:
     raise SystemExit(0)
 
 
-if __name__ == "__main__":
+def _entrypoint() -> None:
+    """Real ``__main__`` wrapper — tests call this (not a copied try/except)."""
     try:
         main()
     except SystemExit:
@@ -213,3 +214,7 @@ if __name__ == "__main__":
             file=sys.stderr,
         )
         raise SystemExit(2)
+
+
+if __name__ == "__main__":
+    _entrypoint()

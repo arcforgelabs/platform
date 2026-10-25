@@ -739,6 +739,8 @@ grep -q 'type: splunk_hec' "$HERE/vector/r1-stream-dump.yaml" \
   || fail "vector missing splunk_hec source for Tailscale stream"
 grep -q '%Y-%m-%d' "$HERE/vector/r1-stream-dump.yaml" \
   || fail "vector sink must use date-templated path"
+grep -qE '^[[:space:]]*timezone:[[:space:]]*UTC[[:space:]]*$' "$HERE/vector/r1-stream-dump.yaml" \
+  || fail "vector sink must pin timezone: UTC"
 grep -q 'stream-events/' "$HERE/vector/r1-stream-dump.yaml" \
   || fail "vector sink must write under stream-events/"
 ! grep -q 'stream-events.jsonl' "$HERE/vector/r1-stream-dump.yaml" \
@@ -1460,10 +1462,10 @@ ok "unbracketed v6 CIDR:* ACL destination denied"
 
 # --- Rig round 12 ---
 
-# Reconcile crash → exit 2 (not silent gap); invalid UTF-8 → exit 2
+# Reconcile crash → exit 2 via real _entrypoint (not a copied try/except)
 set +e
 python3 - "$HERE/reconcile-stream-vs-pull.py" "$tmp/pull.json" <<'PY'
-import importlib.util, sys, traceback
+import importlib.util, sys
 spec = importlib.util.spec_from_file_location("rec", sys.argv[1])
 rec = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rec)
@@ -1471,15 +1473,8 @@ def boom(path):
     raise RuntimeError("boom")
 rec.load_logs = boom
 sys.argv = ["reconcile", "--pull", sys.argv[2], "--stream", sys.argv[2]]
-try:
-    rec.main()
-except SystemExit as e:
-    raise SystemExit(f"unexpected SystemExit {e.code} before wrapper") from e
-except Exception:
-    # Same contract as ``if __name__ == "__main__"`` wrapper: crash → 2
-    traceback.print_exc(file=sys.stderr)
-    raise SystemExit(2)
-raise SystemExit("expected crash")
+rec._entrypoint()
+raise SystemExit("expected crash via _entrypoint")
 PY
 ec=$?
 set -e
@@ -1514,75 +1509,65 @@ set -e
 [[ "$ec" -eq 0 ]] || fail "incomplete final NDJSON line must be ignored: $(cat "$tmp/mid.err")"
 ok "incomplete final NDJSON line ignored (Vector mid-write)"
 
-# Exit 1 with no gap lines through run-audit-poll → fail closed (old crash-as-gap).
+# Exit 1 with no gap lines → fail closed. Temp shim tree (no in-place rewrite).
 mkdir -p "$tmp/r1state-e1"
 cp "$tmp/pull.json" "$tmp/stream-e1.json"
-cp "$HERE/reconcile-stream-vs-pull.py" "$tmp/reconcile.bak.py"
-cat >"$HERE/reconcile-stream-vs-pull.py" <<'PY'
+rm -rf "$tmp/r1-shim"
+mkdir -p "$tmp/r1-shim"
+for f in "$HERE"/*; do
+  bn=$(basename "$f")
+  [[ "$bn" == "__pycache__" ]] && continue
+  ln -s "$f" "$tmp/r1-shim/$bn"
+done
+rm -f "$tmp/r1-shim/reconcile-stream-vs-pull.py"
+cat >"$tmp/r1-shim/reconcile-stream-vs-pull.py" <<'PY'
 #!/usr/bin/env python3
 import sys
 print("reconcile-stream-vs-pull: fake crash-as-gap", file=sys.stderr)
 raise SystemExit(1)
 PY
-chmod +x "$HERE/reconcile-stream-vs-pull.py"
+chmod +x "$tmp/r1-shim/reconcile-stream-vs-pull.py"
 rm -f "$tmp/r1state-e1/last-polled.txt"
 set +e
 ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 ARCFORGE_R1_POLL_LAG_SECS=0 ARCFORGE_R1_POLL_OVERLAP_SECS=0 \
-  "$HERE/run-audit-poll" --creds "$tmp/audit-creds.env" --token-file "$tmp/tok.env" \
+  "$tmp/r1-shim/run-audit-poll" --creds "$tmp/audit-creds.env" --token-file "$tmp/tok.env" \
   --stream-dump "$tmp/stream-e1.json" --state-dir "$tmp/r1state-e1" --drill \
   2>"$tmp/e1.err"
 ec=$?
 set -e
-# Always restore before any fail() so a broken suite cannot leave the tree dirty.
-mv -f "$tmp/reconcile.bak.py" "$HERE/reconcile-stream-vs-pull.py"
-[[ "$ec" -ne 0 ]] || fail "exit-1-no-gaps must fail closed"
+[[ "$ec" -ne 0 ]] || fail "exit-1-no-gaps must fail closed: $(cat "$tmp/e1.err")"
 [[ ! -f "$tmp/r1state-e1/last-polled.txt" ]] || fail "state must not advance on exit-1-no-gaps"
 [[ -s "$tmp/r1state-e1/reconcile-failed-alert.jsonl" ]] \
   || fail "reconcile-failed must fire on exit-1-no-gaps"
 ok "poll fail-closed on reconcile exit 1 with no gap lines"
 
-# Dated dump dir: window crossing midnight reads both days
-mkdir -p "$tmp/stream-dir"
-python3 - "$tmp/pull.json" "$tmp/stream-dir" <<'PY'
-import json,sys
-from datetime import date, timedelta
+# Dated dump dir: day-before(window start)→today UTC. Hour-independent: event
+# only in today's file; yesterday quiet; large overlap makes START yesterday.
+mkdir -p "$tmp/stream-dir" "$tmp/r1state-midnight"
+python3 - "$tmp/pull.json" "$tmp/stream-dir" "$tmp/r1state-midnight" <<'PY'
+import json, sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-pull=json.load(open(sys.argv[1]))
-logs=pull["logs"] if isinstance(pull, dict) else pull
-d=Path(sys.argv[2])
-today=date.today()
-yesterday=today - timedelta(days=1)
-# Put the pull event in yesterday; decoy in today — window with overlap hits both
-(d / f"{yesterday.isoformat()}.json").write_text(
+
+pull = json.load(open(sys.argv[1]))
+logs = pull["logs"] if isinstance(pull, dict) else pull
+d = Path(sys.argv[2])
+state = Path(sys.argv[3])
+state.mkdir(parents=True, exist_ok=True)
+today = datetime.now(timezone.utc).date()
+(d / f"{today.isoformat()}.json").write_text(
     "".join(json.dumps(ev, separators=(",", ":")) + "\n" for ev in logs),
     encoding="utf-8",
 )
-(d / f"{today.isoformat()}.json").write_text(
-    json.dumps({"action":"CREATE","eventTime":"2099-01-01T00:00:00Z","type":"CONFIG",
-                "eventGroupID":"g-today","target":{"type":"TAILNET","name":"x","property":"DNS"}},
-               separators=(",", ":")) + "\n",
+(d / f"{(today - timedelta(days=30)).isoformat()}.json").write_text(
+    "{}\n", encoding="utf-8"
+)
+# Recent last-polled; ARCFORGE_R1_POLL_OVERLAP_SECS=90000 → START on yesterday.
+(state / "last-polled.txt").write_text(
+    datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") + "\n",
     encoding="utf-8",
 )
-# Stale file past retention — will be pruned after a successful advance
-stale = today - timedelta(days=30)
-(d / f"{stale.isoformat()}.json").write_text("{}\n", encoding="utf-8")
-print(yesterday.isoformat(), today.isoformat(), stale.isoformat())
 PY
-# Force a wide window by writing last-polled so START falls on yesterday.
-python3 - "$tmp/r1state-midnight" <<'PY'
-import sys
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
-p = Path(sys.argv[1])
-p.mkdir(parents=True, exist_ok=True)
-prev = datetime.now(timezone.utc).replace(
-    hour=1, minute=0, second=0, microsecond=0
-) - timedelta(days=1)
-(p / "last-polled.txt").write_text(
-    prev.strftime("%Y-%m-%dT%H:%M:%SZ") + "\n", encoding="utf-8"
-)
-PY
-# Widen overlap so START is clearly on yesterday
 set +e
 ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 ARCFORGE_R1_POLL_LAG_SECS=0 \
   ARCFORGE_R1_POLL_OVERLAP_SECS=90000 ARCFORGE_R1_STREAM_RETENTION_DAYS=7 \
@@ -1591,16 +1576,13 @@ ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 ARCFORGE_R1_POLL_LAG_SECS=0 \
   2>"$tmp/midnight.err"
 ec=$?
 set -e
-grep -q '2 stream dump file' "$tmp/midnight.err" \
-  || grep -qE '[2-9] stream dump file' "$tmp/midnight.err" \
-  || fail "want ≥2 dump files for cross-midnight window: $(cat "$tmp/midnight.err")"
+grep -qE '[1-9] stream dump file' "$tmp/midnight.err" \
+  || fail "want ≥1 dump file via day-before→today: $(cat "$tmp/midnight.err")"
 [[ -f "$tmp/r1state-midnight/last-polled.txt" ]] \
   || fail "cross-midnight poll should advance: $(cat "$tmp/midnight.err")"
-# Stale file pruned
 stale_left=$(find "$tmp/stream-dir" -name '????-??-??.json' | wc -l)
-# today + yesterday remain; stale gone → 2
-[[ "$stale_left" -eq 2 ]] || fail "expected prune of stale dump, left=$stale_left files"
-ok "dated dump dir: cross-midnight read + prune past retention"
+[[ "$stale_left" -eq 1 ]] || fail "expected prune of stale dump, left=$stale_left files"
+ok "dated dump dir: day-before→today + prune past retention"
 
 # CIDR:port list/range forms must deny (gateway→relay)
 for spec in \
@@ -1626,10 +1608,10 @@ PY
 done
 ok "CIDR:port list/range ACL destinations denied (v4+v6)"
 
-# Scanner crash → exit 2 (not alert)
+# Scanner crash → exit 2 via real _entrypoint (not a copied try/except)
 set +e
 python3 - "$HERE/scan-unmatched-audit.py" "$tmp/audit-ok.json" <<'PY'
-import importlib.util, sys, traceback
+import importlib.util, sys
 spec = importlib.util.spec_from_file_location("sua", sys.argv[1])
 sua = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sua)
@@ -1637,14 +1619,8 @@ def boom(*a, **k):
     raise RuntimeError("scanner boom")
 sua.load_events = boom
 sys.argv = ["scan", "--audit", sys.argv[2]]
-try:
-    sua.main()
-except SystemExit as e:
-    raise SystemExit(f"unexpected SystemExit {e.code} before wrapper") from e
-except Exception:
-    traceback.print_exc(file=sys.stderr)
-    raise SystemExit(2)
-raise SystemExit("expected crash")
+sua._entrypoint()
+raise SystemExit("expected crash via _entrypoint")
 PY
 ec=$?
 set -e
@@ -1660,6 +1636,213 @@ grep -q '6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87' \
 grep -q 'post-apply-drift-check' "$HERE/../../.github/workflows/r1-offline.yml" \
   || fail "CI shellcheck list missing post-apply-drift-check"
 ok "CI shellcheck pin/checksum + post-apply-drift-check"
+
+# --- Rig round 13 ---
+
+# Bare IPv6 whose last group is all digits must deny (not false port-strip)
+for addr in \
+  'fd7a:115c:a1e0::0050' \
+  'fd7a:115c:a1e0:0:0:0:0:50' \
+  '::1234'
+do
+  python3 - "$tmp/policy.json" "$tmp/pol-bare-v6.json" "$addr" <<'PY'
+import json, sys, copy
+p = copy.deepcopy(json.load(open(sys.argv[1])))
+addr = sys.argv[3]
+p["hosts"] = {
+    "prod-arc-ts-audit-relay": "100.64.0.50",
+    "prod-arc-ts-audit-relay-v6": addr,
+}
+p["acls"] = [{"action": "accept", "src": ["tag:gateway"], "dst": [addr]}]
+p["grants"] = []
+json.dump(p, open(sys.argv[2], "w"))
+PY
+  set +e
+  out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-bare-v6.json" 2>&1)
+  ec=$?
+  set -e
+  [[ "$ec" -ne 0 ]] || fail "bare IPv6 dst $addr covering relay must deny"
+  echo "$out" | grep -q 'denied:' || fail "want denied for bare IPv6 $addr"
+done
+ok "bare IPv6 last-digit-group destinations denied (no false port strip)"
+
+# Generated: every spelling of relay v4/v6 + CIDR, with/without each port form
+python3 - "$HERE/test-relay-policy.py" "$tmp/policy.json" <<'PY'
+import copy, ipaddress, json, subprocess, sys
+from pathlib import Path
+
+tool, base = sys.argv[1], sys.argv[2]
+pol = json.load(open(base))
+v4 = "100.64.0.50"
+v6 = "fd7a:115c:a1e0::32"
+# Spellings of the relay addresses / covering CIDRs
+hosts_spellings = [
+    v4,
+    str(ipaddress.ip_address(v4)),
+    f"{v4}/32",
+    "100.64.0.0/10",
+    v6,
+    str(ipaddress.ip_address(v6)),
+    "fd7a:115c:a1e0:0:0:0:0:32",
+    "FD7A:115C:A1E0::32",
+    f"{v6}/128",
+    "fd7a:115c:a1e0::/48",
+]
+port_forms = ["", ":443", ":22,443", ":1-65535", ":*"]
+# Bracketed v6 port forms (Tailscale)
+v6_bracket_ports = [f"[{v6}]:443", f"[{v6}]:22,443", f"[{v6}]:*", f"[{v6}]:1-65535"]
+
+def deny_fixture(dst: str, relay_v6: str = v6) -> Path:
+    p = copy.deepcopy(pol)
+    p["hosts"] = {
+        "prod-arc-ts-audit-relay": v4,
+        "prod-arc-ts-audit-relay-v6": relay_v6,
+    }
+    p["acls"] = [{"action": "accept", "src": ["tag:gateway"], "dst": [dst]}]
+    p["grants"] = []
+    out = Path(base).with_name("pol-gen-dst.json")
+    out.write_text(json.dumps(p), encoding="utf-8")
+    return out
+
+n = 0
+for host in hosts_spellings:
+    for pf in port_forms:
+        if pf and "/" not in host and ":" in host and not host.startswith("["):
+            # Unbracketed v6 + :port is ambiguous (hextet vs port); skip.
+            # Bracketed forms covered below.
+            if host.count(":") >= 2:
+                continue
+        dst = f"{host}{pf}"
+        fix = deny_fixture(dst)
+        r = subprocess.run(
+            [sys.executable, tool, "--fixture", str(fix)],
+            capture_output=True, text=True,
+        )
+        if r.returncode == 0:
+            raise SystemExit(f"expected deny for dst={dst!r}: {r.stderr}")
+        if "denied:" not in (r.stderr or ""):
+            raise SystemExit(f"want denied: for dst={dst!r}: {r.stderr}")
+        n += 1
+for dst in v6_bracket_ports:
+    fix = deny_fixture(dst)
+    r = subprocess.run(
+        [sys.executable, tool, "--fixture", str(fix)],
+        capture_output=True, text=True,
+    )
+    if r.returncode == 0:
+        raise SystemExit(f"expected deny for dst={dst!r}: {r.stderr}")
+    if "denied:" not in (r.stderr or ""):
+        raise SystemExit(f"want denied: for dst={dst!r}: {r.stderr}")
+    n += 1
+# Also: relay identity spelled as expanded v6 host, dst uses compressed form
+fix = deny_fixture("fd7a:115c:a1e0::32", relay_v6="fd7a:115c:a1e0:0:0:0:0:32")
+r = subprocess.run(
+    [sys.executable, tool, "--fixture", str(fix)],
+    capture_output=True, text=True,
+)
+if r.returncode == 0 or "denied:" not in (r.stderr or ""):
+    raise SystemExit(f"norm compare failed: {r.stderr}")
+n += 1
+print(f"generated {n} deny cases ok")
+PY
+ok "generated relay address/CIDR×port-form deny matrix"
+
+# Quiet day: dump dir exists, no dated file → empty stream (not dump_missing).
+# Fake API still returns a pull event → reconcile gaps (correct); must not page.
+mkdir -p "$tmp/quiet-dir" "$tmp/r1state-quiet"
+rm -f "$tmp/r1state-quiet/last-polled.txt" "$tmp/r1state-quiet/stream-dump-missing-alert.jsonl"
+set +e
+ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 ARCFORGE_R1_POLL_LAG_SECS=0 ARCFORGE_R1_POLL_OVERLAP_SECS=0 \
+  "$HERE/run-audit-poll" --creds "$tmp/audit-creds.env" --token-file "$tmp/tok.env" \
+  --stream-dump "$tmp/quiet-dir" --state-dir "$tmp/r1state-quiet" --drill \
+  2>"$tmp/quiet.err"
+ec=$?
+set -e
+grep -qi 'empty stream' "$tmp/quiet.err" \
+  || fail "quiet day should treat as empty stream: $(cat "$tmp/quiet.err")"
+grep -qi 'stream dump missing' "$tmp/quiet.err" \
+  && fail "quiet day must not page dump_missing: $(cat "$tmp/quiet.err")"
+[[ ! -s "$tmp/r1state-quiet/stream-dump-missing-alert.jsonl" ]] \
+  || fail "dump_missing alert must not fire on quiet day"
+[[ -f "$tmp/r1state-quiet/last-polled.txt" ]] \
+  || fail "quiet empty stream should advance after gap push: $(cat "$tmp/quiet.err")"
+ok "quiet day = empty stream (not dump_missing)"
+
+# Retention validated ≥2 before any state change
+mkdir -p "$tmp/ret-dir" "$tmp/r1state-ret"
+echo '{}' >"$tmp/ret-dir/2099-01-01.json"
+for bad in 0 -1 7d ''; do
+  rm -f "$tmp/r1state-ret/last-polled.txt"
+  set +e
+  ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 ARCFORGE_R1_STREAM_RETENTION_DAYS="$bad" \
+    ARCFORGE_R1_POLL_LAG_SECS=0 ARCFORGE_R1_POLL_OVERLAP_SECS=0 \
+    "$HERE/run-audit-poll" --creds "$tmp/audit-creds.env" --token-file "$tmp/tok.env" \
+    --stream-dump "$tmp/ret-dir" --state-dir "$tmp/r1state-ret" --drill \
+    2>"$tmp/ret.err"
+  ec=$?
+  set -e
+  [[ "$ec" -ne 0 ]] || fail "retention '$bad' must fail closed"
+  [[ ! -f "$tmp/r1state-ret/last-polled.txt" ]] \
+    || fail "state must not advance on bad retention '$bad'"
+  grep -qi 'RETENTION' "$tmp/ret.err" \
+    || fail "want retention error for '$bad': $(cat "$tmp/ret.err")"
+done
+ok "retention must be integer ≥2 before state change"
+
+# Whitespace-only / non-JSON reconcile stdout → reconcile_failed
+mkdir -p "$tmp/r1state-ws"
+cp "$tmp/pull.json" "$tmp/stream-ws.json"
+rm -rf "$tmp/r1-shim-ws"
+mkdir -p "$tmp/r1-shim-ws"
+for f in "$HERE"/*; do
+  bn=$(basename "$f")
+  [[ "$bn" == "__pycache__" ]] && continue
+  ln -s "$f" "$tmp/r1-shim-ws/$bn"
+done
+rm -f "$tmp/r1-shim-ws/reconcile-stream-vs-pull.py"
+cat >"$tmp/r1-shim-ws/reconcile-stream-vs-pull.py" <<'PY'
+#!/usr/bin/env python3
+import sys
+print("   \n\t  ")  # whitespace-only stdout, exit 1
+raise SystemExit(1)
+PY
+chmod +x "$tmp/r1-shim-ws/reconcile-stream-vs-pull.py"
+rm -f "$tmp/r1state-ws/last-polled.txt"
+set +e
+ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 ARCFORGE_R1_POLL_LAG_SECS=0 ARCFORGE_R1_POLL_OVERLAP_SECS=0 \
+  "$tmp/r1-shim-ws/run-audit-poll" --creds "$tmp/audit-creds.env" --token-file "$tmp/tok.env" \
+  --stream-dump "$tmp/stream-ws.json" --state-dir "$tmp/r1state-ws" --drill \
+  2>"$tmp/ws.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "whitespace stdout must fail closed"
+[[ ! -f "$tmp/r1state-ws/last-polled.txt" ]] || fail "state must not advance on whitespace stdout"
+[[ -s "$tmp/r1state-ws/reconcile-failed-alert.jsonl" ]] \
+  || fail "reconcile-failed must fire on whitespace stdout"
+ok "whitespace reconcile stdout → reconcile_failed"
+
+rm -f "$tmp/r1-shim-ws/reconcile-stream-vs-pull.py"
+cat >"$tmp/r1-shim-ws/reconcile-stream-vs-pull.py" <<'PY'
+#!/usr/bin/env python3
+import sys
+print("not-json-at-all")
+raise SystemExit(1)
+PY
+chmod +x "$tmp/r1-shim-ws/reconcile-stream-vs-pull.py"
+mkdir -p "$tmp/r1state-nj"
+rm -f "$tmp/r1state-nj/last-polled.txt"
+set +e
+ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 ARCFORGE_R1_POLL_LAG_SECS=0 ARCFORGE_R1_POLL_OVERLAP_SECS=0 \
+  "$tmp/r1-shim-ws/run-audit-poll" --creds "$tmp/audit-creds.env" --token-file "$tmp/tok.env" \
+  --stream-dump "$tmp/stream-ws.json" --state-dir "$tmp/r1state-nj" --drill \
+  2>"$tmp/nj.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "non-JSON stdout must fail closed"
+[[ ! -f "$tmp/r1state-nj/last-polled.txt" ]] || fail "state must not advance on non-JSON stdout"
+[[ -s "$tmp/r1state-nj/reconcile-failed-alert.jsonl" ]] \
+  || fail "reconcile-failed must fire on non-JSON stdout"
+ok "non-JSON reconcile stdout → reconcile_failed"
 
 kill "$FAKE_PID" 2>/dev/null || true
 FAKE_PID=
