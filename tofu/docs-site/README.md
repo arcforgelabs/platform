@@ -58,9 +58,10 @@ First apply, by Deploy record, from the gateway:
    `.github/workflows/plan.yml`. Run the role. From then on a merge applies it.
 4. `platform-tofu apply tofu/docs-site`. Read the plan: a bucket, a token, three
    secrets and a Worker; no custom domain.
-5. Run arcforgelabs/docs's R2 Pages workflow. Check
-   `https://arcforge-docs-router.<account subdomain>.workers.dev/` serves the
-   site.
+5. Run arcforgelabs/docs's R2 Pages workflow. Its summary names the number
+   of files uploaded; the bucket's object count in the Cloudflare API matches
+   it. The Worker has no workers.dev address, so the site is first seen at
+   `docs.arcforge.au`, below.
 
 Then the address, after infrastructure#442 deletes the old Help Centre's
 `docs.arcforge.au` A record: a pull request sets `serve_hostname = true`.
