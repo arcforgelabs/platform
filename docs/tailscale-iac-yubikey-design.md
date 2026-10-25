@@ -276,7 +276,7 @@ Detailed scripts land in stacked build PRs. Sequence:
 |---|---|---|---|
 | **A #134** | Design note (Ark R1–R4 + Rig review fixes) | `main` | Do not merge until Samuel + Ark clear |
 | **#137** | Read-only **export-live** + **diff-policy** (canonical home for `scripts/tailscale/` export tools) | **#134** | After #134; no write path |
-| **#135** | Write-path scripts (`mint-apply-token`, `apply-guarded`, SOPS YubiKey rule, …) | **#137** (restacked; export duplicates dropped) | **Hold / do-not-merge until R1 detection exists** |
+| **#135** | Write-path scripts (`mint-apply-token`, `apply-guarded`, SOPS YubiKey rule, …) | **`main`** (after #134/#137 squash-merge; was restacked via #137) | **Hold / do-not-merge until R1 detection exists** |
 | **#136** | Runbook / policy expectations / migration stub | **#135** | **Hold** with #135 until R1 |
 | Later | R1 Vector/HEC (not on gateway) + Grafana alerts + drift heartbeat; land reconciled `tofu/tailscale` | behind held stack | |
 | After cutover | infrastructure delete PR | Yak (recommendation) | |

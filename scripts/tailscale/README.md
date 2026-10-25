@@ -3,9 +3,10 @@
 Design: [`docs/tailscale-iac-yubikey-design.md`](../../docs/tailscale-iac-yubikey-design.md).
 Operator steps: [`docs/tailscale-iac-runbook.md`](../../docs/tailscale-iac-runbook.md).
 
-**Stack:** read-only export/diff on **#137**; write path on held **#135**;
-runbook on held **#136**. Do not merge #135/#136 until R1 detection exists.
-Reviews are **Rig** reviews unless Samuel writes them.
+**Stack:** read-only export/diff from **#137** is on **`main`**; write path on
+held **#135** (base **`main`**); runbook on held **#136** (stacked on #135).
+Do not merge #135/#136 until R1 detection exists. Reviews are **Rig** reviews
+unless Samuel writes them.
 
 ## Read-only (from #137)
 
