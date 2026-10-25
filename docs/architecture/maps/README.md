@@ -40,11 +40,12 @@ Shared modules in `shared/` are the single source for both maps. Edit them, then
 |---|---|
 | A vendor or product (name, provider, status, definition, cost, what it holds) | `shared/vendors.js`, the `window.VL_V` list. One object per product. `id` is the stable id. `n` is the name. `co` is the provider. `st` is `live`, `testing`, `planned` or `retired`. `cat` is the layer. `d` is the definition. `src` is the source key. |
 | A source for a fact | `shared/vendors.js`, the `window.VL_S` object. Each key is a short name and a two-item list: the source's name, then a link or an empty string. |
-| A system, service, function, journey, trust zone or data kind | `shared/sysgraph.js`, `window.AF_SYS`. `systems` are the five systems. `parts` are the services (`sys` says which system). `fns` are the functions (`part` says which service). `journeys` are ordered steps. `p` lists product ids from `VL_V`. `st` is the status. `only: 'current'` or `only: 'target'` limits an item to one mode. |
+| A system, service, function, journey, trust zone or data kind | `shared/sysgraph.js`, `window.AF_SYS`. `systems` are the five system nodes on the context ring. A product does not become one of those nodes; `sys` on the product says which of them it links to (`2` core, `1` touches). `parts` are the services (`sys` says which system). `fns` are the functions (`part` says which service). `journeys` are ordered steps. `p` lists product ids from `VL_V`. `st` is the status. `only: 'current'` or `only: 'target'` limits an item to one mode. |
+| Where a product is allowed to appear | `scope` on the product. `customer` means it was chosen for apps the customer runs, such as Field and Flow, and it stays off the platform rings, the trust counts and the dependency matrix. The table, the status heatmap and the Field and Flow shape still list it. Auth0 is `retired` and ruled out, so it is not an active product. |
 | An unknown or a Genuine gap on the system map | On that system, service, function, edge or journey step, set `q` to the question. Use `gap: true` and start `q` with `Genuine gap` when no options have been discussed. Do not invent options. A journey step that is not a function id yet is an object: `{ t, q }` and, when a product is known, `p`. |
 | A Target `?` slot on the vendor landscape | `vendor-landscape/src/vendor-landscape.src.html`. The `SLOT` object holds the wording. The `ZONES` target rows place it with `slot:<id>`, for example `slot:unseal`. |
 | Pop-up fact lines shared by both maps | `shared/sysfacts.js`. It fills `window.EX` from the graph. `shared/pop.js` places the pop-up and turns `Name [address]` into a link. |
-| Logos | Official files in `vendor-landscape/logos/`. `shared/logos.js` embeds them as `window.VL_LOGOS` and records `window.VL_LOGO_SRC` (where the mark came from). A tool with no official mark is named in the page's missing-logos table, not drawn with a stand-in. |
+| Logos | Official files in `vendor-landscape/logos/`. `shared/logos.js` embeds them as `window.VL_LOGOS` and records `window.VL_LOGO_SRC` (where the mark came from). A tool with no mark of its own uses the parent project’s mark or its site icon, and the logo note says so. Do not draw a made-up mark. A rejected tool can show its mark in section 12 and stay off the landscape. |
 | Who holds which key | `specs/key-holder-view.json` is the spec. Copy that object into `vendor-landscape/src/keyholder.js` as `window.VL_KH`. `specs/key-holder-view.md` is the same spec for reading. `specs/build_key_holder_spec.py` regenerates the JSON and the markdown beside itself. |
 
 `shared/sysfacts.js` throws if a fact names a source key that `VL_S` does not have. That is intentional.
@@ -86,7 +87,7 @@ Continuous integration runs `node docs/architecture/maps/build.js --check` only.
 
 ## Rules
 
-- Official logos only. If a tool has no official mark, name it in the missing-logos table.
+- Official marks only. If a tool publishes no mark of its own, use the parent project’s mark or its site icon, and say so. Do not draw a made-up mark.
 - No placeholder facts. An unknown is `?` with the options, or `Genuine gap` when no options have been discussed.
 - Full words rather than acronyms.
 - Every fact names a source in `VL_S`.
