@@ -342,6 +342,17 @@ The runner starts only when the App key is on the host. Plans also need the
 gateway's SOPS key (below). Every run on the live host gets a
 deploy record issue (docs/tracking.md).
 
+A merge does not update the files this role installs. The live
+`platform-tofu`, the gate scripts and the stack lists are the ones from the
+last role run, not from `main`. So after merging a change to this role, to
+`versions.yaml` or to the stack lists, run the role again. On 25 October
+2026 the installed `platform-tofu` was still older than #119 and refused the
+Tailscale and B2 key names until the role ran (Deploy #141).
+
+The copy of `main` must be owned by root and closed to others
+(`chown -R root:root` and `chmod -R go-w`). `platform-tofu` refuses to run
+as root from a file or folder that another account could change.
+
 ## The gateway's SOPS key
 
 Make it once, after the first role run, with the role's `age-keygen`. Print

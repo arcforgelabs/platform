@@ -5,6 +5,8 @@ Gateway apply remains the **default**, provided **R1** is in.
 **Do not** live plan or apply from a cloud agent. Live runs only from **prod-forge-gateway** on Samuel's go.  
 **Never** rename Access team domain `steep-queen-0096`. **No** secrets in git, PRs, or logs.
 
+> **Update, 25 October 2026.** Samuel chose to merge #100 with its gateway write client for now, and to bring in the YubiKey guard below later (#135, after R1 in #138). #100 merged as `6cfb5c4`; `tofu/tailscale` applies on merge from prod-forge-gateway, and the gate test passed (#143, Deploy #144). The old infrastructure stack and its `tf.sh` client are retired. Read the "in-flight" list below as history.
+
 Related in-flight work (do not merge this design into those stacks yet):
 
 - platform [#100](https://github.com/arcforgelabs/platform/pull/100) — `tofu/tailscale` + `tofu/xforge-b2` move (stores a write OAuth client on the gateway today; this design **rejects** that for policy writes)
