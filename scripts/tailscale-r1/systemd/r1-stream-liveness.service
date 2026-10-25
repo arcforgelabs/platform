@@ -1,6 +1,6 @@
 # Unprovisioned — stream liveness based on Vector unit + dump mtime (+ optional metrics).
-# Dump dir is vector:r1-dump-read 2770; this unit reads via SupplementaryGroups=
-# r1-dump-read (NOT vector — must not read vector.env / HEC token). Rig r17 #5.
+# Dump dir is vector:r1-dump-read 2750; this unit reads via SupplementaryGroups=
+# r1-dump-read (NOT vector — must not read vector.env / HEC token). Rig r17/r18.
 [Unit]
 Description=Arc Forge R1 stream liveness heartbeat
 After=network-online.target vector-r1.service

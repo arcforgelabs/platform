@@ -2102,8 +2102,10 @@ grep -q '\${ARCFORGE_R1_HEC_TOKEN}' "$HERE/vector/r1-stream-dump.yaml" \
   || fail "vector yaml must not inline REPLACE_HEC_TOKEN"
 grep -qi '0640\|root:vector' "$HERE/README.md" \
   || fail "README must document vector.env 0640 root:vector"
-grep -qi 'setgid\|2770' "$HERE/README.md" \
-  || fail "README must document dump dir setgid/2770"
+grep -qiE 'setgid|2750|2770' "$HERE/README.md" \
+  || fail "README must document dump dir setgid/2750"
+grep -q '2750' "$HERE/README.md" \
+  || fail "README must prefer dump dir mode 2750 (not group-write 2770)"
 grep -qi 'assert_creds\|mode 0600\|0600' "$HERE/run-audit-poll" \
   || fail "run-audit-poll must check creds mode 0600"
 # Bad creds mode refused
@@ -2875,17 +2877,23 @@ out=$(relay_policy --admin-src 'allnodes' --fixture "$tmp/policy.json" 2>&1)
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "admin-src allnodes must be refused: $out"
+grep -qiE 'admin-src|broad|allnodes|/32' <<<"$out" \
+  || fail "want allnodes refuse message: $out"
 set +e
 out=$(relay_policy --admin-src '*' --fixture "$tmp/policy.json" 2>&1)
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "admin-src * must be refused: $out"
+grep -qiE 'admin-src|broad|/32' <<<"$out" \
+  || fail "want * refuse message: $out"
 # alias without pin refused
 set +e
 out=$(relay_policy --admin-src 'admin-ws' --fixture "$tmp/policy.json" 2>&1)
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "admin-src alias without pin must refuse: $out"
+grep -qiE 'admin-src-pin|pin' <<<"$out" \
+  || fail "want pin required message: $out"
 # admin-ws → /10 with pin .9 must DENY grant
 python3 - "$tmp/policy.json" "$tmp/pol-r17-alias10.json" <<'PY'
 import json,sys,copy
@@ -2986,7 +2994,8 @@ json.dump(pol2, open(sys.argv[1]+".pol","w"))
 PY
 sign_and_scan_reach r24 "$tmp/r24-audit.json" "$tmp/r24-audit.json.pol"
 grep -qi 'ALERT' "$tmp/r24.err" || fail "r24 posture want ALERT: $(cat "$tmp/r24.err")"
-python3 - "$tmp/r25-audit.json" <<'PY'
+# via change (was mislabelled r25) — keep coverage
+python3 - "$tmp/rvia-audit.json" <<'PY'
 import json,copy,sys
 pol1={"tagOwners":{"tag:ts-audit-relay":["autogroup:owner"]},
  "hosts":{"prod-arc-ts-audit-relay":"100.64.0.50","admin-ws":"100.70.0.9"},
@@ -2995,12 +3004,12 @@ pol1={"tagOwners":{"tag:ts-audit-relay":["autogroup:owner"]},
 pol2=copy.deepcopy(pol1)
 pol2["grants"][0]=dict(pol2["grants"][0], via=["tag:exit"])
 json.dump({"logs":[{"action":"UPDATE","eventTime":"2026-10-25T10:30:00Z","type":"CONFIG",
- "eventGroupID":"r25","target":{"type":"TAILNET","name":"ex","property":"ACL"},
+ "eventGroupID":"rvia","target":{"type":"TAILNET","name":"ex","property":"ACL"},
  "old":pol1,"new":pol2}]}, open(sys.argv[1],"w"))
 json.dump(pol2, open(sys.argv[1]+".pol","w"))
 PY
-sign_and_scan_reach r25 "$tmp/r25-audit.json" "$tmp/r25-audit.json.pol"
-grep -qi 'ALERT' "$tmp/r25.err" || fail "r25 via want ALERT: $(cat "$tmp/r25.err")"
+sign_and_scan_reach rvia "$tmp/rvia-audit.json" "$tmp/rvia-audit.json.pol"
+grep -qi 'ALERT' "$tmp/rvia.err" || fail "via want ALERT: $(cat "$tmp/rvia.err")"
 # ACL proto udp admin→relay:22 must deny
 python3 - "$tmp/policy.json" "$tmp/pol-udp-acl.json" <<'PY'
 import json,sys,copy
@@ -3167,7 +3176,7 @@ print("unit layout ok")
 PY
 ok "Rig r17 #5: liveness SupplementaryGroups=r1-dump-read; dump read-only for reader; token vector-only"
 
-# r17 #6: DRILL env outside --drill refused; LIVE+--drill refused
+# r17 #6 / r18 B2: DRILL env outside --drill; LIVE+--drill refused everywhere
 set +e
 ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 ARCFORGE_R1_STREAM_LIVENESS_DRILL=1 \
   "$HERE/stream-liveness-heartbeat" --token-file "$tmp/tok.env" \
@@ -3175,7 +3184,8 @@ ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 ARCFORGE_R1_STREAM_LIVENESS_DRILL=1 \
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "STREAM_LIVENESS_DRILL without --drill must refuse"
-grep -qi 'drill' "$tmp/drill-env.err" || fail "want drill refuse: $(cat "$tmp/drill-env.err")"
+grep -qi 'refusing.*DRILL\|refusing ARCFORGE_R1_STREAM_LIVENESS_DRILL' "$tmp/drill-env.err" \
+  || fail "want refusing DRILL message: $(cat "$tmp/drill-env.err")"
 set +e
 ARCFORGE_R1_HEARTBEAT_LIVE=1 \
   ARCFORGE_R1_HEARTBEAT_FIXTURE_RUN_SSH=false \
@@ -3183,10 +3193,31 @@ ARCFORGE_R1_HEARTBEAT_LIVE=1 \
   "$HERE/relay-heartbeat" --token-file "$tmp/tok.env" --drill 2>"$tmp/live-drill.err"
 ec=$?
 set -e
-[[ "$ec" -ne 0 ]] || fail "HEARTBEAT_LIVE=1 with --drill must refuse"
-grep -qi 'LIVE\|drill' "$tmp/live-drill.err" \
-  || fail "want LIVE+drill refuse: $(cat "$tmp/live-drill.err")"
-ok "Rig r17 #6: DRILL --drill-only; refuse HEARTBEAT_LIVE with --drill"
+[[ "$ec" -ne 0 ]] || fail "relay HEARTBEAT_LIVE=1 with --drill must refuse"
+grep -qi 'refusing ARCFORGE_R1_HEARTBEAT_LIVE=1 with --drill' "$tmp/live-drill.err" \
+  || fail "want refusing LIVE message: $(cat "$tmp/live-drill.err")"
+# stream-liveness LIVE+--drill
+set +e
+ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 ARCFORGE_R1_HEARTBEAT_LIVE=1 \
+  "$HERE/stream-liveness-heartbeat" --token-file "$tmp/tok.env" \
+  --dump "$tmp/stream-events-live" --drill 2>"$tmp/live-liveness.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "liveness HEARTBEAT_LIVE=1 with --drill must refuse"
+grep -qi 'refusing ARCFORGE_R1_HEARTBEAT_LIVE=1 with --drill' "$tmp/live-liveness.err" \
+  || fail "want liveness refusing LIVE: $(cat "$tmp/live-liveness.err")"
+# run-audit-poll LIVE+--drill
+set +e
+ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 ARCFORGE_R1_HEARTBEAT_LIVE=1 \
+  "$HERE/run-audit-poll" --creds "$tmp/tok.env" --token-file "$tmp/tok.env" \
+  --stream-dump "$tmp/stream-events-live" --state-dir "$tmp/r1state-livedrill" \
+  --drill 2>"$tmp/live-poll.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "poll HEARTBEAT_LIVE=1 with --drill must refuse"
+grep -qi 'refusing ARCFORGE_R1_HEARTBEAT_LIVE=1 with --drill' "$tmp/live-poll.err" \
+  || fail "want poll refusing LIVE: $(cat "$tmp/live-poll.err")"
+ok "Rig r17/r18 #6: DRILL --drill-only; refuse HEARTBEAT_LIVE with --drill (relay/liveness/poll)"
 
 # cheap: bad eventTime → clean ALERT (exit 1), not traceback (exit 2)
 python3 - "$tmp/audit-bad-et.json" <<'PY'
@@ -3195,25 +3226,15 @@ json.dump({"logs":[{
   "action":"CREATE","eventTime":"not-a-timestamp","type":"CONFIG",
   "eventGroupID":"badet",
   "target":{"type":"OAUTH","name":"tok","property":"OAUTH_ACCESS_TOKEN"},
-  "actor":{"loginName":"relay-audit-read"}
-},{
-  "action":"CREATE","eventTime":"2026-10-25T10:30:00Z","type":"CONFIG",
-  "eventGroupID":"badet2",
-  "target":{"type":"OAUTH","name":"tok2","property":"OAUTH_ACCESS_TOKEN"},
-  "actor":{"loginName":"relay-audit-read"}
+  "actor":{"loginName":"someone-else"}
 }]}, open(sys.argv[1],"w"))
 PY
-cat >"$tmp/allow-badet.json" <<'EOF'
-[{"action":"CREATE","target_type":"OAUTH","property":"OAUTH_ACCESS_TOKEN","actor":"relay-audit-read"}]
-EOF
 set +e
-"$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-bad-et.json" \
-  --allow-list "$tmp/allow-badet.json" 2>"$tmp/badet.err"
+"$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-bad-et.json" 2>"$tmp/badet.err"
 ec=$?
 set -e
-# allow-list may silence the good mint; bad eventTime mint still alerts or is skipped
-# Critical: must not be exit 2 traceback
-[[ "$ec" -ne 2 ]] || fail "bad eventTime must not traceback: $(cat "$tmp/badet.err")"
+[[ "$ec" -eq 1 ]] || fail "bad eventTime mint want ALERT ec=1 got $ec: $(cat "$tmp/badet.err")"
+grep -qi 'ALERT' "$tmp/badet.err" || fail "want ALERT on bad eventTime: $(cat "$tmp/badet.err")"
 ! grep -qi 'Traceback' "$tmp/badet.err" || fail "no Traceback on bad eventTime"
 # Force mint_matches path with receipt + bad sibling mint ts
 python3 - "$tmp/audit-bad-et2.json" "$tmp/policy.json" <<'PY'
@@ -3260,17 +3281,199 @@ set +e
   --policy-at-commit "$tmp/audit-bad-et2.json.pol" 2>"$tmp/be2.err"
 ec=$?
 set -e
-[[ "$ec" -ne 2 ]] || fail "bad eventTime sibling must not traceback: $(cat "$tmp/be2.err")"
-! grep -qi 'Traceback' "$tmp/be2.err" || fail "no Traceback on sibling bad eventTime"
-# the garbage-ts mint should ALERT (not matched)
 [[ "$ec" -eq 1 ]] || fail "want ALERT exit 1 for unmatched bad-ts mint got $ec: $(cat "$tmp/be2.err")"
 grep -qi 'ALERT' "$tmp/be2.err" || fail "want ALERT text: $(cat "$tmp/be2.err")"
-ok "Rig r17 cheap: bad eventTime → clean ALERT not traceback"
+! grep -qi 'Traceback' "$tmp/be2.err" || fail "no Traceback on sibling bad eventTime"
+ok "Rig r17/r18 cheap: bad eventTime → clean ALERT ec=1 not traceback"
 
 # Known issue documented
 grep -qi 'hard-coded\|DEFAULT_READONLY_MINT_ACTORS\|real Tailscale actor' \
   "$HERE/README.md" || fail "README must note hard-coded actor names confirmation"
 ok "Rig r17 cheap: known issue on hard-coded read-only actor names"
+
+# --- Rig round-18 behavioural ---
+
+# r18 B1: posture defs / defaultSrcPosture / ssh srcPosture never silenceable
+# r25: postures entry emptied
+python3 - "$tmp/r25-audit.json" <<'PY'
+import json,copy,sys
+pol1={"tagOwners":{"tag:ts-audit-relay":["autogroup:owner"]},
+ "hosts":{"prod-arc-ts-audit-relay":"100.64.0.50","admin-ws":"100.70.0.9"},
+ "postures":{"posture:laptop":["node:os == 'macos'"]},
+ "grants":[{"src":["admin-ws"],"dst":["100.64.0.50"],"ip":["tcp:22"],
+            "srcPosture":["posture:laptop"]},
+           {"src":["logstream@tailscale"],"dst":["tag:ts-audit-relay"],"ip":["tcp:8088"]}]}
+pol2=copy.deepcopy(pol1)
+pol2["postures"]["posture:laptop"]=[]
+json.dump({"logs":[{"action":"UPDATE","eventTime":"2026-10-25T10:30:00Z","type":"CONFIG",
+ "eventGroupID":"r25","target":{"type":"TAILNET","name":"ex","property":"ACL"},
+ "old":pol1,"new":pol2}]}, open(sys.argv[1],"w"))
+json.dump(pol2, open(sys.argv[1]+".pol","w"))
+PY
+sign_and_scan_reach r25 "$tmp/r25-audit.json" "$tmp/r25-audit.json.pol"
+grep -qi 'ALERT' "$tmp/r25.err" || fail "r25 emptied posture want ALERT: $(cat "$tmp/r25.err")"
+# x06: posture redefined wider
+python3 - "$tmp/x06-audit.json" <<'PY'
+import json,copy,sys
+pol1={"tagOwners":{"tag:ts-audit-relay":["autogroup:owner"]},
+ "hosts":{"prod-arc-ts-audit-relay":"100.64.0.50","admin-ws":"100.70.0.9"},
+ "postures":{"posture:laptop":["node:os == 'macos'"]},
+ "grants":[{"src":["admin-ws"],"dst":["100.64.0.50"],"ip":["tcp:22"],
+            "srcPosture":["posture:laptop"]},
+           {"src":["logstream@tailscale"],"dst":["tag:ts-audit-relay"],"ip":["tcp:8088"]}]}
+pol2=copy.deepcopy(pol1)
+pol2["postures"]["posture:laptop"]=["node:os == 'macos'","node:os == 'windows'"]
+json.dump({"logs":[{"action":"UPDATE","eventTime":"2026-10-25T10:30:00Z","type":"CONFIG",
+ "eventGroupID":"x06","target":{"type":"TAILNET","name":"ex","property":"ACL"},
+ "old":pol1,"new":pol2}]}, open(sys.argv[1],"w"))
+json.dump(pol2, open(sys.argv[1]+".pol","w"))
+PY
+sign_and_scan_reach x06 "$tmp/x06-audit.json" "$tmp/x06-audit.json.pol"
+grep -qi 'ALERT' "$tmp/x06.err" || fail "x06 widened posture want ALERT: $(cat "$tmp/x06.err")"
+# x05: defaultSrcPosture removed
+python3 - "$tmp/x05-audit.json" <<'PY'
+import json,copy,sys
+pol1={"tagOwners":{"tag:ts-audit-relay":["autogroup:owner"]},
+ "hosts":{"prod-arc-ts-audit-relay":"100.64.0.50","admin-ws":"100.70.0.9"},
+ "postures":{"posture:laptop":["node:os == 'macos'"]},
+ "defaultSrcPosture":["posture:laptop"],
+ "grants":[{"src":["admin-ws"],"dst":["100.64.0.50"],"ip":["tcp:22"]},
+           {"src":["logstream@tailscale"],"dst":["tag:ts-audit-relay"],"ip":["tcp:8088"]}]}
+pol2=copy.deepcopy(pol1)
+del pol2["defaultSrcPosture"]
+json.dump({"logs":[{"action":"UPDATE","eventTime":"2026-10-25T10:30:00Z","type":"CONFIG",
+ "eventGroupID":"x05","target":{"type":"TAILNET","name":"ex","property":"ACL"},
+ "old":pol1,"new":pol2}]}, open(sys.argv[1],"w"))
+json.dump(pol2, open(sys.argv[1]+".pol","w"))
+PY
+sign_and_scan_reach x05 "$tmp/x05-audit.json" "$tmp/x05-audit.json.pol"
+grep -qi 'ALERT' "$tmp/x05.err" || fail "x05 defaultSrcPosture removed want ALERT: $(cat "$tmp/x05.err")"
+# x15: posture referenced by defaultSrcPosture redefined
+python3 - "$tmp/x15-audit.json" <<'PY'
+import json,copy,sys
+pol1={"tagOwners":{"tag:ts-audit-relay":["autogroup:owner"]},
+ "hosts":{"prod-arc-ts-audit-relay":"100.64.0.50","admin-ws":"100.70.0.9"},
+ "postures":{"posture:laptop":["node:os == 'macos'"]},
+ "defaultSrcPosture":["posture:laptop"],
+ "grants":[{"src":["admin-ws"],"dst":["100.64.0.50"],"ip":["tcp:22"]},
+           {"src":["logstream@tailscale"],"dst":["tag:ts-audit-relay"],"ip":["tcp:8088"]}]}
+pol2=copy.deepcopy(pol1)
+pol2["postures"]["posture:laptop"]=["node:os == 'linux'"]
+json.dump({"logs":[{"action":"UPDATE","eventTime":"2026-10-25T10:30:00Z","type":"CONFIG",
+ "eventGroupID":"x15","target":{"type":"TAILNET","name":"ex","property":"ACL"},
+ "old":pol1,"new":pol2}]}, open(sys.argv[1],"w"))
+json.dump(pol2, open(sys.argv[1]+".pol","w"))
+PY
+sign_and_scan_reach x15 "$tmp/x15-audit.json" "$tmp/x15-audit.json.pol"
+grep -qi 'ALERT' "$tmp/x15.err" || fail "x15 default posture redefined want ALERT: $(cat "$tmp/x15.err")"
+# x07: srcPosture removed from ssh rule to relay
+python3 - "$tmp/x07-audit.json" <<'PY'
+import json,copy,sys
+pol1={"tagOwners":{"tag:ts-audit-relay":["autogroup:owner"]},
+ "hosts":{"prod-arc-ts-audit-relay":"100.64.0.50","admin-ws":"100.70.0.9"},
+ "postures":{"posture:laptop":["node:os == 'macos'"]},
+ "grants":[{"src":["logstream@tailscale"],"dst":["tag:ts-audit-relay"],"ip":["tcp:8088"]}],
+ "ssh":[{"action":"accept","src":["admin-ws"],"dst":["100.64.0.50"],
+         "users":["root"],"srcPosture":["posture:laptop"]}]}
+pol2=copy.deepcopy(pol1)
+del pol2["ssh"][0]["srcPosture"]
+json.dump({"logs":[{"action":"UPDATE","eventTime":"2026-10-25T10:30:00Z","type":"CONFIG",
+ "eventGroupID":"x07","target":{"type":"TAILNET","name":"ex","property":"ACL"},
+ "old":pol1,"new":pol2}]}, open(sys.argv[1],"w"))
+json.dump(pol2, open(sys.argv[1]+".pol","w"))
+PY
+sign_and_scan_reach x07 "$tmp/x07-audit.json" "$tmp/x07-audit.json.pol"
+grep -qi 'ALERT' "$tmp/x07.err" || fail "x07 ssh srcPosture removed want ALERT: $(cat "$tmp/x07.err")"
+ok "Rig r18 B1: posture emptied/widened/default removed/redefined/ssh srcPosture ALERT"
+
+# r18 cheap: x03 tag→tag→group gains member must ALERT
+python3 - "$tmp/x03-audit.json" <<'PY'
+import json,copy,sys
+pol1={"tagOwners":{"tag:ts-audit-relay":["autogroup:owner"],
+                   "tag:ops":["tag:ops-owners"],
+                   "tag:ops-owners":["group:ops"]},
+ "groups":{"group:ops":["samuel@arcforge.au"]},
+ "hosts":{"prod-arc-ts-audit-relay":"100.64.0.50"},
+ "grants":[{"src":["tag:ops"],"dst":["100.64.0.50"],"ip":["tcp:22"]},
+           {"src":["logstream@tailscale"],"dst":["tag:ts-audit-relay"],"ip":["tcp:8088"]}]}
+pol2=copy.deepcopy(pol1)
+pol2["groups"]["group:ops"]=["samuel@arcforge.au","attacker@evil.example"]
+json.dump({"logs":[{"action":"UPDATE","eventTime":"2026-10-25T10:30:00Z","type":"CONFIG",
+ "eventGroupID":"x03","target":{"type":"TAILNET","name":"ex","property":"ACL"},
+ "old":pol1,"new":pol2}]}, open(sys.argv[1],"w"))
+json.dump(pol2, open(sys.argv[1]+".pol","w"))
+PY
+sign_and_scan_reach x03 "$tmp/x03-audit.json" "$tmp/x03-audit.json.pol"
+grep -qi 'ALERT' "$tmp/x03.err" || fail "x03 tag→tag→group want ALERT: $(cat "$tmp/x03.err")"
+ok "Rig r18 cheap: x03 tag→tag→group member gain ALERT"
+
+# r18 cheap: bare ip "22" grant denied (all-proto, not tcp-exact)
+python3 - "$tmp/policy.json" "$tmp/pol-bare22.json" <<'PY'
+import json,sys,copy
+p=copy.deepcopy(json.load(open(sys.argv[1])))
+p["hosts"]["admin-ws"]="100.70.0.9"
+p["grants"]=[{"src":["100.70.0.9"],"dst":["100.64.0.50"],"ip":["22"]},
+  {"src":["logstream@tailscale"],"dst":["tag:ts-audit-relay"],"ip":["tcp:8088"]}]
+json.dump(p, open(sys.argv[2],"w"))
+PY
+set +e
+out=$(relay_policy --admin-src 100.70.0.9 --fixture "$tmp/pol-bare22.json" 2>&1)
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "bare ip 22 grant must deny: $out"
+grep -qi 'denied' <<<"$out" || fail "want denied for bare 22: $out"
+ok "Rig r18 cheap: bare ip \"22\" grant denied"
+
+# r18 cheap: tamper mint_actor after signing → SIGNATURE FAIL
+cp "$tmp/receipt-mm.json" "$tmp/receipt-tamper.json"
+python3 - "$tmp/receipt-tamper.json" <<'PY'
+import json,sys
+r=json.load(open(sys.argv[1]))
+r["mint_actor"]="attacker@evil.example"
+json.dump(r, open(sys.argv[1],"w"))
+PY
+set +e
+"$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-mint-match.json" \
+  --verified-receipt "$tmp/receipt-tamper.json" \
+  --signature "$tmp/msg-mm.txt.sig" \
+  --allowed-signers "$tmp/allowed_signers" \
+  --policy-at-commit "$tmp/audit-mint-match.json.pol" 2>"$tmp/tamper.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "tampered mint_actor must fail"
+grep -qiE 'SIGNATURE|signature' "$tmp/tamper.err" \
+  || fail "want SIGNATURE FAIL: $(cat "$tmp/tamper.err")"
+ok "Rig r18 cheap: tamper mint_actor after signing → SIGNATURE FAIL"
+
+# r18 cheap: missing/invalid --audit → clean error (no Traceback)
+set +e
+"$HERE/scan-unmatched-audit.py" --audit "$tmp/no-such-audit.json" 2>"$tmp/miss-audit.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "missing audit must fail"
+! grep -qi 'Traceback' "$tmp/miss-audit.err" || fail "missing audit no Traceback"
+grep -qiE 'audit unreadable|unreadable' "$tmp/miss-audit.err" \
+  || fail "want audit unreadable: $(cat "$tmp/miss-audit.err")"
+echo 'not-json' >"$tmp/bad-audit.json"
+set +e
+"$HERE/scan-unmatched-audit.py" --audit "$tmp/bad-audit.json" 2>"$tmp/bad-audit.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "invalid audit must fail"
+! grep -qi 'Traceback' "$tmp/bad-audit.err" || fail "invalid audit no Traceback"
+grep -qiE 'audit JSON invalid|JSON invalid' "$tmp/bad-audit.err" \
+  || fail "want audit JSON invalid: $(cat "$tmp/bad-audit.err")"
+ok "Rig r18 cheap: missing/invalid --audit → clean error"
+
+# r18 cheap: README documents --admin-src / --admin-src-pin
+grep -q -- '--admin-src' "$HERE/README.md" || fail "README must document --admin-src"
+grep -q -- '--admin-src-pin' "$HERE/README.md" || fail "README must document --admin-src-pin"
+ok "Rig r18 cheap: README documents --admin-src / --admin-src-pin"
+
+# r18 cheap: dump dir 2750 documented in units + README
+grep -q '2750' "$HERE/systemd/vector-r1.service" || fail "vector unit want 2750"
+grep -q '2750' "$HERE/systemd/r1-audit-poll.service" || fail "poll unit want 2750"
+ok "Rig r18 cheap: dump dir mode 2750 in units/README"
 
 kill "$FAKE_PID" 2>/dev/null || true
 FAKE_PID=

@@ -10,9 +10,9 @@ Wants=network-online.target
 Type=oneshot
 User=arcforge-r1
 Group=arcforge-r1
-# Read Vector's setgid dump dir (group=r1-dump-read, mode 2770, UMask 0027).
+# Read Vector's setgid dump dir (group=r1-dump-read, mode 2750, UMask 0027).
 # Do NOT use SupplementaryGroups=vector — that would also open vector.env
-# (HEC token). Dump readable, not writable, by this reader (Rig r17 #5).
+# (HEC token). Dump readable, not writable, by this reader (Rig r17/r18).
 SupplementaryGroups=r1-dump-read
 Environment=ARCFORGE_R1_HEARTBEAT_PUSH_OK=1
 # Set ARCFORGE_R1_HEARTBEAT_LIVE=1 only after Grafana token is in place.

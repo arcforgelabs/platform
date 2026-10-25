@@ -509,15 +509,9 @@ def _grant_ports_key(ip_list: list) -> tuple[int, ...] | str:
                 return "*"
             out.update(expanded)
             continue
-        if s.isdigit():
-            out.add(int(s))
-            continue
-        if "-" in s and _is_port_spec(s):
-            expanded = _expand_port_spec(s)
-            if expanded is None:
-                return "*"
-            out.update(expanded)
-            continue
+        # Bare port / range = all protocols — not tcp-exact (Rig r18).
+        if s.isdigit() or ("-" in s and _is_port_spec(s)):
+            return "*"
         return "*"
     return tuple(sorted(out)) if out else "*"
 
@@ -571,22 +565,103 @@ def _expand_src_tokens(srcs: list, pol: dict) -> tuple[str, ...]:
             members = tuple(sorted(_group_members_closure(s, groups)))
             resolved.add(f"group-members:{s}={members}")
         if s.startswith("tag:") and s in tag_owners:
-            raw_owners = [str(o).strip() for o in (tag_owners.get(s) or [])]
-            owner_set: set[str] = set(raw_owners)
-            # Expand groups that own the tag (r13: tag:ops owned by group:ops).
-            for o in list(owner_set):
-                if o.startswith("group:") and o in groups:
-                    nested = _group_members_closure(o, groups)
-                    owner_set |= nested
-                    resolved.add(
-                        f"tag-owner-group:{s}:{o}={tuple(sorted(nested))}"
-                    )
+            owner_set = _expand_tag_owners(s, tag_owners, groups)
             resolved.add(f"tag-owners:{s}={tuple(sorted(owner_set))}")
+            # Stable per-group member fingerprints under this tag's ownership
+            # chain (r13 / x03).
+            for o in sorted(owner_set):
+                if o.startswith("group:") and o in groups:
+                    nested = tuple(sorted(_group_members_closure(o, groups)))
+                    resolved.add(f"tag-owner-group:{s}:{o}={nested}")
     return tuple(sorted(resolved))
 
 
+def _expand_tag_owners(
+    tag: str,
+    tag_owners: dict,
+    groups: dict,
+    *,
+    _seen: set[str] | None = None,
+) -> set[str]:
+    """Owners of ``tag``, expanding nested tags and groups (Rig r18 x03)."""
+    if _seen is None:
+        _seen = set()
+    if tag in _seen:
+        return set()
+    _seen.add(tag)
+    out: set[str] = set()
+    for o in tag_owners.get(tag) or []:
+        os_ = str(o).strip()
+        if not os_:
+            continue
+        out.add(os_)
+        if os_.startswith("group:") and os_ in groups:
+            out |= _group_members_closure(os_, groups)
+        elif os_.startswith("tag:") and os_ in tag_owners:
+            out |= _expand_tag_owners(os_, tag_owners, groups, _seen=_seen)
+    return out
+
+
+def _canonical_posture_def(defn: Any) -> Any:
+    """Stable fingerprint for a ``postures[name]`` body."""
+    if defn is None:
+        return None
+    if isinstance(defn, (list, tuple)):
+        return tuple(sorted(str(x) for x in defn))
+    if isinstance(defn, dict):
+        return tuple(
+            sorted((str(k), _canonical_posture_def(v)) for k, v in defn.items())
+        )
+    return str(defn)
+
+
+def _posture_name_list(raw: Any) -> list[str]:
+    if raw is None:
+        return []
+    if isinstance(raw, (list, tuple)):
+        return [str(x).strip() for x in raw if str(x).strip()]
+    s = str(raw).strip()
+    return [s] if s else []
+
+
+def _lookup_posture_def(name: str, postures: dict) -> Any:
+    if name in postures:
+        return postures[name]
+    if name.startswith("posture:"):
+        alt = name[len("posture:") :]
+        if alt in postures:
+            return postures[alt]
+    prefixed = f"posture:{name}"
+    if prefixed in postures:
+        return postures[prefixed]
+    return None
+
+
+def _resolved_posture_key(obj: dict, pol: dict) -> tuple:
+    """Posture names + resolved ``postures`` defs (Rig r18 B1).
+
+    Explicit ``srcPosture`` (including empty) wins. When the key is absent,
+    fall back to ``defaultSrcPosture``. Fingerprint includes each referenced
+    name's definition body so emptied/widened postures never silence.
+    """
+    postures = pol.get("postures") or {}
+    if not isinstance(postures, dict):
+        postures = {}
+    if "srcPosture" in obj:
+        source = "src"
+        names = _posture_name_list(obj.get("srcPosture"))
+    else:
+        source = "default"
+        names = _posture_name_list(pol.get("defaultSrcPosture"))
+    resolved = tuple(
+        (n, _canonical_posture_def(_lookup_posture_def(n, postures)))
+        for n in sorted(names)
+    )
+    return (source, resolved)
+
+
 def _posture_key(obj: dict) -> tuple[str, ...]:
-    """Fingerprint ``srcPosture`` so posture edits are never silenceable (r17)."""
+    """Legacy name-only helper — prefer ``_resolved_posture_key``."""
     raw = obj.get("srcPosture")
     if raw is None:
         return ()
@@ -685,14 +760,14 @@ def relay_reach_fingerprint(pol: dict | None) -> Any:
             continue
         srcs = _expand_src_tokens(list(g.get("src") or []), pol)
         ports = _grant_ports_key(list(g.get("ip") or []))
-        posture = _posture_key(g)
+        posture = _resolved_posture_key(g, pol)
         via = _via_key(g)
         for d in g.get("dst") or []:
             ds = str(d)
             if _dst_hits_relay(ds, names, nets, pol, kind="grant"):
                 # Canonicalise mapped dst so ::ffff:x and x share a key when
                 # both hit; keep raw too so presence of mapped form is visible.
-                # srcPosture + via are part of the key (Rig r17 #3 / r24-r26).
+                # Resolved postures + via are part of the key (Rig r17/r18).
                 entries.append(("grant", srcs, ports, ds, posture, via))
 
     for a in pol.get("acls") or []:
@@ -701,7 +776,7 @@ def relay_reach_fingerprint(pol: dict | None) -> Any:
         if str(a.get("action", "accept")).lower() == "deny":
             continue
         srcs = _expand_src_tokens(list(a.get("src") or []), pol)
-        posture = _posture_key(a)
+        posture = _resolved_posture_key(a, pol)
         via = _via_key(a)
         proto = _acl_proto_key(a)
         for d in a.get("dst") or []:
@@ -717,10 +792,11 @@ def relay_reach_fingerprint(pol: dict | None) -> Any:
         srcs = _expand_src_tokens(list(s.get("src") or []), pol)
         users = tuple(sorted(str(x) for x in (s.get("users") or [])))
         action = str(s.get("action") or "")
+        posture = _resolved_posture_key(s, pol)
         for d in s.get("dst") or []:
             ds = str(d)
             if _dst_hits_relay(ds, names, nets, pol, kind="grant"):
-                entries.append(("ssh", srcs, users, action, ds))
+                entries.append(("ssh", srcs, users, action, ds, posture))
 
     for na in pol.get("nodeAttrs") or []:
         if not isinstance(na, dict):

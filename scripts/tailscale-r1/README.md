@@ -34,15 +34,22 @@ validated before any state change; prune by UTC date. Incomplete final NDJSON
 lines ignored. Reconcile/scanner crashes exit 2; exit 1 with no/whitespace/
 non-JSON gap lines is fail-closed.
 
-**Dump dir group + setgid (Ark 10 / Rig r17 #5):** provision
-`/var/lib/arcforge/r1/stream-events` as `vector:r1-dump-read` mode **2770**
-(setgid) so Vector (owner) can append dated NDJSON while new files inherit
-group `r1-dump-read`. `vector-r1.service` uses **UMask=0027** (not 0077) so
-dumps are group-readable by `r1-dump-read`. `r1-audit-poll.service` and
-`r1-stream-liveness.service` set `SupplementaryGroups=r1-dump-read` — **not**
-`SupplementaryGroups=vector` — so readers can read the dump but **cannot**
-read `/etc/arcforge/r1/vector.env` (HEC token) and cannot write the dump
-(owner-only write via setgid dir). Receipts stay outside that tree.
+**Dump dir group + setgid (Ark 10 / Rig r17 #5 / r18):** provision
+`/var/lib/arcforge/r1/stream-events` as `vector:r1-dump-read` mode **2750**
+(setgid, group-read/execute, **not** group-write) so Vector (owner) can
+append dated NDJSON while new files inherit group `r1-dump-read` and readers
+cannot create/rename/delete entries. `vector-r1.service` uses **UMask=0027**
+(not 0077) so dumps are group-readable by `r1-dump-read`.
+`r1-audit-poll.service` and `r1-stream-liveness.service` set
+`SupplementaryGroups=r1-dump-read` — **not** `SupplementaryGroups=vector` —
+so readers can read the dump but **cannot** read `/etc/arcforge/r1/vector.env`
+(HEC token) and cannot write the dump. Receipts stay outside that tree.
+
+**Admin pin (Rig r17 #1 / r18):** `test-relay-policy.py --admin-src` must be a
+literal `/32` or `/128`, or a hosts alias with `--admin-src-pin` (the pin is
+outside the policy under test). Rejects `/10`, `*`, `allnodes`, and
+autogroups. Alias→`/10` or alias→another host is denied even when the grant
+src string matches the alias.
 
 **HEC token (Ark 10):** `vector/r1-stream-dump.yaml` reads
 `${ARCFORGE_R1_HEC_TOKEN}` from EnvironmentFile

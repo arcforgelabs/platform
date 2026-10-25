@@ -97,6 +97,10 @@ if [[ "$DRILL" != "1" ]]; then
     die "refusing ARCFORGE_R1_TRUST_ANCHOR_RELAX_UID outside --drill"
   fi
 fi
+# Refuse LIVE with --drill (Rig r18 B2) — match relay-heartbeat.
+if [[ "$DRILL" == "1" && "${ARCFORGE_R1_HEARTBEAT_LIVE:-0}" == "1" ]]; then
+  die "refusing ARCFORGE_R1_HEARTBEAT_LIVE=1 with --drill"
+fi
 
 # Fail closed: never advance without heartbeat push path armed (Ark outcome 2).
 # Non-drill: refuse to start. Drill: same — suite always sets PUSH_OK=1.

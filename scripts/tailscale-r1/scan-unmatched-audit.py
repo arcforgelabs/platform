@@ -122,11 +122,19 @@ def parse_ts(s: str) -> datetime:
 
 
 def load_events(path: str) -> list[dict]:
-    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    """Load audit JSON; missing/invalid path → clean die (no traceback)."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except OSError as e:
+        die(f"audit unreadable: {e}", 2)
+    try:
+        raw = json.loads(text)
+    except json.JSONDecodeError as e:
+        die(f"audit JSON invalid: {e}", 3)
     if isinstance(raw, dict) and "logs" in raw:
         raw = raw["logs"]
     if not isinstance(raw, list):
-        die("audit must be array or {logs:[...]}")
+        die("audit must be array or {logs:[...]}", 3)
     out = []
     for i, e in enumerate(raw):
         if not isinstance(e, dict):

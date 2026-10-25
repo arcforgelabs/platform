@@ -5,11 +5,12 @@
 # EnvironmentFile /etc/arcforge/r1/vector.env must be mode 0640 root:vector and
 # set ARCFORGE_R1_RELAY_TAILNET_ADDR plus ARCFORGE_R1_HEC_TOKEN (never inline
 # in the YAML). Dump dir /var/lib/arcforge/r1/stream-events is
-# vector:r1-dump-read with setgid (2770). UMask=0027 so new dump files are
-# group-readable by r1-dump-read (NOT by group vector). Readers
-# (r1-audit-poll, r1-stream-liveness) use SupplementaryGroups=r1-dump-read —
-# never SupplementaryGroups=vector, so they cannot read vector.env (HEC token).
-# Receipts dir is NOT writable by vector (see README / docs).
+# vector:r1-dump-read with setgid (2750 — group read/exec, not write).
+# UMask=0027 so new dump files are group-readable by r1-dump-read (NOT by
+# group vector). Readers (r1-audit-poll, r1-stream-liveness) use
+# SupplementaryGroups=r1-dump-read — never SupplementaryGroups=vector, so
+# they cannot read vector.env (HEC token). Receipts dir is NOT writable by
+# vector (see README / docs).
 [Unit]
 Description=Arc Forge R1 Vector (Tailscale HEC → dated stream dump)
 After=network-online.target tailscaled.service

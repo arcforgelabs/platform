@@ -308,15 +308,10 @@ def grant_ports(ip_list: list) -> set[int] | None:
                 return None
             out |= expanded
             continue
-        if s.isdigit():
-            out.add(int(s))
-            continue
-        if "-" in s and _is_port_spec(s):
-            expanded = _expand_port_spec(s)
-            if not expanded or expanded == set(range(1, 65536)):
-                return None
-            out |= expanded
-            continue
+        # Bare port / range = all protocols on that port — not exact tcp
+        # (Rig r18: bare ip "22" must not match admin OpenSSH allow).
+        if s.isdigit() or ("-" in s and _is_port_spec(s)):
+            return None
         # Unknown form — fail closed as wildcard.
         return None
     return out if out else None

@@ -119,6 +119,10 @@ fi
 
 ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 LIVE="${ARCFORGE_R1_HEARTBEAT_LIVE:-0}"
+# Refuse LIVE with --drill (Rig r18 B2) — match relay-heartbeat.
+if [[ "$DRILL_FLAG" -eq 1 && "$LIVE" == "1" ]]; then
+  die "refusing ARCFORGE_R1_HEARTBEAT_LIVE=1 with --drill"
+fi
 export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
 python3 - "$TOKEN_FILE" "$ENDPOINT" "$LIVE" "$ts" "$UNIT_ACTIVE" "$DUMP_AGE" "$METRICS_OK" "$DUMP_PATH" <<'PY'
 import sys
