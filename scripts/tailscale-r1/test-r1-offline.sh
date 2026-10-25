@@ -388,11 +388,13 @@ EOF
 chmod 600 "$tmp/tok.env"
 export ARCFORGE_R1_RECEIPT_PUSH_OK=1
 export ARCFORGE_R1_HEARTBEAT_PUSH_OK=1
-# Tailworm pin + drill fixtures for relay-heartbeat (Samuel sets the live pin).
+# Tailworm pin + fixtures for relay-heartbeat (Samuel sets the live pin).
 export ARCFORGE_R1_TAILSCALE_VERSION_PIN=1.76.6
 export ARCFORGE_R1_DRILL=1
 export ARCFORGE_R1_DRILL_RUNSSH=false
 export ARCFORGE_R1_DRILL_TS_VERSION=1.76.6
+export ARCFORGE_R1_HEARTBEAT_FIXTURE_RUN_SSH=false
+export ARCFORGE_R1_HEARTBEAT_FIXTURE_VERSION=1.76.6
 "$HERE/push-receipt-grafana" --receipt "$tmp/receipt.json" --signature "$SIG" \
   --token-file "$tmp/tok.env"
 ok "push-receipt dry-run with committed Loki host"
@@ -430,7 +432,7 @@ grep -q '"tailscale_version_pin": "1.76.6"' "$tmp/relay-hb-line.json" \
   || fail "heartbeat payload missing pin: $(cat "$tmp/relay-hb-line.json")"
 ok "relay-heartbeat dry-run payload has RunSSH + version + pin"
 set +e
-ARCFORGE_R1_DRILL_RUNSSH=true \
+ARCFORGE_R1_HEARTBEAT_FIXTURE_RUN_SSH=true \
   ARCFORGE_R1_HEARTBEAT_LINE_OUT="$tmp/relay-hb-ssh.json" \
   "$HERE/relay-heartbeat" --token-file "$tmp/tok.env" 2>"$tmp/hb-ssh.err"
 ec=$?
@@ -439,8 +441,8 @@ set -e
 grep -qi 'RunSSH' "$tmp/hb-ssh.err" || fail "want RunSSH alert: $(cat "$tmp/hb-ssh.err")"
 ok "relay-heartbeat alerts when RunSSH true"
 set +e
-ARCFORGE_R1_DRILL_TS_VERSION=9.9.9 \
-  ARCFORGE_R1_DRILL_RUNSSH=false \
+ARCFORGE_R1_HEARTBEAT_FIXTURE_VERSION=9.9.9 \
+  ARCFORGE_R1_HEARTBEAT_FIXTURE_RUN_SSH=false \
   "$HERE/relay-heartbeat" --token-file "$tmp/tok.env" 2>"$tmp/hb-ver.err"
 ec=$?
 set -e
