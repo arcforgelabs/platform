@@ -15,6 +15,13 @@ pass=0
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { echo "OK: $*"; pass=$((pass + 1)); }
 
+# Relay addresses pinned outside the policy under test (Ark outcome 1).
+RELAY_V4="100.64.0.50"
+RELAY_V6="fd7a:115c:a1e0::32"
+relay_policy() {
+  "$HERE/test-relay-policy.py" --relay-v4 "$RELAY_V4" --relay-v6 "$RELAY_V6" "$@"
+}
+
 # Loki host is committed in loki_config.py — no env override.
 
 # --- test SSH key for mandatory signatures ---
@@ -297,7 +304,7 @@ set -e
 ok "non-object target exit 3"
 
 # Good policy fixture
-"$HERE/test-relay-policy.py" --fixture "$tmp/policy.json" --require-logstream
+relay_policy --fixture "$tmp/policy.json" --require-logstream
 ok "policy test OK with logstream@tailscale"
 
 # autogroup:tagged as src
@@ -308,7 +315,7 @@ p["grants"].append({"src":["autogroup:tagged"],"dst":["prod-arc-ts-audit-relay"]
 json.dump(p, open(sys.argv[2],"w"))
 PY
 set +e
-"$HERE/test-relay-policy.py" --fixture "$tmp/pol-tagged-src.json" 2>"$tmp/pts.err"
+relay_policy --fixture "$tmp/pol-tagged-src.json" 2>"$tmp/pts.err"
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "tagged src should fail"
@@ -322,7 +329,7 @@ p["grants"].append({"src":["tag:gateway"],"dst":["100.64.0.0/10"],"ip":["tcp:443
 json.dump(p, open(sys.argv[2],"w"))
 PY
 set +e
-"$HERE/test-relay-policy.py" --fixture "$tmp/pol-cidr.json" 2>"$tmp/pc.err"
+relay_policy --fixture "$tmp/pol-cidr.json" 2>"$tmp/pc.err"
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "CIDR dst should fail"
@@ -336,7 +343,7 @@ p["grants"].append({"src":["tag:gateway"],"dst":["100.64.0.50/32"],"ip":["tcp:80
 json.dump(p, open(sys.argv[2],"w"))
 PY
 set +e
-out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-32.json" 2>&1)
+out=$(relay_policy --fixture "$tmp/pol-32.json" 2>&1)
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "/32 dst should fail"
@@ -351,7 +358,7 @@ p["grants"].append({"src":["prod-monitoring"],"dst":["prod-arc-ts-audit-relay"],
 json.dump(p, open(sys.argv[2],"w"))
 PY
 set +e
-out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-mon.json" 2>&1)
+out=$(relay_policy --fixture "$tmp/pol-mon.json" 2>&1)
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "prod-monitoring src should fail"
@@ -366,7 +373,7 @@ p["grants"].append({"src":["100.106.211.104"],"dst":["tag:ts-audit-relay"],"ip":
 json.dump(p, open(sys.argv[2],"w"))
 PY
 set +e
-out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-monip.json" 2>&1)
+out=$(relay_policy --fixture "$tmp/pol-monip.json" 2>&1)
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "monitoring IP src should fail"
@@ -450,7 +457,7 @@ p["grants"]=[
 ]
 json.dump(p, open(sys.argv[2],"w"))
 PY
-"$HERE/test-relay-policy.py" --fixture "$tmp/pol-v6.json" --require-logstream
+relay_policy --fixture "$tmp/pol-v6.json" --require-logstream
 ok "logstream [v6]:port; separate v4 + -v6 hosts aliases"
 
 python3 - "$tmp/pol-v6.json" "$tmp/pol-ocg.json" <<'PY'
@@ -460,7 +467,7 @@ p["grants"].append({"src":["tag:openclaw-gateway"],"dst":["prod-arc-ts-audit-rel
 json.dump(p, open(sys.argv[2],"w"))
 PY
 set +e
-out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-ocg.json" 2>&1)
+out=$(relay_policy --fixture "$tmp/pol-ocg.json" 2>&1)
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "openclaw-gateway src should fail"
@@ -480,7 +487,7 @@ p["grants"].append({"src":["gw-net"],"dst":["prod-arc-ts-audit-relay"],"ip":["tc
 json.dump(p, open(sys.argv[2],"w"))
 PY
 set +e
-out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-alias-cidr.json" 2>&1)
+out=$(relay_policy --fixture "$tmp/pol-alias-cidr.json" 2>&1)
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "hosts CIDR alias as src should be denied"
@@ -494,7 +501,7 @@ p["grants"].append({"src":["tag:gateway"],"dst":["relay-alias"],"ip":["tcp:443"]
 json.dump(p, open(sys.argv[2],"w"))
 PY
 set +e
-out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-alias-dst.json" 2>&1)
+out=$(relay_policy --fixture "$tmp/pol-alias-dst.json" 2>&1)
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "hosts alias as grant dst should be denied"
@@ -507,7 +514,7 @@ p["acls"]=[{"action":"accept","src":["tag:gateway"],"dst":["prod-arc-ts-audit-re
 json.dump(p, open(sys.argv[2],"w"))
 PY
 set +e
-out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-acl-star.json" 2>&1)
+out=$(relay_policy --fixture "$tmp/pol-acl-star.json" 2>&1)
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "ACL alias:* should be denied"
@@ -522,7 +529,7 @@ p["grants"].append({"src":["tag:gateway"],"dst":["ipset:relay-set"],"ip":["tcp:2
 json.dump(p, open(sys.argv[2],"w"))
 PY
 set +e
-out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-ipset-dst.json" 2>&1)
+out=$(relay_policy --fixture "$tmp/pol-ipset-dst.json" 2>&1)
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "ipset dst should be denied"
@@ -537,7 +544,7 @@ p["grants"].append({"src":["ipset:gw-set"],"dst":["prod-arc-ts-audit-relay"],"ip
 json.dump(p, open(sys.argv[2],"w"))
 PY
 set +e
-out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-ipset-src.json" 2>&1)
+out=$(relay_policy --fixture "$tmp/pol-ipset-src.json" 2>&1)
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "ipset src should be denied"
@@ -589,7 +596,7 @@ ok "secondary -relay-v6 hosts change alerts even with receipt"
 
 # Redirect remaining expected-negative stderr; assert no FAIL string from tool
 set +e
-out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-32.json" 2>&1)
+out=$(relay_policy --fixture "$tmp/pol-32.json" 2>&1)
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "/32 still denied"
@@ -796,7 +803,7 @@ p["grants"].append({"src":["ipset:gw-cover"],"dst":["ipset:relay-ports:8088"],"i
 json.dump(p, open(sys.argv[2],"w"))
 PY
 set +e
-out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-ipset-ops.json" 2>&1)
+out=$(relay_policy --fixture "$tmp/pol-ipset-ops.json" 2>&1)
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "ipset add covering gateway → ipset:name:port should deny"
@@ -810,7 +817,7 @@ p["grants"].append({"src":["tag:gateway"],"dst":["100.64.0.40-100.64.0.60"],"ip"
 json.dump(p, open(sys.argv[2],"w"))
 PY
 set +e
-out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-range-dst.json" 2>&1)
+out=$(relay_policy --fixture "$tmp/pol-range-dst.json" 2>&1)
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "IP range dst covering relay should deny"
@@ -1004,7 +1011,7 @@ p["grants"].append({
 json.dump(p, open(sys.argv[2],"w"))
 PY
 set +e
-out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-big-range.json" 2>&1)
+out=$(relay_policy --fixture "$tmp/pol-big-range.json" 2>&1)
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "large range grant dst covering relay must deny"
@@ -1018,7 +1025,7 @@ p["acls"]=[{"action":"accept","src":["tag:gateway"],"dst":["100.0.0.0-100.127.25
 json.dump(p, open(sys.argv[2],"w"))
 PY
 set +e
-out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-acl-star.json" 2>&1)
+out=$(relay_policy --fixture "$tmp/pol-acl-star.json" 2>&1)
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "ACL large-range:* covering relay must deny"
@@ -1037,7 +1044,7 @@ p["grants"].append({
 json.dump(p, open(sys.argv[2],"w"))
 PY
 set +e
-out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-big-src.json" 2>&1)
+out=$(relay_policy --fixture "$tmp/pol-big-src.json" 2>&1)
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "ipset source with large range + TAB add must deny"
@@ -1245,7 +1252,7 @@ p["grants"].append({"src":["tag:gateway"],"dst":["ipset:everyone"],"ip":["tcp:22
 json.dump(p, open(sys.argv[2],"w"))
 PY
 set +e
-out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-broad-deny.json" 2>&1)
+out=$(relay_policy --fixture "$tmp/pol-broad-deny.json" 2>&1)
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "gateway → broad ipset covering relay must deny"
@@ -1453,7 +1460,7 @@ p["acls"]=[{"action":"accept","src":["tag:gateway"],"dst":["fd7a:115c:a1e0::/48:
 json.dump(p, open(sys.argv[2],"w"))
 PY
 set +e
-out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-v6-acl.json" 2>&1)
+out=$(relay_policy --fixture "$tmp/pol-v6-acl.json" 2>&1)
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "unbracketed v6 CIDR:* ACL dst covering relay must deny"
@@ -1600,7 +1607,7 @@ p["acls"]=[{"action":"accept","src":["tag:gateway"],"dst":[spec]}]
 json.dump(p, open(sys.argv[2],"w"))
 PY
   set +e
-  out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-cidr-port.json" 2>&1)
+  out=$(relay_policy --fixture "$tmp/pol-cidr-port.json" 2>&1)
   ec=$?
   set -e
   [[ "$ec" -ne 0 ]] || fail "ACL dst $spec covering relay must deny"
@@ -1639,7 +1646,7 @@ ok "CI shellcheck pin/checksum + post-apply-drift-check"
 
 # --- Rig round 13 (bare IPv6 grant dst — never strip) ---
 
-# Bare IPv6 whose last group is all digits must deny as grant dst (no strip)
+# Bare IPv6 whose last group is all digits must deny as grant dst (pin = addr)
 for addr in \
   'fd7a:115c:a1e0::0050' \
   'fd7a:115c:a1e0:0:0:0:0:50' \
@@ -1653,13 +1660,12 @@ p["hosts"] = {
     "prod-arc-ts-audit-relay": "100.64.0.50",
     "prod-arc-ts-audit-relay-v6": addr,
 }
-# Grants never strip — ports live in ip[]; bare v6 stays intact.
 p["grants"] = [{"src": ["tag:gateway"], "dst": [addr], "ip": ["*"]}]
 p["acls"] = []
 json.dump(p, open(sys.argv[2], "w"))
 PY
   set +e
-  out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-bare-v6.json" 2>&1)
+  out=$(relay_policy --relay-v6 "$addr" --fixture "$tmp/pol-bare-v6.json" 2>&1)
   ec=$?
   set -e
   [[ "$ec" -ne 0 ]] || fail "bare IPv6 grant dst $addr covering relay must deny"
@@ -1667,9 +1673,9 @@ PY
 done
 ok "bare IPv6 last-digit-group destinations denied (no false port strip)"
 
-# --- Rig round 14 ---
+# --- Rig round 14 / Ark outcome 1 ---
 
-# Unbracketed IPv6+port ACL forms that are themselves valid IPv6 must deny
+# Unbracketed IPv6+port ACL forms — pin v6 to ::50
 for dst in \
   'FD7A:115C:A1E0::50:22' \
   'fd7a:115c:a1e0::0050:443' \
@@ -1688,7 +1694,7 @@ p["grants"] = []
 json.dump(p, open(sys.argv[2], "w"))
 PY
   set +e
-  out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-v6-port-acl.json" 2>&1)
+  out=$(relay_policy --relay-v6 'fd7a:115c:a1e0::50' --fixture "$tmp/pol-v6-port-acl.json" 2>&1)
   ec=$?
   set -e
   [[ "$ec" -ne 0 ]] || fail "unbracketed IPv6+port ACL dst $dst must deny"
@@ -1696,8 +1702,96 @@ PY
 done
 ok "unbracketed IPv6+port ACL destinations denied (context-aware hostpart)"
 
-# Generated: every spelling of relay v4/v6 + CIDR × ACL port forms (incl.
-# unbracketed IPv6+port — ACL destinations always carry a port).
+# Ark demonstrated must-fail gaps (behavioural — exit != 0 + denied:)
+python3 - "$HERE/test-relay-policy.py" "$tmp/policy.json" "$tmp" <<'PY'
+import copy, json, subprocess, sys
+from pathlib import Path
+
+tool, base, tmp = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+pol = json.load(open(base))
+v4, v6 = "100.64.0.50", "fd7a:115c:a1e0::32"
+
+def run(p, pin_v6=v6):
+    path = tmp / "ark-gap.json"
+    path.write_text(json.dumps(p), encoding="utf-8")
+    return subprocess.run(
+        [sys.executable, tool, "--relay-v4", v4, "--relay-v6", pin_v6,
+         "--fixture", str(path)],
+        capture_output=True, text=True,
+    )
+
+def must_deny(p, label, pin_v6=v6):
+    r = run(p, pin_v6=pin_v6)
+    if r.returncode == 0:
+        raise SystemExit(f"Ark gap must deny ({label}): {r.stderr}")
+    if "denied:" not in (r.stderr or ""):
+        raise SystemExit(f"want denied: ({label}): {r.stderr}")
+
+base_p = copy.deepcopy(pol)
+base_p["tagOwners"] = {
+    **(base_p.get("tagOwners") or {}),
+    "tag:customer": ["autogroup:owner"],
+    "tag:openbao": ["autogroup:owner"],
+}
+base_p["hosts"] = {"prod-arc-ts-audit-relay": v4, "prod-arc-ts-audit-relay-v6": v6}
+base_p["grants"] = [
+    {"src": ["logstream@tailscale"], "dst": ["prod-arc-ts-audit-relay"], "ip": ["tcp:8088"]}
+]
+base_p["acls"] = []
+base_p["ssh"] = []
+base_p.pop("nodeAttrs", None)
+
+# Happy path must PASS
+r = run(base_p)
+if r.returncode != 0:
+    raise SystemExit(f"happy path must pass: {r.stderr}")
+
+# tag:customer -> tag:ts-audit-relay *
+p = copy.deepcopy(base_p)
+p["acls"] = [{"action": "accept", "src": ["tag:customer"], "dst": ["tag:ts-audit-relay:*"]}]
+must_deny(p, "tag:customer->*")
+
+# tag:openbao -> 100.64.0.50 tcp:22
+p = copy.deepcopy(base_p)
+p["grants"] = [{"src": ["tag:openbao"], "dst": [v4], "ip": ["tcp:22"]}]
+must_deny(p, "tag:openbao->v4:22")
+
+# IPv4-mapped
+p = copy.deepcopy(base_p)
+p["grants"] = [{"src": ["tag:gateway"], "dst": ["::ffff:100.64.0.50"], "ip": ["tcp:22"]}]
+must_deny(p, "ipv4-mapped")
+
+# Zero-padded IPv4
+p = copy.deepcopy(base_p)
+p["acls"] = [{"action": "accept", "src": ["tag:gateway"], "dst": ["100.064.000.050:22"]}]
+must_deny(p, "zero-padded")
+
+# Alias deleted — pinned addr still denies
+p = copy.deepcopy(base_p)
+p["hosts"] = {}
+p["acls"] = [{"action": "accept", "src": ["tag:gateway"], "dst": [f"{v4}:22"]}]
+must_deny(p, "alias-deleted")
+
+# ssh rules into relay
+p = copy.deepcopy(base_p)
+p["ssh"] = [{"action": "accept", "src": ["tag:customer"], "dst": ["tag:ts-audit-relay"],
+             "users": ["autogroup:nonroot"]}]
+must_deny(p, "ssh-customer")
+p = copy.deepcopy(base_p)
+p["ssh"] = [{"action": "accept", "src": ["autogroup:member"], "dst": [v4],
+             "users": ["root"]}]
+must_deny(p, "ssh-member")
+
+# funnel nodeAttrs
+p = copy.deepcopy(base_p)
+p["nodeAttrs"] = [{"target": ["tag:ts-audit-relay"], "attr": ["funnel"]}]
+must_deny(p, "funnel")
+
+print("ark outcome-1 behavioural gaps ok")
+PY
+ok "Ark outcome-1 behavioural must-fail gaps (customer/openbao/mapped/pad/alias/ssh/funnel)"
+
+# Generated matrix with pinned addresses
 python3 - "$HERE/test-relay-policy.py" "$tmp/policy.json" <<'PY'
 import copy, ipaddress, json, subprocess, sys
 from pathlib import Path
@@ -1706,57 +1800,28 @@ tool, base = sys.argv[1], sys.argv[2]
 pol = json.load(open(base))
 v4 = "100.64.0.50"
 v6 = "fd7a:115c:a1e0::32"
-# Spellings of the relay addresses / covering CIDRs
 hosts_spellings = [
-    v4,
-    str(ipaddress.ip_address(v4)),
-    f"{v4}/32",
-    "100.64.0.0/10",
-    v6,
-    str(ipaddress.ip_address(v6)),
-    "fd7a:115c:a1e0:0:0:0:0:32",
-    "FD7A:115C:A1E0::32",
-    "fd7a:115c:a1e0::0050",
-    "FD7A:115C:A1E0::50",
-    "fd7a:115c:a1e0:0::50",
-    f"{v6}/128",
-    "fd7a:115c:a1e0::/48",
+    v4, str(ipaddress.ip_address(v4)), f"{v4}/32", "100.64.0.0/10",
+    v6, str(ipaddress.ip_address(v6)),
+    "fd7a:115c:a1e0:0:0:0:0:32", "FD7A:115C:A1E0::32",
+    f"{v6}/128", "fd7a:115c:a1e0::/48",
 ]
-# ACL destinations always carry a port — include unbracketed v6+port forms.
 port_forms = [":443", ":22", ":22,443", ":1-65535", ":*"]
 v6_bracket_ports = [f"[{v6}]:443", f"[{v6}]:22,443", f"[{v6}]:*", f"[{v6}]:1-65535"]
-# Grant path: bare addresses (no port strip)
-grant_bare = [
-    v4, v6, "fd7a:115c:a1e0::0050", "fd7a:115c:a1e0:0:0:0:0:50", "::1234",
-]
 
-def deny_acl(dst: str, relay_v6: str = v6) -> Path:
+def deny_acl(dst: str) -> Path:
     p = copy.deepcopy(pol)
-    p["hosts"] = {
-        "prod-arc-ts-audit-relay": v4,
-        "prod-arc-ts-audit-relay-v6": relay_v6,
-    }
+    p["hosts"] = {"prod-arc-ts-audit-relay": v4, "prod-arc-ts-audit-relay-v6": v6}
     p["acls"] = [{"action": "accept", "src": ["tag:gateway"], "dst": [dst]}]
     p["grants"] = []
     out = Path(base).with_name("pol-gen-dst.json")
     out.write_text(json.dumps(p), encoding="utf-8")
     return out
 
-def deny_grant(dst: str, relay_v6: str = v6) -> Path:
-    p = copy.deepcopy(pol)
-    p["hosts"] = {
-        "prod-arc-ts-audit-relay": v4,
-        "prod-arc-ts-audit-relay-v6": relay_v6,
-    }
-    p["grants"] = [{"src": ["tag:gateway"], "dst": [dst], "ip": ["*"]}]
-    p["acls"] = []
-    out = Path(base).with_name("pol-gen-grant.json")
-    out.write_text(json.dumps(p), encoding="utf-8")
-    return out
-
-def must_deny(fix: Path, label: str) -> None:
+def must_deny(fix: Path, label: str, pin_v6: str = v6) -> None:
     r = subprocess.run(
-        [sys.executable, tool, "--fixture", str(fix)],
+        [sys.executable, tool, "--relay-v4", v4, "--relay-v6", pin_v6,
+         "--fixture", str(fix)],
         capture_output=True, text=True,
     )
     if r.returncode == 0:
@@ -1768,25 +1833,21 @@ n = 0
 for host in hosts_spellings:
     for pf in port_forms:
         dst = f"{host}{pf}"
-        # Covering CIDR host uses a relay inside the CIDR for identity.
-        relay_v6 = v6
-        if "0050" in host or host.upper().endswith("::50") or host.endswith(":50"):
-            relay_v6 = "fd7a:115c:a1e0::50"
-        must_deny(deny_acl(dst, relay_v6=relay_v6), f"acl dst={dst!r}")
+        must_deny(deny_acl(dst), f"acl dst={dst!r}")
         n += 1
 for dst in v6_bracket_ports:
     must_deny(deny_acl(dst), f"acl dst={dst!r}")
     n += 1
-for dst in grant_bare:
-    rv6 = dst if ":" in dst else v6
-    must_deny(deny_grant(dst, relay_v6=rv6), f"grant dst={dst!r}")
+# bare grant with matching pin
+for dst, pin in [(v4, v6), (v6, v6), ("::1234", "::1234")]:
+    p = copy.deepcopy(pol)
+    p["hosts"] = {"prod-arc-ts-audit-relay": v4, "prod-arc-ts-audit-relay-v6": pin}
+    p["grants"] = [{"src": ["tag:gateway"], "dst": [dst], "ip": ["*"]}]
+    p["acls"] = []
+    path = Path(base).with_name("pol-gen-grant.json")
+    path.write_text(json.dumps(p), encoding="utf-8")
+    must_deny(path, f"grant dst={dst!r}", pin_v6=pin)
     n += 1
-# Expanded host identity, compressed ACL dst+port
-must_deny(
-    deny_acl("fd7a:115c:a1e0::32:443", relay_v6="fd7a:115c:a1e0:0:0:0:0:32"),
-    "norm acl compressed+port",
-)
-n += 1
 print(f"generated {n} deny cases ok")
 PY
 ok "generated relay address/CIDR×port-form deny matrix"
