@@ -1,4 +1,4 @@
-# Runbook: retire WireGuard (`wg-customers`) onto Tailscale
+# Runbook: retire WireGuard (`10.248.0.0/24`) onto Tailscale
 
 Docs-only runbook. **No live plan/apply from this document alone.** Live
 steps run **only from prod-forge-gateway**, with **Samuel's go**, each under
@@ -8,12 +8,20 @@ a **Deploy record**. Names and ids only — no secrets.
 (Samuel 25 Oct: Tailscale-only mesh; WireGuard out of the target).
 
 **Related:** platform [#24](https://github.com/arcforgelabs/platform/issues/24).
-**Related:
-[infrastructure#433](https://github.com/arcforgelabs/infrastructure/pull/433)**
-— sibling PR on `arcforgelabs/infrastructure` `configs/prometheus/`
-(customer liveness on tailnet + federation / `:19090` retirement). Do not
-block host cutovers on that merge if liveness/scrape proofs can still be
-shown; stay consistent with its target.
+
+**Monitoring code (Yak owns):** Yak opens the
+`arcforgelabs/infrastructure` `configs/prometheus/` PR (customer liveness on
+tailnet + federation / `:19090` retirement). **Not open yet** as the
+deliverable for this work. Do **not** treat
+[infrastructure#433](https://github.com/arcforgelabs/infrastructure/pull/433)
+as that PR — if it exists in older threads it is **stopped / draft, not
+source of truth**. Keep the **target design** below anyway; do not block host
+cutovers on Yak's PR if liveness/scrape proofs can still be shown.
+
+**Interface name — unconfirmed:** docs have used both **`wg-customers`** and
+**`wg-arcforge`** for the gateway's **`10.248.0.0/24`** mesh. Use the name
+**Yak's live read** confirms. Until then, say **unconfirmed interface** and
+operate on **`10.248.0.0/24`**.
 
 **Hard rules**
 
@@ -26,6 +34,7 @@ shown; stay consistent with its target.
 | Access team | Never rename **`steep-queen-0096`** |
 | Secrets | Never paste keys, tokens, join keys, or `wg` private material |
 | End state | **No WireGuard**; no `10.248.x` scrapes or liveness |
+| Interface name | **Unconfirmed** until Yak live-read; then use that name everywhere |
 
 ---
 
@@ -39,45 +48,51 @@ cutover; attach fresh output to the Deploy record (no secrets).
 | prod-monitoring | On tailnet; **no WireGuard address** |
 | Monitoring → gateway | Daily pings **21–25 Oct** succeeded; scrape gateway **:19090** **up** (over Tailscale) |
 | Grafana Cloud | **No** datasource/label on **`10.248.x`** |
-| `wg-customers` peers | Hub = **prod-forge-gateway**; spokes = **prod-embark**, **prod-horizon**, **prod-arc-haven** |
+| Customer WG mesh peers | Hub = **prod-forge-gateway** (`10.248.0.1`); spokes = **prod-embark**, **prod-horizon**, **prod-arc-haven**. **Interface name unconfirmed** (`wg-customers` vs `wg-arcforge`) |
 | Only WG metrics dependency | Gateway Prometheus scrapes customers over WG, then federates to monitoring over Tailscale |
 | Embark | Stopped old-mesh scrape address in **May 2026** |
 | Zero-sample incident | Federated customer metrics **0 samples/scrape** from **23 Oct 09:44–10:44 ACDT**, still 0 at Yak's note — Yak investigating |
-| Peer list / 51820 ownership | **Named precondition** — waiting on Samuel running scripts (below) |
+| Interface name / peer list / 51820 ownership | **Named preconditions** — waiting on Yak/Samuel reads (below) |
 
 ---
 
-## Named preconditions (Samuel)
+## Named preconditions (Samuel / Yak)
 
-Do **not** invent peer IPs or firewall owners. These are **named reads** until
-Samuel runs them and pastes **non-secret** summaries into the Deploy record.
+Do **not** invent peer IPs, interface names, or firewall owners. These are
+**named reads** until Yak/Samuel run them and paste **non-secret** summaries
+into the Deploy record.
 
-1. **Peer list** — on prod-forge-gateway, read-only:
-   - `sudo wg show wg-customers` (or the live interface name Yak confirmed)
+1. **Interface name** — on prod-forge-gateway, read-only: `ip link` /
+   `wg show` (no iface arg first if needed). Record the live name for the
+   **`10.248.0.0/24`** mesh. Until confirmed, both **`wg-customers`** and
+   **`wg-arcforge`** stay **unconfirmed**.
+2. **Peer list** — `sudo wg show <confirmed-iface>`:
    - Record: peer public keys' **fingerprints / last-4 only**, allowed IPs,
      endpoint hostnames/IPs already public, handshake age. **No private keys.**
-2. **Port 51820/udp ownership** — who admits it on the Linode Cloud Firewall
+3. **Port 51820/udp ownership** — who admits it on the Linode Cloud Firewall
    and/or host nftables/ufw (gateway has had **no** Cloud Firewall in inventory
    — confirm live). Record rule ids / table names only.
-3. **Tailnet lock exit path** — confirm whether **tailnet lock** is enabled;
+4. **Tailnet lock exit path** — confirm whether **tailnet lock** is enabled;
    document **Headscale** as the control-plane exit (recovery), not a return
    to WireGuard. Exact Headscale recovery steps stay in infrastructure ops
    docs when readable; here: **do not disable lock without Samuel's go**.
 
-**No-go** for peer removal until (1) is on the Deploy record for that host.
+**No-go** for peer removal until (1) and (2) are on the Deploy record for that
+host.
 
 ---
 
-## Monitoring target (every verification gate)
+## Monitoring target design (every verification gate)
 
-Align with the sibling infrastructure prometheus change:
+Align with the target Yak will land in infrastructure `configs/prometheus/`
+(when he opens that PR — **not** #433):
 
 | Concern | Target |
 |---|---|
-| Liveness | **Tailnet MagicDNS name** + **TCP** to a **real served port** (OpenClaw gateway port on loopback is not enough if the probe cannot reach it — use the port operators already expect on the tailnet, or the blackbox module the sibling PR lands). **Not** public ICMP. **Not** `10.248.x`. |
-| Federation | **Retire** gateway federation job and gateway **:19090** wiring from **prod-monitoring** config (sibling PR), with rollback note on that Deploy |
+| Liveness | **Tailnet MagicDNS name** + **TCP** to a **real served port** (OpenClaw gateway port on loopback is not enough if the probe cannot reach it — use the port operators already expect on the tailnet, or the blackbox module Yak's PR lands). **Not** public ICMP. **Not** `10.248.x`. |
+| Federation | **Retire** gateway federation job and gateway **:19090** wiring from **prod-monitoring** config, with rollback note on that Deploy |
 | Alerts | Reform **`CustomerHostPingFailed`** for never-reachable (tailnet TCP). Add **zero / absent samples** guard (zero-federated-samples while federation remains; then absent-series after) |
-| Proof | Grafana Cloud **per-customer sample counts** (and/or the replacement metric the sibling PR names) — **not only** target `up` |
+| Proof | Grafana Cloud **per-customer sample counts** (and/or the replacement metric Yak's PR names) — **not only** target `up` |
 
 While federation still exists, a host may show `up` on `:19090` with **0**
 customer samples (see 23 Oct). **Treat `up` alone as insufficient.**
@@ -118,8 +133,9 @@ resolves from **prod-forge-gateway** and **prod-monitoring**.
 From **prod-forge-gateway** and **prod-monitoring** (as appropriate):
 
 - ICMP or `tailscale ping` to the goldtest tailnet name (connectivity).
-- **TCP** probe to the **real served port** chosen for liveness (sibling PR
-  module). Record command + result on the Deploy record.
+- **TCP** probe to the **real served port** chosen for liveness (per monitoring
+  target design / Yak's prometheus PR when open). Record command + result on
+  the Deploy record.
 
 **Gate:** TCP liveness succeeds over Tailscale. **No-go** if only public ICMP
 or only `10.248.x` works.
@@ -128,9 +144,9 @@ or only `10.248.x` works.
 
 | Step | Action | Rollback |
 |---|---|---|
-| D | If goldtest was never on `wg-customers`, skip peer work; still add tailnet liveness so the path is proven | Remove probe config |
+| D | If goldtest was never on the `10.248.0.0/24` mesh, skip peer work; still add tailnet liveness so the path is proven | Remove probe config |
 | E | If a gateway Prometheus scrape still points at a goldtest `10.248.x` (unlikely for a new box), change target to **tailnet name** | Restore previous scrape job file / compose fragment from backup path named in Deploy record |
-| F | Land or match sibling monitoring config: tailnet TCP liveness; do **not** add new `10.248.x` probes | Revert prometheus config PR / file |
+| F | Land or match monitoring target design (Yak's prometheus PR when open): tailnet TCP liveness; do **not** add new `10.248.x` probes | Revert prometheus config PR / file |
 
 **Gate:** Grafana Cloud (or local prometheus query forwarded as today) shows
 **non-zero** samples for goldtest's expected series **or** an explicit
@@ -141,7 +157,7 @@ green. Still check counts, not only `up`.
 
 | Step | Action | Rollback |
 |---|---|---|
-| G | Remove goldtest peer from `wg-customers` on the hub | Re-add peer from the recorded public key + allowed IP (backup of `wg` config snippet on the Deploy record, **no private keys in git**) |
+| G | Remove goldtest peer from the **confirmed** hub interface (name from precondition §1) | Re-add peer from the recorded public key + allowed IP (backup of `wg` config snippet on the Deploy record, **no private keys in git**) |
 | H | Confirm goldtest still passes §0.2–0.3 without WG | Re-add peer immediately if Tailscale path fails |
 
 **Gate:** No goldtest entry in `wg show`; monitoring/liveness still green on
@@ -157,10 +173,11 @@ Tailscale.
 
 ## Phase 1 — Haven (`prod-arc-haven`)
 
-Haven is internal (not a paying customer) but **is** on `wg-customers`
-(**10.248.0.19** per inventory). Prefer completing goldtest first.
+Haven is internal (not a paying customer) but **is** on the customer WG mesh
+(**10.248.0.19** per inventory; interface name **unconfirmed**). Prefer
+completing goldtest first.
 
-Supersedes Haven runbook language that **preserves** `wg-customers` as the
+Supersedes Haven runbook language that **preserves** the WG mesh as the
 default: the default is now **replace with Tailscale**, then remove the peer.
 
 ### 1.1 Enrol / confirm Tailscale
@@ -199,7 +216,7 @@ incident # noted with Samuel's written waive for Haven-only).
 | Step | Action | Rollback |
 |---|---|---|
 | D | Backup non-secret peer config lines to Deploy record | — |
-| E | Remove Haven peer from hub `wg-customers` | Re-add peer; confirm handshake |
+| E | Remove Haven peer from the **confirmed** hub interface | Re-add peer; confirm handshake |
 | F | Re-run §1.2 proofs | If fail: restore peer, page Samuel, stop |
 
 ### 1.4 Haven done-when
@@ -211,15 +228,15 @@ incident # noted with Samuel's written waive for Haven-only).
 
 ---
 
-## Phase 2 — rest of `wg-customers`
+## Phase 2 — rest of the `10.248.0.0/24` mesh
 
 Order after Haven (adjust only with Samuel's go):
 
 1. **prod-embark** (10.248.0.7) — already off old mesh scrape since May 2026;
    still confirm peer + any leftover scrape/SSH.
 2. **prod-horizon** (10.248.0.9).
-3. Any peer discovered in Samuel's `wg show` that is not in Yak's list —
-   **stop** and get Samuel's yes before touching.
+3. Any peer discovered in the confirmed-iface `wg show` that is not in Yak's
+   list — **stop** and get Samuel's yes before touching.
 
 For each host, copy the Phase 1 pattern:
 
@@ -237,12 +254,13 @@ customer-use gate). Paying customers still need Samuel's go per host.
 
 ## Phase 3 — retire federation and `:19090` (monitoring config)
 
-Prefer the **sibling infrastructure PR** (`configs/prometheus/`) as the code
-change. Platform Deploy record references that commit.
+Prefer **Yak's** infrastructure PR (`configs/prometheus/`) as the code change
+when he opens it (**not** #433). Platform Deploy record references that
+commit.
 
 | Step | Action | Rollback |
 |---|---|---|
-| A | After customer hosts are on tailnet liveness (or in lockstep per sibling PR design), remove federation job that scrapes gateway `:19090` from prod-monitoring | Restore previous prometheus.yml / file from backup; restart prometheus stack as documented in infrastructure |
+| A | After customer hosts are on tailnet liveness (or in lockstep with Yak's PR), remove federation job that scrapes gateway `:19090` from prod-monitoring | Restore previous prometheus.yml / file from backup; restart prometheus stack as documented in infrastructure |
 | B | Remove or idle gateway `:19090` customer-metrics publish once nothing scrapes it | Re-enable listen + federation job |
 | C | Confirm alerts: `CustomerHostPingFailed` (reformed) and zero/absent-sample guard fire in a **controlled test** (Samuel yes) | Revert alert rules |
 
@@ -258,9 +276,9 @@ interface unused).
 
 | Step | Action | Rollback |
 |---|---|---|
-| A | Samuel confirms peer list empty | — |
+| A | Samuel confirms peer list empty on the **confirmed** interface | — |
 | B | Remove Cloud Firewall / nftables / ufw allows for **51820/udp** (public) | Restore prior rule set from Deploy record |
-| C | Bring down and disable `wg-customers` (config path on gateway — record path in Deploy; do not commit private keys) | `wg-quick up` / restore config from root-only backup |
+| C | Bring down and disable the **confirmed** customer-mesh interface (config path on gateway — record path in Deploy; do not commit private keys) | `wg-quick up` / restore config from root-only backup |
 | D | Remove gateway-runner comment references to WireGuard in a **follow-up code PR** if desired (optional; deny lists can keep RFC1918) | Revert that PR |
 
 **Gate:** External probe to gateway **51820/udp** times out / filtered;
@@ -280,8 +298,8 @@ liveness.
   accepts: recover coordination without standing WireGuard back up). Exact
   commands live in infrastructure recovery docs; this runbook forbids
   "turn WG back on" as the default exit.
-- **No-go:** disabling tailnet lock or re-creating `wg-customers` without a
-  break-glass issue and Samuel's go.
+- **No-go:** disabling tailnet lock or re-creating the `10.248.0.0/24`
+  WireGuard mesh without a break-glass issue and Samuel's go.
 
 ---
 
