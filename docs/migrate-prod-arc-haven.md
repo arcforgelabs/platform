@@ -108,7 +108,7 @@ hardened target (Yak + Ark; Samuel: **Yes** + Deploy records).
 
 | Host | Required |
 |---|---|
-| **prod-forge-gateway** | Linode **Cloud Firewall** **plus** host **nftables** (nftables for **non-Docker** traffic — Docker publishes skip host INPUT); **SSH tailnet-only**; **root login off** by Haven cutover; old **ssh-rsa** key **retired**. **Not tunnelled** — edge rules in firewall proposals (keep tcp/udp 443, remove 2222, **51820/udp from known `wg-customers` peers only**). |
+| **prod-forge-gateway** | Linode **Cloud Firewall** **plus** host **nftables** (nftables for **non-Docker** traffic — Docker publishes skip host INPUT); **SSH tailnet-only**; **root login off** by Haven cutover; old **ssh-rsa** key **retired**. **Not tunnelled** — edge rules in firewall proposals (keep tcp/udp 443, remove 2222). **Mesh target is Tailscale only** — do **not** harden around WireGuard/`51820` as end state (live WG is legacy to retire). |
 | **prod-monitoring** | Linode **Cloud Firewall** **plus** host **nftables**; **SSH tailnet-only**; **RustDesk taken off the public internet** |
 
 **No-go** for Phase 0 secrets bridge until Gate §3 is evidenced or Samuel
@@ -208,15 +208,16 @@ legacy running**. Every cutover still has a **written rollback** and needs
 ##### Remove entire `gateway.arcforge.au` site (Samuel 25 Oct)
 
 **Target state:** remove the **entire `gateway.arcforge.au` site**, not
-individual routes alone — that means **NetBird routes**,
+individual routes alone — that means stale mesh/setup routes on that site,
 **`/webhooks/stripe`**, the three companion onboarding routes (activate,
 Tailscale enrol, install SSH key), **and the DNS record** — subject to the
-conditional below.
+conditional below. **Do not** keep the site for Stripe webhooks: nothing
+live depends on them.
 
 | What | Disposition |
 |---|---|
-| **NetBird routes** | **Come out regardless.** Revoke management/setup keys at source; 14-day volume backup treated as holding secrets. |
-| **`/webhooks/stripe`** | **Come out regardless.** Nothing live depends on Stripe webhooks. Signing secret **revoked** and recorded **retired** in the register by **fingerprint only**. Future Stripe = **fresh build** under the standing webhook rule. |
+| Stale mesh / setup routes on the site | **Come out regardless.** Revoke any management/setup keys at source; 14-day volume backup treated as holding secrets. |
+| **`/webhooks/stripe`** | **Come out regardless** — **not** a reason to keep the site. Signing secret **revoked** and recorded **retired** in the register by **fingerprint only**. Future Stripe = **fresh build** under the standing webhook rule. |
 | Companion **activate** / **Tailscale enrol** / **install SSH key** | **Conditional on Yak's 7-day traffic check** (below). |
 | **DNS record** for `gateway.arcforge.au` | Removed with the whole site **if** the companion routes have no real callers; otherwise the site may remain only for authenticated companion routes (Ark). |
 
@@ -258,15 +259,15 @@ Its edge rules therefore differ from Haven (**proposal pending Samuel**):
 - **Remove 2222**
 - Caddy **8443** stays **tailnet-only**
 - Add **nftables** (with the Cloud Firewall) for non-Docker traffic
-- Allow **51820/udp only from known WireGuard peers** on the hand-built
-  interface **`wg-customers`** (Yak live read **25 Oct** on
-  prod-forge-gateway). That interface carries **`10.248.0.0/24`** (Haven is
-  on it). Exact peer list is still unknown — needs a **read-only sudo**
-  `wg show` (gateway sudo / Docker open question above).
+- **Do not** treat **`51820/udp` / WireGuard** as a Gate §3 or cutover
+  **target**. Yak live read **25 Oct**: gateway still has hand-built
+  **`wg-customers`** (`10.248.0.0/24`, Haven on it) — that is **live
+  legacy**, not end state. Retire it toward Tailscale (separate WireGuard-out
+  work); do not write peer-allowlist harden as the destination.
 
-**Mesh (Samuel decided 25 Oct):** **Tailscale is the only mesh.** **NetBird
-is legacy and is being removed.** Do **not** model any NetBird ports or
-routes in the target state.
+**Mesh (Samuel decided 25 Oct):** **Tailscale is the only mesh.** **WireGuard
+is out of the target.** Do **not** model WireGuard ports, peers, or
+`wg-customers` preserve as end state.
 
 Wire site-removal outcome into Gate §3 evidence for the gateway host.
 Other public names (`api` / `console` / …) are separate from
@@ -290,7 +291,7 @@ Separate from this docs PR and from the Access-policy follow-up:
 - **Scope:** `customer-gateway` / `openclaw-gateway` path —
   - default-deny Cloud Firewall with **no inbound rules** (optional udp
     41641 only if Samuel approves);
-  - keep the **outbound WireGuard admin lane** working;
+  - mesh/admin path is **Tailscale** (WireGuard is **not** the target);
   - document that Docker-published ports are controlled by **edge firewall +
     bind**, not host nftables;
   - **hard-fail** unless **`gateway.bind: loopback`**;
@@ -312,10 +313,9 @@ Separate from this docs PR and from the Access-policy follow-up:
     drop stale world **80/443** on Haven.
 - **Out of scope:** live Haven/goldtest apply; changing prod-forge-gateway
   in the same PR unless Samuel asks; bumping OpenClaw **2026.10.4 →
-  2026.10.7** unless Samuel asks; adding WhatsApp to Haven; any NetBird
-  ports/routes (Samuel: NetBird legacy — Yak removes live). Gateway
-  **51820/udp** peer allowlist is a gateway harden Deploy (peer list from
-  sudo `wg show` on **`wg-customers`**).
+  2026.10.7** unless Samuel asks; adding WhatsApp to Haven; WireGuard-out /
+  `wg-customers` retirement (separate work — not Gate §3 peer-allowlist as
+  destination).
 - **Opens later:** only when Samuel (or the coordinator) asks.
 
 ---
@@ -347,7 +347,7 @@ Samuel schedules it — still not a green light for customer cutover until
 | Linode ID | **103359198** |
 | Plan | **g6-standard-4** (8 GB) |
 | Public IPv4 | 45.79.239.239 (inventory) |
-| WireGuard (`wg-arcforge`) | **10.248.0.19** |
+| WireGuard (`wg-arcforge`) — **live legacy, not target** | **10.248.0.19** (retire toward Tailscale; do not preserve as end state) |
 | Cloud Firewall | **11170949** (`prod-arc-haven-fw`). Rules include **80/443 open to the world** and **2222→14.1.95.135**, plus a **misleading** `100.64.0.0/10` SSH rule. Yak live check **25 Oct**: Haven has **no public web port** — those **80/443** edge rules are **stale**; **remove them in the target**. Proposed new-host shape: default-deny / optional udp 41641 only (**pending Samuel**). |
 | Listeners (Yak read-only, **25 Oct**) | **443** and **8443** on Haven's **tailnet address only**; OpenClaw **18789** and **18790** **loopback only**; **sshd on 2222** is the **only** listener on every address. **No public web port.** |
 | OpenClaw | Stock **2026.10.4** ("Arc") on Haven — **keep the version pin**. Stock latest Yak-checked **2026.10.7** (upgrade is a separate decision). |
@@ -680,8 +680,9 @@ Intended end state (adjust only with Samuel yes):
   `::`**. OpenClaw: pin **2026.10.4**; `gateway.bind: loopback`; Telegram
   long polling only (**no WhatsApp** on Haven); Funnel off unless
   deliberate; `/controlui` only behind Access; legacy Telegram webhook may
-  stay on `127.0.0.1:8787` but fail if it binds `0.0.0.0`. Keep outbound
-  WireGuard admin lane working.
+  stay on `127.0.0.1:8787` but fail if it binds `0.0.0.0`. Operator / admin
+  path is **Tailscale** — do **not** keep an outbound WireGuard admin lane
+  as target.
 - Host configured by `ansible/roles/openclaw-gateway` (stock OpenClaw), plus
   **explicit** handling for LiteLLM, widgets, workstation **`openclaw-node`**,
   and any non-module Tailscale tags/grants until those are folded into code.
@@ -691,12 +692,12 @@ Intended end state (adjust only with Samuel yes):
   sign-off.
 - Operator access: **SSH tailnet-only** from the **hardened** gateway (Gate
   §3).
-- **Customer WireGuard (`wg-customers`):** Haven is on **`10.248.0.0/24`**
-  via the gateway's hand-built **`wg-customers`** interface (Yak 25 Oct).
-  Cutover must **preserve that link** (same peer / IP plan on the new host)
-  **or deliberately replace it** with an agreed alternate (document which
-  in the Deploy record). Do not leave the new Haven off `10.248.0.0/24`
-  by accident.
+- **Mesh target — Tailscale only.** Today Haven still sits on live legacy
+  **`wg-customers` / `10.248.0.0/24`** (Yak 25 Oct). Cutover **does not**
+  preserve WireGuard as end state; move reachability onto Tailscale and
+  retire WG (separate WireGuard-out work). Document any transitional window
+  in the Deploy record — never leave "preserve `wg-customers`" as the
+  destination.
 - Cutover runs only after Gate **§3** (gateway root off, ssh-rsa retired,
   firewalls up) and under Gate **B2**.
 - Monitoring enrolled on the **new** host **before** cutover (see §1.4a),
@@ -708,7 +709,7 @@ Intended end state (adjust only with Samuel yes):
 | Option | Idea | Pros | Cons |
 |---|---|---|---|
 | **A. New host + cutover (recommended)** | Build `prod-haven` (or agreed name) from platform code; restore OpenClaw data from R2; cut DNS/tunnel; keep **103359198** powered on until sign-off | Rollback = point DNS/tunnel back; old disk untouched; matches Phase 0 path | Temporary double run cost; LiteLLM/widgets/grants must be rebuilt or moved; domain/module mismatch to resolve |
-| **B. In-place adopt** | Import existing Linode/CF/Tailscale objects into state; Ansible converge on **103359198** | No second box; keeps WG IP | Import sharp edges (tunnel tokens, Access); harder rollback; first live role run on the real internal agent; stale UFW/firewall drift |
+| **B. In-place adopt** | Import existing Linode/CF/Tailscale objects into state; Ansible converge on **103359198** | No second box | Import sharp edges (tunnel tokens, Access); harder rollback; first live role run on the real internal agent; stale UFW/firewall drift; still must retire live WG (not preserve) |
 
 **Recommendation: A (new host + cutover).** Phase 0 already proves A.
 Rollback keeps the old Linode **powered but isolated**. Option B only if
@@ -815,10 +816,11 @@ checklist before flipping DNS.
 - Cutover operated from **Gate §3** hardened gateway (root off, ssh-rsa
   retired, SSH tailnet-only, Cloud Firewall + nftables for non-Docker;
   gateway keeps **tcp 80/443** and **udp 443**, **41641/udp**, Caddy
-  **8443** tailnet-only, **2222** removed; **51820/udp** only from known
-  **`wg-customers`** peers).
-- New Haven is on **`wg-customers` / `10.248.0.0/24`** (preserved or
-  deliberately replaced — documented).
+  **8443** tailnet-only, **2222** removed). Do **not** treat **`51820` /
+  `wg-customers` peer allowlist** as the hardened destination.
+- New Haven is on the **Tailscale** mesh for operator/customer reachability;
+  any remaining **`wg-customers` / `10.248.0.0/24`** is transitional only
+  and scheduled to retire (not "preserve as target").
 - Haven Cloud Firewall matches the **Samuel-approved** target (proposed:
   default-deny / optional udp 41641; **no** world 80/443; three
   zero-inbound checks green). Not a copy of stale **11170949** web rules.
@@ -832,7 +834,8 @@ checklist before flipping DNS.
 - `gateway status --deep`; security audit bounds; no public web port.
 - **Real agent turn** on Haven (same bar as Phase 0).
 - Backup create --verify; offsite visible in R2 (names only in evidence).
-- Tailscale SSH from gateway; WG path still available until decommission.
+- Tailscale SSH from gateway; do **not** require a WireGuard path as
+  success criteria.
 - LiteLLM and workstation-01 local-model grant still work, or agreed
   replacement documented.
 - Workstation **`openclaw-node`** is paired to the **new** Haven with the
@@ -857,9 +860,10 @@ window — still never copy the new host's token onto the old disk.
 2. Confirm Access still on **steep-queen-0096** with the **security-key**
    policy on both hostnames (**blocking:** prove enforcement through the
    host that is serving again before calling rollback done).
-3. Restore the **`wg-customers` / `10.248.0.0/24`** path to the old Haven
-   peer (or undo a deliberate replace) so the customer network again reaches
-   **103359198** — same Deploy note as target state (preserve vs replace).
+3. If cutover had already moved customer reachability off live legacy
+   WireGuard, restore whatever path still serves rollback to
+   **103359198** (document in the Deploy record). Do **not** treat
+   re-establishing `wg-customers` as the long-term target.
 4. **Re-pair** workstation **`openclaw-node`** back to the rollback Haven
    target with a **freshly issued** credential (not the cutover pair, not a
    copied old value).
@@ -920,10 +924,10 @@ Do not invent answers; resolve with a read or Samuel.
 
 ### Ark r2 — open now
 
-1. **Gateway host firewall rules** and **`wg show`** need a **read-only sudo
-   check by Samuel** (live nftables / local rules on prod-forge-gateway, and
-   the **`wg-customers`** peer list for scoping **51820/udp** — inventory
-   token cannot substitute).
+1. **Gateway host firewall rules** need a **read-only sudo check by Samuel**
+   (live nftables / local rules on prod-forge-gateway — inventory token
+   cannot substitute). Live **`wg-customers` / `51820`** may still exist as
+   legacy inventory; that is **not** Gate §3 destination work.
 2. Find out **what serves 80/443 on the gateway** and whether it sits behind
    **Cloudflare** or a **tunnel** — this settles the **origin-IP** question
    for Gate §3. (Gateway itself is not tunnelled for those names — Caddy on
@@ -938,22 +942,24 @@ Do not invent answers; resolve with a read or Samuel.
    (today: **404 with no Access redirect**).
 6. Whether **`field.embarkearthworks.au`** (Embark on gateway public 443)
    should be **behind Access** or stay **deliberately public** (with #5).
-7. Exact **`wg-customers`** peer allowlist for **51820/udp** (from sudo
-   `wg show`); whether Haven cutover **preserves** or **replaces** the
-   `10.248.0.0/24` link.
+7. **Decided:** WireGuard is **out of the target** (Tailscale is the mesh).
+   Open only: transitional window / WireGuard-out sequence for live
+   **`wg-customers`** (separate work) — **not** preserve-as-end-state.
 8. Whether the **Linode private network** and the shared **192.168** range
    are filtered — **test in T-1** on prod-golden (fw **212351051**).
 9. Yak confirmation of the live Gate **B2** rotation inventory against
    Ark r2 §4 B2 (scope is landed; host-by-host presence still to confirm).
 10. Samuel approval of the Ark **firewall-rules-platform** proposals
     (Haven default-deny; gateway tcp/udp 443 + 41641, remove 2222,
-    nftables; **51820/udp from known `wg-customers` peers**).
+    nftables). Do **not** approve **`51820` peer-allowlist** as the target
+    mesh posture.
 11. **Yak change (Samuel's go — it is a delete):** remove entire
-    **`gateway.arcforge.au` site** (NetBird routes + `/webhooks/stripe` +
-    companion routes **if** unused + **DNS record**). Backups/rollback =
-    restore Caddyfile + container config + re-create DNS. NetBird keys
-    revoked at source; 14-day volume backup holds secrets. Stripe signing
-    secret **revoked / retired** by **fingerprint only**.
+    **`gateway.arcforge.au` site** (stale mesh/setup routes +
+    **`/webhooks/stripe`** — Stripe is **not** a keep reason — + companion
+    routes **if** unused + **DNS record**). Backups/rollback = restore
+    Caddyfile + container config + re-create DNS. Revoke any management/
+    setup keys at source; 14-day volume backup holds secrets. Stripe
+    signing secret **revoked / retired** by **fingerprint only**.
 12. **Yak precondition:** last **7 days** of traffic to companion routes
     (activate, Tailscale enrol, install SSH key). Needs Docker (no Caddy
     access logs on disk) → root-equivalent. Method: Samuel login + Yak
@@ -1008,13 +1014,13 @@ Do not invent answers; resolve with a read or Samuel.
 
 | # | Decision / action |
 |---|---|
-| 1 | **Gate §3** go/no-go: harden gateway + monitoring; gateway keeps tcp/udp 443 + 41641, remove 2222, Caddy 8443 tailnet-only; **51820/udp from known `wg-customers` peers** |
+| 1 | **Gate §3** go/no-go: harden gateway + monitoring; gateway keeps tcp/udp 443 + 41641, remove 2222, Caddy 8443 tailnet-only; mesh target **Tailscale only** (no WireGuard/`51820` as destination) |
 | 2 | **Approve or reject** Ark firewall proposals: Haven default-deny / optional 41641; Docker = edge+bind not host nftables; hard-fail bind/publish checks |
-| 3 | Whether **field.embarkearthworks.au** is Access or deliberately public (with widgets). **Decided:** Tailscale-only mesh; NetBird legacy. |
-| 3a | **Decided (25 Oct):** cut over to **target design** only — no parallel legacy. **Remove entire `gateway.arcforge.au` site** (NetBird + Stripe always out; Stripe secret revoked/retired by fingerprint; companion routes conditional on Yak 7-day traffic; DNS goes if unused). Yak owns delete/backup/rollback with **Samuel's go**. Fresh onboarding = sign-in from the start. Apply only from prod-forge-gateway |
+| 3 | Whether **field.embarkearthworks.au** is Access or deliberately public (with widgets). **Decided:** Tailscale-only mesh; WireGuard out of target. |
+| 3a | **Decided (25 Oct):** cut over to **target design** only — no parallel legacy. **Remove entire `gateway.arcforge.au` site** (`/webhooks/stripe` always out — not a keep reason; Stripe secret revoked/retired by fingerprint; companion routes conditional on Yak 7-day traffic; DNS goes if unused). Yak owns delete/backup/rollback with **Samuel's go**. Fresh onboarding = sign-in from the start. Apply only from prod-forge-gateway |
 | 3b | **Ark decides:** gateway Docker/sudo for 7-day traffic check — Samuel login + Yak typing vs time-boxed NOPASSWD (removed same sitting) vs Samuel runs Docker steps (Docker = root-equivalent; "narrow" Docker sudo is not narrow) |
-| 4 | Read-only sudo on gateway: host firewall rules **and** `wg show` for **`wg-customers`** peer list (scopes **51820/udp**) — separate from 3b Docker question |
-| 4a | Haven cutover: **preserve** or **deliberately replace** `wg-customers` / `10.248.0.0/24` link |
+| 4 | Read-only sudo on gateway: host firewall rules (live inventory) — separate from 3b Docker question. Live WG/`51820` is legacy inventory only. |
+| 4a | **Decided:** do **not** preserve `wg-customers` as end state; Tailscale is the mesh. Open: WireGuard-out transitional sequence (separate work). |
 | 5 | Pass **goldtest edge-firewall** + **LISH recovery** drills; use **prod-golden** (fw 212351051) as T-1 / zero-inbound proof bed |
 | 5a | Ask for / approve follow-up code PRs (**not opened yet**): per-tenant Access policy; default-deny firewall + hard-fail loopback/Docker-publish checks |
 | 6 | Create **prod-goldtest** from gateway — only after Gate §3, firewall approval, §0.0a drills, and prerequisite module code |
