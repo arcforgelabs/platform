@@ -132,14 +132,20 @@ _PORT_RE = re.compile(
 
 
 def ports_cover(spec: str, want: int) -> bool:
-    """True if an ip/acl port spec includes want (handles ranges and bare ports)."""
+    """True if an ip/acl port spec includes want (handles ranges, bare, wildcards)."""
     spec = spec.strip()
+    if spec in {"*", "tcp:*", "udp:*"}:
+        return True
     # host:port,port legacy fragments — take last colon segment list
     if ":" in spec and not spec.lower().startswith(("tcp:", "udp:")):
-        # e.g. tag:x:22,443 or *:22
+        # e.g. tag:x:22,443 or *:22 or tag:x:*
         after = spec.rsplit(":", 1)[-1]
+        if after == "*":
+            return True
         for part in after.split(","):
             part = part.strip()
+            if part == "*":
+                return True
             if part.isdigit() and int(part) == want:
                 return True
             m = _PORT_RE.match(f"tcp:{part}" if part.isdigit() or "-" in part else part)
@@ -157,10 +163,24 @@ def ports_cover(spec: str, want: int) -> bool:
     return a <= want <= b
 
 
-def grant_covers_dst(grant: dict, tags: set[str]) -> bool:
-    dst = grant.get("dst") or []
-    for d in dst:
-        if d in tags:
+def dst_matches_tags(dst: str, tags: set[str]) -> bool:
+    """True if a grant/acl dst entry covers any of the tags (incl. wildcards)."""
+    if dst in {"*", "autogroup:internet"}:
+        # Broad dst — caller may treat as Haven-covering for flag purposes
+        return True
+    if dst in tags:
+        return True
+    for t in tags:
+        if dst == t or dst.startswith(t + ":"):
             return True
-        # Autogroup / star — not Haven-specific
+        # tag:x:* style
+        if dst.endswith(":*") and dst[:-2] == t:
+            return True
+    return False
+
+
+def grant_covers_dst(grant: dict, tags: set[str]) -> bool:
+    for d in grant.get("dst") or []:
+        if dst_matches_tags(str(d), tags):
+            return True
     return False

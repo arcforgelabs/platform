@@ -5,16 +5,22 @@
 #   0  match (no Haven DRIFT)
 #   1  differ or Haven DRIFT
 #   2  usage / missing repo / missing TSV
-#   3  parse error (HuJSON/JSON)
+#   3  parse error (HuJSON/JSON) or top-level non-object policy
+#
+# Haven flags cover tag destinations (incl. wildcards *, tcp:*, tag:x:*).
+# Legacy acls whose dst is only an IP or host-alias (not a Haven tag) are
+# covered by the general canonical JSON diff, not by Haven port flags.
+# Model-port Haven flags use Haven device tags only (not pooled with
+# tag:workstation — workstation model ports are a separate flag).
 set -euo pipefail
 
 EXPORT=""
 REPO=""
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 die() { echo "diff-policy: $*" >&2; exit 1; }
-usage() { sed -n '2,12p' "$0" >&2; exit 2; }
+usage() { sed -n '2,16p' "$0" >&2; exit 2; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -42,28 +48,36 @@ if [[ ! -f "$REPO" ]]; then
   exit 2
 fi
 
-export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}"
 set +e
 python3 - "$LIVE" "$REPO" "$EXPORT/devices.live.tsv" <<'PY'
 import json, re, sys
 from hujson_util import (
-    load_hujson_path,
+    load_hujson,
     canonical,
     ports_cover,
     grant_covers_dst,
+    dst_matches_tags,
 )
 
 live_path, repo_path, tsv_path = sys.argv[1:4]
-try:
-    # Live export is preferably JSON (Accept: application/json); still allow HuJSON.
-    with open(live_path, encoding="utf-8") as f:
+
+def load_policy(path: str):
+    with open(path, encoding="utf-8") as f:
         raw = f.read()
     try:
-        live = json.loads(raw)
+        obj = json.loads(raw)
     except json.JSONDecodeError:
-        from hujson_util import load_hujson
-        live = load_hujson(raw)
-    repo = load_hujson_path(repo_path)
+        obj = load_hujson(raw)
+    if not isinstance(obj, dict):
+        raise ValueError(
+            f"top-level policy must be a JSON object, got {type(obj).__name__}"
+        )
+    return obj
+
+try:
+    live = load_policy(live_path)
+    repo = load_policy(repo_path)
 except ValueError as e:
     print(f"diff-policy: PARSE_ERROR: {e}", file=sys.stderr)
     sys.exit(3)
@@ -88,7 +102,7 @@ if not haven_rows:
         "HAVEN_DRIFT: no device named *haven* / prod-arc-haven in devices.live.tsv — inventory expects prod-arc-haven"
     )
 
-EXPECTED_HAVEN_TAGS = {"tag:openclaw-gateway", "tag:customer"}  # either may apply; empty is always wrong
+EXPECTED_HAVEN_TAGS = {"tag:openclaw-gateway", "tag:customer"}
 for name, tags in haven_rows:
     if not tags:
         flags.append(f"HAVEN_DRIFT: {name} has no tags")
@@ -100,45 +114,36 @@ for name, tags in haven_rows:
         flags.append(
             f"HAVEN_DRIFT: {name} live tags not in repo tagOwners: " + ", ".join(live_only)
         )
-    if not (tagset & EXPECTED_HAVEN_TAGS) and "tag:openclaw-gateway" not in tagset:
-        # Soft? Rig: tags that don't match expected — flag
+    if not (tagset & EXPECTED_HAVEN_TAGS):
         flags.append(
             f"HAVEN_DRIFT: {name} tags {sorted(tagset)} do not include expected Haven tags "
             f"{sorted(EXPECTED_HAVEN_TAGS)}"
         )
 
-# Model ports scoped to grants whose dst covers Haven tags (or tag:workstation if
-# models live there per repo comments — still require dst intersection with haven tags
-# when haven tags known; else tag:workstation as inventory model path).
 haven_tags = set()
 for _, tags in haven_rows:
     haven_tags.update(tags)
-model_dst = set(haven_tags) | {"tag:workstation", "tag:openclaw-gateway"}
+# Haven model ports: Haven device tags only (not pooled with tag:workstation).
+haven_dst = set(haven_tags) | {"tag:openclaw-gateway"}
+# Workstation model ports: separate flag class.
+workstation_dst = {"tag:workstation"}
 
-def policy_has_model_port(policy, port: int) -> bool:
+
+def policy_has_model_port(policy, port: int, dst_tags: set) -> bool:
     for g in policy.get("grants") or []:
-        if not grant_covers_dst(g, model_dst):
+        if not grant_covers_dst(g, dst_tags):
             continue
         for ip in g.get("ip") or []:
             if ports_cover(str(ip), port):
                 return True
-    # legacy acls
     for a in policy.get("acls") or []:
         if not isinstance(a, dict):
             continue
-        dsts = a.get("dst") or []
-        if not any(d.split(":")[0] in model_dst or d in model_dst for d in dsts):
-            # dst may be "tag:x:11434"
-            hit = False
-            for d in dsts:
-                head = d.split(":")[0] + (":" + d.split(":")[1] if d.startswith("tag:") and d.count(":") >= 1 else "")
-                for t in model_dst:
-                    if d == t or d.startswith(t + ":"):
-                        hit = True
-                        if ports_cover(d, port) or any(ports_cover(p, port) for p in d.split(":")[-1].split(",")):
-                            return True
-            if not hit:
-                continue
+        dsts = [str(d) for d in (a.get("dst") or [])]
+        # Haven flags only when a dst matches Haven/workstation tags (or wildcard).
+        # Pure IP / host-alias destinations are left to canonical JSON diff.
+        if not any(dst_matches_tags(d, dst_tags) for d in dsts):
+            continue
         for d in dsts:
             if ports_cover(d, port):
                 return True
@@ -147,16 +152,22 @@ def policy_has_model_port(policy, port: int) -> bool:
     return False
 
 for port in (11434, 11436):
-    live_has = policy_has_model_port(live, port)
-    repo_has = policy_has_model_port(repo, port)
-    if live_has and not repo_has:
+    live_haven = policy_has_model_port(live, port, haven_dst)
+    repo_haven = policy_has_model_port(repo, port, haven_dst)
+    if live_haven and not repo_haven:
         flags.append(
-            f"HAVEN_DRIFT: live has tcp:{port} toward Haven/workstation dst; repo does not"
+            f"HAVEN_DRIFT: live has tcp:{port} toward Haven dst; repo does not"
+        )
+    live_ws = policy_has_model_port(live, port, workstation_dst)
+    repo_ws = policy_has_model_port(repo, port, workstation_dst)
+    if live_ws and not repo_ws:
+        flags.append(
+            f"HAVEN_DRIFT: live has tcp:{port} toward tag:workstation; repo does not"
         )
 
 def has_2222_openclaw(policy) -> bool:
     for g in policy.get("grants") or []:
-        if "tag:openclaw-gateway" in (g.get("dst") or []):
+        if grant_covers_dst(g, {"tag:openclaw-gateway"}):
             for ip in g.get("ip") or []:
                 if ports_cover(str(ip), 2222):
                     return True

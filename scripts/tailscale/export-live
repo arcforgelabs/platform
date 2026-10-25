@@ -7,51 +7,48 @@
 # Creds file (default /etc/arcforge/secrets/tailscale/policy-read.env):
 #   - owned by the user running this script (drift user), not root
 #   - mode 0400 or 0600
-#   - KEY=VALUE lines parsed without sourcing/executing
+#   - KEY=VALUE lines parsed in Python (never sourced, never eval'd)
 #
-# Secrets never appear on curl argv (fd/file like plan.yml).
-# Device export is TSV only (no machineKey/nodeKey/tailnetLockKey/user).
+# Hostname: exact match against one line in
+#   /etc/arcforge/tailscale/export-expected-hostname
+# (open item — Samuel confirms hostname -f and writes that file).
 #
-# Hostname: must look like prod-forge-gateway (see open item — Samuel confirms
-# hostname -f). Override of the expected name is removed. For an offline
-# drill only: ARCFORGE_TAILSCALE_EXPORT_DRILL=1 skips the hostname check.
+# Drill (tests only): ARCFORGE_TAILSCALE_EXPORT_DRILL=1 skips the hostname
+# file check but refuses any non-localhost API base URL.
 set -euo pipefail
 
-API="${TAILSCALE_BASE_URL:-https://api.tailscale.com}"
-TAILNET="${TAILSCALE_TAILNET:--}"
 CREDS_FILE="${ARCFORGE_TAILSCALE_READ_CREDS:-/etc/arcforge/secrets/tailscale/policy-read.env}"
+HOST_FILE="${ARCFORGE_TAILSCALE_EXPORT_HOST_FILE:-/etc/arcforge/tailscale/export-expected-hostname}"
 OUT=""
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 die() { echo "export-live: $*" >&2; exit 1; }
-usage() { sed -n '2,22p' "$0" >&2; exit 2; }
+usage() { sed -n '2,20p' "$0" >&2; exit 2; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) OUT="${2:-}"; shift 2 ;;
     --creds) CREDS_FILE="${2:-}"; shift 2 ;;
+    --host-file) HOST_FILE="${2:-}"; shift 2 ;;
     -h|--help) usage ;;
     *) die "unknown arg: $1" ;;
   esac
 done
 [[ -n "$OUT" ]] || die "need --out DIR"
-command -v curl >/dev/null || die "curl is required"
-command -v jq >/dev/null || die "jq is required"
 command -v python3 >/dev/null || die "python3 is required"
 
 host_now="$(hostname -f 2>/dev/null || hostname)"
+drill=0
 if [[ "${ARCFORGE_TAILSCALE_EXPORT_DRILL:-}" == "1" ]]; then
-  echo "export-live: WARNING: hostname check skipped (ARCFORGE_TAILSCALE_EXPORT_DRILL=1)" >&2
+  drill=1
+  echo "export-live: WARNING: hostname file check skipped (drill); API base must be localhost" >&2
 else
-  # Open item: Samuel confirms hostname -f. Plan runners have used
-  # prod-forge-gateway-03e1033e. Accept prod-forge-gateway or that prefix.
-  case "$host_now" in
-    prod-forge-gateway|prod-forge-gateway.*) ;;
-    prod-forge-gateway-*) ;;
-    *)
-      die "refusing host '${host_now}': want prod-forge-gateway or prod-forge-gateway-* (Samuel must confirm hostname -f; no env override of expected name)"
-      ;;
-  esac
+  [[ -f "$HOST_FILE" ]] || die \
+    "missing expected-hostname file $HOST_FILE (open item: Samuel confirms hostname -f on prod-forge-gateway and writes the exact name as one line)"
+  expected="$(tr -d '[:space:]' <"$HOST_FILE")"
+  [[ -n "$expected" ]] || die "empty expected-hostname file $HOST_FILE"
+  [[ "$host_now" == "$expected" ]] || die \
+    "refusing host '${host_now}': expected exact '${expected}' from $HOST_FILE"
 fi
 
 [[ -f "$CREDS_FILE" ]] || die "missing creds file $CREDS_FILE"
@@ -63,117 +60,14 @@ mode="$(printf '%s' "$mode" | sed 's/^0*//;s/^$/0/')"
 [[ "$owner_uid" == "$me" ]] || die "creds file owner uid ${owner_uid} != runner uid ${me}"
 [[ "$mode" == "400" || "$mode" == "600" ]] || die "creds file mode ${mode}; want 0400 or 0600"
 
-# Parse KEY=VALUE without sourcing (no shell execution of the file).
-eval "$(
-  python3 - "$CREDS_FILE" <<'PY'
-import sys
-path = sys.argv[1]
-allowed = {
-    "TAILSCALE_API_KEY",
-    "TAILSCALE_OAUTH_CLIENT_ID",
-    "TAILSCALE_OAUTH_CLIENT_SECRET",
-    "TAILSCALE_TAILNET",
-    "TAILSCALE_BASE_URL",
-}
-for raw in open(path, encoding="utf-8"):
-    line = raw.strip()
-    if not line or line.startswith("#") or "=" not in line:
-        continue
-    k, _, v = line.partition("=")
-    k = k.strip()
-    if k not in allowed:
-        continue
-    v = v.strip()
-    if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
-        v = v[1:-1]
-    # Safe single-quoted shell assignment
-    print(f"{k}={repr(v)}")
-PY
-)"
-
-tmp="$(mktemp -d)"
-# shellcheck disable=SC2064
-trap 'rm -rf "$tmp"; unset TAILSCALE_API_KEY TAILSCALE_OAUTH_CLIENT_ID TAILSCALE_OAUTH_CLIENT_SECRET TOKEN' EXIT
-
-TOKEN="${TAILSCALE_API_KEY:-}"
-if [[ -z "$TOKEN" ]]; then
-  [[ -n "${TAILSCALE_OAUTH_CLIENT_ID:-}" && -n "${TAILSCALE_OAUTH_CLIENT_SECRET:-}" ]] ||
-    die "$CREDS_FILE must set TAILSCALE_API_KEY or OAuth client id+secret (read client)"
-  # Honour flag only — does not detect write vs read. Operator confirms read client.
-  [[ "${ARCFORGE_TAILSCALE_READ_OK:-}" == "1" ]] ||
-    die "set ARCFORGE_TAILSCALE_READ_OK=1 to confirm $CREDS_FILE is the *read* client (honour flag, not detection)"
-
-  python3 - "$tmp/token.body" <<'PY'
-import os, sys, urllib.parse
-path = sys.argv[1]
-body = urllib.parse.urlencode(
-    {
-        "client_id": os.environ["TAILSCALE_OAUTH_CLIENT_ID"],
-        "client_secret": os.environ["TAILSCALE_OAUTH_CLIENT_SECRET"],
-        "scope": "policy_file:read devices:core:read devices:posture_attributes:read",
-    }
+fetch_args=(
+  "$SCRIPT_DIR/export_fetch.py"
+  --creds "$CREDS_FILE"
+  --out "$OUT"
+  --host-now "$host_now"
 )
-open(path, "w", encoding="utf-8").write(body)
-PY
-  unset TAILSCALE_OAUTH_CLIENT_SECRET
-  TOKEN="$(
-    curl -fsS \
-      -H @<(printf 'Content-Type: application/x-www-form-urlencoded\n') \
-      --data-binary @"$tmp/token.body" \
-      "$API/api/v2/oauth/token" |
-      jq -r .access_token
-  )"
-  rm -f "$tmp/token.body"
-fi
-[[ -n "$TOKEN" && "$TOKEN" != null ]] || die "empty access token"
-unset TAILSCALE_API_KEY TAILSCALE_OAUTH_CLIENT_ID TAILSCALE_OAUTH_CLIENT_SECRET
+[[ "${ARCFORGE_TAILSCALE_READ_OK:-}" == "1" ]] && fetch_args+=(--read-ok)
+[[ "$drill" == "1" ]] && fetch_args+=(--drill)
 
-printf 'Authorization: Bearer %s\nAccept: application/json\n' "$TOKEN" >"$tmp/auth.hdr"
-TOKEN=
-
-auth_get() {
-  local path="$1" dest="$2" code
-  code="$(
-    curl -sS -o "$dest" -w '%{http_code}' \
-      -H @"$tmp/auth.hdr" \
-      "$API/api/v2/tailnet/${TAILNET}/${path}"
-  )"
-  [[ "$code" == "200" ]] || die "GET ${path} failed HTTP ${code}"
-}
-
-mkdir -p "$OUT"
-chmod 700 "$OUT"
-# Prefer JSON from the API (Accept: application/json) — avoids HuJSON on the live side.
-auth_get "acl" "$OUT/policy.live.json"
-# Keep a .hujson alias name only if content is still HuJSON; always also write .json
-cp -f "$OUT/policy.live.json" "$OUT/policy.live.hujson"
-auth_get "devices" "$tmp/devices.raw.json"
-rm -f "$tmp/auth.hdr"
-
-python3 - "$tmp/devices.raw.json" "$OUT/devices.live.tsv" <<'PY'
-import json, sys
-src, dst = sys.argv[1], sys.argv[2]
-data = json.load(open(src, encoding="utf-8"))
-devices = data.get("devices", data if isinstance(data, list) else [])
-with open(dst, "w", encoding="utf-8") as out:
-    out.write("# name\ttags\taddresses\n")
-    for d in devices:
-        if not isinstance(d, dict):
-            continue
-        name = d.get("name") or d.get("hostname") or "?"
-        tags = ",".join(d.get("tags") or [])
-        addrs = " ".join(d.get("addresses") or [])
-        out.write(f"{name}\t{tags}\t{addrs}\n")
-PY
-rm -f "$tmp/devices.raw.json"
-
-{
-  echo "exported_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  echo "tailnet=${TAILNET}"
-  echo "host=${host_now}"
-  echo "files=policy.live.json policy.live.hujson devices.live.tsv"
-  echo "mode=read-only"
-  echo "accept=application/json"
-} >"$OUT/MANIFEST.txt"
-
+python3 "${fetch_args[@]}"
 echo "export-live: wrote $OUT. Run diff-policy on this host (not a workstation)."
