@@ -1,0 +1,992 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Monitoring From Scratch</title>
+<meta name="ex-theme" content="arc-forge">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style data-ex-kit="tokens.css">
+/* Token contract. Every colour, font, radius and chart series on a page reads one of these variables.
+   Pages and chart code hold no literal colours (scripts/check fails on one).
+   The values here are Arc Forge: the Knot values of the Arc Forge Design System (tokens.json), except dark --accent
+   (#e7364b, not #e5243b) and dark --on-accent (dark ink): the Knot red reads at 4.17:1 as small text on the dark
+   card, and WCAG AA needs 4.5:1; white on the lighter red is 4.18:1. Arc Forge is
+   the fallback theme: a page shows it when no other theme is chosen, and before the runtime starts.
+   kit/themes.js holds the other themes as token sets with the same names (scripts/sync-themes writes it).
+
+   Per mode:  --bg-accent (page)  --card (surface)  --text  --text-strong  --muted
+              --border  --border-strong  --ring  --accent (the one key thing)  --accent-subtle  --on-accent
+              --accent-2 (second family)  --accent-2-subtle  --series-1 … --series-5  --shadow-md  --shadow-lg
+   Shape:     --radius-sm  --radius-md  --radius-lg  --radius-full  --font-body  --font-display  --font-mono
+   Derived:   --seq-1 … --seq-3 (heatmap scale)   Fixed in every theme: --key-* (diagram colour key) */
+:root{
+  --bg-accent:#f2f2f5;--card:#ffffff;--text:#3a3a42;--text-strong:#18181b;--muted:#68676f;
+  --border:#e2e2e8;--border-strong:#ccccd4;--accent:#c41e30;--accent-subtle:rgba(196,30,48,.08);--ring:#c41e30;--on-accent:#ffffff;
+  --accent-2:#5a626e;--accent-2-subtle:rgba(90,98,110,.08);
+  --series-1:#c41e30;--series-2:#5a626e;--series-3:#18181b;--series-4:#8a6d3b;--series-5:#3f6f8f;
+  --shadow-md:0 4px 12px rgba(0,0,0,.06);--shadow-lg:0 12px 28px rgba(0,0,0,.08);
+  --radius-sm:6px;--radius-md:10px;--radius-lg:14px;--radius-full:9999px;
+  --font-body:"Geist",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;--font-display:var(--font-body);
+  --font-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg-accent:#0d0d0f;--card:#111113;--text:#c6c6cb;--text-strong:#f5f5f7;--muted:#8a8a94;
+  --border:#202026;--border-strong:#303038;--accent:#e7364b;--accent-subtle:rgba(229,36,59,.12);--ring:#e5243b;--on-accent:#0d0d0f;
+  --accent-2:#b8bdc4;--accent-2-subtle:rgba(184,189,196,.1);
+  --series-1:#ef4e61;--series-2:#b8bdc4;--series-3:#f5f5f7;--series-4:#d9b26a;--series-5:#7fb3d5;
+  --shadow-md:0 4px 16px rgba(0,0,0,.5);--shadow-lg:0 12px 32px rgba(0,0,0,.6);color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg-accent:#0d0d0f;--card:#111113;--text:#c6c6cb;--text-strong:#f5f5f7;--muted:#8a8a94;
+  --border:#202026;--border-strong:#303038;--accent:#e7364b;--accent-subtle:rgba(229,36,59,.12);--ring:#e5243b;--on-accent:#0d0d0f;
+  --accent-2:#b8bdc4;--accent-2-subtle:rgba(184,189,196,.1);
+  --series-1:#ef4e61;--series-2:#b8bdc4;--series-3:#f5f5f7;--series-4:#d9b26a;--series-5:#7fb3d5;
+  --shadow-md:0 4px 16px rgba(0,0,0,.5);--shadow-lg:0 12px 32px rgba(0,0,0,.6);color-scheme:dark}
+
+*,*::before,*::after{box-sizing:border-box}
+body{background:var(--bg-accent);color:var(--text)}
+
+/* Chart scale (heatmaps): from the card colour to the accent. */
+:root{--seq-1:color-mix(in srgb,var(--accent) 6%,var(--card));--seq-2:color-mix(in srgb,var(--accent) 45%,var(--card));--seq-3:var(--accent)}
+
+/* Diagram colour key (arcforgelabs/themes docs/diagram-colour-key.md). One colour, one meaning, every page and every theme. */
+:root{--key-stock:oklch(0.55 0.12 150);--key-conf:oklch(0.52 0.12 240);--key-exp:oklch(0.70 0.15 90);--key-ours:oklch(0.64 0.17 50);--key-risk:oklch(0.55 0.22 25);--key-outside:oklch(0.60 0.01 60)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--key-stock:oklch(0.74 0.13 150);--key-conf:oklch(0.72 0.12 240);--key-exp:oklch(0.86 0.15 95);--key-ours:oklch(0.76 0.16 55);--key-risk:oklch(0.68 0.21 22);--key-outside:oklch(0.70 0.01 60)}}
+:root[data-theme="dark"]{--key-stock:oklch(0.74 0.13 150);--key-conf:oklch(0.72 0.12 240);--key-exp:oklch(0.86 0.15 95);--key-ours:oklch(0.76 0.16 55);--key-risk:oklch(0.68 0.21 22);--key-outside:oklch(0.70 0.01 60)}
+</style>
+<style data-ex-kit="explainer.css">
+/* ---------- Explainer pages (explainers.md). Prefix .ex-. Tokens only. ---------- */
+.ex-page { background: var(--bg-accent); color: var(--text); font-family: var(--font-body); font-size: 16px; line-height: 1.6; letter-spacing: -.005em; margin: 0; }
+.ex-shell { max-width: 1040px; margin: 0 auto; padding: 40px max(16px, env(safe-area-inset-right, 0px)) 72px max(16px, env(safe-area-inset-left, 0px)); }
+.ex-section { padding-block: 40px; border-bottom: 1px solid var(--border); display: grid; gap: 20px; scroll-margin-top: 12px; }
+.ex-title { display: grid; gap: 8px; }
+.ex-title h1 { margin: 0; color: var(--text-strong); font-family: var(--font-display, var(--font-body)); font-weight: 650; font-size: clamp(32px, 5vw, 48px); letter-spacing: -.04em; line-height: 1.04; }
+.ex-title p { margin: 0; max-width: 66ch; color: var(--muted); }
+.ex-meta { font: 400 12px var(--font-mono); letter-spacing: .06em; color: var(--muted); }
+
+/* ExplainerHead */
+.ex-head { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 18px; row-gap: 6px; align-items: baseline; border-top: 3px solid var(--accent); padding: 28px 0 4px; }
+.ex-head .ex-n { grid-row: 1 / span 2; font: 500 clamp(36px, 6vw, 56px)/1 var(--font-mono); color: var(--accent); letter-spacing: -.04em; }
+.ex-head h2 { margin: 0; color: var(--text-strong); font-family: var(--font-display, var(--font-body)); font-weight: 650; font-size: clamp(26px, 4vw, 40px); letter-spacing: -.035em; line-height: 1.08; }
+.ex-head p { grid-column: 2; margin: 0; max-width: 66ch; color: var(--text); }
+
+/* FlowLanes */
+.ex-flow { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 20px; display: grid; gap: 18px; }
+.ex-layers { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; font-size: 13px; color: var(--muted); }
+.ex-layers span { display: inline-flex; gap: 8px; align-items: center; }
+.ex-layers .ex-tap { margin-left: auto; font: 500 11px var(--font-mono); letter-spacing: .08em; }
+.ex-ly { width: 14px; height: 14px; border-radius: 4px; display: inline-block; background: var(--card); border: 1.5px solid var(--border-strong); }
+.ex-ly--key { background: var(--accent-subtle); border-color: var(--accent); }
+.ex-ly--alt { background: var(--accent-2-subtle); border-color: var(--accent-2); }
+.ex-ly--off { border-style: dashed; }
+.ex-lane { display: grid; gap: 8px; padding-top: 14px; border-top: 1px solid var(--border); }
+.ex-lane-h { display: flex; gap: 10px; align-items: center; font: 500 11px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.ex-tag { color: var(--text-strong); border: 1px solid var(--border-strong); border-radius: var(--radius-full); padding: 1px 8px; }
+.ex-tag--key { color: var(--accent); border-color: var(--accent); }
+.ex-nodes { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ex-node { font: 500 14px var(--font-body); color: var(--text-strong); background: var(--card); border: 1px solid var(--border-strong); border-radius: var(--radius-md); padding: 10px 14px; min-height: 44px; cursor: pointer; text-align: left; }
+.ex-node--key { background: var(--accent-subtle); border-color: var(--accent); }
+.ex-node--alt { background: var(--accent-2-subtle); border-color: var(--accent-2); }
+.ex-node--off { border-style: dashed; }
+.ex-node--main { border-width: 2px; font-weight: 650; }
+.ex-node:hover { border-color: var(--text-strong); }
+.ex-node:focus-visible { outline: 2px solid var(--ring, var(--accent)); outline-offset: 3px; }
+.ex-node[aria-expanded="true"] { box-shadow: 0 0 0 3px var(--text-strong); }
+.ex-arr { font-style: normal; font-family: var(--font-mono); color: var(--muted); }
+.ex-arr--key { color: var(--accent); }
+
+/* Clickable areas over an SVG diagram */
+.ex-figure { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow-x: auto; }
+.ex-figure svg { display: block; width: 100%; min-width: 760px; height: auto; }
+.ex-hot { fill: transparent; stroke: transparent; stroke-width: 2; cursor: pointer; transition: stroke .12s; }
+.ex-hot:hover, .ex-hot:focus-visible { stroke: var(--text-strong); outline: none; }
+.ex-hot[aria-expanded="true"] { stroke: var(--accent); }
+
+/* DetailPopover */
+.ex-pop { position: absolute; z-index: 20; width: min(380px, calc(100vw - 32px)); background: var(--card); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: var(--shadow-lg); padding: 14px 16px; display: grid; gap: 8px; }
+.ex-pop[hidden] { display: none; }
+.ex-pop-l { font: 500 11px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--accent); }
+.ex-pop h4 { margin: 0; display: flex; justify-content: space-between; gap: 12px; font-size: 15px; font-weight: 650; color: var(--text-strong); }
+.ex-pop h4 button { background: none; border: 0; color: var(--muted); font: 500 16px var(--font-mono); line-height: 1; cursor: pointer; }
+.ex-def { margin: 0; padding-bottom: 8px; border-bottom: 1px solid var(--border); font-size: 14px; color: var(--text-strong); }
+.ex-pop ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; font-size: 14px; color: var(--text); }
+
+/* CrispTable */
+.ex-table-wrap { overflow-x: auto; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.ex-table { border-collapse: collapse; width: 100%; min-width: 760px; table-layout: fixed; font-size: 14px; }
+.ex-table th, .ex-table td { height: 44px; padding: 8px 12px; text-align: left; vertical-align: middle; border-bottom: 1px solid var(--border); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ex-table th { font: 500 11px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); background: var(--bg-accent); }
+.ex-table th:first-child { width: 220px; }
+.ex-table td:first-child { color: var(--text-strong); font-weight: 600; }
+.ex-table .ex-c { width: 76px; padding-inline: 4px; text-align: center; }
+.ex-table .ex-dt { color: var(--muted); font-size: 13px; }
+.ex-table .ex-dt span { display: inline-block; max-width: calc(100% - 92px); overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+.ex-more { margin-left: 10px; vertical-align: middle; font: 500 11px var(--font-mono); letter-spacing: .06em; color: var(--accent); background: none; border: 1px solid var(--accent); border-radius: var(--radius-full); padding: 2px 9px; cursor: pointer; }
+.ex-g { display: inline-block; width: 16px; height: 16px; border-radius: 50%; vertical-align: middle; box-sizing: border-box; }
+.ex-g--full { background: var(--accent-2); }
+.ex-g--half { background: linear-gradient(90deg, var(--accent-2) 50%, transparent 50%); border: 1.5px solid var(--accent-2); }
+.ex-g--gap { border: 2px solid var(--accent); }
+.ex-g--off { border: 1.5px dashed var(--muted); }
+.ex-keys { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; font-size: 13px; color: var(--muted); }
+.ex-keys span { display: inline-flex; gap: 8px; align-items: center; }
+
+/* FactsList */
+.ex-facts { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 12px 18px; }
+.ex-facts summary { cursor: pointer; font: 500 12px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text-strong); }
+.ex-facts .ex-def { margin-top: 12px; max-width: 70ch; }
+.ex-facts ol { list-style: none; margin: 12px 0 4px; padding: 0; columns: 2; column-gap: 32px; }
+.ex-facts li { break-inside: avoid; margin-bottom: 2px; }
+.ex-fx { all: unset; box-sizing: border-box; display: flex; gap: 10px; align-items: baseline; width: 100%; padding: 4px 6px; margin-left: -6px; border-radius: 6px; cursor: pointer; font-size: 14px; color: var(--text); }
+.ex-fx:hover, .ex-fx:focus-visible { background: var(--accent-subtle); color: var(--text-strong); }
+.ex-fx:focus-visible { outline: 2px solid var(--ring, var(--accent)); outline-offset: 1px; }
+.ex-fx i { font: 500 11px var(--font-mono); font-style: normal; color: var(--muted); min-width: 1.8em; text-align: right; }
+.ex-fx b { flex: 1; font-weight: 400; }
+.ex-fx em { font: 500 10px var(--font-mono); font-style: normal; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+@keyframes ex-pulse-svg { 0%, 100% { stroke: var(--accent); stroke-width: 2; } 35% { stroke: var(--accent); stroke-width: 7; fill: var(--accent-subtle); } }
+@keyframes ex-pulse { 0%, 100% { box-shadow: 0 0 0 0 var(--accent); } 35% { box-shadow: 0 0 0 7px var(--accent-subtle), 0 0 0 2px var(--accent); } }
+.ex-hot.ex-pulse { animation: ex-pulse-svg .55s ease-in-out 2; }
+.ex-node.ex-pulse, .ex-more.ex-pulse { animation: ex-pulse .55s ease-in-out 2; }
+
+/* TickRail */
+.ex-rail { position: fixed; left: max(20px, env(safe-area-inset-left, 0px)); top: 50%; transform: translateY(-50%); z-index: 15; display: flex; flex-direction: column; gap: 4px; }
+.ex-rail a { position: relative; display: flex; align-items: center; width: 32px; height: 16px; text-decoration: none; }
+.ex-rail a:focus-visible { outline: none; }
+.ex-tk { display: block; width: 14px; height: 2px; border-radius: 2px; background: var(--border-strong); transition: width .18s ease-out, background .15s; }
+.ex-rail:hover .ex-tk { width: 18px; }
+.ex-rail a:hover + a .ex-tk, .ex-rail a:has(+ a:hover) .ex-tk { width: 23px; }
+.ex-rail a:hover .ex-tk, .ex-rail a:focus-visible .ex-tk { width: 30px; background: var(--text-strong); }
+.ex-rail a.ex-on .ex-tk { height: 3px; background: var(--accent); }
+.ex-rail a:focus-visible .ex-tk { outline: 2px solid var(--accent); outline-offset: 3px; }
+.ex-tip { position: absolute; left: 40px; top: 50%; transform: translateY(-50%); display: none; gap: 8px; align-items: baseline; white-space: nowrap; padding: 7px 12px; background: var(--card); border: 1px solid var(--border-strong); border-radius: var(--radius-md); box-shadow: var(--shadow-md); font-size: 13px; color: var(--text-strong); }
+.ex-tip b { font: 500 11px var(--font-mono); color: var(--accent); }
+.ex-rail a:hover .ex-tip, .ex-rail a:focus-visible .ex-tip { display: inline-flex; }
+@media (min-width: 901px) and (max-width: 1200px) { .ex-rail ~ .ex-shell { padding-left: 64px; padding-right: 64px; } }
+@media (max-width: 900px) { .ex-rail { display: none; } .ex-facts ol { columns: 1; } }
+@media (prefers-reduced-motion: reduce) { .ex-tk { transition: none; } .ex-hot.ex-pulse, .ex-node.ex-pulse, .ex-more.ex-pulse { animation: none; } }
+
+/* ConnectionDiagram: SVG parts, joined by labelled arrows. The default diagram. */
+.ex-box { fill: var(--card); stroke: var(--border-strong); stroke-width: 1; }
+.ex-box--key { fill: var(--accent-subtle); stroke: var(--accent); stroke-width: 1.5; }
+.ex-box--alt { fill: var(--accent-2-subtle); stroke: var(--accent-2); stroke-width: 1.5; }
+.ex-box--off { stroke-dasharray: 4 3; }
+.ex-zone { fill: var(--bg-accent); stroke: var(--border-strong); stroke-width: 1; }
+.ex-t { fill: var(--text-strong); font: 500 14px var(--font-body); }
+.ex-ts { fill: var(--muted); font: 400 12px var(--font-body); }
+.ex-tm { fill: var(--muted); font: 500 11px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; }
+.ex-ta { fill: var(--accent); font: 500 11px var(--font-mono); letter-spacing: .06em; }
+.ex-tl { fill: var(--text); font: 400 11px var(--font-mono); }
+.ex-line { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+.ex-line--key { stroke: var(--accent); }
+.ex-line--off { stroke-dasharray: 5 4; }
+.ex-head-fill { fill: var(--muted); }
+.ex-head-fill--key { fill: var(--accent); }
+.ex-bar { fill: var(--border-strong); }
+.ex-figure svg *:not(.ex-hot) { pointer-events: none; }
+.ex-figure svg .ex-hot { pointer-events: all; }
+
+/* Diagram colour key boxes (charts.js layer "k-stock", "k-conf", …). Use one family per page: plain/key/alt/off, or the key. */
+.ex-box--k-stock{fill:color-mix(in srgb,var(--key-stock) 14%,var(--card));stroke:var(--key-stock);stroke-width:1.5}
+.ex-box--k-conf{fill:color-mix(in srgb,var(--key-conf) 14%,var(--card));stroke:var(--key-conf);stroke-width:1.5}
+.ex-box--k-exp{fill:color-mix(in srgb,var(--key-exp) 14%,var(--card));stroke:var(--key-exp);stroke-width:1.5}
+.ex-box--k-ours{fill:color-mix(in srgb,var(--key-ours) 14%,var(--card));stroke:var(--key-ours);stroke-width:1.5}
+.ex-box--k-risk{fill:color-mix(in srgb,var(--key-risk) 14%,var(--card));stroke:var(--key-risk);stroke-width:1.5}
+.ex-box--k-outside{fill:color-mix(in srgb,var(--key-outside) 14%,var(--card));stroke:var(--key-outside);stroke-width:1.5}
+.ex-keyrow{display:flex;flex-wrap:wrap;gap:8px 16px;font:500 13px var(--font-body);color:var(--text-strong)}
+.ex-key{position:relative;cursor:help;border-radius:4px;outline:none}
+.ex-key:focus-visible{box-shadow:0 0 0 2px var(--ring)}
+.ex-key::before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;background:var(--c)}
+.ex-key:hover::after,.ex-key:focus::after{content:attr(data-tip);position:absolute;z-index:5;left:0;bottom:calc(100% + 6px);width:max-content;max-width:240px;padding:6px 10px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--text-strong);font:400 12px var(--font-body);box-shadow:var(--shadow-md)}
+
+/* Corner radii from the token contract (charts.js adds the class; rx is the CSS geometry property). */
+.ex-figure .ex-r-sm { rx: var(--radius-sm); }
+.ex-figure .ex-r-md { rx: var(--radius-md); }
+.ex-figure .ex-r-lg { rx: var(--radius-lg); }
+
+/* Bars (charts.js bars): chart series tokens, never the diagram key. */
+.ex-bar--s1 { fill: var(--series-1); } .ex-bar--s2 { fill: var(--series-2); } .ex-bar--s3 { fill: var(--series-3); }
+.ex-bar--s4 { fill: var(--series-4); } .ex-bar--s5 { fill: var(--series-5); } .ex-bar--key { fill: var(--accent); }
+.ex-cellbtn { all: unset; cursor: pointer; border-radius: var(--radius-sm); color: var(--text-strong); font-weight: 600; }
+.ex-cellbtn:hover { text-decoration: underline; }
+.ex-cellbtn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* View switch (charts.js views and data): one segmented control per data block. */
+.ex-views { display: grid; gap: 10px; }
+.ex-seg { display: inline-flex; justify-self: start; gap: 2px; padding: 3px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-full); }
+.ex-seg button { all: unset; cursor: pointer; padding: 4px 14px; min-height: 28px; display: inline-flex; align-items: center; border-radius: var(--radius-full); font: 500 12px var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.ex-seg button:hover { color: var(--text-strong); }
+.ex-seg button[aria-pressed="true"] { background: var(--text-strong); color: var(--card); }
+.ex-seg button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* ThemeEngine (explainer.js): one floating button per page, fixed in the bottom-right corner. */
+.ex-theme { position: fixed; z-index: 30; right: max(16px, env(safe-area-inset-right, 0px)); bottom: max(16px, env(safe-area-inset-bottom, 0px)); font-family: var(--font-body); }
+.ex-theme-btn { width: 44px; height: 44px; display: grid; place-items: center; border-radius: var(--radius-full); background: var(--card); color: var(--text-strong); border: 1px solid var(--border-strong); box-shadow: var(--shadow-md); cursor: pointer; }
+.ex-theme-btn:hover { border-color: var(--text-strong); }
+.ex-theme-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+.ex-theme-btn svg { width: 20px; height: 20px; }
+.ex-theme-menu { position: absolute; right: 0; bottom: 54px; width: min(320px, calc(100vw - 32px)); max-height: calc(100vh - 96px); overflow: auto; background: var(--card); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); padding: 12px; display: grid; gap: 10px; }
+.ex-theme-menu[hidden] { display: none; }
+.ex-theme-h { font: 500 11px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.ex-theme-list { display: grid; gap: 4px; }
+.ex-theme-opt { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: auto 1fr auto; gap: 2px 10px; align-items: center; padding: 8px; border-radius: var(--radius-md); border: 1px solid transparent; }
+.ex-theme-opt:hover, .ex-theme-opt:focus-visible { border-color: var(--border-strong); }
+.ex-theme-opt:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ex-theme-opt[aria-checked="true"] { border-color: var(--text-strong); }
+.ex-theme-opt b { color: var(--text-strong); font: 600 14px var(--font-body); }
+.ex-theme-opt em { grid-column: 2; font: 400 12px var(--font-body); font-style: normal; color: var(--muted); }
+.ex-theme-opt .ex-theme-tag { grid-row: 1 / span 2; grid-column: 3; font: 500 10px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.ex-sw { grid-row: 1 / span 2; display: flex; width: 44px; height: 28px; border-radius: var(--radius-sm); overflow: hidden; border: 1px solid var(--border-strong); background: var(--bg-accent); }
+.ex-sw i { flex: 1; }
+.ex-sw i:nth-child(1) { background: var(--card); } .ex-sw i:nth-child(2) { background: var(--accent); }
+.ex-sw i:nth-child(3) { background: var(--series-2); } .ex-sw i:nth-child(4) { background: var(--text-strong); }
+.ex-theme-acts { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
+.ex-theme-acts button { all: unset; cursor: pointer; padding: 6px 12px; border-radius: var(--radius-full); border: 1px solid var(--border-strong); font: 500 12px var(--font-body); color: var(--text-strong); }
+.ex-theme-acts button:hover { border-color: var(--text-strong); }
+.ex-theme-acts button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ex-theme-acts button[disabled] { cursor: default; color: var(--muted); border-color: var(--border); }
+.ex-theme-note { margin: 0; font-size: 12px; color: var(--muted); }
+@media print { .ex-theme { display: none; } }
+</style>
+</head>
+<body class="ex-page">
+<nav class="ex-rail" aria-label="Sections"></nav>
+<div class="ex-shell">
+<section class="ex-section" style="padding-top:0">
+  <div class="ex-title"><h1>Monitoring from scratch</h1><p>Grafana Cloud does all the watching. No monitoring box. Alerts stay GitHub issues.</p><div class="ex-meta">Proposed · 25 Oct 2026 · arcforgelabs/platform docs/plans/monitoring-plan.md</div></div>
+</section>
+
+<section class="ex-section" id="today">
+  <div class="ex-head"><span class="ex-n">01</span><h2>Today</h2><p>One Linode box watches everything and has three jobs. Custom code on the forge server turns alerts into issues.</p></div>
+  <div class="ex-figure" id="fig-today"></div>
+  <details class="ex-facts" data-def="The monitoring setup that runs on 25 October 2026."></details>
+</section>
+
+<section class="ex-section" id="target">
+  <div class="ex-head"><span class="ex-n">02</span><h2>Target</h2><p>Each box pushes to Grafana Cloud. A GitHub workflow pulls firing alerts and makes the issues.</p></div>
+  <div class="ex-figure" id="fig-target"></div>
+  <details class="ex-facts" data-def="The new monitoring setup, with no monitoring box and no alert code on our hosts."></details>
+</section>
+
+<section class="ex-section" id="remove">
+  <div class="ex-head"><span class="ex-n">03</span><h2>Old parts and their fate</h2><p>Every old part is removed or kept on purpose. Live deletes wait for Samuel's yes.</p></div>
+  <div id="tbl-remove" style="min-width:0;overflow-x:auto"></div>
+</section>
+
+<section class="ex-section" id="order">
+  <div class="ex-head"><span class="ex-n">04</span><h2>Order of work</h2><p>Build the new path first. Prove it. Then delete the old one.</p></div>
+  <div id="tbl-order" style="min-width:0;overflow-x:auto"></div>
+</section>
+
+<section class="ex-section" id="sources">
+  <div class="ex-head"><span class="ex-n">05</span><h2>Sources and gaps</h2><p>Read from the repositories and the Grafana Cloud connector. No host login.</p></div>
+  <div id="tbl-src" style="min-width:0;overflow-x:auto"></div>
+</section>
+</div>
+
+<script data-ex-kit="themes.js">
+/* Theme registry. Generated by scripts/sync-themes; do not edit by hand. Each theme is a token set for the
+   contract in kit/tokens.css. explainer.js (themeEngine) applies one; Arc Forge is the fallback. */
+window.ExThemes = {
+  "fallback": "arc-forge",
+  "themes": [
+    {"id":"arc-forge","label":"Arc Forge","description":"Red, steel & grey","source":"kit/tokens.css (Arc Forge Design System)","fonts":"https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap","shape":{"radius-sm":"6px","radius-md":"10px","radius-lg":"14px","radius-full":"9999px","font-body":"\"Geist\",-apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,sans-serif","font-display":"var(--font-body)","font-mono":"\"JetBrains Mono\",ui-monospace,SFMono-Regular,Menlo,monospace"},"light":{"bg-accent":"#f2f2f5","card":"#ffffff","text":"#3a3a42","text-strong":"#18181b","muted":"#68676f","border":"#e2e2e8","border-strong":"#ccccd4","ring":"#c41e30","accent":"#c41e30","accent-subtle":"rgba(196,30,48,.08)","on-accent":"#ffffff","accent-2":"#5a626e","accent-2-subtle":"rgba(90,98,110,.08)","series-1":"#c41e30","series-2":"#5a626e","series-3":"#18181b","series-4":"#8a6d3b","series-5":"#3f6f8f","shadow-md":"0 4px 12px rgba(0,0,0,.06)","shadow-lg":"0 12px 28px rgba(0,0,0,.08)"},"dark":{"bg-accent":"#0d0d0f","card":"#111113","text":"#c6c6cb","text-strong":"#f5f5f7","muted":"#8a8a94","border":"#202026","border-strong":"#303038","ring":"#e5243b","accent":"#e7364b","accent-subtle":"rgba(229,36,59,.12)","on-accent":"#0d0d0f","accent-2":"#b8bdc4","accent-2-subtle":"rgba(184,189,196,.1)","series-1":"#ef4e61","series-2":"#b8bdc4","series-3":"#f5f5f7","series-4":"#d9b26a","series-5":"#7fb3d5","shadow-md":"0 4px 16px rgba(0,0,0,.5)","shadow-lg":"0 12px 32px rgba(0,0,0,.6)"}},
+    {"id":"maia-rose","label":"Maia Rose","description":"Soft and rounded","source":"arcforgelabs/themes themes/maia-rose (shadcn preset b4W4Iv9tfn)","fonts":"https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Merriweather:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap","shape":{"radius-sm":"8.4px","radius-md":"11.2px","radius-lg":"14px","radius-full":"9999px","font-body":"\"IBM Plex Sans\", ui-sans-serif, system-ui, sans-serif","font-display":"\"Merriweather\", serif","font-mono":"\"JetBrains Mono\",ui-monospace,SFMono-Regular,Menlo,monospace"},"light":{"bg-accent":"oklch(1 0 0)","card":"oklch(1 0 0)","text":"oklch(0.147 0.004 49.25)","text-strong":"oklch(0.147 0.004 49.25)","muted":"#6f6862","border":"oklch(0.923 0.003 48.717)","border-strong":"#bbbaba","ring":"#99938f","accent":"oklch(0.514 0.222 16.935)","accent-subtle":"rgba(199, 0, 54, 0.1)","on-accent":"oklch(0.969 0.015 12.422)","accent-2":"oklch(0.444 0.011 73.639)","accent-2-subtle":"rgba(87, 83, 77, 0.12)","series-1":"oklch(0.514 0.222 16.935)","series-2":"oklch(0.553 0.013 58.071)","series-3":"oklch(0.444 0.011 73.639)","series-4":"oklch(0.374 0.01 67.558)","series-5":"oklch(0.268 0.007 34.298)","shadow-md":"0 4px 12px rgba(0,0,0,.06)","shadow-lg":"0 12px 28px rgba(0,0,0,.08)"},"dark":{"bg-accent":"oklch(0.147 0.004 49.25)","card":"oklch(0.216 0.006 56.043)","text":"oklch(0.985 0.001 106.423)","text-strong":"oklch(0.985 0.001 106.423)","muted":"oklch(0.709 0.01 56.259)","border":"oklch(1 0 0 / 10%)","border-strong":"#5a5856","ring":"oklch(0.553 0.013 58.071)","accent":"#c76182","accent-subtle":"rgba(165, 0, 54, 0.1)","on-accent":"#000000","accent-2":"#6b6862","accent-2-subtle":"rgba(87, 83, 77, 0.12)","series-1":"#b7335e","series-2":"oklch(0.553 0.013 58.071)","series-3":"#6b6862","series-4":"#696662","series-5":"#696666","shadow-md":"0 4px 16px rgba(0,0,0,.5)","shadow-lg":"0 12px 32px rgba(0,0,0,.6)"}},
+    {"id":"harbour","label":"Harbour","description":"Teal, mint & cream","source":"arcforgelabs/flow server/theme/themes.js (harbour)","fonts":"https://fonts.googleapis.com/css2?family=Nunito+Sans:wght@400;600;700&family=Playfair+Display:wght@400;700&family=JetBrains+Mono:wght@400;500&display=swap","shape":{"radius-sm":"4px","radius-md":"6px","radius-lg":"10px","radius-full":"9999px","font-body":"'Nunito Sans Variable', 'Nunito Sans', system-ui, -apple-system, 'Segoe UI', sans-serif","font-display":"'Playfair Display Variable', 'Playfair Display', Georgia, 'Times New Roman', serif","font-mono":"'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace"},"light":{"bg-accent":"#fdfaf8","card":"#fefffe","text":"#0d4e5f","text-strong":"#0a3c49","muted":"#4e6365","border":"#dee5e6","border-strong":"#8fb7be","ring":"#4a7c88","accent":"#0d4e5f","accent-subtle":"#e4ffff","on-accent":"#fefffe","accent-2":"#5d7374","accent-2-subtle":"rgba(93, 115, 116, 0.1)","series-1":"#0d4e5f","series-2":"#22663f","series-3":"#8a5a00","series-4":"#4a7c88","series-5":"#5d7374","shadow-md":"0 1px 2px rgba(13, 78, 95, 0.05), 0 2px 6px rgba(13, 78, 95, 0.06)","shadow-lg":"0 1px 2px rgba(13, 78, 95, 0.05), 0 2px 6px rgba(13, 78, 95, 0.06)"},"dark":{"bg-accent":"#071f26","card":"#0c2830","text":"#d9e8ea","text-strong":"#fefffe","muted":"#a5bfc3","border":"#1b414b","border-strong":"#4a7c88","ring":"#8fb7be","accent":"#c5feff","accent-subtle":"rgba(197, 254, 255, 0.10)","on-accent":"#0d4e5f","accent-2":"#8fb0b5","accent-2-subtle":"rgba(143, 176, 181, 0.1)","series-1":"#c5feff","series-2":"#86d3a1","series-3":"#e7b75c","series-4":"rgba(197, 254, 255, 0.45)","series-5":"#8fb0b5","shadow-md":"0 1px 2px rgba(0, 0, 0, 0.30), 0 4px 12px rgba(0, 0, 0, 0.20)","shadow-lg":"0 1px 2px rgba(0, 0, 0, 0.30), 0 4px 12px rgba(0, 0, 0, 0.20)"}},
+    {"id":"meridian","label":"Meridian","description":"Navy, champagne & stone","source":"arcforgelabs/flow server/theme/themes.js (meridian)","fonts":"https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700&family=Playfair+Display:wght@400;700&family=JetBrains+Mono:wght@400;500&display=swap","shape":{"radius-sm":"0px","radius-md":"0px","radius-lg":"2px","radius-full":"9999px","font-body":"'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif","font-display":"'Playfair Display Variable', 'Playfair Display', Georgia, 'Times New Roman', serif","font-mono":"'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace"},"light":{"bg-accent":"#f6f3ef","card":"#ffffff","text":"#1d3444","text-strong":"#13242f","muted":"#4d6575","border":"#e0dbd1","border-strong":"#b8a685","ring":"#b08850","accent":"#1d3444","accent-subtle":"#faefdd","on-accent":"#f8dfb9","accent-2":"#526a7a","accent-2-subtle":"rgba(82, 106, 122, 0.1)","series-1":"#1d3444","series-2":"#22663f","series-3":"#8a5a00","series-4":"#ae9064","series-5":"#526a7a","shadow-md":"0 1px 2px rgba(29, 52, 68, 0.06)","shadow-lg":"0 1px 2px rgba(29, 52, 68, 0.06)"},"dark":{"bg-accent":"#14252f","card":"#192d3a","text":"#ece5d8","text-strong":"#fbf4e8","muted":"#b9c3c9","border":"#2c4555","border-strong":"#56707f","ring":"#f8dfb9","accent":"#f8dfb9","accent-subtle":"rgba(248, 223, 185, 0.12)","on-accent":"#1d3444","accent-2":"#a3b2bb","accent-2-subtle":"rgba(163, 178, 187, 0.1)","series-1":"#f8dfb9","series-2":"#86d3a1","series-3":"#e7b75c","series-4":"rgba(248, 223, 185, 0.45)","series-5":"#a3b2bb","shadow-md":"0 1px 2px rgba(0, 0, 0, 0.30)","shadow-lg":"0 1px 2px rgba(0, 0, 0, 0.30)"}}
+  ]
+};
+</script>
+<script data-ex-kit="charts.js">
+/* Explainer charts (references/charts.md). Data-driven SVG for the top-rated Chart Lab kinds.
+   Each renderer draws into an element (usually a .ex-figure), puts an .ex-hot rect with data-ex
+   over every part, and adds inline items to window.EX. Load this file and call the renderers
+   BEFORE explainer.js, so the runtime finds every [data-ex].
+   Item field `ex`: a key into window.EX, or an object {t, l, d, x} that is added under an auto key.
+   Layers: "" (plain), "key" (red, the one thing to see first), "alt" (steel), "off" (dashed, optional).
+   Colours, fonts and radii come from the token contract (kit/tokens.css) through classes and var(); no literal colours.
+   Every chart is kept with its data. ExCharts.redraw() draws them all again (explainer.js calls it on a theme change),
+   with the same auto keys, so a pop-up or a Facts list still finds its part. */
+(function () {
+  var drawn = [], depth = 0, ctx = { p: 'c', n: 0 };
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function key(ex, hint) {
+    if (!ex) return '';
+    if (typeof ex === 'string') return ex;
+    var k = 'auto.' + ctx.p + '.' + (hint || 'item') + '.' + (++ctx.n);
+    (window.EX = window.EX || {})[k] = ex; return k;
+  }
+  function mod(base, layer) { return base + (layer ? ' ' + base + '--' + layer : ''); }
+  // Corner radius from the token contract: a class sets the CSS rx property; the attribute is the no-CSS fallback.
+  function rc(rx) { return rx >= 14 ? 'ex-r-lg' : rx >= 10 ? 'ex-r-md' : 'ex-r-sm'; }
+  function hot(k, x, y, w, h, rx) {
+    rx = rx == null ? 10 : rx;
+    return k ? '<rect class="ex-hot ' + rc(rx) + '" data-ex="' + esc(k) + '" x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + rx + '"/>' : '';
+  }
+  function svg(el, w, h, label, body, hots, minW) {
+    var id = 'exc-' + ctx.p;
+    var defs = '<defs>' +
+      '<marker id="' + id + 'h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ex-head-fill" d="M0 0 L10 5 L0 10 z"/></marker>' +
+      '<marker id="' + id + 'k" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ex-head-fill ex-head-fill--key" d="M0 0 L10 5 L0 10 z"/></marker></defs>';
+    el.innerHTML = '<svg viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="' + esc(label || '') + '"' +
+      ' style="max-width:' + w + 'px;min-width:' + Math.min(minW || w, w) + 'px">' + defs + body.replace(/\{M\}/g, id).replace(/(<rect class="[^"]*)("[^>]*? rx="(\d+)")/g, function (m, a, b, rx) { return a + ' ' + rc(+rx) + b; }) + '<g>' + hots + '</g></svg>';
+    return el.firstChild;
+  }
+  function boxText(x, y, w, h, title, sub) {
+    var cy = y + h / 2;
+    return sub
+      ? '<text class="ex-t" x="' + (x + 14) + '" y="' + (cy - 3) + '">' + esc(title) + '</text><text class="ex-ts" x="' + (x + 14) + '" y="' + (cy + 15) + '">' + esc(sub) + '</text>'
+      : '<text class="ex-t" x="' + (x + 14) + '" y="' + (cy + 5) + '">' + esc(title) + '</text>';
+  }
+
+  /* ConnectionDiagram: parts as boxes in columns, joined by labelled arrows. The default diagram.
+     {cols: ["CLIENT", "HOST"], nodes: [{id, col, row, title, sub, layer, ex}],
+      edges: [{from, to, label, layer, ex}], boxW, boxH, gapX, gapY} */
+  function connection(el, o) {
+    var bw = o.boxW || 200, bh = o.boxH || 62, gx = o.gapX || 120, gy = o.gapY || 34, top = o.cols ? 44 : 16, pad = 20;
+    var byId = {}, maxCol = 0, maxRow = 0, body = '', hots = '';
+    o.nodes.forEach(function (n) { n.x = pad + n.col * (bw + gx); n.y = top + n.row * (bh + gy); byId[n.id] = n; maxCol = Math.max(maxCol, n.col); maxRow = Math.max(maxRow, n.row); });
+    var W = pad * 2 + (maxCol + 1) * bw + maxCol * gx, H = top + (maxRow + 1) * bh + maxRow * gy + 20;
+    (o.cols || []).forEach(function (c, i) { body += '<text class="ex-tm" x="' + (pad + i * (bw + gx)) + '" y="24">' + esc(c) + '</text>'; });
+    (o.edges || []).forEach(function (e) {
+      var a = byId[e.from], b = byId[e.to], d, lx, ly;
+      if (!a || !b) throw new Error('connection: unknown node in edge ' + e.from + ' → ' + e.to);
+      if (a.col === b.col) {
+        var down = b.row > a.row, x = a.x + bw / 2, y1 = down ? a.y + bh : a.y, y2 = down ? b.y : b.y + bh;
+        d = 'M' + x + ' ' + y1 + ' V' + y2; lx = x + 8; ly = (y1 + y2) / 2 + 4;
+      } else {
+        var right = b.col > a.col, x1 = right ? a.x + bw : a.x, x2 = right ? b.x : b.x + bw;
+        var ya = a.y + bh / 2 + (e.offset || 0), yb = b.y + bh / 2 + (e.offset || 0), mx = (x1 + x2) / 2;
+        d = ya === yb ? 'M' + x1 + ' ' + ya + ' H' + x2 : 'M' + x1 + ' ' + ya + ' H' + mx + ' V' + yb + ' H' + x2;
+        lx = Math.min(x1, x2) + 8; ly = ya - 8;
+      }
+      body += '<path class="' + mod('ex-line', e.layer === 'key' ? 'key' : e.layer === 'off' ? 'off' : '') + '" d="' + d + '" marker-end="url(#{M}' + (e.layer === 'key' ? 'k' : 'h') + ')"/>';
+      if (e.label) {
+        body += '<text class="' + (e.ex ? 'ex-ta' : 'ex-tl') + '" x="' + lx + '" y="' + ly + '">' + esc(e.label) + '</text>';
+        if (e.ex) hots += hot(key(e.ex, 'edge'), lx - 4, ly - 13, e.label.length * 7 + 8, 18, 4);
+      }
+    });
+    o.nodes.forEach(function (n) {
+      body += '<rect class="' + mod('ex-box', n.layer) + (n.layer === 'off' ? '' : '') + '" x="' + n.x + '" y="' + n.y + '" width="' + bw + '" height="' + bh + '" rx="10"/>' + boxText(n.x, n.y, bw, bh, n.title, n.sub);
+      hots += hot(key(n.ex, n.id), n.x, n.y, bw, bh);
+    });
+    return svg(el, W, H, o.label, body, hots, o.minWidth || 760);
+  }
+
+  /* Container diagram: zones that hold parts. Rated great.
+     {zones: [{title, layer, ex, items: [{title, sub, layer, ex}]}], perRow: 2, zoneCols: 2} */
+  function container(el, o) {
+    var per = o.perRow || 2, zc = o.zoneCols || Math.min(o.zones.length, 3), iw = o.itemW || 170, ih = o.itemH || 54, g = 12, pad = 20, zh0 = 40;
+    var zw = per * iw + (per - 1) * g + 2 * 16, body = '', hots = '', rowsH = [];
+    o.zones.forEach(function (z, i) { var r = Math.floor(i / zc), h = zh0 + Math.ceil(z.items.length / per) * (ih + g) + 4; rowsH[r] = Math.max(rowsH[r] || 0, h); });
+    var W = pad * 2 + zc * zw + (zc - 1) * 24, H = pad * 2 + rowsH.reduce(function (s, h) { return s + h; }, 0) + (rowsH.length - 1) * 24;
+    o.zones.forEach(function (z, i) {
+      var r = Math.floor(i / zc), c = i % zc, zx = pad + c * (zw + 24), zy = pad;
+      for (var k = 0; k < r; k++) zy += rowsH[k] + 24;
+      var zcls = z.layer ? mod('ex-box', z.layer) : 'ex-zone';
+      body += '<rect class="' + zcls + '" x="' + zx + '" y="' + zy + '" width="' + zw + '" height="' + rowsH[r] + '" rx="14"/><text class="ex-tm" x="' + (zx + 16) + '" y="' + (zy + 26) + '">' + esc(z.title) + '</text>';
+      hots += hot(key(z.ex, 'zone'), zx, zy, zw, 34, 14);
+      z.items.forEach(function (it, j) {
+        var x = zx + 16 + (j % per) * (iw + g), y = zy + zh0 + Math.floor(j / per) * (ih + g);
+        body += '<rect class="' + mod('ex-box', it.layer) + '" x="' + x + '" y="' + y + '" width="' + iw + '" height="' + ih + '" rx="10"/>' + boxText(x, y, iw, ih, it.title, it.sub);
+        hots += hot(key(it.ex, 'part'), x, y, iw, ih);
+      });
+    });
+    return svg(el, W, H, o.label, body, hots, o.minWidth || 760);
+  }
+
+  /* Capacity bars: one limit split into named parts, one bar per step. Rated good.
+     {limit: 200, unit: "k", rows: [{label, parts: [{label, value, layer, ex}]}]} */
+  function capacity(el, o) {
+    var lw = o.labelW || 150, bw = o.barW || 560, bh = 30, gy = 30, pad = 20, top = 34, body = '', hots = '';
+    var W = pad * 2 + lw + bw + 60, H = top + o.rows.length * (bh + gy) + 10, u = o.unit || '';
+    body += '<text class="ex-tm" x="' + (pad + lw) + '" y="20">0</text><text class="ex-tm" x="' + (pad + lw + bw) + '" y="20" text-anchor="end">' + esc(o.limit + u) + ' LIMIT</text>';
+    o.rows.forEach(function (r, i) {
+      var y = top + i * (bh + gy), x = pad + lw, used = 0;
+      body += '<text class="ex-t" x="' + pad + '" y="' + (y + 20) + '">' + esc(r.label) + '</text>';
+      body += '<rect class="ex-box ex-box--off" x="' + x + '" y="' + y + '" width="' + bw + '" height="' + bh + '" rx="6"/>';
+      r.parts.forEach(function (p) {
+        var w = bw * p.value / o.limit;
+        body += '<rect class="' + mod('ex-box', p.layer) + '" x="' + x + '" y="' + y + '" width="' + w + '" height="' + bh + '" rx="6"/>';
+        if (w > 60) body += '<text class="ex-ts" x="' + (x + 8) + '" y="' + (y + 19) + '">' + esc(p.label) + '</text>';
+        hots += hot(key(p.ex || { t: p.label, l: r.label, d: p.label + ' is one part of ' + r.label + '.', x: ['It uses ' + p.value + u + ' of ' + o.limit + u + '.', 'That is ' + Math.round(100 * p.value / o.limit) + '% of the limit.'] }, 'part'), x, y, w, bh, 6);
+        x += w; used += p.value;
+      });
+      body += '<text class="' + (used > o.limit ? 'ex-ta' : 'ex-tl') + '" x="' + (pad + lw + bw + 8) + '" y="' + (y + 20) + '">' + Math.round(100 * used / o.limit) + '%</text>';
+    });
+    return svg(el, W, H, o.label, body, hots, o.minWidth || 760);
+  }
+
+  /* Heatmap: a value for each row and column pair. Rated great.
+     {rows: [..], cols: [..], values: [[..]], fmt: v => text, cellEx: (row, col, v) => {t,l,d,x}} */
+  function heatmap(el, o) {
+    var lw = o.labelW || 140, cw = o.cellW || 64, ch = o.cellH || 40, pad = 20, top = 40, body = '', hots = '';
+    var flat = [].concat.apply([], o.values), lo = Math.min.apply(null, flat), hi = Math.max.apply(null, flat), fmt = o.fmt || String;
+    var W = pad * 2 + lw + o.cols.length * cw, H = top + o.rows.length * ch + pad;
+    o.cols.forEach(function (c, j) { body += '<text class="ex-tm" x="' + (pad + lw + j * cw + cw / 2) + '" y="26" text-anchor="middle">' + esc(c) + '</text>'; });
+    o.rows.forEach(function (r, i) {
+      var y = top + i * ch;
+      body += '<text class="ex-t" x="' + pad + '" y="' + (y + ch / 2 + 5) + '">' + esc(r) + '</text>';
+      o.cols.forEach(function (c, j) {
+        var v = o.values[i][j], t = hi === lo ? 1 : (v - lo) / (hi - lo), x = pad + lw + j * cw;
+        var fill = t < .5 ? 'color-mix(in oklab, var(--seq-2) ' + Math.round(t * 200) + '%, var(--seq-1))' : 'color-mix(in oklab, var(--seq-3) ' + Math.round((t - .5) * 200) + '%, var(--seq-2))';
+        body += '<rect class="ex-cell" x="' + (x + 1) + '" y="' + (y + 1) + '" width="' + (cw - 2) + '" height="' + (ch - 2) + '" rx="4" style="fill:' + fill + '"/>';
+        body += '<text class="ex-tl" x="' + (x + cw / 2) + '" y="' + (y + ch / 2 + 4) + '" text-anchor="middle" style="fill:' + inkOn(el, fill) + '">' + esc(fmt(v)) + '</text>';
+        var ex = o.cellEx ? o.cellEx(r, c, v) : { t: r + ' · ' + c, l: 'HEATMAP', d: 'This cell is ' + r + ' against ' + c + '.', x: ['Its value is ' + fmt(v) + '.'] };
+        hots += hot(key(ex, 'cell'), x + 1, y + 1, cw - 2, ch - 2, 4);
+      });
+    });
+    return svg(el, W, H, o.label, body, hots, o.minWidth || Math.min(760, W));
+  }
+
+  /* Sankey: flows as bands; band width = amount. Rated great.
+     {nodes: [{id, col, title, layer, ex}], links: [{from, to, value, layer, ex}], unit} */
+  function sankey(el, o) {
+    var nw = 14, gap = o.gapY || 26, pad = 20, H = o.height || 320, W = o.width || 760, labelW = o.labelW || 150, body = '', hots = '', u = o.unit || '';
+    var byId = {}, cols = [];
+    o.nodes.forEach(function (n) { n.inV = 0; n.outV = 0; byId[n.id] = n; (cols[n.col] = cols[n.col] || []).push(n); });
+    o.links.forEach(function (l) { byId[l.from].outV += l.value; byId[l.to].inV += l.value; });
+    o.nodes.forEach(function (n) { n.v = Math.max(n.inV, n.outV); });
+    var scale = Infinity;
+    cols.forEach(function (c) { var s = c.reduce(function (a, n) { return a + n.v; }, 0); scale = Math.min(scale, (H - 2 * pad - (c.length - 1) * gap) / s); });
+    var x0 = pad + labelW, colW = cols.length > 1 ? (W - pad - labelW - nw - x0) / (cols.length - 1) : 0;
+    cols.forEach(function (c, ci) {
+      var y = pad;
+      c.forEach(function (n) { n.left = ci === 0 && cols.length > 1; n.x = x0 + ci * colW; n.y = y; n.h = n.v * scale; n.oy = y; n.iy = y; y += n.h + gap; });
+    });
+    o.links.forEach(function (l) {
+      var a = byId[l.from], b = byId[l.to], h = l.value * scale, x1 = a.x + nw, x2 = b.x, y1 = a.oy, y2 = b.iy, mx = (x1 + x2) / 2;
+      a.oy += h; b.iy += h;
+      var d = 'M' + x1 + ' ' + y1 + ' C' + mx + ' ' + y1 + ' ' + mx + ' ' + y2 + ' ' + x2 + ' ' + y2 + ' V' + (y2 + h) + ' C' + mx + ' ' + (y2 + h) + ' ' + mx + ' ' + (y1 + h) + ' ' + x1 + ' ' + (y1 + h) + ' Z';
+      var k = key(l.ex || { t: a.title + ' → ' + b.title, l: 'FLOW', d: 'This flow goes from ' + a.title + ' to ' + b.title + '.', x: ['It carries ' + l.value + u + '.', 'That is ' + Math.round(100 * l.value / a.v) + '% of ' + a.title + '.'] }, 'flow');
+      body += '<path d="' + d + '" style="fill:' + (l.layer === 'key' ? 'var(--accent)' : l.layer === 'alt' ? 'var(--accent-2)' : 'var(--border-strong)') + ';fill-opacity:' + (l.layer ? .35 : .5) + '"/>';
+      hots += '<path class="ex-hot" data-ex="' + esc(k) + '" d="' + d + '"/>';
+    });
+    o.nodes.forEach(function (n) {
+      body += '<rect class="ex-cell" x="' + n.x + '" y="' + n.y + '" width="' + nw + '" height="' + Math.max(n.h, 2) + '" rx="3" style="fill:' + (n.layer === 'key' ? 'var(--accent)' : n.layer === 'alt' ? 'var(--accent-2)' : 'var(--text-strong)') + '"/>';
+      var tx = n.left ? n.x - 8 : n.x + nw + 8, anchor = n.left ? ' text-anchor="end"' : '';
+      body += '<text class="ex-t"' + anchor + ' x="' + tx + '" y="' + (n.y + n.h / 2 + 1) + '">' + esc(n.title) + '</text><text class="ex-ts"' + anchor + ' x="' + tx + '" y="' + (n.y + n.h / 2 + 17) + '">' + esc(n.v + u) + '</text>';
+      hots += hot(key(n.ex || { t: n.title, l: 'NODE', d: n.title + ' is one stage of the flow.', x: [n.title + ' carries ' + n.v + u + '.'] }, n.id), n.left ? n.x - labelW + 10 : n.x - 2, n.y, nw + labelW - 10, Math.max(n.h, 34), 4);
+    });
+    return svg(el, W, H, o.label, body, hots, o.minWidth || 760);
+  }
+
+  /* ---- Colour reading: a token expression as the browser paints it (for ink choice and the check). ---- */
+  var cv = null;
+  function rgba(el, expr) {
+    var probe = document.createElement('i');
+    probe.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;color:' + expr;
+    (el || document.body).appendChild(probe);
+    var c = getComputedStyle(probe).color; probe.remove();
+    cv = cv || document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    cv.clearRect(0, 0, 1, 1); cv.fillStyle = c; cv.fillRect(0, 0, 1, 1);
+    var d = cv.getImageData(0, 0, 1, 1).data;
+    return [d[0], d[1], d[2], d[3] / 255];
+  }
+  function lum(c) { return c.slice(0, 3).map(function (x) { x /= 255; return x <= .04045 ? x / 12.92 : Math.pow((x + .055) / 1.055, 2.4); }).reduce(function (s, x, i) { return s + x * [.2126, .7152, .0722][i]; }, 0); }
+  function contrast(a, b) { var x = lum(a), y = lum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); }
+  // The text token that reads best on a fill: --text-strong or --on-accent.
+  function inkOn(el, fill) {
+    if (!el.isConnected) return 'var(--text-strong)';
+    var f = rgba(el, fill);
+    return contrast(rgba(el, 'var(--text-strong)'), f) >= contrast(rgba(el, 'var(--on-accent)'), f) ? 'var(--text-strong)' : 'var(--on-accent)';
+  }
+
+  /* Bars: one bar per row, coloured from the chart series tokens. Rated good.
+     {rows: [{label, value, layer, ex}], unit, max, label} */
+  function bars(el, o) {
+    var lw = o.labelW || 160, bw = o.barW || 520, bh = 26, gy = 14, pad = 20, top = 30, body = '', hots = '', u = o.unit || '';
+    var max = o.max || Math.max.apply(null, o.rows.map(function (r) { return r.value; }));
+    var W = pad * 2 + lw + bw + 70, H = top + o.rows.length * (bh + gy) + 6;
+    body += '<text class="ex-tm" x="' + (pad + lw) + '" y="18">0</text><text class="ex-tm" x="' + (pad + lw + bw) + '" y="18" text-anchor="end">' + esc(max + u) + '</text>';
+    o.rows.forEach(function (r, i) {
+      var y = top + i * (bh + gy), w = Math.max(2, bw * r.value / max), s = r.layer === 'key' ? 'ex-bar--key' : 'ex-bar--s' + (i % 5 + 1);
+      body += '<text class="ex-t" x="' + pad + '" y="' + (y + 18) + '">' + esc(r.label) + '</text>';
+      body += '<rect class="ex-bar ' + s + '" x="' + (pad + lw) + '" y="' + y + '" width="' + w + '" height="' + bh + '" rx="4"/>';
+      body += '<text class="ex-tl" x="' + (pad + lw + w + 8) + '" y="' + (y + 17) + '">' + esc(r.value + u) + '</text>';
+      hots += hot(key(r.ex || { t: r.label, l: o.layer || 'VALUE', d: r.label + ' is one row of ' + (o.label || 'this data') + '.', x: ['Its value is ' + r.value + u + '.'] }, 'row' + i), pad, y - 4, lw + w + 60, bh + 8, 4);
+    });
+    return svg(el, W, H, o.label, body, hots, o.minWidth || 760);
+  }
+
+  /* CrispTable from rows. {cols: ["Part", "Value"], rows: [{cells: [..], ex}]} */
+  function table(el, o) {
+    var h = '<div class="ex-table-wrap"><table class="ex-table"><thead><tr>' + o.cols.map(function (c) { return '<th scope="col">' + esc(c) + '</th>'; }).join('') + '</tr></thead><tbody>';
+    o.rows.forEach(function (r, i) {
+      var k = key(r.ex, 'row' + i);
+      h += '<tr>' + r.cells.map(function (c, j) { return j === 0 && k ? '<td><button type="button" class="ex-cellbtn" data-ex="' + esc(k) + '">' + esc(c) + '</button></td>' : '<td>' + esc(c) + '</td>'; }).join('') + '</tr>';
+    });
+    el.innerHTML = h + '</tbody></table></div>';
+    return el.firstChild;
+  }
+
+  /* View switch: the same data as a chart, a table or a diagram. One segmented control per data block.
+     {label, views: [{id, label, draw: function (el) {..}}], start} */
+  function views(el, o) {
+    var cur = el.dataset.view || o.start || o.views[0].id, v = o.views.filter(function (x) { return x.id === cur; })[0] || o.views[0];
+    el.classList.add('ex-views');
+    el.innerHTML = '<div class="ex-seg" role="group" aria-label="' + esc((o.label || 'Data') + ': view') + '">' +
+      o.views.map(function (x) { return '<button type="button" data-view="' + esc(x.id) + '" aria-pressed="' + (x === v) + '">' + esc(x.label) + '</button>'; }).join('') +
+      '</div><div class="ex-view"></div>';
+    var body = el.lastChild;
+    if (v.id !== 'table') body.classList.add('ex-figure');
+    v.draw(body);
+    el.querySelectorAll('.ex-seg button').forEach(function (b) {
+      b.addEventListener('click', function (e) { e.stopPropagation(); el.dataset.view = b.dataset.view; redrawOne(el); el.querySelector('[data-view="' + b.dataset.view + '"]').focus(); });
+    });
+    return el;
+  }
+
+  /* Data block: one data set, three views. Chart = bars, table = CrispTable, diagram = capacity (each row's share of the limit).
+     {label, unit, cols, rows: [{label, value, layer, ex}], limit, total, views: ["chart", "table", "diagram"], start} */
+  function data(el, o) {
+    var u = o.unit || '', sum = o.rows.reduce(function (s, r) { return s + r.value; }, 0), limit = o.limit || sum;
+    var rows = o.rows.map(function (r) {
+      return { label: r.label, value: r.value, layer: r.layer, ex: r.ex || { t: r.label, l: o.layer || 'VALUE', d: r.label + ' is one part of ' + (o.label || 'the total') + '.', x: ['Its value is ' + r.value + u + '.', 'That is ' + Math.round(100 * r.value / limit) + '% of ' + limit + u + '.'] } };
+    });
+    var all = {
+      chart: { id: 'chart', label: 'Chart', draw: function (b) { bars(b, { label: o.label, unit: u, rows: rows }); } },
+      table: { id: 'table', label: 'Table', draw: function (b) { table(b, { cols: o.cols || ['Part', 'Value', 'Share'], rows: rows.map(function (r) { return { cells: [r.label, r.value + u, Math.round(100 * r.value / limit) + '%'], ex: r.ex }; }) }); } },
+      diagram: { id: 'diagram', label: 'Diagram', draw: function (b) { capacity(b, { label: o.label, unit: u, limit: limit, rows: [{ label: o.total || 'Total', parts: rows.map(function (r, i) { return { label: r.label, value: r.value, layer: r.layer || (i % 2 ? 'alt' : ''), ex: r.ex }; }) }] }); } }
+    };
+    return views(el, { label: o.label, start: o.start, views: (o.views || ['chart', 'table', 'diagram']).map(function (id) { return all[id]; }) });
+  }
+
+  /* ---- Keep each chart with its data, so a theme change can draw it again with the same keys. ---- */
+  var count = 0;
+  function run(el, kind, o) {
+    if (!el.dataset.exChart) el.dataset.exChart = el.id || 'c' + (++count);
+    var keep = ctx; ctx = { p: el.dataset.exChart, n: 0 }; depth++;
+    try { return api[kind](el, o); } finally { depth--; ctx = keep; }
+  }
+  function redrawOne(el) {
+    drawn.forEach(function (d) { if (d.el === el) run(d.el, d.kind, d.o); });
+    document.dispatchEvent(new CustomEvent('ex:drawn', { detail: { el: el } }));
+  }
+  function redraw() {
+    drawn.forEach(function (d) { if (d.el.isConnected) run(d.el, d.kind, d.o); });
+    document.dispatchEvent(new CustomEvent('ex:drawn', { detail: { el: null } }));
+  }
+  var api = { connection: connection, container: container, capacity: capacity, heatmap: heatmap, sankey: sankey, bars: bars, table: table, views: views, data: data };
+  var pub = { redraw: redraw, rgba: rgba, contrast: contrast };
+  Object.keys(api).forEach(function (kind) {
+    pub[kind] = function (el, o) {
+      if (depth) return api[kind](el, o);
+      drawn = drawn.filter(function (d) { return d.el !== el; }); drawn.push({ el: el, kind: kind, o: o });
+      return run(el, kind, o);
+    };
+  });
+  window.ExCharts = pub;
+})();
+</script>
+<script>
+window.EX = {
+  "t.hosts": {"t": "Hosts and customer boxes", "l": "SOURCES", "d": "The servers that the old setup scrapes.", "x": ["They run node-exporter and cAdvisor on port 9100 and 8080.", "Customer box metrics pass through a second Prometheus on the forge server.", "Haven, Wit and Gandalf removed their exporters on 17 October."]},
+  "t.sites": {"t": "Public sites", "l": "SOURCES", "d": "The web addresses that the blackbox exporter checks.", "x": ["Some targets are already dead, such as the old console address."]},
+  "t.devices": {"t": "Samuel's devices", "l": "SOURCES", "d": "The phones and computers that use the RustDesk relay.", "x": ["The relay is the remote desktop path when Tailscale or SSH is broken."]},
+  "t.prom": {"t": "Prometheus and Alertmanager", "l": "MONITORING BOX", "d": "The self-hosted metrics store and alert router on prod-monitoring.", "x": ["It holds 71 hand-written alert rules.", "It keeps 30 days of data.", "Grafana, blackbox, node-exporter and WUD run on the same box."]},
+  "t.rust": {"t": "RustDesk relay", "l": "MONITORING BOX", "d": "A public remote desktop relay at rustdesk.rodda.xyz.", "x": ["It shares the monitoring box, which breaks the one-job-per-box rule.", "A decision card asks if it gets its own small box."]},
+  "t.vault": {"t": "Old backup vault", "l": "MONITORING BOX", "d": "A 100 GB volume with a retired OpenClaw backup store.", "x": ["Nothing writes to it since 17 October.", "It holds the forge-support-final snapshots.", "Clean slate: it is destroyed with the box."]},
+  "t.recv": {"t": "alert-receiver", "l": "FORGE SERVER", "d": "Custom code on the forge server that turns alerts into GitHub issues.", "x": ["It breaks the rule: no custom alerting code on a Gateway host.", "It holds a GitHub App key with issues write on two repos.", "It listens on tailnet port 9097."]},
+  "t.cloud": {"t": "Grafana Cloud copy", "l": "OUTSIDE", "d": "A copy of every series, sent once a minute since 21 October.", "x": ["It holds about 5 days of data.", "Four rules there watch the monitoring box itself."]},
+  "t.gh": {"t": "GitHub alerts repo", "l": "OUTSIDE", "d": "The private repo where each alert is one issue.", "x": ["It stays in the new setup.", "Barnacle closes noise with a canned reply."]},
+  "t.sam": {"t": "Samuel", "l": "PERSON", "d": "The one person who gets urgent alerts.", "x": ["GitHub notifies him when an urgent issue is assigned to him."]},
+  "e.scrape": {"t": "Scrape", "l": "ARROW", "d": "Prometheus pulls metrics from each host over the tailnet.", "x": ["Each pull needs a tag:monitoring rule in the tailnet policy."]},
+  "e.alert": {"t": "Alerts on port 9097", "l": "ARROW", "d": "Alertmanager posts each alert to alert-receiver.", "x": ["Until 14 October 99.6% of these sends failed."]},
+
+  "n.int": {"t": "Internal boxes", "l": "BOXES", "d": "Our own one-job boxes, such as the fresh forge server and OpenBao.", "x": ["Each one runs Grafana Alloy from the golden build.", "Alloy pushes out over HTTPS, so nothing listens.", "No tailnet rule is needed for monitoring."]},
+  "n.cust": {"t": "Customer boxes", "l": "BOXES", "d": "Stock OpenClaw servers for customers.", "x": ["They send metrics with the stock diagnostics-otel plugin, by config only.", "The customer opts in and can turn it off.", "No extra process runs on the box."]},
+  "n.sites": {"t": "Public sites and /readyz", "l": "BOXES", "d": "The addresses that outside checks call.", "x": ["Each customer Gateway health page is one check."]},
+  "n.git": {"t": "Git: tofu/grafana", "l": "BOXES", "d": "The OpenTofu stack that defines the Grafana Cloud setup.", "x": ["It holds the rules, checks, folders and the read token.", "A merge applies it from the forge server runner."]},
+  "n.store": {"t": "Grafana Cloud stack", "l": "GRAFANA CLOUD", "d": "The hosted metrics, logs and dashboard service we already pay nothing for.", "x": ["It uses stock integration dashboards, not custom ones.", "Free plan limits are checked after the build."]},
+  "n.rules": {"t": "Alert rules", "l": "GRAFANA CLOUD", "d": "A small set of Grafana-managed alert rules, from git.", "x": ["They replace the 71 hand-written rules.", "One rule always fires, as a heartbeat."]},
+  "n.synth": {"t": "Synthetic checks", "l": "GRAFANA CLOUD", "d": "Outside checks that Grafana runs from its own probes.", "x": ["They replace the blackbox exporter.", "They work when all our boxes are down."]},
+  "n.sync": {"t": "alert-sync workflow", "l": "GITHUB", "d": "A GitHub Actions workflow that turns firing alerts into issues.", "x": ["It runs every 5 minutes on GitHub-hosted runners.", "It reads Grafana with a read-only token.", "It applies the urgent rule and refreshes the heartbeat.", "A copy in security-alerts reads only security alerts."]},
+  "n.issues": {"t": "Alert issues", "l": "GITHUB", "d": "One issue per alert in the private alerts repo.", "x": ["The issue closes when the alert stops."]},
+  "n.dead": {"t": "alert-deadman", "l": "GITHUB", "d": "The existing hourly check that the heartbeat is fresh.", "x": ["It does not change.", "A stale heartbeat opens an urgent issue."]},
+  "n.sam": {"t": "Samuel", "l": "PERSON", "d": "The one person who gets urgent alerts.", "x": ["Urgent means security, critical for 15 minutes, a failed fix, a dead pipeline or a manual label."]},
+  "e.pull": {"t": "Pull, not webhook", "l": "ARROW", "d": "The workflow asks Grafana for firing alerts.", "x": ["A webhook would need a GitHub write token stored in Grafana.", "A missed pull stops the heartbeat, so the dead-man check sees it.", "GitHub can start a scheduled run late; the gate test measures it."]},
+
+  "r.mon": {"t": "prod-monitoring box", "l": "LINODE", "d": "The Linode that runs the old monitoring stack.", "x": ["Destroy through the Linode API from the forge server, with a deploy record.", "Needs Samuel's yes."]},
+  "r.vol": {"t": "Backup vault volume", "l": "LINODE", "d": "The 100 GB volume prod-monitoring-oc-vault.", "x": ["Destroyed with the box.", "Needs Samuel's yes."]},
+  "r.rust": {"t": "RustDesk relay", "l": "LINODE", "d": "Samuel's remote desktop relay.", "x": ["A decision card asks: own small box, or drop."]},
+  "r.recv": {"t": "alert-receiver and its App", "l": "FORGE SERVER", "d": "The custom alert code and its GitHub App.", "x": ["Stop after the gate test passes.", "Delete the App."]},
+  "r.gwm": {"t": "Forge server metrics stack", "l": "FORGE SERVER", "d": "customer-metrics-prometheus, node-exporter and cAdvisor.", "x": ["Gone with the fresh forge server."]},
+  "r.ts": {"t": "tag:monitoring rules", "l": "TAILNET", "d": "Tailnet grants that let the old box scrape other hosts.", "x": ["Remove by pull request; merge applies."]},
+  "r.gc": {"t": "Old Grafana Cloud rules", "l": "GRAFANA CLOUD", "d": "Four rules that watch prod-monitoring, and its push token.", "x": ["Delete after the new rules are live."]},
+  "r.ast": {"t": "Asserts app rules", "l": "GRAFANA CLOUD", "d": "Automatic rules from the Grafana Asserts app.", "x": ["AssertsHealth is firing.", "Turn off if no one uses them."]},
+  "r.repo": {"t": "Old config in infrastructure", "l": "GITHUB", "d": "The Prometheus, Alertmanager, Grafana configs and scripts.", "x": ["Remove by pull request after the boxes are gone."]},
+  "r.keep": {"t": "Alerts repos and dead-man", "l": "GITHUB", "d": "arcforgelabs/alerts, security-alerts, alert-deadman and Barnacle.", "x": ["They stay."]},
+
+  "o.1": {"t": "Decide", "l": "STEP", "d": "Samuel answers the two decision cards.", "x": ["Plan and delete.", "RustDesk."]},
+  "o.2": {"t": "Write the code", "l": "STEP", "d": "One pull request each for the new parts.", "x": ["tofu/grafana stack.", "alert-sync workflow.", "monitoring-agent Ansible role with Alloy."]},
+  "o.3": {"t": "Apply Grafana", "l": "STEP", "d": "The forge server applies tofu/grafana.", "x": ["Checks and rules go live with no box."]},
+  "o.4": {"t": "Gate test", "l": "STEP", "d": "Three test alerts prove the new path.", "x": ["A test alert opens an issue.", "An urgent test alert is assigned to Samuel.", "A paused sync opens the stale-heartbeat issue.", "This closes the gate of platform#7."]},
+  "o.5": {"t": "Delete the old", "l": "STEP", "d": "Remove every old part in the table above.", "x": ["Each live delete has a deploy record."]},
+  "o.6": {"t": "Agents on new boxes", "l": "STEP", "d": "Each new box gets Alloy from the golden build.", "x": ["The fresh forge server is first (platform#150)."]},
+  "o.7": {"t": "Clean the repo", "l": "STEP", "d": "Remove the old monitoring config from arcforgelabs/infrastructure.", "x": ["The docs move to this plan."]},
+
+  "s.infra": {"t": "infrastructure repo", "l": "SOURCE", "d": "The old monitoring config and host notes.", "x": ["Read at commit 5f380ee."]},
+  "s.gc": {"t": "Grafana Cloud connector", "l": "SOURCE", "d": "Live read of targets, rules and contact points.", "x": ["20 targets up.", "About 7,450 series.", "Data starts 21 October."]},
+  "s.292": {"t": "infrastructure#292", "l": "ROADMAP", "d": "The monitoring review on the roadmap.", "x": ["Its 4 October answer kept a self-hosted stack.", "New rules since then replace that answer with this plan."]},
+  "s.429": {"t": "infrastructure#429", "l": "ROADMAP", "d": "Customer OpenClaw metrics by diagnostics-otel.", "x": ["Kept as is."]},
+  "s.gap": {"t": "Not checked", "l": "GAP", "d": "Things this plan has not proven yet.", "x": ["Free plan limits for the new setup.", "Whether Tailscale flow logs can stream to Grafana Cloud.", "How late GitHub starts scheduled runs."]}
+};
+
+ExCharts.connection(document.getElementById('fig-today'), {
+  label: 'Monitoring today', cols: ['SOURCES', 'MONITORING BOX', 'SENDS TO', 'GITHUB'],
+  nodes: [
+    {id: 'hosts', col: 0, row: 0, title: 'Hosts, customers', sub: 'exporters', ex: 't.hosts'},
+    {id: 'sites', col: 0, row: 1, title: 'Public sites', sub: 'probed', ex: 't.sites'},
+    {id: 'dev', col: 0, row: 2, title: "Samuel's devices", sub: 'remote desktop', ex: 't.devices'},
+    {id: 'prom', col: 1, row: 0, title: 'Prometheus', sub: '71 rules · 30 days', layer: 'alt', ex: 't.prom'},
+    {id: 'rust', col: 1, row: 2, title: 'RustDesk relay', sub: 'same box', layer: 'alt', ex: 't.rust'},
+    {id: 'vault', col: 1, row: 3, title: 'Old backup vault', sub: 'unused 100 GB', layer: 'off', ex: 't.vault'},
+    {id: 'recv', col: 2, row: 0, title: 'alert-receiver', sub: 'custom code', layer: 'key', ex: 't.recv'},
+    {id: 'cloud', col: 2, row: 1, title: 'Grafana Cloud', sub: 'copy since 21 Oct', ex: 't.cloud'},
+    {id: 'gh', col: 3, row: 0, title: 'Alert issues', sub: 'alerts repo', ex: 't.gh'},
+    {id: 'sam', col: 3, row: 1, title: 'Samuel', sub: 'if urgent', ex: 't.sam'}
+  ],
+  edges: [
+    {from: 'hosts', to: 'prom', label: 'scrape', ex: 'e.scrape'},
+    {from: 'sites', to: 'prom', label: 'probe'},
+    {from: 'dev', to: 'rust', label: 'relay'},
+    {from: 'prom', to: 'recv', label: 'alerts', ex: 'e.alert', layer: 'key'},
+    {from: 'prom', to: 'cloud', label: 'copy', offset: 26},
+    {from: 'recv', to: 'gh', label: 'issues'},
+    {from: 'gh', to: 'sam', label: 'assign'}
+  ]
+});
+
+ExCharts.connection(document.getElementById('fig-target'), {
+  label: 'Monitoring target', cols: ['BOXES', 'GRAFANA CLOUD', 'GITHUB', 'PERSON'],
+  nodes: [
+    {id: 'int', col: 0, row: 0, title: 'Internal boxes', sub: 'Alloy, push only', ex: 'n.int'},
+    {id: 'cust', col: 0, row: 1, title: 'Customer boxes', sub: 'OTel config, opt in', ex: 'n.cust'},
+    {id: 'sites', col: 0, row: 2, title: 'Sites and /readyz', sub: 'checked', ex: 'n.sites'},
+    {id: 'git', col: 0, row: 3, title: 'Git: tofu/grafana', sub: 'merge applies', ex: 'n.git'},
+    {id: 'store', col: 1, row: 0, title: 'Grafana Cloud', sub: 'metrics, logs', ex: 'n.store'},
+    {id: 'rules', col: 1, row: 1, title: 'Alert rules', sub: 'few, from git', ex: 'n.rules'},
+    {id: 'synth', col: 1, row: 2, title: 'Synthetic checks', sub: 'Grafana probes', ex: 'n.synth'},
+    {id: 'issues', col: 2, row: 0, title: 'Alert issues', sub: 'alerts repo', ex: 'n.issues'},
+    {id: 'sync', col: 2, row: 1, title: 'alert-sync', sub: 'every 5 min', layer: 'key', ex: 'n.sync'},
+    {id: 'dead', col: 2, row: 2, title: 'alert-deadman', sub: 'hourly, kept', ex: 'n.dead'},
+    {id: 'sam', col: 3, row: 0, title: 'Samuel', sub: 'urgent only', ex: 'n.sam'}
+  ],
+  edges: [
+    {from: 'int', to: 'store', label: 'push'},
+    {from: 'cust', to: 'store', label: 'OTel', offset: 0},
+    {from: 'synth', to: 'sites', label: 'probe'},
+    {from: 'store', to: 'rules', label: 'series'},
+    {from: 'synth', to: 'rules', label: 'results'},
+    {from: 'git', to: 'rules', label: 'config', offset: 14},
+    {from: 'rules', to: 'sync', label: 'pull', ex: 'e.pull', layer: 'key'},
+    {from: 'sync', to: 'issues', label: 'open, close'},
+    {from: 'sync', to: 'dead', label: 'heartbeat'},
+    {from: 'issues', to: 'sam', label: 'assign'}
+  ]
+});
+
+ExCharts.table(document.getElementById('tbl-remove'), {
+  cols: ['Part', 'Where', 'Fate'],
+  rows: [
+    {ex: 'r.mon', cells: ['prod-monitoring box', 'Linode', 'Destroy · needs yes']},
+    {ex: 'r.vol', cells: ['Backup vault volume', 'Linode', 'Destroy · needs yes']},
+    {ex: 'r.rust', cells: ['RustDesk relay', 'Linode', 'Own box or drop · card']},
+    {ex: 'r.recv', cells: ['alert-receiver + App', 'Forge server', 'Stop after gate test']},
+    {ex: 'r.gwm', cells: ['Forge metrics stack', 'Forge server', 'Gone with new server']},
+    {ex: 'r.ts', cells: ['tag:monitoring rules', 'Tailnet', 'Remove by PR']},
+    {ex: 'r.gc', cells: ['Old Cloud rules + token', 'Grafana Cloud', 'Delete after new rules']},
+    {ex: 'r.ast', cells: ['Asserts app rules', 'Grafana Cloud', 'Turn off if unused']},
+    {ex: 'r.repo', cells: ['Old config + scripts', 'infrastructure', 'Remove by PR']},
+    {ex: 'r.keep', cells: ['Alerts repos, dead-man', 'GitHub', 'Keep']}
+  ]
+});
+
+ExCharts.table(document.getElementById('tbl-order'), {
+  cols: ['Step', 'Who', 'Needs Samuel'],
+  rows: [
+    {ex: 'o.1', cells: ['1 · Decide', 'Samuel', 'Two taps']},
+    {ex: 'o.2', cells: ['2 · Write the code', 'Agent', 'No']},
+    {ex: 'o.3', cells: ['3 · Apply Grafana', 'Forge server', 'No']},
+    {ex: 'o.4', cells: ['4 · Gate test', 'Agent', 'No']},
+    {ex: 'o.5', cells: ['5 · Delete the old', 'Forge server', 'Yes given in step 1']},
+    {ex: 'o.6', cells: ['6 · Agents on new boxes', 'Golden build', 'No']},
+    {ex: 'o.7', cells: ['7 · Clean the repo', 'Agent', 'No']}
+  ]
+});
+
+ExCharts.table(document.getElementById('tbl-src'), {
+  cols: ['Source', 'Kind', 'Read'],
+  rows: [
+    {ex: 's.infra', cells: ['infrastructure repo', 'Code', '25 Oct']},
+    {ex: 's.gc', cells: ['Grafana Cloud', 'Live', '25 Oct']},
+    {ex: 's.292', cells: ['infrastructure#292', 'Roadmap', '25 Oct']},
+    {ex: 's.429', cells: ['infrastructure#429', 'Roadmap', '25 Oct']},
+    {ex: 's.gap', cells: ['Not checked', 'Gap', 'Open']}
+  ]
+});
+</script>
+<script data-ex-kit="explainer.js">
+/* Explainer runtime (explainers.md). Data: window.EX = {"<key>": {t, l, d, x: []}}.
+   Items: any element with data-ex="<key>". Facts lists: <details class="ex-facts" data-def="…"> in a section.
+   Rail: <nav class="ex-rail"></nav>, filled from .ex-section[id] heads.
+   Theme: one floating button per page (themeEngine, below). Themes come from kit/themes.js (window.ExThemes). */
+(function () {
+  if (window.ExRuntime) return; window.ExRuntime = true;
+  var EX = window.EX = window.EX || {};
+  var reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var pop = document.createElement('div');
+  pop.className = 'ex-pop'; pop.hidden = true; pop.setAttribute('role', 'dialog');
+  pop.innerHTML = '<div class="ex-pop-l"></div><h4><span></span><button type="button" aria-label="Close">×</button></h4><p class="ex-def"></p><ol></ol>';
+  document.body.appendChild(pop);
+  var cur = null;
+  function close() { pop.hidden = true; if (cur && cur.isConnected) { cur.setAttribute('aria-expanded', 'false'); cur.focus({ preventScroll: true }); } cur = null; }
+  function open(el) {
+    if (cur === el) { close(); return; }
+    var d = EX[el.dataset.ex]; if (!d) return;
+    pop.querySelector('.ex-pop-l').textContent = d.l || ''; pop.querySelector('.ex-pop-l').hidden = !d.l;
+    pop.querySelector('h4 span').textContent = d.t;
+    pop.querySelector('.ex-def').textContent = d.d;
+    var ol = pop.querySelector('ol'); ol.textContent = '';
+    (d.x || []).forEach(function (f) { var li = document.createElement('li'); li.textContent = f; ol.appendChild(li); });
+    ol.hidden = !(d.x && d.x.length);
+    pop.hidden = false;
+    var r = el.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+    var left = Math.max(16, Math.min(r.left, document.documentElement.clientWidth - w - 16)) + scrollX;
+    var top = r.bottom + 6 + scrollY;
+    if (r.bottom + 6 + h > innerHeight && r.top - 6 - h > 0) top = r.top - 6 - h + scrollY;
+    pop.style.left = left + 'px'; pop.style.top = top + 'px';
+    if (cur) cur.setAttribute('aria-expanded', 'false');
+    cur = el; el.setAttribute('aria-expanded', 'true');
+  }
+  function prep(root) {
+    root.querySelectorAll('[data-ex]').forEach(function (el) {
+      if (el.hasAttribute('aria-haspopup')) return;
+      el.setAttribute('aria-haspopup', 'dialog'); el.setAttribute('aria-expanded', 'false');
+      if (!/^(BUTTON|A)$/.test(el.tagName)) { el.setAttribute('tabindex', '0'); el.setAttribute('role', 'button'); }
+      if (!el.getAttribute('aria-label') && EX[el.dataset.ex]) el.setAttribute('aria-label', EX[el.dataset.ex].t);
+    });
+  }
+  prep(document);
+  // A chart drawn again (theme change, view switch) has new elements: mark them, and close a pop-up whose part is gone.
+  document.addEventListener('ex:drawn', function () { prep(document); if (cur && !cur.isConnected) { pop.hidden = true; cur = null; } });
+  document.addEventListener('click', function (e) {
+    var el = e.target.closest && e.target.closest('[data-ex]');
+    if (el && !pop.contains(el)) { e.stopPropagation(); open(el); return; }
+    if (!pop.hidden && (!pop.contains(e.target) || e.target.closest('h4 button'))) close();
+  }, true);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !pop.hidden) { close(); return; }
+    var el = e.target.closest && e.target.closest('[data-ex]');
+    if (el && el.getAttribute('role') === 'button' && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(el); }
+  });
+
+  // FactsList: every fact comes from an item and leads back to it
+  function go(el) {
+    el.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
+    var last = -1, still = 0, t0 = performance.now();
+    (function wait() {
+      if (scrollY === last) still++; else still = 0; last = scrollY;
+      if (still >= 4 || performance.now() - t0 > 1500) {
+        el.classList.remove('ex-pulse'); void el.getBoundingClientRect(); el.classList.add('ex-pulse');
+        setTimeout(function () { el.classList.remove('ex-pulse'); }, 1200);
+        if (cur !== el) open(el); return;
+      }
+      requestAnimationFrame(wait);
+    })();
+  }
+  document.querySelectorAll('details.ex-facts').forEach(function (det) {
+    var scope = det.closest('.ex-section') || document, seen = {}, facts = [];
+    scope.querySelectorAll('[data-ex]').forEach(function (el) {
+      var d = EX[el.dataset.ex]; if (!d) return;
+      (d.x || []).forEach(function (f) { if (!seen[f]) { seen[f] = 1; facts.push({ f: f, k: el.dataset.ex, t: d.t }); } });
+    });
+    det.textContent = '';
+    var s = document.createElement('summary'); s.textContent = 'Facts · ' + facts.length; det.appendChild(s);
+    if (det.dataset.def) { var p = document.createElement('p'); p.className = 'ex-def'; p.textContent = det.dataset.def; det.appendChild(p); }
+    var ol = document.createElement('ol');
+    facts.forEach(function (o, i) {
+      var li = document.createElement('li'), b = document.createElement('button');
+      b.type = 'button'; b.className = 'ex-fx';
+      b.innerHTML = '<i></i><b></b><em></em>';
+      b.children[0].textContent = i + 1; b.children[1].textContent = o.f; b.children[2].textContent = o.t;
+      b.addEventListener('click', function (e) {
+        e.stopPropagation();
+        var el = [].filter.call(scope.querySelectorAll('[data-ex]'), function (x) { return x.dataset.ex === o.k; })[0];
+        if (el) go(el);
+      });
+      li.appendChild(b); ol.appendChild(li);
+    });
+    det.appendChild(ol);
+  });
+
+  // TickRail
+  var rail = document.querySelector('.ex-rail');
+  if (rail) {
+    var secs = [].slice.call(document.querySelectorAll('.ex-section[id]')).filter(function (s) { return s.querySelector('.ex-head h2'); });
+    secs.forEach(function (s) {
+      var n = (s.querySelector('.ex-n') || {}).textContent || '', t = s.querySelector('.ex-head h2').textContent;
+      var a = document.createElement('a'); a.href = '#' + s.id; a.dataset.s = s.id; a.setAttribute('aria-label', n + ' ' + t);
+      a.innerHTML = '<i class="ex-tk"></i><span class="ex-tip"><b></b></span>';
+      a.querySelector('b').textContent = n; a.querySelector('.ex-tip').appendChild(document.createTextNode(t));
+      rail.appendChild(a);
+    });
+    var links = [].slice.call(rail.querySelectorAll('a')), lock = null, raf = 0;
+    function set(id) { links.forEach(function (l) { l.classList.toggle('ex-on', l.dataset.s === id); }); }
+    function pick() {
+      raf = 0; if (lock || !secs.length) return;
+      var line = innerHeight * .35, id = secs[0].id;
+      secs.forEach(function (s) { if (s.getBoundingClientRect().top <= line) id = s.id; });
+      if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) id = secs[secs.length - 1].id;
+      set(id);
+    }
+    addEventListener('scroll', function () { if (!raf) raf = requestAnimationFrame(pick); }, { passive: true });
+    addEventListener('resize', pick);
+    links.forEach(function (a) { a.addEventListener('click', function () { set(a.dataset.s); clearTimeout(lock); lock = setTimeout(function () { lock = null; pick(); }, 900); }); });
+    pick();
+  }
+
+  // ThemeEngine: one button, a menu of themes with live preview, "Set as default", and a saved choice.
+  // Order: this view's pick > the viewer's saved default > the page's theme (<meta name="ex-theme">) > Arc Forge.
+  // Mode (Auto, Light, Dark) sets data-theme on <html>; Auto gives it back to the host or the system.
+  // Saved default: the artifact's db (data/users/<id>/explainer-theme) when the page has the db and user
+  // capabilities, and localStorage always. A pick lasts for this view only (sessionStorage).
+  (function themeEngine() {
+    var reg = window.ExThemes || { fallback: 'arc-forge', themes: [] }, byId = {};
+    reg.themes.forEach(function (t) { byId[t.id] = t; });
+    var root = document.documentElement, hostMode = root.getAttribute('data-theme');
+    var FB = byId[reg.fallback] ? reg.fallback : 'arc-forge', DKEY = 'ex.theme.default', PKEY = 'ex.theme.pick:' + location.pathname;
+    var meta = document.querySelector('meta[name="ex-theme"]'), pageTheme = meta && byId[meta.content] ? meta.content : null;
+    function read(store, k) { try { var v = JSON.parse(window[store].getItem(k)); return v && byId[v.id] ? v : null; } catch (e) { return null; } }
+    function write(store, k, v) { try { if (v) window[store].setItem(k, JSON.stringify(v)); else window[store].removeItem(k); } catch (e) { /* storage off */ } }
+    var saved = read('localStorage', DKEY), pick = read('sessionStorage', PKEY), remote = null, shown = null;
+
+    // One CSS rule set per theme, for <html> and for its swatch, in light and dark.
+    function decl(o) { return Object.keys(o).map(function (k) { return '--' + k + ':' + o[k]; }).join(';'); }
+    var css = reg.themes.map(function (t) {
+      var a = ':root[data-ex-theme="' + t.id + '"]', w = '.ex-sw[data-ex-swatch="' + t.id + '"]';
+      var light = decl(t.shape) + ';' + decl(t.light) + ';color-scheme:light', dark = decl(t.dark) + ';color-scheme:dark';
+      return a + ',' + w + '{' + light + '}' +
+        '@media (prefers-color-scheme:dark){' + a + ':not([data-theme="light"]),:root:not([data-theme="light"]) ' + w + '{' + dark + '}}' +
+        a + '[data-theme="dark"],:root[data-theme="dark"] ' + w + '{' + dark + '}';
+    }).join('\n');
+    var style = document.createElement('style'); style.id = 'ex-themes'; style.textContent = css; document.head.appendChild(style);
+
+    function want() {
+      var c = pick || saved || { id: pageTheme || FB, mode: 'auto' };
+      return { id: c.id, mode: c.mode || 'auto' };
+    }
+    var fonts = {};
+    function show(s) {
+      if (shown && shown.id === s.id && shown.mode === s.mode) return;
+      root.setAttribute('data-ex-theme', s.id);
+      if (s.mode === 'auto') { if (hostMode) root.setAttribute('data-theme', hostMode); else root.removeAttribute('data-theme'); }
+      else root.setAttribute('data-theme', s.mode);
+      var t = byId[s.id];
+      if (t && t.fonts && !fonts[t.fonts]) {
+        fonts[t.fonts] = 1;
+        var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = t.fonts; document.head.appendChild(l);
+        if (document.fonts) document.fonts.ready.then(redraw);
+      }
+      shown = { id: s.id, mode: s.mode };
+      redraw();
+      document.dispatchEvent(new CustomEvent('ex:theme', { detail: { id: s.id, mode: s.mode } }));
+    }
+    var raf = 0;
+    function redraw() { if (raf) return; raf = requestAnimationFrame(function () { raf = 0; if (window.ExCharts) ExCharts.redraw(); }); }
+    function apply() { show(want()); paint(); }
+
+    function choose(id, mode) { pick = { id: id, mode: mode || want().mode }; write('sessionStorage', PKEY, pick); apply(); }
+    function setDefault() {
+      saved = want(); write('localStorage', DKEY, saved);
+      if (remote) remote.set({ id: saved.id, mode: saved.mode }).catch(function () { /* local copy kept */ });
+      paint();
+    }
+    function clearDefault() {
+      saved = null; write('localStorage', DKEY, null); pick = null; write('sessionStorage', PKEY, null);
+      if (remote) remote.delete().catch(function () { /* local copy cleared */ });
+      apply();
+    }
+
+    // The button and its menu.
+    var box = document.createElement('div'); box.className = 'ex-theme';
+    box.innerHTML = '<button type="button" class="ex-theme-btn" aria-label="Theme" title="Theme" aria-haspopup="dialog" aria-expanded="false">' +
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/></svg></button>' +
+      '<div class="ex-theme-menu" role="dialog" aria-label="Theme" hidden><div class="ex-theme-h" id="ex-theme-h">Theme</div>' +
+      '<div class="ex-theme-list" role="radiogroup" aria-labelledby="ex-theme-h"></div>' +
+      '<div class="ex-theme-h">Mode</div><div class="ex-seg" role="group" aria-label="Mode">' +
+      ['auto', 'light', 'dark'].map(function (m) { return '<button type="button" data-mode="' + m + '">' + m.charAt(0).toUpperCase() + m.slice(1) + '</button>'; }).join('') + '</div>' +
+      '<div class="ex-theme-acts"><button type="button" data-act="default">Set as default</button><button type="button" data-act="clear">Clear default</button></div>' +
+      '<p class="ex-theme-note"></p></div>';
+    document.body.appendChild(box);
+    var btn = box.firstChild, menu = box.lastChild, list = menu.querySelector('.ex-theme-list');
+    reg.themes.forEach(function (t) {
+      var o = document.createElement('button'); o.type = 'button'; o.className = 'ex-theme-opt'; o.setAttribute('role', 'radio'); o.dataset.id = t.id;
+      o.innerHTML = '<span class="ex-sw" data-ex-swatch="' + t.id + '" aria-hidden="true"><i></i><i></i><i></i><i></i></span><b></b><em></em><span class="ex-theme-tag"></span>';
+      o.querySelector('b').textContent = t.label; o.querySelector('em').textContent = t.description || '';
+      list.appendChild(o);
+    });
+    var opts = [].slice.call(list.children);
+    function paint() {
+      var s = want();
+      opts.forEach(function (o) {
+        var on = o.dataset.id === s.id; o.setAttribute('aria-checked', on); o.tabIndex = on ? 0 : -1;
+        o.querySelector('.ex-theme-tag').textContent = saved && saved.id === o.dataset.id ? 'Default' : o.dataset.id === (pageTheme || FB) ? 'Page' : '';
+      });
+      menu.querySelectorAll('[data-mode]').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.mode === s.mode); });
+      var isDef = saved && saved.id === s.id && saved.mode === s.mode;
+      menu.querySelector('[data-act="default"]').disabled = !!isDef;
+      menu.querySelector('[data-act="default"]').textContent = isDef ? 'Default' : 'Set as default';
+      menu.querySelector('[data-act="clear"]').hidden = !saved;
+      menu.querySelector('.ex-theme-note').textContent = saved ? 'Default: ' + byId[saved.id].label + ', ' + saved.mode + '.' : 'Default: the page theme.';
+    }
+    function openMenu() { menu.hidden = false; btn.setAttribute('aria-expanded', 'true'); paint(); (opts.filter(function (o) { return o.tabIndex === 0; })[0] || opts[0]).focus(); }
+    function closeMenu(focus) { if (menu.hidden) return; menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); show(want()); if (focus) btn.focus(); }
+    btn.addEventListener('click', function () { if (menu.hidden) openMenu(); else closeMenu(true); });
+    // Live preview: pointing at or focusing a theme shows it on the page; leaving the list shows the choice again.
+    opts.forEach(function (o, i) {
+      o.addEventListener('pointerenter', function () { show({ id: o.dataset.id, mode: want().mode }); });
+      o.addEventListener('focus', function () { show({ id: o.dataset.id, mode: want().mode }); });
+      o.addEventListener('click', function () { choose(o.dataset.id); o.focus(); });
+      o.addEventListener('keydown', function (e) {
+        var j = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? i - 1 : null;
+        if (j === null) return; e.preventDefault(); opts[(j + opts.length) % opts.length].focus();
+      });
+    });
+    list.addEventListener('pointerleave', function () { show(want()); });
+    list.addEventListener('focusout', function (e) { if (!list.contains(e.relatedTarget)) show(want()); });
+    menu.querySelectorAll('[data-mode]').forEach(function (b) { b.addEventListener('click', function () { choose(want().id, b.dataset.mode); }); });
+    menu.querySelector('[data-act="default"]').addEventListener('click', setDefault);
+    menu.querySelector('[data-act="clear"]').addEventListener('click', clearDefault);
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !menu.hidden) closeMenu(true); });
+    document.addEventListener('click', function (e) { if (!box.contains(e.target)) closeMenu(false); });
+
+    apply();
+
+    // Artifact storage: the viewer's default follows them to other devices, when the page may keep it.
+    if (window.claude && typeof window.claude.use === 'function') {
+      Promise.all([window.claude.use('db'), window.claude.use('user')]).then(function (r) {
+        var db = r[0], user = r[1];
+        if (!db || !user) return null;
+        return user.id().then(function (uid) {
+          if (!uid) return null;
+          remote = db.doc('data/users/' + uid + '/explainer-theme');
+          return remote.get().then(function (snap) {
+            var d = snap.exists && snap.data();
+            if (d && byId[d.id]) { saved = { id: d.id, mode: d.mode || 'auto' }; write('localStorage', DKEY, saved); apply(); }
+            else if (saved) remote.set({ id: saved.id, mode: saved.mode }).catch(function () { remote = null; });
+          });
+        });
+      }).catch(function () { remote = null; });
+    }
+
+    window.ExTheme = {
+      themes: reg.themes.map(function (t) { return t.id; }),
+      current: want, page: function () { return pageTheme || FB; }, saved: function () { return saved; },
+      set: choose, setDefault: setDefault, clearDefault: clearDefault
+    };
+  })();
+
+})();
+</script>
+</body>
+</html>
