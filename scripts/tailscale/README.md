@@ -68,8 +68,12 @@ git/issues/PRs/logs; write OAuth **client secret** never on the gateway.
 feature_settings:read`, checks the returned scope against the scopes
 **actually requested** (not merely the default list), and refuses
 missing/empty/broader, `all`, and `log_streaming` / `log_streaming:read`.
-The token response field `scope` is **unverified** here — if it is absent or
-wrong, minting fails closed. Per
+The token response field `scope` is cited in
+[OAuth clients](https://tailscale.com/docs/features/oauth-clients) but
+**unverified** until observed live here — if it is absent or wrong, minting
+fails closed (including broader-than-requested responses;
+[tailscale/tailscale#15456](https://github.com/tailscale/tailscale/issues/15456)).
+Per
 [trust credentials](https://tailscale.com/docs/reference/trust-credentials),
 **`log_streaming` is the scope that can modify log-streaming *config*** — so
 this apply token **cannot** change Tailscale log-streaming config. It **can**

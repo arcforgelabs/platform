@@ -18,9 +18,11 @@ token cannot change log-streaming config. It **does** have ``policy_file``,
 which can still edit the ``logstream@tailscale`` *grant* in the ACL — R1
 detects that.
 
-Returned ``scope`` in the token response is **unverified** against live
-Tailscale docs here — if ``scope`` is missing/empty/broader than requested,
-minting fails closed.
+Returned ``scope`` in the token response is documented for OAuth clients
+(https://tailscale.com/docs/features/oauth-clients) but treated as
+**unverified** until observed live here — if ``scope`` is missing/empty/broader
+than requested, minting fails closed. Broader-than-requested responses are a
+known failure mode (tailscale/tailscale#15456) — we still refuse.
 """
 from __future__ import annotations
 
