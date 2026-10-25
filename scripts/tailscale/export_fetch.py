@@ -3,9 +3,10 @@
 
 Secrets never go on argv. Creds are read from --creds (KEY=VALUE, no shell).
 Outside drill: OAuth client only (no personal API key). Minted token scope is
-the control — see OAUTH_SCOPES. Writes via urllib with ProxyHandler({}) and an
-explicit system CA so HTTPS_PROXY / SSL_CERT_FILE cannot redirect the secret.
-Outputs policy JSON (+ HuJSON dual-fetch) + devices TSV under --out.
+the control — see OAUTH_SCOPES. Writes via urllib with ProxyHandler({}), an
+explicit system CA, and a no-redirect handler so HTTPS_PROXY / SSL_CERT_FILE /
+30x cannot redirect the Bearer token. Outputs policy HuJSON (+ derived JSON)
++ devices TSV under --out.
 """
 from __future__ import annotations
 
@@ -19,6 +20,12 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
+# Local HuJSON parse (same dir) for deriving JSON from the HuJSON archive.
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+from hujson_util import canonical, load_hujson  # noqa: E402
+
 ALLOWED = {
     "TAILSCALE_OAUTH_CLIENT_ID",
     "TAILSCALE_OAUTH_CLIENT_SECRET",
@@ -30,6 +37,9 @@ ALLOWED = {
 }
 
 # Scope is the read-only control. Documented in scripts/tailscale/README.md.
+# devices:posture_attributes:read is kept because Tailscale documents it as
+# required alongside policy_file:read (with devices:core:read):
+# https://tailscale.com/docs/reference/trust-credentials
 OAUTH_SCOPES = (
     "policy_file:read devices:core:read devices:posture_attributes:read"
 )
@@ -75,29 +85,42 @@ def is_localhost_url(url: str) -> bool:
     return host in {"127.0.0.1", "localhost", "::1"}
 
 
-def system_ca_path() -> str | None:
+def system_ca_path() -> str:
     for path in SYSTEM_CA_CANDIDATES:
         if os.path.isfile(path) and os.access(path, os.R_OK):
             return path
-    return None
+    die(
+        "no system CA bundle found under "
+        + ", ".join(SYSTEM_CA_CANDIDATES)
+        + "; refuse create_default_context() fallback (would honour SSL_CERT_FILE)"
+    )
+    raise AssertionError("unreachable")
+
+
+class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse every 30x so the Bearer token never follows to another host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        die(
+            f"refusing HTTP {code} redirect to {newurl!r} "
+            "(Bearer must not follow redirects)"
+        )
 
 
 def build_opener(*, insecure_http: bool) -> urllib.request.OpenerDirector:
-    """No proxy; pin system CA for HTTPS (ignore env CA / proxy redirects).
+    """No proxy; pin system CA for HTTPS; never follow redirects.
 
     Passing ProxyHandler({}) to build_opener *replaces* the default handler
     that would call getproxies() (HTTPS_PROXY / HTTP_PROXY). An empty mapping
     registers no scheme openers, so traffic goes direct.
     """
-    handlers: list[Any] = [urllib.request.ProxyHandler({})]
+    handlers: list[Any] = [
+        urllib.request.ProxyHandler({}),
+        NoRedirectHandler(),
+    ]
     if not insecure_http:
         ca = system_ca_path()
-        if ca:
-            ctx = ssl.create_default_context(cafile=ca)
-        else:
-            # Explicit cafile path preferred; without it, still build a context
-            # ourselves (do not rely on SSL_CERT_FILE for the secret path).
-            ctx = ssl.create_default_context()
+        ctx = ssl.create_default_context(cafile=ca)
         handlers.append(urllib.request.HTTPSHandler(context=ctx))
     return urllib.request.build_opener(*handlers)
 
@@ -115,8 +138,24 @@ def http_raw(
         req.add_header(k, v)
     try:
         with opener.open(req, timeout=60) as resp:
+            # Belt-and-braces: never accept a final URL that drifted.
+            final = getattr(resp, "geturl", lambda: url)()
+            if final.rstrip("/") != url.rstrip("/"):
+                die(
+                    f"refusing response URL drift {final!r} != {url!r} "
+                    "(Bearer must not follow redirects)"
+                )
+            code = getattr(resp, "status", None) or resp.getcode()
+            if 300 <= int(code) < 400:
+                die(f"refusing HTTP {code} redirect response for {url}")
             return resp.read() or b""
     except urllib.error.HTTPError as e:
+        if 300 <= int(e.code) < 400:
+            loc = e.headers.get("Location", "")
+            die(
+                f"refusing HTTP {e.code} redirect to {loc!r} "
+                "(Bearer must not follow redirects)"
+            )
         detail = e.read().decode("utf-8", errors="replace")[:500]
         die(f"{method} {url} HTTP {e.code}: {detail}")
     except urllib.error.URLError as e:
@@ -138,10 +177,13 @@ def http_json(
 
 
 def scope_ok(granted: str | None) -> bool:
-    """True if token has no scope field, or only a subset of OAUTH_SCOPE_SET."""
-    if granted is None or granted == "":
-        return True
-    parts = frozenset(granted.split())
+    """True only if scope is present, non-empty, and ⊆ OAUTH_SCOPE_SET.
+
+    Missing or empty scope fails closed (Ark merge-blocker).
+    """
+    if granted is None or str(granted).strip() == "":
+        return False
+    parts = frozenset(str(granted).split())
     return parts <= OAUTH_SCOPE_SET
 
 
@@ -170,10 +212,10 @@ def mint_token(
     if not token:
         die("empty access token from OAuth")
     granted = (data or {}).get("scope")
-    if not scope_ok(granted if granted is None else str(granted)):
+    if not scope_ok(None if granted is None else str(granted)):
         die(
-            f"refusing OAuth token with broader scope than requested "
-            f"(got {granted!r}; want subset of {OAUTH_SCOPES!r})"
+            f"refusing OAuth token with missing/empty/broader scope "
+            f"(got {granted!r}; want non-empty subset of {OAUTH_SCOPES!r})"
         )
     return str(token)
 
@@ -271,19 +313,19 @@ def main() -> None:
     creds.pop("TAILSCALE_OAUTH_CLIENT_SECRET", None)
 
     base = f"{api.rstrip('/')}/api/v2/tailnet/{urllib.parse.quote(tailnet, safe='-._~')}"
-    # Dual-fetch: JSON for canonical diff; HuJSON (default ACL form) for archive.
-    policy = http_json(
-        "GET",
-        f"{base}/acl",
-        headers={**auth, "Accept": "application/json"},
-        opener=opener,
-    )
+    # Single HuJSON fetch; derive JSON so both files are the same policy version.
     hujson_raw = http_raw(
         "GET",
         f"{base}/acl",
         headers={**auth, "Accept": "application/hujson"},
         opener=opener,
     )
+    try:
+        policy = load_hujson(hujson_raw.decode("utf-8"))
+    except ValueError as e:
+        die(f"HuJSON ACL parse failed: {e}")
+    if not isinstance(policy, dict):
+        die("ACL policy must be a JSON object")
     devices = http_json(
         "GET",
         f"{base}/devices",
@@ -293,15 +335,21 @@ def main() -> None:
 
     os.makedirs(args.out, mode=0o700, exist_ok=True)
     os.chmod(args.out, 0o700)
-    policy_path = os.path.join(args.out, "policy.live.json")
-    with open(policy_path, "w", encoding="utf-8") as f:
-        json.dump(policy, f, indent=2, ensure_ascii=False)
-        f.write("\n")
     hujson_path = os.path.join(args.out, "policy.live.hujson")
     with open(hujson_path, "wb") as f:
         f.write(hujson_raw)
         if hujson_raw and not hujson_raw.endswith(b"\n"):
             f.write(b"\n")
+    policy_path = os.path.join(args.out, "policy.live.json")
+    with open(policy_path, "w", encoding="utf-8") as f:
+        # Pretty JSON derived from the same HuJSON bytes (canonical equality).
+        json.dump(policy, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    # Self-check: re-parse HuJSON file equals dumped JSON object.
+    with open(hujson_path, encoding="utf-8") as f:
+        again = load_hujson(f.read())
+    if canonical(again) != canonical(policy):
+        die("HuJSON/JSON policy version mismatch after derive")
     write_devices_tsv(devices, os.path.join(args.out, "devices.live.tsv"))
 
     manifest = os.path.join(args.out, "MANIFEST.txt")
@@ -315,11 +363,11 @@ def main() -> None:
         f.write("mode=read-only\n")
         f.write(f"auth={auth_mode}\n")
         f.write(f"oauth_scopes={OAUTH_SCOPES}\n")
-        f.write("accept_json=application/json\n")
+        f.write("policy_source=hujson-derive-json\n")
         f.write("accept_hujson=application/hujson\n")
+        f.write("redirects=refused\n")
         f.write("proxy=disabled\n")
-        ca = system_ca_path() or "default-context"
-        f.write(f"ca={ca}\n")
+        f.write(f"ca={system_ca_path()}\n")
         f.write(f"api={api}\n")
         if args.drill:
             f.write("drill=1\n")

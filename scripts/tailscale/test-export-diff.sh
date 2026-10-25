@@ -244,6 +244,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 port_file = sys.argv[1]
 WANT_SCOPE = "policy_file:read devices:core:read devices:posture_attributes:read"
 BROAD_CLIENT = "broad-client"
+NOSCOPE_CLIENT = "noscope-client"
+EMPTYSCOPE_CLIENT = "emptyscope-client"
+REDIR_CLIENT = "redir-client"
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
@@ -260,7 +263,6 @@ class H(BaseHTTPRequestHandler):
         csec = (form.get("client_secret") or [""])[0]
         scope = (form.get("scope") or [""])[0]
         if cid == BROAD_CLIENT and csec == "broad-secret":
-            # Mint succeeds but returns a broader scope — client must refuse.
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
@@ -268,6 +270,36 @@ class H(BaseHTTPRequestHandler):
                 b'{"access_token":"tok-broad","token_type":"Bearer","expires_in":3600,'
                 b'"scope":"policy_file:read devices:core:read devices:posture_attributes:read all"}'
             )
+            return
+        if cid == NOSCOPE_CLIENT and csec == "noscope-secret":
+            # Missing scope field — must fail closed.
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(
+                b'{"access_token":"tok-noscope","token_type":"Bearer","expires_in":3600}'
+            )
+            return
+        if cid == EMPTYSCOPE_CLIENT and csec == "emptyscope-secret":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(
+                b'{"access_token":"tok-empty","token_type":"Bearer","expires_in":3600,"scope":""}'
+            )
+            return
+        if cid == REDIR_CLIENT and csec == "redir-secret":
+            # Valid scope but token used against redirecting ACL — mint OK.
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            payload = {
+                "access_token": "tok-redir",
+                "token_type": "Bearer",
+                "expires_in": 3600,
+                "scope": WANT_SCOPE,
+            }
+            self.wfile.write(json.dumps(payload).encode())
             return
         if cid != "read-client" or csec != "read-secret":
             self.send_response(400)
@@ -292,30 +324,26 @@ class H(BaseHTTPRequestHandler):
 
     def do_GET(self):
         auth = self.headers.get("Authorization", "")
+        if auth == "Bearer tok-redir" and self.path.endswith("/acl"):
+            # 302 would steal the Bearer if followed — client must refuse.
+            self.send_response(302)
+            self.send_header("Location", "http://evil.example/steal")
+            self.end_headers()
+            return
         if auth not in ("Bearer tok-from-file", "Bearer drill-key"):
             self.send_response(401)
             self.end_headers()
             return
         if self.path.endswith("/acl"):
-            accept = self.headers.get("Accept", "")
-            if "application/json" in accept:
-                data = json.dumps(
-                    {
-                        "tagOwners": {"tag:openclaw-gateway": ["autogroup:owner"]},
-                        "grants": [],
-                    }
-                ).encode()
-                ctype = "application/json"
-            else:
-                # HuJSON form (comments preserved) — dual-fetch archive
-                data = (
-                    b'// live ACL export\n'
-                    b'{\n'
-                    b'  "tagOwners": { "tag:openclaw-gateway": ["autogroup:owner"] },\n'
-                    b'  "grants": [],\n'
-                    b'}\n'
-                )
-                ctype = "application/hujson"
+            # HuJSON only — JSON is derived client-side (same policy version).
+            data = (
+                b'// live ACL export\n'
+                b'{\n'
+                b'  "tagOwners": { "tag:openclaw-gateway": ["autogroup:owner"] },\n'
+                b'  "grants": [],\n'
+                b'}\n'
+            )
+            ctype = "application/hujson"
         elif self.path.endswith("/devices"):
             data = json.dumps(
                 {
@@ -390,10 +418,13 @@ unset TAILSCALE_OAUTH_CLIENT_ID TAILSCALE_OAUTH_CLIENT_SECRET TAILSCALE_API_KEY 
 [[ -f "$tmp/e2e-out/policy.live.hujson" ]] || fail "e2e missing policy.live.hujson"
 [[ -f "$tmp/e2e-out/devices.live.tsv" ]] || fail "e2e missing devices.live.tsv"
 grep -q 'prod-arc-haven' "$tmp/e2e-out/devices.live.tsv" || fail "e2e devices missing haven"
-grep -q '// live ACL export' "$tmp/e2e-out/policy.live.hujson" || fail "hujson dual-fetch missing comments"
+grep -q '// live ACL export' "$tmp/e2e-out/policy.live.hujson" || fail "hujson archive missing comments"
+grep -q 'tag:openclaw-gateway' "$tmp/e2e-out/policy.live.json" || fail "derived JSON missing tagOwners"
 grep -q 'oauth_scopes=policy_file:read' "$tmp/e2e-out/MANIFEST.txt" || fail "manifest missing oauth_scopes"
 grep -q 'proxy=disabled' "$tmp/e2e-out/MANIFEST.txt" || fail "manifest missing proxy=disabled"
-ok "e2e export-live OAuth-from-file + dual-fetch HuJSON + no injection"
+grep -q 'redirects=refused' "$tmp/e2e-out/MANIFEST.txt" || fail "manifest missing redirects=refused"
+grep -q 'policy_source=hujson-derive-json' "$tmp/e2e-out/MANIFEST.txt" || fail "manifest missing policy_source"
+ok "e2e export-live OAuth-from-file + HuJSON-derive-JSON + no injection"
 
 # Outside drill: TAILSCALE_API_KEY refused (full-permission bypass)
 cat >"$tmp/creds-apikey.env" <<EOF
@@ -439,32 +470,82 @@ set +e
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "broader scope should be refused"
-grep -qi 'broader scope\|scope' "$tmp/broad.err" || fail "broader scope message missing"
+grep -qi 'scope' "$tmp/broad.err" || fail "broader scope message missing"
 ok "refuses OAuth token with broader scope"
 
-# ProxyHandler({}) + explicit CA: empty ProxyHandler replaces getproxies() default
+# Missing scope → fail closed (Ark merge-blocker)
+cat >"$tmp/creds-noscope.env" <<EOF
+DRILL=1
+TAILSCALE_OAUTH_CLIENT_ID=noscope-client
+TAILSCALE_OAUTH_CLIENT_SECRET=noscope-secret
+TAILSCALE_TAILNET=example.com
+TAILSCALE_BASE_URL=http://127.0.0.1:${FAKE_PORT}
+EOF
+chmod 600 "$tmp/creds-noscope.env"
+set +e
+"$HERE/export-live" --out "$tmp/noscope-out" --creds "$tmp/creds-noscope.env" 2>"$tmp/noscope.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "missing scope should fail closed"
+grep -qi 'missing\|empty\|scope' "$tmp/noscope.err" || fail "missing-scope message missing"
+ok "refuses OAuth token with missing scope (fail closed)"
+
+# Empty scope → fail closed
+cat >"$tmp/creds-emptyscope.env" <<EOF
+DRILL=1
+TAILSCALE_OAUTH_CLIENT_ID=emptyscope-client
+TAILSCALE_OAUTH_CLIENT_SECRET=emptyscope-secret
+TAILSCALE_TAILNET=example.com
+TAILSCALE_BASE_URL=http://127.0.0.1:${FAKE_PORT}
+EOF
+chmod 600 "$tmp/creds-emptyscope.env"
+set +e
+"$HERE/export-live" --out "$tmp/emptyscope-out" --creds "$tmp/creds-emptyscope.env" 2>"$tmp/emptyscope.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "empty scope should fail closed"
+grep -qi 'missing\|empty\|scope' "$tmp/emptyscope.err" || fail "empty-scope message missing"
+ok "refuses OAuth token with empty scope (fail closed)"
+
+# 302 on ACL with Bearer → refuse (Ark merge-blocker)
+cat >"$tmp/creds-redir.env" <<EOF
+DRILL=1
+TAILSCALE_OAUTH_CLIENT_ID=redir-client
+TAILSCALE_OAUTH_CLIENT_SECRET=redir-secret
+TAILSCALE_TAILNET=example.com
+TAILSCALE_BASE_URL=http://127.0.0.1:${FAKE_PORT}
+EOF
+chmod 600 "$tmp/creds-redir.env"
+set +e
+"$HERE/export-live" --out "$tmp/redir-out" --creds "$tmp/creds-redir.env" 2>"$tmp/redir.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "HTTP 302 must be refused"
+grep -qi 'redirect' "$tmp/redir.err" || fail "redirect refuse message missing: $(cat "$tmp/redir.err")"
+ok "refuses HTTP redirect with Bearer (no-follow)"
+
+# ProxyHandler({}) + explicit CA + NoRedirectHandler
 python3 - <<'PY'
-from export_fetch import build_opener, system_ca_path
+from export_fetch import NoRedirectHandler, build_opener, system_ca_path
 import os
 import urllib.request
 
-# Poison proxy env — opener must not install an env-backed ProxyHandler
 os.environ["HTTPS_PROXY"] = "http://127.0.0.1:1"
 os.environ["HTTP_PROXY"] = "http://127.0.0.1:1"
 os.environ["SSL_CERT_FILE"] = "/nonexistent/ca-bundle.pem"
 op = build_opener(insecure_http=False)
-# Empty ProxyHandler({}) skips default getproxies handler and registers nothing
 assert not any(
     isinstance(h, urllib.request.ProxyHandler) for h in op.handlers
 ), "env-backed ProxyHandler must not be present"
+assert any(isinstance(h, NoRedirectHandler) for h in op.handlers), "missing NoRedirectHandler"
 https = [h for h in op.handlers if isinstance(h, urllib.request.HTTPSHandler)]
 assert https, "missing HTTPSHandler"
 ctx = getattr(https[0], "_context", None)
 assert ctx is not None, "HTTPSHandler must carry explicit SSLContext"
 ca = system_ca_path()
-print("opener ok ca=%s (SSL_CERT_FILE ignored for context pin)" % (ca,))
+print("opener ok ca=%s NoRedirect+SSL_CERT_FILE ignored" % (ca,))
 PY
-ok "ProxyHandler({}) + system CA opener"
+ok "ProxyHandler({}) + system CA + NoRedirect opener"
 
 # Drill must refuse non-localhost API
 cat >"$tmp/creds-remote.env" <<EOF

@@ -22,13 +22,18 @@ Mint with explicit scopes:
 
 `policy_file:read devices:core:read devices:posture_attributes:read`
 
-If the token response includes a `scope` field broader than that set, the
-fetch refuses. Personal `TAILSCALE_API_KEY` is refused outside drill (full
-permission bypasses read-only). `--read-ok` was dropped; scopes replace it.
+`devices:posture_attributes:read` is required by Tailscale alongside
+`policy_file:read` ([trust credentials](https://tailscale.com/docs/reference/trust-credentials)),
+even though this tool only reads core device fields for the Haven TSV.
 
-**Transport:** `urllib` uses `ProxyHandler({})` (no `HTTPS_PROXY`) and an
-explicit system CA bundle (`/etc/ssl/certs/ca-certificates.crt` when present)
-so `SSL_CERT_FILE` cannot redirect trust.
+Missing, empty, or broader `scope` in the token response → refuse (fail
+closed). Personal `TAILSCALE_API_KEY` is refused outside drill. `--read-ok`
+was dropped; scopes replace it.
+
+**Transport:** `urllib` uses `ProxyHandler({})` (no `HTTPS_PROXY`), an
+explicit system CA bundle (refuse if none found — no `SSL_CERT_FILE`
+fallback), and a no-redirect handler (any 30x is an error so the Bearer
+never follows to another host).
 
 **API base:** normal mode **pins** `https://api.tailscale.com` (creds/env
 redirect refused). Drill requires localhost `TAILSCALE_BASE_URL`.
@@ -44,10 +49,9 @@ requires localhost API base **and** a `DRILL=1` marker inside the creds file.
 Drill also refuses the production creds path without that marker (tests /
 fake API only).
 
-**Export files:** dual-fetch ACL — `policy.live.json` (`Accept:
-application/json`) for canonical diff; `policy.live.hujson` (`Accept:
-application/hujson`, Tailscale default comment-preserving form) for the
-reconcile archive. Diff stays on canonical JSON.
+**Export files:** one ACL fetch (`Accept: application/hujson`) → write
+`policy.live.hujson` and **derive** `policy.live.json` from the same bytes
+(same policy version). Diff stays on canonical JSON.
 
 **Haven flags:** tag destinations; legacy `*`, `*:`, `*:port`; grant `tcp:*`
 (protocol-aware — `udp:N` is not reported as `tcp:N`). Pure IP / host-alias
