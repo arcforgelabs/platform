@@ -62,7 +62,76 @@ function bundle(src, out) {
   fs.writeFileSync(out, html);
 }
 
+function assertProviderView() {
+  const vm = require('vm');
+  const sandbox = { window: {} };
+  vm.runInNewContext(read(path.join(root, 'shared/vendors.js')), sandbox, { filename: 'vendors.js' });
+  const { VL_V: vendors, VL_field: field, VL_plain: plain, VL_providerGroup: group } = sandbox.window;
+  if (typeof field !== 'function' || typeof plain !== 'function' || typeof group !== 'function') {
+    console.error('shared/vendors.js is missing VL_field, VL_plain or VL_providerGroup.');
+    process.exit(1);
+  }
+  const lines = (list) => [
+    list.map((v) => field(v.j)).join('; '),
+    list.map((v) => field(v.oss)).join('; '),
+    list.map((v) => field(v.n) + ', ' + plain(v.cost)).join('; '),
+    list.map((v) => field(v.n) + ', ' + plain(v.acct)).join('; '),
+    list.map((v) => field(v.n) + ', ' + plain(v.exit)).join('; '),
+  ];
+  const blank = lines([{}]);
+  if (!blank.every((sentence) => sentence.includes('Not recorded'))) {
+    console.error('A vendor with no optional fields must render as Not recorded. Got: ' + blank.join(' | '));
+    process.exit(1);
+  }
+  const byGroup = {};
+  for (const vendor of vendors) {
+    lines([vendor]);
+    const name = group(vendor.co);
+    (byGroup[name] = byGroup[name] || []).push(vendor);
+  }
+  for (const name of Object.keys(byGroup)) lines(byGroup[name]);
+  for (const banned of ['Linux Foundation project', 'Open-source foundation project']) {
+    if (byGroup[banned]) {
+      console.error('Providers view still has its own group for ' + banned + '.');
+      process.exit(1);
+    }
+  }
+  const community = (byGroup['Open-source project'] || []).map((vendor) => vendor.id);
+  for (const id of ['linux', 'openbao', 'opentofu', 'dtrack']) {
+    if (!community.includes(id)) {
+      console.error(id + ' is not in the open-source community group.');
+      process.exit(1);
+    }
+  }
+  const expect = {
+    alloy: ['Apache 2.0', 'Grafana Labs', 'same collector'],
+    loki: ['AGPL', 'Grafana Labs', 'same log store'],
+    syft: ['Apache 2.0', 'Anchore', 'same scanner'],
+    dtrack: ['Apache 2.0', 'OWASP', 'same service'],
+  };
+  for (const [id, bits] of Object.entries(expect)) {
+    const text = plain(vendors.find((vendor) => vendor.id === id).exit);
+    for (const bit of bits) {
+      if (!text.includes(bit)) {
+        console.error(id + ' way out is missing "' + bit + '": ' + text);
+        process.exit(1);
+      }
+    }
+  }
+  const page = read(path.join(root, 'vendor-landscape/src/vendor-landscape.src.html'));
+  if (/v\.(exit|cost|acct|how|fail|co|n)\.replace/.test(page)) {
+    console.error('vendor-landscape.src.html still calls replace on an optional vendor field.');
+    process.exit(1);
+  }
+  if (!page.includes('VL_providerGroup') || !page.includes('VL_plain') || !page.includes('VL_field')) {
+    console.error('vendor-landscape.src.html does not use the shared field guards.');
+    process.exit(1);
+  }
+  console.log('Providers view: ' + vendors.length + ' vendors, ' + Object.keys(byGroup).length + ' groups, no throw.');
+}
+
 assertKeyholderMatchesSpec();
+assertProviderView();
 
 const pages = [
   ['vendor-landscape/src/vendor-landscape.src.html', 'vendor-landscape/vendor-landscape.html'],
