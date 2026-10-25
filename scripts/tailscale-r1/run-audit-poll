@@ -2,15 +2,17 @@
 # End-to-end Ark pull path on the relay (unprovisioned — unit/timer shipped as code).
 #
 # Every 5–15m (see systemd/r1-audit-poll.timer):
-#   0. ExecStartPre: collect-stream-dump (or Vector sink) must have produced --stream-dump
+#   0. Vector (sole dump writer) must have produced --stream-dump as NDJSON
 #   1. Poll config audit API (logs:configuration:read); lag margin + overlap
 #   2. POST audit_poll_heartbeat; advance saved position only after pushes OK
-#   3. Reconcile vs stream dump; push every NEW gap line (deduped across overlaps)
+#   3. Reconcile vs stream dump; push every NEW gap line (deduped across overlaps).
+#      Fail closed on any reconcile exit other than 0 (clean) or 1 (gap).
 #   4. scan-unmatched-audit with --receipts-dir + --allowed-signers (root-owned
-#      trust anchor, never inside the synced receipts dir); push NEW unmatched
-#      ALERT lines. Fixed --verified-receipt in a timer does not work.
-#   5. Advance saved position only after pushes OK and scanner exit is 0 (clean)
-#      or 1 (alert). Any other scanner exit leaves state unmoved.
+#      trust anchor, never under the synced receipts dir); push NEW unmatched
+#      ALERT lines. Scanner exit 1 = alert; any other non-zero → scan-failed
+#      alert and no state advance. Fixed --verified-receipt in a timer does not work.
+#   5. Advance saved position only after pushes OK and both reconcile + scanner
+#      exited 0 or 1.
 #
 # Without receipts on the relay, every legitimate ACL apply alerts on the pull path
 # (documented; receipts-dir is how applies silence matched non-logstream events).
@@ -64,8 +66,14 @@ GAP_LINES="$STATE_DIR/stream-vs-pull-alert.jsonl"
 SCAN_LINES="$STATE_DIR/scan-unmatched-alert.jsonl"
 DUMP_ALERT="$STATE_DIR/stream-dump-missing-alert.jsonl"
 STATE_ALERT="$STATE_DIR/state-corrupt-alert.jsonl"
+RECONCILE_FAIL="$STATE_DIR/reconcile-failed-alert.jsonl"
+SCAN_FAIL="$STATE_DIR/scan-failed-alert.jsonl"
 DEDUPED="$STATE_DIR/alerted-keys.txt"
 export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
+# Offline suite runs as non-root; production never sets this.
+if [[ "$DRILL" == "1" ]]; then
+  export ARCFORGE_R1_TRUST_ANCHOR_RELAX_UID="${ARCFORGE_R1_TRUST_ANCHOR_RELAX_UID:-1}"
+fi
 
 push_json_lines() {
   local prefix="$1" labels_job="$2" path="$3"
@@ -98,18 +106,21 @@ PY
 }
 
 write_alert_argv() {
-  # usage: write_alert_argv SCHEMA PATH_ARG OUT_FILE
+  # usage: write_alert_argv SCHEMA PATH_ARG OUT_FILE [DETAIL]
   # Never interpolate paths into Python source — pass as argv.
-  local schema="$1" path_arg="$2" out_file="$3"
-  python3 - "$schema" "$path_arg" "$out_file" <<'PY'
+  local schema="$1" path_arg="$2" out_file="$3" detail="${4:-}"
+  python3 - "$schema" "$path_arg" "$out_file" "$detail" <<'PY'
 import json, sys
-schema, path, out = sys.argv[1:4]
+schema, path, out, detail = sys.argv[1:5]
+obj = {
+    "schema": schema,
+    "level": "ALERT",
+    "path": path,
+}
+if detail:
+    obj["detail"] = detail
 with open(out, "w", encoding="utf-8") as f:
-    f.write(json.dumps({
-        "schema": schema,
-        "level": "ALERT",
-        "path": path,
-    }, separators=(",", ":")) + "\n")
+    f.write(json.dumps(obj, separators=(",", ":")) + "\n")
 PY
 }
 
@@ -159,7 +170,7 @@ commit_dedupe() {
 # Missing stream dump = error + own alert (not an empty set).
 : >"$DUMP_ALERT"
 if [[ ! -f "$STREAM_DUMP" ]]; then
-  echo "run-audit-poll: ERROR stream dump missing (collect-stream-dump / Vector must produce it)" >&2
+  echo "run-audit-poll: ERROR stream dump missing (Vector file sink must produce it)" >&2
   write_alert_argv "arcforge.tailscale.stream_dump_missing/v1" "$STREAM_DUMP" "$DUMP_ALERT"
   push_json_lines "run-audit-poll-dump-missing" "arcforge_tailscale_stream_dump_missing" "$DUMP_ALERT" || true
   die "stream dump missing"
@@ -254,30 +265,49 @@ PY
 fi
 
 : >"$GAP_LINES"
+: >"$RECONCILE_FAIL"
 set +e
 python3 "$HERE/reconcile-stream-vs-pull.py" --pull "$PULL_OUT" --stream "$STREAM_DUMP" \
-  --emit-alert-line >"$GAP_LINES.raw"
+  --emit-alert-line >"$GAP_LINES.raw" 2>"$STATE_DIR/reconcile.err"
 rec_ec=$?
 set -e
-if [[ -s "$GAP_LINES.raw" ]]; then
-  dedupe_lines "$DEDUPED" "missing" "$GAP_LINES.raw" >"$GAP_LINES"
-else
-  : >"$GAP_LINES"
-  rm -f "$DEDUPED.pending"
-fi
-if [[ "$rec_ec" -ne 0 && -s "$GAP_LINES" ]]; then
-  if push_json_lines "run-audit-poll-gap" "arcforge_tailscale_stream_vs_pull" "$GAP_LINES"; then
-    commit_dedupe
+if [[ "$rec_ec" -eq 1 ]]; then
+  if [[ -s "$GAP_LINES.raw" ]]; then
+    dedupe_lines "$DEDUPED" "missing" "$GAP_LINES.raw" >"$GAP_LINES"
   else
-    PUSH_OK=0
+    : >"$GAP_LINES"
     rm -f "$DEDUPED.pending"
-    echo "run-audit-poll: gap push failed — not advancing saved position" >&2
   fi
+  if [[ -s "$GAP_LINES" ]]; then
+    if push_json_lines "run-audit-poll-gap" "arcforge_tailscale_stream_vs_pull" "$GAP_LINES"; then
+      commit_dedupe
+    else
+      PUSH_OK=0
+      rm -f "$DEDUPED.pending"
+      echo "run-audit-poll: gap push failed — not advancing saved position" >&2
+    fi
+  else
+    rm -f "$DEDUPED.pending"
+  fi
+elif [[ "$rec_ec" -ne 0 ]]; then
+  # Fail closed: dump unreadable / Extra data / etc. — do not advance.
+  PUSH_OK=0
+  detail="reconcile exit $rec_ec"
+  if [[ -s "$STATE_DIR/reconcile.err" ]]; then
+    detail="$detail: $(head -c 400 "$STATE_DIR/reconcile.err" | tr '\n' ' ')"
+  fi
+  echo "run-audit-poll: ERROR reconcile failed (ec=$rec_ec) — not advancing" >&2
+  cat "$STATE_DIR/reconcile.err" >&2 || true
+  write_alert_argv "arcforge.tailscale.reconcile_failed/v1" "$STREAM_DUMP" \
+    "$RECONCILE_FAIL" "$detail"
+  push_json_lines "run-audit-poll-reconcile-failed" \
+    "arcforge_tailscale_reconcile_failed" "$RECONCILE_FAIL" || true
+  rm -f "$DEDUPED.pending"
 else
   rm -f "$DEDUPED.pending"
 fi
 
-# Scanner: receipts-dir + separate --allowed-signers (never inside receipts dir).
+# Scanner: receipts-dir + separate --allowed-signers (never under receipts dir).
 scan_args=(--audit "$PULL_OUT")
 [[ -n "$ALLOW_LIST" ]] && scan_args+=(--allow-list "$ALLOW_LIST")
 if [[ -n "$RECEIPTS_DIR" ]]; then
@@ -286,12 +316,13 @@ if [[ -n "$RECEIPTS_DIR" ]]; then
   scan_args+=(--receipts-dir "$RECEIPTS_DIR" --allowed-signers "$ALLOWED_SIGNERS")
 fi
 : >"$SCAN_LINES"
+: >"$SCAN_FAIL"
 set +e
 scan_err="$STATE_DIR/scan.err"
 python3 "$HERE/scan-unmatched-audit.py" "${scan_args[@]}" 2>"$scan_err"
 scan_ec=$?
 set -e
-# Exit 1 = alert (OK to push + advance). Other non-zero = hard failure (no advance).
+# Exit 1 = unmatched ALERT (OK to push + advance). Other non-zero = hard failure.
 if [[ "$scan_ec" -eq 1 ]]; then
   python3 - "$scan_err" "$SCAN_LINES.raw" <<'PY'
 import json, sys
@@ -329,11 +360,21 @@ PY
   fi
 elif [[ "$scan_ec" -ne 0 ]]; then
   PUSH_OK=0
+  detail="scanner exit $scan_ec"
+  if [[ -s "$scan_err" ]]; then
+    detail="$detail: $(head -c 400 "$scan_err" | tr '\n' ' ')"
+  fi
   echo "run-audit-poll: scanner failed (ec=$scan_ec) — not advancing saved position" >&2
   cat "$scan_err" >&2 || true
+  write_alert_argv "arcforge.tailscale.scan_failed/v1" "$PULL_OUT" "$SCAN_FAIL" "$detail"
+  push_json_lines "run-audit-poll-scan-failed" "arcforge_tailscale_scan_failed" \
+    "$SCAN_FAIL" || true
 fi
 
-# Advance only when scanner exited clean (0) or alert (1), and pushes OK.
+# Fail closed: advance only when reconcile AND scanner exited clean (0) or alert (1).
+if [[ "$rec_ec" -ne 0 && "$rec_ec" -ne 1 ]]; then
+  die "reconcile exit $rec_ec; saved position not advanced (will overlap/retry)"
+fi
 if [[ "$scan_ec" -ne 0 && "$scan_ec" -ne 1 ]]; then
   die "scanner exit $scan_ec; saved position not advanced (will overlap/retry)"
 fi

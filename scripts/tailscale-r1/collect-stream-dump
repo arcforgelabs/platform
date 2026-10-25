@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# Produce / refresh the local stream-events dump that run-audit-poll reconciles
-# against. On the relay this is fed by Vector (or equivalent) writing JSON
-# audit events under --out. Missing dump is an error for run-audit-poll —
-# never treat absence as an empty set.
+# Offline / drill helper only — NOT the production dump producer.
 #
-# Offline / drill: copy or synthesise a dump file. Live: Vector → --out.
+# Production: Vector's file sink is the sole writer of stream-events.json
+# (NDJSON). Do not ExecStartPre this script against that path — it would
+# overwrite Vector's appends.
 #
-#   collect-stream-dump --out /var/lib/arcforge/r1/stream-events.json \
-#     [--from-vector-journal /var/log/vector/tailscale-audit.jsonl]
+#   collect-stream-dump --out /tmp/drill-stream.json --empty-ok-for-drill
+#   collect-stream-dump --out /tmp/drill-stream.json --from-vector-journal FILE
 #
 # Unprovisioned. Provision nothing from this PR.
 set -euo pipefail

@@ -23,17 +23,64 @@ def die(msg: str, code: int = 2) -> None:
     raise SystemExit(code)
 
 
+def _as_event(obj: object, idx: str) -> dict:
+    if not isinstance(obj, dict):
+        die(f"event[{idx}] must be object, got {type(obj).__name__}", 3)
+    # Vector/HEC may wrap the audit row under "event" or "message".
+    if "action" not in obj and "eventTime" not in obj and "target" not in obj:
+        inner = obj.get("event")
+        if isinstance(inner, dict):
+            return _as_event(inner, idx)
+        msg = obj.get("message")
+        if isinstance(msg, str) and msg.strip():
+            try:
+                parsed = json.loads(msg)
+            except json.JSONDecodeError:
+                return obj
+            if isinstance(parsed, dict):
+                return _as_event(parsed, idx)
+        if isinstance(msg, dict):
+            return _as_event(msg, idx)
+    return obj
+
+
 def load_logs(path: str) -> list[dict]:
-    raw = json.loads(Path(path).read_text(encoding="utf-8"))
-    if isinstance(raw, dict) and "logs" in raw:
-        raw = raw["logs"]
-    if not isinstance(raw, list):
-        die("want array or {logs:[...]}")
+    """Load pull/stream dump: JSON array, ``{logs:[...]}``, or Vector NDJSON.
+
+    Vector's file sink (``encoding.codec: json``) appends one JSON object per
+    line into the dump path — that is the production format. Whole-file JSON
+    remains accepted for offline fixtures.
+    """
+    text = Path(path).read_text(encoding="utf-8")
+    if not text.strip():
+        return []
+    # Prefer whole-document JSON when it parses cleanly.
+    try:
+        raw = json.loads(text)
+    except json.JSONDecodeError:
+        raw = None
+    if raw is not None:
+        if isinstance(raw, dict) and "logs" in raw:
+            raw = raw["logs"]
+        if isinstance(raw, list):
+            out = []
+            for i, e in enumerate(raw):
+                out.append(_as_event(e, str(i)))
+            return out
+        if isinstance(raw, dict):
+            return [_as_event(raw, "0")]
+        die("want array, {logs:[...]}, one object, or NDJSON lines")
+    # NDJSON / JSON Lines (Vector file sink).
     out = []
-    for i, e in enumerate(raw):
-        if not isinstance(e, dict):
-            die(f"event[{i}] must be object", 3)
-        out.append(e)
+    for i, line in enumerate(text.splitlines()):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError as e:
+            die(f"NDJSON line {i + 1}: {e}", 2)
+        out.append(_as_event(obj, str(i)))
     return out
 
 

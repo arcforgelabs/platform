@@ -1,0 +1,49 @@
+name: R1 offline
+
+# Offline R1 Tailscale detection suite + shellcheck on the R1 shell scripts.
+# No live Loki / audit API / provision.
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - scripts/tailscale-r1/**
+      - docs/tailscale-r1-detection-relay.md
+      - .github/workflows/r1-offline.yml
+
+permissions:
+  contents: read
+
+jobs:
+  r1-offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Full commit SHA. This org rejects a floating tag such as @v4.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install shellcheck
+        run: |
+          set -euo pipefail
+          ver=v0.10.0
+          url="https://github.com/koalaman/shellcheck/releases/download/${ver}/shellcheck-${ver}.linux.x86_64.tar.xz"
+          curl -fsSL --proto '=https' -o "$RUNNER_TEMP/shellcheck.tar.xz" "$url"
+          tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/shellcheck-${ver}" >> "$GITHUB_PATH"
+
+      - name: shellcheck R1 scripts
+        run: |
+          set -euo pipefail
+          # -S warning: treat info/style as non-fatal; errors/warnings fail the job.
+          shellcheck -S warning -e SC1090,SC1091 scripts/tailscale-r1/run-audit-poll
+          shellcheck -S warning -x scripts/tailscale-r1/collect-stream-dump
+          shellcheck -S warning -x scripts/tailscale-r1/test-r1-offline.sh
+          shellcheck -S warning -x scripts/tailscale-r1/push-receipt-grafana
+          shellcheck -S warning -x scripts/tailscale-r1/drift-job-heartbeat
+          shellcheck -S warning -x scripts/tailscale-r1/relay-heartbeat
+          shellcheck -S warning -x scripts/tailscale-r1/stream-liveness-heartbeat
+
+      - name: Offline suite
+        run: scripts/tailscale-r1/test-r1-offline.sh

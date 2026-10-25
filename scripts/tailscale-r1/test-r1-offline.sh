@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Offline tests for R1 Rig round-6 + Ark pull path (no live / no provision).
+# Offline tests for R1 Ark pull path (no live / no provision).
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TS="$(cd "$HERE/../tailscale" && pwd)"
 export PYTHONPATH="$HERE:$TS${PYTHONPATH:+:$PYTHONPATH}"
+# Suite runs as non-root; production never sets this (uid==0 enforced).
+export ARCFORGE_R1_TRUST_ANCHOR_RELAX_UID=1
 tmp="$(mktemp -d)"
 # shellcheck disable=SC2064
 trap 'rm -rf "$tmp"; [[ -n "${FAKE_PID:-}" ]] && kill "$FAKE_PID" 2>/dev/null || true' EXIT
@@ -462,7 +464,9 @@ ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "openclaw-gateway src should fail"
 echo "$out" | grep -q 'denied:' || fail "expected-negative must print denied: not FAIL ($out)"
-echo "$out" | grep -q 'FAIL' && fail "expected-negative must not print FAIL" || true
+if echo "$out" | grep -q 'FAIL'; then
+  fail "expected-negative must not print FAIL"
+fi
 ok "treats tag:openclaw-gateway as gateway-capable src (denied:, no FAIL)"
 
 # hosts alias → CIDR as source; hosts alias as grant dst; ACL alias:*
@@ -588,7 +592,9 @@ out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-32.json" 2>&1)
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "/32 still denied"
-echo "$out" | grep -q '^test-relay-policy: FAIL' && fail "violation must not use FAIL prefix" || true
+if echo "$out" | grep -q '^test-relay-policy: FAIL'; then
+  fail "violation must not use FAIL prefix"
+fi
 ok "expected-negative /32 prints denied: not FAIL"
 # Ark pull + reconcile offline
 python3 - "$tmp/fake_audit_port" <<'PY' &
@@ -734,9 +740,12 @@ grep -q 'stream-events.json' "$HERE/vector/r1-stream-dump.yaml" \
   || fail "vector sink must use stream-events.json"
 ! grep -q 'stream-events.jsonl' "$HERE/vector/r1-stream-dump.yaml" \
   || fail "vector must not use stream-events.jsonl (one dump filename)"
-grep -q 'ExecStartPre=-.*/collect-stream-dump\|ExecStartPre=-/usr/local/lib/arcforge/tailscale-r1/collect-stream-dump' \
-  "$HERE/systemd/r1-audit-poll.service" \
-  || fail "systemd ExecStartPre must be non-fatal (-collect-stream-dump)"
+! grep -E '^[[:space:]]*address:[[:space:]]*["'\'']?0\.0\.0\.0' "$HERE/vector/r1-stream-dump.yaml" \
+  || fail "HEC address must not bind 0.0.0.0 — use relay tailnet address"
+grep -q 'ARCFORGE_R1_RELAY_TAILNET_ADDR' "$HERE/vector/r1-stream-dump.yaml" \
+  || fail "vector HEC must bind via ARCFORGE_R1_RELAY_TAILNET_ADDR"
+! grep -q 'ExecStartPre=.*collect-stream-dump' "$HERE/systemd/r1-audit-poll.service" \
+  || fail "systemd must not ExecStartPre collect-stream-dump (Vector is sole writer)"
 grep -q -- '--receipts-dir' "$HERE/systemd/r1-audit-poll.service" \
   || fail "systemd missing --receipts-dir"
 grep -q -- '--allowed-signers' "$HERE/systemd/r1-audit-poll.service" \
@@ -744,17 +753,24 @@ grep -q -- '--allowed-signers' "$HERE/systemd/r1-audit-poll.service" \
 grep -q 'poll_state_corrupt\|arcforge_r1_poll_state_corrupt' \
   "$HERE/alerts/r1-stream-vs-pull-alerts.yaml" \
   || fail "missing Grafana rule for poll_state_corrupt"
-# shellcheck-clean run-audit-poll (SC2034 on win_ec was the round-10 bug)
+grep -q 'reconcile_failed\|arcforge_r1_reconcile_failed' \
+  "$HERE/alerts/r1-stream-vs-pull-alerts.yaml" \
+  || fail "missing Grafana rule for reconcile_failed"
+grep -q 'scan_failed\|arcforge_r1_scan_failed' \
+  "$HERE/alerts/r1-stream-vs-pull-alerts.yaml" \
+  || fail "missing Grafana rule for scan_failed"
+# Keep run-audit-poll shellcheck-clean (win_ec must be read; SC2034 was round-10).
+# Note: do not start a comment with "# shellcheck" unless it is a real directive.
 if command -v shellcheck >/dev/null 2>&1; then
   shellcheck -e SC1090,SC1091 "$HERE/run-audit-poll" \
     || fail "run-audit-poll shellcheck failed"
   ok "run-audit-poll shellcheck clean"
 else
-  # Assert win_ec is used (SC2034 guard without shellcheck binary)
   grep -q 'win_ec' "$HERE/run-audit-poll" || fail "win_ec missing"
-  grep -E 'win_ec.*-eq|\[\[ "\$win_ec"' "$HERE/run-audit-poll" \
+  # Literal pattern for win_ec use-site (avoid SC2034 regression).
+  grep -F 'win_ec' "$HERE/run-audit-poll" | grep -F -- '-eq' >/dev/null \
     || fail "win_ec must be read (SC2034)"
-  ok "win_ec used (shellcheck binary absent)"
+  ok "win_ec used (shellcheck binary absent; CI installs it)"
 fi
 ok "Loki docs + E2E dump/receipts wiring"
 
@@ -1053,9 +1069,9 @@ set +e
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "allowed-signers inside receipts-dir must be refused"
-grep -qi 'inside receipts-dir\|separate root-owned\|refusing' "$tmp/evil-signers.err" \
-  || fail "want refuse-inside-receipts-dir message: $(cat "$tmp/evil-signers.err")"
-# Real root-owned signers path works; forge key in dir is unused
+grep -qi 'under receipts-dir\|inside receipts-dir\|refusing' "$tmp/evil-signers.err" \
+  || fail "want refuse-under-receipts-dir message: $(cat "$tmp/evil-signers.err")"
+# Real separate signers path works; forge key in dir is unused
 set +e
 "$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-keep-ls.json" \
   --receipts-dir "$tmp/receipts-evil" \
@@ -1063,7 +1079,7 @@ set +e
 ec=$?
 set -e
 # Valid receipt silences the matched ACL update (logstream unchanged)
-[[ "$ec" -eq 0 ]] || fail "root-owned signers should verify receipt: $(cat "$tmp/good-signers.err")"
+[[ "$ec" -eq 0 ]] || fail "separate signers should verify receipt: $(cat "$tmp/good-signers.err")"
 ok "allowed_signers in receipts-dir ignored; separate trust anchor required"
 
 # Bad/orphan receipt: skip + alert, keep scanning every event
@@ -1113,7 +1129,10 @@ set -e
 [[ ! -f "$tmp/r1state-hard/last-polled.txt" ]] || fail "state must not advance on scanner ec≠0/1"
 grep -qi 'scanner\|not advancing\|exit' "$tmp/hard.err" \
   || fail "want scanner-failure message: $(head -c 400 "$tmp/hard.err")"
-ok "scanner exit ≠0/1 does not advance saved position"
+[[ -s "$tmp/r1state-hard/scan-failed-alert.jsonl" ]] \
+  || fail "scan-failed alert must be written when scanner hard-fails"
+grep -q 'ALERT' "$tmp/r1state-hard/scan-failed-alert.jsonl" || fail "scan-failed jsonl missing ALERT"
+ok "scanner exit ≠0/1 does not advance; scan-failed alert pushed"
 
 # Broad-alias membership: non-membership edit is receipt-silenceable
 python3 - "$tmp/policy.json" "$tmp/audit-broad.json" <<'PY'
@@ -1229,6 +1248,179 @@ grep -q 'stream-events.json' "$HERE/systemd/r1-audit-poll.service" \
 ! grep -q 'stream-events.jsonl' "$HERE/systemd/r1-audit-poll.service" \
   || fail "systemd must not use .jsonl dump name"
 ok "stream dump filename consistent (stream-events.json)"
+
+# --- Rig round 11 ---
+
+# Vector-style NDJSON dump through reconcile + run-audit-poll (not a filename grep)
+python3 - "$tmp/pull.json" "$tmp/stream-ndjson.json" <<'PY'
+import json,sys
+pull=json.load(open(sys.argv[1]))
+logs=pull["logs"] if isinstance(pull, dict) else pull
+# Two-line NDJSON — the production Vector file-sink shape that used to
+# blow up json.loads(whole_file) with Extra data / exit 2.
+with open(sys.argv[2], "w", encoding="utf-8") as out:
+    for ev in logs:
+        out.write(json.dumps(ev, separators=(",", ":")) + "\n")
+    # Second line: a decoy event so the file is multi-line NDJSON
+    out.write(json.dumps({
+        "action":"CREATE","eventTime":"2026-10-25T09:00:00Z","type":"CONFIG",
+        "eventGroupID":"g-decoy","target":{"type":"TAILNET","name":"example.com","property":"DNS"},
+    }, separators=(",", ":")) + "\n")
+PY
+set +e
+"$HERE/reconcile-stream-vs-pull.py" --pull "$tmp/pull.json" --stream "$tmp/stream-ndjson.json" \
+  2>"$tmp/ndjson-rec.err"
+ec=$?
+set -e
+[[ "$ec" -eq 0 ]] || fail "NDJSON stream dump must reconcile clean: $(cat "$tmp/ndjson-rec.err")"
+ok "reconcile reads Vector-style NDJSON dump"
+
+# Gap detection still works with NDJSON (pull has event stream lacks)
+python3 - "$tmp/pull.json" "$tmp/stream-ndjson-gap.json" <<'PY'
+import json,sys
+# Empty NDJSON (zero lines) — pull events missing
+open(sys.argv[2],"w").write("")
+PY
+set +e
+"$HERE/reconcile-stream-vs-pull.py" --pull "$tmp/pull.json" --stream "$tmp/stream-ndjson-gap.json" \
+  --emit-alert-line >"$tmp/ndjson-gap.out" 2>"$tmp/ndjson-gap.err"
+ec=$?
+set -e
+[[ "$ec" -eq 1 ]] || fail "NDJSON empty stream should gap-alert ec=1, got $ec"
+[[ -s "$tmp/ndjson-gap.out" ]] || fail "want gap alert lines on stdout"
+ok "NDJSON gap path emits alert lines"
+
+# E2E: NDJSON dump through run-audit-poll; state advances on clean reconcile.
+# Fake API returns the same pull.json the suite already uses; stream is NDJSON
+# of those events (+ decoy line) so reconcile is clean.
+mkdir -p "$tmp/r1state-ndjson"
+cp "$tmp/stream-ndjson.json" "$tmp/r1-ndjson-dump.json"
+rm -f "$tmp/r1state-ndjson/last-polled.txt" "$tmp/r1state-ndjson/reconcile-failed-alert.jsonl"
+set +e
+ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 ARCFORGE_R1_POLL_LAG_SECS=0 ARCFORGE_R1_POLL_OVERLAP_SECS=0 \
+  "$HERE/run-audit-poll" --creds "$tmp/audit-creds.env" --token-file "$tmp/tok.env" \
+  --stream-dump "$tmp/r1-ndjson-dump.json" --state-dir "$tmp/r1state-ndjson" --drill \
+  2>"$tmp/ndjson-rap.err"
+rap_ec=$?
+set -e
+[[ -f "$tmp/r1state-ndjson/last-polled.txt" ]] \
+  || fail "NDJSON E2E must advance state after clean reconcile: $(cat "$tmp/ndjson-rap.err")"
+grep -q 'run-audit-poll: done' "$tmp/ndjson-rap.err" || fail "want done line for NDJSON E2E"
+[[ ! -s "$tmp/r1state-ndjson/reconcile-failed-alert.jsonl" ]] \
+  || fail "reconcile-failed must not fire on valid NDJSON"
+ok "run-audit-poll E2E with real Vector-style NDJSON dump"
+
+# Fail closed: garbage dump → reconcile exit ≠0/1 → no state advance + alert
+mkdir -p "$tmp/r1state-badjson"
+echo '{not json' >"$tmp/bad-dump.json"
+echo 'also{"broken"' >>"$tmp/bad-dump.json"
+rm -f "$tmp/r1state-badjson/last-polled.txt"
+set +e
+ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 ARCFORGE_R1_POLL_LAG_SECS=0 ARCFORGE_R1_POLL_OVERLAP_SECS=0 \
+  "$HERE/run-audit-poll" --creds "$tmp/audit-creds.env" --token-file "$tmp/tok.env" \
+  --stream-dump "$tmp/bad-dump.json" --state-dir "$tmp/r1state-badjson" --drill \
+  2>"$tmp/badjson-rap.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "bad dump must fail closed"
+[[ ! -f "$tmp/r1state-badjson/last-polled.txt" ]] \
+  || fail "state must not advance on reconcile hard-fail"
+[[ -s "$tmp/r1state-badjson/reconcile-failed-alert.jsonl" ]] \
+  || fail "reconcile-failed alert must be written"
+ok "reconcile fail-closed on unreadable dump (no state advance)"
+
+# Signers under receipts subdir (not just exact allowed_signers) refused
+mkdir -p "$tmp/receipts-evil/keys"
+cp "$tmp/allowed_signers" "$tmp/receipts-evil/keys/forged_signers"
+set +e
+"$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-keep-ls.json" \
+  --receipts-dir "$tmp/receipts-evil" \
+  --allowed-signers "$tmp/receipts-evil/keys/forged_signers" 2>"$tmp/under.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "signers under receipts subdir must be refused"
+grep -qi 'under receipts-dir\|refusing' "$tmp/under.err" \
+  || fail "want under-receipts-dir message: $(cat "$tmp/under.err")"
+ok "allowed-signers under receipts subdir refused"
+
+# Group/other-writable signers refused
+cp "$tmp/allowed_signers" "$tmp/signers-writable"
+chmod 664 "$tmp/signers-writable"
+set +e
+"$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-keep-ls.json" \
+  --receipts-dir "$tmp/receipts-evil" \
+  --allowed-signers "$tmp/signers-writable" 2>"$tmp/mode.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "group-writable signers must be refused"
+grep -qi 'group/other-writable\|writable' "$tmp/mode.err" \
+  || fail "want mode message: $(cat "$tmp/mode.err")"
+ok "group/other-writable allowed-signers refused"
+
+# uid==0 enforced when relax unset (unit-level via assert_trust_anchor)
+python3 - "$HERE/scan-unmatched-audit.py" <<'PY'
+import importlib.util, os, sys, tempfile
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("scan_unmatched_audit", sys.argv[1])
+sua = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sua)
+
+td = Path(tempfile.mkdtemp())
+rdir = td / "receipts"
+rdir.mkdir()
+signers = td / "signers"
+signers.write_text("x\n", encoding="utf-8")
+signers.chmod(0o664)
+os.environ["ARCFORGE_R1_TRUST_ANCHOR_RELAX_UID"] = "1"
+try:
+    sua.assert_trust_anchor(signers, rdir)
+except SystemExit as e:
+    assert e.code == 2, e
+else:
+    raise SystemExit("expected mode refusal")
+
+sub = rdir / "keys"
+sub.mkdir()
+under = sub / "s"
+under.write_text("x\n", encoding="utf-8")
+under.chmod(0o644)
+try:
+    sua.assert_trust_anchor(under, rdir)
+except SystemExit as e:
+    assert e.code == 2, e
+else:
+    raise SystemExit("expected under-dir refusal")
+
+os.environ.pop("ARCFORGE_R1_TRUST_ANCHOR_RELAX_UID", None)
+ok_path = td / "ok"
+ok_path.write_text("x\n", encoding="utf-8")
+ok_path.chmod(0o644)
+try:
+    sua.assert_trust_anchor(ok_path, rdir)
+except SystemExit as e:
+    assert e.code == 2, e
+else:
+    if os.geteuid() != 0:
+        raise SystemExit("expected uid refusal when not root")
+print("trust anchor unit checks ok")
+PY
+ok "trust-anchor under-dir + mode + uid checks"
+
+# Optional: unbracketed v6 CIDR with :* ACL dst must deny
+python3 - "$tmp/policy.json" "$tmp/pol-v6-acl.json" <<'PY'
+import json,sys,copy
+p=copy.deepcopy(json.load(open(sys.argv[1])))
+p["hosts"]["prod-arc-ts-audit-relay-v6"]="fd7a:115c:a1e0::32"
+p["acls"]=[{"action":"accept","src":["tag:gateway"],"dst":["fd7a:115c:a1e0::/48:*"]}]
+json.dump(p, open(sys.argv[2],"w"))
+PY
+set +e
+out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-v6-acl.json" 2>&1)
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "unbracketed v6 CIDR:* ACL dst covering relay must deny"
+echo "$out" | grep -q 'denied:' || fail "want denied for v6 ACL :*"
+ok "unbracketed v6 CIDR:* ACL destination denied"
 
 kill "$FAKE_PID" 2>/dev/null || true
 FAKE_PID=

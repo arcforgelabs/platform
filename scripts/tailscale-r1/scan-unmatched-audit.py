@@ -25,9 +25,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
+import traceback
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -250,6 +252,44 @@ class ReceiptVerifyError(Exception):
     """One receipt failed verification (skip + alert on receipts-dir path)."""
 
 
+def assert_trust_anchor(signers: Path, receipts_dir: Path | None) -> None:
+    """Refuse signers under the receipts tree; require root uid + no g/o write.
+
+    Offline drill may set ``ARCFORGE_R1_TRUST_ANCHOR_RELAX_UID=1`` to skip the
+    uid==0 check (suite runs as non-root). Mode and under-receipts checks
+    always apply.
+    """
+    resolved = signers.resolve()
+    if not resolved.is_file():
+        die(f"allowed-signers not a file: {signers}", 2)
+    if receipts_dir is not None:
+        rroot = receipts_dir.resolve()
+        try:
+            resolved.relative_to(rroot)
+        except ValueError:
+            pass
+        else:
+            die(
+                "refusing --allowed-signers under receipts-dir "
+                f"({resolved} is under {rroot}); use a separate root-owned path",
+                2,
+            )
+    st = resolved.stat()
+    relax = os.environ.get("ARCFORGE_R1_TRUST_ANCHOR_RELAX_UID", "") == "1"
+    if st.st_uid != 0 and not relax:
+        die(
+            f"allowed-signers must be root-owned (uid 0), got uid {st.st_uid} "
+            f"at {resolved}",
+            2,
+        )
+    if st.st_mode & 0o022:
+        die(
+            f"allowed-signers must not be group/other-writable "
+            f"(mode={oct(st.st_mode & 0o777)} at {resolved})",
+            2,
+        )
+
+
 def receipt_signed_message(receipt: dict) -> str:
     required = (
         "plan_sha256",
@@ -446,15 +486,7 @@ def main() -> None:
                 2,
             )
         signers = Path(args.allowed_signers)
-        if not signers.is_file():
-            die(f"allowed-signers not a file: {signers}", 2)
-        # Defense: never treat receipts-dir/allowed_signers as the trust anchor.
-        if signers.resolve() == (rdir / "allowed_signers").resolve():
-            die(
-                "refusing --allowed-signers inside receipts-dir "
-                f"({signers}); use a separate root-owned path",
-                2,
-            )
+        assert_trust_anchor(signers, rdir)
         for receipt in sorted(rdir.glob("*.receipt.json")):
             sig = Path(str(receipt) + ".sig")
             pol = Path(str(receipt).removesuffix(".receipt.json") + ".policy.json")
@@ -483,6 +515,7 @@ def main() -> None:
                 "and --policy-at-commit",
                 2,
             )
+        assert_trust_anchor(Path(args.allowed_signers), None)
         try:
             matched_ids = verify_receipt(
                 args.verified_receipt,
@@ -533,4 +566,15 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SystemExit:
+        raise
+    except Exception:
+        # Uncaught traceback is a hard failure (exit 2), never an "alert" (1).
+        traceback.print_exc(file=sys.stderr)
+        print(
+            "scan-unmatched-audit: FAIL uncaught exception (not an alert)",
+            file=sys.stderr,
+        )
+        raise SystemExit(2)

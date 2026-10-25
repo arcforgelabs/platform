@@ -18,13 +18,14 @@ Relay tag: **`tag:ts-audit-relay`**
 **Loki host** in `scripts/tailscale-r1/loki_config.py` is the intended Grafana
 Cloud endpoint (**unverified until checked live**).
 
-**Pull path E2E (unprovisioned):** Vector `splunk_hec` →
-`stream-events.json` (one dump filename) plus non-fatal
-`ExecStartPre=-collect-stream-dump`. Apply receipts reach the relay via
-`--receipts-dir` (synced `*.receipt.json` + `.sig` + `.policy.json`); trust
-anchor is a separate root-owned `--allowed-signers` (never inside the
-receipts dir). A fixed single receipt in the timer is refused. Bad receipts
-skip per-item; scanner exit other than 0/1 does not advance state.
+**Pull path E2E (unprovisioned):** Vector is the sole dump writer —
+`splunk_hec` bound to the relay's tailnet address (never `0.0.0.0`) →
+NDJSON `stream-events.json`. No `ExecStartPre collect-stream-dump`.
+`reconcile-stream-vs-pull` reads NDJSON; fail-closed on reconcile/scanner
+hard-fail (`reconcile_failed` / `scan_failed` alerts). Apply receipts reach
+the relay via `--receipts-dir`; trust anchor is a separate root-owned
+`--allowed-signers` (uid 0, not under the receipts tree). A fixed single
+receipt in the timer is refused. Bad receipts skip per-item.
 **Without receipts on the relay, every legitimate ACL apply alerts on the
 pull path.** `receipt_absent` uses 24h lookback + `for: 24h` (≈ ~48h quiet
 before page — intentional).

@@ -99,9 +99,19 @@ def dst_hostpart(dst: str) -> str:
         left, right = raw.split(":", 1)
         if right.isdigit() or right == "*":
             return left
+    # Unbracketed v6 CIDR/address with :port or :* (e.g. fd7a:…::/48:*).
+    # Strip a trailing :digits or :* when the remainder parses as an address/CIDR.
     if raw.count(":") > 1 and not raw.startswith("tag:") and not raw.startswith(
         "autogroup:"
     ):
+        if raw.endswith(":*"):
+            candidate = raw[:-2]
+            if as_network(candidate) is not None:
+                return candidate
+        if ":" in raw:
+            left, right = raw.rsplit(":", 1)
+            if right.isdigit() and as_network(left) is not None:
+                return left
         return raw
     return raw
 

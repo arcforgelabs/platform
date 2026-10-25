@@ -130,3 +130,65 @@ groups:
         labels:
           severity: critical
           surface: tailscale-r1
+      - uid: arcforge_r1_reconcile_failed
+        title: Tailscale stream-vs-pull reconcile failed
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: { from: 1800, to: 0 }
+            datasourceUid: REPLACE_LOKI_UID
+            model:
+              expr: 'count_over_time({job="arcforge_tailscale_reconcile_failed"} |= "ALERT" [30m])'
+              refId: A
+              queryType: instant
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [B] }
+                  reducer: { type: last, params: [] }
+                  type: query
+              refId: B
+        noDataState: OK
+        execErrState: Alerting
+        for: 0s
+        annotations:
+          summary: reconcile-stream-vs-pull exited neither clean nor gap (unreadable dump / fail-closed).
+        labels:
+          severity: critical
+          surface: tailscale-r1
+      - uid: arcforge_r1_scan_failed
+        title: Tailscale unmatched-audit scanner failed
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: { from: 1800, to: 0 }
+            datasourceUid: REPLACE_LOKI_UID
+            model:
+              expr: 'count_over_time({job="arcforge_tailscale_scan_failed"} |= "ALERT" [30m])'
+              refId: A
+              queryType: instant
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [B] }
+                  reducer: { type: last, params: [] }
+                  type: query
+              refId: B
+        noDataState: OK
+        execErrState: Alerting
+        for: 0s
+        annotations:
+          summary: scan-unmatched-audit hard-failed (exit ≠0/1); heartbeat alone must not look green.
+        labels:
+          severity: critical
+          surface: tailscale-r1
