@@ -274,7 +274,7 @@ Detailed scripts land in stacked build PRs. Sequence:
 
 | PR | Contents | Base | Hold? |
 |---|---|---|---|
-| **A #134** | Design note (Ark R1–R4 + Samuel review fixes) | `main` | Do not merge until Samuel + Ark clear |
+| **A #134** | Design note (Ark R1–R4 + Rig review fixes) | `main` | Do not merge until Samuel + Ark clear |
 | **#137** | Read-only **export-live** + **diff-policy** (canonical home for `scripts/tailscale/` export tools) | **#134** | After #134; no write path |
 | **#135** | Write-path scripts (`mint-apply-token`, `apply-guarded`, SOPS YubiKey rule, …) | was #134; **restack onto #137** and **drop duplicate** export/diff | **Hold / do-not-merge until R1 detection exists** |
 | **#136** | Runbook / policy expectations / migration stub | was #135 | **Hold** with #135; restack after write-path lands |
