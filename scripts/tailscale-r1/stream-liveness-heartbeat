@@ -23,7 +23,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --token-file) TOKEN_FILE="${2:-}"; shift 2 ;;
     --endpoint) ENDPOINT="${2:-}"; shift 2 ;;
-    --dump) DUMP_PATH="${2:-}"; shift 2 ;;
+    --dump|--dump-dir) DUMP_PATH="${2:-}"; shift 2 ;;
     --vector-unit) VECTOR_UNIT="${2:-}"; shift 2 ;;
     --max-age-secs) MAX_AGE="${2:-}"; shift 2 ;;
     --metrics-url) METRICS_URL="${2:-}"; shift 2 ;;
@@ -31,6 +31,10 @@ while [[ $# -gt 0 ]]; do
     *) die "unknown arg: $1" ;;
   esac
 done
+# Offline suite may set ARCFORGE_R1_DRILL=1 without --drill.
+if [[ "${ARCFORGE_R1_DRILL:-}" == "1" ]]; then
+  export ARCFORGE_R1_STREAM_LIVENESS_DRILL=1
+fi
 [[ "${ARCFORGE_R1_HEARTBEAT_PUSH_OK:-}" == "1" ]] || die "set ARCFORGE_R1_HEARTBEAT_PUSH_OK=1"
 [[ -f "$TOKEN_FILE" ]] || die "need --token-file"
 [[ "$MAX_AGE" =~ ^[0-9]+$ ]] || die "max-age-secs must be integer"

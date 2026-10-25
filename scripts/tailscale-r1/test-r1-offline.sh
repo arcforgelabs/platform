@@ -2116,6 +2116,400 @@ grep -qi 'vector can.t write\|vector cannot write\|not writable by vector' \
   || fail "receipt-schema must say receipts dir vector can't write"
 ok "Ark 11/12 Tailworm + receipt-delivery docs"
 
+# --- Ark outcomes 2–8 behavioural ---
+
+# Ark 2: refuse start without HEARTBEAT_PUSH_OK
+set +e
+env -u ARCFORGE_R1_HEARTBEAT_PUSH_OK \
+  "$HERE/run-audit-poll" --creds "$tmp/audit-creds.env" --token-file "$tmp/tok.env" \
+  --stream-dump "$tmp/stream-full.json" --state-dir "$tmp/r1state-nopush" --drill \
+  2>"$tmp/nopush.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "missing PUSH_OK must refuse"
+grep -qi 'HEARTBEAT_PUSH_OK' "$tmp/nopush.err" || fail "want PUSH_OK message: $(cat "$tmp/nopush.err")"
+ok "Ark 2: refuse run without ARCFORGE_R1_HEARTBEAT_PUSH_OK"
+
+# Ark 2: refuse drill-only env outside --drill
+set +e
+ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 ARCFORGE_R1_DRILL=1 \
+  "$HERE/run-audit-poll" --creds "$tmp/audit-creds.env" --token-file "$tmp/tok.env" \
+  --stream-dump "$tmp/stream-full.json" --state-dir "$tmp/r1state-drillenv" \
+  2>"$tmp/drillenv.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "ARCFORGE_R1_DRILL outside --drill must refuse"
+grep -qi 'ARCFORGE_R1_DRILL' "$tmp/drillenv.err" || fail "want DRILL refuse: $(cat "$tmp/drillenv.err")"
+ok "Ark 2: refuse ARCFORGE_R1_DRILL outside --drill"
+
+# Ark 2: refuse RELAX_UID outside --drill
+set +e
+ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 ARCFORGE_R1_TRUST_ANCHOR_RELAX_UID=1 \
+  env -u ARCFORGE_R1_DRILL \
+  "$HERE/run-audit-poll" --creds "$tmp/audit-creds.env" --token-file "$tmp/tok.env" \
+  --stream-dump "$tmp/stream-full.json" --state-dir "$tmp/r1state-relaxenv" \
+  2>"$tmp/relaxenv.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "RELAX_UID outside --drill must refuse"
+ok "Ark 2: refuse TRUST_ANCHOR_RELAX_UID outside --drill"
+
+# Ark 2: corrupt-state alert push failure blocks advance
+mkdir -p "$tmp/r1state-cpush"
+echo 'not-a-timestamp' >"$tmp/r1state-cpush/last-polled.txt"
+: >"$tmp/r1state-cpush/.r1-poll-initialized"
+cp "$tmp/stream-full.json" "$tmp/stream-cpush.json"
+set +e
+ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 ARCFORGE_R1_FORCE_PUSH_FAIL=1 \
+  ARCFORGE_R1_POLL_LAG_SECS=0 ARCFORGE_R1_POLL_OVERLAP_SECS=0 \
+  "$HERE/run-audit-poll" --creds "$tmp/audit-creds.env" --token-file "$tmp/tok.env" \
+  --stream-dump "$tmp/stream-cpush.json" --state-dir "$tmp/r1state-cpush" --drill \
+  2>"$tmp/cpush.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "corrupt alert push fail must non-zero"
+grep -q 'not-a-timestamp' "$tmp/r1state-cpush/last-polled.txt" \
+  || fail "corrupt push fail must not advance state"
+ok "Ark 2: corrupt-state alert push fail blocks advance"
+
+# Ark 2/4: missing state after first run → alert + retention-scale window
+mkdir -p "$tmp/r1state-miss"
+: >"$tmp/r1state-miss/.r1-poll-initialized"
+rm -f "$tmp/r1state-miss/last-polled.txt"
+cp "$tmp/stream-full.json" "$tmp/stream-miss.json"
+set +e
+ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 ARCFORGE_R1_POLL_LAG_SECS=0 ARCFORGE_R1_POLL_OVERLAP_SECS=0 \
+  ARCFORGE_R1_STREAM_RETENTION_DAYS=3 \
+  "$HERE/run-audit-poll" --creds "$tmp/audit-creds.env" --token-file "$tmp/tok.env" \
+  --stream-dump "$tmp/stream-miss.json" --state-dir "$tmp/r1state-miss" --drill \
+  2>"$tmp/miss.err"
+set -e
+[[ -s "$tmp/r1state-miss/state-missing-alert.jsonl" ]] \
+  || fail "missing-state alert required after first run"
+# shellcheck disable=SC1090
+source "$tmp/r1state-miss/window.env"
+python3 - "$START" "$END" <<'PY'
+import sys
+from datetime import datetime
+start = datetime.fromisoformat(sys.argv[1].replace("Z", "+00:00"))
+end = datetime.fromisoformat(sys.argv[2].replace("Z", "+00:00"))
+span_h = (end - start).total_seconds() / 3600
+assert span_h >= 48, f"want retention-scale window ≥48h, got {span_h}h"
+PY
+ok "Ark 2/4: missing state after init → retention-window rescan"
+
+# Ark 4: heartbeat after advance carries last_advanced
+mkdir -p "$tmp/r1state-hb4"
+cp "$tmp/stream-full.json" "$tmp/stream-hb4.json"
+rm -f "$tmp/r1state-hb4/last-polled.txt"
+set +e
+ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 ARCFORGE_R1_POLL_LAG_SECS=0 ARCFORGE_R1_POLL_OVERLAP_SECS=0 \
+  "$HERE/run-audit-poll" --creds "$tmp/audit-creds.env" --token-file "$tmp/tok.env" \
+  --stream-dump "$tmp/stream-hb4.json" --state-dir "$tmp/r1state-hb4" --drill \
+  2>"$tmp/hb4.err"
+set -e
+[[ -f "$tmp/r1state-hb4/last-polled.txt" ]] || fail "state should advance"
+python3 - "$tmp/r1state-hb4/poll-heartbeat.json" "$tmp/r1state-hb4/last-polled.txt" <<'PY'
+import json, sys
+from pathlib import Path
+hb = json.loads(Path(sys.argv[1]).read_text())
+adv = Path(sys.argv[2]).read_text().strip()
+assert hb.get("last_advanced") == adv, (hb.get("last_advanced"), adv)
+PY
+grep -q 'arcforge_r1_poll_position_stale' "$HERE/alerts/r1-stream-vs-pull-alerts.yaml" \
+  || fail "missing position-stale Grafana rule"
+# Position stale when saved end is older than 2× full-rescan cadence
+python3 - "$tmp/r1state-stale4" <<'PY'
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+d = Path(sys.argv[1]); d.mkdir(parents=True, exist_ok=True)
+old = datetime.now(timezone.utc) - timedelta(hours=5)
+(d / "last-polled.txt").write_text(old.strftime("%Y-%m-%dT%H:%M:%SZ") + "\n")
+(d / ".r1-poll-initialized").write_text("")
+(d / "last-full-rescan.txt").write_text(old.strftime("%Y-%m-%dT%H:%M:%SZ") + "\n")
+PY
+cp "$tmp/stream-full.json" "$tmp/stream-stale4.json"
+set +e
+ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 ARCFORGE_R1_POLL_LAG_SECS=0 ARCFORGE_R1_POLL_OVERLAP_SECS=0 \
+  ARCFORGE_R1_FULL_RESCAN_SECS=3600 \
+  "$HERE/run-audit-poll" --creds "$tmp/audit-creds.env" --token-file "$tmp/tok.env" \
+  --stream-dump "$tmp/stream-stale4.json" --state-dir "$tmp/r1state-stale4" --drill \
+  2>"$tmp/stale4.err" || true
+set -e
+[[ -s "$tmp/r1state-stale4/position-stale-alert.jsonl" ]] \
+  || fail "position-stale alert missing: $(cat "$tmp/stale4.err")"
+ok "Ark 4: heartbeat last_advanced + position-stale alert"
+
+# Ark 3: poll-config-audit fail-closed on empty / missing / non-list logs
+python3 - "$tmp" <<'PY' &
+import threading, time, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+td = Path(sys.argv[1])
+port_file = td / "ark3_port"
+bodies = [b"", b'{"x":1}', b'{"logs":{}}']
+idx = {"i": 0}
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", 0) or 0)
+        _ = self.rfile.read(n) if n else b""
+        if "oauth" in self.path or self.path.rstrip("/").endswith("/token"):
+            data = b'{"access_token":"x","token_type":"Bearer","expires_in":3600,"scope":"logs:configuration:read"}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        self.send_response(404)
+        self.end_headers()
+    def do_GET(self):
+        body = bodies[min(idx["i"], len(bodies) - 1)]
+        idx["i"] += 1
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+httpd = HTTPServer(("127.0.0.1", 0), H)
+port_file.write_text(str(httpd.server_address[1]))
+threading.Thread(target=httpd.serve_forever, daemon=True).start()
+while True:
+    time.sleep(3600)
+PY
+ARK3_PID=$!
+for _ in $(seq 1 50); do [[ -s "$tmp/ark3_port" ]] && break; sleep 0.05; done
+ARK3_PORT="$(cat "$tmp/ark3_port")"
+cat >"$tmp/audit-creds-ark3.env" <<EOF
+DRILL=1
+TAILSCALE_OAUTH_CLIENT_ID=audit-client
+TAILSCALE_OAUTH_CLIENT_SECRET=audit-secret
+TAILSCALE_TAILNET=example.com
+TAILSCALE_BASE_URL=http://127.0.0.1:${ARK3_PORT}
+EOF
+chmod 600 "$tmp/audit-creds-ark3.env"
+set +e
+"$HERE/poll-config-audit.py" --creds "$tmp/audit-creds-ark3.env" --out "$tmp/ark3-empty.json" \
+  --drill --start 2026-10-25T10:00:00Z --end 2026-10-25T11:00:00Z 2>"$tmp/ark3-empty.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "empty body must fail closed"
+grep -qi 'empty' "$tmp/ark3-empty.err" || fail "want empty-body message: $(cat "$tmp/ark3-empty.err")"
+set +e
+"$HERE/poll-config-audit.py" --creds "$tmp/audit-creds-ark3.env" --out "$tmp/ark3-nologs.json" \
+  --drill --start 2026-10-25T10:00:00Z --end 2026-10-25T11:00:00Z 2>"$tmp/ark3-nologs.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "missing logs must fail closed"
+grep -qi "logs" "$tmp/ark3-nologs.err" || fail "want missing-logs message: $(cat "$tmp/ark3-nologs.err")"
+set +e
+"$HERE/poll-config-audit.py" --creds "$tmp/audit-creds-ark3.env" --out "$tmp/ark3-badlogs.json" \
+  --drill --start 2026-10-25T10:00:00Z --end 2026-10-25T11:00:00Z 2>"$tmp/ark3-badlogs.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "non-list logs must fail closed"
+grep -qi 'list\|logs' "$tmp/ark3-badlogs.err" || fail "want non-list message: $(cat "$tmp/ark3-badlogs.err")"
+kill "$ARK3_PID" 2>/dev/null || true
+ok "Ark 3: poll-config-audit fail-closed on empty/missing/non-list logs"
+
+# Ark 5: receipt must match exactly one in-window policy update
+python3 - "$tmp/policy.json" "$tmp/audit-dup.json" <<'PY'
+import json, sys
+pol = json.load(open(sys.argv[1]))
+ev = {
+    "action": "UPDATE",
+    "eventTime": "2026-10-25T10:30:00Z",
+    "type": "CONFIG",
+    "eventGroupID": "g-dup1",
+    "target": {"type": "TAILNET", "name": "example.com", "property": "ACL"},
+    "old": pol,
+    "new": pol,
+}
+ev2 = dict(ev)
+ev2["eventGroupID"] = "g-dup2"
+ev2["eventTime"] = "2026-10-25T10:31:00Z"
+json.dump({"logs": [ev, ev2]}, open(sys.argv[2], "w"))
+json.dump(pol, open(sys.argv[2] + ".pol", "w"))
+PY
+POLICY_DUP="$(python3 -c "
+import json, hashlib, sys
+sys.path.insert(0, '$TS')
+from hujson_util import canonical
+print(hashlib.sha256(canonical(json.load(open('$tmp/audit-dup.json.pol'))).encode()).hexdigest())
+")"
+cat >"$tmp/receipt-dup.json" <<EOF
+{
+  "schema": "arcforge.tailscale.apply_receipt/v1",
+  "plan_sha256": "dup",
+  "policy_sha256": "${POLICY_DUP}",
+  "commit": "dupbeef",
+  "target": "tofu/tailscale",
+  "token_minted_at": "2026-10-25T10:00:00Z",
+  "token_expires_at": "2026-10-25T11:00:00Z",
+  "operator": "samuel@arcforge.au"
+}
+EOF
+sign_receipt "$tmp/receipt-dup.json" "$tmp/msg-dup.txt"
+set +e
+"$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-dup.json" \
+  --verified-receipt "$tmp/receipt-dup.json" \
+  --signature "$tmp/msg-dup.txt.sig" \
+  --allowed-signers "$tmp/allowed_signers" \
+  --policy-at-commit "$tmp/audit-dup.json.pol" 2>"$tmp/dup.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "exactly-1: >1 match must fail"
+grep -qi 'exactly 1\|got 2' "$tmp/dup.err" || fail "want exactly-1 message: $(cat "$tmp/dup.err")"
+ok "Ark 5: receipt with >1 in-window match alerts"
+
+python3 - "$tmp/policy.json" "$tmp/audit-zero.json" <<'PY'
+import json, sys, copy
+pol = json.load(open(sys.argv[1]))
+other = copy.deepcopy(pol)
+other.setdefault("hosts", {})["other"] = "100.64.0.99"
+json.dump({
+    "logs": [{
+        "action": "UPDATE",
+        "eventTime": "2026-10-25T10:30:00Z",
+        "type": "CONFIG",
+        "eventGroupID": "g-zero",
+        "target": {"type": "TAILNET", "name": "example.com", "property": "ACL"},
+        "old": pol,
+        "new": other,
+    }]
+}, open(sys.argv[2], "w"))
+json.dump(pol, open(sys.argv[2] + ".pol", "w"))
+PY
+POLICY_ZERO="$(python3 -c "
+import json, hashlib, sys
+sys.path.insert(0, '$TS')
+from hujson_util import canonical
+print(hashlib.sha256(canonical(json.load(open('$tmp/audit-zero.json.pol'))).encode()).hexdigest())
+")"
+cat >"$tmp/receipt-zero.json" <<EOF
+{
+  "schema": "arcforge.tailscale.apply_receipt/v1",
+  "plan_sha256": "zero",
+  "policy_sha256": "${POLICY_ZERO}",
+  "commit": "zerobeef",
+  "target": "tofu/tailscale",
+  "token_minted_at": "2026-10-25T10:00:00Z",
+  "token_expires_at": "2026-10-25T11:00:00Z",
+  "operator": "samuel@arcforge.au"
+}
+EOF
+sign_receipt "$tmp/receipt-zero.json" "$tmp/msg-zero.txt"
+set +e
+"$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-zero.json" \
+  --verified-receipt "$tmp/receipt-zero.json" \
+  --signature "$tmp/msg-zero.txt.sig" \
+  --allowed-signers "$tmp/allowed_signers" \
+  --policy-at-commit "$tmp/audit-zero.json.pol" 2>"$tmp/zero.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "exactly-1: 0 match must fail"
+grep -qi 'exactly 1\|got 0' "$tmp/zero.err" || fail "want 0-match message: $(cat "$tmp/zero.err")"
+ok "Ark 5: receipt with 0 in-window match alerts"
+
+# Ark 6: OAuth mint default-deny; actor-scoped allow-list; never-allow auth key
+python3 - "$tmp/audit-mint.json" <<'PY'
+import json, sys
+json.dump({
+    "logs": [{
+        "action": "create",
+        "eventTime": "2026-10-25T10:40:00Z",
+        "type": "CONFIG",
+        "eventGroupID": "g-mint",
+        "actor": {"loginName": "relay-audit-read"},
+        "target": {
+            "type": "OAUTH",
+            "name": "access token",
+            "property": "OAUTH_ACCESS_TOKEN",
+        },
+    }]
+}, open(sys.argv[1], "w"))
+PY
+set +e
+"$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-mint.json" 2>"$tmp/mint.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "oauth mint must alert under default-deny"
+grep -qi 'oauth\|mint\|OAUTH' "$tmp/mint.err" || fail "want mint note: $(cat "$tmp/mint.err")"
+ok "Ark 6: OAuth mint alerts under default-deny"
+cat >"$tmp/allow-mint.json" <<'EOF'
+[{"action":"CREATE","target_type":"OAUTH","property":"OAUTH_ACCESS_TOKEN","actor":"relay-audit-read"}]
+EOF
+"$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-mint.json" \
+  --allow-list "$tmp/allow-mint.json"
+ok "Ark 6: actor-scoped mint allow-list silences named read-only client"
+python3 - "$tmp/audit-authkey.json" <<'PY'
+import json, sys
+json.dump({
+    "logs": [{
+        "action": "CREATE AUTH KEY",
+        "eventTime": "2026-10-25T10:41:00Z",
+        "type": "CONFIG",
+        "eventGroupID": "g-ak",
+        "actor": {"loginName": "anyone"},
+        "target": {"type": "AUTH_KEY", "name": "k", "property": ""},
+    }]
+}, open(sys.argv[1], "w"))
+PY
+cat >"$tmp/allow-ak.json" <<'EOF'
+[{"action":"CREATE AUTH KEY","target_type":"AUTH_KEY","property":""}]
+EOF
+set +e
+"$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-authkey.json" \
+  --allow-list "$tmp/allow-ak.json" 2>"$tmp/ak.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "auth-key allow-list entry must be refused or still alert"
+ok "Ark 6: auth-key never allow-listable"
+
+# Ark 7: refuse symlink in trust-anchor path
+mkdir -p "$tmp/trust-real"
+cp "$tmp/allowed_signers" "$tmp/trust-real/allowed_signers"
+chmod 644 "$tmp/trust-real/allowed_signers"
+ln -sfn "$tmp/trust-real/allowed_signers" "$tmp/allowed_signers_link"
+set +e
+ARCFORGE_R1_TRUST_ANCHOR_RELAX_UID=1 ARCFORGE_R1_DRILL=1 \
+  "$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-mint.json" \
+  --verified-receipt "$tmp/receipt-dup.json" \
+  --signature "$tmp/msg-dup.txt.sig" \
+  --allowed-signers "$tmp/allowed_signers_link" \
+  --policy-at-commit "$tmp/audit-dup.json.pol" 2>"$tmp/symlink.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "symlink allowed-signers must be refused"
+grep -qi 'symlink' "$tmp/symlink.err" || fail "want symlink message: $(cat "$tmp/symlink.err")"
+ok "Ark 7: refuse symlink in trust-anchor path"
+
+# Ark 8: stream-liveness requires dump path (drill skips systemctl)
+mkdir -p "$tmp/stream-events-live"
+: >"$tmp/stream-events-live/$(date -u +%Y-%m-%d).json"
+ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 \
+  "$HERE/stream-liveness-heartbeat" --token-file "$tmp/tok.env" \
+  --dump "$tmp/stream-events-live" --drill
+ok "Ark 8: stream-liveness-heartbeat dry-run with dump dir + drill"
+set +e
+ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 \
+  "$HERE/stream-liveness-heartbeat" --token-file "$tmp/tok.env" \
+  --dump "$tmp/no-such-dump-dir" --drill 2>"$tmp/live-miss.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "missing dump dir must fail"
+ok "Ark 8: stream-liveness fails when dump dir missing"
+
+# Ark 9 paste present (docs-only; no provision)
+grep -q 'Option A' "$HERE/../../docs/tailscale-r1-detection-relay.md" \
+  || fail "detection doc missing Option A"
+grep -q 'Ark item 9' "$HERE/../../docs/r1-heartbeat-isolation-options.md" \
+  || fail "isolation options doc missing"
+ok "Ark 9: Loki isolation Option A documented (no provision)"
+
 kill "$FAKE_PID" 2>/dev/null || true
 FAKE_PID=
 

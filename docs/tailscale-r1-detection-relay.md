@@ -169,6 +169,21 @@ write on the relay account).
 
 **Also (Ark c).** Keep per-poll OAuth mint as canary on the relay pull path into the isolated stack; verify `Create OAuth access token` streams on first real run. Distinguishing dead Vector vs cut stream needs item-8 liveness plus optional Tailscale stream status API (`log_streaming:read`) if granted.
 
+### Receipt delivery (Ark 12)
+
+Workstation → relay over the **named-admin OpenSSH** path only (never via the
+gateway). Place signed `*.receipt.json` + `.sig` + `.policy.json` into the
+relay receipts directory. That directory must **not** be writable by Vector
+(`vector-r1.service` `ReadWritePaths` is stream-events only). Trust anchor
+(`allowed_signers`) is a separate root-owned real path (no symlinks).
+
+### Tailworm (Ark 11)
+
+Relay brings Tailscale up **without** `--ssh`, then `tailscale set --ssh=false`.
+`relay-heartbeat` reports `RunSSH` + version; refuses green push if RunSSH is
+true or version ≠ pin; `apt-mark hold` the pin. See
+`scripts/tailscale-r1/first-real-run-checklist.md`.
+
 ## 6. Hold gate
 
 #135 / #136 stay **blocked** until R1 live enablement is agreed.

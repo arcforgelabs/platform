@@ -69,13 +69,16 @@ FORBIDDEN_ALLOW_PROPERTIES = frozenset(
     {"", "ACL", "POLICY", "POLICY_FILE", "ACLS", "HUJSON"}
 )
 # Target types that can never be allow-listed (Ark outcome 6).
+# OAuth *clients* / auth keys / logstream / … — never allow-listable.
+# OAuth *access-token mints* use target_type OAUTH (or empty) with action
+# CREATE OAUTH ACCESS TOKEN / CREATE+OAUTH_ACCESS_TOKEN and **require** an
+# exact actor — those are not in this set (Ark 6).
 FORBIDDEN_ALLOW_TARGET_TYPES = frozenset(
     {
         "LOGSTREAM",
         "LOGSTREAM_ENDPOINT",
         "LOGGING_ENDPOINT",
         "OAUTH_CLIENT",
-        "OAUTH",
         "AUTH_KEY",
         "API_KEY",
         "TAILNET_LOCK",
