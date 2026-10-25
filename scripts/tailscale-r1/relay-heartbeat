@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Relay-node heartbeat → Grafana Cloud Loki (independent of the gateway).
+#
+# Run on prod-arc-ts-audit-relay (NOT on prod-forge-gateway):
+#   ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 \
+#     relay-heartbeat --token-file … --endpoint https://…/loki/api/v1/push
+#
+# Grafana absence alert on job=arcforge_tailscale_relay_heartbeat → Samuel.
+# Alerts from Grafana Cloud directly — never via the gateway.
+#
+# A compromised gateway can fake its own drift heartbeat; **this** series is
+# the independent liveness signal (with the audit stream).
+set -euo pipefail
+
+TOKEN_FILE=""
+ENDPOINT="${ARCFORGE_R1_LOKI_PUSH_URL:-}"
+
+die() { echo "relay-heartbeat: $*" >&2; exit 1; }
+usage() { sed -n '2,14p' "$0" >&2; exit 2; }
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --token-file) TOKEN_FILE="${2:-}"; shift 2 ;;
+    --endpoint) ENDPOINT="${2:-}"; shift 2 ;;
+    -h|--help) usage ;;
+    *) die "unknown arg: $1" ;;
+  esac
+done
+
+[[ "${ARCFORGE_R1_HEARTBEAT_PUSH_OK:-}" == "1" ]] ||
+  die "set ARCFORGE_R1_HEARTBEAT_PUSH_OK=1"
+[[ -f "$TOKEN_FILE" ]] || die "need --token-file"
+[[ -n "$ENDPOINT" ]] || die "need --endpoint"
+
+host_now="$(hostname -f 2>/dev/null || hostname)"
+host_lc="$(printf '%s' "$host_now" | tr '[:upper:]' '[:lower:]')"
+case "$host_lc" in
+  prod-forge-gateway|prod-forge-gateway.*|prod-forge-gateway-*)
+    die "refuse relay-heartbeat on gateway host '${host_now}'"
+    ;;
+esac
+
+ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+LIVE="${ARCFORGE_R1_HEARTBEAT_LIVE:-0}"
+python3 - "$TOKEN_FILE" "$ENDPOINT" "$LIVE" "$ts" "$host_now" <<'PY'
+import base64, json, sys, time, urllib.parse, urllib.request
+
+token_path, endpoint, live, ts, host = sys.argv[1:6]
+
+def die(msg, code=1):
+    print(f"relay-heartbeat: {msg}", file=sys.stderr)
+    raise SystemExit(code)
+
+p = urllib.parse.urlparse(endpoint)
+if p.scheme != "https" or not (p.hostname or "").endswith(".grafana.net"):
+    die("endpoint must be https://*.grafana.net/.../loki/api/v1/push")
+if "/loki/api/v1/push" not in (p.path or ""):
+    die("endpoint path must include /loki/api/v1/push")
+
+vals = {}
+for raw in open(token_path, encoding="utf-8"):
+    line = raw.strip()
+    if not line or line.startswith("#") or "=" not in line:
+        continue
+    k, _, v = line.partition("=")
+    vals[k.strip()] = v.strip().strip("\"'")
+user, token = vals.get("GRAFANA_LOKI_USER"), vals.get("GRAFANA_LOKI_TOKEN")
+scopes = {s.strip() for s in vals.get("GRAFANA_LOKI_SCOPES", "").replace(",", " ").split() if s.strip()}
+if not user or not token or scopes != {"logs:write"}:
+    die("need USER+TOKEN and GRAFANA_LOKI_SCOPES=logs:write exactly")
+
+line = json.dumps(
+    {"schema": "arcforge.tailscale.relay_heartbeat/v1", "ts": ts, "host": host, "node": "prod-arc-ts-audit-relay"},
+    separators=(",", ":"),
+)
+ns = int(time.time() * 1e9)
+body = {"streams": [{"stream": {"job": "arcforge_tailscale_relay_heartbeat"}, "values": [[str(ns), line]]}]}
+print(f"relay-heartbeat: POST {endpoint} host={host}", file=sys.stderr)
+if live != "1":
+    print("relay-heartbeat: dry-run OK")
+    raise SystemExit(0)
+auth = base64.b64encode(f"{user}:{token}".encode()).decode()
+req = urllib.request.Request(
+    endpoint, data=json.dumps(body).encode(), method="POST",
+    headers={"Content-Type": "application/json", "Authorization": f"Basic {auth}"},
+)
+with urllib.request.urlopen(req, timeout=30) as resp:
+    print(f"relay-heartbeat: live HTTP {resp.status}")
+PY

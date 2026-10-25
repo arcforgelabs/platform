@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
 """Match one apply receipt to one Tailscale configuration audit policy update.
 
-Real event shape (Tailscale configuration audit API / stream):
-  action, eventTime, type, target{type,name,property,...}, old, new, actor, ...
+Real event shape: action, eventTime, target, old, new (no plan hash on event).
+Hash canonical ``new`` vs policy at ``receipt.commit``.
 
-There is **no plan hash** on the event. For a policy-file update, hash the
-event's ``new`` policy (canonical JSON) and compare to the policy file at the
-receipt's commit (``--policy-at-commit``).
-
-Also verifies the receipt SSH signature when ``--allowed-signers`` is set
-(``ssh-keygen -Y verify``).
+**Signatures are mandatory.** Missing ``--signature`` / ``--allowed-signers``
+→ fail. Signed message binds plan/commit/target/policy hash **and** the token
+window timestamps. Events outside ``token_minted_at``…``token_expires_at``
+are rejected for matching (a September event cannot match an October receipt).
 
 Exit: 0 match+sig OK; 1 mismatch; 2 usage; 3 parse/sig tool error.
 """
@@ -22,11 +20,10 @@ import os
 import subprocess
 import sys
 import tempfile
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-# Prefer sibling #137 hujson helpers when present on the stack.
 _SCRIPT_DIR = Path(__file__).resolve().parent
 _TS = _SCRIPT_DIR.parent / "tailscale"
 if _TS.is_dir():
@@ -49,7 +46,10 @@ def die(msg: str, code: int = 2) -> None:
 
 
 def parse_ts(s: str) -> datetime:
-    return datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    dt = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
 
 
 def load_json(path: str) -> Any:
@@ -72,12 +72,35 @@ def policy_hash(obj: Any) -> str:
     return hashlib.sha256(canonical(obj).encode("utf-8")).hexdigest()
 
 
+def receipt_signed_message(receipt: dict) -> str:
+    """Canonical bytes covered by ssh-keygen -Y sign/verify."""
+    required = (
+        "plan_sha256",
+        "commit",
+        "policy_sha256",
+        "token_minted_at",
+        "token_expires_at",
+    )
+    missing = [k for k in required if not receipt.get(k)]
+    if missing:
+        die(f"receipt missing required fields for signature: {missing}", 1)
+    return (
+        f"plan_sha256={receipt['plan_sha256']}\n"
+        f"commit={receipt['commit']}\n"
+        f"target={receipt.get('target', 'tofu/tailscale')}\n"
+        f"policy_sha256={receipt['policy_sha256']}\n"
+        f"token_minted_at={receipt['token_minted_at']}\n"
+        f"token_expires_at={receipt['token_expires_at']}\n"
+    )
+
+
 def is_policy_update(ev: dict) -> bool:
-    """Heuristic for 'Update policy file' / ACL target events."""
     action = str(ev.get("action") or "").upper()
-    target = ev.get("target") or {}
-    if not isinstance(target, dict):
+    target = ev.get("target")
+    if target is None:
         return False
+    if not isinstance(target, dict):
+        die(f"audit event target must be object, got {type(target).__name__}", 3)
     ttype = str(target.get("type") or "").upper()
     tname = str(target.get("name") or "").lower()
     prop = str(target.get("property") or "").upper()
@@ -92,7 +115,6 @@ def is_policy_update(ev: dict) -> bool:
             "ACL_POLICY",
         }:
             return True
-    # Streamed form sometimes nests under event
     details = str(ev.get("actionDetails") or "").lower()
     if "policy" in details and action == "UPDATE":
         return True
@@ -117,7 +139,6 @@ def extract_new_policy(ev: dict) -> Any | None:
         k in new for k in ("grants", "acls", "tagOwners", "hosts", "ssh", "tests")
     ):
         return new
-    # Sometimes new is { "acl": "<hujson string>" } or similar
     if isinstance(new, dict):
         for key in ("acl", "policy", "policyFile", "huJSON", "hujson"):
             if key in new and isinstance(new[key], (str, dict)):
@@ -132,86 +153,83 @@ def extract_new_policy(ev: dict) -> Any | None:
 
 
 def verify_receipt_signature(
-    receipt_path: str,
+    receipt: dict,
     sig_path: str,
     allowed_signers: str,
     identity: str,
-) -> None:
-    """ssh-keygen -Y verify over canonical receipt fields (not signature_present)."""
-    receipt = load_json(receipt_path)
-    msg = (
-        f"plan_sha256={receipt.get('plan_sha256')}\n"
-        f"commit={receipt.get('commit')}\n"
-        f"target={receipt.get('target', 'tofu/tailscale')}\n"
-        f"policy_sha256={receipt.get('policy_sha256', '')}\n"
+) -> str:
+    msg = receipt_signed_message(receipt)
+    r = subprocess.run(
+        [
+            "ssh-keygen",
+            "-Y",
+            "verify",
+            "-f",
+            allowed_signers,
+            "-I",
+            identity,
+            "-n",
+            "tailscale-acl-apply",
+            "-s",
+            sig_path,
+        ],
+        input=msg.encode(),
+        capture_output=True,
     )
-    with tempfile.NamedTemporaryFile("w", delete=False) as mf:
-        mf.write(msg)
-        mpath = mf.name
-    try:
-        r = subprocess.run(
-            [
-                "ssh-keygen",
-                "-Y",
-                "verify",
-                "-f",
-                allowed_signers,
-                "-I",
-                identity,
-                "-n",
-                "tailscale-acl-apply",
-                "-s",
-                sig_path,
-            ],
-            input=msg.encode(),
-            capture_output=True,
+    if r.returncode != 0:
+        print(
+            f"match-receipt-to-audit: SIGNATURE FAIL: {r.stderr.decode()}",
+            file=sys.stderr,
         )
-        if r.returncode != 0:
-            print(
-                f"match-receipt-to-audit: SIGNATURE FAIL: {r.stderr.decode()}",
-                file=sys.stderr,
-            )
-            raise SystemExit(1)
-    finally:
-        os.unlink(mpath)
+        raise SystemExit(1)
+    return msg
+
+
+def event_in_window(ev: dict, minted: datetime, expires: datetime) -> bool:
+    raw = ev.get("eventTime") or ev.get("timestamp")
+    if not raw:
+        return False
+    try:
+        ts = parse_ts(str(raw))
+    except ValueError:
+        return False
+    return minted <= ts <= expires
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--receipt", required=True)
+    ap.add_argument("--audit", required=True)
+    ap.add_argument("--policy-at-commit", required=True)
+    ap.add_argument("--signature", required=True, help="mandatory ssh signature file")
     ap.add_argument(
-        "--audit",
-        required=True,
-        help="JSON array of events, or {logs:[...]} API envelope",
+        "--allowed-signers", required=True, help="mandatory allowed_signers file"
     )
-    ap.add_argument(
-        "--policy-at-commit",
-        required=True,
-        help="policy.hujson checked out at receipt.commit",
-    )
-    ap.add_argument("--signature", help="ssh signature file for the receipt message")
-    ap.add_argument("--allowed-signers", help="allowed_signers file for ssh-keygen -Y")
     ap.add_argument("--signer-identity", default="samuel")
     args = ap.parse_args()
 
     receipt = load_json(args.receipt)
     if not isinstance(receipt, dict):
         die("receipt must be object")
-    # Refuse boolean stub field as proof of signature
     if receipt.get("signature_present") and not args.signature:
-        die(
-            "signature_present is not verification; pass --signature and "
-            "--allowed-signers (or omit the stub field)",
-            1,
-        )
+        die("signature_present is not verification", 1)
 
-    if args.signature or args.allowed_signers:
-        if not (args.signature and args.allowed_signers):
-            die("need both --signature and --allowed-signers")
-        verify_receipt_signature(
-            args.receipt, args.signature, args.allowed_signers, args.signer_identity
-        )
-        print("match-receipt-to-audit: signature OK", file=sys.stderr)
+    if not args.signature or not args.allowed_signers:
+        die("signature is mandatory: pass --signature and --allowed-signers", 1)
+    if not Path(args.signature).is_file():
+        die(f"missing signature file {args.signature}", 1)
+    if not Path(args.allowed_signers).is_file():
+        die(f"missing allowed_signers {args.allowed_signers}", 1)
+
+    verify_receipt_signature(
+        receipt, args.signature, args.allowed_signers, args.signer_identity
+    )
+    print("match-receipt-to-audit: signature OK", file=sys.stderr)
+
+    minted = parse_ts(str(receipt["token_minted_at"]))
+    expires = parse_ts(str(receipt["token_expires_at"]))
+    if expires <= minted:
+        die("token_expires_at must be after token_minted_at", 1)
 
     audit_raw = load_json(args.audit)
     if isinstance(audit_raw, dict) and "logs" in audit_raw:
@@ -222,10 +240,9 @@ def main() -> None:
         die("audit must be a JSON array or {logs:[...]}")
 
     expect = policy_hash(load_policy_file(args.policy_at_commit))
-    # Optional: receipt may carry policy_sha256 for belt-and-suspenders
-    if receipt.get("policy_sha256") and receipt["policy_sha256"] != expect:
+    if receipt.get("policy_sha256") != expect:
         die(
-            f"receipt.policy_sha256 {receipt['policy_sha256']} != "
+            f"receipt.policy_sha256 {receipt.get('policy_sha256')} != "
             f"policy-at-commit hash {expect}",
             1,
         )
@@ -234,28 +251,33 @@ def main() -> None:
     for ev in events:
         if not isinstance(ev, dict):
             continue
+        target = ev.get("target")
+        if target is not None and not isinstance(target, dict):
+            die(f"audit event target must be object, got {type(target).__name__}", 3)
         if not is_policy_update(ev):
+            continue
+        if not event_in_window(ev, minted, expires):
+            # Outside window: never a match (even if policy hash collides).
             continue
         new_pol = extract_new_policy(ev)
         if new_pol is None:
             print(
-                "match-receipt-to-audit: policy-update event missing usable new; skip",
+                "match-receipt-to-audit: policy-update in window missing usable new; skip",
                 file=sys.stderr,
             )
             continue
-        h = policy_hash(new_pol)
-        if h == expect:
+        if policy_hash(new_pol) == expect:
             matched.append(ev)
 
     if len(matched) != 1:
         print(
-            f"match-receipt-to-audit: want exactly 1 policy update whose new "
-            f"hashes to {expect}; got {len(matched)}",
+            f"match-receipt-to-audit: want exactly 1 in-window policy update "
+            f"whose new hashes to {expect}; got {len(matched)}",
             file=sys.stderr,
         )
         raise SystemExit(1)
     print(
-        f"match-receipt-to-audit: one receipt ↔ one audit policy update "
+        f"match-receipt-to-audit: one receipt ↔ one in-window audit policy update "
         f"(policy_sha256={expect})"
     )
     raise SystemExit(0)

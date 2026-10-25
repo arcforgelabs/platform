@@ -1,15 +1,11 @@
 # Apply receipt schema (R1)
 
-Written on the workstation at mint/apply time. Pushed to Grafana Cloud with a
-**write-only** logs token (`logs:write` only). **Never** on
-`prod-forge-gateway` / `prod-forge-gateway-*`.
-
 ```json
 {
   "schema": "arcforge.tailscale.apply_receipt/v1",
-  "plan_sha256": "<hex of saved tfplan>",
-  "policy_sha256": "<sha256 of canonical policy at commit>",
-  "commit": "<git sha applied>",
+  "plan_sha256": "<hex>",
+  "policy_sha256": "<sha256 canonical policy at commit>",
+  "commit": "<git sha>",
   "target": "tofu/tailscale",
   "token_minted_at": "<RFC3339 UTC>",
   "token_expires_at": "<RFC3339 UTC>",
@@ -17,15 +13,17 @@ Written on the workstation at mint/apply time. Pushed to Grafana Cloud with a
 }
 ```
 
-Detached SSH signature (separate file) over:
+Detached SSH signature (mandatory) over:
 
 ```
 plan_sha256=…
 commit=…
 target=tofu/tailscale
 policy_sha256=…
+token_minted_at=…
+token_expires_at=…
 ```
 
-Verified with `ssh-keygen -Y verify` (`match-receipt-to-audit.py
---signature … --allowed-signers …`). **`signature_present: true` is not
-verification** and is rejected as sole proof.
+`ssh-keygen -Y verify` namespace `tailscale-acl-apply`. Missing signature = fail.
+`signature_present: true` is not verification. `push-receipt-grafana` includes
+the signature blob in the Loki line.

@@ -1,13 +1,22 @@
 #!/usr/bin/env python3
-"""Policy expectations for R1 relay node prod-arc-ts-audit-relay.
+"""Policy expectations for R1 relay ``prod-arc-ts-audit-relay``.
 
-Requires --policy or --fixture (FAIL if neither — skip ≠ pass).
+Requires ``--policy`` or ``--fixture`` (FAIL if neither — skip ≠ pass).
 
-Gateway tag from repo policy (#100 / design): **tag:gateway**.
-Relay: host prod-arc-ts-audit-relay and/or tag:ts-audit-relay.
+**Gateway tag citation:** ``tag:gateway`` comes from infrastructure
+``configs/tailscale/policy.hujson`` (live mesh today), not from platform
+``tofu/tailscale`` (not landed yet). This test expects that tag in
+``tagOwners`` when checking denies.
 
-Denied ports include SSH and Vector/HEC listen ports (22, 8686, 8088, …).
-Handles grants, legacy acls, ssh blocks, autogroups/groups, and wildcards.
+Also expects a ``logstream@tailscale`` grant toward the relay (private
+endpoint prerequisite) once R1 is wired in the reconcile policy.
+
+Must catch reachability via:
+  - ``autogroup:tagged`` as src (gateway is tagged) in grants and ssh
+  - ``autogroup:tagged`` as dst covering the relay
+  - the relay's IP from ``hosts``
+  - any host alias that resolves to the same IP as the relay
+  - ``tag:monitoring`` reaching Vector ports 8088 / 8686
 """
 from __future__ import annotations
 
@@ -18,9 +27,12 @@ from pathlib import Path
 
 RELAY_NAME = "prod-arc-ts-audit-relay"
 RELAY_TAG = "tag:ts-audit-relay"
-GATEWAY_TAG = "tag:gateway"  # from repo tofu/tailscale/policy.hujson (tagOwners)
-# Vector API 8686, Splunk HEC 8088 (Tailscale→Vector), plus SSH/admin.
+GATEWAY_TAG = "tag:gateway"  # infrastructure configs/tailscale/policy.hujson
+MONITORING_TAG = "tag:monitoring"
+LOGSTREAM_SRC = "logstream@tailscale"
+# Vector API 8686, Splunk HEC 8088, SSH/admin.
 DENIED_PORTS = {22, 80, 443, 8080, 8088, 8443, 8686, 9000}
+VECTOR_PORTS = {8088, 8686}
 
 
 def die(msg: str, code: int = 2) -> None:
@@ -33,7 +45,6 @@ def load_policy(path: str) -> dict:
     try:
         obj = json.loads(raw)
     except json.JSONDecodeError:
-        # Prefer #137 helper when stacked
         try:
             sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tailscale"))
             from hujson_util import load_hujson
@@ -78,59 +89,95 @@ def ports_of(spec: str) -> set[int]:
     return out
 
 
+def relay_identifiers(policy: dict) -> set[str]:
+    """Names/tags/IPs/aliases that identify the relay as a destination."""
+    names: set[str] = {RELAY_TAG, RELAY_NAME}
+    hosts = policy.get("hosts") or {}
+    if not isinstance(hosts, dict):
+        return names
+    relay_ip = hosts.get(RELAY_NAME)
+    if relay_ip:
+        names.add(str(relay_ip))
+        for alias, ip in hosts.items():
+            if str(ip) == str(relay_ip):
+                names.add(str(alias))
+    return names
+
+
+def src_is_gateway_capable(src: str, gateway: str) -> bool:
+    """Sources that can act as the gateway (tagged device)."""
+    if src in {"*", "*:*", "autogroup:internet", "autogroup:tagged", gateway}:
+        return True
+    if src.startswith(gateway + ":"):
+        return True
+    return False
+
+
+def src_is_monitoring(src: str) -> bool:
+    return src in {MONITORING_TAG, "autogroup:tagged", "*", "*:*"} or src.startswith(
+        MONITORING_TAG + ":"
+    )
+
+
 def dst_hits(dst: str, names: set[str]) -> bool:
-    if dst in {"*", "*:*"} or dst.startswith("*:"):
+    if dst in {"*", "*:*", "autogroup:tagged"} or dst.startswith("*:"):
+        return True
+    if dst.startswith("autogroup:tagged:"):
         return True
     if dst in names:
         return True
     for n in names:
-        if dst == n or dst.startswith(n + ":"):
+        if dst == n or dst.startswith(str(n) + ":"):
             return True
     return False
 
 
-def src_hits(src: str, gateway: str) -> bool:
-    if src in {"*", "*:*", "autogroup:internet", gateway}:
-        return True
-    if src.startswith(gateway + ":"):
-        return True
-    # groups that may include gateway operators are not auto-expanded here;
-    # only explicit gateway tag counts as gateway reachability for this test.
-    return False
-
-
-def can_reach(policy: dict, src_tag: str, dst_names: set[str], port: int) -> bool:
+def grant_reaches(
+    policy: dict,
+    src_pred,
+    dst_names: set[str],
+    ports: set[int],
+) -> list[int]:
+    hit: set[int] = set()
     for g in policy.get("grants") or []:
         if not isinstance(g, dict):
             continue
-        if not any(src_hits(str(s), src_tag) for s in (g.get("src") or [])):
+        if not any(src_pred(str(s)) for s in (g.get("src") or [])):
             continue
         if not any(dst_hits(str(d), dst_names) for d in (g.get("dst") or [])):
             continue
         for ip in g.get("ip") or []:
-            if port in ports_of(str(ip)):
-                return True
+            hit |= ports_of(str(ip)) & ports
     for a in policy.get("acls") or []:
         if not isinstance(a, dict):
             continue
         if str(a.get("action", "accept")).lower() == "deny":
             continue
-        if not any(src_hits(str(s), src_tag) for s in (a.get("src") or [])):
+        if not any(src_pred(str(s)) for s in (a.get("src") or [])):
             continue
         if not any(dst_hits(str(d), dst_names) for d in (a.get("dst") or [])):
             continue
         for d in a.get("dst") or []:
-            if port in ports_of(str(d)):
-                return True
+            hit |= ports_of(str(d)) & ports
     for s in policy.get("ssh") or []:
         if not isinstance(s, dict):
             continue
-        if not any(src_hits(str(x), src_tag) for x in (s.get("src") or [])):
+        if not any(src_pred(str(x)) for x in (s.get("src") or [])):
             continue
         if not any(dst_hits(str(d), dst_names) for d in (s.get("dst") or [])):
             continue
-        # Tailscale SSH implies shell on dst — treat as port 22
-        if 22 == port:
+        if 22 in ports:
+            hit.add(22)
+    return sorted(hit)
+
+
+def has_logstream_grant(policy: dict, dst_names: set[str]) -> bool:
+    for g in policy.get("grants") or []:
+        if not isinstance(g, dict):
+            continue
+        if LOGSTREAM_SRC not in [str(s) for s in (g.get("src") or [])]:
+            continue
+        if any(dst_hits(str(d), dst_names) for d in (g.get("dst") or [])):
             return True
     return False
 
@@ -139,13 +186,18 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--policy", help="path to policy.hujson/json")
     ap.add_argument("--fixture", help="fixture JSON path")
+    ap.add_argument(
+        "--require-logstream",
+        action="store_true",
+        help="require logstream@tailscale → relay grant (reconcile prerequisite)",
+    )
     args = ap.parse_args()
     path = args.fixture or args.policy
     if not path:
         print(
             "test-relay-policy: FAIL need --policy or --fixture "
-            f"(gateway={GATEWAY_TAG}, relay={RELAY_NAME}/{RELAY_TAG}, "
-            f"deny ports {sorted(DENIED_PORTS)})",
+            f"(gateway={GATEWAY_TAG} from infrastructure "
+            f"configs/tailscale/policy.hujson; relay={RELAY_NAME}/{RELAY_TAG})",
             file=sys.stderr,
         )
         raise SystemExit(1)
@@ -162,23 +214,52 @@ def main() -> None:
         raise SystemExit(1)
     if GATEWAY_TAG not in tags:
         print(
-            f"test-relay-policy: FAIL repo gateway tag {GATEWAY_TAG!r} "
-            f"missing from tagOwners (confirm against tofu/tailscale/policy.hujson)",
+            f"test-relay-policy: FAIL {GATEWAY_TAG!r} missing from tagOwners "
+            f"(cite: infrastructure configs/tailscale/policy.hujson)",
             file=sys.stderr,
         )
         raise SystemExit(1)
 
-    dst_names = {RELAY_TAG, RELAY_NAME}
-    bad = [p for p in sorted(DENIED_PORTS) if can_reach(policy, GATEWAY_TAG, dst_names, p)]
-    if bad:
+    dst_names = relay_identifiers(policy)
+    bad_gw = grant_reaches(
+        policy,
+        lambda s: src_is_gateway_capable(s, GATEWAY_TAG),
+        dst_names,
+        DENIED_PORTS,
+    )
+    if bad_gw:
         print(
-            f"test-relay-policy: FAIL {GATEWAY_TAG} can reach relay ports {bad}",
+            f"test-relay-policy: FAIL gateway-capable src "
+            f"({GATEWAY_TAG}/autogroup:tagged/*) can reach relay ports {bad_gw}",
             file=sys.stderr,
         )
         raise SystemExit(1)
+
+    bad_mon = grant_reaches(
+        policy,
+        src_is_monitoring,
+        dst_names,
+        VECTOR_PORTS,
+    )
+    if bad_mon:
+        print(
+            f"test-relay-policy: FAIL {MONITORING_TAG}/autogroup:tagged can "
+            f"reach Vector ports {bad_mon} on relay",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+
+    if args.require_logstream and not has_logstream_grant(policy, dst_names):
+        print(
+            f"test-relay-policy: FAIL missing {LOGSTREAM_SRC} → relay grant "
+            f"(private endpoint prerequisite)",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+
     print(
-        f"test-relay-policy: OK {GATEWAY_TAG} denied SSH/admin/Vector "
-        f"({sorted(DENIED_PORTS)}) on {RELAY_NAME}"
+        f"test-relay-policy: OK deny {GATEWAY_TAG}+autogroup:tagged and "
+        f"{MONITORING_TAG}→Vector on {RELAY_NAME}; dsts={sorted(dst_names)}"
     )
     raise SystemExit(0)
 
