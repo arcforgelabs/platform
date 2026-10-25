@@ -254,7 +254,7 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
 </section>
 
 <section class="ex-section" id="logos">
-  <div class="ex-head"><span class="ex-n">12</span><h2>Logos</h2><p>Windows 11 uses the general Windows mark on its tile. A tool that is not a tile uses its own mark, or the parent project’s mark when it publishes none. LimaCharlie was rejected and stays off the landscape.</p></div>
+  <div class="ex-head"><span class="ex-n">12</span><h2>Logos</h2><p>Ubuntu, Linux and Windows show their own marks. Windows 11 uses the general Windows mark. macOS uses the Apple mark, because the macOS wordmark does not read at this size. A tool that is not a tile uses its own mark, or the parent project’s mark when it publishes none. LimaCharlie was rejected and stays off the landscape.</p></div>
   <div class="ex-figure" id="fig-nologo"></div>
   <details class="vl-attr"><summary>Logo sources and attributions</summary><div class="ex-table-wrap" id="fig-attr"></div></details>
   <p class="vl-foot">Logos and names are trademarks of their owners, shown only to identify each vendor.</p>
@@ -482,7 +482,7 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
     { t: 'Machines and private network', d: 'This layer is the machines and the links between them.', c: [['linode', 'tailscale', 'wireguard'], ['azure']], tg: [['linode', 'tailscale'], ['azure']], noteC: 'wg-customers is live on the Forge gateway today.', noteT: 'WireGuard is removed in the target. Tailscale, with tailnet lock and Headscale as the way out, is the only mesh.' },
     { t: 'Build and change', d: 'This layer is how a change is written, checked and shipped; a merge to the platform repository is the deploy.', c: [['github', 'opentofu', 'ansible'], []], tg: [['github', 'opentofu', 'ansible', 'slot:pins'], ['renovate', 'trivy', 'cosign', 'syft', 'dtrack']] },
     { t: 'Keys and secrets', d: 'This layer is where passwords and keys are kept; Bitwarden is the main store today.', big: 'bitwarden', c: [['bitwarden', 'bwsm', 'yubico'], ['sops']], tg: [['bitwarden', 'bwsm', 'openbao', 'yubico', 'slot:agentsec'], ['sops', 'slot:unseal']] },
-    { t: 'Operating systems', d: 'This layer is what servers, workstations and supported customer machines run.', c: [['ubuntu', 'linux', 'macos', 'windows'], []], tg: [['ubuntu', 'linux', 'macos', 'windows'], []], note: 'Windows 11 runs on some workstations and uses the general Windows mark. macOS is a support commitment only, not a server.' },
+    { t: 'Operating systems', d: 'This layer is what servers, workstations and supported customer machines run.', c: [['ubuntu', 'linux', 'macos', 'windows'], []], tg: [['ubuntu', 'linux', 'macos', 'windows'], []], note: 'Ubuntu, Linux and Windows use their own marks. Windows 11 uses the general Windows mark. macOS uses the Apple mark, and it is a support commitment only, not a server.' },
     { t: 'Agent runtime', d: 'This layer is the software each gateway runs.', c: [['openclaw', 'litellm'], ['docker', 'caddy']], tg: [['openclaw', 'litellm'], ['docker', 'caddy', 'slot:gwroutes']] },
     { t: 'Data and backups', d: 'This layer is where data rests and how it is copied.', c: [['supabase', 'postgresql'], ['backblaze', 'restic']], tg: [['supabase', 'postgresql', 'slot:regions'], ['backblaze']], note: 'Each gateway sends stock OpenClaw backup archives to Cloudflare R2; Litestream retired on 17 October 2026 and restic is policy only.' },
     { t: 'Model programming interfaces', d: 'This layer is the paid language model services that agents call.', c: [['xai', 'anthropic', 'openai', 'gemini'], ['ollama']], tg: [['xai', 'anthropic', 'openai', 'gemini'], ['ollama']] },
@@ -979,9 +979,10 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
     var CELLD = { 'S11|bw_sm': 'Holds today, at deploy time: scoped Secrets Manager machine tokens, used by operator or agent scripts on the gateway to fetch and install protected secret files on hosts. No service reads Secrets Manager at runtime. One machine account per job or customer is still the interim target.' };
     var s11 = K.rows.filter(function (r) { return r.id === 'S11'; })[0];
     s11.popup.x[0] = 'Live today, at deploy and rotation time only: operator or agent scripts on the gateway fetch secrets from Bitwarden Secrets Manager and install them on hosts.';
-    function rl(r) { return 'Rank ' + r.rank + ' · ' + r.id + ' · ' + (r.id === 'S11' ? 'Secrets Manager machine tokens' : r.name); }
-    K.rows.forEach(function (r) { EX['kh.' + r.id] = r.popup; });
-    document.getElementById('fig-kh-banner').innerHTML = '<div class="vl-stampbar"><span class="vl-stamp">PROPOSAL, NOT APPROVED</span><span class="vl-tg">Every interim and planned holder here is a proposal, except Samuel\u2019s two decisions: one age key per server, and one encrypted OpenTofu state per customer. OpenBao is planned and nothing in it is live. Ark\u2019s draft ranking pending review.</span></div><p class="vl-note">S1 to S17 are the seventeen secret classes. The list runs by blast radius, widest leak first, so the class number is not the rank: S3, the Cloudflare master token, is rank 1.</p>';
+    var ranked = K.rows.slice().sort(function (a, b) { return a.rank - b.rank; });
+    function lab(r) { return r.name + ' · rank ' + r.rank; }
+    ranked.forEach(function (r) { var p = r.popup; EX['kh.' + r.id] = { t: r.name, l: p.l, d: p.d, x: p.x }; });
+    document.getElementById('fig-kh-banner').innerHTML = '<div class="vl-stampbar"><span class="vl-stamp">PROPOSAL, NOT APPROVED</span><span class="vl-tg">Every interim and planned holder here is a proposal, except Samuel\u2019s two decisions: one age key per server, and one encrypted OpenTofu state per customer. OpenBao is planned and nothing in it is live. Ark\u2019s draft ranking pending review.</span></div><p class="vl-note">Rank is blast radius. Rank 1 is the widest leak, and the list runs in that order.</p>';
     function dash() {
       document.querySelectorAll('#fig-kh text').forEach(function (t) {
         if (t.textContent !== 'Holds?') return;
@@ -996,10 +997,10 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
       { id: 'heat', label: 'Heatmap', draw: function (b) {
         var hm = document.createElement('div'); b.innerHTML = ''; b.appendChild(hm);
         ExCharts.heatmap(hm, { label: 'Secret classes against the places that hold them', labelW: 420, cellW: 76, cellH: 30,
-          rows: K.rows.map(rl), cols: SHORT, values: K.rows.map(function (r) { return r.cells; }),
+          rows: ranked.map(lab), cols: SHORT, values: ranked.map(function (r) { return r.cells; }),
           fmt: function (v) { return W[v]; },
           cellEx: function (row, col, v) {
-            var r = K.rows[K.rows.map(rl).indexOf(row)], c = K.cols[SHORT.indexOf(col)];
+            var r = ranked[ranked.map(lab).indexOf(row)], c = K.cols[SHORT.indexOf(col)];
             if (!v) return 'kh.' + r.id;
             return { t: row + ' · ' + col, l: W[v] + ' · ' + r.tier + ' risk', d: CELLD[r.id + '|' + c.id] || MEAN[v], x: [r.popup.d, 'Held: ' + r.store, 'Blast radius: ' + r.blastRadius, 'Rotate when: ' + r.rotationTrigger] };
           } });
@@ -1011,12 +1012,12 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
         ExCharts.container(c, { perRow: 2, itemW: 250, zones: K.tiers.map(function (t) {
           var rs = K.rows.filter(function (r) { return r.tier === t.id; });
           return { title: t.id + ': ' + t.def, ex: { t: t.id + ' risk', l: 'Tier', d: t.id + ' risk means: ' + t.def.toLowerCase() + '.', x: [rs.length + ' secret classes sit here.', 'They are: ' + rs.map(function (r) { return r.name; }).join(', ') + '.', 'Ranks follow Ark\u2019s draft, which is pending review.', 'Each card opens the full secret class.'] },
-            items: rs.map(function (r) { return { title: 'Rank ' + r.rank + ' · ' + r.id + ' · ' + r.name, sub: 'Secret class, rank ' + r.rank + ' of ' + K.rows.length, layer: r.layer === 'key' ? 'key' : '', ex: 'kh.' + r.id }; }) };
+            items: rs.slice().sort(function (a, b) { return a.rank - b.rank; }).map(function (r) { return { title: r.name, sub: 'Rank ' + r.rank + ' of ' + K.rows.length, layer: r.layer === 'key' ? 'key' : '', ex: 'kh.' + r.id }; }) };
         }) });
       } },
       { id: 'table', label: 'Table', draw: function (b) {
         var c = document.createElement('div'); b.innerHTML = ''; b.appendChild(c);
-        ExCharts.table(c, { cols: ['Secret class', 'Risk', 'Held', 'Blast radius', 'Rotate when'], rows: K.rows.map(function (r) { return { cells: ['Rank ' + r.rank + ' · ' + r.id + ' · ' + r.name, r.tier + ' (rank ' + r.rank + ')', r.store, r.blastRadius, r.rotationTrigger], ex: 'kh.' + r.id }; }) });
+        ExCharts.table(c, { cols: ['Secret class', 'Risk', 'Held', 'Blast radius', 'Rotate when'], rows: ranked.map(function (r) { return { cells: [r.name, r.tier + ', rank ' + r.rank, r.store, r.blastRadius, r.rotationTrigger], ex: 'kh.' + r.id }; }) });
       } }
     ] });
   })();

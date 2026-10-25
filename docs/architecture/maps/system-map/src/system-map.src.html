@@ -188,10 +188,10 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
 .sm-st-gap rect.sm-body { stroke: var(--key-risk); stroke-dasharray: 2 3; }
 .sm-n--ext rect.sm-body { stroke-opacity: .45; }
 .sm-bar { fill: var(--key-ours); }
-.sm-st-test .sm-bar, .sm-st-test .sm-glyph { fill: var(--accent-2); }
-.sm-st-plan .sm-bar, .sm-st-plan .sm-glyph { fill: var(--key-exp); }
-.sm-st-gap .sm-bar, .sm-st-gap .sm-glyph { fill: var(--key-risk); }
-.sm-glyph { fill: var(--key-ours); }
+.sm-dot { fill: var(--key-ours); }
+.sm-st-test .sm-bar, .sm-st-test .sm-dot { fill: var(--accent-2); }
+.sm-st-plan .sm-bar, .sm-st-plan .sm-dot { fill: var(--key-exp); }
+.sm-st-gap .sm-bar, .sm-st-gap .sm-dot { fill: var(--key-risk); }
 .sm-kind { font: 500 9px "JetBrains Mono", monospace; letter-spacing: .06em; fill: var(--muted); }
 .sm-cl rect { fill: var(--text); fill-opacity: .03; stroke: var(--text); stroke-opacity: .35; }
 .sm-cl--sys rect { fill-opacity: .015; stroke-opacity: .5; stroke-width: 1.4; }
@@ -248,7 +248,7 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
     <dt>Current and Target</dt><dd>Current shows what runs today, including wg-customers. Target adds the planned parts and hides a part that is removed there, such as WireGuard. Where nothing has been chosen the box says so.</dd>
     <dt>Genuine gap</dt><dd>A job the target needs where no options have been discussed yet. The page does not invent options.</dd>
     <dt>Shape</dt><dd>A pill is a person or agent. A wide card is a system. A rounded card is a service. A square card is a function.</dd>
-    <dt>Colour</dt><dd>A solid edge is live. A dashed edge is testing or planned. A risk-coloured edge is a genuine gap. The status word sits in the corner.</dd>
+    <dt>Colour</dt><dd>A solid edge is live. A dashed edge is testing or planned. A risk-coloured edge is a genuine gap. The status dot sits in the left margin, clear of the name, and the status word sits on the bottom row.</dd>
     <dt>Levels</dt><dd>Level 1 is systems and the people and agents around them, Level 2 is the services inside each system, and Level 3 is the functions each service performs.</dd>
     <dt>Zoom</dt><dd>Double-click a system or service, or use the Zoom line in its pop-up, to open it in place. The path above the map takes you back out.</dd>
     <dt>Links</dt><dd>Each product pop-up links to the vendor landscape, and the vendor landscape links back here. The address keeps what is selected, so a link opens the same view.</dd>
@@ -410,19 +410,16 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
       out += '<g class="vl-nd sm-n sm-k-' + kind + ' sm-st-' + st + (md.ext[id] ? ' sm-n--ext' : '') + '" data-id="' + id + '" data-p="' + ps.join(' ') + '">';
       out += '<rect class="sm-body" x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + rx + '"/>';
       if (kind !== 'actor') out += '<rect class="sm-bar" x="' + (x + 1) + '" y="' + (y + 10) + '" width="5" height="' + (h - 20) + '" rx="2"/>';
-      var lx = x + (kind === 'actor' ? 16 : 16);
-      if (!ps.length) {
-        var gx = lx, gy = y + 10;
-        if (kind === 'fn') out += '<polygon class="sm-glyph" points="' + (gx + 8) + ',' + gy + ' ' + (gx + 16) + ',' + (gy + 8) + ' ' + (gx + 8) + ',' + (gy + 16) + ' ' + gx + ',' + (gy + 8) + '"/>';
-        else if (kind === 'svc') out += '<rect class="sm-glyph" x="' + gx + '" y="' + gy + '" width="16" height="16" rx="4"/>';
-        else out += '<circle class="sm-glyph" cx="' + (gx + 8) + '" cy="' + (gy + 8) + '" r="8"/>';
-      }
+      /* Status dot stays in the left margin. Every label starts to its right. */
+      var dotR = 5, dotCx = x + (kind === 'actor' ? 22 : 18), dotCy = y + h / 2;
+      var lx = dotCx + dotR + 10;
+      out += '<circle class="sm-dot" cx="' + dotCx + '" cy="' + dotCy + '" r="' + dotR + '"/>';
       ps.slice(0, 4).forEach(function (pid, i) { out += '<image href="' + L[pid] + '" x="' + (lx + i * 22) + '" y="' + (y + 8) + '" width="18" height="18" preserveAspectRatio="xMidYMid meet"><title>' + esc(short(by[pid])) + '</title></image>'; });
       if (ps.length > 4) out += '<text class="sm-tg" x="' + (lx + 4 * 22) + '" y="' + (y + 21) + '">+' + (ps.length - 4) + '</text>';
-      var ty = y + (ps.length || kind !== 'actor' ? 40 : 28);
-      wrap(n.t, kind === 'actor' ? 24 : 22).forEach(function (t, i) { out += '<text class="sm-t" x="' + lx + '" y="' + (ty + i * 15) + '">' + esc(t) + (i === 0 && n.q && !n.gap ? ' ?' : '') + '</text>'; });
+      var ty = y + (ps.length ? 40 : (kind === 'actor' ? 28 : 36));
+      wrap(n.t, kind === 'actor' ? 22 : 20).forEach(function (t, i) { out += '<text class="sm-t" x="' + lx + '" y="' + (ty + i * 15) + '">' + esc(t) + (i === 0 && n.q && !n.gap ? ' ?' : '') + '</text>'; });
       out += '<text class="sm-kind" x="' + lx + '" y="' + (y + h - 10) + '">' + kindWord(kind) + '</text>';
-      if (tag) out += '<text class="sm-tg" x="' + (x + w - 12) + '" y="' + (y + 18) + '" text-anchor="end">' + esc(tag.toUpperCase()) + '</text>';
+      if (tag) out += '<text class="sm-tg" x="' + (x + w - 14) + '" y="' + (y + h - 10) + '" text-anchor="end">' + esc(tag.toUpperCase()) + '</text>';
       out += '</g>';
       hots += '<rect class="ex-hot" data-ex="n.' + id + '" data-id="' + id + '" x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + rx + '"/>';
     });
