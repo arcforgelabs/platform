@@ -583,7 +583,7 @@ window.EX = {
   "t.sites": {"t": "Public sites", "l": "SOURCES", "d": "The web addresses that the blackbox exporter checks.", "x": ["Some targets are already dead, such as the old console address."]},
   "t.devices": {"t": "Samuel's devices", "l": "SOURCES", "d": "The phones and computers that use the RustDesk relay.", "x": ["The relay is the remote desktop path when Tailscale or SSH is broken."]},
   "t.prom": {"t": "Prometheus and Alertmanager", "l": "MONITORING BOX", "d": "The self-hosted metrics store and alert router on prod-monitoring.", "x": ["It holds 71 hand-written alert rules.", "It keeps 30 days of data.", "Grafana, blackbox, node-exporter and WUD run on the same box."]},
-  "t.rust": {"t": "RustDesk relay", "l": "MONITORING BOX", "d": "A public remote desktop relay at rustdesk.rodda.xyz.", "x": ["It shares the monitoring box, which breaks the one-job-per-box rule.", "A decision card asks if it gets its own small box."]},
+  "t.rust": {"t": "RustDesk relay", "l": "MONITORING BOX", "d": "A public remote desktop relay at rustdesk.rodda.xyz.", "x": ["It shares the monitoring box, which breaks the one-job-per-box rule.", "It moves to its own small box."]},
   "t.vault": {"t": "Old backup vault", "l": "MONITORING BOX", "d": "A 100 GB volume with a retired OpenClaw backup store.", "x": ["Nothing writes to it since 17 October.", "It holds the forge-support-final snapshots.", "Clean slate: it is destroyed with the box."]},
   "t.recv": {"t": "alert-receiver", "l": "FORGE SERVER", "d": "Custom code on the forge server that turns alerts into GitHub issues.", "x": ["It breaks the rule: no custom alerting code on a Gateway host.", "It holds a GitHub App key with issues write on two repos.", "It listens on tailnet port 9097."]},
   "t.cloud": {"t": "Grafana Cloud copy", "l": "OUTSIDE", "d": "A copy of every series, sent once a minute since 21 October.", "x": ["It holds about 5 days of data.", "Four rules there watch the monitoring box itself."]},
@@ -607,7 +607,7 @@ window.EX = {
 
   "r.mon": {"t": "prod-monitoring box", "l": "LINODE", "d": "The Linode that runs the old monitoring stack.", "x": ["Destroy through the Linode API from the forge server, with a deploy record.", "Needs Samuel's yes."]},
   "r.vol": {"t": "Backup vault volume", "l": "LINODE", "d": "The 100 GB volume prod-monitoring-oc-vault.", "x": ["Destroyed with the box.", "Needs Samuel's yes."]},
-  "r.rust": {"t": "RustDesk relay", "l": "LINODE", "d": "Samuel's remote desktop relay.", "x": ["A decision card asks: own small box, or drop."]},
+  "r.rust": {"t": "RustDesk relay", "l": "LINODE", "d": "Samuel's remote desktop relay.", "x": ["Samuel chose its own Nanode, prod-rustdesk-relay, on 25 October.", "The new name is rustdesk.arcforge.au, with new keys.", "It goes live before prod-monitoring is destroyed."]},
   "r.recv": {"t": "alert-receiver and its App", "l": "FORGE SERVER", "d": "The custom alert code and its GitHub App.", "x": ["Stop after the gate test passes.", "Delete the App."]},
   "r.gwm": {"t": "Forge server metrics stack", "l": "FORGE SERVER", "d": "customer-metrics-prometheus, node-exporter and cAdvisor.", "x": ["Gone with the fresh forge server."]},
   "r.ts": {"t": "tag:monitoring rules", "l": "TAILNET", "d": "Tailnet grants that let the old box scrape other hosts.", "x": ["Remove by pull request; merge applies."]},
@@ -616,7 +616,7 @@ window.EX = {
   "r.repo": {"t": "Old config in infrastructure", "l": "GITHUB", "d": "The Prometheus, Alertmanager, Grafana configs and scripts.", "x": ["Remove by pull request after the boxes are gone."]},
   "r.keep": {"t": "Alerts repos and dead-man", "l": "GITHUB", "d": "arcforgelabs/alerts, security-alerts, alert-deadman and Barnacle.", "x": ["They stay."]},
 
-  "o.1": {"t": "Decide", "l": "STEP", "d": "Samuel answers the two decision cards.", "x": ["Plan and delete.", "RustDesk."]},
+  "o.1": {"t": "Decide", "l": "STEP", "d": "Samuel answers the two decision cards.", "x": ["Plan and delete: open.", "RustDesk: own Nanode, decided 25 October."]},
   "o.2": {"t": "Write the code", "l": "STEP", "d": "One pull request each for the new parts.", "x": ["tofu/grafana stack.", "alert-sync workflow.", "monitoring-agent Ansible role with Alloy."]},
   "o.3": {"t": "Apply Grafana", "l": "STEP", "d": "The forge server applies tofu/grafana.", "x": ["Checks and rules go live with no box."]},
   "o.4": {"t": "Gate test", "l": "STEP", "d": "Three test alerts prove the new path.", "x": ["A test alert opens an issue.", "An urgent test alert is assigned to Samuel.", "A paused sync opens the stale-heartbeat issue.", "This closes the gate of platform#7."]},
@@ -690,7 +690,7 @@ ExCharts.table(document.getElementById('tbl-remove'), {
   rows: [
     {ex: 'r.mon', cells: ['prod-monitoring box', 'Linode', 'Destroy · needs yes']},
     {ex: 'r.vol', cells: ['Backup vault volume', 'Linode', 'Destroy · needs yes']},
-    {ex: 'r.rust', cells: ['RustDesk relay', 'Linode', 'Own box or drop · card']},
+    {ex: 'r.rust', cells: ['RustDesk relay', 'Linode', 'Own Nanode · decided']},
     {ex: 'r.recv', cells: ['alert-receiver + App', 'Forge server', 'Stop after gate test']},
     {ex: 'r.gwm', cells: ['Forge metrics stack', 'Forge server', 'Gone with new server']},
     {ex: 'r.ts', cells: ['tag:monitoring rules', 'Tailnet', 'Remove by PR']},

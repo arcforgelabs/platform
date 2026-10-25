@@ -21,7 +21,7 @@ Grafana Cloud does all the watching. No monitoring box. Alerts become GitHub iss
 |---|---|---|
 | Prometheus (71 rules, 30-day data), Alertmanager, Grafana, blackbox, node-exporter, WUD | `prod-monitoring` Linode | Destroy the box |
 | `prometheus-cloud-agent`: copy of every series to Grafana Cloud, since 21 Oct (infrastructure#428) | `prod-monitoring` | Goes with the box |
-| RustDesk relay `rustdesk.rodda.xyz` (Samuel's remote desktop path) | `prod-monitoring` | Decision card: own small box, or drop |
+| RustDesk relay `rustdesk.rodda.xyz` (Samuel's remote desktop path) | `prod-monitoring` | Own Nanode `prod-rustdesk-relay`, name `rustdesk.arcforge.au`, new keys (Samuel, 25 Oct); stack `tofu/prod-rustdesk-relay`. Live before `prod-monitoring` goes |
 | Retired OpenClaw backup vault, 100 GB volume, holds the `forge-support-final` snapshots | `prod-monitoring` | Destroy (clean slate) |
 | `alert-receiver` (custom code, GitHub App with issues write) | `prod-forge-gateway` :9097 | Stop; GitHub workflow replaces it |
 | `customer-metrics-prometheus`, node-exporter, cAdvisor | `prod-forge-gateway` :19090, :9100 | Stop; gone with the fresh forge server (platform#150) |
@@ -52,7 +52,8 @@ Known risk: GitHub can start scheduled runs late under load. The urgent rule wai
 
 ## Order of work
 
-1. Samuel answers the decision cards (plan and delete; RustDesk).
+1. Samuel answers the decision cards. RustDesk: done (own Nanode). Plan and delete: open.
+   Then bring `tofu/prod-rustdesk-relay` live (its README) before any delete.
 2. Code, one pull request each: `tofu/grafana` stack (rules, synthetic checks, read token); `alert-sync.yml` in `arcforgelabs/alerts`; Ansible role `monitoring-agent` (Alloy) for the golden build.
 3. Apply `tofu/grafana` from the forge server. Synthetic checks and rules go live. No box is needed for this step.
 4. Gate test: a test alert opens an issue; an urgent test alert is assigned to Samuel; a paused sync opens the stale-heartbeat issue. This closes the gate of platform#7.

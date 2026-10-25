@@ -30,6 +30,10 @@
     // Short-lived host where an AI agent does privileged work (credential
     // rotation) under operator approval. See docs/security/operator-agent-environment.md.
     "tag:operator-agent": ["autogroup:owner"],
+    // The RustDesk relay (tofu/prod-rustdesk-relay). Public on its RustDesk
+    // ports; on the tailnet only operators reach its sshd, and it reaches
+    // nothing.
+    "tag:rustdesk-relay": ["autogroup:owner"],
   },
 
   "grants": [
@@ -157,6 +161,11 @@
       "src": ["tag:monitoring"],
       "dst": ["tag:customer"],
       "ip": ["tcp:9100", "tcp:8080"],
+    },
+    {
+      "src": ["group:operators", "tag:operator-workstation"],
+      "dst": ["tag:rustdesk-relay"],
+      "ip": ["tcp:2222", "icmp:*"],
     },
     {
       // Operators reach the operator agent host only through Tailscale SSH in
@@ -318,6 +327,23 @@
     {
       "src": "tag:workstation",
       "deny": ["tag:operator-agent:22"],
+    },
+    {
+      "src": "group:operators",
+      "accept": ["tag:rustdesk-relay:2222"],
+      "deny": ["tag:rustdesk-relay:22"],
+    },
+    {
+      // The relay reaches nothing on the tailnet.
+      "src": "tag:rustdesk-relay",
+      "deny": [
+        "tag:gateway:2222",
+        "tag:customer:2222",
+        "tag:workstation:22",
+        "tag:database:5432",
+        "tag:server:2222",
+        "tag:home:22",
+      ],
     },
     {
       // Customer hosts reach nothing on the tailnet, including each other.
