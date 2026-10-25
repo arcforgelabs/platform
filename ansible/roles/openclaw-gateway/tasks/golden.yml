@@ -1,0 +1,55 @@
+---
+- name: Build the golden settings
+  ansible.builtin.set_fact:
+    openclaw_gateway_golden: "{{ lookup('ansible.builtin.template', 'golden.json.j2') | from_json }}"
+
+- name: Read the current config
+  ansible.builtin.slurp:
+    src: "{{ openclaw_gateway_home }}/.openclaw/openclaw.json"
+  register: openclaw_gateway_config_raw
+
+- name: Merge the golden settings into it
+  ansible.builtin.set_fact:
+    openclaw_gateway_config_now: "{{ openclaw_gateway_config_raw.content | b64decode | from_json }}"
+    openclaw_gateway_config_want: >-
+      {{ (openclaw_gateway_config_raw.content | b64decode | from_json)
+         | combine(openclaw_gateway_golden, recursive=True, list_merge='replace') }}
+
+# Upstream: a config write can restart the Gateway, so the whole change is
+# one write with the Gateway stopped.
+- name: Stop the Gateway for the one config write
+  ansible.builtin.command:
+    argv: "{{ openclaw_gateway_cli + ['gateway', 'stop'] }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  when: openclaw_gateway_config_want != openclaw_gateway_config_now
+  changed_when: true
+
+- name: Write the golden config in one write (mode 0600)
+  ansible.builtin.copy:
+    dest: "{{ openclaw_gateway_home }}/.openclaw/openclaw.json"
+    content: "{{ openclaw_gateway_config_want | to_nice_json(indent=2) }}\n"
+    owner: "{{ openclaw_gateway_user }}"
+    group: "{{ openclaw_gateway_user }}"
+    mode: "0600"
+  register: openclaw_gateway_config_write
+
+- name: Validate the config
+  ansible.builtin.command:
+    argv: "{{ openclaw_gateway_cli + ['config', 'validate', '--json'] }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  changed_when: false
+  check_mode: false
+
+# Not a handler: the Gateway must be up before the checks later in this run.
+- name: Start the Gateway # noqa: no-handler
+  ansible.builtin.command:
+    argv: "{{ openclaw_gateway_cli + ['gateway', 'start'] }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  when: openclaw_gateway_config_write is changed
+  changed_when: true

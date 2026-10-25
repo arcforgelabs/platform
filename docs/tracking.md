@@ -2,6 +2,10 @@
 
 Every piece of build-out work and every deploy is a GitHub issue in this repo. Pull requests carry the change and its evidence. Nothing about the state of the build lives only in a chat or a transcript.
 
+## Work cards
+
+Each piece of agent work also has a card in [Work Card v1](work-cards.md) format, so any agent system can pick it up. The card says what is next and who has it. The issue stays the source of truth.
+
 ## Tracks
 
 Each track is a milestone. Each step in a track is one issue, made from the **Build step** form.

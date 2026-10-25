@@ -6,7 +6,7 @@ here (infrastructure SECURITY.md). This script does the part of `cf token`
 that the platform stacks need, with plain `curl`.
 
     <master token on stdin> | mint-token mint <name> --perm '<group>' ...
-        [--bucket <name>] [--ttl 1d] --allow-ip <cidr> ...
+        [--bucket <name>] [--zone <zone id>] [--ttl 1d] --allow-ip <cidr> ...
         --env-file <path> [--fields cf,s3] [--set KEY=VALUE ...] [--dry-run]
     <master token on stdin> | mint-token revoke <name> [--env-file <path>] [--dry-run]
     <master token on stdin> | mint-token list [--prefix <name prefix>]
@@ -20,6 +20,9 @@ root-only folder, never over an existing file) and never printed. With
 --fields s3 the file also gets the token's R2 S3 keys: AWS_ACCESS_KEY_ID is
 the token id and AWS_SECRET_ACCESS_KEY is the SHA-256 of its value
 (Cloudflare R2 tokens). Output is names, ids, expiry and policies only.
+
+A zone permission (DNS Write, for example) needs --zone, and applies to the
+named zones only: this script never grants a zone permission on every zone.
 
 --dry-run makes no change: mint resolves the permission groups and prints the
 request body; revoke prints the token ids it would delete. Both still read
@@ -41,6 +44,8 @@ API = "https://api.cloudflare.com/client/v4"
 ACCOUNT_ID = "fdc03af65091401927c0557d895df743"
 ACCOUNT_SCOPE = "com.cloudflare.api.account"
 R2_BUCKET_SCOPE = "com.cloudflare.edge.r2.bucket"
+ZONE_SCOPE = "com.cloudflare.api.account.zone"
+ZONE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 CURL = "/usr/bin/curl"
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,200}$")
 ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
@@ -113,7 +118,8 @@ def parse_ttl(ttl: str, now: datetime) -> str:
 
 
 def token_body(name: str, groups: list[dict], perms: list[str], buckets: list[str],
-               allow_ips: list[str], expires_on: str | None, account: str = ACCOUNT_ID) -> dict:
+               allow_ips: list[str], expires_on: str | None, account: str = ACCOUNT_ID,
+               zones: list[str] = ()) -> dict:
     """The POST body for a new account-owned token. groups: the account's permission groups."""
     by_name = {g["name"]: g for g in groups}
     selected = []
@@ -123,7 +129,15 @@ def token_body(name: str, groups: list[dict], perms: list[str], buckets: list[st
             die(f"no permission group named {perm!r}")
         selected.append(group)
     bucket_groups = [g for g in selected if R2_BUCKET_SCOPE in g.get("scopes", [])]
-    account_groups = [g for g in selected if g not in bucket_groups]
+    zone_groups = [g for g in selected if ZONE_SCOPE in g.get("scopes", [])]
+    account_groups = [g for g in selected if g not in bucket_groups and g not in zone_groups]
+    for zone in zones:
+        if not ZONE_ID_RE.fullmatch(zone):
+            die(f"--zone takes a 32-character zone id, not {zone!r}")
+    if zones and not zone_groups:
+        die("--zone needs a zone permission")
+    if zone_groups and not zones:
+        die("a zone permission needs --zone; this script never grants it on every zone")
     if buckets and not bucket_groups:
         die("--bucket needs an R2 bucket-item permission")
     if bucket_groups and not buckets:
@@ -136,6 +150,10 @@ def token_body(name: str, groups: list[dict], perms: list[str], buckets: list[st
         policies.append({"effect": "allow",
                          "resources": {f"{R2_BUCKET_SCOPE}.{account}_default_{b}": "*" for b in buckets},
                          "permission_groups": [{"id": g["id"]} for g in bucket_groups]})
+    if zone_groups:
+        policies.append({"effect": "allow",
+                         "resources": {f"{ZONE_SCOPE}.{z}": "*" for z in zones},
+                         "permission_groups": [{"id": g["id"]} for g in zone_groups]})
     if not allow_ips:
         die("--allow-ip is required: every token works only from the gateway's egress")
     body = {"name": name, "policies": policies, "condition": {"request_ip": {"in": allow_ips}}}
@@ -198,7 +216,7 @@ def cmd_mint(api: Api, a: argparse.Namespace, now: datetime) -> None:
     check_env_target(a.env_file, must_be_root=is_root)
     groups = api.request("GET", f"accounts/{api.account}/tokens/permission_groups")["result"]
     body = token_body(a.name, groups, a.perm, a.bucket, a.allow_ip,
-                      parse_ttl(a.ttl, now) if a.ttl else None, api.account)
+                      parse_ttl(a.ttl, now) if a.ttl else None, api.account, a.zone)
     existing = [t["id"] for t in api.tokens() if t.get("name") == a.name]
     if existing:
         die(f"a token named {a.name!r} exists ({', '.join(existing)}); revoke it first")
@@ -250,6 +268,7 @@ def parser() -> argparse.ArgumentParser:
     m.add_argument("name")
     m.add_argument("--perm", action="append", required=True)
     m.add_argument("--bucket", action="append", default=[])
+    m.add_argument("--zone", action="append", default=[])
     m.add_argument("--ttl")
     m.add_argument("--allow-ip", action="append", default=[])
     m.add_argument("--env-file", required=True)

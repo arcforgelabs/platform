@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+# Diff live export vs repo policy on the gateway (canonical JSON).
+#
+# Exit codes:
+#   0  match (no Haven DRIFT)
+#   1  differ or Haven DRIFT
+#   2  usage / missing repo / missing TSV
+#   3  parse error (HuJSON/JSON) or top-level non-object policy
+#
+# Haven flags: tag destinations plus legacy wildcards (*, *:*, *:port),
+# grant ip tcp:*/udp:* (protocol-aware — udp:11434 is not reported as tcp).
+# Pure IP / host-alias acl dsts (no tag/wildcard) → canonical JSON diff only.
+# Model-port Haven flags use Haven device tags only (not pooled with
+# tag:workstation). Non-object grants → exit 3.
+set -euo pipefail
+
+EXPORT=""
+REPO=""
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+die() { echo "diff-policy: $*" >&2; exit 1; }
+usage() { sed -n '2,16p' "$0" >&2; exit 2; }
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --export) EXPORT="${2:-}"; shift 2 ;;
+    --repo) REPO="${2:-}"; shift 2 ;;
+    -h|--help) usage ;;
+    *) die "unknown arg: $1" ;;
+  esac
+done
+
+[[ -n "$EXPORT" && -d "$EXPORT" ]] || { echo "diff-policy: need --export DIR" >&2; exit 2; }
+REPO="${REPO:-$ROOT/tofu/tailscale/policy.hujson}"
+
+LIVE=""
+for cand in "$EXPORT/policy.live.json" "$EXPORT/policy.live.hujson"; do
+  [[ -f "$cand" ]] && LIVE="$cand" && break
+done
+[[ -n "$LIVE" ]] || { echo "diff-policy: missing policy.live.json/.hujson in $EXPORT" >&2; exit 2; }
+[[ -f "$EXPORT/devices.live.tsv" ]] || {
+  echo "diff-policy: missing $EXPORT/devices.live.tsv (required for Haven checks; re-run export-live)" >&2
+  exit 2
+}
+if [[ ! -f "$REPO" ]]; then
+  echo "diff-policy: repo policy missing at $REPO" >&2
+  exit 2
+fi
+
+export PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}"
+set +e
+python3 - "$LIVE" "$REPO" "$EXPORT/devices.live.tsv" <<'PY'
+import json, re, sys
+from hujson_util import (
+    load_hujson,
+    canonical,
+    ports_cover,
+    grant_covers_dst,
+    dst_matches_tags,
+)
+
+live_path, repo_path, tsv_path = sys.argv[1:4]
+
+def load_policy(path: str):
+    with open(path, encoding="utf-8") as f:
+        raw = f.read()
+    try:
+        obj = json.loads(raw)
+    except json.JSONDecodeError:
+        obj = load_hujson(raw)
+    if not isinstance(obj, dict):
+        raise ValueError(
+            f"top-level policy must be a JSON object, got {type(obj).__name__}"
+        )
+    return obj
+
+def validate_grants(policy: dict, label: str) -> None:
+    grants = policy.get("grants")
+    if grants is None:
+        return
+    if not isinstance(grants, list):
+        raise ValueError(f"{label} grants must be a list")
+    for i, g in enumerate(grants):
+        if not isinstance(g, dict):
+            raise ValueError(
+                f"{label} grants[{i}] must be object, got {type(g).__name__}"
+            )
+
+try:
+    live = load_policy(live_path)
+    repo = load_policy(repo_path)
+    validate_grants(live, "live")
+    validate_grants(repo, "repo")
+except ValueError as e:
+    print(f"diff-policy: PARSE_ERROR: {e}", file=sys.stderr)
+    sys.exit(3)
+except json.JSONDecodeError as e:
+    print(f"diff-policy: PARSE_ERROR: {e}", file=sys.stderr)
+    sys.exit(3)
+
+# Haven devices from TSV
+haven_rows = []
+for line in open(tsv_path, encoding="utf-8"):
+    if not line.strip() or line.startswith("#"):
+        continue
+    parts = line.rstrip("\n").split("\t")
+    name = parts[0] if parts else ""
+    tags = [t for t in (parts[1].split(",") if len(parts) > 1 and parts[1] else []) if t]
+    if re.search(r"haven|prod-arc-haven", name, re.I):
+        haven_rows.append((name, tags))
+
+flags = []
+if not haven_rows:
+    flags.append(
+        "HAVEN_DRIFT: no device named *haven* / prod-arc-haven in devices.live.tsv — inventory expects prod-arc-haven"
+    )
+
+EXPECTED_HAVEN_TAGS = {"tag:openclaw-gateway", "tag:customer"}
+for name, tags in haven_rows:
+    if not tags:
+        flags.append(f"HAVEN_DRIFT: {name} has no tags")
+        continue
+    tagset = set(tags)
+    repo_owners = set((repo.get("tagOwners") or {}).keys())
+    live_only = sorted(t for t in tagset if t not in repo_owners)
+    if live_only:
+        flags.append(
+            f"HAVEN_DRIFT: {name} live tags not in repo tagOwners: " + ", ".join(live_only)
+        )
+    if not (tagset & EXPECTED_HAVEN_TAGS):
+        flags.append(
+            f"HAVEN_DRIFT: {name} tags {sorted(tagset)} do not include expected Haven tags "
+            f"{sorted(EXPECTED_HAVEN_TAGS)}"
+        )
+
+haven_tags = set()
+for _, tags in haven_rows:
+    haven_tags.update(tags)
+# Haven model ports: Haven device tags only (not pooled with tag:workstation).
+haven_dst = set(haven_tags) | {"tag:openclaw-gateway"}
+# Workstation model ports: separate flag class.
+workstation_dst = {"tag:workstation"}
+
+
+def policy_has_model_port(policy, port: int, dst_tags: set) -> bool:
+    for g in policy.get("grants") or []:
+        if not grant_covers_dst(g, dst_tags):
+            continue
+        for ip in g.get("ip") or []:
+            # Protocol-aware: udp:11434 must not count as tcp:11434.
+            if ports_cover(str(ip), port, proto="tcp"):
+                return True
+    for a in policy.get("acls") or []:
+        if not isinstance(a, dict):
+            continue
+        dsts = [str(d) for d in (a.get("dst") or [])]
+        # Wildcards *, *:*, *:port cover Haven tags for flag purposes.
+        if not any(dst_matches_tags(d, dst_tags) for d in dsts):
+            continue
+        for d in dsts:
+            if ports_cover(d, port, proto="tcp"):
+                return True
+            if ":" in d and ports_cover(
+                "tcp:" + d.rsplit(":", 1)[-1], port, proto="tcp"
+            ):
+                return True
+    return False
+
+for port in (11434, 11436):
+    live_haven = policy_has_model_port(live, port, haven_dst)
+    repo_haven = policy_has_model_port(repo, port, haven_dst)
+    if live_haven and not repo_haven:
+        flags.append(
+            f"HAVEN_DRIFT: live has tcp:{port} toward Haven dst; repo does not"
+        )
+    live_ws = policy_has_model_port(live, port, workstation_dst)
+    repo_ws = policy_has_model_port(repo, port, workstation_dst)
+    if live_ws and not repo_ws:
+        flags.append(
+            f"HAVEN_DRIFT: live has tcp:{port} toward tag:workstation; repo does not"
+        )
+
+def has_2222_openclaw(policy) -> bool:
+    for g in policy.get("grants") or []:
+        if grant_covers_dst(g, {"tag:openclaw-gateway"}):
+            for ip in g.get("ip") or []:
+                if ports_cover(str(ip), 2222, proto="tcp"):
+                    return True
+    return False
+
+if has_2222_openclaw(live) and not has_2222_openclaw(repo):
+    flags.append("HAVEN_DRIFT: live grants tcp:2222 to tag:openclaw-gateway; repo does not")
+
+for f in flags:
+    print(f"diff-policy: {f}", file=sys.stderr)
+
+live_c = canonical(live)
+repo_c = canonical(repo)
+if live_c != repo_c:
+    print("diff-policy: POLICY DIFFERS (canonical JSON). Do not apply until reconcile.", file=sys.stderr)
+    import tempfile, subprocess, os
+    with tempfile.NamedTemporaryFile("w", delete=False) as a, tempfile.NamedTemporaryFile("w", delete=False) as b:
+        a.write(repo_c + "\n")
+        b.write(live_c + "\n")
+        an, bn = a.name, b.name
+    subprocess.run(["diff", "-u", an, bn], check=False)
+    os.unlink(an)
+    os.unlink(bn)
+    sys.exit(1)
+
+if flags:
+    print("diff-policy: canonical JSON matches, but Haven DRIFT remains — do not apply.", file=sys.stderr)
+    sys.exit(1)
+
+print("diff-policy: policy content matches (canonical JSON).")
+sys.exit(0)
+PY
+ec=$?
+set -e
+exit "$ec"

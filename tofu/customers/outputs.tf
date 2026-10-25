@@ -1,0 +1,22 @@
+# Ids and host names only. The Ansible inventory for the openclaw-gateway
+# role reads this list.
+output "gateways" {
+  value = {
+    for k, g in module.gateway : k => {
+      hostname        = g.hostname
+      widget_hostname = g.widget_hostname
+      host            = g.host
+      linode_id       = g.linode_id
+      tunnel_id       = g.tunnel_id
+      access_app_id   = g.access_app_id
+      access_aud      = g.access_aud
+      backup_bucket   = g.backup_bucket
+    }
+  }
+}
+
+# Never printed (see the module's host_secrets).
+output "host_secrets" {
+  sensitive = true
+  value     = { for k, g in module.gateway : k => g.host_secrets }
+}
