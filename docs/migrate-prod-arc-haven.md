@@ -193,8 +193,13 @@ item**. Stock latest Yak-checked is **2026.10.7**; do not assume 10.4 matches
 
 prod-forge-gateway is **not** behind a Cloudflare tunnel. It serves
 `gateway` / `api` / `console` / `llm` / `docs` / `agents`.arcforge.au
-**directly** via **Caddy** at **172.105.161.15**. Its edge rules therefore
-differ from Haven (**proposal pending Samuel**):
+**directly** via **Caddy** at **172.105.161.15**. **`gateway.arcforge.au`
+stays** — only its **NetBird routes** come out. It also serves
+**`/webhooks/stripe`** and the **onboarding** routes (companion activate,
+Tailscale enrol, SSH-key). Public edge listeners are **tcp 80 / tcp 443 /
+udp 443** (HTTP/3).
+
+Its edge rules therefore differ from Haven (**proposal pending Samuel**):
 
 - Keep **tcp 80**, **tcp 443**, and **udp 443** (HTTP/3 in use)
 - Keep **41641/udp**
@@ -209,10 +214,26 @@ differ from Haven (**proposal pending Samuel**):
 
 **Mesh (Samuel decided 25 Oct):** **Tailscale is the only mesh.** **NetBird
 is legacy and is being removed.** Do **not** model any NetBird ports or
-routes in the target state. NetBird services still published through
-**gateway.arcforge.au** are **stale infrastructure that Yak is removing
-live under its own short plan** — out of scope for this runbook's apply
-path; do not wait on them for Haven cutover or for scoping **51820**.
+routes in the target state. Stale NetBird services still published through
+**gateway.arcforge.au** are infrastructure **Yak is removing live under its
+own short plan** — out of scope for this runbook's apply path. On removal:
+**management and setup keys get revoked at source**, and the **14-day
+volume backup is treated as holding secrets**. Do not wait on NetBird
+cleanup for Haven cutover or for scoping **51820**.
+
+**Auth posture on `gateway.arcforge.au` (next to public 80/443 listeners)**
+
+Each onboarding route needs its **own auth or Access** in front of it —
+**never open by default**. `/webhooks/stripe` follows the standing webhook
+rule.
+
+| Path | What serves it | Auth expected | Current state | How to verify |
+|---|---|---|---|---|
+| `/webhooks/stripe` | Gateway app / Caddy on **gateway.arcforge.au** (public 443) | Standing webhook rule: **Stripe signature verification** enforced, **replay window**, signing secret in the credential register | **unknown, verify** | Read-only: confirm Caddy/app route and code path; confirm signature + replay checks exist; confirm secret **id** in register (no value); review reject logs for unsigned if present |
+| Companion activate (onboarding) | Gateway onboarding on **gateway.arcforge.au** | **Own auth or Access** in front — never open by default | **unknown, verify** | Read-only: resolve exact path from live Caddy/config; unauthenticated GET/POST must not succeed without Access or app auth |
+| Tailscale enrol (onboarding) | Gateway onboarding on **gateway.arcforge.au** | **Own auth or Access** in front — never open by default | **unknown, verify** | Read-only: resolve exact path; confirm Access policy or equivalent gate; unauthenticated access fails |
+| SSH-key (onboarding) | Gateway onboarding on **gateway.arcforge.au** | **Own auth or Access** in front — never open by default | **unknown, verify** | Read-only: resolve exact path; confirm Access or app auth; unauthenticated access fails |
+| Former NetBird routes on **gateway.arcforge.au** | Were published on this host — **coming out** | N/A (removed) | Stale; Yak removing live | Confirm routes gone after Yak's plan; keys revoked at source |
 
 Wire this into Gate §3 evidence for the gateway host.
 
@@ -889,44 +910,55 @@ Do not invent answers; resolve with a read or Samuel.
 10. Samuel approval of the Ark **firewall-rules-platform** proposals
     (Haven default-deny; gateway tcp/udp 443 + 41641, remove 2222,
     nftables; **51820/udp from known `wg-customers` peers**).
-11. Timing of Yak's live removal of stale NetBird services on
-    **gateway.arcforge.au** (Samuel decided NetBird is legacy — **not** a
-    mesh choice; Tailscale only).
+11. Timing of Yak's live removal of stale NetBird routes on
+    **gateway.arcforge.au** (host stays): revoke **management and setup
+    keys at source**; treat the **14-day volume backup as holding secrets**.
+    Tailscale-only mesh (Samuel 25 Oct).
+12. Read-only check: **`/webhooks/stripe`** on **gateway.arcforge.au** —
+    Stripe signature + replay window enforced; signing secret in register
+    (current state **unknown, verify**).
+13. Read-only check: companion **activate** onboarding path — auth or Access
+    in front, never open (current state **unknown, verify**).
+14. Read-only check: **Tailscale enrol** onboarding path — auth or Access in
+    front, never open (current state **unknown, verify**).
+15. Read-only check: **SSH-key** onboarding path — auth or Access in front,
+    never open (current state **unknown, verify**). Exact path strings from
+    live Caddy/config.
 
 ### Still open from earlier inventory / design
 
-12. Cloudflare live Access/tunnel/DNS detail beyond confirmed **team**
+16. Cloudflare live Access/tunnel/DNS detail beyond confirmed **team**
     security-key — inventory could not read CF API (token gap as of 24 Oct
     notes). Re-confirm policy ids at cutover; widgets / field.embark per #5–6.
-13. Live Tailscale ACL and device list — not re-read; drift vs repo is asserted
+17. Live Tailscale ACL and device list — not re-read; drift vs repo is asserted
     from network notes. **Tailscale is the only mesh** (Samuel 25 Oct).
-14. Cloud Firewall rule bodies for **other** hosts — Linode token cannot read
+18. Cloud Firewall rule bodies for **other** hosts — Linode token cannot read
     firewall rules. Haven **11170949**: world 80/443 **stale** (no public web
     port); 2222→14.1.95.135; misleading `100.64.0.0/10` SSH.
-15. Linode DNS and **alert definitions** — token cannot read.
-16. Restore-drill status for Haven (and peers) **since 17 Oct** Litestream
+19. Linode DNS and **alert definitions** — token cannot read.
+20. Restore-drill status for Haven (and peers) **since 17 Oct** Litestream
     removal.
-17. Exact on-host process list / OpenClaw version verify (inventory was not
+21. Exact on-host process list / OpenClaw version verify (inventory was not
     SSH-verified on 24 Oct; listeners re-checked Yak 25 Oct).
-18. How widgets and LiteLLM are supervised on Haven (unit names, ports).
-19. Whether workstation-01 local-model grant must remain during/after cutover.
-20. Exact `openclaw-node` pair/repoint procedure on Samuel's workstation
+22. How widgets and LiteLLM are supervised on Haven (unit names, ports).
+23. Whether workstation-01 local-model grant must remain during/after cutover.
+24. Exact `openclaw-node` pair/repoint procedure on Samuel's workstation
     (commands stay on the workstation; document outcome only).
-21. Whether R2 bucket for Haven backups already matches platform naming.
-22. infrastructure#317 full text / acceptance criteria — **unknown** if the
+25. Whether R2 bucket for Haven backups already matches platform naming.
+26. infrastructure#317 full text / acceptance criteria — **unknown** if the
     infrastructure repo is not readable; requirement for a real agent turn
     remains.
-23. Ark's Wazuh / Alloy enrolment design for customer/internal Gateways
+27. Ark's Wazuh / Alloy enrolment design for customer/internal Gateways
     (placeholder until it lands); per-tenant Wazuh/Loki blocked by
     Customer-use gate **(d)**.
-24. Paper age recipient / per-customer state passphrase readiness on gateway
+28. Paper age recipient / per-customer state passphrase readiness on gateway
     under the interim secrets decision.
-25. Whether customer R2 state bucket(s) and gateway env files already exist.
-26. prod-golden long-term: import vs delete after goldtest / T-1 proof
+29. Whether customer R2 state bucket(s) and gateway env files already exist.
+30. prod-golden long-term: import vs delete after goldtest / T-1 proof
     (#117 gate).
-27. When Customer-use gates **(b)–(d)** close relative to first customer
+31. When Customer-use gates **(b)–(d)** close relative to first customer
     migration (**(a)** interim shape is decided; implementation still open).
-28. Whether Haven `*.arcforge.au` domain wiring lands in the Access-policy
+32. Whether Haven `*.arcforge.au` domain wiring lands in the Access-policy
     follow-up PR or a separate small change.
 
 ---
@@ -937,7 +969,8 @@ Do not invent answers; resolve with a read or Samuel.
 |---|---|
 | 1 | **Gate §3** go/no-go: harden gateway + monitoring; gateway keeps tcp/udp 443 + 41641, remove 2222, Caddy 8443 tailnet-only; **51820/udp from known `wg-customers` peers** |
 | 2 | **Approve or reject** Ark firewall proposals: Haven default-deny / optional 41641; Docker = edge+bind not host nftables; hard-fail bind/publish checks |
-| 3 | Whether **field.embarkearthworks.au** is Access or deliberately public (with widgets). **Decided:** Tailscale-only mesh; NetBird legacy (Yak removes live). |
+| 3 | Whether **field.embarkearthworks.au** is Access or deliberately public (with widgets). **Decided:** Tailscale-only mesh; NetBird legacy (Yak removes live — revoke mgmt/setup keys at source; 14-day volume backup holds secrets). |
+| 3a | Confirm gateway.arcforge.au path auth (**unknown, verify**): `/webhooks/stripe`, companion activate, Tailscale enrol, SSH-key — never open by default |
 | 4 | Read-only sudo on gateway: host firewall rules **and** `wg show` for **`wg-customers`** peer list (scopes **51820/udp**) |
 | 4a | Haven cutover: **preserve** or **deliberately replace** `wg-customers` / `10.248.0.0/24` link |
 | 5 | Pass **goldtest edge-firewall** + **LISH recovery** drills; use **prod-golden** (fw 212351051) as T-1 / zero-inbound proof bed |
