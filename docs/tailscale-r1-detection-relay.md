@@ -134,6 +134,26 @@ write on the relay account).
 **Recommendation (Rig + Ark):** **(i) separate-account Nanode**. Samuel decides;
 **provision nothing** from this PR.
 
+### R1 Loki / heartbeat isolation (Ark item 9) — decision pending Samuel
+
+**Problem.** A shared Loki `logs:write` token (e.g. gateway `drift-job-heartbeat`) can forge R1 heartbeats: Loki labels are not authenticated. Alert-rule folder RBAC cannot protect contact points. Access-policy LBAC applies to read scopes only, not write.
+
+**Requirement.** Relay signals (audit alerts, per-poll mint canary, relay/stream liveness) go to a Loki tenant whose write token is held only by the relay (and the workstation for receipts). No gateway or prod-monitoring token may write that tenant or edit those Grafana alert rules / contact points.
+
+**Options (research only; no provision in this PR).**
+
+| Option | Isolates write? | Isolates rules + contact points? | Incremental cost (cited) |
+| --- | --- | --- | --- |
+| **A. Separate Grafana Cloud stack (recommended)** | Yes (separate Loki) | Yes (separate Grafana Alerting) | Stack create **$0**; usage shares org allotment (50 GB logs included). Free plan = 1 stack; Pro = up to 3. If Free→Pro needed: from **$19/mo**. Logs overage from **$0.050/GB** process, **$0.400/GB** write ([pricing](https://grafana.com/pricing/), [stacks](https://grafana.com/docs/grafana-cloud/platform/security-and-account-management/account-management/cloud-stacks/create-update-stacks/), [stack plans](https://grafana.com/docs/grafana-cloud/platform/pricing-and-usage/stack-plans/)). |
+| B. Same stack, separate write token + folder RBAC | **No** (same tenant; labels forgeable) | Rules partly; **not** contact points | **$0** — insufficient alone |
+| C. Separate contact points only | No | Partial (RBAC) | **$0** — necessary inside A, not enough alone |
+| D. Separate Cloud org | Yes | Yes | Second Free org **$0**, or Pro from **$19/mo**; dual billing |
+| E. Non-Grafana sink | If creds never on gateway | Vendor-dependent | Not Grafana-priced |
+
+**Recommendation.** Option A when a second stack fits the current plan at **$0** incremental (already Pro with a free slot). If the only way is paid upgrade, **do not spend** until Samuel explicitly accepts cost (Ark). Full write-up: `docs/r1-heartbeat-isolation-options.md` (from Relay Loki Isolation research).
+
+**Also (Ark c).** Keep per-poll OAuth mint as canary on the relay pull path into the isolated stack; verify `Create OAuth access token` streams on first real run. Distinguishing dead Vector vs cut stream needs item-8 liveness plus optional Tailscale stream status API (`log_streaming:read`) if granted.
+
 ## 6. Hold gate
 
 #135 / #136 stay **blocked** until R1 live enablement is agreed.
