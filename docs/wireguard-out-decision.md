@@ -15,9 +15,11 @@ needs a deliberate Tailscale path before any peer removal (see runbook).
 
 **Related (sibling, monitoring):** `arcforgelabs/infrastructure`
 `configs/prometheus/` — customer liveness on the tailnet + retirement of
-gateway federation / `:19090`. **Related: infrastructure#TBD** (fill PR or
-issue number when the sibling opens). This platform PR does **not** wait on
-that merge; the runbook stays consistent with that target.
+gateway federation / `:19090`. **Related:
+[infrastructure#433](https://github.com/arcforgelabs/infrastructure/pull/433)**
+(`configs/prometheus/` customer liveness + federation retirement). This
+platform PR does **not** wait on that merge; the runbook stays consistent
+with that target.
 
 **Out of scope here:** `docs/architecture/maps/` and PR [#131](https://github.com/arcforgelabs/platform/pull/131).
 

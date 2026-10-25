@@ -8,11 +8,12 @@ a **Deploy record**. Names and ids only — no secrets.
 (Samuel 25 Oct: Tailscale-only mesh; WireGuard out of the target).
 
 **Related:** platform [#24](https://github.com/arcforgelabs/platform/issues/24).
-**Related: infrastructure#TBD** — sibling PR on
-`arcforgelabs/infrastructure` `configs/prometheus/` (customer liveness on
-tailnet + federation / `:19090` retirement). Fill the number when it exists.
-Do not block host cutovers on that merge if liveness/scrape proofs can still
-be shown; stay consistent with its target.
+**Related:
+[infrastructure#433](https://github.com/arcforgelabs/infrastructure/pull/433)**
+— sibling PR on `arcforgelabs/infrastructure` `configs/prometheus/`
+(customer liveness on tailnet + federation / `:19090` retirement). Do not
+block host cutovers on that merge if liveness/scrape proofs can still be
+shown; stay consistent with its target.
 
 **Hard rules**
 
