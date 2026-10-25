@@ -309,6 +309,10 @@ Do **not** merge write path until R1 is live. **Ark §8 item 7:** rebase #100 an
 
 **infrastructure delete PR after cutover:** Rig recommends **Yak** opens it (Yak owns that repo). Samuel still confirms.
 
+### Open item (Rig) — export hostname
+
+Confirm with `hostname -f` on prod-forge-gateway what the live name is (plan runners have appeared as `prod-forge-gateway-03e1033e`). Export scripts match a documented pattern only after Samuel confirms; see #137.
+
 ---
 
 ## 9. Evidence basis for this note
@@ -329,7 +333,7 @@ Do **not** merge write path until R1 is live. **Ark §8 item 7:** rebase #100 an
 | GitHub signed commits = any verified key | [Commit signature verification](https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification) |
 | Live ≠ repo / Haven risk | Project inventory (25 Oct) §4.7; platform #100 policy copy; Samuel Tailscale-only preference |
 | infrastructure paths | platform #100 README / `main.tf` comments (infrastructure repo not visible to the authoring agent token) |
-| Ark verdict R1–R4 + §8 | Ark review of platform #134 (25 Oct); Samuel follow-up review of #134/#137 (25 Oct) |
+| Ark verdict R1–R4 + §8 | Ark review of platform #134 (25 Oct); Rig review of #134/#137 (25 Oct) |
 | `logstream@tailscale` + GitOps | [Log streaming — private endpoints](https://tailscale.com/docs/features/logging/log-streaming#private-endpoints) |
 | Support changes not in audit logs | [Audit logging — Limitations](https://tailscale.com/docs/features/logging/audit-logging) |
 | Human revoke of client/tokens | [Trust credentials — Revoke](https://tailscale.com/docs/reference/trust-credentials); [Key management](https://tailscale.com/docs/reference/key-secret-management); [#14421](https://github.com/tailscale/tailscale/issues/14421) |
