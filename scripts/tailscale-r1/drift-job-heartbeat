@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Gateway drift-job heartbeat for R1 (second line behind audit-stream match).
+#
+# Intended timer on prod-forge-gateway (drift user), after drift-check:
+#   drift-job-heartbeat --stamp /var/lib/arcforge/tailscale-drift.heartbeat
+#
+# Grafana alert (operator wires): fire when the stamp mtime / Loki series
+# `job=arcforge_tailscale_drift_heartbeat` is older than 2× the timer period.
+# Alert contact: Samuel (same as R1 unmatched-change).
+#
+# Optional Loki push (same write-only pattern as receipts is NOT used here —
+# heartbeat may use the monitoring scrape of the stamp file, or a separate
+# write-only token if Samuel chooses). This script only writes the stamp.
+set -euo pipefail
+
+STAMP=""
+
+die() { echo "drift-job-heartbeat: $*" >&2; exit 1; }
+usage() { sed -n '2,14p' "$0" >&2; exit 2; }
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --stamp) STAMP="${2:-}"; shift 2 ;;
+    -h|--help) usage ;;
+    *) die "unknown arg: $1" ;;
+  esac
+done
+
+[[ -n "$STAMP" ]] || die "need --stamp PATH"
+mkdir -p "$(dirname "$STAMP")"
+ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+host_now="$(hostname -f 2>/dev/null || hostname)"
+{
+  echo "ts=${ts}"
+  echo "host=${host_now}"
+  echo "job=tailscale-drift-check"
+  echo "schema=arcforge.tailscale.drift_heartbeat/v1"
+} >"$STAMP"
+chmod 644 "$STAMP"
+echo "drift-job-heartbeat: wrote $STAMP"

@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
-# After apply: compare live policy to the receipt's commit (not "whatever is on main now").
-# Stub: requires export dir + receipt; calls diff-policy when available.
+# After apply: compare live export to the policy at the receipt's commit.
+# Runs real scripts/tailscale/diff-policy (requires #137 on the stack).
+# Fails when policies differ or Haven drift remains.
 set -euo pipefail
 
 RECEIPT=""
 EXPORT=""
-REPO=""
+POLICY=""
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DIFF_POLICY="${SCRIPT_DIR}/../tailscale/diff-policy"
 
 die() { echo "post-apply-drift-check: $*" >&2; exit 1; }
-usage() { sed -n '2,8p' "$0" >&2; exit 2; }
+usage() { sed -n '2,10p' "$0" >&2; exit 2; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --receipt) RECEIPT="${2:-}"; shift 2 ;;
     --export) EXPORT="${2:-}"; shift 2 ;;
-    --repo) REPO="${2:-}"; shift 2 ;;
+    --policy-at-commit) POLICY="${2:-}"; shift 2 ;;
     -h|--help) usage ;;
     *) die "unknown arg: $1" ;;
   esac
@@ -22,8 +25,19 @@ done
 
 [[ -f "$RECEIPT" ]] || die "need --receipt FILE"
 [[ -d "$EXPORT" ]] || die "need --export DIR (from export-live)"
+[[ -f "$POLICY" ]] || die "need --policy-at-commit FILE (policy at receipt.commit)"
+[[ -x "$DIFF_POLICY" || -f "$DIFF_POLICY" ]] || die "missing $DIFF_POLICY (stack #137)"
+
 commit="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "$RECEIPT")"
 [[ -n "$commit" ]] || die "receipt missing commit"
-REPO="${REPO:-tofu/tailscale/policy.hujson}"
-echo "post-apply-drift-check: receipt commit=${commit} — checkout that tree before diff (operator step)"
-echo "post-apply-drift-check: stub OK (wire to scripts/tailscale/diff-policy after #137 lands)"
+echo "post-apply-drift-check: receipt commit=${commit}; diffing live vs ${POLICY}" >&2
+
+set +e
+"$DIFF_POLICY" --export "$EXPORT" --repo "$POLICY"
+ec=$?
+set -e
+if [[ "$ec" -ne 0 ]]; then
+  echo "post-apply-drift-check: FAIL diff-policy exit ${ec}" >&2
+  exit "$ec"
+fi
+echo "post-apply-drift-check: OK (diff-policy exit 0)"

@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
-# Push an apply receipt to Grafana Cloud logs (workstation only).
-# Write-only token via file/fd — never on argv. Never run on the gateway.
+# Push an apply receipt to Grafana Cloud Loki (workstation only).
+#
+# Write-only token: Grafana Cloud Access Policy with scopes limited to
+# logs:write (no logs:read, no logs:delete). Stored as KEY=VALUE file:
+#   GRAFANA_LOKI_USER=<instanceId>
+#   GRAFANA_LOKI_TOKEN=<token>
+# Parsed in Python (never sourced/eval'd); never on argv.
 #
 #   ARCFORGE_R1_RECEIPT_PUSH_OK=1 \
 #     push-receipt-grafana --receipt ./receipt.json \
-#       --token-file /path/to/grafana-write-only.env
+#       --token-file ~/.config/arcforge/grafana-loki-write.env \
+#       --endpoint https://logs-prod-xxx.grafana.net/loki/api/v1/push
 #
-# Stub: validates inputs and prints what would be pushed. No live HTTP unless
-# ARCFORGE_R1_RECEIPT_LIVE=1 (operator-only; not for cloud agents).
+# Live POST when ARCFORGE_R1_RECEIPT_LIVE=1; otherwise dry-run prints intent.
 set -euo pipefail
 
 RECEIPT=""
@@ -15,7 +20,7 @@ TOKEN_FILE=""
 ENDPOINT="${ARCFORGE_R1_LOKI_PUSH_URL:-}"
 
 die() { echo "push-receipt-grafana: $*" >&2; exit 1; }
-usage() { sed -n '2,14p' "$0" >&2; exit 2; }
+usage() { sed -n '2,18p' "$0" >&2; exit 2; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -35,17 +40,17 @@ done
 
 host_now="$(hostname -f 2>/dev/null || hostname)"
 case "$host_now" in
-  prod-forge-gateway|prod-forge-gateway.*)
-    die "refuse to push receipts from the gateway; workstation only"
+  prod-forge-gateway|prod-forge-gateway.*|prod-forge-gateway-*)
+    die "refuse to push receipts from gateway host '${host_now}'; workstation only"
     ;;
 esac
 
-# Parse token file in Python (no source/eval); dry-run unless LIVE=1.
-python3 - "$RECEIPT" "$TOKEN_FILE" "$ENDPOINT" <<'PY'
-import json, os, sys, urllib.parse, urllib.request
+LIVE="${ARCFORGE_R1_RECEIPT_LIVE:-0}"
+python3 - "$RECEIPT" "$TOKEN_FILE" "$ENDPOINT" "$LIVE" <<'PY'
+import base64, json, os, sys, time, urllib.error, urllib.request
 
-receipt_path, token_path, endpoint = sys.argv[1:4]
-allowed = {"GRAFANA_LOKI_USER", "GRAFANA_LOKI_TOKEN", "GRAFANA_CLOUD_TOKEN"}
+receipt_path, token_path, endpoint, live = sys.argv[1:5]
+allowed = {"GRAFANA_LOKI_USER", "GRAFANA_LOKI_TOKEN"}
 vals = {}
 for raw in open(token_path, encoding="utf-8"):
     line = raw.strip()
@@ -55,19 +60,76 @@ for raw in open(token_path, encoding="utf-8"):
     k, v = k.strip(), v.strip().strip("\"'")
     if k in allowed:
         vals[k] = v
-if not vals.get("GRAFANA_LOKI_TOKEN") and not vals.get("GRAFANA_CLOUD_TOKEN"):
-    print("push-receipt-grafana: token file missing GRAFANA_LOKI_TOKEN", file=sys.stderr)
+user, token = vals.get("GRAFANA_LOKI_USER"), vals.get("GRAFANA_LOKI_TOKEN")
+if not user or not token:
+    print(
+        "push-receipt-grafana: token file must set GRAFANA_LOKI_USER and "
+        "GRAFANA_LOKI_TOKEN (Access Policy: logs:write only)",
+        file=sys.stderr,
+    )
     raise SystemExit(1)
+
 receipt = json.load(open(receipt_path, encoding="utf-8"))
+# Refuse stub-only "signature_present" as the sole auth story — still pushable,
+# but warn.
+if receipt.get("signature_present") and "signature" not in receipt:
+    print(
+        "push-receipt-grafana: WARNING receipt has signature_present stub; "
+        "prefer detached ssh signature verified before push",
+        file=sys.stderr,
+    )
+
+line = json.dumps(
+    {
+        "schema": receipt.get("schema", "arcforge.tailscale.apply_receipt/v1"),
+        "plan_sha256": receipt.get("plan_sha256"),
+        "commit": receipt.get("commit"),
+        "policy_sha256": receipt.get("policy_sha256"),
+        "target": receipt.get("target"),
+        "operator": receipt.get("operator"),
+    },
+    separators=(",", ":"),
+)
+ns = int(time.time() * 1e9)
+body = {
+    "streams": [
+        {
+            "stream": {
+                "job": "arcforge_tailscale_apply_receipt",
+                "schema": str(receipt.get("schema", "v1")),
+            },
+            "values": [[str(ns), line]],
+        }
+    ]
+}
+payload = json.dumps(body).encode()
+auth = base64.b64encode(f"{user}:{token}".encode()).decode()
 print(
-    f"push-receipt-grafana: would POST receipt schema="
-    f"{receipt.get('schema')} plan_sha256={receipt.get('plan_sha256')} "
-    f"to {endpoint} (write-only)",
+    f"push-receipt-grafana: POST {endpoint} "
+    f"plan_sha256={receipt.get('plan_sha256')} "
+    f"(write-only basic auth; token not logged)",
     file=sys.stderr,
 )
-if os.environ.get("ARCFORGE_R1_RECEIPT_LIVE") != "1":
-    print("push-receipt-grafana: dry-run only (set ARCFORGE_R1_RECEIPT_LIVE=1 to send)")
+if live != "1":
+    print("push-receipt-grafana: dry-run OK (set ARCFORGE_R1_RECEIPT_LIVE=1 to send)")
     raise SystemExit(0)
-print("push-receipt-grafana: LIVE push not implemented in this stub PR", file=sys.stderr)
-raise SystemExit(2)
+
+req = urllib.request.Request(
+    endpoint,
+    data=payload,
+    method="POST",
+    headers={
+        "Content-Type": "application/json",
+        "Authorization": f"Basic {auth}",
+    },
+)
+try:
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        print(f"push-receipt-grafana: live HTTP {resp.status}")
+except urllib.error.HTTPError as e:
+    print(f"push-receipt-grafana: LIVE FAIL HTTP {e.code}", file=sys.stderr)
+    raise SystemExit(1)
+except urllib.error.URLError as e:
+    print(f"push-receipt-grafana: LIVE FAIL {e.reason}", file=sys.stderr)
+    raise SystemExit(1)
 PY

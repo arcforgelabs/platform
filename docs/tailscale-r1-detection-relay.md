@@ -1,70 +1,55 @@
 # R1 — Tailscale config-audit detection & relay
 
-Docs + code stubs only. **No live plan/apply, no enabling the stream, no
-Grafana writes from this PR.** Stacks on the design (#134). Must land before
-write-path PRs (#135 / #136) leave hold.
+Docs + offline/code on this PR. **No live stream enablement, no provisioning.**
+Must exist before write-path PRs (#135 / #136) leave hold.
 
-Relay node name (this PR): **`prod-arc-ts-audit-relay`**
+Relay hostname (if a box is chosen): **`prod-arc-ts-audit-relay`**  
+Relay tag: **`tag:ts-audit-relay`**  
+Gateway tag (from repo policy): **`tag:gateway`**
 
-## 1. Match rule — one receipt ↔ one audit event
+## Status vs Ark’s three (honest)
 
-Matching is **not** a time window.
+| Requirement | Status on this PR |
+|---|---|
+| One receipt ↔ one audit event (hash of event `new` vs policy at receipt commit); extras anytime → alert | **Implemented** offline: `match-receipt-to-audit.py`, `scan-unmatched-audit.py` (default-deny allow-list) |
+| Workstation → Grafana Cloud write-only, never via gateway | **Implemented** dry-run + live POST path: `push-receipt-grafana` (refuses `prod-forge-gateway` and `prod-forge-gateway-*`) |
+| Relay heartbeat + policy deny + name the node | **Policy test implemented** (`test-relay-policy.py`, fails without `--policy`). **Heartbeat stamp script** for gateway drift job. **Relay box not provisioned** — options below; Samuel’s call |
 
-| Field | Source | Rule |
-|---|---|---|
-| Plan hash | Workstation apply **receipt** (`plan_sha256=…`) | Must equal the policy-update audit event’s plan/content hash |
-| Commit | Receipt (`commit=…`) | Post-apply drift compares **live policy** to this commit’s `tofu/tailscale` |
-| Token hour | Receipt (`token_minted_at` … `token_expires_at`) | Any **extra** policy, DNS, or settings audit event in that hour → **alert** |
+First-real-run “Create OAuth access token” visibility remains an **operator checklist** (`first-real-run-checklist.md`) — not claimed done.
 
-Scripts (stubs in this PR):
+## 1. Match rule
 
-- `scripts/tailscale-r1/receipt-schema.md` — receipt fields
-- `scripts/tailscale-r1/match-receipt-to-audit.py` — offline matcher (fixture-driven)
-- `scripts/tailscale-r1/post-apply-drift-check` — compare live export to receipt commit
+Tailscale configuration audit events use `action`, `eventTime`, `target`, `old`/`new` ([docs](https://tailscale.com/docs/features/logging/audit-logging)). **No plan hash on the event.**
 
-## 2. Workstation → Grafana Cloud (never via gateway)
+- Hash canonical JSON of the event’s **`new`** policy.
+- Compare to policy file at **`receipt.commit`** (`--policy-at-commit`).
+- Receipt SSH signature verified with `ssh-keygen -Y verify` (not `signature_present: true`).
+- `scan-unmatched-audit.py`: **every** other change at any time alerts unless on an explicit allow-list (default empty = deny). Covers OAuth token create, node tags, Tailnet Lock, logstream endpoint create/delete, DNS/settings, etc.
 
-Samuel’s workstation pushes the receipt **directly** to Grafana Cloud Loki (or
-the chosen logs ingest) with a **write-only** logs token (no read, no delete).
-The gateway must never see that token or proxy the receipt.
+## 2. Workstation receipt push
 
-Stub: `scripts/tailscale-r1/push-receipt-grafana` (honour-flagged; refuses unless
-`ARCFORGE_R1_RECEIPT_PUSH_OK=1`; token via fd/file, never argv).
+`push-receipt-grafana`: Loki push API, Basic auth from `GRAFANA_LOKI_USER` + `GRAFANA_LOKI_TOKEN` file. Token must be a Grafana Cloud Access Policy with **`logs:write` only** (no read/delete). Dry-run by default; `ARCFORGE_R1_RECEIPT_LIVE=1` sends. Refuses gateway hostnames including CI-style `prod-forge-gateway-*`.
 
-## 3. Relay heartbeat + policy test
+## 3. Post-apply drift
 
-Node: **`prod-arc-ts-audit-relay`** (separate from `prod-forge-gateway`).
+`post-apply-drift-check` runs **`scripts/tailscale/diff-policy`** against `--export` and `--policy-at-commit`. Non-zero diff-policy exit → fail (not a stub print).
 
-- Vector (or HEC-compatible) receives Tailscale config-audit stream → Grafana.
-- Relay emits its own **heartbeat** into Grafana Cloud.
-- Alert to **Samuel** when the heartbeat stops.
-- Policy test (this PR): gateway tag is **denied** the relay’s SSH and admin
-  ports. Stub: `scripts/tailscale-r1/test-relay-policy.py`.
+## 4. Gateway drift-job heartbeat
 
-`logstream@tailscale` → relay private endpoint grant lands in the reconcile
-policy PR (not this PR’s live enablement).
+`drift-job-heartbeat` writes a stamp file after the gateway drift timer. Grafana alert when stamp/series goes stale → Samuel. This is R1’s second line (design §4).
 
-## 4. First-real-run verification
+## 5. Relay placement — options (do not provision)
 
-When the stream is first enabled (operator run, not this PR):
+Tailscale has **no native Grafana Cloud / Loki destination**. First-party destinations are axiom, cribl, datadog, elastic, panther, splunk, s3, gcs ([log streaming](https://tailscale.com/docs/features/logging/log-streaming); [terraform destination_type](https://registry.terraform.io/providers/tailscale/tailscale/latest/docs/resources/logstream_configuration)). Grafana Loki requires **Vector** (or similar) with Splunk HEC source → Loki sink — still a collector somewhere ([Vector path in Tailscale docs](https://tailscale.com/docs/features/logging/log-streaming)).
 
-1. Mint a read or write OAuth access token under controlled conditions.
-2. Confirm the audit stream contains **“Create OAuth access token”** (or the
-   current Tailscale wording for that event).
-3. If it does **not** appear → record a **gap** in tracking / the runbook and
-   do not treat R1 as complete for token-mint visibility.
+| Option | What | Approx cost | Off-gateway? | Unreachable from gateway? | Notes |
+|---|---|---|---|---|---|
+| **A. Existing `tag:monitoring` node** (e.g. prod-monitoring) | Run Vector HEC (8088) + API (8686) there | **$0 incremental** (box already paid) | Yes (not prod-forge-gateway) | Enforce with policy test (deny `tag:gateway` → relay ports) | **Recommend** if capacity/CPU OK; reuse monitoring identity carefully |
+| **B. New Linode Nanode 1 GB** as `prod-arc-ts-audit-relay` | Dedicated Vector relay | **~$5 USD/mo** ([Linode shared CPU](https://www.linode.com/pricing/)) | Yes | Same policy deny | Clean blast radius; Samuel pays another VM |
+| **C. No box of ours** | Native Tailscale→Grafana Cloud | **N/A — does not exist** | — | — | Cite: Grafana Cloud not in Tailscale destination_type list; docs say use Vector for Loki |
 
-Stub checklist: `scripts/tailscale-r1/first-real-run-checklist.md`.
-
-## 5. Out of scope here
-
-- Enabling Tailscale log streaming in the admin console
-- Creating Grafana contact points / alert rules in the live stack
-- Merging #135 / #136
-- Any cloud-agent live API call
+**Recommendation:** **Option A** (Vector on existing monitoring node, tagged `tag:ts-audit-relay` or host alias `prod-arc-ts-audit-relay`) unless Samuel prefers isolation → **B**. Do **not** put Vector on `prod-forge-gateway`. Do **not** provision from this PR.
 
 ## 6. Hold gate
 
-#135 / #136 stay **`blocked` / do-not-merge** until this R1 build is reviewed
-and the live enablement path is agreed. Reviews of this PR are **Rig** /
-**Ark** unless Samuel writes them.
+#135 / #136 stay **blocked** until R1 live enablement is agreed after this code review.
