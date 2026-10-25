@@ -99,3 +99,34 @@ groups:
         labels:
           severity: critical
           surface: tailscale-r1
+      - uid: arcforge_r1_poll_state_corrupt
+        title: Tailscale audit-poll state file corrupt
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: { from: 1800, to: 0 }
+            datasourceUid: REPLACE_LOKI_UID
+            model:
+              expr: 'count_over_time({job="arcforge_tailscale_poll_state_corrupt"} |= "ALERT" [30m])'
+              refId: A
+              queryType: instant
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [B] }
+                  reducer: { type: last, params: [] }
+                  type: query
+              refId: B
+        noDataState: OK
+        execErrState: Alerting
+        for: 0s
+        annotations:
+          summary: run-audit-poll found a corrupt last-polled state file (overlapping default window).
+        labels:
+          severity: critical
+          surface: tailscale-r1

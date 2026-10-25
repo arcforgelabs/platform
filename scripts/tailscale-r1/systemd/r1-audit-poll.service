@@ -10,20 +10,24 @@ User=arcforge-r1
 Group=arcforge-r1
 Environment=ARCFORGE_R1_HEARTBEAT_PUSH_OK=1
 # Set ARCFORGE_R1_HEARTBEAT_LIVE=1 only after Grafana token is in place.
-# Produce/refresh stream dump before poll (Vector journal → JSON dump).
-# If Vector writes stream-events.json directly, this still refreshes from journal.
-ExecStartPre=/usr/local/lib/arcforge/tailscale-r1/collect-stream-dump \
+# Produce/refresh stream dump before poll. Leading '-' makes ExecStartPre
+# non-fatal so a missing Vector journal still runs the poll and lets
+# stream_dump_missing fire from run-audit-poll.
+# ONE dump filename throughout: stream-events.json (Vector sink + unit + poll).
+ExecStartPre=-/usr/local/lib/arcforge/tailscale-r1/collect-stream-dump \
   --out /var/lib/arcforge/r1/stream-events.json \
   --from-vector-journal /var/log/vector/tailscale-audit.jsonl
-# Receipts land here from the workstation apply path (scp/sync) — not a fixed
-# single --verified-receipt in the unit. Without receipts, every legitimate
-# ACL apply alerts on the pull path (by design until receipts are synced).
+# Receipts land here from the workstation apply path (scp/sync).
+# Trust anchor is a separate root-owned allowed_signers — never inside
+# the synced receipts dir (a writer there must not mint forge keys).
+# Without receipts, every legitimate ACL apply alerts on the pull path.
 ExecStart=/usr/local/lib/arcforge/tailscale-r1/run-audit-poll \
   --creds /etc/arcforge/secrets/tailscale/relay-audit-read.env \
   --token-file /etc/arcforge/secrets/grafana/loki-write.env \
   --stream-dump /var/lib/arcforge/r1/stream-events.json \
   --state-dir /var/lib/arcforge/r1 \
-  --receipts-dir /var/lib/arcforge/r1/receipts
+  --receipts-dir /var/lib/arcforge/r1/receipts \
+  --allowed-signers /etc/arcforge/r1/allowed_signers
 Nice=10
 
 [Install]

@@ -106,32 +106,6 @@ def dst_hostpart(dst: str) -> str:
     return raw
 
 
-def net_contains(hay, needle) -> bool:
-    try:
-        if hay.version != needle.version:
-            return False
-        return needle.subnet_of(hay) or hay.subnet_of(needle) or hay.overlaps(needle)
-    except Exception:
-        return False
-
-
-def addr_in_nets(addr_or_net, nets: list) -> bool:
-    got = as_network(addr_or_net)
-    if got is None:
-        return False
-    candidates = got if isinstance(got, list) else [got]
-    for c in candidates:
-        for n in nets:
-            if net_contains(n, c) or net_contains(c, n):
-                return True
-            try:
-                if c.prefixlen in (32, 128) and c.network_address in n:
-                    return True
-            except Exception:
-                pass
-    return False
-
-
 def dst_hits_relay(dst: str, names: set[str], nets: list, policy: dict) -> bool:
     raw = dst.strip()
     if raw in {"*", "*:*", "autogroup:tagged"} or raw.startswith("*:"):

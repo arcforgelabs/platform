@@ -728,10 +728,34 @@ grep -qi 'unverified until checked live' "$HERE/README.md" || fail "README missi
 grep -qi 'Without receipts' "$HERE/README.md" || fail "README missing receipts-dir / every-apply-alerts note"
 grep -qi '48h\|~48h' "$HERE/README.md" || fail "README missing receipt_absent cadence"
 [[ -f "$HERE/vector/r1-stream-dump.yaml" ]] || fail "missing vector stream dump example"
-grep -q 'ExecStartPre=.*collect-stream-dump' "$HERE/systemd/r1-audit-poll.service" \
-  || fail "systemd missing ExecStartPre collect-stream-dump"
+grep -q 'type: splunk_hec' "$HERE/vector/r1-stream-dump.yaml" \
+  || fail "vector missing splunk_hec source for Tailscale stream"
+grep -q 'stream-events.json' "$HERE/vector/r1-stream-dump.yaml" \
+  || fail "vector sink must use stream-events.json"
+! grep -q 'stream-events.jsonl' "$HERE/vector/r1-stream-dump.yaml" \
+  || fail "vector must not use stream-events.jsonl (one dump filename)"
+grep -q 'ExecStartPre=-.*/collect-stream-dump\|ExecStartPre=-/usr/local/lib/arcforge/tailscale-r1/collect-stream-dump' \
+  "$HERE/systemd/r1-audit-poll.service" \
+  || fail "systemd ExecStartPre must be non-fatal (-collect-stream-dump)"
 grep -q -- '--receipts-dir' "$HERE/systemd/r1-audit-poll.service" \
   || fail "systemd missing --receipts-dir"
+grep -q -- '--allowed-signers' "$HERE/systemd/r1-audit-poll.service" \
+  || fail "systemd missing separate --allowed-signers"
+grep -q 'poll_state_corrupt\|arcforge_r1_poll_state_corrupt' \
+  "$HERE/alerts/r1-stream-vs-pull-alerts.yaml" \
+  || fail "missing Grafana rule for poll_state_corrupt"
+# shellcheck-clean run-audit-poll (SC2034 on win_ec was the round-10 bug)
+if command -v shellcheck >/dev/null 2>&1; then
+  shellcheck -e SC1090,SC1091 "$HERE/run-audit-poll" \
+    || fail "run-audit-poll shellcheck failed"
+  ok "run-audit-poll shellcheck clean"
+else
+  # Assert win_ec is used (SC2034 guard without shellcheck binary)
+  grep -q 'win_ec' "$HERE/run-audit-poll" || fail "win_ec missing"
+  grep -E 'win_ec.*-eq|\[\[ "\$win_ec"' "$HERE/run-audit-poll" \
+    || fail "win_ec must be read (SC2034)"
+  ok "win_ec used (shellcheck binary absent)"
+fi
 ok "Loki docs + E2E dump/receipts wiring"
 
 # Adversarial: ipset add/remove + range as dst + ipset:name:port
@@ -939,6 +963,272 @@ set -e
 [[ "$ec" -ne 0 ]] || fail "fixed verified-receipt must be refused"
 grep -qi 'receipts-dir' "$tmp/fixed.err" || fail "want receipts-dir guidance"
 ok "refuses fixed --verified-receipt on pull path"
+
+# --- Rig round 10 ---
+
+# Large IP ranges (>4096) + ACL :* + ipset source — shared helpers only
+python3 - "$tmp/policy.json" "$tmp/pol-big-range.json" <<'PY'
+import json,sys,copy
+p=copy.deepcopy(json.load(open(sys.argv[1])))
+# Grant dst covers CGNAT half that includes relay 100.64.0.50
+p["grants"].append({
+  "src":["tag:gateway"],
+  "dst":["100.0.0.0-100.127.255.255"],
+  "ip":["*"],
+})
+json.dump(p, open(sys.argv[2],"w"))
+PY
+set +e
+out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-big-range.json" 2>&1)
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "large range grant dst covering relay must deny"
+echo "$out" | grep -q 'denied:' || fail "want denied for large range dst"
+ok "adversarial large IP-range grant destination"
+
+python3 - "$tmp/policy.json" "$tmp/pol-acl-star.json" <<'PY'
+import json,sys,copy
+p=copy.deepcopy(json.load(open(sys.argv[1])))
+p["acls"]=[{"action":"accept","src":["tag:gateway"],"dst":["100.0.0.0-100.127.255.255:*"]}]
+json.dump(p, open(sys.argv[2],"w"))
+PY
+set +e
+out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-acl-star.json" 2>&1)
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "ACL large-range:* covering relay must deny"
+ok "adversarial ACL large-range:* destination"
+
+python3 - "$tmp/policy.json" "$tmp/pol-big-src.json" <<'PY'
+import json,sys,copy
+p=copy.deepcopy(json.load(open(sys.argv[1])))
+p["hosts"]["prod-forge-gateway-1"]="100.70.1.5"
+p["ipsets"]={"ipset:gw-big":["add\t100.70.0.0-100.70.255.255"]}
+p["grants"].append({
+  "src":["ipset:gw-big"],
+  "dst":["prod-arc-ts-audit-relay"],
+  "ip":["tcp:22"],
+})
+json.dump(p, open(sys.argv[2],"w"))
+PY
+set +e
+out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-big-src.json" 2>&1)
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "ipset source with large range + TAB add must deny"
+echo "$out" | grep -q 'denied:' || fail "want denied for TAB/range ipset src"
+ok "adversarial ipset add<TAB> large-range source"
+
+# TAB parsing unit check via shared module
+python3 - <<'PY'
+from relay_identity import _member_op, expand_ipset_members, as_network, addr_in_nets
+assert _member_op("add\t100.64.0.0/16") == ("add", "100.64.0.0/16")
+assert _member_op("remove\t100.64.0.1") == ("remove", "100.64.0.1")
+nets = expand_ipset_members("x", {"x": ["add\t100.70.0.0-100.70.255.255"]}, {})
+assert nets, "TAB add range must expand"
+# Large range covering relay must contain 100.64.0.50 via shared helpers
+big = as_network("100.0.0.0-100.127.255.255")
+assert big is not None
+cands = big if isinstance(big, list) else [big]
+relay = as_network("100.64.0.50")
+assert addr_in_nets(relay, cands), "shared addr_in_nets must handle >4096 ranges"
+print("tab+range helpers ok")
+PY
+ok "shared helpers: TAB member ops + large-range containment"
+
+# Trust anchor: allowed_signers inside receipts-dir is ignored / refused
+mkdir -p "$tmp/receipts-evil"
+# Plant a forge key in the receipts dir; real trust anchor is elsewhere.
+ssh-keygen -t ed25519 -N '' -f "$tmp/forge_key" -C forge >/dev/null
+printf 'samuel namespaces="tailscale-acl-apply" %s\n' "$(cat "$tmp/forge_key.pub")" \
+  >"$tmp/receipts-evil/allowed_signers"
+cp "$tmp/receipt-keep.json" "$tmp/receipts-evil/apply.receipt.json"
+cp "$tmp/msg-keep.txt.sig" "$tmp/receipts-evil/apply.receipt.json.sig"
+cp "$tmp/policy.json.new" "$tmp/receipts-evil/apply.policy.json"
+# Using the in-dir signers path must be refused
+set +e
+"$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-keep-ls.json" \
+  --receipts-dir "$tmp/receipts-evil" \
+  --allowed-signers "$tmp/receipts-evil/allowed_signers" 2>"$tmp/evil-signers.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "allowed-signers inside receipts-dir must be refused"
+grep -qi 'inside receipts-dir\|separate root-owned\|refusing' "$tmp/evil-signers.err" \
+  || fail "want refuse-inside-receipts-dir message: $(cat "$tmp/evil-signers.err")"
+# Real root-owned signers path works; forge key in dir is unused
+set +e
+"$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-keep-ls.json" \
+  --receipts-dir "$tmp/receipts-evil" \
+  --allowed-signers "$tmp/allowed_signers" 2>"$tmp/good-signers.err"
+ec=$?
+set -e
+# Valid receipt silences the matched ACL update (logstream unchanged)
+[[ "$ec" -eq 0 ]] || fail "root-owned signers should verify receipt: $(cat "$tmp/good-signers.err")"
+ok "allowed_signers in receipts-dir ignored; separate trust anchor required"
+
+# Bad/orphan receipt: skip + alert, keep scanning every event
+mkdir -p "$tmp/receipts-orphan"
+echo '{"schema":"x"}' >"$tmp/receipts-orphan/orphan.receipt.json"
+# no .sig / .policy.json
+# Also a good receipt so the keep-ls ACL event can silence; DNS still alerts
+cp "$tmp/receipt-keep.json" "$tmp/receipts-orphan/good.receipt.json"
+cp "$tmp/msg-keep.txt.sig" "$tmp/receipts-orphan/good.receipt.json.sig"
+cp "$tmp/policy.json.new" "$tmp/receipts-orphan/good.policy.json"
+python3 - "$tmp/audit-keep-ls.json" "$tmp/audit-orphan.json" <<'PY'
+import json,sys
+doc=json.load(open(sys.argv[1]))
+doc["logs"].append({
+  "action":"UPDATE","eventTime":"2026-10-25T10:45:00Z","type":"CONFIG",
+  "eventGroupID":"g-extra","target":{"type":"TAILNET","name":"example.com","property":"DNS"},
+  "old":{},"new":{"magicDNS":True},
+})
+json.dump(doc, open(sys.argv[2],"w"))
+PY
+set +e
+"$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-orphan.json" \
+  --receipts-dir "$tmp/receipts-orphan" \
+  --allowed-signers "$tmp/allowed_signers" 2>"$tmp/orphan.err"
+ec=$?
+set -e
+[[ "$ec" -eq 1 ]] || fail "orphan+unmatched should alert (ec=1), got $ec: $(cat "$tmp/orphan.err")"
+grep -qi 'orphan\|skip' "$tmp/orphan.err" || fail "want per-receipt skip alert"
+grep -qi 'DNS\|property=DNS' "$tmp/orphan.err" || fail "must still scan events after bad receipt"
+ok "bad receipt skipped per-item; events still scanned"
+
+# Scanner exit ≠0/1 must not advance state
+mkdir -p "$tmp/r1state-hard"
+cp "$tmp/pull.json" "$tmp/stream-hard.json"
+rm -f "$tmp/r1state-hard/last-polled.txt"
+# receipts-dir that is a file → scanner exit 2
+echo notadir >"$tmp/receipts-as-file"
+set +e
+ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 ARCFORGE_R1_POLL_LAG_SECS=0 ARCFORGE_R1_POLL_OVERLAP_SECS=0 \
+  "$HERE/run-audit-poll" --creds "$tmp/audit-creds.env" --token-file "$tmp/tok.env" \
+  --stream-dump "$tmp/stream-hard.json" --state-dir "$tmp/r1state-hard" \
+  --receipts-dir "$tmp/receipts-as-file" --allowed-signers "$tmp/allowed_signers" \
+  --drill 2>"$tmp/hard.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "hard scanner failure should non-zero"
+[[ ! -f "$tmp/r1state-hard/last-polled.txt" ]] || fail "state must not advance on scanner ec≠0/1"
+grep -qi 'scanner\|not advancing\|exit' "$tmp/hard.err" \
+  || fail "want scanner-failure message: $(head -c 400 "$tmp/hard.err")"
+ok "scanner exit ≠0/1 does not advance saved position"
+
+# Broad-alias membership: non-membership edit is receipt-silenceable
+python3 - "$tmp/policy.json" "$tmp/audit-broad.json" <<'PY'
+import json,sys,copy
+pol=json.load(open(sys.argv[1]))
+pol1=copy.deepcopy(pol)
+pol1["ipsets"]={"ipset:everyone":["add 100.64.0.0/10","add 8.8.8.8"]}
+pol2=copy.deepcopy(pol1)
+# Add a non-relay member — relay membership unchanged
+pol2["ipsets"]["ipset:everyone"].append("add 9.9.9.9")
+json.dump({"logs":[{
+  "action":"UPDATE","eventTime":"2026-10-25T10:50:00Z","type":"CONFIG",
+  "eventGroupID":"g-broad","target":{"type":"TAILNET","name":"example.com","property":"ACL"},
+  "old": pol1, "new": pol2,
+}]}, open(sys.argv[2],"w"))
+json.dump(pol2, open(sys.argv[2]+".pol","w"))
+PY
+POLICY_BR="$(python3 -c "
+import json,hashlib,sys
+sys.path.insert(0,'$TS')
+from hujson_util import canonical
+print(hashlib.sha256(canonical(json.load(open('$tmp/audit-broad.json.pol'))).encode()).hexdigest())
+")"
+cat >"$tmp/receipt-br.json" <<EOF
+{
+  "schema": "arcforge.tailscale.apply_receipt/v1",
+  "plan_sha256": "br",
+  "policy_sha256": "${POLICY_BR}",
+  "commit": "brbeef",
+  "target": "tofu/tailscale",
+  "token_minted_at": "2026-10-25T10:00:00Z",
+  "token_expires_at": "2026-10-25T11:00:00Z",
+  "operator": "samuel@arcforge.au"
+}
+EOF
+sign_receipt "$tmp/receipt-br.json" "$tmp/msg-br.txt"
+set +e
+"$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-broad.json" \
+  --verified-receipt "$tmp/receipt-br.json" \
+  --signature "$tmp/msg-br.txt.sig" \
+  --allowed-signers "$tmp/allowed_signers" \
+  --policy-at-commit "$tmp/audit-broad.json.pol" 2>"$tmp/br.err"
+ec=$?
+set -e
+[[ "$ec" -eq 0 ]] || fail "broad-alias non-membership edit should be receipt-silenceable: $(cat "$tmp/br.err")"
+ok "broad-alias membership-unchanged is receipt-silenceable"
+
+# Broad alias that DROPS relay membership → never silenceable
+python3 - "$tmp/policy.json" "$tmp/audit-broad-drop.json" <<'PY'
+import json,sys,copy
+pol=json.load(open(sys.argv[1]))
+pol1=copy.deepcopy(pol)
+pol1["ipsets"]={"ipset:everyone":["add 100.64.0.0/10"]}
+pol2=copy.deepcopy(pol1)
+pol2["ipsets"]={"ipset:everyone":["add 10.0.0.0/8"]}  # no longer covers relay
+json.dump({"logs":[{
+  "action":"UPDATE","eventTime":"2026-10-25T10:51:00Z","type":"CONFIG",
+  "eventGroupID":"g-drop","target":{"type":"TAILNET","name":"example.com","property":"ACL"},
+  "old": pol1, "new": pol2,
+}]}, open(sys.argv[2],"w"))
+json.dump(pol2, open(sys.argv[2]+".pol","w"))
+PY
+POLICY_BD="$(python3 -c "
+import json,hashlib,sys
+sys.path.insert(0,'$TS')
+from hujson_util import canonical
+print(hashlib.sha256(canonical(json.load(open('$tmp/audit-broad-drop.json.pol'))).encode()).hexdigest())
+")"
+cat >"$tmp/receipt-bd.json" <<EOF
+{
+  "schema": "arcforge.tailscale.apply_receipt/v1",
+  "plan_sha256": "bd",
+  "policy_sha256": "${POLICY_BD}",
+  "commit": "bdbeef",
+  "target": "tofu/tailscale",
+  "token_minted_at": "2026-10-25T10:00:00Z",
+  "token_expires_at": "2026-10-25T11:00:00Z",
+  "operator": "samuel@arcforge.au"
+}
+EOF
+sign_receipt "$tmp/receipt-bd.json" "$tmp/msg-bd.txt"
+set +e
+"$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-broad-drop.json" \
+  --verified-receipt "$tmp/receipt-bd.json" \
+  --signature "$tmp/msg-bd.txt.sig" \
+  --allowed-signers "$tmp/allowed_signers" \
+  --policy-at-commit "$tmp/audit-broad-drop.json.pol" 2>"$tmp/bd.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "dropping relay membership must alert despite receipt"
+grep -qi 'never allow-listed\|relay-identity\|logstream' "$tmp/bd.err" \
+  || fail "want relay-identity note on membership drop"
+ok "broad-alias membership drop alerts despite receipt"
+
+# Policy test still denies gateway via broad alias covering relay
+python3 - "$tmp/policy.json" "$tmp/pol-broad-deny.json" <<'PY'
+import json,sys,copy
+p=copy.deepcopy(json.load(open(sys.argv[1])))
+p["ipsets"]={"ipset:everyone":["add 100.64.0.0/10","add 9.9.9.9"]}
+p["grants"].append({"src":["tag:gateway"],"dst":["ipset:everyone"],"ip":["tcp:22"]})
+json.dump(p, open(sys.argv[2],"w"))
+PY
+set +e
+out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-broad-deny.json" 2>&1)
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "gateway → broad ipset covering relay must deny"
+ok "policy denies gateway path via broad alias regardless of fingerprint"
+
+# Offline wiring: one dump filename + HEC source present (already grepped above)
+grep -q 'stream-events.json' "$HERE/systemd/r1-audit-poll.service" \
+  || fail "systemd must reference stream-events.json"
+! grep -q 'stream-events.jsonl' "$HERE/systemd/r1-audit-poll.service" \
+  || fail "systemd must not use .jsonl dump name"
+ok "stream dump filename consistent (stream-events.json)"
 
 kill "$FAKE_PID" 2>/dev/null || true
 FAKE_PID=

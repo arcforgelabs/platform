@@ -246,6 +246,10 @@ def load_policy_file(path: str) -> Any:
     return obj
 
 
+class ReceiptVerifyError(Exception):
+    """One receipt failed verification (skip + alert on receipts-dir path)."""
+
+
 def receipt_signed_message(receipt: dict) -> str:
     required = (
         "plan_sha256",
@@ -256,7 +260,9 @@ def receipt_signed_message(receipt: dict) -> str:
     )
     missing = [k for k in required if not receipt.get(k)]
     if missing:
-        die(f"receipt missing required fields for signature: {missing}", 1)
+        raise ReceiptVerifyError(
+            f"receipt missing required fields for signature: {missing}"
+        )
     return (
         f"plan_sha256={receipt['plan_sha256']}\n"
         f"commit={receipt['commit']}\n"
@@ -277,11 +283,15 @@ def verify_receipt(
 ) -> set[str]:
     """Verify receipt; return composite ids of matched in-window policy updates.
 
+    Raises ``ReceiptVerifyError`` on signature/window/hash failures.
     logstream-touching matches are returned but the caller still alerts on them.
     """
-    receipt = json.loads(Path(receipt_path).read_text(encoding="utf-8"))
+    try:
+        receipt = json.loads(Path(receipt_path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        raise ReceiptVerifyError(f"receipt unreadable: {e}") from e
     if not isinstance(receipt, dict):
-        die("verified receipt must be object", 1)
+        raise ReceiptVerifyError("verified receipt must be object")
     msg = receipt_signed_message(receipt)
     r = subprocess.run(
         [
@@ -301,14 +311,28 @@ def verify_receipt(
         capture_output=True,
     )
     if r.returncode != 0:
-        die(f"verified-receipt SIGNATURE FAIL: {r.stderr.decode()}", 1)
-    minted = parse_ts(str(receipt["token_minted_at"]))
-    expires = parse_ts(str(receipt["token_expires_at"]))
+        raise ReceiptVerifyError(
+            f"verified-receipt SIGNATURE FAIL: {r.stderr.decode()}"
+        )
+    try:
+        minted = parse_ts(str(receipt["token_minted_at"]))
+        expires = parse_ts(str(receipt["token_expires_at"]))
+    except (ValueError, KeyError, TypeError) as e:
+        raise ReceiptVerifyError(f"receipt token timestamps invalid: {e}") from e
     if expires - minted > MAX_TOKEN_WINDOW:
-        die("verified-receipt token window exceeds 1h", 1)
-    expect = policy_hash(load_policy_file(policy_at_commit))
+        raise ReceiptVerifyError("verified-receipt token window exceeds 1h")
+    try:
+        expect = policy_hash(load_policy_file(policy_at_commit))
+    except SystemExit as e:
+        raise ReceiptVerifyError(
+            f"policy-at-commit unreadable for {receipt_path}: {e}"
+        ) from e
+    except (OSError, json.JSONDecodeError, ValueError) as e:
+        raise ReceiptVerifyError(
+            f"policy-at-commit unreadable for {receipt_path}: {e}"
+        ) from e
     if receipt.get("policy_sha256") != expect:
-        die("verified-receipt policy_sha256 mismatch", 1)
+        raise ReceiptVerifyError("verified-receipt policy_sha256 mismatch")
 
     matched: set[str] = set()
     for ev in events:
@@ -371,16 +395,23 @@ def main() -> None:
     )
     ap.add_argument("--verified-receipt", default="")
     ap.add_argument("--signature", default="")
-    ap.add_argument("--allowed-signers", default="")
+    ap.add_argument(
+        "--allowed-signers",
+        default="",
+        help="Root-owned allowed_signers path (trust anchor). Required with "
+        "--receipts-dir or --verified-receipt. A file named allowed_signers "
+        "inside the receipts dir is ignored.",
+    )
     ap.add_argument("--signer-identity", default="samuel")
     ap.add_argument("--policy-at-commit", default="")
     ap.add_argument(
         "--receipts-dir",
         default="",
         help="Directory of verified apply receipts for the pull path. "
-        "Each *.receipt.json needs sibling .sig and .policy.json; "
-        "allowed_signers file at dir root. Without receipts, every "
-        "legitimate ACL apply alerts on the pull path.",
+        "Each *.receipt.json needs sibling .sig and .policy.json. "
+        "Pass --allowed-signers separately (root-owned); signers inside "
+        "this dir are ignored. Without receipts, every legitimate ACL "
+        "apply alerts on the pull path.",
     )
     args = ap.parse_args()
 
@@ -388,8 +419,8 @@ def main() -> None:
         die(
             "refusing --matched-event-id (caller-trusted); pass "
             "--verified-receipt + --signature + --allowed-signers + "
-            "--policy-at-commit (or --receipts-dir) so matched ids are "
-            "derived after verify",
+            "--policy-at-commit (or --receipts-dir + --allowed-signers) "
+            "so matched ids are derived after verify",
             1,
         )
 
@@ -400,32 +431,51 @@ def main() -> None:
 
     events = load_events(args.audit)
     matched_ids: set[str] = set()
+    receipt_alerts: list[str] = []
     if args.receipts_dir and args.verified_receipt:
         die("pass either --receipts-dir or --verified-receipt, not both", 2)
     if args.receipts_dir:
         rdir = Path(args.receipts_dir)
         if not rdir.is_dir():
             die(f"receipts-dir not a directory: {rdir}", 2)
-        signers = rdir / "allowed_signers"
+        if not args.allowed_signers:
+            die(
+                "--receipts-dir requires --allowed-signers (separate "
+                "root-owned trust anchor; ignore any allowed_signers "
+                "inside the receipts dir)",
+                2,
+            )
+        signers = Path(args.allowed_signers)
         if not signers.is_file():
-            die(f"receipts-dir missing allowed_signers file: {signers}", 2)
+            die(f"allowed-signers not a file: {signers}", 2)
+        # Defense: never treat receipts-dir/allowed_signers as the trust anchor.
+        if signers.resolve() == (rdir / "allowed_signers").resolve():
+            die(
+                "refusing --allowed-signers inside receipts-dir "
+                f"({signers}); use a separate root-owned path",
+                2,
+            )
         for receipt in sorted(rdir.glob("*.receipt.json")):
             sig = Path(str(receipt) + ".sig")
             pol = Path(str(receipt).removesuffix(".receipt.json") + ".policy.json")
             if not sig.is_file() or not pol.is_file():
-                die(
-                    f"receipt {receipt.name} needs sibling "
-                    f"{sig.name} and {pol.name}",
-                    2,
+                receipt_alerts.append(
+                    f"receipt {receipt.name}: skip — needs sibling "
+                    f"{sig.name} and {pol.name}"
                 )
-            matched_ids |= verify_receipt(
-                str(receipt),
-                str(sig),
-                str(signers),
-                args.signer_identity,
-                str(pol),
-                events,
-            )
+                continue
+            try:
+                matched_ids |= verify_receipt(
+                    str(receipt),
+                    str(sig),
+                    str(signers),
+                    args.signer_identity,
+                    str(pol),
+                    events,
+                )
+            except ReceiptVerifyError as e:
+                receipt_alerts.append(f"receipt {receipt.name}: skip — {e}")
+                continue
     elif args.verified_receipt:
         if not (args.signature and args.allowed_signers and args.policy_at_commit):
             die(
@@ -433,16 +483,21 @@ def main() -> None:
                 "and --policy-at-commit",
                 2,
             )
-        matched_ids = verify_receipt(
-            args.verified_receipt,
-            args.signature,
-            args.allowed_signers,
-            args.signer_identity,
-            args.policy_at_commit,
-            events,
-        )
+        try:
+            matched_ids = verify_receipt(
+                args.verified_receipt,
+                args.signature,
+                args.allowed_signers,
+                args.signer_identity,
+                args.policy_at_commit,
+                events,
+            )
+        except ReceiptVerifyError as e:
+            die(str(e), 1)
 
     alerts = []
+    for msg in receipt_alerts:
+        alerts.append(msg)
     for ev in events:
         target = ev.get("target")
         if target is not None and not isinstance(target, dict):

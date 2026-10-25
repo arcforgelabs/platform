@@ -198,13 +198,22 @@ def strip_ipset_dest(raw: str) -> str:
 
 
 def _member_op(raw: str) -> tuple[str, str]:
-    """Return (op, target) where op is add|remove."""
+    """Return (op, target) where op is add|remove.
+
+    Accepts space- or TAB-separated forms (``add 1.2.3.4/8``, ``add\\tcidr``).
+    """
     m = raw.strip()
     low = m.lower()
-    if low.startswith("add "):
-        return "add", m[4:].strip()
-    if low.startswith("remove "):
-        return "remove", m[7:].strip()
+    if low.startswith("add ") or low.startswith("add\t"):
+        return "add", m[3:].lstrip(" \t")
+    if low.startswith("remove ") or low.startswith("remove\t"):
+        return "remove", m[6:].lstrip(" \t")
+    # Bare ``add<TAB>target`` / ``remove<TAB>target`` without other whitespace
+    if "\t" in m:
+        op, _, rest = m.partition("\t")
+        op_l = op.strip().lower()
+        if op_l in ("add", "remove"):
+            return op_l, rest.strip()
     return "add", m
 
 
@@ -347,41 +356,48 @@ def relay_names(policy: dict) -> set[str]:
     return names
 
 
+def _relay_membership_keys(cands: list, primary: list) -> tuple[str, ...]:
+    """Which primary relay nets are members of ``cands`` (sorted keys)."""
+    keys: list[str] = []
+    for p in primary:
+        if addr_in_nets(p, cands):
+            keys.append(repr(p) if isinstance(p, tuple) else str(p))
+    return tuple(sorted(set(keys)))
+
+
 def relay_identity_fingerprint(pol: dict | None) -> Any:
     """Canonical fingerprint of relay identity for scanner diff (never allow-listable).
 
-    Includes: every hosts alias resolving to a relay address (sorted),
-    tagOwners[RELAY_TAG], and every ipset (name → canonical member nets) that
-    contains a relay address.
+    Rig round-10: an alias/ipset change is relay-identity only when it changes
+    **whether any relay address is a member**. Broad-alias edits that leave
+    relay membership unchanged are ordinary ACL changes (receipt-silenceable).
+    Policy tests still deny every gateway path to the relay regardless.
+
+    Tracks: hosts aliases → which primary relay nets they cover; tagOwners
+    for the relay tag; ipsets → which primary relay nets they contain.
     """
     if not pol or not isinstance(pol, dict):
         return None
     hosts = hosts_map(pol)
     tags = pol.get("tagOwners") or {}
     tag_val = tags.get(RELAY_TAG) if isinstance(tags, dict) else None
-    nets = relay_address_set(pol)
-    host_items: list[tuple[str, str]] = []
+    primary = primary_relay_nets(pol)
+    host_items: list[tuple[str, tuple[str, ...]]] = []
     for alias, ip in sorted(hosts.items()):
         got = as_network(ip)
         if got is None:
             continue
-        if is_relay_alias(alias) or addr_in_nets(got, nets):
-            host_items.append((alias, ip))
+        cands = got if isinstance(got, list) else [got]
+        members = _relay_membership_keys(cands, primary)
+        if is_relay_alias(alias) or members:
+            host_items.append((alias, members))
     ipsets = ipsets_map(pol)
     ipset_items: list[tuple[str, tuple[str, ...]]] = []
     for name in sorted(ipsets):
         member_nets = expand_ipset_members(name, ipsets, hosts)
-        if (
-            is_relay_alias(name)
-            or "ts-audit-relay" in name
-            or any(addr_in_nets(m, nets) for m in member_nets)
-        ):
-            keys = tuple(
-                sorted(
-                    repr(m) if isinstance(m, tuple) else str(m) for m in member_nets
-                )
-            )
-            ipset_items.append((name, keys))
+        members = _relay_membership_keys(member_nets, primary)
+        if is_relay_alias(name) or "ts-audit-relay" in name or members:
+            ipset_items.append((name, members))
     return (tuple(host_items), tag_val, tuple(ipset_items))
 
 

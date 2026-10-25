@@ -1,29 +1,36 @@
-# Unprovisioned — example Vector transform+sink that produces the stream dump
+# Unprovisioned — example Vector config that produces the stream dump
 # run-audit-poll reconciles against. Install on prod-arc-ts-audit-relay only
 # after Samuel agrees. Missing dump ≠ empty set.
 #
-# Tailscale Splunk/HEC (or equivalent) → Vector source → this sink.
-# systemd: r1-audit-poll.service ExecStartPre runs collect-stream-dump
-# from the Vector journal when the sink below is not used as the sole writer.
+# Tailscale Splunk/HEC streams into Vector's splunk_hec source; the file sink
+# writes the same dump path the unit and run-audit-poll read
+# (/var/lib/arcforge/r1/stream-events.json — one filename throughout).
+# systemd ExecStartPre=-collect-stream-dump is non-fatal so a missing journal
+# still lets the poll run and fire stream_dump_missing.
 
 sources:
-  r1_audit_journal:
-    type: file
-    include:
-      - /var/log/vector/tailscale-audit.jsonl
-    read_from: beginning
+  r1_tailscale_hec:
+    type: splunk_hec
+    address: 0.0.0.0:8088
+    # Replace before provision — never commit a live token.
+    valid_tokens:
+      - REPLACE_HEC_TOKEN
 
 transforms:
   r1_audit_parse:
     type: remap
-    inputs: [r1_audit_journal]
+    inputs: [r1_tailscale_hec]
     source: |
-      . = parse_json!(.message)
+      # HEC envelope already decoded by the source; keep structured event.
+      if exists(.message) && is_string(.message) {
+        . = parse_json!(.message)
+      }
 
 sinks:
   r1_stream_dump:
     type: file
     inputs: [r1_audit_parse]
-    path: /var/lib/arcforge/r1/stream-events.jsonl
+    # ONE dump filename — must match systemd --stream-dump / collect-stream-dump --out.
+    path: /var/lib/arcforge/r1/stream-events.json
     encoding:
       codec: json
