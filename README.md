@@ -16,13 +16,13 @@ Bootstrap. The gateway runner plans every pull request. It applies on merge only
 | `secrets/` | SOPS-encrypted bootstrap secrets only. Every other secret lives in OpenBao. | Started: [`age-recipients/`](secrets/age-recipients/README.md), public keys only. `.sops.yaml` holds named placeholders until those keys exist. `tofu-state/<stack>.sops.yaml`: one OpenTofu state passphrase per stack |
 | `versions.yaml` | Every tool, with its version and checksum. | [Started](versions.yaml): the gateway runner installs the tools from it |
 | `scripts/` | Repo tooling: `status-board.py` renders the status board from the issues and an export of the decisions inbox. `yubikey-setup.sh` sets up each YubiKey's age and SSH keys. `tofu-openbao-gateway.sh` runs the OpenBao stack on the gateway; `openbao/` holds its bootstrap, init and gate scripts. | Started |
-| `docs/` | How this repo is used. Runbooks and wider docs stay in arcforgelabs/infrastructure. | [tracking.md](docs/tracking.md) |
+| `docs/` | How this repo is used, and the architecture maps used to steer the upgrade. Runbooks and wider docs stay in arcforgelabs/infrastructure. | [tracking.md](docs/tracking.md), [architecture maps](docs/architecture/maps/README.md) |
 
 ## Where things are
 
 - **Work and deploys:** issues in this repo, grouped by milestone. How: [docs/tracking.md](docs/tracking.md).
 - **Status board:** [Platform Build](https://claude.ai/artifact/Ga4Uv5TaerEHsNmi2JsCLE), a private page for Samuel, generated from these issues by `scripts/status-board.py`.
-- **Design:** [GitOps Plan](https://claude.ai/artifact/TbXFgVhPSxYBDCHC6LiuRS) and [Keys and Trust](https://claude.ai/artifact/DLT5rsvJokyxqxnMkGzpmS), whose views include the security end design. Start from the [Arc Forge Hub](https://claude.ai/artifact/AnhU499oL8fWsr97wmii9y), which lists every page. They are private pages for Samuel; the decisions in them land here as issues.
+- **Design:** [GitOps Plan](https://claude.ai/artifact/TbXFgVhPSxYBDCHC6LiuRS) and [Keys and Trust](https://claude.ai/artifact/DLT5rsvJokyxqxnMkGzpmS), whose views include the security end design. Start from the [Arc Forge Hub](https://claude.ai/artifact/AnhU499oL8fWsr97wmii9y), which lists every page. They are private pages for Samuel; the decisions in them land here as issues. The vendor landscape and the system map live in [docs/architecture/maps](docs/architecture/maps/README.md).
 - **Documentation and runbooks:** arcforgelabs/infrastructure.
 - **Issues and pull requests:** [CONTRIBUTING.md](CONTRIBUTING.md) and `.github/pull_request_template.md`.
 - **Suppliers:** a new tool, even a free one, needs an approved `Supplier change:` issue in arcforgelabs/business first.

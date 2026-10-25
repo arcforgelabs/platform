@@ -1,0 +1,1433 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Do we need a vulnerability scanner, and which one?</title>
+<meta name="ex-theme" content="arc-forge">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style data-ex-kit="tokens.css">
+/* Token contract. Every colour, font, radius and chart series on a page reads one of these variables.
+   Pages and chart code hold no literal colours (scripts/check fails on one).
+   The values here are Arc Forge: the Knot values of the Arc Forge Design System (tokens.json), except dark --accent
+   (#e7364b, not #e5243b) and dark --on-accent (dark ink): the Knot red reads at 4.17:1 as small text on the dark
+   card, and WCAG AA needs 4.5:1; white on the lighter red is 4.18:1. Arc Forge is
+   the fallback theme: a page shows it when no other theme is chosen, and before the runtime starts.
+   kit/themes.js holds the other themes as token sets with the same names (scripts/sync-themes writes it).
+
+   Per mode:  --bg-accent (page)  --card (surface)  --text  --text-strong  --muted
+              --border  --border-strong  --ring  --accent (the one key thing)  --accent-subtle  --on-accent
+              --accent-2 (second family)  --accent-2-subtle  --series-1 … --series-5  --shadow-md  --shadow-lg
+   Shape:     --radius-sm  --radius-md  --radius-lg  --radius-full  --font-body  --font-display  --font-mono
+   Derived:   --seq-1 … --seq-3 (heatmap scale)   Fixed in every theme: --key-* (diagram colour key) */
+:root{
+  --bg-accent:#f2f2f5;--card:#ffffff;--text:#3a3a42;--text-strong:#18181b;--muted:#68676f;
+  --border:#e2e2e8;--border-strong:#ccccd4;--accent:#c41e30;--accent-subtle:rgba(196,30,48,.08);--ring:#c41e30;--on-accent:#ffffff;
+  --accent-2:#5a626e;--accent-2-subtle:rgba(90,98,110,.08);
+  --series-1:#c41e30;--series-2:#5a626e;--series-3:#18181b;--series-4:#8a6d3b;--series-5:#3f6f8f;
+  --shadow-md:0 4px 12px rgba(0,0,0,.06);--shadow-lg:0 12px 28px rgba(0,0,0,.08);
+  --radius-sm:6px;--radius-md:10px;--radius-lg:14px;--radius-full:9999px;
+  --font-body:"Geist",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;--font-display:var(--font-body);
+  --font-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg-accent:#0d0d0f;--card:#111113;--text:#c6c6cb;--text-strong:#f5f5f7;--muted:#8a8a94;
+  --border:#202026;--border-strong:#303038;--accent:#e7364b;--accent-subtle:rgba(229,36,59,.12);--ring:#e5243b;--on-accent:#0d0d0f;
+  --accent-2:#b8bdc4;--accent-2-subtle:rgba(184,189,196,.1);
+  --series-1:#ef4e61;--series-2:#b8bdc4;--series-3:#f5f5f7;--series-4:#d9b26a;--series-5:#7fb3d5;
+  --shadow-md:0 4px 16px rgba(0,0,0,.5);--shadow-lg:0 12px 32px rgba(0,0,0,.6);color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg-accent:#0d0d0f;--card:#111113;--text:#c6c6cb;--text-strong:#f5f5f7;--muted:#8a8a94;
+  --border:#202026;--border-strong:#303038;--accent:#e7364b;--accent-subtle:rgba(229,36,59,.12);--ring:#e5243b;--on-accent:#0d0d0f;
+  --accent-2:#b8bdc4;--accent-2-subtle:rgba(184,189,196,.1);
+  --series-1:#ef4e61;--series-2:#b8bdc4;--series-3:#f5f5f7;--series-4:#d9b26a;--series-5:#7fb3d5;
+  --shadow-md:0 4px 16px rgba(0,0,0,.5);--shadow-lg:0 12px 32px rgba(0,0,0,.6);color-scheme:dark}
+
+*,*::before,*::after{box-sizing:border-box}
+body{background:var(--bg-accent);color:var(--text)}
+
+/* Chart scale (heatmaps): from the card colour to the accent. */
+:root{--seq-1:color-mix(in srgb,var(--accent) 6%,var(--card));--seq-2:color-mix(in srgb,var(--accent) 45%,var(--card));--seq-3:var(--accent)}
+
+/* Diagram colour key (arcforgelabs/themes docs/diagram-colour-key.md). One colour, one meaning, every page and every theme. */
+:root{--key-stock:oklch(0.55 0.12 150);--key-conf:oklch(0.52 0.12 240);--key-exp:oklch(0.70 0.15 90);--key-ours:oklch(0.64 0.17 50);--key-risk:oklch(0.55 0.22 25);--key-outside:oklch(0.60 0.01 60)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--key-stock:oklch(0.74 0.13 150);--key-conf:oklch(0.72 0.12 240);--key-exp:oklch(0.86 0.15 95);--key-ours:oklch(0.76 0.16 55);--key-risk:oklch(0.68 0.21 22);--key-outside:oklch(0.70 0.01 60)}}
+:root[data-theme="dark"]{--key-stock:oklch(0.74 0.13 150);--key-conf:oklch(0.72 0.12 240);--key-exp:oklch(0.86 0.15 95);--key-ours:oklch(0.76 0.16 55);--key-risk:oklch(0.68 0.21 22);--key-outside:oklch(0.70 0.01 60)}
+</style>
+<style data-ex-kit="explainer.css">
+/* ---------- Explainer pages (explainers.md). Prefix .ex-. Tokens only. ---------- */
+.ex-page { background: var(--bg-accent); color: var(--text); font-family: var(--font-body); font-size: 16px; line-height: 1.6; letter-spacing: -.005em; margin: 0; }
+.ex-shell { max-width: 1040px; margin: 0 auto; padding: 40px max(16px, env(safe-area-inset-right, 0px)) 72px max(16px, env(safe-area-inset-left, 0px)); }
+.ex-section { padding-block: 40px; border-bottom: 1px solid var(--border); display: grid; gap: 20px; scroll-margin-top: 12px; }
+.ex-title { display: grid; gap: 8px; }
+.ex-title h1 { margin: 0; color: var(--text-strong); font-family: var(--font-display, var(--font-body)); font-weight: 650; font-size: clamp(32px, 5vw, 48px); letter-spacing: -.04em; line-height: 1.04; }
+.ex-title p { margin: 0; max-width: 66ch; color: var(--muted); }
+.ex-meta { font: 400 12px var(--font-mono); letter-spacing: .06em; color: var(--muted); }
+
+/* ExplainerHead */
+.ex-head { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 18px; row-gap: 6px; align-items: baseline; border-top: 3px solid var(--accent); padding: 28px 0 4px; }
+.ex-head .ex-n { grid-row: 1 / span 2; font: 500 clamp(36px, 6vw, 56px)/1 var(--font-mono); color: var(--accent); letter-spacing: -.04em; }
+.ex-head h2 { margin: 0; color: var(--text-strong); font-family: var(--font-display, var(--font-body)); font-weight: 650; font-size: clamp(26px, 4vw, 40px); letter-spacing: -.035em; line-height: 1.08; }
+.ex-head p { grid-column: 2; margin: 0; max-width: 66ch; color: var(--text); }
+
+/* FlowLanes */
+.ex-flow { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 20px; display: grid; gap: 18px; }
+.ex-layers { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; font-size: 13px; color: var(--muted); }
+.ex-layers span { display: inline-flex; gap: 8px; align-items: center; }
+.ex-layers .ex-tap { margin-left: auto; font: 500 11px var(--font-mono); letter-spacing: .08em; }
+.ex-ly { width: 14px; height: 14px; border-radius: 4px; display: inline-block; background: var(--card); border: 1.5px solid var(--border-strong); }
+.ex-ly--key { background: var(--accent-subtle); border-color: var(--accent); }
+.ex-ly--alt { background: var(--accent-2-subtle); border-color: var(--accent-2); }
+.ex-ly--off { border-style: dashed; }
+.ex-lane { display: grid; gap: 8px; padding-top: 14px; border-top: 1px solid var(--border); }
+.ex-lane-h { display: flex; gap: 10px; align-items: center; font: 500 11px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.ex-tag { color: var(--text-strong); border: 1px solid var(--border-strong); border-radius: var(--radius-full); padding: 1px 8px; }
+.ex-tag--key { color: var(--accent); border-color: var(--accent); }
+.ex-nodes { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ex-node { font: 500 14px var(--font-body); color: var(--text-strong); background: var(--card); border: 1px solid var(--border-strong); border-radius: var(--radius-md); padding: 10px 14px; min-height: 44px; cursor: pointer; text-align: left; }
+.ex-node--key { background: var(--accent-subtle); border-color: var(--accent); }
+.ex-node--alt { background: var(--accent-2-subtle); border-color: var(--accent-2); }
+.ex-node--off { border-style: dashed; }
+.ex-node--main { border-width: 2px; font-weight: 650; }
+.ex-node:hover { border-color: var(--text-strong); }
+.ex-node:focus-visible { outline: 2px solid var(--ring, var(--accent)); outline-offset: 3px; }
+.ex-node[aria-expanded="true"] { box-shadow: 0 0 0 3px var(--text-strong); }
+.ex-arr { font-style: normal; font-family: var(--font-mono); color: var(--muted); }
+.ex-arr--key { color: var(--accent); }
+
+/* Clickable areas over an SVG diagram */
+.ex-figure { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow-x: auto; }
+.ex-figure svg { display: block; width: 100%; min-width: 760px; height: auto; }
+.ex-hot { fill: transparent; stroke: transparent; stroke-width: 2; cursor: pointer; transition: stroke .12s; }
+.ex-hot:hover, .ex-hot:focus-visible { stroke: var(--text-strong); outline: none; }
+.ex-hot[aria-expanded="true"] { stroke: var(--accent); }
+
+/* DetailPopover */
+.ex-pop { position: absolute; z-index: 20; width: min(380px, calc(100vw - 32px)); background: var(--card); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: var(--shadow-lg); padding: 14px 16px; display: grid; gap: 8px; }
+.ex-pop[hidden] { display: none; }
+.ex-pop-l { font: 500 11px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--accent); }
+.ex-pop h4 { margin: 0; display: flex; justify-content: space-between; gap: 12px; font-size: 15px; font-weight: 650; color: var(--text-strong); }
+.ex-pop h4 button { background: none; border: 0; color: var(--muted); font: 500 16px var(--font-mono); line-height: 1; cursor: pointer; }
+.ex-def { margin: 0; padding-bottom: 8px; border-bottom: 1px solid var(--border); font-size: 14px; color: var(--text-strong); }
+.ex-pop ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; font-size: 14px; color: var(--text); }
+
+/* CrispTable */
+.ex-table-wrap { overflow-x: auto; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.ex-table { border-collapse: collapse; width: 100%; min-width: 760px; table-layout: fixed; font-size: 14px; }
+.ex-table th, .ex-table td { height: 44px; padding: 8px 12px; text-align: left; vertical-align: middle; border-bottom: 1px solid var(--border); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ex-table th { font: 500 11px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); background: var(--bg-accent); }
+.ex-table th:first-child { width: 220px; }
+.ex-table td:first-child { color: var(--text-strong); font-weight: 600; }
+.ex-table .ex-c { width: 76px; padding-inline: 4px; text-align: center; }
+.ex-table .ex-dt { color: var(--muted); font-size: 13px; }
+.ex-table .ex-dt span { display: inline-block; max-width: calc(100% - 92px); overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+.ex-more { margin-left: 10px; vertical-align: middle; font: 500 11px var(--font-mono); letter-spacing: .06em; color: var(--accent); background: none; border: 1px solid var(--accent); border-radius: var(--radius-full); padding: 2px 9px; cursor: pointer; }
+.ex-g { display: inline-block; width: 16px; height: 16px; border-radius: 50%; vertical-align: middle; box-sizing: border-box; }
+.ex-g--full { background: var(--accent-2); }
+.ex-g--half { background: linear-gradient(90deg, var(--accent-2) 50%, transparent 50%); border: 1.5px solid var(--accent-2); }
+.ex-g--gap { border: 2px solid var(--accent); }
+.ex-g--off { border: 1.5px dashed var(--muted); }
+.ex-keys { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; font-size: 13px; color: var(--muted); }
+.ex-keys span { display: inline-flex; gap: 8px; align-items: center; }
+
+/* FactsList */
+.ex-facts { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 12px 18px; }
+.ex-facts summary { cursor: pointer; font: 500 12px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text-strong); }
+.ex-facts .ex-def { margin-top: 12px; max-width: 70ch; }
+.ex-facts ol { list-style: none; margin: 12px 0 4px; padding: 0; columns: 2; column-gap: 32px; }
+.ex-facts li { break-inside: avoid; margin-bottom: 2px; }
+.ex-fx { all: unset; box-sizing: border-box; display: flex; gap: 10px; align-items: baseline; width: 100%; padding: 4px 6px; margin-left: -6px; border-radius: 6px; cursor: pointer; font-size: 14px; color: var(--text); }
+.ex-fx:hover, .ex-fx:focus-visible { background: var(--accent-subtle); color: var(--text-strong); }
+.ex-fx:focus-visible { outline: 2px solid var(--ring, var(--accent)); outline-offset: 1px; }
+.ex-fx i { font: 500 11px var(--font-mono); font-style: normal; color: var(--muted); min-width: 1.8em; text-align: right; }
+.ex-fx b { flex: 1; font-weight: 400; }
+.ex-fx em { font: 500 10px var(--font-mono); font-style: normal; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+@keyframes ex-pulse-svg { 0%, 100% { stroke: var(--accent); stroke-width: 2; } 35% { stroke: var(--accent); stroke-width: 7; fill: var(--accent-subtle); } }
+@keyframes ex-pulse { 0%, 100% { box-shadow: 0 0 0 0 var(--accent); } 35% { box-shadow: 0 0 0 7px var(--accent-subtle), 0 0 0 2px var(--accent); } }
+.ex-hot.ex-pulse { animation: ex-pulse-svg .55s ease-in-out 2; }
+.ex-node.ex-pulse, .ex-more.ex-pulse { animation: ex-pulse .55s ease-in-out 2; }
+
+/* TickRail */
+.ex-rail { position: fixed; left: max(20px, env(safe-area-inset-left, 0px)); top: 50%; transform: translateY(-50%); z-index: 15; display: flex; flex-direction: column; gap: 4px; }
+.ex-rail a { position: relative; display: flex; align-items: center; width: 32px; height: 16px; text-decoration: none; }
+.ex-rail a:focus-visible { outline: none; }
+.ex-tk { display: block; width: 14px; height: 2px; border-radius: 2px; background: var(--border-strong); transition: width .18s ease-out, background .15s; }
+.ex-rail:hover .ex-tk { width: 18px; }
+.ex-rail a:hover + a .ex-tk, .ex-rail a:has(+ a:hover) .ex-tk { width: 23px; }
+.ex-rail a:hover .ex-tk, .ex-rail a:focus-visible .ex-tk { width: 30px; background: var(--text-strong); }
+.ex-rail a.ex-on .ex-tk { height: 3px; background: var(--accent); }
+.ex-rail a:focus-visible .ex-tk { outline: 2px solid var(--accent); outline-offset: 3px; }
+.ex-tip { position: absolute; left: 40px; top: 50%; transform: translateY(-50%); display: none; gap: 8px; align-items: baseline; white-space: nowrap; padding: 7px 12px; background: var(--card); border: 1px solid var(--border-strong); border-radius: var(--radius-md); box-shadow: var(--shadow-md); font-size: 13px; color: var(--text-strong); }
+.ex-tip b { font: 500 11px var(--font-mono); color: var(--accent); }
+.ex-rail a:hover .ex-tip, .ex-rail a:focus-visible .ex-tip { display: inline-flex; }
+@media (min-width: 901px) and (max-width: 1200px) { .ex-rail ~ .ex-shell { padding-left: 64px; padding-right: 64px; } }
+@media (max-width: 900px) { .ex-rail { display: none; } .ex-facts ol { columns: 1; } }
+@media (prefers-reduced-motion: reduce) { .ex-tk { transition: none; } .ex-hot.ex-pulse, .ex-node.ex-pulse, .ex-more.ex-pulse { animation: none; } }
+
+/* ConnectionDiagram: SVG parts, joined by labelled arrows. The default diagram. */
+.ex-box { fill: var(--card); stroke: var(--border-strong); stroke-width: 1; }
+.ex-box--key { fill: var(--accent-subtle); stroke: var(--accent); stroke-width: 1.5; }
+.ex-box--alt { fill: var(--accent-2-subtle); stroke: var(--accent-2); stroke-width: 1.5; }
+.ex-box--off { stroke-dasharray: 4 3; }
+.ex-zone { fill: var(--bg-accent); stroke: var(--border-strong); stroke-width: 1; }
+.ex-t { fill: var(--text-strong); font: 500 14px var(--font-body); }
+.ex-ts { fill: var(--muted); font: 400 12px var(--font-body); }
+.ex-tm { fill: var(--muted); font: 500 11px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; }
+.ex-ta { fill: var(--accent); font: 500 11px var(--font-mono); letter-spacing: .06em; }
+.ex-tl { fill: var(--text); font: 400 11px var(--font-mono); }
+.ex-line { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+.ex-line--key { stroke: var(--accent); }
+.ex-line--off { stroke-dasharray: 5 4; }
+.ex-head-fill { fill: var(--muted); }
+.ex-head-fill--key { fill: var(--accent); }
+.ex-bar { fill: var(--border-strong); }
+.ex-figure svg *:not(.ex-hot) { pointer-events: none; }
+.ex-figure svg .ex-hot { pointer-events: all; }
+
+/* Diagram colour key boxes (charts.js layer "k-stock", "k-conf", …). Use one family per page: plain/key/alt/off, or the key. */
+.ex-box--k-stock{fill:color-mix(in srgb,var(--key-stock) 14%,var(--card));stroke:var(--key-stock);stroke-width:1.5}
+.ex-box--k-conf{fill:color-mix(in srgb,var(--key-conf) 14%,var(--card));stroke:var(--key-conf);stroke-width:1.5}
+.ex-box--k-exp{fill:color-mix(in srgb,var(--key-exp) 14%,var(--card));stroke:var(--key-exp);stroke-width:1.5}
+.ex-box--k-ours{fill:color-mix(in srgb,var(--key-ours) 14%,var(--card));stroke:var(--key-ours);stroke-width:1.5}
+.ex-box--k-risk{fill:color-mix(in srgb,var(--key-risk) 14%,var(--card));stroke:var(--key-risk);stroke-width:1.5}
+.ex-box--k-outside{fill:color-mix(in srgb,var(--key-outside) 14%,var(--card));stroke:var(--key-outside);stroke-width:1.5}
+.ex-keyrow{display:flex;flex-wrap:wrap;gap:8px 16px;font:500 13px var(--font-body);color:var(--text-strong)}
+.ex-key{position:relative;cursor:help;border-radius:4px;outline:none}
+.ex-key:focus-visible{box-shadow:0 0 0 2px var(--ring)}
+.ex-key::before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;background:var(--c)}
+.ex-key:hover::after,.ex-key:focus::after{content:attr(data-tip);position:absolute;z-index:5;left:0;bottom:calc(100% + 6px);width:max-content;max-width:240px;padding:6px 10px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--text-strong);font:400 12px var(--font-body);box-shadow:var(--shadow-md)}
+
+/* Corner radii from the token contract (charts.js adds the class; rx is the CSS geometry property). */
+.ex-figure .ex-r-sm { rx: var(--radius-sm); }
+.ex-figure .ex-r-md { rx: var(--radius-md); }
+.ex-figure .ex-r-lg { rx: var(--radius-lg); }
+
+/* Bars (charts.js bars): chart series tokens, never the diagram key. */
+.ex-bar--s1 { fill: var(--series-1); } .ex-bar--s2 { fill: var(--series-2); } .ex-bar--s3 { fill: var(--series-3); }
+.ex-bar--s4 { fill: var(--series-4); } .ex-bar--s5 { fill: var(--series-5); } .ex-bar--key { fill: var(--accent); }
+.ex-cellbtn { all: unset; cursor: pointer; border-radius: var(--radius-sm); color: var(--text-strong); font-weight: 600; }
+.ex-cellbtn:hover { text-decoration: underline; }
+.ex-cellbtn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* View switch (charts.js views and data): one segmented control per data block. */
+.ex-views { display: grid; gap: 10px; }
+.ex-seg { display: inline-flex; justify-self: start; gap: 2px; padding: 3px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-full); }
+.ex-seg button { all: unset; cursor: pointer; padding: 4px 14px; min-height: 28px; display: inline-flex; align-items: center; border-radius: var(--radius-full); font: 500 12px var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.ex-seg button:hover { color: var(--text-strong); }
+.ex-seg button[aria-pressed="true"] { background: var(--text-strong); color: var(--card); }
+.ex-seg button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* ThemeEngine (explainer.js): one floating button per page, fixed in the bottom-right corner. */
+.ex-theme { position: fixed; z-index: 30; right: max(16px, env(safe-area-inset-right, 0px)); bottom: max(16px, env(safe-area-inset-bottom, 0px)); font-family: var(--font-body); }
+.ex-theme-btn { width: 44px; height: 44px; display: grid; place-items: center; border-radius: var(--radius-full); background: var(--card); color: var(--text-strong); border: 1px solid var(--border-strong); box-shadow: var(--shadow-md); cursor: pointer; }
+.ex-theme-btn:hover { border-color: var(--text-strong); }
+.ex-theme-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+.ex-theme-btn svg { width: 20px; height: 20px; }
+.ex-theme-menu { position: absolute; right: 0; bottom: 54px; width: min(320px, calc(100vw - 32px)); max-height: calc(100vh - 96px); overflow: auto; background: var(--card); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); padding: 12px; display: grid; gap: 10px; }
+.ex-theme-menu[hidden] { display: none; }
+.ex-theme-h { font: 500 11px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.ex-theme-list { display: grid; gap: 4px; }
+.ex-theme-opt { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: auto 1fr auto; gap: 2px 10px; align-items: center; padding: 8px; border-radius: var(--radius-md); border: 1px solid transparent; }
+.ex-theme-opt:hover, .ex-theme-opt:focus-visible { border-color: var(--border-strong); }
+.ex-theme-opt:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ex-theme-opt[aria-checked="true"] { border-color: var(--text-strong); }
+.ex-theme-opt b { color: var(--text-strong); font: 600 14px var(--font-body); }
+.ex-theme-opt em { grid-column: 2; font: 400 12px var(--font-body); font-style: normal; color: var(--muted); }
+.ex-theme-opt .ex-theme-tag { grid-row: 1 / span 2; grid-column: 3; font: 500 10px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.ex-sw { grid-row: 1 / span 2; display: flex; width: 44px; height: 28px; border-radius: var(--radius-sm); overflow: hidden; border: 1px solid var(--border-strong); background: var(--bg-accent); }
+.ex-sw i { flex: 1; }
+.ex-sw i:nth-child(1) { background: var(--card); } .ex-sw i:nth-child(2) { background: var(--accent); }
+.ex-sw i:nth-child(3) { background: var(--series-2); } .ex-sw i:nth-child(4) { background: var(--text-strong); }
+.ex-theme-acts { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
+.ex-theme-acts button { all: unset; cursor: pointer; padding: 6px 12px; border-radius: var(--radius-full); border: 1px solid var(--border-strong); font: 500 12px var(--font-body); color: var(--text-strong); }
+.ex-theme-acts button:hover { border-color: var(--text-strong); }
+.ex-theme-acts button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ex-theme-acts button[disabled] { cursor: default; color: var(--muted); border-color: var(--border); }
+.ex-theme-note { margin: 0; font-size: 12px; color: var(--muted); }
+@media print { .ex-theme { display: none; } }
+</style>
+<style>
+.tk { margin: 10px 0 16px; padding: 12px 16px 12px 34px; background: var(--bg-accent); border: 1px solid var(--border); border-radius: var(--radius-lg); display: grid; gap: 4px; font-size: 15px; color: var(--text-strong); }
+.tk li::marker { color: var(--accent); font-weight: 600; }
+.ex-pop li, .ex-facts li { overflow-wrap: anywhere; }
+.src { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: 14px; color: var(--text); }
+.src a, .parent a { color: var(--accent); overflow-wrap: anywhere; }
+.src-h { margin: 18px 0 6px; font: 500 11px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.ex-section .note { font-size: 14px; color: var(--muted); margin: 10px 0 0; }
+.parent { font-size: 14px; color: var(--text); margin: 0; }
+.verdict { margin: 4px 0 0; font-size: 18px; font-weight: 600; color: var(--text-strong); }
+.verdict b { color: var(--accent); }
+</style>
+</head>
+<body class="ex-page">
+<nav class="ex-rail" aria-label="Sections"></nav>
+<div class="ex-shell">
+
+<section class="ex-section" style="padding-top:0">
+  <div class="ex-title"><h1>Do we need a vulnerability scanner, and which one?</h1><p>A vulnerability scanner here is a tool that lists the parts inside a built artifact, so a matching engine can check them for CVEs. We tested five against what GitHub, Grafana Cloud, Dependency-Track and Wazuh already do.</p><div class="ex-meta">Arc Forge security · Concept / decision rationale — not built yet · Read 24 Oct 2026 (ACDT) · Arc Forge specifics are illustrative</div></div>
+  <p class="verdict">We need exactly <b>one</b> scanner: Syft. Grype waits. Trivy, OSV-Scanner and Dependency-Check are redundant.</p>
+  <div class="ex-figure" id="fig-promise"></div>
+  <p class="parent">Parent page: <a href="supply-chain-dependency-map.html">Mapping our software: from a CVE alert to a fix deployed</a> (the four-layer map, Dependency-Track and the CVE drill). This page zooms into one box: what feeds the engine.</p>
+</section>
+
+<section class="ex-section" id="problem">
+  <div class="ex-head"><span class="ex-n">01</span><h2>The problem: what lists the parts of what we run?</h2><p>Dependency-Track only matches the parts an SBOM lists. Each figure changes one thing.</p></div>
+  <p class="note">Figure 1 · Today: repo lock files are covered.</p>
+  <div class="ex-figure" id="fig-p1"></div>
+  <p class="note">Figure 2 · Change: look at the runtime image on a customer VPS. Still fails: nothing lists its OS packages.</p>
+  <div class="ex-figure" id="fig-p2"></div>
+  <p class="note">Figure 3 · Change: Syft lists the built image in CycloneDX. Fixed: Dependency-Track can match it.</p>
+  <div class="ex-figure" id="fig-p3"></div>
+  <details class="ex-facts" data-def="The problem is a blind spot: parts we run but no tool of ours lists."></details>
+</section>
+
+<section class="ex-section" id="grafana">
+  <div class="ex-head"><span class="ex-n">02</span><h2>Fact 1: Grafana Cloud does not do SCA</h2><p>No Grafana Cloud product makes SBOMs, scans dependencies or matches CVEs. Grafana shows and alerts on findings that another tool makes.</p></div>
+  <div class="ex-figure" id="fig-grafana"></div>
+  <details class="ex-facts" data-def="Grafana Cloud is downstream of the finding, never the source of it."></details>
+</section>
+
+<section class="ex-section" id="github">
+  <div class="ex-head"><span class="ex-n">03</span><h2>Fact 2: GitHub stops at the container's edge</h2><p>GitHub Enterprise without Advanced Security covers repo manifests and lock files. It never looks inside an image, and it exports SPDX, not CycloneDX.</p></div>
+  <div class="ex-figure" id="fig-gh"></div>
+  <details class="ex-facts" data-def="GitHub's free features see source manifests, not built artifacts."></details>
+</section>
+
+<section class="ex-section" id="gap">
+  <div class="ex-head"><span class="ex-n">04</span><h2>Fact 3: the gap only a scanner fills</h2><p>The gap is the OS packages and base image inside each runtime container, plus third-party artifacts we deploy but do not build. Red marks what nobody sees today.</p></div>
+  <div class="ex-figure" id="fig-gap"></div>
+  <details class="ex-facts" data-def="One illustrative customer VPS, split by who can see each layer."></details>
+</section>
+
+<section class="ex-section" id="syft">
+  <div class="ex-head"><span class="ex-n">05</span><h2>Fact 4: Syft is the minimal tool that fills it</h2><p>Syft is an open-source SBOM generator from Anchore. It reads images, file systems and archives, and writes CycloneDX.</p></div>
+  <div class="ex-figure" id="fig-syft"></div>
+  <details class="ex-facts" data-def="Syft makes the parts list; it does not judge the parts."></details>
+</section>
+
+<section class="ex-section" id="matrix">
+  <div class="ex-head"><span class="ex-n">06</span><h2>Who covers what</h2><p>The capability matrix scores each tool we have against each job. The last column says where a scanner is needed; tap any cell.</p></div>
+  <div class="ex-figure" id="fig-matrix"></div>
+  <p class="note">Yes = covers it · Part = covers it with a limit · No = does not · Needed = only a scanner fills it · Optional = a scanner could, if we choose.</p>
+  <details class="ex-facts" data-def="The matrix is the evidence behind the one-scanner verdict."></details>
+</section>
+
+<section class="ex-section" id="elim">
+  <div class="ex-head"><span class="ex-n">07</span><h2>Why the other four are out</h2><p>Each candidate is tested on one question: does it fill a gap that nothing we have fills? Only Syft passes.</p></div>
+  <div class="ex-figure" id="fig-elim"></div>
+  <details class="ex-facts" data-def="The elimination maps each scanner to the tool it would duplicate."></details>
+</section>
+
+<section class="ex-section" id="pipeline">
+  <div class="ex-head"><span class="ex-n">08</span><h2>The so-what: one new tool in the pipeline</h2><p>The pipeline adds Syft in CI in front of Dependency-Track. Everything else is a tool we already chose.</p></div>
+  <div class="ex-figure" id="fig-pipe"></div>
+  <details class="ex-facts" data-def="The pipeline is the proposed path from a build to an owner's alert."></details>
+</section>
+
+<section class="ex-section" id="open">
+  <div class="ex-head"><span class="ex-n">09</span><h2>Open decisions and one dated note</h2><p>These are not settled. Tap a row for what each one changes.</p></div>
+  <div class="ex-figure" id="fig-open"></div>
+  <details class="ex-facts" data-def="Two questions could change the plan; one date changes how we call GitHub."></details>
+</section>
+
+<section class="ex-section" id="incident">
+  <div class="ex-head"><span class="ex-n">10</span><h2>Supply-chain incident response: lessons from the Trivy compromise</h2><p>A supply-chain compromise is an attack on the tool that builds or ships software, not on the software's users directly. In Feb–Mar 2026 an attacker took over Trivy's release path twice.</p></div>
+  <p class="note">Figure 1 · Two phases: one leaked secret in February, then access that rotation missed in March.</p>
+  <div class="ex-figure" id="fig-ir-attack"></div>
+  <p class="note">Figure 2 · The malicious release had a valid signature from Aqua's own pipeline.</p>
+  <div class="ex-figure" id="fig-ir-sig"></div>
+  <p class="note">Figure 3 · Defences that would have held. Tap a row for how.</p>
+  <div class="ex-figure" id="fig-ir-def"></div>
+  <p class="note">Figure 4 · The lesson applies to Syft too: its release provenance is thinner than Trivy's today.</p>
+  <div class="ex-figure" id="fig-ir-now"></div>
+  <details class="ex-facts" data-def="The lesson is tool-agnostic: any scanner in CI is a supply-chain tool."></details>
+</section>
+
+<section class="ex-section" id="glossary">
+  <div class="ex-head"><span class="ex-n">11</span><h2>Words used on this page</h2><p>A glossary gives each short name its full name and one plain meaning. Tap any word.</p></div>
+  <div class="ex-figure" id="fig-gloss"></div>
+</section>
+
+<section class="ex-section" id="sources">
+  <div class="ex-head"><span class="ex-n">12</span><h2>Sources</h2><p>A source is the page a fact came from, read on 24 Oct 2026. Arc Forge specifics on this page are illustrative.</p></div>
+  <div class="src-h">Grafana</div>
+  <ol class="src">
+    <li><a href="https://trust.grafana.com/?itemName=application_security&amp;pg=prod-cloud">Grafana Trust Center: application security</a></li>
+    <li><a href="https://www.cncf.io/case-studies/grafana/">CNCF case study: Grafana (they use Syft)</a></li>
+    <li><a href="https://docs.dependencytrack.org/getting-started/monitoring/">Dependency-Track monitoring and Grafana dashboard</a></li>
+  </ol>
+  <div class="src-h">GitHub</div>
+  <ol class="src">
+    <li><a href="https://docs.github.com/en/code-security/getting-started/github-security-features">GitHub security features (free and GHAS)</a></li>
+    <li><a href="https://docs.github.com/en/rest/dependency-graph/dependency-submission">GitHub dependency submission API</a></li>
+    <li><a href="https://docs.github.com/en/rest/dependency-graph/sboms">GitHub SBOM export (SPDX)</a></li>
+    <li><a href="https://github.blog/changelog/2026-05-12-synchronous-sbom-api-deprecated/">GitHub changelog: synchronous SBOM API deprecated</a></li>
+  </ol>
+  <div class="src-h">Dependency-Track and Wazuh</div>
+  <ol class="src">
+    <li><a href="https://dependencytrack.github.io/docs/next/reference/file-formats/">Dependency-Track file formats (CycloneDX)</a></li>
+    <li><a href="https://dependencytrack.github.io/docs/next/guides/administration/configuring-vulnerability-sources/">Dependency-Track vulnerability sources (OSV, distro matching)</a></li>
+    <li><a href="https://wazuh.com/blog/container-image-security-with-wazuh-and-trivy/">Wazuh blog: container image security with Wazuh and Trivy</a></li>
+  </ol>
+  <div class="src-h">Scanners</div>
+  <ol class="src">
+    <li><a href="https://github.com/anchore/syft">Syft</a> · <a href="https://github.com/anchore/grype">Grype</a></li>
+    <li><a href="https://nvd.nist.gov/vuln/detail/CVE-2026-33634">NVD: CVE-2026-33634 (Trivy supply-chain compromise)</a></li>
+    <li><a href="https://docs.dependencytrack.org/datasources/trivy/">Dependency-Track: Trivy analyzer</a></li>
+  </ol>
+  <div class="src-h">Trivy compromise, Feb–Mar 2026</div>
+  <ol class="src">
+    <li><a href="https://github.com/aquasecurity/trivy/security/advisories/GHSA-69fq-xp46-6x23">Aqua advisory GHSA-69fq-xp46-6x23</a></li>
+    <li><a href="https://github.com/aquasecurity/trivy/discussions/10462">Aqua: incident conclusion and timeline (30 Mar 2026)</a></li>
+    <li><a href="https://www.pillar.security/blog/hackerbot-claw-adversarial-agent-targets-top-github-repos">Pillar Security: hackerbot-claw targets top GitHub repos</a></li>
+    <li><a href="https://www.stepsecurity.io/blog/hackerbot-claw-github-actions-exploitation">StepSecurity: hackerbot-claw GitHub Actions exploitation</a></li>
+    <li><a href="https://labs.boostsecurity.io/articles/20-days-later-trivy-compromise-act-ii/">BoostSecurity: 20 days later, Trivy compromise act II</a></li>
+    <li><a href="https://www.wiz.io/blog/teampcp-attack-kics-github-action">Wiz: TeamPCP attack on kics-github-action</a></li>
+    <li><a href="https://blog.stephane-robert.info/en/post/trivy-act-iv-aqua-security-response/">Stéphane Robert: Trivy act IV, Aqua Security's response</a></li>
+    <li><a href="https://github.com/aquasecurity/trivy">Trivy repository (Aqua Security project)</a></li>
+  </ol>
+  <div class="src-h">Who uses what</div>
+  <ol class="src">
+    <li><a href="https://github.com/goharbor/harbor-scanner-trivy">Harbor scanner adapter for Trivy</a></li>
+    <li><a href="https://docs.gitlab.com/user/application_security/container_scanning/">GitLab container scanning</a></li>
+    <li><a href="https://github.com/stacklok/toolhive-studio/pull/1772">Stacklok ToolHive Studio: move to Grype</a></li>
+    <li><a href="https://docs.docker.com/build/metadata/attestations/sbom/">Docker BuildKit SBOM attestations (Syft)</a></li>
+  </ol>
+</section>
+</div>
+<script data-ex-kit="themes.js">
+/* Theme registry. Generated by scripts/sync-themes; do not edit by hand. Each theme is a token set for the
+   contract in kit/tokens.css. explainer.js (themeEngine) applies one; Arc Forge is the fallback. */
+window.ExThemes = {
+  "fallback": "arc-forge",
+  "themes": [
+    {"id":"arc-forge","label":"Arc Forge","description":"Red, steel & grey","source":"kit/tokens.css (Arc Forge Design System)","fonts":"https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap","shape":{"radius-sm":"6px","radius-md":"10px","radius-lg":"14px","radius-full":"9999px","font-body":"\"Geist\",-apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,sans-serif","font-display":"var(--font-body)","font-mono":"\"JetBrains Mono\",ui-monospace,SFMono-Regular,Menlo,monospace"},"light":{"bg-accent":"#f2f2f5","card":"#ffffff","text":"#3a3a42","text-strong":"#18181b","muted":"#68676f","border":"#e2e2e8","border-strong":"#ccccd4","ring":"#c41e30","accent":"#c41e30","accent-subtle":"rgba(196,30,48,.08)","on-accent":"#ffffff","accent-2":"#5a626e","accent-2-subtle":"rgba(90,98,110,.08)","series-1":"#c41e30","series-2":"#5a626e","series-3":"#18181b","series-4":"#8a6d3b","series-5":"#3f6f8f","shadow-md":"0 4px 12px rgba(0,0,0,.06)","shadow-lg":"0 12px 28px rgba(0,0,0,.08)"},"dark":{"bg-accent":"#0d0d0f","card":"#111113","text":"#c6c6cb","text-strong":"#f5f5f7","muted":"#8a8a94","border":"#202026","border-strong":"#303038","ring":"#e5243b","accent":"#e7364b","accent-subtle":"rgba(229,36,59,.12)","on-accent":"#0d0d0f","accent-2":"#b8bdc4","accent-2-subtle":"rgba(184,189,196,.1)","series-1":"#ef4e61","series-2":"#b8bdc4","series-3":"#f5f5f7","series-4":"#d9b26a","series-5":"#7fb3d5","shadow-md":"0 4px 16px rgba(0,0,0,.5)","shadow-lg":"0 12px 32px rgba(0,0,0,.6)"}},
+    {"id":"maia-rose","label":"Maia Rose","description":"Soft and rounded","source":"arcforgelabs/themes themes/maia-rose (shadcn preset b4W4Iv9tfn)","fonts":"https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Merriweather:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap","shape":{"radius-sm":"8.4px","radius-md":"11.2px","radius-lg":"14px","radius-full":"9999px","font-body":"\"IBM Plex Sans\", ui-sans-serif, system-ui, sans-serif","font-display":"\"Merriweather\", serif","font-mono":"\"JetBrains Mono\",ui-monospace,SFMono-Regular,Menlo,monospace"},"light":{"bg-accent":"oklch(1 0 0)","card":"oklch(1 0 0)","text":"oklch(0.147 0.004 49.25)","text-strong":"oklch(0.147 0.004 49.25)","muted":"#6f6862","border":"oklch(0.923 0.003 48.717)","border-strong":"#bbbaba","ring":"#99938f","accent":"oklch(0.514 0.222 16.935)","accent-subtle":"rgba(199, 0, 54, 0.1)","on-accent":"oklch(0.969 0.015 12.422)","accent-2":"oklch(0.444 0.011 73.639)","accent-2-subtle":"rgba(87, 83, 77, 0.12)","series-1":"oklch(0.514 0.222 16.935)","series-2":"oklch(0.553 0.013 58.071)","series-3":"oklch(0.444 0.011 73.639)","series-4":"oklch(0.374 0.01 67.558)","series-5":"oklch(0.268 0.007 34.298)","shadow-md":"0 4px 12px rgba(0,0,0,.06)","shadow-lg":"0 12px 28px rgba(0,0,0,.08)"},"dark":{"bg-accent":"oklch(0.147 0.004 49.25)","card":"oklch(0.216 0.006 56.043)","text":"oklch(0.985 0.001 106.423)","text-strong":"oklch(0.985 0.001 106.423)","muted":"oklch(0.709 0.01 56.259)","border":"oklch(1 0 0 / 10%)","border-strong":"#5a5856","ring":"oklch(0.553 0.013 58.071)","accent":"#c76182","accent-subtle":"rgba(165, 0, 54, 0.1)","on-accent":"#000000","accent-2":"#6b6862","accent-2-subtle":"rgba(87, 83, 77, 0.12)","series-1":"#b7335e","series-2":"oklch(0.553 0.013 58.071)","series-3":"#6b6862","series-4":"#696662","series-5":"#696666","shadow-md":"0 4px 16px rgba(0,0,0,.5)","shadow-lg":"0 12px 32px rgba(0,0,0,.6)"}},
+    {"id":"harbour","label":"Harbour","description":"Teal, mint & cream","source":"arcforgelabs/flow server/theme/themes.js (harbour)","fonts":"https://fonts.googleapis.com/css2?family=Nunito+Sans:wght@400;600;700&family=Playfair+Display:wght@400;700&family=JetBrains+Mono:wght@400;500&display=swap","shape":{"radius-sm":"4px","radius-md":"6px","radius-lg":"10px","radius-full":"9999px","font-body":"'Nunito Sans Variable', 'Nunito Sans', system-ui, -apple-system, 'Segoe UI', sans-serif","font-display":"'Playfair Display Variable', 'Playfair Display', Georgia, 'Times New Roman', serif","font-mono":"'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace"},"light":{"bg-accent":"#fdfaf8","card":"#fefffe","text":"#0d4e5f","text-strong":"#0a3c49","muted":"#4e6365","border":"#dee5e6","border-strong":"#8fb7be","ring":"#4a7c88","accent":"#0d4e5f","accent-subtle":"#e4ffff","on-accent":"#fefffe","accent-2":"#5d7374","accent-2-subtle":"rgba(93, 115, 116, 0.1)","series-1":"#0d4e5f","series-2":"#22663f","series-3":"#8a5a00","series-4":"#4a7c88","series-5":"#5d7374","shadow-md":"0 1px 2px rgba(13, 78, 95, 0.05), 0 2px 6px rgba(13, 78, 95, 0.06)","shadow-lg":"0 1px 2px rgba(13, 78, 95, 0.05), 0 2px 6px rgba(13, 78, 95, 0.06)"},"dark":{"bg-accent":"#071f26","card":"#0c2830","text":"#d9e8ea","text-strong":"#fefffe","muted":"#a5bfc3","border":"#1b414b","border-strong":"#4a7c88","ring":"#8fb7be","accent":"#c5feff","accent-subtle":"rgba(197, 254, 255, 0.10)","on-accent":"#0d4e5f","accent-2":"#8fb0b5","accent-2-subtle":"rgba(143, 176, 181, 0.1)","series-1":"#c5feff","series-2":"#86d3a1","series-3":"#e7b75c","series-4":"rgba(197, 254, 255, 0.45)","series-5":"#8fb0b5","shadow-md":"0 1px 2px rgba(0, 0, 0, 0.30), 0 4px 12px rgba(0, 0, 0, 0.20)","shadow-lg":"0 1px 2px rgba(0, 0, 0, 0.30), 0 4px 12px rgba(0, 0, 0, 0.20)"}},
+    {"id":"meridian","label":"Meridian","description":"Navy, champagne & stone","source":"arcforgelabs/flow server/theme/themes.js (meridian)","fonts":"https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700&family=Playfair+Display:wght@400;700&family=JetBrains+Mono:wght@400;500&display=swap","shape":{"radius-sm":"0px","radius-md":"0px","radius-lg":"2px","radius-full":"9999px","font-body":"'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif","font-display":"'Playfair Display Variable', 'Playfair Display', Georgia, 'Times New Roman', serif","font-mono":"'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace"},"light":{"bg-accent":"#f6f3ef","card":"#ffffff","text":"#1d3444","text-strong":"#13242f","muted":"#4d6575","border":"#e0dbd1","border-strong":"#b8a685","ring":"#b08850","accent":"#1d3444","accent-subtle":"#faefdd","on-accent":"#f8dfb9","accent-2":"#526a7a","accent-2-subtle":"rgba(82, 106, 122, 0.1)","series-1":"#1d3444","series-2":"#22663f","series-3":"#8a5a00","series-4":"#ae9064","series-5":"#526a7a","shadow-md":"0 1px 2px rgba(29, 52, 68, 0.06)","shadow-lg":"0 1px 2px rgba(29, 52, 68, 0.06)"},"dark":{"bg-accent":"#14252f","card":"#192d3a","text":"#ece5d8","text-strong":"#fbf4e8","muted":"#b9c3c9","border":"#2c4555","border-strong":"#56707f","ring":"#f8dfb9","accent":"#f8dfb9","accent-subtle":"rgba(248, 223, 185, 0.12)","on-accent":"#1d3444","accent-2":"#a3b2bb","accent-2-subtle":"rgba(163, 178, 187, 0.1)","series-1":"#f8dfb9","series-2":"#86d3a1","series-3":"#e7b75c","series-4":"rgba(248, 223, 185, 0.45)","series-5":"#a3b2bb","shadow-md":"0 1px 2px rgba(0, 0, 0, 0.30)","shadow-lg":"0 1px 2px rgba(0, 0, 0, 0.30)"}}
+  ]
+};
+</script>
+<script data-ex-kit="charts.js">
+/* Explainer charts (references/charts.md). Data-driven SVG for the top-rated Chart Lab kinds.
+   Each renderer draws into an element (usually a .ex-figure), puts an .ex-hot rect with data-ex
+   over every part, and adds inline items to window.EX. Load this file and call the renderers
+   BEFORE explainer.js, so the runtime finds every [data-ex].
+   Item field `ex`: a key into window.EX, or an object {t, l, d, x} that is added under an auto key.
+   Layers: "" (plain), "key" (red, the one thing to see first), "alt" (steel), "off" (dashed, optional).
+   Colours, fonts and radii come from the token contract (kit/tokens.css) through classes and var(); no literal colours.
+   Every chart is kept with its data. ExCharts.redraw() draws them all again (explainer.js calls it on a theme change),
+   with the same auto keys, so a pop-up or a Facts list still finds its part. */
+(function () {
+  var drawn = [], depth = 0, ctx = { p: 'c', n: 0 };
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function key(ex, hint) {
+    if (!ex) return '';
+    if (typeof ex === 'string') return ex;
+    var k = 'auto.' + ctx.p + '.' + (hint || 'item') + '.' + (++ctx.n);
+    (window.EX = window.EX || {})[k] = ex; return k;
+  }
+  function mod(base, layer) { return base + (layer ? ' ' + base + '--' + layer : ''); }
+  // Corner radius from the token contract: a class sets the CSS rx property; the attribute is the no-CSS fallback.
+  function rc(rx) { return rx >= 14 ? 'ex-r-lg' : rx >= 10 ? 'ex-r-md' : 'ex-r-sm'; }
+  function hot(k, x, y, w, h, rx) {
+    rx = rx == null ? 10 : rx;
+    return k ? '<rect class="ex-hot ' + rc(rx) + '" data-ex="' + esc(k) + '" x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + rx + '"/>' : '';
+  }
+  function svg(el, w, h, label, body, hots, minW) {
+    var id = 'exc-' + ctx.p;
+    var defs = '<defs>' +
+      '<marker id="' + id + 'h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ex-head-fill" d="M0 0 L10 5 L0 10 z"/></marker>' +
+      '<marker id="' + id + 'k" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ex-head-fill ex-head-fill--key" d="M0 0 L10 5 L0 10 z"/></marker></defs>';
+    el.innerHTML = '<svg viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="' + esc(label || '') + '"' +
+      ' style="max-width:' + w + 'px;min-width:' + Math.min(minW || w, w) + 'px">' + defs + body.replace(/\{M\}/g, id).replace(/(<rect class="[^"]*)("[^>]*? rx="(\d+)")/g, function (m, a, b, rx) { return a + ' ' + rc(+rx) + b; }) + '<g>' + hots + '</g></svg>';
+    return el.firstChild;
+  }
+  function boxText(x, y, w, h, title, sub) {
+    var cy = y + h / 2;
+    return sub
+      ? '<text class="ex-t" x="' + (x + 14) + '" y="' + (cy - 3) + '">' + esc(title) + '</text><text class="ex-ts" x="' + (x + 14) + '" y="' + (cy + 15) + '">' + esc(sub) + '</text>'
+      : '<text class="ex-t" x="' + (x + 14) + '" y="' + (cy + 5) + '">' + esc(title) + '</text>';
+  }
+
+  /* ConnectionDiagram: parts as boxes in columns, joined by labelled arrows. The default diagram.
+     {cols: ["CLIENT", "HOST"], nodes: [{id, col, row, title, sub, layer, ex}],
+      edges: [{from, to, label, layer, ex}], boxW, boxH, gapX, gapY} */
+  function connection(el, o) {
+    var bw = o.boxW || 200, bh = o.boxH || 62, gx = o.gapX || 120, gy = o.gapY || 34, top = o.cols ? 44 : 16, pad = 20;
+    var byId = {}, maxCol = 0, maxRow = 0, body = '', hots = '';
+    o.nodes.forEach(function (n) { n.x = pad + n.col * (bw + gx); n.y = top + n.row * (bh + gy); byId[n.id] = n; maxCol = Math.max(maxCol, n.col); maxRow = Math.max(maxRow, n.row); });
+    var W = pad * 2 + (maxCol + 1) * bw + maxCol * gx, H = top + (maxRow + 1) * bh + maxRow * gy + 20;
+    (o.cols || []).forEach(function (c, i) { body += '<text class="ex-tm" x="' + (pad + i * (bw + gx)) + '" y="24">' + esc(c) + '</text>'; });
+    (o.edges || []).forEach(function (e) {
+      var a = byId[e.from], b = byId[e.to], d, lx, ly;
+      if (!a || !b) throw new Error('connection: unknown node in edge ' + e.from + ' → ' + e.to);
+      if (a.col === b.col) {
+        var down = b.row > a.row, x = a.x + bw / 2, y1 = down ? a.y + bh : a.y, y2 = down ? b.y : b.y + bh;
+        d = 'M' + x + ' ' + y1 + ' V' + y2; lx = x + 8; ly = (y1 + y2) / 2 + 4;
+      } else {
+        var right = b.col > a.col, x1 = right ? a.x + bw : a.x, x2 = right ? b.x : b.x + bw;
+        var ya = a.y + bh / 2 + (e.offset || 0), yb = b.y + bh / 2 + (e.offset || 0), mx = (x1 + x2) / 2;
+        d = ya === yb ? 'M' + x1 + ' ' + ya + ' H' + x2 : 'M' + x1 + ' ' + ya + ' H' + mx + ' V' + yb + ' H' + x2;
+        lx = Math.min(x1, x2) + 8; ly = ya - 8;
+      }
+      body += '<path class="' + mod('ex-line', e.layer === 'key' ? 'key' : e.layer === 'off' ? 'off' : '') + '" d="' + d + '" marker-end="url(#{M}' + (e.layer === 'key' ? 'k' : 'h') + ')"/>';
+      if (e.label) {
+        body += '<text class="' + (e.ex ? 'ex-ta' : 'ex-tl') + '" x="' + lx + '" y="' + ly + '">' + esc(e.label) + '</text>';
+        if (e.ex) hots += hot(key(e.ex, 'edge'), lx - 4, ly - 13, e.label.length * 7 + 8, 18, 4);
+      }
+    });
+    o.nodes.forEach(function (n) {
+      body += '<rect class="' + mod('ex-box', n.layer) + (n.layer === 'off' ? '' : '') + '" x="' + n.x + '" y="' + n.y + '" width="' + bw + '" height="' + bh + '" rx="10"/>' + boxText(n.x, n.y, bw, bh, n.title, n.sub);
+      hots += hot(key(n.ex, n.id), n.x, n.y, bw, bh);
+    });
+    return svg(el, W, H, o.label, body, hots, o.minWidth || 760);
+  }
+
+  /* Container diagram: zones that hold parts. Rated great.
+     {zones: [{title, layer, ex, items: [{title, sub, layer, ex}]}], perRow: 2, zoneCols: 2} */
+  function container(el, o) {
+    var per = o.perRow || 2, zc = o.zoneCols || Math.min(o.zones.length, 3), iw = o.itemW || 170, ih = o.itemH || 54, g = 12, pad = 20, zh0 = 40;
+    var zw = per * iw + (per - 1) * g + 2 * 16, body = '', hots = '', rowsH = [];
+    o.zones.forEach(function (z, i) { var r = Math.floor(i / zc), h = zh0 + Math.ceil(z.items.length / per) * (ih + g) + 4; rowsH[r] = Math.max(rowsH[r] || 0, h); });
+    var W = pad * 2 + zc * zw + (zc - 1) * 24, H = pad * 2 + rowsH.reduce(function (s, h) { return s + h; }, 0) + (rowsH.length - 1) * 24;
+    o.zones.forEach(function (z, i) {
+      var r = Math.floor(i / zc), c = i % zc, zx = pad + c * (zw + 24), zy = pad;
+      for (var k = 0; k < r; k++) zy += rowsH[k] + 24;
+      var zcls = z.layer ? mod('ex-box', z.layer) : 'ex-zone';
+      body += '<rect class="' + zcls + '" x="' + zx + '" y="' + zy + '" width="' + zw + '" height="' + rowsH[r] + '" rx="14"/><text class="ex-tm" x="' + (zx + 16) + '" y="' + (zy + 26) + '">' + esc(z.title) + '</text>';
+      hots += hot(key(z.ex, 'zone'), zx, zy, zw, 34, 14);
+      z.items.forEach(function (it, j) {
+        var x = zx + 16 + (j % per) * (iw + g), y = zy + zh0 + Math.floor(j / per) * (ih + g);
+        body += '<rect class="' + mod('ex-box', it.layer) + '" x="' + x + '" y="' + y + '" width="' + iw + '" height="' + ih + '" rx="10"/>' + boxText(x, y, iw, ih, it.title, it.sub);
+        hots += hot(key(it.ex, 'part'), x, y, iw, ih);
+      });
+    });
+    return svg(el, W, H, o.label, body, hots, o.minWidth || 760);
+  }
+
+  /* Capacity bars: one limit split into named parts, one bar per step. Rated good.
+     {limit: 200, unit: "k", rows: [{label, parts: [{label, value, layer, ex}]}]} */
+  function capacity(el, o) {
+    var lw = o.labelW || 150, bw = o.barW || 560, bh = 30, gy = 30, pad = 20, top = 34, body = '', hots = '';
+    var W = pad * 2 + lw + bw + 60, H = top + o.rows.length * (bh + gy) + 10, u = o.unit || '';
+    body += '<text class="ex-tm" x="' + (pad + lw) + '" y="20">0</text><text class="ex-tm" x="' + (pad + lw + bw) + '" y="20" text-anchor="end">' + esc(o.limit + u) + ' LIMIT</text>';
+    o.rows.forEach(function (r, i) {
+      var y = top + i * (bh + gy), x = pad + lw, used = 0;
+      body += '<text class="ex-t" x="' + pad + '" y="' + (y + 20) + '">' + esc(r.label) + '</text>';
+      body += '<rect class="ex-box ex-box--off" x="' + x + '" y="' + y + '" width="' + bw + '" height="' + bh + '" rx="6"/>';
+      r.parts.forEach(function (p) {
+        var w = bw * p.value / o.limit;
+        body += '<rect class="' + mod('ex-box', p.layer) + '" x="' + x + '" y="' + y + '" width="' + w + '" height="' + bh + '" rx="6"/>';
+        if (w > 60) body += '<text class="ex-ts" x="' + (x + 8) + '" y="' + (y + 19) + '">' + esc(p.label) + '</text>';
+        hots += hot(key(p.ex || { t: p.label, l: r.label, d: p.label + ' is one part of ' + r.label + '.', x: ['It uses ' + p.value + u + ' of ' + o.limit + u + '.', 'That is ' + Math.round(100 * p.value / o.limit) + '% of the limit.'] }, 'part'), x, y, w, bh, 6);
+        x += w; used += p.value;
+      });
+      body += '<text class="' + (used > o.limit ? 'ex-ta' : 'ex-tl') + '" x="' + (pad + lw + bw + 8) + '" y="' + (y + 20) + '">' + Math.round(100 * used / o.limit) + '%</text>';
+    });
+    return svg(el, W, H, o.label, body, hots, o.minWidth || 760);
+  }
+
+  /* Heatmap: a value for each row and column pair. Rated great.
+     {rows: [..], cols: [..], values: [[..]], fmt: v => text, cellEx: (row, col, v) => {t,l,d,x}} */
+  function heatmap(el, o) {
+    var lw = o.labelW || 140, cw = o.cellW || 64, ch = o.cellH || 40, pad = 20, top = 40, body = '', hots = '';
+    var flat = [].concat.apply([], o.values), lo = Math.min.apply(null, flat), hi = Math.max.apply(null, flat), fmt = o.fmt || String;
+    var W = pad * 2 + lw + o.cols.length * cw, H = top + o.rows.length * ch + pad;
+    o.cols.forEach(function (c, j) { body += '<text class="ex-tm" x="' + (pad + lw + j * cw + cw / 2) + '" y="26" text-anchor="middle">' + esc(c) + '</text>'; });
+    o.rows.forEach(function (r, i) {
+      var y = top + i * ch;
+      body += '<text class="ex-t" x="' + pad + '" y="' + (y + ch / 2 + 5) + '">' + esc(r) + '</text>';
+      o.cols.forEach(function (c, j) {
+        var v = o.values[i][j], t = hi === lo ? 1 : (v - lo) / (hi - lo), x = pad + lw + j * cw;
+        var fill = t < .5 ? 'color-mix(in oklab, var(--seq-2) ' + Math.round(t * 200) + '%, var(--seq-1))' : 'color-mix(in oklab, var(--seq-3) ' + Math.round((t - .5) * 200) + '%, var(--seq-2))';
+        body += '<rect class="ex-cell" x="' + (x + 1) + '" y="' + (y + 1) + '" width="' + (cw - 2) + '" height="' + (ch - 2) + '" rx="4" style="fill:' + fill + '"/>';
+        body += '<text class="ex-tl" x="' + (x + cw / 2) + '" y="' + (y + ch / 2 + 4) + '" text-anchor="middle" style="fill:' + inkOn(el, fill) + '">' + esc(fmt(v)) + '</text>';
+        var ex = o.cellEx ? o.cellEx(r, c, v) : { t: r + ' · ' + c, l: 'HEATMAP', d: 'This cell is ' + r + ' against ' + c + '.', x: ['Its value is ' + fmt(v) + '.'] };
+        hots += hot(key(ex, 'cell'), x + 1, y + 1, cw - 2, ch - 2, 4);
+      });
+    });
+    return svg(el, W, H, o.label, body, hots, o.minWidth || Math.min(760, W));
+  }
+
+  /* Sankey: flows as bands; band width = amount. Rated great.
+     {nodes: [{id, col, title, layer, ex}], links: [{from, to, value, layer, ex}], unit} */
+  function sankey(el, o) {
+    var nw = 14, gap = o.gapY || 26, pad = 20, H = o.height || 320, W = o.width || 760, labelW = o.labelW || 150, body = '', hots = '', u = o.unit || '';
+    var byId = {}, cols = [];
+    o.nodes.forEach(function (n) { n.inV = 0; n.outV = 0; byId[n.id] = n; (cols[n.col] = cols[n.col] || []).push(n); });
+    o.links.forEach(function (l) { byId[l.from].outV += l.value; byId[l.to].inV += l.value; });
+    o.nodes.forEach(function (n) { n.v = Math.max(n.inV, n.outV); });
+    var scale = Infinity;
+    cols.forEach(function (c) { var s = c.reduce(function (a, n) { return a + n.v; }, 0); scale = Math.min(scale, (H - 2 * pad - (c.length - 1) * gap) / s); });
+    var x0 = pad + labelW, colW = cols.length > 1 ? (W - pad - labelW - nw - x0) / (cols.length - 1) : 0;
+    cols.forEach(function (c, ci) {
+      var y = pad;
+      c.forEach(function (n) { n.left = ci === 0 && cols.length > 1; n.x = x0 + ci * colW; n.y = y; n.h = n.v * scale; n.oy = y; n.iy = y; y += n.h + gap; });
+    });
+    o.links.forEach(function (l) {
+      var a = byId[l.from], b = byId[l.to], h = l.value * scale, x1 = a.x + nw, x2 = b.x, y1 = a.oy, y2 = b.iy, mx = (x1 + x2) / 2;
+      a.oy += h; b.iy += h;
+      var d = 'M' + x1 + ' ' + y1 + ' C' + mx + ' ' + y1 + ' ' + mx + ' ' + y2 + ' ' + x2 + ' ' + y2 + ' V' + (y2 + h) + ' C' + mx + ' ' + (y2 + h) + ' ' + mx + ' ' + (y1 + h) + ' ' + x1 + ' ' + (y1 + h) + ' Z';
+      var k = key(l.ex || { t: a.title + ' → ' + b.title, l: 'FLOW', d: 'This flow goes from ' + a.title + ' to ' + b.title + '.', x: ['It carries ' + l.value + u + '.', 'That is ' + Math.round(100 * l.value / a.v) + '% of ' + a.title + '.'] }, 'flow');
+      body += '<path d="' + d + '" style="fill:' + (l.layer === 'key' ? 'var(--accent)' : l.layer === 'alt' ? 'var(--accent-2)' : 'var(--border-strong)') + ';fill-opacity:' + (l.layer ? .35 : .5) + '"/>';
+      hots += '<path class="ex-hot" data-ex="' + esc(k) + '" d="' + d + '"/>';
+    });
+    o.nodes.forEach(function (n) {
+      body += '<rect class="ex-cell" x="' + n.x + '" y="' + n.y + '" width="' + nw + '" height="' + Math.max(n.h, 2) + '" rx="3" style="fill:' + (n.layer === 'key' ? 'var(--accent)' : n.layer === 'alt' ? 'var(--accent-2)' : 'var(--text-strong)') + '"/>';
+      var tx = n.left ? n.x - 8 : n.x + nw + 8, anchor = n.left ? ' text-anchor="end"' : '';
+      body += '<text class="ex-t"' + anchor + ' x="' + tx + '" y="' + (n.y + n.h / 2 + 1) + '">' + esc(n.title) + '</text><text class="ex-ts"' + anchor + ' x="' + tx + '" y="' + (n.y + n.h / 2 + 17) + '">' + esc(n.v + u) + '</text>';
+      hots += hot(key(n.ex || { t: n.title, l: 'NODE', d: n.title + ' is one stage of the flow.', x: [n.title + ' carries ' + n.v + u + '.'] }, n.id), n.left ? n.x - labelW + 10 : n.x - 2, n.y, nw + labelW - 10, Math.max(n.h, 34), 4);
+    });
+    return svg(el, W, H, o.label, body, hots, o.minWidth || 760);
+  }
+
+  /* ---- Colour reading: a token expression as the browser paints it (for ink choice and the check). ---- */
+  var cv = null;
+  function rgba(el, expr) {
+    var probe = document.createElement('i');
+    probe.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;color:' + expr;
+    (el || document.body).appendChild(probe);
+    var c = getComputedStyle(probe).color; probe.remove();
+    cv = cv || document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    cv.clearRect(0, 0, 1, 1); cv.fillStyle = c; cv.fillRect(0, 0, 1, 1);
+    var d = cv.getImageData(0, 0, 1, 1).data;
+    return [d[0], d[1], d[2], d[3] / 255];
+  }
+  function lum(c) { return c.slice(0, 3).map(function (x) { x /= 255; return x <= .04045 ? x / 12.92 : Math.pow((x + .055) / 1.055, 2.4); }).reduce(function (s, x, i) { return s + x * [.2126, .7152, .0722][i]; }, 0); }
+  function contrast(a, b) { var x = lum(a), y = lum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); }
+  // The text token that reads best on a fill: --text-strong or --on-accent.
+  function inkOn(el, fill) {
+    if (!el.isConnected) return 'var(--text-strong)';
+    var f = rgba(el, fill);
+    return contrast(rgba(el, 'var(--text-strong)'), f) >= contrast(rgba(el, 'var(--on-accent)'), f) ? 'var(--text-strong)' : 'var(--on-accent)';
+  }
+
+  /* Bars: one bar per row, coloured from the chart series tokens. Rated good.
+     {rows: [{label, value, layer, ex}], unit, max, label} */
+  function bars(el, o) {
+    var lw = o.labelW || 160, bw = o.barW || 520, bh = 26, gy = 14, pad = 20, top = 30, body = '', hots = '', u = o.unit || '';
+    var max = o.max || Math.max.apply(null, o.rows.map(function (r) { return r.value; }));
+    var W = pad * 2 + lw + bw + 70, H = top + o.rows.length * (bh + gy) + 6;
+    body += '<text class="ex-tm" x="' + (pad + lw) + '" y="18">0</text><text class="ex-tm" x="' + (pad + lw + bw) + '" y="18" text-anchor="end">' + esc(max + u) + '</text>';
+    o.rows.forEach(function (r, i) {
+      var y = top + i * (bh + gy), w = Math.max(2, bw * r.value / max), s = r.layer === 'key' ? 'ex-bar--key' : 'ex-bar--s' + (i % 5 + 1);
+      body += '<text class="ex-t" x="' + pad + '" y="' + (y + 18) + '">' + esc(r.label) + '</text>';
+      body += '<rect class="ex-bar ' + s + '" x="' + (pad + lw) + '" y="' + y + '" width="' + w + '" height="' + bh + '" rx="4"/>';
+      body += '<text class="ex-tl" x="' + (pad + lw + w + 8) + '" y="' + (y + 17) + '">' + esc(r.value + u) + '</text>';
+      hots += hot(key(r.ex || { t: r.label, l: o.layer || 'VALUE', d: r.label + ' is one row of ' + (o.label || 'this data') + '.', x: ['Its value is ' + r.value + u + '.'] }, 'row' + i), pad, y - 4, lw + w + 60, bh + 8, 4);
+    });
+    return svg(el, W, H, o.label, body, hots, o.minWidth || 760);
+  }
+
+  /* CrispTable from rows. {cols: ["Part", "Value"], rows: [{cells: [..], ex}]} */
+  function table(el, o) {
+    var h = '<div class="ex-table-wrap"><table class="ex-table"><thead><tr>' + o.cols.map(function (c) { return '<th scope="col">' + esc(c) + '</th>'; }).join('') + '</tr></thead><tbody>';
+    o.rows.forEach(function (r, i) {
+      var k = key(r.ex, 'row' + i);
+      h += '<tr>' + r.cells.map(function (c, j) { return j === 0 && k ? '<td><button type="button" class="ex-cellbtn" data-ex="' + esc(k) + '">' + esc(c) + '</button></td>' : '<td>' + esc(c) + '</td>'; }).join('') + '</tr>';
+    });
+    el.innerHTML = h + '</tbody></table></div>';
+    return el.firstChild;
+  }
+
+  /* View switch: the same data as a chart, a table or a diagram. One segmented control per data block.
+     {label, views: [{id, label, draw: function (el) {..}}], start} */
+  function views(el, o) {
+    var cur = el.dataset.view || o.start || o.views[0].id, v = o.views.filter(function (x) { return x.id === cur; })[0] || o.views[0];
+    el.classList.add('ex-views');
+    el.innerHTML = '<div class="ex-seg" role="group" aria-label="' + esc((o.label || 'Data') + ': view') + '">' +
+      o.views.map(function (x) { return '<button type="button" data-view="' + esc(x.id) + '" aria-pressed="' + (x === v) + '">' + esc(x.label) + '</button>'; }).join('') +
+      '</div><div class="ex-view"></div>';
+    var body = el.lastChild;
+    if (v.id !== 'table') body.classList.add('ex-figure');
+    v.draw(body);
+    el.querySelectorAll('.ex-seg button').forEach(function (b) {
+      b.addEventListener('click', function (e) { e.stopPropagation(); el.dataset.view = b.dataset.view; redrawOne(el); el.querySelector('[data-view="' + b.dataset.view + '"]').focus(); });
+    });
+    return el;
+  }
+
+  /* Data block: one data set, three views. Chart = bars, table = CrispTable, diagram = capacity (each row's share of the limit).
+     {label, unit, cols, rows: [{label, value, layer, ex}], limit, total, views: ["chart", "table", "diagram"], start} */
+  function data(el, o) {
+    var u = o.unit || '', sum = o.rows.reduce(function (s, r) { return s + r.value; }, 0), limit = o.limit || sum;
+    var rows = o.rows.map(function (r) {
+      return { label: r.label, value: r.value, layer: r.layer, ex: r.ex || { t: r.label, l: o.layer || 'VALUE', d: r.label + ' is one part of ' + (o.label || 'the total') + '.', x: ['Its value is ' + r.value + u + '.', 'That is ' + Math.round(100 * r.value / limit) + '% of ' + limit + u + '.'] } };
+    });
+    var all = {
+      chart: { id: 'chart', label: 'Chart', draw: function (b) { bars(b, { label: o.label, unit: u, rows: rows }); } },
+      table: { id: 'table', label: 'Table', draw: function (b) { table(b, { cols: o.cols || ['Part', 'Value', 'Share'], rows: rows.map(function (r) { return { cells: [r.label, r.value + u, Math.round(100 * r.value / limit) + '%'], ex: r.ex }; }) }); } },
+      diagram: { id: 'diagram', label: 'Diagram', draw: function (b) { capacity(b, { label: o.label, unit: u, limit: limit, rows: [{ label: o.total || 'Total', parts: rows.map(function (r, i) { return { label: r.label, value: r.value, layer: r.layer || (i % 2 ? 'alt' : ''), ex: r.ex }; }) }] }); } }
+    };
+    return views(el, { label: o.label, start: o.start, views: (o.views || ['chart', 'table', 'diagram']).map(function (id) { return all[id]; }) });
+  }
+
+  /* ---- Keep each chart with its data, so a theme change can draw it again with the same keys. ---- */
+  var count = 0;
+  function run(el, kind, o) {
+    if (!el.dataset.exChart) el.dataset.exChart = el.id || 'c' + (++count);
+    var keep = ctx; ctx = { p: el.dataset.exChart, n: 0 }; depth++;
+    try { return api[kind](el, o); } finally { depth--; ctx = keep; }
+  }
+  function redrawOne(el) {
+    drawn.forEach(function (d) { if (d.el === el) run(d.el, d.kind, d.o); });
+    document.dispatchEvent(new CustomEvent('ex:drawn', { detail: { el: el } }));
+  }
+  function redraw() {
+    drawn.forEach(function (d) { if (d.el.isConnected) run(d.el, d.kind, d.o); });
+    document.dispatchEvent(new CustomEvent('ex:drawn', { detail: { el: null } }));
+  }
+  var api = { connection: connection, container: container, capacity: capacity, heatmap: heatmap, sankey: sankey, bars: bars, table: table, views: views, data: data };
+  var pub = { redraw: redraw, rgba: rgba, contrast: contrast };
+  Object.keys(api).forEach(function (kind) {
+    pub[kind] = function (el, o) {
+      if (depth) return api[kind](el, o);
+      drawn = drawn.filter(function (d) { return d.el !== el; }); drawn.push({ el: el, kind: kind, o: o });
+      return run(el, kind, o);
+    };
+  });
+  window.ExCharts = pub;
+})();
+</script>
+<script data-ex-kit="scanner-need-data.js">
+// Facts: t = title, l = layer, d = definition (what it IS), x = facts. Arc Forge specifics are illustrative.
+var S = {
+  trust: "Source: trust.grafana.com, application security",
+  cncf: "Source: cncf.io/case-studies/grafana",
+  dtmon: "Source: docs.dependencytrack.org, Monitoring",
+  ghfeat: "Source: docs.github.com, GitHub security features",
+  ghsub: "Source: docs.github.com, Dependency submission REST API",
+  ghsbom: "Source: docs.github.com, SBOMs REST API",
+  ghdep: "Source: github.blog changelog, 12 May 2026",
+  dtfmt: "Source: dependencytrack.github.io, File formats",
+  dtsrc: "Source: dependencytrack.github.io, Configuring vulnerability sources",
+  wazuh: "Source: wazuh.com blog, Container image security with Wazuh and Trivy",
+  syft: "Source: github.com/anchore/syft",
+  grype: "Source: github.com/anchore/grype",
+  trivy: "Source: nvd.nist.gov, CVE-2026-33634",
+  dttrivy: "Source: docs.dependencytrack.org, Trivy analyzer",
+  ghsa: "Source: Aqua advisory GHSA-69fq-xp46-6x23",
+  aqua: "Source: github.com/aquasecurity/trivy, discussion 10462 (30 Mar 2026)",
+  pillar: "Source: pillar.security blog, hackerbot-claw",
+  step: "Source: stepsecurity.io blog, hackerbot-claw",
+  boost: "Source: labs.boostsecurity.io, Trivy compromise act II",
+  wiz: "Source: wiz.io blog, TeamPCP attack on kics-github-action",
+  robert: "Source: blog.stephane-robert.info, Trivy act IV",
+  ark: "Checked by Arc Forge via the GitHub API, 24 Oct 2026.",
+  ill: "Illustrative: an Arc Forge example, not a measured inventory.",
+  parent: "Parent page: Mapping our software (supply-chain-dependency-map.html)."
+};
+window.EX = {
+  // ---------- promise ----------
+  "v.syft": {t: "Syft", l: "NEEDED", d: "Syft is an open-source tool from Anchore that writes an SBOM from an image, file system or archive.", x: ["It is the only candidate that fills a gap nothing we have fills.", "That gap is the inside of built images and third-party artifacts.", "Licence: Apache-2.0.", S.syft]},
+  "v.grype": {t: "Grype", l: "DEFERRED", d: "Grype is Anchore's vulnerability matcher that reads Syft's SBOM output.", x: ["It adds a fast offline CI gate that fails a build on a critical CVE.", "Its matching duplicates what Dependency-Track already does.", "Add it only if we want a pre-merge gate and Dependency-Track's policy engine cannot serve it.", S.grype]},
+  "v.trivy": {t: "Trivy", l: "REDUNDANT", d: "Trivy is Aqua Security's all-in-one scanner: SBOM plus vulnerability matching.", x: ["It overlaps Syft and Grype together.", "In March 2026 it was itself hit by a supply-chain compromise: a malicious release and hijacked trivy-action tags.", "That is not disqualifying alone, but there is no reason to add it when Syft covers the need.", "Trivy can write CycloneDX with distro purls, and Dependency-Track has a Trivy analyzer.", "Fit decides it: we only need generation, and Trivy adds a runtime database download plus IaC, secrets and k8s scanners we do not use.", "It is an Aqua Security project, not a CNCF project.", S.trivy, S.dttrivy]},
+  "v.osv": {t: "OSV-Scanner", l: "REDUNDANT", d: "OSV-Scanner is Google's scanner that matches lock files and images against the OSV database.", x: ["Lock-file mode duplicates Dependabot.", "Image mode duplicates Syft with Dependency-Track."]},
+  "v.dc": {t: "OWASP Dependency-Check", l: "REDUNDANT", d: "OWASP Dependency-Check is a manifest-based scanner that matches parts to CVEs by CPE name.", x: ["It is Java-centric.", "Its CPE matching is noisy.", "It cannot see OS packages inside images.", "Everything it sees, Dependabot already sees."]},
+  "z.need": {t: "Needed", l: "VERDICT", d: "Needed means the tool fills a gap that no approved tool fills.", x: ["One tool is in this group."]},
+  "z.wait": {t: "Deferred", l: "VERDICT", d: "Deferred means the tool adds a nice-to-have that we may want later.", x: ["Revisit after the Dependency-Track v5 CI-gate question is answered."]},
+  "z.out": {t: "Redundant", l: "VERDICT", d: "Redundant means every job the tool does is already done by a tool we have or chose.", x: ["Three tools are in this group."]},
+
+  // ---------- problem ----------
+  "p.repo": {t: "Repo lock files", l: "SOURCE", d: "Lock files are the files in a repo that pin every language dependency to an exact version.", x: ["Examples: package-lock.json, poetry.lock.", "They list direct and transitive dependencies."]},
+  "p.dbot": {t: "Dependabot", l: "GITHUB", d: "Dependabot is GitHub's free dependency alert and update tool.", x: ["It reads the dependency graph built from lock files.", "It is included in GitHub Enterprise without Advanced Security.", S.ghfeat]},
+  "p.alert": {t: "Repo alerts", l: "RESULT", d: "Repo alerts are Dependabot warnings that a pinned dependency has a known flaw.", x: ["This part of the job is covered today."]},
+  "p.img": {t: "OpenClaw runtime image", l: "WHAT WE RUN", d: "The runtime image is the container image that runs a customer's OpenClaw agent on their Linode VPS.", x: ["It holds a base OS layer with deb or apk packages.", "No lock file of ours lists those packages.", S.ill]},
+  "p.none": {t: "Nothing lists it", l: "STILL FAILS", d: "This is the blind spot: no tool we have writes a parts list of the built image.", x: ["GitHub only sees the FROM line of the Dockerfile.", "Wazuh only sees the host's packages."]},
+  "p.syft": {t: "Syft in CI", l: "CHANGE", d: "Syft in CI is one build step that scans the finished image.", x: ["It runs after the image is built, before it ships.", "The Syft image itself is pinned by digest."]},
+  "p.cdx": {t: "CycloneDX SBOM", l: "OUTPUT", d: "A CycloneDX SBOM is a machine-readable parts list in the format Dependency-Track reads.", x: ["It lists OS packages and language packages together.", S.dtfmt]},
+  "p.dt": {t: "Dependency-Track", l: "ENGINE", d: "OWASP Dependency-Track is the matching engine chosen on the parent page.", x: ["It checks stored SBOMs again when new CVEs arrive.", S.parent]},
+
+  // ---------- grafana ----------
+  "gr.trust": {t: "Trust Center \"SCA\"", l: "NOT A PRODUCT", d: "The Trust Center line says Grafana runs SAST, DAST and SCA on its own code.", x: ["It describes Grafana's internal process.", "It is not a feature we can use on our code.", S.trust]},
+  "gr.own": {t: "Grafana's own pipeline", l: "HOW GRAFANA DOES IT", d: "Grafana's own container scanning makes SBOMs with Syft.", x: ["Grafana is used only to show the results.", "So Grafana itself reaches for the same tool we propose.", S.cncf]},
+  "gr.dt": {t: "Dependency-Track", l: "FINDING SOURCE", d: "Dependency-Track is where findings are made in our design.", x: ["It exposes Prometheus metrics.", S.dtmon]},
+  "gr.metrics": {t: "Prometheus metrics", l: "LINK", d: "Prometheus metrics are numbers Dependency-Track publishes for a monitor to scrape.", x: ["They include counts of findings by severity.", "The project publishes an example Grafana dashboard for them.", S.dtmon]},
+  "gr.cloud": {t: "Grafana Cloud", l: "SHOW + ALERT", d: "Grafana Cloud is our chosen dashboard and alerting service.", x: ["Grafana Alerting can carry \"new critical in product X\".", "It never produces the finding itself."]},
+  "gr.owner": {t: "Named owner", l: "OUT", d: "The named owner is the one person paged for a CVE alert.", x: ["A named owner and a dead-man's switch are preconditions on the parent page."]},
+  "gr.k8s": {t: "K8s Monitoring panel", l: "FUTURE HOOK", d: "Grafana Kubernetes Monitoring has a panel that shows which clusters run which image.", x: ["It is of no use for today's VPS fleet.", "It could become the placement layer if enterprise customers move to Kubernetes."]},
+
+  // ---------- github ----------
+  "g.lock": {t: "Lock files", l: "REPO", d: "Lock files are the repo files that GitHub's dependency graph parses.", x: []},
+  "g.graph": {t: "Dependency graph", l: "GITHUB FREE", d: "The dependency graph is GitHub's parsed list of each repo's dependencies.", x: ["It is free on private repos in GitHub Enterprise.", S.ghfeat]},
+  "g.dbot": {t: "Dependabot alerts", l: "GITHUB FREE", d: "Dependabot alerts are per-repo warnings matched against the GitHub Advisory Database.", x: ["Dependabot security updates open fix PRs.", S.ghfeat]},
+  "g.from": {t: "Dockerfile FROM line", l: "REPO", d: "The FROM line names the base image that a container build starts from.", x: ["Dependabot's Docker support only bumps this tag.", "It never looks inside the image."]},
+  "g.bump": {t: "Tag bump PR", l: "GITHUB FREE", d: "A tag bump PR moves the FROM line to a newer image tag.", x: ["It says nothing about CVEs inside the image."]},
+  "g.inside": {t: "Packages inside the image", l: "IMAGE", d: "These are the deb, apk or rpm OS packages in the built image.", x: ["They are where base-image CVEs live."]},
+  "g.adb": {t: "GitHub Advisory DB", l: "GITHUB", d: "The GitHub Advisory Database is GitHub's list of known flaws by package ecosystem.", x: ["It has no deb, apk or rpm ecosystems.", "So even a submitted image SBOM gives zero OS-package alerts.", S.ghsub]},
+  "g.zero": {t: "Zero alerts", l: "RESULT", d: "Zero alerts is what GitHub gives for OS-package CVEs inside a container.", x: ["This is silence, not safety."]},
+  "g.spdx": {t: "SBOM export (SPDX)", l: "GITHUB FREE", d: "GitHub's SBOM export writes the dependency graph as an SPDX file.", x: ["SPDX is the only format it exports.", S.ghsbom]},
+  "g.dt": {t: "Dependency-Track", l: "ENGINE", d: "Dependency-Track accepts CycloneDX SBOMs only.", x: ["So GitHub's export cannot feed it directly.", S.dtfmt]},
+  "g.e.spdx": {t: "SPDX, rejected", l: "ARROW", d: "This arrow is the format mismatch between GitHub and Dependency-Track.", x: ["Syft writes CycloneDX, which closes it."]},
+
+  // ---------- gap ----------
+  "x.vps": {t: "Customer Linode VPS", l: "MACHINE", d: "A customer VPS is one Linode server that runs one customer's OpenClaw agent.", x: [S.ill]},
+  "x.host": {t: "Host OS packages", l: "HOST", d: "Host packages are the OS packages installed on the VPS itself.", x: ["Wazuh's Vulnerability Detection module covers these.", "No scanner is needed for this layer."]},
+  "x.agent": {t: "Wazuh agent", l: "HOST", d: "The Wazuh agent is the host monitor chosen in the SIEM evaluation.", x: ["It sees the host's packages, not what is inside a container.", "Wazuh's own guidance for images is to add Trivy.", S.wazuh]},
+  "x.cont": {t: "Runtime container", l: "CONTAINER", d: "The runtime container is the OpenClaw image running on the VPS.", x: [S.ill]},
+  "x.os": {t: "Image OS packages", l: "CONTAINER · BLIND", d: "These are the deb or apk packages inside the container image.", x: ["GitHub, Grafana and Wazuh do not see them.", "Syft lists them."]},
+  "x.base": {t: "Base-image CVEs", l: "CONTAINER · BLIND", d: "Base-image CVEs are flaws in the ready-made OS layer the image builds on.", x: ["A tag bump may or may not fix them; nobody checks today."]},
+  "x.app": {t: "App dependencies", l: "CONTAINER", d: "App dependencies are the language packages from our lock files.", x: ["Dependabot covers these in the repo."]},
+  "x.third": {t: "Third-party image", l: "WE DEPLOY · BLIND", d: "A third-party image is a container we run but do not build.", x: ["We have no manifest to read.", "Syft can scan the image anyway."]},
+  "x.bin": {t: "Closed-source binary", l: "WE DEPLOY · BLIND", d: "A closed-source binary is a program we deploy without its source.", x: ["We have no manifest to read.", "Syft can scan the file or archive."]},
+  "x.zone.host": {t: "Host layer", l: "ZONE", d: "The host layer is everything installed on the VPS outside containers.", x: ["Covered by Wazuh."]},
+  "x.zone.cont": {t: "Container layer", l: "ZONE", d: "The container layer is everything inside the runtime image.", x: ["Only app dependencies are covered today."]},
+  "x.zone.third": {t: "Not built by us", l: "ZONE", d: "This zone is software we deploy but never build.", x: ["Nothing covers it today."]},
+
+  // ---------- syft ----------
+  "s.img": {t: "Container image", l: "INPUT", d: "A container image is the built, layered file system that a container runs.", x: ["Syft reads it from a registry or a local file."]},
+  "s.fs": {t: "File system", l: "INPUT", d: "A file system input is a directory, for example an unpacked release.", x: []},
+  "s.arc": {t: "Archive or binary", l: "INPUT", d: "An archive input is a tarball, zip or binary file.", x: ["This covers closed-source artifacts."]},
+  "s.syft": {t: "Syft", l: "SBOM GENERATOR", d: "Syft is an open-source CLI and library that writes SBOMs.", x: ["Licence: Apache-2.0.", "Vendor: Anchore.", "It is actively maintained.", "It covers apk, dpkg and rpm plus dozens of language ecosystems.", S.syft]},
+  "s.cdx": {t: "CycloneDX SBOM", l: "OUTPUT", d: "The CycloneDX SBOM is Syft's output, the format Dependency-Track reads.", x: ["Syft can also write SPDX.", S.syft]},
+  "s.purl": {t: "Distro-qualified purls", l: "INSIDE THE SBOM", d: "A distro-qualified purl is a package URL that names the OS distribution and version.", x: ["Example form: pkg:deb/debian/openssl@3.0.x?distro=debian-12.", "Dependency-Track's OS-package matching needs this, from v4.14.", S.dtsrc]},
+  "s.dt": {t: "Dependency-Track", l: "ENGINE", d: "Dependency-Track matches each purl against its vulnerability sources.", x: ["OSV supplies distro advisories.", S.dtsrc]},
+
+  // ---------- pipeline ----------
+  "pl.ci": {t: "Build (CI)", l: "BUILD", d: "The build is the CI job that makes an image from a commit.", x: []},
+  "pl.syft": {t: "Syft, pinned by digest", l: "NEW", d: "This is the one new tool: Syft run in CI from a digest-pinned image.", x: ["A digest pin means a hijacked tag cannot change what runs.", "This is the lesson of the March 2026 Trivy compromise.", S.trivy]},
+  "pl.third": {t: "Third-party artifacts", l: "INPUT", d: "Third-party artifacts are images and binaries we deploy but do not build.", x: ["They get a Syft scan when we adopt or update them."]},
+  "pl.cdx": {t: "CycloneDX SBOM", l: "RECORD", d: "One CycloneDX SBOM per built image and per third-party artifact.", x: ["Field and Flow already emit CycloneDX at release.", S.ill]},
+  "pl.dt": {t: "Dependency-Track", l: "ENGINE", d: "Dependency-Track re-matches every stored SBOM against new CVEs, all the time.", x: [S.parent]},
+  "pl.graf": {t: "Grafana Alerting", l: "SHOW + ALERT", d: "Grafana Cloud dashboards and Alerting carry the findings to people.", x: [S.dtmon]},
+  "pl.owner": {t: "Named owner", l: "OUT", d: "The named owner is paged for a new critical finding.", x: []},
+  "pl.dbot": {t: "Dependabot", l: "BASELINE", d: "Dependabot stays the per-repo baseline under the pipeline.", x: ["It also opens the fix PRs."]},
+  "pl.wazuh": {t: "Wazuh", l: "HOSTS", d: "Wazuh covers host-level packages on every VPS.", x: ["Its alerts go to the same Grafana Cloud pipeline."]},
+
+  // ---------- open ----------
+  "o.ff": {t: "Field/Flow SBOM generator", l: "OPEN", d: "This asks which tool writes Field's and Flow's CycloneDX today.", x: ["If it is a source-level generator, their container images still need Syft.", "Confirm it so we do not assume we are covered."]},
+  "o.gate": {t: "Dependency-Track v5 CI gate", l: "OPEN", d: "This asks whether Dependency-Track v5's policy API can fail a build directly.", x: ["If yes, we never need Grype.", "Not verified for v5 yet."]},
+  "o.api": {t: "GitHub sync SBOM API", l: "DATED · 13 NOV 2026", d: "GitHub removes its synchronous SBOM API on 13 Nov 2026.", x: ["Use the async generate-then-fetch flow when the GitHub side is wired.", S.ghdep]},
+
+  // ---------- incident ----------
+  "ir.prt": {t: "pull_request_target workflow", l: "FEB · ENTRY", d: "A pull_request_target workflow runs on a fork's pull request with the base repo's secrets.", x: ["Trivy's \"API Diff Check\" workflow had run this way since Oct 2025.", "It loaded a composite action from the checked-out fork code.", "So fork code ran with repo secrets: a leaked CI secret, not phishing.", S.pillar, S.step]},
+  "ir.pat": {t: "Org-wide bot PAT", l: "FEB · STOLEN", d: "The stolen token was aqua-bot's personal access token, ORG_REPO_TOKEN, valid across the organisation.", x: ["It was used in 33 or more workflows.", "It let the attacker push past branch protection.", S.boost]},
+  "ir.wipe": {t: "Repo taken over", l: "FEB · IMPACT", d: "The takeover is what the attacker did with the token in February.", x: ["The repo was made private.", "97 releases were deleted.", S.boost]},
+  "ir.rot": {t: "Non-atomic rotation", l: "ROOT CAUSE · REPEAT", d: "Non-atomic rotation means secrets were changed one user at a time, across several Aqua organisations.", x: ["Some credentials stayed valid while others were rotated.", "That gap is why March happened.", S.aqua]},
+  "ir.kept": {t: "Access kept", l: "MAR · ACCESS", d: "Kept access is the foothold the attacker still had after the February clean-up.", x: ["It came through another compromised user and an overlooked second organisation.", "Exactly how they got back in on 19 Mar is not fully published.", S.aqua]},
+  "ir.rel": {t: "v0.69.4 release", l: "MAR · 19 MAR", d: "v0.69.4 is the malicious Trivy release built by Aqua's real release pipeline.", x: ["Tag pushed 17:43 UTC; live on registries at 18:22 UTC.", "The binary was pulled at about 21:42 UTC: about 3 hours exposed.", "Tracked as CVE-2026-33634.", S.ghsa, S.trivy]},
+  "ir.tags": {t: "Action tags moved", l: "MAR · ~12 H", d: "The attacker moved Git tags of trivy-action and setup-trivy to malicious commits.", x: ["76 of 77 trivy-action tags per Aqua and NVD; Socket and Wiz say 75 of 76.", "All 7 setup-trivy tags.", "trivy-action was cleaned about 20 Mar, after about 12 hours.", "kics-github-action was hit in parallel.", S.ghsa, S.wiz]},
+  "ir.hub": {t: "Docker Hub images", l: "MAR · 22 MAR", d: "v0.69.5 and v0.69.6 are malicious images pushed straight to Docker Hub.", x: ["They used a leaked registry credential, not CI.", "This came after Aqua's 19 Mar \"contained\" claim.", "Sources disagree on when the exposure ended.", S.aqua]},
+  "ir.users": {t: "Floating-tag users", l: "HIT", d: "Floating-tag users are pipelines that ran a tag or latest instead of a fixed hash.", x: ["A tag is a pointer anyone with push rights can move.", "They ran whatever the tag pointed at that day."]},
+  "ir.pinned": {t: "SHA and digest pins", l: "NOT HIT", d: "A pin names an action by full commit SHA or an image by content digest.", x: ["Aqua's advisory says SHA-pinned actions and digest-pinned images were not affected.", S.ghsa]},
+  "ir.e.leak": {t: "Secret leak", l: "ARROW", d: "This arrow is the repo secret reaching fork code.", x: ["No secret should ever reach code from a fork."]},
+  "ir.e.miss": {t: "Missed by rotation", l: "ARROW", d: "This arrow is the credential that rotation did not reach.", x: ["Rotate every org and user in one step, then verify."]},
+
+  "sg.cred": {t: "Leaked credential", l: "TAMPER", d: "The leaked credential is the attacker's way into the real release path.", x: ["With it, the attacker did not need to forge anything."]},
+  "sg.src": {t: "Source and workflow", l: "INPUT", d: "The source and workflow are the code and CI file the pipeline builds from.", x: ["Change these and the pipeline builds the change faithfully."]},
+  "sg.ci": {t: "Real release pipeline", l: "BUILD", d: "The release pipeline is Aqua's own CI that builds and signs Trivy.", x: ["It built v0.69.4."]},
+  "sg.sig": {t: "Sigstore signature", l: "VALID", d: "A Sigstore signature binds an artifact to the CI identity that built it.", x: ["The v0.69.4 signature was genuine.", "Cosign keyless signing uses a short-lived certificate from the CI's OIDC identity."]},
+  "sg.verify": {t: "cosign verify-blob", l: "CHECK", d: "cosign verify-blob checks a file's signature against an expected identity and OIDC issuer.", x: ["Use --certificate-identity-regexp and --certificate-oidc-issuer.", "It passes for a malicious build from the right pipeline."]},
+  "sg.prov": {t: "SLSA provenance", l: "NARROWS", d: "SLSA provenance is a signed record of which source, commit and workflow built an artifact.", x: ["It lets a verifier reject builds from an unexpected commit or workflow.", "It still cannot prove the source was clean."]},
+  "sg.q": {t: "Clean pipeline?", l: "NOT PROVEN", d: "This is the question a signature cannot answer.", x: ["A signature proves which pipeline built it, not that the pipeline was clean.", "Pins, gates and rotation have to answer it."]},
+  "sg.e.cannot": {t: "Cannot tell", l: "ARROW", d: "This arrow is the gap between a valid signature and a trustworthy build.", x: ["Verification is necessary, not sufficient."]},
+
+  "d.sha": {t: "Pin actions by full SHA", l: "DEFENCE · MAR", d: "A SHA pin names a GitHub Action by its full commit hash.", x: ["Moved tags cannot change what a SHA points at.", "SHA-pinned trivy-action users were not affected.", S.ghsa]},
+  "d.digest": {t: "Pin images by digest", l: "DEFENCE · MAR", d: "A digest pin names a container image by its content hash.", x: ["A re-pushed Docker Hub tag does not change a digest.", "Never curl | sh an installer from main."]},
+  "d.verify": {t: "Verify provenance first", l: "DEFENCE · MAR", d: "Provenance verification checks signature, identity, issuer and source commit before a tool runs.", x: ["It rejects a build from an unexpected commit or workflow.", "It would not catch a build from the real pipeline: see Figure 2."]},
+  "d.prt": {t: "No fork code with secrets", l: "DEFENCE · FEB", d: "This rule says fork code never runs in a job that holds secrets.", x: ["In GitHub Actions: no pull_request_target workflow that checks out or runs fork code.", "It closes the February entry point."]},
+  "d.pat": {t: "No org-wide PATs", l: "DEFENCE · FEB", d: "This rule replaces org-wide personal tokens with a GitHub App and short-lived, per-repo tokens.", x: ["One leak then opens one repo, for minutes.", "Aqua says it is moving to GitHub Apps and fine-grained tokens."]},
+  "d.atomic": {t: "Atomic rotation", l: "DEFENCE · MAR", d: "Atomic rotation changes every credential in every org at once, then checks none still work.", x: ["It closes the gap that let March happen.", "Our credential register should list every token by org for this."]},
+  "d.gate": {t: "Human release gate", l: "DEFENCE · MAR", d: "A human release gate is a required approval before a release job runs.", x: ["A stolen token alone then cannot publish.", "Add tag protection, immutable releases and registry tag immutability."]},
+  "d.egress": {t: "Egress allow-list", l: "DEFENCE · BOTH", d: "An egress allow-list blocks CI runners from reaching hosts not on a list.", x: ["A stolen secret cannot be sent out.", "Harden-Runner is one example of this control."]},
+
+  "n.trivy": {t: "Trivy today", l: "POST-INCIDENT", d: "This zone is Trivy's release controls as checked on 24 Oct 2026.", x: ["Claimed but not checked: token revocation, removed pull_request_target, SHA-pinned actions, tag protection, SSO and IP allow-listing.", S.ark]},
+  "n.t.imm": {t: "Immutable releases", l: "TRIVY · CHECKED", d: "An immutable release cannot have its files or tag changed after publication.", x: ["Present on recent Trivy versions.", S.ark]},
+  "n.t.slsa": {t: "SLSA provenance v1", l: "TRIVY · CHECKED", d: "SLSA provenance v1 is a signed build record attached to the release.", x: ["Present on v0.76.1.", S.ark]},
+  "n.t.bundle": {t: "Sigstore bundles", l: "TRIVY · CHECKED", d: "A Sigstore bundle holds an artifact's signature, certificate and log proof in one file.", x: ["One per artifact.", S.ark]},
+  "n.syft": {t: "Syft today", l: "ANCHORE", d: "This zone is Syft's release controls as checked on 24 Oct 2026.", x: ["No comparable compromise was found.", "Old bug CVE-2023-24827 leaked SYFT_ATTEST_PASSWORD in v0.69.0–0.69.1.", S.syft]},
+  "n.s.imm": {t: "Immutable releases", l: "SYFT", d: "Syft's GitHub releases cannot be changed after publication.", x: [S.syft]},
+  "n.s.cosign": {t: "Cosign keyless signing", l: "SYFT", d: "Syft's release files are signed with Cosign keyless signing.", x: ["Verify with cosign verify-blob before use."]},
+  "n.s.admin": {t: "Release-admin approval", l: "SYFT", d: "A release admin must approve each Syft release run.", x: ["This is the human gate from Figure 3."]},
+  "n.s.slsa": {t: "No SLSA v1 found", l: "SYFT · GAP", d: "No SLSA v1 provenance attestation was found for Syft v1.55.0.", x: ["So Syft's provenance is thinner than Trivy's today.", "This is a preparedness note, not a reason to switch.", "We pin Syft by digest and verify its signature anyway."]},
+
+  // ---------- glossary ----------
+  "gl.sca": {t: "SCA", l: "GLOSSARY", d: "Software composition analysis: finding known flaws in third-party parts.", x: []},
+  "gl.sbom": {t: "SBOM", l: "GLOSSARY", d: "Software bill of materials: the list of every part in a release.", x: []},
+  "gl.cdx": {t: "CycloneDX", l: "GLOSSARY", d: "CycloneDX is an OWASP SBOM format, and the one Dependency-Track reads.", x: []},
+  "gl.spdx": {t: "SPDX", l: "GLOSSARY", d: "SPDX is another SBOM format, and the one GitHub exports.", x: []},
+  "gl.purl": {t: "purl", l: "GLOSSARY", d: "A package URL: one string that names a package, its type and version.", x: []},
+  "gl.cpe": {t: "CPE", l: "GLOSSARY", d: "Common Platform Enumeration: NVD's product naming scheme, often a loose match.", x: []},
+  "gl.ghas": {t: "GHAS", l: "GLOSSARY", d: "GitHub Advanced Security: GitHub's paid security add-on.", x: []},
+  "gl.digest": {t: "Digest pin", l: "GLOSSARY", d: "A digest pin names an image by its content hash, not a movable tag.", x: []},
+  "gl.osv": {t: "OSV", l: "GLOSSARY", d: "Open Source Vulnerabilities: an open database of advisories, including distros.", x: []},
+  "gl.dpkg": {t: "deb / apk / rpm", l: "GLOSSARY", d: "The OS package formats of Debian, Alpine and Red Hat systems.", x: []},
+  "gl.prt": {t: "pull_request_target", l: "GLOSSARY", d: "A GitHub Actions trigger that runs fork pull requests with the base repo's secrets.", x: []},
+  "gl.pat": {t: "PAT", l: "GLOSSARY", d: "Personal access token: a long-lived GitHub token tied to one account.", x: []},
+  "gl.slsa": {t: "SLSA", l: "GLOSSARY", d: "Supply-chain Levels for Software Artifacts: a standard for signed build records.", x: []},
+  "gl.sig": {t: "Sigstore / Cosign", l: "GLOSSARY", d: "Sigstore is a free signing service; Cosign is its signing and checking tool.", x: []}
+};
+
+var BW = 190, GX = 120;
+ExCharts.container(document.getElementById('fig-promise'), {
+  label: 'Five scanners, one needed', zoneCols: 3, perRow: 1, itemW: 200,
+  zones: [
+    {title: 'NEEDED', layer: 'key', ex: 'z.need', items: [{title: 'Syft', sub: 'SBOM of what we run', layer: 'key', ex: 'v.syft'}]},
+    {title: 'DEFERRED', ex: 'z.wait', items: [{title: 'Grype', sub: 'optional CI gate', layer: 'alt', ex: 'v.grype'}]},
+    {title: 'REDUNDANT', ex: 'z.out', items: [
+      {title: 'Trivy', sub: '= Syft + Grype', layer: 'off', ex: 'v.trivy'},
+      {title: 'OSV-Scanner', sub: '= Dependabot + D-T', layer: 'off', ex: 'v.osv'},
+      {title: 'Dependency-Check', sub: '= Dependabot', layer: 'off', ex: 'v.dc'}]}
+  ]
+});
+
+ExCharts.connection(document.getElementById('fig-p1'), {
+  label: 'Today: repo lock files are covered', cols: ['SOURCE', 'GITHUB', 'RESULT'], boxW: BW, gapX: GX,
+  nodes: [
+    {id: 'repo', col: 0, row: 0, title: 'Repo lock files', sub: 'language deps', ex: 'p.repo'},
+    {id: 'dbot', col: 1, row: 0, title: 'Dependabot', sub: 'free in GHE', layer: 'alt', ex: 'p.dbot'},
+    {id: 'alert', col: 2, row: 0, title: 'Repo alerts', sub: 'covered', ex: 'p.alert'}
+  ],
+  edges: [{from: 'repo', to: 'dbot', label: 'graph'}, {from: 'dbot', to: 'alert', label: 'match'}]
+});
+ExCharts.connection(document.getElementById('fig-p2'), {
+  label: 'The runtime image has no parts list', cols: ['SOURCE', 'WHAT WE RUN', 'STILL FAILS'], boxW: BW, gapX: GX,
+  nodes: [
+    {id: 'repo', col: 0, row: 0, title: 'Repo lock files', sub: 'covered', ex: 'p.repo'},
+    {id: 'img', col: 1, row: 0, title: 'OpenClaw runtime image', sub: 'on each VPS', ex: 'p.img'},
+    {id: 'none', col: 2, row: 0, title: 'Nothing lists it', sub: 'deb/apk unseen', layer: 'key', ex: 'p.none'}
+  ],
+  edges: [{from: 'repo', to: 'img', label: 'build'}, {from: 'img', to: 'none', label: 'OS pkgs', layer: 'key'}]
+});
+ExCharts.connection(document.getElementById('fig-p3'), {
+  label: 'Syft lists the built image', cols: ['WHAT WE RUN', 'CHANGE', 'OUTPUT', 'ENGINE'], boxW: BW, gapX: GX,
+  nodes: [
+    {id: 'img', col: 0, row: 0, title: 'OpenClaw runtime image', sub: 'built in CI', ex: 'p.img'},
+    {id: 'syft', col: 1, row: 0, title: 'Syft in CI', sub: 'scans the image', layer: 'key', ex: 'p.syft'},
+    {id: 'cdx', col: 2, row: 0, title: 'CycloneDX SBOM', sub: 'OS + app parts', ex: 'p.cdx'},
+    {id: 'dt', col: 3, row: 0, title: 'Dependency-Track', sub: 'matches CVEs', layer: 'alt', ex: 'p.dt'}
+  ],
+  edges: [{from: 'img', to: 'syft', label: 'image'}, {from: 'syft', to: 'cdx', label: 'writes'}, {from: 'cdx', to: 'dt', label: 'upload'}]
+});
+
+ExCharts.connection(document.getElementById('fig-grafana'), {
+  label: 'Grafana shows findings; it does not make them', cols: ['WHO MAKES FINDINGS', 'LINK', 'GRAFANA', 'OUT'], boxW: BW, gapX: GX,
+  nodes: [
+    {id: 'trust', col: 0, row: 0, title: 'Trust Center "SCA"', sub: 'their own code', layer: 'off', ex: 'gr.trust'},
+    {id: 'own', col: 0, row: 1, title: "Grafana's own pipeline", sub: 'Syft makes SBOMs', ex: 'gr.own'},
+    {id: 'dt', col: 0, row: 2, title: 'Dependency-Track', sub: 'makes our findings', layer: 'alt', ex: 'gr.dt'},
+    {id: 'met', col: 1, row: 2, title: 'Prometheus metrics', sub: '+ example dashboard', ex: 'gr.metrics'},
+    {id: 'k8s', col: 2, row: 0, title: 'K8s Monitoring panel', sub: 'future: placement', layer: 'off', ex: 'gr.k8s'},
+    {id: 'cloud', col: 2, row: 1, title: 'Grafana Cloud', sub: 'no SCA product', layer: 'key', ex: 'gr.cloud'},
+    {id: 'owner', col: 3, row: 1, title: 'Named owner', sub: 'paged', ex: 'gr.owner'}
+  ],
+  edges: [
+    {from: 'trust', to: 'own', label: 'process'},
+    {from: 'own', to: 'cloud', label: 'display only'},
+    {from: 'dt', to: 'met', label: 'exposes'},
+    {from: 'met', to: 'cloud', label: 'scrape'},
+    {from: 'k8s', to: 'cloud', label: 'later', layer: 'off'},
+    {from: 'cloud', to: 'owner', label: 'alert'}
+  ]
+});
+
+ExCharts.connection(document.getElementById('fig-gh'), {
+  label: 'What GitHub sees and where it stops', cols: ['REPO / IMAGE', 'GITHUB', 'RESULT'], boxW: BW + 10, gapX: GX,
+  nodes: [
+    {id: 'lock', col: 0, row: 0, title: 'Lock files', sub: 'in the repo', ex: 'g.lock'},
+    {id: 'dbot', col: 1, row: 0, title: 'Dependabot alerts', sub: 'free', layer: 'alt', ex: 'g.dbot'},
+    {id: 'graph', col: 1, row: 1, title: 'Dependency graph', sub: 'free', ex: 'g.graph'},
+    {id: 'spdx', col: 2, row: 1, title: 'SBOM export (SPDX)', sub: 'only format', ex: 'g.spdx'},
+    {id: 'dt', col: 2, row: 2, title: 'Dependency-Track', sub: 'CycloneDX only', layer: 'off', ex: 'g.dt'},
+    {id: 'from', col: 0, row: 3, title: 'Dockerfile FROM line', sub: 'image tag', ex: 'g.from'},
+    {id: 'bump', col: 1, row: 3, title: 'Tag bump PR', sub: 'no CVE view', ex: 'g.bump'},
+    {id: 'inside', col: 0, row: 4, title: 'Packages inside image', sub: 'deb · apk · rpm', ex: 'g.inside'},
+    {id: 'adb', col: 1, row: 4, title: 'GitHub Advisory DB', sub: 'no OS ecosystems', ex: 'g.adb'},
+    {id: 'zero', col: 2, row: 4, title: 'Zero alerts', sub: 'silence ≠ safe', layer: 'key', ex: 'g.zero'}
+  ],
+  edges: [
+    {from: 'lock', to: 'dbot', label: 'parse'},
+    {from: 'dbot', to: 'graph', label: 'from'},
+    {from: 'graph', to: 'spdx', label: 'export'},
+    {from: 'spdx', to: 'dt', label: 'rejected', layer: 'off', ex: 'g.e.spdx'},
+    {from: 'from', to: 'bump', label: 'tag only'},
+    {from: 'inside', to: 'adb', label: 'no match'},
+    {from: 'adb', to: 'zero', label: 'nothing', layer: 'key'}
+  ]
+});
+
+ExCharts.container(document.getElementById('fig-gap'), {
+  label: 'One customer VPS by layer (illustrative)', zoneCols: 3, perRow: 1, itemW: 200,
+  zones: [
+    {title: 'HOST · WAZUH SEES', ex: 'x.zone.host', items: [
+      {title: 'Host OS packages', sub: 'Wazuh covers', ex: 'x.host'},
+      {title: 'Wazuh agent', sub: 'host only', layer: 'alt', ex: 'x.agent'}]},
+    {title: 'CONTAINER', ex: 'x.zone.cont', items: [
+      {title: 'Image OS packages', sub: 'nobody sees', layer: 'key', ex: 'x.os'},
+      {title: 'Base-image CVEs', sub: 'nobody sees', layer: 'key', ex: 'x.base'},
+      {title: 'App dependencies', sub: 'Dependabot covers', ex: 'x.app'}]},
+    {title: 'NOT BUILT BY US', ex: 'x.zone.third', items: [
+      {title: 'Third-party image', sub: 'no manifest', layer: 'key', ex: 'x.third'},
+      {title: 'Closed-source binary', sub: 'no manifest', layer: 'key', ex: 'x.bin'}]}
+  ]
+});
+
+ExCharts.connection(document.getElementById('fig-syft'), {
+  label: 'Syft inputs and output', cols: ['INPUT', 'GENERATOR', 'OUTPUT', 'ENGINE'], boxW: BW, gapX: GX,
+  nodes: [
+    {id: 'img', col: 0, row: 0, title: 'Container image', sub: 'registry or file', ex: 's.img'},
+    {id: 'fs', col: 0, row: 1, title: 'File system', sub: 'a directory', ex: 's.fs'},
+    {id: 'arc', col: 0, row: 2, title: 'Archive or binary', sub: 'closed source too', ex: 's.arc'},
+    {id: 'syft', col: 1, row: 1, title: 'Syft', sub: 'Anchore · Apache-2.0', layer: 'key', ex: 's.syft'},
+    {id: 'cdx', col: 2, row: 1, title: 'CycloneDX SBOM', sub: 'OS + language', ex: 's.cdx'},
+    {id: 'purl', col: 2, row: 2, title: 'Distro-qualified purls', sub: 'inside the SBOM', ex: 's.purl'},
+    {id: 'dt', col: 3, row: 1, title: 'Dependency-Track', sub: 'OS matching v4.14+', layer: 'alt', ex: 's.dt'}
+  ],
+  edges: [
+    {from: 'img', to: 'syft', label: 'scan', offset: -10},
+    {from: 'fs', to: 'syft', label: 'scan'},
+    {from: 'arc', to: 'syft', label: 'scan', offset: 10},
+    {from: 'syft', to: 'cdx', label: 'writes'},
+    {from: 'cdx', to: 'purl', label: 'holds'},
+    {from: 'cdx', to: 'dt', label: 'upload'}
+  ]
+});
+
+// Capability matrix. 0 No, 1 Part, 1.5 Optional, 2 Yes, 3 Needed.
+var CAP = {
+  cols: ['GITHUB', 'GRAFANA', 'DEP-TRACK', 'WAZUH', 'SCANNER'],
+  rows: [
+    {r: 'Lock-file SCA', v: [2, 0, 1, 0, 0], n: ['Dependabot reads lock files.', 'No SCA product.', 'Only if given a CycloneDX SBOM.', 'Not its job.', 'Not needed: Dependabot covers it.']},
+    {r: 'Transitive dependencies', v: [2, 0, 1, 0, 0], n: ['Via lock files.', 'No SCA product.', 'Only if the SBOM lists them.', 'Not its job.', 'Not needed.']},
+    {r: 'Image OS packages', v: [0, 0, 1, 0, 3], n: ['Never looks inside an image; no deb/apk/rpm in its advisory DB.', 'No SCA product.', 'Matches them only if an SBOM lists them.', 'Sees host packages, not inside images.', 'Syft needed to list them.']},
+    {r: 'Host OS packages', v: [0, 0, 0, 2, 0], n: ['No view of our machines.', 'Shows Wazuh results; does not detect.', 'Not fed host packages in this design.', 'Vulnerability Detection module.', 'Not needed: Wazuh covers it.']},
+    {r: 'Artifact we did not build', v: [0, 0, 0, 0, 3], n: ['No manifest to read.', 'No SCA product.', 'Cannot make an SBOM itself.', 'Not inside images or binaries.', 'Syft needed: it scans the file or image.']},
+    {r: 'CycloneDX output', v: [0, 0, 1, 0, 3], n: ['Exports SPDX only.', 'No SBOM output.', 'Exports CycloneDX, but only of what it was given.', 'No SBOM output.', 'Syft needed. Field and Flow already emit CycloneDX at release.']},
+    {r: 'Re-match on new CVEs', v: [1, 0, 2, 1, 0], n: ['Repo dependencies only.', 'No matching.', 'Its core job, for every stored SBOM.', 'Host packages only.', 'Not needed.']},
+    {r: 'Vulnerability DB', v: [1, 0, 2, 1, 0], n: ['GitHub Advisory DB; no OS ecosystems.', 'None.', 'NVD, GitHub, OSV and more.', 'Wazuh CTI, for host packages.', 'Not needed.']},
+    {r: 'CI fail-the-build gate', v: [1, 0, 1, 0, 1.5], n: ['Only with paid GHAS Code Security.', 'Not a CI tool.', 'v5 policy API: not verified yet.', 'Not a CI tool.', 'Optional: Grype could do it.']},
+    {r: 'Show and alert', v: [1, 2, 2, 1, 0], n: ['Per-repo alert lists.', 'Dashboards and Alerting.', 'Built-in notifications.', 'Host findings in its own dashboard.', 'Not needed.']}
+  ]
+};
+var WORD = function (v) { return v === 3 ? 'Needed' : v === 2 ? 'Yes' : v === 1.5 ? 'Optional' : v === 1 ? 'Part' : 'No'; };
+var SHORT = {GITHUB: 'GitHub', GRAFANA: 'Grafana', 'DEP-TRACK': 'D-T', WAZUH: 'Wazuh', SCANNER: 'Scanner'};
+var TOOL = {GITHUB: 'GitHub Enterprise (free features)', GRAFANA: 'Grafana Cloud', 'DEP-TRACK': 'Dependency-Track', WAZUH: 'Wazuh', SCANNER: 'A scanner'};
+ExCharts.heatmap(document.getElementById('fig-matrix'), {
+  label: 'Capability matrix', labelW: 210, cellW: 92,
+  rows: CAP.rows.map(function (r) { return r.r; }),
+  cols: CAP.cols,
+  values: CAP.rows.map(function (r) { return r.v; }),
+  fmt: WORD,
+  cellEx: function (r, c, v) {
+    var row = CAP.rows.filter(function (x) { return x.r === r; })[0], j = CAP.cols.indexOf(c);
+    return {t: SHORT[c] + ': ' + r, l: 'MATRIX · ' + WORD(v).toUpperCase(), d: c === 'SCANNER' ? 'This cell says whether a scanner is needed for ' + r.toLowerCase() + '.' : 'This cell scores ' + TOOL[c] + ' on ' + r.toLowerCase() + '.', x: [row.n[j]]};
+  }
+});
+
+ExCharts.connection(document.getElementById('fig-elim'), {
+  label: 'Each candidate against what it duplicates', cols: ['CANDIDATE', 'ALREADY DONE BY', 'VERDICT'], boxW: BW + 10, gapX: GX,
+  nodes: [
+    {id: 'syft', col: 0, row: 0, title: 'Syft', sub: 'images → CycloneDX', layer: 'key', ex: 'v.syft'},
+    {id: 'nob', col: 1, row: 0, title: 'Nothing we have', sub: 'the image gap', ex: 'p.none'},
+    {id: 'need', col: 2, row: 0, title: 'Needed', sub: 'add now', layer: 'key', ex: 'z.need'},
+    {id: 'grype', col: 0, row: 1, title: 'Grype', sub: 'matcher + CI gate', layer: 'alt', ex: 'v.grype'},
+    {id: 'dtm', col: 1, row: 1, title: 'Dependency-Track', sub: 'matching', ex: 'p.dt'},
+    {id: 'wait', col: 2, row: 1, title: 'Deferred', sub: 'gate only, maybe', layer: 'alt', ex: 'z.wait'},
+    {id: 'trivy', col: 0, row: 2, title: 'Trivy', sub: 'SBOM + matcher', layer: 'off', ex: 'v.trivy'},
+    {id: 'sg', col: 1, row: 2, title: 'Syft + Grype', sub: 'same jobs', ex: 'v.grype'},
+    {id: 'osv', col: 0, row: 3, title: 'OSV-Scanner', sub: 'lock files + images', layer: 'off', ex: 'v.osv'},
+    {id: 'db2', col: 1, row: 3, title: 'Dependabot, Syft + D-T', sub: 'both modes', ex: 'p.dbot'},
+    {id: 'dc', col: 0, row: 4, title: 'Dependency-Check', sub: 'manifests, CPE', layer: 'off', ex: 'v.dc'},
+    {id: 'db3', col: 1, row: 4, title: 'Dependabot', sub: 'manifests', ex: 'p.dbot'},
+    {id: 'out', col: 2, row: 3, title: 'Redundant', sub: 'do not add', layer: 'off', ex: 'z.out'}
+  ],
+  edges: [
+    {from: 'syft', to: 'nob', label: 'overlap?'},
+    {from: 'nob', to: 'need', label: 'none', layer: 'key'},
+    {from: 'grype', to: 'dtm', label: 'overlap'},
+    {from: 'dtm', to: 'wait', label: 'mostly'},
+    {from: 'trivy', to: 'sg', label: 'overlap'},
+    {from: 'sg', to: 'out', label: 'full', offset: -10},
+    {from: 'osv', to: 'db2', label: 'overlap'},
+    {from: 'db2', to: 'out', label: 'full'},
+    {from: 'dc', to: 'db3', label: 'overlap'},
+    {from: 'db3', to: 'out', label: 'full', offset: 10}
+  ]
+});
+
+ExCharts.connection(document.getElementById('fig-pipe'), {
+  label: 'Proposed pipeline, not built yet', cols: ['BUILD', 'NEW', 'RECORD', 'ENGINE', 'SHOW + ALERT'], boxW: 170, gapX: 90,
+  nodes: [
+    {id: 'ci', col: 0, row: 0, title: 'Build (CI)', sub: 'each image', ex: 'pl.ci'},
+    {id: 'third', col: 0, row: 1, title: 'Third-party', sub: 'images, binaries', ex: 'pl.third'},
+    {id: 'syft', col: 1, row: 0.5, title: 'Syft', sub: 'pinned by digest', layer: 'key', ex: 'pl.syft'},
+    {id: 'cdx', col: 2, row: 0.5, title: 'CycloneDX SBOM', sub: 'per artifact', ex: 'pl.cdx'},
+    {id: 'dt', col: 3, row: 0.5, title: 'Dependency-Track', sub: 're-match always', layer: 'alt', ex: 'pl.dt'},
+    {id: 'dbot', col: 3, row: 2, title: 'Dependabot', sub: 'repo baseline', ex: 'pl.dbot'},
+    {id: 'wazuh', col: 3, row: 3, title: 'Wazuh', sub: 'host packages', ex: 'pl.wazuh'},
+    {id: 'graf', col: 4, row: 0.5, title: 'Grafana Alerting', sub: 'dashboards', ex: 'pl.graf'},
+    {id: 'owner', col: 4, row: 2, title: 'Named owner', sub: 'paged', ex: 'pl.owner'}
+  ],
+  edges: [
+    {from: 'ci', to: 'syft', label: 'image', offset: -10},
+    {from: 'third', to: 'syft', label: 'file', offset: 10},
+    {from: 'syft', to: 'cdx', label: 'writes'},
+    {from: 'cdx', to: 'dt', label: 'upload'},
+    {from: 'dt', to: 'graf', label: 'metrics'},
+    {from: 'dbot', to: 'owner', label: 'repo alerts'},
+    {from: 'wazuh', to: 'owner', label: 'host alerts'},
+    {from: 'graf', to: 'owner', label: 'alert'}
+  ]
+});
+
+ExCharts.table(document.getElementById('fig-open'), {
+  cols: ['Item', 'Status', 'What it changes'],
+  rows: [
+    {cells: ['Field/Flow SBOM generator', 'Open', 'If source-level, their images still need Syft.'], ex: 'o.ff'},
+    {cells: ['Dependency-Track v5 CI gate', 'Open', 'If it can fail a build, we never need Grype.'], ex: 'o.gate'},
+    {cells: ['GitHub sync SBOM API', 'Dated', 'Removed 13 Nov 2026: use the async flow.'], ex: 'o.api'}
+  ]
+});
+
+ExCharts.table(document.getElementById('fig-gloss'), {
+  cols: ['Word', 'Meaning'],
+  rows: ['sca', 'sbom', 'cdx', 'spdx', 'purl', 'cpe', 'ghas', 'digest', 'osv', 'dpkg', 'prt', 'pat', 'slsa', 'sig'].map(function (k) {
+    var e = window.EX['gl.' + k]; return {cells: [e.t, e.d], ex: 'gl.' + k};
+  })
+});
+
+// ---------- incident response ----------
+ExCharts.connection(document.getElementById('fig-ir-attack'), {
+  label: 'Trivy compromise, two phases', cols: ['CAUSE', 'ACCESS', 'WHAT WAS PUSHED', 'WHO WAS HIT'], boxW: 180, gapX: 100,
+  nodes: [
+    {id: 'prt', col: 0, row: 0, title: 'pull_request_target', sub: 'Feb · fork code + secrets', layer: 'key', ex: 'ir.prt'},
+    {id: 'rot', col: 0, row: 2, title: 'Non-atomic rotation', sub: 'Mar · one user at a time', layer: 'key', ex: 'ir.rot'},
+    {id: 'pat', col: 1, row: 0, title: 'Org-wide bot PAT', sub: '33+ workflows', ex: 'ir.pat'},
+    {id: 'kept', col: 1, row: 2, title: 'Access kept', sub: 'user + 2nd org', ex: 'ir.kept'},
+    {id: 'wipe', col: 2, row: 0, title: 'Repo taken over', sub: '97 releases deleted', ex: 'ir.wipe'},
+    {id: 'rel', col: 2, row: 1, title: 'v0.69.4 release', sub: '19 Mar · ~3 h', ex: 'ir.rel'},
+    {id: 'tags', col: 2, row: 2, title: 'Action tags moved', sub: 'trivy-action ~12 h', ex: 'ir.tags'},
+    {id: 'hub', col: 2, row: 3, title: 'Docker Hub images', sub: '22 Mar · v0.69.5/6', ex: 'ir.hub'},
+    {id: 'users', col: 3, row: 1.5, title: 'Floating-tag users', sub: 'ran tag or latest', ex: 'ir.users'},
+    {id: 'pin', col: 3, row: 3, title: 'SHA and digest pins', sub: 'not affected', layer: 'alt', ex: 'ir.pinned'}
+  ],
+  edges: [
+    {from: 'prt', to: 'pat', label: 'leaks', ex: 'ir.e.leak'},
+    {from: 'pat', to: 'wipe', label: 'push'},
+    {from: 'rot', to: 'kept', label: 'misses', ex: 'ir.e.miss'},
+    {from: 'kept', to: 'rel', label: 'build', offset: -22},
+    {from: 'kept', to: 'tags', label: 'move'},
+    {from: 'kept', to: 'hub', label: 'push', offset: 22},
+    {from: 'rel', to: 'users', label: 'install'},
+    {from: 'tags', to: 'users', label: 'run'},
+    {from: 'hub', to: 'pin', label: 'no effect', layer: 'off'}
+  ]
+});
+
+ExCharts.connection(document.getElementById('fig-ir-sig'), {
+  label: 'What a signature proves', cols: ['INPUT', 'BUILD', 'PROOF', 'QUESTION'], boxW: 180, gapX: 100,
+  nodes: [
+    {id: 'cred', col: 0, row: 0, title: 'Leaked credential', sub: 'tampers', ex: 'sg.cred'},
+    {id: 'src', col: 0, row: 1, title: 'Source and workflow', sub: 'changed', ex: 'sg.src'},
+    {id: 'ci', col: 1, row: 1, title: 'Real release pipeline', sub: 'builds faithfully', ex: 'sg.ci'},
+    {id: 'sig', col: 2, row: 0, title: 'Sigstore signature', sub: 'valid', layer: 'alt', ex: 'sg.sig'},
+    {id: 'prov', col: 2, row: 2, title: 'SLSA provenance', sub: 'which commit', layer: 'alt', ex: 'sg.prov'},
+    {id: 'ver', col: 3, row: 0, title: 'cosign verify-blob', sub: 'passes', ex: 'sg.verify'},
+    {id: 'q', col: 3, row: 1.5, title: 'Clean pipeline?', sub: 'not proven', layer: 'key', ex: 'sg.q'}
+  ],
+  edges: [
+    {from: 'cred', to: 'src', label: 'edits'},
+    {from: 'src', to: 'ci', label: 'builds'},
+    {from: 'ci', to: 'sig', label: 'signs', offset: -16},
+    {from: 'ci', to: 'prov', label: 'records', offset: 16},
+    {from: 'sig', to: 'ver', label: 'checks'},
+    {from: 'ver', to: 'q', label: 'cannot tell', layer: 'key', ex: 'sg.e.cannot'},
+    {from: 'prov', to: 'q', label: 'narrows'}
+  ]
+});
+
+ExCharts.table(document.getElementById('fig-ir-def'), {
+  cols: ['Defence', 'Phase', 'What it stops'],
+  rows: [
+    {cells: ['Pin actions by full SHA', 'Mar', 'Moved action tags change nothing.'], ex: 'd.sha'},
+    {cells: ['Pin images by digest', 'Mar', 'Re-pushed registry tags change nothing.'], ex: 'd.digest'},
+    {cells: ['Verify provenance first', 'Mar', 'Builds from an unexpected commit fail.'], ex: 'd.verify'},
+    {cells: ['No fork code with secrets', 'Feb', 'Fork code never sees a secret.'], ex: 'd.prt'},
+    {cells: ['No org-wide PATs', 'Feb', 'One leak opens one repo, briefly.'], ex: 'd.pat'},
+    {cells: ['Atomic rotation', 'Mar', 'No credential survives the clean-up.'], ex: 'd.atomic'},
+    {cells: ['Human release gate', 'Mar', 'A token alone cannot publish.'], ex: 'd.gate'},
+    {cells: ['Egress allow-list', 'Both', 'A stolen secret cannot leave CI.'], ex: 'd.egress'}
+  ]
+});
+
+ExCharts.container(document.getElementById('fig-ir-now'), {
+  label: 'Release controls today, Trivy and Syft', zoneCols: 2, perRow: 1, itemW: 220,
+  zones: [
+    {title: 'TRIVY · POST-INCIDENT', ex: 'n.trivy', items: [
+      {title: 'Immutable releases', sub: 'checked', layer: 'alt', ex: 'n.t.imm'},
+      {title: 'SLSA provenance v1', sub: 'checked · v0.76.1', layer: 'alt', ex: 'n.t.slsa'},
+      {title: 'Sigstore bundles', sub: 'checked · per artifact', layer: 'alt', ex: 'n.t.bundle'}]},
+    {title: 'SYFT · OUR PICK', ex: 'n.syft', items: [
+      {title: 'Immutable releases', sub: 'yes', ex: 'n.s.imm'},
+      {title: 'Cosign keyless signing', sub: 'yes', ex: 'n.s.cosign'},
+      {title: 'Release-admin approval', sub: 'yes', ex: 'n.s.admin'},
+      {title: 'No SLSA v1 found', sub: 'v1.55.0 · gap', layer: 'key', ex: 'n.s.slsa'}]}
+  ]
+});
+</script>
+<script data-ex-kit="explainer.js">
+/* Explainer runtime (explainers.md). Data: window.EX = {"<key>": {t, l, d, x: []}}.
+   Items: any element with data-ex="<key>". Facts lists: <details class="ex-facts" data-def="…"> in a section.
+   Rail: <nav class="ex-rail"></nav>, filled from .ex-section[id] heads.
+   Theme: one floating button per page (themeEngine, below). Themes come from kit/themes.js (window.ExThemes). */
+(function () {
+  if (window.ExRuntime) return; window.ExRuntime = true;
+  var EX = window.EX = window.EX || {};
+  var reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var pop = document.createElement('div');
+  pop.className = 'ex-pop'; pop.hidden = true; pop.setAttribute('role', 'dialog');
+  pop.innerHTML = '<div class="ex-pop-l"></div><h4><span></span><button type="button" aria-label="Close">×</button></h4><p class="ex-def"></p><ol></ol>';
+  document.body.appendChild(pop);
+  var cur = null;
+  function close() { pop.hidden = true; if (cur && cur.isConnected) { cur.setAttribute('aria-expanded', 'false'); cur.focus({ preventScroll: true }); } cur = null; }
+  function open(el) {
+    if (cur === el) { close(); return; }
+    var d = EX[el.dataset.ex]; if (!d) return;
+    pop.querySelector('.ex-pop-l').textContent = d.l || ''; pop.querySelector('.ex-pop-l').hidden = !d.l;
+    pop.querySelector('h4 span').textContent = d.t;
+    pop.querySelector('.ex-def').textContent = d.d;
+    var ol = pop.querySelector('ol'); ol.textContent = '';
+    (d.x || []).forEach(function (f) { var li = document.createElement('li'); li.textContent = f; ol.appendChild(li); });
+    ol.hidden = !(d.x && d.x.length);
+    pop.hidden = false;
+    var r = el.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+    var left = Math.max(16, Math.min(r.left, document.documentElement.clientWidth - w - 16)) + scrollX;
+    var top = r.bottom + 6 + scrollY;
+    if (r.bottom + 6 + h > innerHeight && r.top - 6 - h > 0) top = r.top - 6 - h + scrollY;
+    pop.style.left = left + 'px'; pop.style.top = top + 'px';
+    if (cur) cur.setAttribute('aria-expanded', 'false');
+    cur = el; el.setAttribute('aria-expanded', 'true');
+  }
+  function prep(root) {
+    root.querySelectorAll('[data-ex]').forEach(function (el) {
+      if (el.hasAttribute('aria-haspopup')) return;
+      el.setAttribute('aria-haspopup', 'dialog'); el.setAttribute('aria-expanded', 'false');
+      if (!/^(BUTTON|A)$/.test(el.tagName)) { el.setAttribute('tabindex', '0'); el.setAttribute('role', 'button'); }
+      if (!el.getAttribute('aria-label') && EX[el.dataset.ex]) el.setAttribute('aria-label', EX[el.dataset.ex].t);
+    });
+  }
+  prep(document);
+  // A chart drawn again (theme change, view switch) has new elements: mark them, and close a pop-up whose part is gone.
+  document.addEventListener('ex:drawn', function () { prep(document); if (cur && !cur.isConnected) { pop.hidden = true; cur = null; } });
+  document.addEventListener('click', function (e) {
+    var el = e.target.closest && e.target.closest('[data-ex]');
+    if (el && !pop.contains(el)) { e.stopPropagation(); open(el); return; }
+    if (!pop.hidden && (!pop.contains(e.target) || e.target.closest('h4 button'))) close();
+  }, true);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !pop.hidden) { close(); return; }
+    var el = e.target.closest && e.target.closest('[data-ex]');
+    if (el && el.getAttribute('role') === 'button' && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(el); }
+  });
+
+  // FactsList: every fact comes from an item and leads back to it
+  function go(el) {
+    el.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
+    var last = -1, still = 0, t0 = performance.now();
+    (function wait() {
+      if (scrollY === last) still++; else still = 0; last = scrollY;
+      if (still >= 4 || performance.now() - t0 > 1500) {
+        el.classList.remove('ex-pulse'); void el.getBoundingClientRect(); el.classList.add('ex-pulse');
+        setTimeout(function () { el.classList.remove('ex-pulse'); }, 1200);
+        if (cur !== el) open(el); return;
+      }
+      requestAnimationFrame(wait);
+    })();
+  }
+  document.querySelectorAll('details.ex-facts').forEach(function (det) {
+    var scope = det.closest('.ex-section') || document, seen = {}, facts = [];
+    scope.querySelectorAll('[data-ex]').forEach(function (el) {
+      var d = EX[el.dataset.ex]; if (!d) return;
+      (d.x || []).forEach(function (f) { if (!seen[f]) { seen[f] = 1; facts.push({ f: f, k: el.dataset.ex, t: d.t }); } });
+    });
+    det.textContent = '';
+    var s = document.createElement('summary'); s.textContent = 'Facts · ' + facts.length; det.appendChild(s);
+    if (det.dataset.def) { var p = document.createElement('p'); p.className = 'ex-def'; p.textContent = det.dataset.def; det.appendChild(p); }
+    var ol = document.createElement('ol');
+    facts.forEach(function (o, i) {
+      var li = document.createElement('li'), b = document.createElement('button');
+      b.type = 'button'; b.className = 'ex-fx';
+      b.innerHTML = '<i></i><b></b><em></em>';
+      b.children[0].textContent = i + 1; b.children[1].textContent = o.f; b.children[2].textContent = o.t;
+      b.addEventListener('click', function (e) {
+        e.stopPropagation();
+        var el = [].filter.call(scope.querySelectorAll('[data-ex]'), function (x) { return x.dataset.ex === o.k; })[0];
+        if (el) go(el);
+      });
+      li.appendChild(b); ol.appendChild(li);
+    });
+    det.appendChild(ol);
+  });
+
+  // TickRail
+  var rail = document.querySelector('.ex-rail');
+  if (rail) {
+    var secs = [].slice.call(document.querySelectorAll('.ex-section[id]')).filter(function (s) { return s.querySelector('.ex-head h2'); });
+    secs.forEach(function (s) {
+      var n = (s.querySelector('.ex-n') || {}).textContent || '', t = s.querySelector('.ex-head h2').textContent;
+      var a = document.createElement('a'); a.href = '#' + s.id; a.dataset.s = s.id; a.setAttribute('aria-label', n + ' ' + t);
+      a.innerHTML = '<i class="ex-tk"></i><span class="ex-tip"><b></b></span>';
+      a.querySelector('b').textContent = n; a.querySelector('.ex-tip').appendChild(document.createTextNode(t));
+      rail.appendChild(a);
+    });
+    var links = [].slice.call(rail.querySelectorAll('a')), lock = null, raf = 0;
+    function set(id) { links.forEach(function (l) { l.classList.toggle('ex-on', l.dataset.s === id); }); }
+    function pick() {
+      raf = 0; if (lock || !secs.length) return;
+      var line = innerHeight * .35, id = secs[0].id;
+      secs.forEach(function (s) { if (s.getBoundingClientRect().top <= line) id = s.id; });
+      if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) id = secs[secs.length - 1].id;
+      set(id);
+    }
+    addEventListener('scroll', function () { if (!raf) raf = requestAnimationFrame(pick); }, { passive: true });
+    addEventListener('resize', pick);
+    links.forEach(function (a) { a.addEventListener('click', function () { set(a.dataset.s); clearTimeout(lock); lock = setTimeout(function () { lock = null; pick(); }, 900); }); });
+    pick();
+  }
+
+  // ThemeEngine: one button, a menu of themes with live preview, "Set as default", and a saved choice.
+  // Order: this view's pick > the viewer's saved default > the page's theme (<meta name="ex-theme">) > Arc Forge.
+  // Mode (Auto, Light, Dark) sets data-theme on <html>; Auto gives it back to the host or the system.
+  // Saved default: the artifact's db (data/users/<id>/explainer-theme) when the page has the db and user
+  // capabilities, and localStorage always. A pick lasts for this view only (sessionStorage).
+  (function themeEngine() {
+    var reg = window.ExThemes || { fallback: 'arc-forge', themes: [] }, byId = {};
+    reg.themes.forEach(function (t) { byId[t.id] = t; });
+    var root = document.documentElement, hostMode = root.getAttribute('data-theme');
+    var FB = byId[reg.fallback] ? reg.fallback : 'arc-forge', DKEY = 'ex.theme.default', PKEY = 'ex.theme.pick:' + location.pathname;
+    var meta = document.querySelector('meta[name="ex-theme"]'), pageTheme = meta && byId[meta.content] ? meta.content : null;
+    function read(store, k) { try { var v = JSON.parse(window[store].getItem(k)); return v && byId[v.id] ? v : null; } catch (e) { return null; } }
+    function write(store, k, v) { try { if (v) window[store].setItem(k, JSON.stringify(v)); else window[store].removeItem(k); } catch (e) { /* storage off */ } }
+    var saved = read('localStorage', DKEY), pick = read('sessionStorage', PKEY), remote = null, shown = null;
+
+    // One CSS rule set per theme, for <html> and for its swatch, in light and dark.
+    function decl(o) { return Object.keys(o).map(function (k) { return '--' + k + ':' + o[k]; }).join(';'); }
+    var css = reg.themes.map(function (t) {
+      var a = ':root[data-ex-theme="' + t.id + '"]', w = '.ex-sw[data-ex-swatch="' + t.id + '"]';
+      var light = decl(t.shape) + ';' + decl(t.light) + ';color-scheme:light', dark = decl(t.dark) + ';color-scheme:dark';
+      return a + ',' + w + '{' + light + '}' +
+        '@media (prefers-color-scheme:dark){' + a + ':not([data-theme="light"]),:root:not([data-theme="light"]) ' + w + '{' + dark + '}}' +
+        a + '[data-theme="dark"],:root[data-theme="dark"] ' + w + '{' + dark + '}';
+    }).join('\n');
+    var style = document.createElement('style'); style.id = 'ex-themes'; style.textContent = css; document.head.appendChild(style);
+
+    function want() {
+      var c = pick || saved || { id: pageTheme || FB, mode: 'auto' };
+      return { id: c.id, mode: c.mode || 'auto' };
+    }
+    var fonts = {};
+    function show(s) {
+      if (shown && shown.id === s.id && shown.mode === s.mode) return;
+      root.setAttribute('data-ex-theme', s.id);
+      if (s.mode === 'auto') { if (hostMode) root.setAttribute('data-theme', hostMode); else root.removeAttribute('data-theme'); }
+      else root.setAttribute('data-theme', s.mode);
+      var t = byId[s.id];
+      if (t && t.fonts && !fonts[t.fonts]) {
+        fonts[t.fonts] = 1;
+        var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = t.fonts; document.head.appendChild(l);
+        if (document.fonts) document.fonts.ready.then(redraw);
+      }
+      shown = { id: s.id, mode: s.mode };
+      redraw();
+      document.dispatchEvent(new CustomEvent('ex:theme', { detail: { id: s.id, mode: s.mode } }));
+    }
+    var raf = 0;
+    function redraw() { if (raf) return; raf = requestAnimationFrame(function () { raf = 0; if (window.ExCharts) ExCharts.redraw(); }); }
+    function apply() { show(want()); paint(); }
+
+    function choose(id, mode) { pick = { id: id, mode: mode || want().mode }; write('sessionStorage', PKEY, pick); apply(); }
+    function setDefault() {
+      saved = want(); write('localStorage', DKEY, saved);
+      if (remote) remote.set({ id: saved.id, mode: saved.mode }).catch(function () { /* local copy kept */ });
+      paint();
+    }
+    function clearDefault() {
+      saved = null; write('localStorage', DKEY, null); pick = null; write('sessionStorage', PKEY, null);
+      if (remote) remote.delete().catch(function () { /* local copy cleared */ });
+      apply();
+    }
+
+    // The button and its menu.
+    var box = document.createElement('div'); box.className = 'ex-theme';
+    box.innerHTML = '<button type="button" class="ex-theme-btn" aria-label="Theme" title="Theme" aria-haspopup="dialog" aria-expanded="false">' +
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/></svg></button>' +
+      '<div class="ex-theme-menu" role="dialog" aria-label="Theme" hidden><div class="ex-theme-h" id="ex-theme-h">Theme</div>' +
+      '<div class="ex-theme-list" role="radiogroup" aria-labelledby="ex-theme-h"></div>' +
+      '<div class="ex-theme-h">Mode</div><div class="ex-seg" role="group" aria-label="Mode">' +
+      ['auto', 'light', 'dark'].map(function (m) { return '<button type="button" data-mode="' + m + '">' + m.charAt(0).toUpperCase() + m.slice(1) + '</button>'; }).join('') + '</div>' +
+      '<div class="ex-theme-acts"><button type="button" data-act="default">Set as default</button><button type="button" data-act="clear">Clear default</button></div>' +
+      '<p class="ex-theme-note"></p></div>';
+    document.body.appendChild(box);
+    var btn = box.firstChild, menu = box.lastChild, list = menu.querySelector('.ex-theme-list');
+    reg.themes.forEach(function (t) {
+      var o = document.createElement('button'); o.type = 'button'; o.className = 'ex-theme-opt'; o.setAttribute('role', 'radio'); o.dataset.id = t.id;
+      o.innerHTML = '<span class="ex-sw" data-ex-swatch="' + t.id + '" aria-hidden="true"><i></i><i></i><i></i><i></i></span><b></b><em></em><span class="ex-theme-tag"></span>';
+      o.querySelector('b').textContent = t.label; o.querySelector('em').textContent = t.description || '';
+      list.appendChild(o);
+    });
+    var opts = [].slice.call(list.children);
+    function paint() {
+      var s = want();
+      opts.forEach(function (o) {
+        var on = o.dataset.id === s.id; o.setAttribute('aria-checked', on); o.tabIndex = on ? 0 : -1;
+        o.querySelector('.ex-theme-tag').textContent = saved && saved.id === o.dataset.id ? 'Default' : o.dataset.id === (pageTheme || FB) ? 'Page' : '';
+      });
+      menu.querySelectorAll('[data-mode]').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.mode === s.mode); });
+      var isDef = saved && saved.id === s.id && saved.mode === s.mode;
+      menu.querySelector('[data-act="default"]').disabled = !!isDef;
+      menu.querySelector('[data-act="default"]').textContent = isDef ? 'Default' : 'Set as default';
+      menu.querySelector('[data-act="clear"]').hidden = !saved;
+      menu.querySelector('.ex-theme-note').textContent = saved ? 'Default: ' + byId[saved.id].label + ', ' + saved.mode + '.' : 'Default: the page theme.';
+    }
+    function openMenu() { menu.hidden = false; btn.setAttribute('aria-expanded', 'true'); paint(); (opts.filter(function (o) { return o.tabIndex === 0; })[0] || opts[0]).focus(); }
+    function closeMenu(focus) { if (menu.hidden) return; menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); show(want()); if (focus) btn.focus(); }
+    btn.addEventListener('click', function () { if (menu.hidden) openMenu(); else closeMenu(true); });
+    // Live preview: pointing at or focusing a theme shows it on the page; leaving the list shows the choice again.
+    opts.forEach(function (o, i) {
+      o.addEventListener('pointerenter', function () { show({ id: o.dataset.id, mode: want().mode }); });
+      o.addEventListener('focus', function () { show({ id: o.dataset.id, mode: want().mode }); });
+      o.addEventListener('click', function () { choose(o.dataset.id); o.focus(); });
+      o.addEventListener('keydown', function (e) {
+        var j = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? i - 1 : null;
+        if (j === null) return; e.preventDefault(); opts[(j + opts.length) % opts.length].focus();
+      });
+    });
+    list.addEventListener('pointerleave', function () { show(want()); });
+    list.addEventListener('focusout', function (e) { if (!list.contains(e.relatedTarget)) show(want()); });
+    menu.querySelectorAll('[data-mode]').forEach(function (b) { b.addEventListener('click', function () { choose(want().id, b.dataset.mode); }); });
+    menu.querySelector('[data-act="default"]').addEventListener('click', setDefault);
+    menu.querySelector('[data-act="clear"]').addEventListener('click', clearDefault);
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !menu.hidden) closeMenu(true); });
+    document.addEventListener('click', function (e) { if (!box.contains(e.target)) closeMenu(false); });
+
+    apply();
+
+    // Artifact storage: the viewer's default follows them to other devices, when the page may keep it.
+    if (window.claude && typeof window.claude.use === 'function') {
+      Promise.all([window.claude.use('db'), window.claude.use('user')]).then(function (r) {
+        var db = r[0], user = r[1];
+        if (!db || !user) return null;
+        return user.id().then(function (uid) {
+          if (!uid) return null;
+          remote = db.doc('data/users/' + uid + '/explainer-theme');
+          return remote.get().then(function (snap) {
+            var d = snap.exists && snap.data();
+            if (d && byId[d.id]) { saved = { id: d.id, mode: d.mode || 'auto' }; write('localStorage', DKEY, saved); apply(); }
+            else if (saved) remote.set({ id: saved.id, mode: saved.mode }).catch(function () { remote = null; });
+          });
+        });
+      }).catch(function () { remote = null; });
+    }
+
+    window.ExTheme = {
+      themes: reg.themes.map(function (t) { return t.id; }),
+      current: want, page: function () { return pageTheme || FB; }, saved: function () { return saved; },
+      set: choose, setDefault: setDefault, clearDefault: clearDefault
+    };
+  })();
+
+})();
+</script>
+</body>
+</html>
