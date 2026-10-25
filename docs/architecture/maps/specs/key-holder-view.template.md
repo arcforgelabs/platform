@@ -6,7 +6,7 @@ Author: Ark (security). Written 25 October 2026 (Australia/Adelaide time). For: 
 
 **Page banners.** The holder layout is the secret rollover design (revision 1). Everything marked Interim or Planned is a **PROPOSAL, NOT APPROVED**, except two interim items Samuel has decided: one age key per server, and one encrypted OpenTofu state per customer. OpenBao is planned and nothing in it is live.
 
-**Hygiene rules this spec follows.** It holds no secret values, token names, identifiers, fingerprints, customer names, addresses or internal links. Every row is a class of secret, not a single live key. NetBird is left out entirely: it is legacy and removed, and Samuel asked for it to be left out.
+**Hygiene rules this spec follows.** It holds no secret values, token names, identifiers, fingerprints, customer names, addresses or internal links. Every row is a class of secret, not a single live key. Legacy products that are already removed stay out of this spec.
 
 ---
 
@@ -128,7 +128,6 @@ Each pop-up gives the definition first, then the facts. The same text is in `row
 | Wazuh (in S15 pop-up only) | `wazuh` | Status planned. Not deployed. |
 | Stripe (in S16 pop-up only) | `stripe` | Marked to be confirmed (see section 6). |
 | WireGuard, PostgreSQL, Litestream, Caddy | `wireguard`, `postgresql`, `litestream`, `caddy` | Named only inside S16 and S6 text, with no column of their own. |
-| NetBird | (not in register) | Left out entirely, as instructed. |
 
 ---
 
@@ -137,7 +136,6 @@ Each pop-up gives the definition first, then the facts. The same text is in `row
 - **Shared root key split (25 October 2026):** a shared deploy key was taken off root on the monitoring server and moved to a non-root deploy user with no admin rights. Root now trusts only Samuel's personal key. Three retired per-server vault keys, left in backup files, were deleted. Their fingerprints stay in the credential register as history and are deliberately **not** shown on the page.
 - **Exposed Cloudflare test token (24 October 2026):** it was deleted at Cloudflare and verified dead. Its real policy was much wider than its notes. It appears on the page only as the lesson in the S4 pop-up, with no names or identifiers.
 - **Stripe:** the register lists Stripe, and a payment-webhook route existed on the gateway. Shared memory says nothing live depends on Stripe webhooks. I found no recorded retirement of a Stripe signing secret, so the page shows it only as "to be confirmed" under S16.
-- **NetBird:** left out.
 
 ---
 

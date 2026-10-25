@@ -27,8 +27,9 @@
       var c = []; p.forEach(function (id) { var co = by[id].co; if (c.indexOf(co) < 0) c.push(co); });
       return 'Provider: ' + and(c) + '.';
     }
+    function stWord(n) { return n.stLabel || (n.st ? ST[n.st] : 'Live'); }
     function stLine(n) {
-      var s = n.st ? ST[n.st] : 'Live';
+      var s = stWord(n);
       return 'Status: ' + s + (n.only === 'target' ? ', in the target only.' : n.only === 'current' ? ', today only; it goes in the target.' : '.');
     }
     G.actors.concat(G.systems, G.parts, G.fns).forEach(function (n) {
@@ -45,7 +46,7 @@
       if (x.length < 3) x.push(kind(n) === 'Actor' ? 'Kind: An actor outside the systems.' : 'Kind: A ' + kind(n).toLowerCase() + '.');
       if (x.length < 3 && !(n.sys || n.part || G.systems.indexOf(n) >= 0)) x.push(stLine(n));
       x.push(srcs(n.src));
-      EX['n.' + n.id] = { t: n.t, l: kind(n) + (n.st ? ' · ' + ST[n.st] : ''), d: n.d, x: x.slice(0, 8) };
+      EX['n.' + n.id] = { t: n.t, l: kind(n) + (n.stLabel || n.st ? ' · ' + stWord(n) : ''), d: n.d, x: x.slice(0, 8) };
     });
     G.journeys.forEach(function (j) {
       var unk = j.steps.filter(function (s) { return typeof s !== 'string'; }).length, sk = [];

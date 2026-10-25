@@ -332,6 +332,7 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
     return { nodes: nodes, clusters: clusters, sysC: sysC, parent: parent, edges: Object.keys(edges).map(function (k) { return edges[k]; }), ext: ext };
   }
   function stTag(n) { if (n.gap) return 'Genuine gap'; if (n.only === 'target' || n.st === 'planned') return 'Planned'; return ST[n.st] || ''; }
+  function solidBox(n) { return !n.gap && n.only !== 'target' && (!n.st || n.st === 'live'); }
   function nodeSize(n) { var a = G.actors.indexOf(n) >= 0, s = SYSIDS.indexOf(n.id) >= 0; return a ? [170, 56] : s ? [220, 74] : n.part ? [180, 62] : [190, 64]; }
   function wrap(t, max) { var w = t.split(' '), lines = [''], i; for (i = 0; i < w.length; i++) { var l = lines[lines.length - 1]; if ((l + ' ' + w[i]).trim().length > max && l) lines.push(w[i]); else lines[lines.length - 1] = (l + ' ' + w[i]).trim(); } return lines.slice(0, 2); }
 
@@ -368,7 +369,7 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
     var out = '<defs><marker id="sm-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="sm-arh"/></marker></defs>', hots = '', labs = '';
     function clusterSvg(c, n, outer) {
       var b = box[c], id = n.id;
-      out += '<g class="vl-nd sm-cl' + (outer ? ' sm-cl--sys' : '') + '" data-id="' + id + '"><rect x="' + b[0] + '" y="' + b[1] + '" width="' + (b[2] - b[0]) + '" height="' + (b[3] - b[1]) + '" rx="12"' + (stTag(n) !== 'Live' && stTag(n) !== '' ? ' style="stroke-dasharray:5 4"' : '') + '/><text class="sm-clt" x="' + (b[0] + 12) + '" y="' + (b[1] + 19) + '">' + esc(n.t) + (n.q ? ' ?' : '') + '</text></g>';
+      out += '<g class="vl-nd sm-cl' + (outer ? ' sm-cl--sys' : '') + '" data-id="' + id + '"><rect x="' + b[0] + '" y="' + b[1] + '" width="' + (b[2] - b[0]) + '" height="' + (b[3] - b[1]) + '" rx="12"' + (solidBox(n) ? '' : ' style="stroke-dasharray:5 4"') + '/><text class="sm-clt" x="' + (b[0] + 12) + '" y="' + (b[1] + 19) + '">' + esc(n.t) + (n.q ? ' ?' : '') + '</text></g>';
       hots += '<rect class="ex-hot" data-ex="n.' + id + '" data-id="' + id + '" x="' + b[0] + '" y="' + b[1] + '" width="' + (b[2] - b[0]) + '" height="26" rx="12"/>';
     }
     Object.keys(md.sysC).forEach(function (c) { clusterSvg(c, md.sysC[c], true); });
@@ -424,7 +425,7 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
       if (!shown(n) && G.actors.indexOf(n) < 0) return '';
       var ps = prods(n.id), ch = '';
       if (lv < S.level) { var k = kids(n.id).filter(function (x) { return lvlOf(x) === lv + 1; }); if (k.length) ch = '<ul>' + k.map(function (x) { return li(x, lv + 1); }).join('') + '</ul>'; }
-      return '<li class="vl-nd" data-id="' + n.id + '"><button type="button" class="vl-hb" data-ex="n.' + n.id + '">' + ((n.q || n.gap) ? '<span class="vl-qm" aria-hidden="true">?</span>' : '') + esc(n.t) + '</button> <span class="vl-tg">' + esc(stTag(n)) + '</span> ' + ps.map(function (p) { return '<img alt="' + esc(short(by[p])) + '" src="' + L[p] + '">'; }).join('') + ch + '</li>';
+      return '<li class="vl-nd" data-id="' + n.id + '"><button type="button" class="vl-hb" data-ex="n.' + n.id + '">' + ((n.q || n.gap) ? '<span class="vl-qm" aria-hidden="true">?</span>' : '') + esc(n.t) + '</button> <span class="vl-tg">' + esc(n.stLabel || stTag(n)) + '</span> ' + ps.map(function (p) { return '<img alt="' + esc(short(by[p])) + '" src="' + L[p] + '">'; }).join('') + ch + '</li>';
     }
     document.getElementById('sm-list').innerHTML = '<h4 class="vl-sh">People and agents</h4><ul class="vl-steps">' + G.actors.map(function (a) { return li(a, 9); }).join('') + '</ul><h4 class="vl-sh">Systems</h4><ul class="vl-steps">' + G.systems.map(function (s) { return li(s, 1); }).join('') + '</ul>';
   }

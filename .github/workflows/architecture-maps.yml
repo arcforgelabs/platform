@@ -17,6 +17,7 @@ jobs:
     timeout-minutes: 5
     steps:
       # Full commit SHA. This org rejects a floating tag such as @v4.
+      # Node is already on the runner. This job does not use actions/setup-node.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
