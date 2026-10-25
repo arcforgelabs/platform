@@ -149,10 +149,28 @@ def main() -> None:
         prefix="poll-config-audit",
     )
     del token
-    data = json.loads(raw.decode("utf-8") or "{}")
+    # Fail closed on empty/non-JSON body and on missing/non-list logs
+    # (Ark outcome 3). Never coerce bad body → 0 events via `or "{}"` / `or []`.
+    text = raw.decode("utf-8")
+    if not text.strip():
+        die("poll-config-audit", "empty audit API response body")
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as e:
+        die("poll-config-audit", f"audit API response is not JSON: {e}")
+    if not isinstance(data, dict):
+        die("poll-config-audit", f"audit API response must be object, got {type(data).__name__}")
+    if "logs" not in data:
+        die("poll-config-audit", "audit API response missing required 'logs' field")
+    logs = data["logs"]
+    if not isinstance(logs, list):
+        die(
+            "poll-config-audit",
+            f"audit API 'logs' must be a list, got {type(logs).__name__}",
+        )
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    n = len(data.get("logs") or [])
+    n = len(logs)
     print(f"poll-config-audit: wrote {args.out} ({n} events)", file=sys.stderr)
 
     if args.heartbeat_json:

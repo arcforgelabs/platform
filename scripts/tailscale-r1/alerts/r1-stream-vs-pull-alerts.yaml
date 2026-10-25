@@ -126,7 +126,69 @@ groups:
         execErrState: Alerting
         for: 0s
         annotations:
-          summary: run-audit-poll found a corrupt last-polled state file (overlapping default window).
+          summary: run-audit-poll found a corrupt last-polled state file (rescans retention window; push fail blocks advance).
+        labels:
+          severity: critical
+          surface: tailscale-r1
+      - uid: arcforge_r1_poll_state_missing
+        title: Tailscale audit-poll state file missing after first run
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: { from: 1800, to: 0 }
+            datasourceUid: REPLACE_LOKI_UID
+            model:
+              expr: 'count_over_time({job="arcforge_tailscale_poll_state_missing"} |= "ALERT" [30m])'
+              refId: A
+              queryType: instant
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [B] }
+                  reducer: { type: last, params: [] }
+                  type: query
+              refId: B
+        noDataState: OK
+        execErrState: Alerting
+        for: 0s
+        annotations:
+          summary: last-polled.txt missing after first successful poll — retention-window rescan.
+        labels:
+          severity: critical
+          surface: tailscale-r1
+      - uid: arcforge_r1_poll_position_stale
+        title: Tailscale audit-poll saved position stale
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: { from: 86400, to: 0 }
+            datasourceUid: REPLACE_LOKI_UID
+            model:
+              expr: 'count_over_time({job="arcforge_tailscale_poll_position_stale"} |= "ALERT" [24h])'
+              refId: A
+              queryType: instant
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [B] }
+                  reducer: { type: last, params: [] }
+                  type: query
+              refId: B
+        noDataState: OK
+        execErrState: Alerting
+        for: 0s
+        annotations:
+          summary: Saved poll position older than 2× full-rescan cadence (heartbeat carries last_advanced after advance).
         labels:
           severity: critical
           surface: tailscale-r1
@@ -191,4 +253,35 @@ groups:
           summary: scan-unmatched-audit hard-failed (exit ≠0/1); heartbeat alone must not look green.
         labels:
           severity: critical
+          surface: tailscale-r1
+      - uid: arcforge_r1_poll_position_stale
+        title: Tailscale audit-poll position stale
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: { from: 172800, to: 0 }
+            datasourceUid: REPLACE_LOKI_UID
+            model:
+              expr: 'count_over_time({job="arcforge_tailscale_poll_position_stale"} |= "ALERT" [48h])'
+              refId: A
+              queryType: instant
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [B] }
+                  reducer: { type: last, params: [] }
+                  type: query
+              refId: B
+        noDataState: OK
+        execErrState: Alerting
+        for: 0s
+        annotations:
+          summary: last-polled older than full-rescan cadence (default 24h); daily rescan with dedupe.
+        labels:
+          severity: warning
           surface: tailscale-r1

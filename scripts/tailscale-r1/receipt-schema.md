@@ -30,3 +30,39 @@ access-token lifetime) — a validly signed longer window is rejected.
 `signature_present: true` is not verification. `push-receipt-grafana` includes
 the signature blob in the Loki line. `GRAFANA_LOKI_SCOPES=logs:write` is an
 operator-declared marker, not a live Access Policy proof.
+
+## `plan_sha256` ↔ `policy_sha256` (#135 requirement)
+
+The relay verifies `policy_sha256` against `--policy-at-commit` (and requires
+exactly one in-window audit event whose `new` hashes to that value). It does
+**not** recompute `plan_sha256` from plan bytes (those are not on the relay).
+**#135 (write path) must bind `plan_sha256` → the same policy object that
+produces `policy_sha256`** before signing — a receipt whose plan hash does not
+correspond to the signed policy is a write-path defect, not an R1 scanner
+gap.
+
+## Delivery to the relay (Ark 12)
+
+Copy signed receipts **workstation → relay over the OpenSSH admin path**
+(the single named admin source → `tcp:22` on the relay). **Never via the
+gateway**, never through Vector/HEC or any gateway-held credential.
+
+On the relay, land each `*.receipt.json` (+ sibling `.sig` and `.policy.json`)
+in `--receipts-dir` (e.g. `/var/lib/arcforge/r1/receipts/`). That directory
+must be **not writable by vector** (separate owner/mode from the setgid
+stream-events dump). The trust anchor `--allowed-signers` is a separate
+root-owned path, never under the receipts tree.
+
+## Matching (Ark outcome 5)
+
+`scan-unmatched-audit` / `match-receipt-to-audit` require **exactly one**
+in-window policy update whose `new` hashes to `policy_sha256`. Zero matches
+after window+lag → alert; more than one → alert (ambiguous).
+
+## `plan_sha256` ↔ `policy_sha256` (#135)
+
+The relay verifies `policy_sha256` against the policy-at-commit file. Binding
+`plan_sha256` to the same apply (plan bytes → policy) is a **#135 write-path**
+requirement — the relay cannot recompute plan bytes. Presence of `plan_sha256`
+in the signed message is required; semantic plan→policy binding lands with
+#135.

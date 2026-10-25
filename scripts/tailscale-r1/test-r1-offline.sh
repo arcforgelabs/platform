@@ -385,8 +385,14 @@ GRAFANA_LOKI_USER=1
 GRAFANA_LOKI_TOKEN=tok
 GRAFANA_LOKI_SCOPES=logs:write
 EOF
+chmod 600 "$tmp/tok.env"
 export ARCFORGE_R1_RECEIPT_PUSH_OK=1
 export ARCFORGE_R1_HEARTBEAT_PUSH_OK=1
+# Tailworm pin + drill fixtures for relay-heartbeat (Samuel sets the live pin).
+export ARCFORGE_R1_TAILSCALE_VERSION_PIN=1.76.6
+export ARCFORGE_R1_DRILL=1
+export ARCFORGE_R1_DRILL_RUNSSH=false
+export ARCFORGE_R1_DRILL_TS_VERSION=1.76.6
 "$HERE/push-receipt-grafana" --receipt "$tmp/receipt.json" --signature "$SIG" \
   --token-file "$tmp/tok.env"
 ok "push-receipt dry-run with committed Loki host"
@@ -413,8 +419,34 @@ ok "refuses userinfo in Loki URL"
 
 "$HERE/drift-job-heartbeat" --token-file "$tmp/tok.env" --stamp "$tmp/hb"
 ok "drift-job-heartbeat dry-run"
-"$HERE/relay-heartbeat" --token-file "$tmp/tok.env"
-ok "relay-heartbeat dry-run"
+ARCFORGE_R1_HEARTBEAT_LINE_OUT="$tmp/relay-hb-line.json" \
+  "$HERE/relay-heartbeat" --token-file "$tmp/tok.env"
+[[ -f "$tmp/relay-hb-line.json" ]] || fail "relay-heartbeat missing LINE_OUT"
+grep -q '"RunSSH": "false"' "$tmp/relay-hb-line.json" \
+  || fail "heartbeat payload missing RunSSH=false: $(cat "$tmp/relay-hb-line.json")"
+grep -q '"tailscale_version": "1.76.6"' "$tmp/relay-hb-line.json" \
+  || fail "heartbeat payload missing version: $(cat "$tmp/relay-hb-line.json")"
+grep -q '"tailscale_version_pin": "1.76.6"' "$tmp/relay-hb-line.json" \
+  || fail "heartbeat payload missing pin: $(cat "$tmp/relay-hb-line.json")"
+ok "relay-heartbeat dry-run payload has RunSSH + version + pin"
+set +e
+ARCFORGE_R1_DRILL_RUNSSH=true \
+  ARCFORGE_R1_HEARTBEAT_LINE_OUT="$tmp/relay-hb-ssh.json" \
+  "$HERE/relay-heartbeat" --token-file "$tmp/tok.env" 2>"$tmp/hb-ssh.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "RunSSH=true must alert"
+grep -qi 'RunSSH' "$tmp/hb-ssh.err" || fail "want RunSSH alert: $(cat "$tmp/hb-ssh.err")"
+ok "relay-heartbeat alerts when RunSSH true"
+set +e
+ARCFORGE_R1_DRILL_TS_VERSION=9.9.9 \
+  ARCFORGE_R1_DRILL_RUNSSH=false \
+  "$HERE/relay-heartbeat" --token-file "$tmp/tok.env" 2>"$tmp/hb-ver.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "version≠pin must alert"
+grep -qi 'version' "$tmp/hb-ver.err" || fail "want version alert: $(cat "$tmp/hb-ver.err")"
+ok "relay-heartbeat alerts when version ≠ pin"
 
 # Grafana real provisioning format
 [[ -f "$HERE/alerts/r1-absence-alerts.yaml" ]] || fail "missing r1-absence-alerts.yaml"
@@ -647,6 +679,7 @@ TAILSCALE_OAUTH_CLIENT_SECRET=audit-secret
 TAILSCALE_TAILNET=example.com
 TAILSCALE_BASE_URL=http://127.0.0.1:${FAKE_PORT}
 EOF
+chmod 600 "$tmp/audit-creds.env"
 "$HERE/poll-config-audit.py" --creds "$tmp/audit-creds.env" --out "$tmp/pull.json" \
   --drill --start 2026-10-25T10:00:00Z --end 2026-10-25T11:00:00Z \
   --heartbeat-json "$tmp/poll-hb.json"
@@ -711,12 +744,13 @@ ok "Loki host+port+exact path pin"
 # run-audit-poll itself (drill): missing dump errors; happy path advances state
 mkdir -p "$tmp/r1state"
 set +e
+ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 \
 "$HERE/run-audit-poll" --creds "$tmp/audit-creds.env" --token-file "$tmp/tok.env" \
   --stream-dump "$tmp/no-such-dump.json" --state-dir "$tmp/r1state" --drill 2>"$tmp/nodump.err"
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "missing stream dump must error"
-grep -qi 'stream dump missing' "$tmp/nodump.err" || fail "dump missing message"
+grep -qi 'stream dump missing' "$tmp/nodump.err" || fail "dump missing message: $(cat "$tmp/nodump.err")"
 ok "run-audit-poll errors on missing stream dump"
 
 "$HERE/collect-stream-dump" --out "$tmp/stream-dump.json" --empty-ok-for-drill
@@ -987,6 +1021,7 @@ ok "corrupt state file alerts (no silent wedge)"
 
 # Fixed --verified-receipt refused on pull path
 set +e
+ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 \
 "$HERE/run-audit-poll" --creds "$tmp/audit-creds.env" --token-file "$tmp/tok.env" \
   --stream-dump "$tmp/stream-dump3.json" --state-dir "$tmp/r1state3" \
   --verified-receipt /x 2>"$tmp/fixed.err"
@@ -1150,14 +1185,15 @@ grep -qi 'scanner\|not advancing\|exit' "$tmp/hard.err" \
 grep -q 'ALERT' "$tmp/r1state-hard/scan-failed-alert.jsonl" || fail "scan-failed jsonl missing ALERT"
 ok "scanner exit ≠0/1 does not advance; scan-failed alert pushed"
 
-# Broad-alias membership: non-membership edit is receipt-silenceable
+# Ark (a): receipt may silence broad-alias edit ONLY when membership AND reach
+# are both unchanged (add a non-relay member; no new src×port into the relay).
 python3 - "$tmp/policy.json" "$tmp/audit-broad.json" <<'PY'
 import json,sys,copy
 pol=json.load(open(sys.argv[1]))
 pol1=copy.deepcopy(pol)
 pol1["ipsets"]={"ipset:everyone":["add 100.64.0.0/10","add 8.8.8.8"]}
 pol2=copy.deepcopy(pol1)
-# Add a non-relay member — relay membership unchanged
+# Add a non-relay member — membership + reach unchanged
 pol2["ipsets"]["ipset:everyone"].append("add 9.9.9.9")
 json.dump({"logs":[{
   "action":"UPDATE","eventTime":"2026-10-25T10:50:00Z","type":"CONFIG",
@@ -1193,8 +1229,61 @@ set +e
   --policy-at-commit "$tmp/audit-broad.json.pol" 2>"$tmp/br.err"
 ec=$?
 set -e
-[[ "$ec" -eq 0 ]] || fail "broad-alias non-membership edit should be receipt-silenceable: $(cat "$tmp/br.err")"
-ok "broad-alias membership-unchanged is receipt-silenceable"
+[[ "$ec" -eq 0 ]] || fail "membership+reach unchanged should be receipt-silenceable: $(cat "$tmp/br.err")"
+ok "broad-alias membership+reach unchanged is receipt-silenceable"
+
+# Ark (a): new src → existing broad alias covering relay — membership unchanged,
+# reach changed → never silenceable despite receipt.
+python3 - "$tmp/policy.json" "$tmp/audit-reach.json" <<'PY'
+import json,sys,copy
+pol=json.load(open(sys.argv[1]))
+pol1=copy.deepcopy(pol)
+pol1["ipsets"]={"ipset:everyone":["add 100.64.0.0/10"]}
+pol1["grants"]=list(pol1.get("grants") or [])
+# old: no customer→everyone path
+pol2=copy.deepcopy(pol1)
+pol2.setdefault("tagOwners", {})["tag:customer"]=["autogroup:owner"]
+pol2["grants"]=list(pol2.get("grants") or [])+[
+  {"src":["tag:customer"],"dst":["ipset:everyone"],"ip":["tcp:22"]}
+]
+json.dump({"logs":[{
+  "action":"UPDATE","eventTime":"2026-10-25T10:52:00Z","type":"CONFIG",
+  "eventGroupID":"g-reach","target":{"type":"TAILNET","name":"example.com","property":"ACL"},
+  "old": pol1, "new": pol2,
+}]}, open(sys.argv[2],"w"))
+json.dump(pol2, open(sys.argv[2]+".pol","w"))
+PY
+POLICY_REACH="$(python3 -c "
+import json,hashlib,sys
+sys.path.insert(0,'$TS')
+from hujson_util import canonical
+print(hashlib.sha256(canonical(json.load(open('$tmp/audit-reach.json.pol'))).encode()).hexdigest())
+")"
+cat >"$tmp/receipt-reach.json" <<EOF
+{
+  "schema": "arcforge.tailscale.apply_receipt/v1",
+  "plan_sha256": "reach",
+  "policy_sha256": "${POLICY_REACH}",
+  "commit": "reachbeef",
+  "target": "tofu/tailscale",
+  "token_minted_at": "2026-10-25T10:00:00Z",
+  "token_expires_at": "2026-10-25T11:00:00Z",
+  "operator": "samuel@arcforge.au"
+}
+EOF
+sign_receipt "$tmp/receipt-reach.json" "$tmp/msg-reach.txt"
+set +e
+"$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-reach.json" \
+  --verified-receipt "$tmp/receipt-reach.json" \
+  --signature "$tmp/msg-reach.txt.sig" \
+  --allowed-signers "$tmp/allowed_signers" \
+  --policy-at-commit "$tmp/audit-reach.json.pol" 2>"$tmp/reach.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "reach-set change must alert despite receipt (membership unchanged): $(cat "$tmp/reach.err")"
+grep -qi 'never allow-listed\|relay-identity\|logstream\|reach' "$tmp/reach.err" \
+  || fail "want relay-identity/reach note: $(cat "$tmp/reach.err")"
+ok "Ark (a) reach-set change alerts despite receipt (membership unchanged)"
 
 # Broad alias that DROPS relay membership → never silenceable
 python3 - "$tmp/policy.json" "$tmp/audit-broad-drop.json" <<'PY'
@@ -1967,6 +2056,65 @@ set -e
 [[ -s "$tmp/r1state-nj/reconcile-failed-alert.jsonl" ]] \
   || fail "reconcile-failed must fire on non-JSON stdout"
 ok "non-JSON reconcile stdout → reconcile_failed"
+
+# Ark 10 hardening + HEC token env + dump setgid docs
+for unit in r1-audit-poll.service vector-r1.service r1-relay-heartbeat.service \
+            r1-stream-liveness.service; do
+  [[ -f "$HERE/systemd/$unit" ]] || fail "missing systemd unit $unit"
+  grep -q 'NoNewPrivileges=true' "$HERE/systemd/$unit" \
+    || fail "$unit missing NoNewPrivileges"
+  grep -q 'ProtectSystem=strict' "$HERE/systemd/$unit" \
+    || fail "$unit missing ProtectSystem=strict"
+  grep -q 'PrivateTmp=true' "$HERE/systemd/$unit" || fail "$unit missing PrivateTmp"
+  grep -q 'ProtectHome=true' "$HERE/systemd/$unit" || fail "$unit missing ProtectHome"
+  grep -q 'UMask=0077' "$HERE/systemd/$unit" || fail "$unit missing UMask=0077"
+  grep -q 'CapabilityBoundingSet=' "$HERE/systemd/$unit" \
+    || fail "$unit missing empty CapabilityBoundingSet"
+  grep -q 'RestrictAddressFamilies=' "$HERE/systemd/$unit" \
+    || fail "$unit missing RestrictAddressFamilies"
+done
+grep -q 'ReadWritePaths=' "$HERE/systemd/r1-audit-poll.service" \
+  || fail "r1-audit-poll.service missing ReadWritePaths"
+grep -q '\${ARCFORGE_R1_HEC_TOKEN}' "$HERE/vector/r1-stream-dump.yaml" \
+  || fail "vector yaml must use \${ARCFORGE_R1_HEC_TOKEN}"
+! grep -q 'REPLACE_HEC_TOKEN' "$HERE/vector/r1-stream-dump.yaml" \
+  || fail "vector yaml must not inline REPLACE_HEC_TOKEN"
+grep -qi '0640\|root:vector' "$HERE/README.md" \
+  || fail "README must document vector.env 0640 root:vector"
+grep -qi 'setgid\|2770' "$HERE/README.md" \
+  || fail "README must document dump dir setgid/2770"
+grep -qi 'assert_creds\|mode 0600\|0600' "$HERE/run-audit-poll" \
+  || fail "run-audit-poll must check creds mode 0600"
+# Bad creds mode refused
+chmod 644 "$tmp/tok.env"
+set +e
+"$HERE/run-audit-poll" --creds "$tmp/audit-creds.env" --token-file "$tmp/tok.env" \
+  --stream-dump "$tmp/stream-dump.json" --state-dir "$tmp/r1state-creds" --drill \
+  2>"$tmp/creds.err"
+ec=$?
+set -e
+chmod 600 "$tmp/tok.env"
+[[ "$ec" -ne 0 ]] || fail "token-file mode 0644 must be refused"
+grep -qi '0600' "$tmp/creds.err" || fail "want 0600 message: $(cat "$tmp/creds.err")"
+ok "Ark 10: systemd hardening + HEC env + creds 0600"
+
+# Ark 11 Tailworm docs + Ark 12 receipt delivery
+grep -qi 'tailscale set --ssh=false\|without --ssh' "$HERE/first-real-run-checklist.md" \
+  || fail "checklist missing Tailscale SSH off"
+grep -qi 'apt-mark hold' "$HERE/first-real-run-checklist.md" \
+  || fail "checklist missing apt-mark hold"
+grep -qi 'OpenSSH\|admin path' "$HERE/../../docs/tailscale-r1-detection-relay.md" \
+  || fail "docs missing receipt OpenSSH admin path"
+grep -qi 'never via the gateway\|never via gateway' \
+  "$HERE/../../docs/tailscale-r1-detection-relay.md" \
+  || fail "docs must say receipts never via gateway"
+grep -qi 'vector can.t write\|vector cannot write\|not writable by vector' \
+  "$HERE/README.md" \
+  || fail "README must say receipts dir vector can't write"
+grep -qi 'vector can.t write\|vector cannot write\|not writable by vector' \
+  "$HERE/receipt-schema.md" \
+  || fail "receipt-schema must say receipts dir vector can't write"
+ok "Ark 11/12 Tailworm + receipt-delivery docs"
 
 kill "$FAKE_PID" 2>/dev/null || true
 FAKE_PID=

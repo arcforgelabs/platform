@@ -32,6 +32,21 @@ receipts; parent not group/other-writable). Fixed single receipt refused.
 **Without receipts on the relay, every legitimate ACL apply alerts on the
 pull path.** `receipt_absent` ≈ ~48h quiet before page (intentional).
 
+**Receipt delivery (Ark 12):** copy signed apply receipts
+**workstation → relay over the OpenSSH admin path** (the single named admin
+source → `tcp:22`). **Never via the gateway.** Land them in `--receipts-dir`
+(e.g. `/var/lib/arcforge/r1/receipts/`), a directory **vector cannot write**
+(separate from the setgid `stream-events/` dump). Trust anchor
+`--allowed-signers` stays root-owned outside that tree.
+
+**Reach set (Ark (a)):** receipts never silence a change to the relay's
+computed reach set (srcs×ports + ssh rules + nodeAttrs). A broad-alias edit
+is silenceable only when membership **and** reach are both unchanged.
+
+**Tailworm (Ark 11):** relay `tailscale up` without `--ssh`, then
+`tailscale set --ssh=false`; pin + `apt-mark hold`; `relay-heartbeat` reports
+`RunSSH` and Tailscale version and alerts on drift.
+
 **Plan fact (from receipt 8 Oct 2026):** Samuel's tailnet plan is
 **Premium - Self Serve**, which covers log streaming
 ([Tailscale pricing / log streaming](https://tailscale.com/docs/features/logging/log-streaming)).

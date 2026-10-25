@@ -8,4 +8,4 @@ Loki datasource UID before import. Route: Grafana Cloud → Samuel (never via ga
 | File | Intent |
 |---|---|
 | `r1-absence-alerts.yaml` | Drift / relay / receipt / audit-poll / stream-liveness absence |
-| `r1-stream-vs-pull-alerts.yaml` | Gap / scan unmatched / dump-missing / poll_state_corrupt / reconcile_failed / scan_failed |
+| `r1-stream-vs-pull-alerts.yaml` | Gap / scan unmatched / dump-missing / poll_state_corrupt / poll_state_missing / poll_position_stale / reconcile_failed / scan_failed |
