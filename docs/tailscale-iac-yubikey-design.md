@@ -145,7 +145,16 @@ The stack manages policy, DNS, and tailnet settings. Write OAuth client scopes (
 
 Do **not** add scopes “just in case.” If a first plan fails naming a missing scope, widen by that named scope only and record it.
 
-**Narrower scope per apply:** yes — `/api/v2/oauth/token` accepts a `scope` request parameter (space-delimited). The OAuth client must already hold those scopes; the minted token can request a **subset** ([OAuth clients](https://tailscale.com/docs/features/oauth-clients): *“Requests to the OAuth token endpoint can include `scope` and `tags`…”*). Mint with only the scopes needed for that apply (e.g. omit `dns` / `feature_settings` when the plan touches ACL only).
+**Narrower scope per apply:** yes — `/api/v2/oauth/token` accepts a `scope` request parameter (space-delimited). The OAuth client must already hold those scopes; the minted token can request a **subset** ([OAuth clients](https://tailscale.com/docs/features/oauth-clients)).
+
+**Whole-stack apply (default):** OpenTofu still **refreshes** `tailscale_dns_configuration` and `tailscale_tailnet_settings` even when only the ACL changed. Omitting `dns` / `feature_settings` from the token will fail that refresh. For a normal guarded apply of this stack, the narrowed token **must keep** at least:
+
+- write: `policy_file` (+ companions `devices:core:read`, `devices:posture_attributes`)
+- **read** companions for refresh: `dns:read`, `feature_settings:read`
+
+…or run a **targeted** apply (`tofu apply -target=tailscale_acl.policy` only) when deliberately skipping DNS/settings — document which path in the apply wrapper. Do **not** tell operators to “omit dns/feature_settings for ACL-only plans” on a whole-stack apply.
+
+**`feature_settings` write caveat:** the full `feature_settings` (write) scope also grants write to **posture integrations** ([trust credentials](https://tailscale.com/docs/reference/trust-credentials) — posture integration POST/PATCH/DELETE sit under `feature_settings`). Prefer minting with `feature_settings:read` when the apply only needs to refresh settings state; use write `feature_settings` only when the plan changes `tailscale_tailnet_settings` (or accept the posture-write blast radius and record it).
 
 #### R4 — can a minted access token be revoked early?
 
@@ -154,9 +163,11 @@ Do **not** add scopes “just in case.” If a first plan fails naming a missing
 - OAuth access tokens expire after **one hour**; that lifetime cannot be modified ([OAuth clients](https://tailscale.com/docs/features/oauth-clients)).
 - There is **no** documented self-revoke / RFC 7009 endpoint for a token the client just minted. An open feature request asks for it ([tailscale/tailscale#14421](https://github.com/tailscale/tailscale/issues/14421)).
 - `DELETE /api/v2/tailnet/:tailnet/keys/:keyId` can revoke API access tokens, but needs `api_access_tokens` scope ([trust credentials](https://tailscale.com/docs/reference/trust-credentials)) — **not** on the minimal write client — and the OAuth token response does not hand a ready key id for self-revoke (same FR).
-- Revoking the **OAuth client** itself revokes all tokens it minted, but destroys the write credential (break-glass only).
+- Revoking the **OAuth client** itself revokes all tokens it minted ([trust credentials — Revoke a trust credential](https://tailscale.com/docs/reference/trust-credentials): *“When you revoke a trust credential, any active API access tokens that the credential created are also revoked.”*; same point in [#14421](https://github.com/tailscale/tailscale/issues/14421)).
 
-**Therefore:** the wrapper **shreds** the token from memory/env after apply; it does **not** call a revoke API. **R1** (config audit stream + unmatched-change alert) covers the remaining hour window. Gateway drift is second line.
+**Wrapper:** shreds the token from memory/env after apply; does **not** call a revoke API. **R1** covers the remaining hour.
+
+**Human response when an R1 alert fires (stolen-token / unmatched change):** Samuel, from the admin console **Keys** / **Trust credentials** pages, either (1) revokes the specific API access token if it appears there, or (2) revokes the whole write OAuth client (kills every token it minted), then rotates / re-encrypts a new client to the YubiKeys the same day. Cite: [trust credentials revoke](https://tailscale.com/docs/reference/trust-credentials); [key and secret management](https://tailscale.com/docs/reference/key-secret-management); admin-revoke note in [#14421](https://github.com/tailscale/tailscale/issues/14421).
 
 #### Mint → gateway apply (default)
 
@@ -165,9 +176,10 @@ Provider auth: OAuth client id+secret **or** `api_key` / `TAILSCALE_API_KEY` ([p
 Workstation steps (later build PR):
 
 1. Decrypt write secret with YubiKey (touch).
-2. `POST …/oauth/token` with client credentials and a **narrow `scope=`** subset (**R2**).
-3. Sign plan metadata if (b) is in force.
-4. Deliver token (+ signature) to gateway (e.g. SSH stdin), run apply wrapper, shred token (no API revoke — **R4**).
+2. `POST …/oauth/token` with client credentials and a **narrow `scope=`** that still includes refresh reads (`dns:read`, `feature_settings:read`) for whole-stack apply — or use targeted apply (**R2**).
+3. Write the **workstation apply receipt** (commit, plan hash, mint time) used by R1 matching.
+4. Sign plan metadata if (b) is in force.
+5. Deliver token (+ signature) to gateway (e.g. SSH stdin), run apply wrapper, shred token (no API revoke — **R4**; human revoke via Keys / client revoke on R1 alert).
 
 ### 3.6 Keys and break-glass
 
@@ -191,10 +203,15 @@ Workstation steps (later build PR):
 
 **Design:**
 
-1. Stream Tailscale **configuration** audit logs to **Grafana Cloud** (path: Tailscale → SIEM/HEC-compatible endpoint, or Vector Splunk-HEC source → Grafana Loki sink per Tailscale’s Vector note on the log-streaming page).
-2. Alert **Samuel by name** through a **Grafana Cloud contact point** (Ark §8 item 3; Samuel picks email or phone push).
-3. Fire on every policy / DNS / settings change event; include **who** made it; **flag any change with no matching guarded apply** (catches console **Edit anyway** and stolen-token writes in the 1h window).
-4. Gateway drift job (compare live policy to `main` HEAD) remains **second line**, with a **heartbeat**: a **missed run** alerts Samuel on the same contact point.
+1. Stream Tailscale **configuration** audit logs toward **Grafana Cloud**.
+2. **Relay placement (detection off the gateway):** the Vector relay (or Splunk-style HEC endpoint) that receives Tailscale’s stream **must not** run on **prod-forge-gateway**. Prefer a separate monitoring / SIEM node in the tailnet (private endpoint) or a Grafana Cloud–reachable collector that is not the apply host. If detection shared the apply box, a compromised gateway could silence or forge it. Path: Tailscale → that relay’s HEC → Grafana Loki (or a supported SIEM sink) per [log streaming — Vector](https://tailscale.com/docs/features/logging/log-streaming).
+3. **`logstream@tailscale` in reconcile:** for a **private** endpoint, Tailscale needs a policy grant from `logstream@tailscale` to the relay node’s IPv6:port. With GitOps / Prevent edits, Tailscale **cannot** auto-patch the policy — add the grant in the repo during reconcile before enabling the private stream ([private endpoints](https://tailscale.com/docs/features/logging/log-streaming#private-endpoints): *“If your tailnet is configured to use GitOps… first use GitOps to add an access rule… then add your private endpoint”*).
+4. Alert **Samuel by name** through a **Grafana Cloud contact point** (Ark §8 item 3; Samuel picks email or phone push).
+5. Fire on every policy / DNS / settings change event; include **who** made it.
+6. **Match to a guarded apply (workstation-sourced, not gateway-forgeable):** each guarded apply records a receipt **on the workstation** when the YubiKey mint + plan signature happen (commit SHA, plan hash, token mint time, operator). The gateway may append apply start/end, but the **authoritative match key** is the workstation receipt (signed or written outside the gateway). An unmatched console / API change — or a gateway-only claim with no workstation receipt — alerts. The gateway alone must not be able to forge a “matched apply” record.
+7. Also alert on any **Create OAuth access token** audit event with **no** matching guarded-apply receipt in the same window (catches stolen write-client use that never reached apply-guarded).
+8. Gateway drift job (live policy vs `main` HEAD) remains **second line**, with a **heartbeat**: a **missed run** alerts Samuel on the same contact point.
+9. **Gap (cited):** configuration audit logs do **not** include changes initiated by Tailscale’s support team ([audit logging — Limitations](https://tailscale.com/docs/features/logging/audit-logging)). R1 cannot see those; treat support-driven edits as out-of-band and verify with Samuel after any support engagement.
 
 ### HuJSON `tests` + `test-policy.py`
 
@@ -255,14 +272,20 @@ Detailed scripts land in stacked build PRs. Sequence:
 
 ## 7. PR stacking plan
 
-| PR | Contents | Base |
-|---|---|---|
-| **A (this, #134)** | Design note only (now includes Ark verdict R1–R4) | `main` |
-| **Next (export)** | Read-only **export-live** + **diff-policy** for Samuel on prod-forge-gateway — **no write path** | **A’s branch** |
-| Later | R1 Grafana stream + heartbeat drift; YubiKey write path / apply-guard; runbook; policy tests; land reconciled `tofu/tailscale` | stacked behind export |
-| After cutover | infrastructure delete PR | Yak (recommendation) |
+| PR | Contents | Base | Hold? |
+|---|---|---|---|
+| **A #134** | Design note (Ark R1–R4 + Samuel review fixes) | `main` | Do not merge until Samuel + Ark clear |
+| **#137** | Read-only **export-live** + **diff-policy** (canonical home for `scripts/tailscale/` export tools) | **#134** | After #134; no write path |
+| **#135** | Write-path scripts (`mint-apply-token`, `apply-guarded`, SOPS YubiKey rule, …) | was #134; **restack onto #137** and **drop duplicate** export/diff | **Hold / do-not-merge until R1 detection exists** |
+| **#136** | Runbook / policy expectations / migration stub | was #135 | **Hold** with #135; restack after write-path lands |
+| Later | R1 Vector/HEC (not on gateway) + Grafana alerts + drift heartbeat; land reconciled `tofu/tailscale` | behind held stack | |
+| After cutover | infrastructure delete PR | Yak (recommendation) | |
 
-Do **not** merge until the drift gate passes and Samuel’s remaining §8 items are answered. **Ark §8 item 7:** rebase #100 and #130 under this design; #100’s gateway-resident write client must **not** merge.
+**`scripts/tailscale/` conflict:** #135 and #137 both added overlapping export files. **#137 is the home** for read-only export/diff. #135 must delete those duplicates when restacked and keep only write-path + CI recipient check. Until then, treat #135/#136 as do-not-merge.
+
+**Plan checks on stacked PRs:** `#56` — a PR that changes `.github/workflows/plan.yml` gets no gateway plan until that change is on `main`. #135 edits `plan.yml`, so its `plan` job is expected to fail until merge; that is not a reason to merge early. Prefer restacking so each open PR’s diff against `main` is reviewable; do not rely on stacking to hide plan failures.
+
+Do **not** merge write path until R1 is live. **Ark §8 item 7:** rebase #100 and #130 under this design; #100’s gateway-resident write client must **not** merge.
 
 ---
 
@@ -304,6 +327,9 @@ Do **not** merge until the drift gate passes and Samuel’s remaining §8 items 
 | Signed auth keys not recommended | [`tailscale lock sign`](https://tailscale.com/docs/reference/tailscale-cli/lock) |
 | MFA is IdP’s job | [Multifactor auth](https://tailscale.com/docs/multifactor-auth) |
 | GitHub signed commits = any verified key | [Commit signature verification](https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification) |
-| Live ≠ repo / Haven risk | Project INVENTORY §4.7; platform #100 policy copy; preferences (Tailscale-only) |
-| infrastructure paths | platform #100 README / `main.tf` comments (direct clone of infrastructure failed: repo not visible to this token) |
-| Ark verdict R1–R4 + §8 | Project `internal/ark-verdict-pr134-2026-10-25.md` (25 Oct) |
+| Live ≠ repo / Haven risk | Project inventory (25 Oct) §4.7; platform #100 policy copy; Samuel Tailscale-only preference |
+| infrastructure paths | platform #100 README / `main.tf` comments (infrastructure repo not visible to the authoring agent token) |
+| Ark verdict R1–R4 + §8 | Ark review of platform #134 (25 Oct); Samuel follow-up review of #134/#137 (25 Oct) |
+| `logstream@tailscale` + GitOps | [Log streaming — private endpoints](https://tailscale.com/docs/features/logging/log-streaming#private-endpoints) |
+| Support changes not in audit logs | [Audit logging — Limitations](https://tailscale.com/docs/features/logging/audit-logging) |
+| Human revoke of client/tokens | [Trust credentials — Revoke](https://tailscale.com/docs/reference/trust-credentials); [Key management](https://tailscale.com/docs/reference/key-secret-management); [#14421](https://github.com/tailscale/tailscale/issues/14421) |
