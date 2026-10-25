@@ -2,26 +2,26 @@
 # Relay-node heartbeat → Grafana Cloud Loki (independent of the gateway).
 #
 # Ark 11 (Tailworm): reports RunSSH + Tailscale version; exits non-zero (no
-# green push) when RunSSH is true or version ≠ ARCFORGE_R1_TAILSCALE_VERSION_PIN.
-# apt-mark hold the pin on first real run (see first-real-run-checklist.md).
+# green push) unless RunSSH is exactly ``false`` and version equals
+# ARCFORGE_R1_TAILSCALE_VERSION_PIN (required). apt-mark hold the pin on
+# first real run (see first-real-run-checklist.md).
 #
-# Offline suite fixtures (no live tailscale CLI required):
-#   ARCFORGE_R1_HEARTBEAT_FIXTURE_RUN_SSH=true|false
+# Offline suite fixtures (only with --drill):
+#   ARCFORGE_R1_HEARTBEAT_FIXTURE_RUN_SSH=false
 #   ARCFORGE_R1_HEARTBEAT_FIXTURE_VERSION=<semver>
 #   ARCFORGE_R1_HEARTBEAT_LINE_OUT=<path>  — write the line_obj JSON (dry-run)
 #
 # Loki host is committed in loki_config.py (optional --endpoint must match).
 # GRAFANA_LOKI_SCOPES=logs:write is an operator-declared marker (not live proof).
-# Live POST: ProxyHandler({}) + system CA + no-redirect; errors die loudly.
 #
 # Grafana absence alert on job=arcforge_tailscale_relay_heartbeat → Samuel.
-# Alerts from Grafana Cloud — never via the gateway. R1 Loki tenant isolation:
-# see docs/r1-heartbeat-isolation-options.md (Ark item 9).
+# R1 Loki tenant isolation: docs/r1-heartbeat-isolation-options.md (Ark item 9).
 set -euo pipefail
 
 TOKEN_FILE=""
 ENDPOINT="${ARCFORGE_R1_LOKI_PUSH_URL:-}"
 VERSION_PIN="${ARCFORGE_R1_TAILSCALE_VERSION_PIN:-}"
+DRILL=0
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 die() { echo "relay-heartbeat: $*" >&2; exit 1; }
@@ -32,6 +32,7 @@ while [[ $# -gt 0 ]]; do
     --token-file) TOKEN_FILE="${2:-}"; shift 2 ;;
     --endpoint) ENDPOINT="${2:-}"; shift 2 ;;
     --version-pin) VERSION_PIN="${2:-}"; shift 2 ;;
+    --drill) DRILL=1; export ARCFORGE_R1_DRILL=1; shift ;;
     -h|--help) usage ;;
     *) die "unknown arg: $1" ;;
   esac
@@ -40,6 +41,7 @@ done
 [[ "${ARCFORGE_R1_HEARTBEAT_PUSH_OK:-}" == "1" ]] ||
   die "set ARCFORGE_R1_HEARTBEAT_PUSH_OK=1"
 [[ -f "$TOKEN_FILE" ]] || die "need --token-file"
+[[ -n "$VERSION_PIN" ]] || die "ARCFORGE_R1_TAILSCALE_VERSION_PIN (or --version-pin) is required"
 
 host_now="$(hostname -f 2>/dev/null || hostname)"
 host_lc="$(printf '%s' "$host_now" | tr '[:upper:]' '[:lower:]')"
@@ -49,35 +51,47 @@ case "$host_lc" in
     ;;
 esac
 
-# Tailworm probes. Fixtures win (offline suite); then live CLI; then drill defaults.
+# FIXTURE_* only under --drill (Rig r16 #7).
+if [[ -n "${ARCFORGE_R1_HEARTBEAT_FIXTURE_RUN_SSH:-}" || \
+      -n "${ARCFORGE_R1_HEARTBEAT_FIXTURE_VERSION:-}" ]]; then
+  [[ "$DRILL" -eq 1 ]] || die "FIXTURE_* env vars require --drill"
+fi
+
 run_ssh="unknown"
 ts_ver="unknown"
-if [[ -n "${ARCFORGE_R1_HEARTBEAT_FIXTURE_RUN_SSH:-}" ]]; then
+fixture_ssh=0
+fixture_ver=0
+if [[ "$DRILL" -eq 1 && -n "${ARCFORGE_R1_HEARTBEAT_FIXTURE_RUN_SSH:-}" ]]; then
   run_ssh="${ARCFORGE_R1_HEARTBEAT_FIXTURE_RUN_SSH}"
+  fixture_ssh=1
 fi
-if [[ -n "${ARCFORGE_R1_HEARTBEAT_FIXTURE_VERSION:-}" ]]; then
+if [[ "$DRILL" -eq 1 && -n "${ARCFORGE_R1_HEARTBEAT_FIXTURE_VERSION:-}" ]]; then
   ts_ver="${ARCFORGE_R1_HEARTBEAT_FIXTURE_VERSION}"
+  fixture_ver=1
 fi
-if [[ "$run_ssh" == "unknown" || "$ts_ver" == "unknown" ]]; then
+# Do not overwrite an explicit FIXTURE value (even if it is the string
+# "unknown" — that must fail closed below).
+if [[ "$fixture_ssh" -eq 0 || "$fixture_ver" -eq 0 ]]; then
   if command -v tailscale >/dev/null 2>&1; then
-    if [[ "$run_ssh" == "unknown" ]]; then
+    if [[ "$fixture_ssh" -eq 0 && "$run_ssh" == "unknown" ]]; then
       if prefs=$(tailscale debug prefs 2>/dev/null); then
         run_ssh=$(python3 -c 'import json,sys; p=json.loads(sys.stdin.read()); print("true" if p.get("RunSSH") else "false")' <<<"$prefs" 2>/dev/null || echo unknown)
       fi
     fi
-    if [[ "$ts_ver" == "unknown" ]]; then
+    if [[ "$fixture_ver" -eq 0 && "$ts_ver" == "unknown" ]]; then
       ts_ver=$(tailscale version 2>/dev/null | head -1 | awk '{print $1}' || echo unknown)
     fi
-  elif [[ "${ARCFORGE_R1_DRILL:-}" == "1" ]]; then
-    [[ "$run_ssh" != "unknown" ]] || run_ssh="${ARCFORGE_R1_DRILL_RUNSSH:-false}"
-    [[ "$ts_ver" != "unknown" ]] || ts_ver="${ARCFORGE_R1_DRILL_TS_VERSION:-${VERSION_PIN:-drill}}"
+  elif [[ "$DRILL" -eq 1 ]]; then
+    [[ "$fixture_ssh" -eq 1 || "$run_ssh" != "unknown" ]] || run_ssh="${ARCFORGE_R1_DRILL_RUNSSH:-false}"
+    [[ "$fixture_ver" -eq 1 || "$ts_ver" != "unknown" ]] || ts_ver="${ARCFORGE_R1_DRILL_TS_VERSION:-$VERSION_PIN}"
   fi
 fi
 
-if [[ "$run_ssh" == "true" ]]; then
-  die "Tailscale RunSSH is enabled on relay (must be false; Tailworm)"
+# Fail closed: RunSSH must be exactly lowercase "false" (Rig r16 #7).
+if [[ "$run_ssh" != "false" ]]; then
+  die "Tailscale RunSSH must be exactly 'false' (got '$run_ssh'; Tailworm)"
 fi
-if [[ -n "$VERSION_PIN" && "$ts_ver" != "unknown" && "$ts_ver" != "$VERSION_PIN" ]]; then
+if [[ "$ts_ver" == "unknown" || "$ts_ver" != "$VERSION_PIN" ]]; then
   die "Tailscale version '$ts_ver' != pin '$VERSION_PIN' (apt-mark hold the pin)"
 fi
 
@@ -97,7 +111,6 @@ line_obj = {
     "ts": ts,
     "host": host,
     "node": "prod-arc-ts-audit-relay",
-    # snake_case for suite greps; RunSSH kept as Tailscale prefs name alias.
     "run_ssh": run_ssh,
     "RunSSH": run_ssh,
     "tailscale_version": ts_ver,

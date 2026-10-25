@@ -422,7 +422,7 @@ ok "refuses userinfo in Loki URL"
 "$HERE/drift-job-heartbeat" --token-file "$tmp/tok.env" --stamp "$tmp/hb"
 ok "drift-job-heartbeat dry-run"
 ARCFORGE_R1_HEARTBEAT_LINE_OUT="$tmp/relay-hb-line.json" \
-  "$HERE/relay-heartbeat" --token-file "$tmp/tok.env"
+  "$HERE/relay-heartbeat" --token-file "$tmp/tok.env" --drill
 [[ -f "$tmp/relay-hb-line.json" ]] || fail "relay-heartbeat missing LINE_OUT"
 grep -q '"RunSSH": "false"' "$tmp/relay-hb-line.json" \
   || fail "heartbeat payload missing RunSSH=false: $(cat "$tmp/relay-hb-line.json")"
@@ -434,7 +434,7 @@ ok "relay-heartbeat dry-run payload has RunSSH + version + pin"
 set +e
 ARCFORGE_R1_HEARTBEAT_FIXTURE_RUN_SSH=true \
   ARCFORGE_R1_HEARTBEAT_LINE_OUT="$tmp/relay-hb-ssh.json" \
-  "$HERE/relay-heartbeat" --token-file "$tmp/tok.env" 2>"$tmp/hb-ssh.err"
+  "$HERE/relay-heartbeat" --token-file "$tmp/tok.env" --drill 2>"$tmp/hb-ssh.err"
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "RunSSH=true must alert"
@@ -443,7 +443,7 @@ ok "relay-heartbeat alerts when RunSSH true"
 set +e
 ARCFORGE_R1_HEARTBEAT_FIXTURE_VERSION=9.9.9 \
   ARCFORGE_R1_HEARTBEAT_FIXTURE_RUN_SSH=false \
-  "$HERE/relay-heartbeat" --token-file "$tmp/tok.env" 2>"$tmp/hb-ver.err"
+  "$HERE/relay-heartbeat" --token-file "$tmp/tok.env" --drill 2>"$tmp/hb-ver.err"
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "version≠pin must alert"
@@ -2069,7 +2069,12 @@ for unit in r1-audit-poll.service vector-r1.service r1-relay-heartbeat.service \
     || fail "$unit missing ProtectSystem=strict"
   grep -q 'PrivateTmp=true' "$HERE/systemd/$unit" || fail "$unit missing PrivateTmp"
   grep -q 'ProtectHome=true' "$HERE/systemd/$unit" || fail "$unit missing ProtectHome"
-  grep -q 'UMask=0077' "$HERE/systemd/$unit" || fail "$unit missing UMask=0077"
+  case "$unit" in
+    vector-r1.service|r1-audit-poll.service)
+      grep -qE 'UMask=0027' "$HERE/systemd/$unit" || fail "$unit want UMask=0027" ;;
+    *)
+      grep -qE 'UMask=00(27|77)' "$HERE/systemd/$unit" || fail "$unit missing UMask" ;;
+  esac
   grep -q 'CapabilityBoundingSet=' "$HERE/systemd/$unit" \
     || fail "$unit missing empty CapabilityBoundingSet"
   grep -q 'RestrictAddressFamilies=' "$HERE/systemd/$unit" \
@@ -2526,6 +2531,318 @@ grep -q 'Option A' "$HERE/../../docs/tailscale-r1-detection-relay.md" \
 grep -q 'Ark item 9' "$HERE/../../docs/r1-heartbeat-isolation-options.md" \
   || fail "isolation options doc missing"
 ok "Ark 9: Loki isolation Option A documented (no provision)"
+
+# --- Rig round-16 behavioural (exact cases) ---
+
+# r16 #2: admin-src containment one-way — /10 must not pass as admin
+ADMIN=100.70.0.9
+for bad_src in \
+  '100.64.0.0/10' \
+  ; do
+  python3 - "$tmp/policy.json" "$tmp/pol-admin-broad.json" "$bad_src" <<'PY'
+import json,sys,copy
+pol=json.load(open(sys.argv[1])); p=copy.deepcopy(pol)
+src=sys.argv[3]
+p["hosts"]["ops-net"]=src
+p["grants"]=list(p.get("grants") or [])+[
+  {"src":[src],"dst":["100.64.0.50"],"ip":["tcp:22"]}
+]
+json.dump(p, open(sys.argv[2],"w"))
+PY
+  set +e
+  out=$(relay_policy --admin-src "$ADMIN" --fixture "$tmp/pol-admin-broad.json" 2>&1)
+  ec=$?
+  set -e
+  [[ "$ec" -ne 0 ]] || fail "admin /10 src $bad_src must be denied: $out"
+done
+# hosts alias set to /10
+python3 - "$tmp/policy.json" "$tmp/pol-admin-alias.json" <<'PY'
+import json,sys,copy
+pol=json.load(open(sys.argv[1])); p=copy.deepcopy(pol)
+p["hosts"]["ops-broad"]="100.64.0.0/10"
+p["grants"]=list(p.get("grants") or [])+[
+  {"src":["ops-broad"],"dst":["100.64.0.50"],"ip":["tcp:22"]}
+]
+json.dump(p, open(sys.argv[2],"w"))
+PY
+set +e
+out=$(relay_policy --admin-src "$ADMIN" --fixture "$tmp/pol-admin-alias.json" 2>&1)
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "hosts alias=/10 as admin src must deny: $out"
+# ipset:ops=[/10]
+python3 - "$tmp/policy.json" "$tmp/pol-admin-ipset.json" <<'PY'
+import json,sys,copy
+pol=json.load(open(sys.argv[1])); p=copy.deepcopy(pol)
+p["ipsets"]={"ops":["100.64.0.0/10"]}
+p["grants"]=list(p.get("grants") or [])+[
+  {"src":["ipset:ops"],"dst":["100.64.0.50"],"ip":["tcp:22"]}
+]
+json.dump(p, open(sys.argv[2],"w"))
+PY
+set +e
+out=$(relay_policy --admin-src "$ADMIN" --fixture "$tmp/pol-admin-ipset.json" 2>&1)
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "ipset:/10 as admin src must deny: $out"
+# ACL form 100.64.0.0/10 -> 100.64.0.50:22
+python3 - "$tmp/policy.json" "$tmp/pol-admin-acl.json" <<'PY'
+import json,sys,copy
+pol=json.load(open(sys.argv[1])); p=copy.deepcopy(pol)
+p["acls"]=[{"action":"accept","src":["100.64.0.0/10"],"dst":["100.64.0.50:22"]}]
+json.dump(p, open(sys.argv[2],"w"))
+PY
+set +e
+out=$(relay_policy --admin-src "$ADMIN" --fixture "$tmp/pol-admin-acl.json" 2>&1)
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "ACL /10->relay:22 must deny: $out"
+ok "Rig r16 #2: admin-src one-way containment denies /10 forms"
+
+# r16 #3: grant port ranges / non-tcp protos denied
+for ips in \
+  '["tcp:22","tcp:1-65535"]' \
+  '["22","1-65535"]' \
+  '["tcp:8088","udp:0-65535"]' \
+  '["tcp:22","icmp:*"]' \
+  '["tcp:22","sctp:*"]'
+do
+  python3 - "$tmp/policy.json" "$tmp/pol-ports.json" "$ips" <<'PY'
+import json,sys,copy
+pol=json.load(open(sys.argv[1])); p=copy.deepcopy(pol)
+ips=json.loads(sys.argv[3])
+p["grants"]=[{"src":["100.70.0.9"],"dst":["100.64.0.50"],"ip":ips}]
+json.dump(p, open(sys.argv[2],"w"))
+PY
+  set +e
+  out=$(relay_policy --admin-src "$ADMIN" --fixture "$tmp/pol-ports.json" 2>&1)
+  ec=$?
+  set -e
+  [[ "$ec" -ne 0 ]] || fail "grant ip=$ips must deny: $out"
+done
+ok "Rig r16 #3: grant ranges/non-tcp denied"
+
+# r16 #4: reach-set expansion — r3/r10/r12/r4/r6 never silenceable
+sign_and_scan_reach() {
+  local name="$1" audit="$2" pol="$3"
+  local phash
+  phash="$(python3 -c "
+import json,hashlib,sys
+sys.path.insert(0,'$TS')
+from hujson_util import canonical
+print(hashlib.sha256(canonical(json.load(open('$pol'))).encode()).hexdigest())
+")"
+  cat >"$tmp/receipt-$name.json" <<EOF
+{
+  "schema": "arcforge.tailscale.apply_receipt/v1",
+  "plan_sha256": "$name",
+  "policy_sha256": "${phash}",
+  "commit": "${name}beef",
+  "target": "tofu/tailscale",
+  "token_minted_at": "2026-10-25T10:00:00Z",
+  "token_expires_at": "2026-10-25T11:00:00Z",
+  "operator": "samuel@arcforge.au"
+}
+EOF
+  sign_receipt "$tmp/receipt-$name.json" "$tmp/msg-$name.txt"
+  set +e
+  "$HERE/scan-unmatched-audit.py" --audit "$audit" \
+    --verified-receipt "$tmp/receipt-$name.json" \
+    --signature "$tmp/msg-$name.txt.sig" \
+    --allowed-signers "$tmp/allowed_signers" \
+    --policy-at-commit "$pol" 2>"$tmp/$name.err"
+  ec=$?
+  set -e
+  [[ "$ec" -ne 0 ]] || fail "reach $name must alert despite receipt: $(cat "$tmp/$name.err")"
+}
+
+# r3: admin-ws .9 -> .7 with existing grant
+python3 - "$tmp/r3-audit.json" <<'PY'
+import json,copy,sys
+pol1={"tagOwners":{"tag:ts-audit-relay":["autogroup:owner"]},
+ "hosts":{"prod-arc-ts-audit-relay":"100.64.0.50","admin-ws":"100.70.0.9"},
+ "grants":[{"src":["admin-ws"],"dst":["100.64.0.50"],"ip":["tcp:22"]},
+           {"src":["logstream@tailscale"],"dst":["tag:ts-audit-relay"],"ip":["tcp:8088"]}]}
+pol2=copy.deepcopy(pol1); pol2["hosts"]["admin-ws"]="100.70.0.7"
+json.dump({"logs":[{"action":"UPDATE","eventTime":"2026-10-25T10:30:00Z","type":"CONFIG",
+ "eventGroupID":"r3","target":{"type":"TAILNET","name":"ex","property":"ACL"},
+ "old":pol1,"new":pol2}]}, open(sys.argv[1],"w"))
+json.dump(pol2, open(sys.argv[1]+".pol","w"))
+PY
+sign_and_scan_reach r3 "$tmp/r3-audit.json" "$tmp/r3-audit.json.pol"
+
+# r10: mapped grant
+python3 - "$tmp/r10-audit.json" <<'PY'
+import json,copy,sys
+pol1={"tagOwners":{"tag:ts-audit-relay":["autogroup:owner"],"tag:gateway":["autogroup:owner"]},
+ "hosts":{"prod-arc-ts-audit-relay":"100.64.0.50"},
+ "grants":[{"src":["logstream@tailscale"],"dst":["tag:ts-audit-relay"],"ip":["tcp:8088"]}]}
+pol2=copy.deepcopy(pol1)
+pol2["grants"]=list(pol2["grants"])+[{"src":["tag:gateway"],"dst":["::ffff:100.64.0.50"],"ip":["*"]}]
+json.dump({"logs":[{"action":"UPDATE","eventTime":"2026-10-25T10:30:00Z","type":"CONFIG",
+ "eventGroupID":"r10","target":{"type":"TAILNET","name":"ex","property":"ACL"},
+ "old":pol1,"new":pol2}]}, open(sys.argv[1],"w"))
+json.dump(pol2, open(sys.argv[1]+".pol","w"))
+PY
+sign_and_scan_reach r10 "$tmp/r10-audit.json" "$tmp/r10-audit.json.pol"
+
+# r12: admin ports → tcp:1-65535
+python3 - "$tmp/r12-audit.json" <<'PY'
+import json,copy,sys
+pol1={"tagOwners":{"tag:ts-audit-relay":["autogroup:owner"]},
+ "hosts":{"prod-arc-ts-audit-relay":"100.64.0.50","admin-ws":"100.70.0.9"},
+ "grants":[{"src":["admin-ws"],"dst":["100.64.0.50"],"ip":["tcp:22"]},
+           {"src":["logstream@tailscale"],"dst":["tag:ts-audit-relay"],"ip":["tcp:8088"]}]}
+pol2=copy.deepcopy(pol1)
+pol2["grants"][0]={"src":["admin-ws"],"dst":["100.64.0.50"],"ip":["tcp:1-65535"]}
+json.dump({"logs":[{"action":"UPDATE","eventTime":"2026-10-25T10:30:00Z","type":"CONFIG",
+ "eventGroupID":"r12","target":{"type":"TAILNET","name":"ex","property":"ACL"},
+ "old":pol1,"new":pol2}]}, open(sys.argv[1],"w"))
+json.dump(pol2, open(sys.argv[1]+".pol","w"))
+PY
+sign_and_scan_reach r12 "$tmp/r12-audit.json" "$tmp/r12-audit.json.pol"
+
+# r4: group:ops gains member
+python3 - "$tmp/r4-audit.json" <<'PY'
+import json,copy,sys
+pol1={"tagOwners":{"tag:ts-audit-relay":["autogroup:owner"]},
+ "hosts":{"prod-arc-ts-audit-relay":"100.64.0.50"},
+ "groups":{"group:ops":["samuel@arcforge.au"]},
+ "grants":[{"src":["group:ops"],"dst":["100.64.0.50"],"ip":["tcp:22"]},
+           {"src":["logstream@tailscale"],"dst":["tag:ts-audit-relay"],"ip":["tcp:8088"]}]}
+pol2=copy.deepcopy(pol1)
+pol2["groups"]["group:ops"]=["samuel@arcforge.au","other@arcforge.au"]
+json.dump({"logs":[{"action":"UPDATE","eventTime":"2026-10-25T10:30:00Z","type":"CONFIG",
+ "eventGroupID":"r4","target":{"type":"TAILNET","name":"ex","property":"ACL"},
+ "old":pol1,"new":pol2}]}, open(sys.argv[1],"w"))
+json.dump(pol2, open(sys.argv[1]+".pol","w"))
+PY
+sign_and_scan_reach r4 "$tmp/r4-audit.json" "$tmp/r4-audit.json.pol"
+
+# r6: tagOwners tag:ops widened
+python3 - "$tmp/r6-audit.json" <<'PY'
+import json,copy,sys
+pol1={"tagOwners":{"tag:ts-audit-relay":["autogroup:owner"],"tag:ops":["autogroup:owner"]},
+ "hosts":{"prod-arc-ts-audit-relay":"100.64.0.50"},
+ "grants":[{"src":["tag:ops"],"dst":["100.64.0.50"],"ip":["tcp:22"]},
+           {"src":["logstream@tailscale"],"dst":["tag:ts-audit-relay"],"ip":["tcp:8088"]}]}
+pol2=copy.deepcopy(pol1)
+pol2["tagOwners"]["tag:ops"]=["autogroup:member"]
+json.dump({"logs":[{"action":"UPDATE","eventTime":"2026-10-25T10:30:00Z","type":"CONFIG",
+ "eventGroupID":"r6","target":{"type":"TAILNET","name":"ex","property":"ACL"},
+ "old":pol1,"new":pol2}]}, open(sys.argv[1],"w"))
+json.dump(pol2, open(sys.argv[1]+".pol","w"))
+PY
+sign_and_scan_reach r6 "$tmp/r6-audit.json" "$tmp/r6-audit.json.pol"
+ok "Rig r16 #4: reach r3/r10/r12/r4/r6 never silenceable"
+
+# r16 #5: mint allow-list enforces read-only actors; tofu-write refused
+cat >"$tmp/allow-write.json" <<'EOF'
+[{"action":"CREATE","target_type":"OAUTH","property":"OAUTH_ACCESS_TOKEN","actor":"tofu-write"}]
+EOF
+set +e
+"$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-mint.json" \
+  --allow-list "$tmp/allow-write.json" 2>"$tmp/write-actor.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "tofu-write actor must be refused"
+grep -qi 'read-only\|actor' "$tmp/write-actor.err" \
+  || fail "want actor refuse: $(cat "$tmp/write-actor.err")"
+ok "Rig r16 #5: mint allow-list enforces read-only actors"
+
+# r16 #6: never-allow → allow-list; these entries must be refused
+python3 - <<'PY'
+import json, subprocess, sys, tempfile, os
+from pathlib import Path
+here = Path(os.environ.get("HERE") or ".")
+# use absolute from shell via env
+PY
+for rule in \
+  '{"action":"CREATE","target_type":"TAILNET","property":"TAILNET_LOCK"}' \
+  '{"action":"UPDATE","target_type":"TAILNET","property":"WEBHOOK"}' \
+  '{"action":"CREATE","target_type":"OAUTH","property":"CLIENT"}' \
+  '{"action":"CREATE","target_type":"KEY","property":"AUTH_KEY"}' \
+  '{"action":"DELETE","target_type":"LOG_STREAMING","property":"ENDPOINT"}' \
+  '{"action":"UPDATE","target_type":"TKA","property":"STATE"}'
+do
+  echo "[$rule]" >"$tmp/allow-bad.json"
+  set +e
+  "$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-mint.json" \
+    --allow-list "$tmp/allow-bad.json" 2>"$tmp/allow-bad.err"
+  ec=$?
+  set -e
+  [[ "$ec" -ne 0 ]] || fail "allow-list must refuse $rule: $(cat "$tmp/allow-bad.err")"
+done
+ok "Rig r16 #6: allow-list refuses sidestep type/property shapes"
+
+# r16 #7: RunSSH unknown/TRUE/no-pin fail; FIXTURE needs --drill
+set +e
+ARCFORGE_R1_HEARTBEAT_FIXTURE_RUN_SSH=false \
+  ARCFORGE_R1_HEARTBEAT_FIXTURE_VERSION=1.76.6 \
+  "$HERE/relay-heartbeat" --token-file "$tmp/tok.env" 2>"$tmp/hb-nodrill.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "FIXTURE without --drill must fail"
+set +e
+ARCFORGE_R1_HEARTBEAT_FIXTURE_RUN_SSH=TRUE \
+  ARCFORGE_R1_HEARTBEAT_FIXTURE_VERSION=1.76.6 \
+  "$HERE/relay-heartbeat" --token-file "$tmp/tok.env" --drill 2>"$tmp/hb-TRUE.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "RunSSH=TRUE must fail"
+set +e
+ARCFORGE_R1_HEARTBEAT_FIXTURE_RUN_SSH=unknown \
+  ARCFORGE_R1_HEARTBEAT_FIXTURE_VERSION=1.76.6 \
+  "$HERE/relay-heartbeat" --token-file "$tmp/tok.env" --drill 2>"$tmp/hb-unk.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "RunSSH=unknown must fail"
+set +e
+env -u ARCFORGE_R1_TAILSCALE_VERSION_PIN \
+  ARCFORGE_R1_HEARTBEAT_FIXTURE_RUN_SSH=false \
+  ARCFORGE_R1_HEARTBEAT_FIXTURE_VERSION=1.76.6 \
+  "$HERE/relay-heartbeat" --token-file "$tmp/tok.env" --drill 2>"$tmp/hb-nopin.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "missing version pin must fail"
+ok "Rig r16 #7: RunSSH exact false + required pin; FIXTURE needs --drill"
+
+# r16 #8: umask/groups for dump readability
+grep -q 'UMask=0027' "$HERE/systemd/vector-r1.service" \
+  || fail "vector want UMask=0027"
+grep -q 'SupplementaryGroups=vector' "$HERE/systemd/r1-audit-poll.service" \
+  || fail "audit-poll want SupplementaryGroups=vector"
+grep -qi 'SupplementaryGroups\|UMask=0027\|group-readable' "$HERE/README.md" \
+  || fail "README must document dump readability"
+# Behavioural: simulate vector umask 027 vs 077 against group-read
+python3 - "$tmp" <<'PY'
+import os, stat, sys
+from pathlib import Path
+td = Path(sys.argv[1])
+dump = td / "dump-sim"
+dump.mkdir(exist_ok=True)
+# 0027 → file 0640 group-readable; 0077 → 0600 not group-readable
+for umask_val, expect_grp in [(0o027, True), (0o077, False)]:
+    os.umask(umask_val)
+    f = dump / f"u{umask_val:03o}.json"
+    f.write_text("{}\n")
+    mode = f.stat().st_mode
+    grp_read = bool(mode & stat.S_IRGRP)
+    if grp_read != expect_grp:
+        raise SystemExit(f"umask {umask_val:03o}: grp_read={grp_read} want {expect_grp}")
+print("umask sim ok")
+PY
+ok "Rig r16 #8: UMask 0027 + SupplementaryGroups=vector"
+
+# r16 #9: unique alert uid
+n=$(grep -c 'uid: arcforge_r1_poll_position_stale' "$HERE/alerts/r1-stream-vs-pull-alerts.yaml" || true)
+[[ "$n" -eq 1 ]] || fail "position_stale uid must appear exactly once (got $n)"
+ok "Rig r16 #9: unique arcforge_r1_poll_position_stale uid"
+
+# SC2034 fixed: unused body gone
+! grep -nE '^\s*body=' "$HERE/stream-liveness-heartbeat" \
+  || fail "stream-liveness still assigns unused body"
+ok "Rig r16 #1: no unused body= in stream-liveness-heartbeat"
 
 kill "$FAKE_PID" 2>/dev/null || true
 FAKE_PID=

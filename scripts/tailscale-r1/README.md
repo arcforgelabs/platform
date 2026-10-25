@@ -34,10 +34,13 @@ validated before any state change; prune by UTC date. Incomplete final NDJSON
 lines ignored. Reconcile/scanner crashes exit 2; exit 1 with no/whitespace/
 non-JSON gap lines is fail-closed.
 
-**Dump dir group + setgid (Ark 10):** provision
+**Dump dir group + setgid (Ark 10 / Rig r16 #8):** provision
 `/var/lib/arcforge/r1/stream-events` as `root:vector` mode **2770** (setgid)
 so Vector can append dated NDJSON while new files inherit group `vector`.
-Receipts stay outside that tree (see below).
+`vector-r1.service` uses **UMask=0027** (not 0077) so dumps are
+group-readable; `r1-audit-poll.service` sets
+`SupplementaryGroups=vector` so `arcforge-r1` can read them. Receipts stay
+outside that tree (see below).
 
 **HEC token (Ark 10):** `vector/r1-stream-dump.yaml` reads
 `${ARCFORGE_R1_HEC_TOKEN}` from EnvironmentFile

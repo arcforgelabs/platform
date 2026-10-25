@@ -68,38 +68,30 @@ MAX_TOKEN_WINDOW = timedelta(hours=1)
 FORBIDDEN_ALLOW_PROPERTIES = frozenset(
     {"", "ACL", "POLICY", "POLICY_FILE", "ACLS", "HUJSON"}
 )
-# Target types that can never be allow-listed (Ark outcome 6).
-# OAuth *clients* / auth keys / logstream / … — never allow-listable.
-# OAuth *access-token mints* use target_type OAUTH (or empty) with action
-# CREATE OAUTH ACCESS TOKEN / CREATE+OAUTH_ACCESS_TOKEN and **require** an
-# exact actor — those are not in this set (Ark 6).
-FORBIDDEN_ALLOW_TARGET_TYPES = frozenset(
+# Allow-list of permitted allow-list *entries* (Rig r16 #6). Exact-string
+# blocklists are easy to sidestep (TAILNET+TAILNET_LOCK, OAUTH+CLIENT, …).
+# No comprehensive Tailscale audit-log type schema is cited in-repo; until
+# Samuel adds types explicitly, only OAuth *access-token mint* entries are
+# allow-listable, with property-level forbids below.
+ALLOWLISTABLE_TARGET_TYPES = frozenset({"OAUTH"})
+# Properties that may never appear on an allow-list entry (any type).
+FORBIDDEN_ALLOW_PROPERTIES_EXTRA = frozenset(
     {
-        "LOGSTREAM",
-        "LOGSTREAM_ENDPOINT",
-        "LOGGING_ENDPOINT",
-        "OAUTH_CLIENT",
-        "AUTH_KEY",
-        "API_KEY",
         "TAILNET_LOCK",
         "WEBHOOK",
         "WEBHOOKS",
-    }
-)
-FORBIDDEN_ALLOW_ACTIONS = frozenset(
-    {
-        "CREATE AUTH KEY",
-        "CREATE API KEY",
-        "CREATE OAUTH CLIENT",
-        "UPDATE AUTH KEY",
-        "UPDATE API KEY",
-        "UPDATE OAUTH CLIENT",
-        "CREATE WEBHOOK",
-        "UPDATE WEBHOOK",
-        "CREATE LOGSTREAM",
-        "UPDATE LOGSTREAM",
-        "CREATE LOGSTREAM ENDPOINT",
-        "UPDATE LOGSTREAM ENDPOINT",
+        "CLIENT",
+        "OAUTH_CLIENT",
+        "AUTH_KEY",
+        "API_KEY",
+        "ENDPOINT",
+        "STATE",
+        "LOGSTREAM",
+        "LOGSTREAM_ENDPOINT",
+        "LOGGING_ENDPOINT",
+        "LOG_STREAMING",
+        "TKA",
+        "KEY",
     }
 )
 OAUTH_MINT_ACTION = "CREATE OAUTH ACCESS TOKEN"
@@ -107,7 +99,6 @@ OAUTH_MINT_PROPERTIES = frozenset(
     {"", "OAUTH", "OAUTH_ACCESS_TOKEN", "ACCESS_TOKEN", "TOKEN"}
 )
 # Named read-only clients that may be actor-scoped allow-listed for mint canary.
-# Operators set these via allow-list actor field; names are documentation defaults.
 DEFAULT_READONLY_MINT_ACTORS = frozenset(
     {
         "relay-audit-read",
@@ -269,17 +260,38 @@ def is_relay_tag_change(ev: dict) -> bool:
     return False
 
 
-def never_allow_listable(ev: dict) -> bool:
-    action = str(ev.get("action") or "").strip().upper()
-    if action in FORBIDDEN_ALLOW_ACTIONS:
-        return True
-    target = ev.get("target") if isinstance(ev.get("target"), dict) else {}
-    ttype = str((target or {}).get("type") or "").upper()
-    if ttype in FORBIDDEN_ALLOW_TARGET_TYPES:
-        return True
-    if is_relay_tag_change(ev):
+def is_allowlistable_mint_shape(action: str, ttype: str, prop: str) -> bool:
+    """Only OAuth access-token mint shapes may be allow-listed."""
+    a = action.upper()
+    t = ttype.upper()
+    p = prop.upper()
+    if t not in ALLOWLISTABLE_TARGET_TYPES:
+        return False
+    if p in FORBIDDEN_ALLOW_PROPERTIES_EXTRA:
+        return False
+    if a == OAUTH_MINT_ACTION:
+        return p in OAUTH_MINT_PROPERTIES or p == ""
+    if a == "CREATE" and p in OAUTH_MINT_PROPERTIES:
         return True
     return False
+
+
+def never_allow_listable(ev: dict) -> bool:
+    """True unless this event is an allow-listable OAuth mint shape.
+
+    Allow-list is permit-only (Rig r16 #6); everything else always alerts.
+    """
+    if is_relay_tag_change(ev):
+        return True
+    if touches_logstream(ev):
+        return True
+    action = str(ev.get("action") or "").strip().upper()
+    target = ev.get("target") if isinstance(ev.get("target"), dict) else {}
+    ttype = str((target or {}).get("type") or "").upper()
+    prop = str((target or {}).get("property") or "").upper()
+    if is_allowlistable_mint_shape(action, ttype, prop) and is_oauth_mint(ev):
+        return False
+    return True
 
 
 def validate_allow_list(rules: list) -> list[dict]:
@@ -314,37 +326,46 @@ def validate_allow_list(rules: list) -> list[dict]:
             )
         ttype_u = target_type.upper()
         action_u = action.upper()
-        if ttype_u in FORBIDDEN_ALLOW_TARGET_TYPES:
+        prop_u = prop.upper()
+        if prop_u in FORBIDDEN_ALLOW_PROPERTIES_EXTRA:
             die(
-                f"allow-list[{i}] refuses never-allow-listable target_type "
-                f"{target_type!r}",
+                f"allow-list[{i}] refuses forbidden property {prop!r}",
                 1,
             )
-        if action_u in FORBIDDEN_ALLOW_ACTIONS:
+        if ttype_u not in ALLOWLISTABLE_TARGET_TYPES:
             die(
-                f"allow-list[{i}] refuses never-allow-listable action "
-                f"{action!r}",
+                f"allow-list[{i}] refuses target_type {target_type!r} "
+                f"(only {sorted(ALLOWLISTABLE_TARGET_TYPES)} are allow-listable; "
+                f"no broader Tailscale audit type schema cited in-repo)",
+                1,
+            )
+        if not is_allowlistable_mint_shape(action_u, ttype_u, prop_u):
+            die(
+                f"allow-list[{i}] refuses non-mint shape "
+                f"{{{action_u},{ttype_u},{prop_u}}}",
                 1,
             )
         actor = str(r.get("actor") or "").strip()
-        # Token-mint rules require exact actor (named read-only clients only).
-        mint_like = action_u == OAUTH_MINT_ACTION or (
-            action_u == "CREATE" and prop.upper() in OAUTH_MINT_PROPERTIES
-        )
-        if mint_like and not actor:
+        if not actor:
             die(
                 f"allow-list[{i}] OAuth mint rule requires non-empty actor "
                 f"(named read-only client only; got {r!r})",
                 1,
             )
-        entry = {
-            "action": action_u,
-            "target_type": ttype_u,
-            "property": prop.upper(),
-        }
-        if actor:
-            entry["actor"] = actor
-        validated.append(entry)
+        if actor not in DEFAULT_READONLY_MINT_ACTORS:
+            die(
+                f"allow-list[{i}] actor {actor!r} is not a named read-only "
+                f"mint client (want one of {sorted(DEFAULT_READONLY_MINT_ACTORS)})",
+                1,
+            )
+        validated.append(
+            {
+                "action": action_u,
+                "target_type": ttype_u,
+                "property": prop_u,
+                "actor": actor,
+            }
+        )
     return validated
 
 
@@ -389,8 +410,16 @@ def allow_hit(ev: dict, rules: list[dict]) -> bool:
     return False
 
 
-def mint_matches_receipt(ev: dict, receipt_mint_times: set[str]) -> bool:
-    """True when this OAuth mint's eventTime equals a receipt token_minted_at."""
+def mint_matches_receipt(
+    ev: dict,
+    receipt_mints: set[tuple[str, str]],
+    events: list[dict],
+) -> bool:
+    """True when this mint matches a receipt (ts+actor) and is the only mint at ts.
+
+    Rig r16 #5: must match actor too, and exactly one mint at that timestamp.
+    ``receipt_mints`` holds ``(token_minted_at UTC, actor)`` from verified receipts.
+    """
     if not is_oauth_mint(ev):
         return False
     raw = ev.get("eventTime") or ev.get("timestamp")
@@ -400,7 +429,22 @@ def mint_matches_receipt(ev: dict, receipt_mint_times: set[str]) -> bool:
         ts = parse_ts(str(raw)).strftime("%Y-%m-%dT%H:%M:%SZ")
     except ValueError:
         return False
-    return ts in receipt_mint_times
+    actor = event_actor(ev)
+    if not actor or (ts, actor) not in receipt_mints:
+        return False
+    same_ts = [
+        e
+        for e in events
+        if is_oauth_mint(e)
+        and (
+            (e.get("eventTime") or e.get("timestamp"))
+            and parse_ts(str(e.get("eventTime") or e.get("timestamp"))).strftime(
+                "%Y-%m-%dT%H:%M:%SZ"
+            )
+            == ts
+        )
+    ]
+    return len(same_ts) == 1
 
 
 def policy_hash(obj: Any) -> str:
@@ -544,14 +588,16 @@ def verify_receipt(
     identity: str,
     policy_at_commit: str,
     events: list[dict],
-) -> tuple[set[str], str]:
-    """Verify receipt; return (exactly-one matched id set, token_minted_at UTC).
+) -> tuple[set[str], str, str]:
+    """Verify receipt; return (exactly-one matched ids, token_minted_at, actor).
 
     Raises ``ReceiptVerifyError`` on signature/window/hash failures, or when
     the number of in-window policy-hash matches is not exactly 1 (Ark 5;
     same rule as ``match-receipt-to-audit.py``).
     logstream-touching matches are returned but the caller still alerts on them.
-    ``allowed_signers`` must already be the resolved real path (no symlinks).
+    ``allowed_signers`` must already be the resolved real path (no symlinks) —
+    use it as-is for ``ssh-keygen -f`` (Rig r16 nit: do not re-resolve).
+    Actor is ``mint_actor`` if present, else ``operator``.
     """
     try:
         receipt = json.loads(Path(receipt_path).read_text(encoding="utf-8"))
@@ -560,8 +606,8 @@ def verify_receipt(
     if not isinstance(receipt, dict):
         raise ReceiptVerifyError("verified receipt must be object")
     msg = receipt_signed_message(receipt)
-    # Use resolved path for -f (caller passed assert_trust_anchor result).
-    signers_path = str(Path(allowed_signers).resolve())
+    # Already checked by assert_trust_anchor — do not resolve again.
+    signers_path = str(allowed_signers)
     r = subprocess.run(
         [
             "ssh-keygen",
@@ -655,7 +701,14 @@ def verify_receipt(
             f"{expect}; got {len(matched)}"
         )
     minted_s = minted.strftime("%Y-%m-%dT%H:%M:%SZ")
-    return {matched[0]}, minted_s
+    actor = str(
+        receipt.get("mint_actor") or receipt.get("operator") or ""
+    ).strip()
+    if not actor:
+        raise ReceiptVerifyError(
+            "receipt missing mint_actor/operator (needed for mint match)"
+        )
+    return {matched[0]}, minted_s, actor
 
 
 def main() -> None:
@@ -709,7 +762,7 @@ def main() -> None:
 
     events = load_events(args.audit)
     matched_ids: set[str] = set()
-    receipt_mint_times: set[str] = set()
+    receipt_mints: set[tuple[str, str]] = set()
     receipt_alerts: list[str] = []
     if args.receipts_dir and args.verified_receipt:
         die("pass either --receipts-dir or --verified-receipt, not both", 2)
@@ -735,7 +788,7 @@ def main() -> None:
                 )
                 continue
             try:
-                ids, minted_s = verify_receipt(
+                ids, minted_s, mint_actor = verify_receipt(
                     str(receipt),
                     str(sig),
                     str(signers_resolved),
@@ -744,7 +797,7 @@ def main() -> None:
                     events,
                 )
                 matched_ids |= ids
-                receipt_mint_times.add(minted_s)
+                receipt_mints.add((minted_s, mint_actor))
             except ReceiptVerifyError as e:
                 receipt_alerts.append(f"receipt {receipt.name}: skip — {e}")
                 continue
@@ -757,7 +810,7 @@ def main() -> None:
             )
         signers_resolved = assert_trust_anchor(Path(args.allowed_signers), None)
         try:
-            matched_ids, minted_s = verify_receipt(
+            matched_ids, minted_s, mint_actor = verify_receipt(
                 args.verified_receipt,
                 args.signature,
                 str(signers_resolved),
@@ -765,7 +818,7 @@ def main() -> None:
                 args.policy_at_commit,
                 events,
             )
-            receipt_mint_times.add(minted_s)
+            receipt_mints.add((minted_s, mint_actor))
         except ReceiptVerifyError as e:
             die(str(e), 1)
 
@@ -780,8 +833,8 @@ def main() -> None:
         # logstream-touching events always alert (never silenced by receipt).
         if eid in matched_ids and not touches_logstream(ev):
             continue
-        # Write-client mint matched to receipt token_minted_at (Ark 6).
-        if mint_matches_receipt(ev, receipt_mint_times):
+        # Write-client mint matched to receipt token_minted_at + actor (Ark 6).
+        if mint_matches_receipt(ev, receipt_mints, events):
             continue
         if allow_hit(ev, rules):
             continue

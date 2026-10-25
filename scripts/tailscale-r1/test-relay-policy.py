@@ -278,24 +278,47 @@ def _expand_port_spec(spec: str) -> set[int]:
 
 
 def grant_ports(ip_list: list) -> set[int] | None:
-    """Ports from grant ``ip`` field; None = all / wildcard."""
+    """Ports from grant ``ip`` field; None = all / wildcard / non-tcp.
+
+    Expands port ranges. Any proto other than ``tcp`` (udp/icmp/sctp/…) or a
+    bare ``*`` yields ``None`` (wildcard) so the path cannot match an exact
+    allowed port set (Rig r16 #3).
+    """
     if not ip_list:
         return None
     out: set[int] = set()
     for spec in ip_list:
         s = str(spec).strip().lower()
-        if s in {"*", "tcp:*", "udp:*"}:
+        if s in {"*", "tcp:*"}:
             return None
-        if s.startswith("tcp:") or s.startswith("udp:"):
-            rest = s.split(":", 1)[1]
+        if ":" in s:
+            proto, _, rest = s.partition(":")
+            if proto != "tcp":
+                # udp / icmp / sctp / anything else — not an exact tcp allow.
+                return None
             if rest == "*":
                 return None
-            for part in rest.split(","):
-                if part.strip().isdigit():
-                    out.add(int(part.strip()))
+            expanded = _expand_port_spec(rest)
+            if not expanded:
+                return None
+            # Full 1–65535 (or any range covering every port) → wildcard.
+            if expanded == set(range(1, 65536)) or (
+                0 in expanded and len(expanded) >= 65536
+            ):
+                return None
+            out |= expanded
             continue
         if s.isdigit():
             out.add(int(s))
+            continue
+        if "-" in s and _is_port_spec(s):
+            expanded = _expand_port_spec(s)
+            if not expanded or expanded == set(range(1, 65536)):
+                return None
+            out |= expanded
+            continue
+        # Unknown form — fail closed as wildcard.
+        return None
     return out if out else None
 
 
@@ -424,7 +447,27 @@ def src_matches(src: str, allowed: set[str], policy: dict) -> bool:
     return src_matches_nets(got if isinstance(got, list) else [got], allowed, policy)
 
 
+def _strict_contains(hay, needle) -> bool:
+    """True iff ``hay`` fully contains ``needle`` (no reverse, no mere overlap)."""
+    try:
+        if hay is None or needle is None:
+            return False
+        if getattr(hay, "version", None) != getattr(needle, "version", None):
+            return False
+        # Equal nets count as contained.
+        if hay == needle:
+            return True
+        return bool(needle.subnet_of(hay))
+    except Exception:
+        return False
+
+
 def src_matches_nets(candidates, allowed: set[str], policy: dict) -> bool:
+    """Candidate src nets must be contained by the pinned admin net (Rig r16 #2).
+
+    Never the reverse: a CGNAT ``/10`` must not match a ``/32`` admin just
+    because the admin address lies inside the ``/10``.
+    """
     if candidates is None:
         return False
     if not isinstance(candidates, list):
@@ -442,7 +485,7 @@ def src_matches_nets(candidates, allowed: set[str], policy: dict) -> bool:
             if c is None:
                 continue
             for b in ans:
-                if net_contains(c, b) or net_contains(b, c):
+                if _strict_contains(b, c):
                     return True
     return False
 
@@ -571,7 +614,15 @@ def scan_default_deny(
         if kind == "acl" and ":" in dst and not dst.startswith("["):
             left, right = dst.rsplit(":", 1)
             if _is_port_spec(right):
+                # Ambiguous forms like fd7a:…::0:50 (Rig r16 nit) — fail closed.
+                if re.search(r"::0:\d+$", left.lower()) or re.search(
+                    r"::0:\d+$", dst.lower()
+                ):
+                    return "ambiguous-v6-port"
                 return noncanonical_relay_token(left, nets)
+            # Also catch whole-string ambiguous ::0:<digits>
+            if re.search(r"::0:\d+$", dst.lower()):
+                return "ambiguous-v6-port"
         return None
 
     for g in policy.get("grants") or []:
@@ -695,17 +746,23 @@ def main() -> None:
     ap.add_argument(
         "--relay-v4",
         default="",
-        help="Pinned relay Tailscale IPv4 (outside policy under test)",
+        help="Pinned relay Tailscale IPv4 (outside policy under test). "
+        "Production: the relay node's Tailscale IPv4 from "
+        "`tailscale ip -4` on prod-arc-ts-audit-relay (never learned from "
+        "the policy under test).",
     )
     ap.add_argument(
         "--relay-v6",
         default="",
-        help="Pinned relay Tailscale IPv6 (outside policy under test)",
+        help="Pinned relay Tailscale IPv6 (outside policy under test). "
+        "Production: `tailscale ip -6` on the relay.",
     )
     ap.add_argument(
         "--admin-src",
         default="",
-        help="Single named admin source allowed to OpenSSH (tcp:22) on the relay",
+        help="Single named admin source allowed to OpenSSH (tcp:22) on the "
+        "relay. Production: Samuel's workstation Tailscale IP or hosts "
+        "alias that resolves to a /32 (never a broad CGNAT alias).",
     )
     ap.add_argument("--require-logstream", action="store_true")
     args = ap.parse_args()

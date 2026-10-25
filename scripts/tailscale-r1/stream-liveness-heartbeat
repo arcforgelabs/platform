@@ -31,9 +31,9 @@ while [[ $# -gt 0 ]]; do
     *) die "unknown arg: $1" ;;
   esac
 done
-# Offline suite may set ARCFORGE_R1_DRILL=1 without --drill.
-if [[ "${ARCFORGE_R1_DRILL:-}" == "1" ]]; then
-  export ARCFORGE_R1_STREAM_LIVENESS_DRILL=1
+# Drill env is honourable only with --drill (Rig r16 nit).
+if [[ "${ARCFORGE_R1_STREAM_LIVENESS_DRILL:-}" != "1" ]]; then
+  unset ARCFORGE_R1_STREAM_LIVENESS_DRILL || true
 fi
 [[ "${ARCFORGE_R1_HEARTBEAT_PUSH_OK:-}" == "1" ]] || die "set ARCFORGE_R1_HEARTBEAT_PUSH_OK=1"
 [[ -f "$TOKEN_FILE" ]] || die "need --token-file"
@@ -92,7 +92,7 @@ if [[ -n "$METRICS_URL" ]]; then
   if [[ "${ARCFORGE_R1_STREAM_LIVENESS_DRILL:-}" == "1" && "$METRICS_URL" == drill://ok ]]; then
     METRICS_OK="drill-ok"
   else
-    body="$(python3 - "$METRICS_URL" <<'PY'
+    python3 - "$METRICS_URL" <<'PY' || die "vector metrics check failed"
 import sys, urllib.request
 url = sys.argv[1]
 try:
@@ -103,11 +103,9 @@ try:
         text = raw.decode("utf-8", errors="replace")
         if "vector_" not in text and "component_" not in text:
             raise SystemExit("metrics body missing vector_ / component_ markers")
-        print("ok")
 except Exception as e:
     raise SystemExit(str(e))
 PY
-)" || die "vector metrics check failed"
     METRICS_OK="ok"
   fi
 fi

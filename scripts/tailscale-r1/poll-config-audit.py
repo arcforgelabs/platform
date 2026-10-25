@@ -168,6 +168,12 @@ def main() -> None:
             "poll-config-audit",
             f"audit API 'logs' must be a list, got {type(logs).__name__}",
         )
+    for i, entry in enumerate(logs):
+        if not isinstance(entry, dict):
+            die(
+                "poll-config-audit",
+                f"audit API logs[{i}] must be object, got {type(entry).__name__}",
+            )
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     n = len(logs)

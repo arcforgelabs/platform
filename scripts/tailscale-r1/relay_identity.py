@@ -490,24 +490,70 @@ def _acl_ports_key(dst: str) -> tuple[int, ...] | str:
 
 
 def _grant_ports_key(ip_list: list) -> tuple[int, ...] | str:
+    """Port fingerprint for a grant ``ip`` list — expands ranges; non-tcp → *."""
     if not ip_list:
         return "*"
     out: set[int] = set()
     for spec in ip_list:
         s = str(spec).strip().lower()
-        if s in {"*", "tcp:*", "udp:*"}:
+        if s in {"*", "tcp:*"}:
             return "*"
-        if s.startswith("tcp:") or s.startswith("udp:"):
-            rest = s.split(":", 1)[1]
+        if ":" in s:
+            proto, _, rest = s.partition(":")
+            if proto != "tcp":
+                return "*"
             if rest == "*":
                 return "*"
-            for part in rest.split(","):
-                if part.strip().isdigit():
-                    out.add(int(part.strip()))
+            expanded = _expand_port_spec(rest)
+            if expanded is None:
+                return "*"
+            out.update(expanded)
             continue
         if s.isdigit():
             out.add(int(s))
+            continue
+        if "-" in s and _is_port_spec(s):
+            expanded = _expand_port_spec(s)
+            if expanded is None:
+                return "*"
+            out.update(expanded)
+            continue
+        return "*"
     return tuple(sorted(out)) if out else "*"
+
+
+def _expand_src_tokens(srcs: list, pol: dict) -> tuple[str, ...]:
+    """Expand srcs through hosts, groups, and tagOwners (Rig r16 #4).
+
+    Fingerprint uses resolved identities so a hosts re-point, group membership
+    change, or tagOwners widen changes reach even when the raw src string is
+    unchanged.
+    """
+    hosts = hosts_map(pol)
+    groups = pol.get("groups") or {}
+    if not isinstance(groups, dict):
+        groups = {}
+    tag_owners = pol.get("tagOwners") or {}
+    if not isinstance(tag_owners, dict):
+        tag_owners = {}
+    resolved: set[str] = set()
+    for raw in srcs:
+        s = str(raw).strip()
+        resolved.add(s)
+        if s in hosts:
+            resolved.add(f"host:{s}={hosts[s]}")
+            got = as_network(hosts[s])
+            nets = got if isinstance(got, list) else ([got] if got else [])
+            for n in nets:
+                if n is not None:
+                    resolved.add(f"net:{n}")
+        if s.startswith("group:") and s in groups:
+            members = tuple(sorted(str(m) for m in (groups.get(s) or [])))
+            resolved.add(f"group-members:{s}={members}")
+        if s.startswith("tag:") and s in tag_owners:
+            owners = tuple(sorted(str(o) for o in (tag_owners.get(s) or [])))
+            resolved.add(f"tag-owners:{s}={owners}")
+    return tuple(sorted(resolved))
 
 
 def _dst_hits_relay(
@@ -541,6 +587,24 @@ def _dst_hits_relay(
             return True
     if addr_in_nets(hostpart, nets):
         return True
+    # Unwrap IPv4-mapped destinations (Rig r16 #4 r10).
+    try:
+        addr = ipaddress.ip_address(hostpart.split("/")[0])
+        mapped = getattr(addr, "ipv4_mapped", None)
+        if mapped is not None and addr_in_nets(ipaddress.ip_network(mapped), nets):
+            return True
+    except ValueError:
+        pass
+    low = hostpart.lower()
+    if low.startswith("::ffff:") or low.startswith("0:0:0:0:0:ffff:"):
+        rest = hostpart.split("ffff:")[-1].lstrip(":")
+        if "." in rest:
+            emb = as_network(rest.split("/")[0])
+            if emb is not None:
+                emb_list = emb if isinstance(emb, list) else [emb]
+                if any(addr_in_nets(e, nets) for e in emb_list):
+                    return True
+        return True  # mapped form present — treat as relay-hitting fail-closed
     return False
 
 
@@ -549,7 +613,7 @@ def relay_reach_fingerprint(pol: dict | None) -> Any:
 
     Ark (a): never silence a change to this set (old vs new). A receipt may
     silence a broad-alias edit only when membership **and** reach are both
-    unchanged.
+    unchanged. Srcs are expanded through hosts/groups/tagOwners (Rig r16 #4).
     """
     if not pol or not isinstance(pol, dict):
         return None
@@ -560,11 +624,13 @@ def relay_reach_fingerprint(pol: dict | None) -> Any:
     for g in pol.get("grants") or []:
         if not isinstance(g, dict):
             continue
-        srcs = tuple(sorted(str(s) for s in (g.get("src") or [])))
+        srcs = _expand_src_tokens(list(g.get("src") or []), pol)
         ports = _grant_ports_key(list(g.get("ip") or []))
         for d in g.get("dst") or []:
             ds = str(d)
             if _dst_hits_relay(ds, names, nets, pol, kind="grant"):
+                # Canonicalise mapped dst so ::ffff:x and x share a key when
+                # both hit; keep raw too so presence of mapped form is visible.
                 entries.append(("grant", srcs, ports, ds))
 
     for a in pol.get("acls") or []:
@@ -572,7 +638,7 @@ def relay_reach_fingerprint(pol: dict | None) -> Any:
             continue
         if str(a.get("action", "accept")).lower() == "deny":
             continue
-        srcs = tuple(sorted(str(s) for s in (a.get("src") or [])))
+        srcs = _expand_src_tokens(list(a.get("src") or []), pol)
         for d in a.get("dst") or []:
             ds = str(d)
             if _dst_hits_relay(ds, names, nets, pol, kind="acl"):
@@ -581,7 +647,7 @@ def relay_reach_fingerprint(pol: dict | None) -> Any:
     for s in pol.get("ssh") or []:
         if not isinstance(s, dict):
             continue
-        srcs = tuple(sorted(str(x) for x in (s.get("src") or [])))
+        srcs = _expand_src_tokens(list(s.get("src") or []), pol)
         users = tuple(sorted(str(x) for x in (s.get("users") or [])))
         action = str(s.get("action") or "")
         for d in s.get("dst") or []:

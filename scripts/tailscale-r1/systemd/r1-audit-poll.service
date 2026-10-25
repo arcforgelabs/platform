@@ -10,6 +10,8 @@ Wants=network-online.target
 Type=oneshot
 User=arcforge-r1
 Group=arcforge-r1
+# Read Vector's setgid dump dir (group=vector, mode 2770, UMask 0027).
+SupplementaryGroups=vector
 Environment=ARCFORGE_R1_HEARTBEAT_PUSH_OK=1
 # Set ARCFORGE_R1_HEARTBEAT_LIVE=1 only after Grafana token is in place.
 # --stream-dump is the directory of Vector's date-templated NDJSON files.
@@ -20,11 +22,11 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-UMask=0077
+UMask=0027
 CapabilityBoundingSet=
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 ReadWritePaths=/var/lib/arcforge/r1
-ReadOnlyPaths=/etc/arcforge /usr/local/lib/arcforge
+ReadOnlyPaths=/etc/arcforge /usr/local/lib/arcforge /var/lib/arcforge/r1/stream-events
 ExecStart=/usr/local/lib/arcforge/tailscale-r1/run-audit-poll \
   --creds /etc/arcforge/secrets/tailscale/relay-audit-read.env \
   --token-file /etc/arcforge/secrets/grafana/loki-write.env \

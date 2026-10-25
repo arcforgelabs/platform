@@ -640,11 +640,24 @@ if [[ "$PUSH_OK" -ne 1 ]]; then
 fi
 
 # Advance first, then push heartbeat carrying last_advanced (Ark outcome 4).
+# On push failure restore the *previous* state (Rig r16 nit) — do not delete.
+PREV_STATE=""
+if [[ -f "$STATE" ]]; then
+  PREV_STATE="$(cat "$STATE")"
+fi
 printf '%s\n' "$END" >"$STATE"
 : >"$INIT_MARKER"
 if [[ "${FULL_RESCAN:-0}" == "1" ]]; then
   printf '%s\n' "$END" >"$LAST_FULL_RESCAN"
 fi
+
+restore_prev_state() {
+  if [[ -n "$PREV_STATE" ]]; then
+    printf '%s\n' "$PREV_STATE" >"$STATE"
+  else
+    rm -f "$STATE"
+  fi
+}
 
 # Enrich heartbeat with last_advanced before push.
 python3 - "$HB_JSON" "$END" "${FULL_RESCAN:-0}" <<'PY'
@@ -658,9 +671,8 @@ Path(hb_path).write_text(json.dumps(hb) + "\n", encoding="utf-8")
 PY
 
 if [[ "${ARCFORGE_R1_FORCE_PUSH_FAIL:-}" == "1" ]]; then
-  # Force-fail after advance would leave a lie; refuse by rolling back state.
-  rm -f "$STATE"
-  die "FORCE_PUSH_FAIL (heartbeat) — rolled back saved position"
+  restore_prev_state
+  die "FORCE_PUSH_FAIL (heartbeat) — restored previous saved position"
 fi
 LIVE="${ARCFORGE_R1_HEARTBEAT_LIVE:-0}"
 if ! python3 - "$TOKEN_FILE" "$HB_JSON" "$LIVE" <<'PY'
@@ -677,9 +689,8 @@ push_loki(
 )
 PY
 then
-  # Heartbeat push failed after advance — roll back so next poll overlaps.
-  rm -f "$STATE"
-  die "heartbeat push failed after advance — rolled back saved position"
+  restore_prev_state
+  die "heartbeat push failed after advance — restored previous saved position"
 fi
 
 # Prune dated dump files past retention (directory mode only; UTC date).
