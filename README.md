@@ -16,7 +16,7 @@ Bootstrap. The gateway runner plans every pull request. It applies on merge only
 | `secrets/` | SOPS-encrypted bootstrap secrets only. Every other secret lives in OpenBao. | Started: [`age-recipients/`](secrets/age-recipients/README.md), public keys only. `.sops.yaml` holds named placeholders until those keys exist. `tofu-state/<stack>.sops.yaml`: one OpenTofu state passphrase per stack |
 | `versions.yaml` | Every tool, with its version and checksum. | [Started](versions.yaml): the gateway runner installs the tools from it |
 | `scripts/` | Repo tooling: `status-board.py` renders the status board from the issues and an export of the decisions inbox. `yubikey-setup.sh` sets up each YubiKey's age and SSH keys. `tofu-openbao-gateway.sh` runs the OpenBao stack on the gateway; `openbao/` holds its bootstrap, init and gate scripts. | Started |
-| `docs/` | How this repo is used, and the architecture maps used to steer the upgrade. Runbooks and wider docs stay in arcforgelabs/infrastructure. | [tracking.md](docs/tracking.md), [architecture maps](docs/architecture/maps/README.md) |
+| `docs/` | How this repo is used, and the architecture maps used to steer the upgrade. Runbooks and wider docs stay in arcforgelabs/infrastructure. | [tracking.md](docs/tracking.md), [architecture maps](docs/architecture/maps/README.md), [Tailscale IaC + YubiKey design](docs/tailscale-iac-yubikey-design.md) (review) |
 
 ## Where things are
 
