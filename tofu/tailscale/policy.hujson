@@ -2,10 +2,11 @@
 // Operator workstations may reach only the named service ports below. Tagged
 // workstations have no lateral workstation-to-workstation grant.
 //
-// Applied by terraform/tailscale (tailscale_acl). Change it here and run
-// `./tf.sh plan` then `./tf.sh apply` there; an edit made in the admin console
-// is overwritten by the next apply. Tailscale runs the "tests" section on every
-// plan, so a failing test stops the change before it reaches the tailnet.
+// Applied by tofu/tailscale (tailscale_acl) on merge: change it in a pull
+// request, read its plan check, and merge. The gateway runner applies it, and
+// an edit made in the admin console is overwritten by the next apply.
+// Tailscale runs the "tests" section when the apply sets the policy, so a
+// failing test stops the change before it reaches the tailnet.
 {
   "groups": {
     "group:operators": ["samuel@arcforge.au"],
