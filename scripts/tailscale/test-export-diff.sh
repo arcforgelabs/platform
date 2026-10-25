@@ -238,10 +238,12 @@ ok "missing repo exit 2"
 
 # --- Fake local API e2e for export-live (OAuth from file + injection) ---
 python3 - "$tmp/fake_port" <<'PY' &
-import json, sys, threading
+import json, sys, threading, urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 port_file = sys.argv[1]
+WANT_SCOPE = "policy_file:read devices:core:read devices:posture_attributes:read"
+BROAD_CLIENT = "broad-client"
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
@@ -253,44 +255,85 @@ class H(BaseHTTPRequestHandler):
             return
         n = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(n).decode("utf-8")
-        # Must receive form-encoded client_id/secret from file parse
-        if "client_id=read-client" not in body or "client_secret=read-secret" not in body:
+        form = urllib.parse.parse_qs(body)
+        cid = (form.get("client_id") or [""])[0]
+        csec = (form.get("client_secret") or [""])[0]
+        scope = (form.get("scope") or [""])[0]
+        if cid == BROAD_CLIENT and csec == "broad-secret":
+            # Mint succeeds but returns a broader scope — client must refuse.
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(
+                b'{"access_token":"tok-broad","token_type":"Bearer","expires_in":3600,'
+                b'"scope":"policy_file:read devices:core:read devices:posture_attributes:read all"}'
+            )
+            return
+        if cid != "read-client" or csec != "read-secret":
             self.send_response(400)
             self.end_headers()
             self.wfile.write(b'{"error":"bad_creds"}')
             return
+        if scope != WANT_SCOPE:
+            self.send_response(400)
+            self.end_headers()
+            self.wfile.write(b'{"error":"bad_scope_request"}')
+            return
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
-        self.wfile.write(b'{"access_token":"tok-from-file","token_type":"Bearer","expires_in":3600}')
+        payload = {
+            "access_token": "tok-from-file",
+            "token_type": "Bearer",
+            "expires_in": 3600,
+            "scope": WANT_SCOPE,
+        }
+        self.wfile.write(json.dumps(payload).encode())
 
     def do_GET(self):
         auth = self.headers.get("Authorization", "")
-        if auth != "Bearer tok-from-file":
+        if auth not in ("Bearer tok-from-file", "Bearer drill-key"):
             self.send_response(401)
             self.end_headers()
             return
         if self.path.endswith("/acl"):
-            payload = {
-                "tagOwners": {"tag:openclaw-gateway": ["autogroup:owner"]},
-                "grants": [],
-            }
-        elif self.path.endswith("/devices"):
-            payload = {
-                "devices": [
+            accept = self.headers.get("Accept", "")
+            if "application/json" in accept:
+                data = json.dumps(
                     {
-                        "name": "prod-arc-haven",
-                        "tags": ["tag:openclaw-gateway"],
-                        "addresses": ["100.64.0.9"],
+                        "tagOwners": {"tag:openclaw-gateway": ["autogroup:owner"]},
+                        "grants": [],
                     }
-                ]
-            }
+                ).encode()
+                ctype = "application/json"
+            else:
+                # HuJSON form (comments preserved) — dual-fetch archive
+                data = (
+                    b'// live ACL export\n'
+                    b'{\n'
+                    b'  "tagOwners": { "tag:openclaw-gateway": ["autogroup:owner"] },\n'
+                    b'  "grants": [],\n'
+                    b'}\n'
+                )
+                ctype = "application/hujson"
+        elif self.path.endswith("/devices"):
+            data = json.dumps(
+                {
+                    "devices": [
+                        {
+                            "name": "prod-arc-haven",
+                            "tags": ["tag:openclaw-gateway"],
+                            "addresses": ["100.64.0.9"],
+                        }
+                    ]
+                }
+            ).encode()
+            ctype = "application/json"
         else:
             self.send_error(404)
             return
-        data = json.dumps(payload).encode()
         self.send_response(200)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -299,7 +342,6 @@ httpd = HTTPServer(("127.0.0.1", 0), H)
 port = httpd.server_address[1]
 open(port_file, "w").write(str(port))
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
-# Keep process alive
 import time
 while True:
     time.sleep(3600)
@@ -327,9 +369,9 @@ set -e
 [[ -f "$PWNED" ]] || fail "harness: old eval reproduction did not create PWNED"
 rm -f "$PWNED"
 
-# Creds: OAuth from file (not env) + injection payload in a parsed KEY=VALUE line.
-# New code must not create PWNED; OAuth must succeed with values from the file only.
+# Creds: OAuth from file (not env) + DRILL=1 marker + injection probe.
 cat >"$tmp/creds.env" <<EOF
+DRILL=1
 TAILSCALE_OAUTH_CLIENT_ID=read-client
 TAILSCALE_OAUTH_CLIENT_SECRET=read-secret
 TAILSCALE_TAILNET=example.com
@@ -340,34 +382,93 @@ EOF
 chmod 600 "$tmp/creds.env"
 
 export ARCFORGE_TAILSCALE_EXPORT_DRILL=1
-export ARCFORGE_TAILSCALE_READ_OK=1
+unset ARCFORGE_TAILSCALE_READ_OK
 unset TAILSCALE_OAUTH_CLIENT_ID TAILSCALE_OAUTH_CLIENT_SECRET TAILSCALE_API_KEY TAILSCALE_BASE_URL TAILSCALE_TAILNET
 "$HERE/export-live" --out "$tmp/e2e-out" --creds "$tmp/creds.env"
 [[ ! -f "$PWNED" ]] || fail "injection: PWNED was created — eval still present"
 [[ -f "$tmp/e2e-out/policy.live.json" ]] || fail "e2e missing policy.live.json"
+[[ -f "$tmp/e2e-out/policy.live.hujson" ]] || fail "e2e missing policy.live.hujson"
 [[ -f "$tmp/e2e-out/devices.live.tsv" ]] || fail "e2e missing devices.live.tsv"
 grep -q 'prod-arc-haven' "$tmp/e2e-out/devices.live.tsv" || fail "e2e devices missing haven"
-# Secrets must not have been required from the environment
-ok "e2e export-live OAuth-from-file + no injection"
+grep -q '// live ACL export' "$tmp/e2e-out/policy.live.hujson" || fail "hujson dual-fetch missing comments"
+grep -q 'oauth_scopes=policy_file:read' "$tmp/e2e-out/MANIFEST.txt" || fail "manifest missing oauth_scopes"
+grep -q 'proxy=disabled' "$tmp/e2e-out/MANIFEST.txt" || fail "manifest missing proxy=disabled"
+ok "e2e export-live OAuth-from-file + dual-fetch HuJSON + no injection"
 
-# Injection in an actually-consumed field: API key with shell metacharacters
-cat >"$tmp/creds-inject-key.env" <<EOF
-TAILSCALE_API_KEY=x'\$(touch ${PWNED})
+# Outside drill: TAILSCALE_API_KEY refused (full-permission bypass)
+cat >"$tmp/creds-apikey.env" <<EOF
+TAILSCALE_API_KEY=tskey-api-fake
+TAILSCALE_TAILNET=example.com
+EOF
+chmod 600 "$tmp/creds-apikey.env"
+set +e
+python3 "$HERE/export_fetch.py" --creds "$tmp/creds-apikey.env" --out "$tmp/apikey-out" --host-now x 2>"$tmp/apikey.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "API_KEY outside drill should fail"
+grep -qi 'TAILSCALE_API_KEY\|OAuth' "$tmp/apikey.err" || fail "API_KEY refuse message missing"
+ok "refuses TAILSCALE_API_KEY outside drill"
+
+# Drill without DRILL=1 marker refused
+cat >"$tmp/creds-nodrillmark.env" <<EOF
+TAILSCALE_OAUTH_CLIENT_ID=read-client
+TAILSCALE_OAUTH_CLIENT_SECRET=read-secret
 TAILSCALE_TAILNET=example.com
 TAILSCALE_BASE_URL=http://127.0.0.1:${FAKE_PORT}
 EOF
-chmod 600 "$tmp/creds-inject-key.env"
+chmod 600 "$tmp/creds-nodrillmark.env"
 set +e
-"$HERE/export-live" --out "$tmp/inject-key-out" --creds "$tmp/creds-inject-key.env"
+"$HERE/export-live" --out "$tmp/nodrill" --creds "$tmp/creds-nodrillmark.env" 2>"$tmp/nodrill.err"
 ec=$?
 set -e
-[[ ! -f "$PWNED" ]] || fail "API_KEY injection created PWNED"
-# Request should fail auth (literal bad key), but must not shell-exec
-[[ "$ec" -ne 0 ]] || fail "bad injected API key should not succeed"
-ok "API_KEY injection does not eval (fails auth safely)"
+[[ "$ec" -ne 0 ]] || fail "drill without DRILL=1 should fail"
+grep -qi 'DRILL=1' "$tmp/nodrill.err" || fail "DRILL=1 marker message missing"
+ok "drill requires DRILL=1 marker in creds"
+
+# Broader OAuth scope in token response → refuse
+cat >"$tmp/creds-broad.env" <<EOF
+DRILL=1
+TAILSCALE_OAUTH_CLIENT_ID=broad-client
+TAILSCALE_OAUTH_CLIENT_SECRET=broad-secret
+TAILSCALE_TAILNET=example.com
+TAILSCALE_BASE_URL=http://127.0.0.1:${FAKE_PORT}
+EOF
+chmod 600 "$tmp/creds-broad.env"
+set +e
+"$HERE/export-live" --out "$tmp/broad-out" --creds "$tmp/creds-broad.env" 2>"$tmp/broad.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "broader scope should be refused"
+grep -qi 'broader scope\|scope' "$tmp/broad.err" || fail "broader scope message missing"
+ok "refuses OAuth token with broader scope"
+
+# ProxyHandler({}) + explicit CA: empty ProxyHandler replaces getproxies() default
+python3 - <<'PY'
+from export_fetch import build_opener, system_ca_path
+import os
+import urllib.request
+
+# Poison proxy env — opener must not install an env-backed ProxyHandler
+os.environ["HTTPS_PROXY"] = "http://127.0.0.1:1"
+os.environ["HTTP_PROXY"] = "http://127.0.0.1:1"
+os.environ["SSL_CERT_FILE"] = "/nonexistent/ca-bundle.pem"
+op = build_opener(insecure_http=False)
+# Empty ProxyHandler({}) skips default getproxies handler and registers nothing
+assert not any(
+    isinstance(h, urllib.request.ProxyHandler) for h in op.handlers
+), "env-backed ProxyHandler must not be present"
+https = [h for h in op.handlers if isinstance(h, urllib.request.HTTPSHandler)]
+assert https, "missing HTTPSHandler"
+ctx = getattr(https[0], "_context", None)
+assert ctx is not None, "HTTPSHandler must carry explicit SSLContext"
+ca = system_ca_path()
+print("opener ok ca=%s (SSL_CERT_FILE ignored for context pin)" % (ca,))
+PY
+ok "ProxyHandler({}) + system CA opener"
 
 # Drill must refuse non-localhost API
 cat >"$tmp/creds-remote.env" <<EOF
+DRILL=1
 TAILSCALE_OAUTH_CLIENT_ID=read-client
 TAILSCALE_OAUTH_CLIENT_SECRET=read-secret
 TAILSCALE_TAILNET=example.com
@@ -410,18 +511,36 @@ set +e
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "missing fixed host file / pin should fail"
-grep -qiE 'open item|expected-hostname|missing|non-pinned|pins' "$tmp/host.err" || fail "host/pin message missing: $(cat "$tmp/host.err")"
+grep -qiE 'open item|expected-hostname|missing|non-pinned|pins|DRILL' "$tmp/host.err" || fail "host/pin message missing: $(cat "$tmp/host.err")"
 ok "non-drill: host file required and/or API pin blocks redirect"
 
-# Explicit: non-drill with redirected BASE_URL is refused even if host file existed —
-# unit-test via export_fetch.py directly
+# Explicit: non-drill with redirected BASE_URL / DRILL=1 creds refused
 set +e
-python3 "$HERE/export_fetch.py" --creds "$tmp/creds.env" --out "$tmp/pin-out" --read-ok --host-now x 2>"$tmp/pin.err"
+python3 "$HERE/export_fetch.py" --creds "$tmp/creds.env" --out "$tmp/pin-out" --host-now x 2>"$tmp/pin.err"
 ec=$?
 set -e
-[[ "$ec" -ne 0 ]] || fail "non-drill should refuse localhost BASE_URL redirect"
-grep -qi 'pin\|refusing' "$tmp/pin.err" || fail "pin message missing"
-ok "normal mode pins https://api.tailscale.com"
+[[ "$ec" -ne 0 ]] || fail "non-drill should refuse drill-marked / redirected creds"
+grep -qi 'DRILL\|pin\|refusing' "$tmp/pin.err" || fail "pin/DRILL message missing"
+ok "normal mode pins https://api.tailscale.com / refuses DRILL=1 creds"
+
+# Injection in OAuth secret field must not eval (under drill so parse is reached)
+export ARCFORGE_TAILSCALE_EXPORT_DRILL=1
+cat >"$tmp/creds-inject-secret.env" <<EOF
+DRILL=1
+TAILSCALE_OAUTH_CLIENT_ID=read-client
+TAILSCALE_OAUTH_CLIENT_SECRET=x'\$(touch ${PWNED})
+TAILSCALE_TAILNET=example.com
+TAILSCALE_BASE_URL=http://127.0.0.1:${FAKE_PORT}
+EOF
+chmod 600 "$tmp/creds-inject-secret.env"
+rm -f "$PWNED"
+set +e
+"$HERE/export-live" --out "$tmp/inject-sec-out" --creds "$tmp/creds-inject-secret.env" 2>"$tmp/inject-sec.err"
+ec=$?
+set -e
+[[ ! -f "$PWNED" ]] || fail "OAuth secret injection created PWNED"
+[[ "$ec" -ne 0 ]] || fail "bad injected secret should not succeed"
+ok "OAuth secret injection does not eval"
 
 kill "$FAKE_PID" 2>/dev/null || true
 FAKE_PID=

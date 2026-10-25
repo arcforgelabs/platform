@@ -8,6 +8,9 @@
 #   - owned by the user running this script (drift user), not root
 #   - mode 0400 or 0600
 #   - KEY=VALUE lines parsed in Python (never sourced, never eval'd)
+#   - OAuth client id+secret only (no TAILSCALE_API_KEY outside drill)
+#   - Minted token scope is the control:
+#       policy_file:read devices:core:read devices:posture_attributes:read
 #
 # Hostname: exact match against one line in the fixed path
 #   /etc/arcforge/tailscale/export-expected-hostname
@@ -17,16 +20,19 @@
 #
 # Drill (tests only): ARCFORGE_TAILSCALE_EXPORT_DRILL=1 skips the hostname
 # file check but requires localhost API base (normal mode pins
-# https://api.tailscale.com).
+# https://api.tailscale.com) AND a DRILL=1 marker inside the creds file.
+# Drill also refuses the production creds path unless that marker is present
+# (export_fetch enforces the marker).
 set -euo pipefail
 
-CREDS_FILE="${ARCFORGE_TAILSCALE_READ_CREDS:-/etc/arcforge/secrets/tailscale/policy-read.env}"
+PROD_CREDS="/etc/arcforge/secrets/tailscale/policy-read.env"
+CREDS_FILE="${ARCFORGE_TAILSCALE_READ_CREDS:-$PROD_CREDS}"
 HOST_FILE="/etc/arcforge/tailscale/export-expected-hostname"
 OUT=""
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 die() { echo "export-live: $*" >&2; exit 1; }
-usage() { sed -n '2,22p' "$0" >&2; exit 2; }
+usage() { sed -n '2,28p' "$0" >&2; exit 2; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -51,7 +57,7 @@ host_now="$(hostname -f 2>/dev/null || hostname)"
 drill=0
 if [[ "${ARCFORGE_TAILSCALE_EXPORT_DRILL:-}" == "1" ]]; then
   drill=1
-  echo "export-live: WARNING: hostname file check skipped (drill); API base must be localhost" >&2
+  echo "export-live: WARNING: hostname file check skipped (drill); API base must be localhost; creds need DRILL=1" >&2
 else
   [[ -f "$HOST_FILE" ]] || die \
     "missing expected-hostname file $HOST_FILE (open item: Samuel confirms hostname -f on prod-forge-gateway and writes the exact name as one line)"
@@ -74,6 +80,18 @@ else
 fi
 
 [[ -f "$CREDS_FILE" ]] || die "missing creds file $CREDS_FILE"
+# Drill must not silently reuse production read creds without an in-file marker.
+# export_fetch also requires DRILL=1 inside the file; this catches the prod path early.
+if [[ "$drill" == "1" ]]; then
+  # Resolve to absolute for comparison when possible
+  creds_abs="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$CREDS_FILE")"
+  prod_abs="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$PROD_CREDS" 2>/dev/null || echo "$PROD_CREDS")"
+  if [[ "$creds_abs" == "$prod_abs" ]]; then
+    if ! grep -qE '^[[:space:]]*DRILL=1([[:space:]]|$)' "$CREDS_FILE"; then
+      die "drill refuses production creds path $PROD_CREDS without DRILL=1 marker in the file"
+    fi
+  fi
+fi
 me="$(id -u)"
 [[ "$me" != "0" ]] || die "refuse to run as root; run as the drift user"
 owner_uid="$(stat -c '%u' "$CREDS_FILE" 2>/dev/null || stat -f '%u' "$CREDS_FILE")"
@@ -88,7 +106,6 @@ fetch_args=(
   --out "$OUT"
   --host-now "$host_now"
 )
-[[ "${ARCFORGE_TAILSCALE_READ_OK:-}" == "1" ]] && fetch_args+=(--read-ok)
 [[ "$drill" == "1" ]] && fetch_args+=(--drill)
 
 python3 "${fetch_args[@]}"
