@@ -29,7 +29,9 @@ rename. GitHub OAuth and other callbacks are tied to it.
 
 | Rule | Detail |
 |---|---|
-| Live plan/apply | **Only** from prod-forge-gateway under a Deploy record |
+| Live plan/apply | **Only** from **prod-forge-gateway** under a Deploy record (never cloud agent / workstation) |
+| Target design | **Cut over to the target design directly** — **no parallel legacy** kept alive for compatibility (Samuel **25 Oct**). Nothing live depends on Stripe webhooks. |
+| Rollback | Every cutover still has a **written rollback** and needs **Samuel's go** |
 | OpenClaw | Stock upstream only (role pin today: **2026.10.4**; stock latest Yak-checked: **2026.10.7**) |
 | Secrets | Never paste tokens, tunnel tokens, R2 keys, passphrases, or decrypted SOPS |
 | Tooling | Open-source / portable (OpenTofu, Ansible, stock OpenClaw, Cloudflare, Tailscale, Linode) |
@@ -180,10 +182,12 @@ proposed module plan below):
    loopback** — **leave it**, but **fail the build if it ever binds
    `0.0.0.0`**.
 
-**Webhook channels** (Gmail PubSub, Twilio, Synology) follow the standing
-rule: their **own hostname**, an **Access bypass scoped to that path**,
-provider **signature verification** with a **replay window**, signing secret
-in the credential register. **Never a host port.**
+**Webhook channels** (Gmail PubSub, Twilio, Synology, and any **future
+Stripe**) follow the standing rule as a **fresh build**: their **own
+hostname**, an **Access bypass scoped to that path only**, provider
+**signature verification** with a **replay window**, signing secret in the
+credential register. **Never a host port.** Do **not** preserve a legacy
+path on `gateway.arcforge.au`.
 
 **Version pin:** Haven runs OpenClaw **2026.10.4** — **keep the version-pin
 item**. Stock latest Yak-checked is **2026.10.7**; do not assume 10.4 matches
@@ -192,16 +196,64 @@ item**. Stock latest Yak-checked is **2026.10.7**; do not assume 10.4 matches
 #### prod-forge-gateway (proposed; different — not tunnelled)
 
 prod-forge-gateway is **not** behind a Cloudflare tunnel. It serves
-`gateway` / `api` / `console` / `llm` / `docs` / `agents`.arcforge.au
-**directly** via **Caddy** at **172.105.161.15**. **`gateway.arcforge.au`
-stays** — only its **NetBird routes** come out. It also serves
-**`/webhooks/stripe`** and the **onboarding** routes (companion activate,
-Tailscale enrol, SSH-key). Public edge listeners are **tcp 80 / tcp 443 /
-udp 443** (HTTP/3).
+`api` / `console` / `llm` / `docs` / `agents`.arcforge.au (and related
+names) **directly** via **Caddy** at **172.105.161.15**. Public edge
+listeners are **tcp 80 / tcp 443 / udp 443** (HTTP/3).
+
+**Migration principle (Samuel 25 Oct):** cut over **straight to the target
+design** with **no legacy compatibility kept alive** and **no parallel
+legacy running**. Every cutover still has a **written rollback** and needs
+**Samuel's go**. Live plan/apply runs **only from prod-forge-gateway**.
+
+##### Remove entire `gateway.arcforge.au` site (Samuel 25 Oct)
+
+**Target state:** remove the **entire `gateway.arcforge.au` site**, not
+individual routes alone — that means **NetBird routes**,
+**`/webhooks/stripe`**, the three companion onboarding routes (activate,
+Tailscale enrol, install SSH key), **and the DNS record** — subject to the
+conditional below.
+
+| What | Disposition |
+|---|---|
+| **NetBird routes** | **Come out regardless.** Revoke management/setup keys at source; 14-day volume backup treated as holding secrets. |
+| **`/webhooks/stripe`** | **Come out regardless.** Nothing live depends on Stripe webhooks. Signing secret **revoked** and recorded **retired** in the register by **fingerprint only**. Future Stripe = **fresh build** under the standing webhook rule. |
+| Companion **activate** / **Tailscale enrol** / **install SSH key** | **Conditional on Yak's 7-day traffic check** (below). |
+| **DNS record** for `gateway.arcforge.au` | Removed with the whole site **if** the companion routes have no real callers; otherwise the site may remain only for authenticated companion routes (Ark). |
+
+**Yak precondition — last 7 days of traffic:** before delete, Yak checks the
+last **7 days** of traffic to those routes. If anything **real** called the
+companion routes, **identify it first**. (Caddy has **no access logs on
+disk** → the check needs **Docker access**, which is **root-equivalent** —
+see open question.)
+
+**Companion routes (conditional):**
+
+- If **nothing** called them in 7 days → the **whole site and its DNS
+  record** go.
+- If **something** did → those routes **stay** and each gets its **own
+  authentication**, per **Ark**.
+
+Any onboarding the **new platform** needs later is **designed fresh**, with
+**sign-in required from the start** — not carried across as legacy.
+
+**Execution, backups, rollback** (restore the Caddyfile and container
+config; re-create the DNS record) belong to **Yak's change** and need
+**Samuel's go**, because it is a **delete**. Out of scope for this
+runbook's apply path; do not block Haven cutover on the delete timing.
+
+**Open question — gateway sudo / Docker (Ark decides):** Docker access is
+**root-equivalent**, so a "narrow" sudo rule that includes Docker **is not
+narrow**. Proposed method for the traffic check: **one session on Samuel's
+own login with Yak typing the commands**. Fallback: **time-boxed NOPASSWD**
+rule, **removed in the same sitting** and recorded in the register. **Ark
+decides** whether to allow a time-boxed window or have **Samuel run the
+Docker steps himself**.
 
 Its edge rules therefore differ from Haven (**proposal pending Samuel**):
 
-- Keep **tcp 80**, **tcp 443**, and **udp 443** (HTTP/3 in use)
+- Keep **tcp 80**, **tcp 443**, and **udp 443** (HTTP/3 in use) for the
+  remaining public names (not for a kept `gateway.arcforge.au` unless
+  companion traffic forces that site to stay)
 - Keep **41641/udp**
 - **Remove 2222**
 - Caddy **8443** stays **tailnet-only**
@@ -210,39 +262,25 @@ Its edge rules therefore differ from Haven (**proposal pending Samuel**):
   interface **`wg-customers`** (Yak live read **25 Oct** on
   prod-forge-gateway). That interface carries **`10.248.0.0/24`** (Haven is
   on it). Exact peer list is still unknown — needs a **read-only sudo**
-  `wg show` (gateway sudo unknown below).
+  `wg show` (gateway sudo / Docker open question above).
 
 **Mesh (Samuel decided 25 Oct):** **Tailscale is the only mesh.** **NetBird
 is legacy and is being removed.** Do **not** model any NetBird ports or
-routes in the target state. Stale NetBird services still published through
-**gateway.arcforge.au** are infrastructure **Yak is removing live under its
-own short plan** — out of scope for this runbook's apply path. On removal:
-**management and setup keys get revoked at source**, and the **14-day
-volume backup is treated as holding secrets**. Do not wait on NetBird
-cleanup for Haven cutover or for scoping **51820**.
+routes in the target state.
 
-**Auth posture on `gateway.arcforge.au` (next to public 80/443 listeners)**
+Wire site-removal outcome into Gate §3 evidence for the gateway host.
+Other public names (`api` / `console` / …) are separate from
+`gateway.arcforge.au`.
 
-Each onboarding route needs its **own auth or Access** in front of it —
-**never open by default**. `/webhooks/stripe` follows the standing webhook
-rule.
-
-| Path | What serves it | Auth expected | Current state | How to verify |
-|---|---|---|---|---|
-| `/webhooks/stripe` | Gateway app / Caddy on **gateway.arcforge.au** (public 443) | Standing webhook rule: **Stripe signature verification** enforced, **replay window**, signing secret in the credential register | **unknown, verify** | Read-only: confirm Caddy/app route and code path; confirm signature + replay checks exist; confirm secret **id** in register (no value); review reject logs for unsigned if present |
-| Companion activate (onboarding) | Gateway onboarding on **gateway.arcforge.au** | **Own auth or Access** in front — never open by default | **unknown, verify** | Read-only: resolve exact path from live Caddy/config; unauthenticated GET/POST must not succeed without Access or app auth |
-| Tailscale enrol (onboarding) | Gateway onboarding on **gateway.arcforge.au** | **Own auth or Access** in front — never open by default | **unknown, verify** | Read-only: resolve exact path; confirm Access policy or equivalent gate; unauthenticated access fails |
-| SSH-key (onboarding) | Gateway onboarding on **gateway.arcforge.au** | **Own auth or Access** in front — never open by default | **unknown, verify** | Read-only: resolve exact path; confirm Access or app auth; unauthenticated access fails |
-| Former NetBird routes on **gateway.arcforge.au** | Were published on this host — **coming out** | N/A (removed) | Stale; Yak removing live | Confirm routes gone after Yak's plan; keys revoked at source |
-
-Wire this into Gate §3 evidence for the gateway host.
-
-#### Open decisions for Samuel (Ark review)
+#### Open decisions for Samuel / Ark
 
 1. Whether **`field.embarkearthworks.au`** (customer-facing Embark app on
    the gateway's **public 443**) should sit **behind Access** or stay
    **deliberately public**, alongside the existing **`widgets.arcforge.au`**
    question (public by design vs gap).
+2. **Ark:** gateway Docker / sudo for Yak's 7-day traffic check — Samuel's
+   login session with Yak typing, vs time-boxed NOPASSWD (removed same
+   sitting), vs Samuel runs Docker steps himself.
 
 #### Follow-up code PR (proposed — **do not open yet**)
 
@@ -910,20 +948,23 @@ Do not invent answers; resolve with a read or Samuel.
 10. Samuel approval of the Ark **firewall-rules-platform** proposals
     (Haven default-deny; gateway tcp/udp 443 + 41641, remove 2222,
     nftables; **51820/udp from known `wg-customers` peers**).
-11. Timing of Yak's live removal of stale NetBird routes on
-    **gateway.arcforge.au** (host stays): revoke **management and setup
-    keys at source**; treat the **14-day volume backup as holding secrets**.
-    Tailscale-only mesh (Samuel 25 Oct).
-12. Read-only check: **`/webhooks/stripe`** on **gateway.arcforge.au** —
-    Stripe signature + replay window enforced; signing secret in register
-    (current state **unknown, verify**).
-13. Read-only check: companion **activate** onboarding path — auth or Access
-    in front, never open (current state **unknown, verify**).
-14. Read-only check: **Tailscale enrol** onboarding path — auth or Access in
-    front, never open (current state **unknown, verify**).
-15. Read-only check: **SSH-key** onboarding path — auth or Access in front,
-    never open (current state **unknown, verify**). Exact path strings from
-    live Caddy/config.
+11. **Yak change (Samuel's go — it is a delete):** remove entire
+    **`gateway.arcforge.au` site** (NetBird routes + `/webhooks/stripe` +
+    companion routes **if** unused + **DNS record**). Backups/rollback =
+    restore Caddyfile + container config + re-create DNS. NetBird keys
+    revoked at source; 14-day volume backup holds secrets. Stripe signing
+    secret **revoked / retired** by **fingerprint only**.
+12. **Yak precondition:** last **7 days** of traffic to companion routes
+    (activate, Tailscale enrol, install SSH key). Needs Docker (no Caddy
+    access logs on disk) → root-equivalent. Method: Samuel login + Yak
+    types, or time-boxed NOPASSWD removed same sitting (**Ark decides**).
+13. If 7-day check finds **no** real callers → whole site + DNS go. If
+    callers exist → companion routes **stay** with **own authentication**
+    each (Ark); identify callers first.
+14. Any platform onboarding needed later: **designed fresh**, **sign-in
+    required from the start** (not legacy carry).
+15. Exact companion path strings from live Caddy/config (for the traffic
+    check).
 
 ### Still open from earlier inventory / design
 
@@ -969,9 +1010,10 @@ Do not invent answers; resolve with a read or Samuel.
 |---|---|
 | 1 | **Gate §3** go/no-go: harden gateway + monitoring; gateway keeps tcp/udp 443 + 41641, remove 2222, Caddy 8443 tailnet-only; **51820/udp from known `wg-customers` peers** |
 | 2 | **Approve or reject** Ark firewall proposals: Haven default-deny / optional 41641; Docker = edge+bind not host nftables; hard-fail bind/publish checks |
-| 3 | Whether **field.embarkearthworks.au** is Access or deliberately public (with widgets). **Decided:** Tailscale-only mesh; NetBird legacy (Yak removes live — revoke mgmt/setup keys at source; 14-day volume backup holds secrets). |
-| 3a | Confirm gateway.arcforge.au path auth (**unknown, verify**): `/webhooks/stripe`, companion activate, Tailscale enrol, SSH-key — never open by default |
-| 4 | Read-only sudo on gateway: host firewall rules **and** `wg show` for **`wg-customers`** peer list (scopes **51820/udp**) |
+| 3 | Whether **field.embarkearthworks.au** is Access or deliberately public (with widgets). **Decided:** Tailscale-only mesh; NetBird legacy. |
+| 3a | **Decided (25 Oct):** cut over to **target design** only — no parallel legacy. **Remove entire `gateway.arcforge.au` site** (NetBird + Stripe always out; Stripe secret revoked/retired by fingerprint; companion routes conditional on Yak 7-day traffic; DNS goes if unused). Yak owns delete/backup/rollback with **Samuel's go**. Fresh onboarding = sign-in from the start. Apply only from prod-forge-gateway |
+| 3b | **Ark decides:** gateway Docker/sudo for 7-day traffic check — Samuel login + Yak typing vs time-boxed NOPASSWD (removed same sitting) vs Samuel runs Docker steps (Docker = root-equivalent; "narrow" Docker sudo is not narrow) |
+| 4 | Read-only sudo on gateway: host firewall rules **and** `wg show` for **`wg-customers`** peer list (scopes **51820/udp**) — separate from 3b Docker question |
 | 4a | Haven cutover: **preserve** or **deliberately replace** `wg-customers` / `10.248.0.0/24` link |
 | 5 | Pass **goldtest edge-firewall** + **LISH recovery** drills; use **prod-golden** (fw 212351051) as T-1 / zero-inbound proof bed |
 | 5a | Ask for / approve follow-up code PRs (**not opened yet**): per-tenant Access policy; default-deny firewall + hard-fail loopback/Docker-publish checks |
