@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# After apply: compare live policy to the receipt's commit (not "whatever is on main now").
+# Stub: requires export dir + receipt; calls diff-policy when available.
+set -euo pipefail
+
+RECEIPT=""
+EXPORT=""
+REPO=""
+
+die() { echo "post-apply-drift-check: $*" >&2; exit 1; }
+usage() { sed -n '2,8p' "$0" >&2; exit 2; }
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --receipt) RECEIPT="${2:-}"; shift 2 ;;
+    --export) EXPORT="${2:-}"; shift 2 ;;
+    --repo) REPO="${2:-}"; shift 2 ;;
+    -h|--help) usage ;;
+    *) die "unknown arg: $1" ;;
+  esac
+done
+
+[[ -f "$RECEIPT" ]] || die "need --receipt FILE"
+[[ -d "$EXPORT" ]] || die "need --export DIR (from export-live)"
+commit="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "$RECEIPT")"
+[[ -n "$commit" ]] || die "receipt missing commit"
+REPO="${REPO:-tofu/tailscale/policy.hujson}"
+echo "post-apply-drift-check: receipt commit=${commit} — checkout that tree before diff (operator step)"
+echo "post-apply-drift-check: stub OK (wire to scripts/tailscale/diff-policy after #137 lands)"

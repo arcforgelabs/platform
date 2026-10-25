@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Push an apply receipt to Grafana Cloud logs (workstation only).
+# Write-only token via file/fd — never on argv. Never run on the gateway.
+#
+#   ARCFORGE_R1_RECEIPT_PUSH_OK=1 \
+#     push-receipt-grafana --receipt ./receipt.json \
+#       --token-file /path/to/grafana-write-only.env
+#
+# Stub: validates inputs and prints what would be pushed. No live HTTP unless
+# ARCFORGE_R1_RECEIPT_LIVE=1 (operator-only; not for cloud agents).
+set -euo pipefail
+
+RECEIPT=""
+TOKEN_FILE=""
+ENDPOINT="${ARCFORGE_R1_LOKI_PUSH_URL:-}"
+
+die() { echo "push-receipt-grafana: $*" >&2; exit 1; }
+usage() { sed -n '2,14p' "$0" >&2; exit 2; }
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --receipt) RECEIPT="${2:-}"; shift 2 ;;
+    --token-file) TOKEN_FILE="${2:-}"; shift 2 ;;
+    --endpoint) ENDPOINT="${2:-}"; shift 2 ;;
+    -h|--help) usage ;;
+    *) die "unknown arg: $1" ;;
+  esac
+done
+
+[[ "${ARCFORGE_R1_RECEIPT_PUSH_OK:-}" == "1" ]] ||
+  die "set ARCFORGE_R1_RECEIPT_PUSH_OK=1 (workstation honour flag)"
+[[ -f "$RECEIPT" ]] || die "need --receipt FILE"
+[[ -f "$TOKEN_FILE" ]] || die "need --token-file FILE (write-only Grafana logs token)"
+[[ -n "$ENDPOINT" ]] || die "need --endpoint or ARCFORGE_R1_LOKI_PUSH_URL"
+
+host_now="$(hostname -f 2>/dev/null || hostname)"
+case "$host_now" in
+  prod-forge-gateway|prod-forge-gateway.*)
+    die "refuse to push receipts from the gateway; workstation only"
+    ;;
+esac
+
+# Parse token file in Python (no source/eval); dry-run unless LIVE=1.
+python3 - "$RECEIPT" "$TOKEN_FILE" "$ENDPOINT" <<'PY'
+import json, os, sys, urllib.parse, urllib.request
+
+receipt_path, token_path, endpoint = sys.argv[1:4]
+allowed = {"GRAFANA_LOKI_USER", "GRAFANA_LOKI_TOKEN", "GRAFANA_CLOUD_TOKEN"}
+vals = {}
+for raw in open(token_path, encoding="utf-8"):
+    line = raw.strip()
+    if not line or line.startswith("#") or "=" not in line:
+        continue
+    k, _, v = line.partition("=")
+    k, v = k.strip(), v.strip().strip("\"'")
+    if k in allowed:
+        vals[k] = v
+if not vals.get("GRAFANA_LOKI_TOKEN") and not vals.get("GRAFANA_CLOUD_TOKEN"):
+    print("push-receipt-grafana: token file missing GRAFANA_LOKI_TOKEN", file=sys.stderr)
+    raise SystemExit(1)
+receipt = json.load(open(receipt_path, encoding="utf-8"))
+print(
+    f"push-receipt-grafana: would POST receipt schema="
+    f"{receipt.get('schema')} plan_sha256={receipt.get('plan_sha256')} "
+    f"to {endpoint} (write-only)",
+    file=sys.stderr,
+)
+if os.environ.get("ARCFORGE_R1_RECEIPT_LIVE") != "1":
+    print("push-receipt-grafana: dry-run only (set ARCFORGE_R1_RECEIPT_LIVE=1 to send)")
+    raise SystemExit(0)
+print("push-receipt-grafana: LIVE push not implemented in this stub PR", file=sys.stderr)
+raise SystemExit(2)
+PY
