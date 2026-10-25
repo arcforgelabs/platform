@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Relay-node heartbeat → Grafana Cloud Loki (independent of the gateway).
 #
-# Pin exact Loki host: ARCFORGE_R1_LOKI_HOST + ARCFORGE_R1_LOKI_PUSH_URL.
+# Loki host is committed in loki_config.py (optional --endpoint must match).
 # GRAFANA_LOKI_SCOPES=logs:write is an operator-declared marker (not live proof).
 # Live POST: ProxyHandler({}) + system CA + no-redirect; errors die loudly.
 #
@@ -28,7 +28,7 @@ done
 [[ "${ARCFORGE_R1_HEARTBEAT_PUSH_OK:-}" == "1" ]] ||
   die "set ARCFORGE_R1_HEARTBEAT_PUSH_OK=1"
 [[ -f "$TOKEN_FILE" ]] || die "need --token-file"
-[[ -n "$ENDPOINT" ]] || die "need --endpoint"
+# Endpoint optional → committed LOKI_PUSH_URL
 
 host_now="$(hostname -f 2>/dev/null || hostname)"
 host_lc="$(printf '%s' "$host_now" | tr '[:upper:]' '[:lower:]')"
@@ -47,9 +47,10 @@ from loki_push import push_loki
 
 token_path, endpoint, live, ts, host = sys.argv[1:6]
 try:
+    ep = endpoint.strip() or None
     push_loki(
         prefix="relay-heartbeat",
-        endpoint=endpoint,
+        endpoint=ep,
         token_path=token_path,
         stream_labels={"job": "arcforge_tailscale_relay_heartbeat"},
         line_obj={

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Common Loki push helpers: exact host pin + secure opener + scope marker."""
+"""Common Loki push helpers: committed host pin + secure opener + scope marker."""
 from __future__ import annotations
 
 import base64
 import json
-import os
 import time
-import urllib.request
+import urllib.parse
 
-from secure_http import build_opener, check_loki_endpoint, die, http_raw
+from loki_config import LOKI_HOST, LOKI_PUSH_URL
+from secure_http import build_opener, die, http_raw
 
 
 def load_token_file(path: str, *, prefix: str) -> tuple[str, str]:
@@ -27,7 +27,6 @@ def load_token_file(path: str, *, prefix: str) -> tuple[str, str]:
     if not user or not token:
         die(prefix, "token file must set GRAFANA_LOKI_USER and GRAFANA_LOKI_TOKEN")
     scopes = vals.get("GRAFANA_LOKI_SCOPES", "")
-    # Operator-declared marker only — not a live Access Policy proof.
     scope_parts = {s.strip() for s in scopes.replace(",", " ").split() if s.strip()}
     if scope_parts != {"logs:write"}:
         die(
@@ -38,37 +37,42 @@ def load_token_file(path: str, *, prefix: str) -> tuple[str, str]:
     return user, token
 
 
-def pinned_host(*, prefix: str) -> str:
-    host = os.environ.get("ARCFORGE_R1_LOKI_HOST", "").strip()
-    if not host:
+def check_loki_endpoint(endpoint: str, *, prefix: str) -> None:
+    """Require https + committed LOKI_HOST; refuse userinfo and other hosts."""
+    p = urllib.parse.urlparse(endpoint)
+    if p.scheme != "https":
+        die(prefix, f"endpoint must be https:// (got {endpoint!r})")
+    if p.username is not None or p.password is not None or "@" in (p.netloc or ""):
+        die(prefix, "refusing userinfo in Loki URL (credentials belong in token-file)")
+    host = (p.hostname or "").lower()
+    if host != LOKI_HOST.lower():
         die(
             prefix,
-            "set ARCFORGE_R1_LOKI_HOST to the exact Grafana Cloud Loki hostname "
-            "(e.g. logs-prod-us-central1.grafana.net)",
+            f"endpoint host must exactly match committed LOKI_HOST={LOKI_HOST!r}; got {host!r}",
         )
-    return host
+    if "/loki/api/v1/push" not in (p.path or ""):
+        die(prefix, "endpoint path must include /loki/api/v1/push")
 
 
 def push_loki(
     *,
     prefix: str,
-    endpoint: str,
     token_path: str,
     stream_labels: dict[str, str],
     line_obj: dict,
     live: bool,
+    endpoint: str | None = None,
 ) -> None:
-    host = pinned_host(prefix=prefix)
-    check_loki_endpoint(endpoint, host, prefix=prefix)
+    endpoint = endpoint or LOKI_PUSH_URL
+    check_loki_endpoint(endpoint, prefix=prefix)
     user, token = load_token_file(token_path, prefix=prefix)
     line = json.dumps(line_obj, separators=(",", ":"))
     ns = int(time.time() * 1e9)
-    body = {
-        "streams": [
-            {"stream": stream_labels, "values": [[str(ns), line]]},
-        ]
-    }
-    print(f"{prefix}: POST {endpoint} (exact host {host}; operator-declared logs:write)", file=__import__("sys").stderr)
+    body = {"streams": [{"stream": stream_labels, "values": [[str(ns), line]]}]}
+    print(
+        f"{prefix}: POST {endpoint} (committed host {LOKI_HOST}; operator-declared logs:write)",
+        file=__import__("sys").stderr,
+    )
     if not live:
         print(f"{prefix}: dry-run OK")
         return

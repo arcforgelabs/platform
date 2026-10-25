@@ -1,0 +1,21 @@
+# Unprovisioned — install on prod-arc-ts-audit-relay only after Samuel agrees.
+[Unit]
+Description=Arc Forge R1 Tailscale config-audit pull (Ark control)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=arcforge-r1
+Group=arcforge-r1
+Environment=ARCFORGE_R1_HEARTBEAT_PUSH_OK=1
+# Set ARCFORGE_R1_HEARTBEAT_LIVE=1 only after Grafana token is in place.
+ExecStart=/usr/local/lib/arcforge/tailscale-r1/run-audit-poll \
+  --creds /etc/arcforge/secrets/tailscale/relay-audit-read.env \
+  --token-file /etc/arcforge/secrets/grafana/loki-write.env \
+  --stream-dump /var/lib/arcforge/r1/stream-events.json \
+  --state-dir /var/lib/arcforge/r1
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

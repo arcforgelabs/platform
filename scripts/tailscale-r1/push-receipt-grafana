@@ -8,9 +8,8 @@
 #   GRAFANA_LOKI_SCOPES=logs:write   # operator-declared marker; script checks the string
 # This is **not** a live Access Policy API proof — rotate if broader scopes appear.
 #
-# Pin exact Loki host (not *.grafana.net):
-#   export ARCFORGE_R1_LOKI_HOST=logs-prod-us-central1.grafana.net
-#   export ARCFORGE_R1_LOKI_PUSH_URL=https://$ARCFORGE_R1_LOKI_HOST/loki/api/v1/push
+# Loki host is a committed constant in loki_config.py (not an env override).
+# Optional --endpoint must match that host exactly; userinfo in URL is refused.
 #
 # Live POST uses ProxyHandler({}) + system CA + no-redirect (same as #137).
 #
@@ -44,7 +43,7 @@ done
 [[ -f "$RECEIPT" ]] || die "need --receipt FILE"
 [[ -f "$SIGNATURE" ]] || die "need --signature FILE (mandatory; push includes sig)"
 [[ -f "$TOKEN_FILE" ]] || die "need --token-file FILE"
-[[ -n "$ENDPOINT" ]] || die "need --endpoint or ARCFORGE_R1_LOKI_PUSH_URL"
+# Endpoint optional: defaults to committed LOKI_PUSH_URL in loki_config.py
 
 host_now="$(hostname -f 2>/dev/null || hostname)"
 host_lc="$(printf '%s' "$host_now" | tr '[:upper:]' '[:lower:]')"
@@ -77,9 +76,11 @@ line = {
     "operator": receipt.get("operator"),
     "ssh_signature": sig_text,
 }
+# empty --endpoint → committed LOKI_PUSH_URL from loki_config.py
+ep = endpoint.strip() or None
 push_loki(
     prefix="push-receipt-grafana",
-    endpoint=endpoint,
+    endpoint=ep,
     token_path=token_path,
     stream_labels={
         "job": "arcforge_tailscale_apply_receipt",

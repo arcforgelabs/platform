@@ -1,0 +1,13 @@
+# Unprovisioned — 10m cadence within Ark's 5–15m window.
+[Unit]
+Description=Timer for Arc Forge R1 config-audit pull
+
+[Timer]
+OnBootSec=5m
+OnUnitActiveSec=10m
+AccuracySec=1m
+Persistent=true
+Unit=r1-audit-poll.service
+
+[Install]
+WantedBy=timers.target

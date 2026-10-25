@@ -8,11 +8,11 @@ Relay tag: **`tag:ts-audit-relay`**
 Gateway tag: **`tag:gateway`** — cited from infrastructure
 `configs/tailscale/policy.hujson` (live mesh), not platform `tofu/tailscale`.
 
-**Plan:** Samuel’s tailnet is **Premium - Self Serve**, which covers log
-streaming ([Tailscale pricing / log
-streaming](https://tailscale.com/docs/features/logging/log-streaming)). Private
-endpoints still need a `logstream@tailscale` → relay grant in repo policy
-before enablement; `test-relay-policy.py --require-logstream` is an
+**Plan fact (from receipt 8 Oct 2026):** Samuel's tailnet plan is
+**Premium - Self Serve**, which covers log streaming
+([Tailscale pricing / log streaming](https://tailscale.com/docs/features/logging/log-streaming)).
+Private endpoints still need a `logstream@tailscale` → relay grant in repo
+policy before enablement; `test-relay-policy.py --require-logstream` is an
 **accident guard** only — Ark’s pull path is the real control.
 
 ## Status (honest)
@@ -38,9 +38,13 @@ properties and any `logstream@tailscale` touch are never allow-listed — even
 with a receipt.
 
 **Heartbeats:** drift + relay + (accident-guard) stream-liveness POST to the
-**exact** Loki host in `ARCFORGE_R1_LOKI_HOST`. `GRAFANA_LOKI_SCOPES=logs:write`
-is an **operator-declared marker**, not a live Access Policy proof. Transport
-matches #137 (no proxy, system CA, no redirects). Alerts never via the gateway.
+**committed** Loki host in `scripts/tailscale-r1/loki_config.py`
+(`logs-prod-us-central1.grafana.net`). `GRAFANA_LOKI_SCOPES=logs:write` is an
+**operator-declared marker**, not a live Access Policy proof. Transport matches
+#137 (no proxy, system CA, no redirects). Userinfo in the URL is refused.
+Alerts never via the gateway. Grafana alert rules use real file-provisioning
+format under `alerts/` (**unprovisioned**). Pull path: `run-audit-poll` +
+`systemd/r1-audit-poll.{service,timer}` (unprovisioned).
 
 ## 5. Relay placement + Ark pull control (do not provision)
 

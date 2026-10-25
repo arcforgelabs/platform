@@ -8,9 +8,10 @@ include non-empty ``action``, ``target_type``, and ``property``. Rejects
 Policy-file properties (ACL / POLICY / POLICY_FILE / empty ACL updates) can
 **never** be allow-listed.
 
-Any event that touches ``logstream@tailscale`` (grant add/remove/change) is
-**never** allow-listed and is never silenced by a verified receipt — Ark
-control so gateway apply cannot quietly stop audit delivery.
+A policy update that **changes** ``logstream@tailscale`` grants (or the
+relay ``hosts`` / ``tagOwners`` entries) is never allow-listed and is never
+silenced by a verified receipt. A normal apply that keeps those unchanged
+may be silenced by a verified receipt.
 
 Matched event IDs are derived from **verified receipts** (``--verified-receipt``
 + signature + policy-at-commit). Caller-passed ``--matched-event-id`` is
@@ -88,17 +89,68 @@ def event_composite_id(ev: dict) -> str:
     )
 
 
-def touches_logstream(ev: dict) -> bool:
-    """True if the event is about the logstream@tailscale grant or embeds it."""
-    blob = json.dumps(ev, sort_keys=True, default=str).lower()
-    if "logstream@tailscale" in blob:
+RELAY_NAME = "prod-arc-ts-audit-relay"
+RELAY_TAG = "tag:ts-audit-relay"
+LOGSTREAM_SRC = "logstream@tailscale"
+
+
+def _policy_obj(val: Any) -> dict | None:
+    if val is None:
+        return None
+    if isinstance(val, str):
+        try:
+            val = json.loads(val)
+        except json.JSONDecodeError:
+            try:
+                val = load_hujson(val)
+            except Exception:
+                return None
+    return val if isinstance(val, dict) else None
+
+
+def _logstream_grant_set(pol: dict | None) -> frozenset[str]:
+    """Canonical set of grant lines involving logstream@tailscale."""
+    if not pol:
+        return frozenset()
+    out: set[str] = set()
+    for g in pol.get("grants") or []:
+        if not isinstance(g, dict):
+            continue
+        srcs = [str(s) for s in (g.get("src") or [])]
+        if LOGSTREAM_SRC not in srcs:
+            continue
+        out.add(canonical({"src": sorted(srcs), "dst": sorted(str(d) for d in (g.get("dst") or [])), "ip": sorted(str(i) for i in (g.get("ip") or []))}))
+    return frozenset(out)
+
+
+def _relay_identity(pol: dict | None) -> tuple[str | None, Any]:
+    if not pol:
+        return (None, None)
+    hosts = pol.get("hosts") or {}
+    tags = pol.get("tagOwners") or {}
+    host_val = hosts.get(RELAY_NAME) if isinstance(hosts, dict) else None
+    tag_val = tags.get(RELAY_TAG) if isinstance(tags, dict) else None
+    return (str(host_val) if host_val is not None else None, tag_val)
+
+
+def logstream_control_changed(ev: dict) -> bool:
+    """True only when logstream grants or relay hosts/tagOwners differ old→new.
+
+    A full policy apply that *keeps* the grant unchanged must not alert merely
+    because both old and new embed ``logstream@tailscale``.
+    """
+    old = _policy_obj(ev.get("old"))
+    new = _policy_obj(ev.get("new"))
+    if _logstream_grant_set(old) != _logstream_grant_set(new):
         return True
-    target = ev.get("target") or {}
-    if isinstance(target, dict):
-        name = str(target.get("name") or "").lower()
-        if "logstream" in name:
-            return True
+    if _relay_identity(old) != _relay_identity(new):
+        return True
     return False
+
+
+# Back-compat alias used in comments/tests.
+def touches_logstream(ev: dict) -> bool:
+    return logstream_control_changed(ev)
 
 
 def is_policy_file_property(prop: str) -> bool:

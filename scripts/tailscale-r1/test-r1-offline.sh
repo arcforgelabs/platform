@@ -12,7 +12,7 @@ pass=0
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { echo "OK: $*"; pass=$((pass + 1)); }
 
-export ARCFORGE_R1_LOKI_HOST=logs-prod-us-central1.grafana.net
+# Loki host is committed in loki_config.py — no env override.
 
 # --- test SSH key for mandatory signatures ---
 ssh-keygen -t ed25519 -N '' -f "$tmp/test_key" -C r1-test >/dev/null
@@ -198,7 +198,49 @@ set -e
 [[ "$ec" -ne 0 ]] || fail "--matched-event-id must be refused"
 ok "refuses caller-passed --matched-event-id"
 
-# logstream touch never allow-listed / never silenced by receipt
+# (a) valid receipt silences normal policy update that keeps logstream grant unchanged
+python3 - "$tmp/policy.json" "$tmp/audit-keep-ls.json" <<'PY'
+import json,sys,copy
+pol=json.load(open(sys.argv[1]))
+pol2=copy.deepcopy(pol)
+# Change unrelated grant but KEEP logstream grant identical
+pol2["grants"]=list(pol["grants"])+[
+  {"src":["tag:gateway"],"dst":["tag:workstation"],"ip":["tcp:443"]}
+]
+json.dump({"logs":[{
+  "action":"UPDATE","eventTime":"2026-10-25T10:15:00Z","type":"CONFIG",
+  "eventGroupID":"g-keep","target":{"type":"TAILNET","name":"example.com","property":"ACL"},
+  "old": pol, "new": pol2,
+}]}, open(sys.argv[2],"w"))
+json.dump(pol2, open(sys.argv[1]+".new","w"))
+PY
+POLICY_KEEP="$(python3 -c "
+import json,hashlib,sys
+sys.path.insert(0,'$TS')
+from hujson_util import canonical
+print(hashlib.sha256(canonical(json.load(open('$tmp/policy.json.new'))).encode()).hexdigest())
+")"
+cat >"$tmp/receipt-keep.json" <<EOF
+{
+  "schema": "arcforge.tailscale.apply_receipt/v1",
+  "plan_sha256": "keep1",
+  "policy_sha256": "${POLICY_KEEP}",
+  "commit": "keepbeef",
+  "target": "tofu/tailscale",
+  "token_minted_at": "2026-10-25T10:00:00Z",
+  "token_expires_at": "2026-10-25T11:00:00Z",
+  "operator": "samuel@arcforge.au"
+}
+EOF
+sign_receipt "$tmp/receipt-keep.json" "$tmp/msg-keep.txt"
+"$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-keep-ls.json" \
+  --verified-receipt "$tmp/receipt-keep.json" \
+  --signature "$tmp/msg-keep.txt.sig" \
+  --allowed-signers "$tmp/allowed_signers" \
+  --policy-at-commit "$tmp/policy.json.new"
+ok "receipt silences normal apply that keeps logstream grant"
+
+# (b) change to logstream grant alerts even with receipt
 python3 - "$tmp/policy.json" "$tmp/audit-logstream.json" <<'PY'
 import json,sys,copy
 pol=json.load(open(sys.argv[1]))
@@ -208,10 +250,8 @@ json.dump({"logs":[{
   "action":"UPDATE","eventTime":"2026-10-25T10:20:00Z","type":"CONFIG",
   "eventGroupID":"g-ls","target":{"type":"TAILNET","name":"example.com","property":"ACL"},
   "new": pol2, "old": pol,
-  "actionDetails": "removed logstream@tailscale grant"
 }]}, open(sys.argv[2],"w"))
 PY
-# Sign a receipt matching pol2 so it *would* match if allowed
 POLICY_HASH2="$(python3 -c "
 import json,hashlib,sys
 sys.path.insert(0,'$TS')
@@ -240,9 +280,9 @@ set +e
   --policy-at-commit "$tmp/policy-ls.json" 2>"$tmp/ls.err"
 ec=$?
 set -e
-[[ "$ec" -ne 0 ]] || fail "logstream-touching update must still alert"
-grep -qi 'logstream' "$tmp/ls.err" || fail "logstream never-allowlisted note missing"
-ok "logstream@tailscale never allow-listed even with receipt"
+[[ "$ec" -ne 0 ]] || fail "logstream grant change must still alert"
+grep -qi 'logstream' "$tmp/ls.err" || fail "logstream change note missing"
+ok "logstream grant change alerts even with receipt"
 
 # Non-object target → exit 3
 echo '[{"action":"UPDATE","eventTime":"t","target":"nope"}]' >"$tmp/bad-target.json"
@@ -327,7 +367,7 @@ set -e
 [[ "$ec" -ne 0 ]] || fail "monitoring IP src should fail"
 ok "catches monitoring IP as src → 8088"
 
-# Grafana exact host pin
+# Grafana committed host pin
 cat >"$tmp/tok.env" <<'EOF'
 GRAFANA_LOKI_USER=1
 GRAFANA_LOKI_TOKEN=tok
@@ -336,9 +376,8 @@ EOF
 export ARCFORGE_R1_RECEIPT_PUSH_OK=1
 export ARCFORGE_R1_HEARTBEAT_PUSH_OK=1
 "$HERE/push-receipt-grafana" --receipt "$tmp/receipt.json" --signature "$SIG" \
-  --token-file "$tmp/tok.env" \
-  --endpoint "https://logs-prod-us-central1.grafana.net/loki/api/v1/push"
-ok "push-receipt dry-run with exact Loki host"
+  --token-file "$tmp/tok.env"
+ok "push-receipt dry-run with committed Loki host"
 
 set +e
 "$HERE/push-receipt-grafana" --receipt "$tmp/receipt.json" --signature "$SIG" \
@@ -347,31 +386,70 @@ set +e
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "wrong Loki host should fail"
-grep -qi 'exactly match\|ARCFORGE_R1_LOKI_HOST' "$tmp/wronghost.err" || fail "exact-host message missing"
-ok "push-receipt pins exact Loki host (not *.grafana.net)"
+grep -qi 'LOKI_HOST\|exactly match' "$tmp/wronghost.err" || fail "committed-host message missing"
+ok "push-receipt pins committed LOKI_HOST"
 
-"$HERE/drift-job-heartbeat" --token-file "$tmp/tok.env" \
-  --endpoint "https://logs-prod-us-central1.grafana.net/loki/api/v1/push" --stamp "$tmp/hb"
+set +e
+"$HERE/push-receipt-grafana" --receipt "$tmp/receipt.json" --signature "$SIG" \
+  --token-file "$tmp/tok.env" \
+  --endpoint "https://user:pass@logs-prod-us-central1.grafana.net/loki/api/v1/push" 2>"$tmp/userinfo.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "userinfo in URL should fail"
+grep -qi 'userinfo' "$tmp/userinfo.err" || fail "userinfo refuse message missing"
+ok "refuses userinfo in Loki URL"
+
+"$HERE/drift-job-heartbeat" --token-file "$tmp/tok.env" --stamp "$tmp/hb"
 ok "drift-job-heartbeat dry-run"
-"$HERE/relay-heartbeat" --token-file "$tmp/tok.env" \
-  --endpoint "https://logs-prod-us-central1.grafana.net/loki/api/v1/push"
+"$HERE/relay-heartbeat" --token-file "$tmp/tok.env"
 ok "relay-heartbeat dry-run"
 
-# Absence alerts present as code
-for f in drift-heartbeat-absence relay-heartbeat-absence receipt-stream-absence \
-         audit-poll-absence stream-liveness-absence stream-vs-pull-gap; do
-  [[ -f "$HERE/alerts/${f}.yaml" ]] || fail "missing alerts/${f}.yaml"
-done
-ok "absence/gap alerts present as unprovisioned code"
+# Grafana real provisioning format
+[[ -f "$HERE/alerts/r1-absence-alerts.yaml" ]] || fail "missing r1-absence-alerts.yaml"
+[[ -f "$HERE/alerts/r1-stream-vs-pull-alerts.yaml" ]] || fail "missing r1-stream-vs-pull-alerts.yaml"
+grep -q 'apiVersion: 1' "$HERE/alerts/r1-absence-alerts.yaml" || fail "alerts not Grafana apiVersion:1"
+grep -q 'groups:' "$HERE/alerts/r1-absence-alerts.yaml" || fail "alerts missing groups"
+[[ -f "$HERE/systemd/r1-audit-poll.service" && -f "$HERE/systemd/r1-audit-poll.timer" ]] || fail "missing systemd units"
+[[ -x "$HERE/run-audit-poll" || -f "$HERE/run-audit-poll" ]] || fail "missing run-audit-poll"
+ok "Grafana provisioning alerts + systemd poll timer present (unprovisioned)"
 
-# Docs wording
-grep -qi 'Premium - Self Serve\|Premium — Self Serve\|Premium - Self' \
+# Docs wording — Premium as receipt fact
+grep -qi 'receipt 8 Oct 2026' \
+  "$HERE/../../docs/tailscale-r1-detection-relay.md" || fail "docs missing receipt 8 Oct 2026 fact"
+grep -qi 'Premium - Self Serve' \
   "$HERE/../../docs/tailscale-r1-detection-relay.md" || fail "docs missing Premium - Self Serve"
 grep -qi 'unverified' "$HERE/../../docs/tailscale-r1-detection-relay.md" || fail "docs missing unverified CF inventory"
 grep -qi 'prod-monitoring fail' "$HERE/../../docs/tailscale-r1-detection-relay.md" || fail "docs missing prod-monitoring fails"
 grep -qi 'logs:configuration:read' "$HERE/../../docs/tailscale-r1-detection-relay.md" || fail "docs missing Ark pull scope"
 grep -qi 'operator-declared' "$HERE/push-receipt-grafana" || fail "push-receipt still says proof"
-ok "docs: Premium Self Serve + unverified CF + Ark pull + marker wording"
+ok "docs: Premium from receipt + unverified CF + Ark pull + marker wording"
+
+# IPv6 + [v6]:port logstream + openclaw-gateway as gateway source
+python3 - "$tmp/policy.json" "$tmp/pol-v6.json" <<'PY'
+import json,sys,copy
+p=copy.deepcopy(json.load(open(sys.argv[1])))
+p["hosts"]["prod-arc-ts-audit-relay"]="100.64.0.50,fd7a:115c:a1e0::1"
+p["grants"]=[
+  {"src":["logstream@tailscale"],"dst":["[fd7a:115c:a1e0::1]:8088"],"ip":["tcp:8088"]},
+  {"src":["tag:gateway"],"dst":["tag:workstation"],"ip":["tcp:22"]},
+]
+json.dump(p, open(sys.argv[2],"w"))
+PY
+"$HERE/test-relay-policy.py" --fixture "$tmp/pol-v6.json" --require-logstream
+ok "logstream [v6]:port grant accepted; dual-stack relay hosts"
+
+python3 - "$tmp/pol-v6.json" "$tmp/pol-ocg.json" <<'PY'
+import json,sys,copy
+p=copy.deepcopy(json.load(open(sys.argv[1])))
+p["grants"].append({"src":["tag:openclaw-gateway"],"dst":["prod-arc-ts-audit-relay"],"ip":["tcp:22"]})
+json.dump(p, open(sys.argv[2],"w"))
+PY
+set +e
+"$HERE/test-relay-policy.py" --fixture "$tmp/pol-ocg.json" 2>/dev/null
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "openclaw-gateway src should fail"
+ok "treats tag:openclaw-gateway as gateway-capable src"
 
 # Ark pull + reconcile offline
 python3 - "$tmp/fake_audit_port" <<'PY' &

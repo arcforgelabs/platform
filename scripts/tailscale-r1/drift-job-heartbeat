@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Gateway drift-job heartbeat → Grafana Cloud Loki (absence alert as code).
 #
-# Pin exact Loki host: ARCFORGE_R1_LOKI_HOST + ARCFORGE_R1_LOKI_PUSH_URL.
+# Loki host is committed in loki_config.py (optional --endpoint must match).
 # GRAFANA_LOKI_SCOPES=logs:write is an operator-declared marker (not live proof).
 # Live POST: ProxyHandler({}) + system CA + no-redirect.
 #
@@ -30,7 +30,7 @@ done
 [[ "${ARCFORGE_R1_HEARTBEAT_PUSH_OK:-}" == "1" ]] ||
   die "set ARCFORGE_R1_HEARTBEAT_PUSH_OK=1"
 [[ -f "$TOKEN_FILE" ]] || die "need --token-file"
-[[ -n "$ENDPOINT" ]] || die "need --endpoint or ARCFORGE_R1_LOKI_PUSH_URL"
+# Endpoint optional → committed LOKI_PUSH_URL
 
 ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 host_now="$(hostname -f 2>/dev/null || hostname)"
@@ -46,9 +46,10 @@ import sys
 from loki_push import push_loki
 
 token_path, endpoint, live, ts, host = sys.argv[1:6]
+ep = endpoint.strip() or None
 push_loki(
     prefix="drift-job-heartbeat",
-    endpoint=endpoint,
+    endpoint=ep,
     token_path=token_path,
     stream_labels={"job": "arcforge_tailscale_drift_heartbeat"},
     line_obj={

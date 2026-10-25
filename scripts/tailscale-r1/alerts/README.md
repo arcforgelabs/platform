@@ -1,14 +1,11 @@
-# R1 Grafana absence / gap alerts (unprovisioned)
+# R1 Grafana alert rules (unprovisioned)
 
-**Do not provision from this PR.** These LogQL / alert-rule sketches are the
-repo definition of what Samuel wires in Grafana Cloud. Alerts fire from
-Grafana Cloud → Samuel — never via the gateway.
+Grafana **file provisioning** format (`apiVersion: 1` / `groups` / `rules`) per
+[Grafana docs](https://grafana.com/docs/grafana/latest/alerting/set-up/provision-alerting-resources/file-provisioning/).
+**Do not provision from this PR.** Replace `REPLACE_LOKI_UID` with the Cloud
+Loki datasource UID before import. Route: Grafana Cloud → Samuel (never via gateway).
 
-| File | Series / check | Intent |
-|---|---|---|
-| `drift-heartbeat-absence.yaml` | `job=arcforge_tailscale_drift_heartbeat` | Gateway drift job silence |
-| `relay-heartbeat-absence.yaml` | `job=arcforge_tailscale_relay_heartbeat` | Independent relay liveness |
-| `receipt-stream-absence.yaml` | `job=arcforge_tailscale_apply_receipt` | Apply receipt stream silence |
-| `audit-poll-absence.yaml` | `job=arcforge_tailscale_audit_poll_heartbeat` | Ark pull path didn't run |
-| `stream-liveness-absence.yaml` | `job=arcforge_tailscale_stream_liveness` | Accident-guard: stream quiet too long |
-| `stream-vs-pull-gap.yaml` | alert from reconcile-stream-vs-pull | API had events stream missed |
+| File | Intent |
+|---|---|
+| `r1-absence-alerts.yaml` | Drift / relay / receipt / audit-poll / stream-liveness absence |
+| `r1-stream-vs-pull-alerts.yaml` | Pull−stream gap ALERT lines |

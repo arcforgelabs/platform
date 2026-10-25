@@ -1,0 +1,165 @@
+# Unprovisioned — Grafana file-provisioning format (apiVersion: 1).
+# https://grafana.com/docs/grafana/latest/alerting/set-up/provision-alerting-resources/file-provisioning/
+# Replace REPLACE_LOKI_UID before import. Do not apply from CI.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: arcforge-tailscale-r1-absence
+    folder: Arc Forge / Tailscale R1
+    interval: 1m
+    rules:
+      - uid: arcforge_r1_drift_hb_absent
+        title: Tailscale drift heartbeat absent
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: { from: 1800, to: 0 }
+            datasourceUid: REPLACE_LOKI_UID
+            model:
+              expr: 'count_over_time({job="arcforge_tailscale_drift_heartbeat"}[30m])'
+              refId: A
+              queryType: instant
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: lt, params: [1] }
+                  operator: { type: and }
+                  query: { params: [B] }
+                  reducer: { type: last, params: [] }
+                  type: query
+              refId: B
+        noDataState: Alerting
+        execErrState: Alerting
+        for: 30m
+        annotations:
+          summary: Drift job heartbeat missing (gateway timer may be down).
+        labels:
+          severity: warning
+          surface: tailscale-r1
+      - uid: arcforge_r1_relay_hb_absent
+        title: Tailscale relay heartbeat absent
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: { from: 1800, to: 0 }
+            datasourceUid: REPLACE_LOKI_UID
+            model:
+              expr: 'count_over_time({job="arcforge_tailscale_relay_heartbeat"}[30m])'
+              refId: A
+              queryType: instant
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: lt, params: [1] }
+                  operator: { type: and }
+                  query: { params: [B] }
+                  reducer: { type: last, params: [] }
+                  type: query
+              refId: B
+        noDataState: Alerting
+        execErrState: Alerting
+        for: 30m
+        annotations:
+          summary: Relay heartbeat missing — independent liveness line is down.
+        labels:
+          severity: critical
+          surface: tailscale-r1
+      - uid: arcforge_r1_receipt_absent
+        title: Tailscale apply receipt stream quiet
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: { from: 86400, to: 0 }
+            datasourceUid: REPLACE_LOKI_UID
+            model:
+              expr: 'count_over_time({job="arcforge_tailscale_apply_receipt"}[24h])'
+              refId: A
+              queryType: instant
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: lt, params: [1] }
+                  operator: { type: and }
+                  query: { params: [B] }
+                  reducer: { type: last, params: [] }
+                  type: query
+              refId: B
+        noDataState: OK
+        execErrState: Alerting
+        for: 24h
+        annotations:
+          summary: No apply receipts observed in 24h (informational if no applies).
+        labels:
+          severity: warning
+          surface: tailscale-r1
+      - uid: arcforge_r1_audit_poll_absent
+        title: Tailscale audit poll heartbeat absent
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: { from: 1800, to: 0 }
+            datasourceUid: REPLACE_LOKI_UID
+            model:
+              expr: 'count_over_time({job="arcforge_tailscale_audit_poll_heartbeat"}[30m])'
+              refId: A
+              queryType: instant
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: lt, params: [1] }
+                  operator: { type: and }
+                  query: { params: [B] }
+                  reducer: { type: last, params: [] }
+                  type: query
+              refId: B
+        noDataState: Alerting
+        execErrState: Alerting
+        for: 30m
+        annotations:
+          summary: Config-audit API poll heartbeat missing (Ark pull path).
+        labels:
+          severity: critical
+          surface: tailscale-r1
+      - uid: arcforge_r1_stream_liveness_absent
+        title: Tailscale stream liveness marker absent
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: { from: 7200, to: 0 }
+            datasourceUid: REPLACE_LOKI_UID
+            model:
+              expr: 'count_over_time({job="arcforge_tailscale_stream_liveness"}[2h])'
+              refId: A
+              queryType: instant
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: lt, params: [1] }
+                  operator: { type: and }
+                  query: { params: [B] }
+                  reducer: { type: last, params: [] }
+                  type: query
+              refId: B
+        noDataState: Alerting
+        execErrState: Alerting
+        for: 2h
+        annotations:
+          summary: Stream liveness accident-guard quiet (does not replace pull path).
+        labels:
+          severity: warning
+          surface: tailscale-r1

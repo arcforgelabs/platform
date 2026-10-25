@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# End-to-end Ark pull path on the relay (unprovisioned — unit/timer shipped as code).
+#
+# Every 5–15m (see systemd/r1-audit-poll.timer):
+#   1. Poll config audit API with relay-only creds (logs:configuration:read)
+#   2. Backfill from saved last-polled position (handles outages >15m)
+#   3. POST audit_poll_heartbeat to committed Loki host
+#   4. Reconcile vs local stream dump; POST stream_vs_pull ALERT lines on gaps
+#   5. Feed pulled events into scan-unmatched-audit
+#
+#   ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 run-audit-poll \
+#     --creds /etc/arcforge/secrets/tailscale/relay-audit-read.env \
+#     --token-file /etc/arcforge/secrets/grafana/loki-write.env \
+#     --stream-dump /var/lib/arcforge/r1/stream-events.json \
+#     --state-dir /var/lib/arcforge/r1
+#
+# Live Loki only when ARCFORGE_R1_HEARTBEAT_LIVE=1. Provision nothing from this PR.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CREDS=""
+TOKEN_FILE=""
+STREAM_DUMP=""
+STATE_DIR="${ARCFORGE_R1_STATE_DIR:-/var/lib/arcforge/r1}"
+ALLOW_LIST=""
+DRILL=0
+
+die() { echo "run-audit-poll: $*" >&2; exit 1; }
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --creds) CREDS="${2:-}"; shift 2 ;;
+    --token-file) TOKEN_FILE="${2:-}"; shift 2 ;;
+    --stream-dump) STREAM_DUMP="${2:-}"; shift 2 ;;
+    --state-dir) STATE_DIR="${2:-}"; shift 2 ;;
+    --allow-list) ALLOW_LIST="${2:-}"; shift 2 ;;
+    --drill) DRILL=1; shift ;;
+    *) die "unknown arg: $1" ;;
+  esac
+done
+
+[[ -f "$CREDS" ]] || die "need --creds"
+[[ -f "$TOKEN_FILE" ]] || die "need --token-file"
+[[ -n "$STREAM_DUMP" ]] || die "need --stream-dump (may be empty JSON {\"logs\":[]})"
+mkdir -p "$STATE_DIR"
+STATE="$STATE_DIR/last-polled.txt"
+PULL_OUT="$STATE_DIR/last-pull.json"
+HB_JSON="$STATE_DIR/poll-heartbeat.json"
+GAP_LINE="$STATE_DIR/stream-vs-pull-alert.jsonl"
+
+export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
+
+# Default start: last polled, or now-15m; always backfill from saved position.
+END="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+if [[ -f "$STATE" ]]; then
+  START="$(tr -d '[:space:]' <"$STATE")"
+else
+  START="$(date -u -d '15 minutes ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || \
+    python3 -c 'from datetime import datetime,timedelta,timezone; print((datetime.now(timezone.utc)-timedelta(minutes=15)).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
+fi
+[[ -n "$START" ]] || die "empty start"
+
+poll_args=(--creds "$CREDS" --out "$PULL_OUT" --start "$START" --end "$END" --heartbeat-json "$HB_JSON")
+[[ "$DRILL" == "1" ]] && poll_args+=(--drill)
+python3 "$HERE/poll-config-audit.py" "${poll_args[@]}"
+
+# Persist end as next start (inclusive API — overlapping one second is OK).
+printf '%s\n' "$END" >"$STATE"
+
+# Push poll heartbeat to Loki (dry-run unless LIVE=1)
+if [[ "${ARCFORGE_R1_HEARTBEAT_PUSH_OK:-}" == "1" ]]; then
+  LIVE="${ARCFORGE_R1_HEARTBEAT_LIVE:-0}"
+  python3 - "$TOKEN_FILE" "$HB_JSON" "$LIVE" <<'PY'
+import json, sys
+from loki_push import push_loki
+token_path, hb_path, live = sys.argv[1:4]
+hb = json.load(open(hb_path, encoding="utf-8"))
+push_loki(
+    prefix="run-audit-poll",
+    token_path=token_path,
+    stream_labels={"job": "arcforge_tailscale_audit_poll_heartbeat"},
+    line_obj=hb,
+    live=(live == "1"),
+)
+PY
+fi
+
+# Ensure stream dump exists
+[[ -f "$STREAM_DUMP" ]] || echo '{"logs":[]}' >"$STREAM_DUMP"
+
+set +e
+python3 "$HERE/reconcile-stream-vs-pull.py" --pull "$PULL_OUT" --stream "$STREAM_DUMP" \
+  --emit-alert-line >"$GAP_LINE"
+rec_ec=$?
+set -e
+if [[ "$rec_ec" -ne 0 && -s "$GAP_LINE" && "${ARCFORGE_R1_HEARTBEAT_PUSH_OK:-}" == "1" ]]; then
+  LIVE="${ARCFORGE_R1_HEARTBEAT_LIVE:-0}"
+  python3 - "$TOKEN_FILE" "$GAP_LINE" "$LIVE" <<'PY'
+import json, sys
+from loki_push import push_loki
+token_path, gap_path, live = sys.argv[1:4]
+line = json.loads(open(gap_path, encoding="utf-8").readline())
+push_loki(
+    prefix="run-audit-poll-gap",
+    token_path=token_path,
+    stream_labels={"job": "arcforge_tailscale_stream_vs_pull"},
+    line_obj=line,
+    live=(live == "1"),
+)
+PY
+fi
+
+# Feed pulled events into scanner
+scan_args=(--audit "$PULL_OUT")
+[[ -n "$ALLOW_LIST" ]] && scan_args+=(--allow-list "$ALLOW_LIST")
+set +e
+python3 "$HERE/scan-unmatched-audit.py" "${scan_args[@]}"
+scan_ec=$?
+set -e
+
+# Prefer reporting reconcile gaps; scanner alerts are separate.
+[[ "$rec_ec" -eq 0 && "$scan_ec" -eq 0 ]]
+echo "run-audit-poll: done start=$START end=$END" >&2

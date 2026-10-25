@@ -15,7 +15,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ "${ARCFORGE_R1_HEARTBEAT_PUSH_OK:-}" == "1" ]] || die "set ARCFORGE_R1_HEARTBEAT_PUSH_OK=1"
-[[ -f "$TOKEN_FILE" && -n "$ENDPOINT" ]] || die "need --token-file and --endpoint"
+[[ -f "$TOKEN_FILE" ]] || die "need --token-file"
 ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 LIVE="${ARCFORGE_R1_HEARTBEAT_LIVE:-0}"
 export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
@@ -23,9 +23,10 @@ python3 - "$TOKEN_FILE" "$ENDPOINT" "$LIVE" "$ts" <<'PY'
 import sys
 from loki_push import push_loki
 token_path, endpoint, live, ts = sys.argv[1:5]
+ep = endpoint.strip() or None
 push_loki(
     prefix="stream-liveness-heartbeat",
-    endpoint=endpoint,
+    endpoint=ep,
     token_path=token_path,
     stream_labels={"job": "arcforge_tailscale_stream_liveness"},
     line_obj={"schema": "arcforge.tailscale.stream_liveness/v1", "ts": ts, "role": "accident-guard"},

@@ -13,7 +13,7 @@ Design docs: [`docs/tailscale-r1-detection-relay.md`](../../docs/tailscale-r1-de
 | `alerts/*.yaml` | Absence / gap alert sketches — **unprovisioned** |
 | `test-r1-offline.sh` | Offline suite |
 
-**Loki pin:** `export ARCFORGE_R1_LOKI_HOST=logs-prod-us-central1.grafana.net`  
-**Premium:** Samuel’s tailnet is Premium - Self Serve (log streaming covered).
+**Loki pin:** committed `loki_config.LOKI_HOST` (`logs-prod-us-central1.grafana.net`).  
+**Premium fact (receipt 8 Oct 2026):** Samuel's tailnet plan is Premium - Self Serve.
 
 Live enable / provision: **NOT DONE**.
