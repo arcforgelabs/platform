@@ -6,7 +6,7 @@ Design docs: [`docs/tailscale-r1-detection-relay.md`](../../docs/tailscale-r1-de
 |---|---|
 | `match-receipt-to-audit.py` | One receipt ↔ one in-window policy update; ≤1h window; mandatory SSH sig |
 | `scan-unmatched-audit.py` | Default-deny; verified receipts; per-receipt skip+alert; traceback→exit 2; drill-only uid relax |
-| `test-relay-policy.py` | Deny every gateway→relay port incl. CIDR:port lists/ranges and unbracketed v6 |
+| `test-relay-policy.py` | Deny every gateway→relay port; ACL hostpart context-aware vs grant (no strip) |
 | `push-receipt-grafana` / `*-heartbeat` | Committed Loki host:port + exact `/loki/api/v1/push` |
 | `poll-config-audit.py` | Ark pull: `logs:configuration:read` |
 | `collect-stream-dump` | **Drill-only** helper — not the production dump producer |

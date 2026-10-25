@@ -82,16 +82,15 @@ if [[ -n "${ARCFORGE_R1_STREAM_RETENTION_DAYS+x}" ]]; then
 else
   RETENTION_DAYS="7"
 fi
-# Validate retention before any state change. 0/-1 can delete live dumps;
-# non-integers (e.g. 7d) used to crash after last-polled advanced.
-case "$RETENTION_DAYS" in
-  ''|*[!0-9]*)
-    die "ARCFORGE_R1_STREAM_RETENTION_DAYS must be an integer ≥ 2 (got ${RETENTION_DAYS:-<empty>})"
-    ;;
-esac
-if [[ "$RETENTION_DAYS" -lt 2 ]]; then
-  die "ARCFORGE_R1_STREAM_RETENTION_DAYS must be an integer ≥ 2 (got ${RETENTION_DAYS})"
+# Validate retention before any state change. Pure decimal digits only (reject
+# 7d, 10#, empty); force base-10 via 10#; require 2..365 inclusive.
+if [[ ! "$RETENTION_DAYS" =~ ^[0-9]+$ ]]; then
+  die "ARCFORGE_R1_STREAM_RETENTION_DAYS must be an integer 2..365 (got ${RETENTION_DAYS:-<empty>})"
 fi
+if (( 10#$RETENTION_DAYS < 2 || 10#$RETENTION_DAYS > 365 )); then
+  die "ARCFORGE_R1_STREAM_RETENTION_DAYS must be an integer 2..365 (got ${RETENTION_DAYS})"
+fi
+RETENTION_DAYS=$((10#$RETENTION_DAYS))
 # Offline suite runs as non-root; relax is drill-only (scanner refuses otherwise).
 if [[ "$DRILL" == "1" ]]; then
   export ARCFORGE_R1_DRILL=1
@@ -201,12 +200,14 @@ fi
 if [[ ! -f "$STREAM_DUMP" && ! -d "$STREAM_DUMP" ]]; then
   die "stream dump must be a file or directory: $STREAM_DUMP"
 fi
-if [[ -d "$STREAM_DUMP" && ! -r "$STREAM_DUMP" ]]; then
-  echo "run-audit-poll: ERROR stream dump directory unreadable" >&2
+# Directory must be readable *and* searchable (execute). Mode 600 on a dir
+# is -r for the owner but not -x → listdir crashes; alert instead.
+if [[ -d "$STREAM_DUMP" ]] && { [[ ! -r "$STREAM_DUMP" ]] || [[ ! -x "$STREAM_DUMP" ]]; }; then
+  echo "run-audit-poll: ERROR stream dump directory not readable/searchable" >&2
   write_alert_argv "arcforge.tailscale.stream_dump_missing/v1" "$STREAM_DUMP" "$DUMP_ALERT" \
-    "directory unreadable"
+    "directory not readable/searchable"
   push_json_lines "run-audit-poll-dump-missing" "arcforge_tailscale_stream_dump_missing" "$DUMP_ALERT" || true
-  die "stream dump directory unreadable"
+  die "stream dump directory not readable/searchable"
 fi
 
 # Compute window via argv (no interpolating state into Python source).

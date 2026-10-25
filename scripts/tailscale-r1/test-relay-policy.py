@@ -31,6 +31,7 @@ suite cases do not look like harness failures. Setup errors still say FAIL.
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import sys
 from pathlib import Path
@@ -113,35 +114,51 @@ def _is_port_spec(spec: str) -> bool:
     return True
 
 
+def _single_network(text: str):
+    """Parse exactly one address/CIDR — never comma-split a destination.
+
+    ``as_network`` splits on commas (port lists like ``:22,443`` would be
+    misread as two addresses). Use this for host normalisation only.
+    """
+    text = (text or "").strip()
+    if not text or "," in text:
+        return None
+    if text.startswith("[") and "]" in text:
+        text = text[1 : text.index("]")]
+    try:
+        if "/" in text:
+            return ipaddress.ip_network(text, strict=False)
+        return ipaddress.ip_network(ipaddress.ip_address(text))
+    except ValueError:
+        return None
+
+
 def _norm_addr_key(text: str) -> str | None:
-    """Canonical string for an address/CIDR (compressed IPv6 etc.), or None."""
-    got = as_network(text)
+    """Canonical string for a single address/CIDR (compressed IPv6 etc.)."""
+    got = _single_network(text)
     if got is None:
         return None
-    if isinstance(got, list):
-        if len(got) != 1 or isinstance(got[0], tuple):
-            return None
-        got = got[0]
-    if isinstance(got, tuple):
-        return repr(got)
     return str(got)
 
 
-def dst_hostpart(dst: str) -> str:
-    """Strip ``:port`` / ``:ports`` / ``:*`` from a destination, leaving host/CIDR.
+def dst_hostpart(dst: str, *, kind: str = "acl") -> str:
+    """Host/CIDR of a destination; behaviour depends on ACL vs grant.
 
-    Handles v4 CIDR port lists/ranges, unbracketed v6 CIDR with the same,
-    ``[v6]:port``, and host/alias forms.
+    **Grant** (and SSH): never strip — ports live in the grant ``ip`` field;
+    bare IPv6 (incl. digit hextets) must stay intact.
 
-    Never strip a trailing digit group from a bare IPv6 address: if the whole
-    string parses as an address/CIDR, return it unchanged. Only strip a port
-    suffix when the left side is a valid address/CIDR or a colon-free hostname.
+    **ACL**: destinations always carry a port. Prefer ``[v6]:port``; otherwise
+    split on the last colon when the right side is a port spec and the left
+    side is a single address/CIDR or a colon-free hostname. Never treat the
+    whole ACL destination as one ``as_network`` value (comma lists / hextet
+    ports).
     """
     raw = dst.strip()
+    if kind != "acl":
+        return raw
     if raw.startswith("ipset:"):
         return raw
     if raw.startswith("[") and "]" in raw:
-        # [v6addr]:ports → host inside brackets
         return raw[1 : raw.index("]")]
     if raw.startswith("tag:") or raw.startswith("autogroup:"):
         if raw.count(":") >= 2:
@@ -149,30 +166,23 @@ def dst_hostpart(dst: str) -> str:
             if _is_port_spec(right):
                 return left
         return raw
-    # Whole string is already an address/CIDR (incl. bare IPv6 ending in digits).
-    if as_network(raw) is not None:
-        return raw
-    if raw.endswith(":*"):
-        candidate = raw[:-2]
-        if as_network(candidate) is not None:
-            return candidate
-        if candidate and ":" not in candidate and " " not in candidate:
-            return candidate
-        return raw
     if ":" not in raw:
         return raw
     left, right = raw.rsplit(":", 1)
     if not _is_port_spec(right):
         return raw
-    # Strip only when left is address/CIDR, or a colon-free hostname/alias.
-    if as_network(left) is not None:
+    # Left must be a real host/CIDR (single, no comma-split) or hostname.
+    if _single_network(left) is not None:
         return left
     if left and ":" not in left and " " not in left:
         return left
+    # e.g. bare IPv6 whose last hextet is digits — not an ACL port form.
     return raw
 
 
-def dst_hits_relay(dst: str, names: set[str], nets: list, policy: dict) -> bool:
+def dst_hits_relay(
+    dst: str, names: set[str], nets: list, policy: dict, *, kind: str = "acl"
+) -> bool:
     raw = dst.strip()
     if raw in {"*", "*:*", "autogroup:tagged"} or raw.startswith("*:"):
         return True
@@ -189,8 +199,8 @@ def dst_hits_relay(dst: str, names: set[str], nets: list, policy: dict) -> bool:
             if addr_in_nets(mn, nets):
                 return True
         return False
-    hostpart = dst_hostpart(raw)
-    # Normalise addresses before name/set compares (compressed vs expanded v6).
+    hostpart = dst_hostpart(raw, kind=kind)
+    # Normalise single addresses before name/set compares (compressed vs expanded).
     host_key = _norm_addr_key(hostpart)
     name_keys = {_norm_addr_key(n) for n in names}
     name_keys.discard(None)
@@ -320,7 +330,10 @@ def any_port_reach(policy: dict, src_set: set[str], names: set[str], nets: list)
             continue
         if not any(src_matches(str(s), src_set, policy) for s in (g.get("src") or [])):
             continue
-        if not any(dst_hits_relay(str(d), names, nets, policy) for d in (g.get("dst") or [])):
+        if not any(
+            dst_hits_relay(str(d), names, nets, policy, kind="grant")
+            for d in (g.get("dst") or [])
+        ):
             continue
         hits.append(f"grant src→dst ip={g.get('ip') or ['*']}")
     for a in policy.get("acls") or []:
@@ -330,7 +343,10 @@ def any_port_reach(policy: dict, src_set: set[str], names: set[str], nets: list)
             continue
         if not any(src_matches(str(s), src_set, policy) for s in (a.get("src") or [])):
             continue
-        if not any(dst_hits_relay(str(d), names, nets, policy) for d in (a.get("dst") or [])):
+        if not any(
+            dst_hits_relay(str(d), names, nets, policy, kind="acl")
+            for d in (a.get("dst") or [])
+        ):
             continue
         hits.append(f"acl dst={a.get('dst')}")
     for s in policy.get("ssh") or []:
@@ -338,7 +354,10 @@ def any_port_reach(policy: dict, src_set: set[str], names: set[str], nets: list)
             continue
         if not any(src_matches(str(x), src_set, policy) for x in (s.get("src") or [])):
             continue
-        if not any(dst_hits_relay(str(d), names, nets, policy) for d in (s.get("dst") or [])):
+        if not any(
+            dst_hits_relay(str(d), names, nets, policy, kind="grant")
+            for d in (s.get("dst") or [])
+        ):
             continue
         hits.append(f"ssh dst={s.get('dst')}")
     return hits
@@ -381,7 +400,10 @@ def vector_port_hits(policy: dict, src_set: set[str], names: set[str], nets: lis
             continue
         if not any(src_matches(str(s), src_set, policy) for s in (g.get("src") or [])):
             continue
-        if not any(dst_hits_relay(str(d), names, nets, policy) for d in (g.get("dst") or [])):
+        if not any(
+            dst_hits_relay(str(d), names, nets, policy, kind="grant")
+            for d in (g.get("dst") or [])
+        ):
             continue
         for ip in g.get("ip") or []:
             hit |= ports_of(str(ip)) & VECTOR_PORTS
@@ -401,7 +423,7 @@ def has_logstream_grant(policy: dict, names: set[str], nets: list) -> bool:
                 host = ds[1 : ds.index("]")]
                 if addr_in_nets(host, nets) or host in names:
                     return True
-            if dst_hits_relay(ds, names, nets, policy):
+            if dst_hits_relay(ds, names, nets, policy, kind="grant"):
                 return True
     return False
 

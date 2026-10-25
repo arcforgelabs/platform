@@ -1637,9 +1637,9 @@ grep -q 'post-apply-drift-check' "$HERE/../../.github/workflows/r1-offline.yml" 
   || fail "CI shellcheck list missing post-apply-drift-check"
 ok "CI shellcheck pin/checksum + post-apply-drift-check"
 
-# --- Rig round 13 ---
+# --- Rig round 13 (bare IPv6 grant dst — never strip) ---
 
-# Bare IPv6 whose last group is all digits must deny (not false port-strip)
+# Bare IPv6 whose last group is all digits must deny as grant dst (no strip)
 for addr in \
   'fd7a:115c:a1e0::0050' \
   'fd7a:115c:a1e0:0:0:0:0:50' \
@@ -1653,20 +1653,51 @@ p["hosts"] = {
     "prod-arc-ts-audit-relay": "100.64.0.50",
     "prod-arc-ts-audit-relay-v6": addr,
 }
-p["acls"] = [{"action": "accept", "src": ["tag:gateway"], "dst": [addr]}]
-p["grants"] = []
+# Grants never strip — ports live in ip[]; bare v6 stays intact.
+p["grants"] = [{"src": ["tag:gateway"], "dst": [addr], "ip": ["*"]}]
+p["acls"] = []
 json.dump(p, open(sys.argv[2], "w"))
 PY
   set +e
   out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-bare-v6.json" 2>&1)
   ec=$?
   set -e
-  [[ "$ec" -ne 0 ]] || fail "bare IPv6 dst $addr covering relay must deny"
+  [[ "$ec" -ne 0 ]] || fail "bare IPv6 grant dst $addr covering relay must deny"
   echo "$out" | grep -q 'denied:' || fail "want denied for bare IPv6 $addr"
 done
 ok "bare IPv6 last-digit-group destinations denied (no false port strip)"
 
-# Generated: every spelling of relay v4/v6 + CIDR, with/without each port form
+# --- Rig round 14 ---
+
+# Unbracketed IPv6+port ACL forms that are themselves valid IPv6 must deny
+for dst in \
+  'FD7A:115C:A1E0::50:22' \
+  'fd7a:115c:a1e0::0050:443' \
+  'fd7a:115c:a1e0:0::50:22,443'
+do
+  python3 - "$tmp/policy.json" "$tmp/pol-v6-port-acl.json" "$dst" <<'PY'
+import json, sys, copy
+p = copy.deepcopy(json.load(open(sys.argv[1])))
+dst = sys.argv[3]
+p["hosts"] = {
+    "prod-arc-ts-audit-relay": "100.64.0.50",
+    "prod-arc-ts-audit-relay-v6": "fd7a:115c:a1e0::50",
+}
+p["acls"] = [{"action": "accept", "src": ["tag:gateway"], "dst": [dst]}]
+p["grants"] = []
+json.dump(p, open(sys.argv[2], "w"))
+PY
+  set +e
+  out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-v6-port-acl.json" 2>&1)
+  ec=$?
+  set -e
+  [[ "$ec" -ne 0 ]] || fail "unbracketed IPv6+port ACL dst $dst must deny"
+  echo "$out" | grep -q 'denied:' || fail "want denied for ACL dst $dst"
+done
+ok "unbracketed IPv6+port ACL destinations denied (context-aware hostpart)"
+
+# Generated: every spelling of relay v4/v6 + CIDR × ACL port forms (incl.
+# unbracketed IPv6+port — ACL destinations always carry a port).
 python3 - "$HERE/test-relay-policy.py" "$tmp/policy.json" <<'PY'
 import copy, ipaddress, json, subprocess, sys
 from pathlib import Path
@@ -1685,14 +1716,21 @@ hosts_spellings = [
     str(ipaddress.ip_address(v6)),
     "fd7a:115c:a1e0:0:0:0:0:32",
     "FD7A:115C:A1E0::32",
+    "fd7a:115c:a1e0::0050",
+    "FD7A:115C:A1E0::50",
+    "fd7a:115c:a1e0:0::50",
     f"{v6}/128",
     "fd7a:115c:a1e0::/48",
 ]
-port_forms = ["", ":443", ":22,443", ":1-65535", ":*"]
-# Bracketed v6 port forms (Tailscale)
+# ACL destinations always carry a port — include unbracketed v6+port forms.
+port_forms = [":443", ":22", ":22,443", ":1-65535", ":*"]
 v6_bracket_ports = [f"[{v6}]:443", f"[{v6}]:22,443", f"[{v6}]:*", f"[{v6}]:1-65535"]
+# Grant path: bare addresses (no port strip)
+grant_bare = [
+    v4, v6, "fd7a:115c:a1e0::0050", "fd7a:115c:a1e0:0:0:0:0:50", "::1234",
+]
 
-def deny_fixture(dst: str, relay_v6: str = v6) -> Path:
+def deny_acl(dst: str, relay_v6: str = v6) -> Path:
     p = copy.deepcopy(pol)
     p["hosts"] = {
         "prod-arc-ts-audit-relay": v4,
@@ -1704,44 +1742,50 @@ def deny_fixture(dst: str, relay_v6: str = v6) -> Path:
     out.write_text(json.dumps(p), encoding="utf-8")
     return out
 
-n = 0
-for host in hosts_spellings:
-    for pf in port_forms:
-        if pf and "/" not in host and ":" in host and not host.startswith("["):
-            # Unbracketed v6 + :port is ambiguous (hextet vs port); skip.
-            # Bracketed forms covered below.
-            if host.count(":") >= 2:
-                continue
-        dst = f"{host}{pf}"
-        fix = deny_fixture(dst)
-        r = subprocess.run(
-            [sys.executable, tool, "--fixture", str(fix)],
-            capture_output=True, text=True,
-        )
-        if r.returncode == 0:
-            raise SystemExit(f"expected deny for dst={dst!r}: {r.stderr}")
-        if "denied:" not in (r.stderr or ""):
-            raise SystemExit(f"want denied: for dst={dst!r}: {r.stderr}")
-        n += 1
-for dst in v6_bracket_ports:
-    fix = deny_fixture(dst)
+def deny_grant(dst: str, relay_v6: str = v6) -> Path:
+    p = copy.deepcopy(pol)
+    p["hosts"] = {
+        "prod-arc-ts-audit-relay": v4,
+        "prod-arc-ts-audit-relay-v6": relay_v6,
+    }
+    p["grants"] = [{"src": ["tag:gateway"], "dst": [dst], "ip": ["*"]}]
+    p["acls"] = []
+    out = Path(base).with_name("pol-gen-grant.json")
+    out.write_text(json.dumps(p), encoding="utf-8")
+    return out
+
+def must_deny(fix: Path, label: str) -> None:
     r = subprocess.run(
         [sys.executable, tool, "--fixture", str(fix)],
         capture_output=True, text=True,
     )
     if r.returncode == 0:
-        raise SystemExit(f"expected deny for dst={dst!r}: {r.stderr}")
+        raise SystemExit(f"expected deny for {label}: {r.stderr}")
     if "denied:" not in (r.stderr or ""):
-        raise SystemExit(f"want denied: for dst={dst!r}: {r.stderr}")
+        raise SystemExit(f"want denied: for {label}: {r.stderr}")
+
+n = 0
+for host in hosts_spellings:
+    for pf in port_forms:
+        dst = f"{host}{pf}"
+        # Covering CIDR host uses a relay inside the CIDR for identity.
+        relay_v6 = v6
+        if "0050" in host or host.upper().endswith("::50") or host.endswith(":50"):
+            relay_v6 = "fd7a:115c:a1e0::50"
+        must_deny(deny_acl(dst, relay_v6=relay_v6), f"acl dst={dst!r}")
+        n += 1
+for dst in v6_bracket_ports:
+    must_deny(deny_acl(dst), f"acl dst={dst!r}")
     n += 1
-# Also: relay identity spelled as expanded v6 host, dst uses compressed form
-fix = deny_fixture("fd7a:115c:a1e0::32", relay_v6="fd7a:115c:a1e0:0:0:0:0:32")
-r = subprocess.run(
-    [sys.executable, tool, "--fixture", str(fix)],
-    capture_output=True, text=True,
+for dst in grant_bare:
+    rv6 = dst if ":" in dst else v6
+    must_deny(deny_grant(dst, relay_v6=rv6), f"grant dst={dst!r}")
+    n += 1
+# Expanded host identity, compressed ACL dst+port
+must_deny(
+    deny_acl("fd7a:115c:a1e0::32:443", relay_v6="fd7a:115c:a1e0:0:0:0:0:32"),
+    "norm acl compressed+port",
 )
-if r.returncode == 0 or "denied:" not in (r.stderr or ""):
-    raise SystemExit(f"norm compare failed: {r.stderr}")
 n += 1
 print(f"generated {n} deny cases ok")
 PY
@@ -1768,10 +1812,10 @@ grep -qi 'stream dump missing' "$tmp/quiet.err" \
   || fail "quiet empty stream should advance after gap push: $(cat "$tmp/quiet.err")"
 ok "quiet day = empty stream (not dump_missing)"
 
-# Retention validated ≥2 before any state change
+# Retention: pure decimal 2..365 before any state change (reject 10#, 366, …)
 mkdir -p "$tmp/ret-dir" "$tmp/r1state-ret"
 echo '{}' >"$tmp/ret-dir/2099-01-01.json"
-for bad in 0 -1 7d ''; do
+for bad in 0 -1 7d '' 10#8 366 9999; do
   rm -f "$tmp/r1state-ret/last-polled.txt"
   set +e
   ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 ARCFORGE_R1_STREAM_RETENTION_DAYS="$bad" \
@@ -1787,7 +1831,26 @@ for bad in 0 -1 7d ''; do
   grep -qi 'RETENTION' "$tmp/ret.err" \
     || fail "want retention error for '$bad': $(cat "$tmp/ret.err")"
 done
-ok "retention must be integer ≥2 before state change"
+ok "retention must be integer 2..365 before state change"
+
+# Dump dir mode 600 (readable, not searchable) → dump_missing alert, not crash
+mkdir -p "$tmp/r1state-mode600"
+mkdir -m 600 "$tmp/mode600-dir"
+rm -f "$tmp/r1state-mode600/last-polled.txt"
+set +e
+ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 ARCFORGE_R1_POLL_LAG_SECS=0 ARCFORGE_R1_POLL_OVERLAP_SECS=0 \
+  "$HERE/run-audit-poll" --creds "$tmp/audit-creds.env" --token-file "$tmp/tok.env" \
+  --stream-dump "$tmp/mode600-dir" --state-dir "$tmp/r1state-mode600" --drill \
+  2>"$tmp/mode600.err"
+ec=$?
+set -e
+chmod 755 "$tmp/mode600-dir" 2>/dev/null || true
+[[ "$ec" -ne 0 ]] || fail "mode-600 dump dir must fail closed"
+[[ ! -f "$tmp/r1state-mode600/last-polled.txt" ]] \
+  || fail "state must not advance on unsearchable dump dir"
+[[ -s "$tmp/r1state-mode600/stream-dump-missing-alert.jsonl" ]] \
+  || fail "dump_missing alert must fire for mode-600 dir: $(cat "$tmp/mode600.err")"
+ok "unsearchable dump dir (mode 600) alerts dump_missing"
 
 # Whitespace-only / non-JSON reconcile stdout → reconcile_failed
 mkdir -p "$tmp/r1state-ws"
