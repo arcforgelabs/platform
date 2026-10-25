@@ -61,3 +61,23 @@ acl dsts → canonical JSON diff only. Non-object grants → exit 3.
 a red or empty plan against main-only stacks is expected; not a merge signal.
 
 Reviews of this PR are **Rig** reviews (not Samuel), unless Samuel writes them.
+
+## Tailworm check (arcforgelabs/security#11, P1)
+
+Two read-only scripts. Neither needs root or a credential, and neither writes
+anything.
+
+| Script | Role |
+|---|---|
+| `tailworm_host_check.py` | Asks the local tailscaled: version, `RunSSH`, Serve and Funnel, tailnet lock, and which visible peers advertise a Tailscale SSH host key. Host keys are counted, never printed. Exit 0 clean, 1 finding, 2 no tailscaled. |
+| `tailworm_policy_check.py` | Lists every `ssh` rule, Funnel `nodeAttrs` entry and app connector in one policy file. Exit 0 none, 1 found, 2 usage, 3 parse error. |
+| `test-tailworm-check.sh` | Offline tests with a fake `tailscale` CLI. |
+
+Run the host check on prod-forge-gateway from a workstation checkout:
+
+    ssh prod-forge-gateway python3 -I - < scripts/tailscale/tailworm_host_check.py
+
+The peer list covers only the peers that the gateway can see under the policy.
+For the policy itself, run `export-live` and then
+`tailworm_policy_check.py --policy <out>/policy.live.json` on the gateway.
+That needs the read client and the expected-hostname file above.
