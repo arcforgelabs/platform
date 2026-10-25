@@ -46,6 +46,14 @@ resource "github_actions_secret" "r2_secret_access_key" {
   value       = sha256(cloudflare_account_token.upload.value)
 }
 
+# The S3 endpoint holds the account id; the docs repo is public, so it is a
+# secret there rather than a line in its workflow.
+resource "github_actions_secret" "r2_endpoint" {
+  repository  = var.docs_repository
+  secret_name = "DOCS_R2_ENDPOINT"
+  value       = "https://${var.account_id}.r2.cloudflarestorage.com"
+}
+
 resource "cloudflare_workers_script" "router" {
   account_id         = var.account_id
   script_name        = "arcforge-docs-router"

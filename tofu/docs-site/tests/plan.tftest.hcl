@@ -50,7 +50,7 @@ run "bucket_worker_and_upload_key" {
   }
 
   assert {
-    condition     = github_actions_secret.r2_access_key_id.repository == "docs" && github_actions_secret.r2_secret_access_key.repository == "docs"
+    condition     = alltrue([for r in [github_actions_secret.r2_access_key_id, github_actions_secret.r2_secret_access_key, github_actions_secret.r2_endpoint] : r.repository == "docs"])
     error_message = "The upload key goes to arcforgelabs/docs only."
   }
 

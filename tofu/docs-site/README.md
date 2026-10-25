@@ -17,7 +17,7 @@ push to arcforgelabs/docs main
 |---|---|
 | `cloudflare_r2_bucket.site` | `arcforge-docs`, Oceania. Build output only; any docs push fills it again. |
 | `cloudflare_account_token.upload` | R2 object write on that bucket only. No IP condition: GitHub's hosted runners have no fixed address. |
-| `github_actions_secret.*` | `DOCS_R2_ACCESS_KEY_ID` and `DOCS_R2_SECRET_ACCESS_KEY` in arcforgelabs/docs, from that token. |
+| `github_actions_secret.*` | `DOCS_R2_ACCESS_KEY_ID` and `DOCS_R2_SECRET_ACCESS_KEY` from that token, and `DOCS_R2_ENDPOINT` (it holds the account id; the repo is public), in arcforgelabs/docs. |
 | `cloudflare_workers_script.router` | `worker/router.mjs`, with the bucket bound read side as `DOCS_BUCKET`. GET and HEAD only. |
 | `cloudflare_workers_custom_domain.docs` | `docs.arcforge.au`, only when `serve_hostname = true`. |
 
@@ -56,7 +56,7 @@ First apply, by Deploy record, from the gateway:
    `platform_apply_stacks` (`ansible/roles/gateway-runner/defaults/main.yml`),
    and `tofu/docs-site` to `PLAN_STACKS_MAIN` and `APPLY_STACKS` in
    `.github/workflows/plan.yml`. Run the role. From then on a merge applies it.
-4. `platform-tofu apply tofu/docs-site`. Read the plan: a bucket, a token, two
+4. `platform-tofu apply tofu/docs-site`. Read the plan: a bucket, a token, three
    secrets and a Worker; no custom domain.
 5. Run arcforgelabs/docs's R2 Pages workflow. Check
    `https://arcforge-docs-router.<account subdomain>.workers.dev/` serves the
