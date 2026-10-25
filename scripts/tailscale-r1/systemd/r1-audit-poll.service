@@ -10,11 +10,20 @@ User=arcforge-r1
 Group=arcforge-r1
 Environment=ARCFORGE_R1_HEARTBEAT_PUSH_OK=1
 # Set ARCFORGE_R1_HEARTBEAT_LIVE=1 only after Grafana token is in place.
+# Produce/refresh stream dump before poll (Vector journal → JSON dump).
+# If Vector writes stream-events.json directly, this still refreshes from journal.
+ExecStartPre=/usr/local/lib/arcforge/tailscale-r1/collect-stream-dump \
+  --out /var/lib/arcforge/r1/stream-events.json \
+  --from-vector-journal /var/log/vector/tailscale-audit.jsonl
+# Receipts land here from the workstation apply path (scp/sync) — not a fixed
+# single --verified-receipt in the unit. Without receipts, every legitimate
+# ACL apply alerts on the pull path (by design until receipts are synced).
 ExecStart=/usr/local/lib/arcforge/tailscale-r1/run-audit-poll \
   --creds /etc/arcforge/secrets/tailscale/relay-audit-read.env \
   --token-file /etc/arcforge/secrets/grafana/loki-write.env \
   --stream-dump /var/lib/arcforge/r1/stream-events.json \
-  --state-dir /var/lib/arcforge/r1
+  --state-dir /var/lib/arcforge/r1 \
+  --receipts-dir /var/lib/arcforge/r1/receipts
 Nice=10
 
 [Install]

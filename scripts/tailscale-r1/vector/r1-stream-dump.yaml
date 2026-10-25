@@ -1,0 +1,29 @@
+# Unprovisioned — example Vector transform+sink that produces the stream dump
+# run-audit-poll reconciles against. Install on prod-arc-ts-audit-relay only
+# after Samuel agrees. Missing dump ≠ empty set.
+#
+# Tailscale Splunk/HEC (or equivalent) → Vector source → this sink.
+# systemd: r1-audit-poll.service ExecStartPre runs collect-stream-dump
+# from the Vector journal when the sink below is not used as the sole writer.
+
+sources:
+  r1_audit_journal:
+    type: file
+    include:
+      - /var/log/vector/tailscale-audit.jsonl
+    read_from: beginning
+
+transforms:
+  r1_audit_parse:
+    type: remap
+    inputs: [r1_audit_journal]
+    source: |
+      . = parse_json!(.message)
+
+sinks:
+  r1_stream_dump:
+    type: file
+    inputs: [r1_audit_parse]
+    path: /var/lib/arcforge/r1/stream-events.jsonl
+    encoding:
+      codec: json

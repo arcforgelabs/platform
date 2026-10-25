@@ -96,11 +96,15 @@ groups:
         # Absence must alert: with noDataState OK this rule can never fire on
         # a quiet stream. Alerting + count_over_time < 1 covers both no-data
         # and explicit zero-count windows.
+        #
+        # Intended cadence: 24h lookback + for: 24h ≈ ~48h from last receipt
+        # to page on a quiet tailnet (intentional — avoid paging every idle
+        # day; still pages if the receipt pipeline is dead for ~2 days).
         noDataState: Alerting
         execErrState: Alerting
         for: 24h
         annotations:
-          summary: No apply receipts observed in 24h (absence must page — quiet is not OK).
+          summary: No apply receipts in 24h lookback sustained for 24h (~48h quiet → page).
         labels:
           severity: warning
           surface: tailscale-r1

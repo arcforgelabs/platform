@@ -118,7 +118,11 @@ def main() -> None:
                     )
                 )
         raise SystemExit(1)
-    print(f"reconcile-stream-vs-pull: OK {len(pull)} pull events present in stream")
+    # OK stays on stderr so --emit-alert-line stdout is JSONL-only.
+    print(
+        f"reconcile-stream-vs-pull: OK {len(pull)} pull events present in stream",
+        file=sys.stderr,
+    )
     raise SystemExit(0)
 
 

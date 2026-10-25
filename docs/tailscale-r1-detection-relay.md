@@ -18,6 +18,15 @@ Relay tag: **`tag:ts-audit-relay`**
 **Loki host** in `scripts/tailscale-r1/loki_config.py` is the intended Grafana
 Cloud endpoint (**unverified until checked live**).
 
+**Pull path E2E (unprovisioned):** Vector example
+`scripts/tailscale-r1/vector/r1-stream-dump.yaml` plus
+`systemd/r1-audit-poll.service` `ExecStartPre=collect-stream-dump`. Apply
+receipts reach the relay via `--receipts-dir` (synced `*.receipt.json` +
+`.sig` + `.policy.json`); a fixed single receipt in the timer is refused.
+**Without receipts on the relay, every legitimate ACL apply alerts on the
+pull path.** `receipt_absent` uses 24h lookback + `for: 24h` (≈ ~48h quiet
+before page — intentional).
+
 **Plan fact (from receipt 8 Oct 2026):** Samuel's tailnet plan is
 **Premium - Self Serve**, which covers log streaming
 ([Tailscale pricing / log streaming](https://tailscale.com/docs/features/logging/log-streaming)).

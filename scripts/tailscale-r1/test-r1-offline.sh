@@ -724,8 +724,221 @@ ok "run-audit-poll advances position after pushes (scan may still alert)"
 grep -qi 'unverified until checked live' \
   "$HERE/../../docs/tailscale-r1-detection-relay.md" || fail "docs missing unverified-until-live Loki"
 grep -qi 'unverified until checked live' "$HERE/README.md" || fail "README missing unverified-until-live"
-grep -qv 'ARCFORGE_R1_LOKI_HOST' "$HERE/README.md" || fail "README still mentions stale ARCFORGE_R1_LOKI_HOST"
-ok "Loki docs: unverified until live; no stale env-var in README"
+! grep -q 'ARCFORGE_R1_LOKI_HOST' "$HERE/README.md" || fail "README still mentions stale ARCFORGE_R1_LOKI_HOST"
+grep -qi 'Without receipts' "$HERE/README.md" || fail "README missing receipts-dir / every-apply-alerts note"
+grep -qi '48h\|~48h' "$HERE/README.md" || fail "README missing receipt_absent cadence"
+[[ -f "$HERE/vector/r1-stream-dump.yaml" ]] || fail "missing vector stream dump example"
+grep -q 'ExecStartPre=.*collect-stream-dump' "$HERE/systemd/r1-audit-poll.service" \
+  || fail "systemd missing ExecStartPre collect-stream-dump"
+grep -q -- '--receipts-dir' "$HERE/systemd/r1-audit-poll.service" \
+  || fail "systemd missing --receipts-dir"
+ok "Loki docs + E2E dump/receipts wiring"
+
+# Adversarial: ipset add/remove + range as dst + ipset:name:port
+python3 - "$tmp/policy.json" "$tmp/pol-ipset-ops.json" <<'PY'
+import json,sys,copy
+p=copy.deepcopy(json.load(open(sys.argv[1])))
+p["hosts"]["prod-forge-gateway-1"]="100.70.1.5"
+p["ipsets"]={
+  "ipset:gw-cover": ["add 100.70.0.0/16", "remove 100.70.9.9"],
+  "ipset:relay-ports": ["add 100.64.0.50", "add host:relay-alias"],
+}
+p["grants"].append({"src":["ipset:gw-cover"],"dst":["ipset:relay-ports:8088"],"ip":["tcp:8088"]})
+json.dump(p, open(sys.argv[2],"w"))
+PY
+set +e
+out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-ipset-ops.json" 2>&1)
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "ipset add covering gateway → ipset:name:port should deny"
+echo "$out" | grep -q 'denied:' || fail "want denied for ipset ops"
+ok "adversarial ipset add/remove + ipset:name:port dst"
+
+python3 - "$tmp/policy.json" "$tmp/pol-range-dst.json" <<'PY'
+import json,sys,copy
+p=copy.deepcopy(json.load(open(sys.argv[1])))
+p["grants"].append({"src":["tag:gateway"],"dst":["100.64.0.40-100.64.0.60"],"ip":["tcp:22"]})
+json.dump(p, open(sys.argv[2],"w"))
+PY
+set +e
+out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-range-dst.json" 2>&1)
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "IP range dst covering relay should deny"
+ok "adversarial IP range as grant destination"
+
+# Same-IP alias change + relay ipset content change never silenced by receipt
+python3 - "$tmp/policy.json" "$tmp/audit-sameip.json" <<'PY'
+import json,sys,copy
+pol=json.load(open(sys.argv[1]))
+pol2=copy.deepcopy(pol)
+pol2["hosts"]["evil-same-ip"]="100.64.0.50"
+json.dump({"logs":[{
+  "action":"UPDATE","eventTime":"2026-10-25T10:30:00Z","type":"CONFIG",
+  "eventGroupID":"g-same","target":{"type":"TAILNET","name":"example.com","property":"ACL"},
+  "old": pol, "new": pol2,
+}]}, open(sys.argv[2],"w"))
+json.dump(pol2, open(sys.argv[2]+".pol","w"))
+PY
+POLICY_SAME="$(python3 -c "
+import json,hashlib,sys
+sys.path.insert(0,'$TS')
+from hujson_util import canonical
+print(hashlib.sha256(canonical(json.load(open('$tmp/audit-sameip.json.pol'))).encode()).hexdigest())
+")"
+cat >"$tmp/receipt-same.json" <<EOF
+{
+  "schema": "arcforge.tailscale.apply_receipt/v1",
+  "plan_sha256": "same",
+  "policy_sha256": "${POLICY_SAME}",
+  "commit": "samebeef",
+  "target": "tofu/tailscale",
+  "token_minted_at": "2026-10-25T10:00:00Z",
+  "token_expires_at": "2026-10-25T11:00:00Z",
+  "operator": "samuel@arcforge.au"
+}
+EOF
+sign_receipt "$tmp/receipt-same.json" "$tmp/msg-same.txt"
+set +e
+"$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-sameip.json" \
+  --verified-receipt "$tmp/receipt-same.json" \
+  --signature "$tmp/msg-same.txt.sig" \
+  --allowed-signers "$tmp/allowed_signers" \
+  --policy-at-commit "$tmp/audit-sameip.json.pol" 2>"$tmp/same.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "same-IP alias change must alert despite receipt"
+grep -qi 'never allow-listed\|relay-identity\|logstream' "$tmp/same.err" || fail "same-ip note missing"
+ok "same-IP relay alias change alerts despite receipt"
+
+python3 - "$tmp/policy.json" "$tmp/audit-ipset-relay.json" <<'PY'
+import json,sys,copy
+pol=json.load(open(sys.argv[1]))
+pol2=copy.deepcopy(pol)
+pol2["ipsets"]={"ipset:relay-bag":["add host:prod-arc-ts-audit-relay","add 100.64.0.99"]}
+json.dump({"logs":[{
+  "action":"UPDATE","eventTime":"2026-10-25T10:31:00Z","type":"CONFIG",
+  "eventGroupID":"g-ipset","target":{"type":"TAILNET","name":"example.com","property":"ACL"},
+  "old": pol, "new": pol2,
+}]}, open(sys.argv[2],"w"))
+json.dump(pol2, open(sys.argv[2]+".pol","w"))
+PY
+POLICY_IS="$(python3 -c "
+import json,hashlib,sys
+sys.path.insert(0,'$TS')
+from hujson_util import canonical
+print(hashlib.sha256(canonical(json.load(open('$tmp/audit-ipset-relay.json.pol'))).encode()).hexdigest())
+")"
+cat >"$tmp/receipt-is.json" <<EOF
+{
+  "schema": "arcforge.tailscale.apply_receipt/v1",
+  "plan_sha256": "is",
+  "policy_sha256": "${POLICY_IS}",
+  "commit": "isbeef",
+  "target": "tofu/tailscale",
+  "token_minted_at": "2026-10-25T10:00:00Z",
+  "token_expires_at": "2026-10-25T11:00:00Z",
+  "operator": "samuel@arcforge.au"
+}
+EOF
+sign_receipt "$tmp/receipt-is.json" "$tmp/msg-is.txt"
+set +e
+"$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-ipset-relay.json" \
+  --verified-receipt "$tmp/receipt-is.json" \
+  --signature "$tmp/msg-is.txt.sig" \
+  --allowed-signers "$tmp/allowed_signers" \
+  --policy-at-commit "$tmp/audit-ipset-relay.json.pol" 2>"$tmp/is.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "relay ipset content change must alert despite receipt"
+ok "relay-ipset content change alerts despite receipt"
+
+# Loki rejects query/fragment/;params/trailing slash
+python3 - <<'PY'
+from loki_config import LOKI_HOST, LOKI_PORT, LOKI_PUSH_PATH
+from loki_push import check_loki_endpoint
+base = f"https://{LOKI_HOST}:{LOKI_PORT}{LOKI_PUSH_PATH}"
+for bad in (
+    base + "?x=1",
+    base + "#frag",
+    base + "/",
+    f"https://{LOKI_HOST}:{LOKI_PORT}/loki/api/v1/push;foo",
+):
+    try:
+        check_loki_endpoint(bad, prefix="t")
+    except SystemExit:
+        continue
+    raise SystemExit(f"should refuse {bad}")
+print("url nits ok")
+PY
+ok "Loki URL rejects query/fragment/;params/trailing slash"
+
+# Failed push does not advance state; scan lines are pushed when OK
+mkdir -p "$tmp/r1state2"
+cp "$tmp/pull.json" "$tmp/stream-dump2.json"
+rm -f "$tmp/r1state2/last-polled.txt"
+set +e
+ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 ARCFORGE_R1_FORCE_PUSH_FAIL=1 \
+  ARCFORGE_R1_POLL_LAG_SECS=0 ARCFORGE_R1_POLL_OVERLAP_SECS=0 \
+  "$HERE/run-audit-poll" --creds "$tmp/audit-creds.env" --token-file "$tmp/tok.env" \
+  --stream-dump "$tmp/stream-dump2.json" --state-dir "$tmp/r1state2" --drill 2>"$tmp/failpush.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "force push fail should non-zero"
+[[ ! -f "$tmp/r1state2/last-polled.txt" ]] || fail "state must not advance on push fail"
+grep -qi 'not advancing\|FORCE_PUSH_FAIL\|pushes failed' "$tmp/failpush.err" \
+  || fail "want push-fail message"
+ok "failed push does not advance saved position"
+
+# Scan lines pushed (dry-run) on unmatched ACL
+mkdir -p "$tmp/r1state3"
+cp "$tmp/pull.json" "$tmp/stream-dump3.json"
+rm -f "$tmp/r1state3/last-polled.txt" "$tmp/r1state3/scan-unmatched-alert.jsonl" \
+  "$tmp/r1state3/alerted-keys.txt"
+set +e
+ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 ARCFORGE_R1_POLL_LAG_SECS=0 ARCFORGE_R1_POLL_OVERLAP_SECS=0 \
+  "$HERE/run-audit-poll" --creds "$tmp/audit-creds.env" --token-file "$tmp/tok.env" \
+  --stream-dump "$tmp/stream-dump3.json" --state-dir "$tmp/r1state3" --drill \
+  >"$tmp/scanpush.out" 2>"$tmp/scanpush.err"
+set -e
+[[ -s "$tmp/r1state3/scan-unmatched-alert.jsonl" ]] \
+  || fail "scan alert lines not written: err=$(head -c 400 "$tmp/scanpush.err")"
+grep -q 'ALERT' "$tmp/r1state3/scan-unmatched-alert.jsonl" || fail "scan jsonl missing ALERT"
+grep -Eq 'run-audit-poll-scan: dry-run OK|dry-run OK' "$tmp/scanpush.err" \
+  || fail "scan lines not pushed: $(cat "$tmp/scanpush.err")"
+[[ -f "$tmp/r1state3/last-polled.txt" ]] || fail "state should advance after successful dry-run pushes"
+# Overlap dedupe: second poll with same unmatched must not re-push same detail
+cp "$tmp/r1state3/scan-unmatched-alert.jsonl" "$tmp/scan-first.jsonl"
+set +e
+ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 ARCFORGE_R1_POLL_LAG_SECS=0 ARCFORGE_R1_POLL_OVERLAP_SECS=0 \
+  "$HERE/run-audit-poll" --creds "$tmp/audit-creds.env" --token-file "$tmp/tok.env" \
+  --stream-dump "$tmp/stream-dump3.json" --state-dir "$tmp/r1state3" --drill \
+  >"$tmp/scanpush2.out" 2>"$tmp/scanpush2.err"
+set -e
+# After dedupe, new scan jsonl should be empty (same detail already alerted)
+[[ ! -s "$tmp/r1state3/scan-unmatched-alert.jsonl" ]] \
+  || fail "dedupe should suppress re-push of same scan detail"
+ok "scan unmatched lines pushed; overlap dedupe suppresses repeat"
+
+# Corrupt state alerts (does not wedge silently)
+echo 'not-a-timestamp' >"$tmp/r1state3/last-polled.txt"
+ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 ARCFORGE_R1_POLL_LAG_SECS=0 ARCFORGE_R1_POLL_OVERLAP_SECS=0 \
+  "$HERE/run-audit-poll" --creds "$tmp/audit-creds.env" --token-file "$tmp/tok.env" \
+  --stream-dump "$tmp/stream-dump3.json" --state-dir "$tmp/r1state3" --drill 2>"$tmp/corrupt.err" || true
+grep -qi 'corrupt' "$tmp/corrupt.err" || fail "corrupt state should alert"
+[[ -s "$tmp/r1state3/state-corrupt-alert.jsonl" ]] || fail "corrupt alert file missing"
+ok "corrupt state file alerts (no silent wedge)"
+
+# Fixed --verified-receipt refused on pull path
+set +e
+"$HERE/run-audit-poll" --creds "$tmp/audit-creds.env" --token-file "$tmp/tok.env" \
+  --stream-dump "$tmp/stream-dump3.json" --state-dir "$tmp/r1state3" \
+  --verified-receipt /x 2>"$tmp/fixed.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "fixed verified-receipt must be refused"
+grep -qi 'receipts-dir' "$tmp/fixed.err" || fail "want receipts-dir guidance"
+ok "refuses fixed --verified-receipt on pull path"
 
 kill "$FAKE_PID" 2>/dev/null || true
 FAKE_PID=

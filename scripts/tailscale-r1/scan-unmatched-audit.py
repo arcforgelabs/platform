@@ -8,10 +8,11 @@ include non-empty ``action``, ``target_type``, and ``property``. Rejects
 Policy-file properties (ACL / POLICY / POLICY_FILE / empty ACL updates) can
 **never** be allow-listed.
 
-A policy update that **changes** ``logstream@tailscale`` grants (or the
-relay ``hosts`` / ``tagOwners`` entries) is never allow-listed and is never
-silenced by a verified receipt. A normal apply that keeps those unchanged
-may be silenced by a verified receipt.
+A policy update that **changes** ``logstream@tailscale`` grants or shared
+**relay identity** (any hosts alias resolving to a relay address, any ipset
+containing one, ``tagOwners`` for the relay tag — see ``relay_identity``) is
+never allow-listed and is never silenced by a verified receipt. A normal
+apply that keeps those unchanged may be silenced by a verified receipt.
 
 Matched event IDs are derived from **verified receipts** (``--verified-receipt``
 + signature + policy-at-commit). Caller-passed ``--matched-event-id`` is
@@ -89,8 +90,12 @@ def event_composite_id(ev: dict) -> str:
     )
 
 
-RELAY_NAME = "prod-arc-ts-audit-relay"
-RELAY_TAG = "tag:ts-audit-relay"
+from relay_identity import (  # noqa: E402
+    RELAY_NAME,
+    RELAY_TAG,
+    relay_identity_fingerprint,
+)
+
 LOGSTREAM_SRC = "logstream@tailscale"
 
 
@@ -123,46 +128,16 @@ def _logstream_grant_set(pol: dict | None) -> frozenset[str]:
     return frozenset(out)
 
 
-def _is_relay_host_alias(alias: str) -> bool:
-    al = alias.lower()
-    if alias == RELAY_NAME:
-        return True
-    if "ts-audit-relay" in al:
-        return True
-    # Secondary dual-stack / relay family aliases (e.g. -relay-v6).
-    if alias.startswith("prod-arc-ts-audit") or al.endswith("-relay-v6"):
-        return True
-    if al.endswith("-relay") and "audit" in al:
-        return True
-    return False
-
-
 def _relay_identity(pol: dict | None) -> Any:
-    """Canonical relay identity: primary + secondary hosts aliases + tagOwners.
-
-    Covers ``prod-arc-ts-audit-relay``, ``*-relay-v6``, and other audit-relay
-    family aliases so a change to any of them alerts like the primary.
-    """
-    if not pol:
-        return None
-    hosts = pol.get("hosts") or {}
-    tags = pol.get("tagOwners") or {}
-    host_items: list[tuple[str, str]] = []
-    if isinstance(hosts, dict):
-        for k, v in hosts.items():
-            if _is_relay_host_alias(str(k)):
-                host_items.append((str(k), str(v)))
-        host_items.sort()
-    tag_val = tags.get(RELAY_TAG) if isinstance(tags, dict) else None
-    return (tuple(host_items), tag_val)
+    """Shared fingerprint with test-relay-policy (aliases + ipsets + tag)."""
+    return relay_identity_fingerprint(pol)
 
 
 def logstream_control_changed(ev: dict) -> bool:
-    """True only when logstream grants or relay hosts/tagOwners differ old→new.
+    """True when logstream grants or shared relay identity differ old→new.
 
-    A full policy apply that *keeps* the grant unchanged must not alert merely
-    because both old and new embed ``logstream@tailscale``. Secondary relay
-    aliases (``-relay-v6`` etc.) are included in the identity check.
+    Relay identity includes same-IP aliases and ipsets containing relay
+    addresses — never allow-listable, never silenced by a receipt.
     """
     old = _policy_obj(ev.get("old"))
     new = _policy_obj(ev.get("new"))
@@ -399,13 +374,22 @@ def main() -> None:
     ap.add_argument("--allowed-signers", default="")
     ap.add_argument("--signer-identity", default="samuel")
     ap.add_argument("--policy-at-commit", default="")
+    ap.add_argument(
+        "--receipts-dir",
+        default="",
+        help="Directory of verified apply receipts for the pull path. "
+        "Each *.receipt.json needs sibling .sig and .policy.json; "
+        "allowed_signers file at dir root. Without receipts, every "
+        "legitimate ACL apply alerts on the pull path.",
+    )
     args = ap.parse_args()
 
     if args.matched_event_id:
         die(
             "refusing --matched-event-id (caller-trusted); pass "
             "--verified-receipt + --signature + --allowed-signers + "
-            "--policy-at-commit so matched ids are derived after verify",
+            "--policy-at-commit (or --receipts-dir) so matched ids are "
+            "derived after verify",
             1,
         )
 
@@ -416,7 +400,33 @@ def main() -> None:
 
     events = load_events(args.audit)
     matched_ids: set[str] = set()
-    if args.verified_receipt:
+    if args.receipts_dir and args.verified_receipt:
+        die("pass either --receipts-dir or --verified-receipt, not both", 2)
+    if args.receipts_dir:
+        rdir = Path(args.receipts_dir)
+        if not rdir.is_dir():
+            die(f"receipts-dir not a directory: {rdir}", 2)
+        signers = rdir / "allowed_signers"
+        if not signers.is_file():
+            die(f"receipts-dir missing allowed_signers file: {signers}", 2)
+        for receipt in sorted(rdir.glob("*.receipt.json")):
+            sig = Path(str(receipt) + ".sig")
+            pol = Path(str(receipt).removesuffix(".receipt.json") + ".policy.json")
+            if not sig.is_file() or not pol.is_file():
+                die(
+                    f"receipt {receipt.name} needs sibling "
+                    f"{sig.name} and {pol.name}",
+                    2,
+                )
+            matched_ids |= verify_receipt(
+                str(receipt),
+                str(sig),
+                str(signers),
+                args.signer_identity,
+                str(pol),
+                events,
+            )
+    elif args.verified_receipt:
         if not (args.signature and args.allowed_signers and args.policy_at_commit):
             die(
                 "--verified-receipt requires --signature, --allowed-signers, "
@@ -446,7 +456,7 @@ def main() -> None:
         t = target or {}
         note = ""
         if touches_logstream(ev):
-            note = " [logstream@tailscale — never allow-listed]"
+            note = " [logstream/relay-identity — never allow-listed]"
         alerts.append(
             f"{ev.get('eventTime')} action={ev.get('action')} "
             f"target.type={t.get('type')} "

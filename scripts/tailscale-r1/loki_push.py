@@ -38,12 +38,22 @@ def load_token_file(path: str, *, prefix: str) -> tuple[str, str]:
 
 
 def check_loki_endpoint(endpoint: str, *, prefix: str) -> None:
-    """Require https + committed host + port + exact push path; refuse userinfo."""
+    """Require https + committed host + port + exact push path; refuse userinfo.
+
+    Also refuse query string, fragment, path params (``;…``), and trailing slash
+    variants that are not the exact committed path.
+    """
     p = urllib.parse.urlparse(endpoint)
     if p.scheme != "https":
         die(prefix, f"endpoint must be https:// (got {endpoint!r})")
     if p.username is not None or p.password is not None or "@" in (p.netloc or ""):
         die(prefix, "refusing userinfo in Loki URL (credentials belong in token-file)")
+    if p.query:
+        die(prefix, f"refusing query string in Loki URL: {p.query!r}")
+    if p.fragment:
+        die(prefix, f"refusing fragment in Loki URL: {p.fragment!r}")
+    if p.params:
+        die(prefix, f"refusing path params (;…) in Loki URL: {p.params!r}")
     host = (p.hostname or "").lower()
     if host != LOKI_HOST.lower():
         die(
@@ -57,10 +67,13 @@ def check_loki_endpoint(endpoint: str, *, prefix: str) -> None:
             f"endpoint port must be committed LOKI_PORT={LOKI_PORT}; got {port}",
         )
     path = p.path or ""
-    if path.rstrip("/") != LOKI_PUSH_PATH.rstrip("/"):
+    if ";" in path:
+        die(prefix, f"refusing ';' in Loki path: {path!r}")
+    if path != LOKI_PUSH_PATH:
         die(
             prefix,
-            f"endpoint path must exactly match {LOKI_PUSH_PATH!r}; got {path!r}",
+            f"endpoint path must exactly match {LOKI_PUSH_PATH!r} "
+            f"(no trailing slash); got {path!r}",
         )
 
 
@@ -84,7 +97,7 @@ def push_loki(
         file=__import__("sys").stderr,
     )
     if not live:
-        print(f"{prefix}: dry-run OK")
+        print(f"{prefix}: dry-run OK", file=__import__("sys").stderr)
         return
     opener = build_opener(insecure_http=False)
     auth = base64.b64encode(f"{user}:{token}".encode()).decode()
