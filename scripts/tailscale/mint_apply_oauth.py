@@ -5,25 +5,31 @@ Used by ``mint-apply-token`` after YubiKey SOPS decrypt. Same transport as
 #137 export_fetch: ProxyHandler({}), system CA, NoRedirectHandler.
 Outside drill: pin ``https://api.tailscale.com`` (no TAILSCALE_BASE_URL).
 
-Credentials: ``TAILSCALE_OAUTH_CLIENT_ID`` / ``TAILSCALE_OAUTH_CLIENT_SECRET``
-in the environment (never on argv). Cleared from os.environ after read.
+Credentials via env (``TAILSCALE_OAUTH_CLIENT_*``) or ``--creds-stdin`` JSON
+(never a plaintext temp file). Cleared from os.environ after read.
 
 Default scopes (design §3.5 R2 — whole-stack apply refresh-safe):
   policy_file devices:core:read devices:posture_attributes dns:read feature_settings:read
 
 Never request or accept ``all`` or ``log_streaming`` / ``log_streaming:read``.
-``log_streaming`` is what grants modify log-streaming configs
+``log_streaming`` is what can modify Tailscale log-streaming *config*
 (https://tailscale.com/docs/reference/trust-credentials). Without it, this
-token cannot change Tailscale log-streaming settings.
+token cannot change log-streaming config. It **does** have ``policy_file``,
+which can still edit the ``logstream@tailscale`` *grant* in the ACL — R1
+detects that.
+
+Returned ``scope`` in the token response is **unverified** against live
+Tailscale docs here — if ``scope`` is missing/empty/broader than requested,
+minting fails closed.
 """
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 import urllib.parse
 
-# Reuse #137 transport (same branch / stacked on frozen export tip).
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
@@ -36,7 +42,6 @@ from export_fetch import (  # noqa: E402
 )
 
 PINNED_API = "https://api.tailscale.com"
-# Explicit minimal list — never all / log_streaming.
 APPLY_OAUTH_SCOPES = (
     "policy_file devices:core:read devices:posture_attributes "
     "dns:read feature_settings:read"
@@ -50,21 +55,38 @@ def die(msg: str, code: int = 1) -> None:
     raise SystemExit(code)
 
 
-def scope_ok(granted: str | None) -> bool:
-    """True only if scope present, non-empty, ⊆ APPLY_SCOPE_SET, no forbidden."""
+def scope_ok(granted: str | None, requested: frozenset[str]) -> bool:
+    """True only if scope present, non-empty, ⊆ *requested*, no forbidden.
+
+    Compared to the scopes actually requested on this mint — not the default
+    list. Missing/empty fails closed (token response ``scope`` unverified /
+    absent → refuse).
+    """
     if granted is None or str(granted).strip() == "":
         return False
     parts = frozenset(str(granted).split())
     if parts & FORBIDDEN_SCOPES:
         return False
-    return parts <= APPLY_SCOPE_SET
+    return parts <= requested
 
 
-def read_creds() -> tuple[str, str]:
-    cid = os.environ.pop("TAILSCALE_OAUTH_CLIENT_ID", "").strip()
-    csec = os.environ.pop("TAILSCALE_OAUTH_CLIENT_SECRET", "").strip()
+def read_creds(*, from_stdin: bool) -> tuple[str, str]:
+    if from_stdin:
+        try:
+            data = json.load(sys.stdin)
+        except json.JSONDecodeError as e:
+            die(f"creds-stdin JSON invalid: {e}")
+        if not isinstance(data, dict):
+            die("creds-stdin must be a JSON object")
+        cid = str(data.get("client_id") or "").strip()
+        csec = str(data.get("client_secret") or "").strip()
+        # Drop references to plaintext JSON as soon as extracted.
+        data.clear()
+    else:
+        cid = os.environ.pop("TAILSCALE_OAUTH_CLIENT_ID", "").strip()
+        csec = os.environ.pop("TAILSCALE_OAUTH_CLIENT_SECRET", "").strip()
     if not cid or not csec:
-        die("need TAILSCALE_OAUTH_CLIENT_ID and TAILSCALE_OAUTH_CLIENT_SECRET in env")
+        die("need client_id and client_secret (env or --creds-stdin)")
     return cid, csec
 
 
@@ -80,6 +102,11 @@ def main() -> None:
         default=APPLY_OAUTH_SCOPES,
         help="override requested scopes (must be ⊆ default; no all/log_streaming)",
     )
+    ap.add_argument(
+        "--creds-stdin",
+        action="store_true",
+        help="read {client_id,client_secret} JSON from stdin (no plaintext temp file)",
+    )
     args = ap.parse_args()
 
     requested = args.scopes.strip()
@@ -91,7 +118,7 @@ def main() -> None:
             f"with no all/log_streaming"
         )
 
-    client_id, client_secret = read_creds()
+    client_id, client_secret = read_creds(from_stdin=args.creds_stdin)
 
     if args.drill:
         api = os.environ.get("TAILSCALE_BASE_URL", "")
@@ -108,7 +135,7 @@ def main() -> None:
 
     opener = build_opener(insecure_http=is_localhost_url(api))
     if not is_localhost_url(api):
-        _ = system_ca_path()  # refuse missing CA
+        _ = system_ca_path()
         if not any(isinstance(h, NoRedirectHandler) for h in opener.handlers):
             die("internal: NoRedirectHandler missing from opener")
 
@@ -119,7 +146,7 @@ def main() -> None:
             "scope": requested,
         }
     ).encode()
-    client_secret = ""  # noqa: F841 — drop local copy
+    client_secret = ""  # noqa: F841
     data = http_json(
         "POST",
         f"{api.rstrip('/')}/api/v2/oauth/token",
@@ -131,15 +158,18 @@ def main() -> None:
     if not token:
         die("empty access token from OAuth")
     granted = (data or {}).get("scope")
-    if not scope_ok(None if granted is None else str(granted)):
+    # scope field unverified until live — fail closed if missing/empty/broader.
+    if not scope_ok(None if granted is None else str(granted), req_set):
         die(
             f"refusing token scope missing/empty/broader/forbidden "
-            f"(got {granted!r}; want ⊆ {requested!r}; never all/log_streaming)"
+            f"(got {granted!r}; want ⊆ requested {requested!r}; "
+            f"never all/log_streaming; scope in response unverified — fail closed)"
         )
     expires = (data or {}).get("expires_in", "?")
     print(
         f"mint-apply-token: expires_in={expires}s scopes={granted!r} "
-        f"(no log_streaming) — pass to apply-guarded; do not store.",
+        f"(no log_streaming config; policy_file can still edit logstream grant — R1) "
+        f"— pass to apply-guarded; do not store.",
         file=sys.stderr,
     )
     print(token)

@@ -5,14 +5,20 @@
 #   mint-apply-token --sops secrets/tailscale/write-oauth.sops.yaml
 #
 # Prints ONLY the access token on stdout. Diagnostics on stderr.
-# Never prints the client secret. Never writes the secret to disk unencrypted.
+# Never prints the client secret. Never writes the secret to disk unencrypted
+# (SOPS decrypt is piped into Python stdin — no plaintext temp file).
 #
 # Requested scopes (explicit; design §3.5):
 #   policy_file devices:core:read devices:posture_attributes
 #   dns:read feature_settings:read
-# Refuses missing/empty/broader returned scope. Never all / log_streaming
-# (log_streaming is what can change log-streaming settings —
-# https://tailscale.com/docs/reference/trust-credentials).
+# Returned scope is checked against scopes *actually requested* (not merely
+# the default list). Refuses missing/empty/broader. Never all / log_streaming.
+# Token response including `scope` is unverified — mint fails closed if absent.
+#
+# log_streaming is what can change log-streaming *config*
+# (https://tailscale.com/docs/reference/trust-credentials). This token cannot.
+# It does have policy_file, which can edit the logstream@tailscale *grant*;
+# R1 detection covers that.
 #
 # Transport: same as #137 — pin https://api.tailscale.com outside drill,
 # ProxyHandler({}), system CA, no redirects. No TAILSCALE_BASE_URL outside drill.
@@ -23,7 +29,7 @@ DRILL=0
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 die() { echo "mint-apply-token: $*" >&2; exit 1; }
-usage() { sed -n '2,22p' "$0" >&2; exit 2; }
+usage() { sed -n '2,28p' "$0" >&2; exit 2; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -36,29 +42,12 @@ done
 
 [[ -n "$SOPS_FILE" && -f "$SOPS_FILE" ]] || die "need --sops FILE"
 command -v sops >/dev/null || die "sops is required"
-command -v jq >/dev/null || die "jq is required"
 command -v age-plugin-yubikey >/dev/null || die "age-plugin-yubikey is required (YubiKey decrypt)"
 command -v python3 >/dev/null || die "python3 is required"
 
-tmp="$(mktemp)"
-# shellcheck disable=SC2064
-trap 'rm -f "$tmp"; unset CLIENT_ID CLIENT_SECRET TAILSCALE_OAUTH_CLIENT_ID TAILSCALE_OAUTH_CLIENT_SECRET' EXIT
-
-echo "mint-apply-token: decrypting with YubiKey (PIN + touch)…" >&2
-sops -d --output-type json "$SOPS_FILE" >"$tmp" || die "sops decrypt failed"
-
-CLIENT_ID="$(jq -r '.client_id // empty' "$tmp")"
-CLIENT_SECRET="$(jq -r '.client_secret // empty' "$tmp")"
-rm -f "$tmp"
-[[ -n "$CLIENT_ID" && -n "$CLIENT_SECRET" ]] || die "sops file missing client_id/client_secret"
-
-export TAILSCALE_OAUTH_CLIENT_ID="$CLIENT_ID"
-export TAILSCALE_OAUTH_CLIENT_SECRET="$CLIENT_SECRET"
-CLIENT_ID=
-CLIENT_SECRET=
-
-mint_args=("$SCRIPT_DIR/mint_apply_oauth.py")
+mint_args=("$SCRIPT_DIR/mint_apply_oauth.py" --creds-stdin)
 [[ "$DRILL" == "1" ]] && mint_args+=(--drill)
 
-python3 "${mint_args[@]}"
-unset TAILSCALE_OAUTH_CLIENT_ID TAILSCALE_OAUTH_CLIENT_SECRET
+echo "mint-apply-token: decrypting with YubiKey (PIN + touch); piping to mint (no plaintext temp)…" >&2
+# Pipe only — never land client_secret on disk unencrypted.
+sops -d --output-type json "$SOPS_FILE" | python3 "${mint_args[@]}"

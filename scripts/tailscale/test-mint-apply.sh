@@ -12,27 +12,30 @@ pass=0
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { echo "OK: $*"; pass=$((pass + 1)); }
 
-# --- scope_ok unit ---
+# --- scope_ok unit (against *requested*, not merely default) ---
 python3 - <<'PY'
 from mint_apply_oauth import scope_ok, APPLY_OAUTH_SCOPES, FORBIDDEN_SCOPES
 
-assert scope_ok(APPLY_OAUTH_SCOPES)
-assert scope_ok("policy_file devices:core:read")
-assert not scope_ok(None)
-assert not scope_ok("")
-assert not scope_ok("   ")
-assert not scope_ok(APPLY_OAUTH_SCOPES + " all")
-assert not scope_ok(APPLY_OAUTH_SCOPES + " log_streaming")
-assert not scope_ok("log_streaming")
-assert not scope_ok("policy_file log_streaming:read")
-# APPLY has dns:read / feature_settings:read, not write forms
+full = frozenset(APPLY_OAUTH_SCOPES.split())
+narrow = frozenset("policy_file devices:core:read".split())
+assert scope_ok(APPLY_OAUTH_SCOPES, full)
+assert scope_ok("policy_file devices:core:read", narrow)
+assert scope_ok("policy_file devices:core:read", full)  # subset of requested OK
+assert not scope_ok(None, full)
+assert not scope_ok("", full)
+assert not scope_ok("   ", full)
+assert not scope_ok(APPLY_OAUTH_SCOPES + " all", full)
+assert not scope_ok(APPLY_OAUTH_SCOPES + " log_streaming", full)
+assert not scope_ok("log_streaming", full)
+assert not scope_ok("policy_file log_streaming:read", full)
+# Broader than *requested* even if still ⊆ default → refuse
+assert not scope_ok(APPLY_OAUTH_SCOPES, narrow)
 assert "dns" not in APPLY_OAUTH_SCOPES.split()
-assert not scope_ok("dns")
-assert not scope_ok("dns feature_settings")
+assert not scope_ok("dns", full)
 assert FORBIDDEN_SCOPES == frozenset({"all", "log_streaming", "log_streaming:read"})
 print("scope_ok unit ok")
 PY
-ok "scope_ok unit"
+ok "scope_ok unit (vs requested)"
 
 # --- refuse bad --scopes / TAILSCALE_BASE_URL outside drill ---
 set +e
@@ -59,7 +62,7 @@ out=$(python3 "$HERE/mint_apply_oauth.py" --drill 2>&1)
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "should need creds"
-echo "$out" | grep -q "TAILSCALE_OAUTH_CLIENT" || fail "creds msg: $out"
+echo "$out" | grep -qi 'client_id\|creds' || fail "creds msg: $out"
 ok "refuse missing creds"
 
 # --- Fake API e2e ---
@@ -96,6 +99,14 @@ class H(BaseHTTPRequestHandler):
             self.wfile.write(json.dumps({
                 "access_token": "tok-apply-ok",
                 "token_type": "Bearer",
+                "expires_in": 3600,
+                "scope": WANT,
+            }).encode())
+            return
+        if cid == "overbroad" and csec == "x":
+            # Returns full WANT even when client requested a subset.
+            self.wfile.write(json.dumps({
+                "access_token": "tok-over",
                 "expires_in": 3600,
                 "scope": WANT,
             }).encode())
@@ -152,6 +163,8 @@ run_mint() {
 tok=$(run_mint ok ok-secret 2>"$tmp/stderr")
 [[ "$tok" == "tok-apply-ok" ]] || fail "want tok-apply-ok got $tok"
 grep -q "no log_streaming" "$tmp/stderr" || fail "stderr missing no log_streaming"
+grep -qi 'policy_file can still edit logstream grant\|R1' "$tmp/stderr" \
+  || fail "stderr missing policy_file/R1 grant note"
 ok "mint happy path"
 
 set +e
@@ -183,6 +196,29 @@ ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "should refuse empty scope"
 ok "refuse empty scope"
+
+# Broader than *requested* (still ⊆ default) must refuse
+set +e
+TAILSCALE_OAUTH_CLIENT_ID=overbroad TAILSCALE_OAUTH_CLIENT_SECRET=x \
+  python3 "$HERE/mint_apply_oauth.py" --drill \
+  --scopes "policy_file devices:core:read" 2>"$tmp/stderr" >/dev/null
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "should refuse granted broader than requested"
+grep -qi 'broader\|refusing token scope\|requested' "$tmp/stderr" \
+  || fail "broader-than-requested msg: $(cat "$tmp/stderr")"
+ok "refuse granted broader than requested"
+
+# --creds-stdin (pipe; no plaintext temp)
+tok=$(printf '%s' '{"client_id":"ok","client_secret":"ok-secret"}' \
+  | python3 "$HERE/mint_apply_oauth.py" --drill --creds-stdin 2>"$tmp/stderr")
+[[ "$tok" == "tok-apply-ok" ]] || fail "stdin mint want tok-apply-ok got $tok"
+ok "mint via --creds-stdin (no plaintext temp)"
+
+grep -qi 'unverified' "$HERE/mint_apply_oauth.py" || fail "mint_apply_oauth missing unverified note"
+grep -qi 'no plaintext temp' "$HERE/mint-apply-token" || fail "mint-apply-token missing no-temp note"
+grep -qi 'logstream@tailscale\|logstream grant' "$HERE/README.md" || fail "README missing grant vs config"
+ok "wording: unverified scope + no temp + grant vs config"
 
 # Opener: NoRedirectHandler present; empty ProxyHandler({}) replaces default
 # (ProxyHandler may not appear in .handlers when proxies=={} — same as #137).

@@ -65,13 +65,18 @@ git/issues/PRs/logs; write OAuth **client secret** never on the gateway.
 
 **Apply token vs log-streaming:** `mint-apply-token` requests explicit scopes
 `policy_file devices:core:read devices:posture_attributes dns:read
-feature_settings:read` and refuses missing/empty/broader returned scope,
-`all`, and `log_streaming` / `log_streaming:read`. Per
+feature_settings:read`, checks the returned scope against the scopes
+**actually requested** (not merely the default list), and refuses
+missing/empty/broader, `all`, and `log_streaming` / `log_streaming:read`.
+The token response field `scope` is **unverified** here — if it is absent or
+wrong, minting fails closed. Per
 [trust credentials](https://tailscale.com/docs/reference/trust-credentials),
-**`log_streaming` is the scope that can modify log-streaming settings** — so
-this apply token **cannot** change Tailscale log-streaming. (R2 state tokens
-are Workers R2 only and also cannot.) API base pinned; same no-proxy /
-system-CA / no-redirect opener as #137.
+**`log_streaming` is the scope that can modify log-streaming *config*** — so
+this apply token **cannot** change Tailscale log-streaming config. It **can**
+still edit the `logstream@tailscale` *grant* via `policy_file`; **R1** detects
+that. (R2 state tokens are Workers R2 only and also cannot change
+log-streaming config.) SOPS decrypt is piped into the mint (no plaintext temp
+file). API base pinned; same no-proxy / system-CA / no-redirect opener as #137.
 
 **Plan check:** this PR edits `plan.yml`, so per platform#56 its own `plan`
 job is expected to fail until that change is on `main` — not a merge signal.
