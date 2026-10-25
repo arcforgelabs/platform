@@ -1,10 +1,11 @@
 # Tailscale policy tooling
 
 Design: [`docs/tailscale-iac-yubikey-design.md`](../../docs/tailscale-iac-yubikey-design.md).
+Operator steps: [`docs/tailscale-iac-runbook.md`](../../docs/tailscale-iac-runbook.md).
 
-**Stack:** read-only export/diff on **#137**; write path on held **#135**. Do
-not merge #135 until R1 detection exists. Reviews are **Rig** reviews unless
-Samuel writes them.
+**Stack:** read-only export/diff on **#137**; write path on held **#135**;
+runbook on held **#136**. Do not merge #135/#136 until R1 detection exists.
+Reviews are **Rig** reviews unless Samuel writes them.
 
 ## Read-only (from #137)
 
@@ -50,7 +51,7 @@ no path overrides. Open item: Samuel `hostname -f`.
 `policy.live.hujson` and **derive** `policy.live.json` from the same bytes
 (same policy version). Diff stays on canonical JSON.
 
-## Write path (this PR — #135, hold until R1)
+## Write path (#135 — hold until R1)
 
 | Script | Runs where | Credential |
 |---|---|---|
@@ -59,6 +60,7 @@ no path overrides. Open item: Samuel `hostname -f`.
 | `sign-plan` | Samuel's workstation | FIDO2 ed25519-sk |
 | `check-sops-yubikey-only` | CI (`static`) | None (public `.sops.yaml` + ciphertext headers) |
 | `drift-check` | gateway timer | Read-only OAuth (wraps #137 export-live + diff-policy) |
+| `test-policy-expectations.py` | CI / local | None (reads `policy.hujson` when landed) |
 
 Rules: no live `tofu plan`/`apply` from a cloud agent; no secret values in
 git/issues/PRs/logs; write OAuth **client secret** never on the gateway.
@@ -82,5 +84,5 @@ that. (R2 state tokens are Workers R2 only and also cannot change
 log-streaming config.) SOPS decrypt is piped into the mint (no plaintext temp
 file). API base pinned; same no-proxy / system-CA / no-redirect opener as #137.
 
-**Plan check:** this PR edits `plan.yml`, so per platform#56 its own `plan`
-job is expected to fail until that change is on `main` — not a merge signal.
+**Plan check:** stacked PRs that edit `plan.yml` get no gateway plan until
+that change is on `main` (platform#56) — not a merge signal.

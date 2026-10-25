@@ -276,12 +276,12 @@ Detailed scripts land in stacked build PRs. Sequence:
 |---|---|---|---|
 | **A #134** | Design note (Ark R1–R4 + Rig review fixes) | `main` | Do not merge until Samuel + Ark clear |
 | **#137** | Read-only **export-live** + **diff-policy** (canonical home for `scripts/tailscale/` export tools) | **#134** | After #134; no write path |
-| **#135** | Write-path scripts (`mint-apply-token`, `apply-guarded`, SOPS YubiKey rule, …) | was #134; **restack onto #137** and **drop duplicate** export/diff | **Hold / do-not-merge until R1 detection exists** |
-| **#136** | Runbook / policy expectations / migration stub | was #135 | **Hold** with #135; restack after write-path lands |
+| **#135** | Write-path scripts (`mint-apply-token`, `apply-guarded`, SOPS YubiKey rule, …) | **#137** (restacked; export duplicates dropped) | **Hold / do-not-merge until R1 detection exists** |
+| **#136** | Runbook / policy expectations / migration stub | **#135** | **Hold** with #135 until R1 |
 | Later | R1 Vector/HEC (not on gateway) + Grafana alerts + drift heartbeat; land reconciled `tofu/tailscale` | behind held stack | |
 | After cutover | infrastructure delete PR | Yak (recommendation) | |
 
-**`scripts/tailscale/` conflict:** #135 and #137 both added overlapping export files. **#137 is the home** for read-only export/diff. #135 must delete those duplicates when restacked and keep only write-path + CI recipient check. Until then, treat #135/#136 as do-not-merge.
+**`scripts/tailscale/`:** **#137** is the home for read-only export/diff. **#135** is restacked onto #137 with write-path only (no duplicate `export-live` / `diff-policy`). Treat #135/#136 as do-not-merge until R1.
 
 **Plan checks on stacked PRs:** `#56` — a PR that changes `.github/workflows/plan.yml` gets no gateway plan until that change is on `main`. #135 edits `plan.yml`, so its `plan` job is expected to fail until merge; that is not a reason to merge early. Prefer restacking so each open PR’s diff against `main` is reviewable; do not rely on stacking to hide plan failures.
 

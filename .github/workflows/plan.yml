@@ -78,6 +78,9 @@ jobs:
       - name: Tailscale write-credential SOPS recipients are YubiKey-only
         run: bash scripts/tailscale/check-sops-yubikey-only
 
+      - name: Tailscale policy expectations (skip if stack not landed)
+        run: python3 scripts/tailscale/test-policy-expectations.py
+
       - name: Validate each stack
         run: |
           for stack in $PLAN_STACKS $PLAN_STACKS_MAIN; do

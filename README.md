@@ -16,7 +16,7 @@ Bootstrap. The gateway runner plans every pull request. It applies on merge only
 | `secrets/` | SOPS-encrypted bootstrap secrets only. Most other secrets move to OpenBao; **exception (Ark):** the Tailscale policy **read** OAuth client lives in Bitwarden Secrets Manager under machine account `tailscale-policy-read` (design §3.4 / R3), not in OpenBao and never in git. | Started: [`age-recipients/`](secrets/age-recipients/README.md), public keys only. `.sops.yaml` holds named placeholders until those keys exist. `tofu-state/<stack>.sops.yaml`: one OpenTofu state passphrase per stack |
 | `versions.yaml` | Every tool, with its version and checksum. | [Started](versions.yaml): the gateway runner installs the tools from it |
 | `scripts/` | Repo tooling: `status-board.py` renders the status board from the issues and an export of the decisions inbox. `yubikey-setup.sh` sets up each YubiKey's age and SSH keys. `tofu-openbao-gateway.sh` runs the OpenBao stack on the gateway; `openbao/` holds its bootstrap, init and gate scripts. | Started |
-| `docs/` | How this repo is used, and the architecture maps used to steer the upgrade. Runbooks and wider docs stay in arcforgelabs/infrastructure. | [tracking.md](docs/tracking.md), [architecture maps](docs/architecture/maps/README.md), [Tailscale IaC + YubiKey design](docs/tailscale-iac-yubikey-design.md) (review) |
+| `docs/` | How this repo is used, and the architecture maps used to steer the upgrade. Runbooks and wider docs stay in arcforgelabs/infrastructure. | [tracking.md](docs/tracking.md), [architecture maps](docs/architecture/maps/README.md), [Tailscale IaC + YubiKey design](docs/tailscale-iac-yubikey-design.md) (review), [Tailscale IaC runbook](docs/tailscale-iac-runbook.md) |
 
 ## Where things are
 
