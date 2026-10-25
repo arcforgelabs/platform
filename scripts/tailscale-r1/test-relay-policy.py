@@ -86,33 +86,66 @@ def load_policy(path: str) -> dict:
     return obj
 
 
+def _is_port_spec(spec: str) -> bool:
+    """True for Tailscale ACL/grant port forms after the host/CIDR.
+
+    Accepts ``*``, a port, comma-lists, and ranges (``22``, ``22,443``,
+    ``1-65535``, ``22,80-90,*``).
+    """
+    s = spec.strip()
+    if not s:
+        return False
+    if s == "*":
+        return True
+    for part in s.split(","):
+        part = part.strip()
+        if not part:
+            return False
+        if part == "*":
+            continue
+        if part.isdigit():
+            continue
+        if "-" in part:
+            a, _, b = part.partition("-")
+            if a.isdigit() and b.isdigit():
+                continue
+        return False
+    return True
+
+
 def dst_hostpart(dst: str) -> str:
+    """Strip ``:port`` / ``:ports`` / ``:*`` from a destination, leaving host/CIDR.
+
+    Handles v4 CIDR port lists/ranges, unbracketed v6 CIDR with the same,
+    ``[v6]:port``, and host/alias forms.
+    """
     raw = dst.strip()
     if raw.startswith("ipset:"):
         return raw
     if raw.startswith("[") and "]" in raw:
+        # [v6addr]:ports → host inside brackets
         return raw[1 : raw.index("]")]
-    # alias:* / host:* port wildcard (ACL form)
-    if raw.endswith(":*") and raw.count(":") == 1:
-        return raw[:-2]
-    if raw.count(":") == 1:
-        left, right = raw.split(":", 1)
-        if right.isdigit() or right == "*":
-            return left
-    # Unbracketed v6 CIDR/address with :port or :* (e.g. fd7a:…::/48:*).
-    # Strip a trailing :digits or :* when the remainder parses as an address/CIDR.
-    if raw.count(":") > 1 and not raw.startswith("tag:") and not raw.startswith(
-        "autogroup:"
-    ):
-        if raw.endswith(":*"):
-            candidate = raw[:-2]
-            if as_network(candidate) is not None:
-                return candidate
-        if ":" in raw:
+    if raw.startswith("tag:") or raw.startswith("autogroup:"):
+        # tag:foo:22 is uncommon; leave intact for tag matching
+        if raw.count(":") >= 2:
             left, right = raw.rsplit(":", 1)
-            if right.isdigit() and as_network(left) is not None:
+            if _is_port_spec(right):
                 return left
         return raw
+    # alias:* / host:* / cidr:* / anything:*
+    if raw.endswith(":*"):
+        return raw[:-2]
+    if ":" not in raw:
+        return raw
+    # v4 CIDR/host/alias with one colon, or v6 with many — strip trailing port spec
+    left, right = raw.rsplit(":", 1)
+    if _is_port_spec(right):
+        # Prefer stripping when left is a network OR a simple alias/hostname
+        if as_network(left) is not None:
+            return left
+        if left and "/" not in left and " " not in left:
+            # alias / hostname / single v4 — not a bare port-looking left
+            return left
     return raw
 
 

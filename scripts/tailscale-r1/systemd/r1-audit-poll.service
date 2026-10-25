@@ -3,8 +3,8 @@
 Description=Arc Forge R1 Tailscale config-audit pull (Ark control)
 After=network-online.target
 Wants=network-online.target
-# Vector must already be writing NDJSON to stream-events.json (sole dump writer).
-# No ExecStartPre collect-stream-dump — that would race/overwrite Vector.
+# Vector (sole dump writer) must already be appending dated NDJSON under
+# stream-events/. No ExecStartPre collect-stream-dump.
 
 [Service]
 Type=oneshot
@@ -12,14 +12,13 @@ User=arcforge-r1
 Group=arcforge-r1
 Environment=ARCFORGE_R1_HEARTBEAT_PUSH_OK=1
 # Set ARCFORGE_R1_HEARTBEAT_LIVE=1 only after Grafana token is in place.
-# Receipts land under --receipts-dir from the workstation apply path (scp/sync).
+# --stream-dump is the directory of Vector's date-templated NDJSON files.
 # Trust anchor is a separate root-owned allowed_signers — never under the
-# synced receipts tree (a writer there must not mint forge keys).
-# Without receipts, every legitimate ACL apply alerts on the pull path.
+# synced receipts tree. Without receipts, every legitimate ACL apply alerts.
 ExecStart=/usr/local/lib/arcforge/tailscale-r1/run-audit-poll \
   --creds /etc/arcforge/secrets/tailscale/relay-audit-read.env \
   --token-file /etc/arcforge/secrets/grafana/loki-write.env \
-  --stream-dump /var/lib/arcforge/r1/stream-events.json \
+  --stream-dump /var/lib/arcforge/r1/stream-events \
   --state-dir /var/lib/arcforge/r1 \
   --receipts-dir /var/lib/arcforge/r1/receipts \
   --allowed-signers /etc/arcforge/r1/allowed_signers

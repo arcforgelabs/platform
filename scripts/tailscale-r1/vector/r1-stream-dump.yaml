@@ -3,13 +3,12 @@
 # after Samuel agrees. Missing dump ≠ empty set.
 #
 # Tailscale Splunk/HEC → splunk_hec (bound to the relay's **tailnet** address,
-# never 0.0.0.0) → file sink appends **NDJSON** to stream-events.json.
-# Do not run collect-stream-dump against this path in production — it would
-# overwrite Vector's appends. systemd has no ExecStartPre dump producer.
+# never 0.0.0.0) → file sink appends **NDJSON** into a **date-templated** path.
+# run-audit-poll --stream-dump points at the directory and reads every
+# YYYY-MM-DD.json that overlaps the poll window, then prunes past retention.
+# Do not run collect-stream-dump against this path in production.
 #
-# Rotation: daily path below; poll reads today's file (and may be pointed at
-# yesterday during overlap). Never logrotate copytruncate (race with Vector).
-# Operator may `mv` a large file aside and restart Vector to reopen a fresh path.
+# Start Vector only after tailscaled has an address (see systemd/vector-r1.service).
 
 sources:
   r1_tailscale_hec:
@@ -35,10 +34,8 @@ sinks:
   r1_stream_dump:
     type: file
     inputs: [r1_audit_parse]
-    # ONE dump path family. codec json = NDJSON (one object per line).
-    # Active file for the poll unit: /var/lib/arcforge/r1/stream-events.json
-    # (symlink or copy of today's dated file, or a fixed path — pick one at
-    # provision; dated files handle rotation without copytruncate).
-    path: /var/lib/arcforge/r1/stream-events.json
+    # Date-templated NDJSON — one file per UTC day. Poll reads every file
+    # overlapping its window (cross-midnight safe). Never copytruncate.
+    path: /var/lib/arcforge/r1/stream-events/%Y-%m-%d.json
     encoding:
       codec: json

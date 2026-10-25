@@ -5,15 +5,19 @@ Ark control: alert on any event the API returned that the stream did not
 deliver. Keys prefer ``event.id`` / stable ids; otherwise normalise
 ``eventTime`` to UTC seconds so formatting differences do not false-gap.
 
-Exit 0 if every pull event appears in the stream set; 1 on gaps.
-When ``--emit-alert-line`` is set, print a Loki-ready ALERT JSON object on
-stdout for the caller to POST (job=arcforge_tailscale_stream_vs_pull).
+Exit 0 if every pull event appears in the stream set; 1 on gaps (with
+``--emit-alert-line`` JSONL on stdout). Unexpected crashes exit **2**
+(never 1 — so the poll does not treat a crash as a silent gap).
+
+``--stream`` may be repeated (dated Vector files) or a single file.
+A final NDJSON line with no trailing newline is ignored (Vector mid-write).
 """
 from __future__ import annotations
 
 import argparse
 import json
 import sys
+import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -48,10 +52,18 @@ def load_logs(path: str) -> list[dict]:
     """Load pull/stream dump: JSON array, ``{logs:[...]}``, or Vector NDJSON.
 
     Vector's file sink (``encoding.codec: json``) appends one JSON object per
-    line into the dump path — that is the production format. Whole-file JSON
-    remains accepted for offline fixtures.
+    line — that is the production format. A final line with no trailing
+    newline is treated as an in-progress Vector write and **ignored** (not
+    exit 2). Invalid UTF-8 → exit 2.
     """
-    text = Path(path).read_text(encoding="utf-8")
+    try:
+        data = Path(path).read_bytes()
+    except OSError as e:
+        die(f"cannot read {path}: {e}", 2)
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as e:
+        die(f"not valid UTF-8 ({path}): {e}", 2)
     if not text.strip():
         return []
     # Prefer whole-document JSON when it parses cleanly.
@@ -71,15 +83,20 @@ def load_logs(path: str) -> list[dict]:
             return [_as_event(raw, "0")]
         die("want array, {logs:[...]}, one object, or NDJSON lines")
     # NDJSON / JSON Lines (Vector file sink).
-    out = []
-    for i, line in enumerate(text.splitlines()):
+    incomplete_tail = bool(text) and not text.endswith("\n")
+    lines = text.splitlines()
+    out: list[dict] = []
+    for i, line in enumerate(lines):
         line = line.strip()
         if not line:
             continue
         try:
             obj = json.loads(line)
         except json.JSONDecodeError as e:
-            die(f"NDJSON line {i + 1}: {e}", 2)
+            # Last line without trailing newline → Vector mid-write; skip.
+            if incomplete_tail and i == len(lines) - 1:
+                continue
+            die(f"NDJSON line {i + 1} in {path}: {e}", 2)
         out.append(_as_event(obj, str(i)))
     return out
 
@@ -132,16 +149,26 @@ def event_key(ev: dict) -> str:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--pull", required=True)
-    ap.add_argument("--stream", required=True)
+    ap.add_argument(
+        "--stream",
+        action="append",
+        default=[],
+        help="Stream dump file (repeat for dated Vector files overlapping the window)",
+    )
     ap.add_argument(
         "--emit-alert-line",
         action="store_true",
         help="on gap, print one Loki-ready JSON ALERT line per missing event",
     )
     args = ap.parse_args()
+    if not args.stream:
+        die("need at least one --stream path", 2)
 
     pull = load_logs(args.pull)
-    stream = {event_key(e) for e in load_logs(args.stream)}
+    stream_events: list[dict] = []
+    for sp in args.stream:
+        stream_events.extend(load_logs(sp))
+    stream = {event_key(e) for e in stream_events}
     missing = [event_key(e) for e in pull if event_key(e) not in stream]
     if missing:
         print(
@@ -167,11 +194,22 @@ def main() -> None:
         raise SystemExit(1)
     # OK stays on stderr so --emit-alert-line stdout is JSONL-only.
     print(
-        f"reconcile-stream-vs-pull: OK {len(pull)} pull events present in stream",
+        f"reconcile-stream-vs-pull: OK {len(pull)} pull events present in stream "
+        f"({len(args.stream)} dump file(s))",
         file=sys.stderr,
     )
     raise SystemExit(0)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SystemExit:
+        raise
+    except Exception:
+        traceback.print_exc(file=sys.stderr)
+        print(
+            "reconcile-stream-vs-pull: FAIL uncaught exception (not a gap)",
+            file=sys.stderr,
+        )
+        raise SystemExit(2)

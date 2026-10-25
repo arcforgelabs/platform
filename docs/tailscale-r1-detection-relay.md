@@ -19,16 +19,15 @@ Relay tag: **`tag:ts-audit-relay`**
 Cloud endpoint (**unverified until checked live**).
 
 **Pull path E2E (unprovisioned):** Vector is the sole dump writer —
-`splunk_hec` bound to the relay's tailnet address (never `0.0.0.0`) →
-NDJSON `stream-events.json`. No `ExecStartPre collect-stream-dump`.
-`reconcile-stream-vs-pull` reads NDJSON; fail-closed on reconcile/scanner
-hard-fail (`reconcile_failed` / `scan_failed` alerts). Apply receipts reach
-the relay via `--receipts-dir`; trust anchor is a separate root-owned
-`--allowed-signers` (uid 0, not under the receipts tree). A fixed single
-receipt in the timer is refused. Bad receipts skip per-item.
+`splunk_hec` bound to the relay's tailnet address (never `0.0.0.0`,
+`After=tailscaled`) → dated NDJSON under `stream-events/%Y-%m-%d.json`.
+Poll reads every file overlapping its window and prunes past retention.
+No `ExecStartPre collect-stream-dump`. Reconcile ignores mid-write last
+lines; crashes exit 2; fail-closed on hard-fail (`reconcile_failed` /
+`scan_failed`). Trust anchor: root-owned `--allowed-signers` (not under
+receipts; parent not group/other-writable). Fixed single receipt refused.
 **Without receipts on the relay, every legitimate ACL apply alerts on the
-pull path.** `receipt_absent` uses 24h lookback + `for: 24h` (≈ ~48h quiet
-before page — intentional).
+pull path.** `receipt_absent` ≈ ~48h quiet before page (intentional).
 
 **Plan fact (from receipt 8 Oct 2026):** Samuel's tailnet plan is
 **Premium - Self Serve**, which covers log streaming

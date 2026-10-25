@@ -255,9 +255,9 @@ class ReceiptVerifyError(Exception):
 def assert_trust_anchor(signers: Path, receipts_dir: Path | None) -> None:
     """Refuse signers under the receipts tree; require root uid + no g/o write.
 
-    Offline drill may set ``ARCFORGE_R1_TRUST_ANCHOR_RELAX_UID=1`` to skip the
-    uid==0 check (suite runs as non-root). Mode and under-receipts checks
-    always apply.
+    ``ARCFORGE_R1_TRUST_ANCHOR_RELAX_UID=1`` skips the uid==0 check **only**
+    when ``ARCFORGE_R1_DRILL=1`` (set by ``run-audit-poll --drill``). Mode,
+    parent-dir mode, and under-receipts checks always apply.
     """
     resolved = signers.resolve()
     if not resolved.is_file():
@@ -276,7 +276,14 @@ def assert_trust_anchor(signers: Path, receipts_dir: Path | None) -> None:
             )
     st = resolved.stat()
     relax = os.environ.get("ARCFORGE_R1_TRUST_ANCHOR_RELAX_UID", "") == "1"
-    if st.st_uid != 0 and not relax:
+    drill = os.environ.get("ARCFORGE_R1_DRILL", "") == "1"
+    if relax and not drill:
+        die(
+            "refusing ARCFORGE_R1_TRUST_ANCHOR_RELAX_UID outside drill "
+            "(set ARCFORGE_R1_DRILL=1 via run-audit-poll --drill only)",
+            2,
+        )
+    if st.st_uid != 0 and not (relax and drill):
         die(
             f"allowed-signers must be root-owned (uid 0), got uid {st.st_uid} "
             f"at {resolved}",
@@ -286,6 +293,17 @@ def assert_trust_anchor(signers: Path, receipts_dir: Path | None) -> None:
         die(
             f"allowed-signers must not be group/other-writable "
             f"(mode={oct(st.st_mode & 0o777)} at {resolved})",
+            2,
+        )
+    parent = resolved.parent
+    try:
+        pst = parent.stat()
+    except OSError as e:
+        die(f"cannot stat allowed-signers parent {parent}: {e}", 2)
+    if pst.st_mode & 0o022:
+        die(
+            f"allowed-signers parent must not be group/other-writable "
+            f"(mode={oct(pst.st_mode & 0o777)} at {parent})",
             2,
         )
 

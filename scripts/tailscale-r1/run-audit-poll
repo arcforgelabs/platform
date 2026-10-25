@@ -2,23 +2,27 @@
 # End-to-end Ark pull path on the relay (unprovisioned — unit/timer shipped as code).
 #
 # Every 5–15m (see systemd/r1-audit-poll.timer):
-#   0. Vector (sole dump writer) must have produced --stream-dump as NDJSON
+#   0. Vector (sole dump writer) appends NDJSON under --stream-dump:
+#      either a directory of date-templated files (YYYY-MM-DD.json) or one file
+#      (offline drill). Poll reads every dated file overlapping the window.
 #   1. Poll config audit API (logs:configuration:read); lag margin + overlap
 #   2. POST audit_poll_heartbeat; advance saved position only after pushes OK
-#   3. Reconcile vs stream dump; push every NEW gap line (deduped across overlaps).
-#      Fail closed on any reconcile exit other than 0 (clean) or 1 (gap).
+#   3. Reconcile vs stream dump(s); push every NEW gap line (deduped).
+#      Fail closed on reconcile exit ≠0/1, and on exit 1 with no gap lines
+#      (crash-as-gap). Incomplete final NDJSON lines are ignored by reconcile.
 #   4. scan-unmatched-audit with --receipts-dir + --allowed-signers (root-owned
 #      trust anchor, never under the synced receipts dir); push NEW unmatched
 #      ALERT lines. Scanner exit 1 = alert; any other non-zero → scan-failed
 #      alert and no state advance. Fixed --verified-receipt in a timer does not work.
-#   5. Advance saved position only after pushes OK and both reconcile + scanner
-#      exited 0 or 1.
+#   5. Advance only after pushes OK and both reconcile + scanner exited 0 or 1;
+#      prune dated dump files past retention.
 #
 # Without receipts on the relay, every legitimate ACL apply alerts on the pull path
 # (documented; receipts-dir is how applies silence matched non-logstream events).
 #
 #   ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 run-audit-poll \
-#     --creds … --token-file … --stream-dump … --state-dir … \
+#     --creds … --token-file … --stream-dump /var/lib/arcforge/r1/stream-events \
+#     --state-dir … \
 #     [--receipts-dir /var/lib/arcforge/r1/receipts \
 #      --allowed-signers /etc/arcforge/r1/allowed_signers]
 #
@@ -70,8 +74,10 @@ RECONCILE_FAIL="$STATE_DIR/reconcile-failed-alert.jsonl"
 SCAN_FAIL="$STATE_DIR/scan-failed-alert.jsonl"
 DEDUPED="$STATE_DIR/alerted-keys.txt"
 export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
-# Offline suite runs as non-root; production never sets this.
+RETENTION_DAYS="${ARCFORGE_R1_STREAM_RETENTION_DAYS:-7}"
+# Offline suite runs as non-root; relax is drill-only (scanner refuses otherwise).
 if [[ "$DRILL" == "1" ]]; then
+  export ARCFORGE_R1_DRILL=1
   export ARCFORGE_R1_TRUST_ANCHOR_RELAX_UID="${ARCFORGE_R1_TRUST_ANCHOR_RELAX_UID:-1}"
 fi
 
@@ -167,13 +173,16 @@ commit_dedupe() {
   rm -f "$pending"
 }
 
-# Missing stream dump = error + own alert (not an empty set).
+# --stream-dump is a dated dump directory (production) or a single file (drill).
 : >"$DUMP_ALERT"
-if [[ ! -f "$STREAM_DUMP" ]]; then
+if [[ ! -e "$STREAM_DUMP" ]]; then
   echo "run-audit-poll: ERROR stream dump missing (Vector file sink must produce it)" >&2
   write_alert_argv "arcforge.tailscale.stream_dump_missing/v1" "$STREAM_DUMP" "$DUMP_ALERT"
   push_json_lines "run-audit-poll-dump-missing" "arcforge_tailscale_stream_dump_missing" "$DUMP_ALERT" || true
   die "stream dump missing"
+fi
+if [[ ! -f "$STREAM_DUMP" && ! -d "$STREAM_DUMP" ]]; then
+  die "stream dump must be a file or directory: $STREAM_DUMP"
 fi
 
 # Compute window via argv (no interpolating state into Python source).
@@ -233,6 +242,45 @@ if [[ "$win_ec" -eq 2 || "${CORRUPT:-0}" == "1" ]]; then
   push_json_lines "run-audit-poll-state" "arcforge_tailscale_poll_state_corrupt" "$STATE_ALERT" || true
 fi
 
+# Resolve dated dump files overlapping START..END (or a single drill file).
+STREAM_LIST="$STATE_DIR/stream-files.list"
+python3 - "$STREAM_DUMP" "$START" "$END" "$STREAM_LIST" <<'PY'
+import sys
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+dump, start_s, end_s, out_path = sys.argv[1:5]
+p = Path(dump)
+start = datetime.fromisoformat(start_s.replace("Z", "+00:00"))
+end = datetime.fromisoformat(end_s.replace("Z", "+00:00"))
+paths: list[Path] = []
+if p.is_file():
+    paths = [p]
+elif p.is_dir():
+    d0 = start.date()
+    d1 = end.date()
+    d = d0
+    while d <= d1:
+        cand = p / f"{d.isoformat()}.json"
+        if cand.is_file():
+            paths.append(cand)
+        d += timedelta(days=1)
+else:
+    raise SystemExit(f"run-audit-poll: stream dump not file/dir: {dump}")
+with open(out_path, "w", encoding="utf-8") as out:
+    for x in paths:
+        out.write(str(x) + "\n")
+print(f"run-audit-poll: {len(paths)} stream dump file(s) for window", file=sys.stderr)
+PY
+mapfile -t STREAM_FILES <"$STREAM_LIST"
+if [[ "${#STREAM_FILES[@]}" -eq 0 ]]; then
+  echo "run-audit-poll: ERROR no stream dump files overlapping window $START..$END" >&2
+  write_alert_argv "arcforge.tailscale.stream_dump_missing/v1" "$STREAM_DUMP" "$DUMP_ALERT" \
+    "no dated files for window"
+  push_json_lines "run-audit-poll-dump-missing" "arcforge_tailscale_stream_dump_missing" "$DUMP_ALERT" || true
+  die "stream dump missing for window"
+fi
+
 poll_args=(--creds "$CREDS" --out "$PULL_OUT" --start "$START" --end "$END" --heartbeat-json "$HB_JSON")
 [[ "$DRILL" == "1" ]] && poll_args+=(--drill)
 python3 "$HERE/poll-config-audit.py" "${poll_args[@]}"
@@ -266,43 +314,55 @@ fi
 
 : >"$GAP_LINES"
 : >"$RECONCILE_FAIL"
+stream_args=()
+for f in "${STREAM_FILES[@]}"; do
+  stream_args+=(--stream "$f")
+done
 set +e
-python3 "$HERE/reconcile-stream-vs-pull.py" --pull "$PULL_OUT" --stream "$STREAM_DUMP" \
+python3 "$HERE/reconcile-stream-vs-pull.py" --pull "$PULL_OUT" "${stream_args[@]}" \
   --emit-alert-line >"$GAP_LINES.raw" 2>"$STATE_DIR/reconcile.err"
 rec_ec=$?
 set -e
-if [[ "$rec_ec" -eq 1 ]]; then
-  if [[ -s "$GAP_LINES.raw" ]]; then
-    dedupe_lines "$DEDUPED" "missing" "$GAP_LINES.raw" >"$GAP_LINES"
-  else
-    : >"$GAP_LINES"
-    rm -f "$DEDUPED.pending"
-  fi
-  if [[ -s "$GAP_LINES" ]]; then
-    if push_json_lines "run-audit-poll-gap" "arcforge_tailscale_stream_vs_pull" "$GAP_LINES"; then
-      commit_dedupe
-    else
-      PUSH_OK=0
-      rm -f "$DEDUPED.pending"
-      echo "run-audit-poll: gap push failed — not advancing saved position" >&2
-    fi
-  else
-    rm -f "$DEDUPED.pending"
-  fi
-elif [[ "$rec_ec" -ne 0 ]]; then
-  # Fail closed: dump unreadable / Extra data / etc. — do not advance.
+reconcile_hard_fail() {
+  local detail="$1"
   PUSH_OK=0
-  detail="reconcile exit $rec_ec"
-  if [[ -s "$STATE_DIR/reconcile.err" ]]; then
-    detail="$detail: $(head -c 400 "$STATE_DIR/reconcile.err" | tr '\n' ' ')"
-  fi
-  echo "run-audit-poll: ERROR reconcile failed (ec=$rec_ec) — not advancing" >&2
+  echo "run-audit-poll: ERROR reconcile failed — not advancing" >&2
   cat "$STATE_DIR/reconcile.err" >&2 || true
   write_alert_argv "arcforge.tailscale.reconcile_failed/v1" "$STREAM_DUMP" \
     "$RECONCILE_FAIL" "$detail"
   push_json_lines "run-audit-poll-reconcile-failed" \
     "arcforge_tailscale_reconcile_failed" "$RECONCILE_FAIL" || true
   rm -f "$DEDUPED.pending"
+}
+if [[ "$rec_ec" -eq 1 ]]; then
+  if [[ -s "$GAP_LINES.raw" ]]; then
+    dedupe_lines "$DEDUPED" "missing" "$GAP_LINES.raw" >"$GAP_LINES"
+    if [[ -s "$GAP_LINES" ]]; then
+      if push_json_lines "run-audit-poll-gap" "arcforge_tailscale_stream_vs_pull" "$GAP_LINES"; then
+        commit_dedupe
+      else
+        PUSH_OK=0
+        rm -f "$DEDUPED.pending"
+        echo "run-audit-poll: gap push failed — not advancing saved position" >&2
+      fi
+    else
+      rm -f "$DEDUPED.pending"
+    fi
+  else
+    # Exit 1 with no gap lines → crash/misuse treated as gap; fail closed.
+    detail="reconcile exit 1 with no gap lines"
+    if [[ -s "$STATE_DIR/reconcile.err" ]]; then
+      detail="$detail: $(head -c 400 "$STATE_DIR/reconcile.err" | tr '\n' ' ')"
+    fi
+    reconcile_hard_fail "$detail"
+    rec_ec=2
+  fi
+elif [[ "$rec_ec" -ne 0 ]]; then
+  detail="reconcile exit $rec_ec"
+  if [[ -s "$STATE_DIR/reconcile.err" ]]; then
+    detail="$detail: $(head -c 400 "$STATE_DIR/reconcile.err" | tr '\n' ' ')"
+  fi
+  reconcile_hard_fail "$detail"
 else
   rm -f "$DEDUPED.pending"
 fi
@@ -380,6 +440,25 @@ if [[ "$scan_ec" -ne 0 && "$scan_ec" -ne 1 ]]; then
 fi
 if [[ "${ARCFORGE_R1_HEARTBEAT_PUSH_OK:-}" != "1" || "$PUSH_OK" -eq 1 ]]; then
   printf '%s\n' "$END" >"$STATE"
+  # Prune dated dump files past retention (directory mode only).
+  if [[ -d "$STREAM_DUMP" ]]; then
+    python3 - "$STREAM_DUMP" "$RETENTION_DAYS" <<'PY'
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+dump_dir = Path(sys.argv[1])
+keep_days = int(sys.argv[2])
+cutoff = date.today() - timedelta(days=keep_days)
+for p in sorted(dump_dir.glob("????-??-??.json")):
+    try:
+        d = date.fromisoformat(p.stem)
+    except ValueError:
+        continue
+    if d < cutoff:
+        p.unlink(missing_ok=True)
+        print(f"run-audit-poll: pruned {p.name} (before {cutoff})", file=sys.stderr)
+PY
+  fi
 else
   die "Loki pushes failed; saved position not advanced (will overlap/retry)"
 fi

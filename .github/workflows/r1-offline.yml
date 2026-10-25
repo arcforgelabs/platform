@@ -24,12 +24,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install shellcheck
+      - name: Install shellcheck (pinned + checksummed)
         run: |
           set -euo pipefail
           ver=v0.10.0
+          # sha256 of shellcheck-${ver}.linux.x86_64.tar.xz (GitHub release asset).
+          sum=6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87
           url="https://github.com/koalaman/shellcheck/releases/download/${ver}/shellcheck-${ver}.linux.x86_64.tar.xz"
           curl -fsSL --proto '=https' -o "$RUNNER_TEMP/shellcheck.tar.xz" "$url"
+          echo "$sum  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum -c --quiet -
           tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/shellcheck-${ver}" >> "$GITHUB_PATH"
 
@@ -44,6 +47,7 @@ jobs:
           shellcheck -S warning -x scripts/tailscale-r1/drift-job-heartbeat
           shellcheck -S warning -x scripts/tailscale-r1/relay-heartbeat
           shellcheck -S warning -x scripts/tailscale-r1/stream-liveness-heartbeat
+          shellcheck -S warning -x scripts/tailscale-r1/post-apply-drift-check
 
       - name: Offline suite
         run: scripts/tailscale-r1/test-r1-offline.sh
