@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Export the live Tailscale policy and a device/tag inventory (read-only).
+# Run on prod-forge-gateway as Samuel. Never logs tokens or secrets.
+#
+#   export-live --out /var/tmp/tailscale-export-$(date +%F)
+#
+# Auth (pick one):
+#   TAILSCALE_API_KEY   one-hour (or longer) token from the read-only client
+#   TAILSCALE_OAUTH_CLIENT_ID + TAILSCALE_OAUTH_CLIENT_SECRET
+#     read client only — this script refuses if the secret looks like a
+#     write path by requiring you set ARCFORGE_TAILSCALE_READ_OK=1 when
+#     using OAuth client credentials on the gateway.
+#
+# Scopes (design §3.4): policy_file:read, devices:core:read,
+# devices:posture_attributes:read, and dns:read / feature_settings:read
+# when you also want DNS/settings in later plans — not required for a
+# policy+devices export.
+#
+# Does not write to git. Hand the directory to diff-policy for reconcile.
+set -euo pipefail
+
+API="${TAILSCALE_BASE_URL:-https://api.tailscale.com}"
+TAILNET="${TAILSCALE_TAILNET:--}"
+OUT=""
+
+die() { echo "export-live: $*" >&2; exit 1; }
+usage() {
+  sed -n '2,22p' "$0" >&2
+  exit 2
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --out) OUT="${2:-}"; shift 2 ;;
+    -h|--help) usage ;;
+    *) die "unknown arg: $1" ;;
+  esac
+done
+[[ -n "$OUT" ]] || die "need --out DIR"
+command -v curl >/dev/null || die "curl is required"
+command -v jq >/dev/null || die "jq is required"
+
+mint_token() {
+  local id="${TAILSCALE_OAUTH_CLIENT_ID:-}" secret="${TAILSCALE_OAUTH_CLIENT_SECRET:-}"
+  [[ -n "$id" && -n "$secret" ]] || die "set TAILSCALE_API_KEY or OAuth client id+secret"
+  if [[ "${ARCFORGE_TAILSCALE_READ_OK:-}" != "1" ]]; then
+    die "refusing OAuth client_secret unless ARCFORGE_TAILSCALE_READ_OK=1 (read client only; never the write secret)"
+  fi
+  # Request read scopes only (narrower token — design R2 pattern for read path).
+  curl -fsS -X POST "$API/api/v2/oauth/token" \
+    -d "client_id=${id}" \
+    -d "client_secret=${secret}" \
+    --data-urlencode "scope=policy_file:read devices:core:read devices:posture_attributes:read" \
+    | jq -r .access_token
+}
+
+TOKEN="${TAILSCALE_API_KEY:-}"
+if [[ -z "$TOKEN" ]]; then
+  TOKEN="$(mint_token)"
+fi
+[[ -n "$TOKEN" && "$TOKEN" != null ]] || die "empty access token"
+
+mkdir -p "$OUT"
+chmod 700 "$OUT"
+
+# shellcheck disable=SC2064
+trap 'TOKEN=; unset TOKEN TAILSCALE_API_KEY TAILSCALE_OAUTH_CLIENT_SECRET' EXIT
+
+auth_get() {
+  local path="$1" dest="$2"
+  local code
+  code="$(curl -sS -o "$dest" -w '%{http_code}' \
+    -H "Authorization: Bearer ${TOKEN}" \
+    "$API/api/v2/tailnet/${TAILNET}/${path}")"
+  [[ "$code" == "200" ]] || die "GET ${path} failed HTTP ${code}"
+}
+
+auth_get "acl" "$OUT/policy.live.hujson"
+auth_get "devices" "$OUT/devices.live.json"
+
+python3 - "$OUT/devices.live.json" "$OUT/devices.live.tsv" <<'PY'
+import json, sys
+src, dst = sys.argv[1], sys.argv[2]
+data = json.load(open(src, encoding="utf-8"))
+devices = data.get("devices", data if isinstance(data, list) else [])
+with open(dst, "w", encoding="utf-8") as out:
+    out.write("# name\ttags\taddresses\n")
+    for d in devices:
+        if not isinstance(d, dict):
+            continue
+        name = d.get("name") or d.get("hostname") or "?"
+        tags = ",".join(d.get("tags") or [])
+        addrs = " ".join(d.get("addresses") or [])
+        out.write(f"{name}\t{tags}\t{addrs}\n")
+PY
+
+{
+  echo "exported_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "tailnet=${TAILNET}"
+  echo "host=$(hostname -f 2>/dev/null || hostname)"
+  echo "files=policy.live.hujson devices.live.json devices.live.tsv"
+  echo "mode=read-only"
+} >"$OUT/MANIFEST.txt"
+
+echo "export-live: wrote $OUT (policy + devices). Diff on a workstation; do not commit tokens."

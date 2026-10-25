@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Diff a live export (export-live) against a repo policy file.
+#
+#   diff-policy --export /path/to/export --repo /path/to/policy.hujson
+#
+# When --repo is omitted and tofu/tailscale/policy.hujson is missing (stack
+# not landed yet), compares against nothing useful and exits 2 with guidance.
+#
+# Exit 0 if normalized policy text matches; 1 if it differs; 2 on usage error.
+# Does not call the Tailscale API. Does not print credentials.
+set -euo pipefail
+
+EXPORT=""
+REPO=""
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+
+die() { echo "diff-policy: $*" >&2; exit 1; }
+usage() { sed -n '2,12p' "$0" >&2; exit 2; }
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --export) EXPORT="${2:-}"; shift 2 ;;
+    --repo) REPO="${2:-}"; shift 2 ;;
+    -h|--help) usage ;;
+    *) die "unknown arg: $1" ;;
+  esac
+done
+
+[[ -n "$EXPORT" && -d "$EXPORT" ]] || { echo "diff-policy: need --export DIR from export-live" >&2; exit 2; }
+REPO="${REPO:-$ROOT/tofu/tailscale/policy.hujson}"
+[[ -f "$EXPORT/policy.live.hujson" ]] || die "missing $EXPORT/policy.live.hujson"
+if [[ ! -f "$REPO" ]]; then
+  echo "diff-policy: repo policy missing at $REPO" >&2
+  echo "diff-policy: land reconciled tofu/tailscale after export, or pass --repo PATH" >&2
+  echo "diff-policy: live file is at $EXPORT/policy.live.hujson — use it as the reconcile source" >&2
+  exit 2
+fi
+
+normalize() {
+  python3 - "$1" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+text = re.sub(r"^\s*//.*$", "", text, flags=re.M)
+text = re.sub(r",(\s*[}\]])", r"\1", text)
+print(text)
+PY
+}
+
+tmp="$(mktemp -d)"
+# shellcheck disable=SC2064
+trap 'rm -rf "$tmp"' EXIT
+normalize "$EXPORT/policy.live.hujson" >"$tmp/live.json"
+normalize "$REPO" >"$tmp/repo.json"
+
+if cmp -s "$tmp/live.json" "$tmp/repo.json"; then
+  echo "diff-policy: policy content matches (normalized)."
+  if [[ -f "$EXPORT/devices.live.tsv" ]]; then
+    echo "diff-policy: also review device tags in $EXPORT/devices.live.tsv vs tagOwners."
+  fi
+  exit 0
+fi
+
+echo "diff-policy: POLICY DIFFERS (normalized). Do not apply until reconcile PR lands." >&2
+diff -u "$tmp/repo.json" "$tmp/live.json" | head -n 200 >&2 || true
+if [[ -f "$EXPORT/devices.live.tsv" ]]; then
+  echo "diff-policy: device inventory at $EXPORT/devices.live.tsv (review tags by hand)." >&2
+fi
+exit 1
