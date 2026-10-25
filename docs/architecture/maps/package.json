@@ -1,0 +1,13 @@
+{
+  "name": "architecture-maps",
+  "private": true,
+  "description": "Rebuild and check the Arc Forge architecture maps. The rebuild needs only Node. The check needs Playwright.",
+  "scripts": {
+    "build": "node build.js",
+    "check-html": "node build.js --check",
+    "check": "node check.js vendor-landscape/vendor-landscape.html && node check.js system-map/system-map.html"
+  },
+  "devDependencies": {
+    "playwright": "^1.64.1"
+  }
+}

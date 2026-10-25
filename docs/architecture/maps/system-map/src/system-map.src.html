@@ -1,0 +1,503 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="ex-theme" content="arc-forge">
+<title>Arc Forge system map</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="../../kit/tokens.css">
+<link rel="stylesheet" href="../../kit/explainer.css">
+<style>
+.vl-pad { padding: 16px; }
+.vl-tiles { display: flex; flex-wrap: wrap; gap: 8px; }
+.vl-tile { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; flex-direction: column; align-items: center; gap: 5px; width: 86px; padding: 8px 4px 7px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); text-align: center; vertical-align: top; }
+.vl-tile:hover { border-color: var(--text-strong); }
+.vl-tile:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.vl-tile[aria-expanded="true"] { border-color: var(--accent); }
+.vl-tile.vl-testing, .vl-tile.vl-planned { border-style: dashed; border-color: var(--border-strong); }
+.vl-tile.vl-retired { border-style: dotted; border-color: var(--border-strong); }
+.vl-plate { display: grid; place-items: center; width: 44px; height: 44px; border-radius: var(--radius-sm); background: var(--card); }
+.vl-plate img { display: block; max-width: 34px; max-height: 34px; }
+.vl-nm { font: 500 11px/1.25 var(--font-body); color: var(--text-strong); }
+.vl-tg { font: 500 10px/1.2 var(--font-mono); color: var(--muted); }
+.vl-mini { width: auto; padding: 4px; gap: 0; }
+.vl-mini .vl-plate { width: 34px; height: 34px; }
+.vl-mini .vl-plate img { max-width: 26px; max-height: 26px; }
+.vl-zones { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; padding: 16px; }
+.vl-zone { border: 1px solid var(--border-strong); border-radius: var(--radius-lg); padding: 10px 12px 12px; background: var(--bg-accent); }
+.vl-zone.vl-zone--plan { border-style: dashed; }
+.vl-zh { all: unset; box-sizing: border-box; cursor: pointer; display: flex; gap: 8px; align-items: baseline; width: 100%; margin-bottom: 8px; font: 600 14px var(--font-body); color: var(--text-strong); border-radius: var(--radius-sm); }
+.vl-zh:focus-visible { outline: 2px solid var(--ring); }
+.vl-zh small { font: 500 10px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.vl-stampbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 14px 16px 0; }
+.vl-stamp { display: inline-block; border: 2px solid var(--accent); color: var(--accent); font: 700 12px var(--font-mono); letter-spacing: .12em; padding: 4px 10px; border-radius: var(--radius-sm); }
+.vl-legend { display: flex; flex-wrap: wrap; gap: 14px; padding: 12px 16px; font-size: 13px; color: var(--muted); border-top: 1px solid var(--border); }
+.vl-legend span { display: inline-flex; gap: 6px; align-items: center; }
+.vl-sw { display: inline-block; width: 18px; height: 14px; border: 1px solid var(--border-strong); border-radius: 3px; background: var(--card); }
+.vl-sw--dash { border-style: dashed; }
+.vl-sw--dot { border-style: dotted; }
+.vl-sw--core { border: 2px solid var(--accent); }
+.vl-ln { fill: none; stroke: var(--border-strong); stroke-width: 1; opacity: .45; transition: opacity .15s; }
+.vl-ln.vl-ln2 { stroke-width: 1.8; opacity: .6; }
+.vl-svg.vl-f .vl-ln { opacity: .06; }
+.vl-svg.vl-f .vl-ln.on { opacity: 1; stroke: var(--accent); }
+.vl-pc { fill: var(--card); stroke: var(--border-strong); stroke-width: 1; }
+.vl-pc.vl-pc-d { stroke-dasharray: 4 3; }
+.vl-guide { fill: none; stroke: var(--border); stroke-width: 1; }
+.vl-guide.vl-dash { stroke-dasharray: 6 6; }
+.vl-ring { fill: none; stroke: var(--key-risk); stroke-width: 2; stroke-dasharray: 8 7; opacity: .7; }
+.vl-pulse { fill: none; stroke: var(--key-risk); stroke-width: 2; transform-box: fill-box; transform-origin: center; animation: vl-pulse 3.2s ease-out infinite; }
+@keyframes vl-pulse { from { transform: scale(1); opacity: .8; } to { transform: scale(5.6); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .vl-pulse { animation: none; opacity: 0; } }
+.vl-grid { border-collapse: collapse; width: 100%; min-width: 820px; }
+.vl-grid th, .vl-grid td { border-bottom: 1px solid var(--border); padding: 8px; vertical-align: top; text-align: left; }
+.vl-grid th { font: 500 11px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); background: var(--bg-accent); }
+.vl-grid td.vl-rowh { width: 170px; }
+.vl-grid .vl-tiles { gap: 6px; }
+.vl-hb { all: unset; cursor: pointer; border-radius: var(--radius-sm); color: var(--text-strong); font: 600 13px var(--font-body); text-transform: none; letter-spacing: 0; }
+.vl-hb:focus-visible { outline: 2px solid var(--ring); }
+th .vl-hb { font: 500 11px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--text-strong); }
+.vl-mx td { text-align: center; vertical-align: middle; padding: 4px; }
+.vl-mx td:first-child { text-align: left; }
+.vl-mx .vl-core { border: 2px solid var(--accent); }
+.vl-mx .vl-none { color: var(--muted); font: 400 12px var(--font-mono); }
+.vl-mx tr.vl-grp td { background: var(--bg-accent); font: 500 11px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); text-align: left; padding: 6px 8px; }
+.vl-vn { display: inline-flex; gap: 8px; align-items: center; }
+.vl-vn .vl-plate { width: 30px; height: 30px; }
+.vl-vn .vl-plate img { max-width: 24px; max-height: 24px; }
+.vl-ctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+.vl-chip { all: unset; cursor: pointer; padding: 5px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-full); font: 500 12px var(--font-body); color: var(--text-strong); }
+.vl-chip[aria-pressed="true"] { background: var(--text-strong); color: var(--card); border-color: var(--text-strong); }
+.vl-chip:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.vl-ctl select, .vl-ctl input { font: 500 13px var(--font-body); color: var(--text-strong); background: var(--card); border: 1px solid var(--border-strong); border-radius: var(--radius-md); padding: 6px 10px; min-height: 32px; }
+.vl-ctl input { width: 180px; }
+.vl-count { font: 500 12px var(--font-mono); color: var(--muted); margin-left: auto; }
+.vl-tbl { min-width: 1000px; }
+.vl-tbl th:first-child { width: 190px; }
+.vl-tbl th, .vl-tbl td { white-space: normal; height: auto; min-height: 44px; line-height: 1.35; overflow-wrap: anywhere; }
+.vl-tbl th:nth-child(2) { width: 120px; } .vl-tbl th:nth-child(3) { width: 90px; } .vl-tbl th:nth-child(4) { width: 115px; }
+.vl-tbl th:nth-child(5) { width: 100px; } .vl-tbl th:nth-child(6) { width: 130px; } .vl-tbl th:nth-child(7) { width: 120px; }
+.vl-tbl th button { all: unset; cursor: pointer; }
+.vl-tbl th button:focus-visible { outline: 2px solid var(--ring); }
+.vl-tbl th[aria-sort="ascending"] button::after { content: " ↑"; }
+.vl-tbl th[aria-sort="descending"] button::after { content: " ↓"; }
+.vl-tbl td a { color: var(--text-strong); }
+.vl-q { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: start; padding: 12px; border: 1px dashed var(--border-strong); border-radius: var(--radius-md); background: var(--card); }
+.vl-q:hover { border-color: var(--text-strong); }
+.vl-q:focus-visible { outline: 2px solid var(--ring); }
+.vl-q b { display: grid; place-items: center; width: 26px; height: 26px; border-radius: var(--radius-full); border: 1px dashed var(--border-strong); font: 700 14px var(--font-mono); color: var(--text-strong); }
+.vl-q span { font: 500 14px/1.35 var(--font-body); color: var(--text-strong); }
+.vl-q em { display: block; font: 400 12px var(--font-body); font-style: normal; color: var(--muted); margin-top: 4px; }
+.vl-qnote { display: grid; margin: 16px 16px 0; width: calc(100% - 32px); border-style: solid; border-color: var(--accent); }
+.vl-qnote b { border-style: solid; border-color: var(--accent); }
+.vl-qs { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; padding: 16px; }
+.vl-notes { min-width: 640px; }
+.vl-attr summary { cursor: pointer; font: 600 14px var(--font-body); color: var(--text-strong); padding: 12px 0; }
+.vl-attr .ex-table { min-width: 760px; }
+.vl-notes th, .vl-notes td { white-space: normal; height: auto; line-height: 1.35; }
+.vl-notes th:first-child { width: 160px; } .vl-notes th:nth-child(2) { width: 34%; }
+.vl-foot { font-size: 13px; color: var(--muted); padding: 8px 0 40px; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .vl-plate, :root:not([data-theme="light"]) .vl-pc { background: var(--text-strong); fill: var(--text-strong); } }
+:root[data-theme="dark"] .vl-plate, :root[data-theme="dark"] .vl-pc { background: var(--text-strong); fill: var(--text-strong); }
+
+/* pop-up: top layer, opaque, scrolls inside a maximum height; grouped facts and real links */
+.ex-pop { z-index: 2147483000 !important; opacity: 1 !important; background-color: var(--card) !important; isolation: isolate; overflow: auto; overscroll-behavior: contain; max-height: min(70vh, 560px); box-shadow: 0 12px 40px color-mix(in srgb, var(--text-strong) 28%, transparent); }
+.ex-pop ol { list-style: none; padding-left: 0 !important; }
+.ex-pop ol li { margin: 0 0 6px; }
+.ex-pop ol li b.vl-gl { display: block; font: 600 10px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 1px; }
+.ex-pop a { color: var(--text-strong); text-decoration: underline; text-underline-offset: 2px; }
+svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill: transparent; }
+/* control bar */
+.vl-bar { display: grid; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+.vl-bar .vl-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.vl-bar .vl-row > .vl-tg { min-width: 70px; }
+.vl-lvl { font-size: 13px; color: var(--muted); line-height: 1.4; }
+.vl-lvl a { color: var(--text-strong); }
+.vl-big { width: 182px; flex-direction: row; gap: 10px; text-align: left; border-width: 2px; border-color: var(--text-strong); }
+.vl-big .vl-plate { width: 52px; height: 52px; } .vl-big .vl-plate img { max-width: 42px; max-height: 42px; }
+.vl-big .vl-nm { font-size: 13px; font-weight: 600; } .vl-bigtx { display: grid; gap: 3px; }
+.vl-slot { border-style: dashed; border-color: var(--accent); }
+.vl-slot .vl-plate { border: 2px dashed var(--accent); font: 700 22px var(--font-mono); color: var(--accent); background: transparent !important; }
+.vl-cand { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); }
+.vl-cand img { width: 16px; height: 16px; padding: 2px; border-radius: 4px; background: var(--card); }
+:root[data-theme="dark"] .vl-cand img { background: var(--text-strong); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .vl-cand img { background: var(--text-strong); } }
+.vl-note { font-size: 12px; color: var(--muted); margin: 8px 0 0; line-height: 1.35; }
+.vl-away { border: 2px dashed var(--accent); border-radius: var(--radius-lg); margin: 16px; padding: 14px 16px; }
+.vl-away p { margin: 8px 0 12px; color: var(--text); }
+.vl-banner { margin: 14px 16px 0; padding: 10px 14px; border: 2px solid var(--accent); border-radius: var(--radius-md); font-size: 14px; line-height: 1.4; color: var(--text-strong); }
+.vl-banner b { font-family: var(--font-mono); letter-spacing: .1em; color: var(--accent); }
+/* focus and dim: the active node, its direct links and their nodes stay; everything else fades */
+.vl-nd, .vl-ln, .vl-mx .vl-tile, .vl-mx th .vl-hb, .vl-mx td .ex-cellbtn { transition: opacity .15s ease, filter .15s ease; }
+.vl-svg.vl-f .vl-nd { opacity: .18; filter: grayscale(1); }
+.vl-svg.vl-f .vl-nd.on { opacity: 1; filter: none; }
+.vl-mx.vl-f .vl-tile, .vl-mx.vl-f th .vl-hb, .vl-mx.vl-f td .ex-cellbtn { opacity: .18; filter: grayscale(1); }
+.vl-mx.vl-f .on { opacity: 1 !important; filter: none !important; }
+@media (prefers-reduced-motion: reduce) { .vl-nd, .vl-ln, .vl-mx .vl-tile, .vl-mx th .vl-hb, .vl-mx td .ex-cellbtn { transition: none; } }
+.vl-dim.vl-f .vl-nd { opacity: .18; filter: grayscale(1); }
+.vl-dim.vl-f .vl-nd.on { opacity: 1; filter: none; }
+.vl-dim.vl-f .vl-ln { opacity: .06; }
+.vl-dim.vl-f .vl-ln.on { opacity: 1; stroke: var(--accent); stroke-width: 2; }
+.vl-dim.vl-f .vl-mxc { opacity: .18; filter: grayscale(1); }
+.vl-dim.vl-f .vl-mxc.on { opacity: 1; filter: none; }
+.vl-eb { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; align-items: start; padding: 12px 16px; }
+.vl-eb svg { width: 100%; height: auto; max-width: 860px; }
+.vl-gtx { font: 600 12px var(--font-body); fill: var(--text-strong); }
+.vl-ltx { font: 500 10.5px var(--font-body); fill: var(--muted); }
+.vl-hub { fill: var(--card); stroke: var(--border-strong); }
+.vl-eb .vl-ln.vl-q { stroke-dasharray: 3 3; }
+.vl-ebctl { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 12px 16px 0; }
+.vl-steps { margin: 0; padding-left: 22px; font-size: 13px; line-height: 1.4; }
+.vl-steps li { margin: 0 0 8px; transition: opacity .15s; }
+.vl-steps li.cur { font-weight: 600; }
+.vl-steps li.fut { opacity: .45; }
+.vl-steps img { width: 16px; height: 16px; vertical-align: -3px; margin-right: 3px; object-fit: contain; }
+.vl-qm { display: inline-block; width: 14px; height: 14px; border: 1.5px dashed var(--accent); border-radius: 4px; text-align: center; font: 700 10px/14px var(--font-mono); color: var(--accent); margin-right: 3px; vertical-align: -2px; }
+.vl-card { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); padding: 14px 16px; margin: 16px; background: var(--bg-accent); }
+.vl-card a { color: var(--text-strong); font-weight: 600; }
+.vl-card p { margin: 0; flex: 1 1 320px; color: var(--text); font-size: 14px; }
+.vl-ebp { display: none; }
+.vl-ebp h4 { margin: 12px 0 4px; font: 600 13px var(--font-body); }
+@media (max-width: 720px) { .vl-eb { grid-template-columns: 1fr; } .vl-eb svg { display: none; } .vl-ebp { display: block; } }
+@media (prefers-reduced-motion: reduce) { .vl-steps li { transition: none; } }
+
+.vl-dim .vl-nd, .vl-dim .vl-ln, .vl-dim .vl-mxc { transition: opacity .15s, filter .15s, stroke .15s; }
+.vl-side { max-height: 860px; overflow: auto; padding-right: 4px; }
+.vl-side .vl-hb { text-align: left; }
+.vl-sh { margin: 0 0 8px; font: 600 14px var(--font-body); }
+.vl-kl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 8px 16px 12px; font-size: 13px; }
+.vl-kl dt { font-weight: 600; color: var(--text-strong); }
+.vl-kl dd { margin: 0; color: var(--text); }
+@media (max-width: 720px) { .vl-side { max-height: none; } }
+@media (prefers-reduced-motion: reduce) { .vl-dim .vl-nd, .vl-dim .vl-ln, .vl-dim .vl-mxc { transition: none; } }
+
+#fig-kh .ex-tm { font-size: 9px; letter-spacing: 0; }
+#fig-kh .ex-tl { font-size: 9px; letter-spacing: 0; }
+
+/* system map */
+#sm-root, #sm-root > div, .ex-head:has(#sm-root) { min-width: 0; max-width: 100%; }
+.sm-scroll { overflow: auto; max-height: 82vh; max-width: 100%; min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+.sm-svg { display: block; font-family: inherit; }
+.sm-n rect { fill: var(--card); stroke: var(--text); stroke-opacity: .55; stroke-width: 1.2; }
+.sm-n--act rect { fill: var(--bg-accent); }
+.sm-n--ext rect { stroke-opacity: .3; }
+.sm-cl rect { fill: var(--text); fill-opacity: .03; stroke: var(--text); stroke-opacity: .35; }
+.sm-cl--sys rect { fill-opacity: .015; stroke-opacity: .5; stroke-width: 1.4; }
+.sm-clt { font-size: 12px; font-weight: 600; fill: var(--text); }
+.sm-t { font-size: 12.5px; font-weight: 600; fill: var(--text); }
+.sm-tg { font-size: 9px; letter-spacing: .04em; fill: var(--muted); font-family: "JetBrains Mono", monospace; }
+.sm-q { font-size: 15px; font-weight: 700; fill: var(--accent); }
+.sm-ln { fill: none; stroke: var(--text); stroke-opacity: .45; stroke-width: 1.3; }
+.sm-ln.vl-q { stroke-dasharray: 5 4; }
+.sm-arh { fill: var(--text); fill-opacity: .6; }
+.sm-el text { font-size: 10px; fill: var(--muted); paint-order: stroke; stroke: var(--card); stroke-width: 4px; stroke-linejoin: round; }
+.vl-dim.vl-f .sm-el { opacity: .12; }
+.vl-dim.vl-f .sm-el.on { opacity: 1; }
+.vl-dim.vl-f .sm-el.on text { fill: var(--text); }
+.vl-dim .sm-el { transition: opacity .15s; }
+.sm-n.on rect, .sm-cl.on rect { stroke: var(--accent); stroke-opacity: 1; stroke-width: 2; }
+.ex-hot { fill: transparent; cursor: pointer; }
+.sm-crumbs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; margin-top: 8px; color: var(--muted); }
+.sm-crumb { background: none; border: 0; padding: 2px 4px; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline; }
+.sm-prods { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0; }
+.sm-pill { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); background: var(--card); color: var(--text); border-radius: 999px; padding: 3px 10px 3px 4px; font: inherit; font-size: 12.5px; cursor: pointer; transition: opacity .15s, filter .15s; }
+.sm-pill img { width: 18px; height: 18px; object-fit: contain; }
+.vl-dim.vl-f .sm-pill { opacity: .2; filter: grayscale(1); }
+.vl-dim.vl-f .sm-pill.on { opacity: 1; filter: none; border-color: var(--accent); }
+#sm-list ul, #sm-outline ul { padding-left: 16px; margin: 4px 0; } #sm-list li, #sm-outline li { margin: 3px 0; }
+#sm-list li img { width: 16px; height: 16px; object-fit: contain; vertical-align: -3px; margin-right: 3px; }
+.sm-phone { display: none; }
+@media (max-width: 720px) { .sm-scroll { display: none; } .sm-phone { display: block; } }
+@media (prefers-reduced-motion: reduce) { .sm-pill, .vl-dim .sm-el { transition: none; } }
+</style>
+</head>
+<body class="ex-page">
+<nav class="ex-rail" aria-label="Sections"></nav>
+<div class="ex-shell">
+<section class="ex-section" id="top" style="padding-top:0">
+  <div class="ex-title"><h1>Arc Forge system map</h1><p>The system map shows what Arc Forge runs, from the five systems down to the functions inside them, and which product does each job; every box opens what it does, who provides it and its status.</p><div class="ex-meta">Drawn 25 October 2026 · Same data as the <a href="../vendor-landscape/vendor-landscape.html">vendor landscape</a> · Proposal parts are marked planned or with a question mark</div></div>
+</section>
+<section class="ex-section" id="map">
+  <div class="ex-head"><span class="ex-n">01</span><h2>The map</h2><p>A box is a system, service or function, an arrow is a labelled flow between them, and the logos in a box are the products that do that job.</p></div>
+  <div id="sm-root" class="vl-dim">
+    <div id="sm-bar"></div>
+    <div class="sm-scroll" id="sm-svg"></div>
+    <div class="sm-phone ex-figure"><h3 class="vl-sh">Outline</h3><div id="sm-list"></div></div>
+  </div>
+  <p class="vl-note">Hovering, focusing or selecting lights up the item and its links and dims everything else. Click to pin, and press Escape or click empty space to clear. Selecting a product pill lights every box that uses it; selecting a box lights its products.</p>
+</section>
+<section class="ex-section" id="outline">
+  <div class="ex-head"><span class="ex-n">02</span><h2>The same map as an outline</h2><p>The outline lists the same systems, services and functions as nested lines, which is easier to scan and is what a phone shows instead of the diagram.</p></div>
+  <div class="ex-figure" id="sm-outline"></div>
+</section>
+<section class="ex-section" id="read">
+  <div class="ex-head"><span class="ex-n">03</span><h2>How to read it</h2><p>A solid box is live today, a dashed box is planned, testing or still open, and a question mark means a step nobody has confirmed yet.</p></div>
+  <div class="ex-figure"><dl class="vl-kl">
+    <dt>Current and Target</dt><dd>Current shows what runs today. Target adds the planned parts and hides what is being retired; where nothing has been chosen the box says so.</dd>
+    <dt>Genuine gap</dt><dd>A job the target needs where no options have been discussed yet. The page does not invent options.</dd>
+    <dt>Levels</dt><dd>Level 1 is systems and the people and agents around them, Level 2 is the services inside each system, and Level 3 is the functions each service performs.</dd>
+    <dt>Zoom</dt><dd>Double-click a system or service, or use the Zoom line in its pop-up, to open it in place. The path above the map takes you back out.</dd>
+    <dt>Links</dt><dd>Each product pop-up links to the vendor landscape, and the vendor landscape links back here. The address keeps what is selected, so a link opens the same view.</dd>
+  </dl></div>
+</section>
+<footer class="vl-foot">Logos are the vendors' own marks, embedded in this file. No secrets, addresses or customer names are on this page.</footer>
+</div>
+<script src="../../shared/logos.js"></script>
+<script src="../../shared/vendors.js"></script>
+<script src="../../shared/sysgraph.js"></script>
+<script src="../../shared/sysfacts.js"></script>
+<script src="../../shared/pop.js"></script>
+<script src="../../vendor-landscape/src/lib/dagre.min.js"></script>
+<script src="../../vendor-landscape/src/lib/d3-path.min.js"></script>
+<script src="../../vendor-landscape/src/lib/d3-shape.min.js"></script>
+<script src="../../kit/themes.js"></script>
+<script src="../../kit/charts.js"></script>
+<script>
+(function () {
+  var G = window.AF_SYS, V = window.VL_V, L = window.VL_LOGOS, EX = window.EX = {};
+  L.bwsm = L.bitwarden; /* Secrets Manager uses the Bitwarden mark, as in the vendor map */
+  var VM = '../vendor-landscape/vendor-landscape.html';
+  AF.sysFacts({ vendorHref: function (id) { return VM + '#vendor=' + id; }, mapHref: function (q) { return '#' + q; } });
+  var N = AF.N, by = AF.by, ST = AF.ST;
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function short(v) { return v.n.replace(/\s*\(.*\)$/, ''); }
+  function dot(s) { s = String(s).trim(); return /[.?!)]$/.test(s) ? s : s + '.'; }
+  var SYSIDS = G.systems.map(function (s) { return s.id; });
+  function kids(id) { return G.parts.filter(function (p) { return p.sys === id; }).concat(G.fns.filter(function (f) { return f.part === id; })); }
+  function sysOf(n) { return n.part ? N[n.part].sys : n.sys ? n.sys : SYSIDS.indexOf(n.id) >= 0 ? n.id : null; }
+  function partOf(n) { return n.part ? n.part : n.sys ? n.id : null; }
+  function lvlOf(n) { return n.part ? 3 : n.sys ? 2 : 1; }
+  /* in-page wording for the self link, and vendor pop-ups that point back to the vendor map */
+  Object.keys(EX).forEach(function (k) { (EX[k].x || []).forEach(function (f, i, a) { if (/^System map: /.test(f)) a[i] = f.replace(/^System map: Open it in the system map/, 'Zoom: Show it here with its neighbours'); }); });
+  function prodFns(id, mode) { return G.parts.concat(G.fns).filter(function (n) { return (n.p || []).indexOf(id) >= 0 && AF.shown(n, mode) && (!n.part || AF.shown(N[n.part], mode)); }); }
+  V.forEach(function (v) {
+    var fs = prodFns(v.id, 'target');
+    EX['v.' + v.id] = { t: v.n, l: 'Product · ' + (ST[v.st] || v.st), d: dot(v.d), x: [
+      'What it does here: ' + (fs.length ? fs.map(function (n) { return n.t; }).slice(0, 8).join(', ') + '.' : 'Not linked to any service or function on this map yet.'),
+      'Provider: ' + dot(v.co || 'Not recorded (?)'),
+      'Status: ' + (ST[v.st] || v.st) + '.',
+      v.cost ? 'Cost: ' + dot(v.cost) : null,
+      v.exit ? 'Way out: ' + dot(v.exit) : null,
+      'Vendor map: See it in the vendor map [' + VM + '#vendor=' + v.id + '].',
+      AF.srcs([v.src].concat(v.srcx || []))
+    ].filter(Boolean) };
+  });
+
+  var S = { mode: 'current', level: 1, focus: null, sel: null, fit: false };
+  var LVD = { 1: 'Level 1 shows the five systems and the people and agents around them.', 2: 'Level 2 opens each system into the services inside it.', 3: 'Level 3 opens each service into the functions it performs, such as routing a model call or pulling deploy secrets.' };
+  function shown(n) { return !!n && AF.shown(n, S.mode) && (!n.part || AF.shown(N[n.part], S.mode)); }
+  function fnsOf(pid) { return G.fns.filter(function (f) { return f.part === pid && shown(f); }); }
+  /* where a node is drawn at the current level and focus */
+  function disp(id) {
+    var n = N[id]; if (!n) return null;
+    if (G.actors.indexOf(n) >= 0) return id;
+    if (!shown(n)) return null;
+    var sy = sysOf(n), pa = partOf(n), f = S.focus, fn = f && N[f];
+    var inScope = !f || f === sy || f === pa;
+    if (!inScope) { if (fn && fn.sys && sy === fn.sys && pa) return pa; return sy; }
+    var lv = S.level;
+    if (fn && fn.sys) lv = 3; else if (fn) lv = Math.max(lv, 2);
+    if (lv === 1 || !pa) return sy;
+    if (lv === 2) return pa;
+    if (n.part) return id;
+    return fnsOf(pa).length ? 'C:' + pa : pa;
+  }
+  function prods(id) {
+    var n = N[id], out = (n.p || []).slice();
+    kids(id).forEach(function (k) { if (shown(k)) prods(k.id).forEach(function (p) { if (out.indexOf(p) < 0) out.push(p); }); });
+    return out.filter(function (p) { return by[p] && L[p]; });
+  }
+  function model() {
+    var nodes = {}, clusters = {}, edges = {}, ext = {};
+    function addNode(id) { if (!id || nodes[id] || /^C:/.test(id)) return; nodes[id] = N[id]; }
+    G.actors.forEach(function (a) { addNode(a.id); });
+    var f = S.focus, fn = f && N[f];
+    var all = G.systems.concat(G.parts, G.fns);
+    all.forEach(function (n) { var d = disp(n.id); if (!d) return; if (/^C:/.test(d)) clusters[d] = N[d.slice(2)]; else addNode(d); });
+    G.edges.forEach(function (e) {
+      var a = disp(e.a), b = disp(e.b); if (!a || !b || a === b) return;
+      if (/^C:/.test(a) && N[b] && N[b].part === a.slice(2)) return; if (/^C:/.test(b) && N[a] && N[a].part === b.slice(2)) return;
+      if (e.rev) { var t = a; a = b; b = t; }
+      var k = a + '>' + b; if (!edges[k]) edges[k] = { a: a, b: b, ls: [], q: null };
+      if (edges[k].ls.indexOf(e.l) < 0) edges[k].ls.push(e.l); if (e.q) edges[k].q = e.q;
+      [a, b].forEach(function (x) { if (/^C:/.test(x)) clusters[x] = N[x.slice(2)]; else if (!nodes[x]) { addNode(x); ext[x] = 1; } });
+    });
+    /* parents: functions sit in their service box, services in their system box */
+    var lvl = S.level, parent = {};
+    Object.keys(nodes).forEach(function (id) { var n = N[id]; if (G.actors.indexOf(n) >= 0) return;
+      if (n.part && clusters['C:' + n.part]) parent[id] = 'C:' + n.part;
+      if ((n.part || n.sys) && !parent[id]) { var sy = sysOf(n); if (sy !== id && (lvl > 1 || f)) parent[id] = 'S:' + sy; } });
+    Object.keys(clusters).forEach(function (c) { parent[c] = 'S:' + clusters[c].sys; });
+    var sysC = {}; Object.keys(parent).forEach(function (k) { if (/^S:/.test(parent[k])) sysC[parent[k]] = N[parent[k].slice(2)]; });
+    Object.keys(sysC).forEach(function (s) { if (nodes[s.slice(2)]) delete nodes[s.slice(2)]; });
+    return { nodes: nodes, clusters: clusters, sysC: sysC, parent: parent, edges: Object.keys(edges).map(function (k) { return edges[k]; }), ext: ext };
+  }
+  function stTag(n) { if (n.gap) return 'Genuine gap'; if (n.only === 'target' || n.st === 'planned') return 'Planned'; return ST[n.st] || ''; }
+  function nodeSize(n) { var a = G.actors.indexOf(n) >= 0, s = SYSIDS.indexOf(n.id) >= 0; return a ? [170, 56] : s ? [220, 74] : n.part ? [180, 62] : [190, 64]; }
+  function wrap(t, max) { var w = t.split(' '), lines = [''], i; for (i = 0; i < w.length; i++) { var l = lines[lines.length - 1]; if ((l + ' ' + w[i]).trim().length > max && l) lines.push(w[i]); else lines[lines.length - 1] = (l + ' ' + w[i]).trim(); } return lines.slice(0, 2); }
+
+  function draw() {
+    var md = model(), g = new dagre.graphlib.Graph({ compound: true, multigraph: false });
+    g.setGraph({ rankdir: 'LR', nodesep: Object.keys(md.clusters).length ? 60 : 26, ranksep: 46, edgesep: 12, marginx: 24, marginy: 36 });
+    g.setDefaultEdgeLabel(function () { return {}; });
+    Object.keys(md.nodes).forEach(function (id) { var s = nodeSize(md.nodes[id]); g.setNode(id, { width: s[0], height: s[1] }); });
+    Object.keys(md.sysC).forEach(function (c) { g.setNode(c, {}); });
+    Object.keys(md.clusters).forEach(function (c) { g.setNode(c, {}); });
+    Object.keys(md.parent).forEach(function (k) { if (g.hasNode(k) && g.hasNode(md.parent[k])) g.setParent(k, md.parent[k]); });
+    /* an empty service box still needs a body to lay out */
+    var lateE = [];
+    md.edges.forEach(function (e) {
+      var lab = e.ls.slice(0, 2).join(' · ') + (e.ls.length > 2 ? ' · +' + (e.ls.length - 2) : '') + (e.q ? ' ?' : '');
+      e.lab = lab;
+      if (/^C:/.test(e.a) || /^C:/.test(e.b)) { lateE.push(e); return; }
+      g.setEdge(e.a, e.b, { width: Math.min(130, lab.length * 5.4 + 6), height: 16, labelpos: 'c', e: e });
+    });
+    dagre.layout(g);
+    /* box bounds, computed from the children so titles have room */
+    var box = {};
+    function bounds(c) {
+      if (box[c]) return box[c];
+      var ch = g.children(c) || [], x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      ch.forEach(function (k) { var b = md.nodes[k] ? (function () { var n = g.node(k); return [n.x - n.width / 2, n.y - n.height / 2, n.x + n.width / 2, n.y + n.height / 2]; })() : bounds(k); x0 = Math.min(x0, b[0]); y0 = Math.min(y0, b[1]); x1 = Math.max(x1, b[2]); y1 = Math.max(y1, b[3]); });
+      if (!ch.length) { var n = g.node(c); x0 = n.x - 80; x1 = n.x + 80; y0 = n.y - 20; y1 = n.y + 20; }
+      return (box[c] = [x0 - 12, y0 - 30, x1 + 12, y1 + 12]);
+    }
+    Object.keys(md.clusters).concat(Object.keys(md.sysC)).forEach(bounds);
+    var gw = g.graph().width, gh = g.graph().height, minX = 0, minY = 0, maxX = gw, maxY = gh;
+    Object.keys(box).forEach(function (c) { var b = box[c]; minX = Math.min(minX, b[0] - 10); minY = Math.min(minY, b[1] - 10); maxX = Math.max(maxX, b[2] + 10); maxY = Math.max(maxY, b[3] + 10); });
+    var line = d3.line().x(function (p) { return p.x; }).y(function (p) { return p.y; }).curve(d3.curveBasis);
+    var out = '<defs><marker id="sm-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="sm-arh"/></marker></defs>', hots = '', labs = '';
+    function clusterSvg(c, n, outer) {
+      var b = box[c], id = n.id;
+      out += '<g class="vl-nd sm-cl' + (outer ? ' sm-cl--sys' : '') + '" data-id="' + id + '"><rect x="' + b[0] + '" y="' + b[1] + '" width="' + (b[2] - b[0]) + '" height="' + (b[3] - b[1]) + '" rx="12"' + (stTag(n) !== 'Live' && stTag(n) !== '' ? ' style="stroke-dasharray:5 4"' : '') + '/><text class="sm-clt" x="' + (b[0] + 12) + '" y="' + (b[1] + 19) + '">' + esc(n.t) + (n.q ? ' ?' : '') + '</text></g>';
+      hots += '<rect class="ex-hot" data-ex="n.' + id + '" data-id="' + id + '" x="' + b[0] + '" y="' + b[1] + '" width="' + (b[2] - b[0]) + '" height="26" rx="12"/>';
+    }
+    Object.keys(md.sysC).forEach(function (c) { clusterSvg(c, md.sysC[c], true); });
+    Object.keys(md.clusters).forEach(function (c) { clusterSvg(c, md.clusters[c]); });
+    g.edges().forEach(function (o) {
+      var ed = g.edge(o), e = ed.e;
+      out += '<path class="vl-ln sm-ln' + (e.q ? ' vl-q' : '') + '" data-a="' + e.a + '" data-b="' + e.b + '" d="' + line(ed.points) + '" marker-end="url(#sm-ar)"/>';
+      labs += '<g class="vl-nd sm-el" data-id="e:' + e.a + '>' + e.b + '" data-a="' + e.a + '" data-b="' + e.b + '"><text x="' + ed.x + '" y="' + (ed.y + 4) + '" text-anchor="middle">' + esc(e.lab) + '</text></g>';
+    });
+    lateE.forEach(function (e) {
+      function c(id) { if (/^C:/.test(id)) { var b = box[id]; return { x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2, b: b }; } var n = g.node(id); return { x: n.x, y: n.y, b: [n.x - n.width / 2, n.y - n.height / 2, n.x + n.width / 2, n.y + n.height / 2] }; }
+      function clip(p, q) { var b = p.b, dx = q.x - p.x, dy = q.y - p.y, tx = dx ? Math.min(Math.abs((b[2] - b[0]) / 2 / dx), 1e9) : 1e9, ty = dy ? Math.abs((b[3] - b[1]) / 2 / dy) : 1e9, t = Math.min(tx, ty); return { x: p.x + dx * t, y: p.y + dy * t }; }
+      var A = c(e.a), B = c(e.b), p1 = clip(A, B), p2 = clip(B, A);
+      out += '<path class="vl-ln sm-ln' + (e.q ? ' vl-q' : '') + '" data-a="' + e.a.replace(/^C:/, '') + '" data-b="' + e.b.replace(/^C:/, '') + '" d="M' + p1.x + ' ' + p1.y + 'L' + p2.x + ' ' + p2.y + '" marker-end="url(#sm-ar)"/>';
+      labs += '<g class="vl-nd sm-el" data-id="e:' + e.a + '>' + e.b + '" data-a="' + e.a.replace(/^C:/, '') + '" data-b="' + e.b.replace(/^C:/, '') + '"><text x="' + (p1.x + p2.x) / 2 + '" y="' + ((p1.y + p2.y) / 2 - 4) + '" text-anchor="middle">' + esc(e.lab) + '</text></g>';
+    });
+    Object.keys(md.nodes).forEach(function (id) {
+      var n = md.nodes[id], p = g.node(id), w = p.width, h = p.height, x = p.x - w / 2, y = p.y - h / 2, tag = stTag(n), ps = prods(id), act = G.actors.indexOf(n) >= 0;
+      var dash = n.gap || tag === 'Planned' || tag === 'Testing' || n.q;
+      out += '<g class="vl-nd sm-n' + (act ? ' sm-n--act' : '') + (md.ext[id] ? ' sm-n--ext' : '') + '" data-id="' + id + '" data-p="' + ps.join(' ') + '"><rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + (act ? h / 2 : 10) + '"' + (dash ? ' style="stroke-dasharray:5 4"' : '') + '/>';
+      var lx = x + 12, ty = y + 22;
+      ps.slice(0, 5).forEach(function (pid, i) { out += '<image href="' + L[pid] + '" x="' + (lx + i * 22) + '" y="' + (y + 8) + '" width="18" height="18" preserveAspectRatio="xMidYMid meet"><title>' + esc(short(by[pid])) + '</title></image>'; });
+      if (ps.length > 5) out += '<text class="sm-tg" x="' + (lx + 5 * 22) + '" y="' + (y + 21) + '">+' + (ps.length - 5) + '</text>';
+      if (n.gap) out += '<text class="sm-q" x="' + (lx + 4) + '" y="' + (y + 22) + '">?</text>';
+      if (ps.length || n.gap) ty = y + 42;
+      wrap(n.t, act ? 22 : 26).forEach(function (t, i) { out += '<text class="sm-t" x="' + lx + '" y="' + (ty + i * 15) + '">' + esc(t) + (i === 0 && n.q && !n.gap ? ' ?' : '') + '</text>'; });
+      if (tag && !act) out += '<text class="sm-tg" x="' + (x + w - 10) + '" y="' + (y + 18) + '" text-anchor="end">' + esc(tag.toUpperCase()) + '</text>';
+      out += '</g>';
+      hots += '<rect class="ex-hot" data-ex="n.' + id + '" data-id="' + id + '" x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="10"/>';
+    });
+    var W = maxX - minX, H = maxY - minY;
+    document.getElementById('sm-svg').innerHTML = '<svg class="sm-svg" viewBox="' + minX + ' ' + minY + ' ' + W + ' ' + H + '"' + (S.fit ? ' width="100%"' : ' width="' + W + '" height="' + H + '"') + ' role="img" aria-label="System map, ' + (S.mode === 'current' ? 'current' : 'target') + ', level ' + S.level + '">' + out + labs + '<g>' + hots + '</g></svg>';
+    drawBar(md); drawList(); document.getElementById('sm-outline').innerHTML = document.getElementById('sm-list').innerHTML.replace(/ class="vl-nd" data-id="[^"]*"/g, ''); apply(S.sel);
+    document.dispatchEvent(new CustomEvent('ex:drawn'));
+  }
+  function crumbs() {
+    var c = ['<button type="button" class="sm-crumb" data-focus="">All systems</button>'], f = S.focus && N[S.focus];
+    if (f) { var sy = sysOf(f); c.push('<button type="button" class="sm-crumb" data-focus="' + sy + '">' + esc(N[sy].t) + '</button>'); if (f.sys) c.push('<button type="button" class="sm-crumb" data-focus="' + f.id + '">' + esc(f.t) + '</button>'); }
+    return '<nav class="sm-crumbs" aria-label="Zoom path">' + c.join('<span aria-hidden="true">›</span>') + '</nav>';
+  }
+  function drawBar(md) {
+    function chip(k, v, t) { return '<button type="button" class="vl-chip" data-k="' + k + '" data-val="' + v + '" aria-pressed="' + (String(S[k]) === String(v)) + '">' + esc(t) + '</button>'; }
+    var ps = {}; Object.keys(md.nodes).forEach(function (id) { prods(id).forEach(function (p) { ps[p] = 1; }); });
+    Object.keys(md.clusters).forEach(function (c) { prods(c.slice(2)).forEach(function (p) { ps[p] = 1; }); });
+    var list = Object.keys(ps).sort(function (a, b) { return short(by[a]).localeCompare(short(by[b])); });
+    document.getElementById('sm-bar').innerHTML = '<div class="vl-bar"><div class="vl-row"><span class="vl-tg">Mode</span>' + chip('mode', 'current', 'Current') + chip('mode', 'target', 'Target') +
+      '<span class="vl-tg" style="margin-left:12px">Level</span>' + chip('level', 1, 'Level 1: systems') + chip('level', 2, 'Level 2: services') + chip('level', 3, 'Level 3: functions') + '<span class="vl-tg" style="margin-left:12px">Size</span>' + chip('fit', 'false', 'Actual size') + chip('fit', 'true', 'Fit to width') + '</div>' +
+      '<p class="vl-lvl">' + (S.mode === 'current' ? 'Current shows what runs today. ' : 'Target adds what is planned; a dashed box or a question mark is still open, and a genuine gap has no options discussed yet. ') + esc(LVD[S.level]) + ' Double-click a box, or use the Zoom line in its pop-up, to zoom in place.</p>' + crumbs() + '</div>' +
+      '<div class="sm-prods" aria-label="Products on this view"><span class="vl-tg">Products</span>' + list.map(function (p) { return '<button type="button" class="sm-pill vl-nd" data-id="p:' + p + '" data-ex="v.' + p + '"><img alt="" src="' + L[p] + '">' + esc(short(by[p])) + '</button>'; }).join('') + '</div>' + (S.note ? '<p class="vl-note">' + esc(S.note) + '</p>' : '');
+  }
+  function drawList() {
+    function li(n, lv) {
+      if (!shown(n) && G.actors.indexOf(n) < 0) return '';
+      var ps = prods(n.id), ch = '';
+      if (lv < S.level) { var k = kids(n.id).filter(function (x) { return lvlOf(x) === lv + 1; }); if (k.length) ch = '<ul>' + k.map(function (x) { return li(x, lv + 1); }).join('') + '</ul>'; }
+      return '<li class="vl-nd" data-id="' + n.id + '"><button type="button" class="vl-hb" data-ex="n.' + n.id + '">' + ((n.q || n.gap) ? '<span class="vl-qm" aria-hidden="true">?</span>' : '') + esc(n.t) + '</button> <span class="vl-tg">' + esc(stTag(n)) + '</span> ' + ps.map(function (p) { return '<img alt="' + esc(short(by[p])) + '" src="' + L[p] + '">'; }).join('') + ch + '</li>';
+    }
+    document.getElementById('sm-list').innerHTML = '<h4 class="vl-sh">People and agents</h4><ul class="vl-steps">' + G.actors.map(function (a) { return li(a, 9); }).join('') + '</ul><h4 class="vl-sh">Systems</h4><ul class="vl-steps">' + G.systems.map(function (s) { return li(s, 1); }).join('') + '</ul>';
+  }
+  /* focus and dim, with the product strip lit for the selected box and the reverse */
+  var root = document.getElementById('sm-root'), pin = null, skip = false;
+  function apply(id) {
+    root.classList.toggle('vl-f', !!id);
+    var on = {}, P = {};
+    if (id) {
+      on[id] = 1;
+      if (/^p:/.test(id)) { var v = id.slice(2); root.querySelectorAll('.sm-n[data-p]').forEach(function (n) { if ((' ' + n.dataset.p + ' ').indexOf(' ' + v + ' ') >= 0) on[n.dataset.id] = 1; }); prodFns(v, S.mode).forEach(function (n) { on[n.id] = 1; on[sysOf(n)] = 1; on[partOf(n)] = 1; }); }
+      else { var el = root.querySelector('.sm-n[data-id="' + id + '"]'); if (el && el.dataset.p) el.dataset.p.split(' ').forEach(function (p) { if (p) on['p:' + p] = 1; }); }
+      root.querySelectorAll('.sm-ln[data-a]').forEach(function (l) { var d = l.dataset, a = on[d.a] && (/^p:/.test(id) ? on[d.b] : true), lit = (d.a === id || d.b === id) || (/^p:/.test(id) && on[d.a] && on[d.b]); if (lit) { P[d.a] = P[d.b] = 1; } });
+      Object.keys(P).forEach(function (k) { if (!/^p:/.test(id)) on[k] = 1; });
+      var n = N[id]; if (n) { on[sysOf(n) || id] = 1; if (partOf(n)) on[partOf(n)] = 1; }
+    }
+    root.querySelectorAll('.sm-ln[data-a], .sm-el').forEach(function (l) { var d = l.dataset; l.classList.toggle('on', !!id && !!on[d.a] && !!on[d.b] && (d.a === id || d.b === id || /^p:/.test(id))); });
+    root.querySelectorAll('.vl-nd[data-id]').forEach(function (e) { e.classList.toggle('on', !!on[e.dataset.id]); });
+  }
+  function idOf(t) { var e = t && t.closest && t.closest('[data-id]'); return e && root.contains(e) ? e.dataset.id : null; }
+  root.addEventListener('pointerover', function (e) { if (!pin) apply(idOf(e.target)); });
+  root.addEventListener('pointerleave', function () { if (!pin) apply(null); });
+  root.addEventListener('focusin', function (e) { if (!skip && !pin) apply(idOf(e.target)); });
+  root.addEventListener('focusout', function () { if (!pin) apply(null); });
+  document.addEventListener('click', function (e) {
+    if (e.target.closest && e.target.closest('.ex-pop')) return;
+    var c = e.target.closest && e.target.closest('.vl-chip[data-k]'); if (c) { S[c.dataset.k] = c.dataset.k === 'level' ? +c.dataset.val : c.dataset.k === 'fit' ? c.dataset.val === 'true' : c.dataset.val; if (c.dataset.k === 'level') S.focus = null; S.note = ''; draw(); var f = document.querySelector('.vl-chip[data-k="' + c.dataset.k + '"][data-val="' + c.dataset.val + '"]'); if (f) f.focus(); return; }
+    var z = e.target.closest && e.target.closest('.sm-crumb'); if (z) { zoom(z.dataset.focus || null); return; }
+    var id = root.contains(e.target) ? idOf(e.target) : null;
+    if (id) { pin = pin === id ? null : id; S.sel = pin; apply(pin || id); return; }
+    if (root.contains(e.target) && e.target.closest('button, select, a')) return;
+    if (pin) { pin = null; S.sel = null; apply(null); }
+  }, true);
+  root.addEventListener('dblclick', function (e) { var id = idOf(e.target); if (id && N[id] && !N[id].part && G.actors.indexOf(N[id]) < 0) zoom(id); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && pin) { pin = null; S.sel = null; apply(null); skip = true; setTimeout(function () { skip = false; }, 60); } }, true);
+  function zoom(id) { S.focus = id || null; if (id) S.level = Math.max(S.level, N[id].sys ? 3 : 2); draw(); }
+  function select(id) {
+    function find() {
+      var el = root.querySelector('.ex-hot[data-id="' + id + '"]') || root.querySelector('.sm-pill[data-id="' + id + '"]');
+      if (matchMedia('(max-width: 720px)').matches) el = root.querySelector('#sm-list [data-id="' + id + '"] button') || el;
+      return el;
+    }
+    var el = find(); if (!el) return;
+    el.scrollIntoView({ block: 'center', inline: 'center' });
+    setTimeout(function () { var e2 = find(); if (!e2) return; pin = null; e2.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window })); pin = id; S.sel = id; apply(id); }, 150);
+  }
+  function fromHash() {
+    var h = AF.hash(); S.note = '';
+    if (h.mode === 'target' || h.mode === 'current') S.mode = h.mode;
+    if (h.level) { S.level = Math.max(1, Math.min(3, +h.level || 1)); S.focus = null; }
+    var id = h['function'] || h.focus;
+    if (id && N[id]) {
+      var n = N[id];
+      if (!shown(n) && G.actors.indexOf(n) < 0) S.mode = 'target';
+      S.level = lvlOf(n); S.focus = n.part || n.sys ? sysOf(n) : null;
+      if (h.focus && !h['function']) { S.focus = G.actors.indexOf(n) >= 0 ? null : id; if (n.sys) S.level = 3; else if (S.focus) S.level = Math.max(S.level, 2); }
+      draw(); select(id); return;
+    }
+    if (h.product && by[h.product]) {
+      var v = h.product;
+      if (!h.level) S.level = 3;
+      if (!prodFns(v, S.mode).length && prodFns(v, 'target').length) S.mode = 'target';
+      if (!prodFns(v, S.mode).length) S.note = short(by[v]) + ' is not linked to any service or function on this map yet; it still appears in the vendor map.';
+      S.focus = null; draw();
+      if (root.querySelector('.sm-pill[data-id="p:' + v + '"]')) select('p:' + v);
+      return;
+    }
+    draw();
+  }
+  addEventListener('hashchange', fromHash);
+  fromHash();
+})();
+</script>
+<script src="../../kit/explainer.js"></script>
+</body></html>
