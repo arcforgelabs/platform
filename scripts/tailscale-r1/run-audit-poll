@@ -3,10 +3,14 @@
 #
 # Every 5–15m (see systemd/r1-audit-poll.timer):
 #   1. Poll config audit API with relay-only creds (logs:configuration:read)
-#   2. Backfill from saved last-polled position (handles outages >15m)
+#      End time uses a lag margin; next poll overlaps the previous window for
+#      late-arriving events. Saved position advances only after Loki pushes OK.
+#   2. Require a stream dump produced by collect-stream-dump / Vector — missing
+#      dump is an error (own alert), not an empty set.
 #   3. POST audit_poll_heartbeat to committed Loki host
-#   4. Reconcile vs local stream dump; POST stream_vs_pull ALERT lines on gaps
-#   5. Feed pulled events into scan-unmatched-audit
+#   4. Reconcile vs stream dump; POST every stream_vs_pull ALERT line on gaps
+#   5. Feed pulled events into scan-unmatched-audit (optional verified receipt);
+#      POST unmatched ALERT lines to Loki
 #
 #   ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 run-audit-poll \
 #     --creds /etc/arcforge/secrets/tailscale/relay-audit-read.env \
@@ -22,6 +26,14 @@ TOKEN_FILE=""
 STREAM_DUMP=""
 STATE_DIR="${ARCFORGE_R1_STATE_DIR:-/var/lib/arcforge/r1}"
 ALLOW_LIST=""
+VERIFIED_RECEIPT=""
+SIGNATURE=""
+ALLOWED_SIGNERS=""
+POLICY_AT_COMMIT=""
+# Lag margin seconds subtracted from "now" so late API rows still fall in window.
+LAG_SECS="${ARCFORGE_R1_POLL_LAG_SECS:-120}"
+# Overlap previous end by this many seconds on the next start.
+OVERLAP_SECS="${ARCFORGE_R1_POLL_OVERLAP_SECS:-120}"
 DRILL=0
 
 die() { echo "run-audit-poll: $*" >&2; exit 1; }
@@ -33,6 +45,10 @@ while [[ $# -gt 0 ]]; do
     --stream-dump) STREAM_DUMP="${2:-}"; shift 2 ;;
     --state-dir) STATE_DIR="${2:-}"; shift 2 ;;
     --allow-list) ALLOW_LIST="${2:-}"; shift 2 ;;
+    --verified-receipt) VERIFIED_RECEIPT="${2:-}"; shift 2 ;;
+    --signature) SIGNATURE="${2:-}"; shift 2 ;;
+    --allowed-signers) ALLOWED_SIGNERS="${2:-}"; shift 2 ;;
+    --policy-at-commit) POLICY_AT_COMMIT="${2:-}"; shift 2 ;;
     --drill) DRILL=1; shift ;;
     *) die "unknown arg: $1" ;;
   esac
@@ -40,36 +56,85 @@ done
 
 [[ -f "$CREDS" ]] || die "need --creds"
 [[ -f "$TOKEN_FILE" ]] || die "need --token-file"
-[[ -n "$STREAM_DUMP" ]] || die "need --stream-dump (may be empty JSON {\"logs\":[]})"
+[[ -n "$STREAM_DUMP" ]] || die "need --stream-dump path (must exist — collect-stream-dump / Vector produces it)"
 mkdir -p "$STATE_DIR"
 STATE="$STATE_DIR/last-polled.txt"
 PULL_OUT="$STATE_DIR/last-pull.json"
 HB_JSON="$STATE_DIR/poll-heartbeat.json"
-GAP_LINE="$STATE_DIR/stream-vs-pull-alert.jsonl"
+GAP_LINES="$STATE_DIR/stream-vs-pull-alert.jsonl"
+SCAN_LINES="$STATE_DIR/scan-unmatched-alert.jsonl"
+DUMP_ALERT="$STATE_DIR/stream-dump-missing-alert.jsonl"
 
 export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
 
-# Default start: last polled, or now-15m; always backfill from saved position.
-END="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-if [[ -f "$STATE" ]]; then
-  START="$(tr -d '[:space:]' <"$STATE")"
-else
-  START="$(date -u -d '15 minutes ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || \
-    python3 -c 'from datetime import datetime,timedelta,timezone; print((datetime.now(timezone.utc)-timedelta(minutes=15)).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
+push_json_lines() {
+  local prefix="$1" labels_job="$2" path="$3"
+  [[ -s "$path" ]] || return 0
+  [[ "${ARCFORGE_R1_HEARTBEAT_PUSH_OK:-}" == "1" ]] || return 0
+  local live="${ARCFORGE_R1_HEARTBEAT_LIVE:-0}"
+  python3 - "$TOKEN_FILE" "$path" "$live" "$prefix" "$labels_job" <<'PY'
+import json, sys
+from loki_push import push_loki
+token_path, lines_path, live, prefix, job = sys.argv[1:6]
+with open(lines_path, encoding="utf-8") as f:
+    for raw in f:
+        raw = raw.strip()
+        if not raw:
+            continue
+        obj = json.loads(raw)
+        push_loki(
+            prefix=prefix,
+            token_path=token_path,
+            stream_labels={"job": job},
+            line_obj=obj,
+            live=(live == "1"),
+        )
+PY
+}
+
+# Missing stream dump = error + own alert (not an empty set).
+: >"$DUMP_ALERT"
+if [[ ! -f "$STREAM_DUMP" ]]; then
+  echo "run-audit-poll: ERROR stream dump missing at $STREAM_DUMP (collect-stream-dump / Vector must produce it)" >&2
+  python3 -c "import json; print(json.dumps({'schema':'arcforge.tailscale.stream_dump_missing/v1','level':'ALERT','path':'''$STREAM_DUMP'''}))" >"$DUMP_ALERT"
+  push_json_lines "run-audit-poll-dump-missing" "arcforge_tailscale_stream_dump_missing" "$DUMP_ALERT" || true
+  die "stream dump missing"
 fi
-[[ -n "$START" ]] || die "empty start"
+
+# End = now - lag; start = last end - overlap (or now-15m - lag on first run).
+END="$(python3 -c "
+from datetime import datetime, timedelta, timezone
+lag=int('${LAG_SECS}')
+print((datetime.now(timezone.utc)-timedelta(seconds=lag)).strftime('%Y-%m-%dT%H:%M:%SZ'))
+")"
+if [[ -f "$STATE" ]]; then
+  PREV="$(tr -d '[:space:]' <"$STATE")"
+  START="$(python3 -c "
+from datetime import datetime, timedelta, timezone
+prev='${PREV}'.replace('Z','+00:00')
+ov=int('${OVERLAP_SECS}')
+dt=datetime.fromisoformat(prev)
+if dt.tzinfo is None:
+    dt=dt.replace(tzinfo=timezone.utc)
+print((dt-timedelta(seconds=ov)).strftime('%Y-%m-%dT%H:%M:%SZ'))
+")"
+else
+  START="$(python3 -c "
+from datetime import datetime, timedelta, timezone
+lag=int('${LAG_SECS}')
+print((datetime.now(timezone.utc)-timedelta(minutes=15, seconds=lag)).strftime('%Y-%m-%dT%H:%M:%SZ'))
+")"
+fi
+[[ -n "$START" && -n "$END" ]] || die "empty start/end"
 
 poll_args=(--creds "$CREDS" --out "$PULL_OUT" --start "$START" --end "$END" --heartbeat-json "$HB_JSON")
 [[ "$DRILL" == "1" ]] && poll_args+=(--drill)
 python3 "$HERE/poll-config-audit.py" "${poll_args[@]}"
 
-# Persist end as next start (inclusive API — overlapping one second is OK).
-printf '%s\n' "$END" >"$STATE"
-
-# Push poll heartbeat to Loki (dry-run unless LIVE=1)
+PUSH_OK=1
 if [[ "${ARCFORGE_R1_HEARTBEAT_PUSH_OK:-}" == "1" ]]; then
   LIVE="${ARCFORGE_R1_HEARTBEAT_LIVE:-0}"
-  python3 - "$TOKEN_FILE" "$HB_JSON" "$LIVE" <<'PY'
+  if ! python3 - "$TOKEN_FILE" "$HB_JSON" "$LIVE" <<'PY'
 import json, sys
 from loki_push import push_loki
 token_path, hb_path, live = sys.argv[1:4]
@@ -82,41 +147,79 @@ push_loki(
     live=(live == "1"),
 )
 PY
+  then
+    PUSH_OK=0
+    echo "run-audit-poll: heartbeat push failed — not advancing saved position" >&2
+  fi
 fi
 
-# Ensure stream dump exists
-[[ -f "$STREAM_DUMP" ]] || echo '{"logs":[]}' >"$STREAM_DUMP"
-
+: >"$GAP_LINES"
 set +e
 python3 "$HERE/reconcile-stream-vs-pull.py" --pull "$PULL_OUT" --stream "$STREAM_DUMP" \
-  --emit-alert-line >"$GAP_LINE"
+  --emit-alert-line >"$GAP_LINES"
 rec_ec=$?
 set -e
-if [[ "$rec_ec" -ne 0 && -s "$GAP_LINE" && "${ARCFORGE_R1_HEARTBEAT_PUSH_OK:-}" == "1" ]]; then
-  LIVE="${ARCFORGE_R1_HEARTBEAT_LIVE:-0}"
-  python3 - "$TOKEN_FILE" "$GAP_LINE" "$LIVE" <<'PY'
-import json, sys
-from loki_push import push_loki
-token_path, gap_path, live = sys.argv[1:4]
-line = json.loads(open(gap_path, encoding="utf-8").readline())
-push_loki(
-    prefix="run-audit-poll-gap",
-    token_path=token_path,
-    stream_labels={"job": "arcforge_tailscale_stream_vs_pull"},
-    line_obj=line,
-    live=(live == "1"),
-)
-PY
+if [[ "$rec_ec" -ne 0 && -s "$GAP_LINES" ]]; then
+  if ! push_json_lines "run-audit-poll-gap" "arcforge_tailscale_stream_vs_pull" "$GAP_LINES"; then
+    PUSH_OK=0
+    echo "run-audit-poll: gap push failed — not advancing saved position" >&2
+  fi
 fi
 
-# Feed pulled events into scanner
+# Feed pulled events into scanner (optional verified receipt silences matched non-logstream)
 scan_args=(--audit "$PULL_OUT")
 [[ -n "$ALLOW_LIST" ]] && scan_args+=(--allow-list "$ALLOW_LIST")
+if [[ -n "$VERIFIED_RECEIPT" ]]; then
+  [[ -n "$SIGNATURE" && -n "$ALLOWED_SIGNERS" && -n "$POLICY_AT_COMMIT" ]] \
+    || die "--verified-receipt requires --signature --allowed-signers --policy-at-commit"
+  scan_args+=(--verified-receipt "$VERIFIED_RECEIPT" --signature "$SIGNATURE"
+    --allowed-signers "$ALLOWED_SIGNERS" --policy-at-commit "$POLICY_AT_COMMIT")
+fi
+: >"$SCAN_LINES"
 set +e
-python3 "$HERE/scan-unmatched-audit.py" "${scan_args[@]}"
+scan_err="$STATE_DIR/scan.err"
+python3 "$HERE/scan-unmatched-audit.py" "${scan_args[@]}" 2>"$scan_err"
 scan_ec=$?
 set -e
+if [[ "$scan_ec" -ne 0 ]]; then
+  # One Loki line per unmatched alert row from stderr.
+  python3 - "$scan_err" "$SCAN_LINES" <<'PY'
+import json, sys
+err_path, out_path = sys.argv[1:3]
+lines = []
+with open(err_path, encoding="utf-8") as f:
+    for raw in f:
+        raw = raw.strip()
+        if raw.startswith("scan-unmatched-audit: ALERT"):
+            continue
+        if raw.startswith("scan-unmatched-audit: "):
+            detail = raw[len("scan-unmatched-audit: "):]
+            if detail.startswith("ALERT"):
+                continue
+            lines.append({
+                "schema": "arcforge.tailscale.scan_unmatched/v1",
+                "level": "ALERT",
+                "detail": detail,
+            })
+with open(out_path, "w", encoding="utf-8") as out:
+    for obj in lines:
+        out.write(json.dumps(obj, separators=(",", ":")) + "\n")
+PY
+  if [[ -s "$SCAN_LINES" ]]; then
+    if ! push_json_lines "run-audit-poll-scan" "arcforge_tailscale_scan_unmatched" "$SCAN_LINES"; then
+      PUSH_OK=0
+      echo "run-audit-poll: scan alert push failed — not advancing saved position" >&2
+    fi
+  fi
+fi
 
-# Prefer reporting reconcile gaps; scanner alerts are separate.
+# Advance saved position only after pushes succeed (or when pushes are disabled).
+if [[ "${ARCFORGE_R1_HEARTBEAT_PUSH_OK:-}" != "1" || "$PUSH_OK" -eq 1 ]]; then
+  printf '%s\n' "$END" >"$STATE"
+else
+  die "Loki pushes failed; saved position not advanced (will overlap/retry)"
+fi
+
+echo "run-audit-poll: done start=$START end=$END lag=${LAG_SECS}s overlap=${OVERLAP_SECS}s" >&2
+# Non-zero when reconcile or scan alerted (pushes + position already handled).
 [[ "$rec_ec" -eq 0 && "$scan_ec" -eq 0 ]]
-echo "run-audit-poll: done start=$START end=$END" >&2

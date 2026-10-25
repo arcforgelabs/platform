@@ -89,7 +89,7 @@ def main() -> None:
     ap.add_argument(
         "--emit-alert-line",
         action="store_true",
-        help="on gap, also print JSON alert line on stdout for Loki push",
+        help="on gap, print one Loki-ready JSON ALERT line per missing event",
     )
     args = ap.parse_args()
 
@@ -105,17 +105,18 @@ def main() -> None:
         for m in missing:
             print(f"reconcile-stream-vs-pull: missing {m}", file=sys.stderr)
         if args.emit_alert_line:
-            print(
-                json.dumps(
-                    {
-                        "schema": "arcforge.tailscale.stream_vs_pull/v1",
-                        "level": "ALERT",
-                        "missing_count": len(missing),
-                        "missing": missing[:20],
-                    },
-                    separators=(",", ":"),
+            # One line per gap — caller must push every line, not just the first.
+            for m in missing:
+                print(
+                    json.dumps(
+                        {
+                            "schema": "arcforge.tailscale.stream_vs_pull/v1",
+                            "level": "ALERT",
+                            "missing": m,
+                        },
+                        separators=(",", ":"),
+                    )
                 )
-            )
         raise SystemExit(1)
     print(f"reconcile-stream-vs-pull: OK {len(pull)} pull events present in stream")
     raise SystemExit(0)

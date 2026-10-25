@@ -93,11 +93,14 @@ groups:
                   reducer: { type: last, params: [] }
                   type: query
               refId: B
-        noDataState: OK
+        # Absence must alert: with noDataState OK this rule can never fire on
+        # a quiet stream. Alerting + count_over_time < 1 covers both no-data
+        # and explicit zero-count windows.
+        noDataState: Alerting
         execErrState: Alerting
         for: 24h
         annotations:
-          summary: No apply receipts observed in 24h (informational if no applies).
+          summary: No apply receipts observed in 24h (absence must page — quiet is not OK).
         labels:
           severity: warning
           surface: tailscale-r1

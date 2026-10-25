@@ -37,3 +37,65 @@ groups:
         labels:
           severity: critical
           surface: tailscale-r1
+      - uid: arcforge_r1_scan_unmatched
+        title: Tailscale unmatched config-audit change (pull scan)
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: REPLACE_LOKI_UID
+            model:
+              expr: 'count_over_time({job="arcforge_tailscale_scan_unmatched"} |= "ALERT" [15m])'
+              refId: A
+              queryType: instant
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [B] }
+                  reducer: { type: last, params: [] }
+                  type: query
+              refId: B
+        noDataState: OK
+        execErrState: Alerting
+        for: 0s
+        annotations:
+          summary: scan-unmatched-audit found changes without a verified receipt.
+        labels:
+          severity: critical
+          surface: tailscale-r1
+      - uid: arcforge_r1_stream_dump_missing
+        title: Tailscale stream dump missing for audit poll
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: { from: 1800, to: 0 }
+            datasourceUid: REPLACE_LOKI_UID
+            model:
+              expr: 'count_over_time({job="arcforge_tailscale_stream_dump_missing"} |= "ALERT" [30m])'
+              refId: A
+              queryType: instant
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [B] }
+                  reducer: { type: last, params: [] }
+                  type: query
+              refId: B
+        noDataState: OK
+        execErrState: Alerting
+        for: 0s
+        annotations:
+          summary: collect-stream-dump / Vector did not produce the stream dump file.
+        labels:
+          severity: critical
+          surface: tailscale-r1

@@ -3,10 +3,20 @@
 Docs + offline/code on this PR. **No live stream enablement, no provisioning.**
 Must exist before write-path PRs (#135 / #136) leave hold.
 
-Relay hostname (if chosen): **`prod-arc-ts-audit-relay`**  
+Relay hostname (if chosen): **`prod-arc-ts-audit-relay`** (plus separate
+`*-v6` / `*-relay-v6` hosts aliases — not comma-joined dual-stack values)  
 Relay tag: **`tag:ts-audit-relay`**  
-Gateway tag: **`tag:gateway`** — cited from infrastructure
-`configs/tailscale/policy.hujson` (live mesh), not platform `tofu/tailscale`.
+
+**Gateway-capable tags (Ark confirms):**
+- **`tag:gateway`** — infrastructure mesh gateway (`prod-forge-gateway`);
+  cited from infrastructure `configs/tailscale/policy.hujson` (live mesh),
+  not platform `tofu/tailscale`. Compromised gateway must not reach the relay.
+- **`tag:openclaw-gateway`** — Haven/OpenClaw gateway-class tag; same blast
+  radius class (tagged gateway devices must not admin the relay).
+- **`autogroup:tagged`** — includes every tagged device (hence both tags).
+
+**Loki host** in `scripts/tailscale-r1/loki_config.py` is the intended Grafana
+Cloud endpoint (**unverified until checked live**).
 
 **Plan fact (from receipt 8 Oct 2026):** Samuel's tailnet plan is
 **Premium - Self Serve**, which covers log streaming

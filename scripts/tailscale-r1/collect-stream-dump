@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Produce / refresh the local stream-events dump that run-audit-poll reconciles
+# against. On the relay this is fed by Vector (or equivalent) writing JSON
+# audit events under --out. Missing dump is an error for run-audit-poll —
+# never treat absence as an empty set.
+#
+# Offline / drill: copy or synthesise a dump file. Live: Vector → --out.
+#
+#   collect-stream-dump --out /var/lib/arcforge/r1/stream-events.json \
+#     [--from-vector-journal /var/log/vector/tailscale-audit.jsonl]
+#
+# Unprovisioned. Provision nothing from this PR.
+set -euo pipefail
+
+OUT=""
+FROM=""
+die() { echo "collect-stream-dump: $*" >&2; exit 1; }
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --out) OUT="${2:-}"; shift 2 ;;
+    --from-vector-journal) FROM="${2:-}"; shift 2 ;;
+    --empty-ok-for-drill)
+      # Explicit drill only — writes {"logs":[]}; run-audit-poll still needs the file.
+      EMPTY_DRILL=1; shift ;;
+    *) die "unknown arg: $1" ;;
+  esac
+done
+
+[[ -n "$OUT" ]] || die "need --out PATH"
+mkdir -p "$(dirname "$OUT")"
+
+if [[ -n "${FROM:-}" ]]; then
+  [[ -f "$FROM" ]] || die "vector journal missing: $FROM"
+  python3 - "$FROM" "$OUT" <<'PY'
+import json, sys
+src, dest = sys.argv[1:3]
+logs = []
+with open(src, encoding="utf-8") as f:
+    for line in f:
+        line = line.strip()
+        if not line:
+            continue
+        obj = json.loads(line)
+        if isinstance(obj, dict) and "logs" in obj:
+            logs.extend(obj["logs"])
+        elif isinstance(obj, dict):
+            logs.append(obj)
+with open(dest, "w", encoding="utf-8") as out:
+    json.dump({"logs": logs}, out)
+print(f"collect-stream-dump: wrote {len(logs)} events → {dest}", file=sys.stderr)
+PY
+elif [[ "${EMPTY_DRILL:-0}" == "1" ]]; then
+  echo '{"logs":[]}' >"$OUT"
+  echo "collect-stream-dump: wrote empty drill dump → $OUT" >&2
+else
+  die "need --from-vector-journal FILE (or --empty-ok-for-drill for offline tests)"
+fi

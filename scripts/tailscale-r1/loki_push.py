@@ -7,7 +7,7 @@ import json
 import time
 import urllib.parse
 
-from loki_config import LOKI_HOST, LOKI_PUSH_URL
+from loki_config import LOKI_HOST, LOKI_PORT, LOKI_PUSH_PATH, LOKI_PUSH_URL
 from secure_http import build_opener, die, http_raw
 
 
@@ -38,7 +38,7 @@ def load_token_file(path: str, *, prefix: str) -> tuple[str, str]:
 
 
 def check_loki_endpoint(endpoint: str, *, prefix: str) -> None:
-    """Require https + committed LOKI_HOST; refuse userinfo and other hosts."""
+    """Require https + committed host + port + exact push path; refuse userinfo."""
     p = urllib.parse.urlparse(endpoint)
     if p.scheme != "https":
         die(prefix, f"endpoint must be https:// (got {endpoint!r})")
@@ -50,8 +50,18 @@ def check_loki_endpoint(endpoint: str, *, prefix: str) -> None:
             prefix,
             f"endpoint host must exactly match committed LOKI_HOST={LOKI_HOST!r}; got {host!r}",
         )
-    if "/loki/api/v1/push" not in (p.path or ""):
-        die(prefix, "endpoint path must include /loki/api/v1/push")
+    port = p.port if p.port is not None else 443
+    if int(port) != int(LOKI_PORT):
+        die(
+            prefix,
+            f"endpoint port must be committed LOKI_PORT={LOKI_PORT}; got {port}",
+        )
+    path = p.path or ""
+    if path.rstrip("/") != LOKI_PUSH_PATH.rstrip("/"):
+        die(
+            prefix,
+            f"endpoint path must exactly match {LOKI_PUSH_PATH!r}; got {path!r}",
+        )
 
 
 def push_loki(

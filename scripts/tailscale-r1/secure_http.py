@@ -2,7 +2,8 @@
 """Shared ProxyHandler({}) + system CA + no-redirect opener for R1 live POSTs/GETs.
 
 Mirrors #137 export_fetch transport so HTTPS_PROXY / SSL_CERT_FILE / 30x
-cannot redirect secrets.
+cannot redirect secrets. Loki endpoint checks live in ``loki_push`` (committed
+host/port/path) — not duplicated here.
 """
 from __future__ import annotations
 
@@ -61,25 +62,6 @@ def build_opener(*, insecure_http: bool = False) -> urllib.request.OpenerDirecto
         ctx = ssl.create_default_context(cafile=system_ca_path())
         handlers.append(urllib.request.HTTPSHandler(context=ctx))
     return urllib.request.build_opener(*handlers)
-
-
-def check_loki_endpoint(endpoint: str, pinned_host: str, *, prefix: str) -> urllib.parse.ParseResult:
-    """Require https + exact Loki host match (not *.grafana.net)."""
-    p = urllib.parse.urlparse(endpoint)
-    if p.scheme != "https":
-        die(prefix, f"endpoint must be https:// (got {endpoint!r})")
-    host = (p.hostname or "").lower()
-    want = pinned_host.strip().lower()
-    if not want:
-        die(prefix, "pinned Loki host is empty (set ARCFORGE_R1_LOKI_HOST)")
-    if host != want:
-        die(
-            prefix,
-            f"endpoint host must exactly match ARCFORGE_R1_LOKI_HOST={want!r}; got {host!r}",
-        )
-    if "/loki/api/v1/push" not in (p.path or ""):
-        die(prefix, "endpoint path must include /loki/api/v1/push")
-    return p
 
 
 def http_raw(

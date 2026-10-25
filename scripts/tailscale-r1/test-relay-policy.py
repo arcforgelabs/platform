@@ -1,20 +1,29 @@
 #!/usr/bin/env python3
 """Policy expectations for R1 relay ``prod-arc-ts-audit-relay``.
 
-Requires ``--policy`` or ``--fixture`` (FAIL if neither — skip ≠ pass).
+Requires ``--policy`` or ``--fixture`` (exit 1 if neither — skip ≠ pass).
 
-**Gateway-capable sources (Ark confirms):**
-  - ``tag:gateway`` — infrastructure mesh gateway (`prod-forge-gateway`), from
-    infrastructure ``configs/tailscale/policy.hujson``.
-  - ``tag:openclaw-gateway`` — Haven/OpenClaw gateway tag; also a tagged
-    gateway-class device that must not admin the relay.
-  - ``autogroup:tagged`` — includes every tagged device (hence both above).
-  - Host aliases / IPs that resolve to those gateways (``prod-forge-gateway*``,
-    ``prod-monitoring``, CIDRs covering gateway addresses).
+**Gateway-capable sources (Ark confirms the list):**
+  - ``tag:gateway`` — infrastructure mesh gateway (`prod-forge-gateway`).
+    Cited from infrastructure ``configs/tailscale/policy.hujson`` (live mesh);
+    a compromised gateway must not reach the audit relay on any port.
+  - ``tag:openclaw-gateway`` — Haven/OpenClaw gateway-class tag. Same blast
+    radius class as ``tag:gateway``: tagged gateway devices that must not
+    admin or route into the relay.
+  - ``autogroup:tagged`` — includes every tagged device (hence both tags
+    above). A grant/ACL from this autogroup to the relay is a gateway path.
+  - Host aliases / IPs / CIDRs that resolve to those gateways
+    (``prod-forge-gateway*``, ``prod-monitoring`` is monitoring-class —
+    checked separately for Vector ports; gateway aliases checked for any
+    port).
 
-Deny **every** gateway-capable → relay reachability (any port). Relay is a set
-of v4+v6 addresses (hosts aliases, CIDRs, ``ipset:``). ``--require-logstream``
-accepts Tailscale ``[nodeAddressV6]:port`` grant shapes.
+Deny **every** gateway-capable → relay reachability (any port). Relay is a
+set of v4+v6 addresses via separate hosts aliases (primary + ``*-v6`` /
+``*-relay-v6``), CIDRs, and top-level ``ipsets`` (IPs and ``host:`` refs).
+``--require-logstream`` accepts Tailscale ``[nodeAddressV6]:port`` grant shapes.
+
+Policy violations print ``denied:`` (not ``FAIL``) so expected-negative
+suite cases do not look like harness failures. Setup errors still say FAIL.
 """
 from __future__ import annotations
 
@@ -38,6 +47,11 @@ MONITORING_ALIASES = {"prod-monitoring", "prod-arc-monitoring"}
 def die(msg: str, code: int = 2) -> None:
     print(f"test-relay-policy: {msg}", file=sys.stderr)
     raise SystemExit(code)
+
+
+def denied(msg: str) -> None:
+    print(f"test-relay-policy: denied: {msg}", file=sys.stderr)
+    raise SystemExit(1)
 
 
 def load_policy(path: str) -> dict:
@@ -78,14 +92,16 @@ def as_network(obj):
             return None
 
     if isinstance(obj, str):
-        # hosts may list "v4,v6"
+        # Prefer single value; comma-joined is legacy — still parse for defense.
         parts = [p.strip() for p in obj.split(",") if p.strip()]
         nets = []
         for p in parts:
             n = _one(p)
             if n is not None:
                 nets.append(n)
-        return nets
+        if len(nets) == 1:
+            return nets[0]
+        return nets if nets else None
     return None
 
 
@@ -96,25 +112,91 @@ def hosts_map(policy: dict) -> dict[str, str]:
     return {str(k): str(v) for k, v in hosts.items()}
 
 
-def relay_address_set(policy: dict) -> list:
-    """All networks that identify the relay (v4+v6, aliases, CIDRs)."""
+def is_relay_alias(alias: str) -> bool:
+    al = alias.lower()
+    if alias == RELAY_NAME:
+        return True
+    if "ts-audit-relay" in al:
+        return True
+    if al.endswith("-relay") or al.endswith("-relay-v6") or al.endswith("-v6"):
+        # Only count *-v6 when it names the audit relay family.
+        if "ts-audit" in al or "audit-relay" in al or alias.startswith(RELAY_NAME):
+            return True
+        if alias.startswith("prod-arc-ts-audit"):
+            return True
+    return False
+
+
+def ipsets_map(policy: dict) -> dict[str, list[str]]:
+    """Top-level Tailscale ``ipsets`` section → {name: members}."""
+    raw = policy.get("ipsets") or {}
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, list[str]] = {}
+    for k, v in raw.items():
+        name = str(k)
+        if name.startswith("ipset:"):
+            name = name[len("ipset:") :]
+        members = v if isinstance(v, list) else [v]
+        out[name] = [str(m) for m in members]
+    return out
+
+
+def expand_ipset_members(
+    name: str, ipsets: dict[str, list[str]], hosts: dict[str, str], depth: int = 0
+) -> list:
+    """Resolve ipset members (IPs/CIDRs and ``host:`` refs) to networks."""
+    if depth > 8 or name not in ipsets:
+        return []
     nets: list = []
-    hosts = hosts_map(policy)
-    values = []
-    if RELAY_NAME in hosts:
-        values.append(hosts[RELAY_NAME])
-    for alias, ip in hosts.items():
-        if alias == RELAY_NAME or (RELAY_NAME in hosts and str(ip) == hosts[RELAY_NAME]):
-            values.append(str(ip))
-        if "ts-audit-relay" in alias or alias.endswith("-relay"):
-            values.append(str(ip))
-    for v in values:
-        got = as_network(v)
+    for m in ipsets[name]:
+        m = m.strip()
+        if m.startswith("host:"):
+            alias = m[len("host:") :]
+            if alias in hosts:
+                got = as_network(hosts[alias])
+                if isinstance(got, list):
+                    nets.extend(got)
+                elif got is not None:
+                    nets.append(got)
+            continue
+        if m.startswith("ipset:"):
+            nets.extend(
+                expand_ipset_members(m[len("ipset:") :], ipsets, hosts, depth + 1)
+            )
+            continue
+        got = as_network(m)
         if isinstance(got, list):
             nets.extend(got)
         elif got is not None:
             nets.append(got)
-    # Dedup by string
+    return nets
+
+
+def relay_address_set(policy: dict) -> list:
+    """All networks that identify the relay (separate v4/v6 aliases, CIDRs, ipsets)."""
+    nets: list = []
+    hosts = hosts_map(policy)
+    ipsets = ipsets_map(policy)
+    for alias, ip in hosts.items():
+        if is_relay_alias(alias) or (
+            RELAY_NAME in hosts and str(ip) == hosts[RELAY_NAME]
+        ):
+            got = as_network(ip)
+            if isinstance(got, list):
+                nets.extend(got)
+            elif got is not None:
+                nets.append(got)
+    # ipsets whose members resolve into relay nets, or named like the relay
+    for name in ipsets:
+        if is_relay_alias(name) or "ts-audit-relay" in name:
+            nets.extend(expand_ipset_members(name, ipsets, hosts))
+        else:
+            # include if any member host: points at a relay alias
+            for m in ipsets[name]:
+                if m.startswith("host:") and is_relay_alias(m[len("host:") :]):
+                    nets.extend(expand_ipset_members(name, ipsets, hosts))
+                    break
     uniq = []
     seen = set()
     for n in nets:
@@ -128,11 +210,16 @@ def relay_address_set(policy: dict) -> list:
 def relay_names(policy: dict) -> set[str]:
     names: set[str] = {RELAY_TAG, RELAY_NAME}
     hosts = hosts_map(policy)
-    if RELAY_NAME in hosts:
-        names.add(hosts[RELAY_NAME])
-        for alias, ip in hosts.items():
-            if str(ip) == hosts[RELAY_NAME]:
-                names.add(alias)
+    for alias, ip in hosts.items():
+        if is_relay_alias(alias):
+            names.add(alias)
+            names.add(ip)
+        if RELAY_NAME in hosts and str(ip) == hosts[RELAY_NAME]:
+            names.add(alias)
+    for name in ipsets_map(policy):
+        if is_relay_alias(name) or "ts-audit-relay" in name:
+            names.add(name)
+            names.add(f"ipset:{name}")
     for n in relay_address_set(policy):
         names.add(str(n))
         names.add(str(n.network_address))
@@ -145,13 +232,16 @@ def dst_hostpart(dst: str) -> str:
         return raw
     if raw.startswith("[") and "]" in raw:
         return raw[1 : raw.index("]")]
-    # v4 host:port — only strip if last segment is digits or *
+    # alias:* / host:* port wildcard (ACL form)
+    if raw.endswith(":*") and raw.count(":") == 1:
+        return raw[:-2]
     if raw.count(":") == 1:
         left, right = raw.split(":", 1)
         if right.isdigit() or right == "*":
             return left
-    if raw.count(":") > 1 and not raw.startswith("tag:") and not raw.startswith("autogroup:"):
-        # likely bare v6
+    if raw.count(":") > 1 and not raw.startswith("tag:") and not raw.startswith(
+        "autogroup:"
+    ):
         return raw
     return raw
 
@@ -174,7 +264,6 @@ def addr_in_nets(addr_or_net, nets: list) -> bool:
         for n in nets:
             if net_contains(n, c) or net_contains(c, n):
                 return True
-            # single address in network
             try:
                 if c.prefixlen in (32, 128) and c.network_address in n:
                     return True
@@ -189,17 +278,24 @@ def dst_hits_relay(dst: str, names: set[str], nets: list, policy: dict) -> bool:
         return True
     if raw.startswith("autogroup:tagged:"):
         return True
+    hosts = hosts_map(policy)
+    ipsets = ipsets_map(policy)
     if raw.startswith("ipset:"):
-        # Treat named ipsets that include relay alias as hits when named in hosts
         set_name = raw[len("ipset:") :]
-        hosts = hosts_map(policy)
-        if set_name in hosts and addr_in_nets(hosts[set_name], nets):
+        if set_name in names or raw in names:
             return True
-        if set_name in names:
-            return True
+        member_nets = expand_ipset_members(set_name, ipsets, hosts)
+        for mn in member_nets:
+            if addr_in_nets(mn, nets):
+                return True
         return False
     hostpart = dst_hostpart(raw)
     if hostpart in names or raw in names:
+        return True
+    # hosts alias used as dst (including alias:*)
+    if hostpart in hosts and addr_in_nets(hosts[hostpart], nets):
+        return True
+    if is_relay_alias(hostpart):
         return True
     for n in names:
         if raw == n or raw.startswith(str(n) + ":"):
@@ -211,6 +307,7 @@ def dst_hits_relay(dst: str, names: set[str], nets: list, policy: dict) -> bool:
 
 def expand_gateway_srcs(policy: dict) -> set[str]:
     hosts = hosts_map(policy)
+    ipsets = ipsets_map(policy)
     srcs: set[str] = set(GATEWAY_TAGS) | {
         "autogroup:tagged",
         "*",
@@ -227,6 +324,13 @@ def expand_gateway_srcs(policy: dict) -> set[str]:
             for n in nets:
                 srcs.add(str(n))
                 srcs.add(str(n.network_address))
+    # hosts aliases that are CIDRs used as gateway sources stay in srcs via alias
+    for name, members in ipsets.items():
+        if "gateway" in name.lower():
+            srcs.add(name)
+            srcs.add(f"ipset:{name}")
+            for n in expand_ipset_members(name, ipsets, hosts):
+                srcs.add(str(n))
     return srcs
 
 
@@ -240,26 +344,59 @@ def expand_monitoring_srcs(policy: dict) -> set[str]:
         if alias in MONITORING_ALIASES or "monitoring" in alias.lower():
             srcs.add(alias)
             srcs.add(ip)
+            got = as_network(ip)
+            nets = got if isinstance(got, list) else ([got] if got else [])
+            for n in nets:
+                srcs.add(str(n))
     return srcs
 
 
 def src_matches(src: str, allowed: set[str], policy: dict) -> bool:
-    if src in allowed:
+    raw = src.strip()
+    if raw in allowed:
         return True
     for a in allowed:
-        if src.startswith(str(a) + ":"):
+        if raw.startswith(str(a) + ":"):
             return True
-    # CIDR containment: src is an IP/CIDR that covers a gateway address
-    sn = as_network(src)
-    if sn is None:
+    hosts = hosts_map(policy)
+    ipsets = ipsets_map(policy)
+    # hosts alias as source (including alias that resolves to a CIDR)
+    if raw in hosts:
+        sn = as_network(hosts[raw])
+        if sn is not None:
+            return src_matches_nets(
+                sn if isinstance(sn, list) else [sn], allowed, policy
+            )
+    if raw.startswith("ipset:"):
+        name = raw[len("ipset:") :]
+        if name in allowed or raw in allowed:
+            return True
+        member_nets = expand_ipset_members(name, ipsets, hosts)
+        return src_matches_nets(member_nets, allowed, policy)
+    got = as_network(raw)
+    if got is None:
         return False
-    candidates = sn if isinstance(sn, list) else [sn]
+    return src_matches_nets(got if isinstance(got, list) else [got], allowed, policy)
+
+
+def src_matches_nets(candidates, allowed: set[str], policy: dict) -> bool:
+    if candidates is None:
+        return False
+    if not isinstance(candidates, list):
+        candidates = [candidates]
     for a in list(allowed):
         an = as_network(a)
+        if an is None:
+            # try hosts alias in allowed
+            hosts = hosts_map(policy)
+            if a in hosts:
+                an = as_network(hosts[a])
         if an is None:
             continue
         ans = an if isinstance(an, list) else [an]
         for c in candidates:
+            if c is None:
+                continue
             for b in ans:
                 if net_contains(c, b) or net_contains(b, c):
                     return True
@@ -342,7 +479,7 @@ def vector_port_hits(policy: dict, src_set: set[str], names: set[str], nets: lis
 
 
 def has_logstream_grant(policy: dict, names: set[str], nets: list) -> bool:
-    """Accept dst shapes including ``[v6]:port`` and host/tag/CIDR."""
+    """Accept dst shapes including ``[v6]:port`` and host/tag/CIDR/ipset."""
     for g in policy.get("grants") or []:
         if not isinstance(g, dict):
             continue
@@ -350,7 +487,6 @@ def has_logstream_grant(policy: dict, names: set[str], nets: list) -> bool:
             continue
         for d in g.get("dst") or []:
             ds = str(d)
-            # Tailscale private endpoint often uses [nodeAddressV6]:port as dst
             if ds.startswith("[") and "]:" in ds:
                 host = ds[1 : ds.index("]")]
                 if addr_in_nets(host, nets) or host in names:
@@ -365,11 +501,6 @@ def main() -> None:
     ap.add_argument("--policy")
     ap.add_argument("--fixture")
     ap.add_argument("--require-logstream", action="store_true")
-    ap.add_argument(
-        "--quiet-ok",
-        action="store_true",
-        help="on success print one OK line only (expected-negative cases use separate runs)",
-    )
     args = ap.parse_args()
     path = args.fixture or args.policy
     if not path:
@@ -384,11 +515,14 @@ def main() -> None:
     hosts = hosts_map(policy)
     tags = set((policy.get("tagOwners") or {}).keys())
     if RELAY_NAME not in hosts and RELAY_TAG not in tags:
-        print(
-            f"test-relay-policy: FAIL need hosts[{RELAY_NAME!r}] or tagOwners[{RELAY_TAG!r}]",
-            file=sys.stderr,
-        )
-        raise SystemExit(1)
+        # also accept separate -v6 primary family
+        if not any(is_relay_alias(a) for a in hosts):
+            print(
+                f"test-relay-policy: FAIL need hosts[{RELAY_NAME!r}] or "
+                f"tagOwners[{RELAY_TAG!r}] (or relay *-v6 aliases)",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
     if GATEWAY_TAG not in tags:
         print(
             f"test-relay-policy: FAIL {GATEWAY_TAG!r} missing from tagOwners "
@@ -404,35 +538,21 @@ def main() -> None:
 
     bad_gw = any_port_reach(policy, gw, names, nets)
     if bad_gw:
-        print(
-            f"test-relay-policy: FAIL gateway-capable src can reach relay (any port): {bad_gw}",
-            file=sys.stderr,
-        )
-        raise SystemExit(1)
+        denied(f"gateway-capable src can reach relay (any port): {bad_gw}")
 
     bad_mon = vector_port_hits(policy, mon, names, nets)
     if bad_mon:
-        print(
-            f"test-relay-policy: FAIL monitoring-capable src can reach Vector ports {bad_mon}",
-            file=sys.stderr,
-        )
-        raise SystemExit(1)
+        denied(f"monitoring-capable src can reach Vector ports {bad_mon}")
     narrow_mon = {s for s in mon if s not in {"autogroup:tagged", "*", "*:*"}}
     bad_mon_narrow = any_port_reach(policy, narrow_mon, names, nets)
     if bad_mon_narrow:
-        print(
-            f"test-relay-policy: FAIL monitoring host/alias/IP can reach relay: {bad_mon_narrow}",
-            file=sys.stderr,
-        )
-        raise SystemExit(1)
+        denied(f"monitoring host/alias/IP can reach relay: {bad_mon_narrow}")
 
     if args.require_logstream and not has_logstream_grant(policy, names, nets):
-        print(
-            f"test-relay-policy: FAIL missing {LOGSTREAM_SRC} → relay grant "
-            f"(accident-guard; accepts [v6]:port)",
-            file=sys.stderr,
+        denied(
+            f"missing {LOGSTREAM_SRC} → relay grant "
+            f"(accident-guard; accepts [v6]:port)"
         )
-        raise SystemExit(1)
 
     print(
         f"test-relay-policy: OK deny every gateway-capable→relay port on {RELAY_NAME}; "

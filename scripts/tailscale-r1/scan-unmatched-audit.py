@@ -123,21 +123,46 @@ def _logstream_grant_set(pol: dict | None) -> frozenset[str]:
     return frozenset(out)
 
 
-def _relay_identity(pol: dict | None) -> tuple[str | None, Any]:
+def _is_relay_host_alias(alias: str) -> bool:
+    al = alias.lower()
+    if alias == RELAY_NAME:
+        return True
+    if "ts-audit-relay" in al:
+        return True
+    # Secondary dual-stack / relay family aliases (e.g. -relay-v6).
+    if alias.startswith("prod-arc-ts-audit") or al.endswith("-relay-v6"):
+        return True
+    if al.endswith("-relay") and "audit" in al:
+        return True
+    return False
+
+
+def _relay_identity(pol: dict | None) -> Any:
+    """Canonical relay identity: primary + secondary hosts aliases + tagOwners.
+
+    Covers ``prod-arc-ts-audit-relay``, ``*-relay-v6``, and other audit-relay
+    family aliases so a change to any of them alerts like the primary.
+    """
     if not pol:
-        return (None, None)
+        return None
     hosts = pol.get("hosts") or {}
     tags = pol.get("tagOwners") or {}
-    host_val = hosts.get(RELAY_NAME) if isinstance(hosts, dict) else None
+    host_items: list[tuple[str, str]] = []
+    if isinstance(hosts, dict):
+        for k, v in hosts.items():
+            if _is_relay_host_alias(str(k)):
+                host_items.append((str(k), str(v)))
+        host_items.sort()
     tag_val = tags.get(RELAY_TAG) if isinstance(tags, dict) else None
-    return (str(host_val) if host_val is not None else None, tag_val)
+    return (tuple(host_items), tag_val)
 
 
 def logstream_control_changed(ev: dict) -> bool:
     """True only when logstream grants or relay hosts/tagOwners differ old→new.
 
     A full policy apply that *keeps* the grant unchanged must not alert merely
-    because both old and new embed ``logstream@tailscale``.
+    because both old and new embed ``logstream@tailscale``. Secondary relay
+    aliases (``-relay-v6`` etc.) are included in the identity check.
     """
     old = _policy_obj(ev.get("old"))
     new = _policy_obj(ev.get("new"))

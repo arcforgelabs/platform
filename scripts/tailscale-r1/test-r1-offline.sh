@@ -333,10 +333,11 @@ p["grants"].append({"src":["tag:gateway"],"dst":["100.64.0.50/32"],"ip":["tcp:80
 json.dump(p, open(sys.argv[2],"w"))
 PY
 set +e
-"$HERE/test-relay-policy.py" --fixture "$tmp/pol-32.json"
+out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-32.json" 2>&1)
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "/32 dst should fail"
+echo "$out" | grep -q 'denied:' || fail "/32 want denied:"
 ok "catches 100.64.0.50/32 destination (8088)"
 
 # monitoring host alias as src
@@ -347,10 +348,11 @@ p["grants"].append({"src":["prod-monitoring"],"dst":["prod-arc-ts-audit-relay"],
 json.dump(p, open(sys.argv[2],"w"))
 PY
 set +e
-"$HERE/test-relay-policy.py" --fixture "$tmp/pol-mon.json"
+out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-mon.json" 2>&1)
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "prod-monitoring src should fail"
+echo "$out" | grep -q 'denied:' || fail "mon want denied:"
 ok "catches prod-monitoring host alias as src"
 
 # monitoring IP as src
@@ -361,12 +363,12 @@ p["grants"].append({"src":["100.106.211.104"],"dst":["tag:ts-audit-relay"],"ip":
 json.dump(p, open(sys.argv[2],"w"))
 PY
 set +e
-"$HERE/test-relay-policy.py" --fixture "$tmp/pol-monip.json"
+out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-monip.json" 2>&1)
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "monitoring IP src should fail"
+echo "$out" | grep -q 'denied:' || fail "monip want denied:"
 ok "catches monitoring IP as src → 8088"
-
 # Grafana committed host pin
 cat >"$tmp/tok.env" <<'EOF'
 GRAFANA_LOKI_USER=1
@@ -409,8 +411,17 @@ ok "relay-heartbeat dry-run"
 [[ -f "$HERE/alerts/r1-stream-vs-pull-alerts.yaml" ]] || fail "missing r1-stream-vs-pull-alerts.yaml"
 grep -q 'apiVersion: 1' "$HERE/alerts/r1-absence-alerts.yaml" || fail "alerts not Grafana apiVersion:1"
 grep -q 'groups:' "$HERE/alerts/r1-absence-alerts.yaml" || fail "alerts missing groups"
+# receipt_absent must Alerting on noData (OK would never fire)
+awk '/uid: arcforge_r1_receipt_absent/,/uid: arcforge_r1_audit_poll_absent/' \
+  "$HERE/alerts/r1-absence-alerts.yaml" | grep -q 'noDataState: Alerting' \
+  || fail "arcforge_r1_receipt_absent must use noDataState Alerting"
+grep -q 'arcforge_r1_scan_unmatched' "$HERE/alerts/r1-stream-vs-pull-alerts.yaml" \
+  || fail "missing scan unmatched alert rule"
+grep -q 'arcforge_r1_stream_dump_missing' "$HERE/alerts/r1-stream-vs-pull-alerts.yaml" \
+  || fail "missing stream dump missing alert rule"
 [[ -f "$HERE/systemd/r1-audit-poll.service" && -f "$HERE/systemd/r1-audit-poll.timer" ]] || fail "missing systemd units"
 [[ -x "$HERE/run-audit-poll" || -f "$HERE/run-audit-poll" ]] || fail "missing run-audit-poll"
+[[ -x "$HERE/collect-stream-dump" || -f "$HERE/collect-stream-dump" ]] || fail "missing collect-stream-dump"
 ok "Grafana provisioning alerts + systemd poll timer present (unprovisioned)"
 
 # Docs wording — Premium as receipt fact
@@ -424,11 +435,12 @@ grep -qi 'logs:configuration:read' "$HERE/../../docs/tailscale-r1-detection-rela
 grep -qi 'operator-declared' "$HERE/push-receipt-grafana" || fail "push-receipt still says proof"
 ok "docs: Premium from receipt + unverified CF + Ark pull + marker wording"
 
-# IPv6 + [v6]:port logstream + openclaw-gateway as gateway source
+# Dual-stack: separate v4 and -v6 hosts aliases (not comma-joined)
 python3 - "$tmp/policy.json" "$tmp/pol-v6.json" <<'PY'
 import json,sys,copy
 p=copy.deepcopy(json.load(open(sys.argv[1])))
-p["hosts"]["prod-arc-ts-audit-relay"]="100.64.0.50,fd7a:115c:a1e0::1"
+p["hosts"]["prod-arc-ts-audit-relay"]="100.64.0.50"
+p["hosts"]["prod-arc-ts-audit-relay-v6"]="fd7a:115c:a1e0::1"
 p["grants"]=[
   {"src":["logstream@tailscale"],"dst":["[fd7a:115c:a1e0::1]:8088"],"ip":["tcp:8088"]},
   {"src":["tag:gateway"],"dst":["tag:workstation"],"ip":["tcp:22"]},
@@ -436,7 +448,7 @@ p["grants"]=[
 json.dump(p, open(sys.argv[2],"w"))
 PY
 "$HERE/test-relay-policy.py" --fixture "$tmp/pol-v6.json" --require-logstream
-ok "logstream [v6]:port grant accepted; dual-stack relay hosts"
+ok "logstream [v6]:port; separate v4 + -v6 hosts aliases"
 
 python3 - "$tmp/pol-v6.json" "$tmp/pol-ocg.json" <<'PY'
 import json,sys,copy
@@ -445,12 +457,139 @@ p["grants"].append({"src":["tag:openclaw-gateway"],"dst":["prod-arc-ts-audit-rel
 json.dump(p, open(sys.argv[2],"w"))
 PY
 set +e
-"$HERE/test-relay-policy.py" --fixture "$tmp/pol-ocg.json" 2>/dev/null
+out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-ocg.json" 2>&1)
 ec=$?
 set -e
 [[ "$ec" -ne 0 ]] || fail "openclaw-gateway src should fail"
-ok "treats tag:openclaw-gateway as gateway-capable src"
+echo "$out" | grep -q 'denied:' || fail "expected-negative must print denied: not FAIL ($out)"
+echo "$out" | grep -q 'FAIL' && fail "expected-negative must not print FAIL" || true
+ok "treats tag:openclaw-gateway as gateway-capable src (denied:, no FAIL)"
 
+# hosts alias → CIDR as source; hosts alias as grant dst; ACL alias:*
+python3 - "$tmp/policy.json" "$tmp/pol-alias-cidr.json" <<'PY'
+import json,sys,copy
+p=copy.deepcopy(json.load(open(sys.argv[1])))
+p["hosts"]["gw-net"]="100.64.1.0/24"
+p["hosts"]["prod-forge-gateway-1"]="100.64.1.10"
+p["grants"].append({"src":["gw-net"],"dst":["prod-arc-ts-audit-relay"],"ip":["tcp:22"]})
+json.dump(p, open(sys.argv[2],"w"))
+PY
+set +e
+out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-alias-cidr.json" 2>&1)
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "hosts CIDR alias as src should be denied"
+echo "$out" | grep -q 'denied:' || fail "want denied: for CIDR alias src"
+ok "hosts alias resolving to CIDR as source → denied"
+
+python3 - "$tmp/policy.json" "$tmp/pol-alias-dst.json" <<'PY'
+import json,sys,copy
+p=copy.deepcopy(json.load(open(sys.argv[1])))
+p["grants"].append({"src":["tag:gateway"],"dst":["relay-alias"],"ip":["tcp:443"]})
+json.dump(p, open(sys.argv[2],"w"))
+PY
+set +e
+out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-alias-dst.json" 2>&1)
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "hosts alias as grant dst should be denied"
+ok "hosts alias as grant dst → denied"
+
+python3 - "$tmp/policy.json" "$tmp/pol-acl-star.json" <<'PY'
+import json,sys,copy
+p=copy.deepcopy(json.load(open(sys.argv[1])))
+p["acls"]=[{"action":"accept","src":["tag:gateway"],"dst":["prod-arc-ts-audit-relay:*"]}]
+json.dump(p, open(sys.argv[2],"w"))
+PY
+set +e
+out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-acl-star.json" 2>&1)
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "ACL alias:* should be denied"
+ok "ACL alias:* dst → denied"
+
+# Top-level ipsets (IPs + host: refs) as dst and as source
+python3 - "$tmp/policy.json" "$tmp/pol-ipset-dst.json" <<'PY'
+import json,sys,copy
+p=copy.deepcopy(json.load(open(sys.argv[1])))
+p["ipsets"]={"ipset:relay-set":["100.64.0.50","host:relay-alias"]}
+p["grants"].append({"src":["tag:gateway"],"dst":["ipset:relay-set"],"ip":["tcp:22"]})
+json.dump(p, open(sys.argv[2],"w"))
+PY
+set +e
+out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-ipset-dst.json" 2>&1)
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "ipset dst should be denied"
+ok "top-level ipsets as grant dst → denied"
+
+python3 - "$tmp/policy.json" "$tmp/pol-ipset-src.json" <<'PY'
+import json,sys,copy
+p=copy.deepcopy(json.load(open(sys.argv[1])))
+p["hosts"]["prod-forge-gateway-1"]="100.64.1.10"
+p["ipsets"]={"ipset:gw-set":["100.64.1.10","host:prod-forge-gateway-1"]}
+p["grants"].append({"src":["ipset:gw-set"],"dst":["prod-arc-ts-audit-relay"],"ip":["tcp:22"]})
+json.dump(p, open(sys.argv[2],"w"))
+PY
+set +e
+out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-ipset-src.json" 2>&1)
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "ipset src should be denied"
+ok "top-level ipsets as source → denied"
+
+# Secondary -relay-v6 alias change alerts even with receipt
+python3 - "$tmp/policy.json" "$tmp/audit-relay-v6.json" <<'PY'
+import json,sys,copy
+pol=json.load(open(sys.argv[1]))
+pol2=copy.deepcopy(pol)
+pol2["hosts"]["prod-arc-ts-audit-relay-v6"]="fd7a:115c:a1e0::99"
+json.dump({"logs":[{
+  "action":"UPDATE","eventTime":"2026-10-25T10:25:00Z","type":"CONFIG",
+  "eventGroupID":"g-v6","target":{"type":"TAILNET","name":"example.com","property":"ACL"},
+  "old": pol, "new": pol2,
+}]}, open(sys.argv[2],"w"))
+json.dump(pol2, open(sys.argv[2]+".pol","w"))
+PY
+POLICY_V6="$(python3 -c "
+import json,hashlib,sys
+sys.path.insert(0,'$TS')
+from hujson_util import canonical
+print(hashlib.sha256(canonical(json.load(open('$tmp/audit-relay-v6.json.pol'))).encode()).hexdigest())
+")"
+cat >"$tmp/receipt-v6.json" <<EOF
+{
+  "schema": "arcforge.tailscale.apply_receipt/v1",
+  "plan_sha256": "v6",
+  "policy_sha256": "${POLICY_V6}",
+  "commit": "v6beef",
+  "target": "tofu/tailscale",
+  "token_minted_at": "2026-10-25T10:00:00Z",
+  "token_expires_at": "2026-10-25T11:00:00Z",
+  "operator": "samuel@arcforge.au"
+}
+EOF
+sign_receipt "$tmp/receipt-v6.json" "$tmp/msg-v6.txt"
+set +e
+"$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-relay-v6.json" \
+  --verified-receipt "$tmp/receipt-v6.json" \
+  --signature "$tmp/msg-v6.txt.sig" \
+  --allowed-signers "$tmp/allowed_signers" \
+  --policy-at-commit "$tmp/audit-relay-v6.json.pol" 2>"$tmp/v6.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "secondary -relay-v6 change must alert"
+grep -qi 'logstream' "$tmp/v6.err" || fail "relay-v6 change should note logstream control"
+ok "secondary -relay-v6 hosts change alerts even with receipt"
+
+# Redirect remaining expected-negative stderr; assert no FAIL string from tool
+set +e
+out=$("$HERE/test-relay-policy.py" --fixture "$tmp/pol-32.json" 2>&1)
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "/32 still denied"
+echo "$out" | grep -q '^test-relay-policy: FAIL' && fail "violation must not use FAIL prefix" || true
+ok "expected-negative /32 prints denied: not FAIL"
 # Ark pull + reconcile offline
 python3 - "$tmp/fake_audit_port" <<'PY' &
 import json, sys, threading, urllib.parse
@@ -513,6 +652,80 @@ ok "reconcile-stream-vs-pull alerts on missing stream events"
 cp "$tmp/pull.json" "$tmp/stream-full.json"
 "$HERE/reconcile-stream-vs-pull.py" --pull "$tmp/pull.json" --stream "$tmp/stream-full.json"
 ok "reconcile-stream-vs-pull OK when stream complete"
+
+# Every gap line emitted (not just first)
+python3 - "$tmp/pull-multi.json" <<'PY'
+import json, sys
+json.dump({"logs":[
+  {"action":"UPDATE","eventTime":"2026-10-25T10:15:00Z","eventGroupID":"g1",
+   "target":{"type":"TAILNET","name":"example.com","property":"ACL"}},
+  {"action":"UPDATE","eventTime":"2026-10-25T10:16:00Z","eventGroupID":"g2",
+   "target":{"type":"TAILNET","name":"example.com","property":"ACL"}},
+]}, open(sys.argv[1],"w"))
+PY
+echo '{"logs":[]}' >"$tmp/stream-empty2.json"
+set +e
+"$HERE/reconcile-stream-vs-pull.py" --pull "$tmp/pull-multi.json" --stream "$tmp/stream-empty2.json" \
+  --emit-alert-line >"$tmp/gaps.jsonl" 2>/dev/null
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "multi-gap should alert"
+[[ "$(wc -l <"$tmp/gaps.jsonl")" -eq 2 ]] || fail "want 2 gap lines got $(wc -l <"$tmp/gaps.jsonl")"
+ok "reconcile emits one ALERT line per gap"
+
+# Loki port + exact path pin
+python3 - <<'PY'
+from loki_config import LOKI_HOST, LOKI_PORT, LOKI_PUSH_PATH, LOKI_PUSH_URL
+from loki_push import check_loki_endpoint
+assert LOKI_PORT == 443
+assert LOKI_PUSH_PATH == "/loki/api/v1/push"
+check_loki_endpoint(LOKI_PUSH_URL, prefix="t")
+try:
+    check_loki_endpoint(f"https://{LOKI_HOST}:8443{LOKI_PUSH_PATH}", prefix="t")
+    raise SystemExit("port mismatch should fail")
+except SystemExit:
+    pass
+try:
+    check_loki_endpoint(f"https://{LOKI_HOST}:443/loki/api/v1/query", prefix="t")
+    raise SystemExit("path mismatch should fail")
+except SystemExit:
+    pass
+print("loki pin ok")
+PY
+ok "Loki host+port+exact path pin"
+
+# run-audit-poll itself (drill): missing dump errors; happy path advances state
+mkdir -p "$tmp/r1state"
+set +e
+"$HERE/run-audit-poll" --creds "$tmp/audit-creds.env" --token-file "$tmp/tok.env" \
+  --stream-dump "$tmp/no-such-dump.json" --state-dir "$tmp/r1state" --drill 2>"$tmp/nodump.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "missing stream dump must error"
+grep -qi 'stream dump missing' "$tmp/nodump.err" || fail "dump missing message"
+ok "run-audit-poll errors on missing stream dump"
+
+"$HERE/collect-stream-dump" --out "$tmp/stream-dump.json" --empty-ok-for-drill
+# Full dump matching pull so reconcile is clean; scan still alerts (ACL, no receipt).
+cp "$tmp/pull.json" "$tmp/stream-dump.json"
+rm -f "$tmp/r1state/last-polled.txt"
+set +e
+ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 ARCFORGE_R1_POLL_LAG_SECS=0 ARCFORGE_R1_POLL_OVERLAP_SECS=0 \
+  "$HERE/run-audit-poll" --creds "$tmp/audit-creds.env" --token-file "$tmp/tok.env" \
+  --stream-dump "$tmp/stream-dump.json" --state-dir "$tmp/r1state" --drill 2>"$tmp/rap.err"
+rap_ec=$?
+set -e
+[[ -f "$tmp/r1state/last-polled.txt" ]] || fail "state not advanced after successful pushes"
+# Unmatched ACL without receipt → non-zero is expected; pushes + position still OK.
+[[ "$rap_ec" -ne 0 ]] || fail "expected scan unmatched exit without receipt"
+grep -q 'run-audit-poll: done' "$tmp/rap.err" || fail "want done line before exit"
+ok "run-audit-poll advances position after pushes (scan may still alert)"
+# Docs: Loki unverified until checked live
+grep -qi 'unverified until checked live' \
+  "$HERE/../../docs/tailscale-r1-detection-relay.md" || fail "docs missing unverified-until-live Loki"
+grep -qi 'unverified until checked live' "$HERE/README.md" || fail "README missing unverified-until-live"
+grep -qv 'ARCFORGE_R1_LOKI_HOST' "$HERE/README.md" || fail "README still mentions stale ARCFORGE_R1_LOKI_HOST"
+ok "Loki docs: unverified until live; no stale env-var in README"
 
 kill "$FAKE_PID" 2>/dev/null || true
 FAKE_PID=
