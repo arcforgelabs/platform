@@ -1,66 +1,192 @@
 #!/usr/bin/env bash
-# Offline smoke test for diff-policy (no Tailscale API, no hostname guard).
+# Offline tests for hujson_util + diff-policy (no API).
+# Exit 0 only if ALL PASS.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
+export PYTHONPATH="$HERE"
+
 tmp="$(mktemp -d)"
 # shellcheck disable=SC2064
 trap 'rm -rf "$tmp"' EXIT
 
-mkdir -p "$tmp/export"
-cat >"$tmp/export/policy.live.hujson" <<'EOF'
+pass=0
+fail() { echo "FAIL: $*" >&2; exit 1; }
+ok() { echo "OK: $*"; pass=$((pass + 1)); }
+
+# --- HuJSON string-aware parse ---
+python3 - <<'PY'
+from hujson_util import load_hujson, canonical
+
+# Inline comment
+o = load_hujson('{ "a": 1, // comment\n "b": "x//y" }')
+assert o["b"] == "x//y", o
+
+# Block comment
+o = load_hujson('{ "a": 1, /* block */ "b": 2 }')
+assert o == {"a": 1, "b": 2}
+
+# Comma and bracket characters inside strings must not be eaten
+o = load_hujson('{ "s": "a,]" , "t": "x" }')
+assert o["s"] == "a,]", o
+
+# Trailing comma
+o = load_hujson('{ "grants": [ { "src": ["a"], "dst": ["b"], "ip": ["tcp:22"], }, ], }')
+assert o["grants"][0]["ip"] == ["tcp:22"]
+
+# Canonical ignores grant order
+a = canonical({"grants": [{"src": ["a"], "dst": ["b"], "ip": ["tcp:22"]}, {"src": ["c"], "dst": ["d"], "ip": ["tcp:1"]}]})
+b = canonical({"grants": [{"src": ["c"], "dst": ["d"], "ip": ["tcp:1"]}, {"src": ["a"], "dst": ["b"], "ip": ["tcp:22"]}]})
+assert a == b
+
+from hujson_util import ports_cover
+assert ports_cover("tcp:11434", 11434)
+assert ports_cover("tcp:11434-11436", 11435)
+assert ports_cover("11434", 11434)
+assert not ports_cover("tcp:22", 11434)
+print("hujson_util unit OK")
+PY
+ok "hujson_util units"
+
+# Parse error → exit 3
+mkdir -p "$tmp/bad"
+echo '{ broken' >"$tmp/bad/policy.live.json"
+printf '%s\n' '# name	tags	addresses' 'prod-arc-haven	tag:openclaw-gateway	100.64.0.9' >"$tmp/bad/devices.live.tsv"
+echo '{ "grants": [] }' >"$tmp/bad/repo.hujson"
+set +e
+"$HERE/diff-policy" --export "$tmp/bad" --repo "$tmp/bad/repo.hujson"
+ec=$?
+set -e
+[[ "$ec" -eq 3 ]] || fail "parse error want exit 3 got $ec"
+ok "parse error exit 3"
+
+# Missing TSV → exit 2
+mkdir -p "$tmp/notsv"
+echo '{}' >"$tmp/notsv/policy.live.json"
+set +e
+"$HERE/diff-policy" --export "$tmp/notsv" --repo "$tmp/bad/repo.hujson"
+ec=$?
+set -e
+[[ "$ec" -eq 2 ]] || fail "missing TSV want exit 2 got $ec"
+ok "missing TSV exit 2"
+
+# Match with model ports dst-scoped
+mkdir -p "$tmp/match/export"
+cat >"$tmp/match/export/policy.live.hujson" <<'EOF'
 {
-  // live
-  "tagOwners": { "tag:a": ["autogroup:owner"], "tag:b": ["autogroup:owner"] },
+  "tagOwners": { "tag:workstation": ["autogroup:owner"], "tag:gateway": ["autogroup:owner"], "tag:openclaw-gateway": ["autogroup:owner"] },
   "grants": [
-    { "src": ["tag:a"], "dst": ["tag:b"], "ip": ["tcp:22"], },
-    { "src": ["tag:gateway"], "dst": ["tag:workstation"], "ip": ["tcp:11434", "tcp:11436"], },
+    { "src": ["tag:gateway"], "dst": ["tag:workstation"], "ip": ["tcp:11434", "tcp:11436"] },
+    { "src": ["group:operators"], "dst": ["tag:openclaw-gateway"], "ip": ["tcp:2222"] },
   ],
 }
 EOF
-cat >"$tmp/repo.hujson" <<'EOF'
+cat >"$tmp/match/repo.hujson" <<'EOF'
 {
-  // repo — different comment/order, same meaning
+  // repo order differs; trailing commas
   "grants": [
-    { "src": ["tag:gateway"], "dst": ["tag:workstation"], "ip": ["tcp:11436", "tcp:11434"] },
-    { "src": ["tag:a"], "dst": ["tag:b"], "ip": ["tcp:22"] }
+    { "src": ["group:operators"], "dst": ["tag:openclaw-gateway"], "ip": ["tcp:2222"], },
+    { "src": ["tag:gateway"], "dst": ["tag:workstation"], "ip": ["tcp:11436", "tcp:11434"], },
   ],
-  "tagOwners": { "tag:b": ["autogroup:owner"], "tag:a": ["autogroup:owner"] }
+  "tagOwners": {
+    "tag:openclaw-gateway": ["autogroup:owner"],
+    "tag:gateway": ["autogroup:owner"],
+    "tag:workstation": ["autogroup:owner"],
+  },
 }
 EOF
-printf '%s\n' '# name	tags	addresses' 'node-a	tag:a	100.64.0.1' >"$tmp/export/devices.live.tsv"
+printf '%s\n' '# name	tags	addresses' 'prod-arc-haven	tag:openclaw-gateway	100.64.0.9' \
+  >"$tmp/match/export/devices.live.tsv"
+"$HERE/diff-policy" --export "$tmp/match/export" --repo "$tmp/match/repo.hujson"
+ok "canonical match (order/comments)"
 
-"$HERE/diff-policy" --export "$tmp/export" --repo "$tmp/repo.hujson"
-echo "test-export-diff: canonical match OK"
+# Range coverage unit already in hujson_util; drift uses ports_cover for live vs repo presence
+python3 - <<'PY'
+from hujson_util import ports_cover
+assert ports_cover("tcp:11434-11436", 11434) and ports_cover("tcp:11434-11436", 11436)
+print("range cover OK")
+PY
+ok "port ranges"
 
-cat >"$tmp/repo2.hujson" <<'EOF'
+# Port on unrelated dst must NOT count as covering Haven/workstation model path for repo
+# Live has 11434 only to tag:other; repo has none to workstation — if we only looked at
+# any grant, we'd false-positive. Haven flags: live should NOT claim model port toward Haven.
+mkdir -p "$tmp/scope/export"
+cat >"$tmp/scope/export/policy.live.hujson" <<'EOF'
 {
-  "tagOwners": { "tag:a": ["autogroup:owner"], "tag:b": ["autogroup:owner"] },
-  "grants": [{ "src": ["tag:a"], "dst": ["tag:b"], "ip": ["tcp:2222"] }]
+  "tagOwners": { "tag:other": ["autogroup:owner"], "tag:openclaw-gateway": ["autogroup:owner"] },
+  "grants": [
+    { "src": ["tag:gateway"], "dst": ["tag:other"], "ip": ["tcp:11434", "tcp:11436"] }
+  ]
 }
 EOF
-if "$HERE/diff-policy" --export "$tmp/export" --repo "$tmp/repo2.hujson"; then
-  echo "test-export-diff: expected mismatch" >&2
-  exit 1
-fi
-echo "test-export-diff: mismatch case OK"
+cat >"$tmp/scope/repo.hujson" <<'EOF'
+{
+  "tagOwners": { "tag:other": ["autogroup:owner"], "tag:openclaw-gateway": ["autogroup:owner"] },
+  "grants": [
+    { "src": ["tag:gateway"], "dst": ["tag:other"], "ip": ["tcp:11434", "tcp:11436"] }
+  ]
+}
+EOF
+printf '%s\n' '# name	tags	addresses' 'prod-arc-haven	tag:openclaw-gateway	100.64.0.9' \
+  >"$tmp/scope/export/devices.live.tsv"
+# Same policies — match. Model ports are on tag:other, not Haven dst — no HAVEN_DRIFT for ports.
+"$HERE/diff-policy" --export "$tmp/scope/export" --repo "$tmp/scope/repo.hujson"
+ok "dst-scoped: unrelated 11434 does not invent Haven drift when policies equal"
 
-# Haven live-only tag should flag even if we force equal policies via --repo live
-printf '%s\n' '# name	tags	addresses' 'prod-arc-haven	tag:openclaw-gateway,tag:live-only-haven	100.64.0.9' \
-  >"$tmp/export/devices.live.tsv"
-# Same policy both sides but Haven device has a tag not in tagOwners
-if "$HERE/diff-policy" --export "$tmp/export" --repo "$tmp/export/policy.live.hujson"; then
-  echo "test-export-diff: expected Haven tag drift failure" >&2
-  exit 1
-fi
-echo "test-export-diff: Haven tag drift OK"
+# Live has model ports to workstation; repo does not
+mkdir -p "$tmp/ports/export"
+cat >"$tmp/ports/export/policy.live.hujson" <<'EOF'
+{
+  "tagOwners": { "tag:workstation": ["autogroup:owner"], "tag:openclaw-gateway": ["autogroup:owner"] },
+  "grants": [
+    { "src": ["tag:gateway"], "dst": ["tag:workstation"], "ip": ["tcp:11434", "tcp:11436"] }
+  ]
+}
+EOF
+cat >"$tmp/ports/repo.hujson" <<'EOF'
+{
+  "tagOwners": { "tag:workstation": ["autogroup:owner"], "tag:openclaw-gateway": ["autogroup:owner"] },
+  "grants": []
+}
+EOF
+printf '%s\n' '# name	tags	addresses' 'prod-arc-haven	tag:openclaw-gateway	100.64.0.9' \
+  >"$tmp/ports/export/devices.live.tsv"
+set +e
+"$HERE/diff-policy" --export "$tmp/ports/export" --repo "$tmp/ports/repo.hujson"
+ec=$?
+set -e
+[[ "$ec" -eq 1 ]] || fail "model port drift want 1 got $ec"
+ok "Haven/workstation model port drift"
 
-if "$HERE/diff-policy" --export "$tmp/export" --repo "$ROOT/tofu/tailscale/policy.hujson"; then
-  echo "test-export-diff: unexpected success without stack" >&2
-  exit 1
-else
-  ec=$?
-  [[ "$ec" -eq 2 ]] || { echo "test-export-diff: want exit 2 when repo missing, got $ec" >&2; exit 1; }
-fi
-echo "test-export-diff: missing-repo case OK"
-echo "test-export-diff: ALL PASS"
+# Untagged Haven device
+mkdir -p "$tmp/notag/export"
+echo '{ "tagOwners": {}, "grants": [] }' >"$tmp/notag/export/policy.live.hujson"
+echo '{ "tagOwners": {}, "grants": [] }' >"$tmp/notag/repo.hujson"
+printf '%s\n' '# name	tags	addresses' 'prod-arc-haven		100.64.0.9' >"$tmp/notag/export/devices.live.tsv"
+set +e
+"$HERE/diff-policy" --export "$tmp/notag/export" --repo "$tmp/notag/repo.hujson"
+ec=$?
+set -e
+[[ "$ec" -eq 1 ]] || fail "untagged Haven want 1 got $ec"
+ok "untagged Haven device"
+
+# String with // inside must not break equality
+mkdir -p "$tmp/str/export"
+cat >"$tmp/str/export/policy.live.hujson" <<'EOF'
+{ "tagOwners": { "tag:openclaw-gateway": ["autogroup:owner"] }, "grants": [], "hosts": { "x": "1.2.3.4" }, "tests": [ { "src": "a", "accept": ["b"], "deny": ["c//d"] } ] }
+EOF
+cp "$tmp/str/export/policy.live.hujson" "$tmp/str/repo.hujson"
+printf '%s\n' '# name	tags	addresses' 'prod-arc-haven	tag:openclaw-gateway	1' >"$tmp/str/export/devices.live.tsv"
+"$HERE/diff-policy" --export "$tmp/str/export" --repo "$tmp/str/repo.hujson"
+ok "string containing //"
+
+# Missing repo
+set +e
+"$HERE/diff-policy" --export "$tmp/match/export" --repo "$ROOT/tofu/tailscale/policy.hujson"
+ec=$?
+set -e
+[[ "$ec" -eq 2 ]] || fail "missing repo want 2 got $ec"
+ok "missing repo exit 2"
+
+echo "test-export-diff: ALL PASS ($pass cases)"

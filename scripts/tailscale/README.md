@@ -2,20 +2,27 @@
 
 Design: [`docs/tailscale-iac-yubikey-design.md`](../../docs/tailscale-iac-yubikey-design.md).
 
-**This PR (#137) is the home** for read-only export/diff under `scripts/tailscale/`.
-Write-path scripts (`mint-apply-token`, `apply-guarded`, …) stay on held #135
-until R1 detection exists; restack #135 onto this branch and drop duplicates.
+**#137 is the home** for read-only `scripts/tailscale/` export/diff. Write-path
+scripts stay on held **#135** until R1 exists; #135 must restack onto this
+branch and drop duplicate export files.
 
-Samuel runs these on **prod-forge-gateway** only (hostname guard). Diff runs
-here too — not on a workstation.
-
-| Script | What it does |
+| Script | Role |
 |---|---|
-| `export-live` | Live policy HuJSON + stripped devices TSV (name/tags/addresses only) |
-| `diff-policy` | Canonical JSON compare + Haven drift flags (tags, 11434/11436, 2222) |
-| `test-export-diff.sh` | Offline smoke test (no API) |
+| `export-live` | Gateway-only live policy (JSON) + devices TSV |
+| `diff-policy` | Canonical compare + Haven drift (exit 0/1/2/3) |
+| `hujson_util.py` | String-aware HuJSON parse |
+| `test-export-diff.sh` | Offline tests |
 
-**Credentials:** `/etc/arcforge/secrets/tailscale/policy-read.env` (0600, drift
-user — not root). Never put the secret on curl argv. Never in GHA secrets (R3).
+**Creds:** `/etc/arcforge/secrets/tailscale/policy-read.env` — owner = runner
+(drift user), not root; mode 0400 or 0600; parsed as KEY=VALUE (not sourced).
 
-**Do not** plan/apply from a cloud agent. No secrets in git, PRs, or logs.
+**Hostname:** `prod-forge-gateway` or `prod-forge-gateway-*`. **Open item:**
+Samuel confirms `hostname -f`. No env override of the expected name; drill
+skip only via `ARCFORGE_TAILSCALE_EXPORT_DRILL=1`.
+
+**Plan check on this PR:** base is #134’s branch, not `main`. Per platform#56,
+gateway `plan` may not evaluate stacked workflow the same as a PR onto main —
+and this PR does not change `plan.yml`. A red or empty plan against main-only
+stacks is expected until the stack lands on main; that is not a merge signal.
+
+Reviews of this PR are **Rig** reviews (not Samuel), unless Samuel writes them.
