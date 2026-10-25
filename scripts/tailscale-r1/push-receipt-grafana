@@ -73,6 +73,7 @@ line = {
     "token_minted_at": receipt.get("token_minted_at"),
     "token_expires_at": receipt.get("token_expires_at"),
     "target": receipt.get("target"),
+    "mint_actor": receipt.get("mint_actor"),
     "operator": receipt.get("operator"),
     "ssh_signature": sig_text,
 }

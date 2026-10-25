@@ -522,12 +522,32 @@ def _grant_ports_key(ip_list: list) -> tuple[int, ...] | str:
     return tuple(sorted(out)) if out else "*"
 
 
+def _group_members_closure(
+    group_name: str, groups: dict, *, _seen: set[str] | None = None
+) -> set[str]:
+    """All members of ``group_name``, expanding nested ``group:`` refs (r17 #2)."""
+    if _seen is None:
+        _seen = set()
+    if group_name in _seen:
+        return set()
+    _seen.add(group_name)
+    out: set[str] = set()
+    for m in groups.get(group_name) or []:
+        ms = str(m).strip()
+        if not ms:
+            continue
+        out.add(ms)
+        if ms.startswith("group:") and ms in groups:
+            out |= _group_members_closure(ms, groups, _seen=_seen)
+    return out
+
+
 def _expand_src_tokens(srcs: list, pol: dict) -> tuple[str, ...]:
-    """Expand srcs through hosts, groups, and tagOwners (Rig r16 #4).
+    """Expand srcs through hosts, nested groups, and tagOwners (Rig r16 #4 / r17 #2).
 
     Fingerprint uses resolved identities so a hosts re-point, group membership
-    change, or tagOwners widen changes reach even when the raw src string is
-    unchanged.
+    change (including nested groups and groups that own tags), or tagOwners
+    widen changes reach even when the raw src string is unchanged.
     """
     hosts = hosts_map(pol)
     groups = pol.get("groups") or {}
@@ -548,12 +568,51 @@ def _expand_src_tokens(srcs: list, pol: dict) -> tuple[str, ...]:
                 if n is not None:
                     resolved.add(f"net:{n}")
         if s.startswith("group:") and s in groups:
-            members = tuple(sorted(str(m) for m in (groups.get(s) or [])))
+            members = tuple(sorted(_group_members_closure(s, groups)))
             resolved.add(f"group-members:{s}={members}")
         if s.startswith("tag:") and s in tag_owners:
-            owners = tuple(sorted(str(o) for o in (tag_owners.get(s) or [])))
-            resolved.add(f"tag-owners:{s}={owners}")
+            raw_owners = [str(o).strip() for o in (tag_owners.get(s) or [])]
+            owner_set: set[str] = set(raw_owners)
+            # Expand groups that own the tag (r13: tag:ops owned by group:ops).
+            for o in list(owner_set):
+                if o.startswith("group:") and o in groups:
+                    nested = _group_members_closure(o, groups)
+                    owner_set |= nested
+                    resolved.add(
+                        f"tag-owner-group:{s}:{o}={tuple(sorted(nested))}"
+                    )
+            resolved.add(f"tag-owners:{s}={tuple(sorted(owner_set))}")
     return tuple(sorted(resolved))
+
+
+def _posture_key(obj: dict) -> tuple[str, ...]:
+    """Fingerprint ``srcPosture`` so posture edits are never silenceable (r17)."""
+    raw = obj.get("srcPosture")
+    if raw is None:
+        return ()
+    if isinstance(raw, (list, tuple)):
+        return tuple(sorted(str(x) for x in raw))
+    return (str(raw),)
+
+
+def _via_key(obj: dict) -> tuple[str, ...]:
+    """Fingerprint ``via`` so via-route edits are never silenceable (r17)."""
+    raw = obj.get("via")
+    if raw is None:
+        return ()
+    if isinstance(raw, (list, tuple)):
+        return tuple(sorted(str(x) for x in raw))
+    return (str(raw),)
+
+
+def _acl_proto_key(obj: dict) -> str:
+    """Fingerprint ACL ``proto`` (empty = all-protos)."""
+    proto = obj.get("proto")
+    if proto is None or proto == "":
+        return ""
+    if isinstance(proto, (list, tuple)):
+        return ",".join(sorted(str(p).strip().lower() for p in proto))
+    return str(proto).strip().lower()
 
 
 def _dst_hits_relay(
@@ -626,12 +685,15 @@ def relay_reach_fingerprint(pol: dict | None) -> Any:
             continue
         srcs = _expand_src_tokens(list(g.get("src") or []), pol)
         ports = _grant_ports_key(list(g.get("ip") or []))
+        posture = _posture_key(g)
+        via = _via_key(g)
         for d in g.get("dst") or []:
             ds = str(d)
             if _dst_hits_relay(ds, names, nets, pol, kind="grant"):
                 # Canonicalise mapped dst so ::ffff:x and x share a key when
                 # both hit; keep raw too so presence of mapped form is visible.
-                entries.append(("grant", srcs, ports, ds))
+                # srcPosture + via are part of the key (Rig r17 #3 / r24-r26).
+                entries.append(("grant", srcs, ports, ds, posture, via))
 
     for a in pol.get("acls") or []:
         if not isinstance(a, dict):
@@ -639,10 +701,15 @@ def relay_reach_fingerprint(pol: dict | None) -> Any:
         if str(a.get("action", "accept")).lower() == "deny":
             continue
         srcs = _expand_src_tokens(list(a.get("src") or []), pol)
+        posture = _posture_key(a)
+        via = _via_key(a)
+        proto = _acl_proto_key(a)
         for d in a.get("dst") or []:
             ds = str(d)
             if _dst_hits_relay(ds, names, nets, pol, kind="acl"):
-                entries.append(("acl", srcs, _acl_ports_key(ds), ds))
+                entries.append(
+                    ("acl", srcs, _acl_ports_key(ds), ds, posture, via, proto)
+                )
 
     for s in pol.get("ssh") or []:
         if not isinstance(s, dict):

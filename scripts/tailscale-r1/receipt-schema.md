@@ -9,7 +9,8 @@
   "target": "tofu/tailscale",
   "token_minted_at": "<RFC3339 UTC>",
   "token_expires_at": "<RFC3339 UTC>",
-  "operator": "<samuel@…>"
+  "mint_actor": "<exact OAuth mint actor id / loginName>",
+  "operator": "<samuel@…>  // human attribution only — not identity"
 }
 ```
 
@@ -22,7 +23,13 @@ target=tofu/tailscale
 policy_sha256=…
 token_minted_at=…
 token_expires_at=…
+mint_actor=…
 ```
+
+`mint_actor` is **required in the signed message** (Rig r17 #4). It must equal
+the audit event's stable actor identity (`loginName` / `login` / `id` /
+`name`) for mint↔receipt matching. **Never** fall back to unsigned
+`operator`, and **never** use `displayName` as actor identity.
 
 `ssh-keygen -Y verify` namespace `tailscale-acl-apply`. Missing signature = fail.
 `token_expires_at - token_minted_at` must be **≤ 1 hour** (Tailscale OAuth

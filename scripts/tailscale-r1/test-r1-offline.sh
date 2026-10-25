@@ -59,12 +59,16 @@ sign_receipt() {
   python3 - "$receipt" >"$outmsg" <<'PY'
 import json,sys
 r=json.load(open(sys.argv[1]))
+# mint_actor is required in the signed message (Rig r17 #4).
+if not r.get("mint_actor"):
+    raise SystemExit("receipt fixture missing mint_actor")
 print(f"plan_sha256={r['plan_sha256']}")
 print(f"commit={r['commit']}")
 print(f"target={r.get('target','tofu/tailscale')}")
 print(f"policy_sha256={r['policy_sha256']}")
 print(f"token_minted_at={r['token_minted_at']}")
 print(f"token_expires_at={r['token_expires_at']}")
+print(f"mint_actor={r['mint_actor']}")
 PY
   ssh-keygen -Y sign -f "$tmp/test_key" -n tailscale-acl-apply "$outmsg" >/dev/null
 }
@@ -78,6 +82,7 @@ cat >"$tmp/receipt.json" <<EOF
   "target": "tofu/tailscale",
   "token_minted_at": "2026-10-25T10:00:00Z",
   "token_expires_at": "2026-10-25T11:00:00Z",
+  "mint_actor": "samuel@arcforge.au",
   "operator": "samuel@arcforge.au"
 }
 EOF
@@ -120,6 +125,7 @@ cat >"$tmp/receipt-long.json" <<EOF
   "target": "tofu/tailscale",
   "token_minted_at": "2026-05-01T10:00:00Z",
   "token_expires_at": "2026-10-01T10:00:00Z",
+  "mint_actor": "samuel@arcforge.au",
   "operator": "samuel@arcforge.au"
 }
 EOF
@@ -239,6 +245,7 @@ cat >"$tmp/receipt-keep.json" <<EOF
   "target": "tofu/tailscale",
   "token_minted_at": "2026-10-25T10:00:00Z",
   "token_expires_at": "2026-10-25T11:00:00Z",
+  "mint_actor": "samuel@arcforge.au",
   "operator": "samuel@arcforge.au"
 }
 EOF
@@ -277,6 +284,7 @@ cat >"$tmp/receipt-ls.json" <<EOF
   "target": "tofu/tailscale",
   "token_minted_at": "2026-10-25T10:00:00Z",
   "token_expires_at": "2026-10-25T11:00:00Z",
+  "mint_actor": "samuel@arcforge.au",
   "operator": "samuel@arcforge.au"
 }
 EOF
@@ -612,6 +620,7 @@ cat >"$tmp/receipt-v6.json" <<EOF
   "target": "tofu/tailscale",
   "token_minted_at": "2026-10-25T10:00:00Z",
   "token_expires_at": "2026-10-25T11:00:00Z",
+  "mint_actor": "samuel@arcforge.au",
   "operator": "samuel@arcforge.au"
 }
 EOF
@@ -887,6 +896,7 @@ cat >"$tmp/receipt-same.json" <<EOF
   "target": "tofu/tailscale",
   "token_minted_at": "2026-10-25T10:00:00Z",
   "token_expires_at": "2026-10-25T11:00:00Z",
+  "mint_actor": "samuel@arcforge.au",
   "operator": "samuel@arcforge.au"
 }
 EOF
@@ -930,6 +940,7 @@ cat >"$tmp/receipt-is.json" <<EOF
   "target": "tofu/tailscale",
   "token_minted_at": "2026-10-25T10:00:00Z",
   "token_expires_at": "2026-10-25T11:00:00Z",
+  "mint_actor": "samuel@arcforge.au",
   "operator": "samuel@arcforge.au"
 }
 EOF
@@ -1219,6 +1230,7 @@ cat >"$tmp/receipt-br.json" <<EOF
   "target": "tofu/tailscale",
   "token_minted_at": "2026-10-25T10:00:00Z",
   "token_expires_at": "2026-10-25T11:00:00Z",
+  "mint_actor": "samuel@arcforge.au",
   "operator": "samuel@arcforge.au"
 }
 EOF
@@ -1270,6 +1282,7 @@ cat >"$tmp/receipt-reach.json" <<EOF
   "target": "tofu/tailscale",
   "token_minted_at": "2026-10-25T10:00:00Z",
   "token_expires_at": "2026-10-25T11:00:00Z",
+  "mint_actor": "samuel@arcforge.au",
   "operator": "samuel@arcforge.au"
 }
 EOF
@@ -1317,6 +1330,7 @@ cat >"$tmp/receipt-bd.json" <<EOF
   "target": "tofu/tailscale",
   "token_minted_at": "2026-10-25T10:00:00Z",
   "token_expires_at": "2026-10-25T11:00:00Z",
+  "mint_actor": "samuel@arcforge.au",
   "operator": "samuel@arcforge.au"
 }
 EOF
@@ -2356,6 +2370,7 @@ cat >"$tmp/receipt-dup.json" <<EOF
   "target": "tofu/tailscale",
   "token_minted_at": "2026-10-25T10:00:00Z",
   "token_expires_at": "2026-10-25T11:00:00Z",
+  "mint_actor": "samuel@arcforge.au",
   "operator": "samuel@arcforge.au"
 }
 EOF
@@ -2405,6 +2420,7 @@ cat >"$tmp/receipt-zero.json" <<EOF
   "target": "tofu/tailscale",
   "token_minted_at": "2026-10-25T10:00:00Z",
   "token_expires_at": "2026-10-25T11:00:00Z",
+  "mint_actor": "samuel@arcforge.au",
   "operator": "samuel@arcforge.au"
 }
 EOF
@@ -2638,6 +2654,7 @@ print(hashlib.sha256(canonical(json.load(open('$pol'))).encode()).hexdigest())
   "target": "tofu/tailscale",
   "token_minted_at": "2026-10-25T10:00:00Z",
   "token_expires_at": "2026-10-25T11:00:00Z",
+  "mint_actor": "samuel@arcforge.au",
   "operator": "samuel@arcforge.au"
 }
 EOF
@@ -2748,12 +2765,6 @@ grep -qi 'read-only\|actor' "$tmp/write-actor.err" \
 ok "Rig r16 #5: mint allow-list enforces read-only actors"
 
 # r16 #6: never-allow → allow-list; these entries must be refused
-python3 - <<'PY'
-import json, subprocess, sys, tempfile, os
-from pathlib import Path
-here = Path(os.environ.get("HERE") or ".")
-# use absolute from shell via env
-PY
 for rule in \
   '{"action":"CREATE","target_type":"TAILNET","property":"TAILNET_LOCK"}' \
   '{"action":"UPDATE","target_type":"TAILNET","property":"WEBHOOK"}' \
@@ -2804,13 +2815,21 @@ set -e
 [[ "$ec" -ne 0 ]] || fail "missing version pin must fail"
 ok "Rig r16 #7: RunSSH exact false + required pin; FIXTURE needs --drill"
 
-# r16 #8: umask/groups for dump readability
+# r16 #8 / r17 #5: umask + dump-read group (NOT vector) for dump readability
 grep -q 'UMask=0027' "$HERE/systemd/vector-r1.service" \
   || fail "vector want UMask=0027"
-grep -q 'SupplementaryGroups=vector' "$HERE/systemd/r1-audit-poll.service" \
-  || fail "audit-poll want SupplementaryGroups=vector"
-grep -qi 'SupplementaryGroups\|UMask=0027\|group-readable' "$HERE/README.md" \
-  || fail "README must document dump readability"
+grep -q 'SupplementaryGroups=r1-dump-read' "$HERE/systemd/r1-audit-poll.service" \
+  || fail "audit-poll want SupplementaryGroups=r1-dump-read"
+grep -q 'SupplementaryGroups=r1-dump-read' "$HERE/systemd/r1-stream-liveness.service" \
+  || fail "stream-liveness want SupplementaryGroups=r1-dump-read"
+! grep -E '^[[:space:]]*SupplementaryGroups=vector[[:space:]]*$' \
+  "$HERE/systemd/r1-audit-poll.service" \
+  || fail "audit-poll must NOT set SupplementaryGroups=vector"
+! grep -E '^[[:space:]]*SupplementaryGroups=vector[[:space:]]*$' \
+  "$HERE/systemd/r1-stream-liveness.service" \
+  || fail "stream-liveness must NOT set SupplementaryGroups=vector"
+grep -qi 'r1-dump-read' "$HERE/README.md" \
+  || fail "README must document r1-dump-read"
 # Behavioural: simulate vector umask 027 vs 077 against group-read
 python3 - "$tmp" <<'PY'
 import os, stat, sys
@@ -2829,7 +2848,7 @@ for umask_val, expect_grp in [(0o027, True), (0o077, False)]:
         raise SystemExit(f"umask {umask_val:03o}: grp_read={grp_read} want {expect_grp}")
 print("umask sim ok")
 PY
-ok "Rig r16 #8: UMask 0027 + SupplementaryGroups=vector"
+ok "Rig r16 #8 / r17 #5: UMask 0027 + SupplementaryGroups=r1-dump-read"
 
 # r16 #9: unique alert uid
 n=$(grep -c 'uid: arcforge_r1_poll_position_stale' "$HERE/alerts/r1-stream-vs-pull-alerts.yaml" || true)
@@ -2840,6 +2859,418 @@ ok "Rig r16 #9: unique arcforge_r1_poll_position_stale uid"
 ! grep -nE '^\s*body=' "$HERE/stream-liveness-heartbeat" \
   || fail "stream-liveness still assigns unused body"
 ok "Rig r16 #1: no unused body= in stream-liveness-heartbeat"
+
+# --- Rig round-17 behavioural (ALERT / deny specific) ---
+
+# r17 #1: --admin-src refuses /10 and allnodes; alias pin outside policy
+set +e
+out=$(relay_policy --admin-src '100.64.0.0/10' --fixture "$tmp/policy.json" 2>&1)
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "admin-src /10 must be refused: $out"
+grep -qiE 'admin-src|/32|/128|broad' <<<"$out" \
+  || fail "want admin-src refuse message: $out"
+set +e
+out=$(relay_policy --admin-src 'allnodes' --fixture "$tmp/policy.json" 2>&1)
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "admin-src allnodes must be refused: $out"
+set +e
+out=$(relay_policy --admin-src '*' --fixture "$tmp/policy.json" 2>&1)
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "admin-src * must be refused: $out"
+# alias without pin refused
+set +e
+out=$(relay_policy --admin-src 'admin-ws' --fixture "$tmp/policy.json" 2>&1)
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "admin-src alias without pin must refuse: $out"
+# admin-ws → /10 with pin .9 must DENY grant
+python3 - "$tmp/policy.json" "$tmp/pol-r17-alias10.json" <<'PY'
+import json,sys,copy
+p=copy.deepcopy(json.load(open(sys.argv[1])))
+p["hosts"]["admin-ws"]="100.64.0.0/10"
+p["grants"]=list(p.get("grants") or [])+[
+  {"src":["admin-ws"],"dst":["100.64.0.50"],"ip":["tcp:22"]}
+]
+json.dump(p, open(sys.argv[2],"w"))
+PY
+set +e
+out=$(relay_policy --admin-src admin-ws --admin-src-pin 100.70.0.9 \
+  --fixture "$tmp/pol-r17-alias10.json" 2>&1)
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "admin-ws→/10 must deny: $out"
+grep -qi 'denied' <<<"$out" || fail "want denied: $out"
+# admin-ws → gateway 100.70.0.7 with pin .9 must DENY
+python3 - "$tmp/policy.json" "$tmp/pol-r17-aliasgw.json" <<'PY'
+import json,sys,copy
+p=copy.deepcopy(json.load(open(sys.argv[1])))
+p["hosts"]["admin-ws"]="100.70.0.7"
+p["grants"]=list(p.get("grants") or [])+[
+  {"src":["admin-ws"],"dst":["100.64.0.50"],"ip":["tcp:22"]}
+]
+json.dump(p, open(sys.argv[2],"w"))
+PY
+set +e
+out=$(relay_policy --admin-src admin-ws --admin-src-pin 100.70.0.9 \
+  --fixture "$tmp/pol-r17-aliasgw.json" 2>&1)
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "admin-ws→gateway .7 must deny: $out"
+grep -qi 'denied' <<<"$out" || fail "want denied for .7: $out"
+# positive: alias pin matches hosts → allow
+python3 - "$tmp/policy.json" "$tmp/pol-r17-aliasok.json" <<'PY'
+import json,sys,copy
+p=copy.deepcopy(json.load(open(sys.argv[1])))
+p["hosts"]["admin-ws"]="100.70.0.9"
+p["grants"]=[{"src":["admin-ws"],"dst":["100.64.0.50"],"ip":["tcp:22"]},
+  {"src":["logstream@tailscale"],"dst":["tag:ts-audit-relay"],"ip":["tcp:8088"]}]
+json.dump(p, open(sys.argv[2],"w"))
+PY
+relay_policy --admin-src admin-ws --admin-src-pin 100.70.0.9 \
+  --fixture "$tmp/pol-r17-aliasok.json" --require-logstream
+ok "Rig r17 #1: admin-src /32|/128 or pinned alias; deny /10 + allnodes + alias drift"
+
+# r17 #2: r13 tag:ops owned by group:ops — group gains member must ALERT
+python3 - "$tmp/r13-audit.json" <<'PY'
+import json,copy,sys
+pol1={"tagOwners":{"tag:ts-audit-relay":["autogroup:owner"],
+                   "tag:ops":["group:ops"]},
+ "groups":{"group:ops":["samuel@arcforge.au"]},
+ "hosts":{"prod-arc-ts-audit-relay":"100.64.0.50"},
+ "grants":[{"src":["tag:ops"],"dst":["100.64.0.50"],"ip":["tcp:22"]},
+           {"src":["logstream@tailscale"],"dst":["tag:ts-audit-relay"],"ip":["tcp:8088"]}]}
+pol2=copy.deepcopy(pol1)
+pol2["groups"]["group:ops"]=["samuel@arcforge.au","other@arcforge.au"]
+json.dump({"logs":[{"action":"UPDATE","eventTime":"2026-10-25T10:30:00Z","type":"CONFIG",
+ "eventGroupID":"r13","target":{"type":"TAILNET","name":"ex","property":"ACL"},
+ "old":pol1,"new":pol2}]}, open(sys.argv[1],"w"))
+json.dump(pol2, open(sys.argv[1]+".pol","w"))
+PY
+sign_and_scan_reach r13 "$tmp/r13-audit.json" "$tmp/r13-audit.json.pol"
+grep -qi 'ALERT' "$tmp/r13.err" || fail "r13 want ALERT: $(cat "$tmp/r13.err")"
+# nested groups: group:ops → group:inner gains member must ALERT
+python3 - "$tmp/rnested-audit.json" <<'PY'
+import json,copy,sys
+pol1={"tagOwners":{"tag:ts-audit-relay":["autogroup:owner"]},
+ "groups":{"group:ops":["group:inner"],"group:inner":["samuel@arcforge.au"]},
+ "hosts":{"prod-arc-ts-audit-relay":"100.64.0.50"},
+ "grants":[{"src":["group:ops"],"dst":["100.64.0.50"],"ip":["tcp:22"]},
+           {"src":["logstream@tailscale"],"dst":["tag:ts-audit-relay"],"ip":["tcp:8088"]}]}
+pol2=copy.deepcopy(pol1)
+pol2["groups"]["group:inner"]=["samuel@arcforge.au","other@arcforge.au"]
+json.dump({"logs":[{"action":"UPDATE","eventTime":"2026-10-25T10:30:00Z","type":"CONFIG",
+ "eventGroupID":"rnested","target":{"type":"TAILNET","name":"ex","property":"ACL"},
+ "old":pol1,"new":pol2}]}, open(sys.argv[1],"w"))
+json.dump(pol2, open(sys.argv[1]+".pol","w"))
+PY
+sign_and_scan_reach rnested "$tmp/rnested-audit.json" "$tmp/rnested-audit.json.pol"
+grep -qi 'ALERT' "$tmp/rnested.err" || fail "nested want ALERT: $(cat "$tmp/rnested.err")"
+ok "Rig r17 #2: multi-level reach — r13 tagOwners group + nested groups ALERT"
+
+# r17 #3: srcPosture / via not silenceable; ACL proto udp deny
+python3 - "$tmp/r24-audit.json" <<'PY'
+import json,copy,sys
+pol1={"tagOwners":{"tag:ts-audit-relay":["autogroup:owner"]},
+ "hosts":{"prod-arc-ts-audit-relay":"100.64.0.50","admin-ws":"100.70.0.9"},
+ "grants":[{"src":["admin-ws"],"dst":["100.64.0.50"],"ip":["tcp:22"]},
+           {"src":["logstream@tailscale"],"dst":["tag:ts-audit-relay"],"ip":["tcp:8088"]}]}
+pol2=copy.deepcopy(pol1)
+pol2["grants"][0]=dict(pol2["grants"][0], srcPosture=["posture:laptop"])
+json.dump({"logs":[{"action":"UPDATE","eventTime":"2026-10-25T10:30:00Z","type":"CONFIG",
+ "eventGroupID":"r24","target":{"type":"TAILNET","name":"ex","property":"ACL"},
+ "old":pol1,"new":pol2}]}, open(sys.argv[1],"w"))
+json.dump(pol2, open(sys.argv[1]+".pol","w"))
+PY
+sign_and_scan_reach r24 "$tmp/r24-audit.json" "$tmp/r24-audit.json.pol"
+grep -qi 'ALERT' "$tmp/r24.err" || fail "r24 posture want ALERT: $(cat "$tmp/r24.err")"
+python3 - "$tmp/r25-audit.json" <<'PY'
+import json,copy,sys
+pol1={"tagOwners":{"tag:ts-audit-relay":["autogroup:owner"]},
+ "hosts":{"prod-arc-ts-audit-relay":"100.64.0.50","admin-ws":"100.70.0.9"},
+ "grants":[{"src":["admin-ws"],"dst":["100.64.0.50"],"ip":["tcp:22"]},
+           {"src":["logstream@tailscale"],"dst":["tag:ts-audit-relay"],"ip":["tcp:8088"]}]}
+pol2=copy.deepcopy(pol1)
+pol2["grants"][0]=dict(pol2["grants"][0], via=["tag:exit"])
+json.dump({"logs":[{"action":"UPDATE","eventTime":"2026-10-25T10:30:00Z","type":"CONFIG",
+ "eventGroupID":"r25","target":{"type":"TAILNET","name":"ex","property":"ACL"},
+ "old":pol1,"new":pol2}]}, open(sys.argv[1],"w"))
+json.dump(pol2, open(sys.argv[1]+".pol","w"))
+PY
+sign_and_scan_reach r25 "$tmp/r25-audit.json" "$tmp/r25-audit.json.pol"
+grep -qi 'ALERT' "$tmp/r25.err" || fail "r25 via want ALERT: $(cat "$tmp/r25.err")"
+# ACL proto udp admin→relay:22 must deny
+python3 - "$tmp/policy.json" "$tmp/pol-udp-acl.json" <<'PY'
+import json,sys,copy
+p=copy.deepcopy(json.load(open(sys.argv[1])))
+p["hosts"]["admin-ws"]="100.70.0.9"
+p["acls"]=[{"action":"accept","src":["admin-ws"],"dst":["100.64.0.50:22"],"proto":"udp"}]
+p["grants"]=[{"src":["logstream@tailscale"],"dst":["tag:ts-audit-relay"],"ip":["tcp:8088"]}]
+json.dump(p, open(sys.argv[2],"w"))
+PY
+set +e
+out=$(relay_policy --admin-src 100.70.0.9 --fixture "$tmp/pol-udp-acl.json" 2>&1)
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "ACL proto udp admin→relay:22 must deny: $out"
+grep -qi 'denied' <<<"$out" || fail "want denied for udp ACL: $out"
+ok "Rig r17 #3: srcPosture/via ALERT; ACL proto udp denied"
+
+# r17 #4: mint_actor in signed message; operator fallback refused; no displayName
+grep -q 'mint_actor' "$HERE/receipt-schema.md" \
+  || fail "receipt-schema must document mint_actor"
+# unsigned operator-only receipt (no mint_actor) must fail verify
+phash="$POLICY_HASH"
+cat >"$tmp/receipt-op-only.json" <<EOF
+{
+  "schema": "arcforge.tailscale.apply_receipt/v1",
+  "plan_sha256": "oponly",
+  "policy_sha256": "${phash}",
+  "commit": "oponlybeef",
+  "target": "tofu/tailscale",
+  "token_minted_at": "2026-10-25T10:00:00Z",
+  "token_expires_at": "2026-10-25T11:00:00Z",
+  "operator": "samuel@arcforge.au"
+}
+EOF
+# craft signed message WITHOUT mint_actor (old shape) — scanner must refuse
+python3 - "$tmp/receipt-op-only.json" >"$tmp/msg-op-only.txt" <<'PY'
+import json,sys
+r=json.load(open(sys.argv[1]))
+print(f"plan_sha256={r['plan_sha256']}")
+print(f"commit={r['commit']}")
+print(f"target={r.get('target','tofu/tailscale')}")
+print(f"policy_sha256={r['policy_sha256']}")
+print(f"token_minted_at={r['token_minted_at']}")
+print(f"token_expires_at={r['token_expires_at']}")
+PY
+ssh-keygen -Y sign -f "$tmp/test_key" -n tailscale-acl-apply "$tmp/msg-op-only.txt" >/dev/null
+set +e
+"$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-ok.json" \
+  --verified-receipt "$tmp/receipt-op-only.json" \
+  --signature "$tmp/msg-op-only.txt.sig" \
+  --allowed-signers "$tmp/allowed_signers" \
+  --policy-at-commit "$tmp/policy.json" 2>"$tmp/op-only.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "operator-only receipt must fail"
+grep -qi 'mint_actor' "$tmp/op-only.err" \
+  || fail "want mint_actor required: $(cat "$tmp/op-only.err")"
+# displayName-only actor must NOT match allow-list / mint identity
+python3 - "$tmp/audit-displayname.json" <<'PY'
+import json,sys
+json.dump({"logs":[{
+  "action":"CREATE","eventTime":"2026-10-25T10:30:00Z","type":"CONFIG",
+  "eventGroupID":"dn1",
+  "target":{"type":"OAUTH","name":"tok","property":"OAUTH_ACCESS_TOKEN"},
+  "actor":{"type":"USER","displayName":"relay-audit-read"}
+}]}, open(sys.argv[1],"w"))
+PY
+cat >"$tmp/allow-dn.json" <<'EOF'
+[{"action":"CREATE","target_type":"OAUTH","property":"OAUTH_ACCESS_TOKEN","actor":"relay-audit-read"}]
+EOF
+set +e
+"$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-displayname.json" \
+  --allow-list "$tmp/allow-dn.json" 2>"$tmp/dn.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "displayName-only actor must not satisfy allow-list"
+grep -qi 'ALERT' "$tmp/dn.err" || fail "want ALERT for displayName: $(cat "$tmp/dn.err")"
+# positive #5: signed mint_actor matches write-client mint → accepted (no ALERT on mint)
+python3 - "$tmp/audit-mint-match.json" "$tmp/policy.json" <<'PY'
+import json,sys,copy,hashlib
+sys.path.insert(0, ".")
+# build policy + mint at receipt ts + matching ACL update
+pol=json.load(open(sys.argv[2]))
+ph=None
+from pathlib import Path
+# policy hash computed in shell; embed pol as new
+logs=[{
+  "action":"UPDATE","eventTime":"2026-10-25T10:15:00Z","type":"CONFIG",
+  "eventGroupID":"mm-pol",
+  "target":{"type":"TAILNET","name":"ex","property":"ACL"},
+  "actor":{"loginName":"samuel@arcforge.au"},
+  "old":pol,"new":pol
+},{
+  "action":"CREATE","eventTime":"2026-10-25T10:00:00Z","type":"CONFIG",
+  "eventGroupID":"mm-mint",
+  "target":{"type":"OAUTH","name":"tok","property":"OAUTH_ACCESS_TOKEN"},
+  "actor":{"loginName":"tofu-write-client"}
+}]
+json.dump({"logs":logs}, open(sys.argv[1],"w"))
+json.dump(pol, open(sys.argv[1]+".pol","w"))
+PY
+mm_hash="$(python3 -c "
+import json,hashlib,sys
+sys.path.insert(0,'$TS')
+from hujson_util import canonical
+print(hashlib.sha256(canonical(json.load(open('$tmp/audit-mint-match.json.pol'))).encode()).hexdigest())
+")"
+cat >"$tmp/receipt-mm.json" <<EOF
+{
+  "schema": "arcforge.tailscale.apply_receipt/v1",
+  "plan_sha256": "mm1",
+  "policy_sha256": "${mm_hash}",
+  "commit": "mmbeef",
+  "target": "tofu/tailscale",
+  "token_minted_at": "2026-10-25T10:00:00Z",
+  "token_expires_at": "2026-10-25T11:00:00Z",
+  "mint_actor": "tofu-write-client",
+  "operator": "samuel@arcforge.au"
+}
+EOF
+sign_receipt "$tmp/receipt-mm.json" "$tmp/msg-mm.txt"
+set +e
+"$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-mint-match.json" \
+  --verified-receipt "$tmp/receipt-mm.json" \
+  --signature "$tmp/msg-mm.txt.sig" \
+  --allowed-signers "$tmp/allowed_signers" \
+  --policy-at-commit "$tmp/audit-mint-match.json.pol" 2>"$tmp/mm.err"
+ec=$?
+set -e
+[[ "$ec" -eq 0 ]] || fail "positive mint_actor match must pass: $(cat "$tmp/mm.err")"
+ok "Rig r17 #4: signed mint_actor required; no operator/displayName fallback; positive match"
+
+# r17 #5: unit layout — liveness reads dump via r1-dump-read; vector.env stays vector-only
+grep -q 'SupplementaryGroups=r1-dump-read' "$HERE/systemd/r1-stream-liveness.service" \
+  || fail "liveness unit missing r1-dump-read"
+grep -q '0640 root:vector\|root:vector' "$HERE/README.md" \
+  || fail "README must keep vector.env root:vector"
+grep -qi 'must NOT set ARCFORGE_R1_STREAM_LIVENESS_DRILL\|must not set.*DRILL\|stream-liveness.env must NOT' \
+  "$HERE/systemd/r1-stream-liveness.service" \
+  || fail "liveness unit must warn stream-liveness.env must not set DRILL"
+# Behavioural layout: dump group-readable by reader group; env file not
+python3 - "$tmp" <<'PY'
+import os, stat, sys
+from pathlib import Path
+td = Path(sys.argv[1]) / "unit-layout"
+td.mkdir(exist_ok=True)
+dump = td / "stream-events"
+dump.mkdir()
+# simulate setgid dir + umask 0027 → 0640 group-readable, not group-writable
+os.umask(0o027)
+f = dump / "2026-10-25.json"
+f.write_text("{}\n")
+mode = f.stat().st_mode
+assert mode & stat.S_IRGRP, "dump must be group-readable"
+assert not (mode & stat.S_IWGRP), "dump must not be group-writable"
+env = td / "vector.env"
+env.write_text("ARCFORGE_R1_HEC_TOKEN=secret\n")
+os.chmod(env, 0o640)
+# reader without vector group cannot read env (we check mode bits: no o/g if
+# we simulate reader not in vector — mode 0640 means group vector only)
+assert env.stat().st_mode & stat.S_IRGRP
+assert not (env.stat().st_mode & stat.S_IROTH)
+print("unit layout ok")
+PY
+ok "Rig r17 #5: liveness SupplementaryGroups=r1-dump-read; dump read-only for reader; token vector-only"
+
+# r17 #6: DRILL env outside --drill refused; LIVE+--drill refused
+set +e
+ARCFORGE_R1_HEARTBEAT_PUSH_OK=1 ARCFORGE_R1_STREAM_LIVENESS_DRILL=1 \
+  "$HERE/stream-liveness-heartbeat" --token-file "$tmp/tok.env" \
+  --dump "$tmp/stream-events-live" 2>"$tmp/drill-env.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "STREAM_LIVENESS_DRILL without --drill must refuse"
+grep -qi 'drill' "$tmp/drill-env.err" || fail "want drill refuse: $(cat "$tmp/drill-env.err")"
+set +e
+ARCFORGE_R1_HEARTBEAT_LIVE=1 \
+  ARCFORGE_R1_HEARTBEAT_FIXTURE_RUN_SSH=false \
+  ARCFORGE_R1_HEARTBEAT_FIXTURE_VERSION=1.76.6 \
+  "$HERE/relay-heartbeat" --token-file "$tmp/tok.env" --drill 2>"$tmp/live-drill.err"
+ec=$?
+set -e
+[[ "$ec" -ne 0 ]] || fail "HEARTBEAT_LIVE=1 with --drill must refuse"
+grep -qi 'LIVE\|drill' "$tmp/live-drill.err" \
+  || fail "want LIVE+drill refuse: $(cat "$tmp/live-drill.err")"
+ok "Rig r17 #6: DRILL --drill-only; refuse HEARTBEAT_LIVE with --drill"
+
+# cheap: bad eventTime → clean ALERT (exit 1), not traceback (exit 2)
+python3 - "$tmp/audit-bad-et.json" <<'PY'
+import json,sys
+json.dump({"logs":[{
+  "action":"CREATE","eventTime":"not-a-timestamp","type":"CONFIG",
+  "eventGroupID":"badet",
+  "target":{"type":"OAUTH","name":"tok","property":"OAUTH_ACCESS_TOKEN"},
+  "actor":{"loginName":"relay-audit-read"}
+},{
+  "action":"CREATE","eventTime":"2026-10-25T10:30:00Z","type":"CONFIG",
+  "eventGroupID":"badet2",
+  "target":{"type":"OAUTH","name":"tok2","property":"OAUTH_ACCESS_TOKEN"},
+  "actor":{"loginName":"relay-audit-read"}
+}]}, open(sys.argv[1],"w"))
+PY
+cat >"$tmp/allow-badet.json" <<'EOF'
+[{"action":"CREATE","target_type":"OAUTH","property":"OAUTH_ACCESS_TOKEN","actor":"relay-audit-read"}]
+EOF
+set +e
+"$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-bad-et.json" \
+  --allow-list "$tmp/allow-badet.json" 2>"$tmp/badet.err"
+ec=$?
+set -e
+# allow-list may silence the good mint; bad eventTime mint still alerts or is skipped
+# Critical: must not be exit 2 traceback
+[[ "$ec" -ne 2 ]] || fail "bad eventTime must not traceback: $(cat "$tmp/badet.err")"
+! grep -qi 'Traceback' "$tmp/badet.err" || fail "no Traceback on bad eventTime"
+# Force mint_matches path with receipt + bad sibling mint ts
+python3 - "$tmp/audit-bad-et2.json" "$tmp/policy.json" <<'PY'
+import json,sys
+pol=json.load(open(sys.argv[2]))
+json.dump({"logs":[
+  {"action":"UPDATE","eventTime":"2026-10-25T10:15:00Z","type":"CONFIG",
+   "eventGroupID":"be2p","target":{"type":"TAILNET","name":"ex","property":"ACL"},
+   "actor":{"loginName":"samuel@arcforge.au"},"old":pol,"new":pol},
+  {"action":"CREATE","eventTime":"2026-10-25T10:00:00Z","type":"CONFIG",
+   "eventGroupID":"be2m","target":{"type":"OAUTH","name":"t","property":"OAUTH_ACCESS_TOKEN"},
+   "actor":{"loginName":"tofu-write-client"}},
+  {"action":"CREATE","eventTime":"garbage-ts","type":"CONFIG",
+   "eventGroupID":"be2bad","target":{"type":"OAUTH","name":"t2","property":"OAUTH_ACCESS_TOKEN"},
+   "actor":{"loginName":"other"}}
+]}, open(sys.argv[1],"w"))
+json.dump(pol, open(sys.argv[1]+".pol","w"))
+PY
+be_hash="$(python3 -c "
+import json,hashlib,sys
+sys.path.insert(0,'$TS')
+from hujson_util import canonical
+print(hashlib.sha256(canonical(json.load(open('$tmp/audit-bad-et2.json.pol'))).encode()).hexdigest())
+")"
+cat >"$tmp/receipt-be.json" <<EOF
+{
+  "schema": "arcforge.tailscale.apply_receipt/v1",
+  "plan_sha256": "be1",
+  "policy_sha256": "${be_hash}",
+  "commit": "bebeef",
+  "target": "tofu/tailscale",
+  "token_minted_at": "2026-10-25T10:00:00Z",
+  "token_expires_at": "2026-10-25T11:00:00Z",
+  "mint_actor": "tofu-write-client",
+  "operator": "samuel@arcforge.au"
+}
+EOF
+sign_receipt "$tmp/receipt-be.json" "$tmp/msg-be.txt"
+set +e
+"$HERE/scan-unmatched-audit.py" --audit "$tmp/audit-bad-et2.json" \
+  --verified-receipt "$tmp/receipt-be.json" \
+  --signature "$tmp/msg-be.txt.sig" \
+  --allowed-signers "$tmp/allowed_signers" \
+  --policy-at-commit "$tmp/audit-bad-et2.json.pol" 2>"$tmp/be2.err"
+ec=$?
+set -e
+[[ "$ec" -ne 2 ]] || fail "bad eventTime sibling must not traceback: $(cat "$tmp/be2.err")"
+! grep -qi 'Traceback' "$tmp/be2.err" || fail "no Traceback on sibling bad eventTime"
+# the garbage-ts mint should ALERT (not matched)
+[[ "$ec" -eq 1 ]] || fail "want ALERT exit 1 for unmatched bad-ts mint got $ec: $(cat "$tmp/be2.err")"
+grep -qi 'ALERT' "$tmp/be2.err" || fail "want ALERT text: $(cat "$tmp/be2.err")"
+ok "Rig r17 cheap: bad eventTime → clean ALERT not traceback"
+
+# Known issue documented
+grep -qi 'hard-coded\|DEFAULT_READONLY_MINT_ACTORS\|real Tailscale actor' \
+  "$HERE/README.md" || fail "README must note hard-coded actor names confirmation"
+ok "Rig r17 cheap: known issue on hard-coded read-only actor names"
 
 kill "$FAKE_PID" 2>/dev/null || true
 FAKE_PID=

@@ -4,10 +4,12 @@
 #
 # EnvironmentFile /etc/arcforge/r1/vector.env must be mode 0640 root:vector and
 # set ARCFORGE_R1_RELAY_TAILNET_ADDR plus ARCFORGE_R1_HEC_TOKEN (never inline
-# in the YAML). Dump dir /var/lib/arcforge/r1/stream-events is group=vector
-# with setgid (2770). UMask=0027 so new dump files are group-readable by
-# arcforge-r1 (member of group vector via SupplementaryGroups on the poll
-# unit). Receipts dir is NOT writable by vector (see README / docs).
+# in the YAML). Dump dir /var/lib/arcforge/r1/stream-events is
+# vector:r1-dump-read with setgid (2770). UMask=0027 so new dump files are
+# group-readable by r1-dump-read (NOT by group vector). Readers
+# (r1-audit-poll, r1-stream-liveness) use SupplementaryGroups=r1-dump-read —
+# never SupplementaryGroups=vector, so they cannot read vector.env (HEC token).
+# Receipts dir is NOT writable by vector (see README / docs).
 [Unit]
 Description=Arc Forge R1 Vector (Tailscale HEC → dated stream dump)
 After=network-online.target tailscaled.service
@@ -19,8 +21,8 @@ Type=simple
 User=vector
 Group=vector
 EnvironmentFile=-/etc/arcforge/r1/vector.env
-# Hardening (Ark 10). UMask 0027 (not 0077) so group=vector can read dumps
-# (Rig r16 #8 — arcforge-r1 is in group vector).
+# Hardening (Ark 10). UMask 0027 so group=r1-dump-read can read dumps
+# (Rig r17 #5 — readers are NOT in group vector).
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true

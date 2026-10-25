@@ -34,18 +34,21 @@ validated before any state change; prune by UTC date. Incomplete final NDJSON
 lines ignored. Reconcile/scanner crashes exit 2; exit 1 with no/whitespace/
 non-JSON gap lines is fail-closed.
 
-**Dump dir group + setgid (Ark 10 / Rig r16 #8):** provision
-`/var/lib/arcforge/r1/stream-events` as `root:vector` mode **2770** (setgid)
-so Vector can append dated NDJSON while new files inherit group `vector`.
-`vector-r1.service` uses **UMask=0027** (not 0077) so dumps are
-group-readable; `r1-audit-poll.service` sets
-`SupplementaryGroups=vector` so `arcforge-r1` can read them. Receipts stay
-outside that tree (see below).
+**Dump dir group + setgid (Ark 10 / Rig r17 #5):** provision
+`/var/lib/arcforge/r1/stream-events` as `vector:r1-dump-read` mode **2770**
+(setgid) so Vector (owner) can append dated NDJSON while new files inherit
+group `r1-dump-read`. `vector-r1.service` uses **UMask=0027** (not 0077) so
+dumps are group-readable by `r1-dump-read`. `r1-audit-poll.service` and
+`r1-stream-liveness.service` set `SupplementaryGroups=r1-dump-read` — **not**
+`SupplementaryGroups=vector` — so readers can read the dump but **cannot**
+read `/etc/arcforge/r1/vector.env` (HEC token) and cannot write the dump
+(owner-only write via setgid dir). Receipts stay outside that tree.
 
 **HEC token (Ark 10):** `vector/r1-stream-dump.yaml` reads
 `${ARCFORGE_R1_HEC_TOKEN}` from EnvironmentFile
 `/etc/arcforge/r1/vector.env` (**0640 root:vector**) — never an inline
-`REPLACE_HEC_TOKEN`. Same file sets `ARCFORGE_R1_RELAY_TAILNET_ADDR`.
+`REPLACE_HEC_TOKEN`. Same file sets `ARCFORGE_R1_RELAY_TAILNET_ADDR`. Token
+readable by group `vector` only.
 
 **Unit hardening (Ark 10):** `systemd/*.service` use `NoNewPrivileges`,
 `ProtectSystem=strict` + `ReadWritePaths`, `PrivateTmp`, `ProtectHome`,
@@ -61,11 +64,17 @@ Poll heartbeat is pushed **after** state advance and carries `last_advanced`;
 `poll_position_stale` when the saved position is too old. Receipts kept ≥
 `ARCFORGE_R1_RECEIPT_RETENTION_DAYS` (default 2 / 48h).
 
-**Token mints (Ark 6):** allow-list OAuth mint only with exact `actor` for
-named read-only clients (relay audit, #137 read). Write-client mint matches
-receipt `token_minted_at`. Never allow-listable: logstream endpoints, OAuth
-clients, auth/API keys, tailnet lock, webhooks, relay tag changes. Per-poll
-mint stays a deliberate canary.
+**Token mints (Ark 6 / Rig r17 #4):** allow-list OAuth mint only with exact
+`actor` for named read-only clients (relay audit, #137 read). Write-client
+mint matches signed receipt `mint_actor` + `token_minted_at` (never unsigned
+`operator`, never `displayName`). Never allow-listable: logstream endpoints,
+OAuth clients, auth/API keys, tailnet lock, webhooks, relay tag changes.
+Per-poll mint stays a deliberate canary.
+
+**Known issue:** hard-coded `DEFAULT_READONLY_MINT_ACTORS` names
+(`relay-audit-read`, `arcforge-r1-audit`, `tailscale-export-read`,
+`arcforge-tailscale-read`) need confirmation against real Tailscale actor
+IDs before live enable.
 
 **Pull path receipts:** `run-audit-poll --receipts-dir` plus a separate
 root-owned `--allowed-signers` (uid 0, no group/other write on the **whole

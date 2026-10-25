@@ -79,13 +79,18 @@ def policy_hash(obj: Any) -> str:
 
 
 def receipt_signed_message(receipt: dict) -> str:
-    """Canonical bytes covered by ssh-keygen -Y sign/verify."""
+    """Canonical bytes covered by ssh-keygen -Y sign/verify.
+
+    ``mint_actor`` is part of the signed message (Rig r17 #4) — never taken
+    from unsigned ``operator`` / ``displayName``.
+    """
     required = (
         "plan_sha256",
         "commit",
         "policy_sha256",
         "token_minted_at",
         "token_expires_at",
+        "mint_actor",
     )
     missing = [k for k in required if not receipt.get(k)]
     if missing:
@@ -97,6 +102,7 @@ def receipt_signed_message(receipt: dict) -> str:
         f"policy_sha256={receipt['policy_sha256']}\n"
         f"token_minted_at={receipt['token_minted_at']}\n"
         f"token_expires_at={receipt['token_expires_at']}\n"
+        f"mint_actor={receipt['mint_actor']}\n"
     )
 
 

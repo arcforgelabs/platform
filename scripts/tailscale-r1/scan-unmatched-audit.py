@@ -219,10 +219,14 @@ def is_policy_file_property(prop: str) -> bool:
 
 
 def event_actor(ev: dict) -> str:
-    """Exact actor identity for allow-list scoping (loginName / id / name)."""
+    """Exact actor identity for allow-list / mint match (Rig r17 #4).
+
+    Prefer stable identifiers only: ``loginName`` / ``login`` / ``id`` /
+    ``name``. Never fall back to ``displayName`` (mutable display label).
+    """
     actor = ev.get("actor")
     if isinstance(actor, dict):
-        for k in ("loginName", "login", "id", "name", "displayName"):
+        for k in ("loginName", "login", "id", "name"):
             v = actor.get(k)
             if v is not None and str(v).strip():
                 return str(v).strip()
@@ -432,18 +436,20 @@ def mint_matches_receipt(
     actor = event_actor(ev)
     if not actor or (ts, actor) not in receipt_mints:
         return False
-    same_ts = [
-        e
-        for e in events
-        if is_oauth_mint(e)
-        and (
-            (e.get("eventTime") or e.get("timestamp"))
-            and parse_ts(str(e.get("eventTime") or e.get("timestamp"))).strftime(
-                "%Y-%m-%dT%H:%M:%SZ"
-            )
-            == ts
-        )
-    ]
+    same_ts = []
+    for e in events:
+        if not is_oauth_mint(e):
+            continue
+        raw_e = e.get("eventTime") or e.get("timestamp")
+        if not raw_e:
+            continue
+        try:
+            ets = parse_ts(str(raw_e)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        except (ValueError, TypeError):
+            # Bad eventTime → skip for uniqueness; never traceback (Rig r17).
+            continue
+        if ets == ts:
+            same_ts.append(e)
     return len(same_ts) == 1
 
 
@@ -565,6 +571,7 @@ def receipt_signed_message(receipt: dict) -> str:
         "policy_sha256",
         "token_minted_at",
         "token_expires_at",
+        "mint_actor",
     )
     missing = [k for k in required if not receipt.get(k)]
     if missing:
@@ -578,6 +585,7 @@ def receipt_signed_message(receipt: dict) -> str:
         f"policy_sha256={receipt['policy_sha256']}\n"
         f"token_minted_at={receipt['token_minted_at']}\n"
         f"token_expires_at={receipt['token_expires_at']}\n"
+        f"mint_actor={receipt['mint_actor']}\n"
     )
 
 
@@ -597,7 +605,8 @@ def verify_receipt(
     logstream-touching matches are returned but the caller still alerts on them.
     ``allowed_signers`` must already be the resolved real path (no symlinks) —
     use it as-is for ``ssh-keygen -f`` (Rig r16 nit: do not re-resolve).
-    Actor is ``mint_actor`` if present, else ``operator``.
+    Actor identity is signed ``mint_actor`` only — never ``operator`` or
+    ``displayName`` fallback (Rig r17 #4).
     """
     try:
         receipt = json.loads(Path(receipt_path).read_text(encoding="utf-8"))
@@ -701,12 +710,11 @@ def verify_receipt(
             f"{expect}; got {len(matched)}"
         )
     minted_s = minted.strftime("%Y-%m-%dT%H:%M:%SZ")
-    actor = str(
-        receipt.get("mint_actor") or receipt.get("operator") or ""
-    ).strip()
+    actor = str(receipt.get("mint_actor") or "").strip()
     if not actor:
         raise ReceiptVerifyError(
-            "receipt missing mint_actor/operator (needed for mint match)"
+            "receipt missing mint_actor (needed for mint match; "
+            "operator is not an identity fallback)"
         )
     return {matched[0]}, minted_s, actor
 

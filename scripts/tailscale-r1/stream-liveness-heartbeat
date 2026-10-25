@@ -17,6 +17,7 @@ DUMP_PATH="${ARCFORGE_R1_STREAM_DUMP:-/var/lib/arcforge/r1/stream-events}"
 VECTOR_UNIT="${ARCFORGE_R1_VECTOR_UNIT:-vector-r1}"
 MAX_AGE="${ARCFORGE_R1_STREAM_DUMP_MAX_AGE_SECS:-7200}"
 METRICS_URL="${ARCFORGE_R1_VECTOR_METRICS_URL:-}"
+DRILL_FLAG=0
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 die() { echo "stream-liveness-heartbeat: $*" >&2; exit 1; }
 while [[ $# -gt 0 ]]; do
@@ -27,12 +28,18 @@ while [[ $# -gt 0 ]]; do
     --vector-unit) VECTOR_UNIT="${2:-}"; shift 2 ;;
     --max-age-secs) MAX_AGE="${2:-}"; shift 2 ;;
     --metrics-url) METRICS_URL="${2:-}"; shift 2 ;;
-    --drill) export ARCFORGE_R1_STREAM_LIVENESS_DRILL=1; shift ;;
+    --drill) DRILL_FLAG=1; shift ;;
     *) die "unknown arg: $1" ;;
   esac
 done
-# Drill env is honourable only with --drill (Rig r16 nit).
-if [[ "${ARCFORGE_R1_STREAM_LIVENESS_DRILL:-}" != "1" ]]; then
+# ARCFORGE_R1_STREAM_LIVENESS_DRILL is --drill-only (Rig r17 #6).
+# stream-liveness.env must not set it; honouring env without --drill is refused.
+if [[ "${ARCFORGE_R1_STREAM_LIVENESS_DRILL:-}" == "1" && "$DRILL_FLAG" -ne 1 ]]; then
+  die "refusing ARCFORGE_R1_STREAM_LIVENESS_DRILL outside --drill"
+fi
+if [[ "$DRILL_FLAG" -eq 1 ]]; then
+  export ARCFORGE_R1_STREAM_LIVENESS_DRILL=1
+else
   unset ARCFORGE_R1_STREAM_LIVENESS_DRILL || true
 fi
 [[ "${ARCFORGE_R1_HEARTBEAT_PUSH_OK:-}" == "1" ]] || die "set ARCFORGE_R1_HEARTBEAT_PUSH_OK=1"

@@ -563,14 +563,112 @@ def expand_monitoring_srcs(policy: dict) -> set[str]:
     return srcs
 
 
+def is_single_host_net(value: str):
+    """Return an ``ip_network`` iff ``value`` is exactly one host (/32 or /128)."""
+    got = as_network(value)
+    if got is None:
+        return None
+    nets = got if isinstance(got, list) else [got]
+    if len(nets) != 1:
+        return None
+    n = nets[0]
+    if getattr(n, "num_addresses", None) != 1:
+        return None
+    return n
+
+
+def acl_proto_is_tcp_only(proto) -> bool:
+    """True only when ACL ``proto`` is explicitly TCP (not all-protos / udp)."""
+    if proto is None or proto == "":
+        return False  # Tailscale default = all protocols — not OpenSSH-exact
+    if isinstance(proto, (list, tuple, set)):
+        norms = {str(p).strip().lower() for p in proto if str(p).strip()}
+        return norms == {"tcp"} or norms == {"6"}
+    s = str(proto).strip().lower()
+    return s in {"tcp", "6"}
+
+
+def normalize_admin_src(admin_src: str, admin_src_pin: str):
+    """Pin admin to a /32 or /128 **outside** the policy under test (Rig r17 #1).
+
+    Returns ``(label, host_net)`` or ``(None, None)`` when unset.
+    Literal ``--admin-src`` must already be a single host. An alias requires
+    ``--admin-src-pin``. Rejects ``/10``, ``*``, ``allnodes``, autogroups.
+    """
+    raw = (admin_src or "").strip()
+    if not raw:
+        return None, None
+    low = raw.lower()
+    if low in {"*", "all", "allnodes"} or low.startswith("autogroup:"):
+        die(
+            f"--admin-src refuses broad token {raw!r} "
+            f"(need literal /32 or /128, or alias + --admin-src-pin)",
+            2,
+        )
+    host = is_single_host_net(raw)
+    pin_raw = (admin_src_pin or "").strip()
+    if host is not None:
+        if pin_raw:
+            pin = is_single_host_net(pin_raw)
+            if pin is None:
+                die(
+                    f"--admin-src-pin must be a single-host /32 or /128 "
+                    f"(got {pin_raw!r})",
+                    2,
+                )
+            if pin != host:
+                die("--admin-src-pin must equal --admin-src host address", 2)
+        return raw, host
+    # Alias / non-IP — pin is mandatory and never taken from the policy.
+    if not pin_raw:
+        die(
+            f"--admin-src {raw!r} is not a /32 or /128; pass --admin-src-pin "
+            f"with the pinned host address (outside the policy under test)",
+            2,
+        )
+    pin = is_single_host_net(pin_raw)
+    if pin is None:
+        die(
+            f"--admin-src-pin must be a single-host /32 or /128 (got {pin_raw!r})",
+            2,
+        )
+    return raw, pin
+
+
+def admin_src_matches(s0: str, admin_label: str, admin_net, policy: dict) -> bool:
+    """True when src is exactly the pinned admin host (Rig r17 #1).
+
+    Never resolves ``--admin-src`` from the policy under test. An alias src
+    equal to ``admin_label`` is allowed only when ``hosts[alias]`` is exactly
+    the pin (/32 or /128). Alias→/10 or alias→other host is denied.
+    """
+    s0 = str(s0).strip()
+    sn = is_single_host_net(s0)
+    if sn is not None:
+        return sn == admin_net
+    # Non-IP src (hosts alias / tag / group): only the named admin alias, and
+    # only when the policy's current value equals the external pin.
+    if s0 != admin_label:
+        return False
+    if is_single_host_net(admin_label) is not None:
+        return False
+    hosts = hosts_map(policy)
+    if s0 not in hosts:
+        return False
+    resolved = is_single_host_net(hosts[s0])
+    return resolved is not None and resolved == admin_net
+
+
 def is_allowed_path(
     srcs: list,
     dst: str,
     ports: set[int] | None,
     policy: dict,
-    admin_src: str,
+    admin_label: str | None,
+    admin_net,
     *,
     kind: str,
+    proto=None,
 ) -> bool:
     """True if this rule is exactly an allowed logstream or admin OpenSSH path."""
     src_set = {str(s) for s in srcs}
@@ -584,18 +682,25 @@ def is_allowed_path(
             # grant with ip missing is wildcard — not allowed
             return False
         return False
-    # admin → OpenSSH only
-    if admin_src and len(src_set) == 1:
+    # admin → OpenSSH only (tcp:22). ACL must set proto tcp explicitly.
+    if admin_label and admin_net is not None and len(src_set) == 1:
         s0 = next(iter(src_set))
-        if s0 == admin_src or src_matches(s0, {admin_src}, policy):
-            if ports is not None and ports == {ADMIN_SSH_PORT}:
-                return True
+        if not admin_src_matches(s0, admin_label, admin_net, policy):
             return False
+        if kind == "acl" and not acl_proto_is_tcp_only(proto):
+            return False
+        if ports is not None and ports == {ADMIN_SSH_PORT}:
+            return True
+        return False
     return False
 
 
 def scan_default_deny(
-    policy: dict, names: set[str], nets: list, admin_src: str
+    policy: dict,
+    names: set[str],
+    nets: list,
+    admin_label: str | None,
+    admin_net,
 ) -> list[str]:
     """Return human hits for any non-allowed reach into the pinned relay."""
     hits: list[str] = []
@@ -638,7 +743,9 @@ def scan_default_deny(
                 continue
             if not dst_hits_pinned(ds, names, nets, policy, kind="grant"):
                 continue
-            if is_allowed_path(srcs, ds, ports, policy, admin_src, kind="grant"):
+            if is_allowed_path(
+                srcs, ds, ports, policy, admin_label, admin_net, kind="grant"
+            ):
                 continue
             hits.append(f"grant src={srcs} dst={ds} ip={g.get('ip') or ['*']}")
 
@@ -648,6 +755,7 @@ def scan_default_deny(
         if str(a.get("action", "accept")).lower() == "deny":
             continue
         srcs = list(a.get("src") or [])
+        proto = a.get("proto")
         for d in a.get("dst") or []:
             ds = str(d)
             reason = check_dst_tokens(ds, "acl")
@@ -657,9 +765,18 @@ def scan_default_deny(
             if not dst_hits_pinned(ds, names, nets, policy, kind="acl"):
                 continue
             ports = acl_ports(ds)
-            if is_allowed_path(srcs, ds, ports, policy, admin_src, kind="acl"):
+            if is_allowed_path(
+                srcs,
+                ds,
+                ports,
+                policy,
+                admin_label,
+                admin_net,
+                kind="acl",
+                proto=proto,
+            ):
                 continue
-            hits.append(f"acl src={srcs} dst={ds}")
+            hits.append(f"acl src={srcs} dst={ds} proto={proto!r}")
 
     # Any Tailscale SSH rule covering the relay — always denied.
     for s in policy.get("ssh") or []:
@@ -760,9 +877,16 @@ def main() -> None:
     ap.add_argument(
         "--admin-src",
         default="",
-        help="Single named admin source allowed to OpenSSH (tcp:22) on the "
-        "relay. Production: Samuel's workstation Tailscale IP or hosts "
-        "alias that resolves to a /32 (never a broad CGNAT alias).",
+        help="Single admin source allowed to OpenSSH (tcp:22) on the relay. "
+        "Must be a literal /32 or /128, or a hosts alias with "
+        "--admin-src-pin (pin is outside the policy under test). "
+        "Rejects /10, *, allnodes, and autogroups (Rig r17 #1).",
+    )
+    ap.add_argument(
+        "--admin-src-pin",
+        default="",
+        help="Pinned admin host /32 or /128 when --admin-src is a hosts "
+        "alias. Never learned from the policy under test.",
     )
     ap.add_argument("--require-logstream", action="store_true")
     args = ap.parse_args()
@@ -782,13 +906,15 @@ def main() -> None:
             "need --relay-v4 and --relay-v6 (pinned outside the policy under test)",
             2,
         )
-    admin_src = (args.admin_src or "").strip()
+    admin_label, admin_net = normalize_admin_src(
+        (args.admin_src or "").strip(), (args.admin_src_pin or "").strip()
+    )
 
     policy = load_policy(path)
     nets = pinned_relay_nets(v4, v6)
     names = names_for_pinned(policy, nets)
 
-    hits = scan_default_deny(policy, names, nets, admin_src)
+    hits = scan_default_deny(policy, names, nets, admin_label, admin_net)
     if hits:
         denied(f"default-deny relay gate: {hits}")
 
@@ -804,10 +930,13 @@ def main() -> None:
             f"(accident-guard; accepts [v6]:port)"
         )
 
+    admin_note = ""
+    if admin_label and admin_net is not None:
+        admin_note = f" + admin {admin_label}({admin_net}):tcp:{ADMIN_SSH_PORT}"
     print(
         f"test-relay-policy: OK default-deny on pinned {v4}/{v6}; "
         f"allow {LOGSTREAM_SRC}:tcp:{LOGSTREAM_PORT}"
-        + (f" + admin {admin_src}:tcp:{ADMIN_SSH_PORT}" if admin_src else "")
+        + admin_note
         + f"; gateway_tags={sorted(GATEWAY_TAGS)}"
     )
     raise SystemExit(0)

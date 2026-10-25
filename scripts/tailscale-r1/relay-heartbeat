@@ -97,6 +97,10 @@ fi
 
 ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 LIVE="${ARCFORGE_R1_HEARTBEAT_LIVE:-0}"
+# Refuse LIVE with --drill (Rig r17 #6) — drill must stay dry-run.
+if [[ "$DRILL" -eq 1 && "$LIVE" == "1" ]]; then
+  die "refusing ARCFORGE_R1_HEARTBEAT_LIVE=1 with --drill"
+fi
 LINE_OUT="${ARCFORGE_R1_HEARTBEAT_LINE_OUT:-}"
 export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
 python3 - "$TOKEN_FILE" "$ENDPOINT" "$LIVE" "$ts" "$host_now" "$run_ssh" "$ts_ver" "$VERSION_PIN" "$LINE_OUT" <<'PY'

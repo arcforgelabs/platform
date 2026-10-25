@@ -1,4 +1,6 @@
 # Unprovisioned — stream liveness based on Vector unit + dump mtime (+ optional metrics).
+# Dump dir is vector:r1-dump-read 2770; this unit reads via SupplementaryGroups=
+# r1-dump-read (NOT vector — must not read vector.env / HEC token). Rig r17 #5.
 [Unit]
 Description=Arc Forge R1 stream liveness heartbeat
 After=network-online.target vector-r1.service
@@ -8,10 +10,13 @@ Wants=network-online.target
 Type=oneshot
 User=arcforge-r1
 Group=arcforge-r1
+SupplementaryGroups=r1-dump-read
 Environment=ARCFORGE_R1_HEARTBEAT_PUSH_OK=1
 Environment=ARCFORGE_R1_STREAM_DUMP=/var/lib/arcforge/r1/stream-events
 Environment=ARCFORGE_R1_VECTOR_UNIT=vector-r1
 # Optional: Environment=ARCFORGE_R1_VECTOR_METRICS_URL=http://127.0.0.1:8686/metrics
+# stream-liveness.env must NOT set ARCFORGE_R1_STREAM_LIVENESS_DRILL
+# (drill is --drill-only; Rig r17 #6).
 EnvironmentFile=-/etc/arcforge/r1/stream-liveness.env
 NoNewPrivileges=true
 ProtectSystem=strict
