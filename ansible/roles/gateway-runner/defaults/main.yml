@@ -73,6 +73,11 @@ platform_plan_stacks:
   # holds the restic data key's secret, and its plan keys can list every
   # B2 key in the account. tofu/xforge-b2/README.md.
   xforge-b2: main
+  # The R2 bucket for X Forge's Perforce backups (platform#149). Its state
+  # holds the restic token's value, and its plan keys can read every R2
+  # bucket's settings and list the account's tokens.
+  # tofu/xforge-p4-backup/README.md.
+  xforge-p4-backup: main
   # Customer Gateways (#117): its state holds tailnet join keys, tunnel
   # tokens and R2 keys. A pull request adds or changes customers/<name>.yaml.
   customers:
@@ -90,6 +95,7 @@ platform_plan_stacks:
 platform_apply_stacks:
   - tailscale
   - xforge-b2
+  - xforge-p4-backup
 
 # A cap so that a runaway job cannot starve the production gateway.
 platform_runner_memory_max: 1536M
