@@ -71,4 +71,3 @@ The role's `backup` job runs restic to Cloudflare R2 each night: the home folder
 - Windows jobs other than RustDesk. Windows has the audit only.
 - Claude Code and Codex installs: still in infrastructure `scripts/workstation/bootstrap-core-tools.sh`.
 - The libvirt guests on workstation-01 (CI runners) as code. Owned here (platform#199 row "Runner virtual machines").
-
