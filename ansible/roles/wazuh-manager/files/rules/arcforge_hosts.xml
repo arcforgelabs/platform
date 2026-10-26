@@ -113,5 +113,57 @@
     <group>arcforge_critical,</group>
   </rule>
 
+  <!-- An audit device turned off or changed blinds every other OpenBao
+       rule, so it pages even from the deploy path. -->
+  <rule id="100403" level="15">
+    <if_sid>100400</if_sid>
+    <field name="request.path" type="pcre2">^sys/audit(/|$)</field>
+    <field name="request.operation" type="pcre2">^(create|update|delete)$</field>
+    <description>OpenBao: audit device $(request.operation) $(request.path) on $(agent.name)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <!-- A canary secret: no job reads it, so a read means someone is
+       browsing. The paths are in etc/lists/arcforge-canaries (the
+       wazuh-manager role writes them from wazuh_manager_canary_paths). -->
+  <rule id="100404" level="15">
+    <if_sid>100400</if_sid>
+    <list field="request.path" lookup="match_key">etc/lists/arcforge-canaries</list>
+    <description>OpenBao: canary secret $(request.path) $(request.operation) by $(auth.display_name) from $(request.remote_address)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <!-- Policies, sign-in methods, secret engines and settings change only
+       by OpenTofu from the gateway. -->
+  <rule id="100405" level="15">
+    <if_sid>100400</if_sid>
+    <field name="request.path" type="pcre2">^sys/(policies?/|auth/|mounts/|config/|plugins/catalog/)</field>
+    <field name="request.operation" type="pcre2">^(create|update|delete)$</field>
+    <list field="request.remote_address" lookup="not_address_match_key">etc/lists/arcforge-deploy-sources</list>
+    <description>OpenBao: $(request.operation) $(request.path) from $(request.remote_address), not the gateway, on $(agent.name)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <rule id="100406" level="8">
+    <if_sid>100400</if_sid>
+    <field name="request.path" type="pcre2">^sys/(policies?/|auth/|mounts/|config/|plugins/catalog/)</field>
+    <field name="request.operation" type="pcre2">^(create|update|delete)$</field>
+    <description>OpenBao: OpenTofu $(request.operation) $(request.path) on $(agent.name)</description>
+  </rule>
+
+  <rule id="100407" level="5">
+    <if_sid>100400</if_sid>
+    <field name="error" type="pcre2">permission denied</field>
+    <description>OpenBao: permission denied for $(request.path) from $(request.remote_address)</description>
+  </rule>
+
+  <!-- How a stolen token probes the store. -->
+  <rule id="100408" level="12" frequency="10" timeframe="60">
+    <if_matched_sid>100407</if_matched_sid>
+    <same_field>request.remote_address</same_field>
+    <description>OpenBao: 10 or more permission denied replies to $(request.remote_address) in 1 minute on $(agent.name)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
   <!-- Keycloak rules: arcforge_keycloak.xml (100410-100439). -->
 </group>

@@ -1,6 +1,6 @@
 <!--
   wazuh-1 only (merged into the manager's ossec.conf by
-  manager/configure.sh): the cloud audit poller's JSON lines.
+  the wazuh-manager Ansible role): the cloud audit poller's JSON lines.
 -->
 <ossec_config>
   <localfile>

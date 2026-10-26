@@ -81,7 +81,7 @@ An admin event names the actor's realm and client, not the realm that changed. O
 
 ## Tests in this repo
 
-- `tests/test-rules.py`: 52 synthetic events through a real Wazuh 4.14.9 manager (logtest socket).
+- `tests/test-rules.py`: 58 synthetic events through a real Wazuh 4.14.9 manager (logtest socket).
 - `tests/test-cloud-audit.py`: the poller against fake provider replies.
 - `.github/workflows/security-monitoring-test.yml` runs both, validates the Alloy configs and the two stacks, and lints both roles.
 

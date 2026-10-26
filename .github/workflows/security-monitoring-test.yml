@@ -65,7 +65,8 @@ jobs:
           done
           echo '100.64.0.10:gateway' | sudo tee $o/etc/lists/arcforge-deploy-sources >/dev/null
           echo '100.70.1.1:samuel-laptop' | sudo tee $o/etc/lists/arcforge-person-devices >/dev/null
-          sudo sed -i '0,/<list>etc\/lists\/audit-keys<\/list>/s##<list>etc/lists/audit-keys</list>\n    <list>etc/lists/arcforge-deploy-sources</list>\n    <list>etc/lists/arcforge-person-devices</list>#' $o/etc/ossec.conf
+          echo 'kv/data/test-canary:test' | sudo tee $o/etc/lists/arcforge-canaries >/dev/null
+          sudo sed -i '0,/<list>etc\/lists\/audit-keys<\/list>/s##<list>etc/lists/audit-keys</list>\n    <list>etc/lists/arcforge-deploy-sources</list>\n    <list>etc/lists/arcforge-person-devices</list>\n    <list>etc/lists/arcforge-canaries</list>#' $o/etc/ossec.conf
           sudo $o/bin/wazuh-analysisd -t
           sudo $o/bin/wazuh-control start
           sleep 10

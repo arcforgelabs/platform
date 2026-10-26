@@ -6,7 +6,7 @@ wazuh-manager 4.14 and the arcforge_*.xml rules installed:
     sudo python3 -I ansible/roles/wazuh-manager/tests/test-rules.py
 
 The deploy source list must hold 100.64.0.10 (the test gateway address) and
-the person-device list 100.70.1.1. The Keycloak decoder must be installed.
+the person-device list 100.70.1.1, and the canary list kv/data/test-canary. The Keycloak decoder must be installed.
 The samples are synthetic. Field shapes follow files/cloud_audit.py;
 provider event names marked "check in a test" in the rules are guesses until
 a real record is replayed.
@@ -21,6 +21,15 @@ SOCK = "/var/ossec/queue/sockets/logtest"
 
 def ca(source, **kw):
     return json.dumps({"cloud_audit": {"source": source, **kw}})
+
+
+def bao(operation, path, ip, error=None, policies=("default", "gw")):
+    """An OpenBao audit log response line (values HMAC'd in real life)."""
+    line = {"type": "response", "auth": {"policies": list(policies), "display_name": "cert-gw"},
+            "request": {"operation": operation, "path": path, "remote_address": ip}}
+    if error:
+        line["error"] = error
+    return json.dumps(line)
 
 
 STAFF, CUSTOMER = "prod-staff-keycloak", "prod-keycloak"
@@ -119,6 +128,20 @@ CASES = [
      json.dumps({"type": "request", "request": {"operation": "update", "path": "sys/generate-root/attempt"}}), "100401", 15),
     ("openbao root token use", "/var/log/openbao/audit.log", "json",
      json.dumps({"type": "response", "auth": {"policies": ["root"]}, "request": {"operation": "read", "path": "kv/data/x"}}), "100402", 15),
+    ("openbao audit device off", "/var/log/openbao/audit.log", "json",
+     bao(operation="delete", path="sys/audit/file", ip="100.64.0.10"), "100403", 15),
+    ("openbao canary read", "/var/log/openbao/audit.log", "json",
+     bao(operation="read", path="kv/data/test-canary", ip="100.70.1.1"), "100404", 15),
+    ("openbao policy change not from the gateway", "/var/log/openbao/audit.log", "json",
+     bao(operation="update", path="sys/policies/acl/gw", ip="100.70.9.9"), "100405", 15),
+    ("openbao policy change by tofu", "/var/log/openbao/audit.log", "json",
+     bao(operation="update", path="sys/policies/acl/gw", ip="100.64.0.10"), "100406", 8),
+    ("openbao one permission denied", "/var/log/openbao/audit.log", "json",
+     bao(operation="read", path="kv/data/x", ip="100.70.9.8", error="1 error occurred:\n\t* permission denied\n\n"),
+     "100407", 5),
+    ("openbao permission denied burst", "/var/log/openbao/audit.log", "json",
+     [bao(operation="read", path=f"kv/data/x{i}", ip="100.70.9.7", error="permission denied") for i in range(10)],
+     "100408", 12),
     ("openbao normal read", "/var/log/openbao/audit.log", "json",
      json.dumps({"type": "response", "auth": {"policies": ["default", "gw"]}, "request": {"operation": "read", "path": "kv/data/x"}}), "100400", 3),
     # Keycloak (decoders/arcforge_keycloak.xml). The person-device list holds
