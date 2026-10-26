@@ -63,9 +63,6 @@ platform_plan_stacks:
   github: pull_request
   # Arc's worker host (#94): its state holds a tailnet join key.
   prod-arc-node: main
-  # Samuel's RustDesk relay (#155): its state holds a tailnet join key.
-  # tofu/prod-rustdesk-relay/README.md.
-  prod-rustdesk-relay: main
   # The tailnet's policy, DNS and settings (platform#18). Its state holds the
   # policy file and settings, which are in git. Plan keys: its own state
   # bucket, read only, and a Tailscale OAuth client with read scopes only,
