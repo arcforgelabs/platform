@@ -998,7 +998,7 @@ window.EX = {
   "a.gh": {"t": "GitHub", "l": "Vendor", "d": "GitHub holds every repository; a merge is the deploy.", "x": ["Samuel merges.", "Agents open pull requests.", "Organisation owner second factor: not recorded here."]},
   "a.ts": {"t": "Tailscale", "l": "Vendor", "d": "Tailscale runs the private admin network on the paid Premium plan.", "x": ["Owner sets device tags and https in the console.", "Plan client and apply client on the forge server.", "Tailnet lock is still off."]},
   "a.gc": {"t": "Grafana Cloud", "l": "Vendor", "d": "Grafana Cloud is the one monitoring system.", "x": ["Stack arcforgelabs in Australia.", "Per-host tokens are planned as code.", "Admin sign-in method: not recorded here."]},
-  "a.bw": {"t": "Bitwarden", "l": "Vendor", "d": "Bitwarden holds people's passwords and the break-glass set.", "x": ["Password Manager stays.", "Secrets Manager: retire after one move (proposal)."]},
+  "a.bw": {"t": "Bitwarden", "l": "Vendor", "d": "Bitwarden holds people's passwords and the break-glass set.", "x": ["A YubiKey is required at every sign-in (recorded 26 October 2026).", "Password Manager stays.", "Secrets Manager: retire after one move (proposal)."]},
   "i.idat": {"t": "identity@ (Super admin)", "l": "Admin account", "d": "identity@ is the only Google Super admin.", "x": ["Tier 0.", "YubiKey passkeys only."]},
   "i.sam": {"t": "samuel@ (Operator admin)", "l": "Admin account", "d": "samuel@ is the daily Google admin with a custom role.", "x": ["No Security, Chrome, Mobile or Gmail settings.", "Security key or passkey only from 2 November 2026."]},
   "i.vowner": {"t": "identity@ (Vultr owner)", "l": "Admin account", "d": "identity@ owns the Vultr identity account.", "x": ["3 YubiKeys.", "API access off."]},
@@ -1013,7 +1013,7 @@ window.EX = {
   "i.tso": {"t": "Owner", "l": "Admin account", "d": "The Tailscale tailnet owner.", "x": ["Sets device tags and https in the console."]},
   "i.tsc": {"t": "Plan and apply clients", "l": "Service client", "d": "Two Tailscale clients on the forge server: plan reads, apply writes.", "x": ["The old tf.sh client was revoked."]},
   "i.gca": {"t": "Stack admin", "l": "Admin account", "d": "The Grafana Cloud stack admin.", "x": ["Sign-in method not recorded here."]},
-  "i.bwo": {"t": "Organisation owner", "l": "Admin account", "d": "The Bitwarden organisation owner.", "x": ["Holds the break-glass set."]},
+  "i.bwo": {"t": "Organisation owner", "l": "Admin account", "d": "The Bitwarden organisation owner.", "x": ["Holds the break-glass set.", "Signs in with a YubiKey every session."]},
 
   /* ---------- holds ---------- */
   "h.k1": {"t": "Keychain key", "l": "YubiKey", "d": "The keychain key is the YubiKey carried every day.", "x": ["It is used for daily Tier 0 sign-ins.", "It is the first key to lose, so it is never the only key."]},
@@ -1052,7 +1052,8 @@ Object.assign(window.EX, {
     "The account email is now identity@, which a YubiKey guards (26 October 2026).",
     "The backup email code is removed as a sign-in option (26 October 2026).",
     "VentraIP cannot lock .au names. A registry lock needs a different registrar, which is a supplier change.",
-    "Open work: set the security answer and the support PIN to random values kept only in Bitwarden.",
+    "The security answer is now a random passphrase kept only in Bitwarden (26 October 2026).",
+    "Open work: confirm the support PIN is also random and kept only in Bitwarden.",
     "Tracked in platform issue 203."]},
   "e.c2": {"t": "Second factor", "l": "Link", "d": "A YubiKey is the second factor on the Vultr identity account.", "x": ["All 3 keys are enrolled.", "Tested on 26 October 2026.", "Owner API access is off, so no key can skip it."]},
   "e.c13": {"t": "Deploys", "l": "Link", "d": "The forge server builds and changes every box from a merged pull request.", "x": ["OpenTofu runs on the self-hosted runner there.", "It holds the Linode and Vultr write keys.", "Live today."]},
@@ -1257,11 +1258,11 @@ Object.assign(window.EX, {
     {t: 'Vultr main', s: 'owner ?', logo: 'vultr', ex: 'a.vmain', st: 'unk', acc: [['Owner', 'not recorded', 'i.vmain', 'vs-dash']]},
     {t: 'Tailscale', s: 'owner ?', logo: 'tailscale', ex: 'a.ts', st: 'unk', acc: [['Owner', 'tags · https', 'i.tso'], ['Plan and apply', 'forge server', 'i.tsc']]},
     {t: 'Grafana Cloud', s: 'admin ?', logo: 'grafana', ex: 'a.gc', st: 'unk', acc: [['Stack admin', 'not recorded', 'i.gca', 'vs-dash']]},
-    {t: 'Bitwarden', s: 'owner ?', logo: 'bitwarden', ex: 'a.bw', st: 'unk', acc: [['Organisation owner', 'break-glass set', 'i.bwo']]}
+    {t: 'Bitwarden', s: 'owner · YubiKey', logo: 'bitwarden', ex: 'a.bw', st: 'live', acc: [['Organisation owner', 'YubiKey every sign-in', 'i.bwo']]}
   ];
   function spokes(b) {
     var C = [520, 330], RX = 380, RY = 240, body = '', nodes = '';
-    body += '<text class="vs-hdr vs-red" x="' + C[0] + '" y="28" text-anchor="middle">3 OF 10 OWNER ACCOUNTS RECORDED WITH A YUBIKEY</text>';
+    body += '<text class="vs-hdr vs-red" x="' + C[0] + '" y="28" text-anchor="middle">4 OF 10 OWNER ACCOUNTS RECORDED WITH A YUBIKEY</text>';
     VENDORS.forEach(function (v, i) {
       var a = -Math.PI / 2 + (i + 0.5) * 2 * Math.PI / VENDORS.length, x = Math.round(C[0] + RX * Math.cos(a)), y = Math.round(C[1] + RY * Math.sin(a));
       body += link('M ' + C[0] + ' ' + C[1] + ' L ' + x + ' ' + y, v.st === 'part' ? 'rec' : v.st);
@@ -1359,7 +1360,7 @@ Object.assign(window.EX, {
       {cells: ['VentraIP', 'Owner', 'Code app', 'None'], ex: 'a.reg'},
       {cells: ['Tailscale', 'Owner', 'Not recorded', 'Plan and apply'], ex: 'a.ts'},
       {cells: ['Grafana Cloud', 'Admin ?', 'Not recorded', 'Per-host tokens'], ex: 'a.gc'},
-      {cells: ['Bitwarden', 'Owner', 'Not recorded', 'To retire'], ex: 'a.bw'}
+      {cells: ['Bitwarden', 'Owner', 'Yes', 'To retire'], ex: 'a.bw'}
     ]}); }}
   ]});
   ExCharts.views(document.getElementById('fig-holds'), {label: 'YubiKey hold points', views: [
