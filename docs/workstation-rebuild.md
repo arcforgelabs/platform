@@ -8,13 +8,13 @@ Status: **plan and code, not run on a real machine.** Every live step below need
 
 | Part | File |
 |---|---|
-| The standard: 20 controls, each with the fact to read and the value it must have | [`workstations/golden.yaml`](../workstations/golden.yaml) |
+| The standard: 21 controls, each with the fact to read and the value it must have | [`workstations/golden.yaml`](../workstations/golden.yaml) |
 | Each device: tags, jobs, login account, hardware, install disk, allowed listeners, dated exceptions | [`tofu/tailscale/devices.yaml`](../tofu/tailscale/devices.yaml) |
 | Read-only audit, no sudo needed | [`scripts/workstation/audit-linux`](../scripts/workstation/audit-linux), [`audit-windows.ps1`](../scripts/workstation/audit-windows.ps1) |
 | Compare audit with standard; exit 1 on a failed "must" | [`scripts/workstation/golden-check.py`](../scripts/workstation/golden-check.py) |
 | Nightly drift check from the forge server | [`ansible/playbooks/workstation-audit.yml`](../ansible/playbooks/workstation-audit.yml) |
 | Install file: Ubuntu 26.04, LUKS2 on LVM, OpenSSH keys only | [`workstations/autoinstall/user-data.template.yaml`](../workstations/autoinstall/user-data.template.yaml), filled by [`scripts/workstation/make-autoinstall`](../scripts/workstation/make-autoinstall) |
-| Disk keys: chip + PIN, two YubiKeys, recovery key | [`scripts/workstation/enrol-disk-keys`](../scripts/workstation/enrol-disk-keys) |
+| Disk keys: chip + PIN and two YubiKeys, no recovery key | [`scripts/workstation/enrol-disk-keys`](../scripts/workstation/enrol-disk-keys) |
 | Host settings: jobs `baseline`, `toolchain`, `dotfiles`, `backup`, `remote-desktop` | [`ansible/roles/workstation`](../ansible/roles/workstation) |
 | Wazuh agent + Alloy | `security-agent` role (platform#185), added as a job when it merges |
 
@@ -24,9 +24,10 @@ Status: **plan and code, not run on a real machine.** Every live step below need
 |---|---|---|
 | Trusted platform chip + PIN | Every boot | Bound to the Secure Boot state (PCR 7). Boot order changes for the Windows dual boot do not break it. |
 | YubiKey (FIDO2, PIN + touch), two keys | After a firmware or Secure Boot change, or a lost PIN | Each key is enrolled. One lost key does not lose the disk. |
-| Recovery key | Any other machine, or all else lost | Shown once at enrolment. Samuel writes it into the sealed recovery kit. Never in a file, a log or git. |
 
-The typed install passphrase is removed by `enrol-disk-keys finish`. A data disk (workstation-01 has four) gets a random key file on the encrypted root, plus its own recovery key.
+There is **no recovery key, paper code or stored passphrase** (Samuel's rule, 26 Oct 2026: nothing may bypass the YubiKeys). `enrol-disk-keys finish` removes the typed install passphrase and any recovery code; the `disk-no-recovery-code` control fails if one comes back. A data disk (workstation-01 has four) gets a random key file on the encrypted root and the same two YubiKeys.
+
+**The trade-off, accepted by Samuel:** if the chip and both YubiKeys are lost (one key goes offsite), the disk cannot be opened. The machine is then wiped and rebuilt from code (below), and the home folder comes back from the R2 backup. What is lost: files changed since the last nightly backup, and the content of data disks, which is not backed up (media, samples, virtual machine images). Put anything on a data disk that must survive into git or the backup.
 
 ## Rebuild (wipe to golden)
 
@@ -54,7 +55,7 @@ Time it. The laptop is the pilot.
 
 ## X Forge: the shared Windows drives
 
-D, G and H are read by two Windows installs: the win11-gpu guest and bare-metal Windows. A chip protector in one locks the other out (infrastructure `docs/install/x-forge-gpu-modes.md`). Proposal, to test on a spare drive first: BitLocker with a **password protector** on each shared drive (a password works in either install), auto-unlock turned on in each install, and the recovery password in the sealed recovery kit. Until the test passes, the exception in `devices.yaml` stays.
+D, G and H are read by two Windows installs: the win11-gpu guest and bare-metal Windows. A chip protector in one locks the other out (infrastructure `docs/install/x-forge-gpu-modes.md`). Proposal, to test on a spare drive first: BitLocker with a **smart card protector** on each shared drive, using a certificate on each YubiKey (PIV), so a YubiKey opens it in either install, and auto-unlock turned on in each install (its key is kept on that install's encrypted C:). No password protector and no recovery password, by the same rule. The test also checks that Windows lets the drive be encrypted without a recovery password. Until the test passes, the exception in `devices.yaml` stays.
 
 ## Backups
 

@@ -5,7 +5,7 @@
   "hostname": "samuel-laptop",
   "os_version": "26.04",
   "plain_partitions": [],
-  "luks_unlock": ["fido2", "recovery", "tpm2"],
+  "luks_unlock": ["fido2", "tpm2"],
   "luks_passphrase_slots": 0,
   "secure_boot": true,
   "tpm2": true,

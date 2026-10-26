@@ -15,6 +15,7 @@
 #            empty: true               (a list or string with nothing in it)
 #            at_least: "26.04"         (a version, compared part by part)
 #            includes: [a, b]          (every item is in the fact's list)
+#            excludes: [a, b]          (no item is in the fact's list)
 #            equals_device: <key>      (equals the device's own value in
 #                                       devices.yaml, compared as a set for a
 #                                       list; key "name" is the device name)
@@ -47,13 +48,22 @@ controls:
     why: A lost, stolen or returned drive must show nothing. Swap and VM images sit inside the encrypted space.
 
   - id: disk-unlock
-    title: Disk unlocks by the trusted platform chip with a PIN, a YubiKey as the second way, and a recovery key
+    title: Disk unlocks by the trusted platform chip with a PIN, and by YubiKeys
     level: must
     os: [linux]
     fact: luks_unlock
-    expect: {includes: [tpm2, fido2, recovery]}
+    expect: {includes: [tpm2, fido2]}
     owner: install
-    why: No passphrase that can be watched or guessed. Two ways in, so one lost key does not lose the disk.
+    why: No passphrase that can be watched or guessed. Two YubiKeys, so one lost key does not lose the disk.
+
+  - id: disk-no-recovery-code
+    title: No recovery key or other code can open the disk without the chip or a YubiKey
+    level: must
+    os: [linux]
+    fact: luks_unlock
+    expect: {excludes: [recovery, pkcs11]}
+    owner: install
+    why: Samuel's rule (26 Oct 2026), no codes that bypass the keys. A lost disk is rebuilt from code and restored from the backup.
 
   - id: disk-no-passphrase
     title: No typed passphrase slot is left on the disk

@@ -51,8 +51,10 @@ jobs:
           img="$RUNNER_TEMP/disk.img"; truncate -s 40M "$img"
           printf 'install-pass' | sudo cryptsetup luksFormat --type luks2 --batch-mode --pbkdf pbkdf2 --pbkdf-force-iterations 1000 "$img" -
           e=scripts/workstation/enrol-disk-keys
-          sudo PASSWORD=install-pass "$e" enrol "$img" --only recovery > /dev/null
-          sudo "$e" status "$img" | grep -qx 'recovery key:     1'
+          # No recovery codes (Samuel's rule): enrol refuses one, status shows one.
+          ! sudo PASSWORD=install-pass "$e" enrol "$img" --only recovery
+          sudo PASSWORD=install-pass systemd-cryptenroll --recovery-key "$img" > /dev/null 2>&1
+          sudo "$e" status "$img" | grep -qx 'recovery codes:   1 (golden: 0)'
           # finish must refuse while the chip and YubiKeys are missing.
           ! sudo PASSWORD=install-pass "$e" finish "$img"
           sudo "$e" status "$img" | grep -qx 'passphrase slots: 1 (golden: 0 after finish)'

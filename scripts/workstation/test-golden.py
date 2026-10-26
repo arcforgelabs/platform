@@ -37,7 +37,7 @@ class GoldenFileTests(unittest.TestCase):
     def test_controls_are_well_formed(self) -> None:
         ids = [c["id"] for c in GOLDEN["controls"]]
         self.assertEqual(len(ids), len(set(ids)), "duplicate control id")
-        ops = {"equals", "empty", "at_least", "includes", "equals_device", "within_device"}
+        ops = {"equals", "empty", "at_least", "includes", "excludes", "equals_device", "within_device"}
         for c in GOLDEN["controls"]:
             self.assertIn(c["level"], ("must", "should"), c["id"])
             self.assertLessEqual(set(c["os"]), {"linux", "windows"}, c["id"])
@@ -77,6 +77,14 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(r["ssh-one-door"], "UNKNOWN")      # not read without root
         self.assertEqual(r["listeners"], "FAIL")           # tcp/8096 is not allowed
         self.assertEqual(r["ssh-no-passwords"], "PASS")
+
+    def test_a_recovery_key_fails_the_standard(self) -> None:
+        # Samuel's rule (26 Oct 2026): no code that bypasses the YubiKeys.
+        audit = json.loads((DATA / "laptop-golden.json").read_text())
+        audit["luks_unlock"] = ["fido2", "recovery", "tpm2"]
+        rows = {r["control"]: r["result"] for r in gc.check(audit, "samuel-laptop", GOLDEN, DEVICES, datetime.date(2026, 10, 26))}
+        self.assertEqual(rows["disk-no-recovery-code"], "FAIL")
+        self.assertEqual(rows["disk-unlock"], "PASS")
 
     def test_an_exception_stops_covering_after_its_date(self) -> None:
         r = results("workstation-01-today.json", today="2027-01-01")

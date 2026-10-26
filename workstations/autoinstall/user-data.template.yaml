@@ -20,8 +20,8 @@ autoinstall:
     # SHA-512 crypt hash, made by make-autoinstall. Never the password itself.
     password: "@@PASSWORD_HASH@@"
   # LUKS2 on LVM over the whole install disk. The passphrase is for the first
-  # boot only: enrol-disk-keys adds the chip + PIN, two YubiKeys and a recovery
-  # key, then `finish` removes it.
+  # boot only: enrol-disk-keys adds the chip + PIN and two YubiKeys, then
+  # `finish` removes it. No recovery key (Samuel's rule, 26 Oct 2026).
   storage:
     layout:
       name: lvm

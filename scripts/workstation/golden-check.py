@@ -44,6 +44,8 @@ def evaluate(expect, value, device, name):
         return version(value) >= version(want)
     if op == "includes":
         return set(want) <= set(value)
+    if op == "excludes":
+        return not set(want) & set(value)
     if op == "equals_device":
         target = name if want == "name" else device.get(want)
         if isinstance(target, list):
