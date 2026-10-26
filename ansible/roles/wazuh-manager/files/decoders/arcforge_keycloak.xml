@@ -34,7 +34,7 @@
 
 <decoder name="keycloak-event-fields">
   <parent>keycloak-event</parent>
-  <regex type="pcre2">\) type="?([A-Z_]+)</regex>
+  <regex type="pcre2">\) type="?([A-Z0-9_]+)</regex>
   <order>keycloak.type</order>
 </decoder>
 

@@ -68,6 +68,19 @@ Standard check set: platform#185 comment 6415054012. Both boxes: `prod-staff-key
 
 An admin event names the actor's realm and client, not the realm that changed. OpenTofu's changes (client `platform-tofu`) are level 8: evidence beside the Deploy record, not a page.
 
+Staff box after lock-down (PR #204: no standing path from `prod-forge-gateway`):
+
+| Event | Rule | Severity |
+|---|---|---|
+| Any SSH sign-in on `prod-staff-keycloak` (the gateway key expires 2 hours after the build) | 100301 | critical |
+| User or client created or deleted, role or group granted, by anyone, `tofu-admin` included | 100425 | critical |
+| Sign-in flow, identity provider or realm change | 100424 | critical |
+| Other admin change by a master admin's `tofu-admin` session | 100426 | evidence (8) |
+| `tofu-admin` sign-in from a person's device; device-flow token granted | 100428, 100427 | info (5), one record per admin session |
+| `tofu-admin` sign-in from a server | 100417 | critical |
+
+Wazuh tries sibling child rules from the highest level down, so each page names what it leaves out; a quiet rule cannot shadow a page. The security-agent role reaches the staff box only inside the build window; after it, a role change there needs a new build or the Vultr console.
+
 ## Refinements (proposed 26 Oct 2026, built as draft)
 
 | # | Refinement | Code | Needs |
@@ -92,7 +105,7 @@ Refinements 4 and 5 (Bitwarden event log and canary item) wait on Samuel: they n
 
 ## Tests in this repo
 
-- `tests/test-rules.py`: 58 synthetic events through a real Wazuh 4.14.9 manager (logtest socket).
+- `tests/test-rules.py`: 68 synthetic events through a real Wazuh 4.14.9 manager (logtest socket).
 - `tests/test-cloud-audit.py`: the poller against fake provider replies.
 - `.github/workflows/security-monitoring-test.yml` runs both, validates the Alloy configs and the two stacks, and lints both roles.
 

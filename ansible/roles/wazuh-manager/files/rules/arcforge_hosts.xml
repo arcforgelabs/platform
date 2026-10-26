@@ -10,6 +10,17 @@
 <group name="arcforge,hosts,">
 
   <!-- ===== SSH ===== -->
+  <!-- The staff Keycloak box has no standing SSH path: the gateway's key
+       expires 2 hours after the build (PR #204). Any SSH sign-in there
+       pages, the deploy path included; during the build window that page
+       is the build's own record. -->
+  <rule id="100301" level="15">
+    <if_sid>5715</if_sid>
+    <hostname type="pcre2">staff-keycloak</hostname>
+    <description>SSH sign-in as $(dstuser) from $(srcip) on the staff Keycloak box $(agent.name)</description>
+    <group>arcforge_critical,authentication_success,</group>
+  </rule>
+
   <rule id="100300" level="15">
     <if_sid>5715</if_sid>
     <user type="pcre2">^(?!arcforge$)</user>
