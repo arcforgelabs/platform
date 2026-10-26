@@ -1,0 +1,75 @@
+---
+# The golden baseline (workstations/golden.yaml, owner "role (baseline)").
+# Each task only adds or sets; none resets a firewall or removes a user rule.
+- name: Host name is the device name
+  ansible.builtin.hostname:
+    name: "{{ inventory_hostname }}"
+
+- name: Baseline packages
+  ansible.builtin.apt:
+    name: [unattended-upgrades, ufw, openssh-server]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Security updates install by themselves
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      // Managed by arcforgelabs/platform ansible/roles/workstation (platform#201).
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+
+- name: sshd takes keys only and refuses root
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/10-arc-forge.conf
+    owner: root
+    group: root
+    mode: "0644"
+    # sshd uses the first value it reads; Ubuntu includes sshd_config.d/*.conf
+    # at the top of sshd_config, and 10- sorts before cloud-init's 50-.
+    content: |
+      # Managed by arcforgelabs/platform ansible/roles/workstation (platform#201).
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin no
+      PubkeyAuthentication yes
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Reload ssh
+
+- name: Read the firewall state
+  ansible.builtin.command: ufw status
+  register: workstation_ufw
+  changed_when: false
+  failed_when: false  # ufw is not installed yet in a first check run
+  check_mode: false
+
+# Tailscale's own netfilter chain accepts tailnet traffic before ufw, so the
+# tailnet policy stays the allow list. ufw closes the LAN and the internet.
+- name: Firewall denies inbound by default and allows SSH on the tailnet only
+  ansible.builtin.shell: |
+    set -e
+    ufw default deny incoming
+    ufw default allow outgoing
+    ufw allow in on tailscale0 to any port 22 proto tcp comment 'platform#201 forge server'
+    ufw --force enable
+  when: "'Status: active' not in workstation_ufw.stdout"
+  changed_when: true
+
+- name: Read the Tailscale preferences
+  ansible.builtin.command: tailscale debug prefs
+  register: workstation_ts_prefs
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# One SSH door per box (platform#194): OpenSSH. Tailscale SSH stays off.
+- name: Tailscale SSH is off
+  ansible.builtin.command: tailscale set --ssh=false
+  when:
+    - workstation_ts_prefs.rc == 0
+    - (workstation_ts_prefs.stdout | from_json).RunSSH | default(false)
+  changed_when: true

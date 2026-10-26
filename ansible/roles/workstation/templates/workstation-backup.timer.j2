@@ -1,0 +1,12 @@
+# Managed by arcforgelabs/platform ansible/roles/workstation (platform#201).
+[Unit]
+Description=Daily workstation backup
+
+[Timer]
+OnCalendar=*-*-* 03:15:00
+RandomizedDelaySec=30min
+# A laptop that was asleep at 03:15 backs up when it wakes.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

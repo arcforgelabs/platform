@@ -16,6 +16,8 @@
   vars:
     workstation_os: "{{ devices[inventory_hostname].os }}"
     workstation_jobs: "{{ devices[inventory_hostname].jobs }}"
+    workstation_operator: "{{ devices[inventory_hostname].operator }}"
+    workstation_dotfiles_extra: "{{ devices[inventory_hostname].dotfiles | default([]) }}"
   roles:
     - workstation
 

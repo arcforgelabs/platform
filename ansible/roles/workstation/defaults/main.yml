@@ -38,3 +38,30 @@ workstation_rustdesk_options:
 
 # Jobs from tofu/tailscale/devices.yaml, set per host in the inventory.
 workstation_jobs: []
+
+# ---- Golden workstation (platform#201, workstations/golden.yaml) ----------
+# The person's login account; from devices.yaml.
+workstation_operator: ""
+workstation_home: "/home/{{ workstation_operator }}"
+
+workstation_toolchain_apt: [git, gh, curl, jq, shellcheck, btop, python3, python3-yaml, ansible-core]
+
+# Bump with a change to files/dotfiles; golden.yaml expects this number.
+workstation_dotfiles_version: 1
+# Device-only dotfiles from devices.yaml: [{path, content}], path from home.
+workstation_dotfiles_extra: []
+
+# Not backed up: rebuilt from code or the network, or too big to matter.
+workstation_backup_excludes:
+  - .cache
+  - .local/share/Trash
+  - .local/share/containers
+  - .npm
+  - .cargo/registry
+  - .rustup
+  - Downloads/vm-isos
+  - snap
+  - "**/node_modules"
+  - "**/target"
+  - "**/.venv"
+

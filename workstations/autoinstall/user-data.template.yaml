@@ -1,0 +1,60 @@
+#cloud-config
+# Ubuntu 26.04 Desktop autoinstall for a golden workstation (platform#201).
+# Do not edit a copy by hand: scripts/workstation/make-autoinstall fills the
+# placeholder values for one device and writes the result to a USB drive, never
+# to git. Reference: canonical-subiquity.readthedocs-hosted.com, Autoinstall
+# configuration reference.
+autoinstall:
+  version: 1
+  # The minimal desktop. Everything else comes from the workstation role.
+  source:
+    id: ubuntu-desktop-minimal
+  locale: en_AU.UTF-8
+  keyboard:
+    layout: us
+  timezone: geoip
+  identity:
+    hostname: "@@HOSTNAME@@"
+    realname: "@@REALNAME@@"
+    username: "@@USERNAME@@"
+    # SHA-512 crypt hash, made by make-autoinstall. Never the password itself.
+    password: "@@PASSWORD_HASH@@"
+  # LUKS2 on LVM over the whole install disk. The passphrase is for the first
+  # boot only: enrol-disk-keys adds the chip + PIN, two YubiKeys and a recovery
+  # key, then `finish` removes it.
+  storage:
+    layout:
+      name: lvm
+      sizing-policy: all
+      password: "@@DISK_PASSPHRASE@@"
+      match: @@DISK_MATCH@@
+  # OpenSSH is the one SSH door (platform#194). Keys only; the forge server's
+  # key is added by scripts/workstation/bootstrap-linux after Tailscale joins.
+  ssh:
+    install-server: true
+    allow-pw: false
+  updates: all
+  drivers:
+    install: @@INSTALL_DRIVERS@@
+  codecs:
+    install: false
+  packages:
+    - cryptsetup
+    - tpm2-tools
+    - fido2-tools
+    - mokutil
+    - ufw
+    - unattended-upgrades
+    - python3-apt
+    - python3-yaml
+    - git
+    - curl
+  late-commands:
+    # Tailscale from its own apt repository, pinned by key. Samuel signs in
+    # once after the first boot (docs/workstation-rebuild.md, step 4).
+    - curtin in-target -- sh -c 'curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/$(. /etc/os-release; echo $VERSION_CODENAME).noarmor.gpg > /usr/share/keyrings/tailscale-archive-keyring.gpg'
+    - curtin in-target -- sh -c 'curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/$(. /etc/os-release; echo $VERSION_CODENAME).tailscale-keyring.list > /etc/apt/sources.list.d/tailscale.list'
+    - curtin in-target -- sh -c 'apt-get update && apt-get install -y tailscale'
+    # The golden check reads this to know which standard built the machine.
+    - curtin in-target -- sh -c 'mkdir -p /etc/arc-forge && echo "@@COMMIT@@" > /etc/arc-forge/installed-from'
+  shutdown: reboot

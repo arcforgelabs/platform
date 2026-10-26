@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Write the Ubuntu autoinstall files for one golden workstation (platform#201).
+
+    python3 -I scripts/workstation/make-autoinstall DEVICE OUT_DIR
+
+Fills workstations/autoinstall/user-data.template.yaml from the device's entry
+in tofu/tailscale/devices.yaml, asks for the login password and a one-time
+disk passphrase (each twice, never echoed), and writes OUT_DIR/user-data and
+OUT_DIR/meta-data. Copy both to the root of a USB drive labelled CIDATA and
+boot the Ubuntu 26.04 Desktop installer with it in. OUT_DIR must be outside
+the repository: the file holds the passphrase until the first boot.
+"""
+import getpass
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+TEMPLATE = ROOT / "workstations/autoinstall/user-data.template.yaml"
+DEVICES = ROOT / "tofu/tailscale/devices.yaml"
+
+
+def ask_twice(prompt):
+    a = getpass.getpass(f"{prompt}: ")
+    if len(a) < 12:
+        raise SystemExit("make-autoinstall: at least 12 characters")
+    if getpass.getpass(f"{prompt} again: ") != a:
+        raise SystemExit("make-autoinstall: the two entries differ")
+    return a
+
+
+def sha512_crypt(password):
+    r = subprocess.run(["openssl", "passwd", "-6", "-stdin"], input=password, capture_output=True, text=True, check=True)
+    return r.stdout.strip()
+
+
+def render(device, d, password_hash, disk_passphrase, commit):
+    install = d.get("install") or {}
+    values = {
+        "HOSTNAME": device,
+        "REALNAME": d["operator"],
+        "USERNAME": d["operator"],
+        "PASSWORD_HASH": password_hash,
+        "DISK_PASSPHRASE": disk_passphrase,
+        "DISK_MATCH": json.dumps(install.get("disk") or {"size": "largest"}),
+        "INSTALL_DRIVERS": "true" if install.get("drivers") else "false",
+        "COMMIT": commit,
+    }
+    text = TEMPLATE.read_text()
+    for k, v in values.items():
+        text = text.replace(f"@@{k}@@", v.replace('"', '\\"') if k in ("PASSWORD_HASH", "DISK_PASSPHRASE", "REALNAME") else v)
+    if "@@" in text:
+        raise SystemExit("make-autoinstall: a value is missing in the template")
+    yaml.safe_load(text)  # must still parse
+    return text
+
+
+def main():
+    if len(sys.argv) != 3:
+        raise SystemExit(__doc__)
+    device, out = sys.argv[1], Path(sys.argv[2]).resolve()
+    if ROOT in out.parents or out == ROOT:
+        raise SystemExit("make-autoinstall: OUT_DIR must be outside the repository")
+    d = yaml.safe_load(DEVICES.read_text())["devices"].get(device)
+    if not d or d["os"] != "linux":
+        raise SystemExit(f"make-autoinstall: {device} is not a Linux device in devices.yaml")
+    commit = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip() or "unknown"
+
+    if os.environ.get("MAKE_AUTOINSTALL_TEST") == "1":  # tests only: fixed, fake values
+        password_hash, disk_passphrase = "$6$test$notarealhash", "test-only-passphrase"
+    else:
+        password_hash = sha512_crypt(ask_twice(f"Login password for {d['operator']}"))
+        disk_passphrase = ask_twice("One-time disk passphrase (removed by enrol-disk-keys finish)")
+
+    out.mkdir(parents=True, exist_ok=True)
+    os.chmod(out, 0o700)
+    for name, text in (("user-data", render(device, d, password_hash, disk_passphrase, commit)), ("meta-data", f"instance-id: {device}\n")):
+        path = out / name
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+    print(f"Wrote {out}/user-data and meta-data for {device}. Copy them to a USB drive labelled CIDATA.")
+
+
+if __name__ == "__main__":
+    main()

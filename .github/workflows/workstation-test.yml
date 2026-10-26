@@ -14,7 +14,9 @@ on:
       - ansible/inventory/hosts.yml
       - ansible/playbooks/workstation.yml
       - ansible/roles/workstation/**
-      - scripts/workstation/bootstrap-*
+      - ansible/playbooks/workstation-audit.yml
+      - scripts/workstation/**
+      - workstations/**
       - .github/workflows/workstation-test.yml
 
 permissions:
@@ -33,13 +35,51 @@ jobs:
       - name: Device list, inventory and policy agree
         run: python3 -I tofu/tailscale/test-devices.py
 
+      # platform#201. The schema is the installer's own, at a pinned commit.
+      - name: Golden standard, check and autoinstall files
+        env:
+          SUBIQUITY_SCHEMA: ${{ runner.temp }}/autoinstall-schema.json
+        run: |
+          curl -fsSL -o "$SUBIQUITY_SCHEMA" \
+            https://raw.githubusercontent.com/canonical/subiquity/5aad030a6727ebf173093ef2af4132e8dd074b4c/autoinstall-schema.json
+          sudo apt-get install -y -qq python3-jsonschema >/dev/null
+          python3 -I scripts/workstation/test-golden.py
+
+      - name: Disk key script against a LUKS2 image file
+        run: |
+          sudo apt-get install -y -qq cryptsetup-bin >/dev/null
+          img="$RUNNER_TEMP/disk.img"; truncate -s 40M "$img"
+          printf 'install-pass' | sudo cryptsetup luksFormat --type luks2 --batch-mode --pbkdf pbkdf2 --pbkdf-force-iterations 1000 "$img" -
+          e=scripts/workstation/enrol-disk-keys
+          sudo PASSWORD=install-pass "$e" enrol "$img" --only recovery > /dev/null
+          sudo "$e" status "$img" | grep -qx 'recovery key:     1'
+          # finish must refuse while the chip and YubiKeys are missing.
+          ! sudo PASSWORD=install-pass "$e" finish "$img"
+          sudo "$e" status "$img" | grep -qx 'passphrase slots: 1 (golden: 0 after finish)'
+
+      # The runner is a throwaway machine, so the golden jobs run for real here.
+      - name: Golden Linux jobs applied to the runner, twice, then audited
+        run: |
+          # Ubuntu 24.04's ansible-core is 2.16, the forge server's version.
+          sudo apt-get install -y -qq ansible-core >/dev/null
+          sudo GOLDEN_TEST_THROWAWAY=yes ansible/roles/workstation/tests/test-local.sh
+
+      - name: Playbooks parse
+        working-directory: ansible
+        # ansible-core comes from the step above.
+        run: |
+          ansible-playbook playbooks/workstation.yml --syntax-check
+          ansible-playbook playbooks/workstation-audit.yml --syntax-check
+
       - name: Scripts parse
         run: |
           bash -n scripts/workstation/bootstrap-linux
           bash -n ansible/roles/workstation/files/rustdesk-options.sh
-          shellcheck scripts/workstation/bootstrap-linux ansible/roles/workstation/files/rustdesk-options.sh
+          shellcheck scripts/workstation/bootstrap-linux scripts/workstation/enrol-disk-keys \
+            ansible/roles/workstation/files/rustdesk-options.sh ansible/roles/workstation/tests/test-local.sh
+          python3 -I -m py_compile scripts/workstation/audit-linux scripts/workstation/make-autoinstall
           pwsh -NoProfile -Command '
-            foreach ($f in "scripts/workstation/bootstrap-windows.ps1", "ansible/roles/workstation/files/rustdesk-options.ps1") {
+            foreach ($f in "scripts/workstation/bootstrap-windows.ps1", "scripts/workstation/audit-windows.ps1", "ansible/roles/workstation/files/rustdesk-options.ps1") {
               $e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($f, [ref]$null, [ref]$e)
               if ($e) { $e; exit 1 }
             }'
