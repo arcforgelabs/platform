@@ -25,10 +25,10 @@ keycloak_swap_size_mb: 2048
 keycloak_admin_client_id: platform-tofu
 
 # Nightly pg_dump, encrypted with age before it leaves the box, to the box's
-# own R2 bucket. The recipient is the gateway's SOPS key (.sops.yaml), so a
+# own R2 bucket (made by tofu/bootstrap, platform#215). The recipient is the gateway's SOPS key (.sops.yaml), so a
 # restore drill runs on the gateway.
 keycloak_r2_account_id: fdc03af65091401927c0557d895df743
-keycloak_backup_bucket: "{{ inventory_hostname }}-backups"
+keycloak_backup_bucket: arcforge-keycloak-backups
 keycloak_backup_age_recipient: age1tyr0cxrzu48ms76e3tzk4zuy6ncrachr2ez906xp76h3uhpdaewscxe2ny
 keycloak_backup_keep_local: 7
 

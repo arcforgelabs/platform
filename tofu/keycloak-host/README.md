@@ -22,10 +22,16 @@ operator, gateway -> tailnet (tag:keycloak, 443 and 2222 only)
 | `tailscale_tailnet_key.join` | Single use, one hour, `tag:keycloak`. Tailscale SSH stays off (security#11). |
 | `cloudflare_zero_trust_tunnel_cloudflared*` | The tunnel and its ingress: only `/realms/arcforge/` and `/resources/` (narrower than Keycloak's advice of `/realms/`), so the master realm, `/admin/`, `/metrics` and `/health` get a 404 at the edge. Zone rules and rate limits belong to `tofu/edge-rules` (PR #192), not here. |
 | `cloudflare_dns_record.accounts` | `accounts.arcforge.au` CNAME to the tunnel, proxied, made after the ingress rules. |
-| `cloudflare_r2_bucket.backups`, `cloudflare_account_token.backups` | `prod-keycloak-backups` in Oceania, and a token for that bucket only. |
 
-Output `host_secrets` (sensitive) holds the tunnel token and the R2 key pair.
-The runner writes it, with `admin_client_secret`, to
+This stack makes no bucket and no token. The backup bucket
+`arcforge-keycloak-backups` comes from the one bootstrap apply
+(`tofu/bootstrap`, platform#215), because making a bucket needs an
+account-wide R2 right. Its writer key (object write on that bucket only) is
+minted in the same credentials order and kept in OpenBao at
+`platform/kv/keycloak-customer/r2-backup` (platform#193).
+
+Output `host_secrets` (sensitive) holds the tunnel token. The runner writes
+it, with `admin_client_secret` and the R2 writer key pair, to
 `/etc/arcforge/secrets/keycloak/host.json` on the gateway (root, 0600).
 
 ## Apply

@@ -44,7 +44,7 @@ resource "linode_instance" "keycloak" {
   # is the Linode console (Lish) with a password reset.
   authorized_keys = [trimspace(var.operator_ssh_public_key)]
 
-  # The nightly database dump to R2 is the backup (backups.tf), and it
+  # The nightly database dump to R2 is the backup (ansible/roles/keycloak), and it
   # counts only once a restore drill has proved it.
   backups_enabled = false
 

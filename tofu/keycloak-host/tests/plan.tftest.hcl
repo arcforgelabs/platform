@@ -83,20 +83,6 @@ run "only_sign_in_paths_are_public" {
   }
 }
 
-run "backups_to_one_bucket_in_oceania" {
-  command = plan
-
-  assert {
-    condition     = cloudflare_r2_bucket.backups.name == "prod-keycloak-backups" && cloudflare_r2_bucket.backups.location == "oc"
-    error_message = "Database dumps go to the box's own bucket in Oceania."
-  }
-
-  assert {
-    condition     = length(cloudflare_account_token.backups.policies) == 1 && strcontains(cloudflare_account_token.backups.policies[0].resources, "_default_prod-keycloak-backups")
-    error_message = "The backup token reaches this one bucket only."
-  }
-}
-
 run "address_must_be_in_the_zone" {
   command = plan
 
