@@ -52,7 +52,9 @@ resource "vultr_instance" "keycloak" {
     authkey                = tailscale_tailnet_key.join.key
     keycloak_image         = var.keycloak_image
     gateway_ssh_public_key = var.gateway_ssh_public_key
-    yubico_roots           = trimspace(file("${path.module}/yubico-fido-roots.pem"))
+    # UTC, as OpenSSH expiry-time reads it. Fixed at create (user_data is ignored after).
+    gateway_ssh_expiry = formatdate("YYYYMMDDhhmm", timeadd(plantimestamp(), "${var.gateway_ssh_window_hours}h"))
+    yubico_roots       = trimspace(file("${path.module}/yubico-fido-roots.pem"))
   })
 
   lifecycle {

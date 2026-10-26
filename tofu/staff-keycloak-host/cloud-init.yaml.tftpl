@@ -14,13 +14,15 @@ packages:
 users:
   - name: root
     ssh_authorized_keys:
-      - ${gateway_ssh_public_key}
+      # Dies at the end of the build window. Then only the Vultr console gets in.
+      - expiry-time="${gateway_ssh_expiry}Z" ${gateway_ssh_public_key}
 write_files:
   - path: /etc/ssh/sshd_config.d/10-staff-keycloak.conf
     permissions: "0644"
     content: |
-      # Key only, from prod-forge-gateway over the tailnet. nftables drops
-      # port 22 on every other interface.
+      # Key only, from prod-forge-gateway over the tailnet, during the build
+      # window only (expiry-time on the key). nftables drops port 22 on every
+      # other interface.
       PasswordAuthentication no
       KbdInteractiveAuthentication no
       PermitRootLogin prohibit-password

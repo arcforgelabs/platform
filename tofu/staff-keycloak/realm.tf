@@ -100,7 +100,7 @@ resource "keycloak_realm_keystore_rsa_generated" "saml_2026" {
 
 # People. The email is the Linode user's email, and the Name ID Linode reads.
 # A new person gets the passkey registration as a required action; an agent
-# then sends the 15-minute enrolment link (scripts/staff-keycloak/enrol.sh).
+# then sends the 15-minute enrolment link (scripts/staff-keycloak/kc_admin.py enrol).
 resource "keycloak_user" "staff" {
   for_each = var.staff
 
