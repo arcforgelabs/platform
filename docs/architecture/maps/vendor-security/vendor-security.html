@@ -1,0 +1,1339 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vendor security map</title>
+<!-- Source: arcforgelabs/platform docs/architecture/maps/vendor-security/vendor-security.src.html.
+     Built with the Arc Forge explainer kit (arcforge-skills explainer). Bundle: scripts/bundle <this> ../vendor-security.html -->
+<meta name="ex-theme" content="arc-forge">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style data-ex-kit="tokens.css">
+/* Token contract. Every colour, font, radius and chart series on a page reads one of these variables.
+   Pages and chart code hold no literal colours (scripts/check fails on one).
+   The values here are Arc Forge: the Knot values of the Arc Forge Design System (tokens.json), except dark --accent
+   (#e7364b, not #e5243b) and dark --on-accent (dark ink): the Knot red reads at 4.17:1 as small text on the dark
+   card, and Web Content Accessibility Guidelines (WCAG), level AA, needs 4.5:1; white on the lighter red is 4.18:1. Arc Forge is
+   the fallback theme: a page shows it when no other theme is chosen, and before the runtime starts.
+   kit/themes.js holds the other themes as token sets with the same names (scripts/sync-themes writes it).
+
+   Per mode:  --bg-accent (page)  --card (surface)  --text  --text-strong  --muted
+              --border  --border-strong  --ring  --accent (the one key thing)  --accent-subtle  --on-accent
+              --accent-2 (second family)  --accent-2-subtle  --series-1 … --series-5  --shadow-md  --shadow-lg
+   Shape:     --radius-sm  --radius-md  --radius-lg  --radius-full  --font-body  --font-display  --font-mono
+   Derived:   --seq-1 … --seq-3 (heatmap scale)   Fixed in every theme: --key-* (diagram colour key) */
+:root{
+  --bg-accent:#f2f2f5;--card:#ffffff;--text:#3a3a42;--text-strong:#18181b;--muted:#68676f;
+  --border:#e2e2e8;--border-strong:#ccccd4;--accent:#c41e30;--accent-subtle:rgba(196,30,48,.08);--ring:#c41e30;--on-accent:#ffffff;
+  --accent-2:#5a626e;--accent-2-subtle:rgba(90,98,110,.08);
+  --series-1:#c41e30;--series-2:#5a626e;--series-3:#18181b;--series-4:#8a6d3b;--series-5:#3f6f8f;
+  --shadow-md:0 4px 12px rgba(0,0,0,.06);--shadow-lg:0 12px 28px rgba(0,0,0,.08);
+  --radius-sm:6px;--radius-md:10px;--radius-lg:14px;--radius-full:9999px;
+  --font-body:"Geist",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;--font-display:var(--font-body);
+  --font-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg-accent:#0d0d0f;--card:#111113;--text:#c6c6cb;--text-strong:#f5f5f7;--muted:#8a8a94;
+  --border:#202026;--border-strong:#303038;--accent:#e7364b;--accent-subtle:rgba(229,36,59,.12);--ring:#e5243b;--on-accent:#0d0d0f;
+  --accent-2:#b8bdc4;--accent-2-subtle:rgba(184,189,196,.1);
+  --series-1:#ef4e61;--series-2:#b8bdc4;--series-3:#f5f5f7;--series-4:#d9b26a;--series-5:#7fb3d5;
+  --shadow-md:0 4px 16px rgba(0,0,0,.5);--shadow-lg:0 12px 32px rgba(0,0,0,.6);color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg-accent:#0d0d0f;--card:#111113;--text:#c6c6cb;--text-strong:#f5f5f7;--muted:#8a8a94;
+  --border:#202026;--border-strong:#303038;--accent:#e7364b;--accent-subtle:rgba(229,36,59,.12);--ring:#e5243b;--on-accent:#0d0d0f;
+  --accent-2:#b8bdc4;--accent-2-subtle:rgba(184,189,196,.1);
+  --series-1:#ef4e61;--series-2:#b8bdc4;--series-3:#f5f5f7;--series-4:#d9b26a;--series-5:#7fb3d5;
+  --shadow-md:0 4px 16px rgba(0,0,0,.5);--shadow-lg:0 12px 32px rgba(0,0,0,.6);color-scheme:dark}
+
+*,*::before,*::after{box-sizing:border-box}
+body{background:var(--bg-accent);color:var(--text)}
+
+/* Chart scale (heatmaps): from the card colour to the accent. */
+:root{--seq-1:color-mix(in srgb,var(--accent) 6%,var(--card));--seq-2:color-mix(in srgb,var(--accent) 45%,var(--card));--seq-3:var(--accent)}
+
+/* Diagram colour key (arcforgelabs/themes docs/diagram-colour-key.md). One colour, one meaning, every page and every theme. */
+:root{--key-stock:oklch(0.55 0.12 150);--key-conf:oklch(0.52 0.12 240);--key-exp:oklch(0.70 0.15 90);--key-ours:oklch(0.64 0.17 50);--key-risk:oklch(0.55 0.22 25);--key-outside:oklch(0.60 0.01 60)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--key-stock:oklch(0.74 0.13 150);--key-conf:oklch(0.72 0.12 240);--key-exp:oklch(0.86 0.15 95);--key-ours:oklch(0.76 0.16 55);--key-risk:oklch(0.68 0.21 22);--key-outside:oklch(0.70 0.01 60)}}
+:root[data-theme="dark"]{--key-stock:oklch(0.74 0.13 150);--key-conf:oklch(0.72 0.12 240);--key-exp:oklch(0.86 0.15 95);--key-ours:oklch(0.76 0.16 55);--key-risk:oklch(0.68 0.21 22);--key-outside:oklch(0.70 0.01 60)}
+</style>
+<style data-ex-kit="explainer.css">
+/* ---------- Explainer pages (explainers.md). Prefix .ex-. Tokens only. ---------- */
+.ex-page { background: var(--bg-accent); color: var(--text); font-family: var(--font-body); font-size: 16px; line-height: 1.6; letter-spacing: -.005em; margin: 0; }
+.ex-shell { max-width: 1040px; margin: 0 auto; padding: 40px max(16px, env(safe-area-inset-right, 0px)) 72px max(16px, env(safe-area-inset-left, 0px)); }
+.ex-section { padding-block: 40px; border-bottom: 1px solid var(--border); display: grid; gap: 20px; scroll-margin-top: 12px; }
+.ex-title { display: grid; gap: 8px; }
+.ex-title h1 { margin: 0; color: var(--text-strong); font-family: var(--font-display, var(--font-body)); font-weight: 650; font-size: clamp(32px, 5vw, 48px); letter-spacing: -.04em; line-height: 1.04; }
+.ex-title p { margin: 0; max-width: 66ch; color: var(--muted); }
+.ex-meta { font: 400 12px var(--font-mono); letter-spacing: .06em; color: var(--muted); }
+
+/* ExplainerHead */
+.ex-head { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 18px; row-gap: 6px; align-items: baseline; border-top: 3px solid var(--accent); padding: 28px 0 4px; }
+.ex-head .ex-n { grid-row: 1 / span 2; font: 500 clamp(36px, 6vw, 56px)/1 var(--font-mono); color: var(--accent); letter-spacing: -.04em; }
+.ex-head h2 { margin: 0; color: var(--text-strong); font-family: var(--font-display, var(--font-body)); font-weight: 650; font-size: clamp(26px, 4vw, 40px); letter-spacing: -.035em; line-height: 1.08; }
+.ex-head p { grid-column: 2; margin: 0; max-width: 66ch; color: var(--text); }
+
+/* FlowLanes */
+.ex-flow { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 20px; display: grid; gap: 18px; }
+.ex-layers { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; font-size: 13px; color: var(--muted); }
+.ex-layers span { display: inline-flex; gap: 8px; align-items: center; }
+.ex-layers .ex-tap { margin-left: auto; font: 500 11px var(--font-mono); letter-spacing: .08em; }
+.ex-ly { width: 14px; height: 14px; border-radius: 4px; display: inline-block; background: var(--card); border: 1.5px solid var(--border-strong); }
+.ex-ly--key { background: var(--accent-subtle); border-color: var(--accent); }
+.ex-ly--alt { background: var(--accent-2-subtle); border-color: var(--accent-2); }
+.ex-ly--off { border-style: dashed; }
+.ex-lane { display: grid; gap: 8px; padding-top: 14px; border-top: 1px solid var(--border); }
+.ex-lane-h { display: flex; gap: 10px; align-items: center; font: 500 11px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.ex-tag { color: var(--text-strong); border: 1px solid var(--border-strong); border-radius: var(--radius-full); padding: 1px 8px; }
+.ex-tag--key { color: var(--accent); border-color: var(--accent); }
+.ex-nodes { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ex-node { font: 500 14px var(--font-body); color: var(--text-strong); background: var(--card); border: 1px solid var(--border-strong); border-radius: var(--radius-md); padding: 10px 14px; min-height: 44px; cursor: pointer; text-align: left; }
+.ex-node--key { background: var(--accent-subtle); border-color: var(--accent); }
+.ex-node--alt { background: var(--accent-2-subtle); border-color: var(--accent-2); }
+.ex-node--off { border-style: dashed; }
+.ex-node--main { border-width: 2px; font-weight: 650; }
+.ex-node:hover { border-color: var(--text-strong); }
+.ex-node:focus-visible { outline: 2px solid var(--ring, var(--accent)); outline-offset: 3px; }
+.ex-node[aria-expanded="true"] { box-shadow: 0 0 0 3px var(--text-strong); }
+.ex-arr { font-style: normal; font-family: var(--font-mono); color: var(--muted); }
+.ex-arr--key { color: var(--accent); }
+
+/* Clickable areas over an SVG diagram */
+.ex-figure { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow-x: auto; }
+.ex-figure svg { display: block; width: 100%; min-width: 760px; height: auto; }
+.ex-hot { fill: transparent; stroke: transparent; stroke-width: 2; cursor: pointer; transition: stroke .12s; }
+.ex-hot:hover, .ex-hot:focus-visible { stroke: var(--text-strong); outline: none; }
+.ex-hot[aria-expanded="true"] { stroke: var(--accent); }
+
+/* DetailPopover */
+.ex-pop { position: absolute; z-index: 20; width: min(380px, calc(100vw - 32px)); background: var(--card); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: var(--shadow-lg); padding: 14px 16px; display: grid; gap: 8px; }
+.ex-pop[hidden] { display: none; }
+.ex-pop-l { font: 500 11px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--accent); }
+.ex-pop h4 { margin: 0; display: flex; justify-content: space-between; gap: 12px; font-size: 15px; font-weight: 650; color: var(--text-strong); }
+.ex-pop h4 button { background: none; border: 0; color: var(--muted); font: 500 16px var(--font-mono); line-height: 1; cursor: pointer; }
+.ex-def { margin: 0; padding-bottom: 8px; border-bottom: 1px solid var(--border); font-size: 14px; color: var(--text-strong); }
+.ex-pop ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; font-size: 14px; color: var(--text); }
+
+/* CrispTable */
+.ex-table-wrap { overflow-x: auto; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.ex-table { border-collapse: collapse; width: 100%; min-width: 760px; table-layout: fixed; font-size: 14px; }
+.ex-table th, .ex-table td { height: 44px; padding: 8px 12px; text-align: left; vertical-align: middle; border-bottom: 1px solid var(--border); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ex-table th { font: 500 11px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); background: var(--bg-accent); }
+.ex-table th:first-child { width: 220px; }
+.ex-table td:first-child { color: var(--text-strong); font-weight: 600; }
+.ex-table .ex-c { width: 76px; padding-inline: 4px; text-align: center; }
+.ex-table .ex-dt { color: var(--muted); font-size: 13px; }
+.ex-table .ex-dt span { display: inline-block; max-width: calc(100% - 92px); overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+.ex-more { margin-left: 10px; vertical-align: middle; font: 500 11px var(--font-mono); letter-spacing: .06em; color: var(--accent); background: none; border: 1px solid var(--accent); border-radius: var(--radius-full); padding: 2px 9px; cursor: pointer; }
+.ex-g { display: inline-block; width: 16px; height: 16px; border-radius: 50%; vertical-align: middle; box-sizing: border-box; }
+.ex-g--full { background: var(--accent-2); }
+.ex-g--half { background: linear-gradient(90deg, var(--accent-2) 50%, transparent 50%); border: 1.5px solid var(--accent-2); }
+.ex-g--gap { border: 2px solid var(--accent); }
+.ex-g--off { border: 1.5px dashed var(--muted); }
+.ex-keys { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; font-size: 13px; color: var(--muted); }
+.ex-keys span { display: inline-flex; gap: 8px; align-items: center; }
+
+/* FactsList */
+.ex-facts { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 12px 18px; }
+.ex-facts summary { cursor: pointer; font: 500 12px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text-strong); }
+.ex-facts .ex-def { margin-top: 12px; max-width: 70ch; }
+.ex-facts ol { list-style: none; margin: 12px 0 4px; padding: 0; columns: 2; column-gap: 32px; }
+.ex-facts li { break-inside: avoid; margin-bottom: 2px; }
+.ex-fx { all: unset; box-sizing: border-box; display: flex; gap: 10px; align-items: baseline; width: 100%; padding: 4px 6px; margin-left: -6px; border-radius: 6px; cursor: pointer; font-size: 14px; color: var(--text); }
+.ex-fx:hover, .ex-fx:focus-visible { background: var(--accent-subtle); color: var(--text-strong); }
+.ex-fx:focus-visible { outline: 2px solid var(--ring, var(--accent)); outline-offset: 1px; }
+.ex-fx i { font: 500 11px var(--font-mono); font-style: normal; color: var(--muted); min-width: 1.8em; text-align: right; }
+.ex-fx b { flex: 1; font-weight: 400; }
+.ex-fx em { font: 500 10px var(--font-mono); font-style: normal; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+@keyframes ex-pulse-svg { 0%, 100% { stroke: var(--accent); stroke-width: 2; } 35% { stroke: var(--accent); stroke-width: 7; fill: var(--accent-subtle); } }
+@keyframes ex-pulse { 0%, 100% { box-shadow: 0 0 0 0 var(--accent); } 35% { box-shadow: 0 0 0 7px var(--accent-subtle), 0 0 0 2px var(--accent); } }
+.ex-hot.ex-pulse { animation: ex-pulse-svg .55s ease-in-out 2; }
+.ex-node.ex-pulse, .ex-more.ex-pulse { animation: ex-pulse .55s ease-in-out 2; }
+
+/* TickRail */
+.ex-rail { position: fixed; left: max(20px, env(safe-area-inset-left, 0px)); top: 50%; transform: translateY(-50%); z-index: 15; display: flex; flex-direction: column; gap: 4px; }
+.ex-rail a { position: relative; display: flex; align-items: center; width: 32px; height: 16px; text-decoration: none; }
+.ex-rail a:focus-visible { outline: none; }
+.ex-tk { display: block; width: 14px; height: 2px; border-radius: 2px; background: var(--border-strong); transition: width .18s ease-out, background .15s; }
+.ex-rail:hover .ex-tk { width: 18px; }
+.ex-rail a:hover + a .ex-tk, .ex-rail a:has(+ a:hover) .ex-tk { width: 23px; }
+.ex-rail a:hover .ex-tk, .ex-rail a:focus-visible .ex-tk { width: 30px; background: var(--text-strong); }
+.ex-rail a.ex-on .ex-tk { height: 3px; background: var(--accent); }
+.ex-rail a:focus-visible .ex-tk { outline: 2px solid var(--accent); outline-offset: 3px; }
+.ex-tip { position: absolute; left: 40px; top: 50%; transform: translateY(-50%); display: none; gap: 8px; align-items: baseline; white-space: nowrap; padding: 7px 12px; background: var(--card); border: 1px solid var(--border-strong); border-radius: var(--radius-md); box-shadow: var(--shadow-md); font-size: 13px; color: var(--text-strong); }
+.ex-tip b { font: 500 11px var(--font-mono); color: var(--accent); }
+.ex-rail a:hover .ex-tip, .ex-rail a:focus-visible .ex-tip { display: inline-flex; }
+@media (min-width: 901px) and (max-width: 1200px) { .ex-rail ~ .ex-shell { padding-left: 64px; padding-right: 64px; } }
+@media (max-width: 900px) { .ex-rail { display: none; } .ex-facts ol { columns: 1; } }
+@media (prefers-reduced-motion: reduce) { .ex-tk { transition: none; } .ex-hot.ex-pulse, .ex-node.ex-pulse, .ex-more.ex-pulse { animation: none; } }
+
+/* Connection diagram: vector parts, joined by labelled arrows. A structure view. */
+.ex-box { fill: var(--card); stroke: var(--border-strong); stroke-width: 1; }
+.ex-box--key { fill: var(--accent-subtle); stroke: var(--accent); stroke-width: 1.5; }
+.ex-box--alt { fill: var(--accent-2-subtle); stroke: var(--accent-2); stroke-width: 1.5; }
+.ex-box--off { stroke-dasharray: 4 3; }
+.ex-zone { fill: var(--bg-accent); stroke: var(--border-strong); stroke-width: 1; }
+.ex-t { fill: var(--text-strong); font: 500 14px var(--font-body); }
+.ex-ts { fill: var(--muted); font: 400 12px var(--font-body); }
+.ex-tm { fill: var(--muted); font: 500 11px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; }
+.ex-ta { fill: var(--accent); font: 500 11px var(--font-mono); letter-spacing: .06em; }
+.ex-tl { fill: var(--text); font: 400 11px var(--font-mono); }
+.ex-line { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+.ex-line--key { stroke: var(--accent); }
+.ex-line--off { stroke-dasharray: 5 4; }
+.ex-head-fill { fill: var(--muted); }
+.ex-head-fill--key { fill: var(--accent); }
+.ex-bar { fill: var(--border-strong); }
+.ex-figure svg *:not(.ex-hot) { pointer-events: none; }
+.ex-figure svg .ex-hot { pointer-events: all; }
+
+/* Diagram colour key boxes (charts.js layer "k-stock", "k-conf", …). Use one family per page: plain/key/alt/off, or the key. */
+.ex-box--k-stock{fill:color-mix(in srgb,var(--key-stock) 14%,var(--card));stroke:var(--key-stock);stroke-width:1.5}
+.ex-box--k-conf{fill:color-mix(in srgb,var(--key-conf) 14%,var(--card));stroke:var(--key-conf);stroke-width:1.5}
+.ex-box--k-exp{fill:color-mix(in srgb,var(--key-exp) 14%,var(--card));stroke:var(--key-exp);stroke-width:1.5}
+.ex-box--k-ours{fill:color-mix(in srgb,var(--key-ours) 14%,var(--card));stroke:var(--key-ours);stroke-width:1.5}
+.ex-box--k-risk{fill:color-mix(in srgb,var(--key-risk) 14%,var(--card));stroke:var(--key-risk);stroke-width:1.5}
+.ex-box--k-outside{fill:color-mix(in srgb,var(--key-outside) 14%,var(--card));stroke:var(--key-outside);stroke-width:1.5}
+.ex-keyrow{display:flex;flex-wrap:wrap;gap:8px 16px;font:500 13px var(--font-body);color:var(--text-strong)}
+.ex-key{position:relative;cursor:help;border-radius:4px;outline:none}
+.ex-key:focus-visible{box-shadow:0 0 0 2px var(--ring)}
+.ex-key::before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;background:var(--c)}
+.ex-key:hover::after,.ex-key:focus::after{content:attr(data-tip);position:absolute;z-index:5;left:0;bottom:calc(100% + 6px);width:max-content;max-width:240px;padding:6px 10px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--text-strong);font:400 12px var(--font-body);box-shadow:var(--shadow-md)}
+
+/* Corner radii from the token contract (charts.js adds the class; rx is the CSS geometry property). */
+.ex-figure .ex-r-sm { rx: var(--radius-sm); }
+.ex-figure .ex-r-md { rx: var(--radius-md); }
+.ex-figure .ex-r-lg { rx: var(--radius-lg); }
+
+/* Bars (charts.js bars): chart series tokens, never the diagram key. */
+.ex-bar--s1 { fill: var(--series-1); } .ex-bar--s2 { fill: var(--series-2); } .ex-bar--s3 { fill: var(--series-3); }
+.ex-bar--s4 { fill: var(--series-4); } .ex-bar--s5 { fill: var(--series-5); } .ex-bar--key { fill: var(--accent); }
+.ex-cellbtn { all: unset; cursor: pointer; border-radius: var(--radius-sm); color: var(--text-strong); font-weight: 600; }
+.ex-cellbtn:hover { text-decoration: underline; }
+.ex-cellbtn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* View switch (charts.js views and data): one segmented control per data block. */
+.ex-views { display: grid; gap: 10px; }
+.ex-seg { display: inline-flex; justify-self: start; gap: 2px; padding: 3px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-full); }
+.ex-seg button { all: unset; cursor: pointer; padding: 4px 14px; min-height: 28px; display: inline-flex; align-items: center; border-radius: var(--radius-full); font: 500 12px var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.ex-seg button:hover { color: var(--text-strong); }
+.ex-seg button[aria-pressed="true"] { background: var(--text-strong); color: var(--card); }
+.ex-seg button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+/* Tabs (charts.js tabs): the same control, drawn as tabs, to switch between items such as customers or options. */
+.ex-tabs > .ex-seg { display: flex; flex-wrap: wrap; justify-self: stretch; gap: 4px; padding: 0; background: none; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; }
+.ex-tabs > .ex-seg button { border-radius: var(--radius-sm) var(--radius-sm) 0 0; padding: 8px 14px; margin-bottom: -1px; border-bottom: 2px solid transparent; font: 600 13px var(--font-body); letter-spacing: 0; text-transform: none; }
+.ex-tabs > .ex-seg button[aria-pressed="true"] { background: none; color: var(--text-strong); border-bottom-color: var(--accent); }
+
+/* ThemeEngine (explainer.js): one floating button per page, fixed in the bottom-right corner. */
+.ex-theme { position: fixed; z-index: 30; right: max(16px, env(safe-area-inset-right, 0px)); bottom: max(16px, env(safe-area-inset-bottom, 0px)); font-family: var(--font-body); }
+.ex-theme-btn { width: 44px; height: 44px; display: grid; place-items: center; border-radius: var(--radius-full); background: var(--card); color: var(--text-strong); border: 1px solid var(--border-strong); box-shadow: var(--shadow-md); cursor: pointer; }
+.ex-theme-btn:hover { border-color: var(--text-strong); }
+.ex-theme-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+.ex-theme-btn svg { width: 20px; height: 20px; }
+.ex-theme-menu { position: absolute; right: 0; bottom: 54px; width: min(320px, calc(100vw - 32px)); max-height: calc(100vh - 96px); overflow: auto; background: var(--card); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); padding: 12px; display: grid; gap: 10px; }
+.ex-theme-menu[hidden] { display: none; }
+.ex-theme-h { font: 500 11px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.ex-theme-list { display: grid; gap: 4px; }
+.ex-theme-opt { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: auto 1fr auto; gap: 2px 10px; align-items: center; padding: 8px; border-radius: var(--radius-md); border: 1px solid transparent; }
+.ex-theme-opt:hover, .ex-theme-opt:focus-visible { border-color: var(--border-strong); }
+.ex-theme-opt:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ex-theme-opt[aria-checked="true"] { border-color: var(--text-strong); }
+.ex-theme-opt b { color: var(--text-strong); font: 600 14px var(--font-body); }
+.ex-theme-opt em { grid-column: 2; font: 400 12px var(--font-body); font-style: normal; color: var(--muted); }
+.ex-theme-opt .ex-theme-tag { grid-row: 1 / span 2; grid-column: 3; font: 500 10px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.ex-sw { grid-row: 1 / span 2; display: flex; width: 44px; height: 28px; border-radius: var(--radius-sm); overflow: hidden; border: 1px solid var(--border-strong); background: var(--bg-accent); }
+.ex-sw i { flex: 1; }
+.ex-sw i:nth-child(1) { background: var(--card); } .ex-sw i:nth-child(2) { background: var(--accent); }
+.ex-sw i:nth-child(3) { background: var(--series-2); } .ex-sw i:nth-child(4) { background: var(--text-strong); }
+.ex-theme-acts { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
+.ex-theme-acts button { all: unset; cursor: pointer; padding: 6px 12px; border-radius: var(--radius-full); border: 1px solid var(--border-strong); font: 500 12px var(--font-body); color: var(--text-strong); }
+.ex-theme-acts button:hover { border-color: var(--text-strong); }
+.ex-theme-acts button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ex-theme-acts button[disabled] { cursor: default; color: var(--muted); border-color: var(--border); }
+.ex-theme-note { margin: 0; font-size: 12px; color: var(--muted); }
+@media print { .ex-theme { display: none; } }
+</style>
+<style>
+.vs-stamp { display: inline-block; font: 500 11px var(--font-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--accent); border: 1px solid var(--accent); border-radius: var(--radius-sm); padding: 4px 8px; }
+.vs-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.vs-links { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.vs-links a { display: block; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 14px 16px; color: var(--text-strong); text-decoration: none; font-weight: 600; }
+.vs-links a span { display: block; margin-top: 4px; font: 400 12px var(--font-mono); color: var(--muted); }
+.vs-links a:hover, .vs-links a:focus-visible { border-color: var(--accent); }
+</style>
+</head>
+<body class="ex-page">
+<nav class="ex-rail" aria-label="Sections"></nav>
+<div class="ex-shell">
+<section class="ex-section" style="padding-top:0">
+  <div class="ex-title"><h1>Vendor security map</h1><p>Which vendor holds the secrets for each part of Arc Forge, who can sign in as admin, and how we recover.</p><div class="ex-meta">State on 26 October 2026 · solid = live · dashed = planned or not known</div></div>
+</section>
+
+<section class="ex-section" id="tiers">
+  <div class="ex-head"><span class="ex-n">01</span><h2>Secrets by tier</h2><p>A tier is a ring of trust: each tier holds the keys that can rebuild the tier above it. Tier 0 is the security system itself.</p></div>
+  <div class="vs-row"><span class="vs-stamp">OpenBao parts: proposal, not approved</span></div>
+  <div id="fig-tiers"></div>
+  <details class="ex-facts" data-def="A secrets tier groups the places that hold keys by how far a leak would reach."></details>
+</section>
+
+<section class="ex-section" id="chain">
+  <div class="ex-head"><span class="ex-n">02</span><h2>Trust and recovery chain</h2><p>The trust chain is the path from a hardware key to each admin console. A dashed arrow is planned.</p></div>
+  <div id="fig-chain"></div>
+  <details class="ex-facts" data-def="The trust chain shows which sign-in unlocks which account, and which path recovers it."></details>
+</section>
+
+<section class="ex-section" id="admins">
+  <div class="ex-head"><span class="ex-n">03</span><h2>Admin accounts per vendor</h2><p>An admin account is a sign-in that can change a vendor's settings, users or machines. Each vendor box lists its admin accounts.</p></div>
+  <div id="fig-admins"></div>
+  <details class="ex-facts" data-def="Admin accounts are the people and service users that can change a vendor account."></details>
+</section>
+
+<section class="ex-section" id="holds">
+  <div class="ex-head"><span class="ex-n">04</span><h2>YubiKey hold points</h2><p>A hold point is a step that stops until a person touches a YubiKey. Any of the 3 keys works. Agents do the work up to it.</p></div>
+  <div id="fig-holds"></div>
+  <details class="ex-facts" data-def="YubiKey hold points are the steps that need a person and a hardware key."></details>
+</section>
+
+<section class="ex-section" id="related">
+  <div class="ex-head"><span class="ex-n">05</span><h2>Related pages</h2><p>Each page covers one subject and links back here.</p></div>
+  <div class="vs-links">
+    <a href="../vendor-landscape/vendor-landscape.html">Vendor landscape<span>every vendor, status and way out</span></a>
+    <a href="../system-map/system-map.html">System map<span>systems, services and functions</span></a>
+    <a href="https://claude.ai/artifact/FhRiAKQcarZ9G5XvMGJdCn">Deployment map<span>code tool, hardware vendor and repository per box</span></a>
+    <a href="https://claude.ai/artifact/Cpw8QuLnVcpGn3JnyeMJb9">Deploy and secrets order<span>what goes first, and the recovery tree</span></a>
+    <a href="https://claude.ai/artifact/7sZqnrSoAx9EWFqDi52Dvg">OpenBao plan<span>proposal, not approved</span></a>
+  </div>
+</section>
+</div>
+
+<script data-ex-kit="themes.js">
+/* Theme registry. Generated by scripts/sync-themes; do not edit by hand. Each theme is a token set for the
+   contract in kit/tokens.css. explainer.js (themeEngine) applies one; Arc Forge is the fallback. */
+window.ExThemes = {
+  "fallback": "arc-forge",
+  "themes": [
+    {"id":"arc-forge","label":"Arc Forge","description":"Red, steel & grey","source":"kit/tokens.css (Arc Forge Design System)","fonts":"https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap","shape":{"radius-sm":"6px","radius-md":"10px","radius-lg":"14px","radius-full":"9999px","font-body":"\"Geist\",-apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,sans-serif","font-display":"var(--font-body)","font-mono":"\"JetBrains Mono\",ui-monospace,SFMono-Regular,Menlo,monospace"},"light":{"bg-accent":"#f2f2f5","card":"#ffffff","text":"#3a3a42","text-strong":"#18181b","muted":"#68676f","border":"#e2e2e8","border-strong":"#ccccd4","ring":"#c41e30","accent":"#c41e30","accent-subtle":"rgba(196,30,48,.08)","on-accent":"#ffffff","accent-2":"#5a626e","accent-2-subtle":"rgba(90,98,110,.08)","series-1":"#c41e30","series-2":"#5a626e","series-3":"#18181b","series-4":"#8a6d3b","series-5":"#3f6f8f","shadow-md":"0 4px 12px rgba(0,0,0,.06)","shadow-lg":"0 12px 28px rgba(0,0,0,.08)"},"dark":{"bg-accent":"#0d0d0f","card":"#111113","text":"#c6c6cb","text-strong":"#f5f5f7","muted":"#8a8a94","border":"#202026","border-strong":"#303038","ring":"#e5243b","accent":"#e7364b","accent-subtle":"rgba(229,36,59,.12)","on-accent":"#0d0d0f","accent-2":"#b8bdc4","accent-2-subtle":"rgba(184,189,196,.1)","series-1":"#ef4e61","series-2":"#b8bdc4","series-3":"#f5f5f7","series-4":"#d9b26a","series-5":"#7fb3d5","shadow-md":"0 4px 16px rgba(0,0,0,.5)","shadow-lg":"0 12px 32px rgba(0,0,0,.6)"}},
+    {"id":"maia-rose","label":"Maia Rose","description":"Soft and rounded","source":"arcforgelabs/themes themes/maia-rose (shadcn preset b4W4Iv9tfn)","fonts":"https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Merriweather:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap","shape":{"radius-sm":"8.4px","radius-md":"11.2px","radius-lg":"14px","radius-full":"9999px","font-body":"\"IBM Plex Sans\", ui-sans-serif, system-ui, sans-serif","font-display":"\"Merriweather\", serif","font-mono":"\"JetBrains Mono\",ui-monospace,SFMono-Regular,Menlo,monospace"},"light":{"bg-accent":"oklch(1 0 0)","card":"oklch(1 0 0)","text":"oklch(0.147 0.004 49.25)","text-strong":"oklch(0.147 0.004 49.25)","muted":"#6f6862","border":"oklch(0.923 0.003 48.717)","border-strong":"#bbbaba","ring":"#99938f","accent":"oklch(0.514 0.222 16.935)","accent-subtle":"rgba(199, 0, 54, 0.1)","on-accent":"oklch(0.969 0.015 12.422)","accent-2":"oklch(0.444 0.011 73.639)","accent-2-subtle":"rgba(87, 83, 77, 0.12)","series-1":"oklch(0.514 0.222 16.935)","series-2":"oklch(0.553 0.013 58.071)","series-3":"oklch(0.444 0.011 73.639)","series-4":"oklch(0.374 0.01 67.558)","series-5":"oklch(0.268 0.007 34.298)","shadow-md":"0 4px 12px rgba(0,0,0,.06)","shadow-lg":"0 12px 28px rgba(0,0,0,.08)"},"dark":{"bg-accent":"oklch(0.147 0.004 49.25)","card":"oklch(0.216 0.006 56.043)","text":"oklch(0.985 0.001 106.423)","text-strong":"oklch(0.985 0.001 106.423)","muted":"oklch(0.709 0.01 56.259)","border":"oklch(1 0 0 / 10%)","border-strong":"#5a5856","ring":"oklch(0.553 0.013 58.071)","accent":"#c76182","accent-subtle":"rgba(165, 0, 54, 0.1)","on-accent":"#000000","accent-2":"#6b6862","accent-2-subtle":"rgba(87, 83, 77, 0.12)","series-1":"#b7335e","series-2":"oklch(0.553 0.013 58.071)","series-3":"#6b6862","series-4":"#696662","series-5":"#696666","shadow-md":"0 4px 16px rgba(0,0,0,.5)","shadow-lg":"0 12px 32px rgba(0,0,0,.6)"}},
+    {"id":"harbour","label":"Harbour","description":"Teal, mint & cream","source":"arcforgelabs/flow server/theme/themes.js (harbour)","fonts":"https://fonts.googleapis.com/css2?family=Nunito+Sans:wght@400;600;700&family=Playfair+Display:wght@400;700&family=JetBrains+Mono:wght@400;500&display=swap","shape":{"radius-sm":"4px","radius-md":"6px","radius-lg":"10px","radius-full":"9999px","font-body":"'Nunito Sans Variable', 'Nunito Sans', system-ui, -apple-system, 'Segoe UI', sans-serif","font-display":"'Playfair Display Variable', 'Playfair Display', Georgia, 'Times New Roman', serif","font-mono":"'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace"},"light":{"bg-accent":"#fdfaf8","card":"#fefffe","text":"#0d4e5f","text-strong":"#0a3c49","muted":"#4e6365","border":"#dee5e6","border-strong":"#8fb7be","ring":"#4a7c88","accent":"#0d4e5f","accent-subtle":"#e4ffff","on-accent":"#fefffe","accent-2":"#5d7374","accent-2-subtle":"rgba(93, 115, 116, 0.1)","series-1":"#0d4e5f","series-2":"#22663f","series-3":"#8a5a00","series-4":"#4a7c88","series-5":"#5d7374","shadow-md":"0 1px 2px rgba(13, 78, 95, 0.05), 0 2px 6px rgba(13, 78, 95, 0.06)","shadow-lg":"0 1px 2px rgba(13, 78, 95, 0.05), 0 2px 6px rgba(13, 78, 95, 0.06)"},"dark":{"bg-accent":"#071f26","card":"#0c2830","text":"#d9e8ea","text-strong":"#fefffe","muted":"#a5bfc3","border":"#1b414b","border-strong":"#4a7c88","ring":"#8fb7be","accent":"#c5feff","accent-subtle":"rgba(197, 254, 255, 0.10)","on-accent":"#0d4e5f","accent-2":"#8fb0b5","accent-2-subtle":"rgba(143, 176, 181, 0.1)","series-1":"#c5feff","series-2":"#86d3a1","series-3":"#e7b75c","series-4":"rgba(197, 254, 255, 0.45)","series-5":"#8fb0b5","shadow-md":"0 1px 2px rgba(0, 0, 0, 0.30), 0 4px 12px rgba(0, 0, 0, 0.20)","shadow-lg":"0 1px 2px rgba(0, 0, 0, 0.30), 0 4px 12px rgba(0, 0, 0, 0.20)"}},
+    {"id":"meridian","label":"Meridian","description":"Navy, champagne & stone","source":"arcforgelabs/flow server/theme/themes.js (meridian)","fonts":"https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700&family=Playfair+Display:wght@400;700&family=JetBrains+Mono:wght@400;500&display=swap","shape":{"radius-sm":"0px","radius-md":"0px","radius-lg":"2px","radius-full":"9999px","font-body":"'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif","font-display":"'Playfair Display Variable', 'Playfair Display', Georgia, 'Times New Roman', serif","font-mono":"'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace"},"light":{"bg-accent":"#f6f3ef","card":"#ffffff","text":"#1d3444","text-strong":"#13242f","muted":"#4d6575","border":"#e0dbd1","border-strong":"#b8a685","ring":"#b08850","accent":"#1d3444","accent-subtle":"#faefdd","on-accent":"#f8dfb9","accent-2":"#526a7a","accent-2-subtle":"rgba(82, 106, 122, 0.1)","series-1":"#1d3444","series-2":"#22663f","series-3":"#8a5a00","series-4":"#ae9064","series-5":"#526a7a","shadow-md":"0 1px 2px rgba(29, 52, 68, 0.06)","shadow-lg":"0 1px 2px rgba(29, 52, 68, 0.06)"},"dark":{"bg-accent":"#14252f","card":"#192d3a","text":"#ece5d8","text-strong":"#fbf4e8","muted":"#b9c3c9","border":"#2c4555","border-strong":"#56707f","ring":"#f8dfb9","accent":"#f8dfb9","accent-subtle":"rgba(248, 223, 185, 0.12)","on-accent":"#1d3444","accent-2":"#a3b2bb","accent-2-subtle":"rgba(163, 178, 187, 0.1)","series-1":"#f8dfb9","series-2":"#86d3a1","series-3":"#e7b75c","series-4":"rgba(248, 223, 185, 0.45)","series-5":"#a3b2bb","shadow-md":"0 1px 2px rgba(0, 0, 0, 0.30)","shadow-lg":"0 1px 2px rgba(0, 0, 0, 0.30)"}}
+  ]
+};
+</script>
+<script data-ex-kit="charts.js">
+/* Explainer charts (references/charts.md). Data-driven vector graphics for the top-rated Chart Lab kinds.
+   Each renderer draws into an element (usually a .ex-figure), puts an .ex-hot rect with data-ex
+   over every part, and adds inline items to window.EX. Load this file and call the renderers
+   BEFORE explainer.js, so the runtime finds every [data-ex].
+   Item field `ex`: a key into window.EX, or an object {t, l, d, x} that is added under an auto key.
+   Layers: "" (plain), "key" (red, the one thing to see first), "alt" (steel), "off" (dashed, optional).
+   Colours, fonts and radii come from the token contract (kit/tokens.css) through classes and var(); no literal colours.
+   Every chart is kept with its data. ExCharts.redraw() draws them all again (explainer.js calls it on a theme change),
+   with the same auto keys, so a pop-up or a Facts list still finds its part. */
+(function () {
+  var drawn = [], depth = 0, ctx = { p: 'c', n: 0 };
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function key(ex, hint) {
+    if (!ex) return '';
+    if (typeof ex === 'string') return ex;
+    var k = 'auto.' + ctx.p + '.' + (hint || 'item') + '.' + (++ctx.n);
+    (window.EX = window.EX || {})[k] = ex; return k;
+  }
+  function mod(base, layer) { return base + (layer ? ' ' + base + '--' + layer : ''); }
+  // Corner radius from the token contract: a class sets the rx property; the attribute is the fallback when styles do not apply.
+  function rc(rx) { return rx >= 14 ? 'ex-r-lg' : rx >= 10 ? 'ex-r-md' : 'ex-r-sm'; }
+  function hot(k, x, y, w, h, rx) {
+    rx = rx == null ? 10 : rx;
+    return k ? '<rect class="ex-hot ' + rc(rx) + '" data-ex="' + esc(k) + '" x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + rx + '"/>' : '';
+  }
+  function svg(el, w, h, label, body, hots, minW) {
+    var id = 'exc-' + ctx.p;
+    var defs = '<defs>' +
+      '<marker id="' + id + 'h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ex-head-fill" d="M0 0 L10 5 L0 10 z"/></marker>' +
+      '<marker id="' + id + 'k" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ex-head-fill ex-head-fill--key" d="M0 0 L10 5 L0 10 z"/></marker></defs>';
+    el.innerHTML = '<svg viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="' + esc(label || '') + '"' +
+      ' style="max-width:' + w + 'px;min-width:' + Math.min(minW || w, w) + 'px">' + defs + body.replace(/\{M\}/g, id).replace(/(<rect class="[^"]*)("[^>]*? rx="(\d+)")/g, function (m, a, b, rx) { return a + ' ' + rc(+rx) + b; }) + '<g>' + hots + '</g></svg>';
+    return el.firstChild;
+  }
+  function boxText(x, y, w, h, title, sub) {
+    var cy = y + h / 2;
+    return sub
+      ? '<text class="ex-t" x="' + (x + 14) + '" y="' + (cy - 3) + '">' + esc(title) + '</text><text class="ex-ts" x="' + (x + 14) + '" y="' + (cy + 15) + '">' + esc(sub) + '</text>'
+      : '<text class="ex-t" x="' + (x + 14) + '" y="' + (cy + 5) + '">' + esc(title) + '</text>';
+  }
+
+  /* Connection diagram: parts as boxes in columns, joined by labelled arrows. A structure view.
+     {cols: ["Reader", "Page"], nodes: [{id, col, row, title, sub, layer, ex}],
+      edges: [{from, to, label, layer, ex}], boxW, boxH, gapX, gapY} */
+  function connection(el, o) {
+    var bw = o.boxW || 200, bh = o.boxH || 62, gx = o.gapX || 120, gy = o.gapY || 34, top = o.cols ? 44 : 16, pad = 20;
+    var byId = {}, maxCol = 0, maxRow = 0, body = '', hots = '';
+    o.nodes.forEach(function (n) { n.x = pad + n.col * (bw + gx); n.y = top + n.row * (bh + gy); byId[n.id] = n; maxCol = Math.max(maxCol, n.col); maxRow = Math.max(maxRow, n.row); });
+    var W = pad * 2 + (maxCol + 1) * bw + maxCol * gx, H = top + (maxRow + 1) * bh + maxRow * gy + 20;
+    (o.cols || []).forEach(function (c, i) { body += '<text class="ex-tm" x="' + (pad + i * (bw + gx)) + '" y="24">' + esc(c) + '</text>'; });
+    (o.edges || []).forEach(function (e) {
+      var a = byId[e.from], b = byId[e.to], d, lx, ly;
+      if (!a || !b) throw new Error('connection: unknown node in edge ' + e.from + ' → ' + e.to);
+      if (a.col === b.col) {
+        var down = b.row > a.row, x = a.x + bw / 2, y1 = down ? a.y + bh : a.y, y2 = down ? b.y : b.y + bh;
+        d = 'M' + x + ' ' + y1 + ' V' + y2; lx = x + 8; ly = (y1 + y2) / 2 + 4;
+      } else {
+        var right = b.col > a.col, x1 = right ? a.x + bw : a.x, x2 = right ? b.x : b.x + bw;
+        var ya = a.y + bh / 2 + (e.offset || 0), yb = b.y + bh / 2 + (e.offset || 0), mx = (x1 + x2) / 2;
+        d = ya === yb ? 'M' + x1 + ' ' + ya + ' H' + x2 : 'M' + x1 + ' ' + ya + ' H' + mx + ' V' + yb + ' H' + x2;
+        lx = Math.min(x1, x2) + 8; ly = ya - 8;
+      }
+      body += '<path class="' + mod('ex-line', e.layer === 'key' ? 'key' : e.layer === 'off' ? 'off' : '') + '" d="' + d + '" marker-end="url(#{M}' + (e.layer === 'key' ? 'k' : 'h') + ')"/>';
+      if (e.label) {
+        body += '<text class="' + (e.ex ? 'ex-ta' : 'ex-tl') + '" x="' + lx + '" y="' + ly + '">' + esc(e.label) + '</text>';
+        if (e.ex) hots += hot(key(e.ex, 'edge'), lx - 4, ly - 13, e.label.length * 7 + 8, 18, 4);
+      }
+    });
+    o.nodes.forEach(function (n) {
+      body += '<rect class="' + mod('ex-box', n.layer) + (n.layer === 'off' ? '' : '') + '" x="' + n.x + '" y="' + n.y + '" width="' + bw + '" height="' + bh + '" rx="10"/>' + boxText(n.x, n.y, bw, bh, n.title, n.sub);
+      hots += hot(key(n.ex, n.id), n.x, n.y, bw, bh);
+    });
+    return svg(el, W, H, o.label, body, hots, o.minWidth || 760);
+  }
+
+  /* Container diagram: zones that hold parts. Rated great.
+     {zones: [{title, layer, ex, items: [{title, sub, layer, ex}]}], perRow: 2, zoneCols: 2} */
+  function container(el, o) {
+    var per = o.perRow || 2, zc = o.zoneCols || Math.min(o.zones.length, 3), iw = o.itemW || 170, ih = o.itemH || 54, g = 12, pad = 20, zh0 = 40;
+    var zw = per * iw + (per - 1) * g + 2 * 16, body = '', hots = '', rowsH = [];
+    o.zones.forEach(function (z, i) { var r = Math.floor(i / zc), h = zh0 + Math.ceil(z.items.length / per) * (ih + g) + 4; rowsH[r] = Math.max(rowsH[r] || 0, h); });
+    var W = pad * 2 + zc * zw + (zc - 1) * 24, H = pad * 2 + rowsH.reduce(function (s, h) { return s + h; }, 0) + (rowsH.length - 1) * 24;
+    o.zones.forEach(function (z, i) {
+      var r = Math.floor(i / zc), c = i % zc, zx = pad + c * (zw + 24), zy = pad;
+      for (var k = 0; k < r; k++) zy += rowsH[k] + 24;
+      var zcls = z.layer ? mod('ex-box', z.layer) : 'ex-zone';
+      body += '<rect class="' + zcls + '" x="' + zx + '" y="' + zy + '" width="' + zw + '" height="' + rowsH[r] + '" rx="14"/><text class="ex-tm" x="' + (zx + 16) + '" y="' + (zy + 26) + '">' + esc(z.title) + '</text>';
+      hots += hot(key(z.ex, 'zone'), zx, zy, zw, 34, 14);
+      z.items.forEach(function (it, j) {
+        var x = zx + 16 + (j % per) * (iw + g), y = zy + zh0 + Math.floor(j / per) * (ih + g);
+        body += '<rect class="' + mod('ex-box', it.layer) + '" x="' + x + '" y="' + y + '" width="' + iw + '" height="' + ih + '" rx="10"/>' + boxText(x, y, iw, ih, it.title, it.sub);
+        hots += hot(key(it.ex, 'part'), x, y, iw, ih);
+      });
+    });
+    return svg(el, W, H, o.label, body, hots, o.minWidth || 760);
+  }
+
+  /* Capacity bars: one limit split into named parts, one bar per step. Rated good.
+     {limit: 200, unit: "k", rows: [{label, parts: [{label, value, layer, ex}]}]} */
+  function capacity(el, o) {
+    var lw = o.labelW || 150, bw = o.barW || 560, bh = 30, gy = 30, pad = 20, top = 34, body = '', hots = '';
+    var W = pad * 2 + lw + bw + 60, H = top + o.rows.length * (bh + gy) + 10, u = o.unit || '';
+    body += '<text class="ex-tm" x="' + (pad + lw) + '" y="20">0</text><text class="ex-tm" x="' + (pad + lw + bw) + '" y="20" text-anchor="end">' + esc(o.limit + u) + ' limit</text>';
+    o.rows.forEach(function (r, i) {
+      var y = top + i * (bh + gy), x = pad + lw, used = 0;
+      body += '<text class="ex-t" x="' + pad + '" y="' + (y + 20) + '">' + esc(r.label) + '</text>';
+      body += '<rect class="ex-box ex-box--off" x="' + x + '" y="' + y + '" width="' + bw + '" height="' + bh + '" rx="6"/>';
+      r.parts.forEach(function (p) {
+        var w = bw * p.value / o.limit;
+        body += '<rect class="' + mod('ex-box', p.layer) + '" x="' + x + '" y="' + y + '" width="' + w + '" height="' + bh + '" rx="6"/>';
+        if (w > 60) body += '<text class="ex-ts" x="' + (x + 8) + '" y="' + (y + 19) + '">' + esc(p.label) + '</text>';
+        hots += hot(key(p.ex || { t: p.label, l: r.label, d: p.label + ' is one part of ' + r.label + '.', x: ['It uses ' + p.value + u + ' of ' + o.limit + u + '.', 'That is ' + Math.round(100 * p.value / o.limit) + '% of the limit.'] }, 'part'), x, y, w, bh, 6);
+        x += w; used += p.value;
+      });
+      body += '<text class="' + (used > o.limit ? 'ex-ta' : 'ex-tl') + '" x="' + (pad + lw + bw + 8) + '" y="' + (y + 20) + '">' + Math.round(100 * used / o.limit) + '%</text>';
+    });
+    return svg(el, W, H, o.label, body, hots, o.minWidth || 760);
+  }
+
+  /* Heatmap: a value for each row and column pair. Rated great.
+     {rows: [..], cols: [..], values: [[..]], fmt: v => text, cellEx: (row, col, v) => {t,l,d,x}} */
+  function heatmap(el, o) {
+    var lw = o.labelW || 140, cw = o.cellW || 64, ch = o.cellH || 40, pad = 20, top = 40, body = '', hots = '';
+    var flat = [].concat.apply([], o.values), lo = Math.min.apply(null, flat), hi = Math.max.apply(null, flat), fmt = o.fmt || String;
+    var W = pad * 2 + lw + o.cols.length * cw, H = top + o.rows.length * ch + pad;
+    o.cols.forEach(function (c, j) { body += '<text class="ex-tm" x="' + (pad + lw + j * cw + cw / 2) + '" y="26" text-anchor="middle">' + esc(c) + '</text>'; });
+    o.rows.forEach(function (r, i) {
+      var y = top + i * ch;
+      body += '<text class="ex-t" x="' + pad + '" y="' + (y + ch / 2 + 5) + '">' + esc(r) + '</text>';
+      o.cols.forEach(function (c, j) {
+        var v = o.values[i][j], t = hi === lo ? 1 : (v - lo) / (hi - lo), x = pad + lw + j * cw;
+        var fill = t < .5 ? 'color-mix(in oklab, var(--seq-2) ' + Math.round(t * 200) + '%, var(--seq-1))' : 'color-mix(in oklab, var(--seq-3) ' + Math.round((t - .5) * 200) + '%, var(--seq-2))';
+        body += '<rect class="ex-cell" x="' + (x + 1) + '" y="' + (y + 1) + '" width="' + (cw - 2) + '" height="' + (ch - 2) + '" rx="4" style="fill:' + fill + '"/>';
+        body += '<text class="ex-tl" x="' + (x + cw / 2) + '" y="' + (y + ch / 2 + 4) + '" text-anchor="middle" style="fill:' + inkOn(el, fill) + '">' + esc(fmt(v)) + '</text>';
+        var ex = o.cellEx ? o.cellEx(r, c, v) : { t: r + ' · ' + c, l: 'Heatmap', d: 'This cell is ' + r + ' against ' + c + '.', x: ['Its value is ' + fmt(v) + '.'] };
+        hots += hot(key(ex, 'cell'), x + 1, y + 1, cw - 2, ch - 2, 4);
+      });
+    });
+    return svg(el, W, H, o.label, body, hots, o.minWidth || Math.min(760, W));
+  }
+
+  /* Sankey: flows as bands; band width = amount. Rated great.
+     {nodes: [{id, col, title, layer, ex}], links: [{from, to, value, layer, ex}], unit} */
+  function sankey(el, o) {
+    var nw = 14, gap = o.gapY || 26, pad = 20, H = o.height || 320, W = o.width || 760, labelW = o.labelW || 150, body = '', hots = '', u = o.unit || '';
+    var byId = {}, cols = [];
+    o.nodes.forEach(function (n) { n.inV = 0; n.outV = 0; byId[n.id] = n; (cols[n.col] = cols[n.col] || []).push(n); });
+    o.links.forEach(function (l) { byId[l.from].outV += l.value; byId[l.to].inV += l.value; });
+    o.nodes.forEach(function (n) { n.v = Math.max(n.inV, n.outV); });
+    var scale = Infinity;
+    cols.forEach(function (c) { var s = c.reduce(function (a, n) { return a + n.v; }, 0); scale = Math.min(scale, (H - 2 * pad - (c.length - 1) * gap) / s); });
+    var x0 = pad + labelW, colW = cols.length > 1 ? (W - pad - labelW - nw - x0) / (cols.length - 1) : 0;
+    cols.forEach(function (c, ci) {
+      var y = pad;
+      c.forEach(function (n) { n.left = ci === 0 && cols.length > 1; n.x = x0 + ci * colW; n.y = y; n.h = n.v * scale; n.oy = y; n.iy = y; y += n.h + gap; });
+    });
+    o.links.forEach(function (l) {
+      var a = byId[l.from], b = byId[l.to], h = l.value * scale, x1 = a.x + nw, x2 = b.x, y1 = a.oy, y2 = b.iy, mx = (x1 + x2) / 2;
+      a.oy += h; b.iy += h;
+      var d = 'M' + x1 + ' ' + y1 + ' C' + mx + ' ' + y1 + ' ' + mx + ' ' + y2 + ' ' + x2 + ' ' + y2 + ' V' + (y2 + h) + ' C' + mx + ' ' + (y2 + h) + ' ' + mx + ' ' + (y1 + h) + ' ' + x1 + ' ' + (y1 + h) + ' Z';
+      var k = key(l.ex || { t: a.title + ' → ' + b.title, l: 'Flow', d: 'This flow goes from ' + a.title + ' to ' + b.title + '.', x: ['It carries ' + l.value + u + '.', 'That is ' + Math.round(100 * l.value / a.v) + '% of ' + a.title + '.'] }, 'flow');
+      body += '<path d="' + d + '" style="fill:' + (l.layer === 'key' ? 'var(--accent)' : l.layer === 'alt' ? 'var(--accent-2)' : 'var(--border-strong)') + ';fill-opacity:' + (l.layer ? .35 : .5) + '"/>';
+      hots += '<path class="ex-hot" data-ex="' + esc(k) + '" d="' + d + '"/>';
+    });
+    o.nodes.forEach(function (n) {
+      body += '<rect class="ex-cell" x="' + n.x + '" y="' + n.y + '" width="' + nw + '" height="' + Math.max(n.h, 2) + '" rx="3" style="fill:' + (n.layer === 'key' ? 'var(--accent)' : n.layer === 'alt' ? 'var(--accent-2)' : 'var(--text-strong)') + '"/>';
+      var tx = n.left ? n.x - 8 : n.x + nw + 8, anchor = n.left ? ' text-anchor="end"' : '';
+      body += '<text class="ex-t"' + anchor + ' x="' + tx + '" y="' + (n.y + n.h / 2 + 1) + '">' + esc(n.title) + '</text><text class="ex-ts"' + anchor + ' x="' + tx + '" y="' + (n.y + n.h / 2 + 17) + '">' + esc(n.v + u) + '</text>';
+      hots += hot(key(n.ex || { t: n.title, l: 'Node', d: n.title + ' is one stage of the flow.', x: [n.title + ' carries ' + n.v + u + '.'] }, n.id), n.left ? n.x - labelW + 10 : n.x - 2, n.y, nw + labelW - 10, Math.max(n.h, 34), 4);
+    });
+    return svg(el, W, H, o.label, body, hots, o.minWidth || 760);
+  }
+
+  /* ---- Colour reading: a token expression as the browser paints it (for ink choice and the check). ---- */
+  var cv = null;
+  function rgba(el, expr) {
+    var probe = document.createElement('i');
+    probe.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;color:' + expr;
+    (el || document.body).appendChild(probe);
+    var c = getComputedStyle(probe).color; probe.remove();
+    cv = cv || document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    cv.clearRect(0, 0, 1, 1); cv.fillStyle = c; cv.fillRect(0, 0, 1, 1);
+    var d = cv.getImageData(0, 0, 1, 1).data;
+    return [d[0], d[1], d[2], d[3] / 255];
+  }
+  function lum(c) { return c.slice(0, 3).map(function (x) { x /= 255; return x <= .04045 ? x / 12.92 : Math.pow((x + .055) / 1.055, 2.4); }).reduce(function (s, x, i) { return s + x * [.2126, .7152, .0722][i]; }, 0); }
+  function contrast(a, b) { var x = lum(a), y = lum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); }
+  // The text token that reads best on a fill: --text-strong or --on-accent.
+  function inkOn(el, fill) {
+    if (!el.isConnected) return 'var(--text-strong)';
+    var f = rgba(el, fill);
+    return contrast(rgba(el, 'var(--text-strong)'), f) >= contrast(rgba(el, 'var(--on-accent)'), f) ? 'var(--text-strong)' : 'var(--on-accent)';
+  }
+
+  /* Bars: one bar per row, coloured from the chart series tokens. Rated good.
+     {rows: [{label, value, layer, ex}], unit, max, label} */
+  function bars(el, o) {
+    var lw = o.labelW || 160, bw = o.barW || 520, bh = 26, gy = 14, pad = 20, top = 30, body = '', hots = '', u = o.unit || '';
+    var max = o.max || Math.max.apply(null, o.rows.map(function (r) { return r.value; }));
+    var W = pad * 2 + lw + bw + 70, H = top + o.rows.length * (bh + gy) + 6;
+    body += '<text class="ex-tm" x="' + (pad + lw) + '" y="18">0</text><text class="ex-tm" x="' + (pad + lw + bw) + '" y="18" text-anchor="end">' + esc(max + u) + '</text>';
+    o.rows.forEach(function (r, i) {
+      var y = top + i * (bh + gy), w = Math.max(2, bw * r.value / max), s = r.layer === 'key' ? 'ex-bar--key' : 'ex-bar--s' + (i % 5 + 1);
+      body += '<text class="ex-t" x="' + pad + '" y="' + (y + 18) + '">' + esc(r.label) + '</text>';
+      body += '<rect class="ex-bar ' + s + '" x="' + (pad + lw) + '" y="' + y + '" width="' + w + '" height="' + bh + '" rx="4"/>';
+      body += '<text class="ex-tl" x="' + (pad + lw + w + 8) + '" y="' + (y + 17) + '">' + esc(r.value + u) + '</text>';
+      hots += hot(key(r.ex || { t: r.label, l: o.layer || 'Value', d: r.label + ' is one row of ' + (o.label || 'this data') + '.', x: ['Its value is ' + r.value + u + '.'] }, 'row' + i), pad, y - 4, lw + w + 60, bh + 8, 4);
+    });
+    return svg(el, W, H, o.label, body, hots, o.minWidth || 760);
+  }
+
+  /* CrispTable from rows. {cols: ["Part", "Value"], rows: [{cells: [..], ex}]} */
+  function table(el, o) {
+    var h = '<div class="ex-table-wrap"><table class="ex-table"><thead><tr>' + o.cols.map(function (c) { return '<th scope="col">' + esc(c) + '</th>'; }).join('') + '</tr></thead><tbody>';
+    o.rows.forEach(function (r, i) {
+      var k = key(r.ex, 'row' + i);
+      h += '<tr>' + r.cells.map(function (c, j) { return j === 0 && k ? '<td><button type="button" class="ex-cellbtn" data-ex="' + esc(k) + '">' + esc(c) + '</button></td>' : '<td>' + esc(c) + '</td>'; }).join('') + '</tr>';
+    });
+    el.innerHTML = h + '</tbody></table></div>';
+    return el.firstChild;
+  }
+
+  /* View switch: the same data as a chart, a table or a diagram. One segmented control per data block.
+     {label, views: [{id, label, draw: function (el) {..}}], start} */
+  function views(el, o) {
+    var cur = el.dataset.view || o.start || o.views[0].id, v = o.views.filter(function (x) { return x.id === cur; })[0] || o.views[0];
+    el.classList.add('ex-views');
+    el.innerHTML = '<div class="ex-seg" role="group" aria-label="' + esc((o.label || 'Data') + ': view') + '">' +
+      o.views.map(function (x) { return '<button type="button" data-view="' + esc(x.id) + '" aria-pressed="' + (x === v) + '">' + esc(x.label) + '</button>'; }).join('') +
+      '</div><div class="ex-view"></div>';
+    var body = el.lastChild;
+    if (v.id !== 'table') body.classList.add('ex-figure');
+    v.draw(body);
+    el.querySelectorAll('.ex-seg button').forEach(function (b) {
+      b.addEventListener('click', function (e) { e.stopPropagation(); el.dataset.view = b.dataset.view; redrawOne(el); el.querySelector('[data-view="' + b.dataset.view + '"]').focus(); });
+    });
+    return el;
+  }
+
+  /* Data block: one data set, three views. Chart = bars, table = CrispTable, diagram = capacity (each row's share of the limit).
+     {label, unit, cols, rows: [{label, value, layer, ex}], limit, total, views: ["chart", "table", "diagram"], start} */
+  function data(el, o) {
+    var u = o.unit || '', sum = o.rows.reduce(function (s, r) { return s + r.value; }, 0), limit = o.limit || sum;
+    var rows = o.rows.map(function (r) {
+      return { label: r.label, value: r.value, layer: r.layer, ex: r.ex || { t: r.label, l: o.layer || 'Value', d: r.label + ' is one part of ' + (o.label || 'the total') + '.', x: ['Its value is ' + r.value + u + '.', 'That is ' + Math.round(100 * r.value / limit) + '% of ' + limit + u + '.'] } };
+    });
+    var all = {
+      chart: { id: 'chart', label: 'Chart', draw: function (b) { bars(b, { label: o.label, unit: u, rows: rows }); } },
+      table: { id: 'table', label: 'Table', draw: function (b) { table(b, { cols: o.cols || ['Part', 'Value', 'Share'], rows: rows.map(function (r) { return { cells: [r.label, r.value + u, Math.round(100 * r.value / limit) + '%'], ex: r.ex }; }) }); } },
+      diagram: { id: 'diagram', label: 'Diagram', draw: function (b) { capacity(b, { label: o.label, unit: u, limit: limit, rows: [{ label: o.total || 'Total', parts: rows.map(function (r, i) { return { label: r.label, value: r.value, layer: r.layer || (i % 2 ? 'alt' : ''), ex: r.ex }; }) }] }); } }
+    };
+    return views(el, { label: o.label, start: o.start, views: (o.views || ['chart', 'table', 'diagram']).map(function (id) { return all[id]; }) });
+  }
+
+  /* Timeline: events and spans on a real time scale. Rated good. Use it for dated changes, not a table of dates.
+     {events: [{at: "2026-05-17", title, sub, layer, ex}], spans: [{from, to, title, layer, ex}], start, end} */
+  function timeline(el, o) {
+    var W = o.width || 760, pad = 24, bw = o.boxW || 150, bh = o.boxH || 50, gy = 12, body = '', hots = '';
+    var ev = (o.events || []).map(function (e) { return { e: e, t: Date.parse(e.at) }; }).sort(function (a, b) { return a.t - b.t; });
+    var sp = (o.spans || []).map(function (s) { return { s: s, a: Date.parse(s.from), b: Date.parse(s.to || o.end || new Date().toISOString().slice(0, 10)) }; });
+    var all = [].concat(ev.map(function (x) { return x.t; }), [].concat.apply([], sp.map(function (x) { return [x.a, x.b]; })));
+    if (o.start) all.push(Date.parse(o.start)); if (o.end) all.push(Date.parse(o.end));
+    if (all.some(isNaN)) throw new Error('timeline: a date does not parse (use YYYY-MM-DD)');
+    var t0 = Math.min.apply(null, all), t1 = Math.max.apply(null, all); if (t1 === t0) t1 = t0 + 864e5;
+    var x0 = pad + bw / 2, x1 = W - pad - bw / 2, X = function (t) { return x0 + (x1 - x0) * (t - t0) / (t1 - t0); };
+    // Events alternate above and below the axis; a box moves out one level while it would cover the last box on that side.
+    var lanes = { up: [], dn: [] };
+    ev.forEach(function (x, i) {
+      var side = i % 2 ? 'dn' : 'up', cx = X(x.t), lv = 0;
+      while (lanes[side][lv] != null && lanes[side][lv] > cx - bw / 2 - 8) lv++;
+      lanes[side][lv] = cx + bw / 2; x.side = side; x.lv = lv; x.cx = cx;
+    });
+    var up = lanes.up.length, dn = lanes.dn.length, axis = 30 + up * (bh + gy) + 14, spanTop = axis + 34 + dn * (bh + gy);
+    var H = spanTop + sp.length * 34 + 16;
+    // Ticks: weeks for a range up to 10 weeks, months up to 18 months, else years.
+    var d = new Date(t0), span = t1 - t0, mode = span <= 70 * 864e5 ? 'week' : span <= 18 * 2.63e9 ? 'month' : 'year';
+    var MON = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'], shown = 0;
+    function next(t) {
+      return mode === 'week' ? new Date(t.getTime() + 7 * 864e5) : mode === 'month' ? new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 1)) : new Date(Date.UTC(t.getUTCFullYear() + 1, 0, 1));
+    }
+    var tick = mode === 'week' ? new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())) : next(new Date(Date.UTC(d.getUTCFullYear(), mode === 'month' ? d.getUTCMonth() : 0, 1)));
+    body += '<path class="ex-line" d="M' + (x0 - 12) + ' ' + axis + ' H' + (x1 + 12) + '"/>';
+    while (tick.getTime() <= t1 && shown < 40) {
+      var tx = X(tick.getTime()), lab = mode === 'week' ? tick.getUTCDate() + ' ' + MON[tick.getUTCMonth()] : mode === 'month' ? MON[tick.getUTCMonth()] + (tick.getUTCMonth() === 0 ? ' ' + tick.getUTCFullYear() : '') : String(tick.getUTCFullYear());
+      body += '<path class="ex-line" d="M' + tx + ' ' + (axis - 4) + ' V' + (axis + 4) + '"/><text class="ex-tm" x="' + tx + '" y="' + (axis + 18) + '" text-anchor="middle">' + lab + '</text>';
+      tick = next(tick); shown++;
+    }
+    ev.forEach(function (x) {
+      var e = x.e, by = x.side === 'up' ? axis - 14 - (x.lv + 1) * (bh + gy) + gy : axis + 28 + x.lv * (bh + gy);
+      var bx = Math.max(pad, Math.min(W - pad - bw, x.cx - bw / 2)), sy = x.side === 'up' ? by + bh : by;
+      body += '<path class="' + mod('ex-line', e.layer === 'key' ? 'key' : e.layer === 'off' ? 'off' : '') + '" d="M' + x.cx + ' ' + axis + ' V' + sy + '"/>';
+      body += '<circle class="' + (e.layer === 'key' ? 'ex-head-fill ex-head-fill--key' : 'ex-head-fill') + '" cx="' + x.cx + '" cy="' + axis + '" r="5"/>';
+      body += '<rect class="' + mod('ex-box', e.layer) + '" x="' + bx + '" y="' + by + '" width="' + bw + '" height="' + bh + '" rx="10"/>' + boxText(bx - 4, by, bw, bh, e.title, e.sub || e.at);
+      hots += hot(key(e.ex || { t: e.title, l: e.at, d: e.title + ' happened on ' + e.at + '.', x: [] }, 'event'), bx, by, bw, bh);
+    });
+    sp.forEach(function (x, i) {
+      var s = x.s, y = spanTop + i * 34, a = X(x.a), b = Math.max(X(x.b), a + 6);
+      body += '<rect class="' + mod('ex-box', s.layer || 'alt') + '" x="' + a + '" y="' + y + '" width="' + (b - a) + '" height="24" rx="6"/>';
+      var inside = (b - a) > s.title.length * 7 + 16;
+      body += '<text class="ex-ts" x="' + (inside ? a + 8 : b + 8) + '" y="' + (y + 16) + '">' + esc(s.title) + '</text>';
+      hots += hot(key(s.ex || { t: s.title, l: 'SPAN', d: s.title + ' lasted from ' + s.from + ' to ' + (s.to || 'now') + '.', x: [] }, 'span'), a, y, Math.max(b - a, 40), 24, 6);
+    });
+    return svg(el, W, H, o.label, body, hots, o.minWidth || 760);
+  }
+
+  /* Tree: parent and child parts, left to right. Rated good. Use it for causes, ownership or a breakdown.
+     {root: {title, sub, layer, ex, edge, children: [..]}, boxW, boxH, cols: ["CAUSE", ..]} */
+  function tree(el, o) {
+    var hasEdge = JSON.stringify(o.root).indexOf('"edge"') > -1;
+    var bw = o.boxW || 200, bh = o.boxH || 54, gx = o.gapX || (hasEdge ? 120 : 64), gy = o.gapY || 14, pad = 20, top = o.cols ? 40 : 16, body = '', hots = '', leaf = 0, depthMax = 0;
+    function place(n, dep) {
+      depthMax = Math.max(depthMax, dep); n.x = pad + dep * (bw + gx);
+      if (n.children && n.children.length) { n.children.forEach(function (c) { place(c, dep + 1); }); n.y = (n.children[0].y + n.children[n.children.length - 1].y) / 2; }
+      else n.y = top + (leaf++) * (bh + gy);
+    }
+    place(o.root, 0);
+    var W = pad * 2 + (depthMax + 1) * bw + depthMax * gx, H = top + leaf * (bh + gy) - gy + 20;
+    (o.cols || []).forEach(function (c, i) { body += '<text class="ex-tm" x="' + (pad + i * (bw + gx)) + '" y="24">' + esc(c) + '</text>'; });
+    (function draw(n) {
+      (n.children || []).forEach(function (c) {
+        var x1 = n.x + bw, y1 = n.y + bh / 2, x2 = c.x, y2 = c.y + bh / 2, mx = x1 + (hasEdge ? 24 : gx / 2);
+        body += '<path class="' + mod('ex-line', c.layer === 'key' ? 'key' : c.layer === 'off' ? 'off' : '') + '" d="M' + x1 + ' ' + y1 + ' H' + mx + ' V' + y2 + ' H' + x2 + '"/>';
+        if (c.edge) body += '<text class="ex-tl" x="' + (mx + 6) + '" y="' + (y2 - 6) + '">' + esc(c.edge) + '</text>';
+        draw(c);
+      });
+      body += '<rect class="' + mod('ex-box', n.layer) + '" x="' + n.x + '" y="' + n.y + '" width="' + bw + '" height="' + bh + '" rx="10"/>' + boxText(n.x, n.y, bw, bh, n.title, n.sub);
+      hots += hot(key(n.ex, 'node'), n.x, n.y, bw, bh);
+    })(o.root);
+    return svg(el, W, H, o.label, body, hots, o.minWidth || 760);
+  }
+
+  /* Tabs: one figure per item (a customer, an option, a before and after). The reader switches; the page does not stack them.
+     {label, tabs: [{id, label, draw: function (el) {..}}], start} */
+  function tabs(el, o) {
+    var r = views(el, { label: o.label, start: o.start, views: o.tabs });
+    el.classList.add('ex-tabs');
+    return r;
+  }
+
+  /* ---- Keep each chart with its data, so a theme change can draw it again with the same keys. ---- */
+  var count = 0;
+  function run(el, kind, o) {
+    if (!el.dataset.exChart) el.dataset.exChart = el.id || 'c' + (++count);
+    var keep = ctx; ctx = { p: el.dataset.exChart, n: 0 }; depth++;
+    try { return api[kind](el, o); } finally { depth--; ctx = keep; }
+  }
+  function redrawOne(el) {
+    drawn.forEach(function (d) { if (d.el === el) run(d.el, d.kind, d.o); });
+    document.dispatchEvent(new CustomEvent('ex:drawn', { detail: { el: el } }));
+  }
+  function redraw() {
+    drawn.forEach(function (d) { if (d.el.isConnected) run(d.el, d.kind, d.o); });
+    document.dispatchEvent(new CustomEvent('ex:drawn', { detail: { el: null } }));
+  }
+  var api = { connection: connection, container: container, capacity: capacity, heatmap: heatmap, sankey: sankey, bars: bars, timeline: timeline, tree: tree, tabs: tabs, table: table, views: views, data: data };
+  var pub = { redraw: redraw, rgba: rgba, contrast: contrast };
+  Object.keys(api).forEach(function (kind) {
+    pub[kind] = function (el, o) {
+      if (depth) return api[kind](el, o);
+      drawn = drawn.filter(function (d) { return d.el !== el; }); drawn.push({ el: el, kind: kind, o: o });
+      return run(el, kind, o);
+    };
+  });
+  window.ExCharts = pub;
+})();
+</script>
+<script>
+var SRC = {
+  s182: 'Source: platform issue 182, staff Keycloak and the Vultr identity account.',
+  s193: 'Source: platform issue 193, OpenBao plan (proposal, not approved).',
+  s185: 'Source: platform issue 185, Wazuh and Grafana Cloud security monitoring.',
+  s25: 'Source: platform issue 25, OpenBao design and init scripts.',
+  sws: 'Source: Google Workspace and Google Cloud admin changes, 26 October 2026.',
+  s171: 'Source: platform pull request 171, customer Keycloak.',
+  stg: 'Source: platform tofu/tailscale and tofu/bootstrap on the forge server.'
+};
+window.EX = {
+  /* ---------- tiers ---------- */
+  "t0": {"t": "Tier 0: security roots", "l": "Tier", "d": "Tier 0 is the set of keys and accounts that can take over or recover every other tier.", "x": [
+    "A Tier 0 leak reaches everything, so every Tier 0 sign-in needs a YubiKey.",
+    "It holds the 3 YubiKeys and the paper key, Google identity@, the Vultr identity account and the OpenBao recovery kit.",
+    "Nothing in Tier 0 depends on Tier 1, so a Tier 1 failure cannot lock us out.",
+    "The staff Keycloak is not Tier 0: it only proves who a person is.",
+    "Open: the sign-in method of the Linode, Cloudflare, GitHub and domain registrar owners is not recorded here.",
+    SRC.s182]},
+  "t1": {"t": "Tier 1: platform control", "l": "Tier", "d": "Tier 1 is the set of systems that build, sign in to and hand secrets to the boxes.", "x": [
+    "Tier 0 can rebuild every Tier 1 system.",
+    "It holds the forge server's provider keys, the staff Keycloak, OpenBao, the SOPS files and the tailnet admin.",
+    "Privileged provider writes happen only from the forge server, by a deploy record.",
+    "A Tier 1 leak reaches every box, but not the Tier 0 owner accounts.",
+    "OpenBao and the staff Keycloak are planned, not live.",
+    SRC.s193]},
+  "t2": {"t": "Tier 2: shared services", "l": "Tier", "d": "Tier 2 is the set of shared services that many boxes or customers use.", "x": [
+    "Each Tier 2 secret comes from Tier 1 at deploy time.",
+    "It holds the customer Keycloak secrets, Wazuh enrolment, Grafana Cloud tokens, Cloudflare edge tokens and the model provider keys.",
+    "A Tier 2 leak reaches one shared service and the boxes that use it.",
+    "Short tokens limit the damage: hosts 1 hour, agents 15 minutes, pipelines 10 minutes (proposal).",
+    "One job per box keeps each service's secrets on its own machine."]},
+  "t3": {"t": "Tier 3: customers and business", "l": "Tier", "d": "Tier 3 is the set of customer gateways and business apps.", "x": [
+    "Each customer gateway holds only its own secrets.",
+    "A Tier 3 leak reaches one customer or one business app.",
+    "Customer accounts start from zero: no old data is kept.",
+    "Business app logins live in Bitwarden Password Manager.",
+    "Team users never reach a YubiKey-gated system."]},
+  "yk": {"t": "3 YubiKeys and the paper key", "l": "Tier 0", "d": "Three YubiKey 5C NFC hardware keys and one paper key are the root of every recovery.", "x": [
+    "One key is on the keychain, one is in the safe and one is offsite.",
+    "Each key is a passkey on Google identity@ and a second factor on the Vultr identity account.",
+    "The SOPS secret files are encrypted to the 3 keys.",
+    "The OpenBao recovery kit is encrypted to the 3 keys and the paper key (planned).",
+    "A lost key is replaced from a spare and removed everywhere.",
+    "All 3 lost: the paper key opens OpenBao recovery, and DNS proves the domain to Google.",
+    SRC.s182]},
+  "idat": {"t": "Google identity@arcforge.au", "l": "Tier 0", "d": "identity@arcforge.au is the one Google Super admin and the root of staff identity.", "x": [
+    "It sits alone in org unit Tier 0.",
+    "It has Advanced Protection and 3 YubiKey passkeys. Self-recovery is off.",
+    "It is the only Google Cloud Organization Administrator.",
+    "It owns the separate Vultr account for the staff Keycloak and Wazuh.",
+    "samuel@ was demoted from Super admin on 26 October 2026.",
+    "A second break-glass Super admin was skipped. Recovery is the spare YubiKeys and DNS.",
+    SRC.sws]},
+  "vultrid": {"t": "Vultr identity account", "l": "Tier 0", "d": "The Vultr identity account is a separate Vultr account that holds only the security boxes.", "x": [
+    "Its owner is identity@arcforge.au, with 3 YubiKeys as second factor, tested on 26 October 2026.",
+    "Owner API access is off.",
+    "It holds the staff Keycloak box and the planned Wazuh box.",
+    "One service user, platform-tofu, can only manage servers and firewalls.",
+    "That service user works only from the forge server's two addresses.",
+    "The main Vultr account (work gateway) cannot reach it.",
+    SRC.s182]},
+  "baorec": {"t": "OpenBao recovery kit", "l": "Tier 0 · planned", "d": "The OpenBao recovery kit is the recovery key and root token made when OpenBao starts for the first time.", "x": [
+    "Both are encrypted with SOPS to the 3 YubiKeys and the paper key.",
+    "The root token is revoked after init.",
+    "Opening the kit is a YubiKey hold point.",
+    "Recovery never depends on the staff Keycloak, so a Keycloak failure cannot lock OpenBao.",
+    "A later phase adds a second small OpenBao as the transit unseal box (proposal).",
+    SRC.s25, SRC.s193]},
+  "owners": {"t": "Other vendor owner accounts", "l": "Tier 0 · not recorded", "d": "The owner accounts of Linode, Cloudflare, GitHub and the domain registrar can each take over part of the platform.", "x": [
+    "Linode signs in with Google today. Planned: the staff Keycloak with YubiKey only, plus emergency users.",
+    "Cloudflare holds the domain names, Access gates, tunnels and R2. Its owner sign-in method is not recorded here.",
+    "GitHub merge is the deploy, so the organisation owner is Tier 0. Its second factor is not recorded here.",
+    "The domain registrar can move arcforge.au, which is Google's recovery path. Its sign-in is not recorded here.",
+    "Each one needs a YubiKey check and a record. That is open work."]},
+  "forge": {"t": "Forge server (prod-forge-gateway)", "l": "Tier 1", "d": "The forge server is the one machine that runs OpenTofu applies and holds the provider write keys.", "x": [
+    "It holds the Vultr service user key, the R2 state tokens, the Tailscale apply client and the deploy SSH keys.",
+    "Each key is a root-owned 0600 file under /etc/arcforge/secrets/platform.",
+    "A merged pull request is applied from here on the self-hosted runner.",
+    "Vultr and R2 tokens are locked to its two addresses.",
+    "It is a Linode in Sydney and is hand-built today. A fresh, coded forge server is planned.",
+    SRC.stg]},
+  "staffkc": {"t": "Staff Keycloak", "l": "Tier 1 · planned", "d": "The staff Keycloak is the sign-in system for Arc Forge staff, separate from the customer one.", "x": [
+    "It runs on Vultr in the identity account: vc2-1c-2gb, Sydney, Ubuntu 26.04.",
+    "It is reachable only on the tailnet.",
+    "Its only sign-in flow is a YubiKey passkey with attestation.",
+    "It signs staff into the Linode console by SAML, and later into OpenBao.",
+    "Recovery: a bootstrap admin command run on the box from the forge server, plus Vultr backups.",
+    "Its code is merged. The box is not built yet.",
+    SRC.s182]},
+  "bao": {"t": "OpenBao", "l": "Tier 1 · planned", "d": "OpenBao is the planned vault for machine secrets.", "x": [
+    "It runs on its own Linode in Sydney, prod-forge-openbao, on Ubuntu 26.04.",
+    "Proposal: static seal and one Raft node first; three Raft nodes and a transit unseal box before customer data.",
+    "Proposal: secrets are re-minted with overlap by a gateway job, not rotated by OpenBao itself.",
+    "Proposal: short tokens: agents 15 minutes, pipelines 10 minutes, hosts 1 hour.",
+    "Boxes get secrets by a fetch on the gateway at deploy time. A box never calls OpenBao.",
+    "Snapshots go to Cloudflare R2.",
+    SRC.s193]},
+  "sops": {"t": "SOPS files in git", "l": "Tier 1", "d": "SOPS files are encrypted secret files kept in the platform repository.", "x": [
+    "They are encrypted to the 3 YubiKeys and to the forge server.",
+    "They hold the OpenTofu state keys and the Wazuh secrets.",
+    "A merge that changes one is reviewed like code.",
+    "Decrypting one on a workstation is a YubiKey hold point."]},
+  "tailnet": {"t": "Tailnet admin", "l": "Tier 1", "d": "The tailnet admin is the Tailscale account that controls the private network.", "x": [
+    "Tailscale is on the paid Premium plan.",
+    "Its policy changes only by pull request, applied from the forge server.",
+    "Tailscale SSH is off on every host.",
+    "A plan client (read only) and an apply client live on the forge server.",
+    "Device tags and the https setting are set by the owner in the console.",
+    SRC.stg]},
+  "bwsm": {"t": "Bitwarden Secrets Manager", "l": "Tier 1 · to retire (proposal)", "d": "Bitwarden Secrets Manager is the store that deploy scripts pulled machine secrets from.", "x": [
+    "One item is left: tailscale-policy-read.",
+    "Proposal: move that item into OpenBao, then retire Secrets Manager.",
+    "No service reads it at runtime.",
+    SRC.s193]},
+  "bwpm": {"t": "Bitwarden Password Manager", "l": "Tier 1", "d": "Bitwarden Password Manager holds people's passwords and the break-glass set.", "x": [
+    "It keeps people's secrets, not machine secrets.",
+    "It holds the break-glass set, such as emergency user passwords.",
+    "Team users sign in to Google with a Bitwarden passkey or code.",
+    "Its own unlock is the strongest secret a person types."]},
+  "custkc": {"t": "Customer Keycloak secrets", "l": "Tier 2 · planned", "d": "The customer Keycloak box needs three secrets: the tunnel token, the backup key and the admin client.", "x": [
+    "The box is its own Linode 4GB in Sydney behind Cloudflare Access.",
+    "One realm holds an organisation for each customer.",
+    "Its secrets come by a fetch on the gateway at deploy time.",
+    "It waits on OpenBao, because it has secrets.",
+    SRC.s171]},
+  "wazuhs": {"t": "Wazuh secrets", "l": "Tier 2 · planned", "d": "Wazuh secrets are the agent enrolment key and the manager passwords.", "x": [
+    "The Wazuh box, wazuh-1, is on Vultr in the identity account.",
+    "Its secrets are SOPS files in the platform repository.",
+    "Its archive goes to an R2 bucket with a 365-day lock.",
+    "A change to that lock pages as critical.",
+    SRC.s185]},
+  "grafs": {"t": "Grafana Cloud tokens", "l": "Tier 2", "d": "Grafana Cloud tokens let each box push metrics and logs.", "x": [
+    "Each host gets its own Alloy token.",
+    "Tokens and alert rules are code in tofu/grafana (planned).",
+    "A leaked token can write data, not read other hosts.",
+    SRC.s185]},
+  "cfs": {"t": "Cloudflare edge tokens", "l": "Tier 2", "d": "Cloudflare edge tokens are the tunnel tokens, Access settings and R2 keys.", "x": [
+    "Each customer gateway has its own tunnel and bucket.",
+    "Most old Cloudflare tokens were deleted on 25 October 2026.",
+    "New tokens are scoped and minted on the forge server."]},
+  "models": {"t": "Model provider keys", "l": "Tier 2", "d": "Model provider keys pay for calls to xAI, Anthropic, OpenAI and Google Gemini.", "x": [
+    "ClawRouter is the target router that uses them.",
+    "LiteLLM is retired.",
+    "They are machine secrets, planned for OpenBao.",
+    "A leak costs money but does not open a box."]},
+  "gws": {"t": "Customer gateway secrets", "l": "Tier 3", "d": "Customer gateway secrets are the tunnel token, chat bot token and bucket key of one customer.", "x": [
+    "Each customer has one gateway on its own Linode.",
+    "A leak reaches that customer only.",
+    "Today they are age files per host. OpenBao replaces them (planned)."]},
+  "biz": {"t": "Business app logins", "l": "Tier 3", "d": "Business app logins are the accounts for Stripe, Xero, HubSpot and ClickUp.", "x": [
+    "They live in Bitwarden Password Manager.",
+    "They never hold platform keys.",
+    "A leak reaches money or records, not machines."]},
+  "team": {"t": "Team users", "l": "Tier 3", "d": "Team users are staff in Google org unit Team who are not developers.", "x": [
+    "They use a Bitwarden passkey or code, never text messages.",
+    "They cannot make Google Cloud projects.",
+    "They never reach a YubiKey-gated system.",
+    SRC.sws]},
+  "e.guards": {"t": "Guards", "l": "Link", "d": "Guards means the lower tier holds the keys that can rebuild the higher tier.", "x": ["A higher tier never holds a key for a lower tier.", "That rule stops a circular lockout."]},
+
+  /* ---------- chain ---------- */
+  "c.yk": {"t": "YubiKeys", "l": "Hardware", "d": "The YubiKeys are the hardware keys at the start of every admin sign-in.", "x": ["Three keys: keychain, safe and offsite.", "Each one works alone, so one loss does not lock us out.", "They sign in to Google identity@ and the Vultr identity account today.", "They will sign in to the staff Keycloak (planned).", SRC.s182]},
+  "c.paper": {"t": "Paper key", "l": "Hardware", "d": "The paper key is a printed recovery key kept with the safe key.", "x": ["It opens the OpenBao recovery kit when no YubiKey works.", "It is planned with OpenBao.", "It never goes into a computer except during recovery."]},
+  "c.dns": {"t": "Domain names (DNS)", "l": "Recovery", "d": "DNS is the record that proves we own arcforge.au.", "x": ["Google can recover the Super admin by a DNS check.", "The domain registrar and Cloudflare control it.", "Their owner sign-ins are Tier 0 and are not recorded here."]},
+  "c.google": {"t": "Google identity@", "l": "Account", "d": "Google identity@ is the Tier 0 Google account.", "x": ["Only Super admin and Cloud organisation admin.", "Advanced Protection, YubiKey passkeys only.", "Owner of the Vultr identity account.", SRC.sws]},
+  "c.gcloud": {"t": "Google Cloud organisation", "l": "Account", "d": "The Google Cloud organisation is arcforge.au's project layer.", "x": ["identity@ is the only Organization Administrator.", "samuel@ is Owner on the two projects only.", "No billing account exists yet.", SRC.sws]},
+  "c.vultr": {"t": "Vultr identity account", "l": "Account", "d": "The Vultr identity account is the separate Vultr account for the security boxes.", "x": ["Owner identity@ with the same 3 YubiKeys as second factor.", "Open: does Vultr ask for the YubiKey after a password reset?", "Owner API access off.", "Service user platform-tofu, forge server only.", SRC.s182]},
+  "c.forge": {"t": "Forge server", "l": "Machine", "d": "The forge server applies every merged infrastructure change.", "x": ["It holds the Vultr service user key.", "It runs the staff Keycloak recovery command over the tailnet.", "It is the only place that writes to providers.", SRC.stg]},
+  "c.kc": {"t": "Staff Keycloak", "l": "Machine · planned", "d": "The staff Keycloak proves who a staff member is with a YubiKey.", "x": ["It runs in the Vultr identity account.", "It signs staff into Linode and later OpenBao.", "It holds no secret zero.", SRC.s182]},
+  "c.linode": {"t": "Linode console", "l": "Account", "d": "The Linode console controls every default box.", "x": ["Today it signs in with Google.", "Planned: SAML from the staff Keycloak, YubiKey only.", "Emergency users stay for break-glass. They are not made yet."]},
+  "c.bao": {"t": "OpenBao", "l": "Machine · planned", "d": "OpenBao hands machine secrets to boxes through the forge server.", "x": ["People sign in through the staff Keycloak.", "Unseal and recovery use the YubiKeys and paper key only.", SRC.s193]},
+  "c.boxes": {"t": "Boxes", "l": "Machines", "d": "Boxes are the one-job machines on Linode and Vultr.", "x": ["Each box has its own tailnet tag.", "Each box gets its secrets at deploy time.", "No box calls OpenBao itself."]},
+  "e.c1": {"t": "Passkey", "l": "Link", "d": "A YubiKey passkey signs identity@ in to Google.", "x": ["No password fallback.", "No trusted devices."]},
+  "e.c3": {"t": "Owns", "l": "Link", "d": "identity@ owns the Vultr identity account.", "x": ["Account recovery goes to identity@ mail."]},
+  "e.c4": {"t": "Org admin", "l": "Link", "d": "identity@ is the only Google Cloud organisation admin.", "x": ["Whole-domain project grants were removed."]},
+  "e.c5": {"t": "Service user key", "l": "Link", "d": "The forge server builds boxes in the Vultr identity account with the platform-tofu key.", "x": ["Servers and firewall only.", "Locked to the forge server's two addresses."]},
+  "e.c6": {"t": "Builds", "l": "Link", "d": "The forge server builds the staff Keycloak box.", "x": ["The box is not built yet."]},
+  "e.c7": {"t": "SAML sign-in", "l": "Link", "d": "The staff Keycloak signs staff in to the Linode console.", "x": ["Planned.", "Each Linode write needs Samuel's go."]},
+  "e.c8": {"t": "Staff sign-in", "l": "Link", "d": "The staff Keycloak signs people in to OpenBao.", "x": ["Planned.", "Sign-in only: unseal never depends on it."]},
+  "e.c9": {"t": "Recovery kit", "l": "Link", "d": "The YubiKeys and paper key open the OpenBao recovery kit.", "x": ["Planned.", "No path through Keycloak."]},
+  "e.c10": {"t": "Domain proof", "l": "Link", "d": "A DNS record proves the domain to Google for Super admin recovery.", "x": ["Used only if all YubiKeys are lost."]},
+  "e.c11": {"t": "Deploy-time fetch", "l": "Link", "d": "The forge server fetches a box's secrets from OpenBao and places them.", "x": ["Proposal.", "The box never calls OpenBao."]},
+  "e.c12": {"t": "Recovery command", "l": "Link", "d": "The forge server runs the Keycloak bootstrap admin command on the box.", "x": ["Over the tailnet.", "Needs no password."]},
+  "r.lost": {"t": "A sign-in is lost", "l": "Recovery", "d": "A lost sign-in is a root of trust that no longer works.", "x": ["Each branch names the way back.", "No branch goes through a higher tier."]},
+  "r.key": {"t": "One YubiKey lost", "l": "Recovery", "d": "One YubiKey is lost or broken.", "x": ["Sign in with a spare key.", "Remove the lost key from Google, Vultr and SOPS.", "Buy and enrol a new third key."]},
+  "r.all": {"t": "All YubiKeys lost", "l": "Recovery", "d": "All three YubiKeys are lost at the same time.", "x": ["Google: recover by DNS proof.", "OpenBao: open the recovery kit with the paper key.", "Vultr: recover through identity@ mail, then add new keys."]},
+  "r.kc": {"t": "Staff Keycloak down", "l": "Recovery", "d": "The staff Keycloak box fails or its admin is lost.", "x": ["Run the bootstrap admin command from the forge server.", "Or restore from Vultr backups.", "Linode: use the emergency users (planned)."]},
+  "r.bao": {"t": "OpenBao sealed or lost", "l": "Recovery", "d": "OpenBao is sealed or its box is lost.", "x": ["Unseal with the recovery kit and a YubiKey.", "Restore from the R2 snapshot.", "Running boxes keep their placed secrets."]},
+  "r.forge": {"t": "Forge server lost", "l": "Recovery", "d": "The forge server is lost or must be distrusted.", "x": ["Build a fresh forge server from code (planned).", "Re-mint every provider key from the Tier 0 owner accounts.", "Revoke the old keys at each issuer."]},
+
+  /* ---------- admins ---------- */
+  "a.google": {"t": "Google Workspace and Cloud", "l": "Vendor", "d": "Google runs mail, staff sign-in and the Cloud projects.", "x": ["Super admin: identity@ only.", "Operator admin (custom, 109 privileges): samuel@.", "Cloud organisation admin: identity@ only.", "Org units: Tier 0, Developers, Team.", SRC.sws]},
+  "a.vultr": {"t": "Vultr (two accounts)", "l": "Vendor", "d": "Vultr hosts high-performance work and the security boxes.", "x": ["Main account: work gateway, owner not recorded here.", "Identity account: owner identity@, 3 YubiKeys, API off.", "Service user platform-tofu: servers and firewall, forge server only.", "An unseen auto key named Default must be deleted when the new key is made.", SRC.s182]},
+  "a.linode": {"t": "Linode", "l": "Vendor", "d": "Linode hosts every default one-job box.", "x": ["Owner signs in with Google today.", "Planned: staff Keycloak SAML, YubiKey only.", "Planned: emergency users for break-glass.", "API token for OpenTofu sits on the forge server."]},
+  "a.cf": {"t": "Cloudflare", "l": "Vendor", "d": "Cloudflare runs domain names, Access gates, tunnels, R2 and Workers.", "x": ["Access team name: never rename.", "Most tokens were deleted on 25 October 2026.", "A master agent token mints scoped tokens.", "Owner sign-in method: not recorded here."]},
+  "a.gh": {"t": "GitHub", "l": "Vendor", "d": "GitHub holds every repository; a merge is the deploy.", "x": ["Samuel merges.", "Agents open pull requests.", "Organisation owner second factor: not recorded here."]},
+  "a.ts": {"t": "Tailscale", "l": "Vendor", "d": "Tailscale runs the private admin network on the paid Premium plan.", "x": ["Owner sets device tags and https in the console.", "Plan client and apply client on the forge server.", "Tailnet lock is still off."]},
+  "a.gc": {"t": "Grafana Cloud", "l": "Vendor", "d": "Grafana Cloud is the one monitoring system.", "x": ["Stack arcforgelabs in Australia.", "Per-host tokens are planned as code.", "Admin sign-in method: not recorded here."]},
+  "a.bw": {"t": "Bitwarden", "l": "Vendor", "d": "Bitwarden holds people's passwords and the break-glass set.", "x": ["Password Manager stays.", "Secrets Manager: retire after one move (proposal)."]},
+  "i.idat": {"t": "identity@ (Super admin)", "l": "Admin account", "d": "identity@ is the only Google Super admin.", "x": ["Tier 0.", "YubiKey passkeys only."]},
+  "i.sam": {"t": "samuel@ (Operator admin)", "l": "Admin account", "d": "samuel@ is the daily Google admin with a custom role.", "x": ["No Security, Chrome, Mobile or Gmail settings.", "Security key or passkey only from 2 November 2026."]},
+  "i.vowner": {"t": "identity@ (Vultr owner)", "l": "Admin account", "d": "identity@ owns the Vultr identity account.", "x": ["3 YubiKeys.", "API access off."]},
+  "i.vsvc": {"t": "platform-tofu (service user)", "l": "Service user", "d": "platform-tofu is the Vultr service user that OpenTofu uses.", "x": ["Manage servers, deploy servers, manage firewall.", "Forge server addresses only."]},
+  "i.vmain": {"t": "Main account owner", "l": "Admin account", "d": "The main Vultr account owner runs the work gateway account.", "x": ["Not recorded here.", "The work gateway is not in code yet."]},
+  "i.lgoogle": {"t": "Owner (Google sign-in)", "l": "Admin account", "d": "The Linode owner signs in with Google today.", "x": ["Which Google user: not recorded here."]},
+  "i.lkc": {"t": "Staff Keycloak SAML", "l": "Admin account · planned", "d": "Staff will sign in to Linode through the staff Keycloak.", "x": ["YubiKey passkey only.", "platform issue 182."]},
+  "i.lemerg": {"t": "Emergency users", "l": "Admin account · planned", "d": "Emergency users are Linode users kept for break-glass.", "x": ["Not made yet.", "Their secrets go in the break-glass set."]},
+  "i.cfo": {"t": "Owner", "l": "Admin account", "d": "The Cloudflare account owner.", "x": ["Sign-in method not recorded here."]},
+  "i.cfm": {"t": "Master agent token", "l": "Service token", "d": "The master agent token mints scoped Cloudflare tokens.", "x": ["Stored in Bitwarden.", "Used only to mint, not to run."]},
+  "i.gho": {"t": "Organisation owner", "l": "Admin account", "d": "The GitHub organisation owner.", "x": ["Second factor not recorded here."]},
+  "i.tso": {"t": "Owner", "l": "Admin account", "d": "The Tailscale tailnet owner.", "x": ["Sets device tags and https in the console."]},
+  "i.tsc": {"t": "Plan and apply clients", "l": "Service client", "d": "Two Tailscale clients on the forge server: plan reads, apply writes.", "x": ["The old tf.sh client was revoked."]},
+  "i.gca": {"t": "Stack admin", "l": "Admin account", "d": "The Grafana Cloud stack admin.", "x": ["Sign-in method not recorded here."]},
+  "i.bwo": {"t": "Organisation owner", "l": "Admin account", "d": "The Bitwarden organisation owner.", "x": ["Holds the break-glass set."]},
+
+  /* ---------- holds ---------- */
+  "h.k1": {"t": "Keychain key", "l": "YubiKey", "d": "The keychain key is the YubiKey carried every day.", "x": ["It is used for daily Tier 0 sign-ins.", "It is the first key to lose, so it is never the only key."]},
+  "h.k2": {"t": "Safe key", "l": "YubiKey", "d": "The safe key is the YubiKey kept in the safe.", "x": ["It is the first spare.", "The paper key sits with it."]},
+  "h.k3": {"t": "Offsite key", "l": "YubiKey", "d": "The offsite key is the YubiKey kept at another place.", "x": ["It survives a fire or theft at home.", "It is used only to recover."]},
+  "h1": {"t": "Google identity@ sign-in", "l": "Hold point · live", "d": "Every identity@ sign-in needs a YubiKey passkey.", "x": ["Live since 26 October 2026.", "Covers Super admin and Cloud organisation admin work."]},
+  "h2": {"t": "Vultr identity account sign-in", "l": "Hold point · live", "d": "Every sign-in to the Vultr identity account needs a YubiKey.", "x": ["Live since 26 October 2026.", "API access is off, so no key can skip it."]},
+  "h3": {"t": "Decrypt a SOPS file", "l": "Hold point · live", "d": "A person decrypts a platform secret file with a YubiKey.", "x": ["The forge server decrypts without a touch for applies.", "A workstation needs the key."]},
+  "h4": {"t": "Staff sign-in (Keycloak)", "l": "Hold point · planned", "d": "Staff sign in to Linode and OpenBao with a YubiKey passkey through the staff Keycloak.", "x": ["Passkey with attestation.", "Keycloak needs the Yubico attestation certificates in its trust store."]},
+  "h5": {"t": "Open the OpenBao recovery kit", "l": "Hold point · planned", "d": "Opening the recovery kit needs a YubiKey or the paper key.", "x": ["Used only to recover or unseal by hand.", SRC.s193]},
+  "h6": {"t": "Control group approval", "l": "Hold point · proposal", "d": "A control group is an OpenBao rule that holds a request until a person approves it.", "x": ["OpenBao 2.7 adds control groups.", "Proposed on admin paths and elevated agent leases.", SRC.s193]},
+  "h7": {"t": "Support SSH certificate", "l": "Hold point · proposal", "d": "A short SSH certificate is signed for one support ticket after a YubiKey touch.", "x": ["Proposed for the support jump host.", "Each session is recorded."]},
+  "h8": {"t": "Customer own seal", "l": "Hold point · proposal", "d": "An Enterprise customer can seal its own OpenBao namespace with its own key.", "x": ["OpenBao 2.6 adds per-namespace seals.", "Proposed for Enterprise customers only."]},
+  "h9": {"t": "Developers sign-in", "l": "Hold point · from 2 November", "d": "Developers sign in to Google with a security key or passkey only.", "x": ["Enforced from 2 November 2026.", "No trusted devices, no codes."]},
+  "e.h": {"t": "Touch", "l": "Link", "d": "A touch is a person pressing the YubiKey to approve one step.", "x": ["Any of the 3 keys works."]},
+  "tl.now": {"t": "Live now", "l": "Status", "d": "Hold points live on 26 October 2026.", "x": ["Google identity@ sign-in.", "Vultr identity account sign-in.", "SOPS file decrypt."]},
+  "tl.dev": {"t": "From 2 November", "l": "Status", "d": "Google org unit Developers enforces security keys.", "x": ["Date: 2 November 2026."]},
+  "tl.kc": {"t": "Planned with staff Keycloak", "l": "Status", "d": "One hold point goes live when the staff Keycloak goes live.", "x": ["Staff sign-in to Linode and OpenBao.", "The date is not set: state buckets, keys and the box build come first."]},
+  "tl.bao": {"t": "Planned or proposed with OpenBao", "l": "Status", "d": "Four hold points come with OpenBao and its plan.", "x": ["Recovery kit (planned).", "Control group approval, support SSH certificate and customer own seal (proposal, not approved).", "The date is not set: the plan waits for approval."]}
+};
+
+/* 01 tiers */
+ExCharts.views(document.getElementById('fig-tiers'), {label: 'Secrets by tier', views: [
+  {id: 'zones', label: 'Tiers', draw: function (b) { ExCharts.container(b, {label: 'Secrets by tier', zoneCols: 2, perRow: 2, zones: [
+    {title: 'TIER 0 · SECURITY ROOTS', layer: 'key', ex: 't0', items: [
+      {title: 'YubiKeys and paper key', sub: '3 keys · 1 paper', ex: 'yk'},
+      {title: 'Google identity@', sub: 'Super admin · Tier 0 unit', layer: 'key', ex: 'idat'},
+      {title: 'Vultr identity account', sub: 'owner identity@ · API off', layer: 'alt', ex: 'vultrid'},
+      {title: 'OpenBao recovery kit', sub: 'planned', layer: 'off', ex: 'baorec'},
+      {title: 'Other owner accounts ?', sub: 'Linode · Cloudflare · GitHub', layer: 'off', ex: 'owners'}]},
+    {title: 'TIER 1 · PLATFORM CONTROL', ex: 't1', items: [
+      {title: 'Forge server', sub: 'provider write keys', ex: 'forge'},
+      {title: 'Staff Keycloak', sub: 'Vultr · planned', layer: 'off', ex: 'staffkc'},
+      {title: 'OpenBao', sub: 'Linode · planned', layer: 'off', ex: 'bao'},
+      {title: 'SOPS files', sub: 'state keys · in git', ex: 'sops'},
+      {title: 'Tailnet admin', sub: 'Tailscale Premium', ex: 'tailnet'},
+      {title: 'Bitwarden passwords', sub: 'people · break-glass', ex: 'bwpm'},
+      {title: 'Bitwarden secrets', sub: 'to retire · proposal', layer: 'off', ex: 'bwsm'}]},
+    {title: 'TIER 2 · SHARED SERVICES', ex: 't2', items: [
+      {title: 'Customer Keycloak', sub: 'Linode · planned', layer: 'off', ex: 'custkc'},
+      {title: 'Wazuh', sub: 'Vultr · planned', layer: 'off', ex: 'wazuhs'},
+      {title: 'Grafana Cloud tokens', sub: 'one per host', ex: 'grafs'},
+      {title: 'Cloudflare edge tokens', sub: 'tunnels · Access · R2', ex: 'cfs'},
+      {title: 'Model provider keys', sub: 'via ClawRouter', ex: 'models'}]},
+    {title: 'TIER 3 · CUSTOMERS AND BUSINESS', ex: 't3', items: [
+      {title: 'Customer gateways', sub: 'one per customer', ex: 'gws'},
+      {title: 'Business app logins', sub: 'Stripe · Xero · HubSpot', ex: 'biz'},
+      {title: 'Team users', sub: 'Bitwarden passkey', ex: 'team'}]}
+  ]}); }},
+  {id: 'tree', label: 'What guards what', draw: function (b) { ExCharts.tree(b, {label: 'What guards what', cols: ['ROOT', 'GUARDS', 'GUARDS', 'GUARDS'], root:
+    {title: 'YubiKeys and paper key', sub: 'Tier 0 root', layer: 'key', ex: 'yk', children: [
+      {title: 'Google identity@', sub: 'Tier 0', ex: 'idat', children: [
+        {title: 'Vultr identity account', sub: 'Tier 0', layer: 'alt', ex: 'vultrid', children: [
+          {title: 'Staff Keycloak', sub: 'Tier 1 · planned', layer: 'off', ex: 'staffkc'},
+          {title: 'Wazuh', sub: 'Tier 2 · planned', layer: 'off', ex: 'wazuhs'}]},
+        {title: 'Team users', sub: 'Tier 3', ex: 'team'}]},
+      {title: 'SOPS files', sub: 'Tier 1', ex: 'sops', children: [
+        {title: 'Forge server', sub: 'Tier 1', ex: 'forge', children: [
+          {title: 'Customer Keycloak', sub: 'Tier 2 · planned', layer: 'off', ex: 'custkc'},
+          {title: 'Customer gateways', sub: 'Tier 3', ex: 'gws'}]}]},
+      {title: 'OpenBao recovery kit', sub: 'Tier 0 · planned', layer: 'off', ex: 'baorec', children: [
+        {title: 'OpenBao', sub: 'Tier 1 · planned', layer: 'off', ex: 'bao', children: [
+          {title: 'Model provider keys', sub: 'Tier 2', ex: 'models'}]}]}
+    ]}}); }}
+]});
+
+/* 02 chain */
+ExCharts.views(document.getElementById('fig-chain'), {label: 'Trust and recovery chain', views: [
+  {id: 'chain', label: 'Chain', draw: function (b) { ExCharts.connection(b, {label: 'Trust chain', cols: ['HARDWARE AND DOMAIN', 'TIER 0', 'TIER 1', 'TIER 1 AND UP'], boxW: 180, gapX: 120,
+    nodes: [
+      {id: 'dns', col: 0, row: 0, title: 'Domain names ?', sub: 'registrar · Cloudflare', layer: 'off', ex: 'c.dns'},
+      {id: 'yk', col: 0, row: 1, title: 'YubiKeys', sub: 'keychain · safe · offsite', layer: 'key', ex: 'c.yk'},
+      {id: 'paper', col: 0, row: 3, title: 'Paper key', sub: 'with the safe key', layer: 'off', ex: 'c.paper'},
+      {id: 'google', col: 1, row: 0, title: 'Google identity@', sub: 'Super admin · Cloud org admin', layer: 'key', ex: 'c.google'},
+      {id: 'vultr', col: 1, row: 1, title: 'Vultr identity account', sub: '3 YubiKeys · API off', layer: 'alt', ex: 'c.vultr'},
+      {id: 'kit', col: 1, row: 3, title: 'OpenBao recovery kit', sub: 'planned', layer: 'off', ex: 'baorec'},
+      {id: 'forge', col: 2, row: 0, title: 'Forge server', sub: 'applies every merge', ex: 'c.forge'},
+      {id: 'kc', col: 2, row: 1, title: 'Staff Keycloak', sub: 'planned', layer: 'off', ex: 'c.kc'},
+      {id: 'bao', col: 2, row: 3, title: 'OpenBao', sub: 'planned', layer: 'off', ex: 'c.bao'},
+      {id: 'linode', col: 3, row: 1, title: 'Linode console', sub: 'Google sign-in today', ex: 'c.linode'},
+      {id: 'boxes', col: 3, row: 2, title: 'Boxes', sub: 'Linode and Vultr', ex: 'c.boxes'}
+    ],
+    edges: [
+      {from: 'dns', to: 'google', label: 'domain proof', layer: 'off', ex: 'e.c10'},
+      {from: 'yk', to: 'google', label: 'passkey', layer: 'key', ex: 'e.c1'},
+      {from: 'google', to: 'vultr', label: 'owns', ex: 'e.c3'},
+      {from: 'paper', to: 'kit', label: 'opens', layer: 'off', ex: 'e.c9'},
+      {from: 'kit', to: 'bao', label: 'unseal', layer: 'off', ex: 'e.c9'},
+      {from: 'vultr', to: 'kc', label: 'service user', ex: 'e.c5'},
+      {from: 'forge', to: 'kc', label: 'recovery command', layer: 'off', ex: 'e.c12'},
+      {from: 'kc', to: 'linode', label: 'SAML sign-in', layer: 'off', ex: 'e.c7'},
+      {from: 'kc', to: 'bao', label: 'staff sign-in', layer: 'off', ex: 'e.c8'},
+      {from: 'bao', to: 'boxes', label: 'deploy-time fetch', layer: 'off', ex: 'e.c11'}
+    ]}); }},
+  {id: 'recover', label: 'If lost', draw: function (b) { ExCharts.tree(b, {label: 'Recovery paths', cols: ['EVENT', 'WAY BACK'], root:
+    {title: 'A sign-in is lost', sub: 'start here', layer: 'key', ex: 'r.lost', children: [
+      {title: 'One YubiKey lost', sub: 'use a spare', ex: 'r.key'},
+      {title: 'All YubiKeys lost', sub: 'paper key · DNS', ex: 'r.all'},
+      {title: 'Staff Keycloak down', sub: 'command from forge server', layer: 'off', ex: 'r.kc'},
+      {title: 'OpenBao sealed or lost', sub: 'recovery kit · R2 snapshot', layer: 'off', ex: 'r.bao'},
+      {title: 'Forge server lost', sub: 're-mint from owners', ex: 'r.forge'}
+    ]}}); }}
+]});
+
+/* 03 admins */
+ExCharts.views(document.getElementById('fig-admins'), {label: 'Admin accounts per vendor', views: [
+  {id: 'zones', label: 'Vendors', draw: function (b) { ExCharts.container(b, {label: 'Admin accounts per vendor', zoneCols: 2, perRow: 2, zones: [
+    {title: 'GOOGLE WORKSPACE AND CLOUD', ex: 'a.google', items: [
+      {title: 'identity@', sub: 'Super admin · Tier 0', layer: 'key', ex: 'i.idat'},
+      {title: 'samuel@', sub: 'Operator admin', ex: 'i.sam'}]},
+    {title: 'VULTR · TWO ACCOUNTS', ex: 'a.vultr', items: [
+      {title: 'identity@', sub: 'identity account owner', layer: 'alt', ex: 'i.vowner'},
+      {title: 'platform-tofu', sub: 'service user · forge only', layer: 'alt', ex: 'i.vsvc'},
+      {title: 'Main account owner ?', sub: 'not recorded', layer: 'off', ex: 'i.vmain'}]},
+    {title: 'LINODE', ex: 'a.linode', items: [
+      {title: 'Owner ?', sub: 'Google sign-in today', layer: 'off', ex: 'i.lgoogle'},
+      {title: 'Staff Keycloak SAML', sub: 'planned', layer: 'off', ex: 'i.lkc'},
+      {title: 'Emergency users', sub: 'planned', layer: 'off', ex: 'i.lemerg'}]},
+    {title: 'CLOUDFLARE', ex: 'a.cf', items: [
+      {title: 'Owner ?', sub: 'sign-in not recorded', layer: 'off', ex: 'i.cfo'},
+      {title: 'Master agent token', sub: 'mints scoped tokens', ex: 'i.cfm'}]},
+    {title: 'GITHUB', ex: 'a.gh', items: [
+      {title: 'Organisation owner ?', sub: 'second factor ?', layer: 'off', ex: 'i.gho'}]},
+    {title: 'TAILSCALE', ex: 'a.ts', items: [
+      {title: 'Owner', sub: 'tags · https', ex: 'i.tso'},
+      {title: 'Plan and apply clients', sub: 'on forge server', ex: 'i.tsc'}]},
+    {title: 'GRAFANA CLOUD', ex: 'a.gc', items: [
+      {title: 'Stack admin ?', sub: 'not recorded', layer: 'off', ex: 'i.gca'}]},
+    {title: 'BITWARDEN', ex: 'a.bw', items: [
+      {title: 'Organisation owner', sub: 'break-glass set', ex: 'i.bwo'}]}
+  ]}); }},
+  {id: 'table', label: 'Table', draw: function (b) { ExCharts.table(b, {cols: ['Vendor', 'Top admin', 'YubiKey', 'Machine key'], rows: [
+    {cells: ['Google', 'identity@', 'Yes', 'None'], ex: 'a.google'},
+    {cells: ['Vultr identity', 'identity@', 'Yes', 'platform-tofu'], ex: 'a.vultr'},
+    {cells: ['Linode', 'Owner ?', 'Planned', 'Forge server'], ex: 'a.linode'},
+    {cells: ['Cloudflare', 'Owner ?', 'Not recorded', 'Master agent token'], ex: 'a.cf'},
+    {cells: ['GitHub', 'Owner ?', 'Not recorded', 'Runner'], ex: 'a.gh'},
+    {cells: ['Tailscale', 'Owner', 'Not recorded', 'Plan and apply'], ex: 'a.ts'},
+    {cells: ['Grafana Cloud', 'Admin ?', 'Not recorded', 'Per-host tokens'], ex: 'a.gc'},
+    {cells: ['Bitwarden', 'Owner', 'Not recorded', 'To retire'], ex: 'a.bw'}
+  ]}); }}
+]});
+
+/* 04 holds */
+ExCharts.views(document.getElementById('fig-holds'), {label: 'YubiKey hold points', views: [
+  {id: 'map', label: 'Hold points', draw: function (b) { ExCharts.container(b, {label: 'YubiKey hold points', zoneCols: 2, perRow: 2, zones: [
+    {title: 'THE KEYS', ex: 'c.yk', items: [
+      {title: 'Keychain key', sub: 'daily', layer: 'key', ex: 'h.k1'},
+      {title: 'Safe key', sub: 'first spare', ex: 'h.k2'},
+      {title: 'Offsite key', sub: 'recovery only', ex: 'h.k3'},
+      {title: 'Paper key', sub: 'OpenBao only · planned', layer: 'off', ex: 'c.paper'}]},
+    {title: 'LIVE OR DATED', ex: 'tl.now', items: [
+      {title: 'Google identity@', sub: 'sign-in', layer: 'key', ex: 'h1'},
+      {title: 'Vultr identity account', sub: 'sign-in', ex: 'h2'},
+      {title: 'SOPS file decrypt', sub: 'on a workstation', ex: 'h3'},
+      {title: 'Developers sign-in', sub: 'from 2 November', layer: 'off', ex: 'h9'}]},
+    {title: 'PLANNED', ex: 'tl.kc', items: [
+      {title: 'Staff Keycloak sign-in', sub: 'Linode · OpenBao', layer: 'off', ex: 'h4'},
+      {title: 'OpenBao recovery kit', sub: 'open by hand', layer: 'off', ex: 'h5'}]},
+    {title: 'PROPOSAL, NOT APPROVED', ex: 'tl.bao', items: [
+      {title: 'Control group approval', sub: 'admin · elevated agents', layer: 'off', ex: 'h6'},
+      {title: 'Support SSH certificate', sub: 'one per ticket', layer: 'off', ex: 'h7'},
+      {title: 'Customer own seal', sub: 'Enterprise only', layer: 'off', ex: 'h8'}]}
+  ]}); }},
+  {id: 'count', label: 'By status', draw: function (b) { ExCharts.bars(b, {label: 'Hold points by status', unit: '', rows: [
+      {label: 'Live now', value: 3, layer: 'key', ex: 'tl.now'},
+      {label: 'From 2 November', value: 1, ex: 'tl.dev'},
+      {label: 'Planned with staff Keycloak', value: 1, ex: 'tl.kc'},
+      {label: 'Planned or proposed with OpenBao', value: 4, ex: 'tl.bao'}
+    ]}); }}
+]});
+</script>
+<script data-ex-kit="explainer.js">
+/* Explainer runtime (explainers.md). Data: window.EX = {"<key>": {t, l, d, x: []}}.
+   Items: any element with data-ex="<key>". Facts lists: <details class="ex-facts" data-def="…"> in a section.
+   Rail: <nav class="ex-rail"></nav>, filled from .ex-section[id] heads.
+   Theme: one floating button per page (themeEngine, below). Themes come from kit/themes.js (window.ExThemes). */
+(function () {
+  if (window.ExRuntime) return; window.ExRuntime = true;
+  var EX = window.EX = window.EX || {};
+  var reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var pop = document.createElement('div');
+  pop.className = 'ex-pop'; pop.hidden = true; pop.setAttribute('role', 'dialog');
+  pop.innerHTML = '<div class="ex-pop-l"></div><h4><span></span><button type="button" aria-label="Close">×</button></h4><p class="ex-def"></p><ol></ol>';
+  document.body.appendChild(pop);
+  var cur = null;
+  function close() { pop.hidden = true; if (cur && cur.isConnected) { cur.setAttribute('aria-expanded', 'false'); cur.focus({ preventScroll: true }); } cur = null; }
+  function open(el) {
+    if (cur === el) { close(); return; }
+    var d = EX[el.dataset.ex]; if (!d) return;
+    pop.querySelector('.ex-pop-l').textContent = d.l || ''; pop.querySelector('.ex-pop-l').hidden = !d.l;
+    pop.querySelector('h4 span').textContent = d.t;
+    pop.querySelector('.ex-def').textContent = d.d;
+    var ol = pop.querySelector('ol'); ol.textContent = '';
+    (d.x || []).forEach(function (f) { var li = document.createElement('li'); li.textContent = f; ol.appendChild(li); });
+    ol.hidden = !(d.x && d.x.length);
+    pop.hidden = false;
+    var r = el.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+    var left = Math.max(16, Math.min(r.left, document.documentElement.clientWidth - w - 16)) + scrollX;
+    var top = r.bottom + 6 + scrollY;
+    if (r.bottom + 6 + h > innerHeight && r.top - 6 - h > 0) top = r.top - 6 - h + scrollY;
+    pop.style.left = left + 'px'; pop.style.top = top + 'px';
+    if (cur) cur.setAttribute('aria-expanded', 'false');
+    cur = el; el.setAttribute('aria-expanded', 'true');
+  }
+  function prep(root) {
+    root.querySelectorAll('[data-ex]').forEach(function (el) {
+      if (el.hasAttribute('aria-haspopup')) return;
+      el.setAttribute('aria-haspopup', 'dialog'); el.setAttribute('aria-expanded', 'false');
+      if (!/^(BUTTON|A)$/.test(el.tagName)) { el.setAttribute('tabindex', '0'); el.setAttribute('role', 'button'); }
+      if (!el.getAttribute('aria-label') && EX[el.dataset.ex]) el.setAttribute('aria-label', EX[el.dataset.ex].t);
+    });
+  }
+  prep(document);
+  // A chart drawn again (theme change, view switch) has new elements: mark them, and close a pop-up whose part is gone.
+  document.addEventListener('ex:drawn', function () { prep(document); if (cur && !cur.isConnected) { pop.hidden = true; cur = null; } });
+  document.addEventListener('click', function (e) {
+    var el = e.target.closest && e.target.closest('[data-ex]');
+    if (el && !pop.contains(el)) { e.stopPropagation(); open(el); return; }
+    if (!pop.hidden && (!pop.contains(e.target) || e.target.closest('h4 button'))) close();
+  }, true);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !pop.hidden) { close(); return; }
+    var el = e.target.closest && e.target.closest('[data-ex]');
+    if (el && el.getAttribute('role') === 'button' && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(el); }
+  });
+
+  // FactsList: every fact comes from an item and leads back to it
+  function go(el) {
+    el.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
+    var last = -1, still = 0, t0 = performance.now();
+    (function wait() {
+      if (scrollY === last) still++; else still = 0; last = scrollY;
+      if (still >= 4 || performance.now() - t0 > 1500) {
+        el.classList.remove('ex-pulse'); void el.getBoundingClientRect(); el.classList.add('ex-pulse');
+        setTimeout(function () { el.classList.remove('ex-pulse'); }, 1200);
+        if (cur !== el) open(el); return;
+      }
+      requestAnimationFrame(wait);
+    })();
+  }
+  document.querySelectorAll('details.ex-facts').forEach(function (det) {
+    var scope = det.closest('.ex-section') || document, seen = {}, facts = [];
+    scope.querySelectorAll('[data-ex]').forEach(function (el) {
+      var d = EX[el.dataset.ex]; if (!d) return;
+      (d.x || []).forEach(function (f) { if (!seen[f]) { seen[f] = 1; facts.push({ f: f, k: el.dataset.ex, t: d.t }); } });
+    });
+    det.textContent = '';
+    var s = document.createElement('summary'); s.textContent = 'Facts · ' + facts.length; det.appendChild(s);
+    if (det.dataset.def) { var p = document.createElement('p'); p.className = 'ex-def'; p.textContent = det.dataset.def; det.appendChild(p); }
+    var ol = document.createElement('ol');
+    facts.forEach(function (o, i) {
+      var li = document.createElement('li'), b = document.createElement('button');
+      b.type = 'button'; b.className = 'ex-fx';
+      b.innerHTML = '<i></i><b></b><em></em>';
+      b.children[0].textContent = i + 1; b.children[1].textContent = o.f; b.children[2].textContent = o.t;
+      b.addEventListener('click', function (e) {
+        e.stopPropagation();
+        var el = [].filter.call(scope.querySelectorAll('[data-ex]'), function (x) { return x.dataset.ex === o.k; })[0];
+        if (el) go(el);
+      });
+      li.appendChild(b); ol.appendChild(li);
+    });
+    det.appendChild(ol);
+  });
+
+  // TickRail
+  var rail = document.querySelector('.ex-rail');
+  if (rail) {
+    var secs = [].slice.call(document.querySelectorAll('.ex-section[id]')).filter(function (s) { return s.querySelector('.ex-head h2'); });
+    secs.forEach(function (s) {
+      var n = (s.querySelector('.ex-n') || {}).textContent || '', t = s.querySelector('.ex-head h2').textContent;
+      var a = document.createElement('a'); a.href = '#' + s.id; a.dataset.s = s.id; a.setAttribute('aria-label', n + ' ' + t);
+      a.innerHTML = '<i class="ex-tk"></i><span class="ex-tip"><b></b></span>';
+      a.querySelector('b').textContent = n; a.querySelector('.ex-tip').appendChild(document.createTextNode(t));
+      rail.appendChild(a);
+    });
+    var links = [].slice.call(rail.querySelectorAll('a')), lock = null, raf = 0;
+    function set(id) { links.forEach(function (l) { l.classList.toggle('ex-on', l.dataset.s === id); }); }
+    function pick() {
+      raf = 0; if (lock || !secs.length) return;
+      var line = innerHeight * .35, id = secs[0].id;
+      secs.forEach(function (s) { if (s.getBoundingClientRect().top <= line) id = s.id; });
+      if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) id = secs[secs.length - 1].id;
+      set(id);
+    }
+    addEventListener('scroll', function () { if (!raf) raf = requestAnimationFrame(pick); }, { passive: true });
+    addEventListener('resize', pick);
+    links.forEach(function (a) { a.addEventListener('click', function () { set(a.dataset.s); clearTimeout(lock); lock = setTimeout(function () { lock = null; pick(); }, 900); }); });
+    pick();
+  }
+
+  // ThemeEngine: one button, a menu of themes with live preview, "Set as default", and a saved choice.
+  // Order: this view's pick > the viewer's saved default > the page's theme (<meta name="ex-theme">) > Arc Forge.
+  // Mode (Auto, Light, Dark) sets data-theme on <html>; Auto gives it back to the host or the system.
+  // Saved default: the artifact's db (data/users/<id>/explainer-theme) when the page has the db and user
+  // capabilities, and localStorage always. A pick lasts for this view only (sessionStorage).
+  (function themeEngine() {
+    var reg = window.ExThemes || { fallback: 'arc-forge', themes: [] }, byId = {};
+    reg.themes.forEach(function (t) { byId[t.id] = t; });
+    var root = document.documentElement, hostMode = root.getAttribute('data-theme');
+    var FB = byId[reg.fallback] ? reg.fallback : 'arc-forge', DKEY = 'ex.theme.default', PKEY = 'ex.theme.pick:' + location.pathname;
+    var meta = document.querySelector('meta[name="ex-theme"]'), pageTheme = meta && byId[meta.content] ? meta.content : null;
+    function read(store, k) { try { var v = JSON.parse(window[store].getItem(k)); return v && byId[v.id] ? v : null; } catch (e) { return null; } }
+    function write(store, k, v) { try { if (v) window[store].setItem(k, JSON.stringify(v)); else window[store].removeItem(k); } catch (e) { /* storage off */ } }
+    var saved = read('localStorage', DKEY), pick = read('sessionStorage', PKEY), remote = null, shown = null;
+
+    // One CSS rule set per theme, for <html> and for its swatch, in light and dark.
+    function decl(o) { return Object.keys(o).map(function (k) { return '--' + k + ':' + o[k]; }).join(';'); }
+    var css = reg.themes.map(function (t) {
+      var a = ':root[data-ex-theme="' + t.id + '"]', w = '.ex-sw[data-ex-swatch="' + t.id + '"]';
+      var light = decl(t.shape) + ';' + decl(t.light) + ';color-scheme:light', dark = decl(t.dark) + ';color-scheme:dark';
+      return a + ',' + w + '{' + light + '}' +
+        '@media (prefers-color-scheme:dark){' + a + ':not([data-theme="light"]),:root:not([data-theme="light"]) ' + w + '{' + dark + '}}' +
+        a + '[data-theme="dark"],:root[data-theme="dark"] ' + w + '{' + dark + '}';
+    }).join('\n');
+    var style = document.createElement('style'); style.id = 'ex-themes'; style.textContent = css; document.head.appendChild(style);
+
+    function want() {
+      var c = pick || saved || { id: pageTheme || FB, mode: 'auto' };
+      return { id: c.id, mode: c.mode || 'auto' };
+    }
+    var fonts = {};
+    function show(s) {
+      if (shown && shown.id === s.id && shown.mode === s.mode) return;
+      root.setAttribute('data-ex-theme', s.id);
+      if (s.mode === 'auto') { if (hostMode) root.setAttribute('data-theme', hostMode); else root.removeAttribute('data-theme'); }
+      else root.setAttribute('data-theme', s.mode);
+      var t = byId[s.id];
+      if (t && t.fonts && !fonts[t.fonts]) {
+        fonts[t.fonts] = 1;
+        var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = t.fonts; document.head.appendChild(l);
+        if (document.fonts) document.fonts.ready.then(redraw);
+      }
+      shown = { id: s.id, mode: s.mode };
+      redraw();
+      document.dispatchEvent(new CustomEvent('ex:theme', { detail: { id: s.id, mode: s.mode } }));
+    }
+    var raf = 0;
+    function redraw() { if (raf) return; raf = requestAnimationFrame(function () { raf = 0; if (window.ExCharts) ExCharts.redraw(); }); }
+    function apply() { show(want()); paint(); }
+
+    function choose(id, mode) { pick = { id: id, mode: mode || want().mode }; write('sessionStorage', PKEY, pick); apply(); }
+    function setDefault() {
+      saved = want(); write('localStorage', DKEY, saved);
+      if (remote) remote.set({ id: saved.id, mode: saved.mode }).catch(function () { /* local copy kept */ });
+      paint();
+    }
+    function clearDefault() {
+      saved = null; write('localStorage', DKEY, null); pick = null; write('sessionStorage', PKEY, null);
+      if (remote) remote.delete().catch(function () { /* local copy cleared */ });
+      apply();
+    }
+
+    // The button and its menu.
+    var box = document.createElement('div'); box.className = 'ex-theme';
+    box.innerHTML = '<button type="button" class="ex-theme-btn" aria-label="Theme" title="Theme" aria-haspopup="dialog" aria-expanded="false">' +
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/></svg></button>' +
+      '<div class="ex-theme-menu" role="dialog" aria-label="Theme" hidden><div class="ex-theme-h" id="ex-theme-h">Theme</div>' +
+      '<div class="ex-theme-list" role="radiogroup" aria-labelledby="ex-theme-h"></div>' +
+      '<div class="ex-theme-h">Mode</div><div class="ex-seg" role="group" aria-label="Mode">' +
+      ['auto', 'light', 'dark'].map(function (m) { return '<button type="button" data-mode="' + m + '">' + m.charAt(0).toUpperCase() + m.slice(1) + '</button>'; }).join('') + '</div>' +
+      '<div class="ex-theme-acts"><button type="button" data-act="default">Set as default</button><button type="button" data-act="clear">Clear default</button></div>' +
+      '<p class="ex-theme-note"></p></div>';
+    document.body.appendChild(box);
+    var btn = box.firstChild, menu = box.lastChild, list = menu.querySelector('.ex-theme-list');
+    reg.themes.forEach(function (t) {
+      var o = document.createElement('button'); o.type = 'button'; o.className = 'ex-theme-opt'; o.setAttribute('role', 'radio'); o.dataset.id = t.id;
+      o.innerHTML = '<span class="ex-sw" data-ex-swatch="' + t.id + '" aria-hidden="true"><i></i><i></i><i></i><i></i></span><b></b><em></em><span class="ex-theme-tag"></span>';
+      o.querySelector('b').textContent = t.label; o.querySelector('em').textContent = t.description || '';
+      list.appendChild(o);
+    });
+    var opts = [].slice.call(list.children);
+    function paint() {
+      var s = want();
+      opts.forEach(function (o) {
+        var on = o.dataset.id === s.id; o.setAttribute('aria-checked', on); o.tabIndex = on ? 0 : -1;
+        o.querySelector('.ex-theme-tag').textContent = saved && saved.id === o.dataset.id ? 'Default' : o.dataset.id === (pageTheme || FB) ? 'Page' : '';
+      });
+      menu.querySelectorAll('[data-mode]').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.mode === s.mode); });
+      var isDef = saved && saved.id === s.id && saved.mode === s.mode;
+      menu.querySelector('[data-act="default"]').disabled = !!isDef;
+      menu.querySelector('[data-act="default"]').textContent = isDef ? 'Default' : 'Set as default';
+      menu.querySelector('[data-act="clear"]').hidden = !saved;
+      menu.querySelector('.ex-theme-note').textContent = saved ? 'Default: ' + byId[saved.id].label + ', ' + saved.mode + '.' : 'Default: the page theme.';
+    }
+    function openMenu() { menu.hidden = false; btn.setAttribute('aria-expanded', 'true'); paint(); (opts.filter(function (o) { return o.tabIndex === 0; })[0] || opts[0]).focus(); }
+    function closeMenu(focus) { if (menu.hidden) return; menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); show(want()); if (focus) btn.focus(); }
+    btn.addEventListener('click', function () { if (menu.hidden) openMenu(); else closeMenu(true); });
+    // Live preview: pointing at or focusing a theme shows it on the page; leaving the list shows the choice again.
+    opts.forEach(function (o, i) {
+      o.addEventListener('pointerenter', function () { show({ id: o.dataset.id, mode: want().mode }); });
+      o.addEventListener('focus', function () { show({ id: o.dataset.id, mode: want().mode }); });
+      o.addEventListener('click', function () { choose(o.dataset.id); o.focus(); });
+      o.addEventListener('keydown', function (e) {
+        var j = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? i - 1 : null;
+        if (j === null) return; e.preventDefault(); opts[(j + opts.length) % opts.length].focus();
+      });
+    });
+    list.addEventListener('pointerleave', function () { show(want()); });
+    list.addEventListener('focusout', function (e) { if (!list.contains(e.relatedTarget)) show(want()); });
+    menu.querySelectorAll('[data-mode]').forEach(function (b) { b.addEventListener('click', function () { choose(want().id, b.dataset.mode); }); });
+    menu.querySelector('[data-act="default"]').addEventListener('click', setDefault);
+    menu.querySelector('[data-act="clear"]').addEventListener('click', clearDefault);
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !menu.hidden) closeMenu(true); });
+    document.addEventListener('click', function (e) { if (!box.contains(e.target)) closeMenu(false); });
+
+    apply();
+
+    // Artifact storage: the viewer's default follows them to other devices, when the page may keep it.
+    if (window.claude && typeof window.claude.use === 'function') {
+      Promise.all([window.claude.use('db'), window.claude.use('user')]).then(function (r) {
+        var db = r[0], user = r[1];
+        if (!db || !user) return null;
+        return user.id().then(function (uid) {
+          if (!uid) return null;
+          remote = db.doc('data/users/' + uid + '/explainer-theme');
+          return remote.get().then(function (snap) {
+            var d = snap.exists && snap.data();
+            if (d && byId[d.id]) { saved = { id: d.id, mode: d.mode || 'auto' }; write('localStorage', DKEY, saved); apply(); }
+            else if (saved) remote.set({ id: saved.id, mode: saved.mode }).catch(function () { remote = null; });
+          });
+        });
+      }).catch(function () { remote = null; });
+    }
+
+    window.ExTheme = {
+      themes: reg.themes.map(function (t) { return t.id; }),
+      current: want, page: function () { return pageTheme || FB; }, saved: function () { return saved; },
+      set: choose, setDefault: setDefault, clearDefault: clearDefault
+    };
+  })();
+
+})();
+</script>
+</body>
+</html>
