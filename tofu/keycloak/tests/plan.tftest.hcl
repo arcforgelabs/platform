@@ -47,6 +47,25 @@ run "one_realm_with_organizations_and_no_self_sign_up" {
   }
 }
 
+run "events_are_logged_for_monitoring" {
+  command = plan
+
+  assert {
+    condition     = alltrue([for e in keycloak_realm_events.realm : e.events_enabled && e.admin_events_enabled && e.admin_events_details_enabled && e.events_listeners == toset(["jboss-logging"]) && e.events_expiration == 7776000])
+    error_message = "Sign-in and admin events, with details, go to jboss-logging for 90 days (platform#185)."
+  }
+
+  assert {
+    condition     = length(keycloak_realm_events.realm) == 2 && contains(keys(keycloak_realm_events.realm), "master")
+    error_message = "The master realm logs events too: an admin console sign-in must page."
+  }
+
+  assert {
+    condition     = length(keycloak_realm.arcforge.security_defenses[0].brute_force_detection) == 1
+    error_message = "Brute force protection is on (it is off by default)."
+  }
+}
+
 run "access_signs_in_through_keycloak" {
   command = plan
 

@@ -71,6 +71,20 @@ resource "keycloak_realm" "arcforge" {
   }
 }
 
+# Sign-in and admin events, with details, kept 90 days and written to the
+# journal by jboss-logging, where Wazuh reads them (platform#185). The master
+# realm too: an admin console sign-in there must page.
+resource "keycloak_realm_events" "realm" {
+  for_each = toset([keycloak_realm.arcforge.id, "master"])
+
+  realm_id                     = each.key
+  events_enabled               = true
+  events_expiration            = 7776000
+  admin_events_enabled         = true
+  admin_events_details_enabled = true
+  events_listeners             = ["jboss-logging"]
+}
+
 # Every account sets up a one-time code at first sign-in, and the default
 # browser flow then asks for it every time. A passkey can be added too.
 resource "keycloak_required_action" "configure_totp" {

@@ -22,6 +22,7 @@ CI). The issuer is `https://accounts.arcforge.au/realms/arcforge`.
 | Resource | What it is |
 |---|---|
 | `keycloak_realm.arcforge` | Organizations on. No self-registration, verified email, no duplicate email. Passwords 12 or more, not the username or email, not the last 3. Lockout after 5 failures (wait grows to 15 minutes). Sessions: idle 1 h, at most 10 h. Mail through `smtp-relay.gmail.com:587` (STARTTLS) from `noreply@arcforge.au`, allowed by IP, so no password is stored. Passkeys on the login form. |
+| `keycloak_realm_events.realm` | `arcforge` and `master`: sign-in and admin events with details, 90 days, to `jboss-logging` (the journal), for the Wazuh rules (platform#185). |
 | `keycloak_required_action.configure_totp` | Default action: every account sets up a one-time code at first sign-in, and the browser flow asks for it each time. |
 | `keycloak_required_action.register_passkey` | Enabled, not forced: a person can add a passkey. |
 | `keycloak_role.role` | `claw.admin`, `claw.user`, `support`. |

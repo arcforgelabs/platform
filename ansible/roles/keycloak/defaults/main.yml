@@ -31,3 +31,7 @@ keycloak_r2_account_id: fdc03af65091401927c0557d895df743
 keycloak_backup_bucket: "{{ inventory_hostname }}-backups"
 keycloak_backup_age_recipient: age1tyr0cxrzu48ms76e3tzk4zuy6ncrachr2ez906xp76h3uhpdaewscxe2ny
 keycloak_backup_keep_local: 7
+
+# node_exporter textfile folder for the backup age metric. The monitoring
+# agent role (Wazuh thread, platform#185) scrapes it.
+keycloak_metrics_dir: /var/lib/arcforge/metrics
