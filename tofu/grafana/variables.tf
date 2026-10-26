@@ -32,6 +32,12 @@ variable "irm_integration_url" {
   description = "Grafana IRM integration URL for phone push (Samuel installs the IRM app and verifies his phone first). Empty: email only."
 }
 
+variable "series_budget" {
+  type        = number
+  default     = 15000
+  description = "Active metric series above which a warning goes out (Pro plan, about US$52 a month at this level)."
+}
+
 variable "dns_check" {
   type        = bool
   default     = true

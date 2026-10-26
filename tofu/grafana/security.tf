@@ -84,6 +84,8 @@ resource "grafana_notification_policy" "root" {
 locals {
   loki = "grafanacloud-logs"
   prom = "grafanacloud-prom"
+  # Grafana Cloud's own usage numbers (series, bytes) for the bill.
+  usage = "grafanacloud-usage"
 
   # Fields from each Wazuh alert line, as labels of the alert only (not of
   # the Loki stream).
@@ -171,6 +173,15 @@ locals {
       "time() - max(wazuh_archive_last_success_timestamp{collector=\"alloy\"}) > 93600",
       "high", "0s", "OK",
       "No Wazuh evidence archive reached R2 in 26 hours",
+      "gt",
+    ]
+    # Pro plan (Samuel, 26 Oct 2026): 10k series included, then US$6.50
+    # per 1k. Above var.series_budget the bill is past the agreed estimate.
+    "Grafana Cloud series over budget" = [
+      local.usage,
+      "max(grafanacloud_instance_active_series) > ${var.series_budget}",
+      "warning", "1h", "OK",
+      "Grafana Cloud has more than ${var.series_budget} active metric series: the Pro bill is above the agreed estimate",
       "gt",
     ]
   }
