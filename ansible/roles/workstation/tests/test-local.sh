@@ -16,9 +16,15 @@ dpkg -s python3-apt >/dev/null 2>&1 || apt-get install -y -qq python3-apt >/dev/
 mkdir -p /run/sshd
 
 cd "$repo/ansible"
-ansible-playbook "$here/local.yml" "$@" --check | tail -3
-ansible-playbook "$here/local.yml" "$@" | tee /tmp/golden-apply-1.log | tail -3
-ansible-playbook "$here/local.yml" "$@" | tee /tmp/golden-apply-2.log | tail -3
+# Each run prints its recap, or every failed task when it fails.
+play() {
+  local log="$1"; shift
+  if ansible-playbook "$here/local.yml" "$@" > "$log"; then tail -3 "$log"; else
+    grep -E -B2 -A12 '^(fatal|failed):' "$log" >&2 || cat "$log" >&2; tail -3 "$log" >&2; return 1; fi
+}
+play /tmp/golden-check.log "$@" --check
+play /tmp/golden-apply-1.log "$@"
+play /tmp/golden-apply-2.log "$@"
 # The second run changes nothing, except the hostname module where the
 # container cannot hold a host name.
 grep -Eq 'changed=0 ' /tmp/golden-apply-2.log || { echo "FAIL: second apply changed something" >&2; exit 1; }

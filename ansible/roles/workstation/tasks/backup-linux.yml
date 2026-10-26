@@ -25,6 +25,7 @@
     - {src: workstation-backup.timer.j2, dest: /etc/systemd/system/workstation-backup.timer, mode: "0644"}
   loop_control:
     label: "{{ item.dest }}"
+  register: workstation_backup_unit
 
 - name: Is the backup key placed?
   ansible.builtin.stat:
@@ -37,7 +38,8 @@
   register: workstation_systemd
 
 - name: Timer runs once the key is placed
-  when: workstation_systemd.stat.exists  # a test container has no systemd
+  # A test container has no systemd; a check run has not written the unit yet.
+  when: workstation_systemd.stat.exists and not (ansible_check_mode and workstation_backup_unit is changed)
   ansible.builtin.systemd_service:
     name: workstation-backup.timer
     enabled: "{{ workstation_backup_env.stat.exists }}"
