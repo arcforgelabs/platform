@@ -9,14 +9,14 @@ What it costs: when Tailscale is down, RustDesk is down too. For servers the bre
 | Layer | Control | Owner |
 |---|---|---|
 | Network | Tailnet grant: only `group:operators` and `tag:operator-workstation` reach `tag:remote-desktop` on `tcp:21118`. Nothing else, no public port | `tofu/tailscale/policy.hujson`, applied on merge |
-| Device | A device accepts sessions only when it has the second tag `tag:remote-desktop` | Tailscale device tags |
+| Device | A device accepts sessions only when it has the second tag `tag:remote-desktop` | [`tofu/tailscale/devices.yaml`](../tofu/tailscale/devices.yaml) ([workstations.md](workstations.md)) |
 | Sign-in | A long permanent password (Bitwarden) plus RustDesk two-factor. The two-factor secret is in Yubico Authenticator with "Require touch", so each session needs a YubiKey touch. Trusted devices are off | Each controlled device |
 | Session | Closed after 10 idle minutes; the device locks when the session ends; the session is recorded on the controlled device | Each controlled device |
 | Account | Samuel's Tailscale sign-in uses his YubiKey; Tailscale key expiry stays on for these devices | Tailscale |
 
 ## Settings baseline
 
-Set on each controlled device (the device you connect into). On Linux, `sudo scripts/remote-desktop/rustdesk-baseline` sets every key below except two-factor and prints them back (`--check` only prints). On Windows, set them in Settings, or with `rustdesk.exe --option <key> <value>` from an elevated shell. Keys from RustDesk's advanced settings reference (rustdesk.com/docs, client configuration). Check them again after each RustDesk upgrade.
+Set on each controlled device (the device you connect into) by the `workstation` Ansible role, from the forge server ([workstations.md](workstations.md)). The list it applies is `workstation_rustdesk_options` in [`ansible/roles/workstation/defaults/main.yml`](../ansible/roles/workstation/defaults/main.yml); this table explains it. Two-factor is set by hand. Keys from RustDesk's advanced settings reference (rustdesk.com/docs, client configuration). Check them again after each RustDesk upgrade.
 
 | Key | Value | Why |
 |---|---|---|
@@ -45,11 +45,13 @@ Set on each controlled device (the device you connect into). On Linux, `sudo scr
 ## Not tested yet
 
 - Whether direct IP access works with the ID server set to `127.0.0.1`.
-- Whether `rustdesk --option <key>` prints the value on RustDesk 1.4 (the script's check depends on it).
+- Whether `rustdesk --option <key>` prints the value on RustDesk 1.4 (the role's check depends on it).
 - The exact settings file path on each device's install (user or service).
 - The YubiKey touch flow on Samuel's devices.
 
-## Devices (read 26 Oct 2026)
+## Devices before the rollout (read 26 Oct 2026)
+
+The device list is now [`tofu/tailscale/devices.yaml`](../tofu/tailscale/devices.yaml). This table records what each device had before the role ran.
 
 | Device | On the tailnet | Tags now | RustDesk now |
 |---|---|---|---|
@@ -58,10 +60,8 @@ Set on each controlled device (the device you connect into). On Linux, `sudo scr
 | `win11-gpu` (Windows VM on X Forge) | no | | relay `rustdesk.rodda.xyz` |
 | `samuel-laptop` (`workstation-02-framework`; also a controlling device) | yes, offline | `tag:operator-workstation`, `tag:database-client` | relay `rustdesk.rodda.xyz` |
 
-A device that is not on the tailnet has no RustDesk path once `prod-monitoring` is gone. Samuel chose (26 Oct) to join `win11-gpu` and to tag every device above with `tag:remote-desktop`.
+A device that is not on the tailnet has no RustDesk path once `prod-monitoring` is gone. Samuel chose (26 Oct) to join `win11-gpu`.
 
 ## Steps to set up a device
 
-1. Add `tag:remote-desktop` to the device in the Tailscale admin console (Machines, the device, Edit ACL tags). Keep its other tags. Device tags are not in `tofu/tailscale` (its README), and only the tag owner (`autogroup:owner`) can add this one.
-2. Apply the baseline and turn on two-factor, with the secret in Yubico Authenticator ("Require touch").
-3. From an operator device, connect to the device's tailnet address. Check: a YubiKey touch is needed, a non-tailnet address is refused, the session closes after 10 idle minutes.
+Follow [workstations.md](workstations.md), Add a device. Then, on an operator device, connect to the device's tailnet address and check three things: a YubiKey touch is needed, a non-tailnet address is refused, and the session closes after 10 idle minutes.
