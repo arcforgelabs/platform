@@ -174,9 +174,30 @@ class MintTokenTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
         self.assertNotIn('"POST"', self.argv_log())
 
+    def test_any_ip_upload_key_with_stack_input_names(self):
+        env = os.path.join(self.secrets, "upload.env")
+        out = self.run_cli(["mint", "arcforge-docs-upload", "--perm", "Workers R2 Storage Bucket Item Read",
+                            "--bucket", "arcforge-docs", "--any-ip", "--env-file", env, "--fields", "s3",
+                            "--s3-names", "TF_VAR_upload_access_key_id,TF_VAR_upload_secret_access_key"])
+        self.assert_no_secret_leak(out)
+        self.assertEqual(json.loads(out)["allow_ip"], "any")
+        body = json.loads(read(os.path.join(self.state, "post.json")))
+        self.assertNotIn("condition", body)
+        self.assertEqual(read(env).splitlines(),
+                         ["TF_VAR_upload_access_key_id=tok-new",
+                          f"TF_VAR_upload_secret_access_key={hashlib.sha256(MINTED.encode()).hexdigest()}"])
+
     def test_refusals(self):
         env = os.path.join(self.secrets, "y.env")
         cases = [
+            ["mint", "y", "--perm", "Workers R2 Storage Read", "--any-ip",
+             "--env-file", env],  # --any-ip with an account permission
+            ["mint", "y", "--perm", "Workers R2 Storage Bucket Item Read", "--bucket", "b", "--any-ip",
+             "--allow-ip", "1.2.3.4/32", "--env-file", env],  # both
+            ["mint", "y", "--perm", "Workers R2 Storage Read", "--allow-ip", "1.2.3.4/32",
+             "--s3-names", "ONE", "--env-file", env],  # one name
+            ["mint", "y", "--perm", "Workers R2 Storage Read", "--allow-ip", "1.2.3.4/32",
+             "--s3-names", "A=B,C", "--env-file", env],  # a name with =
             ["mint", "y", "--perm", "Workers R2 Storage Read", "--env-file", env],  # no --allow-ip
             ["mint", "y", "--perm", "Workers R2 Storage Bucket Item Read", "--allow-ip", "1.2.3.4/32",
              "--env-file", env],  # bucket-item permission on every bucket
