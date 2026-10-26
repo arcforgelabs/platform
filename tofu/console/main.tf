@@ -44,7 +44,7 @@ resource "cloudflare_zero_trust_access_policy" "signed_in" {
   account_id       = var.account_id
   name             = "Customer console: signed in with Arc Forge sign-in"
   decision         = "allow"
-  session_duration = "24h"
+  session_duration = "8h"
   include          = [{ login_method = { id = local.sign_in } }]
 
   lifecycle {
@@ -71,7 +71,7 @@ resource "cloudflare_zero_trust_access_application" "console" {
 
   app_launcher_visible       = false
   http_only_cookie_attribute = true
-  session_duration           = "24h"
+  session_duration           = "8h"
 
   policies = [
     { id = cloudflare_zero_trust_access_policy.signed_in.id, precedence = 1 },

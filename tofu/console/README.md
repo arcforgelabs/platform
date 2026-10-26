@@ -16,7 +16,7 @@ person -> Cloudflare Access app "Customer console"
 | Resource | What it is |
 |---|---|
 | `cloudflare_zero_trust_access_policy.signed_in` | Allows anyone who signed in through `Arc Forge sign-in`. Zitadel refuses a person with no role, and the Worker shows each person only their own claws. |
-| `cloudflare_zero_trust_access_application.console` | `console.arcforge.au`, that login method only, no chooser, 24 h. It exists before the address, so the console is never open. |
+| `cloudflare_zero_trust_access_application.console` | `console.arcforge.au`, that login method only, no chooser, 8 h. Zitadel cannot push removals to Access (no outbound SCIM), so a short session makes a removed role take effect at the next sign-in (platform#175). It exists before the address, so the console is never open. |
 | `cloudflare_workers_kv_namespace.claws`, `cloudflare_workers_kv.claws` | Key `claws`: a JSON list of `{name, label, hostname, emails, email_domains, groups}`, one per `customers/*.yaml`. Names and staff addresses only; no secret, and no Arc Forge support address. |
 
 ## The Worker contract (v1)

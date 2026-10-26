@@ -28,6 +28,10 @@ person -> Zitadel: passkey, or password + second factor (forced)
 The portal address is console.arcforge.au (Samuel, 26 Oct 2026). It is a
 new customer console, not the old Arc Forge Console destroyed on 25 Oct.
 
+Do not depend on SCIM: Zitadel's SCIM is inbound only and in preview, and
+it cannot push to Cloudflare Access. Access reads the `groups` claim at each
+sign-in instead (platform#175).
+
 Customer organisations, their grants and their first admin come from the
 customer files, in a later change to `tofu/customers`.
 
@@ -52,21 +56,25 @@ The state holds both apps' client secrets, so the stack is `main` in
 First apply, by Deploy record, from the gateway:
 
 1. Apply `tofu/bootstrap` for the `zitadel` state bucket (`state_stacks`).
-2. Samuel, in the Zitadel console (needs his sign-in): make service user
+2. Confirm the instance's data region is Australia (Zitadel Cloud sets
+   the region when the instance is made, and it cannot change later;
+   platform#175). If the test instance is elsewhere, make a new instance in
+   Australia and use that one.
+3. Samuel, in the Zitadel console (needs his sign-in): make service user
    `platform-tofu`, give it the instance role `IAM_OWNER`, add a JSON key.
    He pastes the key into the gateway over SSH stdin; it is never printed.
-3. `platform-tofu new-state-key tofu/zitadel`; mint the two Cloudflare
+4. `platform-tofu new-state-key tofu/zitadel`; mint the two Cloudflare
    tokens and write the two env files.
-4. Add `zitadel: main` to `platform_plan_stacks` and `zitadel` to
+5. Add `zitadel: main` to `platform_plan_stacks` and `zitadel` to
    `platform_apply_stacks`, and `tofu/zitadel` to `PLAN_STACKS_MAIN` and
    `APPLY_STACKS` in `.github/workflows/plan.yml`. Run the role.
-5. `platform-tofu apply tofu/zitadel`. Read the plan: three policies, one
+6. `platform-tofu apply tofu/zitadel`. Read the plan: three policies, one
    organisation, one project, three roles, one app, one Access method.
-6. Check the `groups` claim on the Zitadel test before seats are built:
+7. Check the `groups` claim on the Zitadel test before seats are built:
    a test person with role `claw:test` signs in through Access, and
    `https://steep-queen-0096.cloudflareaccess.com/cdn-cgi/access/get-identity`
    shows `groups` with `claw:test`.
-7. Gate: a test person in a test organisation signs in with a passkey and
+8. Gate: a test person in a test organisation signs in with a passkey and
    opens a test claw with no second prompt. A person with no role is refused.
 
 ## Way back
