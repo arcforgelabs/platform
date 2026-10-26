@@ -65,7 +65,7 @@ arcforge.au is Tier 0: its records can prove domain ownership to recover Google 
 | Record or zone change by OpenTofu | rule 100222 | evidence (8) |
 | Name servers at the registrar no longer Cloudflare's two | `tofu/grafana/synthetic.tf` DNS check | critical |
 
-The poller reads the zone from each record's `metadata.zone_name`; check it against a real record. The Cloudflare Logpush copy of the same audit log (`audit_logs_v2/` in `arcforge-edge-logs`, #192) is a store, not a second alert path.
+The poller reads the zone from each record's `metadata.zone_name`; check it against a real record. Only one path reads the Cloudflare audit log. The API poller reads it until `arcforge-edge-logs` (#192) is applied and `audit_logs_v2/` has objects. Then the poller's Cloudflare source moves to that R2 prefix, through the IP-limited read-only reader key, and the poller's Cloudflare API token is revoked (#203 token cut).
 
 ## Keycloak boxes
 
