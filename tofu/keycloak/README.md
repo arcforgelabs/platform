@@ -36,27 +36,41 @@ session is 8 h: a removed person loses access at their next sign-in.
 
 ## Recovery
 
-No path skips the second factor. Samuel's rule (26 Oct 2026, platform#215
-phase 6): paper recovery keys come later for all software, printed once an
-offsite place exists. Adding them is step 6.2 and needs no reinstall and no
-new architecture.
+No path skips the second factor, and Arc Forge holds no key into a customer's
+sign-in (Samuel, 26 Oct 2026). Customers are in charge of their own people's
+security. Our recovery is to the box and its config, by the master processes
+below.
 
-- **Today:** no human admin exists in the master realm. The realm is changed
-  only by `tofu/keycloak` through the service client. A lost client is
-  re-made from the gateway with `kc.sh bootstrap-admin service` on the box.
-- **Step 6.2, Arc Forge break-glass (master realm):** one change in this
-  stack adds the `CONFIGURE_RECOVERY_AUTHN_CODES` required action in the
-  master realm and one human admin who must set a password, a one-time code
-  and recovery codes at first sign-in. That person signs in on the tailnet
-  admin console, prints the codes and takes them offsite. No secret passes
-  through OpenTofu state. Before 6.2, check that recovery codes are on in the
-  running Keycloak; if not, add `recovery-codes` to `KC_FEATURES` in the
-  Ansible role, which is a restart, not a reinstall.
-- **Backups:** dumps are encrypted to the gateway's age recipient, so the
-  paper copy of that key belongs to the gateway's own recovery step.
-- **Customer people:** a lost one-time code is reset by their organisation
-  admin or by Arc Forge support, after an identity check. No customer gets
-  recovery codes yet.
+### Customer people: recovery codes, offered, not forced
+
+Recovery codes are on for the `arcforge` realm (`recovery_codes_enabled`,
+default `true`). This is the same pattern as Cloudflare, GitHub and Google:
+
+| Need | What happens |
+|---|---|
+| Set up | The person opens Account, Signing in, Recovery codes, and saves or prints the sheet. Keycloak shows the codes once only. Each code works once. |
+| Use | At sign-in, when the authenticator is lost, the person picks "Recovery code" in place of the one-time code. |
+| Rotate | The person makes a new sheet in the same place. The old sheet stops working. Do this after any code is used or a sheet may be seen. |
+| Lost everything | The organisation admin (or Arc Forge support, at the organisation admin's request) checks who the person is out of band, then removes the person's one-time code and recovery codes, so the person sets them up again at next sign-in. Nobody reads or resets a code for them. This is the admin reset that Okta and Microsoft Entra use. |
+| Turn off | Set `recovery_codes_enabled = false` and apply by Deploy record. Nobody can set up new codes. Remove existing ones per person, as above. |
+
+Arc Forge never sees, keeps or prints a customer's recovery codes. Codes are
+stored hashed by Keycloak.
+
+### Arc Forge: the box and its config
+
+- **Today:** the master realm has no human admin. The realm is changed only
+  by `tofu/keycloak` through the service client. A lost client is re-made on
+  the box from the gateway with `kc.sh bootstrap-admin service`. The box
+  itself is rebuilt from code, and the database from the encrypted nightly
+  dump (gateway's age key).
+- **Later, step 6.2 (platform#215, phase 6):** paper break-glass, the same
+  as for staff systems, once an offsite place exists. One change here adds
+  `CONFIGURE_RECOVERY_AUTHN_CODES` in the master realm and one human admin
+  who sets a password, a one-time code and recovery codes at first sign-in on
+  the tailnet admin console, and prints them in that same sitting (they are
+  shown once). No reinstall, and no secret passes through OpenTofu state.
+  This admin runs the box; it is not a way into a customer's people.
 
 ## Credentials
 

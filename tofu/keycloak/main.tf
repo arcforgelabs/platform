@@ -101,6 +101,17 @@ resource "keycloak_required_action" "register_passkey" {
   default_action = false
 }
 
+# Recovery codes: a person may set up a sheet of one-time codes, and make a
+# new sheet at any time (the old one stops working). Offered, not forced, and
+# off with recovery_codes_enabled = false (Samuel, 26 Oct 2026). Arc Forge
+# never sees or keeps a customer's codes; see README, Recovery.
+resource "keycloak_required_action" "recovery_codes" {
+  realm_id       = keycloak_realm.arcforge.id
+  alias          = "CONFIGURE_RECOVERY_AUTHN_CODES"
+  enabled        = var.recovery_codes_enabled
+  default_action = false
+}
+
 locals {
   roles = {
     "claw.admin" = "Claw admin: manages the organisation's claws and people"

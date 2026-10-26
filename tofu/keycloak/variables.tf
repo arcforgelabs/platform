@@ -49,3 +49,9 @@ variable "console_hostname" {
   description = "The customer console address, for example console.arcforge.au. Empty: no console client is made."
   default     = ""
 }
+
+variable "recovery_codes_enabled" {
+  type        = bool
+  description = "Let people in the arcforge realm set up and renew their own recovery codes, as a second factor if they lose their authenticator. Never forced. false turns the option off for everyone."
+  default     = true
+}

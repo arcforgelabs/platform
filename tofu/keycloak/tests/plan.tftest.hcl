@@ -47,6 +47,28 @@ run "one_realm_with_organizations_and_no_self_sign_up" {
   }
 }
 
+run "recovery_codes_are_offered_not_forced" {
+  command = plan
+
+  assert {
+    condition     = keycloak_required_action.recovery_codes.enabled && !keycloak_required_action.recovery_codes.default_action
+    error_message = "People may set up recovery codes; nobody is made to."
+  }
+}
+
+run "recovery_codes_can_be_turned_off" {
+  command = plan
+
+  variables {
+    recovery_codes_enabled = false
+  }
+
+  assert {
+    condition     = !keycloak_required_action.recovery_codes.enabled
+    error_message = "recovery_codes_enabled = false turns the option off."
+  }
+}
+
 run "events_are_logged_for_monitoring" {
   command = plan
 
