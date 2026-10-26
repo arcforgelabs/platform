@@ -22,7 +22,7 @@ ansible-playbook playbooks/keycloak.yml --diff
 | `tailnet.yml` | `tailscale serve --bg --https=443 http://127.0.0.1:8080`: the admin console and admin API on the tailnet only. |
 | `cloudflared.yml` | `/etc/cloudflared/token` (root only), `cloudflared.service` with `tunnel run --token-file`. |
 | `backups.yml` | `keycloak-backup.timer`, nightly: `pg_dump --format=custom`, encrypted with age to the gateway's SOPS recipient, uploaded to `prod-keycloak-backups` with `curl --aws-sigv4` (the key pair goes in on stdin), last 7 kept on the box. |
-| `checks.yml` | `/health/ready` on 127.0.0.1:9000; no listener outside loopback and the tailnet except sshd on 2222; from the gateway, the realm's OpenID configuration answers on accounts.arcforge.au and `/admin/` is a 404 there. |
+| `checks.yml` | `/health/ready` on 127.0.0.1:9000; no listener outside loopback and the tailnet except sshd on 2222; from the gateway, the master realm and `/admin/` are a 404 on accounts.arcforge.au. |
 
 ## Restore drill
 

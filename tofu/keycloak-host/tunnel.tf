@@ -16,10 +16,11 @@ resource "cloudflare_zero_trust_tunnel_cloudflared" "keycloak" {
 
 locals {
   # Keycloak's own advice for a reverse proxy: expose only /realms/ and
-  # /resources/. The admin console (/admin/), metrics and health stay on the
-  # tailnet (keycloak.org, Configuring a reverse proxy, Exposed path
+  # /resources/. Narrower here: only the customer realm, so the master
+  # (admin) realm, the admin console (/admin/), metrics and health stay on
+  # the tailnet (keycloak.org, Configuring a reverse proxy, Exposed path
   # recommendations).
-  public_paths = ["^/realms/", "^/resources/"]
+  public_paths = ["^/realms/arcforge/", "^/resources/"]
 }
 
 resource "cloudflare_zero_trust_tunnel_cloudflared_config" "keycloak" {

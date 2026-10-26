@@ -33,12 +33,13 @@
          | reject('search', ':2222$') | list }}
   tags: [checks]
 
-# From the gateway: the public address serves the realm and hides the admin
-# console.
-- name: The realm answers on the public address
+# From the gateway: the public address hides the master (admin) realm and
+# the admin console. The arcforge realm answers there once tofu/keycloak
+# has made it (its README, Apply).
+- name: The master realm is a 404 on the public address
   ansible.builtin.uri:
     url: "https://{{ keycloak_hostname }}/realms/master/.well-known/openid-configuration"
-    status_code: 200
+    status_code: 404
   delegate_to: localhost
   become: false
   check_mode: false

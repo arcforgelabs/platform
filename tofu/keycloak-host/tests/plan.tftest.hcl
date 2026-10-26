@@ -68,8 +68,8 @@ run "only_sign_in_paths_are_public" {
   command = plan
 
   assert {
-    condition     = [for r in cloudflare_zero_trust_tunnel_cloudflared_config.keycloak.config.ingress : r.path if r.hostname == "accounts.arcforge.au"] == ["^/realms/", "^/resources/"]
-    error_message = "Only /realms/ and /resources/ reach Keycloak through the tunnel."
+    condition     = [for r in cloudflare_zero_trust_tunnel_cloudflared_config.keycloak.config.ingress : r.path if r.hostname == "accounts.arcforge.au"] == ["^/realms/arcforge/", "^/resources/"]
+    error_message = "Only the arcforge realm and /resources/ reach Keycloak through the tunnel; the master realm does not."
   }
 
   assert {
