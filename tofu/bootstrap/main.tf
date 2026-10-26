@@ -7,7 +7,7 @@ variable "account_id" {
 variable "state_stacks" {
   type        = set(string)
   description = "Each stack that keeps its state in R2. Each gets its own bucket, so its plan token can read its own state and nothing else."
-  default     = ["bootstrap", "customers", "docs-site", "github", "grafana", "prod-arc-node", "staff-keycloak", "staff-keycloak-host", "tailscale", "wazuh-host", "xforge-b2", "xforge-p4-backup"]
+  default     = ["bootstrap", "customers", "docs-site", "estate", "github", "grafana", "prod-arc-node", "prod-forge-gateway", "staff-keycloak", "staff-keycloak-host", "tailscale", "vultr-identities", "wazuh-host", "xforge-b2", "xforge-p4-backup"]
 }
 
 variable "state_passphrase" {

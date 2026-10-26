@@ -14,13 +14,15 @@ packages:
 users:
   - name: root
     ssh_authorized_keys:
-      - ${gateway_ssh_public_key}
+      # Dies at the end of the build window. Then only the Vultr console gets in.
+      - expiry-time="${gateway_ssh_expiry}Z" ${gateway_ssh_public_key}
 write_files:
   - path: /etc/ssh/sshd_config.d/10-staff-keycloak.conf
     permissions: "0644"
     content: |
-      # Key only, from prod-forge-gateway over the tailnet. nftables drops
-      # port 22 on every other interface.
+      # Key only, from prod-forge-gateway over the tailnet, during the build
+      # window only (expiry-time on the key). nftables drops port 22 on every
+      # other interface.
       PasswordAuthentication no
       KbdInteractiveAuthentication no
       PermitRootLogin prohibit-password
@@ -127,6 +129,9 @@ write_files:
       Image=${keycloak_image}
       ContainerName=keycloak
       Network=host
+      # Journal identifier "keycloak", the same as the customer box.
+      LogDriver=journald
+      PodmanArgs=--log-opt=tag=keycloak
       # KC_DB_PASSWORD, the bootstrap admin client and KC_HTTP_HOST (the
       # tailnet address, so Keycloak binds nowhere else): root-only, made at
       # first boot. Keycloak never needs OpenBao to start.
@@ -142,6 +147,8 @@ write_files:
         --https-certificates-reload-period=1h \
         --truststore-paths=/opt/keycloak/conf/truststore \
         --health-enabled=true --metrics-enabled=true \
+        --features=user-event-metrics --event-metrics-user-enabled=true \
+        --event-metrics-user-tags=realm,clientId --http-metrics-slos=250 \
         --spi-events-listener-jboss-logging-success-level=info \
         --spi-events-listener-jboss-logging-error-level=warn
       [Service]
