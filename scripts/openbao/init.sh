@@ -105,6 +105,9 @@ for p in "$REPO"/scripts/openbao/policies/*.hcl; do
 done
 bao auth enable -path=cert cert >/dev/null
 bao secrets enable -path=secret -version=2 kv >/dev/null
+# The canary: a random value that nothing uses. Wazuh pages on any request
+# under secret/break-glass/ (platform#185); the gateway policy denies it.
+openssl rand -hex 32 | bao kv put -mount=secret "break-glass/$(openssl rand -hex 4)" value=- >/dev/null
 bao write auth/cert/certs/prod-forge-gateway \
   display_name=prod-forge-gateway certificate=@"$GATEWAY_CERT" \
   token_policies=platform-gateway token_ttl=1h token_max_ttl=8h >/dev/null

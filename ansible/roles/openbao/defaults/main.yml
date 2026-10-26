@@ -9,6 +9,9 @@ openbao_port: 8200
 openbao_cluster_port: 8201
 openbao_data_dir: /var/lib/openbao/raft
 openbao_audit_dir: /var/log/openbao
+# Readers of the audit log (Grafana Alloy). Not group openbao: that group can
+# read the seal key.
+openbao_audit_group: openbao-audit
 
 # SOPS files in this repo, decrypted on the controller (prod-forge-gateway).
 # scripts/openbao/gateway-bootstrap.sh writes them; see the role README.

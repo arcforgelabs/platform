@@ -22,6 +22,17 @@ listener "tcp" {
   tls_cert_file   = "/etc/openbao/tls/tls.crt"
   tls_key_file    = "/etc/openbao/tls/tls.key"
   tls_min_version = "tls13"
+
+  # Grafana Alloy on this box reads /v1/sys/metrics without a token. The
+  # port answers only on loopback and the tailnet. Metrics hold no secret.
+  telemetry {
+    unauthenticated_metrics_access = true
+  }
+}
+
+telemetry {
+  prometheus_retention_time = "24h"
+  disable_hostname          = true
 }
 
 seal "static" {
@@ -38,6 +49,9 @@ audit "file" "file" {
   description = "Audit log, shipped hourly to R2"
   options {
     file_path = "{{ openbao_audit_dir }}/audit.log"
-    mode      = "0600"
+    # Group {{ openbao_audit_group }} through the setgid folder: Grafana Alloy
+    # reads the log as a member of that group only. It must never join group
+    # openbao, which can read the seal key.
+    mode      = "0640"
   }
 }
