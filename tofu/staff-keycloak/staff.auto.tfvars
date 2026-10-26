@@ -8,3 +8,12 @@ staff = {
     last_name  = "Rodda"
   }
 }
+
+# Master realm admins: the only people who can make a 15-minute admin token.
+master_admins = {
+  samuel = {
+    email      = "samuel@arcforge.au"
+    first_name = "Samuel"
+    last_name  = "Rodda"
+  }
+}

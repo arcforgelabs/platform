@@ -1,8 +1,7 @@
 # The master realm is the admin console. Whoever is admin here can reach root
-# on every Linode, so admin is treated as root. No person is a master admin
-# today: OpenTofu signs in as the bootstrap service account (client
-# credentials). If a person is added, the browser flow below gives them a
-# YubiKey passkey and nothing else; there is no password admin to remove.
+# on every Linode, so admin is treated as root. The admins in admin.tf sign in
+# with a YubiKey passkey and nothing else; there is no password admin. The
+# bootstrap service account is deleted after the first apply (admin.tf).
 import {
   to = keycloak_realm.master
   id = "master"

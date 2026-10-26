@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Copies the staff Keycloak's bootstrap admin client into the gateway's apply
 # env file for tofu/staff-keycloak. Run it on prod-forge-gateway, as root,
-# once after tofu/staff-keycloak-host is applied:
+# once after tofu/staff-keycloak-host is applied, inside the host's SSH window
+# (the key expires gateway_ssh_window_hours after the plan):
 #
 #   scripts/staff-keycloak/fetch-admin-client.sh
 #
