@@ -48,6 +48,10 @@ locals {
   # archive. The streaming writer gets a token for this bucket only.
   tailnet_log_retention_days = 365
 
+  # Customer Keycloak nightly encrypted pg_dump (platform#170, PR #171):
+  # the same restore window as the OpenBao snapshots.
+  keycloak_backup_retention_days = 35
+
   # Wazuh evidence (platform#185): each daily archive is kept for at least
   # 365 days. Same guard as the deploy log: the archive writer on wazuh-1
   # gets a token for this bucket only, objects read and write, no bucket
@@ -178,6 +182,43 @@ resource "cloudflare_r2_bucket_lock" "tailnet_logs" {
       condition = {
         type            = "Age"
         max_age_seconds = local.tailnet_log_retention_days * 24 * 60 * 60
+      }
+    },
+  ]
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# Customer Keycloak backups (prod-keycloak, PR #171): nightly encrypted
+# pg_dump. The lock keeps each dump for 35 days, so a stolen writer key
+# cannot wipe the restore points. The writer key (object write on this
+# bucket only) is kept in OpenBao at platform/kv/keycloak-customer/r2-backup
+# (platform#215 step 4.3).
+resource "cloudflare_r2_bucket" "keycloak_backups" {
+  account_id    = var.account_id
+  name          = "arcforge-keycloak-backups"
+  location      = "oc"
+  storage_class = "Standard"
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "cloudflare_r2_bucket_lock" "keycloak_backups" {
+  account_id  = var.account_id
+  bucket_name = cloudflare_r2_bucket.keycloak_backups.name
+
+  rules = [
+    {
+      id      = "retain-${local.keycloak_backup_retention_days}-days"
+      enabled = true
+      prefix  = ""
+      condition = {
+        type            = "Age"
+        max_age_seconds = local.keycloak_backup_retention_days * 24 * 60 * 60
       }
     },
   ]
