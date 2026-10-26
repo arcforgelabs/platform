@@ -1,0 +1,68 @@
+---
+# Operators: the people and agents who sign in to the gateway to run a
+# stack by hand (bootstrap, new-state-key, a root-shell apply) or to mint a
+# provider key. Each one gets its own account and key, and sudo for these
+# commands only, so no broad rule is needed on a workstation. The list is
+# platform_operators (defaults/main.yml). Never a password.
+
+- name: Install the key mint scripts, owned by root
+  ansible.builtin.copy:
+    src: "{{ platform_repo_root }}/{{ item.src }}"
+    dest: "/usr/local/sbin/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ platform_mint_scripts }}"
+  loop_control:
+    label: "{{ item.dest }}"
+
+- name: Make each operator account
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    groups: []
+    append: false
+    shell: /bin/bash
+    password: "!"
+    comment: "Gateway operator ({{ item.comment | default('platform#150') }})"
+  loop: "{{ platform_operators }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Make each operator's .ssh directory
+  ansible.builtin.file:
+    path: "/home/{{ item.name }}/.ssh"
+    state: directory
+    owner: "{{ item.name }}"
+    group: "{{ item.name }}"
+    mode: "0700"
+  loop: "{{ platform_operators }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# Exactly one key, owned by root, so the operator cannot add another.
+- name: Set each operator's one SSH key
+  ansible.builtin.copy:
+    content: "{{ item.ssh_public_key }}\n"
+    dest: "/home/{{ item.name }}/.ssh/authorized_keys"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ platform_operators }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Allow the operators these commands, and nothing else, as root
+  ansible.builtin.template:
+    src: sudoers-operators.j2
+    dest: /etc/sudoers.d/platform-operators
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
+  when: platform_operators | length > 0
+
+- name: Remove the operator sudo rule when there is no operator
+  ansible.builtin.file:
+    path: /etc/sudoers.d/platform-operators
+    state: absent
+  when: platform_operators | length == 0
