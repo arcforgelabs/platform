@@ -123,7 +123,7 @@ Each pop-up gives the definition first, then the facts. The same text is in `row
 | On each server | `linode` + `openclaw` | A holder, not a vendor. It means the customer or platform server itself. |
 | Operator workstations | (none) | A holder, not a vendor. |
 | Agents and Cursor | `cursor` | Also covers the shared agent machine and its bot secret cards, which are not on the map. |
-| Zitadel (in S7 pop-up only) | `zitadel` | Status testing on the map. Described as being tested, not live. |
+| Keycloak (in S7 pop-up only) | `keycloak` | Status planned on the map. Described as chosen, not built. |
 | Auth0 (in S7 pop-up only) | `auth0` | Status retired on the map (ruled out 24 October 2026). Holds nothing. |
 | Wazuh (in S15 pop-up only) | `wazuh` | Status planned. Not deployed. |
 | Stripe (in S16 pop-up only) | `stripe` | Marked to be confirmed (see section 6). |
