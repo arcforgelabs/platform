@@ -14,9 +14,6 @@
 
   "tagOwners": {
     "tag:gateway": ["autogroup:owner"],
-    // raspberrypi, spare business hardware (docs/hardware.md). No grant. Remove
-    // this owner after the device is removed from the tailnet (platform#194).
-    "tag:home": ["autogroup:owner"],
     "tag:monitoring": ["autogroup:owner"],
     "tag:operator-admin-target": ["autogroup:owner"],
     "tag:server": ["autogroup:owner"],
@@ -195,8 +192,6 @@
         "tag:workstation:1666",
       ],
       "deny": [
-        "tag:home:22",
-        "tag:home:443",
         "tag:operator-admin-target:9100",
         "tag:operator-admin-target:3000",
         "tag:operator-admin-target:3389",
@@ -218,20 +213,16 @@
         "tag:operator-admin-target:22",
         "tag:workstation:22",
         "tag:workstation:3000",
-        "tag:home:22",
-        "tag:home:443",
         "tag:monitoring:80",
         "tag:gateway:80",
         "tag:server:22",
         "tag:server:80",
-        "tag:home:3000",
-        "tag:home:9090",
       ],
     },
     {
       "src": "tag:monitoring",
       "accept": ["tag:server:9100"],
-      "deny": ["tag:home:9100", "tag:home:9666", "tag:server:22", "tag:server:2222", "tag:home:22", "tag:home:3000", "tag:home:9090"],
+      "deny": ["tag:server:22", "tag:server:2222"],
     },
     {
       "src": "tag:monitoring",
@@ -252,7 +243,6 @@
         "tag:server:2222",
       ],
       "deny": [
-        "tag:home:22",
         "tag:operator-admin-target:9100",
         "tag:operator-admin-target:3000",
         "tag:operator-admin-target:3389",
@@ -381,7 +371,6 @@
         "tag:monitoring:9090",
         "tag:database:5432",
         "tag:workstation:22",
-        "tag:home:22",
         "tag:server:2222",
       ],
     },
