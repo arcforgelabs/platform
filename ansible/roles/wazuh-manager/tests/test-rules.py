@@ -6,7 +6,7 @@ wazuh-manager 4.14 and the arcforge_*.xml rules installed:
     sudo python3 -I ansible/roles/wazuh-manager/tests/test-rules.py
 
 The deploy source list must hold 100.64.0.10 (the test gateway address) and
-the person-device list 100.70.1.1, and the canary list kv/data/test-canary. The Keycloak decoder must be installed.
+and the person-device list 100.70.1.1. The Keycloak decoder must be installed.
 The samples are synthetic. Field shapes follow files/cloud_audit.py;
 provider event names marked "check in a test" in the rules are guesses until
 a real record is replayed.
@@ -131,7 +131,9 @@ CASES = [
     ("openbao audit device off", "/var/log/openbao/audit.log", "json",
      bao(operation="delete", path="sys/audit/file", ip="100.64.0.10"), "100403", 15),
     ("openbao canary read", "/var/log/openbao/audit.log", "json",
-     bao(operation="read", path="kv/data/test-canary", ip="100.70.1.1"), "100404", 15),
+     bao(operation="read", path="secret/data/break-glass/3f9a1c07", ip="100.70.1.1"), "100404", 15),
+    ("openbao canary list, denied", "/var/log/openbao/audit.log", "json",
+     bao(operation="list", path="secret/metadata/break-glass/", ip="100.64.0.10", error="permission denied"), "100404", 15),
     ("openbao policy change not from the gateway", "/var/log/openbao/audit.log", "json",
      bao(operation="update", path="sys/policies/acl/gw", ip="100.70.9.9"), "100405", 15),
     ("openbao policy change by tofu", "/var/log/openbao/audit.log", "json",

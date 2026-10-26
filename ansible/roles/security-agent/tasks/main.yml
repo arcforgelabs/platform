@@ -207,7 +207,7 @@
     groups: >-
       {{ ['systemd-journal', 'adm']
          + (['wazuh'] if 'wazuh-manager' in security_agent_roles else [])
-         + (['openbao'] if 'openbao' in security_agent_roles else []) }}
+         + (['openbao-audit'] if 'openbao' in security_agent_roles else []) }}
     append: true
   notify: Restart alloy
 

@@ -7,9 +7,6 @@
 
 wazuh_manager_ossec: /var/ossec
 
-# Canary secrets: paths no job reads (OpenBao rule 100404). Set them in the
-# inventory or a SOPS file, never in this public default.
-wazuh_manager_canary_paths: []
 wazuh_manager_retention_days: 90
 
 # SOPS files in this repo, decrypted on the controller (prod-forge-gateway)

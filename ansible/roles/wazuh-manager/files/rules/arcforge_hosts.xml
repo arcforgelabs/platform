@@ -123,12 +123,13 @@
     <group>arcforge_critical,</group>
   </rule>
 
-  <!-- A canary secret: no job reads it, so a read means someone is
-       browsing. The paths are in etc/lists/arcforge-canaries (the
-       wazuh-manager role writes them from wazuh_manager_canary_paths). -->
+  <!-- Canary: the openbao role's init writes one random value under
+       secret/break-glass/ and every job policy denies that prefix, so any
+       request there (allowed or denied) means someone is browsing. A drill
+       by a person with an admin token also pages, as it should. -->
   <rule id="100404" level="15">
     <if_sid>100400</if_sid>
-    <list field="request.path" lookup="match_key">etc/lists/arcforge-canaries</list>
+    <field name="request.path" type="pcre2">^secret/(data|metadata)/break-glass/</field>
     <description>OpenBao: canary secret $(request.path) $(request.operation) by $(auth.display_name) from $(request.remote_address)</description>
     <group>arcforge_critical,</group>
   </rule>
