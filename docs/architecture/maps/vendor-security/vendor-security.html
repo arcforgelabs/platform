@@ -798,10 +798,10 @@ window.EX = {
   /* ---------- tiers ---------- */
   "t0": {"t": "Tier 0: security roots", "l": "Tier", "d": "Tier 0 is the set of keys and accounts that can take over or recover every other tier.", "x": [
     "A Tier 0 leak reaches everything, so every Tier 0 sign-in needs a YubiKey.",
-    "It holds the 3 YubiKeys and the paper key, Google identity@, the Vultr identity account and the OpenBao recovery kit.",
+    "It holds the 3 YubiKeys, Google identity@, the Vultr identity account and the OpenBao recovery kit.",
     "Nothing in Tier 0 depends on Tier 1, so a Tier 1 failure cannot lock us out.",
     "The staff Keycloak is not Tier 0: it only proves who a person is.",
-    "Open: the sign-in method of the Linode, GitHub and domain registrar owners is not recorded here. Cloudflare uses 3 YubiKeys.",
+    "Open: the main Vultr account and Grafana Cloud sign-ins are not recorded here. GitHub still has fallbacks that skip the keys.",
     SRC.s182]},
   "t1": {"t": "Tier 1: platform control", "l": "Tier", "d": "Tier 1 is the set of systems that build, sign in to and hand secrets to the boxes.", "x": [
     "Tier 0 can rebuild every Tier 1 system.",
@@ -822,13 +822,13 @@ window.EX = {
     "Customer accounts start from zero: no old data is kept.",
     "Business app logins live in Bitwarden Password Manager.",
     "Team users never reach a YubiKey-gated system."]},
-  "yk": {"t": "3 YubiKeys and the paper key", "l": "Tier 0", "d": "Three YubiKey 5C NFC hardware keys and one paper key are the root of every recovery.", "x": [
+  "yk": {"t": "3 YubiKeys", "l": "Tier 0", "d": "Three YubiKey 5C NFC hardware keys are the root of every recovery.", "x": [
     "One key is on the keychain, one is in the safe and one is offsite.",
     "Each key is a passkey on Google identity@ and a second factor on the Vultr identity account.",
     "The SOPS secret files are encrypted to the 3 keys.",
-    "The OpenBao recovery kit is encrypted to the 3 keys and the paper key (planned).",
+    "The OpenBao recovery kit is encrypted to the 3 keys (planned).",
     "A lost key is replaced from a spare and removed everywhere.",
-    "All 3 lost: the paper key opens OpenBao recovery, and DNS proves the domain to Google.",
+    "Rule (26 October 2026): no paper key or backup code may skip the YubiKeys.", "All 3 lost: DNS proves the domain to Google. Other accounts may be lost. Accepted risk.",
     SRC.s182]},
   "idat": {"t": "Google identity@arcforge.au", "l": "Tier 0", "d": "identity@arcforge.au is the one Google Super admin and the root of staff identity.", "x": [
     "It sits alone in org unit Tier 0.",
@@ -847,7 +847,7 @@ window.EX = {
     "The main Vultr account (work gateway) cannot reach it.",
     SRC.s182]},
   "baorec": {"t": "OpenBao recovery kit", "l": "Tier 0 · planned", "d": "The OpenBao recovery kit is the recovery key and root token made when OpenBao starts for the first time.", "x": [
-    "Both are encrypted with SOPS to the 3 YubiKeys and the paper key.",
+    "Both are encrypted with SOPS to the 3 YubiKeys. No paper key.",
     "The root token is revoked after init.",
     "Opening the kit is a YubiKey hold point.",
     "Recovery never depends on the staff Keycloak, so a Keycloak failure cannot lock OpenBao.",
@@ -948,7 +948,6 @@ window.EX = {
 
   /* ---------- chain ---------- */
   "c.yk": {"t": "YubiKeys", "l": "Hardware", "d": "The YubiKeys are the hardware keys at the start of every admin sign-in.", "x": ["Three keys: keychain, safe and offsite.", "Each one works alone, so one loss does not lock us out.", "They sign in to Google identity@ and the Vultr identity account today.", "They will sign in to the staff Keycloak (planned).", SRC.s182]},
-  "c.paper": {"t": "Paper key", "l": "Hardware", "d": "The paper key is a printed recovery key kept with the safe key.", "x": ["It opens the OpenBao recovery kit when no YubiKey works.", "It is planned with OpenBao.", "It never goes into a computer except during recovery."]},
   "c.dns": {"t": "Domain names (DNS)", "l": "Recovery · standing risk", "d": "DNS is the record that proves we own arcforge.au.", "x": [
     "A locked-out Google Super admin can be recovered by adding a CNAME or TXT record, then a password reset and account questions.",
     "If 2-Step Verification still blocks the sign-in, a Google support case uses the same DNS proof.",
@@ -963,7 +962,7 @@ window.EX = {
   "c.forge": {"t": "Forge server", "l": "Machine", "d": "The forge server applies every merged infrastructure change.", "x": ["It holds the Vultr service user key and the Linode write key.", "It reaches the staff Keycloak only in the build window, then not at all (approved, pull request 204).", "It still holds the Linode write key, so a compromised forge server can damage Linode boxes.", "It is the only place that writes to providers.", SRC.stg]},
   "c.kc": {"t": "Staff Keycloak", "l": "Machine · planned", "d": "The staff Keycloak proves who a staff member is with a YubiKey.", "x": ["It runs in the Vultr identity account.", "It signs staff into Linode and later OpenBao.", "It holds no secret zero.", SRC.s182]},
   "c.linode": {"t": "Linode console", "l": "Account", "d": "The Linode console controls every default box.", "x": ["Today it signs in with Google.", "Planned: SAML from the staff Keycloak, YubiKey only.", "Emergency users stay for break-glass. They are not made yet."]},
-  "c.bao": {"t": "OpenBao", "l": "Machine · planned", "d": "OpenBao hands machine secrets to boxes through the forge server.", "x": ["People sign in through the staff Keycloak.", "Unseal and recovery use the YubiKeys and paper key only.", SRC.s193]},
+  "c.bao": {"t": "OpenBao", "l": "Machine · planned", "d": "OpenBao hands machine secrets to boxes through the forge server.", "x": ["People sign in through the staff Keycloak.", "Unseal and recovery use the YubiKeys only.", SRC.s193]},
   "c.boxes": {"t": "Boxes", "l": "Machines", "d": "Boxes are the one-job machines on Linode and Vultr.", "x": ["Each box has its own tailnet tag.", "Each box gets its secrets at deploy time.", "No box calls OpenBao itself."]},
   "e.c1": {"t": "Passkey", "l": "Link", "d": "A YubiKey passkey signs identity@ in to Google.", "x": ["No password fallback.", "No trusted devices."]},
   "e.c3": {"t": "Owns", "l": "Link", "d": "identity@ owns the Vultr identity account.", "x": ["Account recovery goes to identity@ mail."]},
@@ -972,7 +971,6 @@ window.EX = {
   "e.c6": {"t": "Builds", "l": "Link", "d": "The forge server builds the staff Keycloak box.", "x": ["The box is not built yet."]},
   "e.c7": {"t": "SAML sign-in", "l": "Link", "d": "The staff Keycloak signs staff in to the Linode console.", "x": ["Planned.", "Each Linode write needs Samuel's go."]},
   "e.c8": {"t": "Staff sign-in", "l": "Link", "d": "The staff Keycloak signs people in to OpenBao.", "x": ["Planned.", "Sign-in only: unseal never depends on it."]},
-  "e.c9": {"t": "Recovery kit", "l": "Link", "d": "The YubiKeys and paper key open the OpenBao recovery kit.", "x": ["Planned.", "No path through Keycloak."]},
   "e.c10": {"t": "Domain proof (standing risk)", "l": "Link · risk", "d": "A DNS record proves the domain to Google for Super admin recovery.", "x": ["Meant for the case where all YubiKeys are lost.", "It also works for an attacker who controls the DNS records, subject to Google's checks.", "Proposed: harden VentraIP and Cloudflare as Tier 0 and alert on DNS changes.", "Source: Google Workspace Admin Help, recovering administrator access (support.google.com/a/answer/33561)."]},
   "e.c11": {"t": "Deploy-time fetch", "l": "Link", "d": "The forge server fetches a box's secrets from OpenBao and places them.", "x": ["Proposal.", "The box never calls OpenBao."]},
   "e.c12": {"t": "Build window only, then none", "l": "Link · approved", "d": "The forge server reaches the staff Keycloak only while the box is built.", "x": [
@@ -985,7 +983,7 @@ window.EX = {
     SRC.s182]},
   "r.lost": {"t": "A sign-in is lost", "l": "Recovery", "d": "A lost sign-in is a root of trust that no longer works.", "x": ["Each branch names the way back.", "No branch goes through a higher tier."]},
   "r.key": {"t": "One YubiKey lost", "l": "Recovery", "d": "One YubiKey is lost or broken.", "x": ["Sign in with a spare key.", "Remove the lost key from Google, Vultr and SOPS.", "Buy and enrol a new third key."]},
-  "r.all": {"t": "All YubiKeys lost", "l": "Recovery", "d": "All three YubiKeys are lost at the same time.", "x": ["Google: recover by DNS proof.", "OpenBao: open the recovery kit with the paper key.", "Vultr: recover through identity@ mail, then add new keys."]},
+  "r.all": {"t": "All YubiKeys lost", "l": "Recovery", "d": "All three YubiKeys are lost at the same time.", "x": ["Google: recover by DNS proof.", "OpenBao: no way back. Rebuild it and its secrets from scratch. Accepted risk.", "Vultr: recover through identity@ mail, then add new keys."]},
   "r.kc": {"t": "Staff Keycloak down", "l": "Recovery", "d": "The staff Keycloak box fails or its admin is lost.", "x": ["Break glass: run the bootstrap admin command from the Vultr console (identity@ and a YubiKey), never from the forge server (approved).", "Or restore from Vultr backups.", "Linode: use the emergency users (planned)."]},
   "r.bao": {"t": "OpenBao sealed or lost", "l": "Recovery", "d": "OpenBao is sealed or its box is lost.", "x": ["Unseal with the recovery kit and a YubiKey.", "Restore from the R2 snapshot.", "Running boxes keep their placed secrets."]},
   "r.forge": {"t": "Forge server lost", "l": "Recovery", "d": "The forge server is lost or must be distrusted.", "x": ["Build a fresh forge server from code (planned).", "Re-mint every provider key from the Tier 0 owner accounts.", "Revoke the old keys at each issuer."]},
@@ -1017,13 +1015,13 @@ window.EX = {
 
   /* ---------- holds ---------- */
   "h.k1": {"t": "Keychain key", "l": "YubiKey", "d": "The keychain key is the YubiKey carried every day.", "x": ["It is used for daily Tier 0 sign-ins.", "It is the first key to lose, so it is never the only key."]},
-  "h.k2": {"t": "Safe key", "l": "YubiKey", "d": "The safe key is the YubiKey kept in the safe.", "x": ["It is the first spare.", "The paper key sits with it."]},
+  "h.k2": {"t": "Safe key", "l": "YubiKey", "d": "The safe key is the YubiKey kept in the safe.", "x": ["It is the first spare."]},
   "h.k3": {"t": "Offsite key", "l": "YubiKey", "d": "The offsite key is the YubiKey kept at another place.", "x": ["It survives a fire or theft at home.", "It is used only to recover."]},
   "h1": {"t": "Google identity@ sign-in", "l": "Hold point · live", "d": "Every identity@ sign-in needs a YubiKey passkey.", "x": ["Live since 26 October 2026.", "Covers Super admin and Cloud organisation admin work."]},
   "h2": {"t": "Vultr identity account sign-in", "l": "Hold point · live", "d": "Every sign-in to the Vultr identity account needs a YubiKey.", "x": ["Live since 26 October 2026.", "API access is off, so no key can skip it."]},
   "h3": {"t": "Decrypt a SOPS file", "l": "Hold point · live", "d": "A person decrypts a platform secret file with a YubiKey.", "x": ["The forge server decrypts without a touch for applies.", "A workstation needs the key."]},
   "h4": {"t": "Staff sign-in (Keycloak)", "l": "Hold point · planned", "d": "Staff sign in to Linode and OpenBao with a YubiKey passkey through the staff Keycloak.", "x": ["Passkey with attestation.", "Keycloak needs the Yubico attestation certificates in its trust store."]},
-  "h5": {"t": "Open the OpenBao recovery kit", "l": "Hold point · planned", "d": "Opening the recovery kit needs a YubiKey or the paper key.", "x": ["Used only to recover or unseal by hand.", SRC.s193]},
+  "h5": {"t": "Open the OpenBao recovery kit", "l": "Hold point · planned", "d": "Opening the recovery kit needs a YubiKey.", "x": ["Used only to recover or unseal by hand.", SRC.s193]},
   "h6": {"t": "Control group approval", "l": "Hold point · proposal", "d": "A control group is an OpenBao rule that holds a request until a person approves it.", "x": ["OpenBao 2.7 adds control groups.", "Proposed on admin paths and elevated agent leases.", SRC.s193]},
   "h7": {"t": "Support SSH certificate", "l": "Hold point · proposal", "d": "A short SSH certificate is signed for one support ticket after a YubiKey touch.", "x": ["Proposed for the support jump host.", "Each session is recorded."]},
   "h8": {"t": "Customer own seal", "l": "Hold point · proposal", "d": "An Enterprise customer can seal its own OpenBao namespace with its own key.", "x": ["OpenBao 2.6 adds per-namespace seals.", "Proposed for Enterprise customers only."]},
@@ -1057,7 +1055,7 @@ Object.assign(window.EX, {
     "Tracked in platform issue 203."]},
   "e.c2": {"t": "Second factor", "l": "Link", "d": "A YubiKey is the second factor on the Vultr identity account.", "x": ["All 3 keys are enrolled.", "Tested on 26 October 2026.", "Owner API access is off, so no key can skip it."]},
   "e.c13": {"t": "Deploys", "l": "Link", "d": "The forge server builds and changes every box from a merged pull request.", "x": ["OpenTofu runs on the self-hosted runner there.", "It holds the Linode and Vultr write keys.", "Live today."]},
-  "e.c14": {"t": "Opens", "l": "Link", "d": "Any of the 3 YubiKeys opens the OpenBao recovery kit.", "x": ["Planned with OpenBao.", "The kit is encrypted with SOPS to the keys and the paper key."]},
+  "e.c14": {"t": "Opens", "l": "Link", "d": "Any of the 3 YubiKeys opens the OpenBao recovery kit.", "x": ["Planned with OpenBao.", "The kit is encrypted with SOPS to the keys only."]},
   "e.c15": {"t": "Organisation admin", "l": "Link", "d": "identity@ is the only Google Cloud organisation admin.", "x": ["Whole-domain project grants were removed on 26 October 2026.", "samuel@ is Owner on two projects only."]}
 });
 
@@ -1143,7 +1141,7 @@ Object.assign(window.EX, {
     ];
     var P = {};
     var core = [
-      {t: 'YubiKeys', s: '3 keys · paper key', logos: ['yubico'], cls: 'vs-key', ex: 'yk', id: 'yk', x: C, y: C - 6, r: 36, pulse: true},
+      {t: 'YubiKeys', s: '3 keys · no paper key', logos: ['yubico'], cls: 'vs-key', ex: 'yk', id: 'yk', x: C, y: C - 6, r: 36, pulse: true},
       {t: 'Google identity@', s: 'Super admin', logos: ['workspace'], cls: 'vs-key', ex: 'idat', id: 'google', x: C - 112, y: C - 92},
       {t: 'Vultr identity', s: 'owner identity@', logos: ['vultr'], cls: 'vs-key', ex: 'vultrid', id: 'vultr', x: C + 112, y: C - 92},
       {t: 'OpenBao recovery kit', s: 'planned', logos: ['openbao'], cls: 'vs-dash', ex: 'baorec', id: 'kit', x: C - 104, y: C + 82},
@@ -1187,7 +1185,6 @@ Object.assign(window.EX, {
     var N = {
       dns: {c: 0, r: 0, t: 'Domain names', s: 'VentraIP · Cloudflare', logos: ['ventraip', 'cloudflare'], cls: 'vs-unk', q: true, ex: 'c.dns'},
       yk: {c: 0, r: 1, t: 'YubiKeys', s: '3 keys · any one works', logos: ['yubico'], cls: 'vs-key', ex: 'c.yk'},
-      paper: {c: 0, r: 3, t: 'Paper key', s: 'in the safe · planned', logos: ['paper'], cls: 'vs-dash', ex: 'c.paper'},
       google: {c: 1, r: 0, t: 'Google identity@', s: 'Super admin', logos: ['workspace'], cls: 'vs-key', ex: 'c.google'},
       vultr: {c: 1, r: 1, t: 'Vultr identity', s: '3 YubiKeys · API off', logos: ['vultr'], cls: 'vs-key', ex: 'c.vultr'},
       kit: {c: 1, r: 3, t: 'Recovery kit', s: 'OpenBao · planned', logos: ['openbao'], cls: 'vs-dash', ex: 'baorec'},
@@ -1215,7 +1212,6 @@ Object.assign(window.EX, {
       [L2(T(N.forge), Bm(N.kc)), 'plan', 'build window only', 'e.c12', 0.5, 0],
       [C2(R(N.kc), Lp(N.linode)), 'plan', 'SAML sign-in', 'e.c7', 0.5, 0],
       [C2(R(N.kc), Lp(N.bao)), 'plan', 'staff sign-in', 'e.c8', 0.62, 0],
-      [C2(R(N.paper), Lp(N.kit)), 'plan', 'opens', 'e.c9', 0.5, 0],
       [C2(R(N.yk), Lp(N.kit)), 'plan', 'opens', 'e.c14', 0.42, 0],
       [C2(R(N.forge), Lp(N.boxes)), 'live', 'deploys', 'e.c13', 0.5, 0],
       [L2(T(N.bao), Bm(N.boxes)), 'plan', 'deploy-time fetch', 'e.c11', 0.5, 0]
@@ -1236,9 +1232,9 @@ Object.assign(window.EX, {
   function iflost(b) {
     var rows = [
       {ev: {t: 'One YubiKey lost', logo: 'yubico', ex: 'r.key'}, ways: [[{t: 'Spare YubiKey', s: 'safe or offsite', logo: 'yubico', ex: 'h.k2'}, {t: 'Remove lost key', s: 'Google · Vultr · SOPS', logo: 'workspace', ex: 'r.key'}]]},
-      {ev: {t: 'All YubiKeys lost', logo: 'yubico', ex: 'r.all'}, ways: [[{t: 'Paper key', s: 'OpenBao kit · planned', ex: 'c.paper', cls: 'vs-dash'}], [{t: 'DNS proof to Google', s: 'VentraIP · Cloudflare', logo: 'cloudflare', ex: 'c.dns'}]]},
+      {ev: {t: 'All YubiKeys lost', logo: 'yubico', ex: 'r.all'}, ways: [[{t: 'DNS proof to Google', s: 'VentraIP · Cloudflare', logo: 'cloudflare', ex: 'c.dns'}], [{t: 'Others: accepted loss', s: 'no paper key, no codes', logo: 'yubico', ex: 'r.all', cls: 'vs-bad'}]]},
       {ev: {t: 'Staff Keycloak down', logo: 'keycloak', ex: 'r.kc'}, ways: [[{t: 'Admin command', s: 'Vultr console only', logo: 'vultr', ex: 'r.kc', cls: 'vs-dash'}], [{t: 'Vultr backup', s: 'identity account', logo: 'vultr', ex: 'vultrid'}]]},
-      {ev: {t: 'OpenBao sealed or lost', logo: 'openbao', ex: 'r.bao'}, ways: [[{t: 'Recovery kit', s: 'YubiKey or paper key', logo: 'openbao', ex: 'baorec', cls: 'vs-dash'}], [{t: 'R2 snapshot', s: 'Cloudflare R2', logo: 'cloudflare', ex: 'bao'}]]},
+      {ev: {t: 'OpenBao sealed or lost', logo: 'openbao', ex: 'r.bao'}, ways: [[{t: 'Recovery kit', s: 'YubiKey only', logo: 'openbao', ex: 'baorec', cls: 'vs-dash'}], [{t: 'R2 snapshot', s: 'Cloudflare R2', logo: 'cloudflare', ex: 'bao'}]]},
       {ev: {t: 'Forge server lost', logo: 'opentofu', ex: 'r.forge'}, ways: [[{t: 'Fresh forge server', s: 'from code · planned', logo: 'opentofu', ex: 'r.forge', cls: 'vs-dash'}, {t: 'Re-mint keys', s: 'from Tier 0 owners', logo: 'linode', ex: 'owners'}]]}
     ];
     b.innerHTML = '<div class="vs-loss">' + rows.map(function (r) {
@@ -1305,7 +1301,6 @@ Object.assign(window.EX, {
     var X0 = 270, CW = 252, body = '', top = '';
     var keys = [['KEYCHAIN', 'h.k1', true], ['SAFE', 'h.k2'], ['OFFSITE', 'h.k3']];
     keys.forEach(function (k, i) { top += yubikey(24, 110 + i * 70, k[0], k[1], k[2]); });
-    top += '<g class="vs-n" data-ex="c.paper"><rect class="vs-card ex-hot vs-dash" x="24" y="330" width="148" height="44" rx="6"/><text class="vs-t" x="40" y="350">Paper key</text><text class="vs-s" x="40" y="364">OpenBao · planned</text></g>';
     var hub = [200, 200];
     body += '<circle class="vs-dot" cx="' + hub[0] + '" cy="' + hub[1] + '" r="6"/>';
     keys.forEach(function (k, i) { body += link('M 172 ' + (130 + i * 70) + ' C 190 ' + (130 + i * 70) + ' 186 ' + hub[1] + ' ' + hub[0] + ' ' + hub[1], 'live'); });
@@ -1328,7 +1323,7 @@ Object.assign(window.EX, {
   ExCharts.views(document.getElementById('fig-tiers'), {label: 'Secrets by tier', views: [
     {id: 'rings', label: 'Rings of trust', draw: rings},
     {id: 'tree', label: 'What guards what', draw: function (b) { ExCharts.tree(b, {label: 'What guards what', cols: ['ROOT', 'GUARDS', 'GUARDS', 'GUARDS'], root:
-      {title: 'YubiKeys and paper key', sub: 'Tier 0 root', layer: 'key', ex: 'yk', children: [
+      {title: 'YubiKeys', sub: 'Tier 0 root', layer: 'key', ex: 'yk', children: [
         {title: 'Google identity@', sub: 'Tier 0', ex: 'idat', children: [
           {title: 'Vultr identity account', sub: 'Tier 0', layer: 'alt', ex: 'vultrid', children: [
             {title: 'Staff Keycloak', sub: 'Tier 1 · planned', layer: 'off', ex: 'staffkc'},
