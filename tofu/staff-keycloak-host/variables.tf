@@ -58,5 +58,16 @@ variable "keycloak_image" {
 
 variable "gateway_ssh_public_key" {
   type        = string
-  description = "prod-forge-gateway's deploy key for this host (public). sshd accepts it on the tailnet only."
+  description = "prod-forge-gateway's deploy key for this host (public). sshd accepts it on the tailnet only, and only until gateway_ssh_window_hours after the plan."
+}
+
+variable "gateway_ssh_window_hours" {
+  type        = number
+  description = "Hours after the plan that sshd accepts prod-forge-gateway's key (OpenSSH expiry-time). After that, the only way in is the Vultr console (Samuel, 26 Oct 2026)."
+  default     = 2
+
+  validation {
+    condition     = var.gateway_ssh_window_hours >= 1 && var.gateway_ssh_window_hours <= 6
+    error_message = "The SSH window is 1 to 6 hours."
+  }
 }

@@ -8,7 +8,7 @@ Vultr daily backups.
 
 ```text
 operator browser on the tailnet ──https :8443──> prod-staff-keycloak (tag:staff-keycloak)
-prod-forge-gateway (tag:gateway) ──ssh :22, admin API :8443──> prod-staff-keycloak
+prod-forge-gateway (tag:gateway) ──ssh :22 (build window only), admin API :8443 (15-minute token)──> prod-staff-keycloak
 internet ──X──> Vultr firewall group (no rule) ──X──> nftables (tailscale0 only)
 ```
 
@@ -25,9 +25,13 @@ internet ──X──> Vultr firewall group (no rule) ──X──> nftables (
 1. nftables: accept only loopback, replies, Tailscale's UDP port, and on
    `tailscale0` only tcp 22 and 8443. Port 9000 (health, metrics) and 5432
    stay local.
+   Metrics include per-realm, per-client user event counts (never tagged
+   by user) and request-time buckets at 250 ms (platform#185).
 2. Tailscale, after the apt key fingerprint check, as `tag:staff-keycloak`.
    **No `--ssh`**: Tailscale SSH stays off (security#11). The gateway uses
-   normal sshd with its deploy key, on the tailnet only.
+   normal sshd with its deploy key, on the tailnet only, and the key carries
+   an OpenSSH `expiry-time` of `gateway_ssh_window_hours` (2) after the plan.
+   After that, the only way onto the host is the Vultr console.
 3. Stops if the tailnet name is not `prod-staff-keycloak.tail652898.ts.net`.
    That name is the WebAuthn relying party ID: every YubiKey is bound to it.
 4. `tailscale cert` for that name (needs tailnet HTTPS, set by an Owner in the console).
@@ -51,7 +55,9 @@ internet ──X──> Vultr firewall group (no rule) ──X──> nftables (
 | 3 | Agent | Apply `tofu/bootstrap` on the gateway; `platform-tofu new-state-key` for both stacks; mint R2 keys |
 | 4 | **Samuel** | Vultr console: sub-user `platform-tofu` with "Manage Servers" and "Manage Firewall" only, API key limited to the gateway's two addresses. Tailscale console: OAuth client, scope `auth_keys`, tag `tag:staff-keycloak` |
 | 5 | Agent | Place both keys into `apply/staff-keycloak-host.env` on the gateway (no paste: `scripts/tailscale/place-oauth-client` pattern); make `/root/.ssh/staff-keycloak-deploy` on the gateway and set `gateway_ssh_public_key` |
-| 6 | **Samuel** | Go for the apply (decision card). Then the agent applies and writes a Deploy record |
+| 6 | **Samuel** | Go for the apply (decision card). Then the agent applies and writes a Deploy record. The 2-hour SSH window starts at the plan |
+| 7 | Agent | Inside the window: first realm apply and `lock-down.sh` (`tofu/staff-keycloak` README, Apply) |
+| 8 | **Samuel** | Delete the Vultr API key (Vultr console, identity@ + YubiKey) and the Tailscale OAuth client (Tailscale console). The agent removes both from `apply/staff-keycloak-host.env`. A later host change needs a new key from Samuel first |
 
 Credentials (names only, root 0600 on prod-forge-gateway in
 `/etc/arcforge/secrets/platform/apply/`): `staff-keycloak-host.env` holds
@@ -94,6 +100,17 @@ Nothing depends on this host until Linode step D. Before that, remove
 
 - If this host or Tailscale is down, nobody signs in to Linode except the
   emergency users.
-- Whoever has root here, or the Keycloak admin client, can reach root on
-  every Linode. Treat both as root of the platform.
+- Whoever has root here, or a master admin token, can reach root on every
+  Linode. Treat both as root of the platform. After the build, prod-forge-gateway
+  holds neither: no SSH key (expired and shredded), no admin client (deleted),
+  no Vultr or Tailscale key for this host (deleted). A hacked gateway can at
+  most ask a master admin to approve a device code: never approve one you did
+  not start.
+
+## Break glass
+
+The Vultr console (identity@ + YubiKey) is the only way onto the host. To get
+a new admin when no master admin can sign in: run Keycloak's `kc.sh
+bootstrap-admin user` there (same database settings as the service), then
+enrol a passkey and delete the temporary admin.
 - The host name is in the public Certificate Transparency logs (one name).

@@ -5,8 +5,10 @@ them on prod-forge-gateway. None prints a secret or takes one in argv.
 
 | Script | What it does |
 |---|---|
-| `fetch-admin-client.sh` | Once after the host is built: copies the bootstrap admin client from the host (SSH on the tailnet) into `apply/staff-keycloak.env` |
-| `kc_admin.py` | `enrol` (15-minute passkey link by email), `keys`, `delete-key` (lost YubiKey; refuses the last key) |
+| `fetch-admin-client.sh` | Once, inside the host's SSH window: copies the bootstrap admin client from the host (SSH on the tailnet) into `apply/staff-keycloak.env` |
+| `kc_admin.py` | `enrol` (15-minute passkey link by email), `keys`, `delete-key` (lost YubiKey; refuses the last key); `--realm master` for admins; `lock-down` |
+| `lock-down.sh` | Once, after the first realm apply: deletes the bootstrap client, removes it from both env files, shreds the gateway's SSH key |
+| `admin-token.py` | Before each later apply or `kc_admin.py` job: a 15-minute admin token from a YubiKey device sign-in. `--clear` removes it |
 | `linode_sso.py` | Linode step D. `status` is read only. Each write needs `--go <decision card>` |
 
 ## Linode step D: one go from Samuel per row
