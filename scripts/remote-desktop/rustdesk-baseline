@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Apply the RustDesk settings baseline of docs/remote-desktop.md to the
+# device it runs on (the device you connect into). Linux only. RustDesk's
+# service runs as root and `rustdesk --option` writes the service's own
+# config, so this needs root:
+#
+#   sudo scripts/remote-desktop/rustdesk-baseline [--check]
+#
+#   --check   print the current value of each key and change nothing
+#
+# It sets only the keys in the baseline table, then prints them back. It
+# never reads, sets or prints the permanent password or the two-factor
+# secret: turn on two-factor in RustDesk's Settings, Security, with the
+# secret in Yubico Authenticator ("Require touch").
+#
+# The ID and relay servers are set to 127.0.0.1, so the device registers with
+# no outside server (the old rustdesk.rodda.xyz relay goes with
+# prod-monitoring, and an empty value means RustDesk's public servers).
+# Direct IP access over the tailnet does not use either.
+set -euo pipefail
+
+check=0
+if [ "${1:-}" = "--check" ]; then
+	check=1
+elif [ $# -gt 0 ]; then
+	echo "usage: $0 [--check]" >&2
+	exit 2
+fi
+
+if [ "$(id -u)" -ne 0 ]; then
+	echo "rustdesk-baseline: run as root (sudo)." >&2
+	exit 1
+fi
+command -v rustdesk >/dev/null || { echo "rustdesk-baseline: rustdesk is not installed." >&2; exit 1; }
+
+# key value, in the order of the table in docs/remote-desktop.md.
+baseline=(
+	direct-server Y
+	direct-access-port 21118
+	whitelist "100.64.0.0/10,fd7a:115c:a1e0::/48"
+	custom-rendezvous-server 127.0.0.1
+	relay-server 127.0.0.1
+	enable-lan-discovery N
+	enable-udp-punch N
+	enable-ipv6-punch N
+	enable-webrtc N
+	approve-mode password
+	verification-method use-permanent-password
+	enable-trusted-devices N
+	allow-auto-disconnect Y
+	auto-disconnect-timeout 10
+	allow-auto-record-incoming Y
+	access-mode custom
+	enable-keyboard Y
+	enable-clipboard Y
+	enable-file-transfer Y
+	enable-terminal N
+	enable-tunnel N
+	enable-camera N
+	enable-audio N
+	enable-remote-printer N
+	enable-remote-restart N
+	enable-block-input N
+	enable-privacy-mode N
+	allow-remote-config-modification N
+	allow-insecure-tls-fallback N
+)
+
+if [ "$check" -eq 0 ]; then
+	for ((i = 0; i < ${#baseline[@]}; i += 2)); do
+		rustdesk --option "${baseline[i]}" "${baseline[i + 1]}" >/dev/null
+	done
+	systemctl restart rustdesk
+	sleep 3
+fi
+
+drift=0
+for ((i = 0; i < ${#baseline[@]}; i += 2)); do
+	key=${baseline[i]} want=${baseline[i + 1]}
+	have=$(rustdesk --option "$key" 2>/dev/null | tail -n 1)
+	mark=ok
+	[ "$have" = "$want" ] || { mark=DRIFT; drift=1; }
+	printf '%-34s %-36s %s\n' "$key" "${have:-<unset>}" "$mark"
+done
+if ss -ltn 'sport = :21118' | grep -q 21118; then
+	echo "tcp 21118: listening"
+else
+	echo "tcp 21118: not listening"; drift=1
+fi
+exit "$drift"
