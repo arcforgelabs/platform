@@ -44,6 +44,10 @@ locals {
   # back a bad change.
   openbao_snapshot_retention_days = 35
 
+  # Tailnet network flow logs (platform#194): evidence, kept like the Wazuh
+  # archive. The streaming writer gets a token for this bucket only.
+  tailnet_log_retention_days = 365
+
   # Wazuh evidence (platform#185): each daily archive is kept for at least
   # 365 days. Same guard as the deploy log: the archive writer on wazuh-1
   # gets a token for this bucket only, objects read and write, no bucket
@@ -139,6 +143,41 @@ resource "cloudflare_r2_bucket_lock" "openbao_snapshots" {
       condition = {
         type            = "Age"
         max_age_seconds = local.openbao_snapshot_retention_days * 24 * 60 * 60
+      }
+    },
+  ]
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# Tailscale network flow log stream (platform#194). Same guard as the Wazuh
+# archive: the lock keeps each object for a year, and the stream writer gets
+# object write on this bucket only, no bucket admin.
+resource "cloudflare_r2_bucket" "tailnet_logs" {
+  account_id    = var.account_id
+  name          = "arcforge-tailnet-logs"
+  location      = "oc"
+  storage_class = "Standard"
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "cloudflare_r2_bucket_lock" "tailnet_logs" {
+  account_id  = var.account_id
+  bucket_name = cloudflare_r2_bucket.tailnet_logs.name
+
+  rules = [
+    {
+      id      = "retain-${local.tailnet_log_retention_days}-days"
+      enabled = true
+      prefix  = ""
+      condition = {
+        type            = "Age"
+        max_age_seconds = local.tailnet_log_retention_days * 24 * 60 * 60
       }
     },
   ]
