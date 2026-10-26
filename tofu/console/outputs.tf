@@ -12,3 +12,8 @@ output "claws_namespace_id" {
   description = "The KV namespace the Worker binds as CLAWS."
   value       = cloudflare_workers_kv_namespace.claws.id
 }
+
+output "url" {
+  description = "The console address, once serve_hostname is true and the Worker exists."
+  value       = length(cloudflare_workers_custom_domain.console) > 0 ? "https://${var.hostname}/" : null
+}

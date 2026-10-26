@@ -90,6 +90,58 @@ resource "cloudflare_workers_kv" "claws" {
   value        = jsonencode(local.claws)
 }
 
+# The console Worker, from a reviewed build of arcforgelabs/portal. The build
+# runs in that repo on a GitHub-hosted runner, never on the gateway (no npm
+# with our keys). The apply takes the unpacked bundle, checked against the
+# SHA-256 pinned in versions.yaml (README, Deploy the Worker). Unset: no Worker.
+locals {
+  bundle = var.console_bundle_dir == "" ? {} : { console = var.console_bundle_dir }
+}
+
+resource "cloudflare_workers_script" "console" {
+  for_each = local.bundle
+
+  account_id         = var.account_id
+  script_name        = "arcforge-console"
+  content_file       = "${each.value}/dist-worker/index.js"
+  content_sha256     = filesha256("${each.value}/dist-worker/index.js")
+  main_module        = "index.js"
+  compatibility_date = "2026-10-01"
+
+  assets = {
+    directory = "${each.value}/dist"
+    config = {
+      run_worker_first   = ["/api/*"]
+      not_found_handling = "single-page-application"
+    }
+  }
+
+  bindings = [
+    { type = "kv_namespace", name = "CLAWS", namespace_id = cloudflare_workers_kv_namespace.claws.id },
+    { type = "plain_text", name = "ACCESS_TEAM_DOMAIN", text = "https://${var.team_name}.cloudflareaccess.com" },
+    { type = "plain_text", name = "ACCESS_AUD", text = cloudflare_zero_trust_access_application.console.aud },
+  ]
+}
+
+data "cloudflare_zone" "site" {
+  filter = {
+    name = var.zone_name
+  }
+}
+
+# The address, only after the Access app is in place (it is made first) and
+# the Worker exists. Cloudflare makes the proxied DNS record and certificate.
+resource "cloudflare_workers_custom_domain" "console" {
+  for_each = var.serve_hostname ? local.bundle : {}
+
+  account_id = var.account_id
+  zone_id    = data.cloudflare_zone.site.zone_id
+  hostname   = var.hostname
+  service    = cloudflare_workers_script.console["console"].script_name
+
+  depends_on = [cloudflare_zero_trust_access_application.console]
+}
+
 # The file name is the short name, so they can never disagree.
 check "file_names" {
   assert {

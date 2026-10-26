@@ -31,10 +31,28 @@ person -> Cloudflare Access app "Customer console"
 v1 needs no secret. The seats step later adds secret `ZITADEL_SERVICE_KEY`
 and var `ZITADEL_ISSUER`.
 
-Not in this stack yet: the Worker script and the `console.arcforge.au`
-custom domain. A later change adds them here (the pattern of
-`tofu/docs-site`), with the portal build pinned by commit, so the deploy key
-stays on the gateway and never goes to the public repo.
+## Deploy the Worker
+
+`cloudflare_workers_script.console` (`arcforge-console`) and
+`cloudflare_workers_custom_domain.console` exist only when
+`console_bundle_dir` is set; the address also needs `serve_hostname = true`.
+
+```text
+arcforgelabs/portal, reviewed commit
+  -> GitHub-hosted runner: pnpm install --frozen-lockfile && pnpm build && pnpm build:worker
+  -> release bundle: dist/ (static assets) + dist-worker/index.js, with its SHA-256
+  -> platform pins the release and SHA-256 (versions.yaml, a pull request)
+  -> gateway: download, check the SHA-256, unpack, set console_bundle_dir, apply
+```
+
+The build never runs on the gateway, so no package install runs beside our
+keys, and the deploy key never goes to the portal repo. Routing: `/api/*`
+runs the Worker first; other paths serve assets with the single-page app
+fallback.
+
+Not built yet: the portal release workflow, the `versions.yaml` pin, and the
+download-and-check step in `platform-tofu`. Until then the stack applies the
+Access app and claw list only.
 
 ## Credentials
 
@@ -43,8 +61,8 @@ Names only, `root:root 0600` on prod-forge-gateway in
 
 | File | Contents |
 |---|---|
-| `plan/console.env` | `CLOUDFLARE_API_TOKEN`: Access Apps and Policies Read, Access Identity Providers Read, Workers KV Storage Read. `AWS_*`: Item Read on `arcforge-platform-tfstate-console` only. |
-| `apply/console.env` | `CLOUDFLARE_API_TOKEN`: Access Apps and Policies Write, Access Identity Providers Read, Workers KV Storage Write. `AWS_*`: Item Write on the state bucket only. |
+| `plan/console.env` | `CLOUDFLARE_API_TOKEN`: Access Apps and Policies Read, Access Identity Providers Read, Workers KV Storage Read, Workers Scripts Read, Zone Read for arcforge.au. `AWS_*`: Item Read on `arcforge-platform-tfstate-console` only. |
+| `apply/console.env` | `CLOUDFLARE_API_TOKEN`: Access Apps and Policies Write, Access Identity Providers Read, Workers KV Storage Write, Workers Scripts Write, Zone Read, Workers Routes Write and DNS Write for arcforge.au. `AWS_*`: Item Write on the state bucket only. |
 
 The state holds staff addresses, so the stack is `main` in
 `platform_plan_stacks`.

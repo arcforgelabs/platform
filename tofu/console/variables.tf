@@ -38,3 +38,21 @@ variable "customers_dir" {
   description = "The customer files, one per claw."
   default     = "../../customers"
 }
+
+variable "zone_name" {
+  type        = string
+  description = "The zone that holds the console address."
+  default     = "arcforge.au"
+}
+
+variable "console_bundle_dir" {
+  type        = string
+  description = "The unpacked, checksum-checked arcforgelabs/portal release bundle (dist/ and dist-worker/). platform-tofu sets it; empty means no Worker."
+  default     = ""
+}
+
+variable "serve_hostname" {
+  type        = bool
+  description = "Attach the Worker to console.arcforge.au. Keep false until the Worker passes its test on the Access app."
+  default     = false
+}

@@ -3,6 +3,9 @@
 #   tofu init -backend=false && tofu test
 
 mock_provider "cloudflare" {
+  mock_data "cloudflare_zone" {
+    defaults = { zone_id = "zone0000000000000000000000000000" }
+  }
   mock_data "cloudflare_zero_trust_access_identity_providers" {
     defaults = {
       result = [
@@ -15,7 +18,7 @@ mock_provider "cloudflare" {
 
 variables {
   state_passphrase = "test-passphrase-that-is-long-enough-000"
-  customers_dir    = "tests/fixtures"
+  customers_dir    = "tests/fixtures/customers"
 }
 
 run "console_behind_arc_forge_sign_in" {
@@ -46,5 +49,51 @@ run "claw_list_from_customer_files" {
   assert {
     condition     = cloudflare_workers_kv.claws.key_name == "claws" && !strcontains(cloudflare_workers_kv.claws.value, "support@example.com")
     error_message = "Key claws; Arc Forge support addresses stay out of the list."
+  }
+}
+
+run "no_worker_without_a_bundle" {
+  command = plan
+
+  assert {
+    condition     = length(cloudflare_workers_script.console) == 0 && length(cloudflare_workers_custom_domain.console) == 0
+    error_message = "No Worker and no address until a checked bundle is given."
+  }
+}
+
+run "worker_from_the_bundle" {
+  command = plan
+
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+  }
+
+  assert {
+    condition     = cloudflare_workers_script.console["console"].script_name == "arcforge-console" && cloudflare_workers_script.console["console"].assets.directory == "tests/fixtures/bundle/dist"
+    error_message = "The Worker is arcforge-console with the bundle's static assets."
+  }
+
+  assert {
+    condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name]) == toset(["CLAWS", "ACCESS_TEAM_DOMAIN", "ACCESS_AUD"])
+    error_message = "The Worker gets the claw list and the two Access values, and nothing else: no secret in v1."
+  }
+
+  assert {
+    condition     = length(cloudflare_workers_custom_domain.console) == 0
+    error_message = "The address waits for serve_hostname."
+  }
+}
+
+run "serve_the_console_address" {
+  command = plan
+
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+    serve_hostname     = true
+  }
+
+  assert {
+    condition     = cloudflare_workers_custom_domain.console["console"].hostname == "console.arcforge.au"
+    error_message = "The Worker serves console.arcforge.au."
   }
 }
