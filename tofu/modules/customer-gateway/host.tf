@@ -47,7 +47,7 @@ resource "linode_instance" "gateway" {
       operator_ssh_public_key = trimspace(var.operator_ssh_public_key)
       tailscale_version       = var.tailscale_version
       # Package signing keys, checked with gpg --show-keys before each repo
-      # is trusted. Read on 2026-10-18 from pkgs.tailscale.com (ubuntu/noble)
+      # is trusted. Re-read on 2026-10-26 from pkgs.tailscale.com (ubuntu/resolute)
       # and pkg.cloudflare.com (cloudflare-public-v2.gpg).
       tailscale_apt_key_fpr  = "2596A99EAAB33821893C0A79458CA832957F5868" # gitleaks:allow (public key fingerprint)
       cloudflare_apt_key_fpr = "CC94B39C77AE7342A68B89628A682D308D4E5E73" # gitleaks:allow (public key fingerprint)

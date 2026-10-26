@@ -32,10 +32,12 @@ resource "tailscale_tailnet_settings" "tailnet" {
   # The admin console cannot edit the policy file. Merge is the only way in.
   acls_externally_managed_on = true
   acls_external_link         = "https://github.com/arcforgelabs/platform/blob/main/tofu/tailscale/policy.hujson"
-  # Network flow logs (Premium): who reached what, on which port. No packet
-  # contents. Log streaming to the write-once R2 bucket is a separate stack
+  # Network flow logs (Premium) are NOT managed here (platform#194, 26 Oct
+  # 2026). The API refuses `networkFlowLoggingOn` for the OAuth client
+  # ("calling actor does not have enough permissions"), like `httpsEnabled`
+  # below. So an Owner turns them on in the admin console: Logs, Network flow
+  # logs. Log streaming to the write-once R2 bucket is a separate stack
   # (platform#194, step 4).
-  network_flow_logging_on                     = true
   devices_auto_updates_on                     = true
   devices_key_duration_days                   = 180
   users_approval_on                           = true

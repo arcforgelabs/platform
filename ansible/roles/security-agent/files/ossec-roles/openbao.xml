@@ -1,0 +1,15 @@
+<!--
+  bao-1: OpenBao audit log and configuration. Not the Raft data. The key for
+  this agent is a hand-placed file: bao-1 never reads its own monitoring keys
+  from OpenBao.
+-->
+<ossec_config>
+  <syscheck>
+    <directories realtime="yes" report_changes="no">/etc/openbao</directories>
+  </syscheck>
+  <localfile>
+    <log_format>json</log_format>
+    <location>/var/log/openbao/audit.log</location>
+    <label key="@source">openbao-audit</label>
+  </localfile>
+</ossec_config>

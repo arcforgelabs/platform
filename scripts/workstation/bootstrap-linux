@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Bootstrap a Linux workstation once, so the forge server can manage it with
+# Ansible (platform#173, docs/workstations.md). Samuel runs it on the device,
+# as root, after the device has joined the tailnet:
+#
+#   sudo scripts/workstation/bootstrap-linux
+#
+# It makes the `platform-deploy` user, which logs in only with the forge
+# server's workstation key, only from tailnet addresses, and may use sudo
+# without a password. It changes nothing else. Undo:
+#   userdel -r platform-deploy && rm /etc/sudoers.d/platform-deploy
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+pub="$here/../../ansible/roles/workstation/files/workstation-deploy.pub"
+user=platform-deploy
+
+[ "$(id -u)" -eq 0 ] || { echo "bootstrap-linux: run as root (sudo)." >&2; exit 1; }
+[ -s "$pub" ] || { echo "bootstrap-linux: $pub is missing; the forge server's key comes first." >&2; exit 1; }
+grep -q '^ssh-ed25519 ' "$pub" || { echo "bootstrap-linux: $pub is not an ed25519 public key." >&2; exit 1; }
+systemctl is-active --quiet ssh || systemctl is-active --quiet sshd ||
+	{ echo "bootstrap-linux: no SSH server runs here; install openssh-server first." >&2; exit 1; }
+
+id "$user" >/dev/null 2>&1 || useradd --system --create-home --shell /bin/bash "$user"
+passwd -l "$user" >/dev/null
+
+home=$(getent passwd "$user" | cut -d: -f6)
+install -d -m 0700 -o "$user" -g "$user" "$home/.ssh"
+printf 'from="100.64.0.0/10,fd7a:115c:a1e0::/48",no-agent-forwarding,no-port-forwarding,no-X11-forwarding %s\n' \
+	"$(cat "$pub")" > "$home/.ssh/authorized_keys"
+chown "$user:$user" "$home/.ssh/authorized_keys"
+chmod 0600 "$home/.ssh/authorized_keys"
+
+tmp=$(mktemp)
+echo "$user ALL=(root) NOPASSWD: ALL" > "$tmp"
+visudo -cf "$tmp" >/dev/null
+install -m 0440 -o root -g root "$tmp" /etc/sudoers.d/platform-deploy
+rm -f "$tmp"
+
+echo "bootstrap-linux: $user is ready on $(hostname)."

@@ -9,9 +9,10 @@ pull request is applied by the gateway runner, with no hand step.
 |---|---|
 | `tailscale_acl.policy` | The whole policy file, [`policy.hujson`](policy.hujson) |
 | `tailscale_dns_configuration.tailnet` | MagicDNS, nameservers, search domains, split DNS |
-| `tailscale_tailnet_settings.tailnet` | Device and user approval, key expiry, auto-updates, external tailnets, console lock on the policy file, network flow logs |
+| `tailscale_tailnet_settings.tailnet` | Device and user approval, key expiry, auto-updates, external tailnets, console lock on the policy file. Network flow logs and HTTPS are set by an Owner in the admin console (the API refuses both) |
+| `tailscale_device_tags.workstation` | Tags on the operator workstations in [`devices.yaml`](devices.yaml) ([docs/workstations.md](../../docs/workstations.md)). Off while `manage_tags: false`: the apply client needs `devices:core` first |
 
-Devices, tags on devices, routes and auth keys are not managed here. Do not
+Other devices' tags, routes and auth keys are not managed here. Do not
 edit the policy, DNS or these settings in the admin console: the next apply
 overwrites a console edit.
 

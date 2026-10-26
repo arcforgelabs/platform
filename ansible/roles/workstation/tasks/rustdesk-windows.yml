@@ -1,0 +1,11 @@
+---
+# ansible-core only: no Windows collection. The script runs in the deploy
+# user's elevated SSH session, which `rustdesk.exe --option` needs.
+- name: Apply the RustDesk options
+  ansible.builtin.script:
+    cmd: >-
+      rustdesk-options.ps1 {{ '-Check' if ansible_check_mode else '' }}
+      -Options '{{ workstation_rustdesk_options | map('join', '=') | join(';') }}'
+  register: workstation_rustdesk
+  changed_when: "'CHANGED ' in workstation_rustdesk.stdout"
+  check_mode: false
