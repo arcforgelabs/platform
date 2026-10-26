@@ -50,8 +50,8 @@ variable "hostname" {
 
 variable "serve_hostname" {
   type        = bool
-  description = "Attach the Worker to the docs address. Keep false until the old Help Centre's A record for docs.arcforge.au is deleted (infrastructure#442): the custom domain cannot share the name with it."
-  default     = false
+  description = "Attach the Worker to the docs address. The custom domain cannot share the name with another record; the old Help Centre's A record is gone (infrastructure#442). False takes the address off the Worker."
+  default     = true
 }
 
 variable "docs_repository" {
