@@ -10,7 +10,7 @@ packages:
   - jq
   - nftables
   - podman
-  - postgresql-16
+  - postgresql-18
 users:
   - name: root
     ssh_authorized_keys:
@@ -166,7 +166,7 @@ write_files:
 
       want=${tailscale_apt_key_fpr}
       key=/run/tailscale-archive-keyring.gpg
-      curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg -o "$key"
+      curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/resolute.noarmor.gpg -o "$key"
       GNUPGHOME="$(mktemp -d)"
       export GNUPGHOME
       pubs="$(gpg --show-keys --with-colons "$key" | grep -c '^pub:')"
@@ -178,7 +178,7 @@ write_files:
         exit 1
       fi
       install -D -m 0644 "$key" /usr/share/keyrings/tailscale-archive-keyring.gpg
-      echo 'deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/ubuntu noble main' \
+      echo 'deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/ubuntu resolute main' \
         >/etc/apt/sources.list.d/tailscale.list
       apt-get update
       apt-get install -y "tailscale=${tailscale_version}"

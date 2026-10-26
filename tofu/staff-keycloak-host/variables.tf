@@ -40,8 +40,8 @@ variable "plan" {
 
 variable "os_id" {
   type        = number
-  description = "Ubuntu 24.04 LTS x64 (Vultr /v2/os, read 26 Oct 2026)."
-  default     = 2284
+  description = "Ubuntu 26.04 LTS x64 (Vultr /v2/os, read 26 Oct 2026). Latest LTS, per the latest-Ubuntu rule."
+  default     = 2760
 }
 
 variable "tailscale_version" {

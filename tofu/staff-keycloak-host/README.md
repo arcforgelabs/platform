@@ -14,7 +14,7 @@ internet ──X──> Vultr firewall group (no rule) ──X──> nftables (
 
 | Resource | What it is |
 |---|---|
-| `vultr_instance.keycloak` | Ubuntu 24.04, no IPv6, Vultr daily backups, `prevent_destroy` |
+| `vultr_instance.keycloak` | Ubuntu 26.04 LTS, no IPv6, Vultr daily backups, `prevent_destroy` |
 | `vultr_firewall_group.keycloak` | No rule, so Vultr drops all inbound traffic. Attached at create time |
 | `tailscale_tailnet_key.join` | Single use, pre-approved, `tag:staff-keycloak`, one hour |
 
@@ -32,7 +32,7 @@ internet ──X──> Vultr firewall group (no rule) ──X──> nftables (
    That name is the WebAuthn relying party ID: every YubiKey is bound to it.
 4. `tailscale cert` for that name (needs `https_enabled` in tofu/tailscale).
    A daily timer renews it; Keycloak reloads it every hour.
-5. PostgreSQL 16 on 127.0.0.1. Boot secrets made on the host, in
+5. PostgreSQL 18 on 127.0.0.1. Boot secrets made on the host, in
    `/etc/staff-keycloak/keycloak.env` (root 0600): the database password and
    the bootstrap admin client `platform-tofu`. Keycloak starts without
    OpenBao.
