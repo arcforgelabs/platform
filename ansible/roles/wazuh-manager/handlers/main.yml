@@ -1,0 +1,10 @@
+---
+- name: Check and restart wazuh-manager
+  ansible.builtin.command: "{{ wazuh_manager_ossec }}/bin/wazuh-analysisd -t"
+  changed_when: true
+  notify: Restart wazuh-manager
+
+- name: Restart wazuh-manager
+  ansible.builtin.systemd_service:
+    name: wazuh-manager
+    state: restarted

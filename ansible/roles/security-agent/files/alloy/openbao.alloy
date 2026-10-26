@@ -1,0 +1,34 @@
+// bao-1 only: the OpenBao audit log (the OpenBao handover asks for this).
+// Request and response values are HMACs in this log, never plain secrets.
+local.file_match "openbao_audit" {
+	path_targets = [{
+		__path__ = "/var/log/openbao/audit.log",
+		source   = "openbao-audit",
+	}]
+}
+
+loki.source.file "openbao_audit" {
+	targets    = local.file_match.openbao_audit.targets
+	forward_to = [loki.process.common.receiver]
+}
+
+// OpenBao's own health numbers (refinement 3): sealed state, audit write
+// failures, leadership, leases. Needs the openbao role's telemetry stanza
+// and unauthenticated metrics on the listener. It reads over loopback, so
+// it needs no tailnet grant and works when Tailscale is down; TLS checks the
+// box's own certificate by its tailnet name.
+prometheus.scrape "openbao" {
+	targets = [{
+		__address__ = "127.0.0.1:8200",
+		job         = "openbao",
+	}]
+	scheme = "https"
+
+	tls_config {
+		server_name = sys.env("ARCFORGE_HOST") + ".tail652898.ts.net"
+	}
+	metrics_path    = "/v1/sys/metrics"
+	params          = {format = ["prometheus"]}
+	scrape_interval = "30s"
+	forward_to      = [prometheus.relabel.common.receiver]
+}

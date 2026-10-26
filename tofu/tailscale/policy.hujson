@@ -37,6 +37,16 @@
     // reach its web port, and only the gateway reaches SSH (Ansible-style
     // admin and the OpenTofu realm apply). It reaches nothing.
     "tag:staff-keycloak": ["autogroup:owner"],
+    // wazuh-1, the Wazuh manager on its own Vultr box (tofu/wazuh-host,
+    // platform#185). Agents send events to 1514; operators' browsers reach
+    // the dashboard on 443; only the gateway reaches SSH. It reaches
+    // nothing. 1515 (enrolment), 9200 (indexer) and 55000 (API) stay local.
+    "tag:wazuh": ["autogroup:owner"],
+    // The OpenBao box (platform#193, PR #198) and the customer Keycloak box
+    // (PR #171). Their own grants come with those pull requests; here they
+    // only send Wazuh agent events (monitoring first, from first boot).
+    "tag:openbao": ["autogroup:owner"],
+    "tag:keycloak": ["autogroup:owner"],
   },
 
   "grants": [
@@ -174,6 +184,26 @@
       "src": ["tag:gateway"],
       "dst": ["tag:staff-keycloak"],
       "ip": ["tcp:22", "tcp:8443"],
+    },
+    {
+      // Wazuh agent events to wazuh-1. Customer hosts (tag:customer) join
+      // only after Samuel's separate yes (platform#185 step 10).
+      "src": ["tag:gateway", "tag:server", "tag:staff-keycloak", "tag:openbao", "tag:keycloak"],
+      "dst": ["tag:wazuh"],
+      "ip": ["tcp:1514"],
+    },
+    {
+      // The Wazuh dashboard, from operators' browsers.
+      "src": ["group:operators", "tag:operator-workstation"],
+      "dst": ["tag:wazuh"],
+      "ip": ["tcp:443"],
+    },
+    {
+      // prod-forge-gateway: smctl pushes rules and config, and moves agent
+      // keys, over normal SSH (not Tailscale SSH).
+      "src": ["tag:gateway"],
+      "dst": ["tag:wazuh"],
+      "ip": ["tcp:22"],
     },
   ],
 
@@ -354,7 +384,8 @@
       "deny": ["tag:staff-keycloak:9000", "tag:staff-keycloak:5432"],
     },
     {
-      // Nothing else reaches the staff Keycloak, and it reaches nothing.
+      // Nothing else reaches the staff Keycloak. It reaches only wazuh-1's
+      // agent port (its Wazuh agent).
       "src": "tag:staff-keycloak",
       "deny": ["tag:gateway:2222", "tag:gateway:8443", "tag:customer:2222", "tag:workstation:22", "tag:database:5432", "tag:monitoring:22"],
     },
@@ -369,6 +400,45 @@
     {
       "src": "tag:workstation",
       "deny": ["tag:staff-keycloak:8443", "tag:staff-keycloak:22"],
+    },
+    {
+      "src": "group:operators",
+      "accept": ["tag:wazuh:443"],
+      "deny": ["tag:wazuh:22", "tag:wazuh:1515", "tag:wazuh:9200", "tag:wazuh:55000"],
+    },
+    {
+      "src": "tag:gateway",
+      "accept": ["tag:wazuh:22", "tag:wazuh:1514"],
+      "deny": ["tag:wazuh:443", "tag:wazuh:1515", "tag:wazuh:9200", "tag:wazuh:55000"],
+    },
+    {
+      "src": "tag:staff-keycloak",
+      "accept": ["tag:wazuh:1514"],
+      "deny": ["tag:wazuh:22", "tag:wazuh:443", "tag:wazuh:1515"],
+    },
+    {
+      "src": "tag:server",
+      "accept": ["tag:wazuh:1514"],
+      "deny": ["tag:wazuh:22", "tag:wazuh:443", "tag:wazuh:1515", "tag:wazuh:9200", "tag:wazuh:55000"],
+    },
+    {
+      "src": "tag:openbao",
+      "accept": ["tag:wazuh:1514"],
+      "deny": ["tag:wazuh:22", "tag:wazuh:443", "tag:wazuh:1515", "tag:wazuh:9200", "tag:wazuh:55000"],
+    },
+    {
+      "src": "tag:keycloak",
+      "accept": ["tag:wazuh:1514"],
+      "deny": ["tag:wazuh:22", "tag:wazuh:443", "tag:wazuh:1515", "tag:wazuh:9200", "tag:wazuh:55000"],
+    },
+    {
+      // wazuh-1 reaches nothing; customer hosts do not reach it yet.
+      "src": "tag:wazuh",
+      "deny": ["tag:gateway:2222", "tag:gateway:8443", "tag:customer:2222", "tag:staff-keycloak:22", "tag:staff-keycloak:8443", "tag:workstation:22", "tag:database:5432", "tag:server:2222", "tag:openbao:8200", "tag:keycloak:443", "tag:keycloak:2222"],
+    },
+    {
+      "src": "tag:customer",
+      "deny": ["tag:wazuh:1514", "tag:wazuh:443", "tag:wazuh:22"],
     },
     {
       // Customer hosts reach nothing on the tailnet, including each other.
