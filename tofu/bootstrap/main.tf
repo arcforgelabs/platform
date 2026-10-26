@@ -7,7 +7,7 @@ variable "account_id" {
 variable "state_stacks" {
   type        = set(string)
   description = "Each stack that keeps its state in R2. Each gets its own bucket, so its plan token can read its own state and nothing else."
-  default     = ["bootstrap", "customers", "docs-site", "github", "prod-arc-node", "staff-keycloak", "staff-keycloak-host", "tailscale", "xforge-b2", "xforge-p4-backup"]
+  default     = ["bootstrap", "customers", "docs-site", "edge-logs", "edge-rules", "github", "prod-arc-node", "staff-keycloak", "staff-keycloak-host", "tailscale", "xforge-b2", "xforge-p4-backup", "zone-security"]
 }
 
 variable "state_passphrase" {
@@ -62,6 +62,32 @@ resource "cloudflare_r2_bucket" "docs_site" {
   name          = "arcforge-docs"
   location      = "oc"
   storage_class = "Standard"
+}
+
+# Cloudflare edge logs for Wazuh (tofu/edge-logs, platform#191). Made here
+# for the same reason as arcforge-docs: the bucket and its lifecycle rule
+# need an account-wide R2 right. Short-lived evidence: Wazuh copies what it
+# keeps, so R2 deletes each object after 30 days. No lock, no
+# prevent_destroy.
+resource "cloudflare_r2_bucket" "edge_logs" {
+  account_id    = var.account_id
+  name          = "arcforge-edge-logs"
+  location      = "oc"
+  storage_class = "Standard"
+}
+
+resource "cloudflare_r2_bucket_lifecycle" "edge_logs" {
+  account_id  = var.account_id
+  bucket_name = cloudflare_r2_bucket.edge_logs.name
+
+  rules = [{
+    id         = "delete-after-30-days"
+    enabled    = true
+    conditions = { prefix = "" }
+    delete_objects_transition = {
+      condition = { type = "Age", max_age = 30 * 24 * 60 * 60 }
+    }
+  }]
 }
 
 # One record for each plan, apply, reconcile and bypass, keyed by commit.

@@ -1,52 +1,57 @@
 # edge-logs
 
-Cloudflare edge logs for Wazuh (platform#191, #185). Cloudflare Logpush
-writes three datasets into one R2 bucket; `wazuh-1` reads it with rclone and
-its own read-only token. Grafana Cloud does not read the bucket. Not applied
-yet.
+Cloudflare edge logs for Wazuh (platform#191, #185, #203). Cloudflare
+Logpush writes four datasets into the R2 bucket `arcforge-edge-logs`;
+`wazuh-1` reads it with rclone and its own read-only key. Grafana Cloud does
+not read the bucket. Not applied yet.
 
-| Resource | What |
-|---|---|
-| `cloudflare_r2_bucket.logs` | `arcforge-edge-logs`, Oceania. No bucket lock. |
-| `cloudflare_r2_bucket_lifecycle.logs` | Delete every object after 30 days (`retention_days`). Wazuh keeps its own 90 days; the evidence archive keeps a year. |
-| `cloudflare_account_token.push` | Object write on this bucket only. Its S3 key pair goes into the jobs. |
-| `cloudflare_logpush_job.edge["access_requests"]` | Account job. Sign-ins through Cloudflare Access. |
-| `cloudflare_logpush_job.edge["firewall_events"]` | Account job, every zone (adds `ZoneName`). DDoS attack traffic left out. |
-| `cloudflare_logpush_job.edge["http_requests"]` | Zone job for `arcforge.au`, 8 fields only. DDoS attack traffic left out. |
-| `cloudflare_account_token.wazuh_read` | Only when `wazuh_reader_cidrs` is set: object read and list on this bucket, from those addresses only. |
+| Job | Scope | What Wazuh gets |
+|---|---|---|
+| `access_requests` | Account | Sign-ins through Cloudflare Access. |
+| `audit_logs_v2` | Account | Every change in the account: DNS records, zone settings, tokens, members, with who, from where and which token. Wazuh alerts on DNS and zone changes (#203). |
+| `firewall_events` | Account, every zone (adds `ZoneName`) | What the edge rules and Cloudflare blocked. DDoS attack traffic left out. |
+| `http_requests` | Zone `arcforge.au`, 8 fields only | The requests, for context. DDoS attack traffic left out. |
 
 Objects land at `<dataset>/<YYYYMMDD>/…log.gz`: gzip NDJSON, RFC 3339 times.
 The field list per dataset is in `main.tf` (`local.datasets`). Add a field
 there only when Wazuh reads it.
 
+`tofu/bootstrap` makes the bucket and its 30-day delete rule, because a
+bucket needs an account-wide R2 right that no key on the gateway may hold.
+No bucket lock: Wazuh keeps its own 90 days and the evidence archive a year.
+
+## Keys
+
+Made with `scripts/cloudflare/mint-token` on the forge server, never by this
+stack (a token made by a token cannot make tokens):
+
+- `arcforge-edge-logs-push`: `--perm 'Workers R2 Storage Bucket Item Write'
+  --bucket arcforge-edge-logs --any-ip --fields s3 --s3-names
+  TF_VAR_push_access_key_id,TF_VAR_push_secret_access_key` into this stack's
+  plan and apply env files. Cloudflare's Logpush servers have no fixed
+  address, so this one has no IP condition; it can only write log objects to
+  this bucket.
+- `arcforge-edge-logs-wazuh-read`: `--perm 'Workers R2 Storage Bucket Item
+  Read' --bucket arcforge-edge-logs --allow-ip <wazuh-1 address>/32 --fields
+  s3` into wazuh-1's SOPS file beside the archive key.
+- The stack token: Logs Edit and Zero Trust: PII Read on the account
+  (Cloudflare needs both for the Access dataset), Logs Edit and Zone Read on
+  `arcforge.au`, `--allow-ip` the forge server.
+
+OpenBao takes these over when that plan is approved.
+
 ## Cost
 
 Logpush is on every plan since 30 September 2026. R2 is an internal
-destination: 25 GB a month included, then US$0.03 a GB. Storage for 30 days
-of these fields is small. Set `enabled = false` to stop the push and keep
-the jobs.
-
-## Token rights
-
-The stack token, from `scripts/cloudflare/mint-token`, needs on the account:
-Logs Edit, Zero Trust: PII Read (Cloudflare needs both for the Access
-dataset), Workers R2 Storage Edit (bucket and lifecycle), and Account API
-Tokens Edit (the push and reader tokens); on zone `arcforge.au`: Logs Edit
-and Zone Read. It is a strong token: apply only from the forge server, by
-Deploy record. OpenBao takes it over when that plan is approved.
-
-## After apply
-
-The `wazuh_reader` output is sensitive. The deploy step moves it into
-wazuh-1's SOPS file beside the archive key; nobody prints it. The Wazuh
-thread writes the rclone puller and the rules.
+destination: 25 GB a month included, then US$0.03 a GB. Set
+`enabled = false` to stop every push and keep the jobs.
 
 ## Before the first apply
 
-1. Add `edge-logs` to the stack list in `tofu/bootstrap` and to
-   `PLAN_STACKS_MAIN` in `.github/workflows/plan.yml`.
-2. Get wazuh-1's public address for `wazuh_reader_cidrs`.
-3. Samuel's yes.
+1. Apply `tofu/bootstrap` (state bucket and `arcforge-edge-logs`).
+2. Mint the keys above. Add `tofu/edge-logs` to `PLAN_STACKS_MAIN` in
+   `.github/workflows/plan.yml`.
+3. Samuel's yes, by Deploy record.
 
 ## Test
 

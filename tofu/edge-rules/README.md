@@ -28,8 +28,9 @@ stays the main guard; these rules stop floods before they reach the box.
    read token. If a custom or rate-limit entry point exists already, import it
    (`tofu import cloudflare_ruleset.custom zones/<zone_id>/<ruleset_id>`) and
    copy its rules here first, or the apply fails.
-2. Add `edge-rules` to the stack list in `tofu/bootstrap` (its state bucket)
-   and to `PLAN_STACKS_MAIN` in `.github/workflows/plan.yml`.
+2. Apply `tofu/bootstrap` (it lists `edge-rules`, so it makes the state
+   bucket). Add `tofu/edge-rules` to `PLAN_STACKS_MAIN` in
+   `.github/workflows/plan.yml`.
 3. Mint the stack token with `scripts/cloudflare/mint-token`: Zone WAF Edit
    and Zone Read on `arcforge.au` only. It goes to the stack's env files on
    the gateway. OpenBao takes it over when that plan is approved.

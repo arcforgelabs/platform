@@ -23,29 +23,28 @@ variable "zone_name" {
 
 variable "bucket_name" {
   type        = string
-  description = "The R2 bucket that holds the edge logs."
+  description = "The R2 bucket that holds the edge logs. tofu/bootstrap makes it, with its 30-day delete rule."
   default     = "arcforge-edge-logs"
 }
 
-variable "retention_days" {
-  type        = number
-  description = "Days before R2 deletes a log object. Wazuh keeps its own 90 days and the evidence archive keeps a year."
-  default     = 30
+variable "push_access_key_id" {
+  type        = string
+  description = "S3 access key id of the arcforge-edge-logs-push token (its token id). platform-tofu sets it from the stack's env file; never type it."
 
   validation {
-    condition     = var.retention_days >= 7 && var.retention_days <= 90
-    error_message = "Keep edge logs between 7 and 90 days in the bucket."
+    condition     = can(regex("^[0-9a-f]{32}$", var.push_access_key_id))
+    error_message = "The push access key id is a 32-character token id."
   }
 }
 
-variable "wazuh_reader_cidrs" {
-  type        = list(string)
-  description = "Public addresses of wazuh-1, in CIDR form. When set, the stack makes a read-only token for the bucket that works only from these addresses. Not secret."
-  default     = []
+variable "push_secret_access_key" {
+  type        = string
+  sensitive   = true
+  description = "S3 secret access key of the arcforge-edge-logs-push token (the SHA-256 of its value). platform-tofu sets it from the stack's env file; never type it."
 
   validation {
-    condition     = alltrue([for c in var.wazuh_reader_cidrs : can(cidrhost(c, 0))])
-    error_message = "Give each address in CIDR form, for example 203.0.113.10/32."
+    condition     = can(regex("^[0-9a-f]{64}$", var.push_secret_access_key))
+    error_message = "The push secret access key is a 64-character SHA-256."
   }
 }
 
