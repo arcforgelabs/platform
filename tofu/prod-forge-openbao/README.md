@@ -52,8 +52,8 @@ environment. Every live apply gets a deploy record (docs/tracking.md).
 Agents run every command on the gateway. Samuel merges two pull requests
 and touches a YubiKey once. He never sees or types a secret.
 
-Before: all four files in [`secrets/age-recipients/`](../../secrets/age-recipients/README.md)
-exist (three from `scripts/yubikey-setup.sh`, the paper key from Security 11),
+Before: the three YubiKey files in [`secrets/age-recipients/`](../../secrets/age-recipients/README.md)
+exist (from `scripts/yubikey-setup.sh`; there is no paper key),
 and `.sops.yaml` holds the same recipients in place of its placeholders.
 
 | # | Who | What |
@@ -69,7 +69,7 @@ and `.sops.yaml` holds the same recipients in place of its placeholders.
 
 If `init.sh` stops, it says which state OpenBao is in. After the kit file is
 written and before the root token is revoked, the root token is only in the
-kit file: a YubiKey or paper-key holder must finish, or OpenBao is wiped
+kit file: a YubiKey holder must finish, or OpenBao is wiped
 (nothing is stored yet) and step 5 runs again. An agent cannot finish alone.
 
 Before a change to the policies, run `scripts/openbao/test-local.sh` on any

@@ -47,11 +47,12 @@ need_gateway_key() {
   say "platform recipient (public): $(age-keygen -y "$key")"
 }
 
-# The four people recipients: three YubiKeys and the paper key, one public
-# age recipient per file in secrets/age-recipients/ (see its README.md).
-RECIPIENT_FILES=(yubikey-keychain yubikey-safe yubikey-offsite paper)
+# The three people recipients: YubiKeys only, one public age recipient per
+# file in secrets/age-recipients/ (see its README.md). No paper or software
+# key may open the recovery kit (Samuel, 26 Oct 2026, platform#193).
+RECIPIENT_FILES=(yubikey-keychain yubikey-safe yubikey-offsite)
 
-# Print the four recipients, comma-separated. Stop if a file is missing or
+# Print the three recipients, comma-separated. Stop if a file is missing or
 # does not hold exactly one recipient line.
 kit_recipients() {
   local name file line out=()
@@ -60,7 +61,7 @@ kit_recipients() {
     [ -f "$file" ] || die "missing recipient $file"
     line="$(grep -Ev '^[[:space:]]*(#|$)' "$file" || true)"
     [ "$(printf '%s\n' "$line" | grep -c .)" = 1 ] || die "$file must hold one recipient line"
-    [[ "$line" =~ ^age1[0-9a-z]+$ ]] || die "$file does not hold an age recipient"
+    [[ "$line" =~ ^age1yubikey1[0-9a-z]+$ ]] || die "$file does not hold a YubiKey age recipient"
     out+=("$line")
   done
   local IFS=,

@@ -197,7 +197,7 @@ cmd_key() {
   4. Enrol arc-$name-yk.pub on hosts as infrastructure docs/security/ssh-keys.md says.
   5. Sign-in enrolment (Google, GitHub, Bitwarden, Cloudflare, Linode, Stripe)
      happens from the live USB in Security 11 (platform#12), not here.
-  6. The paper age key (the fourth recipient) is also made in Security 11.
+  6. There is no paper key: the three YubiKeys are the only people keys.
 EOF
 }
 
