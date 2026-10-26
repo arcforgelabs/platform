@@ -28,6 +28,11 @@ person -> Zitadel: passkey, or password + second factor (forced)
 The portal address is console.arcforge.au (Samuel, 26 Oct 2026). It is a
 new customer console, not the old Arc Forge Console destroyed on 25 Oct.
 
+When a customer organisation adds a Microsoft (Entra ID) login: leave
+"Email verified" off and turn off automatic linking by email, so a stranger's
+Entra tenant cannot claim one of our accounts by its email (nOAuth;
+platform#175).
+
 Do not depend on SCIM: Zitadel's SCIM is inbound only and in preview, and
 it cannot push to Cloudflare Access. Access reads the `groups` claim at each
 sign-in instead (platform#175).
@@ -56,7 +61,8 @@ The state holds both apps' client secrets, so the stack is `main` in
 First apply, by Deploy record, from the gateway:
 
 1. Apply `tofu/bootstrap` for the `zitadel` state bucket (`state_stacks`).
-2. Confirm the instance's data region is Australia (Zitadel Cloud sets
+2. Confirm the instance's data region is Australia in the Zitadel Customer
+   Portal (Zitadel's help says a region choice may need Pro; Zitadel Cloud sets
    the region when the instance is made, and it cannot change later;
    platform#175). If the test instance is elsewhere, make a new instance in
    Australia and use that one.
