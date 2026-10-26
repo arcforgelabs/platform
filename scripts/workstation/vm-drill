@@ -46,7 +46,7 @@ VARS_NO_KEYS = "/usr/share/OVMF/OVMF_VARS_4M.fd"
 VARS_MS = "/usr/share/OVMF/OVMF_VARS_4M.ms.fd"
 SSH_PORT = "2222"
 
-times, checks = {}, {}
+times, checks, pcr7 = {}, {}, {}
 
 
 def log(msg):
@@ -219,6 +219,10 @@ def first_boot(work, vars_file):
     return vm
 
 
+def root_luks(work):
+    return ssh(work, "lsblk -rpno NAME,FSTYPE | awk '$2 == \"crypto_LUKS\" {print $1}'").stdout.split()[0]
+
+
 @timed("3 disk keys")
 def disk_keys(work, vm):
     src = subprocess.run(["git", "-C", str(ROOT), "archive", "HEAD"], capture_output=True, check=True).stdout
@@ -227,7 +231,7 @@ def disk_keys(work, vm):
                     "rm -rf platform && mkdir platform && tar -x -C platform"], input=src, check=True)
     sb = ssh(work, "mokutil --sb-state", check_rc=False).stdout.strip()
     check("Secure Boot on", sb == "SecureBoot enabled", sb)
-    dev = ssh(work, "lsblk -rpno NAME,FSTYPE | awk '$2 == \"crypto_LUKS\" {print $1}'").stdout.split()[0]
+    dev = root_luks(work)
     e = "platform/scripts/workstation/enrol-disk-keys"
     r = ssh(work, f"sudo env PASSWORD='{DISK_PASS}' NEWPIN='{PIN}' {e} enrol {dev} --only tpm2", check_rc=False)
     print(r.stdout[-3000:], r.stderr[-3000:])
@@ -237,20 +241,46 @@ def disk_keys(work, vm):
     check("boot: crypttab and initramfs rebuilt", r.returncode == 0)
     r = ssh(work, f"sudo env PASSWORD='{DISK_PASS}' {e} finish {dev}", check_rc=False)
     check("finish refuses with no YubiKeys", r.returncode != 0, r.stderr.strip())
+    pcr7["at enrolment"] = read_pcr7(work)
     ssh(work, "sudo systemctl poweroff", check_rc=False, timeout=60)
     vm.wait_off(timeout=300)
     return dev
 
 
-@timed("4 chip boot")
-def chip_boot(work, vars_file):
-    vm = Vm(work, vars_file, name="chip-boot")
+SWITCH_ROOT = [r"Switching root", r"initrd-switch-root"]
+
+
+def chip_boot(work, vars_file, name="chip-boot"):
+    """Unlock with the PIN. Returns (vm, True if the PIN alone opened the disk)."""
+    vm = Vm(work, vars_file, name=name)
+    pins, opened = 0, False
     i = vm.expect(UNLOCK, timeout=900)
-    check("second boot asks for the PIN, not the passphrase", i >= 2, vm.child.after)
-    vm.send(PIN if i >= 2 else DISK_PASS)
+    while True:
+        if i < 2:  # the chip refused: the install passphrase opens it
+            vm.send(DISK_PASS)
+            break
+        if pins == 3:
+            raise SystemExit("vm-drill: the PIN was asked for 4 times")
+        pins += 1
+        vm.send(PIN)
+        try:
+            i = vm.expect(UNLOCK + SWITCH_ROOT, timeout=180)
+        except pexpect.TIMEOUT:
+            break
+        if i >= len(UNLOCK):
+            opened = pins == 1
+            break
     vm.keep_reading()
     wait_ssh(work)
-    return vm
+    pcr7[name] = read_pcr7(work)
+    journal = ssh(work, "sudo journalctl -b -o cat | grep -iE 'tpm2|token|cryptsetup|pcr' | tail -n 40", check_rc=False).stdout
+    (work / f"journal-{name}.txt").write_text(journal)
+    print(journal)
+    return vm, opened
+
+
+def read_pcr7(work):
+    return ssh(work, "sudo cat /sys/class/tpm/tpm0/pcr-sha256/7", check_rc=False).stdout.strip()
 
 
 @timed("5 apply")
@@ -300,7 +330,7 @@ def summary(work, table):
               "the R2 backup restore, the security agents.", "", "```", table or "(no golden check)", "```"]
     text = "\n".join(lines) + "\n"
     (work / "drill.md").write_text(text)
-    (work / "drill.json").write_text(json.dumps({"times": times, "checks": checks}, indent=2))
+    (work / "drill.json").write_text(json.dumps({"times": times, "checks": checks, "pcr7": pcr7}, indent=2))
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
             f.write(text)
@@ -325,7 +355,18 @@ def main():
         vars_file = work / "vars.fd"
         shutil.copy(VARS_MS, vars_file)  # Secure Boot on, Microsoft keys, from the first boot of the installed disk
         disk_keys(work, first_boot(work, vars_file))
-        vm = chip_boot(work, vars_file)
+        vm, ok = timed("4 chip boot")(chip_boot)(work, vars_file)
+        check("second boot: the PIN alone opens the disk", ok, f"PCR 7 {pcr7}")
+        if not ok:
+            # Learn whether the change was a one-time first-boot event: enrol again, boot again.
+            e, dev = "platform/scripts/workstation/enrol-disk-keys", root_luks(work)
+            ssh(work, f"sudo env PASSWORD='{DISK_PASS}' systemd-cryptenroll --wipe-slot=tpm2 {dev} && "
+                      f"sudo env PASSWORD='{DISK_PASS}' NEWPIN='{PIN}' {e} enrol {dev} --only tpm2")
+            pcr7["at second enrolment"] = read_pcr7(work)
+            ssh(work, "sudo systemctl poweroff", check_rc=False, timeout=60)
+            vm.wait_off(timeout=300)
+            vm, ok = timed("4b chip boot again")(chip_boot)(work, vars_file, "chip-boot-again")
+            check("third boot, after enrolling again: the PIN alone opens the disk", ok, f"PCR 7 {pcr7}")
         table = prove(work, apply(work))
         vm.child.terminate(force=True)  # ufw now closes SSH outside the tailnet: stop it from here
     finally:
