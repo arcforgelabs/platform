@@ -30,7 +30,7 @@ internet ──X──> Vultr firewall group (no rule) ──X──> nftables (
    normal sshd with its deploy key, on the tailnet only.
 3. Stops if the tailnet name is not `prod-staff-keycloak.tail652898.ts.net`.
    That name is the WebAuthn relying party ID: every YubiKey is bound to it.
-4. `tailscale cert` for that name (needs `https_enabled` in tofu/tailscale).
+4. `tailscale cert` for that name (needs tailnet HTTPS, set by an Owner in the console).
    A daily timer renews it; Keycloak reloads it every hour.
 5. PostgreSQL 18 on 127.0.0.1. Boot secrets made on the host, in
    `/etc/staff-keycloak/keycloak.env` (root 0600): the database password and
