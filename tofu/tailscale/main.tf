@@ -32,10 +32,14 @@ resource "tailscale_tailnet_settings" "tailnet" {
   users_approval_on                           = true
   users_role_allowed_to_join_external_tailnet = "admin"
   posture_identity_collection_on              = false
-  # Off on the live tailnet (25 Oct 2026). A *.ts.net certificate puts the
-  # device name in public Certificate Transparency logs, and nothing needs one:
-  # Haven's Serve is raw TCP. Turn on only with a pull request that says why.
-  https_enabled = false
+  # HTTPS certificates are NOT managed here (platform#182, 26 Oct 2026). The
+  # API refuses `httpsEnabled` for the OAuth client ("calling actor does not
+  # have enough permissions"), and it still read false after an Owner turned
+  # HTTPS on in the admin console. So an Owner sets it there: DNS, HTTPS
+  # Certificates. It is on, for the staff Keycloak (WebAuthn needs a real
+  # certificate on its tailnet name). Only a device that runs `tailscale cert`
+  # gets one, and its name goes into the public Certificate Transparency
+  # logs. Today that is prod-staff-keycloak alone. Ask before another does it.
 }
 
 # Adopt the live tailnet instead of creating over it. With the state moved

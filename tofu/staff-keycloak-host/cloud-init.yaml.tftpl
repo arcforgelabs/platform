@@ -1,0 +1,221 @@
+#cloud-config
+# First boot only. Joins the tailnet as tag:staff-keycloak (no Tailscale SSH),
+# gets the tailnet TLS certificate, installs PostgreSQL and runs Keycloak in
+# Podman. Every secret is made on the host and stays in root-only files:
+# nothing secret is in this file except the one-off join key.
+hostname: ${hostname}
+preserve_hostname: false
+package_update: true
+packages:
+  - jq
+  - nftables
+  - podman
+  - postgresql-18
+users:
+  - name: root
+    ssh_authorized_keys:
+      - ${gateway_ssh_public_key}
+write_files:
+  - path: /etc/ssh/sshd_config.d/10-staff-keycloak.conf
+    permissions: "0644"
+    content: |
+      # Key only, from prod-forge-gateway over the tailnet. nftables drops
+      # port 22 on every other interface.
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin prohibit-password
+      AllowUsers root
+  - path: /etc/nftables.conf
+    permissions: "0644"
+    content: |
+      #!/usr/sbin/nft -f
+      # Inbound: loopback, replies, and on tailscale0 only SSH and Keycloak.
+      # The Vultr firewall group already drops all internet traffic; this is
+      # the second wall, and it also covers the management port 9000.
+      flush ruleset
+      table inet staff_keycloak_guard {
+        chain input {
+          type filter hook input priority 0; policy drop;
+          iif lo accept
+          ct state established,related accept
+          ct state invalid drop
+          iifname "tailscale0" tcp dport { 22, 8443 } accept
+          iifname "tailscale0" icmp type echo-request accept
+          udp dport 41641 accept comment "Tailscale direct connections"
+        }
+      }
+  - path: /run/tailscale-join.key
+    permissions: "0600"
+    content: ${authkey}
+  - path: /usr/local/sbin/staff-keycloak-cert
+    permissions: "0700"
+    content: |
+      #!/bin/bash
+      # Gets or renews the tailnet certificate for ${fqdn}. tailscale cert
+      # only asks for a new one near expiry. Keycloak re-reads the files
+      # every hour (https-certificates-reload-period).
+      set -euo pipefail
+      dir=/etc/staff-keycloak/tls
+      install -d -m 0750 -o root -g 1000 "$dir"
+      tailscale cert --cert-file "$dir/cert.pem" --key-file "$dir/key.pem" ${fqdn}
+      chown 1000:1000 "$dir/key.pem" "$dir/cert.pem"
+      chmod 0400 "$dir/key.pem"
+      chmod 0444 "$dir/cert.pem"
+  - path: /etc/systemd/system/staff-keycloak-cert.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Renew the tailnet certificate for Keycloak
+      After=tailscaled.service
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/staff-keycloak-cert
+  - path: /etc/systemd/system/staff-keycloak-cert.timer
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Renew the tailnet certificate for Keycloak daily
+      [Timer]
+      OnCalendar=daily
+      RandomizedDelaySec=1h
+      Persistent=true
+      [Install]
+      WantedBy=timers.target
+  - path: /usr/local/sbin/staff-keycloak-dump
+    permissions: "0700"
+    content: |
+      #!/bin/bash
+      # Nightly database dump, kept 14 days. The Vultr daily backup copies
+      # the disk, dump included, off the host.
+      set -euo pipefail
+      dir=/var/backups/staff-keycloak
+      install -d -m 0700 "$dir"
+      out="$dir/keycloak-$(date -u +%Y%m%dT%H%M%SZ).dump"
+      runuser -u postgres -- pg_dump --format=custom keycloak > "$out.tmp"
+      mv "$out.tmp" "$out"
+      find "$dir" -name 'keycloak-*.dump' -mtime +14 -delete
+  - path: /etc/systemd/system/staff-keycloak-dump.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Dump the Keycloak database
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/staff-keycloak-dump
+  - path: /etc/systemd/system/staff-keycloak-dump.timer
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Dump the Keycloak database before the Vultr backup
+      [Timer]
+      OnCalendar=*-*-* 16:30:00 UTC
+      Persistent=true
+      [Install]
+      WantedBy=timers.target
+  - path: /etc/staff-keycloak/truststore/yubico-fido-roots.pem
+    permissions: "0644"
+    content: |
+      ${indent(6, yubico_roots)}
+  - path: /etc/containers/systemd/keycloak.container
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Staff Keycloak (realm staff), tailnet only
+      After=postgresql.service tailscaled.service staff-keycloak-cert.service
+      Requires=postgresql.service
+      [Container]
+      Image=${keycloak_image}
+      ContainerName=keycloak
+      Network=host
+      # KC_DB_PASSWORD, the bootstrap admin client and KC_HTTP_HOST (the
+      # tailnet address, so Keycloak binds nowhere else): root-only, made at
+      # first boot. Keycloak never needs OpenBao to start.
+      EnvironmentFile=/etc/staff-keycloak/keycloak.env
+      Volume=/etc/staff-keycloak/tls:/opt/keycloak/conf/tls:ro
+      Volume=/etc/staff-keycloak/truststore:/opt/keycloak/conf/truststore:ro
+      Exec=start \
+        --db=postgres --db-url=jdbc:postgresql://127.0.0.1:5432/keycloak --db-username=keycloak \
+        --hostname=https://${fqdn}:8443 --hostname-strict=true \
+        --http-enabled=false --https-port=8443 \
+        --https-certificate-file=/opt/keycloak/conf/tls/cert.pem \
+        --https-certificate-key-file=/opt/keycloak/conf/tls/key.pem \
+        --https-certificates-reload-period=1h \
+        --truststore-paths=/opt/keycloak/conf/truststore \
+        --health-enabled=true --metrics-enabled=true \
+        --spi-events-listener-jboss-logging-success-level=info \
+        --spi-events-listener-jboss-logging-error-level=warn
+      [Service]
+      Restart=always
+      TimeoutStartSec=300
+      [Install]
+      WantedBy=multi-user.target
+  - path: /run/staff-keycloak-firstboot.sh
+    permissions: "0700"
+    content: |
+      #!/bin/bash
+      # Stops at the first error. If the apt key is not Tailscale's, nothing
+      # is installed and the host never joins the tailnet.
+      set -euo pipefail
+      # Vultr shows the first root password in its control panel and its
+      # web console accepts it. Lock it: the only way in is the gateway's
+      # SSH key over the tailnet.
+      passwd -l root
+      systemctl enable --now nftables
+      nft -f /etc/nftables.conf
+      systemctl restart ssh
+
+      want=${tailscale_apt_key_fpr}
+      key=/run/tailscale-archive-keyring.gpg
+      curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/resolute.noarmor.gpg -o "$key"
+      GNUPGHOME="$(mktemp -d)"
+      export GNUPGHOME
+      pubs="$(gpg --show-keys --with-colons "$key" | grep -c '^pub:')"
+      got="$(gpg --show-keys --with-colons "$key" | awk -F: '/^fpr:/ {print $10; exit}')"
+      rm -rf "$GNUPGHOME"
+      if [ "$pubs" != 1 ] || [ "$got" != "$want" ]; then
+        echo "tailscale apt key fingerprint mismatch: got $got ($pubs keys), want $want" >&2
+        rm -f "$key" /run/tailscale-join.key
+        exit 1
+      fi
+      install -D -m 0644 "$key" /usr/share/keyrings/tailscale-archive-keyring.gpg
+      echo 'deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/ubuntu resolute main' \
+        >/etc/apt/sources.list.d/tailscale.list
+      apt-get update
+      apt-get install -y "tailscale=${tailscale_version}"
+      apt-mark hold tailscale
+      # No --ssh: Tailscale SSH stays off (security#11).
+      tailscale up --auth-key=file:/run/tailscale-join.key --hostname=${hostname} \
+        --advertise-tags=tag:staff-keycloak
+      rm -f /run/tailscale-join.key
+
+      # The relying party ID is fixed. If the tailnet gave another name (a
+      # "-1" suffix after a rebuild), stop before any key is registered.
+      name="$(tailscale status --json | jq -r '.Self.DNSName' | sed 's/\.$//')"
+      if [ "$name" != "${fqdn}" ]; then
+        echo "tailnet name is $name, want ${fqdn}: remove the old device and rebuild" >&2
+        exit 1
+      fi
+      /usr/local/sbin/staff-keycloak-cert
+
+      # Boot secrets: made here, never leave the host except the bootstrap
+      # client secret, which prod-forge-gateway reads over SSH into its
+      # apply env file (scripts/staff-keycloak/fetch-admin-client.sh).
+      install -d -m 0700 /etc/staff-keycloak
+      umask 077
+      db_pw="$(openssl rand -hex 32)"
+      cat >/etc/staff-keycloak/keycloak.env <<ENV
+      KC_DB_PASSWORD=$db_pw
+      KC_BOOTSTRAP_ADMIN_CLIENT_ID=platform-tofu
+      KC_BOOTSTRAP_ADMIN_CLIENT_SECRET=$(openssl rand -hex 32)
+      KC_HTTP_HOST=$(tailscale ip -4)
+      ENV
+      runuser -u postgres -- psql -v ON_ERROR_STOP=1 -q \
+        -c "CREATE ROLE keycloak LOGIN PASSWORD '$db_pw'" \
+        -c "CREATE DATABASE keycloak OWNER keycloak"
+      unset db_pw
+
+      systemctl daemon-reload
+      systemctl enable --now staff-keycloak-cert.timer staff-keycloak-dump.timer
+      systemctl start keycloak.service
+runcmd:
+  - [bash, /run/staff-keycloak-firstboot.sh]
