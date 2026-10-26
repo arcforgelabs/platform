@@ -36,7 +36,7 @@ resource "linode_instance" "gateway" {
   # Linode makes a random one that is never stored; the Linode console
   # (Lish) with a password reset is the break-glass path.
   authorized_keys = [trimspace(var.gateway_ssh_public_key)]
-  #
+
   # No Linode backups: this host holds every stack's keys and the SOPS age
   # key, and a backup would copy them out of our hands. Recovery is a rebuild
   # from this stack plus the sealed recovery kit (VISION.md).
