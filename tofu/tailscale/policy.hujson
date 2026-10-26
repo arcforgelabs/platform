@@ -64,6 +64,14 @@
       "ip": ["tcp:22"],
     },
     {
+      // The forge server applies workstation settings with Ansible over SSH
+      // (platform#173, Samuel 26 Oct 2026). Port 22 only; it reaches no other
+      // port on these devices.
+      "src": ["tag:gateway"],
+      "dst": ["tag:operator-admin-target"],
+      "ip": ["tcp:22"],
+    },
+    {
       "src": ["group:operators", "tag:workstation", "tag:operator-workstation"],
       "dst": ["tag:monitoring"],
       "ip": ["tcp:22", "tcp:3000", "tcp:9090", "tcp:9093", "icmp:*"],
@@ -353,6 +361,11 @@
       "deny": ["tag:remote-desktop:21118"],
     },
     {
+      "src": "tag:gateway",
+      "accept": ["tag:operator-admin-target:22"],
+      "deny": ["tag:operator-admin-target:3389", "tag:operator-admin-target:9100", "tag:operator-admin-target:21118"],
+    },
+    {
       "src": "tag:customer",
       "deny": ["tag:remote-desktop:21118"],
     },
@@ -442,6 +455,7 @@
         "tag:database:5432",
         "tag:workstation:22",
         "tag:server:2222",
+        "tag:operator-admin-target:22",
       ],
     },
   ],

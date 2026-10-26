@@ -1,0 +1,65 @@
+name: Workstation test
+
+# Offline checks of the workstation code (platform#173) on a GitHub-hosted
+# runner: the device list agrees with the inventory and the policy, the
+# scripts parse, and the RustDesk options script works against a stub.
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - tofu/tailscale/devices.*
+      - tofu/tailscale/policy.hujson
+      - tofu/tailscale/test-devices.py
+      - ansible/inventory/hosts.yml
+      - ansible/playbooks/workstation.yml
+      - ansible/roles/workstation/**
+      - scripts/workstation/bootstrap-*
+      - .github/workflows/workstation-test.yml
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Full commit SHA. This org rejects a floating tag such as @v4.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Device list, inventory and policy agree
+        run: python3 -I tofu/tailscale/test-devices.py
+
+      - name: Scripts parse
+        run: |
+          bash -n scripts/workstation/bootstrap-linux
+          bash -n ansible/roles/workstation/files/rustdesk-options.sh
+          shellcheck scripts/workstation/bootstrap-linux ansible/roles/workstation/files/rustdesk-options.sh
+          pwsh -NoProfile -Command '
+            foreach ($f in "scripts/workstation/bootstrap-windows.ps1", "ansible/roles/workstation/files/rustdesk-options.ps1") {
+              $e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($f, [ref]$null, [ref]$e)
+              if ($e) { $e; exit 1 }
+            }'
+
+      - name: RustDesk options script against a stub
+        run: |
+          stub="$RUNNER_TEMP/stub"; mkdir -p "$stub"
+          cat > "$stub/rustdesk" <<'STUB'
+          #!/usr/bin/env bash
+          f="$(dirname "$0")/opts"; touch "$f"
+          if [ $# -eq 2 ]; then grep "^$2=" "$f" | cut -d= -f2-; fi
+          if [ $# -eq 3 ]; then grep -v "^$2=" "$f" > "$f.n" || true; echo "$2=$3" >> "$f.n"; mv "$f.n" "$f"; fi
+          STUB
+          printf '#!/bin/sh\necho "$@" >> "%s/restarts"\n' "$stub" > "$stub/systemctl"
+          chmod +x "$stub/rustdesk" "$stub/systemctl"
+          s=ansible/roles/workstation/files/rustdesk-options.sh
+          run() { sudo env PATH="$stub:$PATH" bash "$s" "$@"; }
+          run --check a=1 b=2 | grep -qx 'CHANGED a'
+          [ ! -s "$stub/opts" ]
+          [ "$(run --apply a=1 b=2 | wc -l)" -eq 2 ]
+          [ "$(wc -l < "$stub/restarts")" -eq 1 ]
+          [ -z "$(run --apply a=1 b=2)" ]
+          [ "$(wc -l < "$stub/restarts")" -eq 1 ]

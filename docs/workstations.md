@@ -1,0 +1,37 @@
+# Workstations as code
+
+Decided by Samuel, 26 Oct 2026 (platform#173): adding a workstation is a pull request. On the merge, the forge server sets the device's Tailscale tags with OpenTofu. Then it applies the device's settings with Ansible over SSH.
+
+## Parts
+
+| Part | Owner | Runs |
+|---|---|---|
+| Device list: name, OS, tags, jobs | [`tofu/tailscale/devices.yaml`](../tofu/tailscale/devices.yaml) | |
+| Tags on each device | [`tofu/tailscale/devices.tf`](../tofu/tailscale/devices.tf) | On merge, from the forge server runner, with the other tailnet changes |
+| SSH from the forge server, `tcp:22` only | `tag:gateway` to `tag:operator-admin-target` grant in [`policy.hujson`](../tofu/tailscale/policy.hujson) | On merge |
+| Settings on each device | [`ansible/roles/workstation`](../ansible/roles/workstation), [`playbooks/workstation.yml`](../ansible/playbooks/workstation.yml), group `workstations` in the inventory | As root on the forge server, from a copy of a merged commit, like the other playbooks |
+| Login on each device | `platform-deploy`: key only, from tailnet addresses only. Sudo on Linux, an administrator on Windows | Made once by the bootstrap |
+| Checks | [`test-devices.py`](../tofu/tailscale/test-devices.py) and `.github/workflows/workstation-test.yml` | Each pull request |
+
+Jobs today: `remote-desktop`, the RustDesk baseline of [remote-desktop.md](remote-desktop.md).
+
+The risk that Samuel accepted: if the forge server is broken into, the workstations are too. In return, no agent holds Samuel's sudo password.
+
+## Add a device
+
+1. **Samuel, on the device:** install Tailscale and sign in once (`tailscale up --hostname=<name>`).
+2. **Pull request:** add the device to `devices.yaml` with `joined: true`, and add it under its OS in `ansible/inventory/hosts.yml`. On merge, the device gets its tags.
+3. **Samuel, on the device, once:** run the bootstrap from a checkout of `main`. On Linux, `sudo scripts/workstation/bootstrap-linux`. On Windows, `scripts\workstation\bootstrap-windows.ps1` in an Administrator PowerShell.
+4. **Agent, on the forge server:** run `playbooks/workstation.yml --check --diff --limit <name>`, then without `--check`.
+5. **Samuel:** turn on RustDesk two-factor (remote-desktop.md, Sign-in).
+
+## One-time setup (not done yet)
+
+- **Apply key:** the apply OAuth client needs `devices:core` (write) as well. Samuel makes the new client in the Tailscale console. Then `scripts/tailscale/place-oauth-client apply` puts it on the forge server, and a pull request sets `manage_tags: true`. Not checked: whether a client with no tag may set tags whose owner is `autogroup:owner`.
+- **Deploy key:** an agent makes `/root/.ssh/workstation-deploy` (ed25519) on the forge server. A pull request adds its public half as `ansible/roles/workstation/files/workstation-deploy.pub`. Both bootstraps refuse to run without it.
+
+## Not tested yet
+
+- The playbook against a real device. The Linux script passed against a stub of `rustdesk`. The Windows script is checked only for syntax.
+- Ansible's `script` module over SSH to Windows, with ansible-core 2.16 and no Windows collection.
+- Whether `rustdesk --option <key>` prints the value on RustDesk 1.4.4. The role depends on this. If it fails, the role reports every key as changed each time.
