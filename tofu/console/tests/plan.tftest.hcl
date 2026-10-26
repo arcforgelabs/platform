@@ -74,8 +74,8 @@ run "worker_from_the_bundle" {
   }
 
   assert {
-    condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name]) == toset(["CLAWS", "ACCESS_TEAM_DOMAIN", "ACCESS_AUD"])
-    error_message = "The Worker gets the claw list and the two Access values, and nothing else: no secret in v1."
+    condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name]) == toset(["ASSETS", "CLAWS", "ACCESS_TEAM_DOMAIN", "ACCESS_AUD"])
+    error_message = "The Worker gets its static assets, the claw list and the two Access values, and nothing else: no secret in v1."
   }
 
   assert {
@@ -95,5 +95,20 @@ run "serve_the_console_address" {
   assert {
     condition     = cloudflare_workers_custom_domain.console["console"].hostname == "console.arcforge.au"
     error_message = "The Worker serves console.arcforge.au."
+  }
+}
+
+# The release that bundle/RELEASE names (scripts/console/check-bundle.sh
+# proves the files are that release).
+run "worker_from_the_real_release" {
+  command = plan
+
+  variables {
+    console_bundle_dir = "bundle"
+  }
+
+  assert {
+    condition     = cloudflare_workers_script.console["console"].content_sha256 == filesha256("bundle/dist-worker/index.js") && fileexists("bundle/dist/index.html")
+    error_message = "The Worker runs the release's own Worker code and serves its pages."
   }
 }

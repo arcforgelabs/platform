@@ -1,0 +1,1 @@
+import{t as e}from"./useRouter-BoysPUB-.js";import{l as t,u as n}from"./index-Dlvfuw_F.js";function r(r){let i=e();return n(i.stores.location,t(r,i))}export{r as t};

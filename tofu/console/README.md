@@ -54,9 +54,12 @@ runner needs no download step and no package install runs beside our keys.
 The deploy key never goes to the portal repo. Routing: `/api/*` runs the
 Worker first; other paths serve assets with the single-page app fallback.
 
-Not built yet: `tofu/console/bundle/` and its CI check. They come with the
-first portal release, v0.1.0, after arcforgelabs/console PR 1 merges. Until
-then the stack applies the Access app and claw list only.
+The bundle in `tofu/console/bundle/` is release v0.1.0. `bundle/RELEASE`
+names the repo, tag, commit and SHA-256. CI runs
+`scripts/console/check-bundle.sh`: it downloads that release, checks the
+SHA-256, refuses links and paths outside `dist/` and `dist-worker/`, and
+requires the same files. To take a new release, unpack its tarball into
+`bundle/`, change `RELEASE` and open a pull request.
 
 ## Credentials
 

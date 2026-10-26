@@ -11,6 +11,7 @@ on:
     paths:
       - tofu/console/**
       - customers/**
+      - scripts/console/**
       - .github/workflows/console-test.yml
 
 permissions:
@@ -35,6 +36,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin"
           tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: The bundle is the release that RELEASE names
+        run: scripts/console/check-bundle.sh tofu/console/bundle
 
       - name: Validate and test
         run: |

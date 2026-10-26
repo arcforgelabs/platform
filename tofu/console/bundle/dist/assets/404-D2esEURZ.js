@@ -1,0 +1,1 @@
+import{n as e}from"./index-Dlvfuw_F.js";var t=e;export{t as component};

@@ -92,8 +92,9 @@ resource "cloudflare_workers_kv" "claws" {
 
 # The console Worker, from a reviewed build of arcforgelabs/console. The build
 # runs in that repo on a GitHub-hosted runner, never on the gateway (no npm
-# with our keys). The apply takes the unpacked bundle, checked against the
-# SHA-256 pinned in versions.yaml (README, Deploy the Worker). Unset: no Worker.
+# with our keys). The apply takes the unpacked bundle in bundle/, which CI
+# checks against the tag and SHA-256 in bundle/RELEASE (README, Deploy the
+# Worker). Unset: no Worker.
 locals {
   bundle = var.console_bundle_dir == "" ? {} : { console = var.console_bundle_dir }
 }
@@ -116,7 +117,10 @@ resource "cloudflare_workers_script" "console" {
     }
   }
 
+  # ASSETS: the Worker hands every path it does not own back to the static
+  # assets.
   bindings = [
+    { type = "assets", name = "ASSETS" },
     { type = "kv_namespace", name = "CLAWS", namespace_id = cloudflare_workers_kv_namespace.claws.id },
     { type = "plain_text", name = "ACCESS_TEAM_DOMAIN", text = "https://${var.team_name}.cloudflareaccess.com" },
     { type = "plain_text", name = "ACCESS_AUD", text = cloudflare_zero_trust_access_application.console.aud },
