@@ -89,8 +89,8 @@ variable "instance_type" {
 
 variable "image" {
   type        = string
-  description = "Ubuntu 24.04 LTS, with cloud-init for the Metadata service."
-  default     = "linode/ubuntu24.04"
+  description = "Ubuntu 26.04 LTS, with cloud-init for the Metadata service."
+  default     = "linode/ubuntu26.04"
 }
 
 variable "tailscale_version" {

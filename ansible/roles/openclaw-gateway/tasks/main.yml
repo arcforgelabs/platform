@@ -3,7 +3,7 @@
   ansible.builtin.assert:
     that:
       - ansible_distribution == 'Ubuntu'
-      - ansible_distribution_release == 'noble'
+      - ansible_distribution_release == 'resolute'
       - openclaw_gateway_customer.name is match('^[a-z][a-z0-9]{1,20}$')
       - inventory_hostname == 'prod-' ~ openclaw_gateway_customer.name
       - openclaw_gateway_customer.login == 'email_code'
