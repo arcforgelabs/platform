@@ -137,7 +137,7 @@ run "access_app_and_tunnel" {
     condition = (
       linode_instance.gateway.type == "g6-standard-2" &&
       linode_instance.gateway.region == "ap-southeast" &&
-      linode_instance.gateway.image == "linode/ubuntu24.04" &&
+      linode_instance.gateway.image == "linode/ubuntu26.04" &&
       linode_instance.gateway.backups_enabled == true &&
       linode_instance.gateway.tags == toset(["customer"]) &&
       linode_instance.gateway.root_pass == null &&

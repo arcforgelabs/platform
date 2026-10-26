@@ -7,7 +7,17 @@ variable "account_id" {
 variable "state_stacks" {
   type        = set(string)
   description = "Each stack that keeps its state in R2. Each gets its own bucket, so its plan token can read its own state and nothing else."
-  default     = ["bootstrap", "customers", "docs-site", "estate", "github", "prod-arc-node", "prod-forge-gateway", "retire", "staff-keycloak", "staff-keycloak-host", "tailscale", "vultr-identities", "xforge-b2", "xforge-p4-backup"]
+  # Every stack in the master build order (platform#215), so one apply makes
+  # every bucket and the apply token is minted and revoked once. Some stacks
+  # are still in open pull requests (#171 console, keycloak, keycloak-host;
+  # #192 edge-logs, edge-rules, zone-security; #198 prod-forge-openbao; #210
+  # retire). An empty bucket costs nothing and changes no live system.
+  default = [
+    "bootstrap", "console", "customers", "docs-site", "edge-logs", "edge-rules", "estate", "github", "grafana",
+    "keycloak", "keycloak-host", "prod-arc-node", "prod-forge-gateway", "prod-forge-openbao", "retire",
+    "staff-keycloak", "staff-keycloak-host", "tailscale", "vultr-identities", "wazuh-host", "xforge-b2",
+    "xforge-p4-backup", "zone-security",
+  ]
 }
 
 variable "state_passphrase" {
@@ -29,6 +39,21 @@ locals {
   # this bucket only, with object read and write and no bucket admin; and
   # this stack's apply token is revoked after each apply (README.md).
   deploy_log_retention_days = 400
+
+  # OpenBao snapshots (platform#193, PR #198): long enough to find and roll
+  # back a bad change.
+  openbao_snapshot_retention_days = 35
+
+  # Tailnet network flow logs (platform#194): evidence, kept like the Wazuh
+  # archive. The streaming writer gets a token for this bucket only.
+  tailnet_log_retention_days = 365
+
+  # Wazuh evidence (platform#185): each daily archive is kept for at least
+  # 365 days. Same guard as the deploy log: the archive writer on wazuh-1
+  # gets a token for this bucket only, objects read and write, no bucket
+  # admin. A Cloudflare audit rule pages Samuel on any R2 lock change
+  # (ansible/roles/wazuh-manager/files/rules/arcforge_cloud_audit.xml).
+  wazuh_archive_retention_days = 365
 }
 
 # OpenTofu state, one bucket per stack, key terraform.tfstate. A Cloudflare
@@ -64,6 +89,104 @@ resource "cloudflare_r2_bucket" "docs_site" {
   storage_class = "Standard"
 }
 
+# Cloudflare edge logs for Wazuh (tofu/edge-logs, platform#191, PR #192).
+# Made here for the same reason as arcforge-docs: the bucket and its
+# lifecycle rule need an account-wide R2 right. Short-lived evidence: Wazuh
+# copies what it keeps, so R2 deletes each object after 30 days. No lock, no
+# prevent_destroy.
+resource "cloudflare_r2_bucket" "edge_logs" {
+  account_id    = var.account_id
+  name          = "arcforge-edge-logs"
+  location      = "oc"
+  storage_class = "Standard"
+}
+
+resource "cloudflare_r2_bucket_lifecycle" "edge_logs" {
+  account_id  = var.account_id
+  bucket_name = cloudflare_r2_bucket.edge_logs.name
+
+  rules = [{
+    id         = "delete-after-30-days"
+    enabled    = true
+    conditions = { prefix = "" }
+    delete_objects_transition = {
+      condition = { type = "Age", max_age = 30 * 24 * 60 * 60 }
+    }
+  }]
+}
+
+# OpenBao Raft snapshots, hourly (ansible/roles/openbao, platform#25, PR
+# #198). Each snapshot is OpenBao's own encrypted data; the seal key is never
+# here. The lock keeps every snapshot for 35 days, so a stolen writer key
+# cannot wipe the restore points. No lifecycle delete yet: a snapshot is a
+# few MB.
+resource "cloudflare_r2_bucket" "openbao_snapshots" {
+  account_id    = var.account_id
+  name          = "arcforge-openbao-snapshots"
+  location      = "oc"
+  storage_class = "Standard"
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "cloudflare_r2_bucket_lock" "openbao_snapshots" {
+  account_id  = var.account_id
+  bucket_name = cloudflare_r2_bucket.openbao_snapshots.name
+
+  rules = [
+    {
+      id      = "retain-${local.openbao_snapshot_retention_days}-days"
+      enabled = true
+      prefix  = ""
+      condition = {
+        type            = "Age"
+        max_age_seconds = local.openbao_snapshot_retention_days * 24 * 60 * 60
+      }
+    },
+  ]
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# Tailscale network flow log stream (platform#194). Same guard as the Wazuh
+# archive: the lock keeps each object for a year, and the stream writer gets
+# object write on this bucket only, no bucket admin.
+resource "cloudflare_r2_bucket" "tailnet_logs" {
+  account_id    = var.account_id
+  name          = "arcforge-tailnet-logs"
+  location      = "oc"
+  storage_class = "Standard"
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "cloudflare_r2_bucket_lock" "tailnet_logs" {
+  account_id  = var.account_id
+  bucket_name = cloudflare_r2_bucket.tailnet_logs.name
+
+  rules = [
+    {
+      id      = "retain-${local.tailnet_log_retention_days}-days"
+      enabled = true
+      prefix  = ""
+      condition = {
+        type            = "Age"
+        max_age_seconds = local.tailnet_log_retention_days * 24 * 60 * 60
+      }
+    },
+  ]
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
 # One record for each plan, apply, reconcile and bypass, keyed by commit.
 resource "cloudflare_r2_bucket" "deploy_log" {
   account_id    = var.account_id
@@ -88,6 +211,41 @@ resource "cloudflare_r2_bucket_lock" "deploy_log" {
       condition = {
         type            = "Age"
         max_age_seconds = local.deploy_log_retention_days * 24 * 60 * 60
+      }
+    },
+  ]
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# Wazuh evidence archive (platform#185): one age-encrypted file per day from
+# wazuh-1. The lock rule stops a delete or overwrite of an archive younger
+# than 365 days, so a wazuh-1 or Linode takeover cannot erase old evidence.
+resource "cloudflare_r2_bucket" "wazuh_archive" {
+  account_id    = var.account_id
+  name          = "arcforge-wazuh-archive"
+  location      = "oc"
+  storage_class = "Standard"
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "cloudflare_r2_bucket_lock" "wazuh_archive" {
+  account_id  = var.account_id
+  bucket_name = cloudflare_r2_bucket.wazuh_archive.name
+
+  rules = [
+    {
+      id      = "retain-${local.wazuh_archive_retention_days}-days"
+      enabled = true
+      prefix  = ""
+      condition = {
+        type            = "Age"
+        max_age_seconds = local.wazuh_archive_retention_days * 24 * 60 * 60
       }
     },
   ]

@@ -1,0 +1,9 @@
+<!-- Docker hosts: container start, stop, exec and image events. Needs python3-docker (install.sh). -->
+<ossec_config>
+  <wodle name="docker-listener">
+    <disabled>no</disabled>
+    <interval>10m</interval>
+    <attempts>5</attempts>
+    <run_on_start>yes</run_on_start>
+  </wodle>
+</ossec_config>

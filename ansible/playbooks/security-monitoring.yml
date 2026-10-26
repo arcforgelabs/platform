@@ -1,0 +1,20 @@
+---
+# Security monitoring (platform#185): Wazuh manager config on wazuh-1, and
+# the Wazuh agent plus Grafana Alloy on every server. Run on
+# prod-forge-gateway from a copy of a merged commit, with the gateway's SOPS
+# age key and the tofu/grafana state (for Alloy tokens):
+#   cd ansible && SOPS_AGE_KEY_FILE=/etc/arcforge/secrets/sops/platform.agekey \
+#     ansible-playbook playbooks/security-monitoring.yml [--limit <host>]
+# wazuh-1 itself is built by tofu/wazuh-host. Customer hosts need Samuel's yes.
+- name: Wazuh manager
+  hosts: wazuh_manager
+  gather_facts: true
+  roles:
+    - wazuh-manager
+    - security-agent
+
+- name: Wazuh agent and Alloy on each server
+  hosts: security_agents:security_agents_customers
+  gather_facts: true
+  roles:
+    - security-agent

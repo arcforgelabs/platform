@@ -1,0 +1,12 @@
+---
+- name: RustDesk baseline (Linux)
+  ansible.builtin.include_tasks: rustdesk-linux.yml
+  when:
+    - "'remote-desktop' in workstation_jobs"
+    - workstation_os == 'linux'
+
+- name: RustDesk baseline (Windows)
+  ansible.builtin.include_tasks: rustdesk-windows.yml
+  when:
+    - "'remote-desktop' in workstation_jobs"
+    - workstation_os == 'windows'
