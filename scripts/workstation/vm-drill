@@ -1,0 +1,335 @@
+#!/usr/bin/env python3
+"""Rebuild drill on a throwaway virtual machine (platform#201).
+
+    python3 -I scripts/workstation/vm-drill WORK_DIR
+
+Runs the wipe-to-golden runbook (docs/workstation-rebuild.md) for the laptop,
+samuel-laptop, in a KVM virtual machine with Secure Boot (OVMF, Microsoft
+keys) and a software trusted platform chip (swtpm), and times each step:
+
+  1. install    Ubuntu 26.04 Desktop autoinstall from make-autoinstall's file
+  2. first boot unlock with the one-time install passphrase
+  3. disk keys  enrol-disk-keys: chip + PIN, then `boot`
+  4. chip boot  unlock with the PIN only
+  5. apply      the workstation role's golden jobs, twice
+  6. prove      audit-linux and golden-check
+
+A virtual machine has no YubiKey, so the two YubiKeys and `finish` are not
+drilled, and disk-unlock stays FAIL. Every value is a throwaway made for the
+drill. For a GitHub-hosted runner (.github/workflows/workstation-drill.yml);
+it needs /dev/kvm, qemu-system-x86, ovmf, swtpm, xorriso, genisoimage and
+python3-pexpect.
+"""
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+import pexpect
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+ISO = "ubuntu-26.04.1-desktop-amd64.iso"
+ISO_SHA256 = "601e30fbf5d97759367c632e2c33630665039b7e2158fd068403da3ccf1bda1f"
+ISO_URL = f"https://releases.ubuntu.com/26.04/{ISO}"
+DEVICE = "samuel-laptop"
+DISK_PASS = "test-only-passphrase"  # make-autoinstall's MAKE_AUTOINSTALL_TEST value
+PIN = "drill-pin-2468"
+OVMF_CODE = "/usr/share/OVMF/OVMF_CODE_4M.secboot.fd"
+VARS_NO_KEYS = "/usr/share/OVMF/OVMF_VARS_4M.fd"
+VARS_MS = "/usr/share/OVMF/OVMF_VARS_4M.ms.fd"
+SSH_PORT = "2222"
+
+times, checks = {}, {}
+
+
+def log(msg):
+    print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
+
+
+def timed(name):
+    def wrap(fn):
+        def run(*a, **k):
+            log(f"== {name}")
+            start = time.monotonic()
+            try:
+                return fn(*a, **k)
+            finally:
+                times[name] = round(time.monotonic() - start)
+                log(f"== {name}: {times[name]} s")
+        return run
+    return wrap
+
+
+def check(name, ok, detail=""):
+    checks[name] = {"ok": bool(ok), "detail": detail}
+    log(f"{'PASS' if ok else 'FAIL'} {name} {detail}")
+
+
+class Vm:
+    """One boot of the virtual machine, with its serial console."""
+
+    def __init__(self, work, vars_file, extra=(), name="boot"):
+        self.work = work
+        tpm = work / "tpm"
+        tpm.mkdir(exist_ok=True)
+        subprocess.run(["swtpm", "socket", "--tpm2", "--tpmstate", f"dir={tpm}", "--terminate", "--daemon",
+                        "--ctrl", f"type=unixio,path={tpm}/sock"], check=True)
+        args = ["-enable-kvm", "-machine", "q35,smm=on", "-cpu", "host", "-m", "8192", "-smp", "4",
+                "-global", "driver=cfi.pflash01,property=secure,value=on",
+                "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={OVMF_CODE}",
+                "-drive", f"if=pflash,format=raw,unit=1,file={vars_file}",
+                "-chardev", f"socket,id=chrtpm,path={tpm}/sock", "-tpmdev", "emulator,id=tpm0,chardev=chrtpm",
+                "-device", "tpm-tis,tpmdev=tpm0",
+                "-drive", f"file={work}/disk.qcow2,if=virtio,format=qcow2",
+                "-netdev", f"user,id=n0,hostfwd=tcp:127.0.0.1:{SSH_PORT}-:22", "-device", "virtio-net-pci,netdev=n0",
+                "-display", "none", "-serial", "stdio", "-monitor", "none", "-no-reboot", *extra]
+        self.serial = open(work / f"serial-{name}.log", "w", encoding="utf-8", errors="replace")
+        self.child = pexpect.spawn("qemu-system-x86_64", args, encoding="utf-8", codec_errors="replace", timeout=None)
+        self.child.logfile_read = self.serial
+        self.drain = None
+
+    def expect(self, patterns, timeout):
+        return self.child.expect(patterns, timeout=timeout)
+
+    def send(self, line):
+        self.child.sendline(line)
+
+    def keep_reading(self):
+        """Read the console in the background so the virtual machine never blocks on it."""
+        def read():
+            try:
+                self.child.expect(pexpect.EOF, timeout=None)
+            except Exception:
+                pass
+        self.drain = threading.Thread(target=read, daemon=True)
+        self.drain.start()
+
+    def wait_off(self, timeout):
+        if self.drain:
+            self.drain.join(timeout)
+            done = not self.drain.is_alive()
+        else:
+            try:
+                self.child.expect(pexpect.EOF, timeout=timeout)
+                done = True
+            except pexpect.TIMEOUT:
+                done = False
+        if not done:
+            self.child.terminate(force=True)
+            raise SystemExit(f"vm-drill: the virtual machine did not stop within {timeout} s")
+        self.child.close()
+        self.serial.close()
+
+
+def ssh(work, command, check_rc=True, timeout=3600, stdin=None):
+    r = subprocess.run(["ssh", "-i", str(work / "drill-key"), "-p", SSH_PORT, "-o", "StrictHostKeyChecking=no",
+                        "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=5",
+                        "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "samuelrodda@127.0.0.1", command],
+                       capture_output=True, text=True, timeout=timeout, input=stdin)
+    if check_rc and r.returncode != 0:
+        sys.stderr.write(r.stdout[-4000:] + r.stderr[-4000:])
+        raise SystemExit(f"vm-drill: remote command failed ({r.returncode}): {command}")
+    return r
+
+
+def wait_ssh(work, timeout=900):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if ssh(work, "true", check_rc=False, timeout=30).returncode == 0:
+            return
+        time.sleep(10)
+    raise SystemExit("vm-drill: SSH did not come up")
+
+
+def fetch_iso(work):
+    iso = work / ISO
+    if not iso.exists():
+        log(f"download {ISO_URL}")
+        with urllib.request.urlopen(ISO_URL) as r, open(iso, "wb") as f:
+            shutil.copyfileobj(r, f, 1 << 22)
+    h = hashlib.sha256()
+    with open(iso, "rb") as f:
+        for block in iter(lambda: f.read(1 << 22), b""):
+            h.update(block)
+    if h.hexdigest() != ISO_SHA256:
+        raise SystemExit(f"vm-drill: {ISO} checksum differs")
+    for name in ("vmlinuz", "initrd"):
+        subprocess.run(["xorriso", "-osirrox", "on", "-indev", str(iso), "-extract", f"/casper/{name}", str(work / name)],
+                       check=True, capture_output=True)
+    return iso
+
+
+def make_cidata(work):
+    """The laptop's real autoinstall file, plus four drill-only changes."""
+    out = work / "autoinstall"
+    subprocess.run([sys.executable, "-I", str(ROOT / "scripts/workstation/make-autoinstall"), DEVICE, str(out)],
+                   check=True, env={**os.environ, "MAKE_AUTOINSTALL_TEST": "1"})
+    data = yaml.safe_load((out / "user-data").read_text())
+    ai = data["autoinstall"]
+    # 1. The virtual machine's only disk, not the laptop's disk match.
+    ai["storage"]["layout"]["match"] = {"size": "largest"}
+    # 2. A throwaway key to reach the machine. 3. sudo with no password.
+    ai["ssh"]["authorized-keys"] = [(work / "drill-key.pub").read_text().strip()]
+    ai["late-commands"] += [
+        "curtin in-target -- sh -c 'echo \"samuelrodda ALL=(ALL) NOPASSWD:ALL\" > /etc/sudoers.d/90-drill && chmod 0440 /etc/sudoers.d/90-drill'",
+        # 4. Boot messages and the unlock prompt on the serial console.
+        "curtin in-target -- sh -c 'sed -i \"s/^GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT=\\\"console=tty0 console=ttyS0,115200\\\"/\" /etc/default/grub && update-grub'",
+    ]
+    (out / "user-data").write_text("#cloud-config\n" + yaml.safe_dump(data, sort_keys=False))
+    cidata = work / "cidata.iso"
+    subprocess.run(["genisoimage", "-quiet", "-output", str(cidata), "-volid", "CIDATA", "-joliet", "-rock",
+                    str(out / "user-data"), str(out / "meta-data")], check=True)
+    return cidata
+
+
+@timed("1 install")
+def install(work, iso, cidata):
+    subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", str(work / "disk.qcow2"), "40G"], check=True)
+    vars_install = work / "vars-install.fd"
+    shutil.copy(VARS_NO_KEYS, vars_install)  # the installer boots by direct kernel load, so Secure Boot is off here
+    vm = Vm(work, vars_install, name="install", extra=[
+        "-kernel", str(work / "vmlinuz"), "-initrd", str(work / "initrd"),
+        "-append", "boot=casper autoinstall console=tty0 console=ttyS0,115200 ---",
+        "-drive", f"file={iso},media=cdrom,readonly=on", "-drive", f"file={cidata},media=cdrom,readonly=on"])
+    vm.wait_off(timeout=5400)  # shutdown: reboot ends qemu (-no-reboot)
+    text = (work / "serial-install.log").read_text(errors="replace")
+    check("install finished", "finish: subiquity/Install" in text or "reboot" in text.lower(), "qemu stopped at the installer's reboot")
+
+
+UNLOCK = [r"[Pp]assphrase for", r"[Uu]nlock disk", r"LUKS2 token PIN", r"[Ee]nter PIN"]
+
+
+@timed("2 first boot")
+def first_boot(work, vars_file):
+    vm = Vm(work, vars_file, name="first-boot")
+    i = vm.expect(UNLOCK, timeout=900)
+    check("first boot asks for the install passphrase", i < 2, vm.child.after)
+    vm.send(DISK_PASS)
+    vm.keep_reading()
+    wait_ssh(work)
+    return vm
+
+
+@timed("3 disk keys")
+def disk_keys(work, vm):
+    src = subprocess.run(["git", "-C", str(ROOT), "archive", "HEAD"], capture_output=True, check=True).stdout
+    subprocess.run(["ssh", "-i", str(work / "drill-key"), "-p", SSH_PORT, "-o", "StrictHostKeyChecking=no",
+                    "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", "samuelrodda@127.0.0.1",
+                    "rm -rf platform && mkdir platform && tar -x -C platform"], input=src, check=True)
+    sb = ssh(work, "mokutil --sb-state", check_rc=False).stdout.strip()
+    check("Secure Boot on", sb == "SecureBoot enabled", sb)
+    dev = ssh(work, "lsblk -rpno NAME,FSTYPE | awk '$2 == \"crypto_LUKS\" {print $1}'").stdout.split()[0]
+    e = "platform/scripts/workstation/enrol-disk-keys"
+    r = ssh(work, f"sudo env PASSWORD='{DISK_PASS}' NEWPIN='{PIN}' {e} enrol {dev} --only tpm2", check_rc=False)
+    print(r.stdout[-3000:], r.stderr[-3000:])
+    check("chip + PIN enrolled", r.returncode == 0 and "tpm2 (chip+PIN):  1" in r.stdout)
+    r = ssh(work, f"sudo {e} boot {dev}", check_rc=False)
+    print(r.stdout[-3000:], r.stderr[-3000:])
+    check("boot: crypttab and initramfs rebuilt", r.returncode == 0)
+    r = ssh(work, f"sudo env PASSWORD='{DISK_PASS}' {e} finish {dev}", check_rc=False)
+    check("finish refuses with no YubiKeys", r.returncode != 0, r.stderr.strip())
+    ssh(work, "sudo systemctl poweroff", check_rc=False, timeout=60)
+    vm.wait_off(timeout=300)
+    return dev
+
+
+@timed("4 chip boot")
+def chip_boot(work, vars_file):
+    vm = Vm(work, vars_file, name="chip-boot")
+    i = vm.expect(UNLOCK, timeout=900)
+    check("second boot asks for the PIN, not the passphrase", i >= 2, vm.child.after)
+    vm.send(PIN if i >= 2 else DISK_PASS)
+    vm.keep_reading()
+    wait_ssh(work)
+    return vm
+
+
+@timed("5 apply")
+def apply(work):
+    # One session: once ufw is on, SSH is open on the tailnet only, and this
+    # machine has no tailnet. The open connection stays up.
+    script = """set -e
+sudo apt-get install -y -qq ansible-core >/dev/null
+cd platform
+sudo python3 -I scripts/workstation/audit-linux --home /home/samuelrodda > /tmp/audit-before.json
+sudo GOLDEN_TEST_THROWAWAY=yes ansible/roles/workstation/tests/test-local.sh >&2
+sudo python3 -I scripts/workstation/audit-linux --home /home/samuelrodda > /tmp/audit.json
+python3 -I scripts/workstation/golden-check.py --json --device samuel-laptop /tmp/audit.json > /tmp/check.json || true
+python3 -I scripts/workstation/golden-check.py --device samuel-laptop /tmp/audit.json > /tmp/check.txt || true
+python3 -c 'import json; print(json.dumps({k: json.load(open("/tmp/" + k + ".json")) for k in ("audit-before", "audit", "check")} | {"table": open("/tmp/check.txt").read()}))'
+"""
+    r = ssh(work, "bash -s", stdin=script, check_rc=False, timeout=3600)
+    sys.stderr.write(r.stderr[-6000:])
+    check("role applied twice, second run changed nothing", r.returncode == 0 and "OK: golden jobs applied" in r.stderr)
+    if r.returncode != 0:
+        raise SystemExit("vm-drill: the role run failed")
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+@timed("6 prove")
+def prove(work, result):
+    a = result["audit"]
+    rows = {row["control"]: row["result"] for row in result["check"][DEVICE]}
+    (work / "audit.json").write_text(json.dumps(a, indent=2))
+    check("Ubuntu 26.04", a["os_version"] == "26.04", a["os_version"])
+    check("root disk encrypted, no plain data partition", a["root_encrypted"] and a["plain_partitions"] == [], json.dumps(a["plain_partitions"]))
+    check("chip unlock enrolled, no recovery code", "tpm2" in (a["luks_unlock"] or []) and rows["disk-no-recovery-code"] == "PASS", json.dumps(a["luks_unlock"]))
+    want = ["os-latest", "disk-encryption", "disk-no-recovery-code", "secure-boot", "tpm", "hostname", "ssh-one-door",
+            "ssh-no-passwords", "ssh-no-root", "firewall", "auto-updates", "toolchain", "dotfiles"]
+    bad = {c: rows[c] for c in want if rows[c] != "PASS"}
+    check("install + role controls PASS", not bad, json.dumps(bad))
+    return result["table"]
+
+
+def summary(work, table):
+    lines = ["## Golden workstation rebuild drill (virtual machine)", "", f"Image: `{ISO}`. Device: `{DEVICE}`.", "",
+             "| Step | Seconds |", "|---|---|"]
+    lines += [f"| {k} | {v} |" for k, v in times.items()]
+    lines += [f"| **total** | **{sum(times.values())}** |", "", "| Check | Result |", "|---|---|"]
+    lines += [f"| {k} | {'PASS' if v['ok'] else 'FAIL'} {v['detail'][:120]} |" for k, v in checks.items()]
+    lines += ["", "Not drilled: two YubiKeys and `finish` (no YubiKey in a virtual machine), Tailscale sign-in, "
+              "the R2 backup restore, the security agents.", "", "```", table or "(no golden check)", "```"]
+    text = "\n".join(lines) + "\n"
+    (work / "drill.md").write_text(text)
+    (work / "drill.json").write_text(json.dumps({"times": times, "checks": checks}, indent=2))
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+            f.write(text)
+    print(text)
+
+
+def main():
+    if len(sys.argv) != 2:
+        raise SystemExit(__doc__)
+    work = Path(sys.argv[1]).resolve()
+    if ROOT in work.parents or work == ROOT:
+        raise SystemExit("vm-drill: WORK_DIR must be outside the repository")
+    work.mkdir(parents=True, exist_ok=True)
+    if not os.access("/dev/kvm", os.R_OK | os.W_OK):
+        raise SystemExit("vm-drill: needs /dev/kvm")
+    if not (work / "drill-key").exists():
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "vm-drill", "-f", str(work / "drill-key")], check=True)
+    table = ""
+    try:
+        iso = fetch_iso(work)
+        install(work, iso, make_cidata(work))
+        vars_file = work / "vars.fd"
+        shutil.copy(VARS_MS, vars_file)  # Secure Boot on, Microsoft keys, from the first boot of the installed disk
+        disk_keys(work, first_boot(work, vars_file))
+        vm = chip_boot(work, vars_file)
+        table = prove(work, apply(work))
+        vm.child.terminate(force=True)  # ufw now closes SSH outside the tailnet: stop it from here
+    finally:
+        summary(work, table)
+    sys.exit(0 if all(c["ok"] for c in checks.values()) else 1)
+
+
+if __name__ == "__main__":
+    main()

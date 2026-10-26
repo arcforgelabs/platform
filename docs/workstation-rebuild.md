@@ -61,10 +61,14 @@ D, G and H are read by two Windows installs: the win11-gpu guest and bare-metal 
 
 The role's `backup` job runs restic to Cloudflare R2 each night: the home folder only, without caches, build output and virtual machine images. It stays off until `/etc/arc-forge/backup.env` and `/etc/arc-forge/backup.pass` exist. Still to build: a `tofu/` stack for the bucket `arcforge-workstation-backups` with one prefix per device, and a key placed from the forge server (OpenBao, platform#193, when it is live).
 
+## Drill
+
+[`scripts/workstation/vm-drill`](../scripts/workstation/vm-drill) runs steps 3, 4, 7 and 10 for the laptop in a KVM virtual machine with Secure Boot and a software trusted platform chip, and times each one ([workflow](../.github/workflows/workstation-drill.yml), on each change to the install files or disk script, or by hand). A virtual machine has no YubiKey, so the YubiKeys and `finish` are not drilled.
+
 ## Not built yet
 
 - The YubiKey sign-in for sudo and the desktop (`pam_u2f`). Needs the key ids of Samuel's YubiKeys.
 - Windows jobs other than RustDesk. Windows has the audit only.
 - Claude Code and Codex installs: still in infrastructure `scripts/workstation/bootstrap-core-tools.sh`.
 - The libvirt guests on workstation-01 (CI runners) as code. Owned here (platform#199 row "Runner virtual machines").
-- A rebuild drill on a virtual machine: the autoinstall, disk keys (with a software TPM) and the role, timed. GitHub-hosted Linux runners have KVM, so this is the next pull request.
+
