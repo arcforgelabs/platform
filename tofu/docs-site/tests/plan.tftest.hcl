@@ -17,7 +17,7 @@ variables {
   upload_secret_access_key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 }
 
-run "worker_and_upload_key" {
+run "worker_upload_key_and_address" {
   command = plan
 
   assert {
@@ -41,19 +41,6 @@ run "worker_and_upload_key" {
   }
 
   assert {
-    condition     = length(cloudflare_workers_custom_domain.docs) == 0
-    error_message = "The docs address is not attached until serve_hostname is true."
-  }
-}
-
-run "serve_the_docs_address" {
-  command = plan
-
-  variables {
-    serve_hostname = true
-  }
-
-  assert {
     condition     = cloudflare_workers_custom_domain.docs[0].hostname == "docs.arcforge.au" && cloudflare_workers_custom_domain.docs[0].service == "arcforge-docs-router"
     error_message = "docs.arcforge.au goes to the router Worker."
   }
@@ -61,5 +48,18 @@ run "serve_the_docs_address" {
   assert {
     condition     = output.url == "https://docs.arcforge.au/"
     error_message = "The url output names the docs address."
+  }
+}
+
+run "take_the_address_off" {
+  command = plan
+
+  variables {
+    serve_hostname = false
+  }
+
+  assert {
+    condition     = length(cloudflare_workers_custom_domain.docs) == 0 && output.url == null
+    error_message = "serve_hostname = false takes docs.arcforge.au off the Worker."
   }
 }
