@@ -1,0 +1,32 @@
+# retire
+
+Deletes by code, for hand builds with no known job (platform#199, rule 2:
+"delete it, shred it"). A hand build comes into this stack only to be
+destroyed. The state and the Deploy record then show what was deleted, when,
+and from which commit.
+
+Samuel chose "Delete both now" on 26 Oct 2026 14:33:
+
+| Item | Vendor | How it is shredded |
+|---|---|---|
+| prod-golden | Linode | `tofu destroy`. Linode wipes the disks when an instance is deleted |
+| Old hub backups bucket | Backblaze B2 | A lifecycle rule makes B2 hide and then delete every file (about two days), then `tofu destroy` deletes the empty bucket |
+
+Not here: prod-golden's DNS records and Access app (Cloudflare, thread "Plan
+Cloudflare edge for accounts system", #191), and any Linode image or snapshot
+of it (step 1 lists them; each needs its own line here).
+
+## Steps (each live step has a Deploy record)
+
+From a root shell on prod-forge-gateway, in a checkout of main:
+
+| # | Step |
+|---|---|
+| 1 | Find the ids, read only: the Linode id of `prod-golden`, its images and snapshots, and the B2 bucket id and name of the hub backups |
+| 2 | `apply/retire.env` (root 0600): R2 state keys (mint-token), `TF_VAR_linode_token` (Linodes write), `B2_APPLICATION_KEY_ID`/`B2_APPLICATION_KEY` (that bucket's account, write buckets), `TF_VAR_golden_linode_id`, `TF_VAR_hub_bucket_id`, `TF_VAR_hub_bucket_name`. Nothing here is printed |
+| 3 | `platform-tofu apply tofu/retire`. The plan must show 2 imports, the B2 lifecycle rule as the only change, and no add or destroy |
+| 4 | `platform-tofu tofu tofu/retire destroy -target='linode_instance.golden["<id>"]'`. prod-golden is gone |
+| 5 | When `b2 ls` shows the bucket empty (about two days): `platform-tofu tofu tofu/retire destroy`. Then remove the ids from `apply/retire.env` and the entries from `tofu/estate/register.yaml` in one pull request |
+
+The `ignore_changes` settings make sure an import never turns into an
+update or a replacement of the item being deleted.

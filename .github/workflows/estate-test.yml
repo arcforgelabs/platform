@@ -14,6 +14,7 @@ on:
       - tofu/estate/**
       - tofu/prod-forge-gateway/**
       - tofu/vultr-identities/**
+      - tofu/retire/**
       - scripts/vultr/**
       - .github/workflows/estate-test.yml
 
@@ -65,3 +66,9 @@ jobs:
           tofu -chdir=tofu/vultr-identities test
           tofu fmt -check -recursive tofu/vultr-identities
           python3 scripts/vultr/test-place-keys
+
+      - name: Validate the retire stack
+        run: |
+          tofu -chdir=tofu/retire init -backend=false -input=false -lockfile=readonly
+          tofu -chdir=tofu/retire validate
+          tofu fmt -check -recursive tofu/retire
