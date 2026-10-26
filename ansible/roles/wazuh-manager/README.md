@@ -35,6 +35,29 @@ Wazuh detects. Grafana Cloud is the one pager. Everything is code in this repo.
 
 Severity is decided once, in the Wazuh rules: a critical rule has level 15 and group `arcforge_critical`; a high rule has level 12 or more. Grafana reads `{source="wazuh"}` in Loki and pages on those marks.
 
+## Access: Tailscale, Keycloak and OpenBao
+
+Rule: Wazuh and the alert path start and keep working with Tailscale down to its last known state, and with OpenBao and Keycloak down. So no part of this build reads a secret from OpenBao or signs in through Keycloak to do its job.
+
+| Who | Reaches | How | Where it is set |
+|---|---|---|---|
+| Agents on `tag:gateway`, `tag:server`, `tag:staff-keycloak`, `tag:openbao`, `tag:keycloak` | `wazuh-1` tcp:1514 | Tailscale grant | `tofu/tailscale/policy.hujson` (with tests) |
+| Customer hosts `tag:customer` | nothing on `wazuh-1` | grant comes at step 10 only | same (deny test) |
+| `prod-forge-gateway` | `wazuh-1` tcp:22 (OpenSSH, deploy key) | Tailscale grant | same |
+| Operators' browsers | Wazuh dashboard tcp:443 | Tailscale grant | same |
+| `wazuh-1` | nothing on the tailnet (OpenBao, Keycloak, gateway and servers denied in tests) | outbound to the internet only: Grafana Cloud, R2, provider audit APIs | same |
+| `wazuh-1` joins the tailnet | `tag:wazuh` auth key | Tailscale OAuth client, `auth_keys` scope, tag `tag:wazuh` only | step 4 |
+| Alloy on each box | Grafana Cloud | outbound push, one write-only token per box | `tofu/grafana/alloy.tf` |
+| Alloy on the OpenBao box | OpenBao metrics | loopback 127.0.0.1:8200, no tailnet grant | `security-agent` `openbao.alloy` |
+| Alloy on a Keycloak box | Keycloak management port 9000 | loopback or the box's own tailnet name | inventory |
+| Person-device list (rule 100417) | Tailscale device list | `tailscale status` on the gateway, no extra key | `tasks/main.yml` |
+| Cloud audit poller | Linode, Cloudflare, Tailscale audit logs | one read-only token each, in SOPS (gateway + YubiKeys) | `secrets/wazuh/cloud-audit.sops.yaml` |
+| Archive | R2 bucket `arcforge-wazuh-archive` | write-only key, bucket only, `wazuh-1`'s address only, in SOPS | `secrets/wazuh/r2-archive.sops.yaml` |
+
+Keycloak: people sign in to the Wazuh dashboard and Grafana with local accounts now. When the staff Keycloak is live, both move to it (Wazuh dashboard OpenID Connect, Grafana Generic OAuth on the stack), and the local `admin` and Grafana break-glass logins stay as the way in when Keycloak is down. Keycloak boxes are watched: rules 100410-100437 and 100301, 18 Grafana rules.
+
+OpenBao: the Wazuh `admin` and `wazuh-wui` passwords, the Grafana break-glass login and the OpenBao box's own monitoring keys never go in OpenBao (handover rule). The poller and archive keys stay in SOPS, so Wazuh starts without OpenBao. The OpenBao box gets its agent and Alloy at first boot, with its Grafana token placed by hand. OpenBao is watched: rules 100400-100408 and 4 Grafana rules.
+
 ## Order (each line waits for the one above)
 
 | # | Who | What |

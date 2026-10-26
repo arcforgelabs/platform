@@ -14,14 +14,19 @@ loki.source.file "openbao_audit" {
 
 // OpenBao's own health numbers (refinement 3): sealed state, audit write
 // failures, leadership, leases. Needs the openbao role's telemetry stanza
-// and unauthenticated metrics on the listener (only loopback and the tailnet
-// reach the port). The tailnet name matches OpenBao's certificate.
+// and unauthenticated metrics on the listener. It reads over loopback, so
+// it needs no tailnet grant and works when Tailscale is down; TLS checks the
+// box's own certificate by its tailnet name.
 prometheus.scrape "openbao" {
 	targets = [{
-		__address__ = sys.env("ARCFORGE_HOST") + ".tail652898.ts.net:8200",
+		__address__ = "127.0.0.1:8200",
 		job         = "openbao",
 	}]
-	scheme          = "https"
+	scheme = "https"
+
+	tls_config {
+		server_name = sys.env("ARCFORGE_HOST") + ".tail652898.ts.net"
+	}
 	metrics_path    = "/v1/sys/metrics"
 	params          = {format = ["prometheus"]}
 	scrape_interval = "30s"
