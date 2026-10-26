@@ -156,6 +156,10 @@ write_files:
       # Stops at the first error. If the apt key is not Tailscale's, nothing
       # is installed and the host never joins the tailnet.
       set -euo pipefail
+      # Vultr shows the first root password in its control panel and its
+      # web console accepts it. Lock it: the only way in is the gateway's
+      # SSH key over the tailnet.
+      passwd -l root
       systemctl enable --now nftables
       nft -f /etc/nftables.conf
       systemctl restart ssh

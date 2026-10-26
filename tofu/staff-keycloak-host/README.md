@@ -59,6 +59,22 @@ Credentials (names only, root 0600 on prod-forge-gateway in
 `TAILSCALE_OAUTH_CLIENT_ID`, `TAILSCALE_OAUTH_CLIENT_SECRET`. The state holds
 the join key, so the class is `main`.
 
+## Who guards Vultr
+
+Whoever can sign in to the Vultr account can snapshot this disk, and the disk
+holds the realm's SAML signing key. So Vultr access is as strong as root on
+every Linode, and it needs the same YubiKey:
+
+- The Vultr owner signs in with email, password and two YubiKeys (Vultr
+  two-factor, FIDO2/WebAuthn). Not with Google or GitHub: then Vultr leaves
+  two-factor to that provider.
+- Vultr backup codes stay offline with Samuel.
+- Vultr two-factor does not cover API keys. The `platform-tofu` key is
+  limited to the gateway's addresses (both default "Any" entries off).
+- Vultr does not sign in through this Keycloak: an outage would then lock
+  out both.
+- The root password Vultr shows is locked at first boot (`passwd -l root`).
+
 ## Way back
 
 Nothing depends on this host until Linode step D. Before that, remove
