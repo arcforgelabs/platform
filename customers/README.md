@@ -12,7 +12,7 @@ bucket `<name>-openclaw-backups` and the host `prod-<name>`.
 ```yaml
 # customers/acme.yaml
 name: acme                     # the same as the file name
-login: email_code              # email_code, or zitadel (tofu/zitadel); google or microsoft later
+login: email_code              # email_code, or arcforge (Arc Forge sign-in, tofu/keycloak); google or microsoft later
 staff:
   email_domain: acme.com.au    # or emails: [a@acme.com.au, b@acme.com.au]
 support_email: support@example.com  # Arc Forge support: administrator in OpenClaw, 8 h in Access

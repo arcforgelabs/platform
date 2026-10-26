@@ -1,0 +1,32 @@
+---
+# Where the runner keeps this host's provider secrets on the gateway (the
+# controller): a root-only JSON file with tunnel_token, r2_access_key_id and
+# r2_secret_access_key from tofu/keycloak-host's sensitive host_secrets
+# output, plus admin_client_secret, made on the gateway (README, Apply).
+# Read with no_log; no value goes in argv or a log.
+keycloak_controller_secrets: /etc/arcforge/secrets/keycloak/host.json
+
+keycloak_hostname: accounts.arcforge.au
+keycloak_admin_hostname: "{{ inventory_hostname }}.tail652898.ts.net"
+
+# Images by digest. Each tag was at least 7 days old when pinned
+# (versions.yaml rule): keycloak 26.8.1-0 was built 13 Oct 2026, postgres
+# 17.10-bookworm on 5 Aug 2026. Renovate keeps them current.
+keycloak_image: quay.io/keycloak/keycloak:26.8.1-0@sha256:79c623a22abacf3fe6c00a5fb30f5b7843d717b234033b80995891c06116d244
+keycloak_postgres_image: docker.io/library/postgres:17.10-bookworm@sha256:9b18b78397054fce88a9552e9d5a3ad5bb7fd258c5b3cc1c5028e46373d6ea8f
+
+keycloak_dir: /opt/keycloak
+keycloak_secrets_dir: /etc/arcforge/secrets/keycloak
+keycloak_swap_size_mb: 2048
+
+# The service client tofu/keycloak signs in with. Keycloak makes it in the
+# master realm at first start from the KC_BOOTSTRAP_ADMIN_CLIENT_* values.
+keycloak_admin_client_id: platform-tofu
+
+# Nightly pg_dump, encrypted with age before it leaves the box, to the box's
+# own R2 bucket. The recipient is the gateway's SOPS key (.sops.yaml), so a
+# restore drill runs on the gateway.
+keycloak_r2_account_id: fdc03af65091401927c0557d895df743
+keycloak_backup_bucket: "{{ inventory_hostname }}-backups"
+keycloak_backup_age_recipient: age1tyr0cxrzu48ms76e3tzk4zuy6ncrachr2ez906xp76h3uhpdaewscxe2ny
+keycloak_backup_keep_local: 7

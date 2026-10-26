@@ -1,0 +1,50 @@
+---
+# cloudflared came from Cloudflare's package repo at first boot (cloud-init).
+- name: Make /etc/cloudflared (root only)
+  ansible.builtin.file:
+    path: /etc/cloudflared
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Write the tunnel token file (root only)
+  ansible.builtin.copy:
+    dest: /etc/cloudflared/token
+    content: "{{ keycloak_provider_secrets.tunnel_token }}"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Restart cloudflared
+
+# The token is read from the file, so it never shows in the process list.
+# The ingress rules live in Cloudflare (tofu/keycloak-host): only /realms/
+# and /resources/ reach the box.
+- name: Install the cloudflared service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/cloudflared.service
+    content: |
+      [Unit]
+      Description=Cloudflare Tunnel connector for {{ keycloak_hostname }}
+      After=network-online.target keycloak.service
+      Wants=network-online.target
+
+      [Service]
+      ExecStart=/usr/bin/cloudflared --no-autoupdate tunnel run --token-file /etc/cloudflared/token
+      Restart=on-failure
+      RestartSec=5
+
+      [Install]
+      WantedBy=multi-user.target
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart cloudflared
+
+- name: Enable and start cloudflared
+  ansible.builtin.systemd_service:
+    name: cloudflared.service
+    enabled: true
+    state: started
+    daemon_reload: true

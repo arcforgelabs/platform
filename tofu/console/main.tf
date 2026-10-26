@@ -2,13 +2,13 @@
 # console code is public, in arcforgelabs/console; this stack holds the parts
 # that need our keys or customer data:
 #
-#   person -> Cloudflare Access (Arc Forge sign-in, tofu/zitadel)
+#   person -> Cloudflare Access (Arc Forge sign-in, tofu/keycloak)
 #          -> Worker arcforge-console (checks Cf-Access-Jwt-Assertion)
 #          -> KV CLAWS, key "claws": the claws each person may open
 #
 # The Worker filters claws per person, so the Access app lets in anyone who
-# signed in through Arc Forge sign-in. Zitadel itself refuses anyone with no
-# role on the project.
+# signed in through Arc Forge sign-in. Nobody can register in the Keycloak
+# realm: Arc Forge makes every account.
 
 locals {
   files = fileset(var.customers_dir, "*.yaml")
@@ -31,7 +31,7 @@ locals {
   ]
 }
 
-# Made by tofu/zitadel. The plan fails here until that stack is applied.
+# Made by tofu/keycloak. The plan fails here until that stack is applied.
 data "cloudflare_zero_trust_access_identity_providers" "all" {
   account_id = var.account_id
 }
@@ -50,7 +50,7 @@ resource "cloudflare_zero_trust_access_policy" "signed_in" {
   lifecycle {
     precondition {
       condition     = local.sign_in != null
-      error_message = "No Access login method named \"Arc Forge sign-in\": apply tofu/zitadel first."
+      error_message = "No Access login method named \"Arc Forge sign-in\": apply tofu/keycloak first."
     }
   }
 }

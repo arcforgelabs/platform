@@ -35,6 +35,17 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(bool(agent_grants), bool(agent_ssh))
         self.assertTrue(all(r["action"] == "check" and r.get("checkPeriod") == "12h" for r in agent_ssh))
 
+    def test_keycloak_box_reaches_nothing(self) -> None:
+        p = policy()
+        # The sign-in box holds every customer login: it gets no grant to
+        # anything, and only operators and the gateway reach it, on the admin
+        # console (443) and SSH (2222).
+        self.assertEqual([g for g in p["grants"] if "tag:keycloak" in g["src"]], [])
+        into = [g for g in p["grants"] if "tag:keycloak" in g["dst"]]
+        self.assertEqual(len(into), 1)
+        self.assertEqual(set(into[0]["src"]), {"group:operators", "tag:operator-workstation", "tag:gateway"})
+        self.assertEqual(into[0]["ip"], ["tcp:443", "tcp:2222"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

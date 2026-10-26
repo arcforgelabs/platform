@@ -1,0 +1,29 @@
+---
+- name: Check the host
+  ansible.builtin.assert:
+    that:
+      - ansible_distribution == 'Ubuntu'
+      - ansible_distribution_release == 'noble'
+      - inventory_hostname is match('^prod-keycloak(-drill)?$')
+    quiet: true
+
+- name: Base setup
+  ansible.builtin.import_tasks: base.yml
+
+- name: Secrets
+  ansible.builtin.import_tasks: secrets.yml
+
+- name: Keycloak and PostgreSQL
+  ansible.builtin.import_tasks: keycloak.yml
+
+- name: Admin console on the tailnet
+  ansible.builtin.import_tasks: tailnet.yml
+
+- name: Cloudflare Tunnel connector
+  ansible.builtin.import_tasks: cloudflared.yml
+
+- name: Backups to R2
+  ansible.builtin.import_tasks: backups.yml
+
+- name: Acceptance checks
+  ansible.builtin.import_tasks: checks.yml

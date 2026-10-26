@@ -1,16 +1,16 @@
-name: Zitadel test
+name: Keycloak test
 
-# Offline tests of the Zitadel sign-in stack (customer login portal), on a
-# GitHub-hosted runner. Fake providers only: no credential,
-# no network to a provider. The live plan runs on the gateway (plan.yml) once
-# the stack is listed there.
+# Offline tests of the Arc Forge sign-in stacks (tofu/keycloak-host, the box;
+# tofu/keycloak, the realm), on a GitHub-hosted runner. Fake providers only:
+# no credential, no network to a provider.
 
 on:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
     paths:
-      - tofu/zitadel/**
-      - .github/workflows/zitadel-test.yml
+      - tofu/keycloak/**
+      - tofu/keycloak-host/**
+      - .github/workflows/keycloak-test.yml
 
 permissions:
   contents: read
@@ -37,6 +37,10 @@ jobs:
 
       - name: Validate and test
         run: |
-          tofu -chdir=tofu/zitadel init -backend=false -input=false -lockfile=readonly
-          tofu -chdir=tofu/zitadel validate
-          tofu -chdir=tofu/zitadel test
+          for stack in tofu/keycloak-host tofu/keycloak; do
+            echo "::group::$stack"
+            tofu -chdir="$stack" init -backend=false -input=false -lockfile=readonly
+            tofu -chdir="$stack" validate
+            tofu -chdir="$stack" test
+            echo "::endgroup::"
+          done

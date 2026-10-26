@@ -1,0 +1,28 @@
+#!/bin/bash
+# Managed by ansible/roles/keycloak. Nightly: dump the Keycloak database,
+# encrypt it to the gateway's age key, upload it to R2, keep the last
+# {{ keycloak_backup_keep_local }} on the box. A backup counts only once the
+# restore drill (role README) has proved it.
+set -euo pipefail
+umask 077
+
+dir=/var/backups/keycloak
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+file="$dir/keycloak-$stamp.dump.age"
+mkdir -p "$dir"
+
+docker compose --project-directory {{ keycloak_dir }} exec -T db \
+  pg_dump --username=keycloak --dbname=keycloak --format=custom \
+  | age --encrypt --recipient {{ keycloak_backup_age_recipient }} >"$file.part"
+mv "$file.part" "$file"
+
+# shellcheck disable=SC1091
+. {{ keycloak_secrets_dir }}/r2.env
+# The key pair goes to curl through a config file on stdin, never in argv.
+printf 'user = "%s:%s"\n' "$R2_ACCESS_KEY_ID" "$R2_SECRET_ACCESS_KEY" \
+  | curl -fsS --proto '=https' --config - --aws-sigv4 "aws:amz:auto:s3" \
+      --upload-file "$file" \
+      "https://{{ keycloak_r2_account_id }}.r2.cloudflarestorage.com/{{ keycloak_backup_bucket }}/$(basename "$file")"
+
+ls -1t "$dir"/keycloak-*.dump.age | tail -n +{{ keycloak_backup_keep_local + 1 }} | xargs -r rm -f
+echo "uploaded $(basename "$file")"

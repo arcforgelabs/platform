@@ -1,0 +1,10 @@
+---
+galaxy_info:
+  author: Arc Forge Labs
+  description: The Arc Forge sign-in, Keycloak and its own PostgreSQL, behind a Cloudflare Tunnel with the admin console on the tailnet only
+  license: proprietary
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Ubuntu
+      versions: [noble]
+dependencies: []

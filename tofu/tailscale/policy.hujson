@@ -34,6 +34,9 @@
     // tailnet only (docs/remote-desktop.md). Add it to a device as a second
     // tag; it opens only tcp:21118, and only to operators.
     "tag:remote-desktop": ["autogroup:owner"],
+    // The Arc Forge sign-in box (tofu/keycloak-host). Reached by operators
+    // and the gateway for SSH and the admin console; it reaches nothing.
+    "tag:keycloak": ["autogroup:owner"],
   },
 
   "grants": [
@@ -170,6 +173,14 @@
       "ip": ["tcp:21118"],
     },
     {
+      // The Keycloak admin console and admin API (tailscale serve, 443), and
+      // normal SSH on 2222. The public sign-in goes through Cloudflare, not
+      // the tailnet. The gateway applies tofu/keycloak and runs Ansible.
+      "src": ["group:operators", "tag:operator-workstation", "tag:gateway"],
+      "dst": ["tag:keycloak"],
+      "ip": ["tcp:443", "tcp:2222"],
+    },
+    {
       // Operators reach the operator agent host only through Tailscale SSH in
       // check mode (see "ssh" below). It runs no sshd and has no public port.
       "src": ["group:operators"],
@@ -188,6 +199,19 @@
   "ssh": [],
 
   "tests": [
+    {
+      "src": "tag:gateway",
+      "accept": ["tag:keycloak:443", "tag:keycloak:2222"],
+      "deny": ["tag:keycloak:8080", "tag:keycloak:9000", "tag:keycloak:5432"],
+    },
+    {
+      "src": "tag:keycloak",
+      "deny": ["tag:gateway:2222", "tag:customer:2222", "tag:database:5432", "tag:workstation:22"],
+    },
+    {
+      "src": "tag:monitoring",
+      "deny": ["tag:keycloak:443", "tag:keycloak:2222"],
+    },
     {
       "src": "group:operators",
       "accept": [

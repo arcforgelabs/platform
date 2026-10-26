@@ -1,5 +1,5 @@
 name: acme
-login: zitadel
+login: arcforge
 staff:
   email_domain: acme.example
 support_email: support@example.com

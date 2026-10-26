@@ -1,0 +1,40 @@
+# keycloak
+
+The inside of `prod-keycloak` (platform#170): the Arc Forge sign-in.
+`tofu/keycloak-host` builds the box first; `tofu/keycloak` configures the
+realm after this role has run.
+
+Run it on prod-forge-gateway from a copy of a merged commit. It reaches the
+box over the tailnet as `arcforge`, port 2222 (grant `tag:gateway` to
+`tag:keycloak` tcp:2222):
+
+```bash
+cd ansible
+ansible-playbook playbooks/keycloak.yml --check --diff
+ansible-playbook playbooks/keycloak.yml --diff
+```
+
+| Tasks | What |
+|---|---|
+| `base.yml` | Docker and Compose from Ubuntu, age, unattended upgrades, 2 GB swap. |
+| `secrets.yml` | Reads `/etc/arcforge/secrets/keycloak/host.json` on the gateway (`no_log`). Makes the database password on the box, once; it never leaves the box. Writes `keycloak.env`, `postgres.env` and `r2.env` in `/etc/arcforge/secrets/keycloak/`, root 0600. |
+| `keycloak.yml` | `/opt/keycloak/compose.yaml`: Keycloak 26.8.1 and PostgreSQL 17.10, both by digest. PostgreSQL is on an internal network with no route out. Keycloak listens on 127.0.0.1 only, with `KC_HOSTNAME=https://accounts.arcforge.au`, `KC_HOSTNAME_ADMIN` on the tailnet name and `KC_PROXY_HEADERS=xforwarded`. `keycloak.service` runs `docker compose up -d --wait`. |
+| `tailnet.yml` | `tailscale serve --bg --https=443 http://127.0.0.1:8080`: the admin console and admin API on the tailnet only. |
+| `cloudflared.yml` | `/etc/cloudflared/token` (root only), `cloudflared.service` with `tunnel run --token-file`. |
+| `backups.yml` | `keycloak-backup.timer`, nightly: `pg_dump --format=custom`, encrypted with age to the gateway's SOPS recipient, uploaded to `prod-keycloak-backups` with `curl --aws-sigv4` (the key pair goes in on stdin), last 7 kept on the box. |
+| `checks.yml` | `/health/ready` on 127.0.0.1:9000; no listener outside loopback and the tailnet except sshd on 2222; from the gateway, the realm's OpenID configuration answers on accounts.arcforge.au and `/admin/` is a 404 there. |
+
+## Restore drill
+
+A backup counts only once a restore has proved it. Before the first customer
+account: on the gateway, download the newest dump from R2, `age -d` it with
+the gateway key, start a scratch PostgreSQL 17.10, `pg_restore` into it, and
+check that the realm `arcforge` and its clients are there. Record it on the
+Deploy record.
+
+## Patching
+
+Community Keycloak fixes often come after Red Hat discloses the flaw
+(platform#175: 15 of 40 fixes in 2026 came 2 to 70 days late). Watch the
+Keycloak security advisories, and bump the digest in `defaults/main.yml` by
+pull request within 72 hours of a fixed release.

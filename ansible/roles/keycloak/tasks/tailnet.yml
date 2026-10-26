@@ -1,0 +1,16 @@
+---
+# The admin console and admin API: https://<host>.<tailnet>.ts.net, served
+# by Tailscale with its own certificate, to the tailnet only. The tailnet
+# policy lets only operators and tag:gateway reach tag:keycloak:443.
+- name: Read the tailscale serve config
+  ansible.builtin.command:
+    argv: [tailscale, serve, status, --json]
+  register: keycloak_serve
+  changed_when: false
+  check_mode: false
+
+- name: Serve Keycloak on the tailnet over HTTPS
+  ansible.builtin.command:
+    argv: [tailscale, serve, --bg, --https=443, http://127.0.0.1:8080]
+  when: "'127.0.0.1:8080' not in keycloak_serve.stdout"
+  changed_when: true

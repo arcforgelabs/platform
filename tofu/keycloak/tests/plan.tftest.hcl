@@ -1,0 +1,105 @@
+# Plans the stack against fake providers: no credential, no network. Run
+# from tofu/keycloak:
+#   tofu init -backend=false && tofu test
+# It proves what the stack asks for, not that Keycloak accepts it.
+
+mock_provider "cloudflare" {}
+
+mock_provider "keycloak" {
+  mock_resource "keycloak_realm" {
+    defaults = { id = "arcforge" }
+  }
+  mock_resource "keycloak_openid_client" {
+    defaults = { id = "00000000-0000-0000-0000-000000000003", client_secret = "fake-secret" }
+  }
+}
+
+variables {
+  state_passphrase = "test-passphrase-that-is-long-enough-000"
+}
+
+run "one_realm_with_organizations_and_no_self_sign_up" {
+  command = plan
+
+  assert {
+    condition     = keycloak_realm.arcforge.realm == "arcforge" && keycloak_realm.arcforge.organizations_enabled
+    error_message = "One realm; each customer is an organisation in it, so there is one issuer."
+  }
+
+  assert {
+    condition     = !keycloak_realm.arcforge.registration_allowed && keycloak_realm.arcforge.verify_email && !keycloak_realm.arcforge.duplicate_emails_allowed
+    error_message = "Accounts start from zero: nobody may register themselves."
+  }
+
+  assert {
+    condition     = keycloak_required_action.configure_totp.enabled && keycloak_required_action.configure_totp.default_action
+    error_message = "Every new account must set up a second factor."
+  }
+
+  assert {
+    condition     = keycloak_realm.arcforge.security_defenses[0].brute_force_detection[0].max_login_failures == 5 && strcontains(keycloak_realm.arcforge.password_policy, "length(12)")
+    error_message = "Lockout after 5 tries, and passwords of 12 characters or more."
+  }
+
+  assert {
+    condition     = keycloak_realm.arcforge.smtp_server[0].host == "smtp-relay.gmail.com" && length(keycloak_realm.arcforge.smtp_server[0].auth) == 0
+    error_message = "Mail goes through the Google Workspace relay, locked by IP, with no stored password."
+  }
+}
+
+run "access_signs_in_through_keycloak" {
+  command = plan
+
+  assert {
+    condition     = keycloak_openid_client.cloudflare_access.valid_redirect_uris == toset(["https://steep-queen-0096.cloudflareaccess.com/cdn-cgi/access/callback"]) && keycloak_openid_client.cloudflare_access.access_type == "CONFIDENTIAL"
+    error_message = "The Access client returns only to our Zero Trust team's callback."
+  }
+
+  assert {
+    condition     = !keycloak_openid_client.cloudflare_access.direct_access_grants_enabled && !keycloak_openid_client.cloudflare_access.implicit_flow_enabled && keycloak_openid_client.cloudflare_access.pkce_code_challenge_method == "S256"
+    error_message = "Code flow with PKCE only: no password grant, no implicit flow."
+  }
+
+  assert {
+    condition     = cloudflare_zero_trust_access_identity_provider.arcforge.name == "Arc Forge sign-in" && cloudflare_zero_trust_access_identity_provider.arcforge.config.auth_url == "https://accounts.arcforge.au/realms/arcforge/protocol/openid-connect/auth" && cloudflare_zero_trust_access_identity_provider.arcforge.config.pkce_enabled
+    error_message = "Access uses the realm's own OpenID endpoints with PKCE."
+  }
+
+  assert {
+    condition     = contains(cloudflare_zero_trust_access_identity_provider.arcforge.config.claims, "groups") && keycloak_openid_group_membership_protocol_mapper.groups.claim_name == "groups" && !keycloak_openid_group_membership_protocol_mapper.groups.full_path && keycloak_openid_group_membership_protocol_mapper.groups.add_to_id_token
+    error_message = "Access gets a flat groups claim in the ID token."
+  }
+
+  assert {
+    condition     = contains(keycloak_openid_client_default_scopes.cloudflare_access.default_scopes, "groups") && contains(keycloak_openid_client_default_scopes.cloudflare_access.default_scopes, "organization")
+    error_message = "The Access client gets the groups and organisation claims by default."
+  }
+
+  assert {
+    condition     = length(keycloak_openid_client.console) == 0
+    error_message = "No console client until the console has an address."
+  }
+}
+
+run "console_client_when_it_has_an_address" {
+  command = plan
+
+  variables {
+    console_hostname = "console.arcforge.au"
+  }
+
+  assert {
+    condition     = keycloak_openid_client.console[0].valid_redirect_uris == toset(["https://console.arcforge.au/auth/callback"])
+    error_message = "The console client returns only to the console's callback."
+  }
+}
+
+run "issuer_is_a_host_name" {
+  command = plan
+
+  variables {
+    issuer_host = "https://accounts.arcforge.au/"
+  }
+
+  expect_failures = [var.issuer_host]
+}
