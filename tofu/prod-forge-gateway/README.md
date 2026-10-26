@@ -47,7 +47,7 @@ Each live step has a Deploy record. Agents run them; Samuel approves.
 | 4 | Agent | `ansible-playbook playbooks/gateway-runner.yml -e target=prod-forge-gateway-next`, with `platform_operators` set (the role's defaults) |
 | 5 | Agent + **Samuel** | Make every key new on the new host, never copied: a new SOPS age key (new recipient PR), new state passphrases, Cloudflare and B2 keys by the mint scripts, new Linode and Vultr tokens. Samuel makes the two Tailscale clients and the GitHub App key in the consoles |
 | 6 | Agent | Prove one plan (a pull request) and one apply (a merge) on the new runner. Stop the old runner |
-| 6a | Agent (thread "Plan Cloudflare edge for accounts system", #191) | Before the old host shuts down: change the IP filter on the Cloudflare `arc-forge-master` account token from the old host's address to the new host's, run **from the old host**. That thread owns the change; agree the time with it. Prove a token call from the new host before step 7 |
+| 6a | Agent (thread "Plan Cloudflare edge for accounts system", #191) | Before the old host shuts down: change the IP filter on the Cloudflare `arc-forge-master` account token (and `arc-forge-admin`'s, if it has one) from the old host's address to the new host's, run **from the old host**. That thread owns the change; agree the time with it. Prove a token call from the new host before step 7 |
 | 7 | **Samuel's go** | Destroy the old host and its disk. Revoke every old key. This cannot be undone |
 | 8 | Agent | Rename: `label = "prod-forge-gateway"` (Linode updates the label in place), `tailscale set --hostname=prod-forge-gateway`, inventory and register entries |
 
