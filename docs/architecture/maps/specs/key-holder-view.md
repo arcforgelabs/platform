@@ -896,7 +896,7 @@ A standalone copy of this block is saved beside this file as `key-holder-view.js
     "x": [
      "Checked on the customer's own server, so that is where it is changed.",
      "Cloudflare Access with multi-factor authentication guards it, so a leaked gateway password alone is not enough.",
-     "Zitadel, an open-source sign-in system, is being tested for these logins; it is not live.",
+     "Keycloak, an open-source sign-in system, was chosen for these logins on 26 October 2026; it is not built yet.",
      "Auth0 was ruled out for being closed source and holds nothing.",
      "Whether OpenClaw can accept two valid values during a change is still being tested."
     ]
@@ -1123,7 +1123,7 @@ Each pop-up gives the definition first, then the facts. The same text is in `row
 **S7 — Customer gateway credentials** — Customer gateway credentials are the token or password that opens one customer's OpenClaw gateway. Cloudflare Access sign-in stands in front of it as a second lock.
 - Checked on the customer's own server, so that is where it is changed.
 - Cloudflare Access with multi-factor authentication guards it, so a leaked gateway password alone is not enough.
-- Zitadel, an open-source sign-in system, is being tested for these logins; it is not live.
+- Keycloak, an open-source sign-in system, was chosen for these logins on 26 October 2026; it is not built yet.
 - Auth0 was ruled out for being closed source and holds nothing.
 - Whether OpenClaw can accept two valid values during a change is still being tested.
 
@@ -1161,7 +1161,7 @@ Each pop-up gives the definition first, then the facts. The same text is in `row
 | On each server | `linode` + `openclaw` | A holder, not a vendor. It means the customer or platform server itself. |
 | Operator workstations | (none) | A holder, not a vendor. |
 | Agents and Cursor | `cursor` | Also covers the shared agent machine and its bot secret cards, which are not on the map. |
-| Zitadel (in S7 pop-up only) | `zitadel` | Status testing on the map. Described as being tested, not live. |
+| Keycloak (in S7 pop-up only) | `keycloak` | Status planned on the map. Described as chosen, not built. |
 | Auth0 (in S7 pop-up only) | `auth0` | Status retired on the map (ruled out 24 October 2026). Holds nothing. |
 | Wazuh (in S15 pop-up only) | `wazuh` | Status planned. Not deployed. |
 | Stripe (in S16 pop-up only) | `stripe` | Marked to be confirmed (see section 6). |

@@ -34,6 +34,11 @@
     // tailnet only (docs/remote-desktop.md). Add it to a device as a second
     // tag; it opens only tcp:21118, and only to operators.
     "tag:remote-desktop": ["autogroup:owner"],
+    // The staff Keycloak on its own Vultr box (tofu/staff-keycloak-host,
+    // platform#182). It guards Linode sign-in, so only operators' browsers
+    // reach its web port, and only the gateway reaches SSH (Ansible-style
+    // admin and the OpenTofu realm apply). It reaches nothing.
+    "tag:staff-keycloak": ["autogroup:owner"],
   },
 
   "grants": [
@@ -176,6 +181,21 @@
       "src": ["group:operators", "tag:operator-workstation"],
       "dst": ["tag:remote-desktop"],
       "ip": ["tcp:21118"],
+    },
+    {
+      // Staff sign-in page (Linode SAML, later OpenBao OIDC). The signing-in
+      // browser must be on the tailnet: Linode never calls Keycloak.
+      "src": ["group:operators", "tag:operator-workstation"],
+      "dst": ["tag:staff-keycloak"],
+      "ip": ["tcp:8443"],
+    },
+    {
+      // prod-forge-gateway: OpenTofu applies the realm (8443, admin API with
+      // the bootstrap service account) and reads the boot client secret over
+      // normal SSH (not Tailscale SSH).
+      "src": ["tag:gateway"],
+      "dst": ["tag:staff-keycloak"],
+      "ip": ["tcp:22", "tcp:8443"],
     },
     {
       // Operators reach the operator agent host only through Tailscale SSH in
@@ -359,6 +379,33 @@
     {
       "src": "tag:monitoring",
       "deny": ["tag:remote-desktop:21118"],
+    },
+    {
+      "src": "group:operators",
+      "accept": ["tag:staff-keycloak:8443"],
+      "deny": ["tag:staff-keycloak:22", "tag:staff-keycloak:9000", "tag:staff-keycloak:5432"],
+    },
+    {
+      "src": "tag:gateway",
+      "accept": ["tag:staff-keycloak:22", "tag:staff-keycloak:8443"],
+      "deny": ["tag:staff-keycloak:9000", "tag:staff-keycloak:5432"],
+    },
+    {
+      // Nothing else reaches the staff Keycloak, and it reaches nothing.
+      "src": "tag:staff-keycloak",
+      "deny": ["tag:gateway:2222", "tag:gateway:8443", "tag:customer:2222", "tag:workstation:22", "tag:database:5432", "tag:monitoring:22"],
+    },
+    {
+      "src": "tag:customer",
+      "deny": ["tag:staff-keycloak:8443", "tag:staff-keycloak:22"],
+    },
+    {
+      "src": "tag:monitoring",
+      "deny": ["tag:staff-keycloak:8443", "tag:staff-keycloak:22"],
+    },
+    {
+      "src": "tag:workstation",
+      "deny": ["tag:staff-keycloak:8443", "tag:staff-keycloak:22"],
     },
     {
       // Customer hosts reach nothing on the tailnet, including each other.

@@ -176,7 +176,13 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
 
 /* system map */
 #sm-root, #sm-root > div, .ex-head:has(#sm-root) { min-width: 0; max-width: 100%; }
-.sm-scroll { overflow: auto; max-height: 82vh; max-width: 100%; min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+.sm-scroll { position: relative; overflow: hidden; height: min(78vh, 780px); min-height: 360px; max-width: 100%; min-width: 0; width: 100%; box-sizing: border-box; border: 1px solid var(--border); border-radius: 12px; background: var(--card); touch-action: none; cursor: grab; overscroll-behavior: contain; user-select: none; -webkit-user-select: none; }
+.sm-scroll.sm-drag { cursor: grabbing; }
+.sm-scroll > svg { width: 100%; height: 100%; }
+.sm-cam { position: absolute; top: 10px; right: 10px; display: flex; gap: 4px; z-index: 2; }
+.sm-cam button { min-width: 34px; height: 34px; padding: 0 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: inherit; font: inherit; font-size: 15px; cursor: pointer; }
+.sm-cam button:hover, .sm-cam button:focus-visible { border-color: var(--accent); }
+.sm-cam .sm-pct { min-width: 52px; font-size: 12px; }
 .sm-svg { display: block; font-family: inherit; }
 .sm-n rect.sm-body { fill: var(--card); stroke: var(--text); stroke-opacity: .85; stroke-width: 1.6; }
 .sm-k-actor rect.sm-body { fill: var(--bg-accent); }
@@ -250,6 +256,7 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
     <dt>Shape</dt><dd>A pill is a person or agent. A wide card is a system. A rounded card is a service. A square card is a function.</dd>
     <dt>Colour</dt><dd>A solid edge is live. A dashed edge is testing or planned. A risk-coloured edge is a genuine gap. The status dot sits in the left margin, clear of the name, and the status word sits on the bottom row.</dd>
     <dt>Levels</dt><dd>Level 1 is systems and the people and agents around them, Level 2 is the services inside each system, and Level 3 is the functions each service performs.</dd>
+    <dt>Canvas</dt><dd>The map is a canvas. Scroll, pinch or use the plus and minus buttons to zoom around the pointer, and drag to move. The percentage button, or the 0 key, fits the whole map again.</dd>
     <dt>Zoom</dt><dd>Double-click a system or service, or use the Zoom line in its pop-up, to open it in place. The path above the map takes you back out.</dd>
     <dt>Links</dt><dd>Each product pop-up links to the vendor landscape, and the vendor landscape links back here. The address keeps what is selected, so a link opens the same view.</dd>
   </dl></div>
@@ -424,7 +431,8 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
       hots += '<rect class="ex-hot" data-ex="n.' + id + '" data-id="' + id + '" x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + rx + '"/>';
     });
     var W = maxX - minX, H = maxY - minY;
-    document.getElementById('sm-svg').innerHTML = '<svg class="sm-svg" viewBox="' + minX + ' ' + minY + ' ' + W + ' ' + H + '"' + (S.fit ? ' width="100%"' : ' width="' + W + '" height="' + H + '"') + ' role="img" aria-label="System map, ' + (S.mode === 'current' ? 'current' : 'target') + ', level ' + S.level + '">' + out + labs + '<g>' + hots + '</g></svg>';
+    document.getElementById('sm-svg').innerHTML = '<svg class="sm-svg" viewBox="' + minX + ' ' + minY + ' ' + W + ' ' + H + '"' + ' width="100%" height="100%" preserveAspectRatio="xMidYMid meet" role="img" aria-label="System map, ' + (S.mode === 'current' ? 'current' : 'target') + ', level ' + S.level + '">' + out + labs + '<g>' + hots + '</g></svg>' + camBar();
+    CAM.base = [minX, minY, W, H]; camFit();
     drawBar(md); drawList(); document.getElementById('sm-outline').innerHTML = document.getElementById('sm-list').innerHTML.replace(/ class="vl-nd" data-id="[^"]*"/g, ''); apply(S.sel);
     document.dispatchEvent(new CustomEvent('ex:drawn'));
   }
@@ -439,8 +447,8 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
     Object.keys(md.clusters).forEach(function (c) { prods(c.slice(2)).forEach(function (p) { ps[p] = 1; }); });
     var list = Object.keys(ps).sort(function (a, b) { return short(by[a]).localeCompare(short(by[b])); });
     document.getElementById('sm-bar').innerHTML = '<div class="vl-bar"><div class="vl-row"><span class="vl-tg">Mode</span>' + chip('mode', 'current', 'Current') + chip('mode', 'target', 'Target') +
-      '<span class="vl-tg" style="margin-left:12px">Level</span>' + chip('level', 1, 'Level 1: systems') + chip('level', 2, 'Level 2: services') + chip('level', 3, 'Level 3: functions') + '<span class="vl-tg" style="margin-left:12px">Size</span>' + chip('fit', 'false', 'Actual size') + chip('fit', 'true', 'Fit to width') + '</div>' +
-      '<p class="vl-lvl">' + (S.mode === 'current' ? 'Current shows what runs today. ' : 'Target adds what is planned; a dashed box or a question mark is still open, and a genuine gap has no options discussed yet. ') + esc(LVD[S.level]) + ' Double-click a box, or use the Zoom line in its pop-up, to zoom in place.</p>' + crumbs() + '</div>' +
+      '<span class="vl-tg" style="margin-left:12px">Level</span>' + chip('level', 1, 'Level 1: systems') + chip('level', 2, 'Level 2: services') + chip('level', 3, 'Level 3: functions') + '</div>' +
+      '<p class="vl-lvl">' + (S.mode === 'current' ? 'Current shows what runs today. ' : 'Target adds what is planned; a dashed box or a question mark is still open, and a genuine gap has no options discussed yet. ') + esc(LVD[S.level]) + ' Scroll or pinch to zoom the canvas, drag to move it. Double-click a box, or use the Zoom line in its pop-up, to open it in place.</p>' + crumbs() + '</div>' +
       '<div class="sm-prods" aria-label="Products on this view"><span class="vl-tg">Products</span>' + list.map(function (p) { return '<button type="button" class="sm-pill vl-nd" data-id="p:' + p + '" data-ex="v.' + p + '"><img alt="" src="' + L[p] + '">' + esc(short(by[p])) + '</button>'; }).join('') + '</div>' + (S.note ? '<p class="vl-note">' + esc(S.note) + '</p>' : '');
   }
   function drawList() {
@@ -454,6 +462,66 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
   }
   /* focus and dim, with the product strip lit for the selected box and the reverse */
   var root = document.getElementById('sm-root'), pin = null, skip = false;
+  /* canvas: wheel or pinch zooms around the pointer, drag pans, buttons and + - 0 keys zoom and fit */
+  var CAM = { base: [0, 0, 1, 1], v: [0, 0, 1, 1], moved: false };
+  function camBar() { return '<div class="sm-cam" role="group" aria-label="Canvas zoom"><button type="button" data-cam="out" aria-label="Zoom out">\u2212</button><button type="button" class="sm-pct" data-cam="fit" aria-label="Fit the map">100%</button><button type="button" data-cam="in" aria-label="Zoom in">+</button></div>'; }
+  function camSvg() { return document.querySelector('#sm-svg > svg'); }
+  function camSet(v) {
+    var b = CAM.base, minW = b[2] / 8, maxW = b[2] * 1.5, k = Math.min(maxW, Math.max(minW, v[2])) / v[2];
+    v = [v[0] + v[2] * (1 - k) / 2, v[1] + v[3] * (1 - k) / 2, v[2] * k, v[3] * k];
+    CAM.v = v; var g = camSvg(); if (g) g.setAttribute('viewBox', v.join(' '));
+    var pc = document.querySelector('#sm-svg .sm-pct'); if (pc) pc.textContent = Math.round(b[2] / v[2] * 100) + '%';
+  }
+  function camFit() { CAM.v = CAM.base.slice(); camSet(CAM.base.slice()); }
+  function camPt(cx, cy) {
+    var g = camSvg(), r = g.getBoundingClientRect(), v = CAM.v, s = Math.max(v[2] / r.width, v[3] / r.height);
+    var ox = (r.width * s - v[2]) / 2, oy = (r.height * s - v[3]) / 2;
+    return [v[0] - ox + (cx - r.left) * s, v[1] - oy + (cy - r.top) * s, s];
+  }
+  function camZoom(f, cx, cy) {
+    var g = camSvg(); if (!g) return; var r = g.getBoundingClientRect();
+    if (cx == null) { cx = r.left + r.width / 2; cy = r.top + r.height / 2; }
+    var p = camPt(cx, cy), v = CAM.v, w = Math.min(CAM.base[2] * 1.5, Math.max(CAM.base[2] / 8, v[2] / f)), k = w / v[2];
+    camSet([p[0] - (p[0] - v[0]) * k, p[1] - (p[1] - v[1]) * k, v[2] * k, v[3] * k]);
+  }
+  function camShow(el) {
+    var bb = el.getBBox(), v = CAM.v, w = Math.min(v[2], Math.max(bb.width * 3, CAM.base[2] / 4)), h = v[3] * w / v[2];
+    camSet([bb.x + bb.width / 2 - w / 2, bb.y + bb.height / 2 - h / 2, w, h]);
+  }
+  (function () {
+    var box = document.getElementById('sm-svg'), pts = {}, last = null, pinch = null, start = null;
+    box.addEventListener('wheel', function (e) { if (!camSvg()) return; e.preventDefault(); camZoom(Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015)), e.clientX, e.clientY); }, { passive: false });
+    box.addEventListener('pointerdown', function (e) {
+      if (e.target.closest('.sm-cam') || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      pts[e.pointerId] = [e.clientX, e.clientY]; CAM.moved = false; start = [e.clientX, e.clientY];
+      var ids = Object.keys(pts); if (ids.length === 2) { var a = pts[ids[0]], b = pts[ids[1]]; pinch = Math.hypot(a[0] - b[0], a[1] - b[1]); }
+      last = [e.clientX, e.clientY];
+    });
+    box.addEventListener('pointermove', function (e) {
+      if (!pts[e.pointerId]) return; pts[e.pointerId] = [e.clientX, e.clientY];
+      var ids = Object.keys(pts);
+      if (ids.length >= 2 && pinch) { var a = pts[ids[0]], b = pts[ids[1]], d = Math.hypot(a[0] - b[0], a[1] - b[1]); camZoom(d / pinch, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2); pinch = d; CAM.moved = true; return; }
+      if (!CAM.moved && Math.hypot(e.clientX - start[0], e.clientY - start[1]) < 5) return;
+      if (!CAM.moved) { CAM.moved = true; box.classList.add('sm-drag'); try { box.setPointerCapture(e.pointerId); } catch (x) {} }
+      var p0 = camPt(last[0], last[1]), p1 = camPt(e.clientX, e.clientY), v = CAM.v;
+      camSet([v[0] - (p1[0] - p0[0]), v[1] - (p1[1] - p0[1]), v[2], v[3]]); last = [e.clientX, e.clientY];
+    });
+    function up(e) { delete pts[e.pointerId]; if (Object.keys(pts).length < 2) pinch = null; box.classList.remove('sm-drag'); var r = Object.keys(pts)[0]; if (r) last = pts[r]; }
+    box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up);
+    box.addEventListener('click', function (e) {
+      if (CAM.moved) { e.stopPropagation(); e.preventDefault(); CAM.moved = false; return; }
+      var b = e.target.closest('[data-cam]'); if (!b) return; e.stopPropagation();
+      if (b.dataset.cam === 'fit') camFit(); else camZoom(b.dataset.cam === 'in' ? 1.4 : 1 / 1.4);
+    }, true);
+    box.tabIndex = 0; box.setAttribute('aria-label', 'Map canvas. Plus and minus zoom, zero fits, arrow keys move.');
+    box.addEventListener('keydown', function (e) {
+      var v = CAM.v, st = v[2] / 10;
+      if (e.key === '+' || e.key === '=') camZoom(1.25); else if (e.key === '-' || e.key === '_') camZoom(0.8); else if (e.key === '0') camFit();
+      else if (e.key === 'ArrowLeft') camSet([v[0] - st, v[1], v[2], v[3]]); else if (e.key === 'ArrowRight') camSet([v[0] + st, v[1], v[2], v[3]]);
+      else if (e.key === 'ArrowUp') camSet([v[0], v[1] - st, v[2], v[3]]); else if (e.key === 'ArrowDown') camSet([v[0], v[1] + st, v[2], v[3]]); else return;
+      e.preventDefault();
+    });
+  })();
   function apply(id) {
     root.classList.toggle('vl-f', !!id);
     var on = {}, P = {};
@@ -490,7 +558,7 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
       return root.querySelector('.ex-hot[data-id="' + id + '"]') || root.querySelector('.sm-pill[data-id="' + id + '"]');
     }
     var el = find(); if (!el) return;
-    el.scrollIntoView({ block: 'center', inline: 'center' });
+    if (el.getBBox) camShow(el); else el.scrollIntoView({ block: 'nearest', inline: 'center' });
     setTimeout(function () { var e2 = find(); if (!e2) return; pin = null; e2.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window })); pin = id; S.sel = id; apply(id); }, 150);
   }
   function fromHash() {
