@@ -155,13 +155,13 @@ window.AF_SYS = {
     { id: 'internet', t: 'Public internet', d: 'The public internet is where customers and outside services sit, outside every Arc Forge control.', p: ['telegram', 'xai', 'anthropic', 'openai', 'gemini', 'replit', 'stripe', 'xero', 'hubspot', 'clickup', 'workspace', 'github', 'meta', 'chatwoot', 'sentry', 'grafanacloud', 'ventraip', 'telstra', 'bizcover', 'grokbot', 'claudeapp', 'chatgpt', 'cursor', 'supabase', 'clerk', 'stytch', 'backblaze'] },
     { id: 'edge', t: 'Cloudflare edge', d: 'The Cloudflare edge is the front door: domain names, Access sign-in gates and tunnels, before anything reaches a machine.', p: ['cloudflare', 'zitadel', 'ory'] },
     { id: 'tailnet', t: 'Tailnet', d: 'The tailnet is the private admin network. In the target, Tailscale is the only mesh, with tailnet lock and Headscale as the way out. wg-customers is live today and is not in the target.', p: ['tailscale', 'wireguard', 'rustdesk', 'wazuh', 'prometheus', 'grafana'] },
-    { id: 'host', t: 'Host', d: 'The host is one machine and what runs on it.', p: ['linode', 'azure', 'ubuntu', 'linux', 'windows', 'openclaw', 'docker', 'caddy', 'litellm', 'postgresql', 'alloy', 'loki', 'ansible', 'opentofu', 'ollama', 'kubernetes', 'flux', 'helm', 'cilium', 'envoy', 'certmanager', 'macos', 'restic'] },
+    { id: 'host', t: 'Host', d: 'The host is one machine and what runs on it.', p: ['linode', 'vultr', 'azure', 'ubuntu', 'linux', 'windows', 'openclaw', 'docker', 'caddy', 'litellm', 'postgresql', 'alloy', 'loki', 'ansible', 'opentofu', 'ollama', 'kubernetes', 'flux', 'helm', 'cilium', 'envoy', 'certmanager', 'macos', 'restic'] },
     { id: 'secrets', t: 'Secrets', d: 'Secrets are the innermost zone: the stores and hardware that hold keys.', p: ['bitwarden', 'bwsm', 'yubico', 'sops', 'openbao', 'renovate', 'trivy', 'cosign', 'syft', 'dtrack'], note: 'The supply chain checks sit here because they sign and vouch for what is allowed to run.' }
   ],
   data: [
     { id: 'secrets', t: 'Secrets', d: 'Secrets are passwords, keys and sign-in identities.', k: 's' },
     { id: 'logs', t: 'Logs and telemetry', d: 'Logs and telemetry are records of what happened on a machine or app.', k: 'l' },
     { id: 'customer', t: 'Customer data', d: 'Customer data is conversations, files, account and billing records about a customer.', k: 'c' },
-    { id: 'money', t: 'Money and billing', d: 'Money and billing is payments, invoices and the books.', p: ['stripe', 'xero', 'bizcover', 'ventraip', 'telstra', 'linode', 'workspace', 'clickup'], note: 'Products here are where Arc Forge pays or is paid, from the supplier register.' }
+    { id: 'money', t: 'Money and billing', d: 'Money and billing is payments, invoices and the books.', p: ['stripe', 'xero', 'bizcover', 'ventraip', 'telstra', 'linode', 'vultr', 'workspace', 'clickup'], note: 'Products here are where Arc Forge pays or is paid, from the supplier register.' }
   ]
 };
