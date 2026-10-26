@@ -1,0 +1,29 @@
+# scripts/staff-keycloak
+
+Tools for the staff Keycloak and Linode single sign-on (platform#182). Run
+them on prod-forge-gateway. None prints a secret or takes one in argv.
+
+| Script | What it does |
+|---|---|
+| `fetch-admin-client.sh` | Once, inside the host's SSH window: copies the bootstrap admin client from the host (SSH on the tailnet) into `apply/staff-keycloak.env` |
+| `kc_admin.py` | `enrol` (15-minute passkey link by email), `keys`, `delete-key` (lost YubiKey; refuses the last key); `--realm master` for admins; `lock-down` |
+| `lock-down.sh` | Once, after the first realm apply: deletes the bootstrap client, removes it from both env files, shreds the gateway's SSH key |
+| `admin-token.py` | Before each later apply or `kc_admin.py` job: a 15-minute admin token from a YubiKey device sign-in. `--clear` removes it |
+| `linode_sso.py` | Linode step D. `status` is read only. Each write needs `--go <decision card>` |
+
+## Linode step D: one go from Samuel per row
+
+Use a short-lived personal access token with account read/write in
+`/etc/arcforge/secrets/platform/linode-sso.token` (root 0600). Revoke it
+after each step. Write a Deploy record for each row.
+
+| # | Change | Command | Undo |
+|---|---|---|---|
+| 0 | none (read) | `linode_sso.py status` | – |
+| 1 | Emergency users `breakglass-1` (and `-2`): Samuel makes them in Cloud Manager, unrestricted, password 32+ characters in two halves, time-code two-factor, seed offline, mailbox only he opens. The agent never sees the secrets | – | delete the user |
+| 2 | IDP configuration, `enabled` true, `enforce` false | `linode_sso.py create --certs certs.json --go <card>` | `DELETE /v4/iam/idp-configs/<id>` |
+| 3 | SSO-required users: Samuel only. He signs in from a private window on the tailnet: Keycloak page, YubiKey prompt | `linode_sso.py include <samuel's username> --go <card>` | `PUT /v4/iam/idp-configs/<id>/users-included` with `{"usernames": []}` |
+| 4 | SSO exceptions: the emergency users. Samuel proves each one signs in | `linode_sso.py exclude breakglass-1 breakglass-2 --go <card>` | `exclude` again with the old list |
+| 5 | `enforce` true | `linode_sso.py enforce --emergency-proven breakglass-1 breakglass-2 --go <card>` | `linode_sso.py rollback --go <card>` |
+
+`certs.json`: `tofu -chdir=tofu/staff-keycloak output -json saml_signing_certificates`.

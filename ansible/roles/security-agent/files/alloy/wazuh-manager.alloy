@@ -1,0 +1,48 @@
+// wazuh-1 only: every Wazuh alert goes to Loki with source="wazuh". Grafana
+// Cloud alert rules (tofu/grafana) read it, so Grafana is the one pager.
+// rule.id, rule.level and agent.name stay in the JSON line and in structured
+// metadata, not in labels (no label per rule or per host).
+local.file_match "wazuh_alerts" {
+	path_targets = [{
+		__path__ = "/var/ossec/logs/alerts/alerts.json",
+		source   = "wazuh",
+	}]
+}
+
+loki.source.file "wazuh_alerts" {
+	targets    = local.file_match.wazuh_alerts.targets
+	forward_to = [loki.process.wazuh.receiver]
+}
+
+loki.process "wazuh" {
+	forward_to = [loki.process.common.receiver]
+
+	stage.json {
+		expressions = {
+			rule_id    = "rule.id",
+			rule_level = "rule.level",
+			agent_name = "agent.name",
+		}
+	}
+
+	stage.structured_metadata {
+		values = {
+			rule_id    = "",
+			rule_level = "",
+			agent_name = "",
+		}
+	}
+}
+
+// The cloud audit poller's own log lines, for the "within 5 minutes" check.
+local.file_match "cloud_audit" {
+	path_targets = [{
+		__path__ = "/var/log/cloud-audit/*.json",
+		source   = "cloud-audit",
+	}]
+}
+
+loki.source.file "cloud_audit" {
+	targets    = local.file_match.cloud_audit.targets
+	forward_to = [loki.process.common.receiver]
+}

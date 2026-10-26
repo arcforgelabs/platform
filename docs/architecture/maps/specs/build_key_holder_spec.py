@@ -229,7 +229,7 @@ row("S7","S7 — Customer gateway credentials","Customer gateway credentials","M
  "Customer gateway credentials are the token or password that opens one customer's OpenClaw gateway. Cloudflare Access sign-in stands in front of it as a second lock.",
  ["Checked on the customer's own server, so that is where it is changed.",
   "Cloudflare Access with multi-factor authentication guards it, so a leaked gateway password alone is not enough.",
-  "Zitadel, an open-source sign-in system, is being tested for these logins; it is not live.",
+  "Keycloak, an open-source sign-in system, was chosen for these logins on 26 October 2026; it is not built yet.",
   "Auth0 was ruled out for being closed source and holds nothing.",
   "Whether OpenClaw can accept two valid values during a change is still being tested."])
 row("S16","S16 — Other server secrets","Other server secrets","Low",16,

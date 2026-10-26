@@ -13,9 +13,7 @@
   },
 
   "tagOwners": {
-    "tag:canary": ["autogroup:owner"],
     "tag:gateway": ["autogroup:owner"],
-    "tag:home": ["autogroup:owner"],
     "tag:monitoring": ["autogroup:owner"],
     "tag:operator-admin-target": ["autogroup:owner"],
     "tag:server": ["autogroup:owner"],
@@ -34,6 +32,21 @@
     // tailnet only (docs/remote-desktop.md). Add it to a device as a second
     // tag; it opens only tcp:21118, and only to operators.
     "tag:remote-desktop": ["autogroup:owner"],
+    // The staff Keycloak on its own Vultr box (tofu/staff-keycloak-host,
+    // platform#182). It guards Linode sign-in, so only operators' browsers
+    // reach its web port, and only the gateway reaches SSH (Ansible-style
+    // admin and the OpenTofu realm apply). It reaches nothing.
+    "tag:staff-keycloak": ["autogroup:owner"],
+    // wazuh-1, the Wazuh manager on its own Vultr box (tofu/wazuh-host,
+    // platform#185). Agents send events to 1514; operators' browsers reach
+    // the dashboard on 443; only the gateway reaches SSH. It reaches
+    // nothing. 1515 (enrolment), 9200 (indexer) and 55000 (API) stay local.
+    "tag:wazuh": ["autogroup:owner"],
+    // The OpenBao box (platform#193, PR #198) and the customer Keycloak box
+    // (PR #171). Their own grants come with those pull requests; here they
+    // only send Wazuh agent events (monitoring first, from first boot).
+    "tag:openbao": ["autogroup:owner"],
+    "tag:keycloak": ["autogroup:owner"],
   },
 
   "grants": [
@@ -60,11 +73,6 @@
     },
     {
       "src": ["group:operators", "tag:workstation", "tag:operator-workstation"],
-      "dst": ["tag:canary"],
-      "ip": ["tcp:22", "tcp:9100", "icmp:*"],
-    },
-    {
-      "src": ["group:operators", "tag:workstation", "tag:operator-workstation"],
       "dst": ["tag:monitoring"],
       "ip": ["tcp:22", "tcp:3000", "tcp:9090", "tcp:9093", "icmp:*"],
     },
@@ -79,16 +87,6 @@
       "ip": ["tcp:2222", "icmp:*"],
     },
     {
-      "src": ["group:operators", "tag:workstation", "tag:operator-workstation"],
-      "dst": ["tag:home"],
-      "ip": ["tcp:22", "tcp:80", "tcp:443", "tcp:8443", "icmp:*"],
-    },
-    {
-      "src": ["tag:monitoring"],
-      "dst": ["tag:canary"],
-      "ip": ["tcp:9100"],
-    },
-    {
       // 9097: Alertmanager posts to alert-receiver on prod-forge-gateway
       // (docs/automation/alert-triage.md).
       "src": ["tag:monitoring"],
@@ -99,11 +97,6 @@
       "src": ["tag:monitoring"],
       "dst": ["tag:server"],
       "ip": ["tcp:9100"],
-    },
-    {
-      "src": ["tag:monitoring"],
-      "dst": ["tag:home"],
-      "ip": ["tcp:9100", "tcp:9666"],
     },
     {
       // Monitoring scrapes workstation host metrics (9100) and the Ollama API
@@ -158,11 +151,11 @@
       "ip": ["tcp:2222", "icmp:*"],
     },
     {
-      // The Console on prod-forge-gateway: SSH for the access reconciler,
-      // admin probes and OAuth, and the OpenClaw relay ports.
+      // prod-forge-gateway: Ansible and admin probes over normal SSH. The
+      // Console's ports 3333 and 19189 went with the Console (25 Oct 2026).
       "src": ["tag:gateway"],
       "dst": ["tag:customer"],
-      "ip": ["tcp:2222", "tcp:3333", "tcp:19189"],
+      "ip": ["tcp:2222"],
     },
     {
       // prod-monitoring scrapes node_exporter and cAdvisor directly.
@@ -178,15 +171,46 @@
       "ip": ["tcp:21118"],
     },
     {
-      // Operators reach the operator agent host only through Tailscale SSH in
-      // check mode (see "ssh" below). It runs no sshd and has no public port.
-      "src": ["group:operators"],
-      "dst": ["tag:operator-agent"],
+      // Staff sign-in page (Linode SAML, later OpenBao OIDC). The signing-in
+      // browser must be on the tailnet: Linode never calls Keycloak.
+      "src": ["group:operators", "tag:operator-workstation"],
+      "dst": ["tag:staff-keycloak"],
+      "ip": ["tcp:8443"],
+    },
+    {
+      // prod-forge-gateway: OpenTofu applies the realm (8443, admin API with
+      // the bootstrap service account) and reads the boot client secret over
+      // normal SSH (not Tailscale SSH).
+      "src": ["tag:gateway"],
+      "dst": ["tag:staff-keycloak"],
+      "ip": ["tcp:22", "tcp:8443"],
+    },
+    {
+      // Wazuh agent events to wazuh-1. Customer hosts (tag:customer) join
+      // only after Samuel's separate yes (platform#185 step 10).
+      "src": ["tag:gateway", "tag:server", "tag:staff-keycloak", "tag:openbao", "tag:keycloak"],
+      "dst": ["tag:wazuh"],
+      "ip": ["tcp:1514"],
+    },
+    {
+      // The Wazuh dashboard, from operators' browsers.
+      "src": ["group:operators", "tag:operator-workstation"],
+      "dst": ["tag:wazuh"],
+      "ip": ["tcp:443"],
+    },
+    {
+      // prod-forge-gateway: smctl pushes rules and config, and moves agent
+      // keys, over normal SSH (not Tailscale SSH).
+      "src": ["tag:gateway"],
+      "dst": ["tag:wazuh"],
       "ip": ["tcp:22"],
     },
   ],
 
-  // Tailscale SSH. Check mode asks the operator to sign in again through the
+  // Tailscale SSH. Off: OpenSSH is the one SSH door on every box (Samuel,
+  // 26 Oct 2026, platform#194). A rule here needs an entry in
+  // docs/ssh-exceptions.md; test-policy.py fails without one.
+  // Old note: check mode asks the operator to sign in again through the
   // identity provider; the session then lasts at most checkPeriod. 12h means
   // about one sign-in per working day: low friction, and no standing access.
   // The operator agent's check-mode rule and the rotation-window grant
@@ -200,11 +224,9 @@
       "src": "group:operators",
       "accept": [
         "tag:operator-admin-target:22",
-        "tag:canary:22",
         "tag:monitoring:22",
         "tag:gateway:2222",
         "tag:server:2222",
-        "tag:home:22",
         "tag:workstation:1666",
       ],
       "deny": [
@@ -217,8 +239,6 @@
     {
       "src": "tag:workstation",
       "accept": [
-        "tag:canary:22",
-        "tag:canary:9100",
         "tag:monitoring:22",
         "tag:monitoring:3000",
         "tag:monitoring:9090",
@@ -226,28 +246,21 @@
         "tag:gateway:2222",
         "tag:gateway:8443",
         "tag:server:2222",
-        "tag:home:22",
-        "tag:home:80",
-        "tag:home:443",
-        "tag:home:8443",
       ],
       "deny": [
         "tag:operator-admin-target:22",
         "tag:workstation:22",
         "tag:workstation:3000",
-        "tag:canary:80",
         "tag:monitoring:80",
         "tag:gateway:80",
         "tag:server:22",
         "tag:server:80",
-        "tag:home:3000",
-        "tag:home:9090",
       ],
     },
     {
       "src": "tag:monitoring",
-      "accept": ["tag:canary:9100", "tag:server:9100", "tag:home:9100", "tag:home:9666"],
-      "deny": ["tag:canary:22", "tag:canary:80", "tag:server:22", "tag:server:2222", "tag:home:22", "tag:home:3000", "tag:home:9090"],
+      "accept": ["tag:server:9100"],
+      "deny": ["tag:server:22", "tag:server:2222"],
     },
     {
       "src": "tag:monitoring",
@@ -263,11 +276,9 @@
       "src": "tag:operator-workstation",
       "accept": [
         "tag:operator-admin-target:22",
-        "tag:canary:22",
         "tag:monitoring:22",
         "tag:gateway:2222",
         "tag:server:2222",
-        "tag:home:22",
       ],
       "deny": [
         "tag:operator-admin-target:9100",
@@ -309,8 +320,8 @@
     },
     {
       "src": "tag:gateway",
-      "accept": ["tag:customer:2222", "tag:customer:3333", "tag:customer:19189"],
-      "deny": ["tag:customer:22", "tag:customer:9100"],
+      "accept": ["tag:customer:2222"],
+      "deny": ["tag:customer:22", "tag:customer:3333", "tag:customer:9100", "tag:customer:19189"],
     },
     {
       "src": "tag:monitoring",
@@ -318,8 +329,10 @@
       "deny": ["tag:customer:2222", "tag:customer:19189"],
     },
     {
+      // No standing path to the operator agent (one SSH door per box,
+      // docs/ssh-exceptions.md).
       "src": "group:operators",
-      "accept": ["tag:operator-agent:22"],
+      "deny": ["tag:operator-agent:22"],
     },
     {
       // No rotation window is open: the operator agent reaches nothing.
@@ -361,6 +374,73 @@
       "deny": ["tag:remote-desktop:21118"],
     },
     {
+      "src": "group:operators",
+      "accept": ["tag:staff-keycloak:8443"],
+      "deny": ["tag:staff-keycloak:22", "tag:staff-keycloak:9000", "tag:staff-keycloak:5432"],
+    },
+    {
+      "src": "tag:gateway",
+      "accept": ["tag:staff-keycloak:22", "tag:staff-keycloak:8443"],
+      "deny": ["tag:staff-keycloak:9000", "tag:staff-keycloak:5432"],
+    },
+    {
+      // Nothing else reaches the staff Keycloak. It reaches only wazuh-1's
+      // agent port (its Wazuh agent).
+      "src": "tag:staff-keycloak",
+      "deny": ["tag:gateway:2222", "tag:gateway:8443", "tag:customer:2222", "tag:workstation:22", "tag:database:5432", "tag:monitoring:22"],
+    },
+    {
+      "src": "tag:customer",
+      "deny": ["tag:staff-keycloak:8443", "tag:staff-keycloak:22"],
+    },
+    {
+      "src": "tag:monitoring",
+      "deny": ["tag:staff-keycloak:8443", "tag:staff-keycloak:22"],
+    },
+    {
+      "src": "tag:workstation",
+      "deny": ["tag:staff-keycloak:8443", "tag:staff-keycloak:22"],
+    },
+    {
+      "src": "group:operators",
+      "accept": ["tag:wazuh:443"],
+      "deny": ["tag:wazuh:22", "tag:wazuh:1515", "tag:wazuh:9200", "tag:wazuh:55000"],
+    },
+    {
+      "src": "tag:gateway",
+      "accept": ["tag:wazuh:22", "tag:wazuh:1514"],
+      "deny": ["tag:wazuh:443", "tag:wazuh:1515", "tag:wazuh:9200", "tag:wazuh:55000"],
+    },
+    {
+      "src": "tag:staff-keycloak",
+      "accept": ["tag:wazuh:1514"],
+      "deny": ["tag:wazuh:22", "tag:wazuh:443", "tag:wazuh:1515"],
+    },
+    {
+      "src": "tag:server",
+      "accept": ["tag:wazuh:1514"],
+      "deny": ["tag:wazuh:22", "tag:wazuh:443", "tag:wazuh:1515", "tag:wazuh:9200", "tag:wazuh:55000"],
+    },
+    {
+      "src": "tag:openbao",
+      "accept": ["tag:wazuh:1514"],
+      "deny": ["tag:wazuh:22", "tag:wazuh:443", "tag:wazuh:1515", "tag:wazuh:9200", "tag:wazuh:55000"],
+    },
+    {
+      "src": "tag:keycloak",
+      "accept": ["tag:wazuh:1514"],
+      "deny": ["tag:wazuh:22", "tag:wazuh:443", "tag:wazuh:1515", "tag:wazuh:9200", "tag:wazuh:55000"],
+    },
+    {
+      // wazuh-1 reaches nothing; customer hosts do not reach it yet.
+      "src": "tag:wazuh",
+      "deny": ["tag:gateway:2222", "tag:gateway:8443", "tag:customer:2222", "tag:staff-keycloak:22", "tag:staff-keycloak:8443", "tag:workstation:22", "tag:database:5432", "tag:server:2222", "tag:openbao:8200", "tag:keycloak:443", "tag:keycloak:2222"],
+    },
+    {
+      "src": "tag:customer",
+      "deny": ["tag:wazuh:1514", "tag:wazuh:443", "tag:wazuh:22"],
+    },
+    {
       // Customer hosts reach nothing on the tailnet, including each other.
       "src": "tag:customer",
       "deny": [
@@ -374,7 +454,6 @@
         "tag:monitoring:9090",
         "tag:database:5432",
         "tag:workstation:22",
-        "tag:home:22",
         "tag:server:2222",
         "tag:operator-admin-target:22",
       ],
