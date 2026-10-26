@@ -17,7 +17,7 @@ operator, gateway -> tailnet (tag:keycloak, 443 and 2222 only)
 
 | Resource | What it is |
 |---|---|
-| `linode_instance.keycloak` | `prod-keycloak`, Linode 4GB (`g6-standard-2`, US$24 a month), Sydney, Ubuntu 24.04. Operator SSH key only, sshd on 2222 (cloud-init). No Linode Backup Service: the database dump is the backup. |
+| `linode_instance.keycloak` | `prod-keycloak`, Linode 4GB (`g6-standard-2`, US$24 a month), Sydney, Ubuntu 26.04 LTS (latest LTS rule). Operator SSH key only, sshd on 2222 (cloud-init). No Linode Backup Service: the database dump is the backup. |
 | `linode_firewall.keycloak` | Drops every inbound packet. cloudflared and Tailscale dial out. Attached when the box is made. |
 | `tailscale_tailnet_key.join` | Single use, one hour, `tag:keycloak`. Tailscale SSH stays off (security#11). |
 | `cloudflare_zero_trust_tunnel_cloudflared*` | The tunnel and its ingress: Keycloak's advice is to expose `/realms/` and `/resources/` only, so `/admin/`, `/metrics` and `/health` get a 404 at the edge. |

@@ -18,7 +18,7 @@ ansible-playbook playbooks/keycloak.yml --diff
 |---|---|
 | `base.yml` | Docker and Compose from Ubuntu, age, unattended upgrades, 2 GB swap. |
 | `secrets.yml` | Reads `/etc/arcforge/secrets/keycloak/host.json` on the gateway (`no_log`). Makes the database password on the box, once; it never leaves the box. Writes `keycloak.env`, `postgres.env` and `r2.env` in `/etc/arcforge/secrets/keycloak/`, root 0600. |
-| `keycloak.yml` | `/opt/keycloak/compose.yaml`: Keycloak 26.8.1 and PostgreSQL 17.10, both by digest. PostgreSQL is on an internal network with no route out. Keycloak listens on 127.0.0.1 only, with `KC_HOSTNAME=https://accounts.arcforge.au`, `KC_HOSTNAME_ADMIN` on the tailnet name and `KC_PROXY_HEADERS=xforwarded`. `keycloak.service` runs `docker compose up -d --wait`. |
+| `keycloak.yml` | `/opt/keycloak/compose.yaml`: Keycloak 26.8.1 and PostgreSQL 18.4, both by digest, on Ubuntu 26.04. PostgreSQL is on an internal network with no route out. Keycloak listens on 127.0.0.1 only, with `KC_HOSTNAME=https://accounts.arcforge.au`, `KC_HOSTNAME_ADMIN` on the tailnet name and `KC_PROXY_HEADERS=xforwarded`. `keycloak.service` runs `docker compose up -d --wait`. |
 | `tailnet.yml` | `tailscale serve --bg --https=443 http://127.0.0.1:8080`: the admin console and admin API on the tailnet only. |
 | `cloudflared.yml` | `/etc/cloudflared/token` (root only), `cloudflared.service` with `tunnel run --token-file`. |
 | `backups.yml` | `keycloak-backup.timer`, nightly: `pg_dump --format=custom`, encrypted with age to the gateway's SOPS recipient, uploaded to `prod-keycloak-backups` with `curl --aws-sigv4` (the key pair goes in on stdin), last 7 kept on the box. |
@@ -28,7 +28,7 @@ ansible-playbook playbooks/keycloak.yml --diff
 
 A backup counts only once a restore has proved it. Before the first customer
 account: on the gateway, download the newest dump from R2, `age -d` it with
-the gateway key, start a scratch PostgreSQL 17.10, `pg_restore` into it, and
+the gateway key, start a scratch PostgreSQL 18.4, `pg_restore` into it, and
 check that the realm `arcforge` and its clients are there. Record it on the
 Deploy record.
 

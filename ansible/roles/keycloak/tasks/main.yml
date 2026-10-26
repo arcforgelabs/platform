@@ -3,7 +3,7 @@
   ansible.builtin.assert:
     that:
       - ansible_distribution == 'Ubuntu'
-      - ansible_distribution_release == 'noble'
+      - ansible_distribution_release == 'resolute'
       - inventory_hostname is match('^prod-keycloak(-drill)?$')
     quiet: true
 

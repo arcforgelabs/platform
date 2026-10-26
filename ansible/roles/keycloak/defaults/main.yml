@@ -11,9 +11,10 @@ keycloak_admin_hostname: "{{ inventory_hostname }}.tail652898.ts.net"
 
 # Images by digest. Each tag was at least 7 days old when pinned
 # (versions.yaml rule): keycloak 26.8.1-0 was built 13 Oct 2026, postgres
-# 17.10-bookworm on 5 Aug 2026. Renovate keeps them current.
+# 18.4-trixie on 6 Aug 2026. PostgreSQL 18 matches the staff Keycloak
+# (PR #184). Renovate keeps them current.
 keycloak_image: quay.io/keycloak/keycloak:26.8.1-0@sha256:79c623a22abacf3fe6c00a5fb30f5b7843d717b234033b80995891c06116d244
-keycloak_postgres_image: docker.io/library/postgres:17.10-bookworm@sha256:9b18b78397054fce88a9552e9d5a3ad5bb7fd258c5b3cc1c5028e46373d6ea8f
+keycloak_postgres_image: docker.io/library/postgres:18.4-trixie@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636
 
 keycloak_dir: /opt/keycloak
 keycloak_secrets_dir: /etc/arcforge/secrets/keycloak

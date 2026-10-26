@@ -57,6 +57,8 @@ resource "linode_instance" "keycloak" {
       operator_ssh_public_key = trimspace(var.operator_ssh_public_key)
       tailscale_version       = var.tailscale_version
       # The same package signing keys as tofu/modules/customer-gateway.
+      # Ubuntu 26.04 (resolute): Tailscale has a resolute suite; Cloudflare
+      # serves cloudflared from its release-independent "any" suite.
       tailscale_apt_key_fpr  = "2596A99EAAB33821893C0A79458CA832957F5868" # gitleaks:allow (public key fingerprint)
       cloudflare_apt_key_fpr = "CC94B39C77AE7342A68B89628A682D308D4E5E73" # gitleaks:allow (public key fingerprint)
       authkey                = tailscale_tailnet_key.join.key

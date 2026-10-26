@@ -39,6 +39,11 @@ run "one_small_box_in_sydney_closed_to_the_internet" {
   }
 
   assert {
+    condition     = linode_instance.keycloak.image == "linode/ubuntu26.04" && strcontains(base64decode(linode_instance.keycloak.metadata[0].user_data), "ubuntu resolute main")
+    error_message = "The box runs the latest Ubuntu LTS, 26.04, with packages for that release."
+  }
+
+  assert {
     condition     = linode_firewall.keycloak.inbound_policy == "DROP" && length(linode_firewall.keycloak.inbound) == 0 && tostring(linode_instance.keycloak.firewall_id) == "212351051"
     error_message = "The firewall drops every inbound packet and is attached when the box is made."
   }
