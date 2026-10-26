@@ -3,13 +3,11 @@
 # GitHub Actions builds the site and uploads it to an R2 bucket, and a small
 # Worker serves the bucket. No host of ours serves it (platform#152).
 
-resource "cloudflare_r2_bucket" "site" {
-  account_id    = var.account_id
-  name          = "arcforge-docs"
-  location      = "oc"
-  storage_class = "Standard"
-  # No prevent_destroy: the bucket holds only build output, and the next push
-  # to arcforgelabs/docs uploads it all again.
+# The bucket, arcforge-docs, is made by tofu/bootstrap: making a bucket needs
+# an account-wide R2 right that no key of this stack may hold (README,
+# Credentials).
+locals {
+  bucket = "arcforge-docs"
 }
 
 # The upload key for the docs repo's workflow (objects in this bucket only) is
@@ -49,7 +47,7 @@ resource "cloudflare_workers_script" "router" {
   bindings = [{
     type        = "r2_bucket"
     name        = "DOCS_BUCKET"
-    bucket_name = cloudflare_r2_bucket.site.name
+    bucket_name = local.bucket
   }]
 }
 

@@ -17,13 +17,8 @@ variables {
   upload_secret_access_key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 }
 
-run "bucket_worker_and_upload_key" {
+run "worker_and_upload_key" {
   command = plan
-
-  assert {
-    condition     = cloudflare_r2_bucket.site.name == "arcforge-docs" && cloudflare_r2_bucket.site.location == "oc"
-    error_message = "The site bucket is arcforge-docs, in Oceania."
-  }
 
   assert {
     condition     = cloudflare_workers_script.router.bindings[0].type == "r2_bucket" && cloudflare_workers_script.router.bindings[0].name == "DOCS_BUCKET" && cloudflare_workers_script.router.bindings[0].bucket_name == "arcforge-docs"
