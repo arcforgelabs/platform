@@ -34,6 +34,21 @@ CI). The issuer is `https://accounts.arcforge.au/realms/arcforge`.
 Keycloak cannot push removals to Access (no outbound SCIM), so the console
 session is 8 h: a removed person loses access at their next sign-in.
 
+## Recovery
+
+No path skips the second factor. Samuel's rule (26 Oct 2026): paper
+recovery codes are allowed for self-hosted systems only, printed for the
+offsite place once that place is planned.
+
+- **Arc Forge break-glass (master realm):** one human admin with a password,
+  a one-time code and Keycloak recovery codes on paper, kept offsite. Until
+  the offsite place is planned, no human admin exists: the realm is changed
+  only by `tofu/keycloak` through the service client, and a lost client is
+  re-made from the gateway with `kc.sh bootstrap-admin service` on the box.
+- **Customer people:** a lost one-time code is reset by their organisation
+  admin or by Arc Forge support, after an identity check. No customer gets
+  recovery codes yet.
+
 ## Credentials
 
 Names only, root 0600 on prod-forge-gateway in
