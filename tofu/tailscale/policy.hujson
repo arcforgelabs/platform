@@ -30,6 +30,10 @@
     // Short-lived host where an AI agent does privileged work (credential
     // rotation) under operator approval. See docs/security/operator-agent-environment.md.
     "tag:operator-agent": ["autogroup:owner"],
+    // A device that accepts RustDesk sessions by direct IP access, over the
+    // tailnet only (docs/remote-desktop.md). Add it to a device as a second
+    // tag; it opens only tcp:21118, and only to operators.
+    "tag:remote-desktop": ["autogroup:owner"],
   },
 
   "grants": [
@@ -157,6 +161,13 @@
       "src": ["tag:monitoring"],
       "dst": ["tag:customer"],
       "ip": ["tcp:9100", "tcp:8080"],
+    },
+    {
+      // RustDesk direct IP access. No relay and no public port: Samuel,
+      // 26 Oct 2026 (platform#155).
+      "src": ["group:operators", "tag:operator-workstation"],
+      "dst": ["tag:remote-desktop"],
+      "ip": ["tcp:21118"],
     },
     {
       // Operators reach the operator agent host only through Tailscale SSH in
@@ -318,6 +329,23 @@
     {
       "src": "tag:workstation",
       "deny": ["tag:operator-agent:22"],
+    },
+    {
+      "src": "group:operators",
+      "accept": ["tag:remote-desktop:21118"],
+    },
+    {
+      // Only operators open a remote desktop session.
+      "src": "tag:gateway",
+      "deny": ["tag:remote-desktop:21118"],
+    },
+    {
+      "src": "tag:customer",
+      "deny": ["tag:remote-desktop:21118"],
+    },
+    {
+      "src": "tag:monitoring",
+      "deny": ["tag:remote-desktop:21118"],
     },
     {
       // Customer hosts reach nothing on the tailnet, including each other.
