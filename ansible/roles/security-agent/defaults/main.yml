@@ -26,6 +26,18 @@ security_agent_provider: ""            # linode | vultr
 security_agent_roles: []               # docker, openbao, keycloak, wazuh-manager
 security_agent_wazuh: true             # false on wazuh-1 (the manager watches itself)
 
+# Keycloak boxes (role keycloak, files/alloy/keycloak.alloy). The customer
+# box serves the management port on loopback over http; the staff box binds
+# Keycloak to its tailnet address with the tailnet certificate, so it sets
+# these three in the inventory.
+security_agent_keycloak_management: 127.0.0.1:9000
+security_agent_keycloak_management_scheme: http
+security_agent_keycloak_cert_url: "https://{{ inventory_hostname }}.tail652898.ts.net/"   # set per box
+# A box whose own backup job writes no age metric: the newest file that
+# matches is the last backup (keycloak_backup_last_success_timestamp_seconds).
+# Empty: the box writes the metric itself (prod-keycloak).
+security_agent_backup_glob: ""
+
 # Where Grafana push tokens come from: the tofu/grafana stack's sensitive
 # output alloy_env, read on the controller (prod-forge-gateway) and never
 # printed. On bao-1 the token is a hand-placed file instead (OpenBao

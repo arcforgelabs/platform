@@ -113,30 +113,5 @@
     <group>arcforge_critical,</group>
   </rule>
 
-  <!-- ===== Staff Keycloak (journal of keycloak.service) ===== -->
-  <rule id="100410" level="15">
-    <match type="pcre2">org\.keycloak\.events.*type="?LOGIN"?,.*realmName="?master"?</match>
-    <description>Keycloak: sign-in to the master realm on $(agent.name)</description>
-    <group>arcforge_critical,</group>
-  </rule>
-
-  <rule id="100411" level="15">
-    <match type="pcre2">(?i)org\.keycloak\.events.*(temp-admin|temporary.?admin|is_temporary_admin)</match>
-    <description>Keycloak: temporary admin used on $(agent.name)</description>
-    <group>arcforge_critical,</group>
-  </rule>
-
-  <rule id="100412" level="15">
-    <match type="pcre2">(?i)org\.keycloak\.events.*type="?(UPDATE_CREDENTIAL|REGISTER|UPDATE_PASSWORD)"?.*webauthn</match>
-    <description>Keycloak: new WebAuthn credential registered on $(agent.name)</description>
-    <group>arcforge_critical,</group>
-  </rule>
-
-  <!-- Every OpenTofu realm apply makes admin events too: each page should
-       match a Deploy record. -->
-  <rule id="100413" level="15">
-    <match type="pcre2">org\.keycloak\.events.*operationType="?\w+"?.*realmName="?staff"?</match>
-    <description>Keycloak: admin event in realm staff on $(agent.name)</description>
-    <group>arcforge_critical,</group>
-  </rule>
+  <!-- Keycloak rules: arcforge_keycloak.xml (100410-100439). -->
 </group>

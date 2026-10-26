@@ -175,7 +175,7 @@
     mode: "{{ item.mode }}"
   loop:
     - { path: /etc/alloy, owner: root, mode: "0755" }
-    - { path: /var/lib/alloy/textfile, owner: alloy, mode: "0775" }
+    - { path: /var/lib/arcforge/metrics, owner: alloy, mode: "0775" }
 
 - name: Find Alloy files from earlier runs
   ansible.builtin.find:
@@ -222,10 +222,72 @@
       ARCFORGE_HOST="{{ inventory_hostname }}"
       ARCFORGE_PROVIDER="{{ security_agent_provider }}"
       ARCFORGE_ROLE="{{ security_agent_roles | join(',') if security_agent_roles else 'server' }}"
+      {% if 'keycloak' in security_agent_roles %}
+      KEYCLOAK_MANAGEMENT="{{ security_agent_keycloak_management }}"
+      KEYCLOAK_MANAGEMENT_SCHEME="{{ security_agent_keycloak_management_scheme }}"
+      KEYCLOAK_CERT_URL="{{ security_agent_keycloak_cert_url }}"
+      {% endif %}
     owner: root
     group: root
     mode: "0644"
   notify: Restart alloy
+
+# The staff box's nightly pg_dump writes no metric. Its newest file is the
+# last backup, for the "backup older than 26 hours" alert.
+- name: Backup age metric from the newest backup file
+  when: security_agent_backup_glob | length > 0
+  block:
+    - name: Backup age script
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/arcforge-backup-age
+        content: |
+          #!/bin/sh
+          # {{ ansible_managed }}
+          set -eu
+          newest="$(find {{ security_agent_backup_glob | dirname | quote }} -maxdepth 1 -type f \
+            -name {{ security_agent_backup_glob | basename | quote }} -printf '%T@\n' | sort -n | tail -n 1 | cut -d. -f1)"
+          [ -n "$newest" ] || exit 0
+          f=/var/lib/arcforge/metrics/keycloak_backup.prom
+          printf 'keycloak_backup_last_success_timestamp_seconds %s\n' "$newest" >"$f.tmp"
+          chmod 0644 "$f.tmp"
+          mv "$f.tmp" "$f"
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Backup age units
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/arcforge-backup-age.{{ item.ext }}"
+        content: "{{ item.body }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - ext: service
+          body: |
+            [Unit]
+            Description=Write the newest backup's time for Grafana
+            [Service]
+            Type=oneshot
+            ExecStart=/usr/local/sbin/arcforge-backup-age
+        - ext: timer
+          body: |
+            [Unit]
+            Description=Write the newest backup's time for Grafana, every 15 minutes
+            [Timer]
+            OnCalendar=*:0/15
+            Persistent=true
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: "{{ item.ext }}"
+
+    - name: Start the backup age timer
+      ansible.builtin.systemd_service:
+        name: arcforge-backup-age.timer
+        enabled: true
+        state: started
+        daemon_reload: true
 
 - name: Drop-in folder for alloy
   ansible.builtin.file:

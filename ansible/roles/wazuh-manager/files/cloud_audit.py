@@ -32,7 +32,7 @@ import urllib.request
 
 STATE = os.environ.get("CLOUD_AUDIT_STATE", "/var/lib/cloud-audit")
 LOGS = os.environ.get("CLOUD_AUDIT_LOGS", "/var/log/cloud-audit")
-TEXTFILE = os.environ.get("CLOUD_AUDIT_TEXTFILE", "/var/lib/alloy/textfile")
+TEXTFILE = os.environ.get("CLOUD_AUDIT_TEXTFILE", "/var/lib/arcforge/metrics")
 # systemd LoadCredential=cloud-audit:/etc/cloud-audit loads each file of the
 # directory as the credential "cloud-audit_<file>".
 CREDS = os.environ.get("CREDENTIALS_DIRECTORY", "/etc/cloud-audit")

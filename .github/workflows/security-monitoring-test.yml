@@ -60,8 +60,12 @@ jobs:
           for f in ansible/roles/wazuh-manager/files/rules/*.xml; do
             sudo install -o wazuh -g wazuh -m 0660 "$f" "$o/etc/rules/"
           done
+          for f in ansible/roles/wazuh-manager/files/decoders/*.xml; do
+            sudo install -o wazuh -g wazuh -m 0660 "$f" "$o/etc/decoders/"
+          done
           echo '100.64.0.10:gateway' | sudo tee $o/etc/lists/arcforge-deploy-sources >/dev/null
-          sudo sed -i '0,/<list>etc\/lists\/audit-keys<\/list>/s##<list>etc/lists/audit-keys</list>\n    <list>etc/lists/arcforge-deploy-sources</list>#' $o/etc/ossec.conf
+          echo '100.70.1.1:samuel-laptop' | sudo tee $o/etc/lists/arcforge-person-devices >/dev/null
+          sudo sed -i '0,/<list>etc\/lists\/audit-keys<\/list>/s##<list>etc/lists/audit-keys</list>\n    <list>etc/lists/arcforge-deploy-sources</list>\n    <list>etc/lists/arcforge-person-devices</list>#' $o/etc/ossec.conf
           sudo $o/bin/wazuh-analysisd -t
           sudo $o/bin/wazuh-control start
           sleep 10
@@ -79,7 +83,8 @@ jobs:
           for f in "$a"/*.alloy; do alloy fmt "$f" | diff -u "$f" -; done
           export ARCFORGE_HOST=t ARCFORGE_PROVIDER=vultr ARCFORGE_ROLE=t GRAFANA_TOKEN=t \
             GRAFANA_PROM_URL=https://x/api/prom/push GRAFANA_PROM_USER=1 \
-            GRAFANA_LOKI_URL=https://x/loki/api/v1/push GRAFANA_LOKI_USER=2
+            GRAFANA_LOKI_URL=https://x/loki/api/v1/push GRAFANA_LOKI_USER=2 \
+            KEYCLOAK_MANAGEMENT=127.0.0.1:9000 KEYCLOAK_MANAGEMENT_SCHEME=http KEYCLOAK_CERT_URL=https://kc.example/
           for set in "" wazuh-manager openbao keycloak; do
             d="$(mktemp -d)"; cp "$a/base.alloy" "$d/"
             [ -z "$set" ] || cp "$a/$set.alloy" "$d/"

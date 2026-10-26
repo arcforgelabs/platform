@@ -17,6 +17,6 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
-ReadWritePaths=/var/lib/cloud-audit /var/log/cloud-audit /var/lib/alloy/textfile
+ReadWritePaths=/var/lib/cloud-audit /var/log/cloud-audit /var/lib/arcforge/metrics
 RestrictAddressFamilies=AF_INET AF_INET6
 CapabilityBoundingSet=

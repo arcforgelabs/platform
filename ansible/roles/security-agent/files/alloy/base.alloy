@@ -5,10 +5,19 @@
 // logs:write only. Labels come from /etc/default/alloy (install.sh).
 
 prometheus.exporter.unix "host" {
+	// systemd: one up/down series per service below, for the "unit stopped"
+	// alerts. A unit a host does not have makes no series.
+	enable_collectors = ["systemd"]
+
 	// Text files written by local jobs, for example the cloud audit
-	// poller's cloud_audit_last_success_timestamp on wazuh-1.
+	// poller's cloud_audit_last_success_timestamp on wazuh-1 and the
+	// Keycloak backup age.
 	textfile {
-		directory = "/var/lib/alloy/textfile"
+		directory = "/var/lib/arcforge/metrics"
+	}
+
+	systemd {
+		unit_include = "(keycloak|keycloak-backup|staff-keycloak-dump|postgresql|postgresql@.+|docker|tailscaled|alloy|wazuh-agent|wazuh-manager|wazuh-indexer|wazuh-dashboard|openbao|cloud-audit|wazuh-archive)\\.service"
 	}
 }
 

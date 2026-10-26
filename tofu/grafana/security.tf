@@ -145,13 +145,21 @@ locals {
   }
 }
 
-resource "grafana_rule_group" "security" {
-  name             = "security"
-  folder_uid       = grafana_folder.security.uid
+# One rule group per folder, all built the same way: query A, reduce B (last
+# value), threshold C. A rule fires when B is above 0 ("gt") or below 1
+# ("lt"). Keycloak's rules are in keycloak.tf.
+resource "grafana_rule_group" "group" {
+  for_each = {
+    security = { folder = grafana_folder.security.uid, rules = local.security_rules }
+    keycloak = { folder = grafana_folder.keycloak.uid, rules = local.keycloak_rules }
+  }
+
+  name             = each.key
+  folder_uid       = each.value.folder
   interval_seconds = 60
 
   dynamic "rule" {
-    for_each = local.security_rules
+    for_each = each.value.rules
     content {
       name           = rule.key
       condition      = "C"
@@ -161,7 +169,7 @@ resource "grafana_rule_group" "security" {
 
       labels = {
         severity = rule.value[2]
-        class    = "security"
+        class    = each.key
       }
       annotations = {
         summary = rule.value[5]

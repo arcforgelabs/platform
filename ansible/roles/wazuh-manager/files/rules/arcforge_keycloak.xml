@@ -1,0 +1,163 @@
+<!--
+  Keycloak rules (platform#185; the standard check set is in #185 comment
+  6415054012). Both Keycloak boxes: prod-staff-keycloak (realm staff, staff
+  sign-in) and prod-keycloak (realm arcforge, customer sign-in). Decoder:
+  decoders/arcforge_keycloak.xml. Same severity contract as the other
+  arcforge rules: level 15 + arcforge_critical pages Samuel now, level 12 or
+  more is high. Ids 100410-100439.
+
+  Lists (the wazuh-manager role writes them):
+  - etc/lists/arcforge-deploy-sources: prod-forge-gateway's tailnet address.
+    OpenTofu signs in from there as the client platform-tofu.
+  - etc/lists/arcforge-person-devices: the tailnet addresses of the devices
+    people own (untagged nodes). The staff box is tailnet only, so a staff
+    sign-in comes from one of these, or from a server.
+
+  Wazuh takes the first child rule that matches, so the pages come before
+  the quiet rules in each block.
+-->
+<group name="arcforge,keycloak,">
+
+  <!-- ===== Base ===== -->
+  <rule id="100436" level="3">
+    <decoded_as>keycloak-event</decoded_as>
+    <field name="keycloak.type" type="pcre2">.</field>
+    <description>Keycloak $(keycloak.type) in realm $(keycloak.realm) on $(agent.name)</description>
+  </rule>
+
+  <rule id="100437" level="3">
+    <decoded_as>keycloak-event</decoded_as>
+    <field name="keycloak.operation" type="pcre2">.</field>
+    <description>Keycloak admin $(keycloak.operation) $(keycloak.resource_type) by $(keycloak.client) on $(agent.name)</description>
+  </rule>
+
+  <!-- ===== Sign-in: pages ===== -->
+  <!-- A person signs in with LOGIN. OpenTofu's client uses CLIENT_LOGIN. -->
+  <rule id="100410" level="15">
+    <if_sid>100436</if_sid>
+    <field name="keycloak.type" type="pcre2">^LOGIN$</field>
+    <field name="keycloak.realm" type="pcre2">^master$</field>
+    <description>Keycloak: a person signed in to the master realm ($(keycloak.client)) on $(agent.name) from $(srcip)</description>
+    <group>arcforge_critical,authentication_success,</group>
+  </rule>
+
+  <rule id="100411" level="15">
+    <if_sid>100436</if_sid>
+    <field name="keycloak.type" type="pcre2">^(LOGIN|CLIENT_LOGIN)$</field>
+    <user type="pcre2">^temp-admin</user>
+    <description>Keycloak: the temporary bootstrap admin signed in on $(agent.name) from $(srcip)</description>
+    <group>arcforge_critical,authentication_success,</group>
+  </rule>
+
+  <rule id="100414" level="15">
+    <if_sid>100436</if_sid>
+    <field name="keycloak.type" type="pcre2">^LOGIN$</field>
+    <field name="keycloak.client" type="pcre2">^security-admin-console$</field>
+    <description>Keycloak: admin console sign-in to realm $(keycloak.realm) on $(agent.name) from $(srcip)</description>
+    <group>arcforge_critical,authentication_success,</group>
+  </rule>
+
+  <!-- The bootstrap admin client secret, used from anywhere but the
+       gateway. Check in a test: the customer box sees OpenTofu through
+       tailscale serve, which must pass the caller's address on. -->
+  <rule id="100416" level="15">
+    <if_sid>100436</if_sid>
+    <field name="keycloak.type" type="pcre2">^CLIENT_LOGIN$</field>
+    <field name="keycloak.client" type="pcre2">^platform-tofu$</field>
+    <list field="srcip" lookup="not_address_match_key">etc/lists/arcforge-deploy-sources</list>
+    <description>Keycloak: OpenTofu's admin client signed in from $(srcip), not the gateway, on $(agent.name)</description>
+    <group>arcforge_critical,authentication_success,</group>
+  </rule>
+
+  <rule id="100412" level="15">
+    <if_sid>100436</if_sid>
+    <hostname type="pcre2">staff-keycloak</hostname>
+    <field name="keycloak.type" type="pcre2">^(UPDATE_CREDENTIAL|REGISTER)$</field>
+    <field name="keycloak.credential_type" type="pcre2">^webauthn</field>
+    <description>Keycloak: new security key registered in realm $(keycloak.realm) on $(agent.name)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <!-- Staff box: every sign-in comes over the tailnet. A sign-in from a
+       server (a tagged node) and not from a person's device pages. -->
+  <rule id="100417" level="15">
+    <if_sid>100436</if_sid>
+    <hostname type="pcre2">staff-keycloak</hostname>
+    <field name="keycloak.type" type="pcre2">^LOGIN$</field>
+    <list field="srcip" lookup="not_address_match_key">etc/lists/arcforge-person-devices</list>
+    <description>Keycloak: staff sign-in from $(srcip), which is not a person's device, on $(agent.name)</description>
+    <group>arcforge_critical,authentication_success,</group>
+  </rule>
+
+  <!-- ===== Sign-in: failures and lockouts (high) ===== -->
+  <rule id="100419" level="12">
+    <if_sid>100436</if_sid>
+    <field name="keycloak.type" type="pcre2">^USER_DISABLED_BY_(TEMPORARY|PERMANENT)_LOCKOUT$</field>
+    <description>Keycloak: $(dstuser) locked out by brute force protection in realm $(keycloak.realm) on $(agent.name)</description>
+    <group>arcforge_high,authentication_failures,</group>
+  </rule>
+
+  <rule id="100418" level="5">
+    <if_sid>100436</if_sid>
+    <field name="keycloak.type" type="pcre2">_ERROR$</field>
+    <description>Keycloak: $(keycloak.type) $(keycloak.error) for $(dstuser) in realm $(keycloak.realm) from $(srcip)</description>
+    <group>authentication_failed,</group>
+  </rule>
+
+  <rule id="100420" level="12" frequency="8" timeframe="120">
+    <if_matched_sid>100418</if_matched_sid>
+    <same_srcip />
+    <description>Keycloak: 8 or more failed sign-ins from $(srcip) in 2 minutes on $(agent.name)</description>
+    <group>arcforge_high,authentication_failures,</group>
+  </rule>
+
+  <rule id="100421" level="12" frequency="5" timeframe="300">
+    <if_matched_sid>100418</if_matched_sid>
+    <same_user />
+    <description>Keycloak: 5 or more failed sign-ins for $(dstuser) in 5 minutes on $(agent.name)</description>
+    <group>arcforge_high,authentication_failures,</group>
+  </rule>
+
+  <!-- ===== Admin events ===== -->
+  <!-- realmName and clientId are the actor's. OpenTofu acts as
+       platform-tofu from the master realm. -->
+  <rule id="100422" level="15">
+    <if_sid>100437</if_sid>
+    <hostname type="pcre2">staff-keycloak</hostname>
+    <field name="keycloak.client" type="pcre2">^(?!platform-tofu$)</field>
+    <description>Keycloak: $(keycloak.operation) $(keycloak.resource_path) by $(keycloak.client), not OpenTofu, on $(agent.name)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <rule id="100423" level="15">
+    <if_sid>100437</if_sid>
+    <field name="keycloak.realm" type="pcre2">^master$</field>
+    <field name="keycloak.client" type="pcre2">^(?!platform-tofu$)</field>
+    <description>Keycloak: master realm admin $(keycloak.operation) $(keycloak.resource_path) by $(keycloak.client), not OpenTofu, on $(agent.name)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <rule id="100424" level="15">
+    <if_sid>100437</if_sid>
+    <field name="keycloak.resource_type" type="pcre2">^(AUTH_FLOW|AUTH_EXECUTION|AUTH_EXECUTION_FLOW|AUTHENTICATOR_CONFIG|REQUIRED_ACTION|IDENTITY_PROVIDER|IDENTITY_PROVIDER_MAPPER|REALM)$</field>
+    <field name="keycloak.client" type="pcre2">^(?!platform-tofu$)</field>
+    <description>Keycloak: sign-in flow or realm change $(keycloak.operation) $(keycloak.resource_path) by $(keycloak.client), not OpenTofu, on $(agent.name)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <!-- Each OpenTofu apply makes these. Kept as evidence beside the Deploy
+       record; not a page. -->
+  <rule id="100413" level="8">
+    <if_sid>100437</if_sid>
+    <field name="keycloak.client" type="pcre2">^platform-tofu$</field>
+    <description>Keycloak: OpenTofu $(keycloak.operation) $(keycloak.resource_path) on $(agent.name)</description>
+  </rule>
+
+  <!-- ===== Files ===== -->
+  <rule id="100430" level="12">
+    <if_group>syscheck</if_group>
+    <field name="file" type="pcre2">^(/etc/staff-keycloak/|/opt/keycloak/|/etc/containers/systemd/)</field>
+    <description>Keycloak file $(file) changed on $(agent.name)</description>
+    <group>arcforge_high,</group>
+  </rule>
+</group>

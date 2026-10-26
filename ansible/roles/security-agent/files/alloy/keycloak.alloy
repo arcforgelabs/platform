@@ -1,9 +1,90 @@
-// Staff Keycloak host only: Keycloak login and admin events (jboss-logging
-// event listener) from the container's journal.
+// Keycloak boxes only: prod-staff-keycloak (Podman, unit keycloak.service)
+// and prod-keycloak (Docker Compose, journal tag "keycloak"). Standard check
+// set: platform#185 comment 6415054012. The addresses come from
+// /etc/default/alloy (security-agent role, security_agent_keycloak_*):
+//   KEYCLOAK_MANAGEMENT         host:port of the management interface (9000)
+//   KEYCLOAK_MANAGEMENT_SCHEME  http (customer box, loopback) or https (staff
+//                               box, the tailnet name and its certificate)
+//   KEYCLOAK_CERT_URL           the https address whose certificate end
+//                               date Grafana watches (the tailnet name)
+
+// Sign-in and admin events, and everything else Keycloak writes. Wazuh reads
+// the same lines for its rules; this copy is for search in Grafana.
 loki.source.journal "keycloak" {
-	matches    = "_SYSTEMD_UNIT=keycloak.service"
-	forward_to = [loki.process.common.receiver]
-	labels     = {
+	forward_to    = [loki.process.common.receiver]
+	relabel_rules = loki.relabel.keycloak.rules
+	max_age       = "12h"
+	labels        = {
 		source = "keycloak",
 	}
+}
+
+loki.relabel "keycloak" {
+	forward_to = []
+
+	rule {
+		source_labels = ["__journal__systemd_unit", "__journal_syslog_identifier"]
+		separator     = ";"
+		regex         = "keycloak\\.service;.*|.*;keycloak"
+		action        = "keep"
+	}
+}
+
+// Keycloak's own metrics: sign-in event counts by realm and client, request
+// times and errors, the database pool, the Java heap and build information.
+// The job, namespace and pod labels are the ones Keycloak's own Grafana
+// dashboards (tofu/grafana/dashboards) select on, so they work unchanged
+// outside Kubernetes: namespace "keycloak", one "pod" per box.
+prometheus.scrape "keycloak" {
+	targets = [{
+		__address__ = sys.env("KEYCLOAK_MANAGEMENT"),
+		__scheme__  = sys.env("KEYCLOAK_MANAGEMENT_SCHEME"),
+		job         = "keycloak/keycloak-metrics",
+		namespace   = "keycloak",
+		pod         = sys.env("ARCFORGE_HOST"),
+		container   = "keycloak",
+	}]
+	metrics_path    = "/metrics"
+	scrape_interval = "30s"
+	forward_to      = [prometheus.relabel.common.receiver]
+}
+
+// Readiness (the database check is part of it) and the certificate end
+// date. Grafana's public probes cannot reach a tailnet-only box, so the probe
+// runs here and absent(up) in Grafana is the outside check.
+prometheus.exporter.blackbox "keycloak" {
+	config = "{ modules: { http_ready: { prober: http, timeout: 5s, http: { valid_status_codes: [200], preferred_ip_protocol: ip4 } }, https_cert: { prober: http, timeout: 5s, http: { preferred_ip_protocol: ip4, fail_if_not_ssl: true } } } }"
+
+	target {
+		name    = "ready"
+		address = sys.env("KEYCLOAK_MANAGEMENT_SCHEME") + "://" + sys.env("KEYCLOAK_MANAGEMENT") + "/health/ready"
+		module  = "http_ready"
+		labels  = {
+			probe = "ready",
+		}
+	}
+
+	target {
+		name    = "cert"
+		address = sys.env("KEYCLOAK_CERT_URL")
+		module  = "https_cert"
+		labels  = {
+			probe = "cert",
+		}
+	}
+}
+
+discovery.relabel "keycloak_probes" {
+	targets = prometheus.exporter.blackbox.keycloak.targets
+
+	rule {
+		target_label = "job"
+		replacement  = "keycloak-probe"
+	}
+}
+
+prometheus.scrape "keycloak_probes" {
+	targets         = discovery.relabel.keycloak_probes.output
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.common.receiver]
 }

@@ -1,15 +1,25 @@
 <!--
-  Staff Keycloak host: config and the boot secret file (attributes only),
-  and the Keycloak login and admin events from the container journal.
+  Keycloak boxes. Staff (prod-staff-keycloak): Podman unit keycloak.service,
+  settings in /etc/staff-keycloak, unit files in /etc/containers/systemd.
+  Customer (prod-keycloak): Docker Compose in /opt/keycloak (journal tag
+  "keycloak"), secrets in /etc/arcforge/secrets/keycloak (the base config
+  watches that folder, attributes only). A folder a box does not have is
+  skipped. Rules: arcforge_keycloak.xml on the manager.
 -->
 <ossec_config>
   <syscheck>
-    <directories realtime="yes" report_changes="no">/etc/staff-keycloak/truststore,/etc/containers/systemd</directories>
+    <directories realtime="yes" report_changes="no">/etc/staff-keycloak/truststore,/etc/containers/systemd,/opt/keycloak</directories>
     <directories realtime="yes" report_changes="no" check_md5sum="no" check_sha1sum="no" check_sha256sum="no">/etc/staff-keycloak/keycloak.env</directories>
   </syscheck>
+  <!-- Two blocks: Wazuh joins filters in one block with AND, blocks with OR. -->
   <localfile>
     <log_format>journald</log_format>
     <location>journald</location>
     <filter field="_SYSTEMD_UNIT">^keycloak\.service$</filter>
+  </localfile>
+  <localfile>
+    <log_format>journald</log_format>
+    <location>journald</location>
+    <filter field="SYSLOG_IDENTIFIER">^keycloak$</filter>
   </localfile>
 </ossec_config>

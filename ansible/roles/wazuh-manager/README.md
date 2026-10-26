@@ -53,6 +53,21 @@ Severity is decided once, in the Wazuh rules: a critical rule has level 15 and g
 | 12 | Samuel | Grafana IRM app on his phone; agent sets `irm_integration_url` |
 | Later | | Cloudflare and Tailscale poller sources (handover day 4), Keycloak sign-in (step 9), customer hosts (step 10, separate yes) |
 
+## Keycloak boxes
+
+Standard check set: platform#185 comment 6415054012. Both boxes: `prod-staff-keycloak` (staff sign-in) and `prod-keycloak` (customer sign-in).
+
+| Part | Code |
+|---|---|
+| Sign-in and admin event decoder (Wazuh 4.14 has none) | `files/decoders/arcforge_keycloak.xml` |
+| Event rules 100410-100437: master realm or admin console sign-in, bootstrap admin, OpenTofu's client from elsewhere, staff sign-in from a server, new staff security key, lockouts, failed sign-in bursts, admin changes not by OpenTofu, Keycloak files | `files/rules/arcforge_keycloak.xml` |
+| Person-device list for rule 100417 (untagged tailnet nodes, from the gateway) | `tasks/main.yml` |
+| Journal, file watch, management-port scrape, readiness and certificate probe, backup age, unit state | `ansible/roles/security-agent` (role `keycloak`) |
+| 17 metric rules (down, not ready, server errors, slow sign-in, failed sign-in spike, certificate, heap, pool, database, services, backup, memory, disk, processor, out of memory, event log stopped) and Keycloak's two dashboards | `tofu/grafana/keycloak.tf` |
+| Release watch: one issue per new Keycloak release, assigned to Samuel when it names a security fix | `.github/workflows/keycloak-release-watch.yml` |
+
+An admin event names the actor's realm and client, not the realm that changed. OpenTofu's changes (client `platform-tofu`) are level 8: evidence beside the Deploy record, not a page.
+
 ## Checks (handover)
 
 | Step | Check |
@@ -66,7 +81,7 @@ Severity is decided once, in the Wazuh rules: a critical rule has level 15 and g
 
 ## Tests in this repo
 
-- `tests/test-rules.py`: 36 synthetic events through a real Wazuh 4.14.9 manager (logtest socket).
+- `tests/test-rules.py`: 52 synthetic events through a real Wazuh 4.14.9 manager (logtest socket).
 - `tests/test-cloud-audit.py`: the poller against fake provider replies.
 - `.github/workflows/security-monitoring-test.yml` runs both, validates the Alloy configs and the two stacks, and lints both roles.
 
@@ -76,5 +91,8 @@ Severity is decided once, in the Wazuh rules: a critical rule has level 15 and g
 - Privileged Docker container start is not in Docker events. Not detected yet.
 - "Secret file changed outside an OpenBao Agent render" alerts on every change until who-data is on.
 - The Wazuh dashboard `admin` sign-in alert needs the indexer audit log (step 9).
-- Every OpenTofu realm apply makes Keycloak admin events (rule 100413): each page must match a Deploy record.
+- Keycloak: the customer box sees OpenTofu through `tailscale serve`. Rule 100416 needs the caller's tailnet address in the event: check in a test.
+- Keycloak: the staff box needs `event-metrics-user-enabled`, `http-metrics-slos=250` and brute force protection (staff Keycloak stacks) for the failed sign-in spike and lockout checks. The customer box has them.
+- Keycloak: "sign-in from a new address" is covered on the staff box (a server is not a person's device). The customer box has no rule for it yet.
+- Keycloak's dashboards read Kubernetes metrics for the processor panels; those panels stay empty.
 - An R2 lock rule can be removed by a token with account R2 write (a B2 compliance lock cannot). Rule 100213 pages on any R2 lock or bucket change.

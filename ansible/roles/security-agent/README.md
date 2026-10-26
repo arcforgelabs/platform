@@ -8,4 +8,4 @@ The Wazuh agent and Grafana Alloy on one Arc Forge server (platform#185). Overvi
 - Alloy: host metrics and the system journal (`files/alloy/base.alloy`), plus `wazuh-manager`, `openbao` or `keycloak`. Push only; its UI listens on 127.0.0.1. Its token comes from `tofu/grafana` and Alloy starts only when the token exists.
 - Customer hosts: the role stops unless the inventory sets `security_agent_customer_approved` (Samuel's step 10 yes).
 
-Inventory variables: `security_agent_provider`, `security_agent_roles`, `security_agent_wazuh`.
+Inventory variables: `security_agent_provider`, `security_agent_roles`, `security_agent_wazuh`. Keycloak boxes: `security_agent_keycloak_management`, `security_agent_keycloak_management_scheme`, `security_agent_keycloak_cert_url`, and `security_agent_backup_glob` where the backup job writes no age metric.

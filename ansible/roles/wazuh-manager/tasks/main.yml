@@ -75,6 +75,39 @@
     insertafter: "<list>etc/lists/audit-keys</list>"
   notify: Check and restart wazuh-manager
 
+# A staff Keycloak sign-in from any other address pages (rule 100417).
+# People's devices are the untagged nodes; servers carry a tag. A new device
+# needs approval in the tailnet, and the Tailscale audit rules page on it.
+- name: Read the tailnet's person-owned devices
+  ansible.builtin.command: tailscale status --json
+  delegate_to: localhost
+  run_once: true
+  register: wazuh_manager_tailnet_status
+  changed_when: false
+
+- name: Person-device list (Keycloak rule 100417)
+  vars:
+    wazuh_manager_peers: "{{ (wazuh_manager_tailnet_status.stdout | from_json).Peer | default({}) | dict2items | map(attribute='value') }}"
+  ansible.builtin.copy:
+    dest: "{{ wazuh_manager_ossec }}/etc/lists/arcforge-person-devices"
+    content: |
+      {% for p in wazuh_manager_peers | rejectattr('Tags', 'defined') | sort(attribute='HostName') %}
+      {% for ip in p.TailscaleIPs | select('match', '^[0-9.]+$') %}
+      {{ ip }}:{{ p.HostName | regex_replace('[^A-Za-z0-9_.-]', '-') }}
+      {% endfor %}
+      {% endfor %}
+    owner: wazuh
+    group: wazuh
+    mode: "0660"
+  notify: Check and restart wazuh-manager
+
+- name: Register the person-device list
+  ansible.builtin.lineinfile:
+    path: "{{ wazuh_manager_ossec }}/etc/ossec.conf"
+    line: "    <list>etc/lists/arcforge-person-devices</list>"
+    insertafter: "<list>etc/lists/arcforge-deploy-sources</list>"
+  notify: Check and restart wazuh-manager
+
 - name: Cloud audit inputs and the manager heartbeat
   ansible.builtin.blockinfile:
     path: "{{ wazuh_manager_ossec }}/etc/ossec.conf"
@@ -90,7 +123,17 @@
     owner: wazuh
     group: wazuh
     mode: "0660"
-  loop: [arcforge_cloud_audit.xml, arcforge_hosts.xml]
+  loop: [arcforge_cloud_audit.xml, arcforge_hosts.xml, arcforge_keycloak.xml]
+  notify: Check and restart wazuh-manager
+
+- name: Arc Forge decoders
+  ansible.builtin.copy:
+    src: "decoders/{{ item }}"
+    dest: "{{ wazuh_manager_ossec }}/etc/decoders/{{ item }}"
+    owner: wazuh
+    group: wazuh
+    mode: "0660"
+  loop: [arcforge_keycloak.xml]
   notify: Check and restart wazuh-manager
 
 - name: Apply the manager changes now (checked first)

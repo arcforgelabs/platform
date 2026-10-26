@@ -48,7 +48,7 @@ done
 [ "$found" = 1 ] || { echo "no Wazuh files for $day" >&2; exit 1; }
 
 # Heartbeat for Grafana: Alloy ships the textfile.
-tf=/var/lib/alloy/textfile
+tf=/var/lib/arcforge/metrics
 if [ -d "$tf" ]; then
   printf 'wazuh_archive_last_success_timestamp %s\n' "$(date +%s)" >"$tf/wazuh_archive.prom.tmp"
   chmod 0644 "$tf/wazuh_archive.prom.tmp"

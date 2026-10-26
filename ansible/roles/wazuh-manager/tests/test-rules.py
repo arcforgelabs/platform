@@ -5,7 +5,8 @@ wazuh-manager 4.14 and the arcforge_*.xml rules installed:
 
     sudo python3 -I ansible/roles/wazuh-manager/tests/test-rules.py
 
-The deploy source list must hold 100.64.0.10 (the test gateway address).
+The deploy source list must hold 100.64.0.10 (the test gateway address) and
+the person-device list 100.70.1.1. The Keycloak decoder must be installed.
 The samples are synthetic. Field shapes follow files/cloud_audit.py;
 provider event names marked "check in a test" in the rules are guesses until
 a real record is replayed.
@@ -20,6 +21,34 @@ SOCK = "/var/ossec/queue/sockets/logtest"
 
 def ca(source, **kw):
     return json.dumps({"cloud_audit": {"source": source, **kw}})
+
+
+STAFF, CUSTOMER = "prod-staff-keycloak", "prod-keycloak"
+
+
+def kc(host, level, body):
+    """A Keycloak event line as the journal hands it to Wazuh."""
+    return (f"Oct 26 05:00:00 {host} keycloak[99]: 2026-10-26 05:00:00,000 {level:<5} "
+            f"[org.keycloak.events] (executor-thread-1) {body}")
+
+
+def kv(**kw):
+    return ", ".join(f'{k}="{v}"' for k, v in kw.items())
+
+
+def kc_user(host, type_, realm, client, ip, error=None, **details):
+    body = kv(type=type_, realmId="r1", realmName=realm, clientId=client, userId="u1",
+              sessionId="s1", ipAddress=ip)
+    if error:
+        body += ", " + kv(error=error)
+    if details:
+        body += ", " + kv(**details)
+    return kc(host, "WARN" if error else "INFO", body)
+
+
+def kc_admin(host, op, realm, client, rtype, path):
+    return kc(host, "INFO", kv(operationType=op, realmId="r0", realmName=realm, clientId=client,
+                               userId="u0", ipAddress="100.64.0.10", resourceType=rtype, resourcePath=path))
 
 
 CASES = [
@@ -92,15 +121,52 @@ CASES = [
      json.dumps({"type": "response", "auth": {"policies": ["root"]}, "request": {"operation": "read", "path": "kv/data/x"}}), "100402", 15),
     ("openbao normal read", "/var/log/openbao/audit.log", "json",
      json.dumps({"type": "response", "auth": {"policies": ["default", "gw"]}, "request": {"operation": "read", "path": "kv/data/x"}}), "100400", 3),
+    # Keycloak (decoders/arcforge_keycloak.xml). The person-device list holds
+    # 100.70.1.1; the deploy source list holds 100.64.0.10.
     ("keycloak master realm sign-in", "journald", "syslog",
-     'Oct 26 05:00:00 prod-staff-keycloak keycloak[99]: 2026-10-26 05:00:00,000 INFO  [org.keycloak.events] (executor-thread-1) type="LOGIN", realmId="m", realmName="master", clientId="security-admin-console", userId="u", ipAddress="100.70.1.1"',
-     "100410", 15),
-    ("keycloak webauthn registered", "journald", "syslog",
-     'Oct 26 05:00:00 prod-staff-keycloak keycloak[99]: 2026-10-26 05:00:00,000 INFO  [org.keycloak.events] (executor-thread-1) type="UPDATE_CREDENTIAL", realmId="s", realmName="staff", clientId="account", userId="u", credential_type="webauthn-passwordless"',
-     "100412", 15),
-    ("keycloak admin event in staff", "journald", "syslog",
-     'Oct 26 05:00:00 prod-staff-keycloak keycloak[99]: 2026-10-26 05:00:00,000 INFO  [org.keycloak.events] (executor-thread-1) operationType="UPDATE", realmId="s", realmName="staff", resourcePath="clients/x"',
-     "100413", 15),
+     kc_user(STAFF, "LOGIN", "master", "security-admin-console", "100.70.1.1", username="samuel"), "100410", 15),
+    ("keycloak temporary admin", "journald", "syslog",
+     kc_user(CUSTOMER, "CLIENT_LOGIN", "arcforge", "x", "100.70.1.1", username="temp-admin"), "100411", 15),
+    ("keycloak admin console in another realm", "journald", "syslog",
+     kc_user(CUSTOMER, "LOGIN", "arcforge", "security-admin-console", "203.0.113.9", username="eve"), "100414", 15),
+    ("keycloak tofu client from elsewhere", "journald", "syslog",
+     kc_user(STAFF, "CLIENT_LOGIN", "master", "platform-tofu", "100.70.9.9"), "100416", 15),
+    ("keycloak tofu client from the gateway", "journald", "syslog",
+     kc_user(STAFF, "CLIENT_LOGIN", "master", "platform-tofu", "100.64.0.10"), "100436", 3),
+    ("keycloak staff security key registered", "journald", "syslog",
+     kc_user(STAFF, "UPDATE_CREDENTIAL", "staff", "account-console", "100.70.1.1",
+             credential_type="webauthn-passwordless", username="samuel"), "100412", 15),
+    ("keycloak customer passkey registered", "journald", "syslog",
+     kc_user(CUSTOMER, "UPDATE_CREDENTIAL", "arcforge", "account-console", "203.0.113.9",
+             credential_type="webauthn-passwordless", username="c1"), "100436", 3),
+    ("keycloak staff sign-in from a server", "journald", "syslog",
+     kc_user(STAFF, "LOGIN", "staff", "linode", "100.80.0.5", username="samuel"), "100417", 15),
+    ("keycloak staff sign-in from a person device", "journald", "syslog",
+     kc_user(STAFF, "LOGIN", "staff", "linode", "100.70.1.1", username="samuel"), "100436", 3),
+    ("keycloak customer sign-in", "journald", "syslog",
+     kc_user(CUSTOMER, "LOGIN", "arcforge", "console", "203.0.113.9", username="c1"), "100436", 3),
+    ("keycloak lockout", "journald", "syslog",
+     kc_user(CUSTOMER, "USER_DISABLED_BY_TEMPORARY_LOCKOUT", "arcforge", "console", "203.0.113.9", username="c1"),
+     "100419", 12),
+    ("keycloak one failed sign-in", "journald", "syslog",
+     kc_user(CUSTOMER, "LOGIN_ERROR", "arcforge", "console", "203.0.113.20", error="invalid_user_credentials",
+             username="c2"), "100418", 5),
+    ("keycloak failed sign-ins from one address", "journald", "syslog",
+     [kc_user(CUSTOMER, "LOGIN_ERROR", "arcforge", "console", "203.0.113.21", error="user_not_found",
+              username=f"guess{i}") for i in range(8)], "100420", 12),
+    ("keycloak failed sign-ins for one user", "journald", "syslog",
+     [kc_user(CUSTOMER, "LOGIN_ERROR", "arcforge", "console", f"198.51.100.{i}", error="invalid_user_credentials",
+              username="c3") for i in range(5)], "100421", 12),
+    ("keycloak staff admin event not by tofu", "journald", "syslog",
+     kc_admin(STAFF, "UPDATE", "staff", "admin-cli", "USER", "users/u1"), "100422", 15),
+    ("keycloak master admin event not by tofu", "journald", "syslog",
+     kc_admin(CUSTOMER, "CREATE", "master", "admin-cli", "USER", "users/u9"), "100423", 15),
+    ("keycloak flow change not by tofu", "journald", "syslog",
+     kc_admin(CUSTOMER, "UPDATE", "arcforge", "console-admin", "AUTH_FLOW", "authentication/flows/f1"), "100424", 15),
+    ("keycloak customer user change by the console", "journald", "syslog",
+     kc_admin(CUSTOMER, "CREATE", "arcforge", "console-admin", "USER", "users/u5"), "100437", 3),
+    ("keycloak admin event by tofu", "journald", "syslog",
+     kc_admin(STAFF, "UPDATE", "master", "platform-tofu", "REALM", ""), "100413", 8),
     ("manager heartbeat", "arcforge heartbeat", "full_command",
      "ossec: output: 'arcforge heartbeat':\nalive", "100499", 3),
 ]
@@ -121,9 +187,15 @@ def call(payload):
 def main():
     failed = 0
     for name, location, fmt, event, want_id, want_level in CASES:
-        r = call({"version": 1, "origin": {"name": "test-rules", "module": "test"},
-                  "command": "log_processing",
-                  "parameters": {"event": event, "log_format": fmt, "location": location}})
+        # A list is one session: frequency rules count the earlier events.
+        token = None
+        for one in event if isinstance(event, list) else [event]:
+            params = {"event": one, "log_format": fmt, "location": location}
+            if token:
+                params["token"] = token
+            r = call({"version": 1, "origin": {"name": "test-rules", "module": "test"},
+                      "command": "log_processing", "parameters": params})
+            token = (r.get("data") or {}).get("token") or token
         rule = ((r.get("data") or {}).get("output") or {}).get("rule") or {}
         got_id, got_level = rule.get("id"), rule.get("level")
         ok = got_id == want_id and got_level == want_level
