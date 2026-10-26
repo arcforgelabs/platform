@@ -54,9 +54,10 @@ each push to main.
    `secrets/tofu-state/estate.sops.yaml`.
 3. Write `plan/estate.env` on prod-forge-gateway: `TF_VAR_linode_token` (a
    personal access token, Linodes read only, nothing else) and
-   `TF_VAR_vultr_api_key` (a main-account sub-user with servers access only, API access limited to the
-   gateway's addresses). Vultr has no read-only key; this stack has no
-   resource, so it never writes. Never put either value in git or a log.
+   `TF_VAR_vultr_api_key`, the key of the `estate-read` service user
+   (ACL `subscriptions_view` only), which `sudo vultr-place-keys --only
+   estate-read` writes after `tofu/vultr-identities` is applied. Never put
+   either value in git or a log.
 4. Run the gateway-runner role, then add `tofu/estate` to `PLAN_STACKS_MAIN`
    in `.github/workflows/plan.yml` (that pull request fails `plan` until it
    merges; see plan.yml). It is never in `APPLY_STACKS`: there is nothing to

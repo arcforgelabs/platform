@@ -50,6 +50,15 @@ hand (packages, files, keys) and only hides it. A rebuild proves the code.
 Cloudflare is the one place where import is right: zones and DNS records
 hold no hand-made software, and deleting a zone breaks mail and sites.
 
+## Keys for the Vultr rows
+
+The Vultr work gateway, wazuh-1 and the estate check use machine identities
+on the main Vultr account, made by
+[`tofu/vultr-identities`](../../tofu/vultr-identities/README.md): one
+service user per job, API only, least ACLs, keys placed straight into the
+gateway's env files. They are made on prod-forge-gateway-next at step 5 of its
+swap, with Samuel's owner key for that one apply only.
+
 ## Gate (from #199)
 
 - `tofu/estate` output `gate = true`: no live server is unknown, hand or

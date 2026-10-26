@@ -83,6 +83,9 @@ platform_plan_stacks:
   # The fresh gateway host (platform#150): its state holds a tailnet join
   # key. Applied from a root shell on the old gateway, never on merge.
   prod-forge-gateway: main
+  # tofu/vultr-identities is not listed on purpose: it has no plan key, its
+  # state holds every Vultr service user's key, and it is planned and
+  # applied only from a root shell with Samuel's one-time owner key.
   # Customer Gateways (#117): its state holds tailnet join keys, tunnel
   # tokens and R2 keys. A pull request adds or changes customers/<name>.yaml.
   customers:
@@ -125,3 +128,6 @@ platform_mint_scripts:
     dest: mint-token
   - src: scripts/b2/mint-key
     dest: b2-mint-key
+  # Puts tofu/vultr-identities' keys into their env files (platform#199).
+  - src: scripts/vultr/place-keys
+    dest: vultr-place-keys

@@ -60,9 +60,9 @@ provider "linode" {
   token = var.linode_token
 }
 
-# Vultr has no read-only key. This one belongs to a main-account sub-user
-# with servers access only, its API access limited to the gateway's
-# addresses. This stack has no resource, so the code never writes with it.
+# The key of the main account's estate-read service user
+# (tofu/vultr-identities): ACL subscriptions_view only, its API access limited
+# to the gateway's addresses. scripts/vultr/place-keys puts it here.
 provider "vultr" {
   api_key = var.vultr_api_key
 }
