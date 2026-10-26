@@ -10,11 +10,11 @@ variable "name" {
 
 variable "login" {
   type        = string
-  description = "How staff sign in. email_code is Cloudflare's one-time PIN. Google and Microsoft come later, when the customer's admin makes the login."
+  description = "How staff sign in. email_code is Cloudflare's one-time PIN. zitadel is the Arc Forge sign-in (tofu/zitadel): one sign-in for every claw and the portal. Google and Microsoft come later, through Zitadel, when the customer's admin makes the login."
 
   validation {
-    condition     = var.login == "email_code"
-    error_message = "Only email_code is built today. Google and Microsoft need the customer's own identity provider first."
+    condition     = contains(["email_code", "zitadel"], var.login)
+    error_message = "Only email_code and zitadel are built today. Google and Microsoft need the customer's own identity provider first."
   }
 }
 

@@ -1,0 +1,77 @@
+# Zitadel stack
+
+One sign-in for Arc Forge customers (platform#170). Zitadel is the identity
+provider. Cloudflare Access uses it as the login method on each customer's
+claw, and the customer portal uses it too. A person signs in once and opens
+every claw their organisation has.
+
+```text
+person -> Zitadel: passkey, or password + second factor (forced)
+       -> Cloudflare Access login method "Arc Forge sign-in" (OIDC, PKCE)
+       -> <name>.arcforge.space, for a customer file with login: zitadel
+       -> customer portal (own public repo, later): its own OIDC app here
+```
+
+| Resource | What it is |
+|---|---|
+| `zitadel_default_login_policy.default` | No self-registration (accounts start from zero), forced second factor or passkey, no skip of setup, unknown names give no hint. |
+| `zitadel_default_lockout_policy.default` | Lock after 5 wrong passwords or codes. |
+| `zitadel_default_password_complexity_policy.default` | At least 12 characters. |
+| `zitadel_org.arcforge` | Arc Forge's own organisation. It owns the project. |
+| `zitadel_project.claws` | `Arc Forge claws`. A person with no role, or an organisation with no grant, cannot finish a sign-in. |
+| `zitadel_project_role.role` | `claw.admin`, `claw.user`, `support`. |
+| `zitadel_application_oidc.cloudflare_access` | The app Access signs in through. It returns only to `steep-queen-0096.cloudflareaccess.com`. |
+| `cloudflare_zero_trust_access_identity_provider.zitadel` | `Arc Forge sign-in`. `tofu/customers` finds it by name for `login: zitadel`. |
+| `zitadel_application_oidc.portal` | Only when `portal_hostname` is set. |
+
+Customer organisations, their grants and their first admin come from the
+customer files, in a later change to `tofu/customers`.
+
+## Credentials
+
+Names only. Each file is `root:root 0600` on prod-forge-gateway in
+`/etc/arcforge/secrets/platform/`.
+
+| File | Contents |
+|---|---|
+| `plan/zitadel.env` | `TF_VAR_zitadel_domain`. `TF_VAR_zitadel_key_json`: key of Zitadel service user `platform-tofu`. `CLOUDFLARE_API_TOKEN`: Access Identity Providers Read. `AWS_*`: Item Read on `arcforge-platform-tfstate-zitadel` only. |
+| `apply/zitadel.env` | The same Zitadel names. `CLOUDFLARE_API_TOKEN`: Access Identity Providers Write. `AWS_*`: Item Write on the state bucket only. |
+
+Zitadel has one key for both: a Zitadel service user with a read-only role
+cannot plan the instance policies. The key never leaves the gateway.
+
+The state holds both apps' client secrets, so the stack is `main` in
+`platform_plan_stacks`: it is never planned from a pull request.
+
+## Apply
+
+First apply, by Deploy record, from the gateway:
+
+1. Apply `tofu/bootstrap` for the `zitadel` state bucket (`state_stacks`).
+2. Samuel, in the Zitadel console (needs his sign-in): make service user
+   `platform-tofu`, give it the instance role `IAM_OWNER`, add a JSON key.
+   He pastes the key into the gateway over SSH stdin; it is never printed.
+3. `platform-tofu new-state-key tofu/zitadel`; mint the two Cloudflare
+   tokens and write the two env files.
+4. Add `zitadel: main` to `platform_plan_stacks` and `zitadel` to
+   `platform_apply_stacks`, and `tofu/zitadel` to `PLAN_STACKS_MAIN` and
+   `APPLY_STACKS` in `.github/workflows/plan.yml`. Run the role.
+5. `platform-tofu apply tofu/zitadel`. Read the plan: three policies, one
+   organisation, one project, three roles, one app, one Access method.
+6. Gate: a test person in a test organisation signs in with a passkey and
+   opens a test claw with no second prompt. A person with no role is refused.
+
+## Way back
+
+Customer files keep `login: email_code` until the gate passes. Destroying
+the stack removes the Access login method and the Zitadel apps; Zitadel's
+own defaults come back.
+
+## Tests
+
+```bash
+tofu -chdir=tofu/zitadel init -backend=false && tofu -chdir=tofu/zitadel test
+```
+
+`.github/workflows/zitadel-test.yml` runs it on each pull request that
+touches this stack.
