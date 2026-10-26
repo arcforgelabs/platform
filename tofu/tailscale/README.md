@@ -175,8 +175,9 @@ like any other change.
 - `feature_settings:read` is enough to refresh `tailscale_tailnet_settings`,
   `https_enabled` included. The plan client holds read scopes only.
 - `tofu state push` into the encrypted R2 backend worked first time.
-- `https_enabled` was `false` at the cutover. It is `true` since platform#182,
-  for the staff Keycloak only (main.tf says why).
+- `https_enabled` was `false` at the cutover. Since platform#182 HTTPS is on,
+  set by an Owner in the admin console, because the API refused the write
+  from the apply client. This stack no longer manages it (main.tf says why).
 
 Never widen the plan client to `all:read`. It can read every device, user
 and key in the tailnet, and a pull request's plan runs its own code with
