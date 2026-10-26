@@ -37,6 +37,8 @@ record:
    and the Google Workspace SMTP relay (all under existing suppliers), in
    arcforgelabs/business `docs/suppliers.md`. The box costs US$24 a month.
 2. `tofu/tailscale`: merge the `tag:keycloak` grant (this pull request).
+   `tailscale serve` needs tailnet HTTPS certificates: `https_enabled = true`
+   in `tofu/tailscale/main.tf`, which PR #183 (staff Keycloak) turns on.
 3. `tofu/bootstrap` for the `keycloak-host` and `keycloak` state buckets,
    then `platform-tofu new-state-key tofu/keycloak-host`.
 4. Env files `plan/` and `apply/keycloak-host.env`: `TF_VAR_linode_token`,
