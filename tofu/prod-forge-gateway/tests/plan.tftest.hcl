@@ -28,6 +28,10 @@ run "new_host" {
     error_message = "Latest Ubuntu LTS."
   }
   assert {
+    condition     = length(linode_instance.gateway.authorized_keys) == 1 && contains(linode_instance.gateway.authorized_keys, "ssh-ed25519 AAAATESTKEY old-gateway") && linode_instance.gateway.root_pass == null
+    error_message = "Root gets the old gateway's deploy key only, and no stored password."
+  }
+  assert {
     condition     = linode_instance.gateway.backups_enabled == false
     error_message = "No Linode backups: they would copy every key out of our hands."
   }
