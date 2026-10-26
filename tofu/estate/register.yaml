@@ -1,0 +1,106 @@
+# The estate register (platform#199). Every server that runs in an Arc Forge
+# cloud account is named here, or it is built by a stack that the estate
+# stack reads (customer Gateways from customers/*.yaml). A server that is in
+# neither fails the plan: it is unknown, so it is a hand build with no owner.
+#
+# Rules (Samuel, 26 Oct 2026):
+#   1. A hand-built server is a red flag. Every deployment goes into code.
+#   2. An item that is not in the current plan and has no known purpose is
+#      deleted and shredded. Only what is needed is built again, from code.
+#
+# state:
+#   code    built and changed only by `stack` (or `role`). The goal for all.
+#   hand    live, built by hand. `path` says how it moves into code. Each
+#           one keeps the gate red.
+#   retire  live, to be deleted (rule 2, or replaced). `path` names the
+#           delete. Each one keeps the gate red.
+#
+# risk: 1 is the highest. It sets the order of the work, not a score.
+#
+# A delete or rebuild is a live change: it runs from prod-forge-gateway with
+# a Deploy record, after Samuel's go. When a server is gone, delete its entry
+# in the same pull request that records the delete.
+
+servers:
+  # ----- Linode (main account) -----
+  prod-forge-gateway:
+    vendor: linode
+    state: hand
+    risk: 1
+    job: Admin hub. Holds every provider write key and runs the platform runner.
+    path: Build a fresh host from a new tofu/prod-forge-gateway stack and the gateway-runner role, move the keys (re-mint each), then destroy this one.
+    issue: 150
+
+  prod-monitoring:
+    vendor: linode
+    state: retire
+    risk: 2
+    job: Old Prometheus, Alertmanager, Grafana and RustDesk relay. Its SSH port is open to the internet (infrastructure#306).
+    path: Delete when Grafana Cloud carries its alerts and the RustDesk relay has its own box in code or is retired. No data is kept.
+    issue: 155
+
+  prod-horizon:
+    vendor: linode
+    state: hand
+    risk: 3
+    job: Customer Gateway (Gandalf) and Lab Flow for the dental lab customer. Customer data.
+    path: New customers/<name>.yaml, start from zero (no data moved). Rename this box to prod-horizon-hand first, because Linode labels are unique. Then delete it.
+    issue: 117
+
+  prod-embark:
+    vendor: linode
+    state: hand
+    risk: 3
+    job: Customer Gateway (Wit) for the Embark customer. Customer data. Its manifest still names Bitwarden Secrets Manager.
+    path: New customers/<name>.yaml, start from zero (no data moved). Rename this box to prod-embark-hand first. Then delete it.
+    issue: 117
+
+  prod-forge-postgres:
+    vendor: linode
+    state: retire
+    risk: 4
+    job: None known. It was the Supabase pilot database; Supabase was retired on 25 Oct 2026.
+    path: Delete and shred (rule 2). Run by the thread "Secure Linode sign-in with staff Keycloak", one Deploy record.
+    issue: 199
+
+  prod-golden:
+    vendor: linode
+    state: retire
+    risk: 5
+    job: Hand-built reference customer Gateway (18 Oct 2026). tofu/modules/customer-gateway now holds the design.
+    path: Delete (rule 2). The first customer file is the new reference.
+    issue: 117
+
+  prod-arc-haven:
+    vendor: linode
+    state: hand
+    risk: 6
+    job: Arc Forge's own OpenClaw Gateway. Owned by the Cloud claws project; this project makes security changes only.
+    path: Handover to Cloud claws. Its code path is a customer file like any other (platform#127).
+    issue: 127
+
+  # Built by code, not yet applied. Listed so that the plan knows them the
+  # day they appear.
+  prod-forge-openbao:
+    vendor: linode
+    state: code
+    stack: tofu/prod-forge-openbao
+    job: The one secret store.
+    issue: 193
+
+  prod-arc-node:
+    vendor: linode
+    state: code
+    stack: tofu/prod-arc-node
+    job: Arc's worker host for browser and node jobs.
+    issue: 94
+
+# Not in this register on purpose, so that the first live plan names them:
+#   - The Vultr work gateway. Its label, size and builder are in no repository.
+#     Vultr is approved for high-performance work (platform#176), so it gets a
+#     tofu/work-gateway stack and is rebuilt; the hand build is then deleted.
+#   - The recovery drill box (infrastructure#302). If it exists, rule 2
+#     applies: delete it.
+#   - Any other server the plan finds.
+# The staff Keycloak is in its own Vultr account, which this stack does not
+# read (tofu/staff-keycloak-host).

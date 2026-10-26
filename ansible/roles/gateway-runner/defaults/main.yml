@@ -76,6 +76,10 @@ platform_plan_stacks:
   # The open core docs site (platform#152): its state holds the docs upload
   # key's secret. tofu/docs-site/README.md.
   docs-site: main
+  # The estate check (platform#199): data sources only. Its plan keys can
+  # read every Linode and Vultr server, so no pull request's code gets them.
+  # tofu/estate/README.md.
+  estate: main
   # Customer Gateways (#117): its state holds tailnet join keys, tunnel
   # tokens and R2 keys. A pull request adds or changes customers/<name>.yaml.
   customers:
