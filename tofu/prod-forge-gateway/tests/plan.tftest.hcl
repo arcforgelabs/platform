@@ -49,11 +49,11 @@ run "first_boot_has_one_ssh_door" {
   command = plan
 
   assert {
-    condition     = !strcontains(file("cloud-init.yaml.tftpl"), "--advertise-tags=tag:gateway --ssh") && strcontains(file("cloud-init.yaml.tftpl"), "iifname \"tailscale0\" tcp dport 22 accept")
+    condition     = contains(tailscale_tailnet_key.join.tags, "tag:gateway") && !strcontains(file("cloud-init.yaml.tftpl"), "--advertise-tags=tag:gateway --ssh") && strcontains(file("cloud-init.yaml.tftpl"), "iifname \"tailscale0\" tcp dport 22 accept")
     error_message = "No Tailscale SSH; OpenSSH on the tailnet only."
   }
   assert {
-    condition     = !strcontains(file("cloud-init.yaml.tftpl"), "docker")
+    condition     = linode_instance.gateway.image == "linode/ubuntu26.04" && !strcontains(file("cloud-init.yaml.tftpl"), "docker")
     error_message = "No Docker on the gateway."
   }
 }
