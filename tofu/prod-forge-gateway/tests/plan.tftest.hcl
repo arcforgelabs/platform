@@ -49,7 +49,7 @@ run "first_boot_has_one_ssh_door" {
   command = plan
 
   assert {
-    condition     = contains(tailscale_tailnet_key.join.tags, "tag:gateway") && !strcontains(file("cloud-init.yaml.tftpl"), "--advertise-tags=tag:gateway --ssh") && strcontains(file("cloud-init.yaml.tftpl"), "iifname \"tailscale0\" tcp dport 22 accept")
+    condition     = contains(tailscale_tailnet_key.join.tags, "tag:gateway") && !strcontains(file("cloud-init.yaml.tftpl"), "--advertise-tags=tag:gateway --ssh") && strcontains(file("cloud-init.yaml.tftpl"), "iifname \"tailscale0\" tcp dport 2222 accept")
     error_message = "No Tailscale SSH; OpenSSH on the tailnet only."
   }
   assert {

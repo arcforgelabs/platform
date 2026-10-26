@@ -60,6 +60,10 @@ write_files:
       set -euo pipefail
       systemctl enable --now nftables
       nft -f /etc/nftables.conf
+      # Ubuntu starts sshd from ssh.socket; its generator reads Port from
+      # sshd_config.d only after a daemon-reload.
+      systemctl daemon-reload
+      systemctl restart ssh.socket
       systemctl restart ssh
       want=${tailscale_apt_key_fpr}
       key=/run/tailscale-archive-keyring.gpg
