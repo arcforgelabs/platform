@@ -1,0 +1,67 @@
+name: Estate and gateway test
+
+# Offline tests of the estate check, the prod-forge-gateway host stack and
+# the Vultr machine identities (platform#199, #150) on a GitHub-hosted runner.
+# The classify module has no provider, so no credential and no network to a
+# provider. The live plan runs on the gateway (plan.yml) once the stack is
+# listed there.
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - customers/**
+      - tofu/estate/**
+      - tofu/prod-forge-gateway/**
+      - tofu/vultr-identities/**
+      - scripts/vultr/**
+      - .github/workflows/estate-test.yml
+
+permissions:
+  contents: read
+
+jobs:
+  tofu-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Full commit SHA. This org rejects a floating tag such as @v4.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install OpenTofu from versions.yaml, by checksum
+        run: |
+          url="$(yq -r '.tools.tofu.url' versions.yaml)"
+          sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+          curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+          echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Test the classify module
+        run: |
+          tofu -chdir=tofu/estate/classify init -backend=false -input=false
+          tofu -chdir=tofu/estate/classify test
+
+      - name: Validate the stack
+        run: |
+          tofu -chdir=tofu/estate init -backend=false -input=false -lockfile=readonly
+          tofu -chdir=tofu/estate validate
+          tofu fmt -check -recursive tofu/estate
+
+      - name: Test the prod-forge-gateway host stack
+        run: |
+          tofu -chdir=tofu/prod-forge-gateway init -backend=false -input=false -lockfile=readonly
+          tofu -chdir=tofu/prod-forge-gateway validate
+          tofu -chdir=tofu/prod-forge-gateway test
+          tofu fmt -check -recursive tofu/prod-forge-gateway
+
+      - name: Test the Vultr identities stack and place-keys
+        run: |
+          tofu -chdir=tofu/vultr-identities init -backend=false -input=false -lockfile=readonly
+          tofu -chdir=tofu/vultr-identities validate
+          tofu -chdir=tofu/vultr-identities test
+          tofu fmt -check -recursive tofu/vultr-identities
+          python3 scripts/vultr/test-place-keys
