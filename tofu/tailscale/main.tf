@@ -23,10 +23,19 @@ resource "tailscale_dns_configuration" "tailnet" {
 }
 
 # Only the settings recorded here are managed. Unset attributes keep whatever
-# the tailnet has, so the Premium-only ones (regional routing, network flow
-# logs) are left alone.
+# the tailnet has, so regional routing is left alone.
 resource "tailscale_tailnet_settings" "tailnet" {
-  devices_approval_on                         = false
+  # A new device waits for an admin's approval. Keys that OpenTofu makes for
+  # boxes are pre-authorised (`preauthorized = true`), so boxes still join with
+  # no hand step (platform#194).
+  devices_approval_on = true
+  # The admin console cannot edit the policy file. Merge is the only way in.
+  acls_externally_managed_on = true
+  acls_external_link         = "https://github.com/arcforgelabs/platform/blob/main/tofu/tailscale/policy.hujson"
+  # Network flow logs (Premium): who reached what, on which port. No packet
+  # contents. Log streaming to the write-once R2 bucket is a separate stack
+  # (platform#194, step 4).
+  network_flow_logging_on                     = true
   devices_auto_updates_on                     = true
   devices_key_duration_days                   = 180
   users_approval_on                           = true
