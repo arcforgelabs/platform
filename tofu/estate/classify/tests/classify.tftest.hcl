@@ -26,19 +26,19 @@ run "sorts_known_servers" {
   }
 
   assert {
-    condition     = output.in_code == ["prod-acme", "prod-forge-openbao"]
+    condition     = join(",", output.in_code) == "prod-acme,prod-forge-openbao"
     error_message = "A customer file and a code entry are in code."
   }
   assert {
-    condition     = output.hand_built == ["prod-forge-gateway"] && output.to_retire == ["prod-old-db"]
+    condition     = join(",", output.hand_built) == "prod-forge-gateway" && join(",", output.to_retire) == "prod-old-db"
     error_message = "Hand and retire."
   }
   assert {
-    condition     = [for w in output.work : w.label] == ["prod-forge-gateway", "prod-old-db"]
+    condition     = join(",", [for w in output.work : w.label]) == "prod-forge-gateway,prod-old-db"
     error_message = "Work is ordered by risk, highest (1) first."
   }
   assert {
-    condition     = output.gone == ["prod-gone"]
+    condition     = join(",", output.gone) == "prod-gone"
     error_message = "A retire entry with no live server is gone."
   }
   assert {
