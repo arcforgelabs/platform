@@ -6,10 +6,12 @@
 #   keychain  secrets/age-recipients/yubikey-keychain.txt
 #   safe      secrets/age-recipients/yubikey-safe.txt
 #   offsite   secrets/age-recipients/yubikey-offsite.txt
-# There is no paper or software people key, by rule (Samuel, 26 Oct 2026):
-# nothing may open these files without a YubiKey, except the gateway's own
-# machine key on the bootstrap rule. Losing all three YubiKeys means a
-# rebuild from zero (platform#193).
+#   paper     secrets/age-recipients/paper.txt: not made yet. Allowed on the
+#             recovery-kit rule ONLY, because OpenBao is self-hosted (Samuel,
+#             26 Oct 2026, platform#193). Add it, with `sops updatekeys` on
+#             secrets/recovery/, once the offsite place for the printed copy
+#             is planned. Never add it to the bootstrap rule: those files hold
+#             cloud-app tokens, and cloud apps get no paper bypass.
 # When a recipient is added or replaced, change it here and run
 # `sops updatekeys` on every SOPS file in the same pull request.
 # YubiKey recipients need SOPS 3.10 or later and age-plugin-yubikey.

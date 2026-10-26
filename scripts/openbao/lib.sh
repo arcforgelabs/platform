@@ -47,21 +47,32 @@ need_gateway_key() {
   say "platform recipient (public): $(age-keygen -y "$key")"
 }
 
-# The three people recipients: YubiKeys only, one public age recipient per
-# file in secrets/age-recipients/ (see its README.md). No paper or software
-# key may open the recovery kit (Samuel, 26 Oct 2026, platform#193).
+# The people recipients, one public age recipient per file in
+# secrets/age-recipients/ (see its README.md). The three YubiKeys are
+# required. OpenBao is self-hosted, so a paper key is allowed for its
+# recovery kit only (Samuel, 26 Oct 2026, platform#193): paper.txt, added
+# once the offsite place for the printed copy is planned. Until then the
+# kit goes to the YubiKeys alone.
 RECIPIENT_FILES=(yubikey-keychain yubikey-safe yubikey-offsite)
+PAPER_FILE=paper
 
-# Print the three recipients, comma-separated. Stop if a file is missing or
-# does not hold exactly one recipient line.
+# Print the recipients, comma-separated. Stop if a YubiKey file is missing,
+# or any file does not hold exactly one recipient line of the right kind.
 kit_recipients() {
   local name file line out=()
-  for name in "${RECIPIENT_FILES[@]}"; do
+  for name in "${RECIPIENT_FILES[@]}" "$PAPER_FILE"; do
     file="$REPO/secrets/age-recipients/$name.txt"
-    [ -f "$file" ] || die "missing recipient $file"
+    if [ ! -f "$file" ]; then
+      [ "$name" = "$PAPER_FILE" ] && continue
+      die "missing recipient $file"
+    fi
     line="$(grep -Ev '^[[:space:]]*(#|$)' "$file" || true)"
     [ "$(printf '%s\n' "$line" | grep -c .)" = 1 ] || die "$file must hold one recipient line"
-    [[ "$line" =~ ^age1yubikey1[0-9a-z]+$ ]] || die "$file does not hold a YubiKey age recipient"
+    if [ "$name" = "$PAPER_FILE" ]; then
+      [[ "$line" =~ ^age1[0-9a-z]+$ && ! "$line" =~ ^age1yubikey1 ]] || die "$file does not hold a plain age recipient"
+    else
+      [[ "$line" =~ ^age1yubikey1[0-9a-z]+$ ]] || die "$file does not hold a YubiKey age recipient"
+    fi
     out+=("$line")
   done
   local IFS=,

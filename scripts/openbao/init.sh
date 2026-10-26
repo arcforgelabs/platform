@@ -6,7 +6,8 @@
 #
 # Before: the stack is applied, the Ansible role has run, and
 # secrets/age-recipients/ holds the three YubiKey recipients (from
-# scripts/yubikey-setup.sh). There is no paper key, by rule (platform#193).
+# scripts/yubikey-setup.sh), and paper.txt once the offsite place for the
+# printed paper key is planned (self-hosted only, platform#193).
 #
 #  1. Test-encrypts to the recovery-kit recipients, so a broken toolchain
 #     fails before init, not after.
@@ -24,11 +25,11 @@
 #  6. Opens a pull request with the recovery-kit file.
 #
 # If it stops, it says which state OpenBao is in and who can finish: after
-# init and before the root token is revoked, only a holder of a YubiKey
-# can (the root token is then only in the kit file).
+# init and before the root token is revoked, only a holder of a YubiKey (or
+# the paper key, once made) can (the root token is then only in the kit file).
 #
-# One recovery share: the file is already encrypted to each of the three
-# YubiKeys, and any one of them opens it. Splitting the key inside one
+# One recovery share: the file is already encrypted to each YubiKey (and
+# the paper key, once made), and any one of them opens it. Splitting the key inside one
 # file adds no protection. A root token later comes only from
 # `bao operator generate-root` with that recovery key.
 # shellcheck source-path=SCRIPTDIR source=lib.sh
@@ -68,7 +69,7 @@ on_exit() {
     configure | revoke)
       say "OpenBao is initialised but setup did NOT finish. The root token is STILL VALID, and only the" >&2
       say "recovery kit file $kit holds it (copy in $RECOVERY_COPY_DIR/)." >&2
-      say "Only a YubiKey holder can open that file: this agent cannot finish alone." >&2
+      say "Only a YubiKey (or paper-key) holder can open that file: this agent cannot finish alone." >&2
       say "Either (a) a key holder decrypts $kit, finishes steps 3 to 5 with that root token and" >&2
       say "revokes it, or (b) stop openbao on $OPENBAO_HOST, empty /var/lib/openbao/raft, delete" >&2
       say "$kit and its copy, and run init.sh again (nothing is stored in OpenBao yet)." >&2 ;;
@@ -145,6 +146,6 @@ say "root token revoked"
 # 6. Put the kit file in git.
 open_pr "chore/openbao-recovery-kit-$ts" \
   "chore: add the OpenBao recovery kit file (SOPS)" \
-  "Refs #25. Made by scripts/openbao/init.sh. Encrypted to the three YubiKeys only; the gateway cannot decrypt it. A second copy is on the gateway in /var/lib/arcforge/recovery-kit/. Check it opens with a YubiKey: sops --decrypt $kit >/dev/null" \
+  "Refs #25. Made by scripts/openbao/init.sh. Encrypted to the YubiKeys (and the paper key, once made) only; the gateway cannot decrypt it. A second copy is on the gateway in /var/lib/arcforge/recovery-kit/. Check it opens with a YubiKey: sops --decrypt $kit >/dev/null" \
   "$kit"
 stage=finished

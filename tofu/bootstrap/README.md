@@ -107,8 +107,9 @@ Steps 1 to 3 make no Cloudflare change.
 
 1. The gateway's SOPS key and the real recipients in `.sops.yaml`: the
    OpenBao bootstrap (platform#25) and the YubiKey setup do this.
-   `new-state-key` stops while any `REPLACE_ME_` is left. There is no
-   paper recipient (platform#193).
+   `new-state-key` stops while any `REPLACE_ME_` is left. State keys never
+   go to the paper key: it is for the OpenBao recovery kit only
+   (platform#193).
 2. Install the runner: `ansible/roles/gateway-runner/README.md`.
 3. Make the bootstrap stack's state passphrase on the gateway, from a copy of
    merged main. The plain value never leaves the host; only the encrypted

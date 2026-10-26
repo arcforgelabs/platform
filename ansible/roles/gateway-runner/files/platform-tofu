@@ -386,7 +386,7 @@ raw() {
 # for the second it takes to encrypt it.
 #
 # Every recipient must be real: any REPLACE_ME_ placeholder stops this.
-# There is no paper recipient (platform#193).
+# The bootstrap rule never has a paper recipient (platform#193).
 new_state_key() {
   local name config placeholders
   [ $# -eq 1 ] || usage
