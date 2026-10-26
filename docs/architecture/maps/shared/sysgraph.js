@@ -19,7 +19,7 @@ window.AF_SYS = {
   parts: [
     { id: 'gw.edge', sys: 'gw', t: 'Edge, tunnels and sign-in gates', d: 'The edge answers on Arc Forge domain names and passes traffic through Cloudflare tunnels and Access sign-in gates.', p: ['cloudflare'], st: 'live', src: ['net'] },
     { id: 'gw.proxy', sys: 'gw', t: 'Web front door', d: 'Caddy ends encrypted connections on the Forge gateway and hands requests to its services.', p: ['caddy'], st: 'live', src: ['vps'] },
-    { id: 'gw.router', sys: 'gw', t: 'Model router', d: 'The model router turns an agent request into a call to a model provider; LiteLLM runs it and ClawRouter is the default route.', p: ['litellm'], st: 'live', src: ['vps', 'rig'] },
+    { id: 'gw.router', sys: 'gw', t: 'Model router', d: 'The model router turns an agent request into a call to a model provider. ClawRouter is the default route; LiteLLM lost its database on 25 October 2026 and is to be retired (infrastructure#441).', p: ['litellm'], st: 'live', src: ['vps', 'rig'] },
     { id: 'gw.console', sys: 'gw', t: 'Console and its database', d: 'The console was the operator web app, with its data on Supabase. Both are gone: Supabase was deleted and the console stopped with its data destroyed on 25 October 2026 (infrastructure#442). Customer accounts are made again from scratch.', p: ['supabase', 'postgresql'], st: 'retired', only: 'current', src: ['vps'] },
     { id: 'gw.wg', sys: 'gw', t: 'Customer support link', d: 'The customer support link is the wg-customers WireGuard interface on the Forge gateway today, with three peers including Haven. It is removed in the target. Any box that must keep WireGuard needs a named, tested reason, and that reason is under investigation.', p: ['wireguard'], st: 'live', only: 'current', src: ['rig', 'q25', 'pr128'] },
     { id: 'gw.scripts', sys: 'gw', t: 'Operator and agent scripts', d: 'Operator and agent scripts on the gateway fetch secrets at deploy and rotation time and install them as protected files on hosts.', p: ['bwsm'], st: 'live', src: ['ark11', 'kh'] },
@@ -62,7 +62,7 @@ window.AF_SYS = {
     { id: 'f.answer', part: 'ha.models', t: 'Answer the model call', d: 'The chosen model provider returns the answer.', p: ['xai', 'anthropic', 'openai', 'gemini'], st: 'live', src: ['sup'] },
     { id: 'f.reply', part: 'ha.chat', t: 'Send the reply', d: 'The agent sends its answer back to the customer through the same Telegram bot.', p: ['telegram', 'openclaw'], st: 'live', src: ['tg'] },
     { id: 'f.gate', part: 'gw.edge', t: 'Check sign-in at the edge', d: 'Cloudflare Access asks for sign-in, with multi-factor authentication, before anyone reaches a gateway web address.', p: ['cloudflare'], st: 'live', src: ['net', 'kh'] },
-    { id: 'f.login', part: 'gw.edge', t: 'Customer login for hosted apps', d: 'A customer login for software Arc Forge hosts must be open source.', p: ['zitadel'], st: 'testing', q: 'Zitadel (under test, not attached to any app) or Ory (candidate)? Auth0 is ruled out as closed source.', src: ['login', 'rig'] },
+    { id: 'f.login', part: 'gw.edge', t: 'Customer login for hosted apps', d: 'A customer login for software Arc Forge hosts must be open source.', p: ['zitadel'], st: 'testing', q: 'Zitadel Cloud now, with Keycloak as the way out? Ory and Auth0 are ruled out.', src: ['login', 'rig', 'idrev'] },
     { id: 'f.merge', part: 'pl.repo', t: 'Merge a customer file', d: 'A reviewed pull request adds customers/<name>.yaml to the platform repository; the merge is the deploy.', p: ['github'], st: 'testing', src: ['pr118'] },
     { id: 'f.plan', part: 'pl.tofu', t: 'Plan and apply the build', d: 'OpenTofu reads the customer file and works out what to create; live apply will run only from prod-forge-gateway.', p: ['opentofu'], st: 'testing', src: ['pr118', 'tofu'] },
     { id: 'f.machine', part: 'pl.tofu', t: 'Create the customer machine', d: 'OpenTofu creates the customer\u2019s Linode in Sydney.', p: ['opentofu', 'linode'], st: 'testing', src: ['pr118'] },
@@ -155,15 +155,15 @@ window.AF_SYS = {
   /* edge bundling groups for the vendor map */
   trust: [
     { id: 'internet', t: 'Public internet', d: 'The public internet is where customers and outside services sit, outside every Arc Forge control.', p: ['telegram', 'xai', 'anthropic', 'openai', 'gemini', 'replit', 'stripe', 'xero', 'hubspot', 'clickup', 'workspace', 'github', 'meta', 'chatwoot', 'sentry', 'grafanacloud', 'ventraip', 'telstra', 'bizcover', 'grokbot', 'claudeapp', 'chatgpt', 'cursor', 'supabase', 'clerk', 'stytch', 'backblaze'] },
-    { id: 'edge', t: 'Cloudflare edge', d: 'The Cloudflare edge is the front door: domain names, Access sign-in gates and tunnels, before anything reaches a machine.', p: ['cloudflare', 'zitadel', 'ory'] },
+    { id: 'edge', t: 'Cloudflare edge', d: 'The Cloudflare edge is the front door: domain names, Access sign-in gates and tunnels, before anything reaches a machine.', p: ['cloudflare', 'zitadel'] },
     { id: 'tailnet', t: 'Tailnet', d: 'The tailnet is the private admin network. In the target, Tailscale is the only mesh, with tailnet lock and Headscale as the way out. wg-customers is live today and is not in the target.', p: ['tailscale', 'wireguard', 'rustdesk', 'wazuh', 'prometheus', 'grafana'] },
-    { id: 'host', t: 'Host', d: 'The host is one machine and what runs on it.', p: ['linode', 'azure', 'ubuntu', 'linux', 'windows', 'openclaw', 'docker', 'caddy', 'litellm', 'postgresql', 'alloy', 'loki', 'ansible', 'opentofu', 'ollama', 'kubernetes', 'flux', 'helm', 'cilium', 'envoy', 'certmanager', 'macos', 'restic'] },
+    { id: 'host', t: 'Host', d: 'The host is one machine and what runs on it.', p: ['linode', 'vultr', 'azure', 'ubuntu', 'linux', 'windows', 'openclaw', 'docker', 'caddy', 'litellm', 'postgresql', 'alloy', 'loki', 'ansible', 'opentofu', 'ollama', 'kubernetes', 'flux', 'helm', 'cilium', 'envoy', 'certmanager', 'macos', 'restic'] },
     { id: 'secrets', t: 'Secrets', d: 'Secrets are the innermost zone: the stores and hardware that hold keys.', p: ['bitwarden', 'bwsm', 'yubico', 'sops', 'openbao', 'renovate', 'trivy', 'cosign', 'syft', 'dtrack'], note: 'The supply chain checks sit here because they sign and vouch for what is allowed to run.' }
   ],
   data: [
     { id: 'secrets', t: 'Secrets', d: 'Secrets are passwords, keys and sign-in identities.', k: 's' },
     { id: 'logs', t: 'Logs and telemetry', d: 'Logs and telemetry are records of what happened on a machine or app.', k: 'l' },
     { id: 'customer', t: 'Customer data', d: 'Customer data is conversations, files, account and billing records about a customer.', k: 'c' },
-    { id: 'money', t: 'Money and billing', d: 'Money and billing is payments, invoices and the books.', p: ['stripe', 'xero', 'bizcover', 'ventraip', 'telstra', 'linode', 'workspace', 'clickup'], note: 'Products here are where Arc Forge pays or is paid, from the supplier register.' }
+    { id: 'money', t: 'Money and billing', d: 'Money and billing is payments, invoices and the books.', p: ['stripe', 'xero', 'bizcover', 'ventraip', 'telstra', 'linode', 'vultr', 'workspace', 'clickup'], note: 'Products here are where Arc Forge pays or is paid, from the supplier register.' }
   ]
 };
