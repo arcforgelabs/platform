@@ -61,14 +61,16 @@ the join key, so the class is `main`.
 
 ## Who guards Vultr
 
-This box has its own Vultr organisation, used for nothing else (proposed, waits
-on Samuel's card). One Vultr login can switch between organisations, and
-organisations are isolated. Customer boxes, Wazuh and the work gateway are in the main
-Vultr organisation, so none of their users or API keys can reach this disk. AWS
-does the same: identity and security sit in their own accounts, away from
-the workloads.
+This box has its own Vultr account under a dedicated email, used for nothing
+else (proposed, waits on Samuel's card). Not a second organisation under the
+same login: then one login would still reach both. Customer boxes, Wazuh and
+the work gateway are in the main Vultr account, so none of its users or API
+keys can reach this disk. AWS does the same: identity and security sit in
+their own accounts, away from the workloads. The dedicated email is its own
+Workspace mailbox with its own YubiKey sign-in, never an alias: a password
+reset mail is a way in.
 
-Whoever can sign in to that Vultr organisation can snapshot this disk, and the disk
+Whoever can sign in to that Vultr account can snapshot this disk, and the disk
 holds the realm's SAML signing key. So Vultr access is as strong as root on
 every Linode, and it needs the same YubiKey:
 
