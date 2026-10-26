@@ -20,7 +20,8 @@ person -> Zitadel: passkey, or password + second factor (forced)
 | `zitadel_org.arcforge` | Arc Forge's own organisation. It owns the project. |
 | `zitadel_project.claws` | `Arc Forge claws`. A person with no role, or an organisation with no grant, cannot finish a sign-in. |
 | `zitadel_project_role.role` | `claw.admin`, `claw.user`, `support`. |
-| `zitadel_application_oidc.cloudflare_access` | The app Access signs in through. It returns only to `steep-queen-0096.cloudflareaccess.com`. |
+| `zitadel_action.groups_claim` and its two triggers | `actions/groupsClaim.js`: copies every role the person holds into one flat `groups` claim, so each claw's Access policy is one static rule (`groups` contains `claw:<name>`) and the console needs no Cloudflare key (platform#172). It runs for Arc Forge's own organisation; `tofu/customers` adds it to each customer organisation. |
+| `zitadel_application_oidc.cloudflare_access` | The app Access signs in through. It returns only to `steep-queen-0096.cloudflareaccess.com`. User info inside the ID token is on, or Access gets no email. |
 | `cloudflare_zero_trust_access_identity_provider.zitadel` | `Arc Forge sign-in`. `tofu/customers` finds it by name for `login: zitadel`. |
 | `zitadel_application_oidc.portal` | Only when `portal_hostname` is set. |
 
@@ -61,7 +62,11 @@ First apply, by Deploy record, from the gateway:
    `APPLY_STACKS` in `.github/workflows/plan.yml`. Run the role.
 5. `platform-tofu apply tofu/zitadel`. Read the plan: three policies, one
    organisation, one project, three roles, one app, one Access method.
-6. Gate: a test person in a test organisation signs in with a passkey and
+6. Check the `groups` claim on the Zitadel test before seats are built:
+   a test person with role `claw:test` signs in through Access, and
+   `https://steep-queen-0096.cloudflareaccess.com/cdn-cgi/access/get-identity`
+   shows `groups` with `claw:test`.
+7. Gate: a test person in a test organisation signs in with a passkey and
    opens a test claw with no second prompt. A person with no role is refused.
 
 ## Way back

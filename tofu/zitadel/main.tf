@@ -87,6 +87,29 @@ resource "zitadel_project_role" "role" {
   display_name = each.value
 }
 
+# A flat "groups" claim: every role the person holds, for example
+# claw:acme. Each claw's Access policy is then one static rule (groups
+# contains claw:<name>), so the console never needs a Cloudflare key
+# (platform#172). Zitadel runs an action only for people of the organisation
+# that owns it, so tofu/customers adds the same action to each customer
+# organisation when it makes them.
+resource "zitadel_action" "groups_claim" {
+  org_id          = zitadel_org.arcforge.id
+  name            = "groupsClaim"
+  timeout         = "10s"
+  allowed_to_fail = false
+  script          = file("${path.module}/actions/groupsClaim.js")
+}
+
+resource "zitadel_trigger_actions" "groups_claim" {
+  for_each = toset(["TRIGGER_TYPE_PRE_USERINFO_CREATION", "TRIGGER_TYPE_PRE_ACCESS_TOKEN_CREATION"])
+
+  org_id       = zitadel_org.arcforge.id
+  flow_type    = "FLOW_TYPE_CUSTOMISE_TOKEN"
+  trigger_type = each.key
+  action_ids   = [zitadel_action.groups_claim.id]
+}
+
 # The app Cloudflare Access signs in through.
 resource "zitadel_application_oidc" "cloudflare_access" {
   org_id     = zitadel_org.arcforge.id
@@ -120,7 +143,7 @@ resource "cloudflare_zero_trust_access_identity_provider" "zitadel" {
     certs_url        = "${local.issuer}/oauth/v2/keys"
     scopes           = ["openid", "email", "profile"]
     email_claim_name = "email"
-    claims           = ["urn:zitadel:iam:org:project:roles", "urn:zitadel:iam:user:resourceowner:id"]
+    claims           = ["groups", "urn:zitadel:iam:org:project:roles", "urn:zitadel:iam:user:resourceowner:id"]
     pkce_enabled     = true
   }
 }

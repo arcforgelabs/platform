@@ -12,6 +12,9 @@ mock_provider "zitadel" {
   mock_resource "zitadel_project" {
     defaults = { id = "300000000000000002" }
   }
+  mock_resource "zitadel_action" {
+    defaults = { id = "300000000000000004" }
+  }
   mock_resource "zitadel_application_oidc" {
     defaults = { client_id = "300000000000000003", client_secret = "fake-secret" }
   }
@@ -53,6 +56,16 @@ run "access_signs_in_through_zitadel" {
   assert {
     condition     = cloudflare_zero_trust_access_identity_provider.zitadel.type == "oidc" && cloudflare_zero_trust_access_identity_provider.zitadel.config.auth_url == "https://arcforge-test.zitadel.cloud/oauth/v2/authorize" && cloudflare_zero_trust_access_identity_provider.zitadel.config.pkce_enabled
     error_message = "Access uses the instance's own OpenID endpoints with PKCE."
+  }
+
+  assert {
+    condition     = contains(cloudflare_zero_trust_access_identity_provider.zitadel.config.claims, "groups") && zitadel_application_oidc.cloudflare_access.id_token_userinfo_assertion
+    error_message = "Access gets the email (user info in the ID token) and the flat groups claim."
+  }
+
+  assert {
+    condition     = zitadel_action.groups_claim.name == "groupsClaim" && length(zitadel_trigger_actions.groups_claim) == 2 && !zitadel_action.groups_claim.allowed_to_fail
+    error_message = "The groups action runs before the user info and the access token, and a failure stops the sign-in."
   }
 
   assert {
