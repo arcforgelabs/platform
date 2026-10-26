@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Put each Vultr service user's API key into its env file on the gateway.
+
+    sudo vultr-place-keys [--dry-run] [--only <identity>]
+
+Run on prod-forge-gateway, as root, from the platform checkout that applied
+tofu/vultr-identities. It reads that stack's outputs through
+`platform-tofu tofu tofu/vultr-identities output -json`: `placement` (where
+each key goes) and `api_keys` (the keys). For each identity it sets one line,
+<env_name>=<key>, in /etc/arcforge/secrets/platform/<env_file>: the line with
+that name is replaced, or added after the file's R2 lines. The file must be a
+root-owned 0600 file in a root-owned folder closed to others; mint its R2
+keys first. The write is a new file renamed into place, so a reader sees the
+old file or the new one, never half.
+
+A key is never printed and never in argv. Output names identities, user ids,
+ACLs and files only.
+"""
+import argparse
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+
+SECRETS = "/etc/arcforge/secrets/platform"
+STACK = "tofu/vultr-identities"
+ENV_FILE_RE = re.compile(r"^(plan|apply)/[a-z0-9][a-z0-9-]*\.env$")
+ENV_NAMES = ("VULTR_API_KEY", "TF_VAR_vultr_api_key")
+KEY_RE = re.compile(r"^[A-Z0-9]{30,64}$")
+NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,30}$")
+
+
+def die(msg: str) -> None:
+    print(f"place-keys: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def read_outputs() -> dict:
+    run = subprocess.run(
+        ["platform-tofu", "tofu", STACK, "output", "-json"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False,
+    )
+    if run.returncode != 0:
+        die(f"platform-tofu could not read {STACK}'s outputs; run from the checkout root, as root")
+    return json.loads(run.stdout)
+
+
+def check_env_file(path: str) -> None:
+    folder = os.path.dirname(path)
+    fst = os.lstat(folder)
+    if not stat.S_ISDIR(fst.st_mode) or stat.S_IMODE(fst.st_mode) & 0o077 or fst.st_uid != 0:
+        die(f"{folder} must be a root-owned folder closed to group and others")
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        die(f"no {path}; mint its R2 keys first")
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or stat.S_IMODE(st.st_mode) != 0o600:
+        die(f"{path} must be a regular root-owned 0600 file")
+
+
+def set_line(path: str, name: str, key: str) -> str:
+    with open(path) as f:
+        lines = f.read().splitlines()
+    kept = [line for line in lines if not line.startswith(f"{name}=")]
+    action = "replaced" if len(kept) != len(lines) else "added"
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".place-keys.")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write("".join(f"{line}\n" for line in kept) + f"{name}={key}\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+    return action
+
+
+def plan_writes(outputs: dict, only: str | None) -> list[tuple[str, dict, str]]:
+    try:
+        placement = outputs["placement"]["value"]
+        keys = outputs["api_keys"]["value"]
+    except (KeyError, TypeError):
+        die(f"{STACK} has no placement and api_keys outputs; apply it first")
+    if only is not None and only not in placement:
+        die(f"{only} is not an identity in {STACK}")
+    writes = []
+    for name in sorted(placement):
+        if only is not None and name != only:
+            continue
+        p = placement[name]
+        if not NAME_RE.match(name) or not ENV_FILE_RE.match(p.get("env_file", "")) or p.get("env_name") not in ENV_NAMES:
+            die(f"{name}: placement must name plan|apply/<stack>.env and VULTR_API_KEY or TF_VAR_vultr_api_key")
+        if not KEY_RE.match(keys.get(name) or ""):
+            die(f"{name}: the state holds no API key that looks like a Vultr key")
+        writes.append((name, p, keys[name]))
+    return writes
+
+
+def main(argv: list[str], outputs: dict | None = None, secrets: str = SECRETS) -> None:
+    a = argparse.ArgumentParser(prog="place-keys", description="Vultr service user keys into gateway env files.")
+    a.add_argument("--dry-run", action="store_true")
+    a.add_argument("--only")
+    args = a.parse_args(argv)
+    if outputs is None:
+        if os.geteuid() != 0:
+            die("run as root (sudo vultr-place-keys)")
+        outputs = read_outputs()
+    done = []
+    for name, p, key in plan_writes(outputs, args.only):
+        path = os.path.join(secrets, p["env_file"])
+        row = {"identity": name, "user_id": p.get("user_id"), "acl": p.get("acl"), "env_file": p["env_file"], "env_name": p["env_name"]}
+        if args.dry_run:
+            done.append(row | {"dry_run": True})
+            continue
+        check_env_file(path)
+        done.append(row | {"line": set_line(path, p["env_name"], key)})
+    print(json.dumps(done, indent=2))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

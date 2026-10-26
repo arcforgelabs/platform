@@ -1,0 +1,40 @@
+---
+# The RustDesk baseline of docs/remote-desktop.md, applied on each device you
+# connect into. The table in that doc explains each key; this list is the one
+# that is applied. Order is kept. The permanent password and the two-factor
+# secret are never set here: Samuel sets both on the device.
+workstation_rustdesk_options:
+  - [direct-server, "Y"]
+  - [direct-access-port, "21118"]
+  - [whitelist, "100.64.0.0/10,fd7a:115c:a1e0::/48"]
+  # No outside ID or relay server. An empty value means RustDesk's public
+  # servers; the old rustdesk.rodda.xyz goes with prod-monitoring.
+  - [custom-rendezvous-server, "127.0.0.1"]
+  - [relay-server, "127.0.0.1"]
+  - [enable-lan-discovery, "N"]
+  - [enable-udp-punch, "N"]
+  - [enable-ipv6-punch, "N"]
+  - [enable-webrtc, "N"]
+  - [approve-mode, password]
+  - [verification-method, use-permanent-password]
+  - [enable-trusted-devices, "N"]
+  - [allow-auto-disconnect, "Y"]
+  - [auto-disconnect-timeout, "10"]
+  - [allow-auto-record-incoming, "Y"]
+  - [access-mode, custom]
+  - [enable-keyboard, "Y"]
+  - [enable-clipboard, "Y"]
+  - [enable-file-transfer, "Y"]
+  - [enable-terminal, "N"]
+  - [enable-tunnel, "N"]
+  - [enable-camera, "N"]
+  - [enable-audio, "N"]
+  - [enable-remote-printer, "N"]
+  - [enable-remote-restart, "N"]
+  - [enable-block-input, "N"]
+  - [enable-privacy-mode, "N"]
+  - [allow-remote-config-modification, "N"]
+  - [allow-insecure-tls-fallback, "N"]
+
+# Jobs from tofu/tailscale/devices.yaml, set per host in the inventory.
+workstation_jobs: []

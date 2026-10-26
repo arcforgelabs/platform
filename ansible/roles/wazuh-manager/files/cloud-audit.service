@@ -1,0 +1,22 @@
+[Unit]
+Description=Read Linode, Cloudflare and Tailscale audit logs for Wazuh
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=cloud-audit
+Group=cloud-audit
+SupplementaryGroups=wazuh alloy
+# Every file in /etc/cloud-audit (root 0600) as a credential. Only this
+# service reads them; they are not in the environment.
+LoadCredential=cloud-audit:/etc/cloud-audit
+ExecStart=/usr/bin/python3 -I /opt/cloud-audit/cloud_audit.py
+TimeoutStartSec=90
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/cloud-audit /var/log/cloud-audit /var/lib/arcforge/metrics
+RestrictAddressFamilies=AF_INET AF_INET6
+CapabilityBoundingSet=
