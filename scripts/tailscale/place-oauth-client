@@ -6,6 +6,9 @@
 #
 #   --stack tailscale       (the default) appends TAILSCALE_OAUTH_CLIENT_ID and
 #                           TAILSCALE_OAUTH_CLIENT_SECRET (tofu/tailscale)
+#   --stack wazuh-host      appends TAILSCALE_OAUTH_CLIENT_ID and
+#                           TAILSCALE_OAUTH_CLIENT_SECRET, scope auth_keys
+#                           for tag:wazuh (tofu/wazuh-host, platform#185)
 #   --stack prod-arc-node   appends TF_VAR_tailscale_oauth_client, the secret
 #                           only; the stack reads the client id from it
 #                           (tofu/prod-arc-node)
@@ -40,7 +43,7 @@ umask 077
 GATEWAY_HOST="${GATEWAY_HOST:-prod-forge-gateway}"
 GATEWAY_SUDO_PASSWORD_CMD="${GATEWAY_SUDO_PASSWORD_CMD:-bitwarden-guard get password 'prod-forge-gateway samuel sudo'}"
 die() { printf 'place-oauth-client: %s\n' "$*" >&2; exit 1; }
-usage() { die "usage: place-oauth-client [--stack tailscale|prod-arc-node] [--copied] plan|apply [<client id>]"; }
+usage() { die "usage: place-oauth-client [--stack tailscale|wazuh-host|prod-arc-node] [--copied] plan|apply [<client id>]"; }
 
 stack=tailscale
 copied=false
@@ -59,7 +62,7 @@ mode="$1"
 client_id="${2:-}"
 case "$mode" in plan | apply) ;; *) usage ;; esac
 case "$stack" in
-  tailscale) names='TAILSCALE_OAUTH_CLIENT_ID|TAILSCALE_OAUTH_CLIENT_SECRET'; guard='^TAILSCALE_'; lines=2 ;;
+  tailscale | wazuh-host) names='TAILSCALE_OAUTH_CLIENT_ID|TAILSCALE_OAUTH_CLIENT_SECRET'; guard='^TAILSCALE_'; lines=2 ;;
   prod-arc-node) names='TF_VAR_tailscale_oauth_client'; guard='^TF_VAR_tailscale_oauth_client='; lines=1 ;;
   *) usage ;;
 esac
@@ -97,6 +100,7 @@ rules = {
     ("tailscale", "apply"): ({"policy_file", "dns", "feature_settings"},
                              device_read | {"devices:posture_attributes", "policy_file:read", "dns:read", "feature_settings:read"}),
     ("prod-arc-node", "plan"): ({"auth_keys:read"}, set()),
+    ("wazuh-host", "apply"): ({"auth_keys"}, {"auth_keys:read"}),
     ("prod-arc-node", "apply"): ({"auth_keys"}, {"auth_keys:read"}),
 }
 need, extra = rules[(stack, mode)]
@@ -151,7 +155,7 @@ PY
 {
   printf '%s\n' "$password"
   case "$stack" in
-    tailscale) printf 'TAILSCALE_OAUTH_CLIENT_ID=%s\nTAILSCALE_OAUTH_CLIENT_SECRET=%s\n' "$client_id" "$secret" ;;
+    tailscale | wazuh-host) printf 'TAILSCALE_OAUTH_CLIENT_ID=%s\nTAILSCALE_OAUTH_CLIENT_SECRET=%s\n' "$client_id" "$secret" ;;
     prod-arc-node) printf 'TF_VAR_tailscale_oauth_client=%s\n' "$secret" ;;
   esac
 } | ssh -o BatchMode=yes "$GATEWAY_HOST" "sudo -k -S -p '' sh -c $(printf '%q' "$remote")" ||

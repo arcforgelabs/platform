@@ -1,0 +1,46 @@
+---
+# Wazuh agent and Grafana Alloy on one Arc Forge server (platform#185).
+# Versions move only by pull request. The "renovate:" comments let Renovate
+# (planned in the vendor map) bump them once it runs.
+
+# renovate: datasource=custom.wazuh-apt depName=wazuh-agent
+security_agent_wazuh_package: "4.14.9-1"
+# packages.wazuh.com/key/GPG-KEY-WAZUH, primary key (read 26 Oct 2026).
+security_agent_wazuh_apt_key_url: https://packages.wazuh.com/key/GPG-KEY-WAZUH
+security_agent_wazuh_apt_key_fpr: 0DCFCA5547B19D2A6099506096B3EE5F29111145
+security_agent_wazuh_apt_repo: "https://packages.wazuh.com/4.x/apt/ stable main"
+
+# renovate: datasource=custom.grafana-apt depName=alloy
+security_agent_alloy_package: "1.21.2-1"
+# apt.grafana.com/gpg.key, primary key (read 26 Oct 2026).
+security_agent_grafana_apt_key_url: https://apt.grafana.com/gpg.key
+security_agent_grafana_apt_key_fpr: B53AE77BADB630A683046005963FA27710458545
+security_agent_grafana_apt_repo: "https://apt.grafana.com stable main"
+
+# The manager. Agents send to <fqdn>:1514/tcp over the tailnet.
+security_agent_manager_host: wazuh-1
+security_agent_manager_fqdn: wazuh-1.tail652898.ts.net
+
+# Per host, from the inventory.
+security_agent_provider: ""            # linode | vultr
+security_agent_roles: []               # docker, openbao, keycloak, wazuh-manager
+security_agent_wazuh: true             # false on wazuh-1 (the manager watches itself)
+
+# Keycloak boxes (role keycloak, files/alloy/keycloak.alloy). The customer
+# box serves the management port on loopback over http; the staff box binds
+# Keycloak to its tailnet address with the tailnet certificate, so it sets
+# these three in the inventory.
+security_agent_keycloak_management: 127.0.0.1:9000
+security_agent_keycloak_management_scheme: http
+security_agent_keycloak_cert_url: "https://{{ inventory_hostname }}.tail652898.ts.net/"   # set per box
+# A box whose own backup job writes no age metric: the newest file that
+# matches is the last backup (keycloak_backup_last_success_timestamp_seconds).
+# Empty: the box writes the metric itself (prod-keycloak).
+security_agent_backup_glob: ""
+
+# Where Grafana push tokens come from: the tofu/grafana stack's sensitive
+# output alloy_env, read on the controller (prod-forge-gateway) and never
+# printed. On bao-1 the token is a hand-placed file instead (OpenBao
+# handover): set security_agent_grafana_token_from_tofu: false there.
+security_agent_grafana_token_from_tofu: true
+security_agent_platform_repo: "{{ playbook_dir }}/../.."

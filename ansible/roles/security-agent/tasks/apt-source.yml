@@ -1,0 +1,50 @@
+---
+# One apt source. The key's primary fingerprint must be source.fpr, or the
+# run stops before anything is installed from it.
+- name: "Download the apt key | {{ source.name }}"
+  ansible.builtin.get_url:
+    url: "{{ source.url }}"
+    dest: "/root/.{{ source.name }}-apt-key.asc"
+    mode: "0600"
+
+- name: "Read the key fingerprint | {{ source.name }}"
+  ansible.builtin.shell: |
+    set -euo pipefail
+    GNUPGHOME="$(mktemp -d)"; export GNUPGHOME
+    trap 'rm -rf "$GNUPGHOME"' EXIT
+    gpg --show-keys --with-colons "$KEY" | awk -F: '/^pub:/ {p++} /^fpr:/ && !f {print $10; f=1} END {print "pubs=" p}'
+  args:
+    executable: /bin/bash
+  environment:
+    KEY: "/root/.{{ source.name }}-apt-key.asc"
+  register: security_agent_key_fpr
+  changed_when: false
+
+- name: "Check the key fingerprint | {{ source.name }}"
+  ansible.builtin.assert:
+    that:
+      - security_agent_key_fpr.stdout_lines[0] == source.fpr
+      - security_agent_key_fpr.stdout_lines[-1] == 'pubs=1'
+    fail_msg: "{{ source.name }} apt key fingerprint mismatch: got {{ security_agent_key_fpr.stdout_lines[0] }}"
+    quiet: true
+
+- name: "Install the keyring | {{ source.name }}"
+  ansible.builtin.shell: |
+    set -euo pipefail
+    gpg --dearmor <"$KEY" >"$RING.tmp"
+    if cmp -s "$RING.tmp" "$RING"; then rm -f "$RING.tmp"; echo same; else install -m 0644 "$RING.tmp" "$RING"; rm -f "$RING.tmp"; fi
+  args:
+    executable: /bin/bash
+  environment:
+    KEY: "/root/.{{ source.name }}-apt-key.asc"
+    RING: "/usr/share/keyrings/{{ source.name }}.gpg"
+  register: security_agent_ring
+  changed_when: security_agent_ring.stdout != 'same'
+
+- name: "Add the apt source | {{ source.name }}"
+  ansible.builtin.copy:
+    dest: "/etc/apt/sources.list.d/{{ source.name }}.list"
+    content: "deb [signed-by=/usr/share/keyrings/{{ source.name }}.gpg] {{ source.repo }}\n"
+    owner: root
+    group: root
+    mode: "0644"
