@@ -7,6 +7,7 @@ Cloudflare account `fdc03af65091401927c0557d895df743`, location hint `oc`.
 |---|---|---|
 | `arcforge-platform-tfstate-<stack>`, one per entry in `state_stacks` | That stack's OpenTofu state, key `terraform.tfstate` | OpenTofu encrypts each state and plan file (AES-GCM, key from that stack's own PBKDF2 passphrase) before upload. Each plan token reads one bucket only. `prevent_destroy`. |
 | `arcforge-docs` | The docs site's build output (`tofu/docs-site`). Here because making a bucket needs an account-wide R2 right, which no key that stays on the gateway may hold. | None: any docs push fills it again. |
+| `arcforge-openbao-snapshots` | OpenBao Raft snapshots, hourly, `<host>/YYYY/MM/DD/` (`ansible/roles/openbao`) | R2 bucket lock: 35 days. `prevent_destroy` on the bucket and on the lock. Written by the OpenBao host's R2 writer key (object write on this bucket and the deploy log only) |
 | `arcforge-platform-deploy-log` | One record for each plan, apply, reconcile and bypass, keyed by commit | R2 bucket lock: no record can be deleted or overwritten for 400 days while the rule stands. `prevent_destroy` on the bucket and on the lock. |
 
 This stack keeps its own state in `arcforge-platform-tfstate-bootstrap`.

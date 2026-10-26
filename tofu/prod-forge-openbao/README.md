@@ -6,12 +6,14 @@ US$12 a month.
 
 | Resource | What it is |
 |---|---|
-| `linode_instance.openbao` | Ubuntu 24.04, no swap, no public SSH key, no Linode backups (Raft snapshots go to R2 every hour) |
+| `linode_instance.openbao` | Ubuntu 26.04, no swap, no public SSH key, no Linode backups (Raft snapshots go to R2 every hour) |
 | `linode_firewall.openbao` | Inbound: drop everything. Outbound: open (apt, Tailscale, the OpenBao release, R2). Attached through the instance's `firewall_id`, so it is in place at first boot |
 | `tailscale_tailnet_key.join` | A single-use, pre-approved key tagged `tag:openbao` that expires after one hour. The host uses it at first boot |
 
 The stack builds the host and nothing inside it. At first boot, cloud-init
-installs Tailscale and joins the tailnet as `tag:openbao` with Tailscale SSH.
+installs Tailscale and joins the tailnet as `tag:openbao` without Tailscale SSH
+(security#11). sshd accepts only the gateway's deploy key (`/root/.ssh/openbao-deploy.pub`),
+and only over the tailnet.
 It first checks that the apt key's fingerprint is Tailscale's
 (`2596A99EAAB33821893C0A79458CA832957F5868`); on a mismatch it installs
 nothing.
@@ -41,7 +43,8 @@ scripts/tofu-openbao-gateway.sh apply tfplan
 
 The wrapper mounts three root-only files read-only into a pinned OpenTofu
 1.12.6 container: the state passphrase, the Linode provisioner token and the
-Tailscale `gateway-authkeys` OAuth client. No secret goes in argv or the
+Tailscale `gateway-authkeys` OAuth client. It also mounts the public deploy
+key `/root/.ssh/openbao-deploy.pub`. No secret goes in argv or the
 environment. Every live apply gets a deploy record (docs/tracking.md).
 
 ## Install day
@@ -55,6 +58,7 @@ and `.sops.yaml` holds the same recipients in place of its placeholders.
 
 | # | Who | What |
 |---|---|---|
+| 0 | Agent | On the gateway: `ssh-keygen -t ed25519 -N '' -f /root/.ssh/openbao-deploy`, a `Host prod-forge-openbao prod-forge-openbao-drill` block in `/root/.ssh/config` with that `IdentityFile`, and the public half at `/root/.ssh/openbao-deploy.pub`, which the wrapper mounts read-only. The scripts and Ansible use it; Tailscale SSH is off |
 | 1 | Agent | `scripts/openbao/gateway-bootstrap.sh`: reuses the gateway's SOPS key (made once by hand, gateway-runner README), makes the state passphrase, the seal key (encrypted only), the gateway's client certificate and the R2 SOPS file, then opens a pull request with the SOPS files |
 | 2 | **Samuel** | Merge that pull request |
 | 3 | Agent | This stack: `init`, `plan`, `apply` (above) |

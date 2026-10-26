@@ -29,6 +29,9 @@ locals {
   # this bucket only, with object read and write and no bucket admin; and
   # this stack's apply token is revoked after each apply (README.md).
   deploy_log_retention_days = 400
+
+  # OpenBao snapshots: long enough to find and roll back a bad change.
+  openbao_snapshot_retention_days = 35
 }
 
 # OpenTofu state, one bucket per stack, key terraform.tfstate. A Cloudflare
@@ -70,6 +73,42 @@ resource "cloudflare_r2_bucket" "deploy_log" {
   name          = "arcforge-platform-deploy-log"
   location      = "oc"
   storage_class = "Standard"
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# OpenBao Raft snapshots, hourly (ansible/roles/openbao, platform#25). Each
+# snapshot is OpenBao's own encrypted data; the seal key is never here. The
+# lock keeps every snapshot for 35 days, so a stolen writer key cannot wipe
+# the restore points. No lifecycle delete yet: a snapshot is a few MB.
+resource "cloudflare_r2_bucket" "openbao_snapshots" {
+  account_id    = var.account_id
+  name          = "arcforge-openbao-snapshots"
+  location      = "oc"
+  storage_class = "Standard"
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "cloudflare_r2_bucket_lock" "openbao_snapshots" {
+  account_id  = var.account_id
+  bucket_name = cloudflare_r2_bucket.openbao_snapshots.name
+
+  rules = [
+    {
+      id      = "retain-${local.openbao_snapshot_retention_days}-days"
+      enabled = true
+      prefix  = ""
+      condition = {
+        type            = "Age"
+        max_age_seconds = local.openbao_snapshot_retention_days * 24 * 60 * 60
+      }
+    },
+  ]
 
   lifecycle {
     prevent_destroy = true

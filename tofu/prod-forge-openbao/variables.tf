@@ -41,8 +41,14 @@ variable "instance_type" {
 
 variable "image" {
   type        = string
-  description = "Ubuntu 24.04 LTS, with cloud-init for the Metadata service."
-  default     = "linode/ubuntu24.04"
+  description = "Ubuntu 26.04 LTS, with cloud-init for the Metadata service (Linode /v4/images, read 26 Oct 2026). Latest LTS, per the latest-Ubuntu rule."
+  default     = "linode/ubuntu26.04"
+}
+
+variable "gateway_ssh_public_key_file" {
+  type        = string
+  description = "prod-forge-gateway's deploy key for this host (public half), inside the container. sshd accepts it on the tailnet only."
+  default     = "/creds/openbao-deploy.pub"
 }
 
 variable "tailscale_version" {

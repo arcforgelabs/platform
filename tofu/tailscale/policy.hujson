@@ -39,6 +39,11 @@
     // reach its web port, and only the gateway reaches SSH (Ansible-style
     // admin and the OpenTofu realm apply). It reaches nothing.
     "tag:staff-keycloak": ["autogroup:owner"],
+    // The OpenBao secret store on its own Linode (tofu/prod-forge-openbao,
+    // platform#25, platform#193). Only the gateway reaches SSH (Ansible and
+    // the install scripts; no Tailscale SSH, security#11); operators reach
+    // only the API and web page. It reaches nothing.
+    "tag:openbao": ["autogroup:owner"],
   },
 
   "grants": [
@@ -188,6 +193,20 @@
       "src": ["tag:gateway"],
       "dst": ["tag:staff-keycloak"],
       "ip": ["tcp:22", "tcp:8443"],
+    },
+    {
+      // OpenBao API and web page for operators (sign-in through the staff
+      // Keycloak later, platform#193). No SSH for people: Lish is break-glass.
+      "src": ["group:operators", "tag:operator-workstation"],
+      "dst": ["tag:openbao"],
+      "ip": ["tcp:8200"],
+    },
+    {
+      // prod-forge-gateway: Ansible and the install scripts over normal SSH
+      // with the gateway's deploy key, and the OpenBao API (cert sign-in).
+      "src": ["tag:gateway"],
+      "dst": ["tag:openbao"],
+      "ip": ["tcp:22", "tcp:8200"],
     },
     {
       // Operators reach the operator agent host only through Tailscale SSH in
@@ -376,6 +395,29 @@
       "src": "tag:gateway",
       "accept": ["tag:staff-keycloak:22", "tag:staff-keycloak:8443"],
       "deny": ["tag:staff-keycloak:9000", "tag:staff-keycloak:5432"],
+    },
+    {
+      "src": "group:operators",
+      "accept": ["tag:openbao:8200"],
+      "deny": ["tag:openbao:22", "tag:openbao:8201"],
+    },
+    {
+      "src": "tag:gateway",
+      "accept": ["tag:openbao:22", "tag:openbao:8200"],
+      "deny": ["tag:openbao:8201"],
+    },
+    {
+      // Nothing else reaches OpenBao, and it reaches nothing.
+      "src": "tag:openbao",
+      "deny": ["tag:gateway:22", "tag:gateway:2222", "tag:customer:2222", "tag:staff-keycloak:22", "tag:staff-keycloak:8443", "tag:workstation:22", "tag:database:5432"],
+    },
+    {
+      "src": "tag:customer",
+      "deny": ["tag:openbao:8200", "tag:openbao:22"],
+    },
+    {
+      "src": "tag:workstation",
+      "deny": ["tag:openbao:8200", "tag:openbao:22"],
     },
     {
       // Nothing else reaches the staff Keycloak, and it reaches nothing.
