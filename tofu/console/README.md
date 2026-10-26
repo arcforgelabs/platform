@@ -38,21 +38,25 @@ and var `ZITADEL_ISSUER`.
 `console_bundle_dir` is set; the address also needs `serve_hostname = true`.
 
 ```text
-arcforgelabs/portal, reviewed commit
-  -> GitHub-hosted runner: pnpm install --frozen-lockfile && pnpm build && pnpm build:worker
-  -> release bundle: dist/ (static assets) + dist-worker/index.js, with its SHA-256
-  -> platform pins the release and SHA-256 (versions.yaml, a pull request)
-  -> gateway: download, check the SHA-256, unpack, set console_bundle_dir, apply
+arcforgelabs/portal, tag v<version>
+  -> release workflow, GitHub-hosted runner: pnpm install --frozen-lockfile,
+     pnpm build, pnpm build:worker
+  -> release asset arcforge-console-<version>.tar.gz (dist/ + dist-worker/)
+     and its .sha256
+  -> pull request here: tofu/console/bundle/ holds the unpacked tarball and
+     RELEASE (tag + SHA-256); CI downloads the release, checks the SHA-256,
+     unpacks it and requires the same files
+  -> merge: the gateway applies with console_bundle_dir = "bundle"
 ```
 
-The build never runs on the gateway, so no package install runs beside our
-keys, and the deploy key never goes to the portal repo. Routing: `/api/*`
-runs the Worker first; other paths serve assets with the single-page app
-fallback.
+The bundle comes in by pull request, like any other change, so the gateway
+runner needs no download step and no package install runs beside our keys.
+The deploy key never goes to the portal repo. Routing: `/api/*` runs the
+Worker first; other paths serve assets with the single-page app fallback.
 
-Not built yet: the portal release workflow, the `versions.yaml` pin, and the
-download-and-check step in `platform-tofu`. Until then the stack applies the
-Access app and claw list only.
+Not built yet: `tofu/console/bundle/` and its CI check. They come with the
+first portal release, v0.1.0, after arcforgelabs/portal PR 1 merges. Until
+then the stack applies the Access app and claw list only.
 
 ## Credentials
 
