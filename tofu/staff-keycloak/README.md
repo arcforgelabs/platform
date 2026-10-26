@@ -15,9 +15,10 @@ Keycloak ──signed SAML assertion (Name ID = email), through the browser─�
 | `realm.tf` | Realm `staff`: no registration, no "forgot password", sessions 15 min idle / 1 h max, login and admin events (90 days, to the journal), required actions (passkey registration on; password, time code, recovery codes off), the `saml-2026` RSA signing key, the people |
 | `webauthn.tf` | The WebAuthn Passwordless Policy, flows `linode-browser` and `staff-browser` (one step: WebAuthn Passwordless, REQUIRED) |
 | `linode.tf` | SAML client `https://login.linode.com/saml/sp`, from Linode's SP metadata |
-| `master.tf` | Master realm (admin console): the same YubiKey policy and a passkey-only browser flow, events. No person is admin |
+| `master.tf` | Master realm (admin console): the same YubiKey policy and a passkey-only browser flow, events |
+| `admin.tf` | Master admins (passkey only) and the public device sign-in client `tofu-admin` (15-minute tokens) |
 | `yubikey5-aaguids.json` | Every FIDO-certified YubiKey 5 AAGUID, from the FIDO Alliance Metadata Service |
-| `staff.auto.tfvars` | People. Email = Linode user email, exactly |
+| `staff.auto.tfvars` | People, and master admins. Email = Linode user email, exactly |
 
 ## Policy
 
@@ -37,17 +38,33 @@ attestation chain is not Yubico's is refused ("invalid cert path").
 
 ## Apply
 
-On the gateway, from a copy of a merged commit, after the host exists:
+prod-forge-gateway holds nothing that opens this Keycloak between applies
+(Samuel, 26 Oct 2026). Class `main`.
+
+**First apply**, on the gateway, from a copy of a merged commit, inside the
+host's SSH window (2 hours after the host plan):
 
 1. `scripts/staff-keycloak/fetch-admin-client.sh` puts `KEYCLOAK_CLIENT_ID`
-   and `KEYCLOAK_CLIENT_SECRET` into `apply/staff-keycloak.env`.
+   and `KEYCLOAK_CLIENT_SECRET` (the bootstrap admin client) into
+   `apply/staff-keycloak.env`.
 2. `platform-tofu` plan and apply this stack. Then plan again: the first
    apply reads the signing keys before the new key exists, so the
    `saml_signing_certificates` output is complete only after the second run.
-3. A Deploy record.
+3. `kc_admin.py --realm master enrol samuel`, twice (YubiKey 1 and the
+   spare). Samuel signs in once at `https://<fqdn>:8443/admin/master/console/`
+   to prove it.
+4. `scripts/staff-keycloak/lock-down.sh`: deletes the bootstrap client
+   (only if a master admin has a passkey), removes it from both env files,
+   and shreds the gateway's SSH key.
+5. A Deploy record.
 
-The provider signs in with client credentials, so the passkey-only browser
-flows do not lock it out. Class `main`.
+**Every later apply or `kc_admin.py` job:**
+
+1. `scripts/staff-keycloak/admin-token.py`. A master admin opens the link,
+   checks the code and signs in with the YubiKey. The token works 15
+   minutes.
+2. `platform-tofu` plan and apply.
+3. `admin-token.py --clear`, and a Deploy record.
 
 ## Enrol a person
 

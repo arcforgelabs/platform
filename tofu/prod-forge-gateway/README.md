@@ -1,0 +1,78 @@
+# prod-forge-gateway
+
+The admin hub, built from code (platform#150, #199). It replaces the
+hand-built Linode 95292482 (made 8 Aug 2025, never rebuilt). Samuel chose a
+fresh build on 26 Oct 2026: no old data comes across, every key is made new,
+then the old host is destroyed.
+
+```text
+old prod-forge-gateway ──platform-tofu apply──> Linode + firewall + join key
+          │                                         │ first boot (cloud-init)
+          └──ssh (deploy key, tailnet)──> prod-forge-gateway-next ──joins──> tailnet (tag:gateway)
+                  ansible gateway-runner role       │
+                                                    └─ new keys, one plan, one apply ──> old host destroyed
+```
+
+| Resource | What it is |
+|---|---|
+| `linode_instance.gateway` | Linode 4GB, Sydney, Ubuntu 26.04, no Linode backups (they would copy every key out of our hands) |
+| `linode_firewall.gateway` | Inbound: drop everything. Outbound: open. Attached at create time |
+| `tailscale_tailnet_key.join` | Single use, pre-approved, `tag:gateway`, one hour |
+
+## What first boot does
+
+`cloud-init.yaml.tftpl`, nothing else:
+
+1. nftables: accept only loopback, replies, Tailscale's UDP port, and on
+   `tailscale0` only tcp 2222.
+2. sshd: key only, port 2222 (as on the old host and the customer boxes). Root accepts only the old gateway's deploy key
+   (`TF_VAR_gateway_ssh_public_key`), for the Ansible run.
+3. Tailscale, after the apt key fingerprint check, as `tag:gateway`. **No
+   `--ssh`**: one SSH door, OpenSSH on the tailnet (security#11, #194).
+4. No Docker. The old host's Docker is root by another name.
+
+What it does **not** keep from the old host: LiteLLM, Caddy and its routes,
+the customer WireGuard edge, the alert receiver, the old console and its
+database, `/root/platform-main-*`. Each is retired (docs/plans/hand-built-migration.md).
+
+## Swap
+
+Each live step has a Deploy record. Agents run them; Samuel approves.
+
+| # | Who | Step |
+|---|---|---|
+| 1 | Agent | This pull request merges. Apply `tofu/bootstrap` on the old gateway for the new state bucket. `platform-tofu new-state-key tofu/prod-forge-gateway`, merge the SOPS file |
+| 2 | Agent | On the old gateway: `ssh-keygen -t ed25519 -N '' -f /root/.ssh/gateway-next-deploy`. Write `apply/prod-forge-gateway.env`: `TF_VAR_linode_token` (Linodes and firewalls write), `TAILSCALE_OAUTH_CLIENT_ID`/`_SECRET` (auth_keys for `tag:gateway`), `TF_VAR_gateway_ssh_public_key` |
+| 3 | Agent | `platform-tofu apply tofu/prod-forge-gateway` on the old gateway. The host is `prod-forge-gateway-next` |
+| 4 | Agent | `ansible-playbook playbooks/gateway-runner.yml -e target=prod-forge-gateway-next`, with `platform_operators` set (the role's defaults) |
+| 5 | Agent + **Samuel** | Make every key new on the new host, never copied: a new SOPS age key (new recipient PR), new state passphrases, Cloudflare and B2 keys by the mint scripts, new Linode and Vultr tokens. Samuel makes the two Tailscale clients and the GitHub App key in the consoles |
+| 6 | Agent | Prove one plan (a pull request) and one apply (a merge) on the new runner. Stop the old runner |
+| 6a | Agent (thread "Plan Cloudflare edge for accounts system", #191) | Before the old host shuts down: change the IP filter on the Cloudflare `arc-forge-master` account token (and `arc-forge-admin`'s, if it has one) from the old host's address to the new host's, run **from the old host**. That thread owns the change; agree the time with it. Prove a token call from the new host before step 7 |
+| 7 | **Samuel's go** | Destroy the old host and its disk. Revoke every old key. This cannot be undone |
+| 8 | Agent | Rename: `label = "prod-forge-gateway"` (Linode updates the label in place), `tailscale set --hostname=prod-forge-gateway`, inventory and register entries |
+
+Until step 7, both hosts are `tag:gateway`. Only one runner is registered at a
+time.
+
+## Operators
+
+The gateway-runner role makes one account per entry in `platform_operators`,
+with one SSH key and sudo for `platform-tofu plan`, `apply` and
+`new-state-key`, and the key mint scripts, and nothing else
+(`templates/sudoers-operators.j2`). A root plan runs the code in the caller's
+checkout with that stack's keys, so an operator is trusted like root for those
+keys. Samuel names the operators.
+
+## Tests
+
+Offline, with fake providers:
+
+```bash
+cd tofu/prod-forge-gateway
+tofu init -backend=false -input=false
+tofu test
+```
+
+They check the label, the image, no backups, the firewall, the join key, one
+SSH door and no Docker at first boot, and that other labels and non-ed25519
+keys are refused.

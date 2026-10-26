@@ -24,6 +24,15 @@ variable "staff" {
   description = "People in realm staff, by Keycloak username. Each email must equal the person's Linode user email exactly: Linode matches the SAML Name ID to it."
 }
 
+variable "master_admins" {
+  type = map(object({
+    email      = string
+    first_name = string
+    last_name  = string
+  }))
+  description = "Master realm admins, by username. Admin is root of the platform. Each one signs in with a YubiKey passkey only."
+}
+
 variable "smtp" {
   type = object({
     host     = string

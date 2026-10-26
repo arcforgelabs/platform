@@ -39,3 +39,6 @@
 
 - name: Install the runner, its scripts and its credentials layout
   ansible.builtin.include_tasks: runner.yml
+
+- name: Make the operator accounts and their sudo rule
+  ansible.builtin.include_tasks: operators.yml

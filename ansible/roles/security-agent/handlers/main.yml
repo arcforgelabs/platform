@@ -1,0 +1,14 @@
+---
+- name: Restart wazuh-agent
+  ansible.builtin.systemd_service:
+    name: wazuh-agent
+    state: restarted
+    daemon_reload: true
+  when: security_agent_wazuh | bool and security_agent_has_key | default(false) | bool
+
+- name: Restart alloy
+  ansible.builtin.systemd_service:
+    name: alloy
+    state: restarted
+    daemon_reload: true
+  when: security_agent_has_token | default(false) | bool

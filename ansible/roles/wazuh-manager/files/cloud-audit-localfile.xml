@@ -1,0 +1,28 @@
+<!--
+  wazuh-1 only (merged into the manager's ossec.conf by
+  the wazuh-manager Ansible role): the cloud audit poller's JSON lines.
+-->
+<ossec_config>
+  <localfile>
+    <log_format>json</log_format>
+    <location>/var/log/cloud-audit/linode.json</location>
+  </localfile>
+  <localfile>
+    <log_format>json</log_format>
+    <location>/var/log/cloud-audit/cloudflare.json</location>
+  </localfile>
+  <localfile>
+    <log_format>json</log_format>
+    <location>/var/log/cloud-audit/tailscale.json</location>
+  </localfile>
+</ossec_config>
+<!-- Heartbeat: one level 3 alert every 5 minutes (rule 100499), so Grafana
+     can tell "quiet" from "down" (tofu/grafana, "No Wazuh alerts in Loki"). -->
+<ossec_config>
+  <localfile>
+    <log_format>full_command</log_format>
+    <command>echo alive</command>
+    <alias>arcforge heartbeat</alias>
+    <frequency>300</frequency>
+  </localfile>
+</ossec_config>
