@@ -169,6 +169,44 @@
     <group>arcforge_high,</group>
   </rule>
 
+  <!-- arcforge.au is Tier 0 (platform#203): whoever controls its records
+       can try a recovery of Google identity@ by DNS proof. Every record or
+       zone change there pages unless the OpenTofu token made it; a DNSSEC
+       turn-off pages always. Check in a test: zone_name comes from the
+       record's metadata, and the zone and DNSSEC names are from docs. A
+       name-server change at the registrar is not in this log: Grafana's
+       DNS check (tofu/grafana/synthetic.tf) watches that. -->
+  <rule id="100219" level="15">
+    <if_sid>100200</if_sid>
+    <field name="cloud_audit.zone" type="pcre2">^arcforge\.au$</field>
+    <field name="cloud_audit.dns_by_other">^yes$</field>
+    <description>Cloudflare: arcforge.au DNS record $(cloud_audit.action) by $(cloud_audit.actor), not the OpenTofu token</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <rule id="100220" level="15">
+    <if_sid>100200</if_sid>
+    <field name="cloud_audit.zone" type="pcre2">^arcforge\.au$</field>
+    <field name="cloud_audit.target_type" type="pcre2">(?i)(zone|dnssec|nameserver)</field>
+    <field name="cloud_audit.by_tofu">^no$</field>
+    <description>Cloudflare: arcforge.au zone $(cloud_audit.action) $(cloud_audit.target_type) by $(cloud_audit.actor), not the OpenTofu token</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <rule id="100221" level="15">
+    <if_sid>100200</if_sid>
+    <field name="cloud_audit.action" type="pcre2">(?i)dnssec.*(disable|delete|off)|(disable|delete).*dnssec</field>
+    <description>Cloudflare: DNSSEC $(cloud_audit.action) on $(cloud_audit.zone) by $(cloud_audit.actor)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <rule id="100222" level="8">
+    <if_sid>100200</if_sid>
+    <field name="cloud_audit.zone" type="pcre2">^arcforge\.au$</field>
+    <field name="cloud_audit.by_tofu">^yes$</field>
+    <description>Cloudflare: arcforge.au $(cloud_audit.target_type) $(cloud_audit.action) by the OpenTofu token</description>
+  </rule>
+
   <!-- ===== Tailscale ===== -->
   <!-- action is TARGET_TYPE.PROPERTY.TYPE from the configuration audit log. -->
   <rule id="100250" level="3">

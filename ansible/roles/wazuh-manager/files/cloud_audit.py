@@ -219,6 +219,8 @@ def poll_cloudflare(env):
                 "target_type": rtype, "target": res.get("id"),
                 "retired_token": "yes" if actor.get("id") in retired and when[:10] >= retired[actor.get("id")] else None,
                 "dns_by_other": "yes" if "dns" in rtype.lower() and actor.get("id") not in tofu else None,
+                "by_tofu": "yes" if actor.get("id") in tofu else "no",
+                "zone": (a.get("metadata") or {}).get("zone_name") or None,
             })
         info = r.get("result_info") or {}
         if not rows or page >= info.get("total_pages", page):

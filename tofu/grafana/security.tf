@@ -181,7 +181,7 @@ locals {
 # ("lt"). Keycloak's rules are in keycloak.tf.
 resource "grafana_rule_group" "group" {
   for_each = {
-    security = { folder = grafana_folder.security.uid, rules = local.security_rules }
+    security = { folder = grafana_folder.security.uid, rules = merge(local.security_rules, local.dns_rules) }
     keycloak = { folder = grafana_folder.keycloak.uid, rules = merge(local.keycloak_rules, local.public_signin_rules) }
   }
 

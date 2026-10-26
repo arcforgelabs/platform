@@ -86,7 +86,7 @@ class CloudflareTest(unittest.TestCase):
                 return {"result_info": {"total_pages": 1}, "result": [
                     {"id": "a1", "when": "2026-11-02T00:00:00Z", "action": {"type": "rec_add", "result": True},
                      "actor": {"id": "other", "email": "x@example.test", "type": "user", "ip": "203.0.113.9"},
-                     "resource": {"type": "DNS_record", "id": "r"}},
+                     "resource": {"type": "DNS_record", "id": "r"}, "metadata": {"zone_name": "arcforge.au"}},
                     {"id": "a2", "when": "2026-11-02T00:00:01Z", "action": {"type": "rec_add", "result": True},
                      "actor": {"id": "tofu", "type": "token"}, "resource": {"type": "DNS_record", "id": "r"}},
                     {"id": "a3", "when": "2026-11-02T00:00:02Z", "action": {"type": "update", "result": True},
@@ -100,6 +100,9 @@ class CloudflareTest(unittest.TestCase):
             recs = lines(tmp, "cloudflare")
             self.assertEqual(recs[0].get("dns_by_other"), "yes")
             self.assertIsNone(recs[1].get("dns_by_other"))
+            self.assertEqual(recs[0].get("zone"), "arcforge.au")
+            self.assertEqual(recs[1].get("by_tofu"), "yes")
+            self.assertEqual(recs[0].get("by_tofu"), "no")
             self.assertEqual(recs[2].get("retired_token"), "yes")
             self.assertEqual(m.poll_cloudflare(env), 0)  # cursor and ids: no repeats
 

@@ -53,6 +53,20 @@ Severity is decided once, in the Wazuh rules: a critical rule has level 15 and g
 | 12 | Samuel | Grafana IRM app on his phone; agent sets `irm_integration_url` |
 | Later | | Cloudflare and Tailscale poller sources (handover day 4), Keycloak sign-in (step 9), customer hosts (step 10, separate yes) |
 
+## arcforge.au DNS (platform#203)
+
+arcforge.au is Tier 0: its records can prove domain ownership to recover Google identity@.
+
+| Event | Where | Severity |
+|---|---|---|
+| Record change on arcforge.au not by the OpenTofu token | rule 100219 (Cloudflare audit log, poller) | critical |
+| Zone, DNSSEC or name-server setting change on arcforge.au not by OpenTofu | rule 100220 | critical |
+| DNSSEC turned off or deleted, by anyone | rule 100221 | critical |
+| Record or zone change by OpenTofu | rule 100222 | evidence (8) |
+| Name servers at the registrar no longer Cloudflare's two | `tofu/grafana/synthetic.tf` DNS check | critical |
+
+The poller reads the zone from each record's `metadata.zone_name`; check it against a real record. The Cloudflare Logpush copy of the same audit log (`audit_logs_v2/` in `arcforge-edge-logs`, #192) is a store, not a second alert path.
+
 ## Keycloak boxes
 
 Standard check set: platform#185 comment 6415054012. Both boxes: `prod-staff-keycloak` (staff sign-in) and `prod-keycloak` (customer sign-in).
@@ -105,7 +119,7 @@ Refinements 4 and 5 (Bitwarden event log and canary item) wait on Samuel: they n
 
 ## Tests in this repo
 
-- `tests/test-rules.py`: 68 synthetic events through a real Wazuh 4.14.9 manager (logtest socket).
+- `tests/test-rules.py`: 72 synthetic events through a real Wazuh 4.14.9 manager (logtest socket).
 - `tests/test-cloud-audit.py`: the poller against fake provider replies.
 - `.github/workflows/security-monitoring-test.yml` runs both, validates the Alloy configs and the two stacks, and lints both roles.
 

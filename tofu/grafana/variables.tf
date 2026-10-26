@@ -32,6 +32,18 @@ variable "irm_integration_url" {
   description = "Grafana IRM integration URL for phone push (Samuel installs the IRM app and verifies his phone first). Empty: email only."
 }
 
+variable "dns_check" {
+  type        = bool
+  default     = true
+  description = "Synthetic Monitoring's check that arcforge.au's name servers are still Cloudflare's (synthetic.tf, platform#203)."
+}
+
+variable "arcforge_nameservers" {
+  type        = list(string)
+  default     = ["burt.ns.cloudflare.com", "hazel.ns.cloudflare.com"]
+  description = "The only name servers arcforge.au may have (platform#155 comment from the Cloudflare edge plan)."
+}
+
 variable "public_signin_check" {
   type        = bool
   default     = false
