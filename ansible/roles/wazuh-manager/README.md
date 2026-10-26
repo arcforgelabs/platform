@@ -68,6 +68,17 @@ Standard check set: platform#185 comment 6415054012. Both boxes: `prod-staff-key
 
 An admin event names the actor's realm and client, not the realm that changed. OpenTofu's changes (client `platform-tofu`) are level 8: evidence beside the Deploy record, not a page.
 
+## Refinements (proposed 26 Oct 2026, built as draft)
+
+| # | Refinement | Code | Needs |
+|---|---|---|---|
+| 1 | OpenBao change rules 100403, 100405-100408: audit device change, policy/auth/engine/settings change not from the gateway, permission-denied bursts | `files/rules/arcforge_hosts.xml` | the OpenBao box |
+| 2 | OpenBao canary secret, rule 100404 | same; paths in `wazuh_manager_canary_paths` (inventory or SOPS, never a public default) | a canary secret in OpenBao that no job reads |
+| 3 | OpenBao health: down, sealed, audit write failure, snapshot older than 2 hours | `security-agent` `files/alloy/openbao.alloy`, `tofu/grafana/security.tf` | the openbao role's telemetry stanza and snapshot age metric |
+| 6 | Public sign-in check of accounts.arcforge.au from Sydney | `tofu/grafana/synthetic.tf` | `public_signin_check = true` once the customer Keycloak is live |
+
+Refinements 4 and 5 (Bitwarden event log and canary item) wait on Samuel: they need a Teams or Enterprise organisation.
+
 ## Checks (handover)
 
 | Step | Check |

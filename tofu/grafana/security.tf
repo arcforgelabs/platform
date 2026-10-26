@@ -135,6 +135,37 @@ locals {
       "Wazuh agent {{ $labels.agent_name }} disconnected or stopped",
       "gt",
     ]
+    # OpenBao health (refinement 3). Metric names follow OpenBao 2.x
+    # Prometheus output (vault_ prefix); check each against the live box.
+    "OpenBao down" = [
+      local.prom,
+      "max by (host) (up{job=\"openbao\",collector=\"alloy\"})",
+      "critical", "3m", "OK",
+      "{{ $labels.host }}: OpenBao does not answer its metrics request",
+      "lt",
+    ]
+    "OpenBao sealed" = [
+      local.prom,
+      "max by (host) (vault_core_unsealed{job=\"openbao\",collector=\"alloy\"})",
+      "critical", "2m", "OK",
+      "{{ $labels.host }}: OpenBao is sealed and serves no secret",
+      "lt",
+    ]
+    # Every audit device failed, so OpenBao refuses the request too.
+    "OpenBao audit write failure" = [
+      local.prom,
+      "sum by (host) (increase(vault_audit_log_request_failure{job=\"openbao\",collector=\"alloy\"}[5m]))",
+      "critical", "0s", "OK",
+      "{{ $labels.host }}: OpenBao could not write its audit log",
+      "gt",
+    ]
+    "OpenBao snapshot old" = [
+      local.prom,
+      "time() - max by (host) (openbao_snapshot_last_success_timestamp_seconds{collector=\"alloy\"}) > bool 7200",
+      "high", "0s", "OK",
+      "{{ $labels.host }}: no OpenBao snapshot reached R2 in 2 hours",
+      "gt",
+    ]
     "Evidence archive stale" = [
       local.prom,
       "time() - max(wazuh_archive_last_success_timestamp{collector=\"alloy\"}) > 93600",
@@ -151,7 +182,7 @@ locals {
 resource "grafana_rule_group" "group" {
   for_each = {
     security = { folder = grafana_folder.security.uid, rules = local.security_rules }
-    keycloak = { folder = grafana_folder.keycloak.uid, rules = local.keycloak_rules }
+    keycloak = { folder = grafana_folder.keycloak.uid, rules = merge(local.keycloak_rules, local.public_signin_rules) }
   }
 
   name             = each.key

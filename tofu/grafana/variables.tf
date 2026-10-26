@@ -18,7 +18,7 @@ variable "stack_slug" {
 variable "alloy_hosts" {
   type        = set(string)
   description = "Hosts that get their own Alloy push token (ansible/inventory/hosts.yml). Customer hosts join only after Samuel's step 10 yes."
-  default     = ["wazuh-1", "prod-forge-gateway", "prod-staff-keycloak"]
+  default     = ["wazuh-1", "prod-forge-gateway", "prod-staff-keycloak", "prod-keycloak"]
 }
 
 variable "samuel_email" {
@@ -30,4 +30,10 @@ variable "irm_integration_url" {
   type        = string
   default     = ""
   description = "Grafana IRM integration URL for phone push (Samuel installs the IRM app and verifies his phone first). Empty: email only."
+}
+
+variable "public_signin_check" {
+  type        = bool
+  default     = false
+  description = "Turn on Synthetic Monitoring's public check of accounts.arcforge.au (synthetic.tf). Set true once the customer Keycloak is live."
 }

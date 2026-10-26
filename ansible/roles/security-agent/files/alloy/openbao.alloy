@@ -11,3 +11,19 @@ loki.source.file "openbao_audit" {
 	targets    = local.file_match.openbao_audit.targets
 	forward_to = [loki.process.common.receiver]
 }
+
+// OpenBao's own health numbers (refinement 3): sealed state, audit write
+// failures, leadership, leases. Needs the openbao role's telemetry stanza
+// and unauthenticated metrics on the listener (only loopback and the tailnet
+// reach the port). The tailnet name matches OpenBao's certificate.
+prometheus.scrape "openbao" {
+	targets = [{
+		__address__ = sys.env("ARCFORGE_HOST") + ".tail652898.ts.net:8200",
+		job         = "openbao",
+	}]
+	scheme          = "https"
+	metrics_path    = "/v1/sys/metrics"
+	params          = {format = ["prometheus"]}
+	scrape_interval = "30s"
+	forward_to      = [prometheus.relabel.common.receiver]
+}
