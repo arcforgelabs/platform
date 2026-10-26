@@ -73,6 +73,9 @@ platform_plan_stacks:
   # holds the restic data key's secret, and its plan keys can list every
   # B2 key in the account. tofu/xforge-b2/README.md.
   xforge-b2: main
+  # The open core docs site (platform#152): its state holds the docs upload
+  # key's secret. tofu/docs-site/README.md.
+  docs-site: main
   # Customer Gateways (#117): its state holds tailnet join keys, tunnel
   # tokens and R2 keys. A pull request adds or changes customers/<name>.yaml.
   customers:
@@ -88,6 +91,7 @@ platform_plan_stacks:
 # can remove the deploy-log lock and is revoked after each apply. Keep
 # .github/workflows/plan.yml's APPLY_STACKS in step with this list.
 platform_apply_stacks:
+  - docs-site
   - tailscale
   - xforge-b2
 

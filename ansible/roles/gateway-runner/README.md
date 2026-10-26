@@ -247,7 +247,10 @@ Allowed names in an `.env` file: `CLOUDFLARE_API_TOKEN`, `AWS_ACCESS_KEY_ID`,
 `TAILSCALE_OAUTH_CLIENT_ID`, `TAILSCALE_OAUTH_CLIENT_SECRET`,
 `B2_APPLICATION_KEY_ID`, `B2_APPLICATION_KEY`, `TF_VAR_*`, and
 `GITHUB_APP_PERMISSIONS` (for example `administration=read`), which mints a
-token from the App for that run instead of storing one. A plan file may also
+token from the App for that run instead of storing one. The token covers this
+repo only, unless the value names another repo of the owner first:
+`docs:secrets=write` is a token for arcforgelabs/docs (tofu/docs-site). The
+App must be installed on that repo. A plan file may also
 hold `PLAN_REFRESH=false`: the plan then reads no provider, so its keys can be
 the stack's own state bucket read key and nothing else.
 

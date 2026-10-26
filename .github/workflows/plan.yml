@@ -46,11 +46,11 @@ env:
   PLAN_STACKS: tofu/bootstrap tofu/github tofu/tailscale
   # `main` stacks: planned only on a push to main. tofu/prod-arc-node (#94)
   # goes here.
-  PLAN_STACKS_MAIN: tofu/xforge-b2
+  PLAN_STACKS_MAIN: tofu/docs-site tofu/xforge-b2
   # Stacks applied on each push to main. Each must be in
   # platform_apply_stacks (the role's defaults) and have apply/<stack>.env
   # on the gateway. bootstrap and github are applied from a root shell only.
-  APPLY_STACKS: tofu/tailscale tofu/xforge-b2
+  APPLY_STACKS: tofu/docs-site tofu/tailscale tofu/xforge-b2
 
 jobs:
   static:
