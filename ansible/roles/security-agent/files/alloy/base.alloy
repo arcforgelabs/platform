@@ -1,0 +1,130 @@
+// Grafana Alloy on every Arc Forge server (platform#185, monitoring plan
+// platform#155). Push only: nothing listens except Alloy's own UI on
+// 127.0.0.1:12345. The Grafana Cloud token is /etc/alloy/grafana.env (root
+// 0600, read by systemd), one token per host with metrics:write and
+// logs:write only. Labels come from /etc/default/alloy (install.sh).
+
+prometheus.exporter.unix "host" {
+	// Text files written by local jobs, for example the cloud audit
+	// poller's cloud_audit_last_success_timestamp on wazuh-1.
+	textfile {
+		directory = "/var/lib/alloy/textfile"
+	}
+}
+
+discovery.relabel "host" {
+	targets = prometheus.exporter.unix.host.targets
+
+	rule {
+		target_label = "instance"
+		replacement  = sys.env("ARCFORGE_HOST")
+	}
+}
+
+prometheus.scrape "host" {
+	targets         = discovery.relabel.host.output
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.common.receiver]
+}
+
+// Alloy's own health, so up{collector="alloy"} exists per host.
+prometheus.exporter.self "alloy" { }
+
+prometheus.scrape "alloy" {
+	targets         = prometheus.exporter.self.alloy.targets
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.common.receiver]
+}
+
+// collector="alloy" keeps these series apart from the old federation.
+prometheus.relabel "common" {
+	forward_to = [prometheus.remote_write.grafana.receiver]
+
+	rule {
+		target_label = "host"
+		replacement  = sys.env("ARCFORGE_HOST")
+	}
+
+	rule {
+		target_label = "provider"
+		replacement  = sys.env("ARCFORGE_PROVIDER")
+	}
+
+	rule {
+		target_label = "role"
+		replacement  = sys.env("ARCFORGE_ROLE")
+	}
+
+	rule {
+		target_label = "collector"
+		replacement  = "alloy"
+	}
+}
+
+prometheus.remote_write "grafana" {
+	endpoint {
+		url = sys.env("GRAFANA_PROM_URL")
+
+		basic_auth {
+			username = sys.env("GRAFANA_PROM_USER")
+			password = sys.env("GRAFANA_TOKEN")
+		}
+	}
+}
+
+// System journal: SSH, sudo, Tailscale, Docker, logins. Alloy's journal
+// matches can only AND fields, so the relabel keeps the units and
+// identifiers we want and drops the rest.
+loki.source.journal "system" {
+	forward_to    = [loki.process.common.receiver]
+	relabel_rules = loki.relabel.journal.rules
+	max_age       = "12h"
+	labels        = {
+		source = "journal",
+	}
+}
+
+loki.relabel "journal" {
+	forward_to = []
+
+	rule {
+		source_labels = ["__journal__systemd_unit", "__journal_syslog_identifier"]
+		separator     = ";"
+		regex         = "(ssh|sshd|tailscaled|docker|containerd|systemd-logind|cron)\\.service;.*|.*;(sudo|su|useradd|usermod|userdel|groupadd|passwd)"
+		action        = "keep"
+	}
+
+	rule {
+		source_labels = ["__journal__systemd_unit"]
+		target_label  = "unit"
+	}
+
+	rule {
+		source_labels = ["__journal_syslog_identifier"]
+		target_label  = "ident"
+	}
+}
+
+loki.process "common" {
+	forward_to = [loki.write.grafana.receiver]
+
+	stage.static_labels {
+		values = {
+			host      = sys.env("ARCFORGE_HOST"),
+			provider  = sys.env("ARCFORGE_PROVIDER"),
+			role      = sys.env("ARCFORGE_ROLE"),
+			collector = "alloy",
+		}
+	}
+}
+
+loki.write "grafana" {
+	endpoint {
+		url = sys.env("GRAFANA_LOKI_URL")
+
+		basic_auth {
+			username = sys.env("GRAFANA_LOKI_USER")
+			password = sys.env("GRAFANA_TOKEN")
+		}
+	}
+}

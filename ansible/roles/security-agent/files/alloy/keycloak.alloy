@@ -1,0 +1,9 @@
+// Staff Keycloak host only: Keycloak login and admin events (jboss-logging
+// event listener) from the container's journal.
+loki.source.journal "keycloak" {
+	matches    = "_SYSTEMD_UNIT=keycloak.service"
+	forward_to = [loki.process.common.receiver]
+	labels     = {
+		source = "keycloak",
+	}
+}

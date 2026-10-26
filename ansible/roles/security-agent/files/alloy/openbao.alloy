@@ -1,0 +1,13 @@
+// bao-1 only: the OpenBao audit log (the OpenBao handover asks for this).
+// Request and response values are HMACs in this log, never plain secrets.
+local.file_match "openbao_audit" {
+	path_targets = [{
+		__path__ = "/var/log/openbao/audit.log",
+		source   = "openbao-audit",
+	}]
+}
+
+loki.source.file "openbao_audit" {
+	targets    = local.file_match.openbao_audit.targets
+	forward_to = [loki.process.common.receiver]
+}

@@ -1,0 +1,289 @@
+---
+# Wazuh agent and Grafana Alloy (platform#185). Run on prod-forge-gateway from
+# a copy of main: cd ansible && ansible-playbook playbooks/security-monitoring.yml
+# No secret is printed: every task that holds one has no_log.
+
+- name: Check the host
+  ansible.builtin.assert:
+    that:
+      - ansible_distribution in ['Ubuntu', 'Debian']
+      - ansible_architecture == 'x86_64'
+      - security_agent_provider in ['linode', 'vultr']
+      - security_agent_roles | difference(['docker', 'openbao', 'keycloak', 'wazuh-manager']) | length == 0
+      - not (security_agent_customer | default(false)) or (security_agent_customer_approved | default(false))
+    fail_msg: "Customer hosts need Samuel's separate yes (step 10): set security_agent_customer_approved in the inventory."
+    quiet: true
+
+- name: Install base packages
+  ansible.builtin.apt:
+    name: [curl, gnupg, ca-certificates, iproute2]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+# --- apt sources, each key checked by fingerprint ---------------------------
+
+- name: Add the apt sources (key fingerprint checked)
+  ansible.builtin.include_tasks: apt-source.yml
+  loop:
+    - name: grafana
+      url: "{{ security_agent_grafana_apt_key_url }}"
+      fpr: "{{ security_agent_grafana_apt_key_fpr }}"
+      repo: "{{ security_agent_grafana_apt_repo }}"
+      enabled: true
+    - name: wazuh
+      url: "{{ security_agent_wazuh_apt_key_url }}"
+      fpr: "{{ security_agent_wazuh_apt_key_fpr }}"
+      repo: "{{ security_agent_wazuh_apt_repo }}"
+      enabled: "{{ security_agent_wazuh | bool }}"
+  loop_control:
+    loop_var: source
+  when: source.enabled | bool
+
+# --- Wazuh agent ---------------------------------------------------------------
+
+- name: Wazuh agent
+  when: security_agent_wazuh | bool
+  block:
+    - name: Install the pinned Wazuh agent (no enrolment settings)
+      ansible.builtin.apt:
+        name:
+          - "wazuh-agent={{ security_agent_wazuh_package }}"
+          - "{{ 'python3-docker' if 'docker' in security_agent_roles else 'iproute2' }}"
+        state: present
+        update_cache: true
+        allow_change_held_packages: true
+
+    - name: Hold the Wazuh agent (it moves only by pull request)
+      ansible.builtin.dpkg_selections:
+        name: wazuh-agent
+        selection: hold
+
+    - name: Agent configuration
+      ansible.builtin.template:
+        src: ossec.conf.j2
+        dest: /var/ossec/etc/ossec.conf
+        owner: root
+        group: wazuh
+        mode: "0640"
+      notify: Restart wazuh-agent
+
+    - name: No remote commands from the manager (hard rule 5)
+      ansible.builtin.copy:
+        src: local_internal_options.conf
+        dest: /var/ossec/etc/local_internal_options.conf
+        owner: root
+        group: wazuh
+        mode: "0640"
+      notify: Restart wazuh-agent
+
+    - name: Drop-in folder for wazuh-agent
+      ansible.builtin.file:
+        path: /etc/systemd/system/wazuh-agent.service.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: No key, no start (the agent never tries to enrol)
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/wazuh-agent.service.d/10-arcforge.conf
+        content: |
+          # {{ ansible_managed }}
+          [Unit]
+          ConditionFileNotEmpty=/var/ossec/etc/client.keys
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart wazuh-agent
+
+    - name: Read this host's tailnet address
+      ansible.builtin.command: tailscale ip -4
+      register: security_agent_tailnet_ip
+      changed_when: false
+
+    # The key is made on wazuh-1 (password enrolment is off) and goes from
+    # there to this host in memory. One key per host.
+    - name: Make or read this host's agent key on wazuh-1
+      ansible.builtin.shell: |
+        set -euo pipefail
+        k=/var/ossec/etc/client.keys
+        if ! awk -v n="$NAME" '$2==n' "$k" | grep -q .; then
+          /var/ossec/bin/manage_agents -a "$IP" -n "$NAME" >/dev/null
+          echo created >&2
+        fi
+        awk -v n="$NAME" '$2==n' "$k"
+      args:
+        executable: /bin/bash
+      environment:
+        NAME: "{{ inventory_hostname }}"
+        IP: "{{ security_agent_tailnet_ip.stdout_lines[0] }}"
+      delegate_to: "{{ security_agent_manager_host }}"
+      register: security_agent_key_line
+      changed_when: "'created' in security_agent_key_line.stderr"
+      no_log: true
+
+    - name: Check the key line
+      ansible.builtin.assert:
+        that:
+          - security_agent_key_line.stdout_lines | length == 1
+          - security_agent_key_line.stdout.split() | length == 4
+        fail_msg: "expected one client.keys line for {{ inventory_hostname }} on wazuh-1"
+        quiet: true
+      no_log: true
+
+    - name: Place the agent key
+      ansible.builtin.copy:
+        content: "{{ security_agent_key_line.stdout }}\n"
+        dest: /var/ossec/etc/client.keys
+        owner: root
+        group: wazuh
+        mode: "0640"
+      no_log: true
+      notify: Restart wazuh-agent
+
+    - name: Note the key is present
+      ansible.builtin.set_fact:
+        security_agent_has_key: true
+
+    - name: Enable the Wazuh agent
+      ansible.builtin.systemd_service:
+        name: wazuh-agent
+        enabled: true
+        daemon_reload: true
+
+# --- Grafana Alloy -------------------------------------------------------------
+
+- name: Install the pinned Alloy
+  ansible.builtin.apt:
+    name: "alloy={{ security_agent_alloy_package }}"
+    state: present
+    update_cache: true
+    allow_change_held_packages: true
+
+- name: Hold Alloy
+  ansible.builtin.dpkg_selections:
+    name: alloy
+    selection: hold
+
+- name: Alloy folders
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.owner }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: /etc/alloy, owner: root, mode: "0755" }
+    - { path: /var/lib/alloy/textfile, owner: alloy, mode: "0775" }
+
+- name: Find Alloy files from earlier runs
+  ansible.builtin.find:
+    paths: /etc/alloy
+    patterns: "*.alloy"
+  register: security_agent_old_alloy
+
+- name: Remove Alloy files this host no longer needs
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ security_agent_old_alloy.files }}"
+  when: (item.path | basename | splitext | first) not in (['base'] + security_agent_roles)
+  notify: Restart alloy
+
+- name: Alloy configuration (base and this host's roles)
+  ansible.builtin.copy:
+    src: "alloy/{{ item }}.alloy"
+    dest: "/etc/alloy/{{ item }}.alloy"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ ['base'] + (security_agent_roles | select('in', ['wazuh-manager', 'openbao', 'keycloak']) | list) }}"
+  notify: Restart alloy
+
+- name: Alloy reads the journal and auth logs
+  ansible.builtin.user:
+    name: alloy
+    groups: >-
+      {{ ['systemd-journal', 'adm']
+         + (['wazuh'] if 'wazuh-manager' in security_agent_roles else [])
+         + (['openbao'] if 'openbao' in security_agent_roles else []) }}
+    append: true
+  notify: Restart alloy
+
+- name: Alloy settings and labels
+  ansible.builtin.copy:
+    dest: /etc/default/alloy
+    content: |
+      ## {{ ansible_managed }}
+      CONFIG_FILE="/etc/alloy"
+      CUSTOM_ARGS="--server.http.listen-addr=127.0.0.1:12345 --disable-reporting"
+      RESTART_ON_UPGRADE=true
+      ARCFORGE_HOST="{{ inventory_hostname }}"
+      ARCFORGE_PROVIDER="{{ security_agent_provider }}"
+      ARCFORGE_ROLE="{{ security_agent_roles | join(',') if security_agent_roles else 'server' }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart alloy
+
+- name: Drop-in folder for alloy
+  ansible.builtin.file:
+    path: /etc/systemd/system/alloy.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Alloy starts only with its token
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/alloy.service.d/10-arcforge.conf
+    content: |
+      # {{ ansible_managed }}
+      [Unit]
+      ConditionFileNotEmpty=/etc/alloy/grafana.env
+      [Service]
+      EnvironmentFile=/etc/alloy/grafana.env
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart alloy
+
+# The token comes from tofu/grafana's sensitive output, on the controller,
+# into memory only.
+- name: Read this host's Grafana push token from tofu/grafana
+  ansible.builtin.set_fact:
+    security_agent_grafana_env: >-
+      {{ (lookup('ansible.builtin.pipe',
+          'cd ' ~ (security_agent_platform_repo | quote) ~
+          ' && platform-tofu tofu tofu/grafana output -json alloy_env') | from_json)[inventory_hostname] | default('') }}
+  when: security_agent_grafana_token_from_tofu | bool
+  no_log: true
+
+- name: Place the Grafana push token
+  ansible.builtin.copy:
+    content: "{{ security_agent_grafana_env }}"
+    dest: /etc/alloy/grafana.env
+    owner: root
+    group: root
+    mode: "0600"
+  when:
+    - security_agent_grafana_token_from_tofu | bool
+    - security_agent_grafana_env is match('^GRAFANA_')
+  no_log: true
+  notify: Restart alloy
+
+- name: Check for the token
+  ansible.builtin.stat:
+    path: /etc/alloy/grafana.env
+  register: security_agent_token_file
+
+- name: Note whether the token is present
+  ansible.builtin.set_fact:
+    security_agent_has_token: "{{ security_agent_token_file.stat.exists and security_agent_token_file.stat.size > 0 }}"
+
+- name: Enable Alloy
+  ansible.builtin.systemd_service:
+    name: alloy
+    enabled: true
+    daemon_reload: true

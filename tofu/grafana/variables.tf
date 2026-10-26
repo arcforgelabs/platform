@@ -1,0 +1,33 @@
+variable "state_passphrase" {
+  type        = string
+  sensitive   = true
+  description = "This stack's own state passphrase, from secrets/tofu-state/grafana.sops.yaml. platform-tofu sets it; never type it."
+
+  validation {
+    condition     = length(var.state_passphrase) >= 32
+    error_message = "The state passphrase must be at least 32 characters."
+  }
+}
+
+variable "stack_slug" {
+  type        = string
+  description = "Grafana Cloud stack."
+  default     = "arcforgelabs"
+}
+
+variable "alloy_hosts" {
+  type        = set(string)
+  description = "Hosts that get their own Alloy push token (ansible/inventory/hosts.yml). Customer hosts join only after Samuel's step 10 yes."
+  default     = ["wazuh-1", "prod-forge-gateway", "prod-staff-keycloak"]
+}
+
+variable "samuel_email" {
+  type        = string
+  description = "Where critical and high security alerts are emailed. From apply/grafana.env (TF_VAR_samuel_email), not in git."
+}
+
+variable "irm_integration_url" {
+  type        = string
+  default     = ""
+  description = "Grafana IRM integration URL for phone push (Samuel installs the IRM app and verifies his phone first). Empty: email only."
+}

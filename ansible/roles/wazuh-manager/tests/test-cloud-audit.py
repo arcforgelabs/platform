@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Tests for files/cloud_audit.py. No network: a fake http() answers from
+canned, synthetic provider replies.
+
+    python3 -I ansible/roles/wazuh-manager/tests/test-cloud-audit.py
+"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SRC = os.path.join(HERE, "..", "files", "cloud_audit.py")
+
+
+def load(tmp):
+    os.environ.update(CLOUD_AUDIT_STATE=tmp + "/state", CLOUD_AUDIT_LOGS=tmp + "/logs",
+                      CLOUD_AUDIT_TEXTFILE=tmp + "/textfile")
+    os.environ.pop("CREDENTIALS_DIRECTORY", None)
+    for d in ("state", "logs", "textfile", "creds"):
+        os.makedirs(os.path.join(tmp, d), exist_ok=True)
+    loader = importlib.machinery.SourceFileLoader("cloud_audit", SRC)
+    spec = importlib.util.spec_from_loader("cloud_audit", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    mod.CREDS = os.path.join(tmp, "creds")
+    return mod
+
+
+def lines(tmp, source):
+    with open(os.path.join(tmp, "logs", source + ".json"), encoding="utf-8") as f:
+        return [json.loads(x)["cloud_audit"] for x in f]
+
+
+class LinodeTest(unittest.TestCase):
+    def test_events_logins_and_cursor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            m = load(tmp)
+            calls = []
+            logins = [{"id": 1, "datetime": "2026-10-26T01:00:00", "ip": "203.0.113.1",
+                       "username": "samuel", "status": "successful", "restricted": False}]
+
+            def http(method, url, headers=None, data=None):
+                calls.append(url)
+                if "/account/events" in url:
+                    return {"pages": 1, "data": [
+                        {"id": 10, "action": "password_reset", "created": "2026-10-26T02:00:00",
+                         "username": "samuel", "status": "finished",
+                         "entity": {"type": "linode", "label": "bao-1"}, "message": ""},
+                        {"id": 11, "action": "linode_boot", "created": "2026-10-26T02:01:00",
+                         "username": "breakglass-1", "status": "finished",
+                         "entity": {"type": "linode", "label": "bao-1"}, "message": "rescue"},
+                    ]}
+                return {"data": list(logins)}
+
+            m.http = http
+            env = {"LINODE_TOKEN": "fake"}
+            # First run: the login baseline is learned, not alerted.
+            self.assertEqual(m.poll_linode(env), 2)
+            recs = lines(tmp, "linode")
+            self.assertEqual([r["action"] for r in recs], ["password_reset", "linode_boot"])
+            self.assertEqual(recs[1]["breakglass"], "yes")
+            self.assertNotIn("breakglass", recs[0])
+            # Second run: same events are not repeated; a new login from a
+            # new address is flagged, a known address is not.
+            logins.append({"id": 2, "datetime": "2026-10-26T03:00:00", "ip": "198.51.100.7",
+                           "username": "samuel", "status": "successful", "restricted": False})
+            logins.append({"id": 3, "datetime": "2026-10-26T03:05:00", "ip": "203.0.113.1",
+                           "username": "samuel", "status": "successful", "restricted": False})
+            self.assertEqual(m.poll_linode(env), 2)
+            recs = lines(tmp, "linode")[2:]
+            self.assertEqual([(r["kind"], r.get("first_seen_ip")) for r in recs],
+                             [("login", "yes"), ("login", None)])
+            self.assertNotIn("fake", open(os.path.join(tmp, "logs", "linode.json")).read())
+
+
+class CloudflareTest(unittest.TestCase):
+    def test_flags(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            m = load(tmp)
+
+            def http(method, url, headers=None, data=None):
+                return {"result_info": {"total_pages": 1}, "result": [
+                    {"id": "a1", "when": "2026-11-02T00:00:00Z", "action": {"type": "rec_add", "result": True},
+                     "actor": {"id": "other", "email": "x@example.test", "type": "user", "ip": "203.0.113.9"},
+                     "resource": {"type": "DNS_record", "id": "r"}},
+                    {"id": "a2", "when": "2026-11-02T00:00:01Z", "action": {"type": "rec_add", "result": True},
+                     "actor": {"id": "tofu", "type": "token"}, "resource": {"type": "DNS_record", "id": "r"}},
+                    {"id": "a3", "when": "2026-11-02T00:00:02Z", "action": {"type": "update", "result": True},
+                     "actor": {"id": "master", "type": "token"}, "resource": {"type": "zone", "id": "z"}},
+                ]}
+
+            m.http = http
+            env = {"CLOUDFLARE_TOKEN": "fake", "CLOUDFLARE_ACCOUNT_ID": "acc",
+                   "CLOUDFLARE_TOFU_ACTOR_IDS": "tofu", "CLOUDFLARE_RETIRED_TOKEN_IDS": "master@2026-11-01"}
+            self.assertEqual(m.poll_cloudflare(env), 3)
+            recs = lines(tmp, "cloudflare")
+            self.assertEqual(recs[0].get("dns_by_other"), "yes")
+            self.assertIsNone(recs[1].get("dns_by_other"))
+            self.assertEqual(recs[2].get("retired_token"), "yes")
+            self.assertEqual(m.poll_cloudflare(env), 0)  # cursor and ids: no repeats
+
+
+class TailscaleTest(unittest.TestCase):
+    def test_actions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            m = load(tmp)
+
+            def http(method, url, headers=None, data=None):
+                if url.endswith("/oauth/token"):
+                    self.assertIn(b"client_secret=fake", data)
+                    return {"access_token": "tok"}
+                return {"logs": [{"eventGroupID": "g1", "origin": "ADMIN_CONSOLE", "type": "UPDATE",
+                                  "actor": {"loginName": "samuel@example.test", "type": "USER"},
+                                  "target": {"type": "TAILNET", "property": "ACL", "name": "arcforge.au"},
+                                  "old": "secret-ish", "new": "secret-ish",
+                                  "eventTime": "2026-10-26T04:00:00Z"}]}
+
+            m.http = http
+            n = m.poll_tailscale({"TAILSCALE_CLIENT_ID": "id", "TAILSCALE_CLIENT_SECRET": "fake"})
+            self.assertEqual(n, 1)
+            rec = lines(tmp, "tailscale")[0]
+            self.assertEqual(rec["action"], "TAILNET.ACL.UPDATE")
+            self.assertNotIn("old", rec)
+            self.assertNotIn("new", rec)
+
+
+class MainTest(unittest.TestCase):
+    def test_missing_creds_skip_and_heartbeat(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            m = load(tmp)
+            with open(os.path.join(m.CREDS, "linode.env"), "w") as f:
+                f.write("LINODE_TOKEN=fake\n")
+            m.http = lambda *a, **k: {"pages": 1, "data": []}
+            self.assertEqual(m.main(["x"]), 0)
+            prom = open(os.path.join(tmp, "textfile", "cloud_audit_linode.prom")).read()
+            self.assertIn('cloud_audit_last_success_timestamp{source="linode"}', prom)
+            self.assertFalse(os.path.exists(os.path.join(tmp, "textfile", "cloud_audit_cloudflare.prom")))
+
+
+if __name__ == "__main__":
+    sys.exit(unittest.main())

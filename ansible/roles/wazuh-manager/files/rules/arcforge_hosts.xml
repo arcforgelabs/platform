@@ -1,0 +1,142 @@
+<!--
+  Arc Forge host and break-glass rules (platform#185, handover steps 7d, 7e).
+  Same severity contract as arcforge_cloud_audit.xml. Ids 100300-100399
+  hosts, 100400-100499 break-glass.
+
+  etc/lists/arcforge-deploy-sources holds the tailnet address of
+  prod-forge-gateway (the wazuh-manager role writes it): its root SSH over the tailnet
+  is the deploy path, so it is not a page. Every other root sign-in is.
+-->
+<group name="arcforge,hosts,">
+
+  <!-- ===== SSH ===== -->
+  <rule id="100300" level="15">
+    <if_sid>5715</if_sid>
+    <user type="pcre2">^(?!arcforge$)</user>
+    <list field="srcip" lookup="not_address_match_key">etc/lists/arcforge-deploy-sources</list>
+    <description>SSH sign-in as $(dstuser) from $(srcip) on $(agent.name): not the arcforge user and not the deploy path</description>
+    <group>arcforge_critical,authentication_success,</group>
+  </rule>
+
+  <!-- ===== File integrity ===== -->
+  <rule id="100310" level="12">
+    <if_group>syscheck</if_group>
+    <field name="file" type="pcre2">(authorized_keys|/etc/ssh/sshd_config|/etc/sudoers)</field>
+    <description>$(file) changed on $(agent.name)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <!-- Attributes only: report_changes is off, so no value reaches Wazuh.
+       An OpenBao Agent render also changes these files; the alert names
+       the process when who-data is on (later). -->
+  <rule id="100311" level="12">
+    <if_group>syscheck</if_group>
+    <field name="file" type="pcre2">^/etc/arcforge/secrets/</field>
+    <description>Secret file $(file) changed on $(agent.name) (attributes only)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <rule id="100312" level="12">
+    <if_group>syscheck</if_group>
+    <field name="file" type="pcre2">^(/etc/systemd/system/|/etc/cron|/etc/tailscale/|/etc/alloy/|/var/ossec/etc/)</field>
+    <description>$(file) changed on $(agent.name)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <!-- ===== Users and groups ===== -->
+  <rule id="100320" level="12">
+    <if_sid>5901,5902</if_sid>
+    <description>New local user or group on $(agent.name): $(dstuser)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <!-- ===== New listening port (the agent's own ss command) ===== -->
+  <rule id="100330" level="0">
+    <if_sid>530</if_sid>
+    <match>^ossec: output: 'listening ports'</match>
+    <description>Listening ports on $(agent.name)</description>
+  </rule>
+
+  <rule id="100331" level="12">
+    <if_sid>100330</if_sid>
+    <check_diff />
+    <description>New or changed listening port on $(agent.name)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <!-- ===== Vulnerabilities ===== -->
+  <!-- 23506: critical severity package vulnerability (CVSS 9 or more). The
+       feed does not say "known exploit"; triage in the dashboard. -->
+  <rule id="100340" level="12">
+    <if_sid>23506</if_sid>
+    <description>Critical vulnerability $(vulnerability.id) in $(vulnerability.package.name) on $(agent.name)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <!-- ===== Docker ===== -->
+  <!-- Privileged start is not in Docker events; a gap (README.md). -->
+  <rule id="100350" level="5">
+    <if_group>docker</if_group>
+    <field name="docker.Action" type="pcre2">^(exec_start|exec_create)</field>
+    <description>Docker exec into $(docker.Actor.Attributes.name) on $(agent.name)</description>
+  </rule>
+  <!-- Manager heartbeat (cloud-audit-localfile.xml): proves the alert path. -->
+  <rule id="100499" level="3">
+    <if_sid>530</if_sid>
+    <match>^ossec: output: 'arcforge heartbeat'</match>
+    <description>Wazuh manager heartbeat</description>
+    <group>arcforge_heartbeat,</group>
+  </rule>
+</group>
+
+<group name="arcforge,breakglass,">
+
+  <!-- ===== OpenBao audit log (bao-1) ===== -->
+  <rule id="100400" level="3">
+    <decoded_as>json</decoded_as>
+    <field name="type" type="pcre2">^(request|response)$</field>
+    <field name="request.path" type="pcre2">.</field>
+    <description>OpenBao: $(request.operation) $(request.path)</description>
+  </rule>
+
+  <rule id="100401" level="15">
+    <if_sid>100400</if_sid>
+    <field name="request.path" type="pcre2">^sys/(generate-root|seal|unseal|rotate-root|step-down)</field>
+    <description>OpenBao break-glass: $(request.operation) $(request.path) on $(agent.name)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <rule id="100402" level="15">
+    <if_sid>100400</if_sid>
+    <field name="auth.policies" type="pcre2">\broot\b</field>
+    <description>OpenBao: root token used for $(request.path) on $(agent.name)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <!-- ===== Staff Keycloak (journal of keycloak.service) ===== -->
+  <rule id="100410" level="15">
+    <match type="pcre2">org\.keycloak\.events.*type="?LOGIN"?,.*realmName="?master"?</match>
+    <description>Keycloak: sign-in to the master realm on $(agent.name)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <rule id="100411" level="15">
+    <match type="pcre2">(?i)org\.keycloak\.events.*(temp-admin|temporary.?admin|is_temporary_admin)</match>
+    <description>Keycloak: temporary admin used on $(agent.name)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <rule id="100412" level="15">
+    <match type="pcre2">(?i)org\.keycloak\.events.*type="?(UPDATE_CREDENTIAL|REGISTER|UPDATE_PASSWORD)"?.*webauthn</match>
+    <description>Keycloak: new WebAuthn credential registered on $(agent.name)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <!-- Every OpenTofu realm apply makes admin events too: each page should
+       match a Deploy record. -->
+  <rule id="100413" level="15">
+    <match type="pcre2">org\.keycloak\.events.*operationType="?\w+"?.*realmName="?staff"?</match>
+    <description>Keycloak: admin event in realm staff on $(agent.name)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+</group>
