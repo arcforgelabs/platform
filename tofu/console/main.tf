@@ -1,5 +1,5 @@
 # console: the customer console at console.arcforge.au (platform#170). The
-# console code is public, in arcforgelabs/portal; this stack holds the parts
+# console code is public, in arcforgelabs/console; this stack holds the parts
 # that need our keys or customer data:
 #
 #   person -> Cloudflare Access (Arc Forge sign-in, tofu/zitadel)
@@ -90,7 +90,7 @@ resource "cloudflare_workers_kv" "claws" {
   value        = jsonencode(local.claws)
 }
 
-# The console Worker, from a reviewed build of arcforgelabs/portal. The build
+# The console Worker, from a reviewed build of arcforgelabs/console. The build
 # runs in that repo on a GitHub-hosted runner, never on the gateway (no npm
 # with our keys). The apply takes the unpacked bundle, checked against the
 # SHA-256 pinned in versions.yaml (README, Deploy the Worker). Unset: no Worker.

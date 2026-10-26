@@ -2,7 +2,7 @@
 
 The customer console at `console.arcforge.au` (platform#170, design
 platform#172). The console code is public, in
-[arcforgelabs/portal](https://github.com/arcforgelabs/portal). This stack
+[arcforgelabs/console](https://github.com/arcforgelabs/console). This stack
 holds the parts that need our keys or customer data.
 
 ```text
@@ -23,7 +23,7 @@ person -> Cloudflare Access app "Customer console"
 
 | Name | Kind | Value |
 |---|---|---|
-| `arcforge-console` | Worker script | Built from arcforgelabs/portal, static assets from `./dist`. |
+| `arcforge-console` | Worker script | Built from arcforgelabs/console, static assets from `./dist`. |
 | `ACCESS_TEAM_DOMAIN` | plain var | Output `access_team_domain`. |
 | `ACCESS_AUD` | plain var | Output `access_aud`. |
 | `CLAWS` | KV binding | Output `claws_namespace_id`. |
@@ -38,7 +38,7 @@ and var `ZITADEL_ISSUER`.
 `console_bundle_dir` is set; the address also needs `serve_hostname = true`.
 
 ```text
-arcforgelabs/portal, tag v<version>
+arcforgelabs/console, tag v<version>
   -> release workflow, GitHub-hosted runner: pnpm install --frozen-lockfile,
      pnpm build, pnpm build:worker
   -> release asset arcforge-console-<version>.tar.gz (dist/ + dist-worker/)
@@ -55,7 +55,7 @@ The deploy key never goes to the portal repo. Routing: `/api/*` runs the
 Worker first; other paths serve assets with the single-page app fallback.
 
 Not built yet: `tofu/console/bundle/` and its CI check. They come with the
-first portal release, v0.1.0, after arcforgelabs/portal PR 1 merges. Until
+first portal release, v0.1.0, after arcforgelabs/console PR 1 merges. Until
 then the stack applies the Access app and claw list only.
 
 ## Credentials
