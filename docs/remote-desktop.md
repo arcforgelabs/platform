@@ -56,10 +56,9 @@ Set on each controlled device (the device you connect into). On Linux, `sudo scr
 | `workstation-01-x-forge` (Linux) | yes | `tag:workstation`, `tag:operator-admin-target`, `tag:database-client` | 1.4.4 service; relay `rustdesk.rodda.xyz`; permanent password only; no direct access, whitelist or two-factor |
 | `xforge-windows` (X Forge bare-metal Windows) | yes, offline | none (Samuel's user) | 1.4.9 service; relay `rustdesk.rodda.xyz` |
 | `win11-gpu` (Windows VM on X Forge) | no | | relay `rustdesk.rodda.xyz` |
-| `workstation-02-framework` | no peer by that name | | relay `rustdesk.rodda.xyz` |
-| `samuel-laptop` (controlling device) | yes, offline | `tag:operator-workstation`, `tag:database-client` | |
+| `samuel-laptop` (`workstation-02-framework`; also a controlling device) | yes, offline | `tag:operator-workstation`, `tag:database-client` | relay `rustdesk.rodda.xyz` |
 
-A device that is not on the tailnet has no RustDesk path once `prod-monitoring` is gone.
+A device that is not on the tailnet has no RustDesk path once `prod-monitoring` is gone. Samuel chose (26 Oct) to join `win11-gpu` and to tag every device above with `tag:remote-desktop`.
 
 ## Steps to set up a device
 
