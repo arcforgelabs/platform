@@ -61,7 +61,13 @@ the join key, so the class is `main`.
 
 ## Who guards Vultr
 
-Whoever can sign in to the Vultr account can snapshot this disk, and the disk
+This box has its own Vultr account, used for nothing else (proposed, waits
+on Samuel's card). Customer boxes, Wazuh and the work gateway are in the main
+Vultr account, so none of their users or API keys can reach this disk. AWS
+does the same: identity and security sit in their own accounts, away from
+the workloads.
+
+Whoever can sign in to that Vultr account can snapshot this disk, and the disk
 holds the realm's SAML signing key. So Vultr access is as strong as root on
 every Linode, and it needs the same YubiKey:
 
