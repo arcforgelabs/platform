@@ -1048,8 +1048,12 @@ Object.assign(window.EX, {
     "Cloudflare serves the records. VentraIP holds the registration.",
     "Whoever controls the registrar can move the domain.",
     "The domain is Google's last recovery path for identity@, so the registrar is Tier 0.",
-    "Its owner sign-in and second factor are not recorded here.",
-    "Open work: put a YubiKey on the registrar account, turn on the transfer lock and record both."]},
+    "VentraIP offers only a code app as the second factor. It has no YubiKey option.",
+    "The account email is now identity@, which a YubiKey guards (26 October 2026).",
+    "The backup email code is removed as a sign-in option (26 October 2026).",
+    "VentraIP cannot lock .au names. A registry lock needs a different registrar, which is a supplier change.",
+    "Open work: set the security answer and the support PIN to random values kept only in Bitwarden.",
+    "Tracked in platform issue 203."]},
   "e.c2": {"t": "Second factor", "l": "Link", "d": "A YubiKey is the second factor on the Vultr identity account.", "x": ["All 3 keys are enrolled.", "Tested on 26 October 2026.", "Owner API access is off, so no key can skip it."]},
   "e.c13": {"t": "Deploys", "l": "Link", "d": "The forge server builds and changes every box from a merged pull request.", "x": ["OpenTofu runs on the self-hosted runner there.", "It holds the Linode and Vultr write keys.", "Live today."]},
   "e.c14": {"t": "Opens", "l": "Link", "d": "Any of the 3 YubiKeys opens the OpenBao recovery kit.", "x": ["Planned with OpenBao.", "The kit is encrypted with SOPS to the keys and the paper key."]},
@@ -1249,7 +1253,7 @@ Object.assign(window.EX, {
     {t: 'Linode', s: 'Keycloak · planned', logo: 'linode', ex: 'a.linode', st: 'plan', acc: [['Owner', 'Google sign-in today', 'i.lgoogle'], ['Staff Keycloak', 'planned', 'i.lkc', 'vs-dash'], ['Emergency users', 'planned', 'i.lemerg', 'vs-dash']]},
     {t: 'Cloudflare', s: 'owner · YubiKey', logo: 'cloudflare', ex: 'a.cf', st: 'live', acc: [['Owner', '3 YubiKeys', 'i.cfo'], ['Master agent token', 'mints tokens', 'i.cfm']]},
     {t: 'GitHub', s: 'owner ?', logo: 'github', ex: 'a.gh', st: 'unk', acc: [['Organisation owner', 'not recorded', 'i.gho', 'vs-dash']]},
-    {t: 'VentraIP', s: 'registrar ?', logo: 'ventraip', ex: 'a.reg', st: 'unk', acc: [['Owner', 'not recorded', 'a.reg', 'vs-dash']]},
+    {t: 'VentraIP', s: 'code app · identity@', logo: 'ventraip', ex: 'a.reg', st: 'part', acc: [['Owner', 'code app, no YubiKey option', 'a.reg'], ['Account email', 'identity@ · YubiKey', 'a.reg']]},
     {t: 'Vultr main', s: 'owner ?', logo: 'vultr', ex: 'a.vmain', st: 'unk', acc: [['Owner', 'not recorded', 'i.vmain', 'vs-dash']]},
     {t: 'Tailscale', s: 'owner ?', logo: 'tailscale', ex: 'a.ts', st: 'unk', acc: [['Owner', 'tags · https', 'i.tso'], ['Plan and apply', 'forge server', 'i.tsc']]},
     {t: 'Grafana Cloud', s: 'admin ?', logo: 'grafana', ex: 'a.gc', st: 'unk', acc: [['Stack admin', 'not recorded', 'i.gca', 'vs-dash']]},
@@ -1260,17 +1264,17 @@ Object.assign(window.EX, {
     body += '<text class="vs-hdr vs-red" x="' + C[0] + '" y="28" text-anchor="middle">3 OF 10 OWNER ACCOUNTS RECORDED WITH A YUBIKEY</text>';
     VENDORS.forEach(function (v, i) {
       var a = -Math.PI / 2 + (i + 0.5) * 2 * Math.PI / VENDORS.length, x = Math.round(C[0] + RX * Math.cos(a)), y = Math.round(C[1] + RY * Math.sin(a));
-      body += link('M ' + C[0] + ' ' + C[1] + ' L ' + x + ' ' + y, v.st);
-      nodes += rnode({t: v.t, s: v.s, logos: [v.logo], cls: v.st === 'live' ? 'vs-key' : v.st === 'plan' ? 'vs-dash' : 'vs-unk', q: v.st === 'unk', ex: v.ex, x: x, y: y}, 26);
+      body += link('M ' + C[0] + ' ' + C[1] + ' L ' + x + ' ' + y, v.st === 'part' ? 'rec' : v.st);
+      nodes += rnode({t: v.t, s: v.s, logos: [v.logo], cls: v.st === 'live' ? 'vs-key' : v.st === 'plan' || v.st === 'part' ? 'vs-dash' : 'vs-unk', q: v.st === 'unk', ex: v.ex, x: x, y: y}, 26);
     });
     nodes += rnode({t: '3 YubiKeys', s: 'any one works', logos: ['yubico'], cls: 'vs-key', ex: 'c.yk', x: C[0], y: C[1], pulse: true}, 40);
     b.innerHTML = svg(1040, 640, 'YubiKey coverage of vendor owner accounts', body + nodes) +
-      legend([['l', 'YubiKey on the owner (moving)'], ['p', 'Planned'], ['u', 'Not recorded: open work']]);
+      legend([['l', 'YubiKey on the owner (moving)'], ['p', 'Planned'], ['r', 'Partly covered: code app, email on a YubiKey mailbox'], ['u', 'Not recorded: open work']]);
     centre(b);
   }
   function cards(b) {
     b.innerHTML = '<div class="vs-cards">' + VENDORS.map(function (v) {
-      var badge = v.st === 'live' ? '<span class="vs-yb vs-on">YUBIKEY ON OWNER</span>' : v.st === 'plan' ? '<span class="vs-yb">YUBIKEY PLANNED</span>' : '<span class="vs-yb vs-q">YUBIKEY ? NOT RECORDED</span>';
+      var badge = v.st === 'live' ? '<span class="vs-yb vs-on">YUBIKEY ON OWNER</span>' : v.st === 'plan' ? '<span class="vs-yb">YUBIKEY PLANNED</span>' : v.st === 'part' ? '<span class="vs-yb">CODE APP ONLY</span>' : '<span class="vs-yb vs-q">YUBIKEY ? NOT RECORDED</span>';
       return '<div class="vs-vc' + (v.st === 'unk' ? ' vs-gap' : '') + '"><button type="button" class="vs-vh" data-ex="' + v.ex + '"><span class="vs-plate"><img alt="" src="' + L[v.logo] + '"></span>' + esc(v.t) + '</button>' + badge +
         '<div class="vs-acc">' + v.acc.map(function (a) { return chip({t: a[0], s: a[1], ex: a[2], cls: a[3] === 'vs-bad' ? '' : (a[3] || '')}); }).join('') + '</div></div>';
     }).join('') + '</div>';
@@ -1352,7 +1356,7 @@ Object.assign(window.EX, {
       {cells: ['Linode', 'Owner ?', 'Planned', 'Forge server'], ex: 'a.linode'},
       {cells: ['Cloudflare', 'Owner', 'Yes', 'Master agent token'], ex: 'a.cf'},
       {cells: ['GitHub', 'Owner ?', 'Not recorded', 'Runner'], ex: 'a.gh'},
-      {cells: ['VentraIP', 'Owner ?', 'Not recorded', 'None'], ex: 'a.reg'},
+      {cells: ['VentraIP', 'Owner', 'Code app', 'None'], ex: 'a.reg'},
       {cells: ['Tailscale', 'Owner', 'Not recorded', 'Plan and apply'], ex: 'a.ts'},
       {cells: ['Grafana Cloud', 'Admin ?', 'Not recorded', 'Per-host tokens'], ex: 'a.gc'},
       {cells: ['Bitwarden', 'Owner', 'Not recorded', 'To retire'], ex: 'a.bw'}
