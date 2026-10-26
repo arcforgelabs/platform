@@ -124,8 +124,9 @@ step 6.2). Adding it needs no reinstall and no change to this stack:
   there is nothing on this host to print.
 - The way in without a YubiKey is the Vultr console. Its paper is the
   identity@ Google and Vultr backup codes, printed with the other cloud-app
-  codes. Deferring them is safe: neither account has codes yet, and making
-  them later needs a sign-in with a YubiKey. Vultr shows its codes once, when
+  codes. Deferring them is safe while making them needs a sign-in with a
+  YubiKey. Before the build, check that neither account already has unused
+  backup codes or a weaker sign-in; if one does, handle it then (#215). Vultr shows its codes once, when
   they are made, so make and print them in the same sitting.
 - This stack's state passphrase is a SOPS file. The repository paper key
   (`.sops.yaml`, platform#12) is added to it by `sops updatekeys`, with every
