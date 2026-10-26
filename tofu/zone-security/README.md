@@ -68,6 +68,11 @@ policies, never a value. Keep only:
 | `keycloak-host` apply (#171) | The `accounts` record, when that stack is applied. |
 | `customers` apply (#117) | Each claw's records, when that stack is applied. |
 
+One more token stays for now but is not in that list, because it has no DNS
+or zone right: the Wazuh cloud audit poller, "Account Audit Logs Read",
+read-only (#189). Remove it after Wazuh reads `audit_logs_v2/` from R2
+(`tofu/edge-logs`).
+
 Revoke every other one with `mint-token revoke <name>`. Tokens on a
 person's profile are not in that list: Samuel checks them in the dashboard
 (My Profile, API Tokens). Record the result on #203.
