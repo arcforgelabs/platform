@@ -1,0 +1,74 @@
+# staff-keycloak-host
+
+The box for the staff Keycloak (platform#182): one Keycloak, alone on its own
+Vultr instance. It guards Linode Cloud Manager sign-in, so it is **not** in
+the Linode account. It is not the OpenBao host. Vultr Sydney (`syd`), Regular
+Cloud Compute 1 vCPU / 2 GB (`vc2-1c-2gb`), US$10 a month, plus about US$2 for
+Vultr daily backups.
+
+```text
+operator browser on the tailnet ──https :8443──> prod-staff-keycloak (tag:staff-keycloak)
+prod-forge-gateway (tag:gateway) ──ssh :22, admin API :8443──> prod-staff-keycloak
+internet ──X──> Vultr firewall group (no rule) ──X──> nftables (tailscale0 only)
+```
+
+| Resource | What it is |
+|---|---|
+| `vultr_instance.keycloak` | Ubuntu 24.04, no IPv6, Vultr daily backups, `prevent_destroy` |
+| `vultr_firewall_group.keycloak` | No rule, so Vultr drops all inbound traffic. Attached at create time |
+| `tailscale_tailnet_key.join` | Single use, pre-approved, `tag:staff-keycloak`, one hour |
+
+## What first boot does
+
+`cloud-init.yaml.tftpl` does everything; there is no Ansible role.
+
+1. nftables: accept only loopback, replies, Tailscale's UDP port, and on
+   `tailscale0` only tcp 22 and 8443. Port 9000 (health, metrics) and 5432
+   stay local.
+2. Tailscale, after the apt key fingerprint check, as `tag:staff-keycloak`.
+   **No `--ssh`**: Tailscale SSH stays off (security#11). The gateway uses
+   normal sshd with its deploy key, on the tailnet only.
+3. Stops if the tailnet name is not `prod-staff-keycloak.tail652898.ts.net`.
+   That name is the WebAuthn relying party ID: every YubiKey is bound to it.
+4. `tailscale cert` for that name (needs `https_enabled` in tofu/tailscale).
+   A daily timer renews it; Keycloak reloads it every hour.
+5. PostgreSQL 16 on 127.0.0.1. Boot secrets made on the host, in
+   `/etc/staff-keycloak/keycloak.env` (root 0600): the database password and
+   the bootstrap admin client `platform-tofu`. Keycloak starts without
+   OpenBao.
+6. Keycloak 26.8.1 (pinned by digest) in Podman (Quadlet), bound to the
+   tailnet address only (`KC_HTTP_HOST`). The Yubico FIDO attestation
+   certificates in `yubico-fido-roots.pem` are its trust store, so a key must
+   prove it is a YubiKey 5 to register.
+7. A nightly `pg_dump` (kept 14 days) before the Vultr backup window.
+
+## Before the first apply
+
+| # | Who | What |
+|---|---|---|
+| 1 | Agent | Merge-ready PR: `tofu/tailscale` (tag, grants, HTTPS), `tofu/bootstrap` (two state buckets) |
+| 2 | **Samuel** | Merge it. The tailnet change applies on merge |
+| 3 | Agent | Apply `tofu/bootstrap` on the gateway; `platform-tofu new-state-key` for both stacks; mint R2 keys |
+| 4 | **Samuel** | Vultr console: sub-user `platform-tofu` with "Manage Servers" and "Manage Firewall" only, API key limited to the gateway's two addresses. Tailscale console: OAuth client, scope `auth_keys`, tag `tag:staff-keycloak` |
+| 5 | Agent | Place both keys into `apply/staff-keycloak-host.env` on the gateway (no paste: `scripts/tailscale/place-oauth-client` pattern); make `/root/.ssh/staff-keycloak-deploy` on the gateway and set `gateway_ssh_public_key` |
+| 6 | **Samuel** | Go for the apply (decision card). Then the agent applies and writes a Deploy record |
+
+Credentials (names only, root 0600 on prod-forge-gateway in
+`/etc/arcforge/secrets/platform/apply/`): `staff-keycloak-host.env` holds
+`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `VULTR_API_KEY`,
+`TAILSCALE_OAUTH_CLIENT_ID`, `TAILSCALE_OAUTH_CLIENT_SECRET`. The state holds
+the join key, so the class is `main`.
+
+## Way back
+
+Nothing depends on this host until Linode step D. Before that, remove
+`prevent_destroy` in a pull request and `destroy`. After step D, set Linode
+`enforce` false first (from an emergency user), then destroy.
+
+## Risks
+
+- If this host or Tailscale is down, nobody signs in to Linode except the
+  emergency users.
+- Whoever has root here, or the Keycloak admin client, can reach root on
+  every Linode. Treat both as root of the platform.
+- The host name is in the public Certificate Transparency logs (one name).

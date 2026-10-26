@@ -1,0 +1,55 @@
+variable "state_passphrase" {
+  type        = string
+  sensitive   = true
+  description = "This stack's own state passphrase, from secrets/tofu-state/staff-keycloak.sops.yaml. platform-tofu sets it; never type it."
+
+  validation {
+    condition     = length(var.state_passphrase) >= 32
+    error_message = "The state passphrase must be at least 32 characters."
+  }
+}
+
+variable "fqdn" {
+  type        = string
+  description = "The host's tailnet name (tofu/staff-keycloak-host output fqdn). It is the WebAuthn relying party ID: registered YubiKeys are bound to it, so never change it."
+  default     = "prod-staff-keycloak.tail652898.ts.net"
+}
+
+variable "staff" {
+  type = map(object({
+    email      = string
+    first_name = string
+    last_name  = string
+  }))
+  description = "People in realm staff, by Keycloak username. Each email must equal the person's Linode user email exactly: Linode matches the SAML Name ID to it."
+}
+
+variable "smtp" {
+  type = object({
+    host     = string
+    port     = number
+    from     = string
+    starttls = bool
+  })
+  description = "Mail for enrolment links only (execute-actions email). Google Workspace SMTP relay, which accepts the host's address with no password, so no secret is in state."
+  default = {
+    host     = "smtp-relay.gmail.com"
+    port     = 587
+    from     = "staff-keycloak@arcforge.au"
+    starttls = true
+  }
+}
+
+variable "saml_session" {
+  type = object({
+    assertion_lifespan_seconds = number
+    client_idle_seconds        = number
+    client_max_seconds         = number
+  })
+  description = "Linode client lifetimes. Samuel may change them (handover, 26 Oct 2026)."
+  default = {
+    assertion_lifespan_seconds = 300
+    client_idle_seconds        = 900
+    client_max_seconds         = 3600
+  }
+}
