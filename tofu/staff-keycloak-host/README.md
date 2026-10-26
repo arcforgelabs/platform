@@ -25,6 +25,8 @@ internet ──X──> Vultr firewall group (no rule) ──X──> nftables (
 1. nftables: accept only loopback, replies, Tailscale's UDP port, and on
    `tailscale0` only tcp 22 and 8443. Port 9000 (health, metrics) and 5432
    stay local.
+   Metrics include per-realm, per-client user event counts (never tagged
+   by user) and request-time buckets at 250 ms (platform#185).
 2. Tailscale, after the apt key fingerprint check, as `tag:staff-keycloak`.
    **No `--ssh`**: Tailscale SSH stays off (security#11). The gateway uses
    normal sshd with its deploy key, on the tailnet only.
