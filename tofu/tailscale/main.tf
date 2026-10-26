@@ -32,13 +32,14 @@ resource "tailscale_tailnet_settings" "tailnet" {
   users_approval_on                           = true
   users_role_allowed_to_join_external_tailnet = "admin"
   posture_identity_collection_on              = false
-  # On since platform#182 (26 Oct 2026): the staff Keycloak needs a real
-  # certificate, because WebAuthn works only in a secure context and the
-  # passkeys are bound to its tailnet name. The setting lets a device ask for
-  # a certificate; only a device that runs `tailscale cert` gets one, and
-  # only its name goes into the public Certificate Transparency logs. Today
-  # that is prod-staff-keycloak alone. Ask before another device does it.
-  https_enabled = true
+  # HTTPS certificates are NOT managed here (platform#182, 26 Oct 2026). The
+  # API refuses `httpsEnabled` for the OAuth client ("calling actor does not
+  # have enough permissions"), and it still read false after an Owner turned
+  # HTTPS on in the admin console. So an Owner sets it there: DNS, HTTPS
+  # Certificates. It is on, for the staff Keycloak (WebAuthn needs a real
+  # certificate on its tailnet name). Only a device that runs `tailscale cert`
+  # gets one, and its name goes into the public Certificate Transparency
+  # logs. Today that is prod-staff-keycloak alone. Ask before another does it.
 }
 
 # Adopt the live tailnet instead of creating over it. With the state moved

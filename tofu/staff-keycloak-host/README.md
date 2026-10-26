@@ -14,7 +14,7 @@ internet ──X──> Vultr firewall group (no rule) ──X──> nftables (
 
 | Resource | What it is |
 |---|---|
-| `vultr_instance.keycloak` | Ubuntu 24.04, no IPv6, Vultr daily backups, `prevent_destroy` |
+| `vultr_instance.keycloak` | Ubuntu 26.04 LTS, no IPv6, Vultr daily backups, `prevent_destroy` |
 | `vultr_firewall_group.keycloak` | No rule, so Vultr drops all inbound traffic. Attached at create time |
 | `tailscale_tailnet_key.join` | Single use, pre-approved, `tag:staff-keycloak`, one hour |
 
@@ -30,9 +30,9 @@ internet ──X──> Vultr firewall group (no rule) ──X──> nftables (
    normal sshd with its deploy key, on the tailnet only.
 3. Stops if the tailnet name is not `prod-staff-keycloak.tail652898.ts.net`.
    That name is the WebAuthn relying party ID: every YubiKey is bound to it.
-4. `tailscale cert` for that name (needs `https_enabled` in tofu/tailscale).
+4. `tailscale cert` for that name (needs tailnet HTTPS, set by an Owner in the console).
    A daily timer renews it; Keycloak reloads it every hour.
-5. PostgreSQL 16 on 127.0.0.1. Boot secrets made on the host, in
+5. PostgreSQL 18 on 127.0.0.1. Boot secrets made on the host, in
    `/etc/staff-keycloak/keycloak.env` (root 0600): the database password and
    the bootstrap admin client `platform-tofu`. Keycloak starts without
    OpenBao.
@@ -58,6 +58,31 @@ Credentials (names only, root 0600 on prod-forge-gateway in
 `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `VULTR_API_KEY`,
 `TAILSCALE_OAUTH_CLIENT_ID`, `TAILSCALE_OAUTH_CLIENT_SECRET`. The state holds
 the join key, so the class is `main`.
+
+## Who guards Vultr
+
+This box has its own Vultr account under a dedicated email, used for nothing
+else (proposed, waits on Samuel's card). Not a second organisation under the
+same login: then one login would still reach both. Customer boxes, Wazuh and
+the work gateway are in the main Vultr account, so none of its users or API
+keys can reach this disk. AWS does the same: identity and security sit in
+their own accounts, away from the workloads. The dedicated email is its own
+Workspace mailbox with its own YubiKey sign-in, never an alias: a password
+reset mail is a way in.
+
+Whoever can sign in to that Vultr account can snapshot this disk, and the disk
+holds the realm's SAML signing key. So Vultr access is as strong as root on
+every Linode, and it needs the same YubiKey:
+
+- The Vultr owner signs in with email, password and two YubiKeys (Vultr
+  two-factor, FIDO2/WebAuthn). Not with Google or GitHub: then Vultr leaves
+  two-factor to that provider.
+- Vultr backup codes stay offline with Samuel.
+- Vultr two-factor does not cover API keys. The `platform-tofu` key is
+  limited to the gateway's addresses (both default "Any" entries off).
+- Vultr does not sign in through this Keycloak: an outage would then lock
+  out both.
+- The root password Vultr shows is locked at first boot (`passwd -l root`).
 
 ## Way back
 
