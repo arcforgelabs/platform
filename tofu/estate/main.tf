@@ -16,6 +16,18 @@ variable "state_passphrase" {
   }
 }
 
+variable "linode_token" {
+  type        = string
+  sensitive   = true
+  description = "Linode personal access token, Linodes read only (TF_VAR_linode_token)."
+}
+
+variable "vultr_api_key" {
+  type        = string
+  sensitive   = true
+  description = "Main Vultr account key for a servers-only sub-user (TF_VAR_vultr_api_key)."
+}
+
 variable "customers_dir" {
   type        = string
   description = "Customer files. Each customers/<name>.yaml builds the Linode prod-<name> (tofu/customers)."

@@ -54,12 +54,15 @@ terraform {
   }
 }
 
-# LINODE_TOKEN comes from platform-tofu (plan/estate.env and apply/estate.env):
-# a personal access token with Linodes read only and nothing else.
-provider "linode" {}
+# Both keys come as TF_VAR_ values from platform-tofu (plan/estate.env), so
+# they pass its name allowlist. The Linode token may read Linodes only.
+provider "linode" {
+  token = var.linode_token
+}
 
-# VULTR_API_KEY comes from platform-tofu: the main Vultr account's key for a
-# sub-user with servers access only, its API access limited to the gateway's
-# addresses. Vultr has no read-only key; this stack has no resource, so the
-# code never writes with it.
-provider "vultr" {}
+# Vultr has no read-only key. This one belongs to a main-account sub-user
+# with servers access only, its API access limited to the gateway's
+# addresses. This stack has no resource, so the code never writes with it.
+provider "vultr" {
+  api_key = var.vultr_api_key
+}

@@ -1,0 +1,86 @@
+#cloud-config
+# First boot only: set the host name, close every port but the tailnet, let
+# the old gateway's deploy key in over the tailnet, install Tailscale and
+# join as tag:gateway. No Tailscale SSH (security#11). No Docker. Everything
+# else is Ansible (ansible/playbooks/gateway-runner.yml).
+hostname: ${hostname}
+preserve_hostname: false
+package_update: true
+packages:
+  - nftables
+users:
+  - name: root
+    ssh_authorized_keys:
+      - ${gateway_ssh_public_key}
+write_files:
+  - path: /etc/ssh/sshd_config.d/10-gateway.conf
+    permissions: "0644"
+    owner: root:root
+    content: |
+      # Key only, over the tailnet. The Linode Cloud Firewall drops all
+      # inbound traffic, and nftables drops port 22 on every interface but
+      # tailscale0. Root keeps the old gateway's deploy key only until the
+      # swap is done; the gateway-runner role then sets the operators.
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin prohibit-password
+  - path: /etc/nftables.conf
+    permissions: "0644"
+    owner: root:root
+    content: |
+      #!/usr/sbin/nft -f
+      # Inbound: loopback, replies, and on tailscale0 only SSH. The Linode
+      # Cloud Firewall already drops all internet traffic; this is the
+      # second wall.
+      flush ruleset
+      table inet gateway_guard {
+        chain input {
+          type filter hook input priority 0; policy drop;
+          iif lo accept
+          ct state established,related accept
+          ct state invalid drop
+          iifname "tailscale0" tcp dport 22 accept
+          iifname "tailscale0" icmp type echo-request accept
+          udp dport 41641 accept comment "Tailscale direct connections"
+        }
+      }
+  - path: /run/tailscale-join.key
+    permissions: "0600"
+    owner: root:root
+    content: ${authkey}
+  - path: /run/gateway-firstboot.sh
+    permissions: "0700"
+    owner: root:root
+    content: |
+      #!/bin/bash
+      # Stops at the first error. If the apt key is not Tailscale's, nothing
+      # is installed and the host never joins the tailnet.
+      set -euo pipefail
+      systemctl enable --now nftables
+      nft -f /etc/nftables.conf
+      systemctl restart ssh
+      want=${tailscale_apt_key_fpr}
+      key=/run/tailscale-archive-keyring.gpg
+      curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/resolute.noarmor.gpg -o "$key"
+      GNUPGHOME="$(mktemp -d)"
+      export GNUPGHOME
+      pubs="$(gpg --show-keys --with-colons "$key" | grep -c '^pub:')"
+      got="$(gpg --show-keys --with-colons "$key" | awk -F: '/^fpr:/ {print $10; exit}')"
+      rm -rf "$GNUPGHOME"
+      if [ "$pubs" != 1 ] || [ "$got" != "$want" ]; then
+        echo "tailscale apt key fingerprint mismatch: got $got ($pubs keys), want $want" >&2
+        rm -f "$key" /run/tailscale-join.key
+        exit 1
+      fi
+      install -D -m 0644 "$key" /usr/share/keyrings/tailscale-archive-keyring.gpg
+      echo 'deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/ubuntu resolute main' \
+        >/etc/apt/sources.list.d/tailscale.list
+      apt-get update
+      apt-get install -y "tailscale=${tailscale_version}"
+      apt-mark hold tailscale
+      # No --ssh: Tailscale SSH stays off (security#11).
+      tailscale up --auth-key=file:/run/tailscale-join.key --hostname=${hostname} \
+        --advertise-tags=tag:gateway
+      rm -f /run/tailscale-join.key
+runcmd:
+  - [bash, /run/gateway-firstboot.sh]

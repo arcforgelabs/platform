@@ -52,9 +52,9 @@ each push to main.
    `tofu/bootstrap` from a root shell on prod-forge-gateway to make the bucket.
 2. `platform-tofu new-state-key tofu/estate` on prod-forge-gateway, and merge
    `secrets/tofu-state/estate.sops.yaml`.
-3. Write `plan/estate.env` on prod-forge-gateway: `LINODE_TOKEN` (a personal
-   access token, Linodes read only, nothing else) and `VULTR_API_KEY` (a
-   main-account sub-user with servers access only, API access limited to the
+3. Write `plan/estate.env` on prod-forge-gateway: `TF_VAR_linode_token` (a
+   personal access token, Linodes read only, nothing else) and
+   `TF_VAR_vultr_api_key` (a main-account sub-user with servers access only, API access limited to the
    gateway's addresses). Vultr has no read-only key; this stack has no
    resource, so it never writes. Never put either value in git or a log.
 4. Run the gateway-runner role, then add `tofu/estate` to `PLAN_STACKS_MAIN`

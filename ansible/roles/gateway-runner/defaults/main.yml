@@ -80,6 +80,9 @@ platform_plan_stacks:
   # read every Linode and Vultr server, so no pull request's code gets them.
   # tofu/estate/README.md.
   estate: main
+  # The fresh gateway host (platform#150): its state holds a tailnet join
+  # key. Applied from a root shell on the old gateway, never on merge.
+  prod-forge-gateway: main
   # Customer Gateways (#117): its state holds tailnet join keys, tunnel
   # tokens and R2 keys. A pull request adds or changes customers/<name>.yaml.
   customers:
@@ -104,3 +107,21 @@ platform_runner_memory_max: 1536M
 
 # The repo checkout that holds versions.yaml and secrets/.
 platform_repo_root: "{{ playbook_dir }}/../.."
+
+# Gateway operators (tasks/operators.yml, platform#150): one account and one
+# SSH key each, with sudo for platform-tofu plan, apply and new-state-key and
+# the key mint scripts only. A root plan runs the code in the caller's
+# checkout with the stack's keys, so an operator is trusted like root for
+# those keys: add only people and agents Samuel names. Set in the inventory.
+#   - name: forge-agent
+#     ssh_public_key: ssh-ed25519 AAAA... workstation-01 agents
+#     comment: workstation-01 agents
+platform_operators: []
+
+# The key mint scripts, installed root-owned in /usr/local/sbin so sudo never
+# runs a file an operator can change.
+platform_mint_scripts:
+  - src: scripts/cloudflare/mint-token
+    dest: mint-token
+  - src: scripts/b2/mint-key
+    dest: b2-mint-key

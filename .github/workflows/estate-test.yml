@@ -1,6 +1,7 @@
-name: Estate test
+name: Estate and gateway test
 
-# Offline tests of the estate check (platform#199) on a GitHub-hosted runner.
+# Offline tests of the estate check and the prod-forge-gateway host stack
+# (platform#199, #150) on a GitHub-hosted runner.
 # The classify module has no provider, so no credential and no network to a
 # provider. The live plan runs on the gateway (plan.yml) once the stack is
 # listed there.
@@ -11,6 +12,7 @@ on:
     paths:
       - customers/**
       - tofu/estate/**
+      - tofu/prod-forge-gateway/**
       - .github/workflows/estate-test.yml
 
 permissions:
@@ -46,3 +48,10 @@ jobs:
           tofu -chdir=tofu/estate init -backend=false -input=false -lockfile=readonly
           tofu -chdir=tofu/estate validate
           tofu fmt -check -recursive tofu/estate
+
+      - name: Test the prod-forge-gateway host stack
+        run: |
+          tofu -chdir=tofu/prod-forge-gateway init -backend=false -input=false -lockfile=readonly
+          tofu -chdir=tofu/prod-forge-gateway validate
+          tofu -chdir=tofu/prod-forge-gateway test
+          tofu fmt -check -recursive tofu/prod-forge-gateway

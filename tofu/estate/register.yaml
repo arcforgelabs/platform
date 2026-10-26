@@ -28,7 +28,7 @@ servers:
     state: hand
     risk: 1
     job: Admin hub. Holds every provider write key and runs the platform runner.
-    path: Build a fresh host from a new tofu/prod-forge-gateway stack and the gateway-runner role, move the keys (re-mint each), then destroy this one.
+    path: Fresh host prod-forge-gateway-next from tofu/prod-forge-gateway and the gateway-runner role. Make every key new there (nothing copied), prove one plan and one apply, then destroy this one (Samuel chose this, 26 Oct 2026).
     issue: 150
 
   prod-monitoring:
@@ -81,6 +81,13 @@ servers:
 
   # Built by code, not yet applied. Listed so that the plan knows them the
   # day they appear.
+  prod-forge-gateway-next:
+    vendor: linode
+    state: code
+    stack: tofu/prod-forge-gateway
+    job: The new admin hub, built beside the old one. Renamed prod-forge-gateway after the old host is destroyed.
+    issue: 150
+
   prod-forge-openbao:
     vendor: linode
     state: code
