@@ -29,10 +29,13 @@ resource "linode_instance" "gateway" {
   image  = var.image
   tags   = ["prod", "gateway", "platform"]
 
-  # No Linode authorized key: nobody signs in over the internet. The old
-  # gateway's deploy key is let in by cloud-init, on the tailnet only. The
-  # root password is random and is not kept in state; the Linode console
-  # (Lish) is the break-glass path.
+  # The Linode provider needs authorized_keys or root_pass with an image. So
+  # root gets the old gateway's deploy key, the same one cloud-init lets in:
+  # no new door. Nobody reaches it from the internet: the firewall drops all
+  # inbound, and sshd listens on the tailnet only. root_pass is not set:
+  # Linode makes a random one that is never stored; the Linode console
+  # (Lish) with a password reset is the break-glass path.
+  authorized_keys = [trimspace(var.gateway_ssh_public_key)]
   #
   # No Linode backups: this host holds every stack's keys and the SOPS age
   # key, and a backup would copy them out of our hands. Recovery is a rebuild
