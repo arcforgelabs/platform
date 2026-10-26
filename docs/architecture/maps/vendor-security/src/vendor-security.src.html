@@ -1,0 +1,750 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vendor security map</title>
+<!-- Source of vendor-security/vendor-security.html. Built with the Arc Forge explainer kit (arcforge-skills, explainer skill),
+     which is newer than ../../kit (it adds tree and timeline). To rebuild: copy the skill's kit/ next to this file,
+     run the skill's scripts/check on it, then scripts/bundle vendor-security.src.html ../vendor-security.html. Do not commit the kit copy.
+     Logos come from ../../shared/logos.js, the same marks as the vendor landscape. -->
+<meta name="ex-theme" content="arc-forge">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="kit/tokens.css">
+<link rel="stylesheet" href="kit/explainer.css">
+<style>
+.vs-stamp { display: inline-block; font: 500 11px var(--font-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--accent); border: 1px solid var(--accent); border-radius: var(--radius-sm); padding: 4px 8px; }
+.vs-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.vs-links { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.vs-links a { display: block; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 14px 16px; color: var(--text-strong); text-decoration: none; font-weight: 600; }
+.vs-links a span { display: block; margin-top: 4px; font: 400 12px var(--font-mono); color: var(--muted); }
+.vs-links a:hover, .vs-links a:focus-visible { border-color: var(--accent); }
+
+/* hand-drawn figures */
+.vs-svg text { font-family: var(--font-body); }
+.vs-pl { fill: var(--card); stroke: var(--border-strong); stroke-width: 1.5; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .vs-pl { fill: var(--text-strong); } }
+:root[data-theme="dark"] .vs-pl { fill: var(--text-strong); }
+.vs-pl.vs-key { stroke: var(--accent); stroke-width: 3; }
+.vs-pl.vs-dash { stroke: var(--muted); stroke-dasharray: 5 4; stroke-width: 2; }
+.vs-pl.vs-unk { stroke: var(--key-risk); stroke-dasharray: 2 4; stroke-width: 2.5; }
+.vs-t { fill: var(--text-strong); font-size: 13px; font-weight: 600; }
+.vs-s { fill: var(--muted); font-size: 10.5px; font-family: var(--font-mono) !important; }
+.vs-q { fill: var(--accent); font-size: 26px; font-weight: 700; }
+.vs-badge { fill: var(--accent); }
+.vs-badge-t { fill: var(--on-accent); font-size: 12px; font-weight: 700; }
+.vs-hit { fill: transparent; stroke: none; }
+.vs-n { cursor: pointer; outline: none; }
+.vs-n:hover .vs-pl, .vs-n:focus-visible .vs-pl, .vs-n[aria-expanded="true"] .vs-pl { stroke: var(--ring); stroke-width: 3.5; stroke-dasharray: none; }
+.vs-n:hover .vs-card, .vs-n:focus-visible .vs-card, .vs-n[aria-expanded="true"] .vs-card { stroke: var(--ring); stroke-width: 2.5; }
+.vs-n:focus-visible .vs-hit { stroke: var(--ring); stroke-width: 2; }
+.vs-card { fill: var(--card); stroke: var(--border-strong); stroke-width: 1.2; }
+.vs-card.vs-key { stroke: var(--accent); stroke-width: 2; }
+.vs-card.vs-dash { stroke: var(--muted); stroke-dasharray: 5 4; }
+.vs-card.vs-unk { stroke: var(--key-risk); stroke-dasharray: 2 4; }
+.vs-ring { fill: none; stroke: var(--border-strong); stroke-width: 1.2; }
+.vs-ring0 { fill: var(--accent-subtle); stroke: var(--accent); stroke-width: 2; }
+.vs-ring2 { fill: var(--bg-accent); }
+.vs-rl { fill: var(--muted); font-size: 11px; font-family: var(--font-mono) !important; letter-spacing: .14em; }
+.vs-rl0 { fill: var(--accent); }
+.vs-ln { fill: none; stroke: var(--border-strong); stroke-width: 1.6; }
+.vs-ln.vs-live { stroke: var(--accent); stroke-width: 2; }
+.vs-ln.vs-plan { stroke: var(--muted); stroke-dasharray: 6 5; }
+.vs-ln.vs-rec { stroke: var(--key-exp); stroke-dasharray: 2 5; stroke-width: 2.2; }
+.vs-ln.vs-risk { stroke: var(--key-risk); stroke-width: 3; }
+.vs-pl.vs-risk { stroke: var(--key-risk); stroke-width: 3; }
+.vs-card.vs-risk { stroke: var(--key-risk); stroke-width: 2.5; }
+.vs-legend i.k { border-top: 3px solid var(--key-risk); }
+.vs-ln.vs-unk { stroke: var(--key-risk); stroke-dasharray: 2 5; stroke-width: 2; }
+.vs-flow { stroke-dasharray: 7 7; animation: vs-flow 1.1s linear infinite; }
+@keyframes vs-flow { to { stroke-dashoffset: -14; } }
+.vs-dot { fill: var(--accent); }
+.vs-pulse { fill: none; stroke: var(--accent); stroke-width: 2; transform-box: fill-box; transform-origin: center; animation: vs-pulse 2.4s ease-out infinite; }
+@keyframes vs-pulse { 0% { transform: scale(1); opacity: .8; } 100% { transform: scale(1.7); opacity: 0; } }
+.vs-pill { fill: var(--card); stroke: var(--border); }
+.vs-pill-t { fill: var(--text); font-size: 10px; font-family: var(--font-mono) !important; }
+.vs-hdr { fill: var(--text-strong); font-size: 11px; font-family: var(--font-mono) !important; letter-spacing: .12em; }
+.vs-hdr.vs-red { fill: var(--accent); }
+.vs-yk { fill: var(--text-strong); }
+.vs-yk-c { fill: var(--key-exp); }
+.vs-yk-t { fill: var(--card); font-size: 10px; font-family: var(--font-mono) !important; }
+.vs-lock { fill: none; stroke: var(--text-strong); stroke-width: 2; }
+.vs-lock-b { fill: var(--text-strong); }
+.vs-lock.vs-red { stroke: var(--accent); } .vs-lock-b.vs-red { fill: var(--accent); }
+.vs-paper { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.vs-frame { stroke: var(--accent); }
+.vs-x { stroke: var(--accent); stroke-width: 3.5; stroke-linecap: round; }
+.vs-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 10px 16px 14px; font: 400 12px var(--font-mono); color: var(--muted); }
+.vs-legend i { display: inline-block; width: 26px; height: 0; border-top: 2px solid var(--muted); vertical-align: middle; margin-right: 6px; }
+.vs-legend i.l { border-color: var(--accent); }
+.vs-legend i.p { border-top-style: dashed; }
+.vs-legend i.r { border-top: 2px dotted var(--key-exp); }
+.vs-legend i.u { border-top: 2px dotted var(--key-risk); }
+@media (prefers-reduced-motion: reduce) { .vs-flow, .vs-pulse { animation: none; } .vs-dot { display: none; } }
+
+/* if-lost strips and vendor cards (HTML) */
+.vs-loss { display: grid; gap: 10px; padding: 16px; }
+.vs-lrow { display: grid; grid-template-columns: minmax(150px, 210px) 28px 1fr; gap: 10px; align-items: center; }
+.vs-chip { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border: 1px solid var(--border-strong); border-radius: var(--radius-full); background: var(--card); color: var(--text-strong); font: 500 13px var(--font-body); cursor: pointer; }
+.vs-chip:hover, .vs-chip:focus-visible, .vs-chip[aria-expanded="true"] { border-color: var(--ring); outline: none; }
+.vs-chip.vs-bad { border: 2px solid var(--accent); }
+.vs-chip.vs-dash { border-style: dashed; }
+.vs-chip small { display: block; font: 400 11px var(--font-mono); color: var(--muted); }
+.vs-chip.vs-bad .vs-plate { position: relative; }
+.vs-chip.vs-bad .vs-plate::after { content: ""; position: absolute; left: 3px; right: 3px; top: 50%; border-top: 3px solid var(--accent); transform: rotate(-40deg); }
+.vs-plate { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border-radius: var(--radius-full); background: var(--card); border: 1px solid var(--border); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .vs-plate { background: var(--text-strong); } }
+:root[data-theme="dark"] .vs-plate { background: var(--text-strong); }
+.vs-plate img { display: block; max-width: 22px; max-height: 22px; }
+.vs-steps { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.vs-arrow { color: var(--accent); font: 700 18px var(--font-mono); text-align: center; }
+.vs-or { font: 400 11px var(--font-mono); color: var(--muted); }
+.vs-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; padding: 16px; }
+.vs-vc { border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 14px; background: var(--card); display: grid; gap: 10px; align-content: start; }
+.vs-vc.vs-gap { border: 1px dashed var(--key-risk); }
+.vs-vh { all: unset; display: flex; gap: 10px; align-items: center; cursor: pointer; font: 600 15px var(--font-body); color: var(--text-strong); }
+.vs-vh:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.vs-vh .vs-plate { width: 44px; height: 44px; } .vs-vh .vs-plate img { max-width: 30px; max-height: 30px; }
+.vs-yb { font: 500 11px var(--font-mono); letter-spacing: .06em; padding: 3px 8px; border-radius: var(--radius-sm); border: 1px solid var(--border-strong); color: var(--muted); justify-self: start; }
+.vs-yb.vs-on { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
+.vs-yb.vs-q { color: var(--key-risk); border: 1px dashed var(--key-risk); }
+.vs-acc { display: flex; flex-wrap: wrap; gap: 6px; }
+.vs-acc .vs-chip { padding: 4px 10px; font-size: 12px; }
+@media (max-width: 560px) { .vs-lrow { grid-template-columns: 1fr; } .vs-arrow { text-align: left; transform: rotate(90deg); width: 18px; } }
+</style>
+</head>
+<body class="ex-page">
+<nav class="ex-rail" aria-label="Sections"></nav>
+<div class="ex-shell">
+<section class="ex-section" style="padding-top:0">
+  <div class="ex-title"><h1>Vendor security map</h1><p>Which vendor holds the secrets for each part of Arc Forge, who can sign in as admin, and how we recover.</p><div class="ex-meta">State on 26 October 2026 · red solid = live · grey dashed = planned · red dotted = not recorded · every logo opens its facts</div></div>
+</section>
+
+<section class="ex-section" id="tiers">
+  <div class="ex-head"><span class="ex-n">01</span><h2>Secrets by tier</h2><p>A tier is a ring of trust: each inner ring holds the keys that can rebuild the rings outside it. Tier 0, the centre, is the security system itself.</p></div>
+  <div class="vs-row"><span class="vs-stamp">OpenBao parts: proposal, not approved</span></div>
+  <div id="fig-tiers"></div>
+  <details class="ex-facts" data-def="A secrets tier groups the places that hold keys by how far a leak would reach."></details>
+</section>
+
+<section class="ex-section" id="chain">
+  <div class="ex-head"><span class="ex-n">02</span><h2>Trust and recovery chain</h2><p>The trust chain is the path from a hardware key to each admin console. Moving dots are live paths.</p></div>
+  <div id="fig-chain"></div>
+  <details class="ex-facts" data-def="The trust chain shows which sign-in unlocks which account, and which path recovers it."></details>
+</section>
+
+<section class="ex-section" id="admins">
+  <div class="ex-head"><span class="ex-n">03</span><h2>Admin accounts per vendor</h2><p>An admin account is a sign-in that can change a vendor's settings, users or machines. A red dotted spoke is a vendor whose YubiKey use is not recorded.</p></div>
+  <div id="fig-admins"></div>
+  <details class="ex-facts" data-def="Admin accounts are the people and service users that can change a vendor account."></details>
+</section>
+
+<section class="ex-section" id="holds">
+  <div class="ex-head"><span class="ex-n">04</span><h2>YubiKey hold points</h2><p>A hold point is a step that stops until a person touches a YubiKey. Any of the 3 keys works. Agents do the work up to it.</p></div>
+  <div id="fig-holds"></div>
+  <details class="ex-facts" data-def="YubiKey hold points are the steps that need a person and a hardware key."></details>
+</section>
+
+<section class="ex-section" id="related">
+  <div class="ex-head"><span class="ex-n">05</span><h2>Related pages</h2><p>Each page covers one subject and links back here.</p></div>
+  <div class="vs-links">
+    <a href="../vendor-landscape/vendor-landscape.html">Vendor landscape<span>every vendor, status and way out</span></a>
+    <a href="../system-map/system-map.html">System map<span>systems, services and functions</span></a>
+    <a href="https://claude.ai/artifact/FhRiAKQcarZ9G5XvMGJdCn">Deployment map<span>code tool, hardware vendor and repository per box</span></a>
+    <a href="https://claude.ai/artifact/Cpw8QuLnVcpGn3JnyeMJb9">Deploy and secrets order<span>what goes first, and the recovery tree</span></a>
+    <a href="https://claude.ai/artifact/7sZqnrSoAx9EWFqDi52Dvg">OpenBao plan<span>proposal, not approved</span></a>
+  </div>
+  <p class="ex-meta" style="margin-top:12px">Logos and names are trademarks of their owners, shown only to identify each vendor. Google Cloud, ClawRouter and Bitwarden Secrets Manager use their parent's mark.</p>
+</section>
+</div>
+
+<script src="../../shared/logos.js"></script>
+<script src="kit/themes.js"></script>
+<script src="kit/charts.js"></script>
+<script>
+var SRC = {
+  s182: 'Source: platform issue 182, staff Keycloak and the Vultr identity account.',
+  s193: 'Source: platform issue 193, OpenBao plan (proposal, not approved).',
+  s185: 'Source: platform issue 185, Wazuh and Grafana Cloud security monitoring.',
+  s25: 'Source: platform issue 25, OpenBao design and init scripts.',
+  sws: 'Source: Google Workspace and Google Cloud admin changes, 26 October 2026.',
+  s171: 'Source: platform pull request 171, customer Keycloak.',
+  stg: 'Source: platform tofu/tailscale and tofu/bootstrap on the forge server.'
+};
+window.EX = {
+  /* ---------- tiers ---------- */
+  "t0": {"t": "Tier 0: security roots", "l": "Tier", "d": "Tier 0 is the set of keys and accounts that can take over or recover every other tier.", "x": [
+    "A Tier 0 leak reaches everything, so every Tier 0 sign-in needs a YubiKey.",
+    "It holds the 3 YubiKeys, Google identity@, the Vultr identity account and the OpenBao recovery kit.",
+    "Nothing in Tier 0 depends on Tier 1, so a Tier 1 failure cannot lock us out.",
+    "The staff Keycloak is not Tier 0: it only proves who a person is.",
+    "Open: Stripe still lists a code app with no code behind it. Linode moves to the staff Keycloak.",
+    SRC.s182]},
+  "t1": {"t": "Tier 1: platform control", "l": "Tier", "d": "Tier 1 is the set of systems that build, sign in to and hand secrets to the boxes.", "x": [
+    "Tier 0 can rebuild every Tier 1 system.",
+    "It holds the forge server's provider keys, the staff Keycloak, OpenBao, the SOPS files and the tailnet admin.",
+    "Privileged provider writes happen only from the forge server, by a deploy record.",
+    "A Tier 1 leak reaches every box, but not the Tier 0 owner accounts.",
+    "OpenBao and the staff Keycloak are planned, not live.",
+    SRC.s193]},
+  "t2": {"t": "Tier 2: shared services", "l": "Tier", "d": "Tier 2 is the set of shared services that many boxes or customers use.", "x": [
+    "Each Tier 2 secret comes from Tier 1 at deploy time.",
+    "It holds the customer Keycloak secrets, Wazuh enrolment, Grafana Cloud tokens, Cloudflare edge tokens and the model provider keys.",
+    "A Tier 2 leak reaches one shared service and the boxes that use it.",
+    "Short tokens limit the damage: hosts 1 hour, agents 15 minutes, pipelines 10 minutes (proposal).",
+    "One job per box keeps each service's secrets on its own machine."]},
+  "t3": {"t": "Tier 3: customers and business", "l": "Tier", "d": "Tier 3 is the set of customer gateways and business apps.", "x": [
+    "Each customer gateway holds only its own secrets.",
+    "A Tier 3 leak reaches one customer or one business app.",
+    "Customer accounts start from zero: no old data is kept.",
+    "Business app logins live in Bitwarden Password Manager.",
+    "Team users never reach a YubiKey-gated system."]},
+  "yk": {"t": "3 YubiKeys", "l": "Tier 0", "d": "Three YubiKey 5C NFC hardware keys are the root of every recovery.", "x": [
+    "One key is on the keychain, one is in the safe and one is offsite.",
+    "Each key is a passkey on Google identity@ and a second factor on the Vultr identity account.",
+    "The SOPS secret files are encrypted to the 3 keys.",
+    "The OpenBao recovery kit is encrypted to the 3 keys (planned).",
+    "A lost key is replaced from a spare and removed everywhere.",
+    "Rule (26 October 2026): no paper key or backup code may skip the YubiKeys.", "All 3 lost: DNS proves the domain to Google. Other accounts may be lost. Accepted risk.",
+    SRC.s182]},
+  "idat": {"t": "Google identity@arcforge.au", "l": "Tier 0", "d": "identity@arcforge.au is the one Google Super admin and the root of staff identity.", "x": [
+    "It sits alone in org unit Tier 0.",
+    "It has Advanced Protection and 3 YubiKey passkeys. Self-recovery is off.",
+    "It is the only Google Cloud Organization Administrator.",
+    "It owns the separate Vultr account for the staff Keycloak and Wazuh.",
+    "samuel@ was demoted from Super admin on 26 October 2026.",
+    "A second break-glass Super admin was skipped. Recovery is the spare YubiKeys and DNS.",
+    SRC.sws]},
+  "vultrid": {"t": "Vultr identity account", "l": "Tier 0", "d": "The Vultr identity account is a separate Vultr account that holds only the security boxes.", "x": [
+    "Its owner is identity@arcforge.au, with 3 YubiKeys as second factor, tested on 26 October 2026.",
+    "Owner API access is off.",
+    "It holds the staff Keycloak box and the planned Wazuh box.",
+    "One service user, platform-tofu, can only manage servers and firewalls.",
+    "That service user works only from the forge server's two addresses.",
+    "The main Vultr account (work gateway) cannot reach it.",
+    SRC.s182]},
+  "baorec": {"t": "OpenBao recovery kit", "l": "Tier 0 · planned", "d": "The OpenBao recovery kit is the recovery key and root token made when OpenBao starts for the first time.", "x": [
+    "Both are encrypted with SOPS to the 3 YubiKeys. No paper key.",
+    "The root token is revoked after init.",
+    "Opening the kit is a YubiKey hold point.",
+    "Recovery never depends on the staff Keycloak, so a Keycloak failure cannot lock OpenBao.",
+    "A later phase adds a second small OpenBao as the transit unseal box (proposal).",
+    SRC.s25, SRC.s193]},
+  "owners": {"t": "Other vendor owner accounts", "l": "Tier 0 · not recorded", "d": "The owner accounts of Linode, Cloudflare, GitHub and the domain registrar can each take over part of the platform.", "x": [
+    "Linode signs in with Google today. Planned: the staff Keycloak with YubiKey only, plus emergency users.",
+    "Cloudflare holds the domain names, Access gates, tunnels and R2. Its owner signs in with the 3 YubiKeys (26 October 2026).",
+    "GitHub merge is the deploy, so the organisation owner is Tier 0. Its second factor is not recorded here.",
+    "The domain registrar can move arcforge.au, which is Google's recovery path. Its sign-in is a code app, and its email is identity@.",
+    "Each one needs a YubiKey check and a record. That is open work."]},
+  "forge": {"t": "Forge server (prod-forge-gateway)", "l": "Tier 1", "d": "The forge server is the one machine that runs OpenTofu applies and holds the provider write keys.", "x": [
+    "It holds the Vultr service user key, the R2 state tokens, the Tailscale apply client and the deploy SSH keys.",
+    "It reaches the staff Keycloak only during the build window, then holds nothing for it (approved, pull request 204).",
+    "Each key is a root-owned 0600 file under /etc/arcforge/secrets/platform.",
+    "A merged pull request is applied from here on the self-hosted runner.",
+    "Vultr and R2 tokens are locked to its two addresses.",
+    "It is a Linode in Sydney and is hand-built today. A fresh, coded forge server is planned.",
+    SRC.stg]},
+  "staffkc": {"t": "Staff Keycloak", "l": "Tier 1 · planned", "d": "The staff Keycloak is the sign-in system for Arc Forge staff, separate from the customer one.", "x": [
+    "It runs on Vultr in the identity account: vc2-1c-2gb, Sydney, Ubuntu 26.04.",
+    "It is reachable only on the tailnet.",
+    "Its only sign-in flow is a YubiKey passkey with attestation.",
+    "It signs staff into the Linode console by SAML, and later into OpenBao.",
+    "Recovery: a bootstrap admin command run on the box from the forge server, plus Vultr backups.",
+    "Its code is merged. The box is not built yet.",
+    SRC.s182]},
+  "bao": {"t": "OpenBao", "l": "Tier 1 · planned", "d": "OpenBao is the planned vault for machine secrets.", "x": [
+    "It runs on its own Linode in Sydney, prod-forge-openbao, on Ubuntu 26.04.",
+    "Proposal: static seal and one Raft node first; three Raft nodes and a transit unseal box before customer data.",
+    "Proposal: secrets are re-minted with overlap by a gateway job, not rotated by OpenBao itself.",
+    "Proposal: short tokens: agents 15 minutes, pipelines 10 minutes, hosts 1 hour.",
+    "Boxes get secrets by a fetch on the gateway at deploy time. A box never calls OpenBao.",
+    "Snapshots go to Cloudflare R2.",
+    SRC.s193]},
+  "sops": {"t": "SOPS files in git", "l": "Tier 1", "d": "SOPS files are encrypted secret files kept in the platform repository.", "x": [
+    "They are encrypted to the 3 YubiKeys and to the forge server.",
+    "They hold the OpenTofu state keys and the Wazuh secrets.",
+    "A merge that changes one is reviewed like code.",
+    "Decrypting one on a workstation is a YubiKey hold point."]},
+  "tailnet": {"t": "Tailnet admin", "l": "Tier 1", "d": "The tailnet admin is the Tailscale account that controls the private network.", "x": [
+    "Tailscale is on the paid Premium plan.",
+    "Its policy changes only by pull request, applied from the forge server.",
+    "Tailscale SSH is off on every host.",
+    "A plan client (read only) and an apply client live on the forge server.",
+    "Device tags and the https setting are set by the owner in the console.",
+    SRC.stg]},
+  "bwsm": {"t": "Bitwarden Secrets Manager", "l": "Tier 1 · to retire (proposal)", "d": "Bitwarden Secrets Manager is the store that deploy scripts pulled machine secrets from.", "x": [
+    "One item is left: tailscale-policy-read.",
+    "Proposal: move that item into OpenBao, then retire Secrets Manager.",
+    "No service reads it at runtime.",
+    SRC.s193]},
+  "bwpm": {"t": "Bitwarden Password Manager", "l": "Tier 1", "d": "Bitwarden Password Manager holds people's passwords and the break-glass set.", "x": [
+    "It keeps people's secrets, not machine secrets.",
+    "It holds the break-glass set, such as emergency user passwords.",
+    "Team users sign in to Google with a Bitwarden passkey or code.",
+    "Its own unlock is the strongest secret a person types."]},
+  "custkc": {"t": "Customer Keycloak secrets", "l": "Tier 2 · planned", "d": "The customer Keycloak box needs three secrets: the tunnel token, the backup key and the admin client.", "x": [
+    "The box is its own Linode 4GB in Sydney behind Cloudflare Access.",
+    "One realm holds an organisation for each customer.",
+    "Its secrets come by a fetch on the gateway at deploy time.",
+    "It waits on OpenBao, because it has secrets.",
+    SRC.s171]},
+  "wazuhs": {"t": "Wazuh secrets", "l": "Tier 2 · planned", "d": "Wazuh secrets are the agent enrolment key and the manager passwords.", "x": [
+    "The Wazuh box, wazuh-1, is on Vultr in the identity account.",
+    "Its secrets are SOPS files in the platform repository.",
+    "Its archive goes to an R2 bucket with a 365-day lock.",
+    "A change to that lock pages as critical.",
+    SRC.s185]},
+  "grafs": {"t": "Grafana Cloud tokens", "l": "Tier 2", "d": "Grafana Cloud tokens let each box push metrics and logs.", "x": [
+    "Each host gets its own Alloy token.",
+    "Tokens and alert rules are code in tofu/grafana (planned).",
+    "A leaked token can write data, not read other hosts.",
+    SRC.s185]},
+  "cfs": {"t": "Cloudflare edge tokens", "l": "Tier 2", "d": "Cloudflare edge tokens are the tunnel tokens, Access settings and R2 keys.", "x": [
+    "Each customer gateway has its own tunnel and bucket.",
+    "Most old Cloudflare tokens were deleted on 25 October 2026.",
+    "New tokens are scoped and minted on the forge server."]},
+  "models": {"t": "Model provider keys", "l": "Tier 2", "d": "Model provider keys pay for calls to xAI, Anthropic, OpenAI and Google Gemini.", "x": [
+    "ClawRouter is the target router that uses them.",
+    "LiteLLM is retired.",
+    "They are machine secrets, planned for OpenBao.",
+    "A leak costs money but does not open a box."]},
+  "gws": {"t": "Customer gateway secrets", "l": "Tier 3", "d": "Customer gateway secrets are the tunnel token, chat bot token and bucket key of one customer.", "x": [
+    "Each customer has one gateway on its own Linode.",
+    "A leak reaches that customer only.",
+    "Today they are age files per host. OpenBao replaces them (planned)."]},
+  "biz": {"t": "Business app logins", "l": "Tier 3", "d": "Business app logins are the accounts for Stripe, Xero, HubSpot and ClickUp.", "x": [
+    "They live in Bitwarden Password Manager.",
+    "They never hold platform keys.",
+    "A leak reaches money or records, not machines."]},
+  "team": {"t": "Team users", "l": "Tier 3", "d": "Team users are staff in Google org unit Team who are not developers.", "x": [
+    "They use a Bitwarden passkey or code, never text messages.",
+    "They cannot make Google Cloud projects.",
+    "They never reach a YubiKey-gated system.",
+    SRC.sws]},
+  "e.guards": {"t": "Guards", "l": "Link", "d": "Guards means the lower tier holds the keys that can rebuild the higher tier.", "x": ["A higher tier never holds a key for a lower tier.", "That rule stops a circular lockout."]},
+
+  /* ---------- chain ---------- */
+  "c.yk": {"t": "YubiKeys", "l": "Hardware", "d": "The YubiKeys are the hardware keys at the start of every admin sign-in.", "x": ["Three keys: keychain, safe and offsite.", "Each one works alone, so one loss does not lock us out.", "They sign in to Google identity@ and the Vultr identity account today.", "They will sign in to the staff Keycloak (planned).", SRC.s182]},
+  "c.dns": {"t": "Domain names (DNS)", "l": "Recovery · standing risk", "d": "DNS is the record that proves we own arcforge.au.", "x": [
+    "A locked-out Google Super admin can be recovered by adding a CNAME or TXT record, then a password reset and account questions.",
+    "If 2-Step Verification still blocks the sign-in, a Google support case uses the same DNS proof.",
+    "So whoever controls the arcforge.au records can try a recovery around the YubiKeys.",
+    "VentraIP (registrar) and Cloudflare (records, and any token that can edit DNS) control it, so both are Tier 0 in practice.",
+    "Their owner sign-ins are not recorded here.",
+    "Proposed: YubiKey on both owners, registrar lock, DNSSEC, and an alert on every record or name-server change.",
+    "Source: Google Workspace Admin Help, recovering administrator access (support.google.com/a/answer/33561)."]},
+  "c.google": {"t": "Google identity@", "l": "Account", "d": "Google identity@ is the Tier 0 Google account.", "x": ["Only Super admin and Cloud organisation admin.", "Advanced Protection, YubiKey passkeys only.", "Owner of the Vultr identity account.", SRC.sws]},
+  "c.gcloud": {"t": "Google Cloud organisation", "l": "Account", "d": "The Google Cloud organisation is arcforge.au's project layer.", "x": ["identity@ is the only Organization Administrator.", "samuel@ is Owner on the two projects only.", "No billing account exists yet.", SRC.sws]},
+  "c.vultr": {"t": "Vultr identity account", "l": "Account", "d": "The Vultr identity account is the separate Vultr account for the security boxes.", "x": ["Owner identity@ with the same 3 YubiKeys as second factor.", "Open: does Vultr ask for the YubiKey after a password reset?", "Owner API access off.", "Service user platform-tofu, forge server only.", SRC.s182]},
+  "c.forge": {"t": "Forge server", "l": "Machine", "d": "The forge server applies every merged infrastructure change.", "x": ["It holds the Vultr service user key and the Linode write key.", "It reaches the staff Keycloak only in the build window, then not at all (approved, pull request 204).", "It still holds the Linode write key, so a compromised forge server can damage Linode boxes.", "It is the only place that writes to providers.", SRC.stg]},
+  "c.kc": {"t": "Staff Keycloak", "l": "Machine · planned", "d": "The staff Keycloak proves who a staff member is with a YubiKey.", "x": ["It runs in the Vultr identity account.", "It signs staff into Linode and later OpenBao.", "It holds no secret zero.", SRC.s182]},
+  "c.linode": {"t": "Linode console", "l": "Account", "d": "The Linode console controls every default box.", "x": ["Today it signs in with Google.", "Planned: SAML from the staff Keycloak, YubiKey only.", "Emergency users stay for break-glass. They are not made yet."]},
+  "c.bao": {"t": "OpenBao", "l": "Machine · planned", "d": "OpenBao hands machine secrets to boxes through the forge server.", "x": ["People sign in through the staff Keycloak.", "Unseal and recovery use the YubiKeys only.", SRC.s193]},
+  "c.boxes": {"t": "Boxes", "l": "Machines", "d": "Boxes are the one-job machines on Linode and Vultr.", "x": ["Each box has its own tailnet tag.", "Each box gets its secrets at deploy time.", "No box calls OpenBao itself."]},
+  "e.c1": {"t": "Passkey", "l": "Link", "d": "A YubiKey passkey signs identity@ in to Google.", "x": ["No password fallback.", "No trusted devices."]},
+  "e.c3": {"t": "Owns", "l": "Link", "d": "identity@ owns the Vultr identity account.", "x": ["Account recovery goes to identity@ mail."]},
+  "e.c4": {"t": "Org admin", "l": "Link", "d": "identity@ is the only Google Cloud organisation admin.", "x": ["Whole-domain project grants were removed."]},
+  "e.c5": {"t": "Hosts (key deleted after build)", "l": "Link · approved", "d": "The Vultr identity account hosts the staff Keycloak box.", "x": ["The platform-tofu key builds the box from the forge server.", "That key could snapshot or reinstall the disk, so Samuel deletes it after the build (approved, pull request 204).", "A new key is made with identity@ and a YubiKey only when needed.", SRC.s182]},
+  "e.c6": {"t": "Builds", "l": "Link", "d": "The forge server builds the staff Keycloak box.", "x": ["The box is not built yet."]},
+  "e.c7": {"t": "SAML sign-in", "l": "Link", "d": "The staff Keycloak signs staff in to the Linode console.", "x": ["Planned.", "Each Linode write needs Samuel's go."]},
+  "e.c8": {"t": "Staff sign-in", "l": "Link", "d": "The staff Keycloak signs people in to OpenBao.", "x": ["Planned.", "Sign-in only: unseal never depends on it."]},
+  "e.c10": {"t": "Domain proof (standing risk)", "l": "Link · risk", "d": "A DNS record proves the domain to Google for Super admin recovery.", "x": ["Meant for the case where all YubiKeys are lost.", "It also works for an attacker who controls the DNS records, subject to Google's checks.", "Proposed: harden VentraIP and Cloudflare as Tier 0 and alert on DNS changes.", "Source: Google Workspace Admin Help, recovering administrator access (support.google.com/a/answer/33561)."]},
+  "e.c11": {"t": "Deploy-time fetch", "l": "Link", "d": "The forge server fetches a box's secrets from OpenBao and places them.", "x": ["Proposal.", "The box never calls OpenBao."]},
+  "e.c12": {"t": "Build window only, then none", "l": "Link · approved", "d": "The forge server reaches the staff Keycloak only while the box is built.", "x": [
+    "Samuel approved removing every standing path on 26 October 2026. The code is in platform pull request 204.",
+    "The forge server's SSH key expires 2 hours after the host plan and is then shredded.",
+    "The bootstrap admin client is deleted after the first realm apply.",
+    "Samuel deletes the Vultr API key and the Tailscale client for this host after the build.",
+    "Later realm changes use a 15-minute token from a YubiKey device sign-in. Break glass is the Vultr console only.",
+    "Before the fix, a compromised forge server could have added its own passkey user and signed in to Linode as staff.",
+    SRC.s182]},
+  "r.lost": {"t": "A sign-in is lost", "l": "Recovery", "d": "A lost sign-in is a root of trust that no longer works.", "x": ["Each branch names the way back.", "No branch goes through a higher tier."]},
+  "r.key": {"t": "One YubiKey lost", "l": "Recovery", "d": "One YubiKey is lost or broken.", "x": ["Sign in with a spare key.", "Remove the lost key from Google, Vultr and SOPS.", "Buy and enrol a new third key."]},
+  "r.all": {"t": "All YubiKeys lost", "l": "Recovery", "d": "All three YubiKeys are lost at the same time.", "x": ["Google: recover by DNS proof.", "OpenBao: no way back. Rebuild it and its secrets from scratch. Accepted risk.", "Vultr: recover through identity@ mail, then add new keys."]},
+  "r.kc": {"t": "Staff Keycloak down", "l": "Recovery", "d": "The staff Keycloak box fails or its admin is lost.", "x": ["Break glass: run the bootstrap admin command from the Vultr console (identity@ and a YubiKey), never from the forge server (approved).", "Or restore from Vultr backups.", "Linode: use the emergency users (planned)."]},
+  "r.bao": {"t": "OpenBao sealed or lost", "l": "Recovery", "d": "OpenBao is sealed or its box is lost.", "x": ["Unseal with the recovery kit and a YubiKey.", "Restore from the R2 snapshot.", "Running boxes keep their placed secrets."]},
+  "r.forge": {"t": "Forge server lost", "l": "Recovery", "d": "The forge server is lost or must be distrusted.", "x": ["Build a fresh forge server from code (planned).", "Re-mint every provider key from the Tier 0 owner accounts.", "Revoke the old keys at each issuer."]},
+
+  /* ---------- admins ---------- */
+  "a.google": {"t": "Google Workspace and Cloud", "l": "Vendor", "d": "Google runs mail, staff sign-in and the Cloud projects.", "x": ["Super admin: identity@ only.", "Operator admin (custom, 109 privileges): samuel@.", "Cloud organisation admin: identity@ only.", "Org units: Tier 0, Developers, Team.", SRC.sws]},
+  "a.vultr": {"t": "Vultr (two accounts)", "l": "Vendor", "d": "Vultr hosts high-performance work and the security boxes.", "x": ["Main account: work gateway, owner not recorded here.", "Identity account: owner identity@, 3 YubiKeys, API off.", "Service user platform-tofu: servers and firewall, forge server only.", "An unseen auto key named Default must be deleted when the new key is made.", SRC.s182]},
+  "a.linode": {"t": "Linode", "l": "Vendor", "d": "Linode hosts every default one-job box.", "x": ["Owner signs in with Google today.", "Planned: staff Keycloak SAML, YubiKey only.", "Planned: emergency users for break-glass.", "API token for OpenTofu sits on the forge server."]},
+  "a.cf": {"t": "Cloudflare", "l": "Vendor", "d": "Cloudflare runs domain names, Access gates, tunnels, R2 and Workers.", "x": ["Access team name: never rename.", "Most tokens were deleted on 25 October 2026.", "A master agent token mints scoped tokens.", "Owner sign-in: samuel@arcforge.au with 3 YubiKeys as security keys (Samuel, 26 October 2026).", "The Global API Key has the owner's full power and skips the YubiKeys.", "Done 26 October 2026: the Global API Key is deleted, and no copy is kept. Never store or use one.", "The master agent token is made in the dashboard with a YubiKey (Create additional tokens template), not with the Global API Key."]},
+  "a.gh": {"t": "GitHub", "l": "Vendor", "d": "GitHub holds every repository; a merge is the deploy.", "x": ["Samuel merges.", "Agents open pull requests.", "The owner has 3 YubiKeys (24 October 2026). The organisation inherits the personal sign-in.", "Done 26 October 2026: the code-app entry is deleted and no recovery codes are kept. GitHub Mobile and the Bitwarden passkey are off.", "The enterprise requires two-factor sign-in for every member, with secure methods only (no text messages).", "GitHub still lists the code app as a method, but no one holds a code for it.", "Later: enterprise single sign-on through the staff Keycloak with a YubiKey (infrastructure issue 262)."]},
+  "a.ts": {"t": "Tailscale", "l": "Vendor", "d": "Tailscale runs the private admin network on the paid Premium plan.", "x": ["Tailscale has no second factor of its own. It uses the Google sign-in.", "Admins sign in with Google samuel@arcforge.au.", "So the YubiKey rule on samuel@ is the YubiKey rule for Tailscale.", "samuel@ allows a security key only, since 26 October 2026.", "New users need admin approval. The admin console signs out after 1 hour.", "Owner sets device tags and https in the console.", "Plan client and apply client on the forge server.", "Tailnet lock is still off."]},
+  "a.gc": {"t": "Grafana Cloud", "l": "Vendor", "d": "Grafana Cloud is the one monitoring system.", "x": ["Stack arcforgelabs in Australia.", "Per-host tokens are planned as code.", "Admins sign in to grafana.com with Google samuel@arcforge.au.", "So the YubiKey rule on samuel@ is the YubiKey rule for Grafana Cloud.", "No stack single sign-on is turned on (26 October 2026)."]},
+  "a.bw": {"t": "Bitwarden", "l": "Vendor", "d": "Bitwarden holds people's passwords and the break-glass set.", "x": ["A YubiKey is required at every sign-in (recorded 26 October 2026).", "The paper recovery code was destroyed on 26 October 2026 under the no-bypass rule.", "Password Manager stays.", "Secrets Manager: retire after one move (proposal)."]},
+  "i.idat": {"t": "identity@ (Super admin)", "l": "Admin account", "d": "identity@ is the only Google Super admin.", "x": ["Tier 0.", "YubiKey passkeys only."]},
+  "i.sam": {"t": "samuel@ (Operator admin)", "l": "Admin account", "d": "samuel@ is the daily Google admin with a custom role.", "x": ["No Security, Chrome, Mobile or Gmail settings.", "Security key only. Every other method was removed on 26 October 2026, ahead of the 2 November rule."]},
+  "i.vowner": {"t": "identity@ (Vultr owner)", "l": "Admin account", "d": "identity@ owns the Vultr identity account.", "x": ["3 YubiKeys.", "API access off."]},
+  "i.vsvc": {"t": "platform-tofu (service user)", "l": "Service user", "d": "platform-tofu is the Vultr service user that OpenTofu uses.", "x": ["Manage servers, deploy servers, manage firewall.", "Forge server addresses only."]},
+  "i.vmain": {"t": "Main account owner", "l": "Admin account", "d": "The main Vultr account owner runs the work gateway account.", "x": ["The organisation is Arc Forge Labs, with one user: Samuel.", "YubiKeys are set on this sign-in (26 October 2026).", "The work gateway is not in code yet."]},
+  "i.lgoogle": {"t": "Owner (Google sign-in)", "l": "Admin account", "d": "The Linode owner signs in with Google today.", "x": ["Which Google user: not recorded here."]},
+  "i.lkc": {"t": "Staff Keycloak SAML", "l": "Admin account · planned", "d": "Staff will sign in to Linode through the staff Keycloak.", "x": ["YubiKey passkey only.", "platform issue 182."]},
+  "i.lemerg": {"t": "Emergency users", "l": "Admin account · planned", "d": "Emergency users are Linode users kept for break-glass.", "x": ["Not made yet.", "Their secrets go in the break-glass set."]},
+  "i.cfo": {"t": "Owner", "l": "Admin account", "d": "The Cloudflare account owner.", "x": ["Samuel confirmed on 26 October 2026 that all 3 YubiKeys are security keys on this sign-in.", "The sign-in email is samuel@arcforge.au, not identity@.", "So the samuel@ mailbox must also need a YubiKey.", "Done 26 October 2026: YubiKeys only. The code app and all backup codes are removed.", "Rule: no code on paper or in Bitwarden can skip the YubiKeys.", "One YubiKey is offsite (26 October 2026).", "Email two-factor must stay off.", "If all 3 YubiKeys are lost, Cloudflare support may not restore the account. Accepted risk.", "Recorded in platform issue 203."]},
+  "i.cfm": {"t": "Master agent token", "l": "Service token · Tier 0 in practice", "d": "The master agent token mints scoped Cloudflare tokens.", "x": ["Stored in Bitwarden.", "Used only to mint, not to run.", "It can mint a token that edits arcforge.au DNS, and DNS can recover Google identity@, so it is Tier 0 in practice."]},
+  "i.gho": {"t": "Organisation owner", "l": "Admin account", "d": "The GitHub organisation owner.", "x": ["3 YubiKeys enrolled.", "YubiKeys only in practice since 26 October 2026."]},
+  "i.tso": {"t": "Owner", "l": "Admin account", "d": "The Tailscale tailnet owner.", "x": ["Signs in with Google samuel@arcforge.au.", "identity@ stays off Tailscale: Tier 0 is for Google recovery only.", "Sets device tags and https in the console."]},
+  "i.tsc": {"t": "Plan and apply clients", "l": "Service client", "d": "Two Tailscale clients on the forge server: plan reads, apply writes.", "x": ["The old tf.sh client was revoked."]},
+  "i.gca": {"t": "Stack admin", "l": "Admin account", "d": "The Grafana Cloud stack admin.", "x": ["Signs in with Google samuel@arcforge.au."]},
+  "i.bwo": {"t": "Organisation owner", "l": "Admin account", "d": "The Bitwarden organisation owner.", "x": ["Holds the break-glass set.", "Signs in with a YubiKey every session."]},
+
+  /* ---------- holds ---------- */
+  "h.k1": {"t": "Keychain key", "l": "YubiKey", "d": "The keychain key is the YubiKey carried every day.", "x": ["It is used for daily Tier 0 sign-ins.", "It is the first key to lose, so it is never the only key."]},
+  "h.k2": {"t": "Safe key", "l": "YubiKey", "d": "The safe key is the YubiKey kept in the safe.", "x": ["It is the first spare."]},
+  "h.k3": {"t": "Offsite key", "l": "YubiKey", "d": "The offsite key is the YubiKey kept at another place.", "x": ["It survives a fire or theft at home.", "It is used only to recover."]},
+  "h1": {"t": "Google identity@ sign-in", "l": "Hold point · live", "d": "Every identity@ sign-in needs a YubiKey passkey.", "x": ["Live since 26 October 2026.", "Covers Super admin and Cloud organisation admin work."]},
+  "h2": {"t": "Vultr identity account sign-in", "l": "Hold point · live", "d": "Every sign-in to the Vultr identity account needs a YubiKey.", "x": ["Live since 26 October 2026.", "API access is off, so no key can skip it."]},
+  "h3": {"t": "Decrypt a SOPS file", "l": "Hold point · live", "d": "A person decrypts a platform secret file with a YubiKey.", "x": ["The forge server decrypts without a touch for applies.", "A workstation needs the key."]},
+  "h4": {"t": "Staff sign-in (Keycloak)", "l": "Hold point · planned", "d": "Staff sign in to Linode and OpenBao with a YubiKey passkey through the staff Keycloak.", "x": ["Passkey with attestation.", "Keycloak needs the Yubico attestation certificates in its trust store."]},
+  "h5": {"t": "Open the OpenBao recovery kit", "l": "Hold point · planned", "d": "Opening the recovery kit needs a YubiKey.", "x": ["Used only to recover or unseal by hand.", SRC.s193]},
+  "h6": {"t": "Control group approval", "l": "Hold point · proposal", "d": "A control group is an OpenBao rule that holds a request until a person approves it.", "x": ["OpenBao 2.7 adds control groups.", "Proposed on admin paths and elevated agent leases.", SRC.s193]},
+  "h7": {"t": "Support SSH certificate", "l": "Hold point · proposal", "d": "A short SSH certificate is signed for one support ticket after a YubiKey touch.", "x": ["Proposed for the support jump host.", "Each session is recorded."]},
+  "h8": {"t": "Customer own seal", "l": "Hold point · proposal", "d": "An Enterprise customer can seal its own OpenBao namespace with its own key.", "x": ["OpenBao 2.6 adds per-namespace seals.", "Proposed for Enterprise customers only."]},
+  "h9": {"t": "Developers sign-in", "l": "Hold point · from 2 November", "d": "Developers sign in to Google with a security key or passkey only.", "x": ["Enforced from 2 November 2026.", "No trusted devices, no codes."]},
+  "e.h": {"t": "Touch", "l": "Link", "d": "A touch is a person pressing the YubiKey to approve one step.", "x": ["Any of the 3 keys works."]},
+  "tl.now": {"t": "Live now", "l": "Status", "d": "Hold points live on 26 October 2026.", "x": ["Google identity@ sign-in.", "Vultr identity account sign-in.", "SOPS file decrypt."]},
+  "tl.dev": {"t": "From 2 November", "l": "Status", "d": "Google org unit Developers enforces security keys.", "x": ["Date: 2 November 2026."]},
+  "tl.kc": {"t": "Planned with staff Keycloak", "l": "Status", "d": "One hold point goes live when the staff Keycloak goes live.", "x": ["Staff sign-in to Linode and OpenBao.", "The date is not set: state buckets, keys and the box build come first."]},
+  "tl.bao": {"t": "Planned or proposed with OpenBao", "l": "Status", "d": "Four hold points come with OpenBao and its plan.", "x": ["Recovery kit (planned).", "Control group approval, support SSH certificate and customer own seal (proposal, not approved).", "The date is not set: the plan waits for approval."]}
+};
+
+
+/* extra parts for the hand-drawn figures */
+Object.assign(window.EX, {
+  "a.vmain": {"t": "Vultr main account", "l": "Vendor account", "d": "The main Vultr account holds the work gateway and other high-performance work.", "x": [
+    "It is separate from the Vultr identity account. Neither account can reach the other.",
+    "Vultr is approved for GPU and high-performance work only. Linode stays the default host.",
+    "The owner is Samuel, signing in with YubiKeys (26 October 2026).",
+    "The work gateway is not in code yet.",
+    "Open work: machine identities with only the scope each job needs, made as code from the forge server."]},
+  "a.reg": {"t": "VentraIP (domain registrar)", "l": "Vendor", "d": "VentraIP is the registrar that holds the arcforge.au domain names.", "x": [
+    "Cloudflare serves the records. VentraIP holds the registration.",
+    "Whoever controls the registrar can move the domain.",
+    "The domain is Google's last recovery path for identity@, so the registrar is Tier 0.",
+    "VentraIP offers only a code app as the second factor. It has no YubiKey option.",
+    "The account email is now identity@, which a YubiKey guards (26 October 2026).",
+    "The backup email code is removed as a sign-in option (26 October 2026).",
+    "VentraIP cannot lock .au names. A registry lock needs a different registrar, which is a supplier change.",
+    "The security answer is now a random passphrase kept only in Bitwarden (26 October 2026).",
+    "The support PIN must also be random, because support uses it to prove the owner.",
+    "Tracked in platform issue 203."]},
+  "e.c2": {"t": "Second factor", "l": "Link", "d": "A YubiKey is the second factor on the Vultr identity account.", "x": ["All 3 keys are enrolled.", "Tested on 26 October 2026.", "Owner API access is off, so no key can skip it."]},
+  "e.c13": {"t": "Deploys", "l": "Link", "d": "The forge server builds and changes every box from a merged pull request.", "x": ["OpenTofu runs on the self-hosted runner there.", "It holds the Linode and Vultr write keys.", "Live today."]},
+  "e.c14": {"t": "Opens", "l": "Link", "d": "Any of the 3 YubiKeys opens the OpenBao recovery kit.", "x": ["Planned with OpenBao.", "The kit is encrypted with SOPS to the keys only."]},
+  "e.c15": {"t": "Organisation admin", "l": "Link", "d": "identity@ is the only Google Cloud organisation admin.", "x": ["Whole-domain project grants were removed on 26 October 2026.", "samuel@ is Owner on two projects only."]}
+});
+
+(function () {
+  var L = window.VL_LOGOS || {};
+  L.googlecloud = L.googlecloud || L.workspace;
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  var uid = 0;
+
+  /* a round logo plate: one logo, or up to four in a grid; q = unknown badge */
+  function plate(x, y, r, logos, cls, q) {
+    var h = '<circle class="vs-pl ' + (cls || '') + '" cx="' + x + '" cy="' + y + '" r="' + r + '"/>';
+    logos = logos || [];
+    if (logos[0] === 'paper') h += '<path class="vs-paper" d="M ' + (x - r * 0.4) + ' ' + (y - r * 0.55) + ' h ' + (r * 0.8) + ' v ' + (r * 1.1) + ' h -' + (r * 0.8) + ' z M ' + (x - r * 0.24) + ' ' + (y - r * 0.2) + ' h ' + (r * 0.48) + ' M ' + (x - r * 0.24) + ' ' + (y + r * 0.05) + ' h ' + (r * 0.48) + ' M ' + (x - r * 0.24) + ' ' + (y + r * 0.3) + ' h ' + (r * 0.3) + '"/>';
+    else if (logos.length === 1) { var s = r * 1.25; h += '<image href="' + L[logos[0]] + '" x="' + (x - s / 2) + '" y="' + (y - s / 2) + '" width="' + s + '" height="' + s + '"/>'; }
+    else if (logos.length > 1) {
+      var g = r * 0.62, o = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
+      if (logos.length === 2) o = [[-1, 0], [1, 0]];
+      if (logos.length === 3) o = [[-1, -1], [1, -1], [0, 1]];
+      logos.slice(0, 4).forEach(function (id, i) { h += '<image href="' + L[id] + '" x="' + (x + o[i][0] * g * 0.55 - g / 2) + '" y="' + (y + o[i][1] * g * 0.55 - g / 2) + '" width="' + g + '" height="' + g + '"/>'; });
+    } else h += '<text class="vs-q" x="' + x + '" y="' + (y + 9) + '" text-anchor="middle">?</text>';
+    if (q) h += '<circle class="vs-badge" cx="' + (x + r * 0.74) + '" cy="' + (y - r * 0.74) + '" r="10"/><text class="vs-badge-t" x="' + (x + r * 0.74) + '" y="' + (y - r * 0.74 + 4) + '" text-anchor="middle">?</text>';
+    return h;
+  }
+  /* a clickable round node with its title and sub below */
+  function rnode(n, r) {
+    r = r || 26;
+    var w = Math.max(110, n.t.length * 7.4), top = n.y - r - 4, hgt = r * 2 + 40;
+    return '<g class="vs-n" data-ex="' + n.ex + '"><rect class="vs-hit ex-hot" x="' + (n.x - w / 2) + '" y="' + top + '" width="' + w + '" height="' + hgt + '" rx="8"/>' +
+      (n.pulse ? '<circle class="vs-pulse" cx="' + n.x + '" cy="' + n.y + '" r="' + r + '"/>' : '') +
+      plate(n.x, n.y, r, n.logos, n.cls, n.q) +
+      '<text class="vs-t" x="' + n.x + '" y="' + (n.y + r + 17) + '" text-anchor="middle">' + esc(n.t) + '</text>' +
+      (n.s ? '<text class="vs-s" x="' + n.x + '" y="' + (n.y + r + 31) + '" text-anchor="middle">' + esc(n.s) + '</text>' : '') + '</g>';
+  }
+  /* a clickable card node: logo plate on the left, title and sub on the right */
+  function cnode(n, w, h) {
+    return '<g class="vs-n" data-ex="' + n.ex + '"><rect class="vs-card ex-hot ' + (n.cls || '') + '" x="' + n.x + '" y="' + n.y + '" width="' + w + '" height="' + h + '" rx="10"/>' +
+      plate(n.x + 30, n.y + h / 2, 20, n.logos, n.cls, n.q) +
+      '<text class="vs-t" x="' + (n.x + 60) + '" y="' + (n.y + h / 2 - 3) + '">' + esc(n.t) + '</text>' +
+      '<text class="vs-s" x="' + (n.x + 60) + '" y="' + (n.y + h / 2 + 13) + '">' + esc(n.s || '') + '</text></g>';
+  }
+  /* a path; live paths get moving dashes and a travelling dot */
+  function link(d, kind) {
+    var id = 'vsp' + (++uid);
+    var h = '<path id="' + id + '" class="vs-ln vs-' + kind + (kind === 'live' ? ' vs-flow' : '') + '" d="' + d + '"/>';
+    if (kind === 'live') h += '<circle class="vs-dot" r="4"><animateMotion dur="' + (2.2 + (uid % 5) * 0.35) + 's" repeatCount="indefinite"><mpath href="#' + id + '"/></animateMotion></circle>';
+    return h;
+  }
+  function pill(x, y, t, ex) {
+    var w = t.length * 6.3 + 14;
+    return '<g class="vs-n" data-ex="' + ex + '"><rect class="vs-pill ex-hot" x="' + (x - w / 2) + '" y="' + (y - 10) + '" width="' + w + '" height="20" rx="10"/><text class="vs-pill-t" x="' + x + '" y="' + (y + 3.5) + '" text-anchor="middle">' + esc(t) + '</text></g>';
+  }
+  /* wide drawings scroll inside their frame on a phone: start them at the middle */
+  function centre(b) { requestAnimationFrame(function () { b.scrollLeft = (b.scrollWidth - b.clientWidth) / 2; }); }
+  function svg(w, h, label, body) { return '<svg class="vs-svg" viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="' + esc(label) + '">' + body + '</svg>'; }
+  function legend(items) { return '<div class="vs-legend">' + items.map(function (i) { return '<span><i class="' + i[0] + '"></i>' + esc(i[1]) + '</span>'; }).join('') + '</div>'; }
+  function chip(c) {
+    return '<button type="button" class="vs-chip ' + (c.cls || '') + '" data-ex="' + c.ex + '">' + (c.logo ? '<span class="vs-plate"><img alt="" src="' + L[c.logo] + '"></span>' : '') + '<span>' + esc(c.t) + (c.s ? '<small>' + esc(c.s) + '</small>' : '') + '</span></button>';
+  }
+
+  /* ---------- 01 vault rings ---------- */
+  function rings(b) {
+    var C = 540, R = [200, 330, 440, 530];
+    var bands = [
+      {ex: 't1', label: 'TIER 1 · PLATFORM CONTROL', r: 265, items: [
+        {t: 'Forge server', s: 'provider write keys', logos: ['opentofu'], ex: 'forge', id: 'forge', a: 65},
+        {t: 'Staff Keycloak', s: 'Vultr · planned', logos: ['keycloak'], cls: 'vs-dash', ex: 'staffkc', id: 'kc', a: -35},
+        {t: 'OpenBao', s: 'Linode · planned', logos: ['openbao'], cls: 'vs-dash', ex: 'bao', id: 'bao', a: 160},
+        {t: 'SOPS files', s: 'state keys in git', logos: ['sops'], ex: 'sops', id: 'sops', a: 115},
+        {t: 'Tailnet admin', s: 'Tailscale Premium', logos: ['tailscale'], ex: 'tailnet', id: 'ts', a: 15},
+        {t: 'Bitwarden passwords', s: 'people · break-glass', logos: ['bitwarden'], ex: 'bwpm', id: 'bwpm', a: 205},
+        {t: 'Bitwarden secrets', s: 'to retire · proposal', logos: ['bitwarden'], cls: 'vs-dash', ex: 'bwsm', id: 'bwsm', a: 250}]},
+      {ex: 't2', label: 'TIER 2 · SHARED SERVICES', r: 383, items: [
+        {t: 'Customer Keycloak', s: 'Linode · planned', logos: ['keycloak'], cls: 'vs-dash', ex: 'custkc', id: 'ckc', a: 35},
+        {t: 'Wazuh', s: 'Vultr · planned', logos: ['wazuh'], cls: 'vs-dash', ex: 'wazuhs', id: 'wz', a: -15},
+        {t: 'Grafana Cloud tokens', s: 'one per host', logos: ['grafana'], ex: 'grafs', id: 'gc', a: 75},
+        {t: 'Cloudflare edge tokens', s: 'tunnels · Access · R2', logos: ['cloudflare'], ex: 'cfs', id: 'cf', a: 115},
+        {t: 'Model provider keys', s: 'via ClawRouter', logos: ['xai', 'anthropic', 'openai', 'gemini'], ex: 'models', id: 'models', a: 160}]},
+      {ex: 't3', label: 'TIER 3 · CUSTOMERS AND BUSINESS', r: 486, items: [
+        {t: 'Customer gateways', s: 'one per customer', logos: ['openclaw'], ex: 'gws', id: 'gws', a: 60},
+        {t: 'Business app logins', s: 'Stripe · Xero · HubSpot', logos: ['stripe', 'xero', 'hubspot', 'clickup'], ex: 'biz', id: 'biz', a: 200},
+        {t: 'Team users', s: 'Bitwarden passkey', logos: ['workspace'], ex: 'team', id: 'team', a: 232}]}
+    ];
+    var P = {};
+    var core = [
+      {t: 'YubiKeys', s: '3 keys · no paper key', logos: ['yubico'], cls: 'vs-key', ex: 'yk', id: 'yk', x: C, y: C - 6, r: 36, pulse: true},
+      {t: 'Google identity@', s: 'Super admin', logos: ['workspace'], cls: 'vs-key', ex: 'idat', id: 'google', x: C - 112, y: C - 92},
+      {t: 'Vultr identity', s: 'owner identity@', logos: ['vultr'], cls: 'vs-key', ex: 'vultrid', id: 'vultr', x: C + 112, y: C - 92},
+      {t: 'OpenBao recovery kit', s: 'planned', logos: ['openbao'], cls: 'vs-dash', ex: 'baorec', id: 'kit', x: C - 104, y: C + 82},
+      {t: 'Other owners', s: 'sign-in not recorded', logos: ['linode', 'cloudflare', 'github', 'ventraip'], cls: 'vs-unk', q: true, ex: 'owners', id: 'own', x: C + 104, y: C + 82}
+    ];
+    core.forEach(function (n) { P[n.id] = n; });
+    bands.forEach(function (bd, bi) {
+      bd.items.forEach(function (n) {
+        var a = n.a * Math.PI / 180;
+        n.x = Math.round(C + bd.r * Math.cos(a)); n.y = Math.round(C + bd.r * Math.sin(a) - 12); P[n.id] = n;
+      });
+    });
+    var G = [['yk', 'google', 'live'], ['yk', 'vultr', 'live'], ['yk', 'kit', 'plan'], ['yk', 'sops', 'live'], ['google', 'vultr', 'live'],
+      ['vultr', 'kc', 'plan'], ['vultr', 'wz', 'plan'], ['sops', 'forge', 'live'], ['forge', 'ckc', 'plan'], ['forge', 'gws', 'live'], ['forge', 'cf', 'live'], ['forge', 'gc', 'live'],
+      ['kit', 'bao', 'plan'], ['bao', 'models', 'plan'], ['google', 'team', 'live'], ['own', 'ts', 'unk'], ['bwpm', 'biz', 'live']];
+    var body = '<circle class="vs-ring" cx="' + C + '" cy="' + C + '" r="' + R[3] + '"/>' +
+      '<circle class="vs-ring vs-ring2" cx="' + C + '" cy="' + C + '" r="' + R[2] + '"/>' +
+      '<circle class="vs-ring" cx="' + C + '" cy="' + C + '" r="' + R[1] + '"/>' +
+      '<circle class="vs-ring vs-ring0" cx="' + C + '" cy="' + C + '" r="' + R[0] + '"/>';
+    /* ring names follow each ring's top arc */
+    [[R[0] - 16, 'TIER 0 · SECURITY ROOTS', 't0', ' vs-rl0'], [R[1] - 16, bands[0].label, 't1', ''], [R[2] - 16, bands[1].label, 't2', ''], [R[3] - 16, bands[2].label, 't3', '']].forEach(function (rl, i) {
+      var id = 'vsarc' + i, r = rl[0];
+      body += '<path id="' + id + '" d="M ' + (C - r) + ' ' + C + ' A ' + r + ' ' + r + ' 0 0 1 ' + (C + r) + ' ' + C + '" fill="none"/>' +
+        '<g class="vs-n" data-ex="' + rl[2] + '"><rect class="vs-hit ex-hot" x="' + (C - 110) + '" y="' + (C - r - 12) + '" width="220" height="22"/><text class="vs-rl' + rl[3] + '"><textPath href="#' + id + '" startOffset="50%" text-anchor="middle">' + rl[1] + '</textPath></text></g>';
+    });
+    G.forEach(function (g) {
+      var a = P[g[0]], c = P[g[1]], mx = (a.x + c.x) / 2, my = (a.y + c.y) / 2;
+      var qx = mx + (C - mx) * 0.18, qy = my + (C - my) * 0.18;
+      body += link('M ' + a.x + ' ' + a.y + ' Q ' + qx + ' ' + qy + ' ' + c.x + ' ' + c.y, g[2]);
+    });
+    core.forEach(function (n) { body += rnode(n, n.r || 28); });
+    bands.forEach(function (bd) { bd.items.forEach(function (n) { body += rnode(n, 26); }); });
+    b.innerHTML = svg(1080, 1080, 'Secrets by tier: rings of trust with vendor logos', body) +
+      legend([['l', 'Live: guards the next ring (moving)'], ['p', 'Planned or proposal'], ['u', 'Not recorded'], ['k', 'Standing risk: fix proposed']]);
+    centre(b);
+  }
+
+  /* ---------- 02 key path ---------- */
+  function keypath(b) {
+    var W = 212, H = 60, X = [24, 344, 664, 984], Y = function (r) { return 56 + r * 120; };
+    var N = {
+      dns: {c: 0, r: 0, t: 'Domain names', s: 'VentraIP · Cloudflare', logos: ['ventraip', 'cloudflare'], cls: 'vs-unk', q: true, ex: 'c.dns'},
+      yk: {c: 0, r: 1, t: 'YubiKeys', s: '3 keys · any one works', logos: ['yubico'], cls: 'vs-key', ex: 'c.yk'},
+      google: {c: 1, r: 0, t: 'Google identity@', s: 'Super admin', logos: ['workspace'], cls: 'vs-key', ex: 'c.google'},
+      vultr: {c: 1, r: 1, t: 'Vultr identity', s: '3 YubiKeys · API off', logos: ['vultr'], cls: 'vs-key', ex: 'c.vultr'},
+      kit: {c: 1, r: 3, t: 'Recovery kit', s: 'OpenBao · planned', logos: ['openbao'], cls: 'vs-dash', ex: 'baorec'},
+      gcloud: {c: 2, r: 0, t: 'Google Cloud', s: 'organisation', logos: ['googlecloud'], ex: 'c.gcloud'},
+      kc: {c: 2, r: 1, t: 'Staff Keycloak', s: 'Vultr · planned', logos: ['keycloak'], cls: 'vs-dash', ex: 'c.kc'},
+      forge: {c: 2, r: 2, t: 'Forge server', s: 'applies every merge', logos: ['opentofu'], ex: 'c.forge'},
+      linode: {c: 3, r: 1, t: 'Linode console', s: 'Google today', logos: ['linode'], ex: 'c.linode'},
+      boxes: {c: 3, r: 2, t: 'Boxes', s: 'Linode and Vultr', logos: ['linode', 'vultr'], ex: 'c.boxes'},
+      bao: {c: 3, r: 3, t: 'OpenBao', s: 'Linode · planned', logos: ['openbao'], cls: 'vs-dash', ex: 'c.bao'}
+    };
+    Object.keys(N).forEach(function (k) { N[k].x = X[N[k].c]; N[k].y = Y(N[k].r); });
+    function R(n) { return [n.x + W, n.y + H / 2]; } function Lp(n) { return [n.x, n.y + H / 2]; }
+    function T(n) { return [n.x + W / 2, n.y]; } function Bm(n) { return [n.x + W / 2, n.y + H]; }
+    function C2(p, q) { var dx = (q[0] - p[0]) / 2; return [p, [p[0] + dx, p[1]], [q[0] - dx, q[1]], q]; }
+    function L2(p, q) { return [p, p, q, q]; }
+    function at(c, t) { var u = 1 - t; return [0, 1].map(function (k) { return u * u * u * c[0][k] + 3 * u * u * t * c[1][k] + 3 * u * t * t * c[2][k] + t * t * t * c[3][k]; }); }
+    function dstr(c) { return 'M ' + c[0][0] + ' ' + c[0][1] + ' C ' + c[1][0] + ' ' + c[1][1] + ' ' + c[2][0] + ' ' + c[2][1] + ' ' + c[3][0] + ' ' + c[3][1]; }
+    var E = [
+      [C2(R(N.yk), Lp(N.google)), 'live', 'passkey', 'e.c1', 0.5, -6],
+      [C2(R(N.yk), Lp(N.vultr)), 'live', 'second factor', 'e.c2', 0.5, 0],
+      [C2(R(N.dns), Lp(N.google)), 'risk', 'domain proof', 'e.c10', 0.5, 0],
+      [L2(Bm(N.google), T(N.vultr)), 'live', 'owns', 'e.c3', 0.5, 0],
+      [C2(R(N.google), Lp(N.gcloud)), 'live', 'org admin', 'e.c15', 0.5, 0],
+      [C2(R(N.vultr), Lp(N.kc)), 'plan', 'hosts', 'e.c5', 0.5, 0],
+      [L2(T(N.forge), Bm(N.kc)), 'plan', 'build window only', 'e.c12', 0.5, 0],
+      [C2(R(N.kc), Lp(N.linode)), 'plan', 'SAML sign-in', 'e.c7', 0.5, 0],
+      [C2(R(N.kc), Lp(N.bao)), 'plan', 'staff sign-in', 'e.c8', 0.62, 0],
+      [C2(R(N.yk), Lp(N.kit)), 'plan', 'opens', 'e.c14', 0.42, 0],
+      [C2(R(N.forge), Lp(N.boxes)), 'live', 'deploys', 'e.c13', 0.5, 0],
+      [L2(T(N.bao), Bm(N.boxes)), 'plan', 'deploy-time fetch', 'e.c11', 0.5, 0]
+    ];
+    var body = '', pills = '';
+    ['HARDWARE AND DOMAIN', 'TIER 0 ACCOUNTS', 'TIER 1 SYSTEMS', 'WHAT THEY UNLOCK'].forEach(function (h, i) { body += '<text class="vs-hdr' + (i === 1 ? ' vs-red' : '') + '" x="' + (X[i] + W / 2) + '" y="30" text-anchor="middle">' + h + '</text>'; });
+    E.forEach(function (e) {
+      body += link(dstr(e[0]), e[1]);
+      var m = at(e[0], e[4]);
+      pills += pill(m[0], m[1] + e[5], e[2], e[3]);
+    });
+    Object.keys(N).forEach(function (k) { body += cnode(N[k], W, H); });
+    b.innerHTML = svg(1220, 560, 'Trust chain from YubiKeys to admin consoles', body + pills) +
+      legend([['l', 'Live (moving)'], ['p', 'Planned'], ['u', 'Not recorded'], ['k', 'Standing risk: fix proposed']]);
+  }
+
+  /* ---------- 02b if lost ---------- */
+  function iflost(b) {
+    var rows = [
+      {ev: {t: 'One YubiKey lost', logo: 'yubico', ex: 'r.key'}, ways: [[{t: 'Spare YubiKey', s: 'safe or offsite', logo: 'yubico', ex: 'h.k2'}, {t: 'Remove lost key', s: 'Google · Vultr · SOPS', logo: 'workspace', ex: 'r.key'}]]},
+      {ev: {t: 'All YubiKeys lost', logo: 'yubico', ex: 'r.all'}, ways: [[{t: 'DNS proof to Google', s: 'VentraIP · Cloudflare', logo: 'cloudflare', ex: 'c.dns'}], [{t: 'Others: accepted loss', s: 'no paper key, no codes', logo: 'yubico', ex: 'r.all', cls: 'vs-bad'}]]},
+      {ev: {t: 'Staff Keycloak down', logo: 'keycloak', ex: 'r.kc'}, ways: [[{t: 'Admin command', s: 'Vultr console only', logo: 'vultr', ex: 'r.kc', cls: 'vs-dash'}], [{t: 'Vultr backup', s: 'identity account', logo: 'vultr', ex: 'vultrid'}]]},
+      {ev: {t: 'OpenBao sealed or lost', logo: 'openbao', ex: 'r.bao'}, ways: [[{t: 'Recovery kit', s: 'YubiKey only', logo: 'openbao', ex: 'baorec', cls: 'vs-dash'}], [{t: 'R2 snapshot', s: 'Cloudflare R2', logo: 'cloudflare', ex: 'bao'}]]},
+      {ev: {t: 'Forge server lost', logo: 'opentofu', ex: 'r.forge'}, ways: [[{t: 'Fresh forge server', s: 'from code · planned', logo: 'opentofu', ex: 'r.forge', cls: 'vs-dash'}, {t: 'Re-mint keys', s: 'from Tier 0 owners', logo: 'linode', ex: 'owners'}]]}
+    ];
+    b.innerHTML = '<div class="vs-loss">' + rows.map(function (r) {
+      return '<div class="vs-lrow">' + chip({t: r.ev.t, s: 'lost', logo: r.ev.logo, ex: r.ev.ex, cls: 'vs-bad'}) + '<span class="vs-arrow" aria-hidden="true">→</span><div class="vs-steps">' +
+        r.ways.map(function (w) { return w.map(chip).join('<span class="vs-arrow" aria-hidden="true">›</span>'); }).join('<span class="vs-or">or</span>') + '</div></div>';
+    }).join('') + '</div>';
+  }
+
+  /* ---------- 03 YubiKey coverage spokes ---------- */
+  var VENDORS = [
+    {t: 'Google', s: 'identity@ · YubiKey', logo: 'workspace', ex: 'a.google', st: 'live', acc: [['identity@', 'Super admin', 'i.idat', 'vs-bad'], ['samuel@', 'Operator admin', 'i.sam']]},
+    {t: 'Vultr identity', s: 'identity@ · YubiKey', logo: 'vultr', ex: 'vultrid', st: 'live', acc: [['identity@', 'owner', 'i.vowner', 'vs-bad'], ['platform-tofu', 'service user', 'i.vsvc']]},
+    {t: 'Linode', s: 'Keycloak · planned', logo: 'linode', ex: 'a.linode', st: 'plan', acc: [['Owner', 'Google sign-in today', 'i.lgoogle'], ['Staff Keycloak', 'planned', 'i.lkc', 'vs-dash'], ['Emergency users', 'planned', 'i.lemerg', 'vs-dash']]},
+    {t: 'Cloudflare', s: 'owner · YubiKey', logo: 'cloudflare', ex: 'a.cf', st: 'live', acc: [['Owner', 'samuel@ · YubiKeys only', 'i.cfo'], ['Master agent token', 'mints tokens', 'i.cfm']]},
+    {t: 'GitHub', s: 'owner · YubiKey', logo: 'github', ex: 'a.gh', st: 'live', acc: [['Organisation owner', '3 YubiKeys', 'i.gho']]},
+    {t: 'VentraIP', s: 'code app · identity@', logo: 'ventraip', ex: 'a.reg', st: 'part', badge: 'CODE APP ONLY', acc: [['Owner', 'code app, no YubiKey option', 'a.reg'], ['Account email', 'identity@ · YubiKey', 'a.reg']]},
+    {t: 'Vultr main', s: 'owner · YubiKey', logo: 'vultr', ex: 'a.vmain', st: 'live', acc: [['Owner', 'Samuel · YubiKeys', 'i.vmain'], ['Machine identities', 'planned', 'a.vmain', 'vs-dash']]},
+    {t: 'Tailscale', s: 'Google samuel@ · key only', logo: 'tailscale', ex: 'a.ts', st: 'part', badge: 'VIA GOOGLE KEY', acc: [['Owner', 'Google samuel@', 'i.tso'], ['Plan and apply', 'forge server', 'i.tsc']]},
+    {t: 'Grafana Cloud', s: 'Google samuel@ · key only', logo: 'grafana', ex: 'a.gc', st: 'part', badge: 'VIA GOOGLE KEY', acc: [['Stack admin', 'Google samuel@', 'i.gca']]},
+    {t: 'Bitwarden', s: 'owner · YubiKey', logo: 'bitwarden', ex: 'a.bw', st: 'live', acc: [['Organisation owner', 'YubiKey every sign-in', 'i.bwo']]}
+  ];
+  function spokes(b) {
+    var C = [520, 330], RX = 380, RY = 240, body = '', nodes = '';
+    body += '<text class="vs-hdr vs-red" x="' + C[0] + '" y="28" text-anchor="middle">6 OF 10 OWNER ACCOUNTS HAVE A YUBIKEY ON THE OWNER</text>';
+    VENDORS.forEach(function (v, i) {
+      var a = -Math.PI / 2 + (i + 0.5) * 2 * Math.PI / VENDORS.length, x = Math.round(C[0] + RX * Math.cos(a)), y = Math.round(C[1] + RY * Math.sin(a));
+      body += link('M ' + C[0] + ' ' + C[1] + ' L ' + x + ' ' + y, v.st === 'part' ? 'rec' : v.st);
+      nodes += rnode({t: v.t, s: v.s, logos: [v.logo], cls: v.st === 'live' ? 'vs-key' : v.st === 'plan' || v.st === 'part' ? 'vs-dash' : 'vs-unk', q: v.st === 'unk', ex: v.ex, x: x, y: y}, 26);
+    });
+    nodes += rnode({t: '3 YubiKeys', s: 'any one works', logos: ['yubico'], cls: 'vs-key', ex: 'c.yk', x: C[0], y: C[1], pulse: true}, 40);
+    b.innerHTML = svg(1040, 640, 'YubiKey coverage of vendor owner accounts', body + nodes) +
+      legend([['l', 'YubiKey on the owner (moving)'], ['p', 'Planned'], ['r', 'Partly covered: something can still skip the YubiKeys']]);
+    centre(b);
+  }
+  function cards(b) {
+    b.innerHTML = '<div class="vs-cards">' + VENDORS.map(function (v) {
+      var badge = v.st === 'live' ? '<span class="vs-yb vs-on">YUBIKEY ON OWNER</span>' : v.st === 'plan' ? '<span class="vs-yb">YUBIKEY PLANNED</span>' : v.st === 'part' ? '<span class="vs-yb">' + v.badge + '</span>' : '<span class="vs-yb vs-q">YUBIKEY ? NOT RECORDED</span>';
+      return '<div class="vs-vc' + (v.st === 'unk' ? ' vs-gap' : '') + '"><button type="button" class="vs-vh" data-ex="' + v.ex + '"><span class="vs-plate"><img alt="" src="' + L[v.logo] + '"></span>' + esc(v.t) + '</button>' + badge +
+        '<div class="vs-acc">' + v.acc.map(function (a) { return chip({t: a[0], s: a[1], ex: a[2], cls: a[3] === 'vs-bad' ? '' : (a[3] || '')}); }).join('') + '</div></div>';
+    }).join('') + '</div>';
+  }
+
+  /* ---------- 04 hold-point wiring ---------- */
+  function yubikey(x, y, label, ex, main) {
+    return '<g class="vs-n" data-ex="' + ex + '"><rect class="vs-hit ex-hot" x="' + (x - 6) + '" y="' + (y - 6) + '" width="164" height="52" rx="8"/>' +
+      '<rect class="vs-yk" x="' + x + '" y="' + y + '" width="128" height="40" rx="9"/><rect class="vs-yk" x="' + (x + 128) + '" y="' + (y + 12) + '" width="20" height="16" rx="3"/>' +
+      '<circle class="vs-yk-c" cx="' + (x + 24) + '" cy="' + (y + 20) + '" r="11"/>' + (main ? '<circle class="vs-pulse" cx="' + (x + 24) + '" cy="' + (y + 20) + '" r="11"/>' : '') +
+      '<text class="vs-yk-t" x="' + (x + 44) + '" y="' + (y + 24) + '">' + esc(label) + '</text></g>';
+  }
+  function gate(n, st) {
+    var w = 232, h = 64, lockc = st === 'live' ? ' vs-red' : '';
+    return '<g class="vs-n" data-ex="' + n.ex + '"><rect class="vs-card ex-hot ' + (st === 'live' ? 'vs-key' : st === 'dated' ? '' : 'vs-dash') + '" x="' + n.x + '" y="' + n.y + '" width="' + w + '" height="' + h + '" rx="10"/>' +
+      plate(n.x + 30, n.y + h / 2, 20, [n.logo], st === 'live' ? 'vs-key' : '') +
+      '<rect class="vs-lock-b' + lockc + '" x="' + (n.x + w - 22) + '" y="' + (n.y + 44) + '" width="12" height="10" rx="2"/><path class="vs-lock' + lockc + '" d="M ' + (n.x + w - 19.5) + ' ' + (n.y + 44) + ' v -3.5 a 3.5 3.5 0 0 1 7 0 v 3.5"/>' +
+      '<text class="vs-t" x="' + (n.x + 60) + '" y="' + (n.y + 29) + '">' + esc(n.t) + '</text><text class="vs-s" x="' + (n.x + 60) + '" y="' + (n.y + 45) + '">' + esc(n.s) + '</text></g>';
+  }
+  function holds(b) {
+    var cols = [
+      {h: 'LIVE NOW', ex: 'tl.now', st: 'live', g: [{t: 'Google identity@', s: 'every sign-in', logo: 'workspace', ex: 'h1'}, {t: 'Vultr identity', s: 'every sign-in', logo: 'vultr', ex: 'h2'}, {t: 'SOPS file decrypt', s: 'on a workstation', logo: 'sops', ex: 'h3'}]},
+      {h: 'FROM 2 NOVEMBER', ex: 'tl.dev', st: 'dated', g: [{t: 'Developers sign-in', s: 'Google · keys only', logo: 'workspace', ex: 'h9'}]},
+      {h: 'PLANNED', ex: 'tl.kc', st: 'plan', g: [{t: 'Staff sign-in', s: 'Keycloak · Linode', logo: 'keycloak', ex: 'h4'}, {t: 'OpenBao recovery kit', s: 'open by hand', logo: 'openbao', ex: 'h5'}]},
+      {h: 'PROPOSAL, NOT APPROVED', ex: 'tl.bao', st: 'prop', g: [{t: 'Control group', s: 'admin · elevated agents', logo: 'openbao', ex: 'h6'}, {t: 'Support SSH certificate', s: 'one per ticket', logo: 'openbao', ex: 'h7'}, {t: 'Customer own seal', s: 'Enterprise only', logo: 'openbao', ex: 'h8'}]}
+    ];
+    var X0 = 270, CW = 252, body = '', top = '';
+    var keys = [['KEYCHAIN', 'h.k1', true], ['SAFE', 'h.k2'], ['OFFSITE', 'h.k3']];
+    keys.forEach(function (k, i) { top += yubikey(24, 110 + i * 70, k[0], k[1], k[2]); });
+    var hub = [200, 200];
+    body += '<circle class="vs-dot" cx="' + hub[0] + '" cy="' + hub[1] + '" r="6"/>';
+    keys.forEach(function (k, i) { body += link('M 172 ' + (130 + i * 70) + ' C 190 ' + (130 + i * 70) + ' 186 ' + hub[1] + ' ' + hub[0] + ' ' + hub[1], 'live'); });
+    cols.forEach(function (c, ci) {
+      var x = X0 + ci * CW;
+      top += '<g class="vs-n" data-ex="' + c.ex + '"><rect class="vs-hit ex-hot" x="' + x + '" y="20" width="232" height="26"/><text class="vs-hdr' + (ci === 3 ? ' vs-red' : '') + '" x="' + (x + 116) + '" y="38" text-anchor="middle">' + c.h + '</text></g>';
+      if (ci === 3) top += '<rect x="' + (x - 4) + '" y="22" width="240" height="24" rx="4" class="vs-ln vs-frame"/>';
+      c.g.forEach(function (g, gi) {
+        g.x = x; g.y = 70 + gi * 96;
+        var kind = c.st === 'live' ? 'live' : 'plan', bx = x - 16;
+        /* trunk along the top gap, then down this column's bus into the gate */
+        body += link('M ' + hub[0] + ' ' + hub[1] + ' L ' + hub[0] + ' 58 L ' + bx + ' 58 L ' + bx + ' ' + (g.y + 32) + ' L ' + x + ' ' + (g.y + 32), kind);
+        top += gate(g, c.st);
+      });
+    });
+    b.innerHTML = svg(1270, 400, 'YubiKey hold points wired from the three keys', body + top) +
+      legend([['l', 'Live: a touch is needed today (moving)'], ['p', 'Dated, planned or proposal'], ['', 'Lock icon: the step stops for a touch']]);
+  }
+
+  ExCharts.views(document.getElementById('fig-tiers'), {label: 'Secrets by tier', views: [
+    {id: 'rings', label: 'Rings of trust', draw: rings},
+    {id: 'tree', label: 'What guards what', draw: function (b) { ExCharts.tree(b, {label: 'What guards what', cols: ['ROOT', 'GUARDS', 'GUARDS', 'GUARDS'], root:
+      {title: 'YubiKeys', sub: 'Tier 0 root', layer: 'key', ex: 'yk', children: [
+        {title: 'Google identity@', sub: 'Tier 0', ex: 'idat', children: [
+          {title: 'Vultr identity account', sub: 'Tier 0', layer: 'alt', ex: 'vultrid', children: [
+            {title: 'Staff Keycloak', sub: 'Tier 1 · planned', layer: 'off', ex: 'staffkc'},
+            {title: 'Wazuh', sub: 'Tier 2 · planned', layer: 'off', ex: 'wazuhs'}]},
+          {title: 'Team users', sub: 'Tier 3', ex: 'team'}]},
+        {title: 'SOPS files', sub: 'Tier 1', ex: 'sops', children: [
+          {title: 'Forge server', sub: 'Tier 1', ex: 'forge', children: [
+            {title: 'Customer Keycloak', sub: 'Tier 2 · planned', layer: 'off', ex: 'custkc'},
+            {title: 'Customer gateways', sub: 'Tier 3', ex: 'gws'}]}]},
+        {title: 'OpenBao recovery kit', sub: 'Tier 0 · planned', layer: 'off', ex: 'baorec', children: [
+          {title: 'OpenBao', sub: 'Tier 1 · planned', layer: 'off', ex: 'bao', children: [
+            {title: 'Model provider keys', sub: 'Tier 2', ex: 'models'}]}]}
+      ]}}); }}
+  ]});
+  ExCharts.views(document.getElementById('fig-chain'), {label: 'Trust and recovery chain', views: [
+    {id: 'chain', label: 'Key path', draw: keypath},
+    {id: 'recover', label: 'If lost', draw: iflost}
+  ]});
+  ExCharts.views(document.getElementById('fig-admins'), {label: 'Admin accounts per vendor', views: [
+    {id: 'spokes', label: 'YubiKey coverage', draw: spokes},
+    {id: 'cards', label: 'Accounts', draw: cards},
+    {id: 'table', label: 'Table', draw: function (b) { ExCharts.table(b, {cols: ['Vendor', 'Top admin', 'YubiKey', 'Machine key'], rows: [
+      {cells: ['Google', 'identity@', 'Yes', 'None'], ex: 'a.google'},
+      {cells: ['Vultr identity', 'identity@', 'Yes', 'platform-tofu'], ex: 'vultrid'},
+      {cells: ['Vultr main', 'Owner', 'Yes', 'None yet (planned)'], ex: 'a.vmain'},
+      {cells: ['Linode', 'Owner ?', 'Planned', 'Forge server'], ex: 'a.linode'},
+      {cells: ['Cloudflare', 'Owner', 'Yes', 'Master agent token'], ex: 'a.cf'},
+      {cells: ['GitHub', 'Owner', 'Yes', 'Runner'], ex: 'a.gh'},
+      {cells: ['VentraIP', 'Owner', 'Code app', 'None'], ex: 'a.reg'},
+      {cells: ['Tailscale', 'Owner (Google samuel@)', 'Through Google samuel@ (key only)', 'Plan and apply'], ex: 'a.ts'},
+      {cells: ['Grafana Cloud', 'Admin (Google samuel@)', 'Through Google samuel@ (key only)', 'Per-host tokens'], ex: 'a.gc'},
+      {cells: ['Bitwarden', 'Owner', 'Yes', 'To retire'], ex: 'a.bw'}
+    ]}); }}
+  ]});
+  ExCharts.views(document.getElementById('fig-holds'), {label: 'YubiKey hold points', views: [
+    {id: 'wire', label: 'Hold points', draw: holds},
+    {id: 'count', label: 'By status', draw: function (b) { ExCharts.bars(b, {label: 'Hold points by status', unit: '', rows: [
+      {label: 'Live now', value: 3, layer: 'key', ex: 'tl.now'},
+      {label: 'From 2 November', value: 1, ex: 'tl.dev'},
+      {label: 'Planned with staff Keycloak', value: 1, ex: 'tl.kc'},
+      {label: 'Planned or proposed with OpenBao', value: 4, ex: 'tl.bao'}
+    ]}); }}
+  ]});
+})();
+</script>
+<script src="kit/explainer.js"></script>
+</body>
+</html>
