@@ -89,7 +89,7 @@ class Vm:
                 "-device", "tpm-tis,tpmdev=tpm0",
                 "-drive", f"file={work}/disk.qcow2,if=virtio,format=qcow2",
                 "-netdev", f"user,id=n0,hostfwd=tcp:127.0.0.1:{SSH_PORT}-:22", "-device", "virtio-net-pci,netdev=n0",
-                "-display", "none", "-serial", "stdio", "-monitor", "none", "-no-reboot", *extra]
+                "-display", "none", "-serial", "stdio", "-monitor", "none", *extra]
         self.serial = open(work / f"serial-{name}.log", "w", encoding="utf-8", errors="replace")
         self.child = pexpect.spawn("qemu-system-x86_64", args, encoding="utf-8", codec_errors="replace", timeout=None)
         self.child.logfile_read = self.serial
@@ -197,8 +197,10 @@ def install(work, iso, cidata):
     vm = Vm(work, vars_install, name="install", extra=[
         "-kernel", str(work / "vmlinuz"), "-initrd", str(work / "initrd"),
         "-append", "boot=casper autoinstall console=tty0 console=ttyS0,115200 ---",
-        "-drive", f"file={iso},media=cdrom,readonly=on", "-drive", f"file={cidata},media=cdrom,readonly=on"])
-    vm.wait_off(timeout=5400)  # shutdown: reboot ends qemu (-no-reboot)
+        "-drive", f"file={iso},media=cdrom,readonly=on", "-drive", f"file={cidata},media=cdrom,readonly=on",
+        "-no-reboot"])
+    vm.wait_off(timeout=5400)  # shutdown: reboot ends qemu (-no-reboot). Later boots may reboot: the
+    # first one does, after shim's fallback adds the boot entry with the new Secure Boot keys.
     text = (work / "serial-install.log").read_text(errors="replace")
     check("install finished", "finish: subiquity/Install" in text or "reboot" in text.lower(), "qemu stopped at the installer's reboot")
 
