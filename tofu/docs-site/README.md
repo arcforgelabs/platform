@@ -91,9 +91,9 @@ First apply, by Deploy record, from the gateway:
    it. The Worker has no workers.dev address, so the site is first seen at
    `docs.arcforge.au`, below.
 
-Then the address, after infrastructure#442 deletes the old Help Centre's
-`docs.arcforge.au` A record: a pull request sets `serve_hostname = true`.
-Its plan adds one `cloudflare_workers_custom_domain`.
+Then the address. infrastructure#442 deleted the old Help Centre's
+`docs.arcforge.au` A record, and a pull request (platform#157) set
+`serve_hostname = true`. Its plan added one `cloudflare_workers_custom_domain`.
 
 ## Way back
 
