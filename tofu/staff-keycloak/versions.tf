@@ -49,14 +49,16 @@ terraform {
   }
 }
 
-# KEYCLOAK_CLIENT_ID and KEYCLOAK_CLIENT_SECRET come from
-# platform-tofu (apply/staff-keycloak.env). The client is Keycloak's bootstrap
-# admin service account `platform-tofu` in the master realm, made at first
-# boot; scripts/staff-keycloak/fetch-admin-client.sh copies its secret from the
-# host to the gateway over SSH. It signs in with client credentials, so the
-# WebAuthn-only browser flows do not apply to it. Only the gateway holds it:
-# the gateway's Linode token can already reset root on every Linode, so this
-# adds no new power to the gateway.
+# The provider signs in from platform-tofu's env (apply/staff-keycloak.env):
+# - First apply only: KEYCLOAK_CLIENT_ID and KEYCLOAK_CLIENT_SECRET, the
+#   bootstrap admin service account `platform-tofu`, made at first boot and
+#   copied over SSH by scripts/staff-keycloak/fetch-admin-client.sh. Client
+#   credentials, so the WebAuthn-only browser flows do not apply to it.
+#   scripts/staff-keycloak/lock-down.sh deletes it after that apply.
+# - Every later apply: KEYCLOAK_ACCESS_TOKEN, a 15-minute token that a master
+#   admin makes with a YubiKey sign-in (scripts/staff-keycloak/admin-token.py).
+# So between applies prod-forge-gateway holds nothing that opens this
+# Keycloak (Samuel, 26 Oct 2026).
 provider "keycloak" {
   url       = "https://${var.fqdn}:8443"
   realm     = "master"

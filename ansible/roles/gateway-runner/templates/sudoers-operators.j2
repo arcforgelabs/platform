@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+# Gateway operators (platform#150): stack work through platform-tofu and the
+# key mint scripts, and nothing else, as root. platform-tofu checks each
+# form and its arguments itself.
+{% for op in platform_operators %}
+Defaults:{{ op.name }} env_reset, !requiretty
+{% endfor %}
+{% for op in platform_operators %}
+{{ op.name }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-tofu plan tofu/*, /usr/local/sbin/platform-tofu apply tofu/*, /usr/local/sbin/platform-tofu new-state-key tofu/*, /usr/local/sbin/platform-tofu new-state-key --allow-missing-paper tofu/*{% for s in platform_mint_scripts %}, /usr/local/sbin/{{ s.dest }} *{% endfor %}
+
+{% endfor %}
