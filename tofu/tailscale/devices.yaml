@@ -39,7 +39,9 @@ devices:
       tpm: firmware TPM 2.0 (AMD fTPM)
       disks: [Samsung 990 PRO 2 TB (root), 3x Seagate FireCuda 530 4 TB, Samsung 860 QVO 2 TB SATA]
       notes: Dual boot with xforge-windows. Hosts the libvirt VMs win11-gpu and the CI runners.
-    allowed_listeners: [tcp/22]
+    # Read 26 Oct 2026: also tcp/8765 (a leftover web server), 53, 67 and 111
+    # (libvirt on the LAN side) and udp/5353. Each needs a reason or goes.
+    allowed_listeners: [tcp/22, udp/41641]
     # Autoinstall (scripts/workstation/make-autoinstall): the root disk, and
     # whether to add the NVIDIA driver.
     install:
@@ -81,7 +83,7 @@ devices:
     install:
       disk: {size: largest}
       drivers: false
-    allowed_listeners: []
+    allowed_listeners: [udp/41641]
     dotfiles:
       # Internal display goes black after resume on i915 (infrastructure
       # docs/install/workstation-02-framework.md). Keep until Mutter fixes it.

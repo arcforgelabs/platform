@@ -196,6 +196,9 @@ def wide_listeners():
         addr = addr.strip("[]").split("%")[0]
         if addr.startswith(("127.", "::1", "100.", "fd7a:115c:a1e0:")) or addr == "::ffff:127.0.0.1":
             continue
+        # Not a service: a UDP client's own port (ephemeral range) or a DHCP client.
+        if cols[0] == "udp" and port.isdigit() and (int(port) >= 32768 or int(port) in (68, 546)):
+            continue
         found.add(f"{cols[0]}/{port}")
     return sorted(found)
 
@@ -242,7 +245,10 @@ def main():
     unlock, passphrase_slots = luks_slots(root_dev)
     password_auth, root_login = sshd()
     ts = tailscale()
-    dot = read(os.path.join(args.home, ".config/arc-forge/dotfiles.version"))
+    dot_path = os.path.join(args.home, ".config/arc-forge/dotfiles.version")
+    dot = read(dot_path)
+    if dot is None and os.access(args.home, os.R_OK | os.X_OK) and not os.path.exists(dot_path):
+        dot = "0"  # readable home, no managed dotfiles: version 0
 
     facts = {
         "schema": "arc-forge-workstation-audit/v1",
