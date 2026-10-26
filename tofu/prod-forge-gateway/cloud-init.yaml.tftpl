@@ -17,10 +17,12 @@ write_files:
     permissions: "0644"
     owner: root:root
     content: |
-      # Key only, over the tailnet. The Linode Cloud Firewall drops all
-      # inbound traffic, and nftables drops port 22 on every interface but
-      # tailscale0. Root keeps the old gateway's deploy key only until the
+      # Key only, over the tailnet, on port 2222 like every other box
+      # (workstation ssh configs use it). The Linode Cloud Firewall drops all
+      # inbound traffic, and nftables drops port 2222 on every interface
+      # but tailscale0. Root keeps the old gateway's deploy key only until the
       # swap is done; the gateway-runner role then sets the operators.
+      Port 2222
       PasswordAuthentication no
       KbdInteractiveAuthentication no
       PermitRootLogin prohibit-password
@@ -29,7 +31,7 @@ write_files:
     owner: root:root
     content: |
       #!/usr/sbin/nft -f
-      # Inbound: loopback, replies, and on tailscale0 only SSH. The Linode
+      # Inbound: loopback, replies, and on tailscale0 only SSH (2222). The Linode
       # Cloud Firewall already drops all internet traffic; this is the
       # second wall.
       flush ruleset
@@ -39,7 +41,7 @@ write_files:
           iif lo accept
           ct state established,related accept
           ct state invalid drop
-          iifname "tailscale0" tcp dport 22 accept
+          iifname "tailscale0" tcp dport 2222 accept
           iifname "tailscale0" icmp type echo-request accept
           udp dport 41641 accept comment "Tailscale direct connections"
         }

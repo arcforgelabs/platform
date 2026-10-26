@@ -24,8 +24,8 @@ old prod-forge-gateway ──platform-tofu apply──> Linode + firewall + join
 `cloud-init.yaml.tftpl`, nothing else:
 
 1. nftables: accept only loopback, replies, Tailscale's UDP port, and on
-   `tailscale0` only tcp 22.
-2. sshd: key only. Root accepts only the old gateway's deploy key
+   `tailscale0` only tcp 2222.
+2. sshd: key only, port 2222 (as on the old host and the customer boxes). Root accepts only the old gateway's deploy key
    (`TF_VAR_gateway_ssh_public_key`), for the Ansible run.
 3. Tailscale, after the apt key fingerprint check, as `tag:gateway`. **No
    `--ssh`**: one SSH door, OpenSSH on the tailnet (security#11, #194).
