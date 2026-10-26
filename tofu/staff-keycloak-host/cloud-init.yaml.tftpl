@@ -142,6 +142,8 @@ write_files:
         --https-certificates-reload-period=1h \
         --truststore-paths=/opt/keycloak/conf/truststore \
         --health-enabled=true --metrics-enabled=true \
+        --features=user-event-metrics --event-metrics-user-enabled=true \
+        --event-metrics-user-tags=realm,clientId --http-metrics-slos=250 \
         --spi-events-listener-jboss-logging-success-level=info \
         --spi-events-listener-jboss-logging-error-level=warn
       [Service]
