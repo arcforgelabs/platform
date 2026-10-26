@@ -7,27 +7,18 @@ mock_provider "cloudflare" {
   mock_data "cloudflare_zone" {
     defaults = { zone_id = "zone0000000000000000000000000000" }
   }
-  mock_data "cloudflare_account_api_token_permission_groups_list" {
-    defaults = { result = [{ id = "pg-r2-write", name = "Workers R2 Storage Bucket Item Write", category = "R2", is_selectable = true, scopes = ["com.cloudflare.edge.r2.bucket"] }] }
-  }
-  mock_resource "cloudflare_account_token" {
-    defaults = { id = "token-id-for-test", value = "token-value-for-test" }
-  }
 }
 
 mock_provider "github" {}
 
 variables {
-  state_passphrase = "test-passphrase-that-is-long-enough-000"
+  state_passphrase         = "test-passphrase-that-is-long-enough-000"
+  upload_access_key_id     = "0123456789abcdef0123456789abcdef"
+  upload_secret_access_key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 }
 
-run "bucket_worker_and_upload_key" {
+run "worker_and_upload_key" {
   command = plan
-
-  assert {
-    condition     = cloudflare_r2_bucket.site.name == "arcforge-docs" && cloudflare_r2_bucket.site.location == "oc"
-    error_message = "The site bucket is arcforge-docs, in Oceania."
-  }
 
   assert {
     condition     = cloudflare_workers_script.router.bindings[0].type == "r2_bucket" && cloudflare_workers_script.router.bindings[0].name == "DOCS_BUCKET" && cloudflare_workers_script.router.bindings[0].bucket_name == "arcforge-docs"
@@ -40,13 +31,8 @@ run "bucket_worker_and_upload_key" {
   }
 
   assert {
-    condition     = keys(jsondecode(cloudflare_account_token.upload.policies[0].resources)) == ["com.cloudflare.edge.r2.bucket.fdc03af65091401927c0557d895df743_default_arcforge-docs"]
-    error_message = "The upload key covers the site bucket only."
-  }
-
-  assert {
-    condition     = length(cloudflare_account_token.upload.policies) == 1 && cloudflare_account_token.upload.policies[0].permission_groups[0].id == "pg-r2-write"
-    error_message = "The upload key has one policy: R2 object write."
+    condition     = github_actions_secret.r2_access_key_id.value == "0123456789abcdef0123456789abcdef"
+    error_message = "The upload key id comes from the stack's input, not a token made here."
   }
 
   assert {

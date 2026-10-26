@@ -3,47 +3,29 @@
 # GitHub Actions builds the site and uploads it to an R2 bucket, and a small
 # Worker serves the bucket. No host of ours serves it (platform#152).
 
-resource "cloudflare_r2_bucket" "site" {
-  account_id    = var.account_id
-  name          = "arcforge-docs"
-  location      = "oc"
-  storage_class = "Standard"
-  # No prevent_destroy: the bucket holds only build output, and the next push
-  # to arcforgelabs/docs uploads it all again.
+# The bucket, arcforge-docs, is made by tofu/bootstrap: making a bucket needs
+# an account-wide R2 right that no key of this stack may hold (README,
+# Credentials).
+locals {
+  bucket = "arcforge-docs"
 }
 
-data "cloudflare_account_api_token_permission_groups_list" "r2_write" {
-  account_id = var.account_id
-  name       = "Workers R2 Storage Bucket Item Write"
-}
-
-# The upload key for the docs repo's workflow: objects in this bucket only.
-# It has no IP condition, unlike the tokens mint-token makes, because GitHub's
-# hosted runners have no fixed address. Its S3 key pair is the token id and the
-# SHA-256 of the token value (Cloudflare R2, Authentication).
-resource "cloudflare_account_token" "upload" {
-  account_id = var.account_id
-  name       = "arcforge-docs-upload"
-
-  policies = [{
-    effect            = "allow"
-    permission_groups = [{ id = one(data.cloudflare_account_api_token_permission_groups_list.r2_write.result).id }]
-    resources = jsonencode({
-      "com.cloudflare.edge.r2.bucket.${var.account_id}_default_${cloudflare_r2_bucket.site.name}" = "*"
-    })
-  }]
-}
+# The upload key for the docs repo's workflow (objects in this bucket only) is
+# not made here. Cloudflare never lets a token minted by another token hold
+# Account API Tokens Write, and every key on the gateway is minted from the
+# master. So mint-token makes it on the gateway (README, Credentials) and the
+# apply passes its S3 key pair in: the token id and the SHA-256 of its value.
 
 resource "github_actions_secret" "r2_access_key_id" {
   repository  = var.docs_repository
   secret_name = "DOCS_R2_ACCESS_KEY_ID"
-  value       = cloudflare_account_token.upload.id
+  value       = var.upload_access_key_id
 }
 
 resource "github_actions_secret" "r2_secret_access_key" {
   repository  = var.docs_repository
   secret_name = "DOCS_R2_SECRET_ACCESS_KEY"
-  value       = sha256(cloudflare_account_token.upload.value)
+  value       = var.upload_secret_access_key
 }
 
 # The S3 endpoint holds the account id; the docs repo is public, so it is a
@@ -65,7 +47,7 @@ resource "cloudflare_workers_script" "router" {
   bindings = [{
     type        = "r2_bucket"
     name        = "DOCS_BUCKET"
-    bucket_name = cloudflare_r2_bucket.site.name
+    bucket_name = local.bucket
   }]
 }
 

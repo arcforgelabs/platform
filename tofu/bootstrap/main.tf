@@ -50,6 +50,20 @@ resource "cloudflare_r2_bucket" "state" {
   }
 }
 
+# The docs site's build output (tofu/docs-site). It is made here, not in that
+# stack, because making a bucket needs Workers R2 Storage Write on the
+# account, and a key with that right can read and write every bucket here,
+# remove the deploy-log lock included. This stack's apply token is revoked
+# after each apply; docs-site's keys, which stay on the gateway, then need no
+# account R2 right. Build output only: no prevent_destroy, and any push to
+# arcforgelabs/docs fills it again.
+resource "cloudflare_r2_bucket" "docs_site" {
+  account_id    = var.account_id
+  name          = "arcforge-docs"
+  location      = "oc"
+  storage_class = "Standard"
+}
+
 # One record for each plan, apply, reconcile and bypass, keyed by commit.
 resource "cloudflare_r2_bucket" "deploy_log" {
   account_id    = var.account_id

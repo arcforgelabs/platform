@@ -1,6 +1,6 @@
 output "bucket" {
   description = "The bucket the docs workflow uploads to."
-  value       = cloudflare_r2_bucket.site.name
+  value       = local.bucket
 }
 
 output "worker" {

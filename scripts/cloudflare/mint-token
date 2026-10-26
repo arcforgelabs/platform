@@ -6,8 +6,8 @@ here (infrastructure SECURITY.md). This script does the part of `cf token`
 that the platform stacks need, with plain `curl`.
 
     <master token on stdin> | mint-token mint <name> --perm '<group>' ...
-        [--bucket <name>] [--zone <zone id>] [--ttl 1d] --allow-ip <cidr> ...
-        --env-file <path> [--fields cf,s3] [--set KEY=VALUE ...] [--dry-run]
+        [--bucket <name>] [--zone <zone id>] [--ttl 1d] (--allow-ip <cidr> ... | --any-ip)
+        --env-file <path> [--fields cf,s3] [--s3-names ID,SECRET] [--set KEY=VALUE ...] [--dry-run]
     <master token on stdin> | mint-token revoke <name> [--env-file <path>] [--dry-run]
     <master token on stdin> | mint-token list [--prefix <name prefix>]
 
@@ -19,7 +19,17 @@ A minted token's value is written only into --env-file (root:root 0600, in a
 root-only folder, never over an existing file) and never printed. With
 --fields s3 the file also gets the token's R2 S3 keys: AWS_ACCESS_KEY_ID is
 the token id and AWS_SECRET_ACCESS_KEY is the SHA-256 of its value
-(Cloudflare R2 tokens). Output is names, ids, expiry and policies only.
+(Cloudflare R2 tokens). --s3-names gives those two lines other names, for a
+key that a stack takes as input (TF_VAR_...). Output is names, ids, expiry and
+policies only.
+
+--any-ip leaves out the IP condition. It is allowed only for a token whose
+every permission is object access to named R2 buckets: a key for a CI job on
+GitHub's hosted runners, which have no fixed address (tofu/docs-site).
+
+Cloudflare never lets a token minted by another token hold Account API Tokens
+Write, so a stack cannot make tokens with a key from this script. Mint such a
+token here and pass it to the stack instead.
 
 A zone permission (DNS Write, for example) needs --zone, and applies to the
 named zones only: this script never grants a zone permission on every zone.
@@ -49,6 +59,7 @@ ZONE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 CURL = "/usr/bin/curl"
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,200}$")
 ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
+S3_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def die(message: str) -> "NoReturn":
@@ -119,7 +130,7 @@ def parse_ttl(ttl: str, now: datetime) -> str:
 
 def token_body(name: str, groups: list[dict], perms: list[str], buckets: list[str],
                allow_ips: list[str], expires_on: str | None, account: str = ACCOUNT_ID,
-               zones: list[str] = ()) -> dict:
+               zones: list[str] = (), any_ip: bool = False) -> dict:
     """The POST body for a new account-owned token. groups: the account's permission groups."""
     by_name = {g["name"]: g for g in groups}
     selected = []
@@ -154,9 +165,16 @@ def token_body(name: str, groups: list[dict], perms: list[str], buckets: list[st
         policies.append({"effect": "allow",
                          "resources": {f"{ZONE_SCOPE}.{z}": "*" for z in zones},
                          "permission_groups": [{"id": g["id"]} for g in zone_groups]})
-    if not allow_ips:
+    if any_ip:
+        if allow_ips:
+            die("--any-ip and --allow-ip do not go together")
+        if account_groups or zone_groups:
+            die("--any-ip is only for a token whose every permission is R2 bucket-item access")
+        body = {"name": name, "policies": policies}
+    elif not allow_ips:
         die("--allow-ip is required: every token works only from the gateway's egress")
-    body = {"name": name, "policies": policies, "condition": {"request_ip": {"in": allow_ips}}}
+    else:
+        body = {"name": name, "policies": policies, "condition": {"request_ip": {"in": allow_ips}}}
     if expires_on:
         body["expires_on"] = expires_on
     return body
@@ -167,20 +185,21 @@ def summary(body: dict, groups: list[dict]) -> dict:
     return {
         "name": body["name"],
         "expires_on": body.get("expires_on"),
-        "allow_ip": body["condition"]["request_ip"]["in"],
+        "allow_ip": body["condition"]["request_ip"]["in"] if "condition" in body else "any",
         "policies": [{"resources": sorted(p["resources"]),
                       "permission_groups": [names.get(g["id"], g["id"]) for g in p["permission_groups"]]}
                      for p in body["policies"]],
     }
 
 
-def env_lines(token_id: str, value: str, fields: list[str], extra: list[str]) -> str:
+def env_lines(token_id: str, value: str, fields: list[str], extra: list[str],
+              s3_names: tuple[str, str] = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")) -> str:
     lines = []
     if "cf" in fields:
         lines.append(f"CLOUDFLARE_API_TOKEN={value}")
     if "s3" in fields:
-        lines.append(f"AWS_ACCESS_KEY_ID={token_id}")
-        lines.append(f"AWS_SECRET_ACCESS_KEY={hashlib.sha256(value.encode()).hexdigest()}")
+        lines.append(f"{s3_names[0]}={token_id}")
+        lines.append(f"{s3_names[1]}={hashlib.sha256(value.encode()).hexdigest()}")
     lines += extra
     return "".join(f"{line}\n" for line in lines)
 
@@ -208,6 +227,9 @@ def cmd_mint(api: Api, a: argparse.Namespace, now: datetime) -> None:
     fields = [f for f in a.fields.split(",") if f]
     if not set(fields) <= {"cf", "s3"} or not fields:
         die("--fields takes cf, s3 or cf,s3")
+    s3_names = tuple(a.s3_names.split(","))
+    if len(s3_names) != 2 or not all(S3_NAME_RE.match(n) for n in s3_names):
+        die(f"--s3-names takes two names, ID,SECRET, not {a.s3_names!r}")
     for item in a.set:
         key = item.partition("=")[0]
         if not ENV_NAME_RE.match(key) or "=" not in item:
@@ -216,7 +238,7 @@ def cmd_mint(api: Api, a: argparse.Namespace, now: datetime) -> None:
     check_env_target(a.env_file, must_be_root=is_root)
     groups = api.request("GET", f"accounts/{api.account}/tokens/permission_groups")["result"]
     body = token_body(a.name, groups, a.perm, a.bucket, a.allow_ip,
-                      parse_ttl(a.ttl, now) if a.ttl else None, api.account, a.zone)
+                      parse_ttl(a.ttl, now) if a.ttl else None, api.account, a.zone, a.any_ip)
     existing = [t["id"] for t in api.tokens() if t.get("name") == a.name]
     if existing:
         die(f"a token named {a.name!r} exists ({', '.join(existing)}); revoke it first")
@@ -230,7 +252,7 @@ def cmd_mint(api: Api, a: argparse.Namespace, now: datetime) -> None:
     if not value:
         die(f"token {created.get('id')} was made but no value came back; revoke it")
     try:
-        write_env(a.env_file, env_lines(created["id"], value, fields, a.set), owner_root=is_root)
+        write_env(a.env_file, env_lines(created["id"], value, fields, a.set, s3_names), owner_root=is_root)
     except OSError as error:
         api.request("DELETE", f"accounts/{api.account}/tokens/{created['id']}")
         die(f"could not write {a.env_file} ({error.strerror}); the new token was deleted")
@@ -271,8 +293,10 @@ def parser() -> argparse.ArgumentParser:
     m.add_argument("--zone", action="append", default=[])
     m.add_argument("--ttl")
     m.add_argument("--allow-ip", action="append", default=[])
+    m.add_argument("--any-ip", action="store_true")
     m.add_argument("--env-file", required=True)
     m.add_argument("--fields", default="cf,s3")
+    m.add_argument("--s3-names", default="AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY")
     m.add_argument("--set", action="append", default=[])
     m.add_argument("--dry-run", action="store_true")
     r = sub.add_parser("revoke")

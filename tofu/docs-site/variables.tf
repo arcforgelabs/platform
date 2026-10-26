@@ -9,6 +9,27 @@ variable "state_passphrase" {
   }
 }
 
+variable "upload_access_key_id" {
+  type        = string
+  description = "S3 access key id of the arcforge-docs-upload token (its token id). platform-tofu sets it from the stack's env file; never type it."
+
+  validation {
+    condition     = can(regex("^[0-9a-f]{32}$", var.upload_access_key_id))
+    error_message = "The upload access key id is a 32-character token id."
+  }
+}
+
+variable "upload_secret_access_key" {
+  type        = string
+  sensitive   = true
+  description = "S3 secret access key of the arcforge-docs-upload token (the SHA-256 of its value). platform-tofu sets it from the stack's env file; never type it."
+
+  validation {
+    condition     = can(regex("^[0-9a-f]{64}$", var.upload_secret_access_key))
+    error_message = "The upload secret access key is a 64-character SHA-256."
+  }
+}
+
 variable "account_id" {
   type        = string
   description = "Cloudflare account (the same account as the state buckets)."
