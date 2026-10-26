@@ -23,7 +23,6 @@ writes them on the gateway; no person handles a value.
 |---|---|
 | `secrets/openbao/seal-key.sops.yaml` | `seal_key_id_unencrypted`, `seal_key_b64` |
 | `secrets/openbao/r2-writer.sops.yaml` | `r2_account_id`, `r2_access_key_id`, `r2_secret_access_key` |
-| `secrets/tofu/state-passphrase.sops.yaml` | `state_passphrase` |
 | `secrets/recovery/openbao-init-<UTC>.sops.json` | the init output; the YubiKeys, plus the paper key once made |
 
 The recipients are in [`.sops.yaml`](../../../.sops.yaml).

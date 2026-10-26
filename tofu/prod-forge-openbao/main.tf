@@ -47,7 +47,7 @@ resource "linode_instance" "openbao" {
       # the repo is trusted. Read from pkgs.tailscale.com on 2026-10-14.
       tailscale_apt_key_fpr  = "2596A99EAAB33821893C0A79458CA832957F5868" # gitleaks:allow (public key fingerprint)
       authkey                = tailscale_tailnet_key.join.key
-      gateway_ssh_public_key = trimspace(file(var.gateway_ssh_public_key_file))
+      gateway_ssh_public_key = var.gateway_ssh_public_key
     }))
   }
 
