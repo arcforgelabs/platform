@@ -36,15 +36,24 @@ session is 8 h: a removed person loses access at their next sign-in.
 
 ## Recovery
 
-No path skips the second factor. Samuel's rule (26 Oct 2026): paper
-recovery codes are allowed for self-hosted systems only, printed for the
-offsite place once that place is planned.
+No path skips the second factor. Samuel's rule (26 Oct 2026, platform#215
+phase 6): paper recovery keys come later for all software, printed once an
+offsite place exists. Adding them is step 6.2 and needs no reinstall and no
+new architecture.
 
-- **Arc Forge break-glass (master realm):** one human admin with a password,
-  a one-time code and Keycloak recovery codes on paper, kept offsite. Until
-  the offsite place is planned, no human admin exists: the realm is changed
-  only by `tofu/keycloak` through the service client, and a lost client is
+- **Today:** no human admin exists in the master realm. The realm is changed
+  only by `tofu/keycloak` through the service client. A lost client is
   re-made from the gateway with `kc.sh bootstrap-admin service` on the box.
+- **Step 6.2, Arc Forge break-glass (master realm):** one change in this
+  stack adds the `CONFIGURE_RECOVERY_AUTHN_CODES` required action in the
+  master realm and one human admin who must set a password, a one-time code
+  and recovery codes at first sign-in. That person signs in on the tailnet
+  admin console, prints the codes and takes them offsite. No secret passes
+  through OpenTofu state. Before 6.2, check that recovery codes are on in the
+  running Keycloak; if not, add `recovery-codes` to `KC_FEATURES` in the
+  Ansible role, which is a restart, not a reinstall.
+- **Backups:** dumps are encrypted to the gateway's age recipient, so the
+  paper copy of that key belongs to the gateway's own recovery step.
 - **Customer people:** a lost one-time code is reset by their organisation
   admin or by Arc Forge support, after an identity check. No customer gets
   recovery codes yet.
