@@ -39,6 +39,6 @@ variable "team_name" {
 
 variable "portal_hostname" {
   type        = string
-  description = "The customer portal address, for example my.arcforge.au. Empty until the portal is built: then no portal app is made."
+  description = "The customer portal address, for example console.arcforge.au. Empty until the portal is built: then no portal app is made."
   default     = ""
 }

@@ -24,6 +24,9 @@ person -> Zitadel: passkey, or password + second factor (forced)
 | `cloudflare_zero_trust_access_identity_provider.zitadel` | `Arc Forge sign-in`. `tofu/customers` finds it by name for `login: zitadel`. |
 | `zitadel_application_oidc.portal` | Only when `portal_hostname` is set. |
 
+The portal address is console.arcforge.au (Samuel, 26 Oct 2026). It is a
+new customer console, not the old Arc Forge Console destroyed on 25 Oct.
+
 Customer organisations, their grants and their first admin come from the
 customer files, in a later change to `tofu/customers`.
 

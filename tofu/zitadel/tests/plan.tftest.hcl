@@ -65,11 +65,11 @@ run "portal_app_when_it_has_an_address" {
   command = plan
 
   variables {
-    portal_hostname = "my.arcforge.au"
+    portal_hostname = "console.arcforge.au"
   }
 
   assert {
-    condition     = zitadel_application_oidc.portal[0].redirect_uris == tolist(["https://my.arcforge.au/auth/callback"]) && zitadel_default_login_policy.default.default_redirect_uri == "https://my.arcforge.au/"
+    condition     = zitadel_application_oidc.portal[0].redirect_uris == tolist(["https://console.arcforge.au/auth/callback"]) && zitadel_default_login_policy.default.default_redirect_uri == "https://console.arcforge.au/"
     error_message = "The portal app returns only to the portal's callback."
   }
 }
