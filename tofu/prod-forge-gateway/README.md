@@ -52,6 +52,10 @@ Each live step has a Deploy record. Agents run them; Samuel approves.
 | 7 | **Samuel's go** | Destroy the old host and its disk. Revoke every old key. This cannot be undone |
 | 8 | Agent | Rename: `label = "prod-forge-gateway"` (Linode updates the label in place), `tailscale set --hostname=prod-forge-gateway`, inventory and register entries |
 
+Progress (27 Oct 2026, #215): steps 1 to 5 are done (Deploy records #223,
+#225, #236, #247). Step 6 runs now: the runner on prod-forge-gateway-next is
+registered, and the old gateway's runner is stopped and disabled.
+
 Until step 7, both hosts are `tag:gateway`. Only one runner is registered at a
 time.
 

@@ -10,6 +10,9 @@ platform_runner_labels: [self-hosted, Linux, X64, platform-gateway]
 # Its own unprivileged account. uid 999 is taken twice on this host (the
 # container secret owner and github-runner-field, audit T18), so the uid is
 # fixed outside the system range that useradd allocates from.
+# false on a host that must not register yet: the role installs the runner
+# but keeps it stopped and disabled (one runner at a time, platform#150).
+platform_runner_start: true
 platform_runner_user: platform-runner
 platform_runner_uid: 1990
 platform_runner_home: /var/lib/platform-runner
@@ -137,3 +140,7 @@ platform_mint_scripts:
   # Puts tofu/vultr-identities' keys into their env files (platform#199).
   - src: scripts/vultr/place-keys
     dest: vultr-place-keys
+  # Puts one console-made key (Tailscale client, Linode token, Vultr owner
+  # key, GitHub App key) into its file, from stdin (#215 step 2.1).
+  - src: scripts/gateway/place-key
+    dest: place-key
