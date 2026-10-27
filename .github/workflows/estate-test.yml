@@ -21,6 +21,8 @@ on:
       - scripts/linode/**
       - scripts/gateway/**
       - scripts/wazuh/**
+      - scripts/yubikey-pin-window
+      - scripts/test-yubikey-pin-window
       - .github/workflows/estate-test.yml
 
 permissions:
@@ -97,3 +99,6 @@ jobs:
         run: |
           python3 scripts/gateway/test-place-key
           bash scripts/gateway/test-place-copied
+
+      - name: Test the YubiKey PIN window
+        run: bash scripts/test-yubikey-pin-window
