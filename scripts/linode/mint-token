@@ -9,7 +9,9 @@ console visit.
 
     <parent token on stdin> | linode-mint-token mint <label> --scope linodes:read_only ...
         --expiry 6m --env-file <path> [--name TF_VAR_linode_token] [--dry-run]
-    <parent token on stdin> | linode-mint-token revoke <label> [--env-file <path>] [--name ...] [--dry-run]
+    <parent token on stdin> | linode-mint-token mint <label> --account-write --expiry 12h
+        --token-file /etc/arcforge/secrets/platform/linode-sso.token [--dry-run]
+    <parent token on stdin> | linode-mint-token revoke <label> [--env-file <path> [--name ...] | --token-file <path>] [--dry-run]
     <parent token on stdin> | linode-mint-token list [--prefix <label prefix>]
 
 The parent token comes on stdin, one line. It is never in argv, never in a
@@ -31,8 +33,16 @@ has, and an expiry over 6 months. --expiry takes days (90d) or months (6m).
 Linode has no IP condition on tokens, so the short expiry and the label
 (`platform-<stack>-<plan|apply>-<date>`) are the guard rails.
 
+--account-write is the one exception, for staff Keycloak's Linode sign-in
+step (scripts/staff-keycloak/linode_sso.py, #215 step 3.3), which needs
+account:read_write. It mints a child with only that scope, an expiry of at
+most 1 day (--expiry 12h, 1d), a label that starts with
+`platform-linode-sso-`, and writes the bare value to --token-file (a new file,
+mode 0600; never over an existing file). Revoke it when the step is done.
+
 revoke deletes every token with that label and, with --env-file, removes the
-NAME line from the file (the other lines stay). Output is labels, ids,
+NAME line from the file (the other lines stay); with --token-file it deletes
+that file. Output is labels, ids,
 scopes and expiry only. --dry-run makes no change, but still reads the token
 list, so it still needs the parent.
 """
@@ -58,6 +68,8 @@ SCOPE_RE = re.compile(r"^([a-z_]+):(read_only|read_write)$")
 AREAS = {"account", "databases", "domains", "events", "firewall", "images", "ips", "linodes", "lke",
          "longview", "nodebalancers", "object_storage", "stackscripts", "volumes", "vpc"}
 MAX_MONTHS = 6
+SSO_LABEL_PREFIX = "platform-linode-sso-"
+SSO_MAX = timedelta(days=1)
 
 
 def die(message: str) -> "NoReturn":
@@ -123,14 +135,16 @@ def add_months(now: datetime, months: int) -> datetime:
     return now.replace(year=year, month=month, day=min(now.day, calendar.monthrange(year, month)[1]))
 
 
-def parse_expiry(expiry: str, now: datetime) -> str:
-    match = re.fullmatch(r"([1-9]\d{0,2})([dm])", expiry)
+def parse_expiry(expiry: str, now: datetime, short: bool = False) -> str:
+    match = re.fullmatch(r"([1-9]\d{0,2})([hdm])", expiry)
     if not match:
-        die(f"--expiry must look like 90d or 6m, not {expiry!r}")
-    amount = int(match.group(1))
-    limit = add_months(now, MAX_MONTHS)
-    end = now + timedelta(days=amount) if match.group(2) == "d" else add_months(now, amount)
-    if end > limit:
+        die(f"--expiry must look like 12h, 90d or 6m, not {expiry!r}")
+    amount, unit = int(match.group(1)), match.group(2)
+    end = {"h": lambda: now + timedelta(hours=amount), "d": lambda: now + timedelta(days=amount),
+           "m": lambda: add_months(now, amount)}[unit]()
+    if short and end > now + SSO_MAX:
+        die(f"--expiry {expiry} is over 1 day; an account-write token lives at most 1 day")
+    if end > add_months(now, MAX_MONTHS):
         die(f"--expiry {expiry} is over {MAX_MONTHS} months")
     return end.astimezone(timezone.utc).replace(microsecond=0, tzinfo=None).isoformat()
 
@@ -147,6 +161,17 @@ def check_scopes(scopes: list[str]) -> str:
             die(f"two scopes for {match.group(1)!r}")
         seen.append(scope)
     return " ".join(sorted(seen))
+
+
+def check_new_file(path: str, must_be_root: bool) -> None:
+    folder = os.path.dirname(os.path.abspath(path))
+    st = os.lstat(folder)
+    if not stat.S_ISDIR(st.st_mode) or stat.S_IMODE(st.st_mode) & 0o077:
+        die(f"{folder} must be a folder closed to group and others")
+    if must_be_root and st.st_uid != 0:
+        die(f"{folder} must be owned by root")
+    if os.path.lexists(path):
+        die(f"{path} exists; revoke the old token and delete it first")
 
 
 def check_env_target(path: str, name: str, must_be_root: bool) -> bool:
@@ -214,15 +239,35 @@ def cmd_mint(api: Api, a: argparse.Namespace, now: datetime) -> None:
         die(f"the label takes lower-case letters, digits and dashes, not {a.label!r}")
     if not ENV_NAME_RE.match(a.name):
         die(f"--name takes an env variable name, not {a.name!r}")
-    scopes = check_scopes(a.scope)
-    expiry = parse_expiry(a.expiry, now)
+    if bool(a.env_file) == bool(a.token_file):
+        die("give one of --env-file or --token-file")
     is_root = os.geteuid() == 0
-    append = check_env_target(a.env_file, a.name, must_be_root=is_root)
+    if a.account_write:
+        if a.scope:
+            die("--account-write takes no --scope: the token gets account:read_write only")
+        if not a.label.startswith(SSO_LABEL_PREFIX):
+            die(f"an account-write label starts with {SSO_LABEL_PREFIX}")
+        if not a.token_file:
+            die("--account-write writes to --token-file only")
+        scopes = "account:read_write"
+    else:
+        if not a.scope:
+            die("--scope is required")
+        if a.token_file:
+            die("--token-file is only for --account-write")
+        scopes = check_scopes(a.scope)
+    expiry = parse_expiry(a.expiry, now, short=a.account_write)
+    if a.token_file:
+        check_new_file(a.token_file, must_be_root=is_root)
+        append = False
+    else:
+        append = check_env_target(a.env_file, a.name, must_be_root=is_root)
     existing = [t["id"] for t in api.tokens() if t.get("label") == a.label]
     if existing:
         die(f"a token labelled {a.label!r} exists ({', '.join(map(str, existing))}); revoke it first")
-    plan = {"dry_run": a.dry_run, "label": a.label, "scopes": scopes, "expiry": expiry,
-            "env_file": a.env_file, "name": a.name, "env_file_exists": append}
+    plan = {"dry_run": a.dry_run, "label": a.label, "scopes": scopes, "expiry": expiry}
+    plan.update({"token_file": a.token_file} if a.token_file else
+                {"env_file": a.env_file, "name": a.name, "env_file_exists": append})
     if a.dry_run:
         print(json.dumps(plan, indent=2))
         return
@@ -231,15 +276,20 @@ def cmd_mint(api: Api, a: argparse.Namespace, now: datetime) -> None:
     if not value or not TOKEN_RE.match(value):
         die(f"token {created.get('id')} was made but no value came back; revoke it")
     try:
-        write_line(a.env_file, f"{a.name}={value}\n", append, owner_root=is_root)
+        if a.token_file:
+            write_line(a.token_file, f"{value}\n", False, owner_root=is_root)
+        else:
+            write_line(a.env_file, f"{a.name}={value}\n", append, owner_root=is_root)
     except OSError as error:
         api.request("DELETE", f"profile/tokens/{created['id']}")
-        die(f"could not write {a.env_file} ({error.strerror}); the new token was revoked")
+        die(f"could not write {a.token_file or a.env_file} ({error.strerror}); the new token was revoked")
     print(json.dumps({**plan, "id": created.get("id"), "scopes": created.get("scopes", scopes),
                       "expiry": created.get("expiry", expiry)}, indent=2))
 
 
 def cmd_revoke(api: Api, a: argparse.Namespace) -> None:
+    if a.env_file and a.token_file:
+        die("give --env-file or --token-file, not both")
     ids = [t["id"] for t in api.tokens() if t.get("label") == a.label]
     if not ids:
         die(f"no token labelled {a.label!r}")
@@ -248,6 +298,12 @@ def cmd_revoke(api: Api, a: argparse.Namespace) -> None:
         return
     for token_id in ids:
         api.request("DELETE", f"profile/tokens/{token_id}")
+    if a.token_file:
+        removed = os.path.lexists(a.token_file)
+        if removed:
+            os.unlink(a.token_file)
+        print(json.dumps({"label": a.label, "revoked": ids, "token_file_removed": removed}))
+        return
     removed = bool(a.env_file and os.path.lexists(a.env_file) and remove_line(a.env_file, a.name))
     print(json.dumps({"label": a.label, "revoked": ids, "env_line_removed": removed}))
 
@@ -264,14 +320,17 @@ def parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("mint")
     m.add_argument("label")
-    m.add_argument("--scope", action="append", required=True)
+    m.add_argument("--scope", action="append", default=[])
+    m.add_argument("--account-write", action="store_true")
     m.add_argument("--expiry", required=True)
-    m.add_argument("--env-file", required=True)
+    m.add_argument("--env-file")
+    m.add_argument("--token-file")
     m.add_argument("--name", default="TF_VAR_linode_token")
     m.add_argument("--dry-run", action="store_true")
     r = sub.add_parser("revoke")
     r.add_argument("label")
     r.add_argument("--env-file")
+    r.add_argument("--token-file")
     r.add_argument("--name", default="TF_VAR_linode_token")
     r.add_argument("--dry-run", action="store_true")
     ls = sub.add_parser("list")

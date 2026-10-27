@@ -207,6 +207,43 @@ class LinodeMintTokenTest(unittest.TestCase):
                           "--env-file", os.path.join(open_folder, "w.env")])
         self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
 
+    def test_account_write_token_file(self):
+        path = os.path.join(self.secrets, "linode-sso.token")
+        out = self.run_cli(["mint", "platform-linode-sso-20261027", "--account-write", "--expiry", "12h",
+                            "--token-file", path])
+        self.assert_no_secret_leak(out)
+        self.assertEqual(read(path), f"{CHILD}\n")
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+        body = json.loads(read(os.path.join(self.state, "post.json")))
+        self.assertEqual(body, {"label": "platform-linode-sso-20261027", "scopes": "account:read_write",
+                                "expiry": "2026-10-27T15:00:00"})
+        self.existing([{"id": 4242, "label": "platform-linode-sso-20261027"}])
+        done = json.loads(self.run_cli(["revoke", "platform-linode-sso-20261027", "--token-file", path]))
+        self.assertTrue(done["token_file_removed"])
+        self.assertFalse(os.path.exists(path))
+
+    def test_account_write_refusals(self):
+        path = os.path.join(self.secrets, "sso.token")
+        env = os.path.join(self.secrets, "e.env")
+        cases = [
+            ["mint", "platform-linode-sso-x", "--account-write", "--expiry", "2d", "--token-file", path],
+            ["mint", "platform-linode-sso-x", "--account-write", "--expiry", "25h", "--token-file", path],
+            ["mint", "other-label", "--account-write", "--expiry", "1d", "--token-file", path],
+            ["mint", "platform-linode-sso-x", "--account-write", "--expiry", "1d", "--env-file", env],
+            ["mint", "platform-linode-sso-x", "--account-write", "--scope", "linodes:read_only",
+             "--expiry", "1d", "--token-file", path],
+            ["mint", "x", "--scope", "linodes:read_only", "--expiry", "1d", "--token-file", path],
+            ["mint", "x", "--expiry", "1d", "--env-file", env],  # no scope
+            ["mint", "x", "--scope", "linodes:read_only", "--expiry", "1d"],  # no target
+        ]
+        for argv in cases:
+            with self.subTest(argv=argv), self.assertRaises(SystemExit):
+                self.run_cli(argv)
+        open(path, "w").close()
+        with self.assertRaises(SystemExit):  # never over an existing file
+            self.run_cli(["mint", "platform-linode-sso-x", "--account-write", "--expiry", "1d", "--token-file", path])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
+
     def test_bad_stdin_is_refused(self):
         with self.assertRaises(SystemExit):
             mt.main(["list"], stdin=io.StringIO("\n"), curl=self.curl)
