@@ -5,10 +5,13 @@
 # types the PIN and touches the key. Run it as the desktop user, on the
 # workstation:
 #
-#   scripts/yubikey-pin-window "Make the OpenBao Linode token" -- \
+#   scripts/yubikey-pin-window "Make the OpenBao Linode token" \
+#     --check "Linode, My Profile, API Tokens: the new token, made now" -- \
 #     scripts/linode/with-parent run mint ...
 #
-# The title says the job in plain words. The command runs in this repo. The
+# The title says the job in plain words. --check names one thing the
+# operator can look at, outside this window, that proves the job worked
+# (a console page, a value they can see); it shows under DONE. The command runs in this repo. The
 # window shows the job, what to do (PIN, then touch), the tool output, and
 # last one line: DONE or FAILED. Then it waits for Enter. The job and exit
 # code go to $XDG_RUNTIME_DIR/yubikey-pin-window/last for the agent. The
@@ -21,8 +24,13 @@
 set -euo pipefail
 
 die() { printf 'yubikey-pin-window: %s\n' "$*" >&2; exit 1; }
-[ $# -ge 3 ] && [ "$2" = -- ] || die 'usage: yubikey-pin-window "<title>" -- <command> [args...]'
-title="$1"; shift 2
+usage='usage: yubikey-pin-window "<job>" [--check "<what to look at>"] -- <command> [args...]'
+[ $# -ge 3 ] || die "$usage"
+title="$1"; shift
+check=""
+if [ "$1" = --check ]; then [ $# -ge 4 ] || die "$usage"; check="$2"; shift 2; fi
+[ "$1" = -- ] || die "$usage"
+shift
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 command -v gnome-terminal >/dev/null || die "gnome-terminal is not installed"
 
@@ -53,12 +61,14 @@ q() { printf '%q' "$1"; }
 inner="export PATH=$(q "$path")
 cd $(q "$REPO") || exit 1
 job=$(q "$title")
+check=$(q "$check")
 printf '\n  %s\n\n  What you do:\n    1. Type your YubiKey PIN, then press Enter.\n    2. When the key blinks, touch it.\n\n  Tool output:\n' \"\$job\"
 $(printf ' %q' "$@")
 rc=\$?
 printf '%s\t%s\n' \"\$rc\" \"\$job\" > $(q "$state/last")
 if [ \"\$rc\" -eq 0 ]; then
   printf '\n  ==============================\n  DONE: %s\n  ==============================\n' \"\$job\"
+  [ -z \"\$check\" ] || printf '\n  Check it yourself:\n    %s\n' \"\$check\"
 else
   printf '\n  ==============================\n  FAILED: %s\n  Claude reads the result. You do nothing more.\n  ==============================\n' \"\$job\"
 fi
