@@ -164,14 +164,6 @@
       "ip": ["tcp:21118"],
     },
     {
-      // The Keycloak admin console and admin API (tailscale serve, 443), and
-      // normal SSH on 2222. The public sign-in goes through Cloudflare, not
-      // the tailnet. The gateway applies tofu/keycloak and runs Ansible.
-      "src": ["group:operators", "tag:operator-workstation", "tag:gateway"],
-      "dst": ["tag:keycloak"],
-      "ip": ["tcp:443", "tcp:2222"],
-    },
-    {
       // Staff sign-in page (Linode SAML, later OpenBao OIDC). The signing-in
       // browser must be on the tailnet: Linode never calls Keycloak.
       "src": ["group:operators"],
@@ -232,19 +224,6 @@
   "ssh": [],
 
   "tests": [
-    {
-      "src": "tag:gateway",
-      "accept": ["tag:keycloak:443", "tag:keycloak:2222"],
-      "deny": ["tag:keycloak:8080", "tag:keycloak:9000", "tag:keycloak:5432"],
-    },
-    {
-      "src": "tag:keycloak",
-      "deny": ["tag:gateway:2222", "tag:customer:2222", "tag:database:5432", "tag:workstation:22"],
-    },
-    {
-      "src": "tag:monitoring",
-      "deny": ["tag:keycloak:443", "tag:keycloak:2222"],
-    },
     {
       "src": "group:operators",
       "accept": [

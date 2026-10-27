@@ -42,7 +42,7 @@ record:
 1. Supplier record: Keycloak and PostgreSQL on our own box, Cloudflare Tunnel
    and the Google Workspace SMTP relay (all under existing suppliers), in
    arcforgelabs/business `docs/suppliers.md`. The box costs US$24 a month.
-2. `tofu/tailscale`: merge the `tag:keycloak` grant (this pull request).
+2. `tofu/tailscale`: merge the `tag:keycloak` grants (a separate pull request at step 5.1, because `tofu/tailscale` applies on merge).
    `tailscale serve` needs tailnet HTTPS certificates: `https_enabled = true`
    in `tofu/tailscale/main.tf`, which PR #183 (staff Keycloak) turns on.
 3. `tofu/bootstrap` for the `keycloak-host` and `keycloak` state buckets,

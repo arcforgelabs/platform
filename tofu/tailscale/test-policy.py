@@ -53,19 +53,6 @@ def table_rows(path: Path, first: str, ends_at: int) -> list[dict]:
         rows.append({"where": cells[0].strip("`"), "ends": cells[ends_at]})
     return rows
 
-    def test_keycloak_box_reaches_nothing(self) -> None:
-        p = policy()
-        # The sign-in box holds every customer login: its only grant out is
-        # its Wazuh agent to the Wazuh manager (1514, PR #189), and only
-        # operators and the gateway reach it, on the admin console (443) and
-        # SSH (2222).
-        out = [g for g in p["grants"] if "tag:keycloak" in g["src"]]
-        self.assertTrue(all(g["dst"] == ["tag:wazuh"] and g["ip"] == ["tcp:1514"] for g in out))
-        into = [g for g in p["grants"] if "tag:keycloak" in g["dst"]]
-        self.assertEqual(len(into), 1)
-        self.assertEqual(set(into[0]["src"]), {"group:operators", "tag:operator-workstation", "tag:gateway"})
-        self.assertEqual(into[0]["ip"], ["tcp:443", "tcp:2222"])
-
 
 def ssh_exceptions() -> list[dict]:
     """Rows of the Exceptions table in docs/ssh-exceptions.md."""
