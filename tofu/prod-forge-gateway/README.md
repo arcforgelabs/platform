@@ -49,8 +49,12 @@ Each live step has a Deploy record. Agents run them; Samuel approves.
 | 5 | Agent + **Samuel** | Make every key new on the new host, never copied: a new SOPS age key (new recipient PR), new state passphrases, Cloudflare and B2 keys by the mint scripts, new Linode and Vultr tokens. Samuel makes the two Tailscale clients and the GitHub App key in the consoles |
 | 6 | Agent | Prove one plan (a pull request) and one apply (a merge) on the new runner. Stop the old runner |
 | 6a | Agent (thread "Plan Cloudflare edge for accounts system", #191) | Prove a token call from the new host. Then **remove** the old host's addresses from the `arc-forge-master` filter (and `arc-forge-admin`'s, if it has one), before step 7 |
-| 7 | **Samuel's go** | Destroy the old host and its disk. Revoke every old key. This cannot be undone |
-| 8 | Agent | Rename: `label = "prod-forge-gateway"` (Linode updates the label in place), `tailscale set --hostname=prod-forge-gateway`, inventory and register entries |
+| 7 | **Samuel's go** | Destroy the old host and its disk. Revoke every old key. Remove the old gateway's deploy key (`gateway-next-deploy`) from root's `authorized_keys` on the new host: from then on the role runs there with `sudo platform-role-self <main commit>`. This cannot be undone |
+| 8 | Agent | Rename: `label = "prod-forge-gateway"` (Linode updates the label in place), `tailscale set --hostname=prod-forge-gateway`, inventory and register entries. Remove the temporary rules: the `tag:gateway` to `tag:gateway` tcp:2222 grant (#228) and the workstation's temporary gateway allow rules (#150) |
+
+Progress (27 Oct 2026, #215): steps 1 to 5 are done (Deploy records #223,
+#225, #236, #247). Step 6 runs now: the runner on prod-forge-gateway-next is
+registered, and the old gateway's runner is stopped and disabled.
 
 Until step 7, both hosts are `tag:gateway`. Only one runner is registered at a
 time.

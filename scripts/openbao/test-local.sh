@@ -90,6 +90,8 @@ check() { # check allowed|denied <description> <command...>
 
 check allowed "write and read secret/gate/test" bao kv put -mount=secret gate/test result=ok
 check allowed "read secret/gate/test" bao kv get -mount=secret gate/test
+check denied "read the canary under secret/break-glass/" bao kv get -mount=secret break-glass/canary
+check denied "list the canary folder" bao kv list -mount=secret break-glass/
 check allowed "mount its own engine svc-test/" bao secrets enable -path=svc-test kv
 check allowed "tune its own engine svc-test/" bao secrets tune -default-lease-ttl=1h svc-test/
 check allowed "write policy svc-app" bao policy write svc-app - <<<'path "svc-test/*" { capabilities = ["read"] }'

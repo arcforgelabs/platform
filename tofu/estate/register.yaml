@@ -25,10 +25,10 @@ servers:
   # ----- Linode (main account) -----
   prod-forge-gateway:
     vendor: linode
-    state: hand
+    state: retire
     risk: 1
-    job: Admin hub. Holds every provider write key and runs the platform runner.
-    path: Fresh host prod-forge-gateway-next from tofu/prod-forge-gateway and the gateway-runner role. Make every key new there (nothing copied), prove one plan and one apply, then destroy this one (Samuel chose this, 26 Oct 2026).
+    job: Old admin hub. Replaced by prod-forge-gateway-next (runner moved, record 247; role runs on the new box, record 281). Nothing uses it.
+    path: Swap step 7, delete and shred by tofu/retire (Deploy record 292), after Samuel's go. No data is kept.
     issue: 150
 
   prod-monitoring:
@@ -39,20 +39,22 @@ servers:
     path: Delete when Grafana Cloud carries its alerts and the RustDesk relay has its own box in code or is retired. No data is kept.
     issue: 155
 
-  prod-horizon:
+  # Live label (estate plan, 27 Oct 2026). It already differs from the
+  # customer file label prod-<name>, so no rename is needed first.
+  horizon-pro-dental-prod:
     vendor: linode
     state: hand
     risk: 3
     job: Customer Gateway (Gandalf) and Lab Flow for the dental lab customer. Customer data.
-    path: New customers/<name>.yaml, start from zero (no data moved). Rename this box to prod-horizon-hand first, because Linode labels are unique. Then delete it.
+    path: New customers/<name>.yaml, start from zero (no data moved). Then delete this box.
     issue: 117
 
-  prod-embark:
+  embark-earthworks-prod:
     vendor: linode
     state: hand
     risk: 3
     job: Customer Gateway (Wit) for the Embark customer. Customer data. Its manifest still names Bitwarden Secrets Manager.
-    path: New customers/<name>.yaml, start from zero (no data moved). Rename this box to prod-embark-hand first. Then delete it.
+    path: New customers/<name>.yaml, start from zero (no data moved). Then delete this box.
     issue: 117
 
   prod-forge-postgres:
@@ -60,7 +62,7 @@ servers:
     state: retire
     risk: 4
     job: None known. It was the Supabase pilot database; Supabase was retired on 25 Oct 2026.
-    path: Delete and shred (rule 2). Run by the thread "Secure Linode sign-in with staff Keycloak", one Deploy record.
+    path: Delete and shred (rule 2) by tofu/retire (platform#210), master order step 3.4 (#215), its own Deploy record and Samuel's go.
     issue: 199
 
   prod-golden:
@@ -71,6 +73,22 @@ servers:
     path: Delete (rule 2). The first customer file is the new reference.
     issue: 117
 
+  login-test:
+    vendor: linode
+    state: retire
+    risk: 4
+    job: None known. No repository names it (first seen in the estate plan, 27 Oct 2026).
+    path: Delete and shred (rule 2) by tofu/retire. Samuel chose "Delete both" on 27 Oct 2026 05:15.
+    issue: 199
+
+  operator-agent:
+    vendor: linode
+    state: retire
+    risk: 4
+    job: None known. Its tailnet node operator-agent-1 was removed by Samuel on 27 Oct 2026.
+    path: Delete and shred (rule 2) by tofu/retire. Samuel chose "Delete both" on 27 Oct 2026 05:15.
+    issue: 199
+
   prod-arc-haven:
     vendor: linode
     state: hand
@@ -78,6 +96,15 @@ servers:
     job: Arc Forge's own OpenClaw Gateway. Owned by the Cloud claws project; this project makes security changes only.
     path: Handover to Cloud claws. Its code path is a customer file like any other (platform#127).
     issue: 127
+
+  # ----- Vultr (main account) -----
+  prod-forge-work:
+    vendor: vultr
+    state: hand
+    risk: 2
+    job: The Vultr work gateway (high-performance work, platform#176). Its builder is in no repository.
+    path: New tofu/work-gateway stack, rebuilt from code with the svc-work-gateway service user; then delete this hand build.
+    issue: 176
 
   # Built by code, not yet applied. Listed so that the plan knows them the
   # day they appear.
@@ -103,9 +130,6 @@ servers:
     issue: 94
 
 # Not in this register on purpose, so that the first live plan names them:
-#   - The Vultr work gateway. Its label, size and builder are in no repository.
-#     Vultr is approved for high-performance work (platform#176), so it gets a
-#     tofu/work-gateway stack and is rebuilt; the hand build is then deleted.
 #   - The recovery drill box (infrastructure#302). If it exists, rule 2
 #     applies: delete it.
 #   - Any other server the plan finds.

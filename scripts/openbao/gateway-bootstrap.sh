@@ -9,19 +9,19 @@
 #      made once by hand (ansible/roles/gateway-runner/README.md). It prints
 #      the public key; the private key stays there.
 # It makes:
-#   2. /etc/arcforge/secrets/tofu/state-passphrase  OpenTofu state encryption,
-#      with a SOPS copy at secrets/tofu/state-passphrase.sops.yaml
-#   3. secrets/openbao/seal-key.sops.yaml            the 32-byte static seal key,
+#   2. secrets/openbao/seal-key.sops.yaml            the 32-byte static seal key,
 #      made inside a pipe and written only encrypted. Its id goes to the
 #      root-only marker /etc/arcforge/secrets/openbao/seal-key-id, and a
 #      second key is never made while the marker or an open bootstrap pull
 #      request exists
-#   4. /etc/arcforge/secrets/openbao/gateway-client.{key,crt}
+#   3. /etc/arcforge/secrets/openbao/gateway-client.{key,crt}
 #      the gateway's OpenBao identity (cert auth); the key never leaves
-#   5. secrets/openbao/r2-writer.sops.yaml           from the R2 writer token
+#   4. secrets/openbao/r2-writer.sops.yaml           from the R2 writer token
 #      file that GitOps 2 leaves at /etc/arcforge/secrets/openbao/r2-writer.env
 # Then it opens one pull request with the SOPS files. Merge it before the
-# Ansible apply.
+# Ansible apply. The host stack's state passphrase is not made here: it is
+# secrets/tofu-state/prod-forge-openbao.sops.yaml, from
+# `platform-tofu new-state-key` like every stack (tofu/bootstrap/README.md).
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
@@ -56,21 +56,7 @@ need_tools age-plugin-yubikey # sops needs it to encrypt to age1yubikey1 recipie
 
 changed=()
 
-# 2. The OpenTofu state passphrase.
-pass=/etc/arcforge/secrets/tofu/state-passphrase
-if [ ! -f "$pass" ]; then
-  install -d -m 0700 "$(dirname "$pass")"
-  openssl rand -base64 48 >"$pass"
-  chmod 0600 "$pass"
-  say "made $pass"
-fi
-if [ ! -f "$REPO/secrets/tofu/state-passphrase.sops.yaml" ]; then
-  printf 'state_passphrase: %s\n' "$(cat "$pass")" |
-    sops_encrypt_to secrets/tofu/state-passphrase.sops.yaml yaml
-  changed+=(secrets/tofu/state-passphrase.sops.yaml)
-fi
-
-# 3. The static seal key. It exists only inside this pipe and, encrypted, in
+# 2. The static seal key. It exists only inside this pipe and, encrypted, in
 # the SOPS file. A new key id means a rotation, which is a separate change.
 if [ ! -f "$REPO/$SEAL_SOPS" ]; then
   id="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -83,7 +69,7 @@ if [ ! -f "$REPO/$SEAL_SOPS" ]; then
   say "made seal key $id (encrypted only; id in $SEAL_MARKER)"
 fi
 
-# 4. The gateway's OpenBao client identity.
+# 3. The gateway's OpenBao client identity.
 if [ ! -f "$GATEWAY_CERT" ]; then
   install -d -m 0700 "$(dirname "$GATEWAY_CERT")"
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
@@ -94,7 +80,7 @@ if [ ! -f "$GATEWAY_CERT" ]; then
 fi
 say "gateway client certificate: $(openssl x509 -in "$GATEWAY_CERT" -noout -fingerprint -sha256)"
 
-# 5. The R2 writer token for snapshots and audit logs.
+# 4. The R2 writer token for snapshots and audit logs.
 r2=/etc/arcforge/secrets/openbao/r2-writer.env
 if [ ! -f "$REPO/secrets/openbao/r2-writer.sops.yaml" ]; then
   if [ -f "$r2" ]; then
