@@ -1,0 +1,99 @@
+<!--
+  Keycloak event lines (platform#185). Wazuh 4.14 has no Keycloak decoder.
+  Keycloak's jboss-logging event listener writes one line per sign-in event
+  and per admin event to the logger org.keycloak.events. Both Keycloak boxes
+  send the container output to the journal; the Wazuh agent reads it.
+
+  User event:  ... INFO  [org.keycloak.events] (executor-thread-1) type="LOGIN",
+               realmId="..", realmName="staff", clientId="..", userId="..",
+               sessionId="..", ipAddress="..", error="..", <details>
+  Admin event: ... INFO  [org.keycloak.events] (executor-thread-1)
+               operationType="UPDATE", realmId="..", realmName="master",
+               clientId="platform-tofu", userId="..", ipAddress="..",
+               resourceType="CLIENT", resourcePath="clients/.."
+
+  In an admin event, realmName and clientId are the actor's (for example
+  master and platform-tofu), not the realm that changed. Field order and
+  quotes: Keycloak's JBossLoggingEventListenerProvider (26.x). A null value
+  is written without quotes.
+-->
+<!-- Wazuh tries a decoder with no program_name only on lines that have
+     none, and a journal line always has one: "keycloak" from Docker's tag on
+     the customer box, the container's name or conmon from Podman on the
+     staff box. So any program name, then the logger name decides. -->
+<decoder name="keycloak-event">
+  <program_name type="pcre2">.</program_name>
+  <prematch type="pcre2">\[org\.keycloak\.events\] \([^)]*\) (?:type|operationType)=</prematch>
+</decoder>
+
+<decoder name="keycloak-event-fields">
+  <parent>keycloak-event</parent>
+  <regex type="pcre2">(\w+)\s+\[org\.keycloak\.events\]</regex>
+  <order>keycloak.level</order>
+</decoder>
+
+<decoder name="keycloak-event-fields">
+  <parent>keycloak-event</parent>
+  <regex type="pcre2">\) type="?([A-Z0-9_]+)</regex>
+  <order>keycloak.type</order>
+</decoder>
+
+<decoder name="keycloak-event-fields">
+  <parent>keycloak-event</parent>
+  <regex type="pcre2">\) operationType="?([A-Z_]+)</regex>
+  <order>keycloak.operation</order>
+</decoder>
+
+<decoder name="keycloak-event-fields">
+  <parent>keycloak-event</parent>
+  <regex type="pcre2">, realmName="?([^",]*)</regex>
+  <order>keycloak.realm</order>
+</decoder>
+
+<decoder name="keycloak-event-fields">
+  <parent>keycloak-event</parent>
+  <regex type="pcre2">, clientId="?([^",]*)</regex>
+  <order>keycloak.client</order>
+</decoder>
+
+<decoder name="keycloak-event-fields">
+  <parent>keycloak-event</parent>
+  <regex type="pcre2">, userId="?([^",]*)</regex>
+  <order>keycloak.user_id</order>
+</decoder>
+
+<decoder name="keycloak-event-fields">
+  <parent>keycloak-event</parent>
+  <regex type="pcre2">, ipAddress="?([^",]*)</regex>
+  <order>srcip</order>
+</decoder>
+
+<decoder name="keycloak-event-fields">
+  <parent>keycloak-event</parent>
+  <regex type="pcre2">, error="?([^",]*)</regex>
+  <order>keycloak.error</order>
+</decoder>
+
+<decoder name="keycloak-event-fields">
+  <parent>keycloak-event</parent>
+  <regex type="pcre2">, username="?([^",]*)</regex>
+  <order>dstuser</order>
+</decoder>
+
+<decoder name="keycloak-event-fields">
+  <parent>keycloak-event</parent>
+  <regex type="pcre2">, credential_type="?([^",]*)</regex>
+  <order>keycloak.credential_type</order>
+</decoder>
+
+<decoder name="keycloak-event-fields">
+  <parent>keycloak-event</parent>
+  <regex type="pcre2">, resourceType="?([^",]*)</regex>
+  <order>keycloak.resource_type</order>
+</decoder>
+
+<decoder name="keycloak-event-fields">
+  <parent>keycloak-event</parent>
+  <regex type="pcre2">, resourcePath="?([^",]*)</regex>
+  <order>keycloak.resource_path</order>
+</decoder>

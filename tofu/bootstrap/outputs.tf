@@ -13,3 +13,7 @@ output "deploy_log_bucket" {
 output "s3_endpoint" {
   value = "https://${var.account_id}.r2.cloudflarestorage.com"
 }
+
+output "wazuh_archive_bucket" {
+  value = cloudflare_r2_bucket.wazuh_archive.name
+}

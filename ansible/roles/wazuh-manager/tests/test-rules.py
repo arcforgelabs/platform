@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+"""Replays sample events through a running Wazuh manager's logtest socket and
+checks which rule fires (platform#185). Run as root on a host with
+wazuh-manager 4.14 and the arcforge_*.xml rules installed:
+
+    sudo python3 -I ansible/roles/wazuh-manager/tests/test-rules.py
+
+The deploy source list must hold 100.64.0.10 (the test gateway address) and
+and the person-device list 100.70.1.1. The Keycloak decoder must be installed.
+The samples are synthetic. Field shapes follow files/cloud_audit.py;
+provider event names marked "check in a test" in the rules are guesses until
+a real record is replayed.
+"""
+import json
+import socket
+import struct
+import sys
+
+SOCK = "/var/ossec/queue/sockets/logtest"
+
+
+def ca(source, **kw):
+    return json.dumps({"cloud_audit": {"source": source, **kw}})
+
+
+def bao(operation, path, ip, error=None, policies=("default", "gw")):
+    """An OpenBao audit log response line (values HMAC'd in real life)."""
+    line = {"type": "response", "auth": {"policies": list(policies), "display_name": "cert-gw"},
+            "request": {"operation": operation, "path": path, "remote_address": ip}}
+    if error:
+        line["error"] = error
+    return json.dumps(line)
+
+
+STAFF, CUSTOMER = "prod-staff-keycloak", "prod-keycloak"
+
+
+def kc(host, level, body):
+    """A Keycloak event line as the journal hands it to Wazuh."""
+    return (f"Oct 26 05:00:00 {host} keycloak[99]: 2026-10-26 05:00:00,000 {level:<5} "
+            f"[org.keycloak.events] (executor-thread-1) {body}")
+
+
+def kv(**kw):
+    return ", ".join(f'{k}="{v}"' for k, v in kw.items())
+
+
+def kc_user(host, type_, realm, client, ip, error=None, **details):
+    body = kv(type=type_, realmId="r1", realmName=realm, clientId=client, userId="u1",
+              sessionId="s1", ipAddress=ip)
+    if error:
+        body += ", " + kv(error=error)
+    if details:
+        body += ", " + kv(**details)
+    return kc(host, "WARN" if error else "INFO", body)
+
+
+def kc_admin(host, op, realm, client, rtype, path):
+    return kc(host, "INFO", kv(operationType=op, realmId="r0", realmName=realm, clientId=client,
+                               userId="u0", ipAddress="100.64.0.10", resourceType=rtype, resourcePath=path))
+
+
+CASES = [
+    # (name, location, log_format, event, expected rule id, expected level)
+    ("linode breakglass sign-in", "/var/log/cloud-audit/linode.json", "json",
+     ca("linode", kind="login", action="login", actor="breakglass-1", ip="203.0.113.5",
+        breakglass="yes", first_seen_ip="yes"), "100110", 15),
+    ("linode sign-in from a new address", "/var/log/cloud-audit/linode.json", "json",
+     ca("linode", kind="login", action="login", actor="samuel", ip="203.0.113.6", first_seen_ip="yes"), "100111", 12),
+    ("linode root password reset", "/var/log/cloud-audit/linode.json", "json",
+     ca("linode", kind="event", action="password_reset", actor="samuel", target="prod-forge-gateway"), "100120", 15),
+    ("linode rebuild", "/var/log/cloud-audit/linode.json", "json",
+     ca("linode", kind="event", action="linode_rebuild", actor="x", target="bao-1"), "100120", 15),
+    ("linode rescue boot", "/var/log/cloud-audit/linode.json", "json",
+     ca("linode", kind="event", action="linode_boot", actor="x", target="bao-1", message="Booted into Rescue Mode"), "100121", 15),
+    ("linode normal boot", "/var/log/cloud-audit/linode.json", "json",
+     ca("linode", kind="event", action="linode_boot", actor="x", target="bao-1", message="Linode booted"), "100100", 3),
+    ("linode lish boot", "/var/log/cloud-audit/linode.json", "json",
+     ca("linode", kind="event", action="lish_boot", actor="x", target="bao-1"), "100122", 12),
+    ("linode user create", "/var/log/cloud-audit/linode.json", "json",
+     ca("linode", kind="event", action="user_create", actor="x", target="eve"), "100123", 15),
+    ("linode 2FA off", "/var/log/cloud-audit/linode.json", "json",
+     ca("linode", kind="event", action="tfa_disabled", actor="x"), "100123", 15),
+    ("linode token create", "/var/log/cloud-audit/linode.json", "json",
+     ca("linode", kind="event", action="token_create", actor="x"), "100124", 12),
+    ("linode firewall rules", "/var/log/cloud-audit/linode.json", "json",
+     ca("linode", kind="event", action="firewall_rules_update", actor="x", target="fw"), "100125", 12),
+    ("cloudflare retired token used", "/var/log/cloud-audit/cloudflare.json", "json",
+     ca("cloudflare", kind="audit", action="update", actor_id="tok1", retired_token="yes", target_type="zone"), "100210", 15),
+    ("cloudflare global api key view", "/var/log/cloud-audit/cloudflare.json", "json",
+     ca("cloudflare", kind="audit", action="API_key_view", actor="samuel@example.test", target_type="user"), "100211", 15),
+    ("cloudflare member add", "/var/log/cloud-audit/cloudflare.json", "json",
+     ca("cloudflare", kind="audit", action="add", actor="x", target_type="account_member"), "100212", 15),
+    ("cloudflare R2 lock change", "/var/log/cloud-audit/cloudflare.json", "json",
+     ca("cloudflare", kind="audit", action="bucket_lock_update", actor="x", target_type="r2_bucket", target="arcforge-wazuh-archive"), "100213", 15),
+    ("cloudflare sign-in", "/var/log/cloud-audit/cloudflare.json", "json",
+     ca("cloudflare", kind="audit", action="login", actor="x", target_type="user"), "100214", 12),
+    ("cloudflare arcforge.au TXT added by a person", "/var/log/cloud-audit/cloudflare.json", "json",
+     ca("cloudflare", kind="audit", action="rec_add", actor="x", target_type="DNS_record", zone="arcforge.au", dns_by_other="yes"), "100219", 15),
+    ("cloudflare arcforge.au record by OpenTofu", "/var/log/cloud-audit/cloudflare.json", "json",
+     ca("cloudflare", kind="audit", action="rec_set", actor="tofu", target_type="DNS_record", zone="arcforge.au", by_tofu="yes"), "100222", 8),
+    ("cloudflare arcforge.au zone setting by a person", "/var/log/cloud-audit/cloudflare.json", "json",
+     ca("cloudflare", kind="audit", action="update", actor="x", target_type="zone", zone="arcforge.au", by_tofu="no"), "100220", 15),
+    ("cloudflare DNSSEC turned off", "/var/log/cloud-audit/cloudflare.json", "json",
+     ca("cloudflare", kind="audit", action="dnssec_disable", actor="tofu", target_type="zone", zone="arcforge.au", by_tofu="yes"), "100221", 15),
+    ("cloudflare token create", "/var/log/cloud-audit/cloudflare.json", "json",
+     ca("cloudflare", kind="audit", action="create", actor="x", target_type="API_token"), "100215", 12),
+    ("cloudflare access policy", "/var/log/cloud-audit/cloudflare.json", "json",
+     ca("cloudflare", kind="audit", action="update", actor="x", target_type="access_policy"), "100216", 12),
+    ("cloudflare tunnel", "/var/log/cloud-audit/cloudflare.json", "json",
+     ca("cloudflare", kind="audit", action="delete", actor="x", target_type="tunnel"), "100217", 12),
+    ("cloudflare DNS by another actor", "/var/log/cloud-audit/cloudflare.json", "json",
+     ca("cloudflare", kind="audit", action="rec_add", actor="x", target_type="DNS_record", dns_by_other="yes"), "100218", 12),
+    ("cloudflare other", "/var/log/cloud-audit/cloudflare.json", "json",
+     ca("cloudflare", kind="audit", action="rec_add", actor="tofu", target_type="DNS_record"), "100200", 3),
+    ("tailscale policy change", "/var/log/cloud-audit/tailscale.json", "json",
+     ca("tailscale", kind="configuration", action="TAILNET.ACL.UPDATE", actor="samuel", target_type="TAILNET"), "100260", 12),
+    ("tailscale device added", "/var/log/cloud-audit/tailscale.json", "json",
+     ca("tailscale", kind="configuration", action="NODE.-.CREATE", actor="samuel", target="wazuh-1"), "100261", 12),
+    ("tailscale oauth client", "/var/log/cloud-audit/tailscale.json", "json",
+     ca("tailscale", kind="configuration", action="OAUTH_CLIENT.-.CREATE", actor="samuel", target_type="OAUTH_CLIENT"), "100262", 12),
+    ("tailscale role change", "/var/log/cloud-audit/tailscale.json", "json",
+     ca("tailscale", kind="configuration", action="USER.ROLE.UPDATE", actor="samuel"), "100263", 15),
+    ("tailscale other", "/var/log/cloud-audit/tailscale.json", "json",
+     ca("tailscale", kind="configuration", action="NODE.NAME.UPDATE", actor="samuel"), "100250", 3),
+    ("ssh root from outside the deploy path", "/var/log/auth.log", "syslog",
+     "Oct 26 05:00:00 wazuh-1 sshd[1234]: Accepted publickey for root from 100.70.1.1 port 51234 ssh2: ED25519 SHA256:abc",
+     "100300", 15),
+    ("ssh root from the gateway (deploy path)", "/var/log/auth.log", "syslog",
+     "Oct 26 05:00:00 wazuh-1 sshd[1234]: Accepted publickey for root from 100.64.0.10 port 51234 ssh2: ED25519 SHA256:abc",
+     "5715", 3),
+    ("ssh on the staff keycloak box, deploy path too", "/var/log/auth.log", "syslog",
+     "Oct 26 05:00:00 prod-staff-keycloak sshd[1234]: Accepted publickey for root from 100.64.0.10 port 51234 ssh2: ED25519 SHA256:abc",
+     "100301", 15),
+    ("ssh arcforge user", "/var/log/auth.log", "syslog",
+     "Oct 26 05:00:00 gw sshd[1234]: Accepted publickey for arcforge from 100.70.1.1 port 51234 ssh2: ED25519 SHA256:abc",
+     "5715", 3),
+    ("openbao generate-root", "/var/log/openbao/audit.log", "json",
+     json.dumps({"type": "request", "request": {"operation": "update", "path": "sys/generate-root/attempt"}}), "100401", 15),
+    ("openbao root token use", "/var/log/openbao/audit.log", "json",
+     json.dumps({"type": "response", "auth": {"policies": ["root"]}, "request": {"operation": "read", "path": "kv/data/x"}}), "100402", 15),
+    ("openbao audit device off", "/var/log/openbao/audit.log", "json",
+     bao(operation="delete", path="sys/audit/file", ip="100.64.0.10"), "100403", 15),
+    ("openbao canary read", "/var/log/openbao/audit.log", "json",
+     bao(operation="read", path="secret/data/break-glass/3f9a1c07", ip="100.70.1.1"), "100404", 15),
+    ("openbao canary list, denied", "/var/log/openbao/audit.log", "json",
+     bao(operation="list", path="secret/metadata/break-glass/", ip="100.64.0.10", error="permission denied"), "100404", 15),
+    ("openbao policy change not from the gateway", "/var/log/openbao/audit.log", "json",
+     bao(operation="update", path="sys/policies/acl/gw", ip="100.70.9.9"), "100405", 15),
+    ("openbao policy change by tofu", "/var/log/openbao/audit.log", "json",
+     bao(operation="update", path="sys/policies/acl/gw", ip="100.64.0.10"), "100406", 8),
+    ("openbao one permission denied", "/var/log/openbao/audit.log", "json",
+     bao(operation="read", path="kv/data/x", ip="100.70.9.8", error="1 error occurred:\n\t* permission denied\n\n"),
+     "100407", 5),
+    ("openbao permission denied burst", "/var/log/openbao/audit.log", "json",
+     [bao(operation="read", path=f"kv/data/x{i}", ip="100.70.9.7", error="permission denied") for i in range(10)],
+     "100408", 12),
+    ("openbao normal read", "/var/log/openbao/audit.log", "json",
+     json.dumps({"type": "response", "auth": {"policies": ["default", "gw"]}, "request": {"operation": "read", "path": "kv/data/x"}}), "100400", 3),
+    # Keycloak (decoders/arcforge_keycloak.xml). The person-device list holds
+    # 100.70.1.1; the deploy source list holds 100.64.0.10.
+    ("keycloak master realm sign-in", "journald", "syslog",
+     kc_user(STAFF, "LOGIN", "master", "security-admin-console", "100.70.1.1", username="samuel"), "100410", 15),
+    ("keycloak staff tofu-admin sign-in from a person device", "journald", "syslog",
+     kc_user(STAFF, "LOGIN", "master", "tofu-admin", "100.70.1.1", username="samuel"), "100428", 5),
+    ("keycloak staff tofu-admin sign-in from a server", "journald", "syslog",
+     kc_user(STAFF, "LOGIN", "master", "tofu-admin", "100.64.0.10", username="samuel"), "100417", 15),
+    ("keycloak staff device-flow token", "journald", "syslog",
+     kc_user(STAFF, "OAUTH2_DEVICE_CODE_TO_TOKEN", "master", "tofu-admin", "100.70.1.1"), "100427", 5),
+    ("keycloak staff user created by tofu-admin", "journald", "syslog",
+     kc_admin(STAFF, "CREATE", "master", "tofu-admin", "USER", "users/u9"), "100425", 15),
+    ("keycloak staff role granted by tofu-admin", "journald", "syslog",
+     kc_admin(STAFF, "CREATE", "master", "tofu-admin", "REALM_ROLE_MAPPING", "users/u9/role-mappings/realm"), "100425", 15),
+    ("keycloak staff client deleted (lock-down)", "journald", "syslog",
+     kc_admin(STAFF, "DELETE", "master", "platform-tofu", "CLIENT", "clients/c1"), "100425", 15),
+    ("keycloak staff flow change by tofu-admin", "journald", "syslog",
+     kc_admin(STAFF, "UPDATE", "master", "tofu-admin", "AUTH_FLOW", "authentication/flows/f1"), "100424", 15),
+    ("keycloak staff other change by tofu-admin", "journald", "syslog",
+     kc_admin(STAFF, "UPDATE", "master", "tofu-admin", "CLIENT", "clients/c2"), "100426", 8),
+    ("keycloak temporary admin", "journald", "syslog",
+     kc_user(CUSTOMER, "CLIENT_LOGIN", "arcforge", "x", "100.70.1.1", username="temp-admin"), "100411", 15),
+    ("keycloak admin console in another realm", "journald", "syslog",
+     kc_user(CUSTOMER, "LOGIN", "arcforge", "security-admin-console", "203.0.113.9", username="eve"), "100414", 15),
+    ("keycloak tofu client from elsewhere", "journald", "syslog",
+     kc_user(STAFF, "CLIENT_LOGIN", "master", "platform-tofu", "100.70.9.9"), "100416", 15),
+    ("keycloak tofu client from the gateway", "journald", "syslog",
+     kc_user(STAFF, "CLIENT_LOGIN", "master", "platform-tofu", "100.64.0.10"), "100436", 3),
+    ("keycloak staff security key registered", "journald", "syslog",
+     kc_user(STAFF, "UPDATE_CREDENTIAL", "staff", "account-console", "100.70.1.1",
+             credential_type="webauthn-passwordless", username="samuel"), "100412", 15),
+    ("keycloak customer passkey registered", "journald", "syslog",
+     kc_user(CUSTOMER, "UPDATE_CREDENTIAL", "arcforge", "account-console", "203.0.113.9",
+             credential_type="webauthn-passwordless", username="c1"), "100436", 3),
+    ("keycloak staff sign-in from a server", "journald", "syslog",
+     kc_user(STAFF, "LOGIN", "staff", "linode", "100.80.0.5", username="samuel"), "100417", 15),
+    ("keycloak staff sign-in from a person device", "journald", "syslog",
+     kc_user(STAFF, "LOGIN", "staff", "linode", "100.70.1.1", username="samuel"), "100436", 3),
+    ("keycloak customer sign-in", "journald", "syslog",
+     kc_user(CUSTOMER, "LOGIN", "arcforge", "console", "203.0.113.9", username="c1"), "100436", 3),
+    ("keycloak lockout", "journald", "syslog",
+     kc_user(CUSTOMER, "USER_DISABLED_BY_TEMPORARY_LOCKOUT", "arcforge", "console", "203.0.113.9", username="c1"),
+     "100419", 12),
+    ("keycloak one failed sign-in", "journald", "syslog",
+     kc_user(CUSTOMER, "LOGIN_ERROR", "arcforge", "console", "203.0.113.20", error="invalid_user_credentials",
+             username="c2"), "100418", 5),
+    ("keycloak failed sign-ins from one address", "journald", "syslog",
+     [kc_user(CUSTOMER, "LOGIN_ERROR", "arcforge", "console", "203.0.113.21", error="user_not_found",
+              username=f"guess{i}") for i in range(8)], "100420", 12),
+    ("keycloak failed sign-ins for one user", "journald", "syslog",
+     [kc_user(CUSTOMER, "LOGIN_ERROR", "arcforge", "console", f"198.51.100.{i}", error="invalid_user_credentials",
+              username="c3") for i in range(5)], "100421", 12),
+    ("keycloak staff admin event not by tofu", "journald", "syslog",
+     kc_admin(STAFF, "UPDATE", "staff", "admin-cli", "USER", "users/u1"), "100422", 15),
+    ("keycloak master admin event not by tofu", "journald", "syslog",
+     kc_admin(CUSTOMER, "CREATE", "master", "admin-cli", "USER", "users/u9"), "100423", 15),
+    ("keycloak flow change not by tofu", "journald", "syslog",
+     kc_admin(CUSTOMER, "UPDATE", "arcforge", "console-admin", "AUTH_FLOW", "authentication/flows/f1"), "100424", 15),
+    ("keycloak customer user change by the console", "journald", "syslog",
+     kc_admin(CUSTOMER, "CREATE", "arcforge", "console-admin", "USER", "users/u5"), "100437", 3),
+    ("keycloak admin event by tofu", "journald", "syslog",
+     kc_admin(STAFF, "UPDATE", "master", "platform-tofu", "REALM", ""), "100413", 8),
+    ("manager heartbeat", "arcforge heartbeat", "full_command",
+     "ossec: output: 'arcforge heartbeat':\nalive", "100499", 3),
+]
+
+
+def call(payload):
+    data = json.dumps(payload).encode()
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.connect(SOCK)
+        s.sendall(struct.pack("<I", len(data)) + data)
+        size = struct.unpack("<I", s.recv(4))[0]
+        buf = b""
+        while len(buf) < size:
+            buf += s.recv(size - len(buf))
+    return json.loads(buf)
+
+
+def main():
+    failed = 0
+    for name, location, fmt, event, want_id, want_level in CASES:
+        # A list is one session: frequency rules count the earlier events.
+        token = None
+        for one in event if isinstance(event, list) else [event]:
+            params = {"event": one, "log_format": fmt, "location": location}
+            if token:
+                params["token"] = token
+            r = call({"version": 1, "origin": {"name": "test-rules", "module": "test"},
+                      "command": "log_processing", "parameters": params})
+            token = (r.get("data") or {}).get("token") or token
+        rule = ((r.get("data") or {}).get("output") or {}).get("rule") or {}
+        got_id, got_level = rule.get("id"), rule.get("level")
+        ok = got_id == want_id and got_level == want_level
+        failed += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} {name}: rule {got_id} level {got_level}"
+              + ("" if ok else f" (want {want_id} level {want_level})"))
+    print(f"{len(CASES) - failed}/{len(CASES)} passed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

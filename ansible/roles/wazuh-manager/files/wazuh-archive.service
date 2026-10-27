@@ -1,0 +1,9 @@
+[Unit]
+Description=Encrypt and upload yesterday's Wazuh evidence to R2
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/wazuh-archive
+Nice=10
