@@ -42,9 +42,12 @@ Set on each controlled device (the device you connect into) by the `workstation`
 | `allow-remote-config-modification` | `N` | A session cannot change these settings |
 | `allow-insecure-tls-fallback` | `N` | The default; never on |
 
+## Red shield on the session tab
+
+A session shows a red shield with an X. This is expected. RustDesk shows a green shield only when an ID server has signed the other device's key. We have no ID server, so RustDesk does not check the key or add its own encryption, and it marks the session as not secure. The tailnet protects the session instead: WireGuard encrypts all traffic, and only a device that has the tailnet grant reaches `tcp:21118`. A pinned key does not make the shield green without an ID server. To get a green shield we would need an ID server (`hbbs`) on the tailnet, which is a new box. Samuel saw the red shield on 27 Oct 2026 (platform#173).
+
 ## Not tested yet
 
-- Whether direct IP access works with the ID server set to `127.0.0.1`.
 - Whether `rustdesk --option <key>` prints the value on RustDesk 1.4 (the role's check depends on it).
 - The exact settings file path on each device's install (user or service).
 - The YubiKey touch flow on Samuel's devices.
