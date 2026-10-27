@@ -56,16 +56,26 @@ class RoleSelfTests(unittest.TestCase):
         with open(os.path.join(self.dest, "ansible", "x.yml")) as f:
             self.assertEqual(f.read(), "a: 1\n")
 
+    def test_unpack_takes_the_full_commit_top_that_github_writes(self):
+        full = "arcforgelabs-platform-" + SHA
+        rs.unpack(tarball([(full, "dir", None), (f"{full}/ansible", "dir", None),
+                           (f"{full}/ansible/y.yml", "file", b"b: 2\n")]), self.dest, (full, TOP))
+        self.assertTrue(os.path.exists(os.path.join(self.dest, "ansible", "y.yml")))
+
+    def test_unpack_refuses_an_unexpected_top(self):
+        with self.assertRaises(rs.Refused):
+            rs.unpack(tarball([("arcforgelabs-platform-" + "b" * 40, "dir", None)]), self.dest, ("arcforgelabs-platform-" + SHA, TOP))
+
     def test_unpack_refuses_a_member_outside_the_top(self):
         with self.assertRaises(rs.Refused):
-            rs.unpack(tarball([(f"{TOP}/a", "file", b"x"), ("other/b", "file", b"y")]), self.dest, TOP)
+            rs.unpack(tarball([(TOP, "dir", None), (f"{TOP}/a", "file", b"x"), ("other/b", "file", b"y")]), self.dest, TOP)
 
     def test_unpack_refuses_links_out_of_the_tree(self):
         with self.assertRaises(tarfile.TarError):
-            rs.unpack(tarball([(f"{TOP}/evil", "sym", "/etc/shadow")]), self.dest, TOP)
+            rs.unpack(tarball([(TOP, "dir", None), (f"{TOP}/evil", "sym", "/etc/shadow")]), self.dest, TOP)
 
     def test_unpack_drops_setuid(self):
-        rs.unpack(tarball([(f"{TOP}/bin", "suid", b"#!/bin/sh\n")]), self.dest, TOP)
+        rs.unpack(tarball([(TOP, "dir", None), (f"{TOP}/bin", "suid", b"#!/bin/sh\n")]), self.dest, TOP)
         self.assertFalse(os.stat(os.path.join(self.dest, "bin")).st_mode & 0o6000)
 
     def test_command_is_fixed(self):
