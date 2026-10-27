@@ -5,14 +5,19 @@
 # types the PIN and touches the key. Run it as the desktop user, on the
 # workstation:
 #
-#   scripts/yubikey-pin-window "Linode token list" -- \
-#     scripts/linode/with-parent run list --prefix platform-
+#   scripts/yubikey-pin-window "Make the OpenBao Linode token" -- \
+#     scripts/linode/with-parent run mint ...
 #
-# The command runs in this repo. The window shows its output and its exit
-# code, and waits for Enter. The command must never print a secret.
+# The title says the job in plain words. The command runs in this repo. The
+# window shows the job, what to do (PIN, then touch), the tool output, and
+# last one line: DONE or FAILED. Then it waits for Enter. The job and exit
+# code go to $XDG_RUNTIME_DIR/yubikey-pin-window/last for the agent. The
+# command must never print a secret.
 #
-# One with-parent run per window: on 27 Oct a second YubiKey decrypt in the
-# same window failed twice, with the same key (platform#244).
+# One YubiKey job per window: a shell line (bash -c "a; b") is refused. On
+# 27 Oct a second decrypt in the same window failed after a good mint, and
+# the operator saw a failure (platform#244). Check a result another way, or
+# in a second window.
 set -euo pipefail
 
 die() { printf 'yubikey-pin-window: %s\n' "$*" >&2; exit 1; }
@@ -23,7 +28,7 @@ command -v gnome-terminal >/dev/null || die "gnome-terminal is not installed"
 
 # A process outside the desktop session has none of these; take the
 # desktop's own values (GNOME on GDM, user session bus).
-run="/run/user/$(id -u)"
+run="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 [ -S "$run/bus" ] || die "no desktop session for $(id -un): sign in to the desktop first"
 export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$run/bus}"
 export DISPLAY="${DISPLAY:-:1}"
@@ -32,7 +37,31 @@ if [ -z "${XAUTHORITY:-}" ] && [ -r "$run/gdm/Xauthority" ]; then export XAUTHOR
 # The window's shell starts with the desktop's PATH, which lacks
 # ~/.local/bin (where sops is on workstation-01). Pass the caller's PATH.
 path="$HOME/.local/bin:$PATH"
-quoted="$(printf ' %q' "$@")"
-inner="export PATH=$(printf '%q' "$path") && cd $(printf '%q' "$REPO") &&$quoted; rc=\$?; echo; echo \"exit code \$rc\"; read -r -p 'Press Enter to close. ' _"
-setsid gnome-terminal --title="$title" -- bash -c "$inner" </dev/null >/dev/null 2>&1 &
+
+# One YubiKey job per window: a shell line could chain a second decrypt,
+# and the operator would see a failure after a success.
+case "$(basename -- "$1")" in
+  bash|sh|dash|zsh) die "one command per window, not a shell line" ;;
+esac
+
+# What the operator sees: the job, the two things to do, the tool output,
+# and one result line last. The result also goes to $run/yubikey-pin-window
+# (job and exit code, no output) so the agent can read it.
+state="$run/yubikey-pin-window"
+mkdir -p -m 0700 "$state"
+q() { printf '%q' "$1"; }
+inner="export PATH=$(q "$path")
+cd $(q "$REPO") || exit 1
+job=$(q "$title")
+printf '\n  %s\n\n  What you do:\n    1. Type your YubiKey PIN, then press Enter.\n    2. When the key blinks, touch it.\n\n  Tool output:\n' \"\$job\"
+$(printf ' %q' "$@")
+rc=\$?
+printf '%s\t%s\n' \"\$rc\" \"\$job\" > $(q "$state/last")
+if [ \"\$rc\" -eq 0 ]; then
+  printf '\n  ==============================\n  DONE: %s\n  ==============================\n' \"\$job\"
+else
+  printf '\n  ==============================\n  FAILED: %s\n  Claude reads the result. You do nothing more.\n  ==============================\n' \"\$job\"
+fi
+read -r -p '  Press Enter to close. ' _"
+setsid gnome-terminal --title="YubiKey: $title" -- bash -c "$inner" </dev/null >/dev/null 2>&1 &
 echo "yubikey-pin-window: opened \"$title\""

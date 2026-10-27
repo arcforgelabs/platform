@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Offline tests for yubikey-pin-window: bash scripts/test-yubikey-pin-window
+# A stub gnome-terminal runs the window's command at once, with Enter on
+# stdin, and keeps what the window printed. No desktop, no YubiKey.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT="${PIN_WINDOW:-$HERE/yubikey-pin-window}"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+mkdir -p "$work/bin" "$work/run" "$work/home/.local/bin"
+python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$work/run/bus"
+cat >"$work/bin/gnome-terminal" <<'STUB'
+#!/usr/bin/env bash
+# gnome-terminal --title=<t> -- bash -c <cmd>
+echo "$1" >"$OUT.title"
+shift 2
+echo | env -i HOME="$HOME" PATH=/usr/bin:/bin "$@" >"$OUT" 2>&1
+STUB
+# A tool only in ~/.local/bin, as sops is on workstation-01.
+printf '#!/bin/sh\necho local-tool-ran\nexit "${1:-0}"\n' >"$work/home/.local/bin/localtool"
+chmod +x "$work/bin/gnome-terminal" "$work/home/.local/bin/localtool"
+
+window() { # <title> <command...>; waits for the stub window
+  local title="$1"; shift
+  OUT="$work/out" HOME="$work/home" XDG_RUNTIME_DIR="$work/run" PATH="$work/bin:/usr/bin:/bin" \
+    bash "$SCRIPT" "$title" -- "$@" >/dev/null
+  for _ in $(seq 50); do [ -s "$work/run/yubikey-pin-window/last" ] && grep -qE '(DONE|FAILED):' "$work/out" 2>/dev/null && return; sleep 0.1; done
+  fail "the window did not finish"
+}
+
+# A tool in ~/.local/bin is found, the steps show, DONE is last.
+window "Make a test token" localtool 0
+grep -q local-tool-ran "$work/out" || fail "~/.local/bin is not on the window's PATH: $(cat "$work/out")"
+grep -q 'Type your YubiKey PIN' "$work/out" || fail "no PIN step shown"
+grep -q 'DONE: Make a test token' "$work/out" || fail "no DONE line"
+grep -q FAILED "$work/out" && fail "FAILED shown for a good run"
+grep -q -- '--title=YubiKey: Make a test token' "$work/out.title" || fail "title: $(cat "$work/out.title")"
+[ "$(cut -f1 "$work/run/yubikey-pin-window/last")" = 0 ] || fail "result file does not hold 0"
+
+# A failed command shows FAILED and its code goes to the result file.
+rm -f "$work/run/yubikey-pin-window/last" "$work/out"
+window "Make a test token" localtool 3
+grep -q 'FAILED: Make a test token' "$work/out" || fail "no FAILED line"
+grep -q 'DONE:' "$work/out" && fail "DONE shown for a failed run"
+[ "$(cut -f1 "$work/run/yubikey-pin-window/last")" = 3 ] || fail "result file does not hold 3"
+
+# A shell line (two jobs in one window) is refused before a window opens.
+rm -f "$work/out"
+if XDG_RUNTIME_DIR="$work/run" PATH="$work/bin:/usr/bin:/bin" OUT="$work/out" \
+  bash "$SCRIPT" "Two jobs" -- bash -c 'a; b' 2>/dev/null; then fail "a shell line was accepted"; fi
+[ ! -e "$work/out" ] || fail "a window opened for a shell line"
+
+echo "yubikey-pin-window: all tests pass"
