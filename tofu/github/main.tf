@@ -110,6 +110,8 @@ locals {
     "duplicate", "enhancement", "good first issue", "help wanted",
     "in-progress", "invalid", "needs-samuel", "question", "step",
     "supplier-gate", "wontfix",
+    # Made by Dependabot (.github/dependabot.yml) before this list held them.
+    "dependencies", "github_actions", "terraform",
   ]
 }
 

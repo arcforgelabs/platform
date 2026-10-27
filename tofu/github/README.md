@@ -60,8 +60,9 @@ blocked.
 
 `.github/labels.json` is the one list of labels; `.github/labeler.yml` maps
 paths to them in upstream openclaw's shape. Change a label there, in a pull
-request, never in the web page. The 17 labels made by hand before 27 October
-2026 are brought in by the `import` block (`labels_made_by_hand`). Removing a
+request, never in the web page. The 20 labels made outside code before 27 October
+2026 (17 by hand, 3 by Dependabot) are brought in by the `import` block
+(`labels_made_by_hand`). Removing a
 label from the file deletes it from GitHub on the next apply, so the plan
 shows it as a destroy: read it before you type `yes`.
 
