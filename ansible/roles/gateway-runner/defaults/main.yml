@@ -121,6 +121,14 @@ platform_deploy_keys:
     host: wazuh-1
     hostname: wazuh-1.tail652898.ts.net
     stack: wazuh-host
+  # The staff Keycloak (#182). Its host accepts this key for
+  # gateway_ssh_window_hours after the plan only; staff-keycloak-lock-down
+  # shreds it. Remove this entry after the build, so a role run never makes
+  # a new one (#215 step 3.3).
+  - name: staff-keycloak-deploy
+    host: prod-staff-keycloak
+    hostname: prod-staff-keycloak.tail652898.ts.net
+    stack: staff-keycloak-host
   # The workstation pushes (platform#173). Several hosts, and no stack: the
   # inventory names the key, and its public half is
   # ansible/roles/workstation/files/workstation-deploy.pub.
@@ -163,6 +171,20 @@ platform_mint_scripts:
   # key, GitHub App key) into its file, from stdin (#215 step 2.1).
   - src: scripts/gateway/place-key
     dest: place-key
+  # The staff Keycloak jobs (#182): the build-window copy of the bootstrap
+  # client, the lock-down, the 15-minute YubiKey admin token, the admin
+  # jobs and the Linode single sign-on steps. Each refuses unless root, and
+  # none prints a secret.
+  - src: scripts/staff-keycloak/fetch-admin-client.sh
+    dest: staff-keycloak-fetch-client
+  - src: scripts/staff-keycloak/lock-down.sh
+    dest: staff-keycloak-lock-down
+  - src: scripts/staff-keycloak/admin-token.py
+    dest: staff-keycloak-admin-token
+  - src: scripts/staff-keycloak/kc_admin.py
+    dest: staff-keycloak-admin
+  - src: scripts/staff-keycloak/linode_sso.py
+    dest: staff-keycloak-linode-sso
   # Runs this role on this host, locally, from a commit on main (platform#150:
   # after swap step 7 no other host holds a root key to the gateway).
   - src: ansible/roles/gateway-runner/files/platform-role-self
