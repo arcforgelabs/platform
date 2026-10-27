@@ -9,7 +9,8 @@ The one argument is a commit. GitHub's compare API must show it on main
 (main is the same or ahead of it). The code is that commit's tarball, fetched
 the way platform-plan-source fetches main: the API's redirect must name this
 repo and that commit, and the tar's top directory must be
-<owner>-<repo>-<commit, 7 characters>. It is unpacked with Python's "data"
+<owner>-<repo>-<commit> (GitHub writes the full commit; the 7-character
+form is accepted too). It is unpacked with Python's "data"
 filter into a fresh root-owned directory under /var/lib/platform-role, and
 the only command run is:
 
@@ -57,11 +58,21 @@ def on_main(github, repo: str, token: str, sha: str) -> None:
         raise Refused(f"{sha[:12]} is not on main (compare status {result.get('status')!r})")
 
 
-def unpack(stream, dest: str, top: str) -> None:
-    """The tar's members, without the top directory, into dest."""
+def unpack(stream, dest: str, tops) -> None:
+    """The tar's members, without the top directory, into dest. The top is
+    the first directory in the tar and must be one of tops."""
+    tops = (tops,) if isinstance(tops, str) else tuple(tops)
+    top = None
     with tarfile.open(fileobj=stream, mode="r|gz") as tar:
         for member in tar:
             name = member.name.rstrip("/")
+            if member.type == tarfile.XGLTYPE:
+                continue
+            if top is None:
+                if member.type != tarfile.DIRTYPE or name not in tops:
+                    raise Refused(f"the tar starts with {name!r}, not one of {', '.join(tops)}")
+                top = name
+                continue
             if name in (top, "pax_global_header") and member.type in (tarfile.DIRTYPE, tarfile.XGLTYPE):
                 continue
             if not name.startswith(top + "/"):
@@ -98,7 +109,8 @@ def main(argv: list[str]) -> int:
         shutil.rmtree(dest, ignore_errors=True)
         os.mkdir(dest, 0o755)
         with plan_source.tarball(repo, token, sha) as stream:
-            unpack(stream, dest, f"{repo.replace('/', '-')}-{sha[:7]}")
+            base = repo.replace("/", "-")
+            unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
     except Refused as reason:
         print(f"platform-role-self: refused: {reason}", file=sys.stderr)
         return 1
