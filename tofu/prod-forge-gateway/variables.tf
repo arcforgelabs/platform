@@ -17,8 +17,8 @@ variable "linode_token" {
 
 variable "label" {
   type        = string
-  description = "Linode label and tailnet host name. Linode labels are unique, so the new host is built as prod-forge-gateway-next while the old one lives, and renamed after the old one is destroyed (README.md, Swap)."
-  default     = "prod-forge-gateway-next"
+  description = "Linode label. Linode labels are unique, so the host was built as prod-forge-gateway-next beside the old one and renamed after the old one was destroyed (README.md, Swap). The gateway-runner role sets the matching host and tailnet name."
+  default     = "prod-forge-gateway"
 
   validation {
     condition     = can(regex("^prod-forge-gateway(-next)?$", var.label))

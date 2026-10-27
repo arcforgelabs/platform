@@ -27,7 +27,7 @@
 set -euo pipefail
 umask 077
 
-GATEWAY_HOST="${GATEWAY_HOST:-prod-forge-gateway-next}"
+GATEWAY_HOST="${GATEWAY_HOST:-prod-forge-gateway}"
 GRAFANA_URL="${GRAFANA_URL:-https://arcforgelabs.grafana.net}"
 GRAFANA_COM_URL="${GRAFANA_COM_URL:-https://grafana.com}"
 TAILSCALE_TOKEN_URL="${TAILSCALE_TOKEN_URL:-https://api.tailscale.com/api/v2/oauth/token}"
