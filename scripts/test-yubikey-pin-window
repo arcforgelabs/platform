@@ -166,7 +166,7 @@ expect touched-during-pin "  Make test token
 
   YubiKey PIN: ••••••••
 
-  ✗ The key was touched too early. Type the PIN first, then touch."
+  ✗ Key touched too early. Type the PIN, then touch."
 [ ! -e "$work/s/ran" ] || fail "the job ran with a touch code as the PIN"
 
 # Not touched: the touch line shows, then one reason.

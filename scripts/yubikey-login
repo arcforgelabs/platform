@@ -93,7 +93,7 @@ def reason_for(log: bytes, saw_touch: bool) -> str:
     if re.search(r"PIN locked", text):
         return "The PIN is locked after 3 wrong tries. Unlock it with the PUK."
     if re.search(r"by accident|PIN was too long", text):
-        return "The key was touched too early. Type the PIN first, then touch."
+        return "Key touched too early. Type the PIN, then touch."
     if re.search(r"PIN was too short", text):
         return "The PIN was too short."
     if re.search(r"Timed out while waiting|Please insert", text):
@@ -212,7 +212,7 @@ def main() -> int:
     if not PIN_OK.match(pin):
         too_long = len(pin) > 8
         pin = ""
-        return finish(1, "The key was touched too early. Type the PIN first, then touch." if too_long
+        return finish(1, "Key touched too early. Type the PIN, then touch." if too_long
                       else "A YubiKey PIN has 6 to 8 characters. Try again.")
     code, log, saw_touch = run(cmd, pin, a.log)
     pin = ""
