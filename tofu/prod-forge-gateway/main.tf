@@ -40,7 +40,7 @@ resource "linode_instance" "gateway" {
   # inbound, and sshd listens on the tailnet only. root_pass is not set:
   # Linode makes a random one that is never stored; the Linode console
   # (Lish) with a password reset is the break-glass path.
-  authorized_keys = [trimspace(var.gateway_ssh_public_key)]
+  authorized_keys = var.gateway_ssh_public_key == "" ? null : [trimspace(var.gateway_ssh_public_key)]
 
   # No Linode backups: this host holds every stack's keys and the SOPS age
   # key, and a backup would copy them out of our hands. Recovery is a rebuild
@@ -65,8 +65,9 @@ resource "linode_instance" "gateway" {
 
   lifecycle {
     # The join key is spent after first boot. A new key must never replace
-    # the host.
-    ignore_changes = [metadata]
+    # the host. authorized_keys matters only when the host is built; a
+    # change to it would replace the host, so it is ignored after that.
+    ignore_changes = [metadata, authorized_keys]
   }
 }
 

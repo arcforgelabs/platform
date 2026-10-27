@@ -81,3 +81,17 @@ run "key_must_be_ed25519" {
 
   expect_failures = [var.gateway_ssh_public_key]
 }
+
+# The built host: the old gateway is gone, so its deploy key is no longer set.
+run "key_may_be_empty_for_the_built_host" {
+  command = plan
+
+  variables {
+    gateway_ssh_public_key = ""
+  }
+
+  assert {
+    condition     = linode_instance.gateway.authorized_keys == null
+    error_message = "No key: authorized_keys stays unset (ignored after build)."
+  }
+}
