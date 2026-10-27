@@ -8,7 +8,9 @@
 # Change this to rebuild wazuh-1 from scratch: the join key's description
 # changes, so one apply replaces the key, and with it the server.
 # Before a rebuild, delete the old wazuh-1 device record in the Tailscale
-# console: else the new box joins as wazuh-1-1 and first boot stops.
+# console: else the new box joins as wazuh-1-1 and first boot stops. The
+# new box has new SSH host keys: platform-wazuh drops the old ones itself
+# when the tailnet device named wazuh-1 is a new one.
 # 2026-10-27b: the rebuild after the failed first boot (platform#185).
 # 2026-10-27c: again, after 27b joined as wazuh-1-1 (Deploy #399).
 locals {
