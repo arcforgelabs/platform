@@ -71,6 +71,6 @@ resource "linode_instance" "gateway" {
 resource "linode_firewall" "gateway" {
   label           = "${var.label}-fw"
   tags            = ["prod", "gateway", "platform"]
-  inbound_policy  = "DROP"
+  inbound_policy  = "ACCEPT"
   outbound_policy = "ACCEPT"
 }
