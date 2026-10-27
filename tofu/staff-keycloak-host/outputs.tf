@@ -1,5 +1,5 @@
 output "instance_id" {
-  value = vultr_instance.keycloak.id
+  value = google_compute_instance.keycloak.instance_id
 }
 
 output "fqdn" {
@@ -11,8 +11,8 @@ output "url" {
   value = "https://${var.label}.${var.tailnet_domain}:8443"
 }
 
-output "firewall_group_id" {
-  value = vultr_firewall_group.keycloak.id
+output "network" {
+  value = google_compute_network.keycloak.name
 }
 
 output "tailnet_key_id" {

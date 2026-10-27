@@ -11,7 +11,7 @@ variable "state_passphrase" {
 
 variable "label" {
   type        = string
-  description = "Vultr label and tailnet host name. The WebAuthn relying party ID is <label>.<tailnet_domain>, and registered YubiKeys are bound to it: never change it."
+  description = "Instance name and tailnet host name. The WebAuthn relying party ID is <label>.<tailnet_domain>, and registered YubiKeys are bound to it: never change it."
   default     = "prod-staff-keycloak"
 
   validation {
@@ -26,22 +26,40 @@ variable "tailnet_domain" {
   default     = "tail652898.ts.net"
 }
 
+variable "google_access_token" {
+  type        = string
+  sensitive   = true
+  description = "A one-hour OAuth access token for this project's builder (apply) or viewer (plan) service account, made by impersonation on workstation-01 (scripts/gcp/place-token). platform-tofu sets it; never type it."
+}
+
+variable "project" {
+  type        = string
+  description = "The Google Cloud project that holds only this box. identity@ is its only owner (scripts/gcp/staff-keycloak-project)."
+  default     = "arcforge-staff-keycloak"
+}
+
 variable "region" {
   type        = string
-  description = "Vultr Sydney."
-  default     = "syd"
+  description = "Google Cloud Sydney."
+  default     = "australia-southeast1"
 }
 
-variable "plan" {
+variable "zone" {
   type        = string
-  description = "Vultr Regular Cloud Compute, 1 vCPU, 2 GB, US$10 a month (26 Oct 2026)."
-  default     = "vc2-1c-2gb"
+  description = "One zone in Sydney. The disk lives here; snapshots stay in the region."
+  default     = "australia-southeast1-b"
 }
 
-variable "os_id" {
-  type        = number
-  description = "Ubuntu 26.04 LTS x64 (Vultr /v2/os, read 26 Oct 2026). Latest LTS, per the latest-Ubuntu rule."
-  default     = 2760
+variable "machine_type" {
+  type        = string
+  description = "e2-small: 2 shared vCPU, 2 GB (Samuel, 27 Oct 2026)."
+  default     = "e2-small"
+}
+
+variable "image" {
+  type        = string
+  description = "Ubuntu 26.04 LTS, the newest image of Canonical's family. Latest LTS, per the latest-Ubuntu rule. ignore_changes keeps a new image from replacing the host."
+  default     = "ubuntu-os-cloud/ubuntu-2604-lts-amd64"
 }
 
 variable "tailscale_version" {
@@ -63,7 +81,7 @@ variable "gateway_ssh_public_key" {
 
 variable "gateway_ssh_window_hours" {
   type        = number
-  description = "Hours after the plan that sshd accepts prod-forge-gateway's key (OpenSSH expiry-time). After that, the only way in is the Vultr console (Samuel, 26 Oct 2026)."
+  description = "Hours after the plan that sshd accepts prod-forge-gateway's key (OpenSSH expiry-time). After that, the only way in is identity@ in the Google Cloud console (Samuel, 26 Oct 2026)."
   default     = 2
 
   validation {

@@ -125,6 +125,16 @@ class PlaceKeyTests(unittest.TestCase):
             self.assertEqual(code, 1, name)
             self.assertNotIn(value, out + err)
 
+    def test_google_access_token_has_its_own_form(self):
+        token = "ya29." + "a0AfB_byC-" * 30
+        code, _, _ = self.run_main(["apply/tailscale.env", "TF_VAR_google_access_token"], token + "\n")
+        self.assertEqual(code, 0)
+        self.assertIn(f"TF_VAR_google_access_token={token}\n", self.read(self.env))
+        for value in ["a" * 40, "ya29.short", "ya29." + "a" * 30 + " b", "ya29." + "a" * 30 + "\nX=1"]:
+            code, out, err = self.run_main(["apply/tailscale.env", "TF_VAR_google_access_token", "--replace"], value)
+            self.assertEqual(code, 1, value)
+            self.assertNotIn(value, out + err)
+
     def test_alert_email(self):
         code, _, _ = self.run_main(["apply/tailscale.env", "TF_VAR_samuel_email"], "ops.person@example.org\n")
         self.assertEqual(code, 0)

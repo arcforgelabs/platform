@@ -1,9 +1,10 @@
-# prod-staff-keycloak: the staff Keycloak, alone on its own Vultr box
-# (platform#182). It guards every Linode, so it is not in the Linode account.
-# Tailnet only: the Vultr firewall group has no rule, so it drops every
-# inbound packet from the internet, and the host joins the tailnet at first
-# boot. Tailscale SSH is off (security#11). The host configures itself at
-# first boot; the realm is OpenTofu code in tofu/staff-keycloak.
+# prod-staff-keycloak: the staff Keycloak, alone on its own Google Cloud
+# project (platform#182). It guards every Linode, so it is not in the Linode
+# account. It moved from Vultr on 27 Oct 2026, when Vultr closed the identity
+# account (#385). Tailnet only: its own network has no ingress rule, so Google
+# drops every inbound packet from the internet, and the host joins the tailnet
+# at first boot. Tailscale SSH is off (security#11). The host configures
+# itself at first boot; the realm is OpenTofu code in tofu/staff-keycloak.
 
 # A one-off key to join the tailnet, tagged tag:staff-keycloak. Single use,
 # pre-approved, one hour. It is in the encrypted state and in the instance's
@@ -18,49 +19,110 @@ resource "tailscale_tailnet_key" "join" {
   recreate_if_invalid = "never"
 }
 
-# No rule: Vultr drops all inbound traffic that no rule accepts. Tailscale
-# needs no inbound port; it connects out and traverses NAT.
-resource "vultr_firewall_group" "keycloak" {
-  description = "${var.label}: no inbound"
+# Its own network, not "default" (which allows SSH, RDP and ICMP from the
+# internet). No firewall rule: Google's implied rules deny all ingress and
+# allow egress. Tailscale needs no inbound port; it connects out and
+# traverses NAT.
+resource "google_compute_network" "keycloak" {
+  name                    = var.label
+  description             = "${var.label}: no ingress"
+  auto_create_subnetworks = false
 }
 
-resource "vultr_instance" "keycloak" {
-  label             = var.label
-  hostname          = var.label
-  region            = var.region
-  plan              = var.plan
-  os_id             = var.os_id
-  firewall_group_id = vultr_firewall_group.keycloak.id
-  tags              = ["prod", "staff-keycloak", "platform"]
-  enable_ipv6       = false
-  activation_email  = false
-  ddos_protection   = false
+resource "google_compute_subnetwork" "keycloak" {
+  name                     = var.label
+  network                  = google_compute_network.keycloak.id
+  region                   = var.region
+  ip_cidr_range            = "10.80.0.0/28"
+  private_ip_google_access = false
+}
 
-  # Daily disk backups at Vultr, which hold the nightly pg_dump as well. The
-  # registered YubiKeys are only in this database.
-  backups = "enabled"
-  backups_schedule {
-    type = "daily"
-    hour = 17 # 03:30 to 04:30 Sydney time
+# Daily disk snapshots in Sydney, kept 14 days. They hold the nightly
+# pg_dump as well. The registered YubiKeys are only in this database.
+resource "google_compute_resource_policy" "daily" {
+  name   = "${var.label}-daily"
+  region = var.region
+
+  snapshot_schedule_policy {
+    schedule {
+      daily_schedule {
+        days_in_cycle = 1
+        start_time    = "17:00" # 03:30 Adelaide time (UTC)
+      }
+    }
+    retention_policy {
+      max_retention_days    = 14
+      on_source_disk_delete = "KEEP_AUTO_SNAPSHOTS"
+    }
+    snapshot_properties {
+      storage_locations = [var.region]
+    }
+  }
+}
+
+resource "google_compute_instance" "keycloak" {
+  name         = var.label
+  hostname     = "${var.label}.internal"
+  machine_type = var.machine_type
+  zone         = var.zone
+  tags         = ["staff-keycloak"]
+  labels       = { env = "prod", role = "staff-keycloak", owner = "platform" }
+
+  boot_disk {
+    initialize_params {
+      image = var.image
+      size  = 20
+      type  = "pd-balanced"
+    }
   }
 
-  user_data = templatefile("${path.module}/cloud-init.yaml.tftpl", {
-    hostname               = var.label
-    fqdn                   = "${var.label}.${var.tailnet_domain}"
-    tailscale_version      = var.tailscale_version
-    tailscale_apt_key_fpr  = "2596A99EAAB33821893C0A79458CA832957F5868" # gitleaks:allow (public key fingerprint)
-    authkey                = tailscale_tailnet_key.join.key
-    keycloak_image         = var.keycloak_image
-    gateway_ssh_public_key = var.gateway_ssh_public_key
-    # UTC, as OpenSSH expiry-time reads it. Fixed at create (user_data is ignored after).
-    gateway_ssh_expiry = formatdate("YYYYMMDDhhmm", timeadd(plantimestamp(), "${var.gateway_ssh_window_hours}h"))
-    yubico_roots       = trimspace(file("${path.module}/yubico-fido-roots.pem"))
-  })
+  # An ephemeral public address for outbound traffic only (Tailscale, apt,
+  # the Keycloak image). The network has no ingress rule. No IPv6.
+  network_interface {
+    subnetwork = google_compute_subnetwork.keycloak.id
+    access_config {}
+  }
+
+  shielded_instance_config {
+    enable_secure_boot          = true
+    enable_vtpm                 = true
+    enable_integrity_monitoring = true
+  }
+
+  # No service account: nothing on the host can call Google APIs.
+
+  metadata = {
+    # Only the gateway's key, for the build window, in user-data below.
+    # Project-wide SSH keys and OS Login stay off; sshd allows root only.
+    block-project-ssh-keys = "TRUE"
+    enable-oslogin         = "FALSE"
+    serial-port-enable     = "FALSE"
+
+    # First boot (cloud-init reads user-data from the metadata server).
+    user-data = templatefile("${path.module}/cloud-init.yaml.tftpl", {
+      hostname               = var.label
+      fqdn                   = "${var.label}.${var.tailnet_domain}"
+      tailscale_version      = var.tailscale_version
+      tailscale_apt_key_fpr  = "2596A99EAAB33821893C0A79458CA832957F5868" # gitleaks:allow (public key fingerprint)
+      authkey                = tailscale_tailnet_key.join.key
+      keycloak_image         = var.keycloak_image
+      gateway_ssh_public_key = var.gateway_ssh_public_key
+      # UTC, as OpenSSH expiry-time reads it. Fixed at create (user-data is ignored after).
+      gateway_ssh_expiry = formatdate("YYYYMMDDhhmm", timeadd(plantimestamp(), "${var.gateway_ssh_window_hours}h"))
+      yubico_roots       = trimspace(file("${path.module}/yubico-fido-roots.pem"))
+    })
+  }
 
   lifecycle {
     # The join key is spent after first boot. A new key must never replace
     # the host and its database.
-    ignore_changes  = [user_data]
+    ignore_changes  = [metadata["user-data"]]
     prevent_destroy = true
   }
+}
+
+resource "google_compute_disk_resource_policy_attachment" "daily" {
+  name = google_compute_resource_policy.daily.name
+  disk = google_compute_instance.keycloak.name
+  zone = var.zone
 }

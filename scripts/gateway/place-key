@@ -40,6 +40,9 @@ NAMES = (
     "TF_VAR_linode_token",
     "VULTR_API_KEY",
     "TF_VAR_vultr_api_key",
+    # tofu/staff-keycloak-host: a one-hour Google access token, minted by
+    # identity@ on workstation-01 (scripts/gcp/place-token). Never a key.
+    "TF_VAR_google_access_token",
     "GRAFANA_AUTH",
     "GRAFANA_CLOUD_ACCESS_POLICY_TOKEN",
     "TF_VAR_samuel_email",
@@ -65,6 +68,8 @@ VALUE_RES = {
     "GRAFANA_CLOUD_ACCESS_POLICY_TOKEN": re.compile(r"^glc_[A-Za-z0-9+/=_-]{20,600}$"),
     # [<repo>:]<permission>=<read|write>[,...], as platform-github-token takes.
     "GITHUB_APP_PERMISSIONS": re.compile(r"^([a-z0-9][a-z0-9-]{0,99}:)?[a-z_]{1,50}=(read|write)(,[a-z_]{1,50}=(read|write)){0,9}$"),
+    # An OAuth 2.0 access token: ya29. and URL-safe characters.
+    "TF_VAR_google_access_token": re.compile(r"^ya29\.[A-Za-z0-9._-]{20,4000}$"),
     # Not a secret, but kept out of git (tofu/grafana alert email).
     "TF_VAR_samuel_email": re.compile(r"^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$"),
 }

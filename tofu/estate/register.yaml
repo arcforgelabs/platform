@@ -100,5 +100,5 @@ servers:
 #   - The recovery drill box (infrastructure#302). If it exists, rule 2
 #     applies: delete it.
 #   - Any other server the plan finds.
-# The staff Keycloak is in its own Vultr account, which this stack does not
-# read (tofu/staff-keycloak-host).
+# The staff Keycloak is in its own Google Cloud project, which this stack
+# does not read (tofu/staff-keycloak-host).

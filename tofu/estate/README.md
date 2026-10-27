@@ -74,7 +74,7 @@ inventory, read from the providers and not from memory.
   that opens a `drift` issue is the #199 drift gate; it changes plan.yml.
 - Other kinds of resource: Linode volumes, firewalls, NodeBalancers, Object
   Storage; Vultr block storage and snapshots. Servers come first.
-- The staff Keycloak's own Vultr account (tofu/staff-keycloak-host).
+- The staff Keycloak's own Google Cloud project (tofu/staff-keycloak-host).
 - Cloudflare, Grafana Cloud and the workstations (#199 rows, other stacks).
 
 ## Tests
