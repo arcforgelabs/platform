@@ -2,7 +2,7 @@
 
 Read `VISION.md` before starting work. `README.md` indexes the rest, and `docs/tracking.md` says how to record work and deploys.
 
-Before you write or change code or tests, read `docs/proof-standard.md` (platform#262). It sets the test value gate, red-then-green fixes and real-flow proof.
+Before you write or change code or tests, read `docs/proof-standard.md` (platform#262). It sets the test value gate, red-then-green fixes, real-flow proof, release-only tests and the outside-code rule. The `arcforge-proof` skill in `.agents/skills/` says which skill proves each rule.
 
 Before you take or change a work card, read `docs/work-cards.md`. Its Decisions section holds Samuel's rules for the card board, such as: never change ClickUp task statuses.
 

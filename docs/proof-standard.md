@@ -4,6 +4,8 @@ How people and agents write and prove code in every Arc Forge repository. Samuel
 
 Study, numbers and sources: platform#262 and the page [How OpenClaw Tests Code](https://claude.ai/artifact/8xsGPAnGKLpqQgcZ6nQX52).
 
+Which skill proves each rule: [`.agents/skills/arcforge-proof/SKILL.md`](../.agents/skills/arcforge-proof/SKILL.md). Upstream copies: `test-audit`, `pr-simplify`, `behavior-validator`.
+
 ## No ratio target, no coverage target
 
 - Do not aim for a number of test lines per line of code. The ratio is a result, not a rule.
@@ -62,7 +64,23 @@ If the real flow cannot run, name the gap in Evidence.
 - Each test file runs in less than 5 seconds.
 - A test file that runs for more than 30 seconds needs a reason in the pull request: which contract it proves, and why no cheaper test can.
 - Inject clocks. Do not use real timers, sleeps or polling.
+- Measure each new or changed test file. Put its wall time in Evidence. When the pull request checks finish, add the check seconds too.
+- A test that runs for seconds must prove a contract that no cheaper test can prove.
 - When a suite becomes slow or full of duplicates, run a `test-audit` pass. Report the test lines before and after, and the production lines apart.
+
+## Rule 6: long and live tests run before a release, not on each pull request
+
+- Put long end-to-end tests, and tests that call live services, in a release-only tier.
+- Pull request checks do not run the release-only tier.
+- Keep one owner for each contract. Do not repeat a pull request test in the release tier.
+- Today no repository has a release-only tier. Make one when the first long or live test arrives.
+
+## Rule 7: never run outside code with secrets
+
+- Code from an outside contributor or a fork never runs on a local machine, a gateway or a workstation.
+- It runs only in pull request checks that have no secrets.
+- A run that needs credentials needs Samuel's approval after review.
+- Today only our own people and agents open pull requests. Console is public, so this rule applies from the first outside pull request.
 
 ## Who owns what
 
@@ -73,6 +91,7 @@ If the real flow cannot run, name the gap in Evidence.
 ## Upstream sources
 
 - [`test-audit` skill](https://github.com/openclaw/openclaw/blob/main/.agents/skills/test-audit/SKILL.md), copied in `.agents/skills/test-audit/`.
-- [`openclaw-testing` skill, proof policy](https://github.com/openclaw/openclaw/blob/main/.agents/skills/openclaw-testing/SKILL.md#proof-policy).
-- [Writing and adding tests](https://github.com/openclaw/openclaw/blob/main/docs/help/testing/writing-tests.md).
+- [`openclaw-testing` skill, proof policy](https://github.com/openclaw/openclaw/blob/main/.agents/skills/openclaw-testing/SKILL.md#proof-policy), and its source and state boundaries (Rule 7).
+- [Writing and adding tests](https://github.com/openclaw/openclaw/blob/main/docs/help/testing/writing-tests.md), cost budget (Rules 5 and 6).
+- Root `AGENTS.md`, "Untrusted contributor/fork code" (Rule 7).
 - [Root `AGENTS.md`](https://github.com/openclaw/openclaw/blob/main/AGENTS.md): "Behavior over test count", "Prove it end to end", "Fixes prove the invariant", "PR CI = broad proof".
