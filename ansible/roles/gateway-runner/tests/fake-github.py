@@ -138,7 +138,12 @@ JOBS = {
     5005: {"run_id": 1005, "run_attempt": 1, "name": "plan", "status": "in_progress", "runner_id": OUR_RUNNER},
     5006: {"run_id": 1005, "run_attempt": 1, "name": "apply", "status": "in_progress", "runner_id": OUR_RUNNER},
     5007: {"run_id": 1006, "run_attempt": 1, "name": "apply", "status": "in_progress", "runner_id": OUR_RUNNER},
+    # GitHub lags the runner: 5008 reads as queued with no runner once, then
+    # in_progress; 5009 stays queued.
+    5008: {"run_id": 1008, "run_attempt": 1, "name": "plan", "status": "in_progress", "runner_id": OUR_RUNNER},
+    5009: {"run_id": 1009, "run_attempt": 1, "name": "plan", "status": "queued", "runner_id": None},
 }
+LAGGING = {5008: 1}
 for job_id, job in JOBS.items():
     job["id"] = job_id
 
@@ -331,6 +336,9 @@ def serve(directory: str) -> None:
                 return self.reply(200, {"name": "main", "commit": {"sha": MAIN}})
             if url.path.startswith(f"/repos/{REPO}/actions/jobs/"):
                 job = JOBS.get(int(parts[-1]))
+                if job and LAGGING.get(job["id"], 0) > 0:
+                    LAGGING[job["id"]] -= 1
+                    job = {**job, "status": "queued", "runner_id": None}
                 return self.reply(200, job) if job else self.reply(404, {"message": "Not Found"})
             if url.path.startswith(f"/repos/{REPO}/actions/runs/") and parts[-1] == "jobs":
                 run, attempt = int(parts[-4]), int(parts[-2])
