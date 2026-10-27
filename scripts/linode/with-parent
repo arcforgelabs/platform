@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# The Linode parent token: kept in SOPS behind the YubiKeys, used for one
+# mint run at a time on prod-forge-gateway (platform#244, #193). Run it on the
+# workstation, with a YubiKey in:
+#
+#   scripts/linode/with-parent store
+#       Samuel made (or rotated) the parent in the Linode console and clicked
+#       Copy. This reads it from the clipboard, checks it with one read call,
+#       encrypts it to the three YubiKey recipients only, writes
+#       secrets/vendor-parents/linode.sops.yaml, and clears the clipboard.
+#       Then commit that file in a pull request.
+#
+#   scripts/linode/with-parent run <linode-mint-token args>
+#       for example:
+#       scripts/linode/with-parent run mint platform-estate-read-20261027 \
+#         --scope linodes:read_only --expiry 6m \
+#         --env-file /etc/arcforge/secrets/platform/plan/estate.env
+#       Decrypts the parent (one YubiKey tap), and sends it over SSH stdin to
+#       /usr/local/sbin/linode-mint-token on the gateway. The call to Linode
+#       goes out from the gateway. Use `run list` and `--dry-run` first.
+#
+# The parent is never in argv, never in a file in plain form and never
+# printed. The gateway has no recipient on this file, so it cannot open the
+# parent alone. Root SSH to the gateway is closed: the operator account runs
+# `sudo -n linode-mint-token` (allowed for operators without a password, the
+# gateway-runner role's sudoers), so stdin holds the parent line only.
+#
+# Parent scopes (Linode console): Account read/write (Linode needs it to mint),
+# Linodes read/write, Firewalls read/write, Events read only. Expiry 6 months.
+set -euo pipefail
+umask 077
+
+GATEWAY_HOST="${GATEWAY_HOST:-prod-forge-gateway-next}"
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+FILE="secrets/vendor-parents/linode.sops.yaml"
+KEY='["linode_parent_token"]'
+die() { printf 'with-parent: %s\n' "$*" >&2; exit 1; }
+usage() { die "usage: with-parent store | with-parent run <linode-mint-token args>"; }
+
+clip_read() {
+  if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wl-paste >/dev/null; then wl-paste --no-newline
+  elif command -v xclip >/dev/null; then xclip -o -selection clipboard
+  else die "no clipboard tool (wl-paste or xclip)"; fi
+}
+clip_clear() {
+  if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wl-copy >/dev/null; then wl-copy --clear
+  else printf '' | xclip -selection clipboard; fi
+}
+
+store() {
+  command -v sops >/dev/null || die "sops is not installed"
+  read -r -p "Click Copy next to the new Linode parent token, then press Enter. " _ </dev/tty
+  local parent
+  parent="$(clip_read)"
+  [[ "$parent" =~ ^[A-Za-z0-9]{32,128}$ ]] || { parent=""; die "the clipboard does not hold a Linode token"; }
+  # One read call proves the token works. The token goes to curl on stdin.
+  printf 'header = "Authorization: Bearer %s"\n' "$parent" |
+    curl -fsS --proto '=https' --max-time 30 -K - -o /dev/null https://api.linode.com/v4/profile ||
+    { parent=""; die "Linode refused the token"; }
+  mkdir -p "$REPO/secrets/vendor-parents"
+  local tmp
+  tmp="$(mktemp "$REPO/secrets/vendor-parents/.linode.XXXXXX")"
+  # .sops.yaml sends this path to the YubiKey recipients only.
+  if ! printf 'linode_parent_token: %s\n' "$parent" |
+    (cd "$REPO" && sops --encrypt --filename-override "$FILE" --input-type yaml --output-type yaml /dev/stdin) >"$tmp"; then
+    rm -f "$tmp"; parent=""; die "sops could not encrypt the file"
+  fi
+  parent=""
+  # Every recipient must be a YubiKey: no gateway key, no other key.
+  local recipients
+  recipients="$(grep -E '^[[:space:]]+- recipient:' "$tmp" | awk '{print $3}')"
+  [ "$(grep -c . <<<"$recipients")" -eq 3 ] && ! grep -qv '^age1yubikey1' <<<"$recipients" ||
+    { rm -f "$tmp"; die "the file is not encrypted to the three YubiKeys only; check .sops.yaml"; }
+  mv "$tmp" "$REPO/$FILE"
+  clip_clear
+  echo "wrote $FILE (YubiKey recipients only). Commit it in a pull request."
+}
+
+run() {
+  [ $# -ge 1 ] || usage
+  command -v sops >/dev/null || die "sops is not installed"
+  [ -f "$REPO/$FILE" ] || die "$FILE is missing: run 'with-parent store' first"
+  local quoted
+  quoted="$(printf ' %q' "$@")"
+  echo "Touch the YubiKey when it blinks." >&2
+  # sudo -n never reads stdin, so the only line the gateway gets is the parent.
+  {
+    (cd "$REPO" && sops --decrypt --extract "$KEY" "$FILE")
+    echo
+  } | ssh -o BatchMode=yes "$GATEWAY_HOST" "sudo -n /usr/local/sbin/linode-mint-token$quoted"
+}
+
+[ $# -ge 1 ] || usage
+cmd="$1"; shift
+case "$cmd" in
+  store) [ $# -eq 0 ] || usage; store ;;
+  run) run "$@" ;;
+  *) usage ;;
+esac

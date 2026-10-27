@@ -16,7 +16,10 @@ on:
       - tofu/prod-forge-gateway/**
       - tofu/prod-forge-openbao/**
       - tofu/vultr-identities/**
+      - tofu/retire/**
       - scripts/vultr/**
+      - scripts/linode/**
+      - scripts/gateway/**
       - .github/workflows/estate-test.yml
 
 permissions:
@@ -74,3 +77,17 @@ jobs:
           tofu -chdir=tofu/vultr-identities test
           tofu fmt -check -recursive tofu/vultr-identities
           python3 scripts/vultr/test-place-keys
+
+      - name: Validate the retire stack
+        run: |
+          tofu -chdir=tofu/retire init -backend=false -input=false -lockfile=readonly
+          tofu -chdir=tofu/retire validate
+          tofu fmt -check -recursive tofu/retire
+
+      - name: Test the Linode token mint script
+        run: python3 scripts/linode/test-mint-token
+
+      - name: Test the gateway key placement scripts
+        run: |
+          python3 scripts/gateway/test-place-key
+          bash scripts/gateway/test-place-copied

@@ -134,6 +134,9 @@ platform_mint_scripts:
     dest: mint-token
   - src: scripts/b2/mint-key
     dest: b2-mint-key
+  # Per-stack Linode tokens from the YubiKey-held parent (platform#244).
+  - src: scripts/linode/mint-token
+    dest: linode-mint-token
   # Puts tofu/vultr-identities' keys into their env files (platform#199).
   - src: scripts/vultr/place-keys
     dest: vultr-place-keys
@@ -141,3 +144,7 @@ platform_mint_scripts:
   # key, GitHub App key) into its file, from stdin (#215 step 2.1).
   - src: scripts/gateway/place-key
     dest: place-key
+  # Runs this role on this host, locally, from a commit on main (platform#150:
+  # after swap step 7 no other host holds a root key to the gateway).
+  - src: ansible/roles/gateway-runner/files/platform-role-self
+    dest: platform-role-self
