@@ -279,6 +279,9 @@ echo "== 5b. GitHub still shows the job as queued for a moment: the gate reads i
 rm -f /tmp/sdrun.args
 out="$(runner_sudo /usr/local/sbin/platform-tofu plan tofu/bootstrap <<<"$(mint honest '{"run_id": "1008", "check_run_id": "5008"}')" 2>&1)" &&
   grep -qx tofu/bootstrap /tmp/sdrun.args && pass "planned after GitHub caught up" || fail "lagging job: $out"
+rm -f /tmp/sdrun.args
+out="$(runner_sudo /usr/local/sbin/platform-tofu plan tofu/bootstrap <<<"$(mint honest '{"run_id": "1010", "check_run_id": "5010"}')" 2>&1)" &&
+  grep -qx tofu/bootstrap /tmp/sdrun.args && pass "planned after GitHub showed the runner" || fail "job without runner: $out"
 
 echo "== 6. The gate trusts only root's files"
 chown platform-runner /etc/arcforge/platform/plan-stacks

@@ -28,7 +28,7 @@ fi
 
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
-ssh -i "$KEY" -o IdentitiesOnly=yes -o BatchMode=yes "root@$HOST" \
+ssh -i "$KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new "root@$HOST" \
   "grep -E '^KC_BOOTSTRAP_ADMIN_CLIENT_(ID|SECRET)=' /etc/staff-keycloak/keycloak.env" >"$tmp"
 
 id_line="$(grep -c '^KC_BOOTSTRAP_ADMIN_CLIENT_ID=platform-tofu$' "$tmp" || true)"
