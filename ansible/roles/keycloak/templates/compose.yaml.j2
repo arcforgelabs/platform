@@ -1,0 +1,72 @@
+# Managed by ansible/roles/keycloak. Do not edit on the host.
+name: keycloak
+
+services:
+  db:
+    image: {{ keycloak_postgres_image }}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+    env_file: [{{ keycloak_secrets_dir }}/postgres.env]
+    volumes:
+      # The 18 image keeps its data in /var/lib/postgresql/18/docker.
+      - db:/var/lib/postgresql
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "keycloak", "-d", "keycloak"]
+      interval: 10s
+      retries: 6
+
+  keycloak:
+    image: {{ keycloak_image }}
+    restart: unless-stopped
+    command: ["start"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://db:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      # The public front end and the tailnet-only admin console.
+      KC_HOSTNAME: https://{{ keycloak_hostname }}
+      KC_HOSTNAME_ADMIN: https://{{ keycloak_admin_hostname }}
+      # TLS ends at Cloudflare (public) and at tailscale serve (admin); both
+      # reach Keycloak on loopback only.
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
+      # Monitoring (platform#185): health and metrics on the management port
+      # 9000 (loopback only), sign-in event counts by realm and client (never
+      # by user), the 250 ms sign-in objective, and success events in the log.
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "true"
+      KC_FEATURES: user-event-metrics,recovery-codes
+      KC_EVENT_METRICS_USER_ENABLED: "true"
+      KC_EVENT_METRICS_USER_TAGS: realm,clientId
+      KC_HTTP_METRICS_SLOS: "250"
+      KC_SPI_EVENTS_LISTENER__JBOSS_LOGGING__SUCCESS_LEVEL: info
+    env_file: [{{ keycloak_secrets_dir }}/keycloak.env]
+    volumes:
+      # The Arc Forge login theme (console release, SHA-256 checked).
+      - {{ keycloak_dir }}/providers/arcforge-keycloak-theme.jar:/opt/keycloak/providers/arcforge-keycloak-theme.jar:ro
+    # To the journal, where the Wazuh agent reads the event lines.
+    logging:
+      driver: journald
+      options:
+        tag: keycloak
+    ports:
+      # Loopback only: cloudflared and tailscale serve are the only callers.
+      - 127.0.0.1:8080:8080
+      - 127.0.0.1:9000:9000
+    networks: [internal, egress]
+
+volumes:
+  db: {}
+
+networks:
+  # The database has no route out.
+  internal:
+    internal: true
+  # Keycloak sends mail through the Google Workspace relay.
+  egress: {}

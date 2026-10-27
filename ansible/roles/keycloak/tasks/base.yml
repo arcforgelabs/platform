@@ -1,0 +1,45 @@
+---
+# Docker runs the two pinned images. age encrypts the backups; curl signs
+# the R2 upload itself (--aws-sigv4), so no S3 tool is installed.
+- name: Install the packages
+  ansible.builtin.apt:
+    name: [ca-certificates, curl, jq, docker.io, docker-compose-v2, age, unattended-upgrades]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Turn on unattended upgrades
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Make the swap file
+  ansible.builtin.command:
+    cmd: "fallocate -l {{ keycloak_swap_size_mb }}M /swapfile"
+    creates: /swapfile
+
+- name: Close the swap file to others
+  ansible.builtin.file:
+    path: /swapfile
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Format and enable the swap file, first time only
+  ansible.builtin.shell:
+    cmd: mkswap /swapfile && swapon /swapfile
+  changed_when: true
+  when:
+    - ansible_swaptotal_mb | int == 0
+    - not ansible_check_mode
+
+- name: Mount the swap file at boot
+  ansible.builtin.lineinfile:
+    path: /etc/fstab
+    line: /swapfile none swap sw 0 0
+    regexp: '^/swapfile\s'

@@ -1,0 +1,72 @@
+---
+- name: Make the Keycloak folder
+  ansible.builtin.file:
+    path: "{{ keycloak_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Make the providers folder
+  ansible.builtin.file:
+    path: "{{ keycloak_dir }}/providers"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Keycloak builds itself again at start when a provider changes ("start",
+# not "start --optimized").
+- name: Download the login theme and check its SHA-256
+  ansible.builtin.get_url:
+    url: "{{ keycloak_theme_url }}"
+    dest: "{{ keycloak_dir }}/providers/arcforge-keycloak-theme.jar"
+    checksum: "sha256:{{ keycloak_theme_sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart keycloak
+
+- name: Write the compose file
+  ansible.builtin.template:
+    src: compose.yaml.j2
+    dest: "{{ keycloak_dir }}/compose.yaml"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart keycloak
+
+- name: Install the keycloak service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/keycloak.service
+    content: |
+      [Unit]
+      Description=Arc Forge sign-in (Keycloak and PostgreSQL)
+      After=docker.service network-online.target
+      Requires=docker.service
+      Wants=network-online.target
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=true
+      WorkingDirectory={{ keycloak_dir }}
+      ExecStart=/usr/bin/docker compose up -d --wait --remove-orphans
+      ExecStop=/usr/bin/docker compose down
+      TimeoutStartSec=300
+
+      [Install]
+      WantedBy=multi-user.target
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart keycloak
+
+- name: Enable and start keycloak
+  ansible.builtin.systemd_service:
+    name: keycloak.service
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Run the handlers now, so the checks see the new config
+  ansible.builtin.meta: flush_handlers

@@ -1,0 +1,189 @@
+# Plans the stack against fake providers: no credential, no network. Run
+# from tofu/keycloak:
+#   tofu init -backend=false && tofu test
+# It proves what the stack asks for, not that Keycloak accepts it.
+
+mock_provider "cloudflare" {}
+
+mock_provider "keycloak" {
+  mock_resource "keycloak_realm" {
+    defaults = { id = "arcforge" }
+  }
+  mock_resource "keycloak_openid_client" {
+    defaults = { id = "00000000-0000-0000-0000-000000000003", client_secret = "fake-secret" }
+  }
+}
+
+variables {
+  state_passphrase = "test-passphrase-that-is-long-enough-000"
+}
+
+run "one_realm_with_organizations_and_no_self_sign_up" {
+  command = plan
+
+  assert {
+    condition     = keycloak_realm.arcforge.realm == "arcforge" && keycloak_realm.arcforge.organizations_enabled
+    error_message = "One realm; each customer is an organisation in it, so there is one issuer."
+  }
+
+  assert {
+    condition     = !keycloak_realm.arcforge.registration_allowed && keycloak_realm.arcforge.verify_email && !keycloak_realm.arcforge.duplicate_emails_allowed
+    error_message = "Accounts start from zero: nobody may register themselves."
+  }
+
+  assert {
+    condition     = keycloak_required_action.configure_totp.enabled && keycloak_required_action.configure_totp.default_action
+    error_message = "Every new account must set up a second factor."
+  }
+
+  assert {
+    condition     = keycloak_realm.arcforge.security_defenses[0].brute_force_detection[0].max_login_failures == 5 && strcontains(keycloak_realm.arcforge.password_policy, "length(12)")
+    error_message = "Lockout after 5 tries, and passwords of 12 characters or more."
+  }
+
+  assert {
+    condition     = keycloak_realm.arcforge.smtp_server[0].host == "smtp-relay.gmail.com" && length(keycloak_realm.arcforge.smtp_server[0].auth) == 0
+    error_message = "Mail goes through the Google Workspace relay, locked by IP, with no stored password."
+  }
+}
+
+run "sign_in_pages_use_the_arc_forge_theme" {
+  command = plan
+
+  assert {
+    condition     = keycloak_realm.arcforge.login_theme == "arcforge" && keycloak_realm.arcforge.account_theme == null
+    error_message = "Sign-in pages use the arcforge login theme; the account console keeps Keycloak's own."
+  }
+}
+
+run "passkeys_are_discoverable" {
+  command = plan
+
+  assert {
+    condition     = keycloak_realm.arcforge.web_authn_passwordless_policy[0].discoverable_credential == "required" && keycloak_realm.arcforge.web_authn_passwordless_policy[0].passwordless_passkeys_enabled
+    error_message = "A passkey is stored on the device, so it can sign in with no user name."
+  }
+
+  assert {
+    condition     = keycloak_authentication_execution.browser_second_step_not_passkey.authenticator == "conditional-credential" && keycloak_authentication_execution_config.browser_second_step_not_passkey.config["credentials"] == "webauthn-passwordless" && keycloak_authentication_execution_config.browser_second_step_not_passkey.config["included"] == "false"
+    error_message = "A passkey sign-in skips the one-time code; a password sign-in still needs it."
+  }
+}
+
+run "recovery_codes_are_offered_not_forced" {
+  command = plan
+
+  assert {
+    condition     = keycloak_required_action.recovery_codes.enabled && !keycloak_required_action.recovery_codes.default_action
+    error_message = "People may set up recovery codes; nobody is made to."
+  }
+
+  assert {
+    condition     = keycloak_authentication_execution.browser_second_step["recovery_code"].authenticator == "auth-recovery-authn-code-form" && keycloak_authentication_execution.browser_second_step["recovery_code"].requirement == "ALTERNATIVE"
+    error_message = "Sign-in offers a recovery code as a second step, so a code can be used."
+  }
+
+  assert {
+    condition     = keycloak_authentication_execution.browser_second_step["otp"].requirement == "ALTERNATIVE" && keycloak_authentication_execution.browser_password.requirement == "REQUIRED" && keycloak_authentication_subflow.browser_second_step.requirement == "CONDITIONAL"
+    error_message = "Password first, then a second step for every account that has one."
+  }
+
+  assert {
+    condition     = keycloak_authentication_bindings.arcforge.browser_flow == "arcforge browser"
+    error_message = "The realm signs people in with the arcforge browser flow."
+  }
+}
+
+run "recovery_codes_can_be_turned_off" {
+  command = plan
+
+  variables {
+    recovery_codes_enabled = false
+  }
+
+  assert {
+    condition     = !keycloak_required_action.recovery_codes.enabled
+    error_message = "recovery_codes_enabled = false turns the option off."
+  }
+
+  assert {
+    condition     = !contains(keys(keycloak_authentication_execution.browser_second_step), "recovery_code")
+    error_message = "With codes off, sign-in does not offer a recovery code."
+  }
+}
+
+run "events_are_logged_for_monitoring" {
+  command = plan
+
+  assert {
+    condition     = alltrue([for e in keycloak_realm_events.realm : e.events_enabled && e.admin_events_enabled && e.admin_events_details_enabled && e.events_listeners == toset(["jboss-logging"]) && e.events_expiration == 7776000])
+    error_message = "Sign-in and admin events, with details, go to jboss-logging for 90 days (platform#185)."
+  }
+
+  assert {
+    condition     = length(keycloak_realm_events.realm) == 2 && contains(keys(keycloak_realm_events.realm), "master")
+    error_message = "The master realm logs events too: an admin console sign-in must page."
+  }
+
+  assert {
+    condition     = length(keycloak_realm.arcforge.security_defenses[0].brute_force_detection) == 1
+    error_message = "Brute force protection is on (it is off by default)."
+  }
+}
+
+run "access_signs_in_through_keycloak" {
+  command = plan
+
+  assert {
+    condition     = keycloak_openid_client.cloudflare_access.valid_redirect_uris == toset(["https://steep-queen-0096.cloudflareaccess.com/cdn-cgi/access/callback"]) && keycloak_openid_client.cloudflare_access.access_type == "CONFIDENTIAL"
+    error_message = "The Access client returns only to our Zero Trust team's callback."
+  }
+
+  assert {
+    condition     = !keycloak_openid_client.cloudflare_access.direct_access_grants_enabled && !keycloak_openid_client.cloudflare_access.implicit_flow_enabled && keycloak_openid_client.cloudflare_access.pkce_code_challenge_method == "S256"
+    error_message = "Code flow with PKCE only: no password grant, no implicit flow."
+  }
+
+  assert {
+    condition     = cloudflare_zero_trust_access_identity_provider.arcforge.name == "Arc Forge sign-in" && cloudflare_zero_trust_access_identity_provider.arcforge.config.auth_url == "https://accounts.arcforge.au/realms/arcforge/protocol/openid-connect/auth" && cloudflare_zero_trust_access_identity_provider.arcforge.config.pkce_enabled
+    error_message = "Access uses the realm's own OpenID endpoints with PKCE."
+  }
+
+  assert {
+    condition     = contains(cloudflare_zero_trust_access_identity_provider.arcforge.config.claims, "groups") && keycloak_openid_group_membership_protocol_mapper.groups.claim_name == "groups" && !keycloak_openid_group_membership_protocol_mapper.groups.full_path && keycloak_openid_group_membership_protocol_mapper.groups.add_to_id_token
+    error_message = "Access gets a flat groups claim in the ID token."
+  }
+
+  assert {
+    condition     = contains(keycloak_openid_client_default_scopes.cloudflare_access.default_scopes, "groups") && contains(keycloak_openid_client_default_scopes.cloudflare_access.default_scopes, "organization")
+    error_message = "The Access client gets the groups and organisation claims by default."
+  }
+
+  assert {
+    condition     = length(keycloak_openid_client.console) == 0
+    error_message = "No console client until the console has an address."
+  }
+}
+
+run "console_client_when_it_has_an_address" {
+  command = plan
+
+  variables {
+    console_hostname = "console.arcforge.au"
+  }
+
+  assert {
+    condition     = keycloak_openid_client.console[0].valid_redirect_uris == toset(["https://console.arcforge.au/auth/callback"])
+    error_message = "The console client returns only to the console's callback."
+  }
+}
+
+run "issuer_is_a_host_name" {
+  command = plan
+
+  variables {
+    issuer_host = "https://accounts.arcforge.au/"
+  }
+
+  expect_failures = [var.issuer_host]
+}

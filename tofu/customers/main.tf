@@ -35,6 +35,8 @@ data "cloudflare_account_api_token_permission_groups_list" "r2_write" {
 locals {
   idp_by_login = {
     email_code = one([for p in data.cloudflare_zero_trust_access_identity_providers.all.result : p.id if p.type == "onetimepin"])
+    # Made by tofu/keycloak. Null until that stack is applied.
+    arcforge = one([for p in data.cloudflare_zero_trust_access_identity_providers.all.result : p.id if p.type == "oidc" && p.name == "Arc Forge sign-in"])
   }
 }
 

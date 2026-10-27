@@ -147,6 +147,11 @@
       "description": "OpenTofu stack tofu/bootstrap"
     },
     {
+      "name": "stack: console",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/console"
+    },
+    {
       "name": "stack: customers",
       "color": "c2e0c6",
       "description": "OpenTofu stack tofu/customers"
@@ -180,6 +185,16 @@
       "name": "stack: grafana",
       "color": "c2e0c6",
       "description": "OpenTofu stack tofu/grafana"
+    },
+    {
+      "name": "stack: keycloak",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/keycloak"
+    },
+    {
+      "name": "stack: keycloak-host",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/keycloak-host"
     },
     {
       "name": "stack: oce-canary",

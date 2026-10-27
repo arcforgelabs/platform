@@ -207,3 +207,30 @@ run "file_name_must_match" {
 
   expect_failures = [check.file_names]
 }
+
+run "arcforge_login_is_accepted" {
+  command = plan
+
+  module {
+    source = "../modules/customer-gateway"
+  }
+
+  variables {
+    name                         = "acme"
+    login                        = "arcforge"
+    staff_emails                 = ["ann@acme.example"]
+    agent_name                   = "Acme"
+    support_group_id             = "grp-support"
+    account_id                   = "acct0000000000000000000000000000"
+    zone_id                      = "zone0000000000000000000000000000"
+    zone_name                    = "arcforge.space"
+    team_name                    = "steep-queen-0096"
+    identity_provider_id         = "idp-arcforge"
+    r2_write_permission_group_id = "pg-r2-write"
+  }
+
+  assert {
+    condition     = cloudflare_zero_trust_access_application.gateway.allowed_idps == toset(["idp-arcforge"])
+    error_message = "An arcforge customer signs in only through the Arc Forge sign-in."
+  }
+}
