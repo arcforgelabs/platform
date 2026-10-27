@@ -214,13 +214,17 @@
     mode: "0644"
   loop: [cloud-audit.service, cloud-audit.timer]
 
+# One SOPS file per source, so each owner encrypts its own without a tap
+# (cloud-audit.sops.yaml holds Linode). The keys of all files that exist merge.
 - name: Read the cloud audit credentials from SOPS
   ansible.builtin.set_fact:
     wazuh_manager_cloud_audit: >-
-      {{ lookup('ansible.builtin.pipe', 'sops --decrypt ' ~ (wazuh_manager_cloud_audit_sops | quote)) | from_yaml }}
+      {{ (wazuh_manager_cloud_audit | default({})) |
+         combine(lookup('ansible.builtin.pipe', 'sops --decrypt ' ~ (item | quote)) | from_yaml) }}
   delegate_to: localhost
   run_once: true
-  when: wazuh_manager_cloud_audit_sops is file
+  loop: "{{ wazuh_manager_cloud_audit_sops_files }}"
+  when: item is file
   no_log: true
 
 - name: Cloud audit credential files (one per source, root 0600)
