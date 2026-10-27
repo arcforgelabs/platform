@@ -28,8 +28,9 @@ resource "linode_instance" "openbao" {
   # disk.
   swap_size = 0
 
-  # No public SSH key: nobody signs in over the internet. Ansible uses
-  # Tailscale SSH from tag:gateway. The root password is random and is not
+  # No Linode authorized key: nobody signs in over the internet. Ansible uses
+  # normal SSH with the gateway's deploy key, over the tailnet only (no
+  # Tailscale SSH, security#11). The root password is random and is not
   # kept in state; the Linode console (Lish) plus a password reset from the
   # gateway is the break-glass path.
   backups_enabled = false # Raft snapshots go to R2 every hour instead.
@@ -44,8 +45,9 @@ resource "linode_instance" "openbao" {
       tailscale_version = var.tailscale_version
       # Tailscale's package signing key, checked with gpg --show-keys before
       # the repo is trusted. Read from pkgs.tailscale.com on 2026-10-14.
-      tailscale_apt_key_fpr = "2596A99EAAB33821893C0A79458CA832957F5868" # gitleaks:allow (public key fingerprint)
-      authkey               = tailscale_tailnet_key.join.key
+      tailscale_apt_key_fpr  = "2596A99EAAB33821893C0A79458CA832957F5868" # gitleaks:allow (public key fingerprint)
+      authkey                = tailscale_tailnet_key.join.key
+      gateway_ssh_public_key = var.gateway_ssh_public_key
     }))
   }
 

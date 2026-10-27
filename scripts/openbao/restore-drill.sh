@@ -8,8 +8,8 @@
 #   sudo scripts/openbao/restore-drill.sh --live     # a fresh snapshot instead
 #
 # Before: the drill host exists and is configured, with the same seal key:
-#   scripts/tofu-openbao-gateway.sh workspace select -or-create drill
-#   scripts/tofu-openbao-gateway.sh apply -var label=prod-forge-openbao-drill
+#   platform-tofu tofu tofu/prod-forge-openbao workspace select -or-create drill
+#   platform-tofu tofu tofu/prod-forge-openbao apply -var label=prod-forge-openbao-drill
 #   cd ansible && ansible-playbook -i inventory/drill.yml playbooks/openbao.yml
 # After: destroy it with `destroy -var label=prod-forge-openbao-drill` in the
 # drill workspace.
