@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Offline tests for platform-openbao: python3 ansible/roles/gateway-runner/tests/test-platform-openbao.py"""
+import contextlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import stat
+import tempfile
+import types
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FILES = os.path.join(HERE, "..", "files")
+
+
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+
+
+po = load("platform_openbao", os.path.join(FILES, "platform-openbao"))
+SHA = "a" * 40
+
+# The bootstrap step as a fake script: writes one SOPS-shaped file to the
+# folder that platform-openbao gives it, and leaves one file in the tree.
+FAKE_BOOTSTRAP = """#!/bin/sh
+set -e
+mkdir -p "$PLATFORM_OPENBAO_OUT/secrets/openbao"
+printf 'seal_key_b64: ENC[x]\\nsops:\\n  age: []\\n' > "$PLATFORM_OPENBAO_OUT/secrets/openbao/seal-key.sops.yaml"
+pwd > ran-in
+"""
+
+
+class PlatformOpenbaoTests(unittest.TestCase):
+    def test_step_table_is_fixed(self):
+        self.assertEqual(sorted(po.STEPS), ["bootstrap", "drill", "gate", "init", "playbook"])
+        self.assertEqual(po.STEPS["playbook"], ("ansible", ["ansible-playbook", "playbooks/openbao.yml"]))
+        self.assertEqual(po.STEPS["init"], ("", ["scripts/openbao/init.sh"]))
+
+    def test_argv_takes_one_known_step_and_one_commit(self):
+        with mock.patch.object(po.os, "geteuid", return_value=0):
+            for argv in ([], ["init"], [SHA], ["shell", SHA], ["init", SHA[:39]], ["init", SHA, "-e"],
+                         ["init", "main"], ["../init", SHA], ["init", SHA.upper()]):
+                with self.assertRaises(SystemExit, msg=argv):
+                    po.main(argv)
+
+    def test_root_only(self):
+        with mock.patch.object(po.os, "geteuid", return_value=1000):
+            with self.assertRaises(SystemExit):
+                po.main(["init", SHA])
+
+    def test_refused_when_the_commit_is_not_on_main(self):
+        rs, work = self.fake_role_self(on_main_status="behind")
+        with self.patched(rs, work):
+            self.assertEqual(po.main(["bootstrap", SHA]), 1)
+        self.assertFalse(os.path.exists(os.path.join(work, "out")))
+
+    def test_runs_the_fixed_step_in_the_tree_and_lists_the_files(self):
+        rs, work = self.fake_role_self()
+        with self.patched(rs, work):
+            self.assertEqual(po.main(["bootstrap", SHA]), 0)
+        tree = os.path.join(work, "src", SHA)
+        with open(os.path.join(tree, "ran-in")) as f:
+            self.assertEqual(f.read().strip(), os.path.realpath(tree))
+        out = os.path.join(work, "out", f"{SHA}-bootstrap")
+        made = os.path.join(out, "secrets", "openbao", "seal-key.sops.yaml")
+        self.assertTrue(os.path.isfile(made))
+        # The source tree stays root-only; the encrypted output is readable.
+        self.assertEqual(stat.S_IMODE(os.stat(tree).st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(os.stat(out).st_mode), 0o755)
+
+    # Helpers
+
+    def fake_role_self(self, on_main_status="identical"):
+        work = tempfile.mkdtemp()
+        config = os.path.join(work, "runner.json")
+        with open(config, "w") as f:
+            json.dump({"repo": "arcforgelabs/platform"}, f)
+
+        class Refused(Exception):
+            pass
+
+        def on_main(github, repo, token, sha):
+            if on_main_status not in ("identical", "ahead"):
+                raise Refused("not on main")
+
+        def unpack(stream, dest, tops):
+            os.makedirs(os.path.join(dest, "scripts", "openbao"), exist_ok=True)
+            path = os.path.join(dest, "scripts", "openbao", "gateway-bootstrap.sh")
+            with open(path, "w") as f:
+                f.write(FAKE_BOOTSTRAP)
+            os.chmod(path, 0o755)
+
+        tools = types.SimpleNamespace(
+            installation_token=lambda perms: "t",
+            github=lambda *a: {},
+            tarball=lambda repo, token, sha: contextlib.nullcontext(None),
+        )
+        rs = types.SimpleNamespace(
+            CONFIG=config, LIBEXEC="/nonexistent", PATH=os.environ["PATH"], Refused=Refused,
+            load=lambda name, path: tools, on_main=on_main, unpack=unpack,
+        )
+        return rs, work
+
+    @contextlib.contextmanager
+    def patched(self, rs, work):
+        with mock.patch.object(po, "load_role_self", return_value=rs), \
+                mock.patch.object(po, "WORK", work), \
+                mock.patch.object(po.os, "geteuid", return_value=0):
+            yield
+
+
+if __name__ == "__main__":
+    unittest.main()

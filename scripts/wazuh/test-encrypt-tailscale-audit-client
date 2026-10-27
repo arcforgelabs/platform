@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Offline tests for encrypt-tailscale-audit-client:
+#   bash scripts/wazuh/test-encrypt-tailscale-audit-client
+# A copy of the script runs in a throwaway repo. Stub xclip, curl and sops:
+# sops "encrypts" by printing a fixture, a copy of the committed
+# secrets/wazuh/cloud-audit-tailscale.sops.yaml, edited. No network, no key.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
+SCRIPT="${ENCRYPT_SCRIPT:-$HERE/encrypt-tailscale-audit-client}"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+repo="$work/repo"
+mkdir -p "$work/bin" "$repo/scripts/wazuh" "$repo/secrets/wazuh" "$repo/secrets/age-recipients"
+cp "$SCRIPT" "$repo/scripts/wazuh/encrypt-tailscale-audit-client"
+cp "$ROOT/.sops.yaml" "$repo/.sops.yaml"
+cp "$ROOT"/secrets/age-recipients/yubikey-*.txt "$repo/secrets/age-recipients/"
+good="$ROOT/secrets/wazuh/cloud-audit-tailscale.sops.yaml"
+cat >"$work/bin/xclip" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = -o ]; then printf 'tskey''-client-kAbC123CNTRL-SecretPart9xYz'; else cat >/dev/null; fi
+EOF
+cat >"$work/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+cat >/dev/null
+printf '{"access_token":"x","scope":"logs:configuration:read"}'
+EOF
+cat >"$work/bin/sops" <<'EOF'
+#!/usr/bin/env bash
+cat >/dev/null
+cat "$FIXTURE"
+EOF
+chmod +x "$work/bin/"*
+
+out="$repo/secrets/wazuh/cloud-audit-tailscale.sops.yaml"
+run() { # <fixture file>; sets code
+  rm -f "$out"
+  set +e
+  env -u WAYLAND_DISPLAY FIXTURE="$1" PATH="$work/bin:$PATH" \
+    bash "$repo/scripts/wazuh/encrypt-tailscale-audit-client" --copied >"$work/log" 2>&1
+  code=$?
+  set -e
+}
+refused() { # <case name>
+  [ "$code" = 1 ] && [ ! -e "$out" ] || fail "$1: exit $code, the file was written"
+}
+
+run "$good"
+[ "$code" = 0 ] && cmp -s "$good" "$out" || fail "the committed file shape was refused: $(cat "$work/log")"
+! grep -qF SecretPart9xYz "$work/log" || fail "the secret was printed"
+
+# The gateway keys gone: the wazuh-manager role could not decrypt it.
+grep -vE 'recipient: age1[^y]' "$good" >"$work/no-gateway.yaml"
+run "$work/no-gateway.yaml"; refused "no gateway recipient"
+
+# Two of the three YubiKeys gone: recovery rests on one key.
+grep -oE 'recipient: age1yubikey1[0-9a-z]+' "$good" | sed -n '2,3p' | awk '{print $2}' >"$work/drop"
+grep -vFf "$work/drop" "$good" >"$work/one-yubikey.yaml"
+run "$work/one-yubikey.yaml"; refused "one YubiKey only"
+
+# A recipient that .sops.yaml does not name.
+sed -E 's/(recipient: )age1tyr0[0-9a-z]+/\1age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq/' "$good" >"$work/stranger.yaml"
+run "$work/stranger.yaml"; refused "an unknown recipient"
+
+echo "encrypt-tailscale-audit-client: all tests passed"

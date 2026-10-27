@@ -15,7 +15,6 @@
   "tagOwners": {
     "tag:gateway": ["autogroup:owner"],
     "tag:monitoring": ["autogroup:owner"],
-    "tag:server": ["autogroup:owner"],
     // The forge server's apply OAuth client holds tag:tailscale-apply, so it
     // may set the workstation tags in devices.yaml (devices.tf). A client can
     // set only the tags that its own tag owns. It is not a box tag.
@@ -84,21 +83,11 @@
       "ip": ["tcp:2222", "tcp:8443", "icmp:*"],
     },
     {
-      "src": ["group:operators", "tag:workstation"],
-      "dst": ["tag:server"],
-      "ip": ["tcp:2222", "icmp:*"],
-    },
-    {
       // 9097: Alertmanager posts to alert-receiver on prod-forge-gateway
       // (docs/automation/alert-triage.md).
       "src": ["tag:monitoring"],
       "dst": ["tag:gateway"],
       "ip": ["tcp:8080", "tcp:8443", "tcp:9097", "tcp:9100", "tcp:19090"],
-    },
-    {
-      "src": ["tag:monitoring"],
-      "dst": ["tag:server"],
-      "ip": ["tcp:9100"],
     },
     {
       // Monitoring scrapes workstation host metrics (9100) and the Ollama API
@@ -241,7 +230,6 @@
         "tag:workstation:22",
         "tag:monitoring:22",
         "tag:gateway:2222",
-        "tag:server:2222",
         "tag:openclaw-gateway:2222",
         "tag:workstation:1666",
       ],
@@ -260,7 +248,6 @@
         "tag:monitoring:9093",
         "tag:gateway:2222",
         "tag:gateway:8443",
-        "tag:server:2222",
         "tag:openclaw-gateway:2222",
       ],
       "deny": [
@@ -268,14 +255,7 @@
         "tag:workstation:3000",
         "tag:monitoring:80",
         "tag:gateway:80",
-        "tag:server:22",
-        "tag:server:80",
       ],
-    },
-    {
-      "src": "tag:monitoring",
-      "accept": ["tag:server:9100"],
-      "deny": ["tag:server:22", "tag:server:2222"],
     },
     {
       "src": "tag:monitoring",
@@ -399,10 +379,6 @@
       "deny": ["tag:wazuh:22", "tag:wazuh:443", "tag:wazuh:1515"],
     },
     {
-      "src": "tag:server",
-      "deny": ["tag:wazuh:1514", "tag:wazuh:22", "tag:wazuh:443", "tag:wazuh:1515", "tag:wazuh:9200", "tag:wazuh:55000"],
-    },
-    {
       "src": "tag:openbao",
       "accept": ["tag:wazuh:1514"],
       "deny": ["tag:wazuh:22", "tag:wazuh:443", "tag:wazuh:1515", "tag:wazuh:9200", "tag:wazuh:55000"],
@@ -415,7 +391,7 @@
     {
       // wazuh-1 reaches nothing; customer hosts do not reach it yet.
       "src": "tag:wazuh",
-      "deny": ["tag:gateway:2222", "tag:gateway:8443", "tag:customer:2222", "tag:staff-keycloak:22", "tag:staff-keycloak:8443", "tag:workstation:22", "tag:server:2222", "tag:openbao:8200", "tag:keycloak:443", "tag:keycloak:2222"],
+      "deny": ["tag:gateway:2222", "tag:gateway:8443", "tag:customer:2222", "tag:staff-keycloak:22", "tag:staff-keycloak:8443", "tag:workstation:22", "tag:openbao:8200", "tag:keycloak:443", "tag:keycloak:2222"],
     },
     {
       "src": "tag:customer",
@@ -433,7 +409,6 @@
         "tag:monitoring:22",
         "tag:monitoring:9090",
         "tag:workstation:22",
-        "tag:server:2222",
       ],
     },
   ],

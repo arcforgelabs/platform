@@ -1,0 +1,101 @@
+#!/usr/bin/python3 -I
+"""Run one OpenBao install step on this host, from a commit on main. Root only.
+
+    sudo platform-openbao <step> <40-character commit on main>
+
+Steps (tofu/prod-forge-openbao/README.md, "Install day", platform#219):
+
+    bootstrap   scripts/openbao/gateway-bootstrap.sh
+    playbook    ansible-playbook playbooks/openbao.yml
+    init        scripts/openbao/init.sh
+    gate        scripts/openbao/gate-audit.sh
+    drill       scripts/openbao/restore-drill.sh
+
+An operator on prod-forge-gateway-next has no root shell, so the scripts
+cannot run from a checkout as root. This fetches the commit the way
+platform-role-self does (on main, the tarball's top directory names this
+repo and that commit) into a fresh root-owned directory, and runs one fixed
+command there. No other argument, option or path reaches the step.
+
+A step that makes repo files (bootstrap: the seal key and R2 SOPS files;
+init: the recovery kit file) writes them SOPS-encrypted to
+/var/lib/platform-openbao/out/<commit>-<step>/, at their repo paths. The
+operator puts them in a pull request. Nothing in that folder is plain text.
+"""
+import importlib.machinery
+import importlib.util
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+ROLE_SELF = "/usr/local/sbin/platform-role-self"
+WORK = "/var/lib/platform-openbao"
+SHA = re.compile(r"[0-9a-f]{40}")
+STEPS = {
+    "bootstrap": ("", ["scripts/openbao/gateway-bootstrap.sh"]),
+    "playbook": ("ansible", ["ansible-playbook", "playbooks/openbao.yml"]),
+    "init": ("", ["scripts/openbao/init.sh"]),
+    "gate": ("", ["scripts/openbao/gate-audit.sh"]),
+    "drill": ("", ["scripts/openbao/restore-drill.sh"]),
+}
+
+
+def load_role_self(path: str = ROLE_SELF):
+    loader = importlib.machinery.SourceFileLoader("platform_role_self", path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("platform_role_self", loader))
+    loader.exec_module(module)
+    return module
+
+
+def parse(argv: list[str]) -> tuple[str, str]:
+    if len(argv) != 2 or argv[0] not in STEPS or not SHA.fullmatch(argv[1]):
+        raise SystemExit(__doc__.split("\n\n")[1])
+    return argv[0], argv[1]
+
+
+def main(argv: list[str]) -> int:
+    step, sha = parse(argv)
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    rs = load_role_self()
+    try:
+        import json
+        with open(rs.CONFIG) as f:
+            repo = json.load(f)["repo"]
+        token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
+        plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
+        token = token_tool.installation_token({"contents": "read"})
+        rs.on_main(token_tool.github, repo, token, sha)
+        os.makedirs(WORK, mode=0o700, exist_ok=True)
+        dest = os.path.join(WORK, "src", sha)
+        shutil.rmtree(dest, ignore_errors=True)
+        os.makedirs(dest, 0o700)
+        with plan_source.tarball(repo, token, sha) as stream:
+            base = repo.replace("/", "-")
+            rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+        out = os.path.join(WORK, "out", f"{sha}-{step}")
+        shutil.rmtree(out, ignore_errors=True)
+        os.makedirs(out, 0o755)
+        os.chmod(os.path.join(WORK, "out"), 0o755)
+        os.chmod(WORK, 0o711)
+    except rs.Refused as reason:
+        print(f"platform-openbao: refused: {reason}", file=sys.stderr)
+        return 1
+    except (ValueError, KeyError, OSError) as error:
+        print(f"platform-openbao: refused: {type(error).__name__}: {error}", file=sys.stderr)
+        return 1
+    cwd, cmd = STEPS[step]
+    print(f"platform-openbao: {step} from main's code at {sha[:12]}", file=sys.stderr)
+    env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1",
+           "PLATFORM_OPENBAO_OUT": out}
+    rc = subprocess.run(cmd, cwd=os.path.join(dest, cwd), env=env).returncode
+    made = sorted(os.path.relpath(os.path.join(d, f), out) for d, _, fs in os.walk(out) for f in fs)
+    for name in made:
+        print(f"platform-openbao: encrypted file for a pull request: {out}/{name}", file=sys.stderr)
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
