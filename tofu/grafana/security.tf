@@ -189,11 +189,12 @@ locals {
 
 # One rule group per folder, all built the same way: query A, reduce B (last
 # value), threshold C. A rule fires when B is above 0 ("gt") or below 1
-# ("lt"). Keycloak's rules are in keycloak.tf.
+# ("lt"). Keycloak's rules are in keycloak.tf, host health in health.tf.
 resource "grafana_rule_group" "group" {
   for_each = {
     security = { folder = grafana_folder.security.uid, rules = merge(local.security_rules, local.dns_rules) }
     keycloak = { folder = grafana_folder.keycloak.uid, rules = merge(local.keycloak_rules, local.public_signin_rules) }
+    health   = { folder = grafana_folder.health.uid, rules = local.health_rules }
   }
 
   name             = each.key
