@@ -116,19 +116,43 @@ class TailscaleTest(unittest.TestCase):
                 if url.endswith("/oauth/token"):
                     self.assertIn(b"client_secret=fake", data)
                     return {"access_token": "tok"}
-                return {"logs": [{"eventGroupID": "g1", "origin": "ADMIN_CONSOLE", "type": "UPDATE",
+                # Record shape from the audit log reference: the verb is in
+                # "action"; "type" is CONFIG.
+                tok = lambda g, actor: {"eventGroupID": g, "origin": "API", "action": "CREATE", "type": "CONFIG",
+                                        "actor": {"id": actor, "type": "OAUTH_CLIENT"},
+                                        "target": {"type": "OAUTH_ACCESS_TOKEN", "id": g},
+                                        "eventTime": "2026-10-26T04:01:00Z"}
+                return {"logs": [{"eventGroupID": "g1", "origin": "ADMIN_UI", "action": "UPDATE", "type": "CONFIG",
                                   "actor": {"loginName": "samuel@example.test", "type": "USER"},
                                   "target": {"type": "TAILNET", "property": "ACL", "name": "arcforge.au"},
                                   "old": "secret-ish", "new": "secret-ish",
-                                  "eventTime": "2026-10-26T04:00:00Z"}]}
+                                  "eventTime": "2026-10-26T04:00:00Z"},
+                                 tok("g2", "kSelf1CNTRL"), tok("g3", "kTofu1CNTRL"), tok("g4", "kOther1CNTRL")]}
 
             m.http = http
-            n = m.poll_tailscale({"TAILSCALE_CLIENT_ID": "id", "TAILSCALE_CLIENT_SECRET": "fake"})
-            self.assertEqual(n, 1)
-            rec = lines(tmp, "tailscale")[0]
+            env = {"TAILSCALE_CLIENT_ID": "kSelf1CNTRL", "TAILSCALE_CLIENT_SECRET": "fake",
+                   "TAILSCALE_KNOWN_TOKEN_CLIENTS": "kTofu1CNTRL"}
+            n = m.poll_tailscale(env)
+            self.assertEqual(n, 4)
+            recs = lines(tmp, "tailscale")
+            rec = recs[0]
             self.assertEqual(rec["action"], "TAILNET.ACL.UPDATE")
             self.assertNotIn("old", rec)
             self.assertNotIn("new", rec)
+            self.assertNotIn("known_client", rec)
+            self.assertEqual(recs[1]["action"], "OAUTH_ACCESS_TOKEN.-.CREATE")
+            self.assertEqual([r["known_client"] for r in recs[1:]], ["yes", "yes", "no"])
+            self.assertEqual(m.poll_tailscale(env), 0)  # cursor and ids: no repeats
+
+    def test_older_shape_type_as_verb(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            m = load(tmp)
+            m.http = lambda method, url, headers=None, data=None: (
+                {"access_token": "tok"} if url.endswith("/oauth/token") else
+                {"logs": [{"eventGroupID": "g1", "type": "UPDATE", "target": {"type": "NODE", "property": "TAGS"},
+                           "eventTime": "2026-10-26T04:00:00Z"}]})
+            m.poll_tailscale({"TAILSCALE_CLIENT_ID": "id", "TAILSCALE_CLIENT_SECRET": "fake"})
+            self.assertEqual(lines(tmp, "tailscale")[0]["action"], "NODE.TAGS.UPDATE")
 
 
 class MainTest(unittest.TestCase):

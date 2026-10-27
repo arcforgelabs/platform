@@ -243,4 +243,44 @@
     <group>arcforge_critical,</group>
   </rule>
 
+  <!-- From the never-allow list of the R1 relay design (Cursor branch
+       tailscale-r1-detection-relay): log streaming, webhooks, tags and token
+       mints. Property names are from the audit log reference labels: check
+       in a test. -->
+  <rule id="100264" level="15">
+    <if_sid>100250</if_sid>
+    <field name="cloud_audit.action" type="pcre2">(?i)(LOG_?STREAM|WEBHOOK|NETWORK_FLOW|FLOW_LOG)</field>
+    <description>Tailscale: log or alert path $(cloud_audit.action) by $(cloud_audit.actor)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <rule id="100265" level="15">
+    <if_sid>100250</if_sid>
+    <field name="cloud_audit.details" type="pcre2">(?i)(log ?stream|webhook|network flow log)</field>
+    <description>Tailscale: log or alert path changed by $(cloud_audit.actor): $(cloud_audit.details)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <rule id="100266" level="12">
+    <if_sid>100250</if_sid>
+    <field name="cloud_audit.action" type="pcre2">^OAUTH_ACCESS_TOKEN\..*\.CREATE$</field>
+    <field name="cloud_audit.known_client">^no$</field>
+    <description>Tailscale: access token minted by unlisted client $(cloud_audit.actor)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <rule id="100267" level="12">
+    <if_sid>100250</if_sid>
+    <field name="cloud_audit.action" type="pcre2">^NODE\.TAGS?\.</field>
+    <description>Tailscale: tags of $(cloud_audit.target) changed by $(cloud_audit.actor)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <rule id="100268" level="12">
+    <if_sid>100250</if_sid>
+    <field name="cloud_audit.action" type="pcre2">(?i)^TAILNET\.\w*(APPROVAL|KEY_DURATION)\w*\.</field>
+    <description>Tailscale: tailnet setting $(cloud_audit.action) by $(cloud_audit.actor)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
 </group>

@@ -41,6 +41,18 @@ done <"$CREDENTIALS_DIRECTORY/provider"
 TF_VAR_state_passphrase="$(<"$CREDENTIALS_DIRECTORY/state-passphrase")"
 export TF_VAR_state_passphrase
 
+# A plan with PLAN_REFRESH=false reads no provider, but OpenTofu still
+# configures each one, and the Vultr and Tailscale providers stop when their
+# key is empty. Give them a placeholder that is not a key: no API takes it, so
+# the plan keys stay the state read key only. A real key in the file wins.
+if [ "$mode" = plan ] && [ "${PLAN_REFRESH:-}" = false ]; then
+  placeholder=plan-refresh-false-placeholder-not-a-key
+  export VULTR_API_KEY="${VULTR_API_KEY:-$placeholder}"
+  if [ -z "${TAILSCALE_OAUTH_CLIENT_ID:-}" ]; then
+    export TAILSCALE_API_KEY="${TAILSCALE_API_KEY:-$placeholder}"
+  fi
+fi
+
 cd "$work/$stack"
 tofu init -input=false -lockfile=readonly -no-color
 

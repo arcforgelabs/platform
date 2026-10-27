@@ -22,6 +22,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: platform-role-self takes one commit on main and runs a fixed command
+        run: python3 -I ansible/roles/gateway-runner/tests/test-role-self.py
+
+      - name: Deploy keys are made once, and only their public half reaches the stacks
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q ansible-core==2.17.7
+          PATH="$RUNNER_TEMP/venv/bin:$PATH" bash ansible/roles/gateway-runner/tests/deploy-keys-test.sh
+
       - name: Attacks on platform-runner-prepare, platform-tofu and the sudo rule
         run: |
           docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" \

@@ -14,7 +14,9 @@ Credentials come from systemd (LoadCredential, root 0600 files in
   cloudflare.env  CLOUDFLARE_TOKEN (account audit logs read), CLOUDFLARE_ACCOUNT_ID,
                   CLOUDFLARE_TOFU_ACTOR_IDS (comma list: tokens allowed to change DNS),
                   CLOUDFLARE_RETIRED_TOKEN_IDS (comma list of id@YYYY-MM-DD)
-  tailscale.env   TAILSCALE_CLIENT_ID, TAILSCALE_CLIENT_SECRET (logs:configuration:read)
+  tailscale.env   TAILSCALE_CLIENT_ID, TAILSCALE_CLIENT_SECRET (logs:configuration:read),
+                  TAILSCALE_KNOWN_TOKEN_CLIENTS (comma list: OAuth clients that may mint
+                  access tokens without an alert; this poller's own client is always one)
 A source without its file is skipped. A secret is never logged: only record
 fields go out, and record values that may hold secrets (old and new values)
 are dropped.
@@ -250,22 +252,31 @@ def poll_tailscale(env):
     seen = set(cur.get("ids", []))
     q = urllib.parse.urlencode({"start": start, "end": end})
     r = http("GET", f"https://api.tailscale.com/api/v2/tailnet/-/logging/configuration?{q}", headers)
+    known = {c for c in env.get("TAILSCALE_KNOWN_TOKEN_CLIENTS", "").split(",") if c}
+    known.add(env["TAILSCALE_CLIENT_ID"])
     out, newest = [], start
     for e in sorted(r.get("logs") or [], key=lambda x: x.get("eventTime", "")):
         tgt = e.get("target") or {}
-        key = f'{e.get("eventGroupID")}/{tgt.get("type")}/{tgt.get("id")}/{tgt.get("property")}/{e.get("type")}'
+        # The verb is "action" (CREATE, UPDATE, DELETE); "type" is CONFIG on
+        # every record (Tailscale configuration audit log reference).
+        verb = e.get("action") or e.get("type")
+        key = f'{e.get("eventGroupID")}/{tgt.get("type")}/{tgt.get("id")}/{tgt.get("property")}/{verb}'
         if key in seen:
             continue
         seen.add(key)
         newest = max(newest, e.get("eventTime", start))
         actor = e.get("actor") or {}
-        out.append({
+        rec = {
             "kind": "configuration", "id": key, "time": e.get("eventTime"),
-            "action": f'{tgt.get("type")}.{tgt.get("property") or "-"}.{e.get("type")}',
+            "action": f'{tgt.get("type")}.{tgt.get("property") or "-"}.{verb}',
             "actor": actor.get("loginName") or actor.get("id"), "actor_type": actor.get("type"),
             "origin": e.get("origin"), "target_type": tgt.get("type"), "target": tgt.get("name"),
             "details": (e.get("actionDetails") or "")[:300],
-        })
+        }
+        if tgt.get("type") == "OAUTH_ACCESS_TOKEN":
+            # A token mint by a client that is not listed is a stolen-secret sign.
+            rec["known_client"] = "yes" if {actor.get("id"), actor.get("loginName")} & known else "no"
+        out.append(rec)
     emit("tailscale", out)
     write_json(cur_path, {"since": newest, "ids": sorted(seen)[-1000:]})
     return len(out)

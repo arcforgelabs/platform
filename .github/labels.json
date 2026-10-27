@@ -172,6 +172,11 @@
       "description": "OpenTofu stack tofu/prod-forge-openbao"
     },
     {
+      "name": "stack: retire",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/retire"
+    },
+    {
       "name": "stack: staff-keycloak",
       "color": "c2e0c6",
       "description": "OpenTofu stack tofu/staff-keycloak"

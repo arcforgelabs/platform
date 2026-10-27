@@ -15,20 +15,24 @@
   "tagOwners": {
     "tag:gateway": ["autogroup:owner"],
     "tag:monitoring": ["autogroup:owner"],
-    "tag:operator-admin-target": ["autogroup:owner"],
     "tag:server": ["autogroup:owner"],
-    "tag:workstation": ["autogroup:owner"],
+    // The forge server's apply OAuth client holds tag:tailscale-apply, so it
+    // may set the workstation tags in devices.yaml (devices.tf). A client can
+    // set only the tags that its own tag owns. It is not a box tag.
+    "tag:tailscale-apply": ["autogroup:owner"],
+    "tag:workstation": ["autogroup:owner", "tag:tailscale-apply"],
+    // Haven (prod-arc-haven), until it moves to its rebuilt box (platform#194
+    // tag plan). The Machines page showed this tag on Haven on 27 Oct 2026.
     "tag:openclaw-gateway": ["autogroup:owner"],
     "tag:database": ["autogroup:owner"],
     "tag:database-client": ["autogroup:owner"],
-    "tag:operator-workstation": ["autogroup:owner"],
     // Arc Forge-managed customer OpenClaw hosts (Embark, Horizon, Haven).
     // Reached by operators, the gateway and monitoring; they reach nothing.
     "tag:customer": ["autogroup:owner"],
     // A device that accepts RustDesk sessions by direct IP access, over the
     // tailnet only (docs/remote-desktop.md). Add it to a device as a second
     // tag; it opens only tcp:21118, and only to operators.
-    "tag:remote-desktop": ["autogroup:owner"],
+    "tag:remote-desktop": ["autogroup:owner", "tag:tailscale-apply"],
     // The staff Keycloak on its own Vultr box (tofu/staff-keycloak-host,
     // platform#182). It guards Linode sign-in, so only operators' browsers
     // reach its web port, and only the gateway reaches SSH (Ansible-style
@@ -48,16 +52,16 @@
 
   "grants": [
     {
-      "src": ["group:operators", "tag:operator-workstation"],
+      "src": ["group:operators"],
       "dst": ["tag:workstation"],
       "ip": ["tcp:1666"],
     },
     {
-      // Only explicitly approved operator devices may administer explicitly
-      // approved operator targets. This is normal SSH over Tailscale, not
-      // Tailscale SSH, and does not grant any other workstation lateral path.
-      "src": ["group:operators", "tag:operator-workstation"],
-      "dst": ["tag:operator-admin-target"],
+      // Samuel administers the workstations over normal SSH (not Tailscale
+      // SSH). Since step 3.2 (platform#194, #215) each workstation has the one
+      // role tag tag:workstation, which took over the old admin-target tag.
+      "src": ["group:operators"],
+      "dst": ["tag:workstation"],
       "ip": ["tcp:22"],
     },
     {
@@ -65,21 +69,21 @@
       // (platform#173, Samuel 26 Oct 2026). Port 22 only; it reaches no other
       // port on these devices.
       "src": ["tag:gateway"],
-      "dst": ["tag:operator-admin-target"],
+      "dst": ["tag:workstation"],
       "ip": ["tcp:22"],
     },
     {
-      "src": ["group:operators", "tag:workstation", "tag:operator-workstation"],
+      "src": ["group:operators", "tag:workstation"],
       "dst": ["tag:monitoring"],
       "ip": ["tcp:22", "tcp:3000", "tcp:9090", "tcp:9093", "icmp:*"],
     },
     {
-      "src": ["group:operators", "tag:workstation", "tag:operator-workstation"],
+      "src": ["group:operators", "tag:workstation"],
       "dst": ["tag:gateway"],
       "ip": ["tcp:2222", "tcp:8443", "icmp:*"],
     },
     {
-      "src": ["group:operators", "tag:workstation", "tag:operator-workstation"],
+      "src": ["group:operators", "tag:workstation"],
       "dst": ["tag:server"],
       "ip": ["tcp:2222", "icmp:*"],
     },
@@ -103,9 +107,17 @@
       "ip": ["tcp:9100", "tcp:11434"],
     },
     {
-      "src": ["group:operators", "tag:workstation", "tag:operator-workstation"],
+      "src": ["group:operators", "tag:workstation"],
       "dst": ["tag:openclaw-gateway"],
       "ip": ["tcp:443"],
+    },
+    {
+      // OpenSSH on Haven (prod-arc-haven) over the tailnet, so its public
+      // port 2222 can close (platform#127). One door: OpenSSH, not Tailscale
+      // SSH (docs/ssh-exceptions.md). Rollback: delete this grant object.
+      "src": ["group:operators", "tag:workstation"],
+      "dst": ["tag:openclaw-gateway"],
+      "ip": ["tcp:2222", "icmp:*"],
     },
     {
       // The LiteLLM on prod-forge-gateway serves X Forge's local models:
@@ -116,7 +128,7 @@
       "ip": ["tcp:11434", "tcp:11436"],
     },
     {
-      "src": ["group:operators", "tag:operator-workstation"],
+      "src": ["group:operators"],
       "dst": ["tag:workstation"],
       "ip": ["tcp:11434"],
     },
@@ -143,7 +155,7 @@
       // Customer hosts are on the Tailscale mesh (#250). Operators have
       // standing SSH; Arc Forge accesses customer hosts by decision of
       // 2026-10-04. Customer hosts get no grant to anything.
-      "src": ["group:operators", "tag:operator-workstation"],
+      "src": ["group:operators"],
       "dst": ["tag:customer"],
       "ip": ["tcp:2222", "icmp:*"],
     },
@@ -172,14 +184,14 @@
     {
       // RustDesk direct IP access. No relay and no public port: Samuel,
       // 26 Oct 2026 (platform#155).
-      "src": ["group:operators", "tag:operator-workstation"],
+      "src": ["group:operators"],
       "dst": ["tag:remote-desktop"],
       "ip": ["tcp:21118"],
     },
     {
       // Staff sign-in page (Linode SAML, later OpenBao OIDC). The signing-in
       // browser must be on the tailnet: Linode never calls Keycloak.
-      "src": ["group:operators", "tag:operator-workstation"],
+      "src": ["group:operators"],
       "dst": ["tag:staff-keycloak"],
       "ip": ["tcp:8443"],
     },
@@ -194,7 +206,7 @@
     {
       // OpenBao API and web page for operators (sign-in through the staff
       // Keycloak later, platform#193). No SSH for people: Lish is break-glass.
-      "src": ["group:operators", "tag:operator-workstation"],
+      "src": ["group:operators"],
       "dst": ["tag:openbao"],
       "ip": ["tcp:8200"],
     },
@@ -214,7 +226,7 @@
     },
     {
       // The Wazuh dashboard, from operators' browsers.
-      "src": ["group:operators", "tag:operator-workstation"],
+      "src": ["group:operators"],
       "dst": ["tag:wazuh"],
       "ip": ["tcp:443"],
     },
@@ -239,17 +251,17 @@
     {
       "src": "group:operators",
       "accept": [
-        "tag:operator-admin-target:22",
+        "tag:workstation:22",
         "tag:monitoring:22",
         "tag:gateway:2222",
         "tag:server:2222",
+        "tag:openclaw-gateway:2222",
         "tag:workstation:1666",
       ],
       "deny": [
-        "tag:operator-admin-target:9100",
-        "tag:operator-admin-target:3000",
-        "tag:operator-admin-target:3389",
-        "tag:workstation:22",
+        "tag:workstation:9100",
+        "tag:workstation:3000",
+        "tag:workstation:3389",
       ],
     },
     {
@@ -262,9 +274,9 @@
         "tag:gateway:2222",
         "tag:gateway:8443",
         "tag:server:2222",
+        "tag:openclaw-gateway:2222",
       ],
       "deny": [
-        "tag:operator-admin-target:22",
         "tag:workstation:22",
         "tag:workstation:3000",
         "tag:monitoring:80",
@@ -286,22 +298,7 @@
     {
       "src": "tag:monitoring",
       "accept": ["tag:workstation:9100"],
-      "deny": ["tag:operator-admin-target:22", "tag:workstation:22", "tag:workstation:3000", "tag:workstation:9090"],
-    },
-    {
-      "src": "tag:operator-workstation",
-      "accept": [
-        "tag:operator-admin-target:22",
-        "tag:monitoring:22",
-        "tag:gateway:2222",
-        "tag:server:2222",
-      ],
-      "deny": [
-        "tag:operator-admin-target:9100",
-        "tag:operator-admin-target:3000",
-        "tag:operator-admin-target:3389",
-        "tag:workstation:22",
-      ],
+      "deny": ["tag:workstation:22", "tag:workstation:3000", "tag:workstation:9090"],
     },
     {
       "src": "tag:database-client",
@@ -318,7 +315,7 @@
     },
     {
       "src": "kayla@arcforge.au",
-      "deny": ["tag:database:5432"],
+      "deny": ["tag:database:5432", "tag:openclaw-gateway:2222"],
     },
     {
       "src": "group:operators",
@@ -327,8 +324,8 @@
     },
     {
       "src": "tag:gateway",
-      "accept": ["tag:workstation:11434", "tag:workstation:11436"],
-      "deny": ["tag:workstation:22", "tag:workstation:3000"],
+      "accept": ["tag:workstation:11434", "tag:workstation:11436", "tag:workstation:22"],
+      "deny": ["tag:workstation:3000", "tag:workstation:3389"],
     },
     {
       "src": "tag:openclaw-gateway",
@@ -352,11 +349,6 @@
       // Only operators open a remote desktop session.
       "src": "tag:gateway",
       "deny": ["tag:remote-desktop:21118"],
-    },
-    {
-      "src": "tag:gateway",
-      "accept": ["tag:operator-admin-target:22"],
-      "deny": ["tag:operator-admin-target:3389", "tag:operator-admin-target:9100", "tag:operator-admin-target:21118"],
     },
     {
       "src": "tag:customer",
@@ -470,7 +462,6 @@
         "tag:database:5432",
         "tag:workstation:22",
         "tag:server:2222",
-        "tag:operator-admin-target:22",
       ],
     },
   ],
