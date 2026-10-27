@@ -86,7 +86,9 @@ run() {
   [ -f "$REPO/$FILE" ] || die "$FILE is missing: run 'with-parent store' first"
   local quoted
   quoted="$(printf ' %q' "$@")"
-  echo "Touch the YubiKey when it blinks." >&2
+  # The workstation keeps no YubiKey identity file; build it from the key.
+  export SOPS_AGE_KEY_CMD="${SOPS_AGE_KEY_CMD:-age-plugin-yubikey --identity}"
+  echo "Type the YubiKey PIN if asked, then touch the key when it blinks." >&2
   # sudo -n never reads stdin, so the only line the gateway gets is the parent.
   {
     (cd "$REPO" && sops --decrypt --extract "$KEY" "$FILE")
