@@ -165,6 +165,21 @@ class MintTokenTest(unittest.TestCase):
         self.assertEqual([list(p["resources"]) for p in body["policies"]],
                          [[f"com.cloudflare.api.account.zone.{zone}"]])
 
+    def test_account_perm_grants_a_two_scope_group_on_the_account_too(self):
+        zone = "c" * 32
+        self.run_cli(["mint", "logs", "--perm", "Account and Zone Read", "--zone", zone,
+                      "--account-perm", "Account and Zone Read",
+                      "--allow-ip", "172.105.161.15/32", "--env-file", os.path.join(self.secrets, "logs.env")])
+        body = json.loads(read(os.path.join(self.state, "post.json")))
+        self.assertEqual([(list(p["resources"]), p["permission_groups"]) for p in body["policies"]],
+                         [(["com.cloudflare.api.account.fdc03af65091401927c0557d895df743"], [{"id": "g-both"}]),
+                          ([f"com.cloudflare.api.account.zone.{zone}"], [{"id": "g-both"}])])
+
+    def test_account_perm_refuses_a_zone_only_group(self):
+        with self.assertRaises(SystemExit):
+            self.run_cli(["mint", "x", "--perm", "DNS Write", "--zone", "d" * 32, "--account-perm", "DNS Write",
+                          "--allow-ip", "1.2.3.4/32", "--env-file", os.path.join(self.secrets, "x.env")])
+
     def test_dry_run_makes_no_write(self):
         env = os.path.join(self.secrets, "x.env")
         out = self.run_cli(["mint", "x", "--perm", "Workers R2 Storage Write", "--ttl", "1d",
