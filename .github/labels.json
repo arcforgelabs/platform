@@ -17,6 +17,11 @@
       "description": "Something isn't working"
     },
     {
+      "name": "dependencies",
+      "color": "0366d6",
+      "description": "Pull requests that update a dependency file"
+    },
+    {
       "name": "deploy",
       "color": "5319e7",
       "description": "A deploy record"
@@ -40,6 +45,11 @@
       "name": "enhancement",
       "color": "a2eeef",
       "description": "New feature or request"
+    },
+    {
+      "name": "github_actions",
+      "color": "000000",
+      "description": "Pull requests that update GitHub Actions code"
     },
     {
       "name": "good first issue",
@@ -72,6 +82,11 @@
       "description": "Further information is requested"
     },
     {
+      "name": "recheck-due",
+      "color": "fbca04",
+      "description": "A recorded gap reached its re-check date (platform#250)"
+    },
+    {
       "name": "step",
       "color": "1d76db",
       "description": "One step of a build-out track"
@@ -82,9 +97,9 @@
       "description": "Waits on a Supplier change issue in business"
     },
     {
-      "name": "wontfix",
-      "color": "ffffff",
-      "description": "This will not be worked on"
+      "name": "terraform",
+      "color": "5C4EE5",
+      "description": "Pull requests that update terraform code"
     },
     {
       "name": "upstream-drift",
@@ -92,9 +107,9 @@
       "description": "Upstream openclaw changed a part we follow (platform#250)"
     },
     {
-      "name": "recheck-due",
-      "color": "fbca04",
-      "description": "A recorded gap reached its re-check date (platform#250)"
+      "name": "wontfix",
+      "color": "ffffff",
+      "description": "This will not be worked on"
     },
     {
       "name": "area: ansible",

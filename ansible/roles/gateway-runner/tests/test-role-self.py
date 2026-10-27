@@ -79,9 +79,9 @@ class RoleSelfTests(unittest.TestCase):
         self.assertFalse(os.stat(os.path.join(self.dest, "bin")).st_mode & 0o6000)
 
     def test_command_is_fixed(self):
-        self.assertEqual(rs.command("prod-forge-gateway-next"),
+        self.assertEqual(rs.command("prod-forge-gateway"),
                          ["ansible-playbook", "playbooks/gateway-runner.yml", "-e",
-                          "target=prod-forge-gateway-next", "-c", "local"])
+                          "target=prod-forge-gateway", "-c", "local"])
 
     def test_argv_takes_one_commit_only(self):
         with mock.patch.object(rs.os, "geteuid", return_value=0):

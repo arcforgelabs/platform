@@ -23,14 +23,6 @@
 
 servers:
   # ----- Linode (main account) -----
-  prod-forge-gateway:
-    vendor: linode
-    state: retire
-    risk: 1
-    job: Old admin hub. Replaced by prod-forge-gateway-next (runner moved, record 247; role runs on the new box, record 281). Nothing uses it.
-    path: Swap step 7, delete and shred by tofu/retire (Deploy record 292), after Samuel's go. No data is kept.
-    issue: 150
-
   prod-monitoring:
     vendor: linode
     state: retire
@@ -57,38 +49,6 @@ servers:
     path: New customers/<name>.yaml, start from zero (no data moved). Then delete this box.
     issue: 117
 
-  prod-forge-postgres:
-    vendor: linode
-    state: retire
-    risk: 4
-    job: None known. It was the Supabase pilot database; Supabase was retired on 25 Oct 2026.
-    path: Delete and shred (rule 2) by tofu/retire (platform#210), master order step 3.4 (#215), its own Deploy record and Samuel's go.
-    issue: 199
-
-  prod-golden:
-    vendor: linode
-    state: retire
-    risk: 5
-    job: Hand-built reference customer Gateway (18 Oct 2026). tofu/modules/customer-gateway now holds the design.
-    path: Delete (rule 2). The first customer file is the new reference.
-    issue: 117
-
-  login-test:
-    vendor: linode
-    state: retire
-    risk: 4
-    job: None known. No repository names it (first seen in the estate plan, 27 Oct 2026).
-    path: Delete and shred (rule 2) by tofu/retire. Samuel chose "Delete both" on 27 Oct 2026 05:15.
-    issue: 199
-
-  operator-agent:
-    vendor: linode
-    state: retire
-    risk: 4
-    job: None known. Its tailnet node operator-agent-1 was removed by Samuel on 27 Oct 2026.
-    path: Delete and shred (rule 2) by tofu/retire. Samuel chose "Delete both" on 27 Oct 2026 05:15.
-    issue: 199
-
   prod-arc-haven:
     vendor: linode
     state: hand
@@ -108,11 +68,11 @@ servers:
 
   # Built by code, not yet applied. Listed so that the plan knows them the
   # day they appear.
-  prod-forge-gateway-next:
+  prod-forge-gateway:
     vendor: linode
     state: code
     stack: tofu/prod-forge-gateway
-    job: The new admin hub, built beside the old one. Renamed prod-forge-gateway after the old host is destroyed.
+    job: The admin hub. Built as prod-forge-gateway-next beside the old hub; the old hub was deleted on 27 Oct 2026 (record 292) and this one renamed (swap step 8).
     issue: 150
 
   prod-forge-openbao:

@@ -89,6 +89,14 @@ platform_plan_stacks:
   # The OpenBao host (platform#25, #198): its state holds a tailnet join key.
   # Applied from a root shell (`platform-tofu apply`), never on merge.
   prod-forge-openbao: main
+  # The arcforge.au zone settings and DNSSEC (#203). Plan key: Zone Read,
+  # Zone Settings Read and DNS Read on arcforge.au only, the gateway's
+  # addresses only. tofu/zone-security/README.md.
+  zone-security: main
+  # The zone's custom-rule and rate-limit entry points (#191). Plan key:
+  # Zone Read and Zone WAF Read on arcforge.au only, the gateway's addresses
+  # only. tofu/edge-rules/README.md.
+  edge-rules: main
   # tofu/vultr-identities is not listed on purpose: it has no plan key, its
   # state holds every Vultr service user's key, and it is planned and
   # applied only from a root shell with Samuel's one-time owner key.
@@ -114,12 +122,31 @@ platform_apply_stacks:
 # Deploy keys (tasks/deploy-keys.yml): one SSH key per host the gateway builds
 # and configures. The public half goes into plan/ and apply/<stack>.env as
 # TF_VAR_gateway_ssh_public_key. hostname is the host's tailnet name, as in
-# ansible/inventory/hosts.yml.
+# ansible/inventory/hosts.yml. host, hostname and stack are optional: a key
+# without them is only made and its public half printed.
 platform_deploy_keys:
   - name: wazuh-deploy
     host: wazuh-1
     hostname: wazuh-1.tail652898.ts.net
     stack: wazuh-host
+  # The staff Keycloak (#182). Its host accepts this key for
+  # gateway_ssh_window_hours after the plan only; staff-keycloak-lock-down
+  # shreds it. Remove this entry after the build, so a role run never makes
+  # a new one (#215 step 3.3).
+  - name: staff-keycloak-deploy
+    host: prod-staff-keycloak
+    hostname: prod-staff-keycloak.tail652898.ts.net
+    stack: staff-keycloak-host
+  # The workstation pushes (platform#173). Several hosts, and no stack: the
+  # inventory names the key, and its public half is
+  # ansible/roles/workstation/files/workstation-deploy.pub.
+  - name: workstation-deploy
+  # OpenBao (platform#219): the host and its restore-drill twin take the same
+  # key (ansible/inventory). Only the live host gets an SSH config block.
+  - name: openbao-deploy
+    host: prod-forge-openbao
+    hostname: prod-forge-openbao.tail652898.ts.net
+    stack: prod-forge-openbao
 platform_deploy_key_dir: /root/.ssh
 # The tests set these to their own account.
 platform_deploy_key_owner: root
@@ -158,7 +185,30 @@ platform_mint_scripts:
   # key, GitHub App key) into its file, from stdin (#215 step 2.1).
   - src: scripts/gateway/place-key
     dest: place-key
+  # The staff Keycloak jobs (#182): the build-window copy of the bootstrap
+  # client, the lock-down, the 15-minute YubiKey admin token, the admin
+  # jobs and the Linode single sign-on steps. Each refuses unless root, and
+  # none prints a secret.
+  - src: scripts/staff-keycloak/fetch-admin-client.sh
+    dest: staff-keycloak-fetch-client
+  - src: scripts/staff-keycloak/lock-down.sh
+    dest: staff-keycloak-lock-down
+  - src: scripts/staff-keycloak/admin-token.py
+    dest: staff-keycloak-admin-token
+  - src: scripts/staff-keycloak/kc_admin.py
+    dest: staff-keycloak-admin
+  - src: scripts/staff-keycloak/linode_sso.py
+    dest: staff-keycloak-linode-sso
   # Runs this role on this host, locally, from a commit on main (platform#150:
   # after swap step 7 no other host holds a root key to the gateway).
   - src: ansible/roles/gateway-runner/files/platform-role-self
     dest: platform-role-self
+  # Runs one OpenBao install step (scripts/openbao) from a commit on main,
+  # as root, with no root shell (platform#219).
+  - src: ansible/roles/gateway-runner/files/platform-openbao
+    dest: platform-openbao
+  # Shows and shreds wazuh-1's first-boot passwords, and runs the Wazuh
+  # manager playbook from a commit on main, over the root-only deploy key
+  # (platform#185, wazuh-manager README rows 7 and 9).
+  - src: ansible/roles/gateway-runner/files/platform-wazuh
+    dest: platform-wazuh

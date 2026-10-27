@@ -4,7 +4,7 @@
 # after the first apply of tofu/staff-keycloak and inside the host's SSH
 # window (gateway_ssh_window_hours):
 #
-#   scripts/staff-keycloak/lock-down.sh
+#   sudo staff-keycloak-lock-down
 #
 # 1. kc_admin.py lock-down: refuses unless an enabled master admin has a
 #    passkey, then deletes the bootstrap admin client `platform-tofu`.
@@ -19,13 +19,17 @@ set -euo pipefail
 umask 077
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# Installed by the gateway-runner role as /usr/local/sbin/staff-keycloak-*;
+# from a checkout, the file next to this one.
+KC_ADMIN=/usr/local/sbin/staff-keycloak-admin
+[ -x "$KC_ADMIN" ] || KC_ADMIN="$HERE/kc_admin.py"
 HOST="${STAFF_KEYCLOAK_HOST:-prod-staff-keycloak}"
 KEY="${STAFF_KEYCLOAK_SSH_KEY:-/root/.ssh/staff-keycloak-deploy}"
 ENV_FILE="${STAFF_KEYCLOAK_ENV:-/etc/arcforge/secrets/platform/apply/staff-keycloak.env}"
 
 [ "$(id -u)" = 0 ] || { echo "run as root on prod-forge-gateway" >&2; exit 1; }
 
-python3 "$HERE/kc_admin.py" lock-down
+python3 "$KC_ADMIN" lock-down
 
 if [ -f "$KEY" ]; then
   if ssh -i "$KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=10 "root@$HOST" \

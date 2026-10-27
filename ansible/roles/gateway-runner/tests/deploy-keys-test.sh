@@ -49,6 +49,14 @@ done
 grep -q "^Host wazuh-1$" "$work/ssh/config" || fail "no Host block"
 grep -q "IdentityFile $key$" "$work/ssh/config" || fail "no IdentityFile"
 [ ! -e "$work/secrets/plan/grafana.env" ] || fail "an env file was made"
+# A key with no host and no stack (workstation-deploy, platform#173): made
+# once and root-only, with no Host block and no env file.
+ws="$work/ssh/workstation-deploy"
+[ "$(stat -c %a "$ws")" = 600 ] || fail "workstation key is not 0600"
+! grep -q "workstation-deploy" "$work/ssh/config" || fail "Host block for a key with no host"
+ls "$work/secrets/plan" "$work/secrets/apply" | grep -q workstation && fail "env file for a key with no stack"
+grep -q "$(cut -d' ' -f2 "$ws.pub")" "$work/first.log" || fail "public half not printed"
+! grep -q PRIVATE "$work/first.log" || fail "private key printed"
 
 # A second run keeps the same key and changes nothing.
 before="$(ssh-keygen -lf "$key.pub")"

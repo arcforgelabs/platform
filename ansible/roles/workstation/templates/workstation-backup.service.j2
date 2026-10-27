@@ -1,0 +1,12 @@
+# Managed by arcforgelabs/platform ansible/roles/workstation (platform#201).
+[Unit]
+Description=Back up {{ workstation_home }} to Cloudflare R2
+ConditionPathExists=/etc/arc-forge/backup.env
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/workstation-backup
+Nice=10
+IOSchedulingClass=idle

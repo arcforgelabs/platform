@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Opens a terminal window on the operator's desktop for one step that needs
+# the YubiKey PIN (age-plugin-yubikey asks for it only in a terminal). An
+# agent that runs with no terminal (Remote Control) uses this, so Samuel only
+# types the PIN and touches the key. Run it as the desktop user, on the
+# workstation:
+#
+#   scripts/yubikey-pin-window "Make the OpenBao Linode token" \
+#     --check "Linode, My Profile, API Tokens: the new token, made now" -- \
+#     scripts/linode/with-parent run mint ...
+#
+# The title says the job in plain words. --check names one thing the
+# operator can look at, outside this window, that proves the job worked
+# (a console page, a value they can see); it goes to .../check for the agent
+# to pass on, and is not shown in the window. The
+# window looks like a login prompt (scripts/yubikey-login): the job,
+# "YubiKey PIN:", "Touch your YubiKey now...", then "✓ Done" or one plain
+# reason. The tool output goes to $XDG_RUNTIME_DIR/yubikey-pin-window/log for
+# the agent, never to the screen. The command must never print a secret.
+#
+# One YubiKey job per window: a shell line (bash -c "a; b") is refused. On
+# 27 Oct a second decrypt in the same window failed after a good mint, and
+# the operator saw a failure (platform#244). Check a result another way, or
+# in a second window.
+set -euo pipefail
+
+die() { printf 'yubikey-pin-window: %s\n' "$*" >&2; exit 1; }
+usage='usage: yubikey-pin-window "<job>" [--check "<what to look at>"] -- <command> [args...]'
+[ $# -ge 3 ] || die "$usage"
+title="$1"; shift
+check=""
+if [ "$1" = --check ]; then [ $# -ge 4 ] || die "$usage"; check="$2"; shift 2; fi
+[ "$1" = -- ] || die "$usage"
+shift
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+command -v gnome-terminal >/dev/null || die "gnome-terminal is not installed"
+
+# A process outside the desktop session has none of these; take the
+# desktop's own values (GNOME on GDM, user session bus).
+run="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+[ -S "$run/bus" ] || die "no desktop session for $(id -un): sign in to the desktop first"
+export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$run/bus}"
+export DISPLAY="${DISPLAY:-:1}"
+if [ -z "${XAUTHORITY:-}" ] && [ -r "$run/gdm/Xauthority" ]; then export XAUTHORITY="$run/gdm/Xauthority"; fi
+
+# The window's shell starts with the desktop's PATH, which lacks
+# ~/.local/bin (where sops is on workstation-01). Pass the caller's PATH.
+path="$HOME/.local/bin:$PATH"
+
+# One YubiKey job per window: a shell line could chain a second decrypt,
+# and the operator would see a failure after a success.
+case "$(basename -- "$1")" in
+  bash|sh|dash|zsh) die "one command per window, not a shell line" ;;
+esac
+
+# What the operator sees, like a login prompt: the job, "YubiKey PIN:",
+# "Touch your YubiKey now...", then one line: "✓ Done" or "✗ <reason>"
+# (scripts/yubikey-login). All tool output goes to $run/yubikey-pin-window/log
+# for the agent, never to the screen. The job and exit code also go to
+# .../last, and the reason line to .../log.reason.
+state="$run/yubikey-pin-window"
+mkdir -p -m 0700 "$state"
+q() { printf '%q' "$1"; }
+inner="export PATH=$(q "$path")
+cd $(q "$REPO") || exit 1
+job=$(q "$title")
+check=$(q "$check")
+clear 2>/dev/null
+printf '\n  %s\n\n' \"\$job\"
+python3 -I $(q "$REPO/scripts/yubikey-login") --log $(q "$state/log") --$(printf ' %q' "$@")
+rc=\$?
+printf '%s\t%s\n' \"\$rc\" \"\$job\" > $(q "$state/last")
+printf '%s\n' \"\$check\" > $(q "$state/check")
+printf '\033[?25l' # no blinking cursor under the result line
+# Done: the window closes itself after 10 seconds. A failure stays open
+# until the operator closes it, so the reason can be read.
+if [ \"\$rc\" -eq 0 ]; then sleep 10; else read -r -s _; fi"
+setsid gnome-terminal --title="YubiKey: $title" -- bash -c "$inner" </dev/null >/dev/null 2>&1 &
+echo "yubikey-pin-window: opened \"$title\""

@@ -1,0 +1,220 @@
+# The golden workstation (platform#201). One standard for every Arc Forge
+# workstation, so a dead or compromised machine is wiped and built again
+# from code. Each control names the fact that the audit reads
+# (scripts/workstation/audit-linux, audit-windows.ps1) and what that fact
+# must be. scripts/workstation/golden-check.py compares the two.
+#
+# level:   must   = the machine is not golden until it passes, or has a dated
+#                   exception in tofu/tailscale/devices.yaml.
+#          should = a target. The check reports it, but it does not fail.
+# os:      the OS families the control applies to.
+# fact:    the key in the audit JSON. A fact the audit cannot read (no root,
+#          tool missing) is null, and the check reports UNKNOWN.
+# expect:  one of
+#            equals: <value>
+#            empty: true               (a list or string with nothing in it)
+#            at_least: "26.04"         (a version, compared part by part)
+#            includes: [a, b]          (every item is in the fact's list)
+#            excludes: [a, b]          (no item is in the fact's list)
+#            equals_device: <key>      (equals the device's own value in
+#                                       devices.yaml, compared as a set for a
+#                                       list; key "name" is the device name)
+#            within_device: <key>      (every item is in the device's list)
+# owner:   what makes the control pass: install (autoinstall + enrol-disk-keys),
+#          role (ansible/roles/workstation, job in brackets), samuel (a hand
+#          step), or another role.
+
+schema: arc-forge-golden-workstation/v1
+latest_ubuntu: "26.04"
+
+controls:
+  # ---- Install time: only a wipe and reinstall changes these. -------------
+  - id: os-latest
+    title: Latest Ubuntu release
+    level: must
+    os: [linux]
+    fact: os_version
+    expect: {at_least: "26.04"}
+    owner: install
+    why: Samuel's OS rule (26 Oct 2026). One release on every box.
+
+  - id: disk-encryption
+    title: Every data partition is encrypted (LUKS2 on Linux, BitLocker on Windows)
+    level: must
+    os: [linux, windows]
+    fact: plain_partitions
+    expect: {empty: true}
+    owner: install
+    why: A lost, stolen or returned drive must show nothing. Swap and VM images sit inside the encrypted space.
+
+  - id: disk-unlock
+    title: Disk unlocks by the trusted platform chip with a PIN, and by YubiKeys
+    level: must
+    os: [linux]
+    fact: luks_unlock
+    expect: {includes: [tpm2, fido2]}
+    owner: install
+    why: No passphrase that can be watched or guessed. Two YubiKeys, so one lost key does not lose the disk.
+
+  - id: disk-no-recovery-code
+    title: No recovery key or other code can open the disk without the chip or a YubiKey
+    level: must
+    os: [linux]
+    fact: luks_unlock
+    expect: {excludes: [recovery, pkcs11]}
+    owner: install
+    why: Samuel's rule (26 Oct 2026), no codes that bypass the keys. A lost disk is rebuilt from code and restored from the backup.
+
+  - id: disk-no-passphrase
+    title: No typed passphrase slot is left on the disk
+    level: should
+    os: [linux]
+    fact: luks_passphrase_slots
+    expect: {equals: 0}
+    owner: install
+    why: The install passphrase is for one boot only. enrol-disk-keys removes it.
+
+  - id: secure-boot
+    title: UEFI Secure Boot is on
+    level: must
+    os: [linux, windows]
+    fact: secure_boot
+    expect: {equals: true}
+    owner: samuel
+    why: The PIN-protected chip unlock is bound to the Secure Boot state (PCR 7). Off means anyone can boot a changed kernel.
+
+  - id: tpm
+    title: A TPM 2.0 chip is present
+    level: must
+    os: [linux, windows]
+    fact: tpm2
+    expect: {equals: true}
+    owner: samuel
+    why: Needed for the disk unlock. Firmware TPM (AMD fTPM, Intel PTT) is enough.
+
+  # ---- Applied by the workstation role. ----------------------------------
+  - id: hostname
+    title: The host name is the device name in devices.yaml
+    level: must
+    os: [linux, windows]
+    fact: hostname
+    expect: {equals_device: name}
+    owner: role (baseline)
+    why: One name in Tailscale, Wazuh, Grafana and Remote Control.
+
+  - id: ssh-one-door
+    title: One SSH door, OpenSSH; Tailscale SSH is off
+    level: must
+    os: [linux]
+    fact: tailscale_ssh
+    expect: {equals: false}
+    owner: role (baseline)
+    why: Samuel's SSH rule and decision (26 Oct 2026, platform#194).
+
+  - id: ssh-no-passwords
+    title: sshd takes keys only, no passwords
+    level: must
+    os: [linux]
+    fact: sshd_password_auth
+    expect: {equals: false}
+    owner: role (baseline)
+    why: The laptop's sshd still took passwords on 26 Oct 2026.
+
+  - id: ssh-no-root
+    title: sshd refuses root
+    level: must
+    os: [linux]
+    fact: sshd_root_login
+    expect: {equals: false}
+    owner: role (baseline)
+    why: The forge server signs in as platform-deploy and uses sudo.
+
+  - id: firewall
+    title: Host firewall on, inbound denied by default
+    level: must
+    os: [linux, windows]
+    fact: firewall_on
+    expect: {equals: true}
+    owner: role (baseline)
+    why: The tailnet policy is the allow list. Nothing listens to the LAN or the internet.
+
+  - id: listeners
+    title: Only the allowed ports listen on all addresses
+    level: should
+    os: [linux]
+    fact: wide_listeners
+    expect: {within_device: allowed_listeners}
+    owner: role (baseline)
+    why: infrastructure docs/security/workstation-security.md. Every wide bind has an owner and a reason.
+
+  - id: auto-updates
+    title: Security updates install by themselves
+    level: must
+    os: [linux, windows]
+    fact: auto_security_updates
+    expect: {equals: true}
+    owner: role (baseline)
+    why: A workstation that waits for a person waits too long.
+
+  - id: tailscale
+    title: Tailscale runs, signed in to the Arc Forge tailnet, with the tags in devices.yaml
+    level: must
+    os: [linux, windows]
+    fact: tailscale_tags
+    expect: {equals_device: tags}
+    owner: samuel (sign-in) + tofu/tailscale (tags)
+    why: The tag sets what the device can reach. One sign-in is the one hand step.
+
+  - id: yubikey-sudo
+    title: sudo and the desktop sign-in need a YubiKey touch
+    level: should
+    os: [linux]
+    fact: pam_u2f
+    expect: {equals: true}
+    owner: role (yubikey, not written yet)
+    why: The YubiKey-only sign-in rule, carried to the local account. Not built yet; needs the key ids of Samuel's YubiKeys.
+
+  - id: security-agent
+    title: Wazuh agent and Grafana Alloy run
+    level: must
+    os: [linux, windows]
+    fact: security_agents
+    expect: {includes: [wazuh-agent, alloy]}
+    owner: role security-agent (platform#185)
+    why: A compromise must leave a trace off the machine.
+
+  - id: backup
+    title: Backup to Cloudflare R2 ran in the last 26 hours
+    level: must
+    os: [linux]
+    fact: backup_recent
+    expect: {equals: true}
+    owner: role (backup)
+    why: The rebuild restores work from R2. Only data is backed up; the machine itself comes from code.
+
+  - id: toolchain
+    title: The dev toolchain is installed
+    level: must
+    os: [linux]
+    fact: tools_present
+    expect: {includes: [git, gh, python3, jq, curl, shellcheck, btop, tailscale, claude, codex]}
+    owner: role (toolchain) + infrastructure bootstrap-core-tools.sh
+    why: The same tools on every machine, so work moves between them.
+
+  - id: dotfiles
+    title: Managed dotfiles are in place
+    level: should
+    os: [linux]
+    fact: dotfiles_version
+    expect: {equals: 1}
+    owner: role (dotfiles)
+    why: Small per-user settings are code, not memory.
+
+  - id: remote-desktop
+    title: RustDesk baseline applied
+    level: should
+    os: [linux, windows]
+    fact: rustdesk_present
+    expect: {equals: true}
+    owner: role (remote-desktop, PR #168)
+    why: Support access over the tailnet only (docs/remote-desktop.md).

@@ -6,6 +6,9 @@
 - name: Check the host before changing it
   ansible.builtin.include_tasks: preflight.yml
 
+- name: Name the host and its tailnet device
+  ansible.builtin.include_tasks: host-name.yml
+
 - name: Make the runner account
   ansible.builtin.include_tasks: user.yml
 
@@ -65,3 +68,6 @@
 
 - name: Make the deploy keys for the hosts the gateway builds
   ansible.builtin.include_tasks: deploy-keys.yml
+
+- name: Close SSH login as root
+  ansible.builtin.include_tasks: root-login.yml

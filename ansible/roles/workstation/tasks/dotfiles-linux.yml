@@ -1,0 +1,40 @@
+---
+# Small per-user settings as code. Files only; no secret, token or key ever
+# goes in files/dotfiles (infrastructure docs/install/workstation-02-framework.md).
+- name: Dotfile folders
+  ansible.builtin.file:
+    path: "{{ workstation_home }}/{{ item }}"
+    state: directory
+    owner: "{{ workstation_operator }}"
+    group: "{{ workstation_operator }}"
+    mode: "0755"
+  loop: [.config, .config/arc-forge, .config/git, .config/environment.d]
+
+- name: Shared git settings
+  ansible.builtin.blockinfile:
+    path: "{{ workstation_home }}/.config/git/config"
+    create: true
+    owner: "{{ workstation_operator }}"
+    group: "{{ workstation_operator }}"
+    mode: "0644"
+    marker: "# {mark} arcforgelabs/platform workstation dotfiles"
+    block: "{{ lookup('ansible.builtin.file', 'dotfiles/gitconfig') }}"
+
+- name: Device-only dotfiles from workstations/devices.yaml
+  ansible.builtin.copy:
+    dest: "{{ workstation_home }}/{{ item.path }}"
+    content: "{{ item.content }}"
+    owner: "{{ workstation_operator }}"
+    group: "{{ workstation_operator }}"
+    mode: "0644"
+  loop: "{{ workstation_dotfiles_extra }}"
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Dotfiles version
+  ansible.builtin.copy:
+    dest: "{{ workstation_home }}/.config/arc-forge/dotfiles.version"
+    content: "{{ workstation_dotfiles_version }}\n"
+    owner: "{{ workstation_operator }}"
+    group: "{{ workstation_operator }}"
+    mode: "0644"

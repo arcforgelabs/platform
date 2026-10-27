@@ -41,7 +41,7 @@ Rule: Wazuh and the alert path start and keep working with Tailscale down to its
 
 | Who | Reaches | How | Where it is set |
 |---|---|---|---|
-| Agents on `tag:gateway`, `tag:server`, `tag:staff-keycloak`, `tag:openbao`, `tag:keycloak` | `wazuh-1` tcp:1514 | Tailscale grant | `tofu/tailscale/policy.hujson` (with tests) |
+| Agents on `tag:gateway`, `tag:staff-keycloak`, `tag:openbao`, `tag:keycloak` | `wazuh-1` tcp:1514 | Tailscale grant | `tofu/tailscale/policy.hujson` (with tests) |
 | Customer hosts `tag:customer` | nothing on `wazuh-1` | grant comes at step 10 only | same (deny test) |
 | `prod-forge-gateway` | `wazuh-1` tcp:22 (OpenSSH, deploy key) | Tailscale grant | same |
 | Operators' browsers | Wazuh dashboard tcp:443 | Tailscale grant | same |
@@ -66,12 +66,12 @@ OpenBao: the Wazuh `admin` and `wazuh-wui` passwords, the Grafana break-glass lo
 | 1 | Samuel | Step 1 gate card (plan and the four changes) |
 | 2 | Samuel | Merge the pull request. `tofu/tailscale` applies on merge: `tag:wazuh` and its grants go live |
 | 3 | Agent | Gateway: `platform-tofu new-state-key` for `tofu/wazuh-host` and `tofu/grafana`; apply `tofu/bootstrap` (state buckets, archive bucket and lock); mint R2 state keys |
-| 4 | Samuel | Tailscale console: OAuth client, scope `auth_keys`, tag `tag:wazuh`. Placed from the clipboard with `scripts/gateway/place-copied --scopes auth_keys apply/wazuh-host.env TAILSCALE_OAUTH_CLIENT_SECRET` (the operator account cannot run `place-oauth-client`'s root shell on prod-forge-gateway-next) |
+| 4 | Samuel | Tailscale console: OAuth client, scope `auth_keys`, tag `tag:wazuh`. Placed from the clipboard with `scripts/gateway/place-copied --scopes auth_keys apply/wazuh-host.env TAILSCALE_OAUTH_CLIENT_SECRET` (the operator account cannot run `place-oauth-client`'s root shell on prod-forge-gateway) |
 | 5 | Agent | Gateway: the gateway-runner role makes `/root/.ssh/wazuh-deploy` once and writes its public half as `TF_VAR_gateway_ssh_public_key` into `plan/` and `apply/wazuh-host.env` (`platform_deploy_keys`; run with `sudo platform-role-self <main commit>`). Vultr key: its own service user (`tofu/vultr-identities`, placed in 2.2) |
 | 6 | Samuel | Go for the `tofu/wazuh-host` apply (decision card). Agent applies, writes a Deploy record |
-| 7 | Samuel | Copy `admin` and `wazuh-wui` from `/root/wazuh-install/wazuh-passwords.txt` on `wazuh-1` into Bitwarden and paper (agent opens it for him); agent shreds the file |
+| 7 | Samuel | Copy `admin` and `wazuh-wui` from `/root/wazuh-install/wazuh-passwords.txt` on `wazuh-1` into Bitwarden and paper. The agent opens a terminal on his desktop with `ssh -t prod-forge-gateway sudo platform-wazuh passwords` (no password asked; the lines go only to that screen). Then the agent runs `sudo platform-wazuh shred` |
 | 8 | Samuel | Grafana: a service account token (alerting and folders) and a Cloud access policy token (stacks read, access policies write). Each is placed from the clipboard with `scripts/gateway/place-copied apply/grafana.env GRAFANA_AUTH` and `... GRAFANA_CLOUD_ACCESS_POLICY_TOKEN`. The alert address (not secret, kept out of git) goes into both `plan/grafana.env` and `apply/grafana.env` with `place-copied <file> TF_VAR_samuel_email` |
-| 9 | Agent | Apply `tofu/grafana`; run the playbook on `wazuh-1` and wave 1 hosts |
+| 9 | Agent | Apply `tofu/grafana`; run the playbook on `wazuh-1` (`sudo platform-wazuh manager <main commit>`) and wave 1 hosts |
 | 10 | Samuel | Linode token (`account:read_only`, `events:read_only`, 90 days). Agent encrypts it into `secrets/wazuh/cloud-audit.sops.yaml` by pull request (done, #246). Tailscale client, scope `logs:configuration:read` only: `scripts/wazuh/encrypt-tailscale-audit-client` writes `secrets/wazuh/cloud-audit-tailscale.sops.yaml`, then a pull request |
 | 11 | Agent | Mint the R2 archive writer (`mint-token`, bucket only, object write, wazuh-1's address) into `secrets/wazuh/r2-archive.sops.yaml` |
 | 12 | Samuel | Grafana IRM app on his phone; agent sets `irm_integration_url` |

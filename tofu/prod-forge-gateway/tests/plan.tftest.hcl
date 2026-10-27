@@ -20,7 +20,7 @@ run "new_host" {
   command = plan
 
   assert {
-    condition     = linode_instance.gateway.label == "prod-forge-gateway-next" && linode_instance.gateway.region == "ap-southeast"
+    condition     = linode_instance.gateway.label == "prod-forge-gateway" && linode_instance.gateway.region == "ap-southeast"
     error_message = "Built beside the old host, in Sydney."
   }
   assert {
@@ -80,4 +80,18 @@ run "key_must_be_ed25519" {
   }
 
   expect_failures = [var.gateway_ssh_public_key]
+}
+
+# The built host: the old gateway is gone, so its deploy key is no longer set.
+run "key_may_be_empty_for_the_built_host" {
+  command = plan
+
+  variables {
+    gateway_ssh_public_key = ""
+  }
+
+  assert {
+    condition     = linode_instance.gateway.authorized_keys == null
+    error_message = "No key: authorized_keys stays unset (ignored after build)."
+  }
 }

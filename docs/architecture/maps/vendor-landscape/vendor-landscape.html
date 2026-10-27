@@ -184,6 +184,34 @@ body{background:var(--bg-accent);color:var(--text)}
 .ex-figure svg *:not(.ex-hot) { pointer-events: none; }
 .ex-figure svg .ex-hot { pointer-events: all; }
 
+/* Hand-drawn figures (kit/draw.js, references/creative.md). Tones: plain, --key (the one red thing), --alt, --off (dashed). */
+.ex-figure svg .ex-hit, .ex-figure svg .ex-hit * { pointer-events: visiblePainted; }
+.ex-hit { cursor: pointer; outline: none; }
+.ex-hit:hover .ex-disc, .ex-hit:hover .ex-plate, .ex-hit:hover .ex-box, .ex-hit:hover .ex-ring { stroke-width: 2.5; }
+.ex-hit:focus-visible .ex-disc, .ex-hit:focus-visible .ex-plate, .ex-hit:focus-visible .ex-box { stroke: var(--ring); stroke-width: 3; }
+.ex-ic { fill: none; stroke: var(--text-strong); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.ex-ic--key { stroke: var(--accent); } .ex-ic--alt { stroke: var(--accent-2); }
+.ex-disc { fill: var(--card); stroke: var(--border-strong); stroke-width: 1.5; }
+.ex-disc--key { fill: var(--accent-subtle); stroke: var(--accent); }
+.ex-disc--alt { fill: var(--accent-2-subtle); stroke: var(--accent-2); }
+.ex-disc--off { stroke-dasharray: 4 3; }
+/* Logos are drawn for a light ground: the plate stays light in dark mode. */
+.ex-plate { fill: var(--card); stroke: var(--border-strong); stroke-width: 1.5; }
+@media (prefers-color-scheme:dark) { :root:not([data-theme="light"]) .ex-plate { fill: var(--text-strong); } }
+:root[data-theme="dark"] .ex-plate { fill: var(--text-strong); }
+.ex-plate--key { stroke: var(--accent); stroke-width: 2.5; }
+.ex-plate--off { stroke-dasharray: 4 3; }
+.ex-dot { fill: var(--muted); } .ex-dot--key { fill: var(--accent); } .ex-dot--alt { fill: var(--accent-2); }
+.ex-lead { stroke: var(--border-strong); stroke-width: 1; fill: none; }
+.ex-ring { fill: none; stroke-width: 2; }
+.ex-ring--hit { stroke: var(--accent); fill: var(--accent-subtle); }
+.ex-ring--safe { stroke: var(--border-strong); stroke-dasharray: 6 5; }
+.ex-core { fill: var(--accent-subtle); stroke: var(--accent); stroke-width: 2; }
+.ex-wall { fill: none; stroke: var(--accent); stroke-width: 7; stroke-dasharray: 2 6; stroke-linecap: round; }
+.ex-stamp rect { fill: none; stroke: var(--accent); stroke-width: 2; }
+.ex-stamp-t { fill: var(--accent); font: 600 12px var(--font-mono); letter-spacing: .12em; }
+.ex-solid { fill: var(--text-strong); } .ex-solid--key { fill: var(--accent); } .ex-solid--alt { fill: var(--accent-2); }
+
 /* Diagram colour key boxes (charts.js layer "k-stock", "k-conf", …). Use one family per page: plain/key/alt/off, or the key. */
 .ex-box--k-stock{fill:color-mix(in srgb,var(--key-stock) 14%,var(--card));stroke:var(--key-stock);stroke-width:1.5}
 .ex-box--k-conf{fill:color-mix(in srgb,var(--key-conf) 14%,var(--card));stroke:var(--key-conf);stroke-width:1.5}
@@ -216,6 +244,10 @@ body{background:var(--bg-accent);color:var(--text)}
 .ex-seg button:hover { color: var(--text-strong); }
 .ex-seg button[aria-pressed="true"] { background: var(--text-strong); color: var(--card); }
 .ex-seg button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+/* Tabs (charts.js tabs): the same control, drawn as tabs, to switch between items such as customers or options. */
+.ex-tabs > .ex-seg { display: flex; flex-wrap: wrap; justify-self: stretch; gap: 4px; padding: 0; background: none; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; }
+.ex-tabs > .ex-seg button { border-radius: var(--radius-sm) var(--radius-sm) 0 0; padding: 8px 14px; margin-bottom: -1px; border-bottom: 2px solid transparent; font: 600 13px var(--font-body); letter-spacing: 0; text-transform: none; }
+.ex-tabs > .ex-seg button[aria-pressed="true"] { background: none; color: var(--text-strong); border-bottom-color: var(--accent); }
 
 /* ThemeEngine (explainer.js): one floating button per page, fixed in the bottom-right corner. */
 .ex-theme { position: fixed; z-index: 30; right: max(16px, env(safe-area-inset-right, 0px)); bottom: max(16px, env(safe-area-inset-bottom, 0px)); font-family: var(--font-body); }
@@ -249,6 +281,13 @@ body{background:var(--bg-accent);color:var(--text)}
 <style>
 .vl-pad { padding: 16px; }
 .vl-tiles { display: flex; flex-wrap: wrap; gap: 8px; }
+#fig-hero, #fig-scale, #fig-hero-svg, #fig-scale-body, #top, #scale { min-width: 0; max-width: 100%; }
+#fig-hero-svg, #fig-scale-body.ex-figure { overflow-x: auto; }
+.vl-money-bar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; padding: 10px 0 14px; }
+.vl-money-bar .ex-cellbtn { margin-left: auto; }
+.vl-range { display: inline-flex; flex-direction: column; gap: 6px; min-width: 220px; }
+.vl-range b { color: var(--accent); font: 600 12px var(--font-mono); }
+.vl-range input[type=range] { width: 100%; accent-color: var(--accent); }
 .vl-tile { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; flex-direction: column; align-items: center; gap: 5px; width: 86px; padding: 8px 4px 7px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); text-align: center; vertical-align: top; }
 .vl-tile:hover { border-color: var(--text-strong); }
 .vl-tile:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
@@ -320,6 +359,45 @@ th .vl-hb { font: 500 11px var(--font-mono); letter-spacing: .08em; text-transfo
 .vl-ctl select, .vl-ctl input { font: 500 13px var(--font-body); color: var(--text-strong); background: var(--card); border: 1px solid var(--border-strong); border-radius: var(--radius-md); padding: 6px 10px; min-height: 32px; }
 .vl-ctl input { width: 180px; }
 .vl-count { font: 500 12px var(--font-mono); color: var(--muted); margin-left: auto; }
+.vl-ctl-top { gap: 10px 14px; }
+.vl-ctl select { max-width: 100%; }
+.vl-flt { display: inline-flex; flex-direction: column; gap: 3px; }
+.vl-flt select { font: 400 12px var(--font-body); }
+.vl-list-ctl { display: inline-flex; gap: 6px; }
+.vl-list-ctl[hidden] { display: none; }
+#vl-body { min-width: 0; max-width: 100%; }
+.vl-board { display: flex; gap: 12px; padding: 14px 16px 16px; overflow-x: auto; align-items: flex-start; }
+.vl-col { flex: 0 0 236px; display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-accent); }
+.vl-col h4 { margin: 0 0 4px; font: 500 11px var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+.vl-col h4 span { color: var(--text-strong); }
+.vl-bcard, .vl-lrow { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); }
+.vl-bcard:hover, .vl-lrow:hover { border-color: var(--text-strong); }
+.vl-bcard:focus-visible, .vl-lrow:focus-visible, .vl-grp summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.vl-bcard[aria-expanded="true"], .vl-lrow[aria-expanded="true"] { border-color: var(--accent); }
+.vl-bcard.vl-st-planned, .vl-bcard.vl-st-testing, .vl-lrow.vl-st-planned, .vl-lrow.vl-st-testing { border-style: dashed; }
+.vl-bcard.vl-st-retired, .vl-lrow.vl-st-retired { opacity: .6; }
+.vl-bcard .vl-plate, .vl-lrow .vl-plate { width: 34px; height: 34px; flex: none; }
+.vl-bcard .vl-plate img, .vl-lrow .vl-plate img { max-width: 26px; max-height: 26px; }
+.vl-bcard-t, .vl-lrow-t { display: grid; gap: 1px; min-width: 0; flex: 1; }
+.vl-bcard-t b, .vl-lrow-t b { font: 600 13px var(--font-body); color: var(--text-strong); }
+.vl-bcard-t small, .vl-lrow-t small { font: 400 11px var(--font-body); color: var(--muted); }
+.vl-lrow-c { font: 400 11px var(--font-mono); color: var(--muted); max-width: 32%; text-align: right; overflow-wrap: anywhere; }
+.vl-list { padding: 8px 16px 16px; display: grid; gap: 6px; }
+.vl-grp { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-accent); }
+.vl-grp summary { cursor: pointer; list-style: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 14px; font: 600 13px var(--font-body); color: var(--text-strong); }
+.vl-grp summary::-webkit-details-marker { display: none; }
+.vl-grp summary::before { content: "\25B8"; color: var(--muted); font-size: 12px; width: 10px; }
+.vl-grp[open] summary::before { content: "\25BE"; }
+.vl-grp-n { font: 500 11px var(--font-mono); color: var(--muted); padding: 2px 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-full); }
+.vl-grp-logos { display: inline-flex; gap: 4px; margin-left: auto; align-items: center; }
+.vl-plate-xs { width: 22px; height: 22px; border-radius: 5px; }
+.vl-plate-xs img { max-width: 16px; max-height: 16px; }
+.vl-more { font: 500 10px var(--font-mono); color: var(--muted); }
+.vl-lrows { display: flex; flex-direction: column; gap: 4px; padding: 0 10px 10px; }
+.vl-tr-grp th { text-align: left; font: 500 11px var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); background: var(--bg-accent); padding: 8px 12px; }
+.vl-tr-grp th span { color: var(--text-strong); margin-left: 6px; }
+@media (max-width: 640px) { .vl-col { flex-basis: 200px; } .vl-lrow-c { display: none; } .vl-grp-logos { display: none; } }
+
 .vl-tbl { min-width: 1000px; }
 .vl-tbl th:first-child { width: 190px; }
 .vl-tbl th, .vl-tbl td { white-space: normal; height: auto; min-height: 44px; line-height: 1.35; overflow-wrap: anywhere; }
@@ -427,7 +505,8 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
 <nav class="ex-rail" aria-label="Sections"></nav>
 <div class="ex-shell">
 <section class="ex-section" id="top" style="padding-top:0">
-  <div class="ex-title"><h1>Arc Forge vendor landscape</h1><p id="vl-lede">Arc Forge depends on a set of vendors and tools, and each logo below opens what it does, what it holds and how to leave it.</p><div class="ex-meta">Drawn 25 October 2026 · Sources: supplier register, infrastructure and platform repositories, Rig, Ark and Samuel · Status: live, testing, planned, retired</div></div>
+  <div class="ex-title"><h1>Arc Forge vendor landscape</h1><p id="vl-lede">Arc Forge depends on a set of vendors and tools, and each logo below opens what it does, what it holds and how to leave it.</p><div class="ex-meta">Drawn 25 October 2026, money and provider links added 27 October 2026 · Sources: supplier register, vendor pricing pages, infrastructure and platform repositories, Rig, Ark and Samuel · Status: live, testing, planned, retired</div></div>
+  <div id="fig-hero"></div>
   <div class="ex-figure" id="fig-count"></div>
 </section>
 
@@ -476,7 +555,7 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
 </section>
 
 <section class="ex-section" id="table">
-  <div class="ex-head"><span class="ex-n">08</span><h2>Every vendor in one table</h2><p id="vl-tblp">The table lists every vendor on this page; filter by status or category, or sort any column.</p></div>
+  <div class="ex-head"><span class="ex-n">08</span><h2>Every vendor, three ways</h2><p id="vl-tblp">The board, the list and the table show the same vendors; group them by any column, filter them, sort them, and open one group at a time in the list.</p></div>
   <div class="ex-figure" id="fig-table"></div>
 </section>
 
@@ -499,8 +578,20 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
   <details class="ex-facts" data-def="An open question is a fact the sources disagree on or do not record."></details>
 </section>
 
+<section class="ex-section" id="money">
+  <div class="ex-head"><span class="ex-n">12</span><h2>What each system costs</h2><p>A cost line is one vendor's monthly bill from the supplier register; the views sort them by vendor, by kind and by what is approved but not billed yet.</p></div>
+  <div id="fig-cost"></div>
+  <details class="ex-facts" data-def="A cost line is what one vendor is paid a month, in Australian dollars, from the supplier register or an approved plan."></details>
+</section>
+
+<section class="ex-section" id="scale">
+  <div class="ex-head"><span class="ex-n">13</span><h2>Cost as customers grow</h2><p>The scaling model adds one Linode box, one tailnet device, one monitored host and two sign-in users per customer to the fixed bills; move the slider to read the total and the cost per customer.</p></div>
+  <div id="fig-scale"></div>
+  <details class="ex-facts" data-def="The scaling model is an estimate of the monthly cost at each customer count, from vendor list prices and guessed usage per customer."></details>
+</section>
+
 <section class="ex-section" id="logos">
-  <div class="ex-head"><span class="ex-n">12</span><h2>Logos</h2><p>Ubuntu, Linux and Windows show their own marks. Windows 11 uses the general Windows mark. macOS uses the Apple mark, because the macOS wordmark does not read at this size. A tool that is not a tile uses its own mark, or the parent project’s mark when it publishes none. LimaCharlie was rejected and stays off the landscape.</p></div>
+  <div class="ex-head"><span class="ex-n">14</span><h2>Logos</h2><p>Ubuntu, Linux and Windows show their own marks. Windows 11 uses the general Windows mark. macOS uses the Apple mark, because the macOS wordmark does not read at this size. A tool that is not a tile uses its own mark, or the parent project’s mark when it publishes none. LimaCharlie was rejected and stays off the landscape.</p></div>
   <div class="ex-figure" id="fig-nologo"></div>
   <details class="vl-attr"><summary>Logo sources and attributions</summary><div class="ex-table-wrap" id="fig-attr"></div></details>
   <p class="vl-foot">Logos and names are trademarks of their owners, shown only to identify each vendor.</p>
@@ -514,6 +605,46 @@ window.VL_LOGO_SRC = {"keycloak":{"via":"Simple Icons 16.35.0 (simple-icons npm 
 <script data-ex-kit="vendors.js">
 /* Vendor inventory for the Arc Forge vendor landscape page. One row per vendor. Built from the sources in VL_S. Patched 25 October 2026 for the Rig review, Samuel’s secrets direction and Ark’s live check of Secrets Manager. */
 window.VL_S = {
+ "p.akamai-cpu": [
+  "Akamai Cloud (Linode) CPU pricing page, read 27 October 2026: shared 1 GB US$5, 2 GB US$12, 4 GB US$24, 8 GB US$48 a month",
+  "https://www.akamai.com/cloud/pricing/cpu"
+ ],
+ "p.akamai-backups": [
+  "Akamai Cloud (Linode) Backup Service pricing, read 27 October 2026: 2 GB US$2.50, 4 GB US$5, 8 GB US$10 a month",
+  "https://www.akamai.com/cloud/pricing/backups"
+ ],
+ "p.vultr": [
+  "Vultr vc2-4c-8gb list price US$40 a month, from third-party price trackers read 27 October 2026 (Vultr's own page refused the read)",
+  "https://pcr.cloud-mercato.com/providers/vultr/flavors/vc2-4c-8gb"
+ ],
+ "p.tailscale": [
+  "Tailscale pricing page, read 27 October 2026: Premium US$18 a user a month, 50 tagged devices included, then US$1 a device",
+  "https://tailscale.com/pricing"
+ ],
+ "p.grafana": [
+  "Grafana Cloud pricing page, read 27 October 2026: Pro US$19 a month plus usage, 10,000 series and 50 GB logs included, then US$6.50 per 1,000 series",
+  "https://grafana.com/pricing/"
+ ],
+ "p.github": [
+  "GitHub pricing page, read 27 October 2026: Enterprise US$21 a user a month",
+  "https://github.com/pricing"
+ ],
+ "p.bitwarden": [
+  "Bitwarden pricing page, read 27 October 2026: Teams US$4 and Enterprise US$6 a user a month, billed yearly",
+  "https://bitwarden.com/pricing/"
+ ],
+ "p.r2": [
+  "Cloudflare R2 pricing, read 27 October 2026: US$0.015 a GB-month after 10 GB free, egress free",
+  "https://developers.cloudflare.com/r2/pricing/"
+ ],
+ "p.cfzt": [
+  "Cloudflare Zero Trust plans, read 27 October 2026: free to 50 users, then US$7 a user a month pay-as-you-go",
+  "https://www.cloudflare.com/plans/sase-zero-trust/"
+ ],
+ "p.workspace": [
+  "Google Workspace Australia pricing, read 27 October 2026: Business Starter about A$9.90 a user a month on a yearly plan, A$11.80 monthly; Cloud Identity Premium US$7.20 to 8.40",
+  "https://workspace.google.com/intl/en_au/pricing"
+ ],
  "bao193": [
   "platform#193, OpenBao setup plan, approved by Samuel on 26 October 2026",
   "https://github.com/arcforgelabs/platform/issues/193"
@@ -724,7 +855,7 @@ window.VL_S = {
  ]
 };
 window.VL_V = [
-{"id":"linode","n":"Linode (Akamai Cloud)","co":"Akamai Technologies","j":"United States","cat":"edge","st":"live","at":"Sydney","oss":"Closed","d":"Linode is the default cloud host for Arc Forge machines.","how":"Linode is the default host for every small one-job box: Haven, the customer hosts, the Forge gateway, monitoring, prod-forge-postgres, operator-agent, prod-golden and login-test today; the customer Keycloak box (prod-keycloak, Linode 4GB) and OpenBao (prod-forge-openbao) are planned. Each box gets its own tailnet tag and is built by OpenTofu. New boxes use Ubuntu 26.04 LTS. Customer builds use g6-standard-2, a firewall that drops all inbound traffic, and Backup Service.","holds":{"c":2,"s":1,"l":1},"sys":{"gw":2,"ha":2,"mo":2,"pl":1},"ring":1,"fail":"Every agent, the gateway and monitoring stop; the Lish console is the break-glass path.","exit":"Move the machines to another host with the same OpenTofu stacks and Ansible roles. That way out depends on OpenTofu and Ansible, which are testing and not live: neither has been applied to a live machine.","ex":"swap","cost":"About A$348 a month","src":"vps","srcx":["vultr"],"note":"Kept in the supplier register; Linode Kubernetes Engine was rejected for enterprise. On 26 October 2026 its public API listed no GPU, no Object Storage and no Premium plans in Sydney, so high-performance and GPU work goes to Vultr (platform issue 176). Planned: Linode console sign-in moves to the staff Keycloak with YubiKey only (SAML, platform issue 182), with emergency users kept for break-glass. Today the account signs in with Google.","acct":"One Linode (Akamai) account; about A$348 a month at today’s plans, billed on the 1st. Sign-in today: Google (samuel@). Planned: staff Keycloak, YubiKey only."},
+{"id":"linode","n":"Linode (Akamai Cloud)","co":"Akamai Technologies","j":"United States","cat":"edge","st":"live","at":"Sydney","oss":"Closed","d":"Linode is the default cloud host for Arc Forge machines.","how":"Linode is the default host for every small one-job box: Haven, the customer hosts, the Forge gateway, monitoring, prod-forge-postgres, operator-agent, prod-golden and login-test today; the customer Keycloak box (prod-keycloak, Linode 4GB) and OpenBao (prod-forge-openbao) are planned. Each box gets its own tailnet tag and is built by OpenTofu. New boxes use Ubuntu 26.04 LTS. Customer builds use g6-standard-2, a firewall that drops all inbound traffic, and Backup Service.","holds":{"c":2,"s":1,"l":1},"sys":{"gw":2,"ha":2,"mo":2,"pl":1},"ring":1,"fail":"Every agent, the gateway and monitoring stop; the Lish console is the break-glass path.","exit":"Move the machines to another host with the same OpenTofu stacks and Ansible roles. That way out depends on OpenTofu and Ansible, which are testing and not live: neither has been applied to a live machine.","ex":"swap","cost":"About A$348 a month","src":"vps","srcx":["vultr"],"note":"Kept in the supplier register; Linode Kubernetes Engine was rejected for enterprise. On 26 October 2026 its public API listed no GPU, no Object Storage and no Premium plans in Sydney, so high-performance and GPU work goes to Vultr (platform issue 176). Planned: Linode console sign-in moves to the staff Keycloak with YubiKey only (SAML, platform issue 182), with emergency users kept for break-glass. Today the account signs in with Google samuel@ with a security key only. Hand-built boxes are being deleted and rebuilt from code (platform issue 199), so the monthly bill should fall.","acct":"One Linode (Akamai) account; about A$348 a month at today’s plans, billed on the 1st. Sign-in today: Google (samuel@). Planned: staff Keycloak, YubiKey only."},
 {"id":"vultr","n":"Vultr","co":"The Constant Company (Vultr)","j":"United States","cat":"edge","st":"live","at":"Sydney","oss":"Closed","d":"Vultr is the cloud host for Arc Forge work that needs high performance or a GPU, and for the boxes that guard staff sign-in and security.","how":"Two separate Vultr accounts. The main account runs the high-performance work gateway. A second account, owned by identity@arcforge.au and guarded by 3 YubiKeys, holds only the staff Keycloak box (prod-staff-keycloak, vc2-1c-2gb, Sydney, Ubuntu 26.04) and the planned Wazuh box (wazuh-1, vc2-4c-8gb, Ubuntu 24.04 because Wazuh 4.14 supports no newer release). In that account the owner has API access off; one service user, platform-tofu, can only manage servers and firewalls, and only from the forge server's two addresses. Linode stays the default for every other small box. GPU (A40) and Kubernetes (VKE) tests are planned.","holds":{"s":2,"l":1},"sys":{"ha":1,"pl":2,"mo":1},"ring":2,"fail":"In the main account, the work gateway stops. In the identity account, staff sign-in to Linode and security alerts stop; the customer gateways stay up on Linode.","exit":"Move the box to Linode or another host. Once the box is an OpenTofu stack, only the provider block and the plan change.","ex":"swap","cost":"Not recorded; GPU from US$1,250 a month (A40, Sydney)","src":"vultr","note":"Approved by Samuel on 26 October 2026 for high-performance machines, then widened the same day to the staff Keycloak box (platform issue 182) and the Wazuh box (platform issue 185). The identity account was made on 26 October 2026 at 10:39 and its 3 YubiKeys were tested at sign-in. The live work gateway is not yet in OpenTofu. The vendor background review is not done.","acct":"Account 1: main (work gateway). Account 2: 'Arc Forge Labs Keycloak', owner identity@arcforge.au, 3 YubiKeys, owner API off, service user platform-tofu (servers and firewall only, forge server addresses only).","srcx":["stfkc","wz"]},
 {"id":"cloudflare","n":"Cloudflare","co":"Cloudflare","j":"United States","cat":"edge","st":"live","at":"Not recorded","oss":"Closed","d":"Cloudflare is the edge that holds Arc Forge domain names, sign-in gates, tunnels and object storage.","how":"It runs domain names, Access sign-in gates, tunnels to each gateway, R2 storage for backups and OpenTofu state, and Workers. In the target it also serves the open core docs at docs.arcforge.au from an R2 bucket through a small Worker, as upstream OpenClaw does.","holds":{"c":2,"s":2,"l":1},"sys":{"gw":2,"ha":2,"pl":2,"bi":1},"ring":1,"fail":"Customers cannot reach their gateways through the tunnel and sign-in gate. Never rename the Access team steep-queen-0096: every gate hangs off that name.","exit":"Domain names move to another host; tunnels and gates need a rebuild on another edge. Keep the Access team name steep-queen-0096 unchanged until then.","ex":"swap","cost":"About A$7 a month","src":"sup","note":"Customer storage buckets are private and in Oceania (pull request 118). gateway.arcforge.au is planned for removal. The docs site stack is tofu/docs-site (platform#152), free tier.","acct":"Access team steep-queen-0096; R2 is the only paid product, about A$7 a month."},
 {"id":"tailscale","n":"Tailscale","co":"Tailscale","j":"Canada","cat":"edge","st":"live","at":"Not recorded","oss":"Open core","d":"Tailscale is the private network that joins Arc Forge machines and admin devices.","how":"One hosted tailnet joins the machines. Its policy, DNS and settings are the platform stack tofu/tailscale: a merged pull request is applied from prod-forge-gateway. Tailscale SSH is off on every host.","holds":{"s":2,"l":1},"sys":{"gw":2,"ha":2,"mo":2,"pl":2},"ring":2,"fail":"Admin access and private machine links stop; RustDesk and the Lish console stay as recovery paths.","exit":"Headscale is the open-source, self-hosted coordination server it can move to.","ex":"self","cost":"US$18 a month (Premium, self-serve, 1 seat, billed on the 8th)","src":"net","srcx":["q25","g3","tw"],"note":"Since 25 October 2026 the policy changes only by pull request; a console edit is overwritten by the next apply. Tailscale SSH is off on every host after the Tailworm flaws (security issue 11). Paid Premium plan, confirmed by Samuel on 25 October 2026 with the billing page (business issue 55 closed); the supplier register is corrected in business#162. In the target, Tailscale is the only mesh. Tailnet lock turns on, because the control plane becomes a trust anchor, and Headscale stays the way out. Moving the live wg-customers peers onto the tailnet is under investigation in the Platform Upgrade Project.","acct":"Premium, self-serve, 1 seat, billed on the 8th."},
@@ -2141,11 +2272,49 @@ window.ExThemes = {
 
   /* Heatmap: a value for each row and column pair. Rated great.
      {rows: [..], cols: [..], values: [[..]], fmt: v => text, cellEx: (row, col, v) => {t,l,d,x}} */
+  /* Column headers for fixed-width columns. headers: 'auto' (default), 'flat', 'wrap' or 'angle'.
+     auto: flat when every title fits its column, two wrapped lines when that fits, else angled.
+     Angled titles rise left to right at 40 degrees from the column centre, with a short guide line,
+     the usual form for a matrix with fixed columns. Returns {svg, top, right}: header height and the
+     extra width the last angled title needs. Widths are estimated for .ex-tm (11px mono, uppercase). */
+  function colHeads(cols, x0, cw, mode) {
+    var cpx = 7.7, room = cw - 10, out = '', top = 40, right = 0, A = 40 * Math.PI / 180;
+    function fits(s) { return String(s).length * cpx <= room; }
+    function wrap(s) {
+      var lines = [''];
+      String(s).split(' ').forEach(function (w) { var cur = lines[lines.length - 1], next = cur ? cur + ' ' + w : w; if (!cur || fits(next)) lines[lines.length - 1] = next; else lines.push(w); });
+      return lines;
+    }
+    mode = mode || 'auto';
+    if (mode === 'auto') mode = cols.every(fits) ? 'flat' : cols.every(function (c) { var l = wrap(c); return l.length <= 2 && l.every(fits); }) ? 'wrap' : 'angle';
+    if (mode === 'flat') {
+      cols.forEach(function (c, j) { out += '<text class="ex-tm" x="' + (x0 + j * cw + cw / 2) + '" y="26" text-anchor="middle">' + esc(c) + '</text>'; });
+    } else if (mode === 'wrap') {
+      top = 56;
+      cols.forEach(function (c, j) {
+        var l = wrap(c), cx = x0 + j * cw + cw / 2, y = top - 14 - (l.length - 1) * 15;
+        l.forEach(function (line, k) { out += '<text class="ex-tm" x="' + cx + '" y="' + (y + k * 15) + '" text-anchor="middle">' + esc(line) + '</text>'; });
+      });
+    } else {
+      var maxLen = Math.max.apply(null, cols.map(function (c) { return String(c).length * cpx; }));
+      top = Math.ceil(maxLen * Math.sin(A)) + 30;
+      cols.forEach(function (c, j) {
+        var cx = x0 + j * cw + cw / 2, by = top - 10, len = String(c).length * cpx;
+        out += '<path d="M' + cx + ' ' + (top - 2) + 'V' + (by + 2) + '" style="stroke:var(--border);stroke-width:1"/>';
+        out += '<text class="ex-tm" x="' + (cx + 2) + '" y="' + by + '" transform="rotate(-40 ' + cx + ' ' + by + ')">' + esc(c) + '</text>';
+        right = Math.max(right, cx + 2 + len * Math.cos(A) - (x0 + cols.length * cw));
+      });
+      right = Math.max(0, Math.ceil(right));
+    }
+    return { svg: out, top: top, right: right };
+  }
+
   function heatmap(el, o) {
-    var lw = o.labelW || 140, cw = o.cellW || 64, ch = o.cellH || 40, pad = 20, top = 40, body = '', hots = '';
+    var lw = o.labelW || 140, cw = o.cellW || 64, ch = o.cellH || 40, pad = 20, body = '', hots = '';
     var flat = [].concat.apply([], o.values), lo = Math.min.apply(null, flat), hi = Math.max.apply(null, flat), fmt = o.fmt || String;
-    var W = pad * 2 + lw + o.cols.length * cw, H = top + o.rows.length * ch + pad;
-    o.cols.forEach(function (c, j) { body += '<text class="ex-tm" x="' + (pad + lw + j * cw + cw / 2) + '" y="26" text-anchor="middle">' + esc(c) + '</text>'; });
+    var heads = colHeads(o.cols, pad + lw, cw, o.headers), top = heads.top;
+    var W = pad * 2 + lw + o.cols.length * cw + heads.right, H = top + o.rows.length * ch + pad;
+    body += heads.svg;
     o.rows.forEach(function (r, i) {
       var y = top + i * ch;
       body += '<text class="ex-t" x="' + pad + '" y="' + (y + ch / 2 + 5) + '">' + esc(r) + '</text>';
@@ -2221,12 +2390,9 @@ window.ExThemes = {
     var max = o.max || Math.max.apply(null, o.rows.map(function (r) { return r.value; }));
     var W = pad * 2 + lw + bw + 70, H = top + o.rows.length * (bh + gy) + 6;
     body += '<text class="ex-tm" x="' + (pad + lw) + '" y="18">0</text><text class="ex-tm" x="' + (pad + lw + bw) + '" y="18" text-anchor="end">' + esc(max + u) + '</text>';
-    var labClip = 'exc-barlab-' + (++ctx.n);
-    body += '<clipPath id="' + labClip + '"><rect x="' + pad + '" y="0" width="' + (lw - 10) + '" height="' + H + '"/></clipPath>';
     o.rows.forEach(function (r, i) {
       var y = top + i * (bh + gy), w = Math.max(2, bw * r.value / max), s = r.layer === 'key' ? 'ex-bar--key' : 'ex-bar--s' + (i % 5 + 1);
-      var maxChars = Math.max(8, Math.floor((lw - 16) / 7.2)), lab = r.label.length > maxChars ? r.label.slice(0, maxChars - 1) + '\u2026' : r.label;
-      body += '<text class="ex-t" clip-path="url(#' + labClip + ')" x="' + pad + '" y="' + (y + 18) + '">' + esc(lab) + '</text>';
+      body += '<text class="ex-t" x="' + pad + '" y="' + (y + 18) + '">' + esc(r.label) + '</text>';
       body += '<rect class="ex-bar ' + s + '" x="' + (pad + lw) + '" y="' + y + '" width="' + w + '" height="' + bh + '" rx="4"/>';
       body += '<text class="ex-tl" x="' + (pad + lw + w + 8) + '" y="' + (y + 17) + '">' + esc(r.value + u) + '</text>';
       hots += hot(key(r.ex || { t: r.label, l: o.layer || 'Value', d: r.label + ' is one row of ' + (o.label || 'this data') + '.', x: ['Its value is ' + r.value + u + '.'] }, 'row' + i), pad, y - 4, lw + w + 60, bh + 8, 4);
@@ -2277,6 +2443,91 @@ window.ExThemes = {
     return views(el, { label: o.label, start: o.start, views: (o.views || ['chart', 'table', 'diagram']).map(function (id) { return all[id]; }) });
   }
 
+  /* Timeline: events and spans on a real time scale. Rated good. Use it for dated changes, not a table of dates.
+     {events: [{at: "2026-05-17", title, sub, layer, ex}], spans: [{from, to, title, layer, ex}], start, end} */
+  function timeline(el, o) {
+    var W = o.width || 760, pad = 24, bw = o.boxW || 150, bh = o.boxH || 50, gy = 12, body = '', hots = '';
+    var ev = (o.events || []).map(function (e) { return { e: e, t: Date.parse(e.at) }; }).sort(function (a, b) { return a.t - b.t; });
+    var sp = (o.spans || []).map(function (s) { return { s: s, a: Date.parse(s.from), b: Date.parse(s.to || o.end || new Date().toISOString().slice(0, 10)) }; });
+    var all = [].concat(ev.map(function (x) { return x.t; }), [].concat.apply([], sp.map(function (x) { return [x.a, x.b]; })));
+    if (o.start) all.push(Date.parse(o.start)); if (o.end) all.push(Date.parse(o.end));
+    if (all.some(isNaN)) throw new Error('timeline: a date does not parse (use YYYY-MM-DD)');
+    var t0 = Math.min.apply(null, all), t1 = Math.max.apply(null, all); if (t1 === t0) t1 = t0 + 864e5;
+    var x0 = pad + bw / 2, x1 = W - pad - bw / 2, X = function (t) { return x0 + (x1 - x0) * (t - t0) / (t1 - t0); };
+    // Events alternate above and below the axis; a box moves out one level while it would cover the last box on that side.
+    var lanes = { up: [], dn: [] };
+    ev.forEach(function (x, i) {
+      var side = i % 2 ? 'dn' : 'up', cx = X(x.t), lv = 0;
+      while (lanes[side][lv] != null && lanes[side][lv] > cx - bw / 2 - 8) lv++;
+      lanes[side][lv] = cx + bw / 2; x.side = side; x.lv = lv; x.cx = cx;
+    });
+    var up = lanes.up.length, dn = lanes.dn.length, axis = 30 + up * (bh + gy) + 14, spanTop = axis + 34 + dn * (bh + gy);
+    var H = spanTop + sp.length * 34 + 16;
+    // Ticks: weeks for a range up to 10 weeks, months up to 18 months, else years.
+    var d = new Date(t0), span = t1 - t0, mode = span <= 70 * 864e5 ? 'week' : span <= 18 * 2.63e9 ? 'month' : 'year';
+    var MON = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'], shown = 0;
+    function next(t) {
+      return mode === 'week' ? new Date(t.getTime() + 7 * 864e5) : mode === 'month' ? new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 1)) : new Date(Date.UTC(t.getUTCFullYear() + 1, 0, 1));
+    }
+    var tick = mode === 'week' ? new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())) : next(new Date(Date.UTC(d.getUTCFullYear(), mode === 'month' ? d.getUTCMonth() : 0, 1)));
+    body += '<path class="ex-line" d="M' + (x0 - 12) + ' ' + axis + ' H' + (x1 + 12) + '"/>';
+    while (tick.getTime() <= t1 && shown < 40) {
+      var tx = X(tick.getTime()), lab = mode === 'week' ? tick.getUTCDate() + ' ' + MON[tick.getUTCMonth()] : mode === 'month' ? MON[tick.getUTCMonth()] + (tick.getUTCMonth() === 0 ? ' ' + tick.getUTCFullYear() : '') : String(tick.getUTCFullYear());
+      body += '<path class="ex-line" d="M' + tx + ' ' + (axis - 4) + ' V' + (axis + 4) + '"/><text class="ex-tm" x="' + tx + '" y="' + (axis + 18) + '" text-anchor="middle">' + lab + '</text>';
+      tick = next(tick); shown++;
+    }
+    ev.forEach(function (x) {
+      var e = x.e, by = x.side === 'up' ? axis - 14 - (x.lv + 1) * (bh + gy) + gy : axis + 28 + x.lv * (bh + gy);
+      var bx = Math.max(pad, Math.min(W - pad - bw, x.cx - bw / 2)), sy = x.side === 'up' ? by + bh : by;
+      body += '<path class="' + mod('ex-line', e.layer === 'key' ? 'key' : e.layer === 'off' ? 'off' : '') + '" d="M' + x.cx + ' ' + axis + ' V' + sy + '"/>';
+      body += '<circle class="' + (e.layer === 'key' ? 'ex-head-fill ex-head-fill--key' : 'ex-head-fill') + '" cx="' + x.cx + '" cy="' + axis + '" r="5"/>';
+      body += '<rect class="' + mod('ex-box', e.layer) + '" x="' + bx + '" y="' + by + '" width="' + bw + '" height="' + bh + '" rx="10"/>' + boxText(bx - 4, by, bw, bh, e.title, e.sub || e.at);
+      hots += hot(key(e.ex || { t: e.title, l: e.at, d: e.title + ' happened on ' + e.at + '.', x: [] }, 'event'), bx, by, bw, bh);
+    });
+    sp.forEach(function (x, i) {
+      var s = x.s, y = spanTop + i * 34, a = X(x.a), b = Math.max(X(x.b), a + 6);
+      body += '<rect class="' + mod('ex-box', s.layer || 'alt') + '" x="' + a + '" y="' + y + '" width="' + (b - a) + '" height="24" rx="6"/>';
+      var inside = (b - a) > s.title.length * 7 + 16;
+      body += '<text class="ex-ts" x="' + (inside ? a + 8 : b + 8) + '" y="' + (y + 16) + '">' + esc(s.title) + '</text>';
+      hots += hot(key(s.ex || { t: s.title, l: 'SPAN', d: s.title + ' lasted from ' + s.from + ' to ' + (s.to || 'now') + '.', x: [] }, 'span'), a, y, Math.max(b - a, 40), 24, 6);
+    });
+    return svg(el, W, H, o.label, body, hots, o.minWidth || 760);
+  }
+
+  /* Tree: parent and child parts, left to right. Rated good. Use it for causes, ownership or a breakdown.
+     {root: {title, sub, layer, ex, edge, children: [..]}, boxW, boxH, cols: ["CAUSE", ..]} */
+  function tree(el, o) {
+    var hasEdge = JSON.stringify(o.root).indexOf('"edge"') > -1;
+    var bw = o.boxW || 200, bh = o.boxH || 54, gx = o.gapX || (hasEdge ? 120 : 64), gy = o.gapY || 14, pad = 20, top = o.cols ? 40 : 16, body = '', hots = '', leaf = 0, depthMax = 0;
+    function place(n, dep) {
+      depthMax = Math.max(depthMax, dep); n.x = pad + dep * (bw + gx);
+      if (n.children && n.children.length) { n.children.forEach(function (c) { place(c, dep + 1); }); n.y = (n.children[0].y + n.children[n.children.length - 1].y) / 2; }
+      else n.y = top + (leaf++) * (bh + gy);
+    }
+    place(o.root, 0);
+    var W = pad * 2 + (depthMax + 1) * bw + depthMax * gx, H = top + leaf * (bh + gy) - gy + 20;
+    (o.cols || []).forEach(function (c, i) { body += '<text class="ex-tm" x="' + (pad + i * (bw + gx)) + '" y="24">' + esc(c) + '</text>'; });
+    (function draw(n) {
+      (n.children || []).forEach(function (c) {
+        var x1 = n.x + bw, y1 = n.y + bh / 2, x2 = c.x, y2 = c.y + bh / 2, mx = x1 + (hasEdge ? 24 : gx / 2);
+        body += '<path class="' + mod('ex-line', c.layer === 'key' ? 'key' : c.layer === 'off' ? 'off' : '') + '" d="M' + x1 + ' ' + y1 + ' H' + mx + ' V' + y2 + ' H' + x2 + '"/>';
+        if (c.edge) body += '<text class="ex-tl" x="' + (mx + 6) + '" y="' + (y2 - 6) + '">' + esc(c.edge) + '</text>';
+        draw(c);
+      });
+      body += '<rect class="' + mod('ex-box', n.layer) + '" x="' + n.x + '" y="' + n.y + '" width="' + bw + '" height="' + bh + '" rx="10"/>' + boxText(n.x, n.y, bw, bh, n.title, n.sub);
+      hots += hot(key(n.ex, 'node'), n.x, n.y, bw, bh);
+    })(o.root);
+    return svg(el, W, H, o.label, body, hots, o.minWidth || 760);
+  }
+
+  /* Tabs: one figure per item (a customer, an option, a before and after). The reader switches; the page does not stack them.
+     {label, tabs: [{id, label, draw: function (el) {..}}], start} */
+  function tabs(el, o) {
+    var r = views(el, { label: o.label, start: o.start, views: o.tabs });
+    el.classList.add('ex-tabs');
+    return r;
+  }
+
   /* ---- Keep each chart with its data, so a theme change can draw it again with the same keys. ---- */
   var count = 0;
   function run(el, kind, o) {
@@ -2292,7 +2543,7 @@ window.ExThemes = {
     drawn.forEach(function (d) { if (d.el.isConnected) run(d.el, d.kind, d.o); });
     document.dispatchEvent(new CustomEvent('ex:drawn', { detail: { el: null } }));
   }
-  var api = { connection: connection, container: container, capacity: capacity, heatmap: heatmap, sankey: sankey, bars: bars, table: table, views: views, data: data };
+  var api = { connection: connection, container: container, capacity: capacity, heatmap: heatmap, sankey: sankey, bars: bars, timeline: timeline, tree: tree, tabs: tabs, table: table, views: views, data: data };
   var pub = { redraw: redraw, rgba: rgba, contrast: contrast };
   Object.keys(api).forEach(function (kind) {
     pub[kind] = function (el, o) {
@@ -2302,6 +2553,350 @@ window.ExThemes = {
     };
   });
   window.ExCharts = pub;
+})();
+</script>
+<script data-ex-kit="draw.js">
+/* ExDraw: parts for hand-drawn figures (references/creative.md). Load after kit/charts.js and before kit/explainer.js.
+   Every helper returns vector-graphic markup as a string; ExDraw.svg puts the string into an element.
+   Tokens only: every colour comes from an .ex- class in kit/explainer.css.
+   Tones: '' (plain), 'key' (the one red thing), 'alt' (second family), 'off' (dashed: planned or unknown).
+   Clickable groups carry data-ex and the class ex-hit, so the runtime opens their pop-up. */
+(function () {
+  'use strict';
+  var REDUCE = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  function n(v) { return Math.round(v * 10) / 10; }
+
+  /* Line icons on a 24 by 24 grid. Add a page icon with ExDraw.icons.name = '<path d="…"/>'. */
+  var IC = {
+    key: '<circle cx="7" cy="12" r="4"/><path d="M11 12h10M17 12v4M20 12v3"/>',
+    hardkey: '<rect x="7" y="2" width="10" height="15" rx="2.5"/><circle cx="12" cy="8" r="2.2"/><path d="M9.5 17v5h5v-5"/>',
+    person: '<circle cx="12" cy="7" r="3.5"/><path d="M5 21c0-4 3-7 7-7s7 3 7 7"/>',
+    people: '<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.5 2.5-6 6-6s6 2.5 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14c3 0 5 2 5 5"/>',
+    agent: '<rect x="5" y="8" width="14" height="11" rx="3"/><circle cx="9.5" cy="13.5" r="1.2"/><circle cx="14.5" cy="13.5" r="1.2"/><path d="M12 8V5"/><circle cx="12" cy="4" r="1"/>',
+    server: '<rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="13" width="16" height="7" rx="2"/><path d="M8 7.5h.01M8 16.5h.01"/>',
+    database: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+    lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+    unlock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>',
+    vault: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="12" cy="12" r="5"/><path d="M12 7v2M12 15v2M7 12h2M15 12h2"/>',
+    shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
+    file: '<path d="M6 3h9l4 4v14H6zM15 3v4h4M9 12h6M9 16h6"/>',
+    cloud: '<path d="M7 18h10a4 4 0 0 0 0-8 6 6 0 0 0-11.5 1.5A3.5 3.5 0 0 0 7 18z"/>',
+    phone: '<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>',
+    laptop: '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/>',
+    terminal: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    door: '<rect x="6" y="3" width="12" height="18" rx="1"/><path d="M15 12h.01"/>',
+    bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
+    eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    no: '<circle cx="12" cy="12" r="9"/><path d="M6 18 18 6"/>',
+    check: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/>',
+    warn: '<path d="M12 3 22 20H2z"/><path d="M12 10v4M12 17h.01"/>',
+    globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/>',
+    coin: '<circle cx="12" cy="12" r="9"/><path d="M15 9c-.5-1-1.6-1.5-3-1.5-1.8 0-3 .9-3 2.2 0 3 6 1.6 6 4.6 0 1.3-1.2 2.2-3 2.2-1.4 0-2.6-.6-3-1.6M12 6v1.5M12 16.5V18"/>',
+    gauge: '<path d="M3 16a9 9 0 0 1 18 0"/><path d="M12 16l4-5"/><circle cx="12" cy="16" r="1.2"/>',
+    spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>',
+    gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/>',
+    mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+    chat: '<path d="M4 5h16v11H9l-5 4z"/>',
+    box: '<path d="M3 7l9-4 9 4v10l-9 4-9-4z"/><path d="M3 7l9 4 9-4M12 11v10"/>',
+    branch: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 4-6 3-12 7"/>'
+  };
+
+  function t(x, y, txt, cls, anchor) {
+    return '<text class="' + (cls || 'ex-t') + '" x="' + n(x) + '" y="' + n(y) + '"' + (anchor ? ' text-anchor="' + anchor + '"' : '') + '>' + esc(txt) + '</text>';
+  }
+  function icon(name, x, y, size, tone) {
+    var s = (size || 24) / 24;
+    if (!IC[name]) throw new Error('ExDraw: no icon "' + name + '"');
+    return '<g class="ex-ic' + (tone ? ' ex-ic--' + tone : '') + '" transform="translate(' + n(x) + ' ' + n(y) + ') scale(' + n(s * 100) / 100 + ')">' + IC[name] + '</g>';
+  }
+  /* A clickable group: the runtime opens EX[ex] on a click. */
+  function hit(ex, inner) { return ex ? '<g class="ex-hit" data-ex="' + esc(ex) + '">' + inner + '</g>' : '<g>' + inner + '</g>'; }
+  /* An icon on a disc, with a title and a sub line under it. */
+  function badge(x, y, o) {
+    var r = o.r || 34, tone = o.tone || '';
+    return hit(o.ex, '<circle class="ex-disc' + (tone ? ' ex-disc--' + tone : '') + '" cx="' + n(x) + '" cy="' + n(y) + '" r="' + r + '"/>' +
+      icon(o.icon, x - r * 0.53, y - r * 0.53, r * 1.06, tone === 'off' ? '' : tone) +
+      (o.title ? t(x, y + r + 22, o.title, 'ex-t', 'middle') : '') + (o.sub ? t(x, y + r + 40, o.sub, 'ex-ts', 'middle') : ''));
+  }
+  /* A real product or company logo on a light plate, so dark logos read in dark mode too. src: a data URI or a file. */
+  function logo(x, y, o) {
+    var r = o.r || 34, s = r * 1.3, tone = o.tone || '';
+    return hit(o.ex, '<circle class="ex-plate' + (tone ? ' ex-plate--' + tone : '') + '" cx="' + n(x) + '" cy="' + n(y) + '" r="' + r + '"/>' +
+      '<image href="' + esc(o.src) + '" x="' + n(x - s / 2) + '" y="' + n(y - s / 2) + '" width="' + n(s) + '" height="' + n(s) + '" preserveAspectRatio="xMidYMid meet"/>' +
+      (o.title ? t(x, y + r + 22, o.title, 'ex-t', 'middle') : '') + (o.sub ? t(x, y + r + 40, o.sub, 'ex-ts', 'middle') : ''));
+  }
+  /* A path with an arrow head. Give it an id when dots will run along it. */
+  function arrow(d, o) {
+    o = o || {};
+    var tone = o.tone || '', cls = 'ex-line' + (tone === 'key' ? ' ex-line--key' : '') + (tone === 'off' || o.dashed ? ' ex-line--off' : '');
+    return '<path' + (o.id ? ' id="' + esc(o.id) + '"' : '') + ' class="' + cls + '" d="' + d + '"' + (o.head === false ? '' : ' marker-end="url(#' + (tone === 'key' ? 'exk' : 'exh') + '-{M})"') + '/>';
+  }
+  /* Dots that run along a path: flow, traffic or an attack in motion. None when the reader asks for reduced motion. */
+  function dots(pathId, count, dur, tone) {
+    if (REDUCE) return '';
+    var o = '', c = count || 3, d = dur || 3;
+    for (var i = 0; i < c; i++) o += '<circle class="ex-dot' + (tone ? ' ex-dot--' + tone : '') + '" r="4"><animateMotion dur="' + d + 's" begin="' + (i * d / c).toFixed(2) + 's" repeatCount="indefinite"><mpath href="#' + esc(pathId) + '"/></animateMotion></circle>';
+    return o;
+  }
+  /* A rubber stamp: HYPOTHETICAL, ANALOGY, PROPOSAL, NOT APPROVED, SYNTHETIC. */
+  function stamp(x, y, txt) {
+    return '<g class="ex-stamp" transform="rotate(-4 ' + n(x) + ' ' + n(y) + ')"><rect x="' + n(x - 6) + '" y="' + n(y - 16) + '" width="' + n(String(txt).length * 9.8 + 14) + '" height="24" rx="3"/>' + t(x, y, txt, 'ex-stamp-t') + '</g>';
+  }
+  /* A thin leader line from a part to its label. */
+  function lead(x1, y1, x2, y2) { return '<path class="ex-lead" d="M' + n(x1) + ' ' + n(y1) + 'L' + n(x2) + ' ' + n(y2) + '"/>'; }
+  /* Blast radius: rings spread out from the point of impact. ring: {r, ex, title, sub, hit}. hit = reached (solid red); else dashed. */
+  function rings(cx, cy, list, core) {
+    var b = '', sorted = list.slice().sort(function (a, z) { return z.r - a.r; });
+    sorted.forEach(function (g, i) {
+      var a = -0.8 + i * 0.32, lx = cx + g.r * Math.cos(a), ly = cy + g.r * Math.sin(a), tx = cx + sorted[0].r + 40;
+      var ty = cy - sorted[0].r + 20 + i * 54;
+      b += hit(g.ex, '<circle class="ex-ring' + (g.hit ? ' ex-ring--hit' : ' ex-ring--safe') + '" cx="' + n(cx) + '" cy="' + n(cy) + '" r="' + g.r + '"/>' +
+        lead(lx, ly, tx - 8, ty - 4) + t(tx, ty, g.title, 'ex-t') + (g.sub ? t(tx, ty + 18, g.sub, g.hit ? 'ex-ta' : 'ex-ts') : ''));
+    });
+    if (core) b += hit(core.ex, '<circle class="ex-core" cx="' + n(cx) + '" cy="' + n(cy) + '" r="' + (core.r || 40) + '"/>' + (core.icon ? icon(core.icon, cx - 14, cy - 24, 28, 'key') : '') + t(cx, cy + 18, core.title || '', 'ex-ta', 'middle'));
+    return b;
+  }
+  /* Put the markup into el as one vector graphic. minW: the width below which the figure scrolls sideways inside its card. */
+  function svg(el, w, h, body, label, minW) {
+    el.classList.add('ex-figure');
+    var id = el.id || ('exd' + Math.random().toString(36).slice(2, 8));
+    el.innerHTML = '<svg viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="' + esc(label) + '" style="display:block;width:100%;min-width:' + (minW || 0) + 'px;height:auto">' +
+      '<defs><marker id="exh-' + id + '" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ex-head-fill" d="M0 0L10 5L0 10z"/></marker>' +
+      '<marker id="exk-' + id + '" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ex-head-fill--key" d="M0 0L10 5L0 10z"/></marker></defs>' +
+      body.replace(/\{M\}/g, id) + '</svg>';
+    if (minW) el.style.overflowX = 'auto';
+    document.dispatchEvent(new CustomEvent('ex:drawn'));
+    return el;
+  }
+
+  window.ExDraw = { icons: IC, t: t, icon: icon, hit: hit, badge: badge, logo: logo, arrow: arrow, dots: dots, stamp: stamp, lead: lead, rings: rings, svg: svg, esc: esc };
+})();
+</script>
+<script data-ex-kit="canvas.js">
+/* ExCanvas: a full-window canvas for any explainer figure.
+   Every figure that holds a vector graphic gets an Expand button. The button opens the same
+   figure on a canvas that fills the window, with a hand tool (drag to move), a select tool
+   (click parts, shift-click or drag a box to select many), zoom buttons, the mouse wheel and
+   pinch. Parts keep their pop-ups. Esc closes. Tokens only; no literal colours.
+   Load it after charts.js and draw.js and before explainer.js. It needs nothing else. */
+(function () {
+  'use strict';
+  var CSS = [
+    '.ex-canvas-host { position: relative; }',
+    '.ex-expand { position: absolute; top: 8px; right: 8px; z-index: 3; display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border: 1px solid var(--border-strong); border-radius: var(--radius-full); background: var(--card); color: var(--muted); font: 500 11px var(--font-mono); letter-spacing: .06em; text-transform: uppercase; cursor: pointer; opacity: .85; }',
+    '.ex-expand:hover, .ex-expand:focus-visible { color: var(--text-strong); border-color: var(--text-strong); opacity: 1; }',
+    '.ex-expand:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }',
+    '.ex-expand svg { width: 14px; height: 14px; }',
+    '.ex-canvas { position: fixed; inset: 0; z-index: 18; display: grid; grid-template-rows: auto 1fr; background: var(--bg-accent); color: var(--text); font-family: var(--font-body); }',
+    '.ex-canvas-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px max(16px, env(safe-area-inset-right, 0px)) 10px max(16px, env(safe-area-inset-left, 0px)); border-bottom: 1px solid var(--border); background: var(--card); }',
+    '.ex-canvas-bar h3 { margin: 0 auto 0 0; font: 600 14px var(--font-body); color: var(--text-strong); }',
+    '.ex-canvas-bar .ex-seg button { padding: 4px 10px; gap: 6px; }',
+    '.ex-canvas-bar .ex-seg button svg { width: 14px; height: 14px; }',
+    '.ex-canvas-pct { min-width: 52px; text-align: center; }',
+    '.ex-canvas-x { all: unset; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border: 1px solid var(--border-strong); border-radius: var(--radius-full); color: var(--text-strong); font: 500 16px var(--font-mono); }',
+    '.ex-canvas-x:hover { border-color: var(--text-strong); }',
+    '.ex-canvas-x:focus-visible, .ex-canvas-side button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }',
+    '.ex-canvas-stage { position: relative; overflow: hidden; touch-action: none; cursor: grab; }',
+    '.ex-canvas-stage.ex-canvas-drag { cursor: grabbing; }',
+    '.ex-canvas-stage.ex-canvas-selmode { cursor: crosshair; }',
+    '.ex-canvas-view { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }',
+    '.ex-canvas-view.ex-figure { border: 0; border-radius: 0; background: none; overflow: visible; }',
+    '.ex-canvas-view svg { min-width: 0; width: auto; height: auto; }',
+    '.ex-canvas-marks { position: absolute; inset: 0; pointer-events: none; }',
+    '.ex-canvas-mark { position: absolute; border: 2px solid var(--accent); border-radius: var(--radius-sm); box-shadow: 0 0 0 3px var(--card); }',
+    '.ex-canvas-box { position: absolute; border: 1px dashed var(--accent); background: var(--accent-subtle); opacity: .5; pointer-events: none; }',
+    '.ex-canvas-side { position: absolute; right: 12px; bottom: 12px; z-index: 2; width: min(300px, calc(100vw - 24px)); max-height: 45%; overflow: auto; display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--card); box-shadow: var(--shadow-lg); }',
+    '.ex-canvas-side[hidden] { display: none; }',
+    '.ex-canvas-side header { display: flex; align-items: center; gap: 8px; font: 500 11px var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }',
+    '.ex-canvas-side header button { all: unset; cursor: pointer; margin-left: auto; color: var(--text-strong); font: 500 11px var(--font-mono); text-decoration: underline; }',
+    '.ex-canvas-side .ex-cellbtn { display: block; width: 100%; text-align: left; font: 500 13px var(--font-body); color: var(--text-strong); padding: 3px 0; }',
+    '.ex-canvas-hint { position: absolute; left: 12px; bottom: 12px; z-index: 2; padding: 6px 10px; border-radius: var(--radius-sm); background: var(--card); border: 1px solid var(--border); color: var(--muted); font: 400 11px var(--font-mono); }',
+    'body.ex-canvas-open { overflow: hidden; }',
+    'body.ex-canvas-open .ex-theme, body.ex-canvas-open .ex-rail { visibility: hidden; }',
+    '@media (max-width: 640px) { .ex-canvas-hint { display: none; } .ex-canvas-bar h3 { flex-basis: 100%; } }'
+  ].join('\n');
+
+  var ICON = {
+    expand: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9"/></svg>',
+    hand: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8V3.2a1 1 0 0 1 2 0V7m0-4.5a1 1 0 0 1 2 0V7m0-3.5a1 1 0 0 1 2 0V8m0-2a1 1 0 0 1 2 0v4.2c0 2.4-1.8 4.3-4.2 4.3H8.3c-1.2 0-2.3-.5-3.1-1.4L2.8 10.6a1 1 0 0 1 1.5-1.3L5 10"/></svg>',
+    select: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.5 13 7.2l-4.3 1.3L7.2 13z"/></svg>'
+  };
+
+  var style = document.createElement('style');
+  style.setAttribute('data-ex-canvas', '');
+  style.textContent = CSS;
+  document.head.appendChild(style);
+
+  function hostOf(svg) {
+    var el = svg.parentNode;
+    while (el && el !== document.body) {
+      if (el.classList && (el.classList.contains('ex-figure') || el.hasAttribute('data-canvas'))) return el;
+      el = el.parentNode;
+    }
+    return null;
+  }
+
+  function attach(root) {
+    (root || document).querySelectorAll('svg[viewBox]').forEach(function (svg) {
+      if (svg.closest('.ex-canvas, .ex-expand, .ex-seg, .ex-pop, button')) return;
+      var host = hostOf(svg);
+      if (!host || host.getAttribute('data-canvas') === 'off' || host.querySelector(':scope > .ex-expand')) return;
+      var vb = (svg.getAttribute('viewBox') || '').split(/[\s,]+/).map(Number);
+      if (vb.length < 4 || vb[2] < 320 || vb[3] < 120) return;
+      host.classList.add('ex-canvas-host');
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'ex-expand';
+      b.setAttribute('aria-label', 'Open this figure on a full-window canvas');
+      b.innerHTML = ICON.expand + '<span>Expand</span>';
+      b.addEventListener('click', function (e) { e.stopPropagation(); open(host); });
+      host.appendChild(b);
+    });
+  }
+
+  var cur = null;
+
+  function titleFor(host) {
+    var sec = host.closest('section'), h = sec && sec.querySelector('h2, h3');
+    return h ? h.textContent.replace(/^\s*\d+\s*/, '').trim() : (document.title || 'Figure');
+  }
+
+  function open(host) {
+    if (cur) close();
+    var svg = host.querySelector('svg[viewBox]'), vb = svg.getAttribute('viewBox').split(/[\s,]+/).map(Number);
+    var W = vb[2], H = vb[3], tool = 'hand', k = 1, x = 0, y = 0, sel = [];
+    var c = document.createElement('div');
+    c.className = 'ex-canvas'; c.setAttribute('role', 'dialog'); c.setAttribute('aria-modal', 'true'); c.setAttribute('aria-label', titleFor(host) + ' on a full-window canvas');
+    c.innerHTML = '<div class="ex-canvas-bar"><h3></h3>' +
+      '<div class="ex-seg" role="group" aria-label="Tool"><button type="button" data-tool="hand" aria-pressed="true">' + ICON.hand + 'Hand</button><button type="button" data-tool="select" aria-pressed="false">' + ICON.select + 'Select</button></div>' +
+      '<div class="ex-seg" role="group" aria-label="Zoom"><button type="button" data-zoom="out" aria-label="Zoom out">−</button><button type="button" class="ex-canvas-pct" data-zoom="fit" aria-label="Fit the figure">100%</button><button type="button" data-zoom="in" aria-label="Zoom in">+</button></div>' +
+      '<button type="button" class="ex-canvas-x" aria-label="Close the canvas">×</button></div>' +
+      '<div class="ex-canvas-stage"><div class="ex-canvas-view ex-figure"></div><div class="ex-canvas-marks"></div>' +
+      '<aside class="ex-canvas-side" hidden><header><span class="ex-canvas-n"></span><button type="button" data-act="clear">Clear</button></header><div class="ex-canvas-list"></div></aside>' +
+      '<div class="ex-canvas-hint">Wheel or pinch zooms · drag moves · Esc closes</div></div>';
+    c.querySelector('h3').textContent = titleFor(host);
+    var stage = c.querySelector('.ex-canvas-stage'), view = c.querySelector('.ex-canvas-view'), marks = c.querySelector('.ex-canvas-marks');
+    var side = c.querySelector('.ex-canvas-side'), list = c.querySelector('.ex-canvas-list'), pct = c.querySelector('.ex-canvas-pct');
+    // Clone the figure without its Expand button. The clone keeps every data-ex part, so pop-ups work.
+    var clone = svg.cloneNode(true);
+    clone.removeAttribute('width'); clone.removeAttribute('height');
+    clone.style.width = W + 'px'; clone.style.height = H + 'px';
+    clone.querySelectorAll('[id]').forEach(function (el) { el.id = 'exc-' + el.id; });
+    // Keep url(#id) references (markers, gradients, motion paths) pointing at the renamed ids.
+    clone.querySelectorAll('*').forEach(function (el) {
+      ['marker-end', 'marker-start', 'fill', 'stroke', 'mask', 'clip-path', 'filter', 'href'].forEach(function (a) {
+        var v = el.getAttribute(a); if (v && v.indexOf('#') >= 0) el.setAttribute(a, v.replace(/#([A-Za-z0-9_:.-]+)/g, '#exc-$1'));
+      });
+      var mp = el.tagName === 'mpath' && el.getAttribute('href'); if (mp) el.setAttribute('href', mp);
+    });
+    view.appendChild(clone);
+    document.body.appendChild(c); document.body.classList.add('ex-canvas-open');
+    cur = { el: c, host: host, back: document.activeElement };
+
+    function apply() { view.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + k + ')'; pct.textContent = Math.round(k * 100) + '%'; drawMarks(); }
+    function fit() { var r = stage.getBoundingClientRect(); k = Math.min(r.width / W, r.height / H) * 0.94; x = (r.width - W * k) / 2; y = (r.height - H * k) / 2; apply(); }
+    function zoomAt(f, cx, cy) { var r = stage.getBoundingClientRect(); if (cx == null) { cx = r.left + r.width / 2; cy = r.top + r.height / 2; } var px = cx - r.left, py = cy - r.top, nk = Math.min(12, Math.max(0.1, k * f)); f = nk / k; x = px - (px - x) * f; y = py - (py - y) * f; k = nk; apply(); }
+    function drawMarks() {
+      var r = stage.getBoundingClientRect();
+      marks.innerHTML = sel.map(function (el) { var b = el.getBoundingClientRect(); return '<div class="ex-canvas-mark" style="left:' + (b.left - r.left - 3) + 'px;top:' + (b.top - r.top - 3) + 'px;width:' + (b.width + 2) + 'px;height:' + (b.height + 2) + 'px"></div>'; }).join('');
+      side.hidden = !sel.length; stage.classList.toggle('ex-canvas-selmode', tool === 'select');
+      c.querySelector('.ex-canvas-n').textContent = sel.length + ' selected';
+      var EX = window.EX || {};
+      list.textContent = '';
+      sel.forEach(function (el) { var key = el.getAttribute('data-ex'), d = EX[key], b = document.createElement('button'); b.type = 'button'; b.className = 'ex-cellbtn'; b.setAttribute('data-ex', key); b.textContent = d ? d.t : key; list.appendChild(b); });
+    }
+    function toggle(el, add) { var i = sel.indexOf(el); if (!add) sel = i >= 0 && sel.length === 1 ? [] : [el]; else if (i >= 0) sel.splice(i, 1); else sel.push(el); drawMarks(); }
+    function setTool(t) { tool = t; c.querySelectorAll('[data-tool]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.tool === t)); }); drawMarks(); }
+
+    c.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-tool], [data-zoom], .ex-canvas-x, [data-act]'); if (!b) return;
+      e.stopPropagation();
+      if (b.dataset.tool) setTool(b.dataset.tool);
+      else if (b.dataset.zoom === 'fit') fit(); else if (b.dataset.zoom) zoomAt(b.dataset.zoom === 'in' ? 1.4 : 1 / 1.4);
+      else if (b.dataset.act === 'clear') { sel = []; drawMarks(); }
+      else close();
+    });
+    stage.addEventListener('wheel', function (e) { e.preventDefault(); zoomAt(Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015)), e.clientX, e.clientY); }, { passive: false });
+
+    var pts = {}, pinch = null, last = null, start = null, moved = false, box = null, dragSel = false;
+    stage.addEventListener('pointerdown', function (e) {
+      if (e.target.closest('.ex-canvas-side') || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      pts[e.pointerId] = [e.clientX, e.clientY]; start = last = [e.clientX, e.clientY]; moved = false;
+      var ids = Object.keys(pts); if (ids.length === 2) { var a = pts[ids[0]], b = pts[ids[1]]; pinch = Math.hypot(a[0] - b[0], a[1] - b[1]); }
+      dragSel = tool === 'select' && !e.target.closest('[data-ex]');
+    });
+    stage.addEventListener('pointermove', function (e) {
+      if (!pts[e.pointerId]) return; pts[e.pointerId] = [e.clientX, e.clientY];
+      var ids = Object.keys(pts);
+      if (ids.length >= 2 && pinch) { var a = pts[ids[0]], b = pts[ids[1]], d = Math.hypot(a[0] - b[0], a[1] - b[1]); zoomAt(d / pinch, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2); pinch = d; moved = true; return; }
+      if (!moved && Math.hypot(e.clientX - start[0], e.clientY - start[1]) < 5) return;
+      // Capture only once a drag starts: capture on pointerdown would retarget the click to the stage, and a part would never select or open.
+      if (!moved) { moved = true; try { stage.setPointerCapture(e.pointerId); } catch (x) {} }
+      if (dragSel) {
+        var r = stage.getBoundingClientRect();
+        if (!box) { box = document.createElement('div'); box.className = 'ex-canvas-box'; marks.appendChild(box); }
+        var l = Math.min(start[0], e.clientX) - r.left, t = Math.min(start[1], e.clientY) - r.top;
+        box.style.left = l + 'px'; box.style.top = t + 'px'; box.style.width = Math.abs(e.clientX - start[0]) + 'px'; box.style.height = Math.abs(e.clientY - start[1]) + 'px';
+        return;
+      }
+      stage.classList.add('ex-canvas-drag');
+      x += e.clientX - last[0]; y += e.clientY - last[1]; last = [e.clientX, e.clientY]; apply();
+    });
+    function up(e) {
+      delete pts[e.pointerId]; if (Object.keys(pts).length < 2) pinch = null; stage.classList.remove('ex-canvas-drag');
+      if (box) {
+        var b = box.getBoundingClientRect(); box.remove(); box = null;
+        var hits = [].filter.call(view.querySelectorAll('[data-ex]'), function (el) { var q = el.getBoundingClientRect(); return q.width && q.left < b.right && q.right > b.left && q.top < b.bottom && q.bottom > b.top; });
+        if (!e.shiftKey) sel = []; hits.forEach(function (el) { if (sel.indexOf(el) < 0) sel.push(el); }); drawMarks();
+      }
+      var r = Object.keys(pts)[0]; if (r) last = pts[r];
+    }
+    stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
+    cur.stage = stage; cur.tool = function () { return tool; }; cur.moved = function () { var m = moved; moved = false; return m; };
+    cur.toggle = toggle; cur.clear = function () { sel = []; drawMarks(); };
+    c.addEventListener('keydown', function (e) {
+      var pop = document.querySelector('.ex-pop');
+      if (e.key === 'Escape') { if (pop && !pop.hidden) return; e.stopPropagation(); close(); return; }
+      if (e.target.closest('input, textarea')) return;
+      var st = 60;
+      if (e.key === '+' || e.key === '=') zoomAt(1.25); else if (e.key === '-' || e.key === '_') zoomAt(0.8); else if (e.key === '0') fit();
+      else if (e.key === 'h' || e.key === 'H') setTool('hand'); else if (e.key === 'v' || e.key === 'V' || e.key === 's' || e.key === 'S') setTool('select');
+      else if (e.key === 'ArrowLeft') { x += st; apply(); } else if (e.key === 'ArrowRight') { x -= st; apply(); }
+      else if (e.key === 'ArrowUp') { y += st; apply(); } else if (e.key === 'ArrowDown') { y -= st; apply(); } else return;
+      e.preventDefault();
+    });
+    addEventListener('resize', onResize);
+    function onResize() { drawMarks(); }
+    cur.off = function () { removeEventListener('resize', onResize); };
+    stage.tabIndex = 0; stage.setAttribute('aria-label', 'Canvas. Plus and minus zoom, zero fits, arrow keys move, H hand tool, V select tool.');
+    document.dispatchEvent(new CustomEvent('ex:drawn'));
+    fit();
+    c.querySelector('.ex-canvas-x').focus();
+  }
+
+  function close() {
+    if (!cur) return;
+    var pop = document.querySelector('.ex-pop'); if (pop && !pop.hidden && pop.contains(document.activeElement)) pop.hidden = true;
+    cur.off(); cur.el.remove(); document.body.classList.remove('ex-canvas-open');
+    var back = cur.back; cur = null;
+    if (back && back.isConnected) back.focus();
+  }
+
+  // In select mode a click on a part selects it instead of opening its pop-up, and a click that ends a drag does
+  // nothing. This listener is registered at load, before the runtime's, so it runs first in the capture phase.
+  document.addEventListener('click', function (e) {
+    if (!cur || !cur.stage || !cur.stage.contains(e.target) || e.target.closest('.ex-canvas-side')) return;
+    if (cur.moved()) { e.stopImmediatePropagation(); e.preventDefault(); return; }
+    if (cur.tool() !== 'select') return;
+    e.stopImmediatePropagation(); e.preventDefault();
+    var p = e.target.closest('[data-ex]');
+    if (p) cur.toggle(p, e.shiftKey || e.ctrlKey || e.metaKey); else if (!e.shiftKey) cur.clear();
+  }, true);
+
+  window.ExCanvas = { attach: attach, open: open, close: close };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { attach(); }); else attach();
+  document.addEventListener('ex:drawn', function () { attach(); });
 })();
 </script>
 <script>
@@ -2380,7 +2975,7 @@ window.ExThemes = {
 
   /* ---------- systems, statuses, categories ---------- */
   var SYSD = {
-    gw: ['The Forge gateway is the shared edge machine that routes model calls and holds the customer control lane.', ['It is a 4 gigabyte Linode in Sydney named prod-forge-gateway.', 'It runs LiteLLM, Caddy, the console and a customer metrics Prometheus; its database is on Supabase.', 'It holds wg-customers today, the WireGuard support link, with three peers including Haven.', 'The target removes that WireGuard link. Tailscale is the only mesh in the target. Any box that must keep WireGuard needs a named, tested reason, and that reason is under investigation in the Platform Upgrade Project.', srcs(['vps', 'rig', 'q25', 'pr128'])]],
+    gw: ['The Forge gateway is the shared edge machine that routes model calls and holds the customer control lane.', ['It is a 4 gigabyte Linode in Sydney named prod-forge-gateway.', 'It ran LiteLLM and the console until 25 October 2026; both are gone (Supabase deleted, LiteLLM retired). Today it runs Caddy, the deploy runner and a customer metrics Prometheus. A fresh forge server is built from code before customer data moves (platform issue 150).', 'It holds wg-customers today, the WireGuard support link, with three peers including Haven.', 'The target removes that WireGuard link. Tailscale is the only mesh in the target. Any box that must keep WireGuard needs a named, tested reason, and that reason is under investigation in the Platform Upgrade Project.', srcs(['vps', 'rig', 'q25', 'pr128'])]],
     ha: ['Haven and the customer gateways are the machines that run stock OpenClaw agents.', ['Haven is the 8 gigabyte Arc Forge agent machine, prod-arc-haven.', 'Each small business customer gets one Linode; OpenClaw runs there as a system service, with Docker only for its sandbox.', 'Customers reach their agent through Telegram and Cloudflare gates.', 'Enterprise customers move to Kubernetes on Azure later.', srcs(['vps', 'plt', 'rig'])]],
     mo: ['Monitoring is the machine and services that watch health and raise alerts.', ['prod-monitoring is a 2 gigabyte Linode with Prometheus, Grafana, Alertmanager and probes.', 'It also runs the RustDesk relay as a recovery path.', 'Metrics already flow to Grafana Cloud. If logs are not arriving, security detection and incident evidence have a hole.', 'Wazuh is planned as the threat detector on its own Linode.', 'Ark (security) owns each Wazuh alert for now. Alerts go automatically into workboards: ClickUp now, and OpenClaw workboards in the target, which is planned, not live.', srcs(['net', 'siem', 'rig', 'alertown', 'q25'])]],
     pl: ['The platform repository is arcforgelabs/platform, where a merged change is the deploy.', ['It holds OpenTofu stacks, Ansible roles, encrypted secret files and the Flux clusters folder.', 'Its rules: no tool without a Supplier change issue, no customer data, and every version pinned.', 'The per-customer build merged in pull request 118 and has never been applied.', 'Pull requests 128, 129 and 130 are open.', srcs(['plt', 'pr118', 'pr128', 'pr129', 'pr130'])]],
@@ -2427,7 +3022,7 @@ window.ExThemes = {
   /* ---------- 00 counts ---------- */
   var nActive = active.length;
   document.getElementById('vl-lede').textContent = 'Arc Forge depends on ' + nActive + ' active vendors and tools, and each logo below opens what it does, what it holds and how to leave it.';
-  document.getElementById('vl-tblp').textContent = 'The table lists all ' + V.length + ' vendors on this page, including retired ones; filter by status or category, or sort any column.';
+  document.getElementById('vl-tblp').textContent = 'The board, the list and the table show the same ' + V.length + ' vendors, retired ones included; group them by any column, filter them, sort them, and open one group at a time in the list.';
   function countParts(list, label) {
     return { label: label, parts: ['live', 'testing', 'planned', 'retired'].map(function (s, i) {
       var sub = list.filter(function (v) { return v.st === s; }), n = sub.length;
@@ -2766,31 +3361,109 @@ window.ExThemes = {
         return { t: r + ' · ' + col, l: 'Blast radius and way out', d: n + ' live or testing vendors on ring ' + (ri + 1) + ' have this way out.', x: ['They are: ' + (list.map(short).join(', ') || 'none') + '.', RD[ri + 1], EXITS[ei][2], ei === 2 && ri === 0 && n ? 'A ring one vendor with no exit path is the sharpest risk on this page.' : 'Lower rings with a written way out are the safest cells.', 'Rings are dashed on the map because no failure test has been run.'].concat(listFacts(list).slice(0, 1)) }; } });
   })();
 
-  /* ---------- 06 sortable, filterable table ---------- */
+  /* ---------- 08 every vendor: board, list and table views with filters, sort and group-by ---------- */
   (function () {
-    var el = document.getElementById('fig-table'), f = { st: 'all', cat: 'all', q: '' }, sort = { k: 'cat', dir: 1 };
+    var el = document.getElementById('fig-table');
+    var STO = ['live', 'testing', 'planned', 'retired'];
+    var EXL = { self: 'Run it ourselves', swap: 'Swap the vendor', away: 'Move away', none: 'No way out written' };
+    var GROUPS = [['none', 'No grouping'], ['cat', 'Category'], ['st', 'Status'], ['co', 'Company'], ['j', 'Company country'], ['oss', 'Open source'], ['data', 'Data held'], ['at', 'Where it runs'], ['ring', 'Dependency ring'], ['ex', 'Way out'], ['src', 'Source']];
+    var FILTERS = [['cat', 'Category'], ['co', 'Company'], ['j', 'Country'], ['oss', 'Open source'], ['data', 'Data held'], ['ring', 'Ring']];
     var COLS = [['n', 'Vendor'], ['cat', 'Category'], ['st', 'Status'], ['j', 'Company country'], ['oss', 'Open source'], ['data', 'Data held'], ['cost', 'Cost a month'], ['src', 'Source']];
-    function val(v, k) { var holds = v.holds || {}; if (k === 'cat') return CATS.indexOf(v.cat) + ' ' + window.VL_field(v.n); if (k === 'st') return ['live', 'testing', 'planned', 'retired'].indexOf(v.st); if (k === 'data') return (holds.c || 0) * 4 + (holds.s || 0) * 2 + (holds.l || 0); if (k === 'src') return S[v.src] ? S[v.src][0] : 'Not recorded'; return window.VL_field(v[k]).toLowerCase(); }
+    var state = { view: 'board', grp: 'cat', f: { st: 'all', q: '' }, sort: { k: 'n', dir: 1 }, open: {} };
     function dshort(v) { var holds = v.holds || {}, a = []; if (holds.c) a.push('customer'); if (holds.s) a.push('secrets'); if (holds.l) a.push('logs'); return a.join(', ') || 'none'; }
-    el.innerHTML = '<div class="vl-ctl"><span class="vl-tg">Status</span>' + ['all', 'live', 'testing', 'planned', 'retired'].map(function (s) { return '<button type="button" class="vl-chip" data-st="' + s + '" aria-pressed="' + (s === 'all') + '">' + (s === 'all' ? 'All' : ST[s]) + '</button>'; }).join('') +
-      '<label class="vl-tg" for="vl-cat">Category</label><select id="vl-cat"><option value="all">All categories</option>' + CATS.map(function (c) { return '<option value="' + c + '">' + esc(CAT[c]) + '</option>'; }).join('') + '</select>' +
-      '<input id="vl-q" type="search" placeholder="Search vendors" aria-label="Search vendors"><span class="vl-count" id="vl-n"></span></div>' +
-      '<div class="ex-table-wrap" style="border:0;border-radius:0"><table class="ex-table vl-tbl"><thead><tr>' + COLS.map(function (c) { return '<th data-k="' + c[0] + '"><button type="button">' + c[1] + '</button></th>'; }).join('') + '</tr></thead><tbody></tbody></table></div>';
-    var tb = el.querySelector('tbody');
+    function srcName(v) { return S[v.src] ? S[v.src][0].split(' (')[0] : 'Not recorded'; }
+    // label(v, k): the text a vendor shows for a column, and the group it falls in.
+    function label(v, k) {
+      if (k === 'n') return short(v); if (k === 'cat') return CAT[v.cat]; if (k === 'st') return stl(v); if (k === 'co') return window.VL_providerGroup(v.co);
+      if (k === 'data') return dshort(v); if (k === 'ring') return v.ring ? 'Ring ' + v.ring : 'Off the map'; if (k === 'ex') return EXL[v.ex] || 'Not recorded';
+      if (k === 'src') return srcName(v); return window.VL_field(v[k]);
+    }
+    // val(v, k): the sort key for a column. Categories and statuses keep their page order.
+    function val(v, k) { var holds = v.holds || {}; if (k === 'cat') return CATS.indexOf(v.cat); if (k === 'st') return STO.indexOf(v.st); if (k === 'data') return -((holds.c || 0) * 4 + (holds.s || 0) * 2 + (holds.l || 0)); if (k === 'ring') return v.ring || 9; return label(v, k).toLowerCase(); }
+    function cmp(a, b) { var x = val(a, state.sort.k), y = val(b, state.sort.k); var d = (x > y ? 1 : x < y ? -1 : 0) * state.sort.dir; return d || short(a).localeCompare(short(b)); }
+    function rows() {
+      var f = state.f;
+      return V.filter(function (v) {
+        if (f.st !== 'all' && v.st !== f.st) return false;
+        if (f.q && (v.n + ' ' + v.co + ' ' + v.d + ' ' + label(v, 'j') + ' ' + label(v, 'cat')).toLowerCase().indexOf(f.q) < 0) return false;
+        return FILTERS.every(function (c) { return !f[c[0]] || f[c[0]] === 'all' || label(v, c[0]) === f[c[0]]; });
+      }).sort(cmp);
+    }
+    function groups(list) {
+      if (state.grp === 'none') return [{ k: 'All vendors', items: list }];
+      var m = {}, order = [];
+      list.forEach(function (v) { var g = label(v, state.grp); if (!m[g]) { m[g] = []; order.push(g); } m[g].push(v); });
+      if (state.grp === 'cat' || state.grp === 'st' || state.grp === 'ring' || state.grp === 'data') order.sort(function (a, b) { var x = m[a][0], y = m[b][0], p = val(x, state.grp), q = val(y, state.grp); return p > q ? 1 : p < q ? -1 : 0; });
+      else order.sort(function (a, b) { return m[b].length - m[a].length || a.localeCompare(b); });
+      return order.map(function (g) { return { k: g, items: m[g] }; });
+    }
+    function plate(v, cls) { return '<span class="vl-plate' + (cls ? ' ' + cls : '') + '"><img alt="" src="' + L[v.id] + '"></span>'; }
+    function stcls(v) { return 'vl-st-' + v.st; }
+    function sub(v) { var a = [stl(v)]; if (state.grp !== 'j') a.push(label(v, 'j')); if (state.grp !== 'cat' && state.view === 'list') a.push(CAT[v.cat]); return a.join(' · '); }
+    function opt(k, cur, items) { return items.map(function (i) { return '<option value="' + esc(i[0]) + '"' + (i[0] === cur ? ' selected' : '') + '>' + esc(i[1]) + '</option>'; }).join(''); }
+    function distinct(k) { var m = {}; V.forEach(function (v) { var g = label(v, k); m[g] = (m[g] || 0) + 1; }); return Object.keys(m).sort(function (a, b) { return k === 'cat' ? CATS.indexOf(V.filter(function (v) { return CAT[v.cat] === a; })[0].cat) - CATS.indexOf(V.filter(function (v) { return CAT[v.cat] === b; })[0].cat) : m[b] - m[a] || a.localeCompare(b); }).map(function (g) { return [g, g + ' (' + m[g] + ')']; }); }
+
+    el.innerHTML = '<div class="vl-ctl vl-ctl-top"><div class="ex-seg" role="group" aria-label="View">' + [['board', 'Board'], ['list', 'List'], ['table', 'Table']].map(function (o) { return '<button type="button" data-view="' + o[0] + '" aria-pressed="' + (o[0] === state.view) + '">' + o[1] + '</button>'; }).join('') + '</div>' +
+      '<label class="vl-tg" for="vl-grp">Group by</label><select id="vl-grp">' + opt('grp', state.grp, GROUPS) + '</select>' +
+      '<label class="vl-tg" for="vl-sort">Sort</label><select id="vl-sort">' + opt('sort', state.sort.k, COLS) + '</select><button type="button" class="vl-chip" id="vl-dir" aria-label="Sort direction">' + '↑' + '</button>' +
+      '<span class="vl-list-ctl"><button type="button" class="vl-chip" data-fold="open">Open all</button><button type="button" class="vl-chip" data-fold="close">Close all</button></span>' +
+      '<span class="vl-count" id="vl-n"></span></div>' +
+      '<div class="vl-ctl"><span class="vl-tg">Status</span>' + ['all'].concat(STO).map(function (s) { return '<button type="button" class="vl-chip" data-st="' + s + '" aria-pressed="' + (s === 'all') + '">' + (s === 'all' ? 'All' : ST[s]) + '</button>'; }).join('') +
+      FILTERS.map(function (c) { return '<label class="vl-tg vl-flt"><span>' + c[1] + '</span><select data-f="' + c[0] + '"><option value="all">All</option>' + opt(c[0], 'all', distinct(c[0])) + '</select></label>'; }).join('') +
+      '<input id="vl-q" type="search" placeholder="Search vendors" aria-label="Search vendors"><button type="button" class="vl-chip" id="vl-reset">Reset</button></div>' +
+      '<div id="vl-body"></div>';
+    var body = el.querySelector('#vl-body');
+
+    function drawBoard(gs) {
+      body.innerHTML = '<div class="vl-board">' + gs.map(function (g) {
+        return '<section class="vl-col" aria-label="' + esc(g.k) + '"><h4>' + esc(g.k) + ' <span>' + g.items.length + '</span></h4>' + g.items.map(function (v) {
+          return '<button type="button" class="vl-bcard ' + stcls(v) + '" data-ex="v.' + v.id + '">' + plate(v) + '<span class="vl-bcard-t"><b>' + esc(short(v)) + '</b><small>' + esc(sub(v)) + '</small></span></button>';
+        }).join('') + '</section>';
+      }).join('') + '</div>';
+    }
+    function drawList(gs) {
+      body.innerHTML = '<div class="vl-list">' + gs.map(function (g, i) {
+        var isOpen = state.open[g.k] != null ? state.open[g.k] : (state.grp === 'none' || i === 0);
+        return '<details class="vl-grp"' + (isOpen ? ' open' : '') + ' data-g="' + esc(g.k) + '"><summary><span class="vl-grp-t">' + esc(g.k) + '</span><span class="vl-grp-n">' + g.items.length + '</span><span class="vl-grp-logos">' + g.items.slice(0, 8).map(function (v) { return plate(v, 'vl-plate-xs'); }).join('') + (g.items.length > 8 ? '<span class="vl-more">+' + (g.items.length - 8) + '</span>' : '') + '</span></summary><div class="vl-rows">' + g.items.map(function (v) {
+          return '<button type="button" class="vl-lrow ' + stcls(v) + '" data-ex="v.' + v.id + '">' + plate(v) + '<span class="vl-lrow-t"><b>' + esc(short(v)) + '</b><small>' + esc(sub(v)) + '</small></span><span class="vl-lrow-c">' + esc(window.VL_field(v.cost)) + '</span></button>';
+        }).join('') + '</div></details>';
+      }).join('') + '</div>';
+      body.querySelectorAll('details.vl-grp').forEach(function (d) { d.addEventListener('toggle', function () { state.open[d.dataset.g] = d.open; }); });
+    }
+    function drawTable(gs) {
+      body.innerHTML = '<div class="ex-table-wrap" style="border:0;border-radius:0"><table class="ex-table vl-tbl"><thead><tr>' + COLS.map(function (c) { return '<th data-k="' + c[0] + '"' + (c[0] === state.sort.k ? ' aria-sort="' + (state.sort.dir > 0 ? 'ascending' : 'descending') + '"' : '') + '><button type="button">' + c[1] + '</button></th>'; }).join('') + '</tr></thead><tbody>' +
+        gs.map(function (g) {
+          return (state.grp === 'none' ? '' : '<tr class="vl-tr-grp"><th scope="rowgroup" colspan="' + COLS.length + '">' + esc(g.k) + ' <span>' + g.items.length + '</span></th></tr>') + g.items.map(function (v) { var s = S[v.src] || ['Not recorded'];
+            return '<tr><td><button type="button" class="ex-cellbtn vl-vn" data-ex="v.' + v.id + '">' + plate(v) + esc(short(v)) + '</button></td><td>' + esc(CAT[v.cat]) + '</td><td>' + esc(stl(v)) + '</td><td>' + esc(label(v, 'j')) + '</td><td>' + esc(label(v, 'oss')) + '</td><td>' + esc(dshort(v)) + '</td><td title="' + esc(window.VL_field(v.cost)) + '">' + esc(window.VL_field(v.cost)) + '</td><td title="' + esc(s[0]) + '">' + (s[1] ? '<a href="' + esc(s[1]) + '" target="_blank" rel="noopener">' + esc(srcName(v)) + '</a>' : esc(srcName(v))) + '</td></tr>'; }).join('');
+        }).join('') + '</tbody></table></div>';
+      body.querySelectorAll('th[data-k] button').forEach(function (b) { b.addEventListener('click', function () { var k = b.parentNode.dataset.k; state.sort.dir = state.sort.k === k ? -state.sort.dir : 1; state.sort.k = k; sync(); draw(); }); });
+    }
+    function sync() {
+      el.querySelector('#vl-sort').value = state.sort.k; el.querySelector('#vl-dir').textContent = state.sort.dir > 0 ? '↑' : '↓';
+      el.querySelectorAll('[data-view]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.view === state.view)); });
+      el.querySelector('.vl-list-ctl').hidden = state.view !== 'list';
+    }
     function draw() {
-      var rows = V.filter(function (v) { return (f.st === 'all' || v.st === f.st) && (f.cat === 'all' || v.cat === f.cat) && (!f.q || (v.n + ' ' + v.co + ' ' + v.d).toLowerCase().indexOf(f.q) >= 0); });
-      rows.sort(function (a, b) { var x = val(a, sort.k), y = val(b, sort.k); return (x > y ? 1 : x < y ? -1 : 0) * sort.dir; });
-      tb.innerHTML = rows.map(function (v) { var s = S[v.src];
-        return '<tr><td><button type="button" class="ex-cellbtn vl-vn" data-ex="v.' + v.id + '"><span class="vl-plate"><img alt="" src="' + L[v.id] + '"></span>' + esc(short(v)) + '</button></td><td>' + esc(CAT[v.cat]) + '</td><td>' + esc(stl(v)) + '</td><td>' + esc(window.VL_field(v.j)) + '</td><td>' + esc(window.VL_field(v.oss)) + '</td><td>' + esc(dshort(v)) + '</td><td title="' + esc(window.VL_field(v.cost)) + '">' + esc(window.VL_field(v.cost)) + '</td><td title="' + esc(s[0]) + '">' + (s[1] ? '<a href="' + esc(s[1]) + '" target="_blank" rel="noopener">' + esc(s[0].split(' (')[0]) + '</a>' : esc(s[0].split(' (')[0])) + '</td></tr>'; }).join('');
-      el.querySelector('#vl-n').textContent = rows.length + ' of ' + V.length + ' vendors';
-      el.querySelectorAll('th').forEach(function (th) { if (th.dataset.k === sort.k) th.setAttribute('aria-sort', sort.dir > 0 ? 'ascending' : 'descending'); else th.removeAttribute('aria-sort'); });
+      var list = rows(), gs = groups(list);
+      el.classList.remove('vl-v-board', 'vl-v-list', 'vl-v-table'); el.classList.add('vl-v-' + state.view);
+      if (state.view === 'board') drawBoard(gs); else if (state.view === 'list') drawList(gs); else drawTable(gs);
+      el.querySelector('#vl-n').textContent = list.length + ' of ' + V.length + ' vendors' + (state.grp === 'none' ? '' : ' in ' + gs.length + ' group' + (gs.length === 1 ? '' : 's'));
       document.dispatchEvent(new CustomEvent('ex:drawn'));
     }
-    el.querySelectorAll('.vl-chip').forEach(function (b) { b.addEventListener('click', function () { f.st = b.dataset.st; el.querySelectorAll('.vl-chip').forEach(function (x) { x.setAttribute('aria-pressed', x === b); }); draw(); }); });
-    el.querySelector('#vl-cat').addEventListener('change', function (e) { f.cat = e.target.value; draw(); });
-    el.querySelector('#vl-q').addEventListener('input', function (e) { f.q = e.target.value.trim().toLowerCase(); draw(); });
-    el.querySelectorAll('th button').forEach(function (b) { b.addEventListener('click', function () { var k = b.parentNode.dataset.k; sort.dir = sort.k === k ? -sort.dir : 1; sort.k = k; draw(); }); });
-    draw();
+    el.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-view], [data-st], [data-fold], #vl-dir, #vl-reset'); if (!b) return;
+      if (b.dataset.view) state.view = b.dataset.view;
+      else if (b.dataset.st) { state.f.st = b.dataset.st; el.querySelectorAll('[data-st]').forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); }); }
+      else if (b.dataset.fold) { var o = b.dataset.fold === 'open'; body.querySelectorAll('details.vl-grp').forEach(function (d) { d.open = o; state.open[d.dataset.g] = o; }); return; }
+      else if (b.id === 'vl-dir') state.sort.dir = -state.sort.dir;
+      else { state.f = { st: 'all', q: '' }; el.querySelectorAll('[data-st]').forEach(function (x) { x.setAttribute('aria-pressed', String(x.dataset.st === 'all')); }); el.querySelectorAll('select[data-f]').forEach(function (s) { s.value = 'all'; }); el.querySelector('#vl-q').value = ''; }
+      sync(); draw();
+    });
+    el.querySelector('#vl-grp').addEventListener('change', function (e) { state.grp = e.target.value; state.open = {}; draw(); });
+    el.querySelector('#vl-sort').addEventListener('change', function (e) { state.sort.k = e.target.value; state.sort.dir = 1; sync(); draw(); });
+    el.querySelectorAll('select[data-f]').forEach(function (s) { s.addEventListener('change', function () { state.f[s.dataset.f] = s.value; draw(); }); });
+    el.querySelector('#vl-q').addEventListener('input', function (e) { state.f.q = e.target.value.trim().toLowerCase(); draw(); });
+    sync(); draw();
   })();
 
   /* ---------- which vendors a ring shows, by mode and level ---------- */
@@ -3116,6 +3789,326 @@ window.ExThemes = {
   }
   window.addEventListener('hashchange', openVendor);
   window.addEventListener('load', function () { setTimeout(openVendor, 200); });
+})();
+</script>
+<script data-ex-kit="money.js">
+/* Provider connection map (the hero), the cost toggle, what each system costs, and the scaling model.
+   Loads after the main page script and before kit/explainer.js. Reads window.VL_V, VL_LOGOS, VL_S and adds to window.EX.
+   Money facts: the supplier register (invoices) for what we pay now, vendor pricing pages for the unit prices in the model.
+   A guess is marked "guess" in its pop-up and on the figure. Tokens only: every colour is a kit class. */
+(function () {
+  'use strict';
+  var V = window.VL_V, L = window.VL_LOGOS, S = window.VL_S, EX = window.EX, D = window.ExDraw;
+  var by = {}; V.forEach(function (v) { by[v.id] = v; });
+  function esc(s) { return D.esc(s); }
+  function src(k) { var s = S[k]; if (!s) throw new Error('no source ' + k); return s[0] + (s[1] ? ' [' + s[1] + ']' : ''); }
+  function money(a, per) { return 'A$' + Math.round(a).toLocaleString('en-AU') + (per || ''); }
+
+  /* ---------- exchange rate: an assumption, not a quote ---------- */
+  var FX = 1.52; // A$ per US$1, 27 October 2026, rounded. Marked as a guess everywhere it is used.
+  function usd(x) { return x * FX; }
+
+  /* ---------- what we pay now, A$ a month, from the supplier register and invoices (vendors.js acct lines) ----------
+     fixed: 'platform' = keeps the platform running; 'tools' = subscriptions people use; 'business' = the company.
+     st: 'live' (billed now) or 'plan' (approved, not billed yet). guess: true when the number is an estimate. */
+  var COST = [
+    { id: 'linode', a: 348, k: 'platform', st: 'live', plan: 'About 12 small boxes, billed on the 1st', src: ['vps', 'sup'], note: 'Hand-built boxes are being deleted and rebuilt from code (platform issue 199), so this line should fall before customers are added.' },
+    { id: 'replit', a: 173.87, k: 'tools', st: 'live', plan: 'Two charges; hosts arcforge.au and the Flow and Field apps', src: ['sup'] },
+    { id: 'xai', a: 435.04, k: 'tools', st: 'live', plan: 'SuperGrok Heavy, the top plan', src: ['sup'] },
+    { id: 'anthropic', a: 309.09, k: 'tools', st: 'live', plan: 'Claude Max 20x; the desktop app is billed under it', src: ['sup'] },
+    { id: 'openai', a: 158, k: 'tools', st: 'live', plan: 'ChatGPT plan A$140.91 plus about A$17 of API top-ups', src: ['sup'], guess: true },
+    { id: 'bitwarden', a: 105.52, k: 'platform', st: 'live', plan: 'September invoice; August was A$47.45, reason not found', src: ['sam', 'ark11'] },
+    { id: 'github', a: 60, k: 'platform', st: 'live', plan: 'Enterprise, 2 of 50 seats, kept at renewal', src: ['sup', 'p.github'], guess: true },
+    { id: 'clickup', a: 61, k: 'business', st: 'live', plan: 'Plan not recorded', src: ['sup'] },
+    { id: 'workspace', a: 59.41, k: 'platform', st: 'live', plan: 'Google Workspace; seat count unconfirmed', src: ['vps', 'ws', 'p.workspace'] },
+    { id: 'telstra', a: 50, k: 'business', st: 'live', plan: 'Phone and internet', src: ['sup'], guess: true },
+    { id: 'xero', a: 35, k: 'business', st: 'live', plan: 'Accounting', src: ['sup'], guess: true },
+    { id: 'bizcover', a: 28, k: 'business', st: 'live', plan: 'Insurance', src: ['sup'], guess: true },
+    { id: 'tailscale', a: usd(18), k: 'platform', st: 'live', plan: 'Premium, 1 seat, US$18 a month, billed on the 8th', src: ['net', 'p.tailscale'], fx: true },
+    { id: 'azure', a: 23, k: 'platform', st: 'live', plan: 'Three subscriptions; the enterprise canary is A$0 so far', src: ['oce'], guess: true },
+    { id: 'ventraip', a: 9, k: 'platform', st: 'live', plan: 'Domain name registration', src: ['sup'], guess: true },
+    { id: 'cloudflare', a: 7, k: 'platform', st: 'live', plan: 'R2 storage is the only paid product; Access is on the free plan', src: ['sup', 'p.r2', 'p.cfzt'], guess: true },
+    { id: 'stripe', a: 5, k: 'business', st: 'live', plan: 'Fees on the payments taken', src: ['rig'], guess: true },
+    { id: 'grafanacloud', a: usd(19), k: 'platform', st: 'plan', plan: 'Pro Pay As You Go from 3 November 2026: US$19 plus usage, estimate US$19 to 60', src: ['rig', 'p.grafana'], fx: true },
+    { id: 'wazuh', a: usd(40), k: 'platform', st: 'plan', plan: 'wazuh-1 on Vultr, vc2-4c-8gb, US$40 a month plus backups', src: ['siem', 'p.vultr'], fx: true },
+    { id: 'keycloak', a: usd(34), k: 'platform', st: 'plan', plan: 'Staff box on Vultr about US$10, customer box on Linode 4 GB US$24', src: ['idrev', 'p.akamai-cpu'], fx: true },
+    { id: 'openbao', a: 17, k: 'platform', st: 'plan', plan: 'One small Linode', src: ['bao'] }
+  ];
+  var KIND = { platform: 'Keeps the platform running', tools: 'Subscriptions people use', business: 'Runs the company' };
+  function sum(list) { return list.reduce(function (s, c) { return s + c.a; }, 0); }
+  var liveCost = COST.filter(function (c) { return c.st === 'live'; });
+  var planCost = COST.filter(function (c) { return c.st === 'plan'; });
+  var costBy = {}; COST.forEach(function (c) { costBy[c.id] = c; });
+  var NM = { bitwarden: 'Bitwarden', anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Google Gemini', azure: 'Azure', workspace: 'Google Workspace', xai: 'xAI (Grok)' };
+  function nm(id) { return NM[id] || window.VL_field(by[id].n).replace(/\s*\(.*\)$/, ''); }
+
+  COST.forEach(function (c) {
+    var v = by[c.id];
+    var x = [
+      'What we pay: ' + money(c.a, ' a month') + (c.st === 'plan' ? ' once it is live (approved, not billed yet)' : '') + '.',
+      'Plan: ' + c.plan + '.',
+      'Kind of cost: ' + KIND[c.k] + '.'
+    ];
+    if (c.fx) x.push('Converted from United States dollars at US$1 = A$' + FX + '. The rate is an assumption, not a quote.');
+    if (c.guess) x.push('The number is an estimate from the register, not an exact invoice line. Guess.');
+    if (c.note) x.push(c.note);
+    x.push('Share of the live monthly total: ' + (c.st === 'live' ? Math.round(100 * c.a / sum(liveCost)) + '%' : 'not billed yet') + '.');
+    x.push('Sources: ' + c.src.map(src).join('; ') + '.');
+    EX['m.' + c.id] = { t: v.n + ' cost', l: 'Money · ' + (c.st === 'live' ? 'billed now' : 'approved, not billed yet'), d: v.d, x: x };
+  });
+  EX['m.total'] = { t: 'What we pay now', l: 'Money', d: 'The live monthly total is every subscription and host bill in the supplier register, added up.', x: [
+    'Live total: ' + money(sum(liveCost), ' a month') + ' across ' + liveCost.length + ' vendors.',
+    'Approved and not yet billed: ' + money(sum(planCost), ' a month') + ' more, for Grafana Cloud Pro, Wazuh, Keycloak and OpenBao.',
+    'Keeps the platform running: ' + money(sum(liveCost.filter(function (c) { return c.k === 'platform'; })), ' a month') + '.',
+    'Subscriptions people use (Claude, Grok, ChatGPT, Replit): ' + money(sum(liveCost.filter(function (c) { return c.k === 'tools'; })), ' a month') + '. These do not grow with customers.',
+    'Runs the company (ClickUp, Xero, Telstra, BizCover, Stripe fees): ' + money(sum(liveCost.filter(function (c) { return c.k === 'business'; })), ' a month') + '.',
+    'Model calls for customers are not in this total: today each agent uses the plan it was given, and a per-customer model bill is not recorded.',
+    'Sources: ' + src('sup') + '; ' + src('vps') + '.'
+  ] };
+  EX['m.kind.platform'] = { t: KIND.platform, l: 'Kind of cost', d: 'Platform costs are the hosts, network, sign-in, secrets, code and monitoring bills that the service cannot run without.', x: ['Linode is the largest line. It falls as hand-built boxes are deleted.', 'Bitwarden, GitHub and Google Workspace are per-seat bills, so they grow with staff, not with customers.', 'Cloudflare, Tailscale and Grafana Cloud have free allowances that a growing customer count will cross. The scaling model marks those steps.', 'Source: ' + src('sup') + '.'] };
+  EX['m.kind.tools'] = { t: KIND.tools, l: 'Kind of cost', d: 'Tool subscriptions are the plans Samuel and the agents use to build the platform.', x: ['Grok, Claude and ChatGPT plans together are ' + money(sum(liveCost.filter(function (c) { return c.k === 'tools' && c.id !== 'replit'; })), ' a month') + '.', 'Replit hosts arcforge.au and the Flow and Field apps.', 'None of these grow with the customer count.', 'Source: ' + src('sup') + '.'] };
+  EX['m.kind.business'] = { t: KIND.business, l: 'Kind of cost', d: 'Company costs are the bills every small business pays: work board, books, phone, insurance and payment fees.', x: ['ClickUp is the work board (interim; the target is an open source board).', 'Stripe fees grow with payments taken, so they grow with revenue, not with hosts.', 'Source: ' + src('sup') + '.'] };
+  EX['m.fx'] = { t: 'Exchange rate', l: 'Assumption', d: 'The exchange rate turns United States dollar prices into Australian dollars.', x: ['Used: US$1 = A$' + FX + ', rounded, 27 October 2026.', 'It is an assumption, not a quote. A 10% move in the dollar moves every converted line by 10%.', 'Lines converted with it say so in their pop-up.'] };
+
+  /* ---------- the hero: providers as a circuit board, with every provider-to-provider link ----------
+     Each node: a vendor id (logo from VL_LOGOS) with an angle and ring. ring 1 = core, ring 2 = around it. off = planned (dashed). */
+  var NODES = [
+    { id: 'linode', ring: 1, a: 180 }, { id: 'cloudflare', ring: 1, a: 300 }, { id: 'tailscale', ring: 1, a: 225 },
+    { id: 'github', ring: 1, a: 0 }, { id: 'workspace', ring: 1, a: 90 }, { id: 'bitwarden', ring: 1, a: 135 },
+    { id: 'grafanacloud', ring: 1, a: 45 }, { id: 'vultr', ring: 1, a: 270 },
+    { id: 'ventraip', ring: 2, a: 318 }, { id: 'replit', ring: 2, a: 292 }, { id: 'yubico', ring: 2, a: 112 },
+    { id: 'keycloak', ring: 2, a: 250, off: true }, { id: 'openbao', ring: 2, a: 205, off: true }, { id: 'wazuh', ring: 2, a: 270, off: true },
+    { id: 'anthropic', ring: 2, a: 340 }, { id: 'xai', ring: 2, a: 357 }, { id: 'openai', ring: 2, a: 14 }, { id: 'gemini', ring: 2, a: 31 },
+    { id: 'sentry', ring: 2, a: 60 }, { id: 'telegram', ring: 2, a: 88 }, { id: 'cursor', ring: 2, a: 124 }, { id: 'azure', ring: 2, a: 143 },
+    { id: 'stripe', ring: 2, a: 161 }, { id: 'xero', ring: 2, a: 228 }
+  ];
+  /* Links between providers. from, to: node ids or 'core'. l: what moves. key: the one red path. off: planned. ex: pop-up. */
+  var LINKS = [
+    { from: 'github', to: 'core', l: 'merge = deploy', key: true, id: 'deploy', ex: 'hl.deploy' },
+    { from: 'core', to: 'linode', l: 'OpenTofu builds boxes', key: true, id: 'build', ex: 'hl.build' },
+    { from: 'linode', to: 'core', l: 'hosts the forge server', ex: 'hl.hosts' },
+    { from: 'cursor', to: 'github', l: 'agents push code', ex: 'hl.push' },
+    { from: 'ventraip', to: 'cloudflare', l: 'name servers', ex: 'hl.ns' },
+    { from: 'cloudflare', to: 'core', l: 'tunnels, Access, R2', id: 'edge', ex: 'hl.edge' },
+    { from: 'cloudflare', to: 'replit', l: 'arcforge.au', ex: 'hl.site' },
+    { from: 'tailscale', to: 'core', l: 'private network', id: 'net', ex: 'hl.net' },
+    { from: 'workspace', to: 'tailscale', l: 'sign-in', ex: 'hl.sso' },
+    { from: 'workspace', to: 'grafanacloud', l: 'sign-in', ex: 'hl.sso' },
+    { from: 'workspace', to: 'linode', l: 'sign-in today', ex: 'hl.sso' },
+    { from: 'yubico', to: 'workspace', l: 'passkey', ex: 'hl.key' },
+    { from: 'yubico', to: 'bitwarden', l: 'hardware key', ex: 'hl.key' },
+    { from: 'bitwarden', to: 'core', l: 'deploy-time secrets', dashed: true, ex: 'hl.bwsm' },
+    { from: 'core', to: 'grafanacloud', l: 'metrics and logs', id: 'mon', ex: 'hl.mon' },
+    { from: 'core', to: 'sentry', l: 'error reports', ex: 'hl.sentry' },
+    { from: 'vultr', to: 'wazuh', l: 'hosts', off: true, ex: 'hl.wazuh' },
+    { from: 'wazuh', to: 'grafanacloud', l: 'alerts', off: true, ex: 'hl.wazuh' },
+    { from: 'vultr', to: 'keycloak', l: 'staff box', off: true, ex: 'hl.kc' },
+    { from: 'linode', to: 'keycloak', l: 'customer box', off: true, ex: 'hl.kc' },
+    { from: 'keycloak', to: 'openbao', l: 'staff sign-in', off: true, ex: 'hl.bao' },
+    { from: 'openbao', to: 'core', l: 'machine secrets', off: true, ex: 'hl.bao' },
+    { from: 'core', to: 'anthropic', l: 'model calls', id: 'm1', ex: 'hl.models' },
+    { from: 'core', to: 'xai', l: 'model calls', ex: 'hl.models' },
+    { from: 'core', to: 'openai', l: 'model calls', ex: 'hl.models' },
+    { from: 'core', to: 'gemini', l: 'model calls', ex: 'hl.models' },
+    { from: 'telegram', to: 'core', l: 'chat channel', ex: 'hl.chat' },
+    { from: 'azure', to: 'core', l: 'enterprise canary', ex: 'hl.azure' },
+    { from: 'stripe', to: 'core', l: 'customer billing', ex: 'hl.stripe' },
+    { from: 'stripe', to: 'xero', l: 'payouts to the books', ex: 'hl.xero' }
+  ];
+  var HL = {
+    'hl.deploy': ['Merge is the deploy', 'Link · live', 'A merged pull request on GitHub is the only way a change reaches a box.', ['The self-hosted runner on prod-forge-gateway picks up the merge and runs OpenTofu and Ansible.', 'No person applies a change by hand. That is the one-owner rule.', 'Agents (Cursor, Claude, Codex) open the pull requests; Samuel or a thread merges them.', 'This is the red path on the map: it carries every change.', 'Source: ' + src('plt') + '.']],
+    'hl.build': ['OpenTofu builds the boxes', 'Link · live', 'OpenTofu on the forge server creates and changes every Linode and Vultr box from code.', ['State is encrypted and kept in Cloudflare R2.', 'Hand-built boxes are a red flag and are being deleted (platform issue 199).', 'Each box gets one job, one tailnet tag and its secrets at deploy time.', 'Source: ' + src('pr100') + '.']],
+    'hl.hosts': ['Linode hosts the forge server', 'Link · live', 'The forge server, prod-forge-gateway, is a Linode in Sydney.', ['It holds the provider write keys, so it is Tier 1 on the security map.', 'A fresh forge server is built from code before customer data moves (platform issue 150).', 'Source: ' + src('vps') + '.']],
+    'hl.push': ['Agents push code', 'Link · live', 'Cursor, Claude Code and other agents write code and open pull requests on GitHub.', ['Standing Cursor OAuth grants were cut on 26 October 2026.', 'GitHub is the sync point between the agent systems.', 'Source: ' + src('sup') + '.']],
+    'hl.ns': ['Name servers', 'Link · live', 'VentraIP registers arcforge.au and points its name servers at Cloudflare.', ['The registrar can move the domain, which is Google’s recovery path, so it is Tier 0 on the security map.', 'VentraIP has no hardware key option; it keeps a code app.', 'Source: ' + src('sup') + '.']],
+    'hl.edge': ['Tunnels, Access and R2', 'Link · live', 'Cloudflare fronts every gateway with a tunnel and an Access sign-in gate, and holds backups and state in R2.', ['No customer box has a public port: traffic enters through the tunnel.', 'R2 is the only paid Cloudflare product today, about A$7 a month.', 'The docs site (docs.arcforge.au) is R2 plus a Worker, on the free tier.', 'Source: ' + src('sup') + '.']],
+    'hl.site': ['arcforge.au', 'Link · live', 'The public website runs on Replit behind Cloudflare domain names.', ['Replit also hosts the Flow and Field apps and their PostgreSQL.', 'Source: ' + src('sup') + '.']],
+    'hl.net': ['Private network', 'Link · live', 'Tailscale joins every box and workstation into one private network, the tailnet.', ['Each box carries one tag; grants say which tag reaches which port.', 'Premium plan: 50 tagged devices are included, then US$1 a device a month.', 'Tailscale SSH is off on every host; OpenSSH over the tailnet is the one door.', 'Source: ' + src('net') + '; ' + src('p.tailscale') + '.']],
+    'hl.sso': ['Sign-in through Google', 'Link · live', 'Google Workspace samuel@ signs in to Tailscale, Grafana Cloud and the Linode console with a security key only.', ['Planned: Linode moves to the staff Keycloak by SAML (platform issue 182).', 'identity@ is the Tier 0 Super admin and stays off these tools.', 'Source: ' + src('ws') + '.']],
+    'hl.key': ['Hardware keys', 'Link · live', 'Three YubiKeys are the second factor on Google, Bitwarden, GitHub and Cloudflare.', ['Only the Google and Bitwarden links are drawn; the GitHub and Cloudflare owner sign-ins use the same keys.', 'No backup codes, code apps or paper codes may skip the keys (Samuel, 26 October 2026).', 'One key goes offsite.', 'Source: ' + src('plt') + '.']],
+    'hl.bwsm': ['Deploy-time secrets', 'Link · to retire', 'Bitwarden Secrets Manager still holds one item that deploy scripts pull.', ['Approved: move it into OpenBao, then retire Secrets Manager (platform issue 221).', 'Source: ' + src('ark11') + '.']],
+    'hl.mon': ['Metrics and logs', 'Link · live', 'Every box sends metrics and logs to Grafana Cloud through Alloy.', ['Pro plan from 3 November 2026: 10,000 series and 50 GB of logs included, then usage.', 'Budget warning set at 15,000 series.', 'Source: ' + src('rig') + '; ' + src('p.grafana') + '.']],
+    'hl.sentry': ['Error reports', 'Link · live', 'Applications send crash and error reports to Sentry.', ['Free plan.', 'Source: ' + src('sup') + '.']],
+    'hl.wazuh': ['Wazuh on Vultr', 'Link · approved', 'wazuh-1 runs on Vultr in Sydney and sends security alerts to Grafana Cloud.', ['Approved 26 October 2026 (platform issue 185); build pending.', 'Its archive goes to Cloudflare R2 with a 365-day lock.', 'Source: ' + src('siem') + '.']],
+    'hl.kc': ['Keycloak boxes', 'Link · planned', 'Two Keycloak boxes: staff on Vultr (identity account), customers on Linode.', ['Staff Keycloak signs staff into Linode and OpenBao with a YubiKey only.', 'Customer Keycloak is accounts.arcforge.au behind Cloudflare Access.', 'Source: ' + src('idrev') + '.']],
+    'hl.bao': ['OpenBao', 'Link · approved', 'OpenBao hands machine secrets to boxes through the forge server; people sign in through the staff Keycloak.', ['Design approved 26 October 2026 (platform issue 193); build steps 219 to 221.', 'A box never calls OpenBao; the forge server fetches at deploy time.', 'Source: ' + src('bao193') + '.']],
+    'hl.models': ['Model calls', 'Link · live', 'Agents call Anthropic, xAI, OpenAI and Google models, through ClawRouter where it is in place.', ['ClawRouter is the target router; LiteLLM is retired.', 'Today the bills are plans (Claude Max, SuperGrok, ChatGPT), not per-customer usage.', 'Source: ' + src('sup') + '.']],
+    'hl.chat': ['Chat channel', 'Link · live', 'Telegram is a chat channel into OpenClaw agents.', ['Free.', 'Source: ' + src('tg') + '.']],
+    'hl.azure': ['Enterprise canary', 'Link · live', 'Azure runs the OpenClaw Enterprise canary on Kubernetes, plus two small subscriptions.', ['About A$23 a month now; about A$237 a node when the canary runs.', 'Source: ' + src('oce') + '.']],
+    'hl.stripe': ['Customer billing', 'Link · live', 'Stripe takes customer payments.', ['Fees about A$5 a month today.', 'Later: SAML sign-in through the staff Keycloak.', 'Source: ' + src('rig') + '.']],
+    'hl.xero': ['Payouts to the books', 'Link · live', 'Stripe payouts land in Xero, the accounting system.', ['Source: ' + src('sup') + '.']]
+  };
+  Object.keys(HL).forEach(function (k) { var h = HL[k]; EX[k] = { t: h[0], l: h[1], d: h[2], x: h[3] }; });
+  EX['hero.core'] = { t: 'Arc Forge platform', l: 'The centre', d: 'The platform is the forge server plus one gateway box per customer, all built from code.', x: [
+    'The forge server (prod-forge-gateway) runs the deploys and holds the provider write keys.',
+    'Each customer gets one Linode box, one tailnet tag, one Cloudflare tunnel and one Access gate.',
+    'Every arrow on this map is a real link between two providers, or between a provider and the platform.',
+    'The red path is the deploy path: a merge on GitHub becomes a box on Linode.',
+    'Dashed plates and arrows are approved or planned, not built.',
+    'Toggle the costs to see what each provider is paid a month or a year.',
+    'Source: ' + src('plt') + '.'
+  ] };
+  EX['hero.toggle'] = { t: 'Cost toggle', l: 'Control', d: 'The cost toggle writes each provider’s bill under its plate.', x: ['A month is the register figure. A year is 12 times that.', 'A dashed plate shows the approved price it will cost once live.', 'A provider with no tag costs A$0 or is inside another bill.', 'Open any plate for the plan, the source and whether the number is a guess.'] };
+
+  var heroMode = 'off';
+  function heroDraw(el) {
+    var W = 1280, H = 980, cx = 640, cy = 470, R = { 1: 240, 2: 400 }, P = {};
+    NODES.forEach(function (nd) { var a = nd.a * Math.PI / 180; P[nd.id] = { x: cx + R[nd.ring] * Math.cos(a), y: cy + R[nd.ring] * Math.sin(a), r: nd.ring === 1 ? 32 : 26 }; });
+    P.core = { x: cx, y: cy, r: 52 };
+    var b = '';
+    b += '<circle class="ex-ring ex-ring--safe" cx="' + cx + '" cy="' + cy + '" r="' + R[1] + '"/><circle class="ex-ring ex-ring--safe" cx="' + cx + '" cy="' + cy + '" r="' + R[2] + '"/>';
+    var a1 = 330 * Math.PI / 180, a2 = 190 * Math.PI / 180;
+    b += D.t(cx + (R[1] + 14) * Math.cos(a1), cy + (R[1] + 14) * Math.sin(a1), 'CORE PROVIDERS', 'ex-tm') + D.t(cx + (R[2] + 16) * Math.cos(a2), cy + (R[2] + 16) * Math.sin(a2) + 4, 'AROUND THEM', 'ex-tm', 'end');
+    LINKS.forEach(function (lk) {
+      var a = P[lk.from], z = P[lk.to], dx = z.x - a.x, dy = z.y - a.y, len = Math.sqrt(dx * dx + dy * dy), ux = dx / len, uy = dy / len;
+      var x1 = a.x + ux * (a.r + 6), y1 = a.y + uy * (a.r + 6), x2 = z.x - ux * (z.r + 8), y2 = z.y - uy * (z.r + 8);
+      // Two links in opposite directions between the same pair sit side by side, not on top of each other.
+      var twin = LINKS.some(function (o) { return o.from === lk.to && o.to === lk.from; });
+      if (twin) { x1 += -uy * 11; y1 += ux * 11; x2 += -uy * 11; y2 += ux * 11; }
+      var core = lk.from === 'core' || lk.to === 'core', mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+      // A link between two providers bows away from the centre, so it does not cross the core.
+      var bend = core ? 0 : len > R[1] * 1.3 ? 0.42 : 0.16, px = -uy, py = ux;
+      if ((mx - cx) * px + (my - cy) * py < 0) { px = -px; py = -py; }
+      var qx = mx + px * len * bend, qy = my + py * len * bend;
+      var d = bend ? 'M' + x1.toFixed(1) + ' ' + y1.toFixed(1) + 'Q' + qx.toFixed(1) + ' ' + qy.toFixed(1) + ' ' + x2.toFixed(1) + ' ' + y2.toFixed(1) : 'M' + x1.toFixed(1) + ' ' + y1.toFixed(1) + 'L' + x2.toFixed(1) + ' ' + y2.toFixed(1);
+      // The label runs along the line, upright, a little above it.
+      var lx = bend ? (x1 + 2 * qx + x2) / 4 : mx, ly = bend ? (y1 + 2 * qy + y2) / 4 : my, ang = Math.atan2(dy, dx) * 180 / Math.PI;
+      if (ang > 90 || ang < -90) ang += 180;
+      b += D.hit(lk.ex, D.arrow(d, { id: lk.id, tone: lk.key ? 'key' : lk.off ? 'off' : '', dashed: lk.dashed }) +
+        '<text class="' + (lk.key ? 'ex-ta' : 'ex-tl') + '" x="' + lx.toFixed(1) + '" y="' + (ly - 5).toFixed(1) + '" text-anchor="middle" transform="rotate(' + ang.toFixed(1) + ' ' + lx.toFixed(1) + ' ' + ly.toFixed(1) + ')">' + esc(lk.l) + '</text>');
+    });
+    ['deploy', 'build'].forEach(function (id) { b += D.dots(id, 3, 2.6, 'key'); });
+    ['edge', 'net', 'mon', 'm1'].forEach(function (id) { b += D.dots(id, 2, 4); });
+    b += D.badge(cx, cy, { icon: 'server', r: 52, tone: 'key', title: 'Arc Forge platform', sub: 'forge server + one box per customer', ex: 'hero.core' });
+    NODES.forEach(function (nd) {
+      var p = P[nd.id], v = by[nd.id], c = costBy[nd.id], tag = '';
+      if (heroMode !== 'off' && c) tag = money(heroMode === 'year' ? c.a * 12 : c.a, heroMode === 'year' ? ' a year' : ' a month') + (c.st === 'plan' ? ' (planned)' : '') + (c.guess || c.fx ? ' ~' : '');
+      b += D.logo(p.x, p.y, { src: L[nd.id], r: p.r, tone: nd.off ? 'off' : '', title: nm(nd.id), sub: tag || (nd.off ? 'planned' : ''), ex: 'v.' + nd.id });
+    });
+    b += D.t(24, H - 16, heroMode === 'off' ? 'SOLID = LIVE · DASHED = APPROVED OR PLANNED · RED = THE DEPLOY PATH' : 'A MONTH FROM THE SUPPLIER REGISTER · ~ = ESTIMATE OR CONVERTED AT US$1 = A$' + FX, 'ex-tm');
+    D.svg(el, W, H, b, 'Provider connection map', 900);
+  }
+  function heroInit() {
+    var wrap = document.getElementById('fig-hero'); if (!wrap) return;
+    wrap.innerHTML = '<div class="vl-money-bar"><span class="ex-tm">Costs</span><div class="ex-seg" role="group" aria-label="Costs on the map">' +
+      [['off', 'Hidden'], ['month', 'A$ a month'], ['year', 'A$ a year']].map(function (o) { return '<button type="button" data-mode="' + o[0] + '" aria-pressed="' + (o[0] === heroMode) + '">' + o[1] + '</button>'; }).join('') +
+      '</div><button type="button" class="ex-cellbtn" data-ex="hero.toggle">What the toggle shows</button></div><div id="fig-hero-svg" data-canvas></div>';
+    var fig = document.getElementById('fig-hero-svg');
+    heroDraw(fig);
+    wrap.querySelectorAll('.ex-seg button').forEach(function (bt) {
+      bt.addEventListener('click', function (e) { e.stopPropagation(); heroMode = bt.dataset.mode; wrap.querySelectorAll('.ex-seg button').forEach(function (x) { x.setAttribute('aria-pressed', String(x === bt)); }); heroDraw(fig); });
+    });
+  }
+
+  /* ---------- section: what each system costs now ---------- */
+  function costInit() {
+    var el = document.getElementById('fig-cost'); if (!el) return;
+    var rows = liveCost.slice().sort(function (a, z) { return z.a - a.a; }).map(function (c) { return { label: nm(c.id), value: Math.round(c.a), layer: c.id === 'linode' ? 'key' : '', ex: 'm.' + c.id }; });
+    var kinds = ['platform', 'tools', 'business'].map(function (k) { return { label: KIND[k], value: Math.round(sum(liveCost.filter(function (c) { return c.k === k; }))), layer: k === 'platform' ? 'key' : '', ex: 'm.kind.' + k }; });
+    var planned = planCost.map(function (c) { return { label: nm(c.id), value: Math.round(c.a), ex: 'm.' + c.id }; });
+    ExCharts.views(el, { label: 'Costs', views: [
+      { id: 'vendor', label: 'By vendor', draw: function (b) { ExCharts.bars(b, { label: 'A$ a month, live vendors', unit: '', rows: rows, labelW: 190 }); } },
+      { id: 'kind', label: 'By kind', draw: function (b) { ExCharts.capacity(b, { label: 'Where the money goes', unit: '', limit: Math.round(sum(liveCost)), rows: [{ label: 'A$ ' + Math.round(sum(liveCost)) + ' a month', parts: kinds }] }); } },
+      { id: 'next', label: 'Approved, not billed yet', draw: function (b) { ExCharts.bars(b, { label: 'A$ a month once live', unit: '', rows: planned, labelW: 190 }); } },
+      { id: 'table', label: 'Table', draw: function (b) { ExCharts.table(b, { cols: ['Vendor', 'A$ a month', 'Kind', 'Status', 'Plan'], rows: COST.slice().sort(function (a, z) { return z.a - a.a; }).map(function (c) { return { cells: [nm(c.id), money(c.a) + (c.guess || c.fx ? ' ~' : ''), KIND[c.k], c.st === 'live' ? 'Billed now' : 'Approved, not billed', c.plan], ex: 'm.' + c.id }; }) }); } }
+    ] });
+  }
+
+  /* ---------- section: cost as customers grow ----------
+     Unit prices from vendor pages. Usage per customer is a guess and says so. Model tokens are left out on purpose. */
+  var BOX = { '2gb': { n: 'Linode 2 GB', usd: 12 + 2.5 }, '4gb': { n: 'Linode 4 GB', usd: 24 + 5 }, '8gb': { n: 'Linode 8 GB', usd: 48 + 10 } };
+  var SCALE = {
+    tsIncluded: 50, tsPerDevice: 1, fixedDevices: 12,          // Tailscale Premium: 50 tagged devices, then US$1 each. fixedDevices is a guess.
+    gfIncluded: 10000, gfPer1k: 6.5, seriesPerHost: 1000, fixedHosts: 8, // Grafana Cloud Pro. seriesPerHost and fixedHosts are guesses.
+    cfIncluded: 50, cfPerUser: 7, usersPerCustomer: 2, fixedUsers: 3, // Cloudflare Access free plan to 50 users. usersPerCustomer is a guess.
+    r2PerGb: 0.015, r2Included: 10, gbPerCustomer: 5                 // Cloudflare R2. gbPerCustomer is a guess.
+  };
+  var scale = { n: 20, box: '4gb', fixed: 'platform', view: 'chart' };
+  function fixedCost(kind) { return sum(COST.filter(function (c) { return kind === 'all' || c.k === 'platform'; })); }
+  function costAt(n, box, kind) {
+    var boxes = usd(BOX[box].usd) * n;
+    var devices = SCALE.fixedDevices + n, ts = usd(Math.max(0, devices - SCALE.tsIncluded) * SCALE.tsPerDevice);
+    var series = (SCALE.fixedHosts + n) * SCALE.seriesPerHost, gf = usd(Math.max(0, series - SCALE.gfIncluded) / 1000 * SCALE.gfPer1k);
+    var users = SCALE.fixedUsers + n * SCALE.usersPerCustomer, cf = users > SCALE.cfIncluded ? usd(users * SCALE.cfPerUser) : 0;
+    var r2 = usd(Math.max(0, n * SCALE.gbPerCustomer - SCALE.r2Included) * SCALE.r2PerGb);
+    var fixed = fixedCost(kind), total = fixed + boxes + ts + gf + cf + r2;
+    return { fixed: fixed, boxes: boxes, ts: ts, gf: gf, cf: cf, r2: r2, total: total, per: n ? total / n : 0, varPer: n ? (total - fixed) / n : 0 };
+  }
+  var STEPS = [
+    { at: SCALE.tsIncluded - SCALE.fixedDevices, t: 'Tailscale: past 50 devices', ex: 's.ts' },
+    { at: Math.ceil((SCALE.gfIncluded - SCALE.fixedHosts * SCALE.seriesPerHost) / SCALE.seriesPerHost), t: 'Grafana: past 10,000 series', ex: 's.gf' },
+    { at: Math.ceil((SCALE.cfIncluded - SCALE.fixedUsers) / SCALE.usersPerCustomer), t: 'Cloudflare Access: past 50 users', ex: 's.cf' }
+  ];
+  EX['s.model'] = { t: 'Scaling model', l: 'Estimate', d: 'The scaling model adds one set of per-customer costs to the fixed bills for each customer count.', x: [
+    'Fixed: the platform bills from the cost section (' + money(fixedCost('platform'), ' a month') + '), or every bill we pay (' + money(fixedCost('all'), ' a month') + ').',
+    'Per customer: one Linode box with backups, one tagged Tailscale device, one monitored host, two Access users and 5 GB of R2 backups.',
+    'Unit prices come from the vendor pricing pages. The usage per customer is a guess and each step says so.',
+    'Model calls are left out: today they are plans, not per-customer usage, and the target is that a customer pays its own provider or a metered ClawRouter.',
+    'Exchange rate: US$1 = A$' + FX + ', an assumption.',
+    'Linode charges the same list price in Sydney as elsewhere on its pricing page; a regional difference is not confirmed.',
+    'Sources: ' + ['p.akamai-cpu', 'p.akamai-backups', 'p.tailscale', 'p.grafana', 'p.cfzt', 'p.r2'].map(src).join('; ') + '.'
+  ] };
+  EX['s.box'] = { t: 'Customer box', l: 'Per customer', d: 'A customer box is one Linode shared-CPU plan with the Backup Service.', x: ['2 GB: US$12 plus US$2.50 backup. 4 GB: US$24 plus US$5. 8 GB: US$48 plus US$10.', 'The customer build uses g6-standard-2, the 4 GB plan, with a firewall that drops all inbound traffic.', 'This is the largest per-customer line at every count.', 'Sources: ' + src('p.akamai-cpu') + '; ' + src('p.akamai-backups') + '.'] };
+  EX['s.ts'] = { t: 'Tailscale devices', l: 'Step', d: 'Tailscale Premium includes 50 tagged devices, then charges US$1 a device a month.', x: ['Each customer box is one tagged device.', 'About 12 platform devices (guess) use the allowance first, so the step comes at about ' + STEPS[0].at + ' customers.', 'Source: ' + src('p.tailscale') + '.'] };
+  EX['s.gf'] = { t: 'Grafana Cloud series', l: 'Step', d: 'Grafana Cloud Pro includes 10,000 active metric series, then charges from US$6.50 per 1,000.', x: ['A monitored host sends about 1,000 series (guess, node exporter plus containers).', 'About 8 platform hosts (guess) use the allowance first, so the step comes at about ' + STEPS[1].at + ' customers.', 'Logs: 50 GB a month included; not modelled.', 'Source: ' + src('p.grafana') + '.'] };
+  EX['s.cf'] = { t: 'Cloudflare Access users', l: 'Step', d: 'Cloudflare Zero Trust is free to 50 users, then US$7 a user a month on pay-as-you-go.', x: ['Two users per customer is a guess.', 'Past 50, every user is billed, so the line jumps at about ' + STEPS[2].at + ' customers.', 'Customer sign-in moves to the self-hosted Keycloak, which may take Access off this path.', 'Source: ' + src('p.cfzt') + '.'] };
+  EX['s.r2'] = { t: 'R2 backups', l: 'Per customer', d: 'Cloudflare R2 charges US$0.015 a gigabyte a month after 10 GB; egress is free.', x: ['5 GB a customer is a guess.', 'At 200 customers this is about ' + money(usd(200 * 5 * 0.015), ' a month') + ', the smallest line.', 'Source: ' + src('p.r2') + '.'] };
+  EX['s.per'] = { t: 'Cost per customer', l: 'Result', d: 'Cost per customer is the total monthly cost divided by the customer count.', x: ['It falls fast at first, because the fixed bills are shared by more customers.', 'It flattens to the per-customer unit cost, about ' + money(costAt(200, '4gb', 'platform').varPer, ' a month') + ' with a 4 GB box.', 'Price the service above that line, plus the model calls the customer makes.'] };
+  EX['s.total'] = { t: 'Total a month', l: 'Result', d: 'Total a month is the fixed bills plus every per-customer cost.', x: ['The slope is the per-customer unit cost.', 'Three steps mark where a free allowance ends.'] };
+
+  function scaleDraw(el) {
+    var W = 1100, H = 520, pl = 80, pr = 90, pt = 40, pb = 70, N = 200, b = '';
+    var pts = [], maxT = 0;
+    for (var i = 1; i <= N; i++) { var c = costAt(i, scale.box, scale.fixed); pts.push(c); if (c.total > maxT) maxT = c.total; }
+    maxT = Math.ceil(maxT / 2000) * 2000;
+    var maxP = Math.ceil(Math.min(costAt(1, scale.box, scale.fixed).per, 4000) / 500) * 500;
+    var X = function (n) { return pl + (W - pl - pr) * (n - 1) / (N - 1); }, Y = function (v) { return pt + (H - pt - pb) * (1 - v / maxT); }, Y2 = function (v) { return pt + (H - pt - pb) * (1 - Math.min(v, maxP) / maxP); };
+    for (var g = 0; g <= 4; g++) { var yy = pt + (H - pt - pb) * g / 4; b += '<path class="ex-lead" d="M' + pl + ' ' + yy + 'H' + (W - pr) + '"/>' + D.t(pl - 8, yy + 4, 'A$' + Math.round(maxT * (4 - g) / 4).toLocaleString('en-AU'), 'ex-tl', 'end') + D.t(W - pr + 8, yy + 4, 'A$' + Math.round(maxP * (4 - g) / 4).toLocaleString('en-AU'), 'ex-tl'); }
+    [1, 25, 50, 100, 150, 200].forEach(function (n) { b += D.t(X(n), H - pb + 22, String(n), 'ex-tl', 'middle'); });
+    b += D.t((pl + W - pr) / 2, H - 14, 'CUSTOMERS →', 'ex-tm', 'middle') + D.t(pl, 22, 'TOTAL A$ A MONTH', 'ex-tm') + D.t(W - pr, 22, 'A$ PER CUSTOMER', 'ex-ta', 'end');
+    STEPS.forEach(function (s) { if (s.at < 1 || s.at > N) return; b += D.hit(s.ex, '<path class="ex-line ex-line--off" d="M' + X(s.at).toFixed(1) + ' ' + pt + 'V' + (H - pb) + '"/>' + '<text class="ex-tl" x="' + (X(s.at) + 4).toFixed(1) + '" y="' + (pt + 14) + '" transform="rotate(90 ' + (X(s.at) + 4).toFixed(1) + ' ' + (pt + 14) + ')">' + esc(s.t) + '</text>'); });
+    var dT = pts.map(function (c, i) { return (i ? 'L' : 'M') + X(i + 1).toFixed(1) + ' ' + Y(c.total).toFixed(1); }).join('');
+    var dP = pts.map(function (c, i) { return (i ? 'L' : 'M') + X(i + 1).toFixed(1) + ' ' + Y2(c.per).toFixed(1); }).join('');
+    b += D.hit('s.total', '<path class="ex-line" style="stroke-width:2.5" d="' + dT + '"/>');
+    b += D.hit('s.per', '<path class="ex-line ex-line--key" style="stroke-width:2.5" d="' + dP + '"/>');
+    var n = scale.n, c = costAt(n, scale.box, scale.fixed);
+    b += '<path class="ex-lead" d="M' + X(n).toFixed(1) + ' ' + pt + 'V' + (H - pb) + '"/>';
+    b += '<circle class="ex-solid" cx="' + X(n).toFixed(1) + '" cy="' + Y(c.total).toFixed(1) + '" r="6"/><circle class="ex-solid ex-solid--key" cx="' + X(n).toFixed(1) + '" cy="' + Y2(c.per).toFixed(1) + '" r="6"/>';
+    var lx = n > 120 ? X(n) - 250 : X(n) + 14, ly = Math.min(Y(c.total), Y2(c.per)) - 70;
+    if (ly < pt + 10) ly = pt + 10;
+    b += '<rect class="ex-box" x="' + lx.toFixed(1) + '" y="' + ly.toFixed(1) + '" width="236" height="62" rx="8"/>' +
+      D.t(lx + 10, ly + 20, n + ' customers: ' + money(c.total, ' a month'), 'ex-t') + D.t(lx + 10, ly + 38, money(c.per, ' per customer'), 'ex-ta') + D.t(lx + 10, ly + 54, 'boxes ' + money(c.boxes) + ' · tailnet ' + money(c.ts) + ' · grafana ' + money(c.gf) + ' · access ' + money(c.cf), 'ex-tl');
+    b += D.stamp(W - 330, H - 20, 'ESTIMATE · GUESSES MARKED');
+    D.svg(el, W, H, b, 'Cost as customers grow', 820);
+  }
+  function scaleTable(el) {
+    ExCharts.table(el, { cols: ['Customers', 'Fixed', 'Boxes', 'Tailnet', 'Grafana', 'Access', 'R2', 'Total a month', 'Per customer'], rows: [1, 5, 10, 25, 50, 100, 150, 200].map(function (n) {
+      var c = costAt(n, scale.box, scale.fixed);
+      return { cells: [String(n), money(c.fixed), money(c.boxes), money(c.ts), money(c.gf), money(c.cf), money(c.r2), money(c.total), money(c.per)], ex: n === scale.n ? 's.per' : 's.model' };
+    }) });
+  }
+  function scaleInit() {
+    var wrap = document.getElementById('fig-scale'); if (!wrap) return;
+    function seg(name, opts, cur, label) { return '<span class="ex-tm">' + label + '</span><div class="ex-seg" role="group" aria-label="' + label + '" data-seg="' + name + '">' + opts.map(function (o) { return '<button type="button" data-v="' + o[0] + '" aria-pressed="' + (o[0] === cur) + '">' + o[1] + '</button>'; }).join('') + '</div>'; }
+    wrap.innerHTML = '<div class="vl-money-bar vl-scale-bar">' +
+      '<label class="vl-range"><span class="ex-tm">Customers <b id="vl-scale-n">' + scale.n + '</b></span><input type="range" min="1" max="200" value="' + scale.n + '" aria-label="Customers"></label>' +
+      seg('box', [['2gb', '2 GB box'], ['4gb', '4 GB box'], ['8gb', '8 GB box']], scale.box, 'Customer box') +
+      seg('fixed', [['platform', 'Platform bills'], ['all', 'Every bill we pay']], scale.fixed, 'Fixed cost') +
+      seg('view', [['chart', 'Chart'], ['table', 'Table']], scale.view, 'View') +
+      '<button type="button" class="ex-cellbtn" data-ex="s.model">How the model works</button></div><div id="fig-scale-body"></div>';
+    var body = document.getElementById('fig-scale-body');
+    function draw() { body.className = scale.view === 'chart' ? 'ex-figure' : ''; body.style.overflowX = ''; if (scale.view === 'chart') scaleDraw(body); else scaleTable(body); document.dispatchEvent(new CustomEvent('ex:drawn')); }
+    draw();
+    wrap.querySelector('input[type=range]').addEventListener('input', function (e) { scale.n = +e.target.value; document.getElementById('vl-scale-n').textContent = scale.n; draw(); });
+    wrap.querySelectorAll('.ex-seg').forEach(function (sg) {
+      sg.querySelectorAll('button').forEach(function (bt) {
+        bt.addEventListener('click', function (e) { e.stopPropagation(); scale[sg.dataset.seg] = bt.dataset.v; sg.querySelectorAll('button').forEach(function (x) { x.setAttribute('aria-pressed', String(x === bt)); }); draw(); });
+      });
+    });
+  }
+
+  heroInit(); costInit(); scaleInit();
+  window.VL_MONEY = { COST: COST, FX: FX, costAt: costAt, BOX: BOX, SCALE: SCALE };
 })();
 </script>
 <script data-ex-kit="explainer.js">

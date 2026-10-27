@@ -17,8 +17,8 @@ variable "linode_token" {
 
 variable "label" {
   type        = string
-  description = "Linode label and tailnet host name. Linode labels are unique, so the new host is built as prod-forge-gateway-next while the old one lives, and renamed after the old one is destroyed (README.md, Swap)."
-  default     = "prod-forge-gateway-next"
+  description = "Linode label. Linode labels are unique, so the host was built as prod-forge-gateway-next beside the old one and renamed after the old one was destroyed (README.md, Swap). The gateway-runner role sets the matching host and tailnet name."
+  default     = "prod-forge-gateway"
 
   validation {
     condition     = can(regex("^prod-forge-gateway(-next)?$", var.label))
@@ -52,10 +52,11 @@ variable "tailscale_version" {
 
 variable "gateway_ssh_public_key" {
   type        = string
-  description = "The old gateway's deploy key for this host (public half), from TF_VAR_gateway_ssh_public_key. sshd accepts it on the tailnet only. The new host's own operators are set by Ansible."
+  description = "The old gateway's deploy key for a new host (public half), from TF_VAR_gateway_ssh_public_key. Used only when the host is built: authorized_keys and user data are ignored after that. Empty for the built host: the old gateway is deleted (platform#292) and root SSH login is closed (platform#339)."
+  default     = ""
 
   validation {
-    condition     = can(regex("^ssh-ed25519 [A-Za-z0-9+/=]+( .*)?$", var.gateway_ssh_public_key))
-    error_message = "An ed25519 public key."
+    condition     = var.gateway_ssh_public_key == "" || can(regex("^ssh-ed25519 [A-Za-z0-9+/=]+( .*)?$", var.gateway_ssh_public_key))
+    error_message = "An ed25519 public key, or empty."
   }
 }

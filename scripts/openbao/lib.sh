@@ -162,9 +162,21 @@ sops_encrypt_to() {
 
 # Commit the named repo paths on a new branch and open a pull request when
 # this host can push. Otherwise leave them in the checkout and say so.
+# Under platform-openbao (no root shell, no git checkout) the files go to
+# $PLATFORM_OPENBAO_OUT instead, at their repo paths, for the operator's
+# pull request. They are SOPS-encrypted: never pass a plain file here.
 open_pr() {
-  local branch="$1" title="$2" body="$3"
+  local branch="$1" title="$2" body="$3" p
   shift 3
+  if [ -n "${PLATFORM_OPENBAO_OUT:-}" ]; then
+    for p in "$@"; do
+      grep -q '"\?sops"\?:\|^sops:' "$REPO/$p" || die "$p is not a SOPS file; not copied"
+      # umask 022: lib.sh's 077 would make the new folders root-only.
+      (umask 022 && install -D -m 0644 "$REPO/$p" "$PLATFORM_OPENBAO_OUT/$p")
+    done
+    say "for a pull request ($branch, \"$title\"): $*"
+    return 0
+  fi
   if ! gh auth status >/dev/null 2>&1; then
     say "not pushed: gh is not signed in here. Files to commit: $*"
     return 0

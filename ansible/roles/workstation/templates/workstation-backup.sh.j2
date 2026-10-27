@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Managed by arcforgelabs/platform ansible/roles/workstation (platform#201).
+# Backs up {{ workstation_home }} to the restic repository in
+# /etc/arc-forge/backup.env, then marks success for the golden check.
+set -euo pipefail
+set -a; . /etc/arc-forge/backup.env; set +a
+export RESTIC_PASSWORD_FILE=/etc/arc-forge/backup.pass
+
+restic snapshots --latest 1 >/dev/null 2>&1 || restic init
+restic backup --one-file-system --exclude-caches --tag {{ inventory_hostname }} \
+{% for e in workstation_backup_excludes %}
+  --exclude {{ (workstation_home ~ '/' ~ e) | quote }} \
+{% endfor %}
+  {{ workstation_home | quote }}
+restic forget --tag {{ inventory_hostname }} --keep-daily 7 --keep-weekly 5 --keep-monthly 12
+# Prune once a week: it reads the whole repository.
+if [ "$(date +%u)" = 7 ]; then restic prune; fi
+
+install -d -m 0755 /var/lib/arc-forge/backup
+touch /var/lib/arc-forge/backup/last-success
