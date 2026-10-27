@@ -25,10 +25,10 @@ servers:
   # ----- Linode (main account) -----
   prod-forge-gateway:
     vendor: linode
-    state: hand
+    state: retire
     risk: 1
-    job: Admin hub. Holds every provider write key and runs the platform runner.
-    path: Fresh host prod-forge-gateway-next from tofu/prod-forge-gateway and the gateway-runner role. Make every key new there (nothing copied), prove one plan and one apply, then destroy this one (Samuel chose this, 26 Oct 2026).
+    job: Old admin hub. Replaced by prod-forge-gateway-next (runner moved, record 247; role runs on the new box, record 281). Nothing uses it.
+    path: Swap step 7, delete and shred by tofu/retire (Deploy record 292), after Samuel's go. No data is kept.
     issue: 150
 
   prod-monitoring:
