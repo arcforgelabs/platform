@@ -4,10 +4,14 @@ Samuel uses these pages to picture the platform he wants, to see where today's a
 
 Open the built HTML files in a browser. They are self-contained, apart from the font stylesheet.
 
+Samuel's private copies on claude.ai: [vendor landscape](https://claude.ai/artifact/3vAY6QXccVvLqRwuMuM21h), [system map](https://claude.ai/artifact/4cyKa4eGF2pcwEmeMRg6zg) and [vendor security map](https://claude.ai/artifact/LHkkYUyQYTi2PDRXSJQEJD). They are snapshots of the built files, with the cross-links pointed at each other. This folder is the source. After a rebuild that changes a fact, publish both again to the same links.
+
 | Page | What it is for |
 |---|---|
 | [vendor-landscape/vendor-landscape.html](vendor-landscape/vendor-landscape.html) | Every vendor and tool: what it does, what it holds, its status, and how to leave it. Current and Target, three levels of detail, trust and data boundaries, blast radius, the dependency matrix, open questions, and who holds which key. |
 | [system-map/system-map.html](system-map/system-map.html) | What Arc Forge runs, from five systems down to the functions inside them, and which product does each job. The same picture as an outline. |
+| [vendor-security/vendor-security.html](vendor-security/vendor-security.html) | Vendor security map: secrets by tier (Tier 0 security roots first), the trust and recovery chain, admin accounts per vendor, and YubiKey hold points. Planned and proposed parts are dashed. Built from `vendor-security/src/` with the explainer skill's kit (see the note at the top of that file); `build.js` does not rebuild it. |
+| [Deployment map](https://claude.ai/artifact/FhRiAKQcarZ9G5XvMGJdCn) (claude.ai) | Every deployment, with its code tool and vendor, its hardware vendor, and the repository path that holds its code. Owned by the staff Keycloak work (platform#182); not a copy in this folder. |
 | [supply-chain-dependency-map.html](supply-chain-dependency-map.html) | Linked explainer: from a known-vulnerability alert to a fix. The vendor map links here from the full inventory. |
 | [scanner-need-assessment.html](scanner-need-assessment.html) | Linked explainer: whether a vulnerability scanner is needed, and which one. Linked from the same inventory. |
 

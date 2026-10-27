@@ -1,0 +1,17 @@
+---
+# RustDesk's service runs as root, and `rustdesk --option` reads and writes
+# the service's own config. The script sets only the keys that differ and
+# restarts the service only when it changed one.
+- name: RustDesk is installed
+  ansible.builtin.command: rustdesk --version
+  changed_when: false
+  check_mode: false
+
+- name: Apply the RustDesk options
+  ansible.builtin.script:
+    cmd: >-
+      rustdesk-options.sh {{ '--check' if ansible_check_mode else '--apply' }}
+      {% for o in workstation_rustdesk_options %}{{ (o[0] ~ '=' ~ o[1]) | quote }} {% endfor %}
+  register: workstation_rustdesk
+  changed_when: "'CHANGED ' in workstation_rustdesk.stdout"
+  check_mode: false

@@ -84,63 +84,33 @@ State: bucket `arcforge-platform-tfstate-xforge-b2` (from `state_stacks` in
 `tofu/bootstrap`), encrypted with this stack's own passphrase,
 `secrets/tofu-state/xforge-b2.sops.yaml`.
 
-## Move the state
+## Cutover record (25 October 2026)
 
-The state is now a plain local file, `terraform/xforge-b2/terraform.tfstate`,
-in the Linux clone of arcforgelabs/infrastructure on workstation-01. It holds
-the restic key's secret. It moves once, from that file to this stack's R2
-bucket, encrypted on the way in. The resource addresses and outputs are the
-same as in infrastructure, so no `moved` or `import` block is needed. The B2
-key cannot be imported without losing its secret from state, so the state
-moves as a file, never rebuilt. Nobody reads or prints it.
-
-Before: the bucket exists, the passphrase is merged and installed by the
-role, and both key files above are on the gateway. From this point on, do not
-run infrastructure `terraform/xforge-b2/tf.sh`.
-
-1. On workstation-01:
-
-   ```bash
-   { bitwarden-guard get password 'prod-forge-gateway samuel sudo'; echo; cat ~/repos/infrastructure/terraform/xforge-b2/terraform.tfstate; } |
-     ssh prod-forge-gateway "sudo -k -S -p '' sh -c 'install -d -m 0700 -o root -g root /root/state-migration && install -m 0600 -o root -g root /dev/stdin /root/state-migration/xforge-b2.tfstate'"
-   ```
-
-2. On the gateway, in a root shell, in a copy of this pull request's head
-   commit (or of merged main):
-
-   ```bash
-   platform-tofu tofu tofu/xforge-b2 init -input=false -lockfile=readonly
-   platform-tofu tofu tofu/xforge-b2 state list            # must print nothing
-   platform-tofu tofu tofu/xforge-b2 state push /root/state-migration/xforge-b2.tfstate
-   platform-tofu tofu tofu/xforge-b2 state list            # b2_application_key.p4_backup, b2_bucket.p4_backup
-   platform-tofu tofu tofu/xforge-b2 plan -input=false -detailed-exitcode
-   ```
-
-   The plan must say `No changes.` and exit 0. It shows `restic_key` only as
-   `(sensitive value)`.
-
-3. `shred -u /root/state-migration/xforge-b2.tfstate`. Keep the workstation's
-   file until the gate passes.
-
-If the plan wants to replace the key or the bucket, stop: do not apply.
-Replacing the key breaks restic until Bitwarden has the new one.
+Done. The state moved once, as a file, from the local state in the
+workstation's clone of arcforgelabs/infrastructure to this stack's R2
+bucket, with `tofu state push`. The plan after the push said `No changes.`
+The gateway's copy was shredded. The pull request was #100 (commit
+`6cfb5c4`); the record is in platform#18. Since then each push to main plans
+this stack and prints `no changes, nothing applied` (Deploy #142, #144).
 
 ## Way back
 
-Until the gate passes, the old stack and its local state stay in
-arcforgelabs/infrastructure, unused. To go back: remove `tofu/xforge-b2` from
-`APPLY_STACKS` and `PLAN_STACKS_MAIN` and from the role's lists (pull
-request), run the role, and use infrastructure `tf.sh` again. After the gate,
-the infrastructure pull request deletes the old stack, and the workstation's
-state file, which holds the restic key, is shredded.
+The gate passed, so this stack is the only home of the bucket and the restic
+key. Infrastructure pull request #411 removes the old `terraform/xforge-b2`
+stack. Do not run infrastructure `tf.sh` for it again.
 
-## Not proven yet
+## Still to do
 
-- That the plan key's capabilities are enough for a refresh with no
-  spurious diff (`default_server_side_encryption` and
-  `file_lock_configuration` need their read capabilities). The first `main`
-  plan shows it.
-- That the admin key may make keys with these capabilities. B2 refuses a
-  capability the making key lacks; `--dry-run` does not check that.
-- That the provider's bundled Python program runs in the plan unit's private
+- Shred the workstation's old state file. It holds the restic key's secret.
+- Retire the B2 admin key that minted the plan and apply keys: delete it in
+  the B2 console if it is not the account's master key, and remove the
+  Bitwarden item.
+- Object Lock for the backups (platform#101) is now a pull request on this
+  stack.
+
+## Proven at the cutover
+
+- The plan key's capabilities refresh the bucket with no spurious diff.
+- The admin key could make keys with these capabilities.
+- The provider's bundled Python program runs in the plan unit's private
   `/tmp`.

@@ -3,17 +3,21 @@
 
     platform-github-token administration=write
     platform-github-token administration=read,metadata=read
+    platform-github-token docs:secrets=write
 
 The App and its key are the runner's: github-app.json (app_id,
 installation_id; not secret) and github-app.pem (the private key), both
-root:root 0600 in /etc/arcforge/secrets/platform/. The token is limited to the
-one repo in /etc/arcforge/platform/runner.json and to the permissions asked
-for, and expires within an hour. It goes to stdout only, never to argv or a
+root:root 0600 in /etc/arcforge/secrets/platform/. The token is limited to one
+repo and to the permissions asked for, and expires within an hour. The repo is
+the one in /etc/arcforge/platform/runner.json, or another repo of the same
+owner named before a colon (tofu/docs-site sets arcforgelabs/docs's secrets).
+The App must be installed on that repo. It goes to stdout only, never to argv or a
 file.
 """
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -66,14 +70,15 @@ def github(method: str, path: str, token: str, body: dict | None = None) -> dict
         return json.load(response)
 
 
-def installation_token(permissions: dict) -> str:
+def installation_token(permissions: dict, repo: str | None = None) -> str:
     with open(CONFIG) as f:
         config = json.load(f)
     secrets = config["secrets_dir"]
     with open(os.path.join(secrets, "github-app.json")) as f:
         app = json.load(f)
     jwt = app_jwt(str(app["app_id"]), os.path.join(secrets, "github-app.pem"))
-    repo = config["repo"].split("/", 1)[1]
+    if repo is None:
+        repo = config["repo"].split("/", 1)[1]
     result = github(
         "POST",
         f"/app/installations/{app['installation_id']}/access_tokens",
@@ -83,14 +88,22 @@ def installation_token(permissions: dict) -> str:
     return result["token"]
 
 
-def parse(spec: str) -> dict:
+REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+
+
+def parse(spec: str) -> tuple[str | None, dict]:
+    repo = None
+    if ":" in spec:
+        repo, _, spec = spec.partition(":")
+        if not REPO_RE.match(repo) or repo in (".", ".."):
+            raise SystemExit(f"bad repo {repo!r}: use a repo name, without the owner")
     permissions = {}
     for item in spec.split(","):
         name, _, level = item.partition("=")
         if not name or level not in ("read", "write"):
             raise SystemExit(f"bad permission {item!r}: use name=read or name=write")
         permissions[name] = level
-    return permissions
+    return repo, permissions
 
 
 def main() -> None:
@@ -98,7 +111,8 @@ def main() -> None:
         raise SystemExit("run as root")
     if len(sys.argv) != 2:
         raise SystemExit(__doc__)
-    sys.stdout.write(installation_token(parse(sys.argv[1])) + "\n")
+    repo, permissions = parse(sys.argv[1])
+    sys.stdout.write(installation_token(permissions, repo) + "\n")
 
 
 if __name__ == "__main__":

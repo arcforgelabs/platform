@@ -1,10 +1,10 @@
 ---
-- name: Check that this is an OpenBao host on Ubuntu 24.04
+- name: Check that this is an OpenBao host on Ubuntu 26.04
   ansible.builtin.assert:
     that:
       - inventory_hostname is match('^prod-forge-openbao(-drill)?$')
       - ansible_distribution == 'Ubuntu'
-      - ansible_distribution_release == 'noble'
+      - ansible_distribution_release == 'resolute'
       - ansible_architecture == 'x86_64'
     quiet: true
 
@@ -42,14 +42,29 @@
     group: root
     mode: "0644"
 
-- name: Stop and mask sshd (Tailscale SSH only)
-  ansible.builtin.systemd_service:
-    name: "{{ item }}"
-    enabled: false
-    state: stopped
-    masked: true
-  loop: [ssh.socket, ssh.service]
-  when: openbao_disable_sshd | bool
+- name: Keep sshd key-only, root by key, for the gateway's deploy key
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/10-openbao.conf
+    content: |
+      # Key only, from prod-forge-gateway over the tailnet. The Linode Cloud
+      # Firewall drops all inbound traffic, and the openbao_guard table drops
+      # port 22 on every interface except tailscale0. No Tailscale SSH
+      # (security#11).
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin prohibit-password
+      AllowUsers root
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Reload sshd
+
+- name: Check that Tailscale SSH is off
+  ansible.builtin.command: tailscale debug prefs
+  register: openbao_tailscale_prefs
+  changed_when: false
+  failed_when: (openbao_tailscale_prefs.stdout | from_json).RunSSH | default(false)
 
 - name: Guard the OpenBao ports on every interface except the tailnet
   ansible.builtin.copy:
@@ -116,6 +131,11 @@
     home: /var/lib/openbao
     create_home: false
 
+- name: Make the audit-log reader group (Grafana Alloy joins it, never group openbao)
+  ansible.builtin.group:
+    name: "{{ openbao_audit_group }}"
+    system: true
+
 - name: Make the OpenBao directories
   ansible.builtin.file:
     path: "{{ item.path }}"
@@ -131,7 +151,10 @@
     - { path: /etc/openbao/backup, owner: root, group: root, mode: "0700" }
     - { path: /var/lib/openbao, owner: openbao, group: openbao, mode: "0750" }
     - { path: "{{ openbao_data_dir }}", owner: openbao, group: openbao, mode: "0700" }
-    - { path: "{{ openbao_audit_dir }}", owner: openbao, group: openbao, mode: "0700" }
+    # setgid: new audit files get group {{ openbao_audit_group }}.
+    - { path: "{{ openbao_audit_dir }}", owner: openbao, group: "{{ openbao_audit_group }}", mode: "2750" }
+    # Node-exporter style text files that Grafana Alloy reads.
+    - { path: /var/lib/arcforge/metrics, owner: root, group: root, mode: "0755" }
     - { path: /var/lib/openbao-backup, owner: root, group: root, mode: "0700" }
 
 # The host must hold exactly the seal key that is in SOPS: same id, same

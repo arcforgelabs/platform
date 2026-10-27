@@ -11,7 +11,7 @@ itself (platform#117). `tofu/customers` calls it once per
 | `tunnel.tf` | Remotely managed tunnel `<name>-openclaw`; ingress `<name>.arcforge.space` to `http://localhost:18789` with `originRequest.access` required (team, app audience tag), `<name>-widgets.arcforge.space` to `http://localhost:18790` with no Access, catch-all 404; the tunnel token (data source) |
 | `dns.tf` | Two proxied CNAMEs to `<tunnel-id>.cfargotunnel.com`, made after the ingress rules, which are made after the app |
 | `r2.tf` | Private bucket `<name>-openclaw-backups`, location hint Oceania, `prevent_destroy`; an account token for that bucket only |
-| `host.tf` | Single-use, pre-approved `tag:customer` tailnet key; Cloud Firewall (drop all inbound, allow outbound); Linode `prod-<name>` (g6-standard-2, ap-southeast, Ubuntu 24.04, Backup Service, operator key only, no stored root password, tag `customer`) |
+| `host.tf` | Single-use, pre-approved `tag:customer` tailnet key; Cloud Firewall (drop all inbound, allow outbound); Linode `prod-<name>` (g6-standard-2, ap-southeast, Ubuntu 26.04, Backup Service, operator key only, no stored root password, tag `customer`) |
 | `cloud-init.yaml.tftpl` | First boot: user `arcforge` (key only, passwordless sudo), sshd on 2222 with root login off (`ssh.socket` drop-in, `daemon-reload`, socket restart), Tailscale and cloudflared from their package repos after a fingerprint check, `tailscale up` with the key |
 
 ## Outputs

@@ -3,33 +3,35 @@
 # Recipients, by name:
 #   gateway   prod-forge-gateway's SOPS key, /etc/arcforge/secrets/sops/platform.agekey
 #             (made once by hand, ansible/roles/gateway-runner/README.md)
+#   gateway-next  prod-forge-gateway-next's SOPS key, same path on that host
+#             (made 27 Oct 2026, #215 step 2.2). The old gateway's key goes at
+#             swap step 7, when the old host is destroyed (platform#150).
 #   keychain  secrets/age-recipients/yubikey-keychain.txt
 #   safe      secrets/age-recipients/yubikey-safe.txt
 #   offsite   secrets/age-recipients/yubikey-offsite.txt
-#   paper     secrets/age-recipients/paper.txt, which does not exist yet. Its
-#             placeholder stays in the rules below until Security 11
-#             (platform#12) replaces it and runs `sops updatekeys` on every
-#             SOPS file. sops refuses the placeholder; only
-#             `platform-tofu new-state-key --allow-missing-paper` encrypts
-#             without it, and the OpenBao scripts wait for it.
+#   paper     secrets/age-recipients/paper.txt: not made yet. Allowed on the
+#             recovery-kit rule ONLY, because OpenBao is self-hosted (Samuel,
+#             26 Oct 2026, platform#193). Add it, with `sops updatekeys` on
+#             secrets/recovery/, once the offsite place for the printed copy
+#             is planned. Never add it to the bootstrap rule: those files hold
+#             cloud-app tokens, and cloud apps get no paper bypass.
 # When a recipient is added or replaced, change it here and run
 # `sops updatekeys` on every SOPS file in the same pull request.
 # YubiKey recipients need SOPS 3.10 or later and age-plugin-yubikey.
 creation_rules:
   # The recovery kit: people only. The gateway cannot decrypt it.
-  # (scripts/openbao/init.sh passes these four from the files directly.)
+  # (scripts/openbao/init.sh passes these three from the files directly.)
   - path_regex: secrets/recovery/.*\.sops\.(yaml|json)$
     age: >-
       age1yubikey1q2kcejhfvr8crf7d448ug58nv8e9ueaaxjyj8wuk33rt7vvmt6des3wnf36,
       age1yubikey1q08laufh5f2ednqkjju8nu5ef4fqdavaslxkdgd4huefd0f8yg4hcjs0ze5,
-      age1yubikey1q2y8kw6536sthkszpjsgug2s8csyj6m8gjkk6mkyedy3yyujw9raqm8a6rr,
-      REPLACE_ME_paper
+      age1yubikey1q2y8kw6536sthkszpjsgug2s8csyj6m8gjkk6mkyedy3yyujw9raqm8a6rr
   # Bootstrap secrets: the gateway decrypts them to apply; any one of the
   # people keys can always recover them.
   - path_regex: secrets/.*\.sops\.(yaml|json)$
     age: >-
       age1tyr0cxrzu48ms76e3tzk4zuy6ncrachr2ez906xp76h3uhpdaewscxe2ny,
+      age12l8p9grk94wxnkuxnmprq9ntx0aw3at97dpkkncvu6hysuqj0scsnvl4uv,
       age1yubikey1q2kcejhfvr8crf7d448ug58nv8e9ueaaxjyj8wuk33rt7vvmt6des3wnf36,
       age1yubikey1q08laufh5f2ednqkjju8nu5ef4fqdavaslxkdgd4huefd0f8yg4hcjs0ze5,
-      age1yubikey1q2y8kw6536sthkszpjsgug2s8csyj6m8gjkk6mkyedy3yyujw9raqm8a6rr,
-      REPLACE_ME_paper
+      age1yubikey1q2y8kw6536sthkszpjsgug2s8csyj6m8gjkk6mkyedy3yyujw9raqm8a6rr

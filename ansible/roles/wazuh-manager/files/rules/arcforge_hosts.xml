@@ -1,0 +1,241 @@
+<!--
+  Arc Forge host and break-glass rules (platform#185, handover steps 7d, 7e).
+  Same severity contract as arcforge_cloud_audit.xml. Ids 100300-100399
+  hosts, 100400-100499 break-glass.
+
+  etc/lists/arcforge-deploy-sources holds the tailnet address of
+  prod-forge-gateway (the wazuh-manager role writes it): its root SSH over the tailnet
+  is the deploy path, so it is not a page. Every other root sign-in is.
+-->
+<group name="arcforge,hosts,">
+
+  <!-- ===== SSH ===== -->
+  <!-- The staff Keycloak box has no standing SSH path: the gateway's key
+       expires 2 hours after the build (PR #204). Any SSH sign-in there
+       pages, the deploy path included; during the build window that page
+       is the build's own record. -->
+  <rule id="100301" level="15">
+    <if_sid>5715</if_sid>
+    <hostname type="pcre2">staff-keycloak</hostname>
+    <description>SSH sign-in as $(dstuser) from $(srcip) on the staff Keycloak box $(agent.name)</description>
+    <group>arcforge_critical,authentication_success,</group>
+  </rule>
+
+  <rule id="100300" level="15">
+    <if_sid>5715</if_sid>
+    <user type="pcre2">^(?!arcforge$)</user>
+    <list field="srcip" lookup="not_address_match_key">etc/lists/arcforge-deploy-sources</list>
+    <description>SSH sign-in as $(dstuser) from $(srcip) on $(agent.name): not the arcforge user and not the deploy path</description>
+    <group>arcforge_critical,authentication_success,</group>
+  </rule>
+
+  <!-- ===== File integrity ===== -->
+  <rule id="100310" level="12">
+    <if_group>syscheck</if_group>
+    <field name="file" type="pcre2">(authorized_keys|/etc/ssh/sshd_config|/etc/sudoers)</field>
+    <description>$(file) changed on $(agent.name)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <!-- Attributes only: report_changes is off, so no value reaches Wazuh.
+       An OpenBao Agent render also changes these files; the alert names
+       the process when who-data is on (later). -->
+  <rule id="100311" level="12">
+    <if_group>syscheck</if_group>
+    <field name="file" type="pcre2">^/etc/arcforge/secrets/</field>
+    <description>Secret file $(file) changed on $(agent.name) (attributes only)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <!-- The static seal key (#193, approved 26 Oct). It changes only when
+       the openbao role first writes it; any later change pages. -->
+  <rule id="100313" level="15">
+    <if_group>syscheck</if_group>
+    <field name="file" type="pcre2">^/etc/openbao/seal/</field>
+    <description>OpenBao seal key file $(file) changed on $(agent.name)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <rule id="100312" level="12">
+    <if_group>syscheck</if_group>
+    <field name="file" type="pcre2">^(/etc/systemd/system/|/etc/cron|/etc/tailscale/|/etc/alloy/|/var/ossec/etc/)</field>
+    <description>$(file) changed on $(agent.name)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <!-- ===== Users and groups ===== -->
+  <rule id="100320" level="12">
+    <if_sid>5901,5902</if_sid>
+    <description>New local user or group on $(agent.name): $(dstuser)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <!-- ===== New listening port (the agent's own ss command) ===== -->
+  <rule id="100330" level="0">
+    <if_sid>530</if_sid>
+    <match>^ossec: output: 'listening ports'</match>
+    <description>Listening ports on $(agent.name)</description>
+  </rule>
+
+  <rule id="100331" level="12">
+    <if_sid>100330</if_sid>
+    <check_diff />
+    <description>New or changed listening port on $(agent.name)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <!-- ===== Vulnerabilities ===== -->
+  <!-- 23506: critical severity package vulnerability (CVSS 9 or more). The
+       feed does not say "known exploit"; triage in the dashboard. -->
+  <rule id="100340" level="12">
+    <if_sid>23506</if_sid>
+    <description>Critical vulnerability $(vulnerability.id) in $(vulnerability.package.name) on $(agent.name)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <!-- ===== Docker ===== -->
+  <!-- Privileged start is not in Docker events; a gap (README.md). -->
+  <rule id="100350" level="5">
+    <if_group>docker</if_group>
+    <field name="docker.Action" type="pcre2">^(exec_start|exec_create)</field>
+    <description>Docker exec into $(docker.Actor.Attributes.name) on $(agent.name)</description>
+  </rule>
+  <!-- Manager heartbeat (cloud-audit-localfile.xml): proves the alert path. -->
+  <rule id="100499" level="3">
+    <if_sid>530</if_sid>
+    <match>^ossec: output: 'arcforge heartbeat'</match>
+    <description>Wazuh manager heartbeat</description>
+    <group>arcforge_heartbeat,</group>
+  </rule>
+</group>
+
+<group name="arcforge,breakglass,">
+
+  <!-- ===== OpenBao audit log (bao-1) ===== -->
+  <rule id="100400" level="3">
+    <decoded_as>json</decoded_as>
+    <field name="type" type="pcre2">^(request|response)$</field>
+    <field name="request.path" type="pcre2">.</field>
+    <description>OpenBao: $(request.operation) $(request.path)</description>
+  </rule>
+
+  <rule id="100401" level="15">
+    <if_sid>100400</if_sid>
+    <field name="request.path" type="pcre2">^sys/(generate-root|seal|unseal|rotate-root|step-down)</field>
+    <description>OpenBao break-glass: $(request.operation) $(request.path) on $(agent.name)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <rule id="100402" level="15">
+    <if_sid>100400</if_sid>
+    <field name="auth.policies" type="pcre2">\broot\b</field>
+    <description>OpenBao: root token used for $(request.path) on $(agent.name)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <!-- An audit device turned off or changed blinds every other OpenBao
+       rule, so it pages even from the deploy path. -->
+  <rule id="100403" level="15">
+    <if_sid>100400</if_sid>
+    <field name="request.path" type="pcre2">^sys/audit(/|$)</field>
+    <field name="request.operation" type="pcre2">^(create|update|delete)$</field>
+    <description>OpenBao: audit device $(request.operation) $(request.path) on $(agent.name)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <!-- Canary: the openbao role's init writes one random value under
+       secret/break-glass/ and every job policy denies that prefix, so any
+       request there (allowed or denied) means someone is browsing. A drill
+       by a person with an admin token also pages, as it should. -->
+  <rule id="100404" level="15">
+    <if_sid>100400</if_sid>
+    <field name="request.path" type="pcre2">^secret/(data|metadata)/break-glass/</field>
+    <description>OpenBao: canary secret $(request.path) $(request.operation) by $(auth.display_name) from $(request.remote_address)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <!-- Policies, sign-in methods, secret engines and settings change only
+       by OpenTofu from the gateway. -->
+  <rule id="100405" level="15">
+    <if_sid>100400</if_sid>
+    <field name="request.path" type="pcre2">^sys/(policies?/|auth/|mounts/|config/|plugins/catalog/)</field>
+    <field name="request.operation" type="pcre2">^(create|update|delete)$</field>
+    <list field="request.remote_address" lookup="not_address_match_key">etc/lists/arcforge-deploy-sources</list>
+    <description>OpenBao: $(request.operation) $(request.path) from $(request.remote_address), not the gateway, on $(agent.name)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <rule id="100406" level="8">
+    <if_sid>100400</if_sid>
+    <field name="request.path" type="pcre2">^sys/(policies?/|auth/|mounts/|config/|plugins/catalog/)</field>
+    <field name="request.operation" type="pcre2">^(create|update|delete)$</field>
+    <description>OpenBao: OpenTofu $(request.operation) $(request.path) on $(agent.name)</description>
+  </rule>
+
+  <rule id="100407" level="5">
+    <if_sid>100400</if_sid>
+    <field name="error" type="pcre2">permission denied</field>
+    <description>OpenBao: permission denied for $(request.path) from $(request.remote_address)</description>
+  </rule>
+
+  <!-- How a stolen token probes the store. -->
+  <rule id="100408" level="12" frequency="10" timeframe="60">
+    <if_matched_sid>100407</if_matched_sid>
+    <same_field>request.remote_address</same_field>
+    <description>OpenBao: 10 or more permission denied replies to $(request.remote_address) in 1 minute on $(agent.name)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <!-- Sign-in method settings: the pinned Keycloak keys and bound issuer on
+       auth/jwt-staff, and the GitHub claims on the mint job's JWT role
+       (#193, approved 26 Oct). OpenTofu writes them from the gateway only. -->
+  <rule id="100409" level="15">
+    <if_sid>100400</if_sid>
+    <field name="request.path" type="pcre2">^auth/[^/]+/(config|role/)</field>
+    <field name="request.operation" type="pcre2">^(create|update|delete)$</field>
+    <list field="request.remote_address" lookup="not_address_match_key">etc/lists/arcforge-deploy-sources</list>
+    <description>OpenBao: $(request.operation) $(request.path) from $(request.remote_address), not the gateway, on $(agent.name)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <!-- A staff signing key change is a reviewed pull request; the issue is
+       the record that it went live. -->
+  <rule id="100441" level="12">
+    <if_sid>100400</if_sid>
+    <field name="request.path" type="pcre2">^auth/jwt-staff/config$</field>
+    <field name="request.operation" type="pcre2">^(create|update|delete)$</field>
+    <description>OpenBao: staff sign-in keys or issuer changed by OpenTofu on $(agent.name)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <rule id="100440" level="8">
+    <if_sid>100400</if_sid>
+    <field name="request.path" type="pcre2">^auth/[^/]+/(config|role/)</field>
+    <field name="request.operation" type="pcre2">^(create|update|delete)$</field>
+    <description>OpenBao: OpenTofu $(request.operation) $(request.path) on $(agent.name)</description>
+  </rule>
+
+  <!-- kv-admin/ holds the Cloudflare master. Every read needs a control
+       group tap and comes from the mint job on the gateway. -->
+  <rule id="100442" level="15">
+    <if_sid>100400</if_sid>
+    <field name="request.path" type="pcre2">^kv-admin/</field>
+    <list field="request.remote_address" lookup="not_address_match_key">etc/lists/arcforge-deploy-sources</list>
+    <description>OpenBao: $(request.operation) $(request.path) from $(request.remote_address), not the gateway, on $(agent.name)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <rule id="100443" level="8">
+    <if_sid>100400</if_sid>
+    <field name="request.path" type="pcre2">^kv-admin/</field>
+    <description>OpenBao: $(request.operation) $(request.path) by $(auth.display_name) on $(agent.name)</description>
+  </rule>
+
+  <rule id="100444" level="5">
+    <if_sid>100400</if_sid>
+    <field name="request.path" type="pcre2">^sys/control-group/authorize$</field>
+    <description>OpenBao: control group approved by $(auth.display_name) on $(agent.name)</description>
+  </rule>
+
+  <!-- Keycloak rules: arcforge_keycloak.xml (100410-100439). -->
+</group>

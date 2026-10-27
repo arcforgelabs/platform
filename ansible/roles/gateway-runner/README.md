@@ -247,7 +247,10 @@ Allowed names in an `.env` file: `CLOUDFLARE_API_TOKEN`, `AWS_ACCESS_KEY_ID`,
 `TAILSCALE_OAUTH_CLIENT_ID`, `TAILSCALE_OAUTH_CLIENT_SECRET`,
 `B2_APPLICATION_KEY_ID`, `B2_APPLICATION_KEY`, `TF_VAR_*`, and
 `GITHUB_APP_PERMISSIONS` (for example `administration=read`), which mints a
-token from the App for that run instead of storing one. A plan file may also
+token from the App for that run instead of storing one. The token covers this
+repo only, unless the value names another repo of the owner first:
+`docs:secrets=write` is a token for arcforgelabs/docs (tofu/docs-site). The
+App must be installed on that repo. A plan file may also
 hold `PLAN_REFRESH=false`: the plan then reads no provider, so its keys can be
 the stack's own state bucket read key and nothing else.
 
@@ -341,6 +344,17 @@ ansible-playbook playbooks/gateway-runner.yml --diff
 The runner starts only when the App key is on the host. Plans also need the
 gateway's SOPS key (below). Every run on the live host gets a
 deploy record issue (docs/tracking.md).
+
+A merge does not update the files this role installs. The live
+`platform-tofu`, the gate scripts and the stack lists are the ones from the
+last role run, not from `main`. So after merging a change to this role, to
+`versions.yaml` or to the stack lists, run the role again. On 25 October
+2026 the installed `platform-tofu` was still older than #119 and refused the
+Tailscale and B2 key names until the role ran (Deploy #141).
+
+The copy of `main` must be owned by root and closed to others
+(`chown -R root:root` and `chmod -R go-w`). `platform-tofu` refuses to run
+as root from a file or folder that another account could change.
 
 ## The gateway's SOPS key
 

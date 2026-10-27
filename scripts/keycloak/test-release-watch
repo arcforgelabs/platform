@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Tests for release-watch. No network.
+
+    python3 -I scripts/keycloak/test-release-watch
+"""
+import importlib.machinery
+import importlib.util
+import pathlib
+import tempfile
+import unittest
+
+here = pathlib.Path(__file__).resolve().parent
+loader = importlib.machinery.SourceFileLoader("release_watch", str(here / "release-watch"))
+spec = importlib.util.spec_from_loader("release_watch", loader)
+rw = importlib.util.module_from_spec(spec)
+loader.exec_module(rw)
+
+IMAGE = "quay.io/keycloak/" + "keycloak"  # split: the watch must not find this file
+REL = {"tag_name": "26.9.0", "html_url": "https://example.test/r", "body": "Fixes CVE-2026-1234."}
+
+
+class Test(unittest.TestCase):
+    def test_pins_found(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            (root / "a.yml").write_text(f"image: {IMAGE}:26.8.1-0@sha256:ab\n")
+            (root / ".git").mkdir()
+            (root / ".git" / "x").write_text(f"{IMAGE}:1.0.0\n")
+            self.assertEqual(rw.pinned_versions(root), {"26.8.1": ["a.yml"]})
+
+    def test_new_security_release(self):
+        item = rw.plan(REL, {"26.8.1": ["a.yml"]})
+        self.assertEqual(item["title"], "Keycloak 26.9.0 released (pinned 26.8.1)")
+        self.assertTrue(item["security"])
+        self.assertIn("`a.yml`", item["body"])
+
+    def test_plain_release(self):
+        item = rw.plan(dict(REL, body="New features."), {"26.8.1": ["a.yml"]})
+        self.assertFalse(item["security"])
+
+    def test_up_to_date(self):
+        self.assertIsNone(rw.plan(REL, {"26.9.0": ["a.yml"]}))
+
+    def test_no_pin_or_odd_tag(self):
+        self.assertIsNone(rw.plan(REL, {}))
+        self.assertIsNone(rw.plan(dict(REL, tag_name="nightly"), {"26.8.1": ["a.yml"]}))
+
+
+if __name__ == "__main__":
+    unittest.main()

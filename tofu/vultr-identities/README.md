@@ -1,0 +1,93 @@
+# vultr-identities
+
+Machine identities on the **main** Vultr account (organisation "Arc Forge
+Labs"), platform#199. The staff identity box has its own Vultr account and is
+not here (`tofu/staff-keycloak-host`).
+
+Each identity is a Vultr **service user**: API only, no console sign-in, only
+the ACLs its job needs, its own key in its own env file on the gateway.
+
+```text
+Samuel (YubiKey, console)                         prod-forge-gateway (root)
+  owner API key, one apply only ──place──> apply/vultr-identities.env
+                                              │ platform-tofu apply tofu/vultr-identities
+                                              v
+                              Vultr service users  svc-estate-read   subscriptions_view
+                                                   svc-work-gateway  provisioning, subscriptions, firewall
+                                                   svc-wazuh-host    provisioning, subscriptions, firewall
+                                              │ keys in the encrypted state
+                                              v sudo vultr-place-keys
+                 plan/estate.env  apply/work-gateway.env  apply/wazuh-host.env
+Samuel (console): each user's API access = the gateway's two addresses; owner key deleted
+```
+
+| Identity | Vultr ACLs | Key goes to | Used by |
+|---|---|---|---|
+| `estate-read` | `subscriptions_view` | `plan/estate.env` as `TF_VAR_vultr_api_key` | `tofu/estate`, the plan that fails on unknown servers |
+| `work-gateway` | `provisioning`, `subscriptions`, `firewall` | `apply/work-gateway.env` as `VULTR_API_KEY` | `tofu/work-gateway` (to come, #176) |
+| `wazuh-host` | `provisioning`, `subscriptions`, `firewall` | `apply/wazuh-host.env` as `VULTR_API_KEY` | `tofu/wazuh-host` (PR #189) |
+
+## What the code refuses
+
+`variables.tf` fails the plan if an identity asks for `manage_users`,
+`billing`, `support`, `abuse`, `upgrade` or `dns`, if a `plan/` key can do
+more than view, if a key would go outside the secrets folder, or if two
+identities share an env file. `tests/plan.tftest.hcl` proves each refusal.
+
+## What Vultr cannot do, so we say it plainly
+
+- **ACLs are account wide.** `svc-wazuh-host` can change every server in the
+  main account, not only wazuh-1. Separate users still give each job its own
+  key, its own line in the Vultr audit log, and a revoke that hits one job.
+  Vultr's newer organisation policies (`vultr_organization_policy`) may scope
+  by resource; we move to them once their actions are documented and tested.
+- **The API IP allowlist is console only.** The Vultr API has no call for a
+  user's API access control, so step 5 below is a console step.
+- **Making users needs a key that can make users,** and such a key can make
+  itself an owner. So no such key is kept. Samuel's owner key exists for one
+  apply and is deleted after it.
+
+## Apply
+
+On the gateway that will use the keys: **prod-forge-gateway-next**, at step 5
+of its swap (`tofu/prod-forge-gateway/README.md`), so every key is made on
+the new host and none is copied. Each live step has a Deploy record.
+
+| # | Who | Step |
+|---|---|---|
+| 1 | Agent | This pull request merges. Apply `tofu/bootstrap` (the bucket `arcforge-platform-tfstate-vultr-identities`). `platform-tofu new-state-key tofu/vultr-identities`, merge the SOPS file. Mint its R2 keys into `apply/vultr-identities.env` |
+| 2 | **Samuel** | Vultr console, YubiKey: turn on the owner API key, API access = the gateway's IPv4 /32 and IPv6 /128 only. Click Copy. The agent places it in `apply/vultr-identities.env` as `VULTR_API_KEY` over SSH stdin, never pasted or printed (the `scripts/tailscale/place-oauth-client` pattern) |
+| 3 | Agent | `sudo platform-tofu apply tofu/vultr-identities`. The plan must add three users and nothing else |
+| 4 | Agent | `sudo vultr-place-keys`. It prints names, user ids, ACLs and files only |
+| 5 | **Samuel** | Vultr console, Users: for each `svc-*` user, API access = the same two addresses. (Or the agent does it in Samuel's signed-in browser, with his yes.) Check each shows as a service user |
+| 6 | **Samuel** | Delete the owner API key (or turn owner API off). The agent removes the `VULTR_API_KEY` line from `apply/vultr-identities.env` |
+| 7 | Agent | Prove each key: the estate plan lists the Vultr servers; a `tofu/wazuh-host` plan reads. Deploy record with user ids, never keys |
+
+Between applies this stack has no key at all. It is not in
+`platform_plan_stacks`, so the runner never plans it.
+
+## Change or rotate
+
+Any change (a new identity, a rotated key) repeats steps 2 to 6. To rotate one
+key: `sudo platform-tofu tofu tofu/vultr-identities apply
+-replace='vultr_user.service["wazuh-host"]'`, then `sudo vultr-place-keys
+--only wazuh-host`, then step 5 for the new user. A new ACL needs Samuel's yes
+in the pull request.
+
+## Email addresses
+
+Vultr wants an email per user: `vultr-<identity>@arcforge.au`. No mailbox,
+group or alias may exist at these addresses (a reset mail would be a way in);
+Google Workspace bounces them. A service user cannot sign in to the console
+anyway.
+
+## Tests
+
+Offline, with fake providers:
+
+```bash
+cd tofu/vultr-identities
+tofu init -backend=false -input=false
+tofu test
+python3 ../../scripts/vultr/test-place-keys
+```
