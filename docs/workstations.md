@@ -8,7 +8,7 @@ Decided by Samuel, 26 Oct 2026 (platform#173): adding a workstation is a pull re
 |---|---|---|
 | Device list: name, OS, tags, jobs | [`tofu/tailscale/devices.yaml`](../tofu/tailscale/devices.yaml) | |
 | Tags on each device | [`tofu/tailscale/devices.tf`](../tofu/tailscale/devices.tf) | On merge, from the forge server runner, with the other tailnet changes |
-| SSH from the forge server, `tcp:22` only | `tag:gateway` to `tag:operator-admin-target` grant in [`policy.hujson`](../tofu/tailscale/policy.hujson) | On merge |
+| SSH from the forge server, `tcp:22` only | `tag:gateway` to `tag:workstation` grant in [`policy.hujson`](../tofu/tailscale/policy.hujson) | On merge |
 | Settings on each device | [`ansible/roles/workstation`](../ansible/roles/workstation), [`playbooks/workstation.yml`](../ansible/playbooks/workstation.yml), group `workstations` in the inventory | As root on the forge server, from a copy of a merged commit, like the other playbooks |
 | Login on each device | `platform-deploy`: key only, from tailnet addresses only. Sudo on Linux, an administrator on Windows | Made once by the bootstrap |
 | Checks | [`test-devices.py`](../tofu/tailscale/test-devices.py) and `.github/workflows/workstation-test.yml` | Each pull request |
@@ -25,9 +25,10 @@ The risk that Samuel accepted: if the forge server is broken into, the workstati
 4. **Agent, on the forge server:** run `playbooks/workstation.yml --check --diff --limit <name>`, then without `--check`.
 5. **Samuel:** turn on RustDesk two-factor (remote-desktop.md, Sign-in).
 
-## One-time setup (not done yet)
+## One-time setup
 
-- **Apply key:** the apply OAuth client needs `devices:core` (write) as well. Samuel makes the new client in the Tailscale console. Then `scripts/tailscale/place-oauth-client apply` puts it on the forge server, and a pull request sets `manage_tags: true`. Not checked: whether a client with no tag may set tags whose owner is `autogroup:owner`.
+- **Apply key:** the forge server's apply OAuth client holds `devices:core` (write) and the tag `tag:tailscale-apply` (placed 27 Oct 2026). A client can set only the tags its own tag owns, so `tag:workstation` and `tag:remote-desktop` list `tag:tailscale-apply` as an owner (tofu/tailscale/README.md).
+- **One role tag (step 3.2, platform#194):** each managed workstation has `tag:workstation`, plus `tag:remote-desktop` as its one add-on. `samuel-laptop` has no tag and acts as Samuel, so it is a controlling device only and is not in the device list. Samuel drops its old tags with one sign-in (`sudo tailscale up --force-reauth --advertise-tags=`) before the step 3.2 merge.
 - **Deploy key:** an agent makes `/root/.ssh/workstation-deploy` (ed25519) on the forge server. A pull request adds its public half as `ansible/roles/workstation/files/workstation-deploy.pub`. Both bootstraps refuse to run without it.
 
 ## Not tested yet

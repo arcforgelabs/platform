@@ -92,9 +92,19 @@ host's Vultr address (Samuel, Workspace admin console, once).
 Sign in with the spare. `kc_admin.py keys <username>`, then
 `kc_admin.py delete-key <username> <id>`. Enrol a new spare.
 
-## OpenBao (later)
+## OpenBao sign-in
 
-The OpenBao work adds a confidential OIDC client `openbao`, a flow
-`openbao-browser` (a copy of `linode-browser`), a groups mapper and the groups
-`bao-admins`, `bao-operators`, `bao-readers` in this realm. They must not
-change `keycloak_saml_client.linode` or `linode-browser`.
+`openbao.tf` (platform#193, build #220). OpenBao never calls this box: its JWT
+mount `auth/jwt-staff` pins `bound_issuer`, `bound_audiences` and the ES256
+public keys from the `openbao_jwt` output. No OIDC role, no discovery.
+
+- Client `openbao-cli`: public, device sign-in only, 5-minute access token,
+  flow `openbao-browser` (a copy of `linode-browser`: YubiKey, every time).
+- Its tokens carry `sub`, `aud = openbao` and `groups` only. The groups and their
+  OpenBao policies come with #220.
+- Key `openbao-2026` (ES256) signs only these tokens, so it rotates apart from
+  the Linode key. To rotate: add a new ES256 key with `active = false` and a
+  higher priority, apply, pin both public keys in OpenBao (reviewed pull
+  request), set the new key active, prove a sign-in, then remove the old key
+  here and in OpenBao.
+- None of this changes `keycloak_saml_client.linode` or `linode-browser`.

@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Tests for upstream-watch. No network.
+
+    python3 -I scripts/github-alignment/test-upstream-watch
+"""
+import datetime
+import importlib.machinery
+import importlib.util
+import pathlib
+import tempfile
+import tomllib
+import unittest
+
+here = pathlib.Path(__file__).resolve().parent
+loader = importlib.machinery.SourceFileLoader("upstream_watch", str(here / "upstream-watch"))
+spec = importlib.util.spec_from_loader("upstream_watch", loader)
+uw = importlib.util.module_from_spec(spec)
+loader.exec_module(uw)
+
+ROOT = here.parent.parent
+ROW = {"id": "labels", "title": "Labels and path rules", "upstream": "u", "ours": "o",
+       "status": "gap", "score": [0, 3, 3], "phase": "Phase 0", "reason": "none",
+       "decided": datetime.date(2026, 10, 27), "recheck_trigger": "t", "watch": ["labeler_rules"]}
+
+
+def write(root, rel, text):
+    p = pathlib.Path(root) / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text)
+
+
+class Extract(unittest.TestCase):
+    def test_sets(self):
+        with tempfile.TemporaryDirectory() as oc, tempfile.TemporaryDirectory() as sw:
+            write(oc, ".github/workflows/ci.yml",
+                  "steps:\n  - run: x\n    env:\n      K: ${{ secrets.BOT_APP_PRIVATE_KEY }}\n"
+                  "      U: openclaw-barnacle[bot]\n      D: dependabot[bot]\n")
+            write(oc, ".github/workflows/stale.yaml", "on: push\n")
+            write(oc, ".github/labeler.yml", '"channel: discord":\n  - x\ndocs:\n  - y\n')
+            write(oc, ".github/ISSUE_TEMPLATE/bug.yml", "name: Bug\n")
+            write(oc, ".github/pull_request_template.md", "## What\n\ntext\n\n## Why\n")
+            write(oc, ".github/CODEOWNERS", "/src/ @openclaw/secops\n")
+            write(sw, "docs/work-lane.md", "| `clawsweeper:needs-proof` | x |\n| other | y |\n")
+            s = uw.extract_sets(oc, sw)
+        self.assertEqual(s["workflows"], ["ci.yml", "stale.yaml"])
+        self.assertEqual(s["labeler_rules"], ["channel: discord", "docs"])
+        self.assertEqual(s["issue_forms"], ["bug.yml"])
+        self.assertEqual(s["pr_sections"], ["What", "Why"])
+        self.assertEqual(s["codeowner_teams"], ["openclaw/secops"])
+        self.assertEqual(s["bot_app_keys"], ["BOT_APP_PRIVATE_KEY"])
+        self.assertEqual(s["bot_names"], ["openclaw-barnacle[bot]"])
+        self.assertEqual(s["sweeper_labels"], ["clawsweeper:needs-proof"])
+
+
+class Diff(unittest.TestCase):
+    def test_added_removed(self):
+        d = uw.diff_sets({"workflows": ["a", "b"]}, {"workflows": ["b", "c"]})
+        self.assertEqual(d, {"workflows": {"added": ["c"], "removed": ["a"]}})
+
+    def test_no_change(self):
+        self.assertEqual(uw.diff_sets({"w": ["a"]}, {"w": ["a"]}), {})
+
+    def test_section_order(self):
+        d = uw.diff_sets({"pr_sections": ["A", "B"]}, {"pr_sections": ["B", "A"]})
+        self.assertIn("(order changed)", d["pr_sections"]["added"][0])
+
+
+class Register(unittest.TestCase):
+    def test_repo_register_is_complete(self):
+        reg = tomllib.loads((ROOT / uw.REGISTER).read_text())
+        self.assertEqual(uw.validate_register(reg), [])
+
+    def test_missing_field(self):
+        row = {k: v for k, v in ROW.items() if k != "recheck_trigger"}
+        self.assertIn("labels: missing recheck_trigger", uw.validate_register({"area": [row]}))
+
+    def test_bad_values(self):
+        row = dict(ROW, status="maybe", reason="whim", score=[0, 4], watch=["nope"])
+        p = "\n".join(uw.validate_register({"area": [row, dict(ROW)]}))
+        for word in ("status must", "reason must", "score must", "unknown watch", "duplicate id"):
+            self.assertIn(word, p)
+
+    def test_recorded_gap_needs_reason(self):
+        p = uw.validate_register({"area": [dict(ROW, status="recorded-gap")]})
+        self.assertIn("labels: a recorded gap needs a reason", p)
+
+    def test_snapshot_covers_every_set(self):
+        import json
+        snap = json.loads((ROOT / uw.SNAPSHOT).read_text())
+        self.assertEqual(set(snap["sets"]), set(uw.SET_TITLES))
+
+
+class Plan(unittest.TestCase):
+    def test_drift_names_followers(self):
+        items = uw.plan_issues({"labeler_rules": {"added": ["x"], "removed": []}},
+                               {"area": [ROW]}, datetime.date(2026, 10, 27))
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["title"], "Upstream drift: path label rules")
+        self.assertIn("`labels` Labels and path rules", items[0]["body"])
+        self.assertIn(items[0]["digest"], items[0]["body"])
+
+    def test_recheck_due(self):
+        row = dict(ROW, status="recorded-gap", reason="budget", recheck_by=datetime.date(2027, 1, 27))
+        early = uw.plan_issues({}, {"area": [row]}, datetime.date(2027, 1, 26))
+        due = uw.plan_issues({}, {"area": [row]}, datetime.date(2027, 1, 27))
+        self.assertEqual(early, [])
+        self.assertEqual(due[0]["title"], "Re-check due: Labels and path rules")
+
+    def test_same_input_same_digest(self):
+        ch = {"workflows": {"added": ["a"], "removed": []}}
+        a = uw.plan_issues(ch, {"area": []}, datetime.date(2026, 10, 27))
+        b = uw.plan_issues(ch, {"area": []}, datetime.date(2026, 10, 28))
+        self.assertEqual(a[0]["digest"], b[0]["digest"])
+
+
+class Labels(unittest.TestCase):
+    def test_rules_use_known_labels(self):
+        import json
+        names = {l["name"] for l in json.loads((ROOT / ".github/labels.json").read_text())["labels"]}
+        with tempfile.TemporaryDirectory() as d:
+            write(d, ".github/labeler.yml", (ROOT / ".github/labeler.yml").read_text())
+            rules = uw.extract_sets(d)["labeler_rules"]
+        self.assertTrue(rules)
+        self.assertEqual(sorted(set(rules) - names), [])
+        stacks = {p.name for p in (ROOT / "tofu").iterdir() if p.is_dir() and p.name != "modules"}
+        self.assertEqual(sorted(stacks - {r[len("stack: "):] for r in rules if r.startswith("stack: ")}), [],
+                         "a new tofu stack needs a stack label and a path rule")
+
+
+if __name__ == "__main__":
+    unittest.main()

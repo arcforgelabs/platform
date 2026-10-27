@@ -288,18 +288,30 @@ rm -f /tmp/sdrun.args
 out="$(runner_sudo /usr/local/sbin/platform-tofu plan tofu/github <<<"$(mint honest)" 2>&1)" && fail "planned with PLAN_REFRESH=true" ||
   { grep -q 'PLAN_REFRESH=false is the only form' <<<"$out" && [ ! -e /tmp/sdrun.args ] && pass "PLAN_REFRESH=true is refused" || fail "PLAN_REFRESH=true: $out"; }
 sed -i '/^PLAN_REFRESH/d' /etc/arcforge/secrets/platform/plan/github.env
-printf '#!/bin/sh\necho "tofu $*" >>/tmp/tofu.args\n' >/tmp/fake-tofu
+# The fake tofu also records the provider keys it was given.
+cat >/tmp/fake-tofu <<'FAKE'
+#!/bin/sh
+echo "tofu $*" >>/tmp/tofu.args
+echo "vultr=${VULTR_API_KEY:-} tailscale=${TAILSCALE_API_KEY:-}" >/tmp/tofu.env
+FAKE
 install -o root -g root -m 0755 /tmp/fake-tofu /opt/platform-tools/bin/tofu
 install -d -m 0700 /tmp/creds /tmp/src/tofu/bootstrap
 printf 'AWS_ACCESS_KEY_ID=x\nPLAN_REFRESH=false\n' >/tmp/creds/provider
 echo passphrase-for-the-test >/tmp/creds/state-passphrase
 rm -f /tmp/tofu.args
-tar -C /tmp/src -cf - . | CREDENTIALS_DIRECTORY=/tmp/creds bash /role/files/platform-tofu-sandbox plan tofu/bootstrap >/dev/null 2>&1
+sandbox_plan() { tar -C /tmp/src -cf - . | CREDENTIALS_DIRECTORY=/tmp/creds bash /role/files/platform-tofu-sandbox plan tofu/bootstrap >/dev/null 2>&1; }
+sandbox_plan
 grep -qx 'tofu plan -input=false -lock=false -no-color -refresh=false' /tmp/tofu.args && pass "sandbox plans with -refresh=false" || fail "sandbox: $(cat /tmp/tofu.args)"
-sed -i '/^PLAN_REFRESH/d' /tmp/creds/provider
+p=plan-refresh-false-placeholder-not-a-key
+grep -qx "vultr=$p tailscale=$p" /tmp/tofu.env && pass "with PLAN_REFRESH=false, empty Vultr and Tailscale keys get the placeholder" || fail "placeholders: $(cat /tmp/tofu.env)"
+printf 'VULTR_API_KEY=real\nTAILSCALE_OAUTH_CLIENT_ID=kid\n' >>/tmp/creds/provider
+sandbox_plan
+grep -qx 'vultr=real tailscale=' /tmp/tofu.env && pass "a key in the file wins; no Tailscale placeholder beside an OAuth client" || fail "placeholders: $(cat /tmp/tofu.env)"
+sed -i '/^PLAN_REFRESH/d; /^VULTR_API_KEY/d; /^TAILSCALE_OAUTH_CLIENT_ID/d' /tmp/creds/provider
 rm -f /tmp/tofu.args
-tar -C /tmp/src -cf - . | CREDENTIALS_DIRECTORY=/tmp/creds bash /role/files/platform-tofu-sandbox plan tofu/bootstrap >/dev/null 2>&1
+sandbox_plan
 grep -qx 'tofu plan -input=false -lock=false -no-color' /tmp/tofu.args && pass "without it, the sandbox refreshes as before" || fail "sandbox: $(cat /tmp/tofu.args)"
+grep -qx 'vultr= tailscale=' /tmp/tofu.env && pass "without it, no placeholder" || fail "placeholders: $(cat /tmp/tofu.env)"
 # apply: plan, apply that saved plan only when it changes something, then
 # plan again, which must be empty. The fake tofu reports changes until it has
 # applied (or always, with /tmp/tofu.drift).

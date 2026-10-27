@@ -211,7 +211,16 @@
     name: platform-runner.service
     enabled: true
     state: started
-  when: platform_app_key.stat.exists
+  when: platform_app_key.stat.exists and platform_runner_start | bool
+
+# A host built beside the live one (prod-forge-gateway-next, platform#150)
+# holds the App key before its turn: one runner is registered at a time.
+- name: Keep the runner stopped on a host that is not the live runner yet
+  ansible.builtin.systemd_service:
+    name: platform-runner.service
+    enabled: false
+    state: stopped
+  when: not platform_runner_start | bool
 
 - name: Say why the runner did not start
   ansible.builtin.debug:

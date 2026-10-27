@@ -7,9 +7,9 @@ that the platform stacks need, with plain `curl`.
 
     <master token on stdin> | mint-token mint <name> --perm '<group>' ...
         [--bucket <name>] [--zone <zone id>] [--ttl 1d] (--allow-ip <cidr> ... | --any-ip)
-        --env-file <path> [--fields cf,s3] [--s3-names ID,SECRET] [--set KEY=VALUE ...] [--dry-run]
+        --env-file <path> [--append] [--fields cf,s3] [--s3-names ID,SECRET] [--set KEY=VALUE ...] [--dry-run]
     <master token on stdin> | mint-token revoke <name> [--env-file <path>] [--dry-run]
-    <master token on stdin> | mint-token list [--prefix <name prefix>]
+    <master token on stdin> | mint-token list [--prefix <name prefix>] [--perm <text> ...]
 
 The master token comes on stdin, one line. It is never in argv, never in a
 file on disk and never printed: curl gets it from a config file (`-K`) in a
@@ -17,6 +17,10 @@ root-only folder on /run (memory), deleted on exit.
 
 A minted token's value is written only into --env-file (root:root 0600, in a
 root-only folder, never over an existing file) and never printed. With
+--append the file must already exist (root-owned 0600, not a link) and hold
+none of the new names; the lines are added and the file is replaced whole.
+For a stack that needs two tokens in one file (tofu/docs-site: its own
+token, then the upload key under --s3-names). With
 --fields s3 the file also gets the token's R2 S3 keys: AWS_ACCESS_KEY_ID is
 the token id and AWS_SECRET_ACCESS_KEY is the SHA-256 of its value
 (Cloudflare R2 tokens). --s3-names gives those two lines other names, for a
@@ -33,6 +37,10 @@ token here and pass it to the stack instead.
 
 A zone permission (DNS Write, for example) needs --zone, and applies to the
 named zones only: this script never grants a zone permission on every zone.
+
+list --perm 'DNS' --perm 'Zone' finds every account token that can change
+DNS or zone settings, with its policies (#203). It lists account-owned tokens
+only: tokens on a person's profile are checked in the dashboard.
 
 --dry-run makes no change: mint resolves the permission groups and prints the
 request body; revoke prints the token ids it would delete. Both still read
@@ -204,18 +212,46 @@ def env_lines(token_id: str, value: str, fields: list[str], extra: list[str],
     return "".join(f"{line}\n" for line in lines)
 
 
-def check_env_target(path: str, must_be_root: bool) -> None:
+def check_env_target(path: str, must_be_root: bool, append: bool = False, names: tuple = ()) -> None:
     folder = os.path.dirname(os.path.abspath(path))
     st = os.lstat(folder)
     if not stat.S_ISDIR(st.st_mode) or stat.S_IMODE(st.st_mode) & 0o077:
         die(f"{folder} must be a folder closed to group and others")
     if must_be_root and st.st_uid != 0:
         die(f"{folder} must be owned by root")
-    if os.path.lexists(path):
-        die(f"{path} exists; revoke the old token and delete it first")
+    if not append:
+        if os.path.lexists(path):
+            die(f"{path} exists; revoke the old token and delete it first")
+        return
+    try:
+        fst = os.lstat(path)
+    except FileNotFoundError:
+        die(f"--append needs {path} to exist")
+    if not stat.S_ISREG(fst.st_mode) or stat.S_IMODE(fst.st_mode) != 0o600 or (must_be_root and fst.st_uid != 0):
+        die(f"{path} must be a regular 0600 file" + (" owned by root" if must_be_root else ""))
+    with open(path) as f:
+        have = {line.partition("=")[0] for line in f.read().splitlines()}
+    clash = sorted(set(names) & have)
+    if clash:
+        die(f"{path} already holds {', '.join(clash)}")
 
 
-def write_env(path: str, content: str, owner_root: bool) -> None:
+def write_env(path: str, content: str, owner_root: bool, append: bool = False) -> None:
+    if append:
+        with open(path) as f:
+            content = f.read() + content
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), prefix=".mint-token.")
+        try:
+            with os.fdopen(fd, "w") as f:
+                f.write(content)
+            os.chmod(tmp, 0o600)
+            if owner_root:
+                os.chown(tmp, 0, 0, follow_symlinks=False)
+            os.replace(tmp, path)
+        except BaseException:
+            os.unlink(tmp)
+            raise
+        return
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w") as f:
         f.write(content)
@@ -235,7 +271,9 @@ def cmd_mint(api: Api, a: argparse.Namespace, now: datetime) -> None:
         if not ENV_NAME_RE.match(key) or "=" not in item:
             die(f"--set needs KEY=VALUE, not {item!r}")
     is_root = os.geteuid() == 0
-    check_env_target(a.env_file, must_be_root=is_root)
+    names = (["CLOUDFLARE_API_TOKEN"] if "cf" in fields else []) + (list(s3_names) if "s3" in fields else [])
+    names += [item.partition("=")[0] for item in a.set]
+    check_env_target(a.env_file, must_be_root=is_root, append=a.append, names=tuple(names))
     groups = api.request("GET", f"accounts/{api.account}/tokens/permission_groups")["result"]
     body = token_body(a.name, groups, a.perm, a.bucket, a.allow_ip,
                       parse_ttl(a.ttl, now) if a.ttl else None, api.account, a.zone, a.any_ip)
@@ -252,7 +290,7 @@ def cmd_mint(api: Api, a: argparse.Namespace, now: datetime) -> None:
     if not value:
         die(f"token {created.get('id')} was made but no value came back; revoke it")
     try:
-        write_env(a.env_file, env_lines(created["id"], value, fields, a.set, s3_names), owner_root=is_root)
+        write_env(a.env_file, env_lines(created["id"], value, fields, a.set, s3_names), owner_root=is_root, append=a.append)
     except OSError as error:
         api.request("DELETE", f"accounts/{api.account}/tokens/{created['id']}")
         die(f"could not write {a.env_file} ({error.strerror}); the new token was deleted")
@@ -275,11 +313,26 @@ def cmd_revoke(api: Api, a: argparse.Namespace) -> None:
     print(json.dumps({"name": a.name, "deleted": ids, "env_file_removed": removed}))
 
 
+def token_groups(t: dict) -> list[str]:
+    return [g.get("name") or g.get("id", "") for p in t.get("policies") or [] for g in p.get("permission_groups") or []]
+
+
 def cmd_list(api: Api, a: argparse.Namespace) -> None:
-    rows = [{"name": t.get("name"), "id": t.get("id"), "status": t.get("status"),
-             "expires_on": t.get("expires_on"),
-             "allow_ip": ((t.get("condition") or {}).get("request_ip") or {}).get("in")}
-            for t in api.tokens() if t.get("name", "").startswith(a.prefix)]
+    rows = []
+    for t in api.tokens():
+        if not t.get("name", "").startswith(a.prefix):
+            continue
+        groups = token_groups(t)
+        if a.perm and not any(m.lower() in g.lower() for m in a.perm for g in groups):
+            continue
+        row = {"name": t.get("name"), "id": t.get("id"), "status": t.get("status"),
+               "expires_on": t.get("expires_on"),
+               "allow_ip": ((t.get("condition") or {}).get("request_ip") or {}).get("in")}
+        if a.perm:
+            row["policies"] = [{"resources": sorted(p.get("resources") or {}),
+                                "permission_groups": [g.get("name") or g.get("id") for g in p.get("permission_groups") or []]}
+                               for p in t.get("policies") or []]
+        rows.append(row)
     print(json.dumps(rows, indent=2))
 
 
@@ -295,6 +348,7 @@ def parser() -> argparse.ArgumentParser:
     m.add_argument("--allow-ip", action="append", default=[])
     m.add_argument("--any-ip", action="store_true")
     m.add_argument("--env-file", required=True)
+    m.add_argument("--append", action="store_true")
     m.add_argument("--fields", default="cf,s3")
     m.add_argument("--s3-names", default="AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY")
     m.add_argument("--set", action="append", default=[])
@@ -305,6 +359,8 @@ def parser() -> argparse.ArgumentParser:
     r.add_argument("--dry-run", action="store_true")
     ls = sub.add_parser("list")
     ls.add_argument("--prefix", default="")
+    ls.add_argument("--perm", action="append", default=[],
+                    help="only tokens with a permission group whose name contains this text (case ignored); shows their policies")
     return p
 
 
