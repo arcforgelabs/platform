@@ -1,0 +1,210 @@
+{
+  "_comment": "Labels for every arcforgelabs repository (platform#250). Phase 1 applies them with tofu/github from the gateway. Until then this file is the record; change labels here, not in the web page.",
+  "labels": [
+    {
+      "name": "blocked",
+      "color": "b60205",
+      "description": "Cannot move; first comment says why"
+    },
+    {
+      "name": "break-glass",
+      "color": "e11d21",
+      "description": "Manual production change; PR within 24 hours"
+    },
+    {
+      "name": "bug",
+      "color": "d73a4a",
+      "description": "Something isn't working"
+    },
+    {
+      "name": "deploy",
+      "color": "5319e7",
+      "description": "A deploy record"
+    },
+    {
+      "name": "documentation",
+      "color": "0075ca",
+      "description": "Improvements or additions to documentation"
+    },
+    {
+      "name": "drift",
+      "color": "c5def5",
+      "description": "Git and the real system differ"
+    },
+    {
+      "name": "duplicate",
+      "color": "cfd3d7",
+      "description": "This issue or pull request already exists"
+    },
+    {
+      "name": "enhancement",
+      "color": "a2eeef",
+      "description": "New feature or request"
+    },
+    {
+      "name": "good first issue",
+      "color": "7057ff",
+      "description": "Good for newcomers"
+    },
+    {
+      "name": "help wanted",
+      "color": "008672",
+      "description": "Extra attention is needed"
+    },
+    {
+      "name": "in-progress",
+      "color": "0e8a16",
+      "description": "Someone is working on it now"
+    },
+    {
+      "name": "invalid",
+      "color": "e4e669",
+      "description": "This doesn't seem right"
+    },
+    {
+      "name": "needs-samuel",
+      "color": "d93f0b",
+      "description": "Only Samuel can move it"
+    },
+    {
+      "name": "question",
+      "color": "d876e3",
+      "description": "Further information is requested"
+    },
+    {
+      "name": "step",
+      "color": "1d76db",
+      "description": "One step of a build-out track"
+    },
+    {
+      "name": "supplier-gate",
+      "color": "fbca04",
+      "description": "Waits on a Supplier change issue in business"
+    },
+    {
+      "name": "wontfix",
+      "color": "ffffff",
+      "description": "This will not be worked on"
+    },
+    {
+      "name": "upstream-drift",
+      "color": "c5def5",
+      "description": "Upstream openclaw changed a part we follow (platform#250)"
+    },
+    {
+      "name": "recheck-due",
+      "color": "fbca04",
+      "description": "A recorded gap reached its re-check date (platform#250)"
+    },
+    {
+      "name": "area: ansible",
+      "color": "bfd4f2",
+      "description": "Ansible roles and playbooks"
+    },
+    {
+      "name": "area: ci",
+      "color": "bfd4f2",
+      "description": "GitHub workflows, rules and repo settings"
+    },
+    {
+      "name": "area: customers",
+      "color": "bfd4f2",
+      "description": "Customer gateway code"
+    },
+    {
+      "name": "area: docs",
+      "color": "bfd4f2",
+      "description": "Docs and plans"
+    },
+    {
+      "name": "area: secrets",
+      "color": "bfd4f2",
+      "description": "Encrypted secrets and key placement"
+    },
+    {
+      "name": "area: scripts",
+      "color": "bfd4f2",
+      "description": "Operator scripts"
+    },
+    {
+      "name": "stack: bootstrap",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/bootstrap"
+    },
+    {
+      "name": "stack: customers",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/customers"
+    },
+    {
+      "name": "stack: docs-site",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/docs-site"
+    },
+    {
+      "name": "stack: estate",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/estate"
+    },
+    {
+      "name": "stack: github",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/github"
+    },
+    {
+      "name": "stack: grafana",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/grafana"
+    },
+    {
+      "name": "stack: oce-canary",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/oce-canary"
+    },
+    {
+      "name": "stack: prod-forge-gateway",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/prod-forge-gateway"
+    },
+    {
+      "name": "stack: prod-forge-openbao",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/prod-forge-openbao"
+    },
+    {
+      "name": "stack: staff-keycloak",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/staff-keycloak"
+    },
+    {
+      "name": "stack: staff-keycloak-host",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/staff-keycloak-host"
+    },
+    {
+      "name": "stack: tailscale",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/tailscale"
+    },
+    {
+      "name": "stack: vultr-identities",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/vultr-identities"
+    },
+    {
+      "name": "stack: wazuh-host",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/wazuh-host"
+    },
+    {
+      "name": "stack: xforge-b2",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/xforge-b2"
+    },
+    {
+      "name": "stack: xforge-p4-backup",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/xforge-p4-backup"
+    }
+  ]
+}

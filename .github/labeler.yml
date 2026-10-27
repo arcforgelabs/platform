@@ -1,0 +1,95 @@
+# Path label rules (platform#250, register row `labels`). Same shape as
+# upstream openclaw's .github/labeler.yml. The labeler workflow comes in
+# phase 1, after tofu/github creates the labels in .github/labels.json.
+# Every label here must exist in that file (test-upstream-watch checks it).
+"area: ansible":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "ansible/**"
+"area: ci":
+  - changed-files:
+      - any-glob-to-any-file:
+          - ".github/**"
+"area: customers":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "customers/**"
+          - "tofu/modules/customer-gateway/**"
+"area: docs":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "docs/**"
+          - "*.md"
+"area: secrets":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "secrets/**"
+          - "scripts/openbao/**"
+"area: scripts":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "scripts/**"
+"stack: bootstrap":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/bootstrap/**"
+"stack: customers":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/customers/**"
+"stack: docs-site":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/docs-site/**"
+"stack: estate":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/estate/**"
+"stack: github":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/github/**"
+"stack: grafana":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/grafana/**"
+"stack: oce-canary":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/oce-canary/**"
+"stack: prod-forge-gateway":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/prod-forge-gateway/**"
+"stack: prod-forge-openbao":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/prod-forge-openbao/**"
+"stack: staff-keycloak":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/staff-keycloak/**"
+"stack: staff-keycloak-host":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/staff-keycloak-host/**"
+"stack: tailscale":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/tailscale/**"
+"stack: vultr-identities":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/vultr-identities/**"
+"stack: wazuh-host":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/wazuh-host/**"
+"stack: xforge-b2":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/xforge-b2/**"
+"stack: xforge-p4-backup":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/xforge-p4-backup/**"
