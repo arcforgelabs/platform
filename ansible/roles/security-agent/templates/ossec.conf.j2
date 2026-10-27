@@ -33,6 +33,14 @@
     <disabled>yes</disabled>
   </active-response>
 
+  <!--
+    No remote upgrade either: the manager must not push packages to this
+    host. Ansible upgrades the agent from the pinned apt source instead.
+  -->
+  <agent-upgrade>
+    <enabled>no</enabled>
+  </agent-upgrade>
+
   <rootcheck>
     <disabled>no</disabled>
     <check_files>yes</check_files>
