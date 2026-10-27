@@ -51,7 +51,8 @@ Rule: Wazuh and the alert path start and keep working with Tailscale down to its
 | Alloy on the OpenBao box | OpenBao metrics | loopback 127.0.0.1:8200, no tailnet grant | `security-agent` `openbao.alloy` |
 | Alloy on a Keycloak box | Keycloak management port 9000 | loopback or the box's own tailnet name | inventory |
 | Person-device list (rule 100417) | Tailscale device list | `tailscale status` on the gateway, no extra key | `tasks/main.yml` |
-| Cloud audit poller | Linode, Cloudflare, Tailscale audit logs | one read-only token each, in SOPS (gateway + YubiKeys) | `secrets/wazuh/cloud-audit.sops.yaml` |
+| Cloud audit poller | Linode, Cloudflare, Tailscale audit logs | one read-only token each, in SOPS (gateway + YubiKeys) | `secrets/wazuh/cloud-audit*.sops.yaml` |
+| Tailscale token mints with no alert (rule 100266) | the cloud audit's own client and `wazuh_manager_tailscale_known_token_clients` | client ids, not secrets | `defaults/main.yml` |
 | Archive | R2 bucket `arcforge-wazuh-archive` | write-only key, bucket only, `wazuh-1`'s address only, in SOPS | `secrets/wazuh/r2-archive.sops.yaml` |
 
 Keycloak: people sign in to the Wazuh dashboard and Grafana with local accounts now. When the staff Keycloak is live, both move to it (Wazuh dashboard OpenID Connect, Grafana Generic OAuth on the stack), and the local `admin` and Grafana break-glass logins stay as the way in when Keycloak is down. Keycloak boxes are watched: rules 100410-100437 and 100301, 18 Grafana rules.
@@ -65,13 +66,13 @@ OpenBao: the Wazuh `admin` and `wazuh-wui` passwords, the Grafana break-glass lo
 | 1 | Samuel | Step 1 gate card (plan and the four changes) |
 | 2 | Samuel | Merge the pull request. `tofu/tailscale` applies on merge: `tag:wazuh` and its grants go live |
 | 3 | Agent | Gateway: `platform-tofu new-state-key` for `tofu/wazuh-host` and `tofu/grafana`; apply `tofu/bootstrap` (state buckets, archive bucket and lock); mint R2 state keys |
-| 4 | Samuel | Tailscale console: OAuth client, scope `auth_keys`, tag `tag:wazuh` (placed with `scripts/tailscale/place-oauth-client --stack wazuh-host`) |
-| 5 | Agent | Gateway: `/root/.ssh/wazuh-deploy` key; set `gateway_ssh_public_key`; Vultr key: the same sub-user key as `staff-keycloak-host` |
+| 4 | Samuel | Tailscale console: OAuth client, scope `auth_keys`, tag `tag:wazuh`. Placed from the clipboard with `scripts/gateway/place-copied --scopes auth_keys apply/wazuh-host.env TAILSCALE_OAUTH_CLIENT_SECRET` (the operator account cannot run `place-oauth-client`'s root shell on prod-forge-gateway-next) |
+| 5 | Agent | Gateway: the gateway-runner role makes `/root/.ssh/wazuh-deploy` once and writes its public half as `TF_VAR_gateway_ssh_public_key` into `plan/` and `apply/wazuh-host.env` (`platform_deploy_keys`; run with `sudo platform-role-self <main commit>`). Vultr key: its own service user (`tofu/vultr-identities`, placed in 2.2) |
 | 6 | Samuel | Go for the `tofu/wazuh-host` apply (decision card). Agent applies, writes a Deploy record |
 | 7 | Samuel | Copy `admin` and `wazuh-wui` from `/root/wazuh-install/wazuh-passwords.txt` on `wazuh-1` into Bitwarden and paper (agent opens it for him); agent shreds the file |
-| 8 | Samuel | Grafana: a service account token (alerting and folders) and a Cloud access policy token (stacks read, access policies write). Agent places them in `apply/grafana.env` |
+| 8 | Samuel | Grafana: a service account token (alerting and folders) and a Cloud access policy token (stacks read, access policies write). Each is placed from the clipboard with `scripts/gateway/place-copied apply/grafana.env GRAFANA_AUTH` and `... GRAFANA_CLOUD_ACCESS_POLICY_TOKEN`. The alert address (not secret, kept out of git) goes into both `plan/grafana.env` and `apply/grafana.env` with `place-copied <file> TF_VAR_samuel_email` |
 | 9 | Agent | Apply `tofu/grafana`; run the playbook on `wazuh-1` and wave 1 hosts |
-| 10 | Samuel | Linode token (`account:read_only`, `events:read_only`, 90 days). Agent encrypts it into `secrets/wazuh/cloud-audit.sops.yaml` by pull request |
+| 10 | Samuel | Linode token (`account:read_only`, `events:read_only`, 90 days). Agent encrypts it into `secrets/wazuh/cloud-audit.sops.yaml` by pull request (done, #246). Tailscale client, scope `logs:configuration:read` only: `scripts/wazuh/encrypt-tailscale-audit-client` writes `secrets/wazuh/cloud-audit-tailscale.sops.yaml`, then a pull request |
 | 11 | Agent | Mint the R2 archive writer (`mint-token`, bucket only, object write, wazuh-1's address) into `secrets/wazuh/r2-archive.sops.yaml` |
 | 12 | Samuel | Grafana IRM app on his phone; agent sets `irm_integration_url` |
 | Later | | Cloudflare and Tailscale poller sources (handover day 4), Keycloak sign-in (step 9), customer hosts (step 10, separate yes) |

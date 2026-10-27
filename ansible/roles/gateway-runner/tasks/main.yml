@@ -62,3 +62,6 @@
 
 - name: Make the operator accounts and their sudo rule
   ansible.builtin.include_tasks: operators.yml
+
+- name: Make the deploy keys for the hosts the gateway builds
+  ansible.builtin.include_tasks: deploy-keys.yml

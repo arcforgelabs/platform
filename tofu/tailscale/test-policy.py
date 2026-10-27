@@ -17,6 +17,8 @@ POLICY = Path(__file__).resolve().parent / "policy.hujson"
 REPO = POLICY.parents[2]
 EXCEPTIONS = REPO / "docs" / "ssh-exceptions.md"
 TAG_EXCEPTIONS = REPO / "docs" / "tag-exceptions.md"
+# Tags that an OAuth client holds, not a box (tofu/tailscale/README.md).
+CLIENT_TAGS = {"tag:tailscale-apply"}
 DEVICES = POLICY.parent / "devices.yaml"
 # The one add-on tag a box may carry beside its role tag.
 ADD_ON = "tag:remote-desktop"
@@ -171,7 +173,7 @@ class OneTagPerBoxTests(unittest.TestCase):
 
     def test_each_tag_owner_has_a_box_in_code_or_an_exception(self) -> None:
         listed = {row["where"] for row in tag_exceptions()}
-        in_code = tags_in_code()
+        in_code = tags_in_code() | CLIENT_TAGS
         for tag in policy()["tagOwners"]:
             self.assertTrue(tag in in_code or tag in listed, f"{tag} has no box in code and no row in docs/tag-exceptions.md")
 
