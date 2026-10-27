@@ -2,6 +2,29 @@
 # RustDesk's service runs as root, and `rustdesk --option` reads and writes
 # the service's own config. The script sets only the keys that differ and
 # restarts the service only when it changed one.
+- name: Read the installed RustDesk version
+  ansible.builtin.command: dpkg-query -W -f=${Version} rustdesk
+  register: workstation_rustdesk_installed
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Install the pinned RustDesk release
+  when: workstation_rustdesk_installed.stdout != workstation_rustdesk_version
+  block:
+    - name: Download the pinned RustDesk package
+      ansible.builtin.get_url:
+        url: "{{ workstation_rustdesk_deb_url }}"
+        dest: "/var/cache/rustdesk-{{ workstation_rustdesk_version }}-x86_64.deb"
+        checksum: "sha256:{{ workstation_rustdesk_deb_sha256 }}"
+        mode: "0644"
+
+    # In check mode the download above only reports; there is no file yet.
+    - name: Install the pinned RustDesk package
+      when: not ansible_check_mode
+      ansible.builtin.apt:
+        deb: "/var/cache/rustdesk-{{ workstation_rustdesk_version }}-x86_64.deb"
+
 - name: RustDesk is installed
   ansible.builtin.command: rustdesk --version
   changed_when: false

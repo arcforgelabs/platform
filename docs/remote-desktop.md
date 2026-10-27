@@ -16,7 +16,7 @@ What it costs: when Tailscale is down, RustDesk is down too. For servers the bre
 
 ## Settings baseline
 
-Set on each controlled device (the device you connect into) by the `workstation` Ansible role, from the forge server ([workstations.md](workstations.md)). The list it applies is `workstation_rustdesk_options` in [`ansible/roles/workstation/defaults/main.yml`](../ansible/roles/workstation/defaults/main.yml); this table explains it. Two-factor is set by hand. Keys from RustDesk's advanced settings reference (rustdesk.com/docs, client configuration). Check them again after each RustDesk upgrade.
+Set on each controlled device (the device you connect into) by the `workstation` Ansible role, from the forge server ([workstations.md](workstations.md)). The list it applies is `workstation_rustdesk_options` in [`ansible/roles/workstation/defaults/main.yml`](../ansible/roles/workstation/defaults/main.yml); this table explains it. Two-factor is set by hand. Keys from RustDesk's advanced settings reference (rustdesk.com/docs, client configuration). Check them again after each RustDesk upgrade. The RustDesk release is pinned there too (`workstation_rustdesk_version`, the `.deb` URL and its sha256); the role installs it on a Linux device that runs another version, so nobody presses the app's Download button.
 
 | Key | Value | Why |
 |---|---|---|

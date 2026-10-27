@@ -3,6 +3,13 @@
 # connect into. The table in that doc explains each key; this list is the one
 # that is applied. Order is kept. The permanent password and the two-factor
 # secret are never set here: Samuel sets both on the device.
+# The RustDesk release each Linux device runs. The role installs this .deb
+# when the device has another version; the checksum is GitHub's digest for
+# the asset. Bump all three together (check the release notes first).
+workstation_rustdesk_version: "1.5.0"
+workstation_rustdesk_deb_url: "https://github.com/rustdesk/rustdesk/releases/download/1.5.0/rustdesk-1.5.0-x86_64.deb"
+workstation_rustdesk_deb_sha256: "4e2b9701d25a7ef373f3d09bda584a37d6902f97a6ab15f2e86d4a5783e2a0ec"
+
 workstation_rustdesk_options:
   - [direct-server, "Y"]
   - [direct-access-port, "21118"]
