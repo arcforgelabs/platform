@@ -1,0 +1,119 @@
+#!/usr/bin/python3 -I
+"""Run one wazuh-1 step from this host. Root only.
+
+    sudo platform-wazuh passwords
+    sudo platform-wazuh shred
+    sudo platform-wazuh manager <40-character commit on main>
+
+Steps (ansible/roles/wazuh-manager/README.md, rows 7 and 9, platform#185):
+
+    passwords   show the admin and wazuh-wui lines of wazuh-1's first-boot
+                password file on this terminal, wait for Enter, clear it
+    shred       shred that file on wazuh-1
+    manager     ansible-playbook playbooks/security-monitoring.yml
+                --limit wazuh-1, from the commit
+
+An operator on prod-forge-gateway-next has no root shell, and only root holds
+the wazuh-1 deploy key. Each step runs one fixed command over that key.
+"passwords" needs a terminal on both ends: the two lines go from SSH straight
+to the screen, never into a pipe, a file or a log. "manager" fetches the
+commit the way platform-openbao does (on main, the tarball's top directory
+names this repo and that commit). No other argument, option or path reaches
+SSH or Ansible.
+"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+ROLE_SELF = "/usr/local/sbin/platform-role-self"
+WORK = "/var/lib/platform-wazuh"
+SOPS_KEY = "/etc/arcforge/secrets/sops/platform.agekey"
+SHA = re.compile(r"[0-9a-f]{40}")
+FILE = "/root/wazuh-install/wazuh-passwords.txt"
+# wazuh-passwords-tool.sh -a names API users "Wazuh API user <name>".
+LINES = "The password for (user admin|(Wazuh API )?user wazuh-wui) is "
+SSH = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "root@wazuh-1"]
+REMOTE = {
+    "passwords": f"test -f {FILE} || {{ echo 'No passwords file yet (first boot still running, or it is shredded).'; exit 3; }}; "
+                 f"grep -E '{LINES}' {FILE}",
+    "shred": f"if test -f {FILE}; then shred -u {FILE} && echo shredded; else echo 'already gone'; fi",
+}
+CLEAR = "\033[3J\033[H\033[2J"
+
+
+def load_role_self(path: str = ROLE_SELF):
+    loader = importlib.machinery.SourceFileLoader("platform_role_self", path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("platform_role_self", loader))
+    loader.exec_module(module)
+    return module
+
+
+def parse(argv: list[str]) -> tuple[str, str | None]:
+    if argv in (["passwords"], ["shred"]):
+        return argv[0], None
+    if len(argv) == 2 and argv[0] == "manager" and SHA.fullmatch(argv[1]):
+        return "manager", argv[1]
+    raise SystemExit(__doc__.split("\n\n")[1])
+
+
+def passwords() -> int:
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        print("platform-wazuh: refused: passwords shows on a terminal only (ssh -t)", file=sys.stderr)
+        return 1
+    rc = subprocess.run(SSH + [REMOTE["passwords"]]).returncode
+    try:
+        input("\nPress Enter once both are in Bitwarden and on paper. The screen is then cleared. ")
+    except EOFError:
+        pass
+    sys.stdout.write(CLEAR)
+    sys.stdout.flush()
+    return rc
+
+
+def manager(sha: str) -> int:
+    rs = load_role_self()
+    try:
+        with open(rs.CONFIG) as f:
+            repo = json.load(f)["repo"]
+        token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
+        plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
+        token = token_tool.installation_token({"contents": "read"})
+        rs.on_main(token_tool.github, repo, token, sha)
+        os.makedirs(WORK, mode=0o700, exist_ok=True)
+        dest = os.path.join(WORK, sha)
+        shutil.rmtree(dest, ignore_errors=True)
+        os.makedirs(dest, 0o700)
+        with plan_source.tarball(repo, token, sha) as stream:
+            base = repo.replace("/", "-")
+            rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+    except rs.Refused as reason:
+        print(f"platform-wazuh: refused: {reason}", file=sys.stderr)
+        return 1
+    except (ValueError, KeyError, OSError) as error:
+        print(f"platform-wazuh: refused: {type(error).__name__}: {error}", file=sys.stderr)
+        return 1
+    print(f"platform-wazuh: manager from main's code at {sha[:12]}", file=sys.stderr)
+    env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1",
+           "SOPS_AGE_KEY_FILE": SOPS_KEY}
+    cmd = ["ansible-playbook", "playbooks/security-monitoring.yml", "--limit", "wazuh-1"]
+    return subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=env).returncode
+
+
+def main(argv: list[str]) -> int:
+    step, sha = parse(argv)
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    if step == "passwords":
+        return passwords()
+    if step == "shred":
+        return subprocess.run(SSH + [REMOTE["shred"]]).returncode
+    return manager(sha)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
