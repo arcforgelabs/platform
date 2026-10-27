@@ -2,7 +2,8 @@
 
 GitHub settings as code. It holds the ruleset on this repo's `main` branch,
 which was made by hand on 8 October 2026 (id `24701994`) and is brought in by
-the `import` block in `main.tf`. Later steps add organisation settings and
+the `import` block in `main.tf`, and this repo's labels from
+`.github/labels.json` (platform#250). Later steps add organisation settings and
 runner groups (GitOps Plan, Repo).
 
 ## The ruleset on `main`
@@ -25,8 +26,8 @@ GitHub App token for each run from the runner's App (`ansible/roles/gateway-runn
 
 | File | Contents |
 |---|---|
-| `plan/github.env` | `GITHUB_APP_PERMISSIONS=administration=read`; `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` from a Workers R2 Storage Bucket Item Read token for `arcforge-platform-tfstate-github` only |
-| `apply/github.env` | `GITHUB_APP_PERMISSIONS=administration=write`; the same S3 names from an Item Write token for that bucket only |
+| `plan/github.env` | `GITHUB_APP_PERMISSIONS=administration=read,issues=read`; `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` from a Workers R2 Storage Bucket Item Read token for `arcforge-platform-tfstate-github` only |
+| `apply/github.env` | `GITHUB_APP_PERMISSIONS=administration=write,issues=write`; the same S3 names from an Item Write token for that bucket only |
 
 State: bucket `arcforge-platform-tfstate-github` (from `state_stacks` in
 `tofu/bootstrap`), encrypted with this stack's own passphrase,
@@ -54,6 +55,18 @@ blocked.
    in-place update of `github_repository_ruleset.main`, nothing else.
 4. Open any pull request and check that it shows `context`, `static`, `plan`,
    `role-test`, `box-policy` and `secret-scan` as required.
+
+## Labels
+
+`.github/labels.json` is the one list of labels; `.github/labeler.yml` maps
+paths to them in upstream openclaw's shape. Change a label there, in a pull
+request, never in the web page. The 17 labels made by hand before 27 October
+2026 are brought in by the `import` block (`labels_made_by_hand`). Removing a
+label from the file deletes it from GitHub on the next apply, so the plan
+shows it as a destroy: read it before you type `yes`.
+
+Labels need the runner App's **Issues** permission (read for a plan, write
+for an apply), on top of Administration.
 
 ## Known limit: the plan never shows "No changes"
 

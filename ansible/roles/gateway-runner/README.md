@@ -316,7 +316,9 @@ The runner registers itself with a GitHub App, so no person's token is on the
 host. The App needs these permissions, on `arcforgelabs/platform` only:
 **Administration: read and write** (registers the runner), and **Contents:
 read** and **Actions: read** (`platform-plan-gate` compares the workflow file
-with main's and finds the job on this runner).
+with main's and finds the job on this runner), and **Issues: read and
+write** (`tofu/github` manages this repo's labels, platform#250; added 27
+October 2026, Deploy #302).
 
 GitHub makes Apps only in the web console. This is a hand step and needs
 Samuel's GitHub sign-in:
