@@ -53,29 +53,36 @@ cat >"$work/bin/age-plugin-yubikey" <<'STUB'
 i=0; while [ "$i" -lt "${KEYS:-1}" ]; do echo "#       Serial: 4015$i, Slot: 1"; i=$((i+1)); done
 STUB
 # The fake YubiKey job, only in ~/.local/bin as sops is on workstation-01.
+# It prints what sops 3.13 with age-plugin-yubikey 0.5.1 prints: the PIN
+# prompt (written before echo is turned off, as age's term.ReadSecret does),
+# the plugin's own wrong-PIN text, and nothing at all while the key waits for
+# a touch (sops says "age: waiting on yubikey plugin..." only after 5 s).
 cat >"$work/home/.local/bin/yk-job" <<'STUB'
 #!/usr/bin/env python3
-import getpass, os, sys
+import getpass, os, sys, time
 open(os.path.join(os.environ["STUB"], "ran"), "w").write("1")
 mode = sys.argv[1] if len(sys.argv) > 1 else ""
+prompt = "Enter PIN for YubiKey with serial 40150"
 if mode in ("echo-prompt", "reprompt"):
     # Like a plugin that prints its prompt before it turns echo off: whatever
     # the terminal echoes lands in the log.
-    print("Enter PIN for YubiKey with serial 40150: ", end="", flush=True)
+    print(prompt + " ", end="", flush=True)
     pin = sys.stdin.readline().strip()
 else:
-    pin = getpass.getpass("Enter PIN for YubiKey with serial 40150: ")
+    pin = getpass.getpass(prompt + " ")
+tries = "1 try" if mode == "last-try" else "2 tries"
 if mode == "reprompt" and pin != "123456":
-    print("Error: Invalid PIN (2 tries remaining before it is blocked)")
-    print("Enter PIN for YubiKey with serial 40150: ", end="", flush=True)
+    print(f"Invalid PIN ({tries} remaining before it is blocked)")
+    print(prompt + " ", end="", flush=True)
     sys.stdin.readline()
     open(os.path.join(os.environ["STUB"], "second-pin"), "w").write("1")  # must never happen
     sys.exit(1)
 if pin != "123456":
-    print("Error: Invalid PIN (2 tries remaining before it is blocked)")
+    print(f"Failed to get the data key: Invalid PIN ({tries} remaining before it is blocked)")
     sys.exit(1)
-print("Please touch the YubiKey")
+time.sleep(1.6)  # the key blinks; the plugin prints nothing
 if mode == "no-touch":
+    print("2026/10/27 11:00:05 age: waiting on yubikey plugin...")
     print("Failed to decrypt YubiKey stanza")
     sys.exit(1)
 print("tool-detail: label proof-x, id 42")
@@ -145,11 +152,19 @@ expect two-keys "  Make test token
   ✗ 2 YubiKeys are plugged in. Leave only one."
 [ ! -e "$work/s/ran" ] || fail "the job ran with two keys"
 
+# The last try: the reason says "1 try", not "1 tries".
+window 000000 1 "Make test token" yk-job last-try
+expect last-try "  Make test token
+
+  YubiKey PIN: ••••••
+
+  ✗ Wrong PIN. 1 try left."
+
 # A touch while the PIN prompt waits types a 44-character code and Enter.
 window "cccccdhfnccdutglthrihkbfeeudbkiekrblbruefugf" 1 "Make test token" yk-job
 expect touched-during-pin "  Make test token
 
-  YubiKey PIN: ••••••••••••••••••••••••••••••••••••••••••••
+  YubiKey PIN: ••••••••
 
   ✗ The key was touched too early. Type the PIN first, then touch."
 [ ! -e "$work/s/ran" ] || fail "the job ran with a touch code as the PIN"

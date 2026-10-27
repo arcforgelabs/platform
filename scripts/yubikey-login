@@ -25,11 +25,17 @@ import sys
 import termios
 import time
 
-TOUCH_RE = re.compile(rb"touch the yubikey", re.I)
+# age-plugin-yubikey prints nothing while the key waits for a touch (0.5.1).
+# sops 3.13 (age 1.3.1) says "age: waiting on yubikey plugin..." only after
+# 5 seconds. So the touch line shows once the PIN has been sent and the job
+# goes quiet for TOUCH_AFTER seconds; a wrong PIN is refused well before that.
+TOUCH_RE = re.compile(rb"waiting on yubikey plugin", re.I)
+TOUCH_AFTER = 1.0
 PIN_RE = re.compile(rb"enter pin for yubikey", re.I)
 # A YubiKey PIV PIN is 6 to 8 characters. A touch while the PIN prompt waits
 # makes the key type a 44-character one-time code instead.
 PIN_OK = re.compile(r"^.{6,8}$")
+MAX_DOTS = 8
 
 
 def say(line: str) -> None:
@@ -57,11 +63,13 @@ def read_pin(prompt: str) -> str:
                     raise KeyboardInterrupt
                 if ch in (b"\x7f", b"\x08"):
                     if pin:
+                        if len(pin) <= MAX_DOTS:
+                            t.write("\b \b".encode())
                         pin.pop()
-                        t.write("\b \b".encode())
                     continue
                 pin.append(ch.decode(errors="replace"))
-                t.write("•".encode())
+                if len(pin) <= MAX_DOTS:  # a touch code stays one PIN wide
+                    t.write("•".encode())
         finally:
             termios.tcsetattr(fd, termios.TCSADRAIN, old)
             t.write(b"\n")
@@ -78,9 +86,10 @@ def plugged_keys() -> int:
 
 def reason_for(log: bytes, saw_touch: bool) -> str:
     text = log.decode(errors="replace")
-    tries = re.search(r"Invalid PIN[^\n]*?(\d+)\s+tr", text)
+    tries = re.search(r"Invalid PIN \((\d+) tr", text)
     if tries:
-        return f"Wrong PIN. {tries.group(1)} tries left."
+        n = tries.group(1)
+        return f"Wrong PIN. {n} {'try' if n == '1' else 'tries'} left."
     if re.search(r"PIN locked", text):
         return "The PIN is locked after 3 wrong tries. Unlock it with the PUK."
     if re.search(r"by accident|PIN was too long", text):
@@ -123,7 +132,7 @@ def run(cmd: list[str], pin: str, log_path: str) -> tuple[int, bytes, bool]:
         except OSError as error:
             print(f"yubikey-login: cannot run {cmd[0]}: {error.strerror}")
             os._exit(127)
-    log, sent_pin, saw_touch, buf = b"", False, False, b""
+    log, sent_pin, saw_touch, buf, sent_at = b"", False, False, b"", 0.0
     with open(log_path, "ab") as out:
         while True:
             try:
@@ -133,6 +142,9 @@ def run(cmd: list[str], pin: str, log_path: str) -> tuple[int, bytes, bool]:
             if not ready:
                 if os.waitpid(pid, os.WNOHANG)[0]:
                     break
+                if sent_pin and not saw_touch and time.monotonic() - sent_at >= TOUCH_AFTER:
+                    say("  Touch your YubiKey now...")
+                    saw_touch = True
                 continue
             try:
                 chunk = os.read(fd, 4096)
@@ -146,13 +158,13 @@ def run(cmd: list[str], pin: str, log_path: str) -> tuple[int, bytes, bool]:
             buf = (buf + chunk)[-512:]
             if not sent_pin and PIN_RE.search(buf):
                 os.write(fd, pin.encode() + b"\n")
-                sent_pin, buf = True, b""
+                sent_pin, buf, sent_at = True, b"", time.monotonic()
             elif sent_pin and PIN_RE.search(buf):
                 # Asked again: the PIN was refused. Send nothing (an empty PIN
                 # could cost a try or hang); stop the job and report the error.
                 stop(pid)
                 break
-            if not saw_touch and TOUCH_RE.search(buf):
+            if sent_pin and not saw_touch and TOUCH_RE.search(buf):
                 say("  Touch your YubiKey now...")
                 saw_touch = True
     try:
