@@ -366,6 +366,17 @@
       "clawsweeper:not-repro-on-main",
       "clawsweeper:queueable-fix",
       "clawsweeper:source-repro"
+    ],
+    "agents_sections": [
+      "Choose good compromises",
+      "Design priorities",
+      "Working agreement",
+      "Execution discipline",
+      "One owner, complete cutover",
+      "Runtime and code safeguards",
+      "Product and validation",
+      "Authority and safety",
+      "Read when relevant"
     ]
   },
   "read": "2026-10-27"
