@@ -21,9 +21,6 @@
     // set only the tags that its own tag owns. It is not a box tag.
     "tag:tailscale-apply": ["autogroup:owner"],
     "tag:workstation": ["autogroup:owner", "tag:tailscale-apply"],
-    // Still on workstation-01. The apply client must own it to take it off
-    // (Deploy #299). It leaves in a later pull request. No grant uses it.
-    "tag:operator-admin-target": ["autogroup:owner", "tag:tailscale-apply"],
     // Haven (prod-arc-haven), until it moves to its rebuilt box (platform#194
     // tag plan). The Machines page showed this tag on Haven on 27 Oct 2026.
     "tag:openclaw-gateway": ["autogroup:owner"],
