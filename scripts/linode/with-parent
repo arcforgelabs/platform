@@ -71,7 +71,8 @@ store() {
   parent=""
   # Every recipient must be a YubiKey: no gateway key, no other key.
   local recipients
-  recipients="$(grep -E '^[[:space:]]+- recipient:' "$tmp" | awk '{print $3}')"
+  # SOPS writes each age entry as "- enc: |" then "recipient: age1...".
+  recipients="$(grep -E '^[[:space:]]+(- )?recipient:' "$tmp" | awk '{print $NF}')"
   [ "$(grep -c . <<<"$recipients")" -eq 3 ] && ! grep -qv '^age1yubikey1' <<<"$recipients" ||
     { rm -f "$tmp"; die "the file is not encrypted to the three YubiKeys only; check .sops.yaml"; }
   mv "$tmp" "$REPO/$FILE"
