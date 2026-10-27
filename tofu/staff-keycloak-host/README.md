@@ -54,9 +54,9 @@ internet ──X──> Vultr firewall group (no rule) ──X──> nftables (
 | 2 | **Samuel** | Merge it. The tailnet change applies on merge |
 | 3 | Agent | Apply `tofu/bootstrap` on the gateway; `platform-tofu new-state-key` for both stacks; mint R2 keys |
 | 4 | **Samuel** | Vultr console: sub-user `platform-tofu` with "Manage Servers" and "Manage Firewall" only, API key limited to the gateway's two addresses. Tailscale console: OAuth client, scope `auth_keys`, tag `tag:staff-keycloak` |
-| 5 | Agent | Place both keys into `apply/staff-keycloak-host.env` on the gateway (no paste: `scripts/tailscale/place-oauth-client` pattern); make `/root/.ssh/staff-keycloak-deploy` on the gateway and set `gateway_ssh_public_key` |
+| 5 | Agent | Place both keys into `apply/staff-keycloak-host.env` on the gateway (`sudo place-key`, from stdin). A role run makes `/root/.ssh/staff-keycloak-deploy` and sets `TF_VAR_gateway_ssh_public_key` (`platform_deploy_keys`) |
 | 6 | **Samuel** | Go for the apply (decision card). Then the agent applies and writes a Deploy record. The 2-hour SSH window starts at the plan |
-| 7 | Agent | Inside the window: first realm apply and `lock-down.sh` (`tofu/staff-keycloak` README, Apply) |
+| 7 | Agent | Inside the window: first realm apply and `sudo staff-keycloak-lock-down` (`tofu/staff-keycloak` README, Apply) |
 | 8 | **Samuel** | Delete the Vultr API key (Vultr console, identity@ + YubiKey) and the Tailscale OAuth client (Tailscale console). The agent removes both from `apply/staff-keycloak-host.env`. A later host change needs a new key from Samuel first |
 
 Credentials (names only, root 0600 on prod-forge-gateway in
