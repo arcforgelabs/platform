@@ -50,6 +50,8 @@ status = "200"
 with open(os.path.join(state, "argv.log"), "a") as f:
     f.write(json.dumps(args) + "\n")
 conf = args[args.index("-K") + 1]
+with open(os.path.join(state, "conf.log"), "a") as f:
+    f.write(conf + "\n")
 bearer = open(conf).read()
 assert "Authorization: Bearer " in bearer
 with open(os.path.join(state, "bearer.log"), "a") as f:
@@ -69,6 +71,11 @@ elif method == "GET" and "/linode/instances" in url:
     else:
         print(json.dumps({"errors": [{"reason": "Invalid Token"}]}))
 elif method == "POST":
+    swap = os.environ.get("FAKE_SWAP")  # "<folder>:<decoy>": swap the folder while Linode answers
+    if swap:
+        folder, decoy = swap.split(":")
+        os.rename(folder, folder + ".moved")
+        os.symlink(decoy, folder)
     body = sys.stdin.read()
     open(os.path.join(state, "post.json"), "w").write(body)
     b = json.loads(body)
@@ -94,6 +101,8 @@ class LinodeMintTokenTest(unittest.TestCase):
         self.secrets = os.path.join(self.tmp, "plan")
         os.mkdir(self.state)
         os.mkdir(self.secrets, 0o700)
+        os.chmod(self.tmp, 0o700)
+        mt.SECRETS = self.tmp  # stands in for /etc/arcforge/secrets/platform
         self.curl = os.path.join(self.tmp, "curl")
         with open(self.curl, "w") as f:
             f.write(FAKE_CURL)
@@ -103,6 +112,7 @@ class LinodeMintTokenTest(unittest.TestCase):
         os.environ["FAKE_VALUE"] = CHILD
         os.environ.pop("FAKE_DELETE_STATUS", None)
         os.environ.pop("FAKE_CHECK_STATUS", None)
+        os.environ.pop("FAKE_SWAP", None)
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -224,7 +234,7 @@ class LinodeMintTokenTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
 
     def test_account_write_token_file(self):
-        path = os.path.join(self.secrets, "linode-sso.token")
+        path = os.path.join(self.tmp, "linode-sso.token")
         out = self.run_cli(["mint", "platform-linode-sso-20261027", "--account-write", "--expiry", "12h",
                             "--token-file", path])
         self.assert_no_secret_leak(out)
@@ -239,7 +249,7 @@ class LinodeMintTokenTest(unittest.TestCase):
         self.assertFalse(os.path.exists(path))
 
     def test_account_write_refusals(self):
-        path = os.path.join(self.secrets, "sso.token")
+        path = os.path.join(self.tmp, "linode-sso.token")
         env = os.path.join(self.secrets, "e.env")
         cases = [
             ["mint", "platform-linode-sso-x", "--account-write", "--expiry", "2d", "--token-file", path],
@@ -313,6 +323,65 @@ class LinodeMintTokenTest(unittest.TestCase):
             mt.main(["check", "--env-file", env], stdin=io.StringIO(""), curl=self.curl, now=NOW)
         with self.assertRaises(SystemExit):  # no such line: nothing to check
             mt.main(["check", "--env-file", env, "--name", "MISSING"], stdin=io.StringIO(""), curl=self.curl)
+
+    def test_only_the_secrets_folders_are_targets(self):
+        # Finding 3 / #360: a safe-looking folder elsewhere is still refused,
+        # for mint and for check, before any call to Linode.
+        other = os.path.join(self.tmp, "other")
+        os.mkdir(other, 0o700)
+        stray = os.path.join(other, "x.env")
+        with open(stray, "w") as f:
+            f.write(f"TF_VAR_linode_token={CHILD}\n")
+        os.chmod(stray, 0o600)
+        for argv in (["mint", "x", "--scope", "linodes:read_only", "--expiry", "6m",
+                      "--env-file", os.path.join(other, "new.env")],
+                     ["mint", "x", "--scope", "linodes:read_only", "--expiry", "6m",
+                      "--env-file", os.path.join(self.secrets, "..", "other", "new.env")],
+                     ["mint", "platform-linode-sso-x", "--account-write", "--expiry", "1d",
+                      "--token-file", os.path.join(other, "linode-sso.token")]):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit):
+                self.run_cli(argv)
+        with self.assertRaises(SystemExit):
+            mt.main(["check", "--env-file", stray], stdin=io.StringIO(""), curl=self.curl, now=NOW)
+        self.assertEqual(self.argv_log(), "")
+
+    def test_a_folder_swapped_during_the_call_gets_no_write(self):
+        # Finding 3: the folder is opened once and held. A swap while Linode
+        # answers must not redirect the write into the decoy.
+        decoy = os.path.join(self.tmp, "decoy")
+        os.mkdir(decoy, 0o700)
+        os.environ["FAKE_SWAP"] = f"{self.secrets}:{decoy}"
+        self.run_cli(["mint", "platform-estate-read-20261027", "--scope", "linodes:read_only",
+                      "--expiry", "6m", "--env-file", os.path.join(self.secrets, "estate.env")])
+        self.assertEqual(os.listdir(decoy), [])
+        self.assertEqual(read(os.path.join(self.secrets + ".moved", "estate.env")),
+                         f"TF_VAR_linode_token={CHILD}\n")
+
+    def test_the_parent_never_touches_the_disk(self):
+        # Finding 8: curl reads its config from a pipe, so a kill leaves nothing behind.
+        before = set(os.listdir(tempfile.gettempdir()))
+        self.run_cli(["list"])
+        confs = read(os.path.join(self.state, "conf.log")).split()
+        self.assertTrue(confs)
+        for conf in confs:
+            self.assertRegex(conf, r"^/dev/fd/\d+$")
+        made = {n for n in set(os.listdir(tempfile.gettempdir())) - before if n.startswith("linode-mint-")}
+        self.assertEqual(made, set())
+
+    def test_a_second_writer_waits_its_turn(self):
+        # Finding 9: one lock per env folder, shared with place-key.
+        import fcntl
+        env = self.env_with_r2_keys()
+        held = os.open(self.secrets, os.O_RDONLY | os.O_DIRECTORY)
+        fcntl.flock(held, fcntl.LOCK_EX)
+        try:
+            with self.assertRaises(SystemExit):
+                self.run_cli(["mint", "platform-estate-read-20261027", "--scope", "linodes:read_only",
+                              "--expiry", "6m", "--env-file", env])
+        finally:
+            os.close(held)
+        self.assertNotIn("TF_VAR_linode_token", read(env))
+        self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
 
     def test_token_with_no_value_is_revoked(self):
         os.environ["FAKE_VALUE"] = ""

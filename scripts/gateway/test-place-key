@@ -44,6 +44,23 @@ class PlaceKeyTests(unittest.TestCase):
         with open(path) as f:
             return f.read()
 
+    def test_a_second_writer_waits_its_turn(self):
+        # #353 finding 9: one lock per env folder, shared with linode-mint-token,
+        # so two runs at once cannot lose a line.
+        import fcntl
+        held = os.open(os.path.join(self.dir, "apply"), os.O_RDONLY | os.O_DIRECTORY)
+        fcntl.flock(held, fcntl.LOCK_EX)
+        try:
+            code, _, err = self.run_main(["apply/tailscale.env", "TAILSCALE_OAUTH_CLIENT_ID"], "abcdefgh1234\n")
+            removed, _, _ = self.run_main(["--remove", "apply/tailscale.env", "AWS_ACCESS_KEY_ID"], "")
+        finally:
+            os.close(held)
+        self.assertEqual((code, removed), (1, 1))
+        self.assertIn("another run", err)
+        self.assertEqual(self.read(self.env), "AWS_ACCESS_KEY_ID=a\nAWS_SECRET_ACCESS_KEY=b\n")
+        code, _, _ = self.run_main(["apply/tailscale.env", "TAILSCALE_OAUTH_CLIENT_ID"], "abcdefgh1234\n")
+        self.assertEqual(code, 0)  # the lock is let go after each run
+
     def test_adds_a_line_after_the_r2_keys_and_never_prints_it(self):
         code, out, err = self.run_main(["apply/tailscale.env", "TAILSCALE_OAUTH_CLIENT_SECRET"], "tskey-client-abc-def\n")
         self.assertEqual(code, 0)
