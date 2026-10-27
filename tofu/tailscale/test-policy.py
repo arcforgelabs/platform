@@ -3,9 +3,9 @@
 
     python3 tofu/tailscale/test-policy.py
 
-Moved from arcforgelabs/infrastructure scripts/test-operator-agent-rotation.py
-(platform#18). The `static` job in .github/workflows/plan.yml runs it on every
-pull request.
+First moved from arcforgelabs/infrastructure
+scripts/test-operator-agent-rotation.py (platform#18). The `static` job in
+.github/workflows/plan.yml runs it on every pull request.
 """
 import datetime
 import json
@@ -33,17 +33,11 @@ def policy() -> dict:
 
 
 class PolicyTests(unittest.TestCase):
-    def test_policy_parses_and_scopes_the_operator_agent(self) -> None:
-        p = policy()
-        self.assertIn("tag:operator-agent", p["tagOwners"])
-        # Between rotation windows the agent has no grant and no SSH rule; a
-        # window opens exactly the gateway dispatcher port, in check mode
-        # (infrastructure docs/security/operator-agent-environment.md).
-        agent_grants = [g for g in p["grants"] if "tag:operator-agent" in g["src"]]
-        agent_ssh = [r for r in p["ssh"] if "tag:operator-agent" in r["dst"]]
-        self.assertIn(agent_grants, ([], [{"src": ["tag:operator-agent"], "dst": ["tag:gateway"], "ip": ["tcp:2222"]}]))
-        self.assertEqual(bool(agent_grants), bool(agent_ssh))
-        self.assertTrue(all(r["action"] == "check" and r.get("checkPeriod") == "12h" for r in agent_ssh))
+    def test_no_agent_tag_joins_the_tailnet(self) -> None:
+        # Agents work through pull requests and the support jump host; they
+        # do not join the tailnet (platform#194). operator-agent-1 was removed
+        # on 27 Oct 2026, so its tag must not come back.
+        self.assertNotIn("tag:operator-agent", json.dumps(policy()))
 
 
 def table_rows(path: Path, first: str, ends_at: int) -> list[dict]:
