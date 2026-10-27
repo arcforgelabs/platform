@@ -54,12 +54,16 @@ runner needs no download step and no package install runs beside our keys.
 The deploy key never goes to the portal repo. Routing: `/api/*` runs the
 Worker first; other paths serve assets with the single-page app fallback.
 
-The bundle in `tofu/console/bundle/` is release v0.1.0. `bundle/RELEASE`
+The bundle in `tofu/console/bundle/` is release v0.2.0. `bundle/RELEASE`
 names the repo, tag, commit and SHA-256. CI runs
 `scripts/console/check-bundle.sh`: it downloads that release, checks the
 SHA-256, refuses links and paths outside `dist/` and `dist-worker/`, and
 requires the same files. To take a new release, unpack its tarball into
 `bundle/`, change `RELEASE` and open a pull request.
+
+v0.2.0 adds the Apps, Support, Team, Usage and Billing pages. Their
+`/api/*` routes are not in the Worker yet, so each page says it is not
+connected yet. The Worker code is the same as in v0.1.0.
 
 ## Credentials
 
