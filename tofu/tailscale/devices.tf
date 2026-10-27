@@ -18,4 +18,9 @@ resource "tailscale_device_tags" "workstation" {
   for_each  = local.tagged_devices
   device_id = data.tailscale_device.workstation[each.key].node_id
   tags      = toset(each.value.tags)
+  # The policy goes first: the apply client may add or remove only the tags
+  # that its tag:tailscale-apply owns, and a new owner must be live before
+  # the retag (Deploy #299). So a tag leaves tagOwners only in a later pull
+  # request, after no device holds it.
+  depends_on = [tailscale_acl.policy]
 }
