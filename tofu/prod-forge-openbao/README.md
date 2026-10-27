@@ -55,23 +55,31 @@ public key. No secret goes in argv. Every live apply gets a deploy record
 
 ## Install day
 
-Agents run every command on the gateway. Samuel merges two pull requests
-and touches a YubiKey once. He never sees or types a secret.
+Agents run every step on prod-forge-gateway-next as an operator. The
+operator has no root shell, so each root step runs through
+`sudo platform-openbao <step> <commit on main>` (gateway-runner role,
+platform#219). It fetches that commit and runs one fixed script. A step
+that makes repo files leaves them SOPS-encrypted in
+`/var/lib/platform-openbao/out/<commit>-<step>/`, and the agent puts them in a
+pull request. Samuel touches a YubiKey and types his go. He never sees or
+types a secret.
 
 Before: the three YubiKey files in [`secrets/age-recipients/`](../../secrets/age-recipients/README.md)
 exist (from `scripts/yubikey-setup.sh`; `paper.txt` is optional and comes later),
-and `.sops.yaml` holds the same recipients in place of its placeholders.
+and `.sops.yaml` holds the same recipients in place of its placeholders. The
+env files above hold the Linode token (minted from the YubiKey-held parent,
+`scripts/linode/with-parent`) and the Tailscale join client (`place-copied`).
 
 | # | Who | What |
 |---|---|---|
-| 0 | Agent | On the gateway: `ssh-keygen -t ed25519 -N '' -f /root/.ssh/openbao-deploy` and a `Host prod-forge-openbao prod-forge-openbao-drill` block in `/root/.ssh/config` with that `IdentityFile`. The public half goes in `TF_VAR_gateway_ssh_public_key` (above). The scripts and Ansible use it; Tailscale SSH is off |
-| 1 | Agent | `platform-tofu new-state-key tofu/prod-forge-openbao` for the state passphrase, and `scripts/openbao/gateway-bootstrap.sh`: reuses the gateway's SOPS key (made once by hand, gateway-runner README), makes the seal key (encrypted only), the gateway's client certificate and the R2 SOPS file, then opens a pull request with the SOPS files |
-| 2 | **Samuel** | Merge that pull request |
-| 3 | Agent | This stack: `platform-tofu apply` (above) |
-| 4 | Agent | `cd ansible && ansible-playbook playbooks/openbao.yml` |
-| 5 | Agent | `scripts/openbao/init.sh`: init, recovery kit file, policies, cert auth, checks, root token revoked, then a pull request with the kit file |
-| 6 | **Samuel** | Touch a YubiKey for `sops --decrypt secrets/recovery/openbao-init-<UTC>.sops.json >/dev/null` (proves the kit opens; prints nothing), then merge the kit pull request |
-| 7 | Agent | The gate: `scripts/openbao/gate-audit.sh`, then the restore drill |
+| 0 | Agent | `sudo platform-role-self <commit>`: the role makes `/root/.ssh/openbao-deploy` once, its SSH config block, and puts its public half in the plan and apply env files (`platform_deploy_keys`) |
+| 1 | Agent | `sudo platform-tofu new-state-key tofu/prod-forge-openbao`, then `sudo platform-openbao bootstrap <commit>`: reuses the gateway's SOPS key (gateway-runner README), makes the seal key (encrypted only), the gateway's client certificate and the R2 SOPS file. The agent opens a pull request with the SOPS files from the output folder |
+| 2 | Agent | Merge that pull request when CI is green |
+| 3 | Agent | `sudo platform-tofu apply tofu/prod-forge-openbao` (Deploy record, Samuel's typed go) |
+| 4 | Agent | `sudo platform-openbao playbook <commit>` |
+| 5 | Agent | `sudo platform-openbao init <commit>`: init, recovery kit file, policies, cert auth, checks, root token revoked. The agent opens a pull request with the kit file |
+| 6 | **Samuel** | One PIN and touch for `sops --decrypt secrets/recovery/openbao-init-<UTC>.sops.json >/dev/null` on the workstation (proves the kit opens; prints nothing). The agent then merges the kit pull request |
+| 7 | Agent | The gate: `sudo platform-openbao gate <commit>`, then `sudo platform-openbao drill <commit>` |
 
 If `init.sh` stops, it says which state OpenBao is in. After the kit file is
 written and before the root token is revoked, the root token is only in the
