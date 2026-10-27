@@ -57,7 +57,10 @@ resource "vultr_instance" "wazuh" {
   lifecycle {
     # The join key is spent after first boot. A new key must never replace
     # the host and its evidence.
-    ignore_changes  = [user_data]
-    prevent_destroy = true
+    ignore_changes = [user_data]
+    # false for the one rebuild after the failed first boot of 27 Oct 2026
+    # (no evidence on the host yet; platform#185). Set back to true in the
+    # pull request that records the rebuild.
+    prevent_destroy = false
   }
 }

@@ -115,6 +115,23 @@ write_files:
       nft -f /etc/nftables.conf
       systemctl restart ssh
 
+      # Ubuntu's first-boot apt jobs (apt-daily, unattended-upgrades) hold
+      # the dpkg lock for minutes. On 27 Oct 2026 the Wazuh installer gave up
+      # after two lock retries and then half-removed the indexer. Stop those
+      # jobs until Wazuh is installed and held, and wait until no apt or dpkg
+      # process is left (15 minutes at most).
+      systemctl stop apt-daily.timer apt-daily-upgrade.timer
+      systemctl stop apt-daily.service apt-daily-upgrade.service unattended-upgrades.service || true
+      for _ in $(seq 180); do
+        pgrep -x 'apt|apt-get|dpkg|unattended-upgr' >/dev/null || break
+        sleep 5
+      done
+      if pgrep -x 'apt|apt-get|dpkg|unattended-upgr' >/dev/null; then
+        echo "apt or dpkg still running after 15 minutes; nothing installed" >&2
+        rm -f /run/tailscale-join.key
+        exit 1
+      fi
+
       want=${tailscale_apt_key_fpr}
       key=/run/tailscale-archive-keyring.gpg
       curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg -o "$key"
@@ -195,6 +212,8 @@ write_files:
 
       # Wazuh moves only by pull request.
       apt-mark hold wazuh-manager wazuh-indexer wazuh-dashboard filebeat
+      # Security updates again, now that Wazuh is held.
+      systemctl start apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service
       systemctl daemon-reload
       systemctl enable --now wazuh-dashboard-cert.timer
 runcmd:

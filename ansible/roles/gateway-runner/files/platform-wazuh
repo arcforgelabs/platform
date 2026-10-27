@@ -58,6 +58,8 @@ REMOTE = {
               "tail -n 25 /var/log/cloud-init-output.log; echo; "
               "echo '--- install.log (lines naming a password dropped)'; "
               "grep -vi pass /root/wazuh-install/install.log 2>/dev/null | tail -n 40; echo; "
+              "echo '--- wazuh-install.log (lines naming a password dropped)'; "
+              "grep -vi pass /var/log/wazuh-install.log 2>/dev/null | tail -n 30; echo; "
               "echo '--- wazuh-indexer journal'; "
               "journalctl -u wazuh-indexer -n 30 --no-pager -o cat 2>/dev/null | grep -vi pass; echo; "
               "echo '--- wazuh-indexer log'; "
