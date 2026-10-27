@@ -66,9 +66,11 @@ enrol() {
     if [ "$(count tpm2)" -eq 0 ]; then
       [ "$(mokutil --sb-state 2>/dev/null)" = "SecureBoot enabled" ] || die "turn Secure Boot on first: the chip unlock is bound to its state (PCR 7)"
       # The drill (scripts/workstation/vm-drill, 27 Oct 2026) saw PCR 7 change
-      # between the first and second boot after an install.
-      [ "$(journalctl --list-boots --no-legend 2>/dev/null | wc -l)" -ge 2 ] ||
+      # between the first and second boot after an install. The autoinstall
+      # records the first boot's id.
+      if [ "$(cat /var/lib/arc-forge/first-boot-id 2>/dev/null)" = "$(cat /proc/sys/kernel/random/boot_id)" ]; then
         die "reboot once first: the first boot after the install changes PCR 7, so a chip unlock enrolled now fails at the next start-up"
+      fi
       echo "== Trusted platform chip with a new PIN (asked twice)."
       systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs=7 --tpm2-with-pin=yes "$dev"
     fi

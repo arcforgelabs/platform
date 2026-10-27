@@ -55,6 +55,27 @@ autoinstall:
     - curtin in-target -- sh -c 'curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/$(. /etc/os-release; echo $VERSION_CODENAME).noarmor.gpg > /usr/share/keyrings/tailscale-archive-keyring.gpg'
     - curtin in-target -- sh -c 'curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/$(. /etc/os-release; echo $VERSION_CODENAME).tailscale-keyring.list > /etc/apt/sources.list.d/tailscale.list'
     - curtin in-target -- sh -c 'apt-get update && apt-get install -y tailscale'
+    # Record the first boot's id. That boot changes PCR 7 for the next one
+    # (vm-drill run 4, 27 Oct 2026), so enrol-disk-keys refuses the chip on it.
+    - - curtin
+      - in-target
+      - --
+      - sh
+      - -c
+      - |
+        set -e
+        mkdir -p /var/lib/arc-forge
+        cat > /etc/systemd/system/arc-forge-first-boot.service <<'UNIT'
+        [Unit]
+        Description=Record the first boot after the install (platform#201)
+        ConditionPathExists=!/var/lib/arc-forge/first-boot-id
+        [Service]
+        Type=oneshot
+        ExecStart=/bin/sh -c 'cat /proc/sys/kernel/random/boot_id > /var/lib/arc-forge/first-boot-id'
+        [Install]
+        WantedBy=multi-user.target
+        UNIT
+        systemctl enable arc-forge-first-boot.service
     # The golden check reads this to know which standard built the machine.
     - curtin in-target -- sh -c 'mkdir -p /etc/arc-forge && echo "@@COMMIT@@" > /etc/arc-forge/installed-from'
   shutdown: reboot
