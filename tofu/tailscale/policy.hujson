@@ -25,9 +25,6 @@
     // Arc Forge-managed customer OpenClaw hosts (Embark, Horizon, Haven).
     // Reached by operators, the gateway and monitoring; they reach nothing.
     "tag:customer": ["autogroup:owner"],
-    // Short-lived host where an AI agent does privileged work (credential
-    // rotation) under operator approval. See docs/security/operator-agent-environment.md.
-    "tag:operator-agent": ["autogroup:owner"],
     // A device that accepts RustDesk sessions by direct IP access, over the
     // tailnet only (docs/remote-desktop.md). Add it to a device as a second
     // tag; it opens only tcp:21118, and only to operators.
@@ -233,13 +230,9 @@
   // Tailscale SSH. Off: OpenSSH is the one SSH door on every box (Samuel,
   // 26 Oct 2026, platform#194). A rule here needs an entry in
   // docs/ssh-exceptions.md; test-policy.py fails without one.
-  // Old note: check mode asks the operator to sign in again through the
-  // identity provider; the session then lasts at most checkPeriod. 12h means
-  // about one sign-in per working day: low friction, and no standing access.
-  // The operator agent's check-mode rule and the rotation-window grant
-  // (tag:operator-agent -> tag:gateway:2222) were removed in Security 2
-  // (arcforgelabs/platform#3). The PR that opens the next rotation window
-  // (Security 3) adds both back.
+  // The operator agent box (tag:operator-agent) and its rotation window are
+  // gone: Samuel removed operator-agent-1 from the tailnet on 27 Oct 2026, and
+  // agents do not join the tailnet (platform#194). OpenBao takes key rotation.
   "ssh": [],
 
   "tests": [
@@ -350,29 +343,6 @@
       "src": "tag:monitoring",
       "accept": ["tag:customer:9100", "tag:customer:8080"],
       "deny": ["tag:customer:2222", "tag:customer:19189"],
-    },
-    {
-      // No standing path to the operator agent (one SSH door per box,
-      // docs/ssh-exceptions.md).
-      "src": "group:operators",
-      "deny": ["tag:operator-agent:22"],
-    },
-    {
-      // No rotation window is open: the operator agent reaches nothing.
-      "src": "tag:operator-agent",
-      "deny": [
-        "tag:gateway:2222",
-        "tag:gateway:8443",
-        "tag:customer:2222",
-        "tag:monitoring:22",
-        "tag:workstation:22",
-        "tag:database:5432",
-        "tag:server:2222",
-      ],
-    },
-    {
-      "src": "tag:workstation",
-      "deny": ["tag:operator-agent:22"],
     },
     {
       "src": "group:operators",
@@ -490,7 +460,6 @@
       // Customer hosts reach nothing on the tailnet, including each other.
       "src": "tag:customer",
       "deny": [
-        "tag:operator-agent:22",
         "tag:customer:2222",
         "tag:customer:9100",
         "tag:gateway:2222",

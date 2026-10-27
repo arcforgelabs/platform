@@ -29,6 +29,5 @@ change, so the box never has two doors.
 | Where | Door | Reason | Ends | Record |
 |---|---|---|---|---|
 | `tofu/prod-forge-openbao` | Tailscale SSH (`--ssh` in cloud-init) | Old code, box not live. The fix is draft pull request #198. Do not build the box from this code. | 2026-11-09 | platform#194, #198 |
-| operator-agent-1 (`tag:operator-agent`), built from arcforgelabs/infrastructure `servers/operator-agent/cloud-init.yaml` | Tailscale SSH (`--ssh`), and sshd is turned off | Found 27 Oct 2026 from the SSH badge in the admin console. It is the old credential-rotation agent host, built by script, not by OpenTofu. The door is closed by policy: the `ssh` section is empty and no grant reaches `tag:operator-agent`. The fix is to delete the box. Its job moves to OpenBao (#193), and agents do not join the tailnet. | 2026-11-09 | platform#194, #215 |
 
 Remove a row in the pull request that ends its exception.
