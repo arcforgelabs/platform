@@ -1,0 +1,35 @@
+# Dependabot (platform#250, register row `scan`). Upstream openclaw keeps its
+# actions and packages current with Dependabot. Here it proposes updates for
+# pinned GitHub Actions and OpenTofu providers. Each pull request still needs
+# a plan check, review and, for a stack in APPLY_STACKS, a Deploy record.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Australia/Sydney
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: chore(deps)
+
+  - package-ecosystem: terraform
+    directories:
+      - /tofu/*
+      - /tofu/modules/*
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Australia/Sydney
+    cooldown:
+      default-days: 7
+    groups:
+      providers:
+        patterns: ["*"]
+    commit-message:
+      prefix: chore(deps)

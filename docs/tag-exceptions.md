@@ -22,9 +22,7 @@ ends it.
 | Item | Why it is an exception | Fix | Ends | Record |
 |---|---|---|---|---|
 | `tag:monitoring` | prod-monitoring is hand-built. No box in code. | Delete prod-monitoring; Grafana Cloud replaces it. | 2026-11-30 | #155, #215 |
-| `tag:server` | prod-forge-postgres is hand-built and has two tags. | Delete prod-forge-postgres (step 3.4). | 2026-11-30 | #199, #215 |
-| `tag:database` | prod-forge-postgres, as above. | Delete prod-forge-postgres (step 3.4). | 2026-11-30 | #199, #215 |
-| `tag:database-client` | prod-arc-haven (hand-built) still holds it. The workstations dropped it at step 3.2. | Remove with prod-forge-postgres (step 3.4). | 2026-11-30 | #194, #215 |
-| `tag:operator-admin-target` | workstation-01-x-forge still holds it. The step 3.2 apply could not move the device tags (Deploy #267). No grant uses it. | Turn on `manage_tags` once the apply client holds `tag:tailscale-apply`. | 2026-11-30 | #194, #215 |
+| `tag:server` | No box in code holds it since prod-forge-postgres was deleted (Deploy record #327). Grants still name it. | Remove it from the grants (Wazuh 1514 grant first), then its tag owner. | 2026-11-30 | #199, #215 |
+| `tag:database-client` | prod-arc-haven (hand-built) still holds it. It has no grant since prod-forge-postgres was deleted (Deploy record #327). | Remove the tag from prod-arc-haven, then its tag owner. | 2026-11-30 | #194, #215 |
 | `tag:openclaw-gateway` | prod-arc-haven is hand-built. The Cloud claws project owns it. | Move Haven to a customer file with `tag:customer`. | 2026-12-31 | #117, #194 |
 | `tag:keycloak` | The customer Keycloak box code is in pull request #171, not merged. | Merge #171. | 2026-11-30 | #171 |

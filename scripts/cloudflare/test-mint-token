@@ -259,6 +259,24 @@ class MintTokenTest(unittest.TestCase):
                           "--env-file", os.path.join(open_folder, "w.env")])
         self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
 
+    def test_list_perm_filter_shows_policies(self):
+        dns = {"id": "t1", "name": "edge-rules-apply", "status": "active",
+               "policies": [{"resources": {"com.cloudflare.api.account.zone.z1": "*"},
+                             "permission_groups": [{"id": "g-dns-write", "name": "DNS Write"}]}]}
+        r2 = {"id": "t2", "name": "docs-upload", "status": "active",
+              "policies": [{"resources": {"com.cloudflare.edge.r2.bucket.a_default_b": "*"},
+                            "permission_groups": [{"id": "g-item-read", "name": "Workers R2 Storage Bucket Item Read"}]}]}
+        self.existing([dns, r2])
+        out = self.run_cli(["list", "--perm", "dns"])
+        rows = json.loads(out)
+        self.assertEqual([r["name"] for r in rows], ["edge-rules-apply"])
+        self.assertEqual(rows[0]["policies"], [{"resources": ["com.cloudflare.api.account.zone.z1"],
+                                                "permission_groups": ["DNS Write"]}])
+        plain = json.loads(self.run_cli(["list"]))
+        self.assertEqual(len(plain), 2)
+        self.assertNotIn("policies", plain[0])
+        self.assert_no_secret_leak(out)
+
     def test_bad_stdin_is_refused(self):
         with self.assertRaises(SystemExit):
             mt.main(["list"], stdin=io.StringIO("\n"), curl=self.curl)

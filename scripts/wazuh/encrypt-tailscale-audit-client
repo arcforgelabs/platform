@@ -67,9 +67,10 @@ if ! printf 'tailscale_enabled: true\ntailscale_client_id: %s\ntailscale_client_
 fi
 secret=""
 # The bootstrap rule: the gateway keys and the three YubiKeys. No plain value.
-[ "$(grep -c 'ENC\[' "$tmp")" -eq 3 ] && ! grep -q 'tskey-' "$tmp" ||
+# Three encrypted values; SOPS's own mac line is the fourth ENC[ line.
+[ "$(grep -v '^[[:space:]]*mac:' "$tmp" | grep -c 'ENC\[')" -eq 3 ] && ! grep -q 'tskey-' "$tmp" ||
   die "the encrypted file is not as expected; nothing written"
-grep -qE '^[[:space:]]+- recipient: age1yubikey1' "$tmp" || die "the file has no YubiKey recipient; check .sops.yaml"
+grep -qE '^[[:space:]]+(- )?recipient: age1yubikey1' "$tmp" || die "the file has no YubiKey recipient; check .sops.yaml"
 mv "$tmp" "$REPO/$FILE"
 trap - EXIT
 clip_clear

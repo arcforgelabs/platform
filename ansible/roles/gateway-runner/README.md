@@ -252,7 +252,11 @@ repo only, unless the value names another repo of the owner first:
 `docs:secrets=write` is a token for arcforgelabs/docs (tofu/docs-site). The
 App must be installed on that repo. A plan file may also
 hold `PLAN_REFRESH=false`: the plan then reads no provider, so its keys can be
-the stack's own state bucket read key and nothing else.
+the stack's own state bucket read key and nothing else. OpenTofu still
+configures each provider, so `platform-tofu-sandbox` gives `VULTR_API_KEY`
+and `TAILSCALE_API_KEY` a placeholder that is not a key when the file has
+none. A stack with data sources still needs a real read key: a data source is
+read even with `-refresh=false`.
 
 ## Tests
 

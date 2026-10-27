@@ -191,12 +191,20 @@ jobs:
           status=0
           applied=""
           failed=""
+          superseded=""
           since=""
           : > "$RUNNER_TEMP/apply-summary.md"
           for stack in $APPLY_STACKS; do
             echo "::group::$stack"
             if oidc_token | sudo -n /usr/local/sbin/platform-tofu apply-merged "$stack" > "$RUNNER_TEMP/apply.txt" 2>&1; then
               result=passed
+            elif grep -qx "platform-plan-gate: refused: commit ${GITHUB_SHA:0:12} is not main's head [0-9a-f]\{12\}; the newer merge's run applies it" "$RUNNER_TEMP/apply.txt" &&
+              ! grep -q '^Apply complete!' "$RUNNER_TEMP/apply.txt"; then
+              # A newer merge reached main while this run waited. The gate
+              # refused before tofu ran, and the newer run applies this
+              # commit too (#333). Not a failure, so no "Deploy failed".
+              result=superseded
+              superseded="$superseded $stack"
             else
               result=failed
               status=1
