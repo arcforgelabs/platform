@@ -28,6 +28,7 @@ cat >"$work/bin/ssh" <<'EOF'
 #!/usr/bin/env bash
 cat >/dev/null
 echo ssh >>"$STUB/calls"
+printf '%s\n' "$*" >>"$STUB/ssh.argv"
 EOF
 chmod +x "$work/bin/"*
 
@@ -70,5 +71,16 @@ run_list "$good" sops-fails
 grep -qx sops "$work/s/calls" && ! grep -q ssh "$work/s/calls" || fail "ssh ran after a failed unlock"
 grep -q 'could not unlock the parent' "$work/s/out" || fail "no plain message after a failed unlock: $(cat "$work/s/out")"
 ! grep -q 'Group 0' "$work/s/out" || fail "the raw sops dump was shown"
+
+# check: no PIN, no decrypt; the gateway runs the check mode only.
+rm -rf "$work/s"; mkdir "$work/s"
+set +e
+STUB="$work/s" PATH="$work/bin:$PATH" GATEWAY_HOST=gw \
+  bash "$work/repo/scripts/linode/with-parent" check --env-file /etc/arcforge/secrets/platform/apply/x.env >"$work/s/out" 2>&1
+code=$?
+set -e
+[ "$code" = 0 ] && [ "$(cat "$work/s/calls")" = ssh ] || fail "check ran sops or failed: $(cat "$work/s/out")"
+grep -qx -- '-o BatchMode=yes gw sudo -n /usr/local/sbin/linode-mint-token check --env-file /etc/arcforge/secrets/platform/apply/x.env' "$work/s/ssh.argv" ||
+  fail "wrong gateway call: $(cat "$work/s/ssh.argv")"
 
 echo "with-parent: all tests passed"

@@ -13,6 +13,7 @@ console visit.
         --token-file /etc/arcforge/secrets/platform/linode-sso.token [--dry-run]
     <parent token on stdin> | linode-mint-token revoke <label> [--env-file <path> [--name ...] | --token-file <path>] [--dry-run]
     <parent token on stdin> | linode-mint-token list [--prefix <label prefix>]
+    linode-mint-token check --env-file <path> [--name TF_VAR_linode_token]
 
 The parent token comes on stdin, one line. It is never in argv, never in a
 file on disk and never printed: curl gets it from a config file (`-K`) in a
@@ -48,6 +49,7 @@ list, so it still needs the parent.
 """
 import argparse
 import calendar
+import hashlib
 import json
 import os
 import re
@@ -289,7 +291,7 @@ def cmd_mint(api: Api, a: argparse.Namespace, now: datetime) -> None:
     except OSError as error:
         undo(api, created.get("id"), f"could not write {a.token_file or a.env_file} ({error.strerror})")
     print(json.dumps({**plan, "id": created.get("id"), "scopes": created.get("scopes", scopes),
-                      "expiry": created.get("expiry", expiry)}, indent=2))
+                      "expiry": created.get("expiry", expiry), "fingerprint": fingerprint(value)}, indent=2))
 
 
 def undo(api: Api, token_id, why: str) -> None:
@@ -324,6 +326,40 @@ def cmd_revoke(api: Api, a: argparse.Namespace) -> None:
     print(json.dumps({"label": a.label, "revoked": ids, "env_line_removed": removed}))
 
 
+def fingerprint(value: str) -> str:
+    """8 hex characters of the token's SHA-256: the same token shows the same
+    fingerprint at mint and at check, and it cannot give the value back."""
+    return hashlib.sha256(value.encode()).hexdigest()[:8]
+
+
+def stored_token(path: str, name: str) -> str:
+    st = os.lstat(path)
+    if not stat.S_ISREG(st.st_mode) or stat.S_IMODE(st.st_mode) != 0o600:
+        die(f"{path} must be a plain file with mode 0600")
+    with open(path) as f:
+        values = [line.split("=", 1)[1].strip() for line in f if line.startswith(f"{name}=")]
+    if len(values) != 1:
+        die(f"{path} must hold exactly one {name} line, not {len(values)}")
+    if not TOKEN_RE.match(values[0]):
+        die(f"the {name} line in {path} is not one Linode token")
+    return values[0]
+
+
+def cmd_check(a: argparse.Namespace, curl: str) -> None:
+    """Proof that the stored token works: one harmless read call with it, and
+    Linode's own answer. The parent is not used; the value is never printed."""
+    value = stored_token(a.env_file, a.name)
+    api = Api(value, curl=curl)
+    try:
+        reply = api.request("GET", "linode/instances?page=1&page_size=25")
+    except SystemExit:
+        die(f"the {a.name} token in {a.env_file} (fingerprint {fingerprint(value)}) does not work: Linode refused it")
+    finally:
+        api.close()
+    print(json.dumps({"env_file": a.env_file, "name": a.name, "fingerprint": fingerprint(value),
+                      "works": True, "linode_answer": {"linodes_visible": reply.get("results")}}, indent=2))
+
+
 def cmd_list(api: Api, a: argparse.Namespace) -> None:
     rows = [{"label": t.get("label"), "id": t.get("id"), "scopes": t.get("scopes"),
              "created": t.get("created"), "expiry": t.get("expiry")}
@@ -351,11 +387,17 @@ def parser() -> argparse.ArgumentParser:
     r.add_argument("--dry-run", action="store_true")
     ls = sub.add_parser("list")
     ls.add_argument("--prefix", default="")
+    c = sub.add_parser("check")
+    c.add_argument("--env-file", required=True)
+    c.add_argument("--name", default="TF_VAR_linode_token")
     return p
 
 
 def main(argv: list[str], stdin=sys.stdin, curl: str = CURL, now: datetime | None = None) -> None:
     a = parser().parse_args(argv)
+    if a.cmd == "check":  # uses the stored token, so no parent on stdin
+        cmd_check(a, curl)
+        return
     api = Api(stdin.readline().strip(), curl=curl)
     try:
         if a.cmd == "mint":

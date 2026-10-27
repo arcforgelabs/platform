@@ -11,6 +11,12 @@
 #       Then commit that file in a pull request. --copied: the token is on
 #       the clipboard already, do not wait for Enter (a run with no terminal).
 #
+#   scripts/linode/with-parent check --env-file <path> [--name <NAME>]
+#       Proof that a stored child token works, with no YubiKey: the gateway
+#       makes one harmless read call with the token in <path> and prints
+#       Linode's answer and the token's 8-character fingerprint (the same as
+#       at mint time). The parent is not used, so no PIN.
+#
 #   scripts/linode/with-parent run <linode-mint-token args>
 #       for example:
 #       scripts/linode/with-parent run mint platform-estate-read-20261027 \
@@ -38,7 +44,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 FILE="secrets/vendor-parents/linode.sops.yaml"
 KEY='["linode_parent_token"]'
 die() { printf 'with-parent: %s\n' "$*" >&2; exit 1; }
-usage() { die "usage: with-parent store [--copied] | with-parent run <linode-mint-token args>"; }
+usage() { die "usage: with-parent store [--copied] | with-parent run <linode-mint-token args> | with-parent check --env-file <path> [--name <NAME>]"; }
 
 clip_read() {
   if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wl-paste >/dev/null; then wl-paste --no-newline
@@ -123,10 +129,18 @@ run() {
   return "$rc"
 }
 
+check() {
+  [ $# -ge 2 ] || usage
+  local quoted
+  quoted="$(printf ' %q' "$@")"
+  ssh -o BatchMode=yes "$GATEWAY_HOST" "sudo -n /usr/local/sbin/linode-mint-token check$quoted" </dev/null
+}
+
 [ $# -ge 1 ] || usage
 cmd="$1"; shift
 case "$cmd" in
   store) [ $# -eq 0 ] || { [ $# -eq 1 ] && [ "$1" = --copied ]; } || usage; store "$@" ;;
   run) run "$@" ;;
+  check) check "$@" ;;
   *) usage ;;
 esac
