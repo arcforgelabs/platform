@@ -28,38 +28,49 @@ This stack makes no bucket and no token. The backup bucket
 (`tofu/bootstrap`, platform#215), because making a bucket needs an
 account-wide R2 right. Its writer key (object write on that bucket only) is
 minted in the same credentials order and kept in OpenBao at
-`platform/kv/keycloak-customer/r2-backup` (platform#193).
+`secret/keycloak-customer/r2-backup` (kv-v2 mount `secret/`) (platform#193).
 
-Output `host_secrets` (sensitive) holds the tunnel token. The runner writes
-it, with `admin_client_secret` and the R2 writer key pair, to
-`/etc/arcforge/secrets/keycloak/host.json` on the gateway (root, 0600).
+Output `host_secrets` (sensitive) holds the tunnel token. `sudo
+platform-keycloak keys` copies it to OpenBao once, at
+`secret/keycloak-customer/tunnel`, next to `admin-client` and `r2-backup`.
+The gateway reads the three at deploy; the box never calls OpenBao. No key
+stays in a file on the gateway.
 
 ## Apply
 
-Nothing is applied yet. Each step is from prod-forge-gateway by Deploy
-record:
+Nothing is applied yet. It waits for OpenBao step 4.3 (#215 step 5.1): no
+interim keys. Agents run each step on prod-forge-gateway as an operator,
+through a root wrapper that fetches a commit on main (`<sha>` below). Every
+live apply has a Deploy record and Samuel's typed go.
 
 1. Supplier record: Keycloak and PostgreSQL on our own box, Cloudflare Tunnel
    and the Google Workspace SMTP relay (all under existing suppliers), in
    arcforgelabs/business `docs/suppliers.md`. The box costs US$24 a month.
-2. `tofu/tailscale`: merge the `tag:keycloak` grants (a separate pull request at step 5.1, because `tofu/tailscale` applies on merge).
-   `tailscale serve` needs tailnet HTTPS certificates: `https_enabled = true`
-   in `tofu/tailscale/main.tf`, which PR #183 (staff Keycloak) turns on.
-3. `tofu/bootstrap` for the `keycloak-host` and `keycloak` state buckets,
-   then `platform-tofu new-state-key tofu/keycloak-host`.
-4. Env files `plan/` and `apply/keycloak-host.env`: `TF_VAR_linode_token`,
+2. `tofu/tailscale`: merge the `tag:keycloak` grants (a separate pull
+   request, because `tofu/tailscale` applies on merge). `tailscale serve`
+   needs tailnet HTTPS certificates (`https_enabled = true` in
+   `tofu/tailscale/main.tf`).
+3. `sudo platform-role-self <sha>`: makes `/root/.ssh/keycloak-deploy` once,
+   its SSH config block, and puts its public half in the plan and apply env
+   files as `TF_VAR_gateway_ssh_public_key` (`platform_deploy_keys`).
+4. `platform-tofu new-state-key tofu/keycloak-host` and `tofu/keycloak` (the
+   state buckets come from `tofu/bootstrap`). Env files `plan/` and
+   `apply/keycloak-host.env`: `TF_VAR_linode_token` (`linode-mint-token`),
    `TF_VAR_tailscale_oauth_client` (auth_keys, `tag:keycloak`),
-   `TF_VAR_operator_ssh_public_key`, `CLOUDFLARE_API_TOKEN` (Tunnel Write,
-   DNS Write for arcforge.au, R2 Write, Account API Tokens Write) and the
-   state bucket's `AWS_*`.
-5. `platform-tofu apply tofu/keycloak-host`.
-6. Write `host.json`: `host_secrets` plus `admin_client_secret` (made on the
-   gateway, 32 bytes of random hex, never printed).
-7. `ansible-playbook playbooks/keycloak.yml --diff`.
-8. Google Admin console (Samuel): allow the box's public IPv4 in the SMTP
+   `CLOUDFLARE_API_TOKEN` (`mint-token`: Tunnel Write and DNS Write for
+   arcforge.au) and the state bucket's `AWS_*`.
+5. `sudo platform-tofu apply tofu/keycloak-host`.
+6. `sudo platform-keycloak keys <sha>`: the tunnel token to OpenBao, a new
+   admin client secret (32 random bytes) to OpenBao, each once
+   (check-and-set 0), and a check that the R2 writer key from 4.3 is there.
+7. `sudo platform-keycloak playbook <sha>`.
+8. `sudo platform-keycloak realm <sha>`: `tofu/keycloak` with the admin
+   client from OpenBao.
+9. Google Admin console (Samuel): allow the box's public IPv4 in the SMTP
    relay, sender `noreply@arcforge.au` as an alias on an existing user.
    Check SPF and DKIM for arcforge.au first.
-9. Restore drill (role README) before the first customer account.
+10. Restore drill (role README) before the first customer account.
+
 
 ## Tests
 

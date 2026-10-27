@@ -1,8 +1,9 @@
 ---
-# Where the runner keeps this host's provider secrets on the gateway (the
-# controller): a root-only JSON file with tunnel_token, r2_access_key_id and
-# r2_secret_access_key from tofu/keycloak-host's sensitive host_secrets
-# output, plus admin_client_secret, made on the gateway (README, Apply).
+# This host's keys on the gateway (the controller): a root-only JSON file
+# with tunnel_token, admin_client_secret, r2_access_key_id and
+# r2_secret_access_key. `platform-keycloak playbook` reads them from OpenBao
+# (secret/keycloak-customer/*) into a 0600 file under /run that lives only
+# for the run, and passes its path here (scripts/keycloak/gateway-deploy.sh).
 # Read with no_log; no value goes in argv or a log.
 keycloak_controller_secrets: /etc/arcforge/secrets/keycloak/host.json
 

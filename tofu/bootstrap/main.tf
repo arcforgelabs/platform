@@ -194,7 +194,7 @@ resource "cloudflare_r2_bucket_lock" "tailnet_logs" {
 # Customer Keycloak backups (prod-keycloak, PR #171): nightly encrypted
 # pg_dump. The lock keeps each dump for 35 days, so a stolen writer key
 # cannot wipe the restore points. The writer key (object write on this
-# bucket only) is kept in OpenBao at platform/kv/keycloak-customer/r2-backup
+# bucket only) is kept in OpenBao at secret/keycloak-customer/r2-backup (kv-v2)
 # (platform#215 step 4.3).
 resource "cloudflare_r2_bucket" "keycloak_backups" {
   account_id    = var.account_id
