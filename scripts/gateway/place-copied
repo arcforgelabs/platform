@@ -65,12 +65,12 @@ clip_clear() {
 # One GET with the key as a bearer token, read from stdin; it must answer 200.
 bearer_get() { # <url>
   printf 'header = "Authorization: Bearer %s"\n' "$key" |
-    curl -fsS --proto '=https' --max-redir 0 --max-time 30 -K - -o /dev/null "$1"
+    curl -q -fsS --proto '=https' --max-redir 0 --max-time 30 -K - -o /dev/null "$1"
 }
 # The Tailscale OAuth token request, body on stdin. Prints the granted scopes.
 tailscale_scopes() { # <client id>
   printf 'client_id=%s&client_secret=%s' "$1" "$key" |
-    curl -fsS --proto '=https' --max-redir 0 --max-time 30 --data @- "$TAILSCALE_TOKEN_URL" |
+    curl -q -fsS --proto '=https' --max-redir 0 --max-time 30 --data @- "$TAILSCALE_TOKEN_URL" |
     python3 -I -c 'import json, sys; print(" ".join(sorted(json.load(sys.stdin).get("scope", "").split())))'
 }
 place() { # <name> <value>
