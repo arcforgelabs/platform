@@ -73,7 +73,7 @@ env files above hold the Linode token (minted from the YubiKey-held parent,
 | # | Who | What |
 |---|---|---|
 | 0 | Agent | `sudo platform-role-self <commit>`: the role makes `/root/.ssh/openbao-deploy` once, its SSH config block, and puts its public half in the plan and apply env files (`platform_deploy_keys`) |
-| 1 | Agent | `sudo platform-tofu new-state-key tofu/prod-forge-openbao`, then `sudo platform-openbao bootstrap <commit>`: reuses the gateway's SOPS key (gateway-runner README), makes the seal key (encrypted only), the gateway's client certificate and the R2 SOPS file. The agent opens a pull request with the SOPS files from the output folder |
+| 1 | Agent | `sudo platform-openbao bootstrap <commit>`: reuses the gateway's SOPS key (gateway-runner README), makes the seal key (encrypted only), the gateway's client certificate and the R2 SOPS file. The agent opens a pull request with the SOPS files from the output folder. `sudo platform-openbao publish <commit>` makes an earlier step's output readable again without a re-run. The state passphrase is already on main (`secrets/tofu-state/prod-forge-openbao.sops.yaml`, re-keyed to the gateway in #237), so `new-state-key` is not run |
 | 2 | Agent | Merge that pull request when CI is green |
 | 3 | Agent | `sudo platform-tofu apply tofu/prod-forge-openbao` (Deploy record, Samuel's typed go) |
 | 4 | Agent | `sudo platform-openbao playbook <commit>` |

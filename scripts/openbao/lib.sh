@@ -171,7 +171,8 @@ open_pr() {
   if [ -n "${PLATFORM_OPENBAO_OUT:-}" ]; then
     for p in "$@"; do
       grep -q '"\?sops"\?:\|^sops:' "$REPO/$p" || die "$p is not a SOPS file; not copied"
-      install -D -m 0644 "$REPO/$p" "$PLATFORM_OPENBAO_OUT/$p"
+      # umask 022: lib.sh's 077 would make the new folders root-only.
+      (umask 022 && install -D -m 0644 "$REPO/$p" "$PLATFORM_OPENBAO_OUT/$p")
     done
     say "for a pull request ($branch, \"$title\"): $*"
     return 0
