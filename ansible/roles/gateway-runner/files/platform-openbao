@@ -10,6 +10,9 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day", platform#219):
     init        scripts/openbao/init.sh
     gate        scripts/openbao/gate-audit.sh
     drill       scripts/openbao/restore-drill.sh
+    publish     no script: makes the SOPS files that an earlier step left in
+                out/<commit>-*/ readable to the operator (folders 0755,
+                SOPS files 0644). Every step does this at its end too.
 
 An operator on prod-forge-gateway has no root shell, so the scripts
 cannot run from a checkout as root. This fetches the commit the way
@@ -20,19 +23,22 @@ command there. No other argument, option or path reaches the step.
 A step that makes repo files (bootstrap: the seal key and R2 SOPS files;
 init: the recovery kit file) writes them SOPS-encrypted to
 /var/lib/platform-openbao/out/<commit>-<step>/, at their repo paths. The
-operator puts them in a pull request. Nothing in that folder is plain text.
+operator puts them in a pull request. Only a file with SOPS metadata is made
+readable; any other file stays root-only and is named as refused.
 """
 import importlib.machinery
 import importlib.util
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 
 ROLE_SELF = "/usr/local/sbin/platform-role-self"
 WORK = "/var/lib/platform-openbao"
 SHA = re.compile(r"[0-9a-f]{40}")
+SOPS = re.compile(rb'^sops:|"sops":', re.M)
 STEPS = {
     "bootstrap": ("", ["scripts/openbao/gateway-bootstrap.sh"]),
     "playbook": ("ansible", ["ansible-playbook", "playbooks/openbao.yml"]),
@@ -50,15 +56,54 @@ def load_role_self(path: str = ROLE_SELF):
 
 
 def parse(argv: list[str]) -> tuple[str, str]:
-    if len(argv) != 2 or argv[0] not in STEPS or not SHA.fullmatch(argv[1]):
+    if len(argv) != 2 or argv[0] not in (*STEPS, "publish") or not SHA.fullmatch(argv[1]):
         raise SystemExit(__doc__.split("\n\n")[1])
     return argv[0], argv[1]
+
+
+def publish(out: str) -> int:
+    """Make out's SOPS files readable to the operator and list them. A step
+    runs under umask 077, so what it makes is root-only. Returns how many
+    files were refused (not SOPS, or not a plain file)."""
+    refused = 0
+    for d, dirs, files in os.walk(out):
+        if os.path.islink(d):
+            continue
+        os.chmod(d, 0o755)
+        for name in sorted(files):
+            path = os.path.join(d, name)
+            rel = os.path.relpath(path, out)
+            st = os.lstat(path)
+            ok = stat.S_ISREG(st.st_mode)
+            if ok:
+                with open(path, "rb") as f:
+                    ok = bool(SOPS.search(f.read()))
+            if not ok:
+                if stat.S_ISREG(st.st_mode):
+                    os.chmod(path, 0o600)
+                print(f"platform-openbao: refused, not a SOPS file (left root-only): {out}/{rel}", file=sys.stderr)
+                refused += 1
+                continue
+            os.chmod(path, 0o644)
+            print(f"platform-openbao: encrypted file for a pull request: {out}/{rel}", file=sys.stderr)
+    return refused
+
+
+def publish_all(sha: str) -> int:
+    base = os.path.join(WORK, "out")
+    outs = sorted(n for n in os.listdir(base) if n.startswith(f"{sha}-")) if os.path.isdir(base) else []
+    if not outs:
+        print(f"platform-openbao: no output for {sha[:12]}", file=sys.stderr)
+        return 1
+    return 1 if sum(publish(os.path.join(base, n)) for n in outs) else 0
 
 
 def main(argv: list[str]) -> int:
     step, sha = parse(argv)
     if os.geteuid() != 0:
         raise SystemExit("run as root")
+    if step == "publish":
+        return publish_all(sha)
     rs = load_role_self()
     try:
         import json
@@ -91,10 +136,7 @@ def main(argv: list[str]) -> int:
     env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1",
            "PLATFORM_OPENBAO_OUT": out}
     rc = subprocess.run(cmd, cwd=os.path.join(dest, cwd), env=env).returncode
-    made = sorted(os.path.relpath(os.path.join(d, f), out) for d, _, fs in os.walk(out) for f in fs)
-    for name in made:
-        print(f"platform-openbao: encrypted file for a pull request: {out}/{name}", file=sys.stderr)
-    return rc
+    return 1 if publish(out) and rc == 0 else rc
 
 
 if __name__ == "__main__":
