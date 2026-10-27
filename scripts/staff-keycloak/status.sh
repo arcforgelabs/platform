@@ -18,7 +18,7 @@ LINES="${STAFF_KEYCLOAK_LINES:-150}"
 [ "$(id -u)" = 0 ] || { echo "run as root on prod-forge-gateway" >&2; exit 1; }
 [[ "$LINES" =~ ^[0-9]{1,4}$ ]] || { echo "STAFF_KEYCLOAK_LINES is a number" >&2; exit 1; }
 
-ssh -i "$KEY" -o IdentitiesOnly=yes -o BatchMode=yes "root@$HOST" bash -s <<EOF | grep -viE '(pass(word)?|secret)[[:space:]]*[=:]'
+ssh -i "$KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new "root@$HOST" bash -s <<EOF | grep -viE '(pass(word)?|secret)[[:space:]]*[=:]'
 cloud-init status --long; echo
 for u in keycloak postgresql staff-keycloak-cert tailscaled; do
   echo "\$u: \$(systemctl is-active \$u.service) (restarts \$(systemctl show -p NRestarts --value \$u.service))"
