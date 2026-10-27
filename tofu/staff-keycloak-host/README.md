@@ -106,6 +106,7 @@ Nothing depends on this host until Linode step D. Before that, remove
   no Vultr or Tailscale key for this host (deleted). A hacked gateway can at
   most ask a master admin to approve a device code: never approve one you did
   not start.
+- The host name is in the public Certificate Transparency logs (one name).
 
 ## Break glass
 
@@ -113,4 +114,22 @@ The Vultr console (identity@ + YubiKey) is the only way onto the host. To get
 a new admin when no master admin can sign in: run Keycloak's `kc.sh
 bootstrap-admin user` there (same database settings as the service), then
 enrol a passkey and delete the temporary admin.
-- The host name is in the public Certificate Transparency logs (one name).
+
+## Paper recovery (later)
+
+Paper recovery is printed later, once an offsite place exists (platform#215,
+step 6.2). Adding it needs no reinstall and no change to this stack:
+
+- Keycloak gets no recovery codes. Every sign-in stays a YubiKey passkey, so
+  there is nothing on this host to print.
+- The way in without a YubiKey is the Vultr console. Its paper is the
+  identity@ Google and Vultr backup codes, printed with the other cloud-app
+  codes. Deferring them is safe while making them needs a sign-in with a
+  YubiKey. Before the build, check that neither account already has unused
+  backup codes or a weaker sign-in; if one does, handle it then (#215). Vultr shows its codes once, when
+  they are made, so make and print them in the same sitting.
+- This stack's state passphrase is a SOPS file. The repository paper key
+  (`.sops.yaml`, platform#12) is added to it by `sops updatekeys`, with every
+  other SOPS file.
+- Until then, losing all three YubiKeys means a rebuild from this code. Samuel
+  accepts that risk (26 Oct 2026).
