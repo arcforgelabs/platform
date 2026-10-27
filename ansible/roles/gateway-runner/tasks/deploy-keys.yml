@@ -42,6 +42,14 @@
     label: "{{ item.name }}"
   register: platform_deploy_key_pubs
 
+# Public halves only, so an operator can copy one into a pull request.
+- name: Print each public half
+  ansible.builtin.debug:
+    msg: "{{ item.item.name }}: {{ item.content | b64decode | trim }}"
+  loop: "{{ platform_deploy_key_pubs.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
 - name: SSH to each host with its own key only
   ansible.builtin.blockinfile:
     path: "{{ platform_deploy_key_dir }}/config"
@@ -55,7 +63,7 @@
         HostName {{ item.hostname }}
         IdentityFile {{ platform_deploy_key_dir }}/{{ item.name }}
         IdentitiesOnly yes
-  loop: "{{ platform_deploy_keys }}"
+  loop: "{{ platform_deploy_keys | selectattr('hostname', 'defined') | list }}"
   loop_control:
     label: "{{ item.name }}"
 
@@ -64,7 +72,7 @@
 - name: Look for each stack's plan and apply files
   ansible.builtin.stat:
     path: "{{ platform_secrets_dir }}/{{ item.1 }}/{{ item.0.stack }}.env"
-  loop: "{{ platform_deploy_keys | product(['plan', 'apply']) | list }}"
+  loop: "{{ platform_deploy_keys | selectattr('stack', 'defined') | product(['plan', 'apply']) | list }}"
   loop_control:
     label: "{{ item.1 }}/{{ item.0.stack }}.env"
   register: platform_deploy_key_envs
