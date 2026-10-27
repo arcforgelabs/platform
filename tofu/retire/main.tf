@@ -26,6 +26,18 @@ variable "postgres_linode_id" {
   default     = ""
 }
 
+variable "login_test_linode_id" {
+  type        = string
+  description = "Linode id of login-test (no known purpose). Empty: nothing to import."
+  default     = ""
+}
+
+variable "operator_agent_linode_id" {
+  type        = string
+  description = "Linode id of operator-agent (no known purpose). Empty: nothing to import."
+  default     = ""
+}
+
 variable "hub_bucket_id" {
   type        = string
   description = "B2 bucket id of the old hub backups. Empty: nothing to import."
@@ -41,6 +53,12 @@ locals {
   golden   = var.golden_linode_id == "" ? toset([]) : toset([var.golden_linode_id])
   postgres = var.postgres_linode_id == "" ? toset([]) : toset([var.postgres_linode_id])
   hub      = var.hub_bucket_id == "" ? {} : { (var.hub_bucket_id) = var.hub_bucket_name }
+
+  # Samuel chose "Delete both" for these two on 27 Oct 2026 05:15.
+  unknown = merge(
+    var.login_test_linode_id == "" ? {} : { (var.login_test_linode_id) = "login-test" },
+    var.operator_agent_linode_id == "" ? {} : { (var.operator_agent_linode_id) = "operator-agent" },
+  )
 }
 
 import {
@@ -68,6 +86,22 @@ import {
 resource "linode_instance" "postgres" {
   for_each = local.postgres
   label    = "prod-forge-postgres"
+  region   = "ap-southeast"
+
+  lifecycle {
+    ignore_changes = all
+  }
+}
+
+import {
+  for_each = local.unknown
+  to       = linode_instance.unknown[each.key]
+  id       = each.key
+}
+
+resource "linode_instance" "unknown" {
+  for_each = local.unknown
+  label    = each.value
   region   = "ap-southeast"
 
   lifecycle {
@@ -111,6 +145,7 @@ output "retiring" {
   value = {
     golden   = [for i in values(linode_instance.golden) : { id = i.id, label = i.label }]
     postgres = [for i in values(linode_instance.postgres) : { id = i.id, label = i.label }]
+    unknown  = [for i in values(linode_instance.unknown) : { id = i.id, label = i.label }]
     hub      = [for b in values(b2_bucket.hub) : { id = b.bucket_id, name = b.bucket_name }]
   }
 }
