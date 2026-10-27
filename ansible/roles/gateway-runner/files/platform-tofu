@@ -9,6 +9,10 @@
 #   platform-tofu plan  tofu/<stack>          root, from any checkout
 #   platform-tofu apply tofu/<stack>          root, from a copy of merged main
 #   platform-tofu tofu  tofu/<stack> <args>   root: any tofu command, write keys
+#   platform-tofu destroy-target tofu/<stack> <address>
+#                                             root, interactive: destroy one
+#                                             resource only, from a copy of
+#                                             merged main (the operators' delete)
 #   platform-tofu new-state-key tofu/<stack>
 #                                             root: print a new encrypted
 #                                             secrets/tofu-state/<stack>.sops.yaml
@@ -83,7 +87,7 @@ APPLIED_DIR=/var/lib/platform-tofu
 ALLOWED='^(CLOUDFLARE_API_TOKEN|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|GITHUB_OWNER|TAILSCALE_OAUTH_CLIENT_ID|TAILSCALE_OAUTH_CLIENT_SECRET|B2_APPLICATION_KEY_ID|B2_APPLICATION_KEY|VULTR_API_KEY|KEYCLOAK_CLIENT_ID|KEYCLOAK_CLIENT_SECRET|KEYCLOAK_ACCESS_TOKEN|GRAFANA_AUTH|GRAFANA_CLOUD_ACCESS_POLICY_TOKEN|TF_VAR_[a-z0-9_]+)$'
 
 die() { echo "platform-tofu: $*" >&2; exit 1; }
-usage() { sed -n '2,14p' "$0" >&2; exit 2; }
+usage() { sed -n '2,18p' "$0" >&2; exit 2; }
 
 [ "$(id -u)" = 0 ] || die "run as root"
 
@@ -369,6 +373,35 @@ apply() {
   tofu apply -input=false "$tmp/tfplan"
 }
 
+# One resource, by address, and nothing else. The plan must hold exactly one
+# change, a delete of that address; anything more (a dependent resource, a
+# replacement, an import) stops it before the prompt. Operators may run this
+# (sudoers-operators.j2); "tofu" stays root-shell only.
+destroy_target() {
+  [ $# -eq 2 ] || usage
+  local stack="$1" address="$2" name answer
+  name="$(stack_name "$stack")"
+  [[ "$address" =~ ^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*(\[\"[A-Za-z0-9._-]+\"\])?$ ]] ||
+    die "the address must look like type.name or type.name[\"key\"], not '$address'"
+  root_only
+  lock "$name"
+  load_write_env "$name"
+  cd "$stack"
+  tofu init -input=false -lockfile=readonly
+  tofu plan -input=false -destroy -target="$address" -out="$tmp/tfplan"
+  tofu show -json "$tmp/tfplan" | python3 -I -c '
+import json, sys
+plan = json.load(sys.stdin)
+changes = [(c["address"], c["change"]["actions"]) for c in plan.get("resource_changes", [])
+           if c["change"]["actions"] != ["no-op"]]
+if changes != [(sys.argv[1], ["delete"])]:
+    sys.exit(f"platform-tofu: the plan is not exactly one delete of {sys.argv[1]}: {changes}; nothing destroyed")
+' "$address" || exit 1
+  read -r -p "Destroy $address in $stack? Type yes: " answer
+  [ "$answer" = yes ] || die "not destroyed"
+  tofu apply -input=false "$tmp/tfplan"
+}
+
 raw() {
   [ $# -ge 2 ] || usage
   local stack="$1" name
@@ -409,6 +442,7 @@ case "$mode" in
   apply-merged) apply_merged "$@" ;;
   apply) apply "$@" ;;
   tofu) raw "$@" ;;
+  destroy-target) destroy_target "$@" ;;
   new-state-key) new_state_key "$@" ;;
   *) usage ;;
 esac
