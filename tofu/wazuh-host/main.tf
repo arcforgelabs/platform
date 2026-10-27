@@ -5,6 +5,13 @@
 # the tailnet at first boot. Tailscale SSH is off (security#11). Wazuh starts
 # without OpenBao and without Keycloak: its boot secrets are made on the host.
 
+# Change this to rebuild wazuh-1 from scratch: the join key's description
+# changes, so one apply replaces the key, and with it the server.
+# 2026-10-27b: the rebuild after the failed first boot (platform#185).
+locals {
+  build = "2026-10-27b"
+}
+
 # A one-off key to join the tailnet, tagged tag:wazuh. Single use,
 # pre-approved, one hour. It is in the encrypted state and in the instance's
 # user data; after first boot it is spent.
@@ -14,7 +21,7 @@ resource "tailscale_tailnet_key" "join" {
   preauthorized       = true
   expiry              = 3600
   tags                = ["tag:wazuh"]
-  description         = "${var.label} first boot"
+  description         = "${var.label} first boot ${local.build}"
   recreate_if_invalid = "never"
 }
 
@@ -55,9 +62,10 @@ resource "vultr_instance" "wazuh" {
   })
 
   lifecycle {
-    # The join key is spent after first boot. A new key must never replace
-    # the host and its evidence.
-    ignore_changes = [user_data]
+    # The join key is spent after first boot, and a changed user data never
+    # replaces the host and its evidence. Only a new key (local.build) does.
+    ignore_changes       = [user_data]
+    replace_triggered_by = [tailscale_tailnet_key.join]
     # false for the one rebuild after the failed first boot of 27 Oct 2026
     # (no evidence on the host yet; platform#185). Set back to true in the
     # pull request that records the rebuild.
