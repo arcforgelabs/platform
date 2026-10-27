@@ -38,14 +38,16 @@
        a 15-minute token. Each session is kept on record (info), not paged.
        Check in a test: the client named on the browser LOGIN of a device
        sign-in. 100410 leaves tofu-admin out; from a server, 100417 still
-       pages. -->
+       pages. openbao-cli (realm staff, PR #217) is the same kind of public
+       device-flow client, for OpenBao staff sign-in (#220), with a 5-minute
+       token. It makes no admin changes, so 100422 still pages if it does. -->
   <rule id="100428" level="5">
     <if_sid>100436</if_sid>
     <hostname type="pcre2">staff-keycloak</hostname>
     <field name="keycloak.type" type="pcre2">^LOGIN$</field>
-    <field name="keycloak.client" type="pcre2">^tofu-admin$</field>
+    <field name="keycloak.client" type="pcre2">^(tofu-admin|openbao-cli)$</field>
     <list field="srcip" lookup="address_match_key">etc/lists/arcforge-person-devices</list>
-    <description>Keycloak: admin session sign-in by $(dstuser) for tofu-admin from $(srcip) on $(agent.name)</description>
+    <description>Keycloak: device sign-in by $(dstuser) for $(keycloak.client) from $(srcip) on $(agent.name)</description>
     <group>keycloak_admin_session,</group>
   </rule>
 
@@ -53,8 +55,8 @@
     <if_sid>100436</if_sid>
     <hostname type="pcre2">staff-keycloak</hostname>
     <field name="keycloak.type" type="pcre2">^OAUTH2_DEVICE_CODE_TO_TOKEN$</field>
-    <field name="keycloak.client" type="pcre2">^tofu-admin$</field>
-    <description>Keycloak: tofu-admin device-flow token granted to $(keycloak.user_id) from $(srcip) on $(agent.name)</description>
+    <field name="keycloak.client" type="pcre2">^(tofu-admin|openbao-cli)$</field>
+    <description>Keycloak: $(keycloak.client) device-flow token granted to $(keycloak.user_id) from $(srcip) on $(agent.name)</description>
     <group>keycloak_admin_session,</group>
   </rule>
 
