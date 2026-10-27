@@ -56,6 +56,20 @@ run "sign_in_pages_use_the_arc_forge_theme" {
   }
 }
 
+run "passkeys_are_discoverable" {
+  command = plan
+
+  assert {
+    condition     = keycloak_realm.arcforge.web_authn_passwordless_policy[0].discoverable_credential == "required" && keycloak_realm.arcforge.web_authn_passwordless_policy[0].passwordless_passkeys_enabled
+    error_message = "A passkey is stored on the device, so it can sign in with no user name."
+  }
+
+  assert {
+    condition     = keycloak_authentication_execution.browser_second_step_not_passkey.authenticator == "conditional-credential" && keycloak_authentication_execution_config.browser_second_step_not_passkey.config["credentials"] == "webauthn-passwordless" && keycloak_authentication_execution_config.browser_second_step_not_passkey.config["included"] == "false"
+    error_message = "A passkey sign-in skips the one-time code; a password sign-in still needs it."
+  }
+}
+
 run "recovery_codes_are_offered_not_forced" {
   command = plan
 

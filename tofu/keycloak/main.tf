@@ -72,6 +72,12 @@ resource "keycloak_realm" "arcforge" {
     relying_party_id              = var.issuer_host
     user_verification_requirement = "required"
     passwordless_passkeys_enabled = true
+    # A passkey must live on the device (discoverable), or "Sign in with
+    # Passkey" cannot find it without a user name first. Keycloak's default
+    # is "not specified", and a sign-in with such a key failed in the local
+    # browser test (27 Oct 2026).
+    discoverable_credential           = "required"
+    avoid_same_authenticator_register = true
   }
 }
 
@@ -209,6 +215,28 @@ resource "keycloak_authentication_execution" "browser_second_step_condition" {
   priority          = 10
 }
 
+# Skip the second step when the person signed in with a passkey: a passkey
+# is already two factors (the device and its PIN or fingerprint). Same as
+# Keycloak's built-in flow; without it a passkey sign-in also asked for the
+# one-time code (local browser test, 27 Oct 2026).
+resource "keycloak_authentication_execution" "browser_second_step_not_passkey" {
+  realm_id          = keycloak_realm.arcforge.id
+  parent_flow_alias = keycloak_authentication_subflow.browser_second_step.alias
+  authenticator     = "conditional-credential"
+  requirement       = "REQUIRED"
+  priority          = 15
+}
+
+resource "keycloak_authentication_execution_config" "browser_second_step_not_passkey" {
+  realm_id     = keycloak_realm.arcforge.id
+  execution_id = keycloak_authentication_execution.browser_second_step_not_passkey.id
+  alias        = "arcforge-not-passkey"
+  config = {
+    credentials = "webauthn-passwordless"
+    included    = "false"
+  }
+}
+
 locals {
   # The second-step forms. The recovery code form is on only while people
   # may set up codes.
@@ -244,6 +272,7 @@ resource "keycloak_authentication_bindings" "arcforge" {
     keycloak_authentication_execution.browser_organization_login,
     keycloak_authentication_execution.browser_password,
     keycloak_authentication_execution.browser_second_step_condition,
+    keycloak_authentication_execution_config.browser_second_step_not_passkey,
     keycloak_authentication_execution.browser_second_step,
   ]
 }
