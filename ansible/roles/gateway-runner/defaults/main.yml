@@ -89,6 +89,14 @@ platform_plan_stacks:
   # The OpenBao host (platform#25, #198): its state holds a tailnet join key.
   # Applied from a root shell (`platform-tofu apply`), never on merge.
   prod-forge-openbao: main
+  # The arcforge.au zone settings and DNSSEC (#203). Plan key: Zone Read,
+  # Zone Settings Read and DNS Read on arcforge.au only, the gateway's
+  # addresses only. tofu/zone-security/README.md.
+  zone-security: main
+  # The zone's custom-rule and rate-limit entry points (#191). Plan key:
+  # Zone Read and Zone WAF Read on arcforge.au only, the gateway's addresses
+  # only. tofu/edge-rules/README.md.
+  edge-rules: main
   # tofu/vultr-identities is not listed on purpose: it has no plan key, its
   # state holds every Vultr service user's key, and it is planned and
   # applied only from a root shell with Samuel's one-time owner key.
