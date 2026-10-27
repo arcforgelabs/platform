@@ -4,7 +4,8 @@
     sudo platform-wazuh status
     sudo platform-wazuh seal <40-character commit on main>
     sudo platform-wazuh shred
-    sudo platform-wazuh manager <40-character commit on main>
+    sudo platform-wazuh manager <40-character commit on main> [--no-alloy-token]
+    sudo platform-wazuh agents <host> <40-character commit on main> [--no-alloy-token]
 
 Steps (ansible/roles/wazuh-manager/README.md, rows 7 and 9, platform#185):
 
@@ -20,10 +21,15 @@ Steps (ansible/roles/wazuh-manager/README.md, rows 7 and 9, platform#185):
                 in the out folder
     manager     ansible-playbook playbooks/security-monitoring.yml
                 --limit wazuh-1, from the commit
+    agents      the same playbook --limit <host>: the Wazuh agent and Alloy
+                on one server of the inventory (customer hosts still need
+                security_agent_customer_approved). --no-alloy-token skips
+                the Grafana push token (Alloy stays off) while tofu/grafana
+                is not applied; manager takes it too
 
 An operator on prod-forge-gateway has no root shell, and only root holds the
 wazuh-1 deploy key. Each step runs one fixed command over that key. "seal"
-and "manager" fetch the commit the way platform-openbao does (on main, the
+"manager" and "agents" fetch the commit the way platform-openbao does (on main, the
 tarball's top directory names this repo and that commit). The passwords stay
 in this process's memory and go to sops on stdin; nothing prints them, and
 the gateway cannot decrypt the sealed file. No other argument, option or path
@@ -42,6 +48,7 @@ ROLE_SELF = "/usr/local/sbin/platform-role-self"
 WORK = "/var/lib/platform-wazuh"
 SOPS_KEY = "/etc/arcforge/secrets/sops/platform.agekey"
 SHA = re.compile(r"[0-9a-f]{40}")
+HOST = re.compile(r"[a-z][a-z0-9-]{0,62}")
 FILE = "/root/wazuh-install/wazuh-passwords.txt"
 SEALED = "secrets/wazuh/break-glass/dashboard.sops.yaml"
 # wazuh-passwords-tool.sh -a names API users "Wazuh API user <name>".
@@ -84,9 +91,24 @@ def load_role_self(path: str = ROLE_SELF):
 def parse(argv: list[str]) -> tuple[str, str | None]:
     if argv in (["status"], ["shred"]):
         return argv[0], None
-    if len(argv) == 2 and argv[0] in ("seal", "manager") and SHA.fullmatch(argv[1]):
+    if len(argv) == 2 and argv[0] == "seal" and SHA.fullmatch(argv[1]):
         return argv[0], argv[1]
+    if argv[:1] == ["manager"] and len(argv) in (2, 3) and SHA.fullmatch(argv[1]) \
+            and argv[2:] in ([], ["--no-alloy-token"]):
+        return "manager", argv[1]
+    if (len(argv) in (3, 4) and argv[0] == "agents" and HOST.fullmatch(argv[1])
+            and argv[1] != "wazuh-1" and SHA.fullmatch(argv[2]) and argv[3:] in ([], ["--no-alloy-token"])):
+        return "agents", argv[2]
     raise SystemExit(__doc__.split("\n\n")[1])
+
+
+def playbook(argv: list[str]) -> list[str]:
+    """The one ansible-playbook command for manager or agents."""
+    cmd = ["ansible-playbook", "playbooks/security-monitoring.yml", "--limit"]
+    cmd.append("wazuh-1" if argv[0] == "manager" else argv[1])
+    if argv[-1] == "--no-alloy-token":
+        cmd += ["-e", "security_agent_grafana_token_from_tofu=false"]
+    return cmd
 
 
 def fetch(rs, sha: str) -> str:
@@ -176,10 +198,10 @@ def main(argv: list[str]) -> int:
     except (ValueError, KeyError, OSError) as error:
         print(f"platform-wazuh: refused: {type(error).__name__}: {error}", file=sys.stderr)
         return 1
-    print(f"platform-wazuh: manager from main's code at {sha[:12]}", file=sys.stderr)
+    cmd = playbook(argv)
+    print(f"platform-wazuh: {' '.join(cmd[2:])} from main's code at {sha[:12]}", file=sys.stderr)
     env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1",
            "SOPS_AGE_KEY_FILE": SOPS_KEY}
-    cmd = ["ansible-playbook", "playbooks/security-monitoring.yml", "--limit", "wazuh-1"]
     return subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=env).returncode
 
 
