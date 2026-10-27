@@ -111,17 +111,14 @@ run() {
   # Only the first key: with several plugged in, each one asks for its PIN.
   export SOPS_AGE_KEY_CMD="${SOPS_AGE_KEY_CMD:-sh -c 'age-plugin-yubikey --identity | grep -m1 AGE-PLUGIN'}"
   echo "Type the YubiKey PIN if asked, then touch the key when it blinks." >&2
-  # sops's own error text is long and names every recipient; keep it for
-  # WITH_PARENT_DEBUG=1 and show one plain line. It holds no secret.
-  local err parent
-  err="$(mktemp)"
-  if ! parent="$( (cd "$REPO" && sops --decrypt --extract "$KEY" "$FILE") 2>"$err")" || [ -z "$parent" ]; then
+  # sops's error stream carries the plugin's own prompts ("Please touch the
+  # YubiKey"), so it must reach the terminal; the PIN window keeps it off the
+  # screen (scripts/yubikey-login). A failed unlock ends on one plain line.
+  local parent
+  if ! parent="$(cd "$REPO" && sops --decrypt --extract "$KEY" "$FILE")" || [ -z "$parent" ]; then
     parent=""
-    [ -z "${WITH_PARENT_DEBUG:-}" ] || cat "$err" >&2
-    rm -f "$err"
     die "could not unlock the parent with the YubiKey. Nothing was changed. Check: one YubiKey plugged in, the right PIN, and a touch while it blinks. Then run the same step again."
   fi
-  rm -f "$err"
   # sudo -n never reads stdin, so the only line the gateway gets is the parent.
   printf '%s\n' "$parent" | ssh -o BatchMode=yes "$GATEWAY_HOST" "sudo -n /usr/local/sbin/linode-mint-token$quoted"
   local rc=$?
