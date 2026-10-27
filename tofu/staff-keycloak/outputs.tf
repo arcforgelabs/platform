@@ -20,3 +20,16 @@ output "saml_signing_certificates" {
     k.kid => { status = k.status, priority = k.provider_priority, certificate = k.certificate }
   }
 }
+
+output "openbao_jwt" {
+  description = "What auth/jwt-staff pins (platform#220): bound_issuer, bound_audiences, and the ES256 public keys by key id. Pin a new key before it has the highest priority."
+  value = {
+    bound_issuer    = "https://${var.fqdn}:8443/realms/staff"
+    bound_audiences = ["openbao"]
+    client_id       = keycloak_openid_client.openbao_cli.client_id
+    public_keys = {
+      for k in data.keycloak_realm_keys.staff_es256.keys :
+      k.kid => { status = k.status, priority = k.provider_priority, public_key = k.public_key }
+    }
+  }
+}

@@ -187,6 +187,36 @@ class MintTokenTest(unittest.TestCase):
                          ["TF_VAR_upload_access_key_id=tok-new",
                           f"TF_VAR_upload_secret_access_key={hashlib.sha256(MINTED.encode()).hexdigest()}"])
 
+    def test_append_adds_the_upload_key_to_the_stack_file(self):
+        env = os.path.join(self.secrets, "docs-site.env")
+        self.run_cli(["mint", "platform-docs-site-apply", "--perm", "Workers R2 Storage Bucket Item Read",
+                      "--bucket", "arcforge-platform-tfstate-docs-site", "--allow-ip", "172.105.161.15/32",
+                      "--env-file", env, "--fields", "s3"])
+        first = read(env)
+        out = self.run_cli(["mint", "arcforge-docs-upload", "--perm", "Workers R2 Storage Bucket Item Read",
+                            "--bucket", "arcforge-docs", "--any-ip", "--env-file", env, "--fields", "s3",
+                            "--s3-names", "TF_VAR_upload_access_key_id,TF_VAR_upload_secret_access_key",
+                            "--append"])
+        self.assert_no_secret_leak(out)
+        self.assertTrue(read(env).startswith(first))
+        self.assertEqual([line.partition("=")[0] for line in read(env).splitlines()],
+                         ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
+                          "TF_VAR_upload_access_key_id", "TF_VAR_upload_secret_access_key"])
+        self.assertEqual(stat.S_IMODE(os.stat(env).st_mode), 0o600)
+
+    def test_append_refuses_a_missing_file_or_a_name_it_holds(self):
+        env = os.path.join(self.secrets, "docs-site.env")
+        base = ["mint", "arcforge-docs-upload", "--perm", "Workers R2 Storage Bucket Item Read",
+                "--bucket", "arcforge-docs", "--any-ip", "--env-file", env, "--fields", "s3", "--append"]
+        with self.assertRaises(SystemExit):
+            self.run_cli(base)
+        with open(env, "w") as f:
+            f.write("AWS_ACCESS_KEY_ID=x\n")
+        os.chmod(env, 0o600)
+        with self.assertRaises(SystemExit):
+            self.run_cli(base)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
+
     def test_refusals(self):
         env = os.path.join(self.secrets, "y.env")
         cases = [

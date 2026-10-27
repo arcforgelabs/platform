@@ -9,6 +9,9 @@ openbao_port: 8200
 openbao_cluster_port: 8201
 openbao_data_dir: /var/lib/openbao/raft
 openbao_audit_dir: /var/log/openbao
+# Readers of the audit log (Grafana Alloy). Not group openbao: that group can
+# read the seal key.
+openbao_audit_group: openbao-audit
 
 # SOPS files in this repo, decrypted on the controller (prod-forge-gateway).
 # scripts/openbao/gateway-bootstrap.sh writes them; see the role README.
@@ -20,9 +23,9 @@ openbao_r2_sops_file: "{{ openbao_secrets_dir }}/r2-writer.sops.yaml"
 # here if that stack names them differently.
 openbao_snapshot_bucket: arcforge-openbao-snapshots
 openbao_snapshot_prefix: "{{ inventory_hostname }}"
-openbao_audit_bucket: arcforge-deploy-log
+openbao_audit_bucket: arcforge-platform-deploy-log
 openbao_audit_prefix: "openbao-audit/{{ inventory_hostname }}"
 
-# Nothing else runs on this host: no sshd. Ansible and people reach it with
-# Tailscale SSH; the Linode console (Lish) is the break-glass path.
-openbao_disable_sshd: true
+# Nothing else runs on this host. Ansible reaches it with normal SSH and the
+# gateway's deploy key, over the tailnet only; Tailscale SSH stays off
+# (security#11). The Linode console (Lish) is the break-glass path.

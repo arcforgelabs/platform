@@ -22,7 +22,16 @@ esac
 top="$(mktemp -d /tmp/plan.XXXXXX)"
 work="$top/src"
 mkdir "$work"
-tar -C "$work" -xf - --no-same-owner --no-same-permissions
+# Not GNU tar: tar 1.35 (Ubuntu 26.04) opens each directory with openat2,
+# and the unit's seccomp filter (RestrictSUIDSGID, which DynamicUser turns
+# on) answers openat2 with ENOSYS, so most of the checkout never lands.
+# Python's "data" filter also refuses absolute paths, "..", links that
+# leave the tree, devices, and setuid or setgid bits.
+python3 -I -c '
+import sys, tarfile
+with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as t:
+    t.extractall(sys.argv[1], filter="data")
+' "$work"
 
 HOME="$(mktemp -d /tmp/home.XXXXXX)"
 export HOME TF_IN_AUTOMATION=1 TF_INPUT=0

@@ -26,3 +26,9 @@ key="{{ openbao_snapshot_prefix }}/$(date -u +%Y/%m/%d/%Y%m%dT%H%M%SZ).snap"
 curl -K /etc/openbao/backup/r2.curlrc -o /dev/null \
   -T "$work/raft.snap" "$R2_ENDPOINT/{{ openbao_snapshot_bucket }}/$key"
 echo "uploaded {{ openbao_snapshot_bucket }}/$key ($(stat -c %s "$work/raft.snap") bytes)"
+
+# For the "snapshot older than 2 hours" alert (Grafana Alloy reads this file).
+prom=/var/lib/arcforge/metrics/openbao_snapshot.prom
+printf 'openbao_snapshot_last_success_timestamp_seconds %s\n' "$(date -u +%s)" >"$prom.tmp"
+chmod 0644 "$prom.tmp"
+mv "$prom.tmp" "$prom"
