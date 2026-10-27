@@ -17,6 +17,7 @@
 #   [today, after phases 0-1, after phases 2-4]
 # watch: upstream sets this row follows (see SET_TITLES in the script).
 # recheck_by: optional date; on or after it the watch opens a re-check issue.
+# notes: optional; Samuel's rules for the row, with the date.
 
 [[area]]
 id = "forms"
@@ -93,8 +94,12 @@ score = [1, 1, 3]
 phase = "Phase 2"
 reason = "order"
 decided = 2026-10-27
-recheck_trigger = "Master step 2.3 done."
+recheck_trigger = "Phase 1 applied (tofu/github)."
 watch = ["bot_app_keys", "bot_names"]
+notes = """Samuel, 27 Oct 2026: agent identities close the admin bypass (#97); \
+agents stop acting as Samuel. Kept option: an agent may use Samuel's \
+elevated access for an admin bypass, but only after his passkey or YubiKey \
+confirmation each time, and that confirmation must be quick to give."""
 
 [[area]]
 id = "wfsec"
