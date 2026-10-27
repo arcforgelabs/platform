@@ -1,5 +1,7 @@
 # Deletes by code (platform#199, rule 2). Samuel chose "Delete both now" on
 # 26 Oct 2026 14:33 for prod-golden and the old hub backups bucket.
+# prod-forge-postgres is master order step 3.4 (#215); its destroy waits for
+# Samuel's go on its own Deploy record.
 #
 # A hand build is taken into this stack only to be destroyed: import, then
 # `tofu destroy`. The state then shows what was deleted and when, and the
@@ -18,6 +20,12 @@ variable "golden_linode_id" {
   default     = ""
 }
 
+variable "postgres_linode_id" {
+  type        = string
+  description = "Linode id of prod-forge-postgres (#215 step 3.4). Empty: nothing to import."
+  default     = ""
+}
+
 variable "hub_bucket_id" {
   type        = string
   description = "B2 bucket id of the old hub backups. Empty: nothing to import."
@@ -30,8 +38,9 @@ variable "hub_bucket_name" {
 }
 
 locals {
-  golden = var.golden_linode_id == "" ? toset([]) : toset([var.golden_linode_id])
-  hub    = var.hub_bucket_id == "" ? {} : { (var.hub_bucket_id) = var.hub_bucket_name }
+  golden   = var.golden_linode_id == "" ? toset([]) : toset([var.golden_linode_id])
+  postgres = var.postgres_linode_id == "" ? toset([]) : toset([var.postgres_linode_id])
+  hub      = var.hub_bucket_id == "" ? {} : { (var.hub_bucket_id) = var.hub_bucket_name }
 }
 
 import {
@@ -43,6 +52,22 @@ import {
 resource "linode_instance" "golden" {
   for_each = local.golden
   label    = "prod-golden"
+  region   = "ap-southeast"
+
+  lifecycle {
+    ignore_changes = all
+  }
+}
+
+import {
+  for_each = local.postgres
+  to       = linode_instance.postgres[each.key]
+  id       = each.key
+}
+
+resource "linode_instance" "postgres" {
+  for_each = local.postgres
+  label    = "prod-forge-postgres"
   region   = "ap-southeast"
 
   lifecycle {
@@ -84,7 +109,8 @@ check "hub_name_given" {
 
 output "retiring" {
   value = {
-    golden = [for i in values(linode_instance.golden) : { id = i.id, label = i.label }]
-    hub    = [for b in values(b2_bucket.hub) : { id = b.bucket_id, name = b.bucket_name }]
+    golden   = [for i in values(linode_instance.golden) : { id = i.id, label = i.label }]
+    postgres = [for i in values(linode_instance.postgres) : { id = i.id, label = i.label }]
+    hub      = [for b in values(b2_bucket.hub) : { id = b.bucket_id, name = b.bucket_name }]
   }
 }
