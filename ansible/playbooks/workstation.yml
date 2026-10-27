@@ -22,8 +22,6 @@
     workstation_jobs: "{{ devices[inventory_hostname].jobs }}"
     workstation_operator: "{{ workstations[inventory_hostname].operator }}"
     workstation_dotfiles_extra: "{{ workstations[inventory_hostname].dotfiles | default([]) }}"
-    workstation_operator: "{{ devices[inventory_hostname].operator }}"
-    workstation_dotfiles_extra: "{{ devices[inventory_hostname].dotfiles | default([]) }}"
   roles:
     - workstation
 
