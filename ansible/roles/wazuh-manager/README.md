@@ -41,7 +41,7 @@ Rule: Wazuh and the alert path start and keep working with Tailscale down to its
 
 | Who | Reaches | How | Where it is set |
 |---|---|---|---|
-| Agents on `tag:gateway`, `tag:server`, `tag:staff-keycloak`, `tag:openbao`, `tag:keycloak` | `wazuh-1` tcp:1514 | Tailscale grant | `tofu/tailscale/policy.hujson` (with tests) |
+| Agents on `tag:gateway`, `tag:staff-keycloak`, `tag:openbao`, `tag:keycloak` | `wazuh-1` tcp:1514 | Tailscale grant | `tofu/tailscale/policy.hujson` (with tests) |
 | Customer hosts `tag:customer` | nothing on `wazuh-1` | grant comes at step 10 only | same (deny test) |
 | `prod-forge-gateway` | `wazuh-1` tcp:22 (OpenSSH, deploy key) | Tailscale grant | same |
 | Operators' browsers | Wazuh dashboard tcp:443 | Tailscale grant | same |

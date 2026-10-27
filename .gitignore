@@ -15,3 +15,6 @@ crash.log
 
 # Python bytecode.
 __pycache__/
+
+# Workstation audits (platform#201) hold host facts; they stay on the forge server.
+ansible/out/

@@ -22,6 +22,7 @@ platform#18). A later step adds the drift jobs.
 | The addresses no job or plan may reach (`platform_ip_deny` plus every address of the host, from facts) | `/etc/arcforge/platform/ip-deny` | root |
 | Lock directory for applies, `root:root 0700` | `/run/platform-tofu`, from `/etc/tmpfiles.d/platform-tofu.conf` | root |
 | Each stack's last applied commit (`<stack>.applied`), `root:root 0700` | `/var/lib/platform-tofu` | root |
+| No SSH login as root (`PermitRootLogin no`), and no `/root/.ssh/authorized_keys`: the first boot's `gateway-next-deploy` key is removed. The role runs on the host with `sudo platform-role-self` | `/etc/ssh/sshd_config.d/05-no-root-login.conf` | root |
 
 uid 1990 is fixed because uid 999 is taken twice on this host (audit T18 in
 infrastructure `servers/prod-forge-gateway/docs/host-audit-2026-10-14.md`).
@@ -316,7 +317,9 @@ The runner registers itself with a GitHub App, so no person's token is on the
 host. The App needs these permissions, on `arcforgelabs/platform` only:
 **Administration: read and write** (registers the runner), and **Contents:
 read** and **Actions: read** (`platform-plan-gate` compares the workflow file
-with main's and finds the job on this runner).
+with main's and finds the job on this runner), and **Issues: read and
+write** (`tofu/github` manages this repo's labels, platform#250; added 27
+October 2026, Deploy #302).
 
 GitHub makes Apps only in the web console. This is a hand step and needs
 Samuel's GitHub sign-in:

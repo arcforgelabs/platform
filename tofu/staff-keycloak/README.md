@@ -44,27 +44,27 @@ prod-forge-gateway holds nothing that opens this Keycloak between applies
 **First apply**, on the gateway, from a copy of a merged commit, inside the
 host's SSH window (2 hours after the host plan):
 
-1. `scripts/staff-keycloak/fetch-admin-client.sh` puts `KEYCLOAK_CLIENT_ID`
+1. `sudo staff-keycloak-fetch-client` puts `KEYCLOAK_CLIENT_ID`
    and `KEYCLOAK_CLIENT_SECRET` (the bootstrap admin client) into
    `apply/staff-keycloak.env`.
 2. `platform-tofu` plan and apply this stack. Then plan again: the first
    apply reads the signing keys before the new key exists, so the
    `saml_signing_certificates` output is complete only after the second run.
-3. `kc_admin.py --realm master enrol samuel`, twice (YubiKey 1 and the
+3. `sudo staff-keycloak-admin --realm master enrol samuel`, twice (YubiKey 1 and the
    spare). Samuel signs in once at `https://<fqdn>:8443/admin/master/console/`
    to prove it.
-4. `scripts/staff-keycloak/lock-down.sh`: deletes the bootstrap client
+4. `sudo staff-keycloak-lock-down`: deletes the bootstrap client
    (only if a master admin has a passkey), removes it from both env files,
    and shreds the gateway's SSH key.
 5. A Deploy record.
 
 **Every later apply or `kc_admin.py` job:**
 
-1. `scripts/staff-keycloak/admin-token.py`. A master admin opens the link,
+1. `sudo staff-keycloak-admin-token`. A master admin opens the link,
    checks the code and signs in with the YubiKey. The token works 15
    minutes.
 2. `platform-tofu` plan and apply.
-3. `admin-token.py --clear`, and a Deploy record.
+3. `sudo staff-keycloak-admin-token --clear`, and a Deploy record.
 
 ## Enrol a person
 

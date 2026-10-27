@@ -95,3 +95,36 @@ resource "github_repository_ruleset" "main" {
     bypass_mode = "pull_request"
   }
 }
+
+# Labels on this repo, from .github/labels.json (platform#250, phase 1). The
+# path rules in .github/labeler.yml use them. A label made by hand and not in
+# the file is left alone; add it to the file to manage it. Removing a label
+# from the file deletes it from GitHub on the next apply.
+locals {
+  labels = { for l in jsondecode(file("${path.module}/../../.github/labels.json")).labels : l.name => l }
+
+  # Labels made by hand before this stack managed them, brought in by the
+  # import below. The provider cannot create a label that already exists.
+  labels_made_by_hand = [
+    "blocked", "break-glass", "bug", "deploy", "documentation", "drift",
+    "duplicate", "enhancement", "good first issue", "help wanted",
+    "in-progress", "invalid", "needs-samuel", "question", "step",
+    "supplier-gate", "wontfix",
+    # Made by Dependabot (.github/dependabot.yml) before this list held them.
+    "dependencies", "github_actions", "terraform",
+  ]
+}
+
+import {
+  for_each = toset(local.labels_made_by_hand)
+  to       = github_issue_label.platform[each.key]
+  id       = "platform:${each.key}"
+}
+
+resource "github_issue_label" "platform" {
+  for_each    = local.labels
+  repository  = "platform"
+  name        = each.key
+  color       = each.value.color
+  description = each.value.description
+}

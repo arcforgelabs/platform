@@ -46,6 +46,7 @@ FAKE_CURL = r'''#!/usr/bin/env python3
 import json, os, sys
 state = os.environ["FAKE_STATE"]
 args = sys.argv[1:]
+status = "200"
 with open(os.path.join(state, "argv.log"), "a") as f:
     f.write(json.dumps(args) + "\n")
 conf = args[args.index("-K") + 1]
@@ -65,11 +66,15 @@ elif method == "POST":
     print(json.dumps({"id": 4242, "label": b["label"], "scopes": b["scopes"], "expiry": b["expiry"],
                       "token": os.environ["FAKE_VALUE"]}))
 elif method == "DELETE":
-    with open(os.path.join(state, "deleted.log"), "a") as f:
-        f.write(url.rsplit("/", 1)[1] + "\n")
-    print("{}")
+    status = os.environ.get("FAKE_DELETE_STATUS", "200")
+    if status == "200":
+        with open(os.path.join(state, "deleted.log"), "a") as f:
+            f.write(url.rsplit("/", 1)[1] + "\n")
+        print("{}")
 else:
     print(json.dumps({"errors": [{"reason": "unexpected"}]}))
+if "-w" in args:  # curl's --write-out: the HTTP status on its own last line
+    print(status, end="")
 '''
 
 
@@ -87,6 +92,7 @@ class LinodeMintTokenTest(unittest.TestCase):
         self.existing([])
         os.environ["FAKE_STATE"] = self.state
         os.environ["FAKE_VALUE"] = CHILD
+        os.environ.pop("FAKE_DELETE_STATUS", None)
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -271,12 +277,25 @@ class LinodeMintTokenTest(unittest.TestCase):
         self.assertEqual([r["id"] for r in rows], [1, 3])
         self.assertNotIn("token", json.dumps(rows))
 
-    def test_api_error_stops(self):
+    def test_token_with_no_value_is_revoked(self):
         os.environ["FAKE_VALUE"] = ""
         with self.assertRaises(SystemExit):
             self.run_cli(["mint", "e", "--scope", "linodes:read_only", "--expiry", "6m",
                           "--env-file", os.path.join(self.secrets, "e.env")])
         self.assertFalse(os.path.exists(os.path.join(self.secrets, "e.env")))
+        # Linode made token 4242 but sent no value: it must not stay alive unused.
+        self.assertEqual(read(os.path.join(self.state, "deleted.log")), "4242\n")
+
+    def test_failed_delete_is_not_reported_as_revoked(self):
+        env = self.env_with_r2_keys()
+        with open(env, "a") as f:
+            f.write(f"TF_VAR_linode_token={CHILD}\n")
+        self.existing([{"id": 11, "label": "platform-estate-read-20261027"}])
+        os.environ["FAKE_DELETE_STATUS"] = "500"  # an error status with an empty body
+        with self.assertRaises(SystemExit):
+            self.run_cli(["revoke", "platform-estate-read-20261027", "--env-file", env])
+        # The token still lives, so its line stays: the operator can still revoke by hand.
+        self.assertIn(f"TF_VAR_linode_token={CHILD}", read(env))
 
 
 if __name__ == "__main__":

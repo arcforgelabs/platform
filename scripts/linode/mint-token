@@ -99,8 +99,11 @@ class Api:
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def request(self, method: str, path: str, body: dict | None = None) -> dict:
-        args = [self.curl, "-sS", "--proto", "=https", "--max-time", "60", "-K", self.config,
-                "-X", method, "-H", "Content-Type: application/json", f"{API}/{path}"]
+        # -q first: no ~/.curlrc, so no trace option can log the -K header.
+        # -w puts the HTTP status on the last line: an error with an empty
+        # body must never read as success.
+        args = [self.curl, "-q", "-sS", "--proto", "=https", "--max-time", "60", "-K", self.config,
+                "-w", "\n%{http_code}", "-X", method, "-H", "Content-Type: application/json", f"{API}/{path}"]
         data = None
         if body is not None:
             args += ["--data-binary", "@-"]
@@ -108,8 +111,11 @@ class Api:
         run = subprocess.run(args, input=data, capture_output=True, check=False)
         if run.returncode != 0:
             die(f"{method} {path}: curl exit {run.returncode}")
+        out, _, status = run.stdout.rpartition(b"\n")
+        if not re.fullmatch(rb"2\d\d", status.strip()):
+            die(f"{method} {path}: HTTP {status.strip().decode(errors='replace') or 'status missing'}")
         try:
-            reply = json.loads(run.stdout or b"{}")
+            reply = json.loads(out or b"{}")
         except json.JSONDecodeError:
             die(f"{method} {path}: the reply was not JSON")
         if not isinstance(reply, dict):
@@ -274,17 +280,27 @@ def cmd_mint(api: Api, a: argparse.Namespace, now: datetime) -> None:
     created = api.request("POST", "profile/tokens", {"label": a.label, "scopes": scopes, "expiry": expiry})
     value = created.get("token")
     if not value or not TOKEN_RE.match(value):
-        die(f"token {created.get('id')} was made but no value came back; revoke it")
+        undo(api, created.get("id"), "no value came back")
     try:
         if a.token_file:
             write_line(a.token_file, f"{value}\n", False, owner_root=is_root)
         else:
             write_line(a.env_file, f"{a.name}={value}\n", append, owner_root=is_root)
     except OSError as error:
-        api.request("DELETE", f"profile/tokens/{created['id']}")
-        die(f"could not write {a.token_file or a.env_file} ({error.strerror}); the new token was revoked")
+        undo(api, created.get("id"), f"could not write {a.token_file or a.env_file} ({error.strerror})")
     print(json.dumps({**plan, "id": created.get("id"), "scopes": created.get("scopes", scopes),
                       "expiry": created.get("expiry", expiry)}, indent=2))
+
+
+def undo(api: Api, token_id, why: str) -> None:
+    """A token was made but cannot be used: delete it, and say plainly if that failed."""
+    if token_id is None:
+        die(f"{why}, and Linode sent no token id; check `list` and revoke by label")
+    try:
+        api.request("DELETE", f"profile/tokens/{token_id}")
+    except SystemExit:
+        die(f"{why}; revoking token {token_id} also failed, so it is still live: revoke it by label")
+    die(f"{why}; token {token_id} was revoked")
 
 
 def cmd_revoke(api: Api, a: argparse.Namespace) -> None:

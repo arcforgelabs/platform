@@ -1,0 +1,8 @@
+---
+# Applies the golden Linux jobs to the machine it runs on, as device
+# samuel-laptop, through the laptop's own playbook. For a throwaway runner or
+# container only (test-local.sh).
+- name: The laptop's playbook
+  ansible.builtin.import_playbook: ../../../playbooks/workstation-local.yml
+  vars:
+    device: samuel-laptop
