@@ -88,6 +88,12 @@ printf 'auth_keys devices:core' >"$work/s/scopes"; printf '%s' "$ts" >"$work/s/c
 set +e; env -u WAYLAND_DISPLAY STUB="$work/s" PATH="$work/bin:$PATH" "$HERE/place-copied" --copied --scopes auth_keys apply/wazuh-host.env TAILSCALE_OAUTH_CLIENT_SECRET >"$work/s/out" 2>&1; code=$?; set -e
 [ "$code" = 1 ] && [ ! -f "$work/s/ssh.argv" ] || fail "a client with an extra scope was placed"
 
+# The alert email: form check only, no read call.
+run "ops.person@example.org" plan/grafana.env TF_VAR_samuel_email
+[ "$code" = 0 ] && [ ! -f "$work/s/curl.argv" ] && [ "$(cat "$work/s/ssh.stdin")" = ops.person@example.org ] || fail "the email was not placed"
+run "not an address" plan/grafana.env TF_VAR_samuel_email
+[ "$code" = 1 ] && [ ! -f "$work/s/ssh.argv" ] || fail "a bad email was placed"
+
 # Bad targets and names stop before the clipboard is read.
 run "$glsa" ../grafana.env GRAFANA_AUTH
 [ "$code" = 1 ] || fail "a bad target was taken"

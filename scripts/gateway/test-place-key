@@ -91,6 +91,14 @@ class PlaceKeyTests(unittest.TestCase):
             self.assertEqual(code, 1, name)
             self.assertNotIn(value, out + err)
 
+    def test_alert_email(self):
+        code, _, _ = self.run_main(["apply/tailscale.env", "TF_VAR_samuel_email"], "ops.person@example.org\n")
+        self.assertEqual(code, 0)
+        self.assertIn("TF_VAR_samuel_email=ops.person@example.org\n", self.read(self.env))
+        for value in ["no-at-sign.example.org", "a@b", "a b@example.org", "a@example.org\nX=1"]:
+            code, _, _ = self.run_main(["apply/tailscale.env", "TF_VAR_samuel_email", "--replace"], value)
+            self.assertEqual(code, 1, value)
+
     def test_refuses_an_open_file(self):
         os.chmod(self.env, 0o644)
         code, _, err = self.run_main(["apply/tailscale.env", "TF_VAR_linode_token"], "a" * 64)
