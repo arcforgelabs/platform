@@ -97,6 +97,10 @@ platform_plan_stacks:
   # Zone Read and Zone WAF Read on arcforge.au only, the gateway's addresses
   # only. tofu/edge-rules/README.md.
   edge-rules: main
+  # Logpush jobs into arcforge-edge-logs (#191, #185). Its state holds the
+  # push key's secret. Plan key: Logs Read on the account and arcforge.au,
+  # Zone Read, the gateway's addresses only. tofu/edge-logs/README.md.
+  edge-logs: main
   # tofu/vultr-identities is not listed on purpose: it has no plan key, its
   # state holds every Vultr service user's key, and it is planned and
   # applied only from a root shell with Samuel's one-time owner key.
