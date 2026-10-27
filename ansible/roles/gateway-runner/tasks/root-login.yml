@@ -1,0 +1,23 @@
+---
+# Root takes no SSH login. The new gateway's first boot let the old
+# gateway's deploy key (gateway-next-deploy) in as root, so the old gateway
+# could run this role over SSH. That gateway is gone (swap step 7, #292), and
+# the role now runs on the host itself with `sudo platform-role-self`.
+# 05- sorts before the first-boot 10-gateway.conf, and sshd keeps the first
+# value it reads.
+- name: Refuse SSH login as root
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/05-no-root-login.conf
+    content: |
+      # gateway-runner role: no SSH login as root. The role runs on the host.
+      PermitRootLogin no
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Reload sshd
+
+- name: Remove root's authorized keys (the old gateway's deploy key)
+  ansible.builtin.file:
+    path: /root/.ssh/authorized_keys
+    state: absent
