@@ -1,0 +1,30 @@
+# Box exceptions
+
+Every server in code is built safe, or it is an exception in the table below
+(platform#254). `scripts/policy/box-policy.py` reads the OpenTofu code on
+every pull request (the `box-policy` job in `.github/workflows/box-gates.yml`)
+and fails when a server:
+
+- has no cloud firewall from its own stack, or a firewall that lets inbound
+  traffic in (`BOX-FW-1` to `BOX-FW-5`),
+- is not on the latest Ubuntu LTS, 26.04 (`BOX-OS-1`),
+- has a first-boot template that leaves SSH passwords on or lets root in with
+  a password (`BOX-SSH-1`),
+- has a first-boot host firewall that does not drop by default, or accepts a
+  TCP port from outside the tailnet (`BOX-SSH-2`),
+- is of a type the gate has no rules for (`BOX-NEW-1`), or
+- when a file under `secrets/` is not SOPS-encrypted, or an age private key is
+  in the repo (`BOX-SEC-1`).
+
+Tailscale SSH and the one-tag rule stay in `tofu/tailscale/test-policy.py`
+(`docs/ssh-exceptions.md`, `docs/tag-exceptions.md`).
+
+An exception needs a rule, a stack, a reason, a fix, an end date and a record.
+A row whose end date has passed fails the gate, and so does a row that no
+problem needs any more. Remove the row in the pull request that ends it.
+
+## Exceptions
+
+| Rule | Where | Why it is an exception | Fix | Ends | Record |
+|---|---|---|---|---|---|
+| `BOX-OS-1` | `tofu/wazuh-host` | Wazuh 4.14 supports Ubuntu up to 24.04 (vendor need, Samuel's Ubuntu rule). | Move wazuh-1 to 26.04 when Wazuh supports it. | 2027-04-30 | #185 |

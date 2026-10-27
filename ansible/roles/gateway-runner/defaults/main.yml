@@ -134,6 +134,9 @@ platform_mint_scripts:
     dest: mint-token
   - src: scripts/b2/mint-key
     dest: b2-mint-key
+  # Per-stack Linode tokens from the YubiKey-held parent (platform#244).
+  - src: scripts/linode/mint-token
+    dest: linode-mint-token
   # Puts tofu/vultr-identities' keys into their env files (platform#199).
   - src: scripts/vultr/place-keys
     dest: vultr-place-keys

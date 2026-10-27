@@ -13,7 +13,10 @@ wazuh_manager_retention_days: 90
 # with the gateway's SOPS key. A file or key that does not exist yet is
 # skipped: that source or the archive stays off (README.md, Credentials).
 wazuh_manager_secrets_dir: "{{ playbook_dir }}/../../secrets/wazuh"
-wazuh_manager_cloud_audit_sops: "{{ wazuh_manager_secrets_dir }}/cloud-audit.sops.yaml"
+wazuh_manager_cloud_audit_sops_files:
+  - "{{ wazuh_manager_secrets_dir }}/cloud-audit.sops.yaml"
+  - "{{ wazuh_manager_secrets_dir }}/cloud-audit-tailscale.sops.yaml"
+  - "{{ wazuh_manager_secrets_dir }}/cloud-audit-cloudflare.sops.yaml"
 wazuh_manager_archive_sops: "{{ wazuh_manager_secrets_dir }}/r2-archive.sops.yaml"
 
 # Not secret.
