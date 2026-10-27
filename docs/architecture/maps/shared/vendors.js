@@ -1,5 +1,45 @@
 /* Vendor inventory for the Arc Forge vendor landscape page. One row per vendor. Built from the sources in VL_S. Patched 25 October 2026 for the Rig review, Samuel’s secrets direction and Ark’s live check of Secrets Manager. */
 window.VL_S = {
+ "p.akamai-cpu": [
+  "Akamai Cloud (Linode) CPU pricing page, read 27 October 2026: shared 1 GB US$5, 2 GB US$12, 4 GB US$24, 8 GB US$48 a month",
+  "https://www.akamai.com/cloud/pricing/cpu"
+ ],
+ "p.akamai-backups": [
+  "Akamai Cloud (Linode) Backup Service pricing, read 27 October 2026: 2 GB US$2.50, 4 GB US$5, 8 GB US$10 a month",
+  "https://www.akamai.com/cloud/pricing/backups"
+ ],
+ "p.vultr": [
+  "Vultr vc2-4c-8gb list price US$40 a month, from third-party price trackers read 27 October 2026 (Vultr's own page refused the read)",
+  "https://pcr.cloud-mercato.com/providers/vultr/flavors/vc2-4c-8gb"
+ ],
+ "p.tailscale": [
+  "Tailscale pricing page, read 27 October 2026: Premium US$18 a user a month, 50 tagged devices included, then US$1 a device",
+  "https://tailscale.com/pricing"
+ ],
+ "p.grafana": [
+  "Grafana Cloud pricing page, read 27 October 2026: Pro US$19 a month plus usage, 10,000 series and 50 GB logs included, then US$6.50 per 1,000 series",
+  "https://grafana.com/pricing/"
+ ],
+ "p.github": [
+  "GitHub pricing page, read 27 October 2026: Enterprise US$21 a user a month",
+  "https://github.com/pricing"
+ ],
+ "p.bitwarden": [
+  "Bitwarden pricing page, read 27 October 2026: Teams US$4 and Enterprise US$6 a user a month, billed yearly",
+  "https://bitwarden.com/pricing/"
+ ],
+ "p.r2": [
+  "Cloudflare R2 pricing, read 27 October 2026: US$0.015 a GB-month after 10 GB free, egress free",
+  "https://developers.cloudflare.com/r2/pricing/"
+ ],
+ "p.cfzt": [
+  "Cloudflare Zero Trust plans, read 27 October 2026: free to 50 users, then US$7 a user a month pay-as-you-go",
+  "https://www.cloudflare.com/plans/sase-zero-trust/"
+ ],
+ "p.workspace": [
+  "Google Workspace Australia pricing, read 27 October 2026: Business Starter about A$9.90 a user a month on a yearly plan, A$11.80 monthly; Cloud Identity Premium US$7.20 to 8.40",
+  "https://workspace.google.com/intl/en_au/pricing"
+ ],
  "bao193": [
   "platform#193, OpenBao setup plan, approved by Samuel on 26 October 2026",
   "https://github.com/arcforgelabs/platform/issues/193"
@@ -210,7 +250,7 @@ window.VL_S = {
  ]
 };
 window.VL_V = [
-{"id":"linode","n":"Linode (Akamai Cloud)","co":"Akamai Technologies","j":"United States","cat":"edge","st":"live","at":"Sydney","oss":"Closed","d":"Linode is the default cloud host for Arc Forge machines.","how":"Linode is the default host for every small one-job box: Haven, the customer hosts, the Forge gateway, monitoring, prod-forge-postgres, operator-agent, prod-golden and login-test today; the customer Keycloak box (prod-keycloak, Linode 4GB) and OpenBao (prod-forge-openbao) are planned. Each box gets its own tailnet tag and is built by OpenTofu. New boxes use Ubuntu 26.04 LTS. Customer builds use g6-standard-2, a firewall that drops all inbound traffic, and Backup Service.","holds":{"c":2,"s":1,"l":1},"sys":{"gw":2,"ha":2,"mo":2,"pl":1},"ring":1,"fail":"Every agent, the gateway and monitoring stop; the Lish console is the break-glass path.","exit":"Move the machines to another host with the same OpenTofu stacks and Ansible roles. That way out depends on OpenTofu and Ansible, which are testing and not live: neither has been applied to a live machine.","ex":"swap","cost":"About A$348 a month","src":"vps","srcx":["vultr"],"note":"Kept in the supplier register; Linode Kubernetes Engine was rejected for enterprise. On 26 October 2026 its public API listed no GPU, no Object Storage and no Premium plans in Sydney, so high-performance and GPU work goes to Vultr (platform issue 176). Planned: Linode console sign-in moves to the staff Keycloak with YubiKey only (SAML, platform issue 182), with emergency users kept for break-glass. Today the account signs in with Google.","acct":"One Linode (Akamai) account; about A$348 a month at today’s plans, billed on the 1st. Sign-in today: Google (samuel@). Planned: staff Keycloak, YubiKey only."},
+{"id":"linode","n":"Linode (Akamai Cloud)","co":"Akamai Technologies","j":"United States","cat":"edge","st":"live","at":"Sydney","oss":"Closed","d":"Linode is the default cloud host for Arc Forge machines.","how":"Linode is the default host for every small one-job box: Haven, the customer hosts, the Forge gateway, monitoring, prod-forge-postgres, operator-agent, prod-golden and login-test today; the customer Keycloak box (prod-keycloak, Linode 4GB) and OpenBao (prod-forge-openbao) are planned. Each box gets its own tailnet tag and is built by OpenTofu. New boxes use Ubuntu 26.04 LTS. Customer builds use g6-standard-2, a firewall that drops all inbound traffic, and Backup Service.","holds":{"c":2,"s":1,"l":1},"sys":{"gw":2,"ha":2,"mo":2,"pl":1},"ring":1,"fail":"Every agent, the gateway and monitoring stop; the Lish console is the break-glass path.","exit":"Move the machines to another host with the same OpenTofu stacks and Ansible roles. That way out depends on OpenTofu and Ansible, which are testing and not live: neither has been applied to a live machine.","ex":"swap","cost":"About A$348 a month","src":"vps","srcx":["vultr"],"note":"Kept in the supplier register; Linode Kubernetes Engine was rejected for enterprise. On 26 October 2026 its public API listed no GPU, no Object Storage and no Premium plans in Sydney, so high-performance and GPU work goes to Vultr (platform issue 176). Planned: Linode console sign-in moves to the staff Keycloak with YubiKey only (SAML, platform issue 182), with emergency users kept for break-glass. Today the account signs in with Google samuel@ with a security key only. Hand-built boxes are being deleted and rebuilt from code (platform issue 199), so the monthly bill should fall.","acct":"One Linode (Akamai) account; about A$348 a month at today’s plans, billed on the 1st. Sign-in today: Google (samuel@). Planned: staff Keycloak, YubiKey only."},
 {"id":"vultr","n":"Vultr","co":"The Constant Company (Vultr)","j":"United States","cat":"edge","st":"live","at":"Sydney","oss":"Closed","d":"Vultr is the cloud host for Arc Forge work that needs high performance or a GPU, and for the boxes that guard staff sign-in and security.","how":"Two separate Vultr accounts. The main account runs the high-performance work gateway. A second account, owned by identity@arcforge.au and guarded by 3 YubiKeys, holds only the staff Keycloak box (prod-staff-keycloak, vc2-1c-2gb, Sydney, Ubuntu 26.04) and the planned Wazuh box (wazuh-1, vc2-4c-8gb, Ubuntu 24.04 because Wazuh 4.14 supports no newer release). In that account the owner has API access off; one service user, platform-tofu, can only manage servers and firewalls, and only from the forge server's two addresses. Linode stays the default for every other small box. GPU (A40) and Kubernetes (VKE) tests are planned.","holds":{"s":2,"l":1},"sys":{"ha":1,"pl":2,"mo":1},"ring":2,"fail":"In the main account, the work gateway stops. In the identity account, staff sign-in to Linode and security alerts stop; the customer gateways stay up on Linode.","exit":"Move the box to Linode or another host. Once the box is an OpenTofu stack, only the provider block and the plan change.","ex":"swap","cost":"Not recorded; GPU from US$1,250 a month (A40, Sydney)","src":"vultr","note":"Approved by Samuel on 26 October 2026 for high-performance machines, then widened the same day to the staff Keycloak box (platform issue 182) and the Wazuh box (platform issue 185). The identity account was made on 26 October 2026 at 10:39 and its 3 YubiKeys were tested at sign-in. The live work gateway is not yet in OpenTofu. The vendor background review is not done.","acct":"Account 1: main (work gateway). Account 2: 'Arc Forge Labs Keycloak', owner identity@arcforge.au, 3 YubiKeys, owner API off, service user platform-tofu (servers and firewall only, forge server addresses only).","srcx":["stfkc","wz"]},
 {"id":"cloudflare","n":"Cloudflare","co":"Cloudflare","j":"United States","cat":"edge","st":"live","at":"Not recorded","oss":"Closed","d":"Cloudflare is the edge that holds Arc Forge domain names, sign-in gates, tunnels and object storage.","how":"It runs domain names, Access sign-in gates, tunnels to each gateway, R2 storage for backups and OpenTofu state, and Workers. In the target it also serves the open core docs at docs.arcforge.au from an R2 bucket through a small Worker, as upstream OpenClaw does.","holds":{"c":2,"s":2,"l":1},"sys":{"gw":2,"ha":2,"pl":2,"bi":1},"ring":1,"fail":"Customers cannot reach their gateways through the tunnel and sign-in gate. Never rename the Access team steep-queen-0096: every gate hangs off that name.","exit":"Domain names move to another host; tunnels and gates need a rebuild on another edge. Keep the Access team name steep-queen-0096 unchanged until then.","ex":"swap","cost":"About A$7 a month","src":"sup","note":"Customer storage buckets are private and in Oceania (pull request 118). gateway.arcforge.au is planned for removal. The docs site stack is tofu/docs-site (platform#152), free tier.","acct":"Access team steep-queen-0096; R2 is the only paid product, about A$7 a month."},
 {"id":"tailscale","n":"Tailscale","co":"Tailscale","j":"Canada","cat":"edge","st":"live","at":"Not recorded","oss":"Open core","d":"Tailscale is the private network that joins Arc Forge machines and admin devices.","how":"One hosted tailnet joins the machines. Its policy, DNS and settings are the platform stack tofu/tailscale: a merged pull request is applied from prod-forge-gateway. Tailscale SSH is off on every host.","holds":{"s":2,"l":1},"sys":{"gw":2,"ha":2,"mo":2,"pl":2},"ring":2,"fail":"Admin access and private machine links stop; RustDesk and the Lish console stay as recovery paths.","exit":"Headscale is the open-source, self-hosted coordination server it can move to.","ex":"self","cost":"US$18 a month (Premium, self-serve, 1 seat, billed on the 8th)","src":"net","srcx":["q25","g3","tw"],"note":"Since 25 October 2026 the policy changes only by pull request; a console edit is overwritten by the next apply. Tailscale SSH is off on every host after the Tailworm flaws (security issue 11). Paid Premium plan, confirmed by Samuel on 25 October 2026 with the billing page (business issue 55 closed); the supplier register is corrected in business#162. In the target, Tailscale is the only mesh. Tailnet lock turns on, because the control plane becomes a trust anchor, and Headscale stays the way out. Moving the live wg-customers peers onto the tailnet is under investigation in the Platform Upgrade Project.","acct":"Premium, self-serve, 1 seat, billed on the 8th."},

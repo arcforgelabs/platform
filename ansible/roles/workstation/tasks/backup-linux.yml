@@ -1,0 +1,47 @@
+---
+# Data backup to Cloudflare R2 with restic (platform#201). The machine comes
+# from code; only the operator's home is backed up, without caches, build
+# output and virtual machine images.
+#
+# Off until the key exists: /etc/arc-forge/backup.env (root, 0600) holds the
+# R2 key and the restic repository, and /etc/arc-forge/backup.pass the restic
+# password. Neither is in git. They are placed from the forge server once the
+# R2 bucket stack and its key exist (docs/workstation-rebuild.md, Backups).
+- name: restic is installed
+  ansible.builtin.apt:
+    name: restic
+    state: present
+
+- name: Backup script, service and timer
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {src: workstation-backup.sh.j2, dest: /usr/local/sbin/workstation-backup, mode: "0755"}
+    - {src: workstation-backup.service.j2, dest: /etc/systemd/system/workstation-backup.service, mode: "0644"}
+    - {src: workstation-backup.timer.j2, dest: /etc/systemd/system/workstation-backup.timer, mode: "0644"}
+  loop_control:
+    label: "{{ item.dest }}"
+  register: workstation_backup_unit
+
+- name: Is the backup key placed?
+  ansible.builtin.stat:
+    path: /etc/arc-forge/backup.env
+  register: workstation_backup_env
+
+- name: Is systemd running?
+  ansible.builtin.stat:
+    path: /run/systemd/system
+  register: workstation_systemd
+
+- name: Timer runs once the key is placed
+  # A test container has no systemd; a check run has not written the unit yet.
+  when: workstation_systemd.stat.exists and not (ansible_check_mode and workstation_backup_unit is changed)
+  ansible.builtin.systemd_service:
+    name: workstation-backup.timer
+    enabled: "{{ workstation_backup_env.stat.exists }}"
+    state: "{{ 'started' if workstation_backup_env.stat.exists else 'stopped' }}"
+    daemon_reload: true

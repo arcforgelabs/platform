@@ -24,7 +24,8 @@
     // Haven (prod-arc-haven), until it moves to its rebuilt box (platform#194
     // tag plan). The Machines page showed this tag on Haven on 27 Oct 2026.
     "tag:openclaw-gateway": ["autogroup:owner"],
-    "tag:database": ["autogroup:owner"],
+    // No grant uses it since prod-forge-postgres was deleted (27 Oct 2026,
+    // Deploy record 327). Kept only while prod-arc-haven still holds it.
     "tag:database-client": ["autogroup:owner", "tag:tailscale-apply"],
     // Arc Forge-managed customer OpenClaw hosts (Embark, Horizon, Haven).
     // Reached by operators, the gateway and monitoring; they reach nothing.
@@ -136,12 +137,6 @@
       "src": ["kayla@arcforge.au"],
       "dst": ["tag:openclaw-gateway"],
       "ip": ["tcp:443"],
-    },
-    {
-      // Support Postgres on prod-forge-postgres. No shell.
-      "src": ["tag:database-client"],
-      "dst": ["tag:database"],
-      "ip": ["tcp:5432"],
     },
     {
       // GitHub's US-East ranges via prod-forge-gateway's subnet route: the
@@ -302,21 +297,8 @@
       "deny": ["tag:workstation:22", "tag:workstation:3000", "tag:workstation:9090"],
     },
     {
-      "src": "tag:database-client",
-      "accept": ["tag:database:5432"],
-      "deny": ["tag:database:22", "tag:database:2222", "tag:database:9100"],
-    },
-    {
-      "src": "tag:server",
-      "deny": ["tag:database:5432"],
-    },
-    {
-      "src": "tag:monitoring",
-      "deny": ["tag:database:5432"],
-    },
-    {
       "src": "kayla@arcforge.au",
-      "deny": ["tag:database:5432", "tag:openclaw-gateway:2222"],
+      "deny": ["tag:openclaw-gateway:2222"],
     },
     {
       "src": "group:operators",
@@ -382,7 +364,7 @@
     {
       // Nothing else reaches OpenBao. It reaches only wazuh-1's agent port.
       "src": "tag:openbao",
-      "deny": ["tag:gateway:22", "tag:gateway:2222", "tag:customer:2222", "tag:staff-keycloak:22", "tag:staff-keycloak:8443", "tag:workstation:22", "tag:database:5432"],
+      "deny": ["tag:gateway:22", "tag:gateway:2222", "tag:customer:2222", "tag:staff-keycloak:22", "tag:staff-keycloak:8443", "tag:workstation:22"],
     },
     {
       "src": "tag:customer",
@@ -396,7 +378,7 @@
       // Nothing else reaches the staff Keycloak. It reaches only wazuh-1's
       // agent port (its Wazuh agent).
       "src": "tag:staff-keycloak",
-      "deny": ["tag:gateway:2222", "tag:gateway:8443", "tag:customer:2222", "tag:workstation:22", "tag:database:5432", "tag:monitoring:22"],
+      "deny": ["tag:gateway:2222", "tag:gateway:8443", "tag:customer:2222", "tag:workstation:22", "tag:monitoring:22"],
     },
     {
       "src": "tag:customer",
@@ -442,7 +424,7 @@
     {
       // wazuh-1 reaches nothing; customer hosts do not reach it yet.
       "src": "tag:wazuh",
-      "deny": ["tag:gateway:2222", "tag:gateway:8443", "tag:customer:2222", "tag:staff-keycloak:22", "tag:staff-keycloak:8443", "tag:workstation:22", "tag:database:5432", "tag:server:2222", "tag:openbao:8200", "tag:keycloak:443", "tag:keycloak:2222"],
+      "deny": ["tag:gateway:2222", "tag:gateway:8443", "tag:customer:2222", "tag:staff-keycloak:22", "tag:staff-keycloak:8443", "tag:workstation:22", "tag:server:2222", "tag:openbao:8200", "tag:keycloak:443", "tag:keycloak:2222"],
     },
     {
       "src": "tag:customer",
@@ -459,7 +441,6 @@
         "tag:gateway:19090",
         "tag:monitoring:22",
         "tag:monitoring:9090",
-        "tag:database:5432",
         "tag:workstation:22",
         "tag:server:2222",
       ],

@@ -8,7 +8,7 @@ Samuel's private copies on claude.ai: [vendor landscape](https://claude.ai/artif
 
 | Page | What it is for |
 |---|---|
-| [vendor-landscape/vendor-landscape.html](vendor-landscape/vendor-landscape.html) | Every vendor and tool: what it does, what it holds, its status, and how to leave it. Current and Target, three levels of detail, trust and data boundaries, blast radius, the dependency matrix, open questions, and who holds which key. |
+| [vendor-landscape/vendor-landscape.html](vendor-landscape/vendor-landscape.html) | Every vendor and tool: what it does, what it holds, its status, and how to leave it. Opens with the provider connection map (every link between providers, with a cost toggle), then Current and Target, three levels of detail, trust and data boundaries, blast radius, the dependency matrix, who holds which key, open questions, what each system costs, and the scaling model (cost as customers grow). |
 | [system-map/system-map.html](system-map/system-map.html) | What Arc Forge runs, from five systems down to the functions inside them, and which product does each job. The same picture as an outline. |
 | [vendor-security/vendor-security.html](vendor-security/vendor-security.html) | Vendor security map: secrets by tier (Tier 0 security roots first), the trust and recovery chain, admin accounts per vendor, and YubiKey hold points. Planned and proposed parts are dashed. Built from `vendor-security/src/` with the explainer skill's kit (see the note at the top of that file); `build.js` does not rebuild it. |
 | [Deployment map](https://claude.ai/artifact/FhRiAKQcarZ9G5XvMGJdCn) (claude.ai) | Every deployment, with its code tool and vendor, its hardware vendor, and the repository path that holds its code. Owned by the staff Keycloak work (platform#182); not a copy in this folder. |
@@ -50,6 +50,7 @@ Shared modules in `shared/` are the single source for both maps. Edit them, then
 | A Target `?` slot on the vendor landscape | `vendor-landscape/src/vendor-landscape.src.html`. The `SLOT` object holds the wording. The `ZONES` target rows place it with `slot:<id>`, for example `slot:unseal`. |
 | Pop-up fact lines shared by both maps | `shared/sysfacts.js`. It fills `window.EX` from the graph. `shared/pop.js` places the pop-up and turns `Name [address]` into a link. |
 | Logos | Official files in `vendor-landscape/logos/`. `shared/logos.js` embeds them as `window.VL_LOGOS` and records `window.VL_LOGO_SRC` (where the mark came from). A tool with no mark of its own uses the parent project’s mark or its site icon, and the logo note says so. Do not draw a made-up mark. A rejected tool can show its mark in section 12 and stay off the landscape. |
+| Money: what each vendor is paid, the provider connection map, the cost toggle and the scaling model | `vendor-landscape/src/money.js`. `COST` is one line per paid vendor (A$ a month, kind, status, plan, sources, `guess: true` for an estimate). `NODES` and `LINKS` draw the hero. `SCALE` and `BOX` hold the unit prices and the guessed usage per customer; `FX` is the exchange rate assumption. Every price names a `VL_S` key; the `p.*` keys are the vendor pricing pages. |
 | Who holds which key | `specs/key-holder-view.json` is the spec. Copy that object into `vendor-landscape/src/keyholder.js` as `window.VL_KH`. `specs/key-holder-view.md` is the same spec for reading. `specs/build_key_holder_spec.py` regenerates the JSON and the markdown beside itself. |
 
 `shared/sysfacts.js` throws if a fact names a source key that `VL_S` does not have. That is intentional.
@@ -72,7 +73,7 @@ node docs/architecture/maps/build.js --check
 
 The build also fails when `keyholder.js` and `specs/key-holder-view.json` are not the same object.
 
-The build needs Node only. It does not install packages. It inlines `kit/` (the explainer kit these pages were drawn with: `tokens.css`, `explainer.css`, `themes.js`, `charts.js`, `explainer.js`), `shared/`, the key-holder script, and the small drawing libraries under `vendor-landscape/src/lib/`.
+The build needs Node only. It does not install packages. It inlines `kit/` (the explainer kit these pages were drawn with: `tokens.css`, `explainer.css`, `themes.js`, `charts.js`, `draw.js`, `explainer.js`), `shared/`, the key-holder and money scripts, and the small drawing libraries under `vendor-landscape/src/lib/`.
 
 ## The kit check
 

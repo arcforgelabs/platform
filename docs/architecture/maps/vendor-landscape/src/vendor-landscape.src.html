@@ -10,6 +10,13 @@
 <style>
 .vl-pad { padding: 16px; }
 .vl-tiles { display: flex; flex-wrap: wrap; gap: 8px; }
+#fig-hero, #fig-scale, #fig-hero-svg, #fig-scale-body, #top, #scale { min-width: 0; max-width: 100%; }
+#fig-hero-svg, #fig-scale-body.ex-figure { overflow-x: auto; }
+.vl-money-bar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; padding: 10px 0 14px; }
+.vl-money-bar .ex-cellbtn { margin-left: auto; }
+.vl-range { display: inline-flex; flex-direction: column; gap: 6px; min-width: 220px; }
+.vl-range b { color: var(--accent); font: 600 12px var(--font-mono); }
+.vl-range input[type=range] { width: 100%; accent-color: var(--accent); }
 .vl-tile { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; flex-direction: column; align-items: center; gap: 5px; width: 86px; padding: 8px 4px 7px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); text-align: center; vertical-align: top; }
 .vl-tile:hover { border-color: var(--text-strong); }
 .vl-tile:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
@@ -188,7 +195,8 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
 <nav class="ex-rail" aria-label="Sections"></nav>
 <div class="ex-shell">
 <section class="ex-section" id="top" style="padding-top:0">
-  <div class="ex-title"><h1>Arc Forge vendor landscape</h1><p id="vl-lede">Arc Forge depends on a set of vendors and tools, and each logo below opens what it does, what it holds and how to leave it.</p><div class="ex-meta">Drawn 25 October 2026 · Sources: supplier register, infrastructure and platform repositories, Rig, Ark and Samuel · Status: live, testing, planned, retired</div></div>
+  <div class="ex-title"><h1>Arc Forge vendor landscape</h1><p id="vl-lede">Arc Forge depends on a set of vendors and tools, and each logo below opens what it does, what it holds and how to leave it.</p><div class="ex-meta">Drawn 25 October 2026, money and provider links added 27 October 2026 · Sources: supplier register, vendor pricing pages, infrastructure and platform repositories, Rig, Ark and Samuel · Status: live, testing, planned, retired</div></div>
+  <div id="fig-hero"></div>
   <div class="ex-figure" id="fig-count"></div>
 </section>
 
@@ -260,8 +268,20 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
   <details class="ex-facts" data-def="An open question is a fact the sources disagree on or do not record."></details>
 </section>
 
+<section class="ex-section" id="money">
+  <div class="ex-head"><span class="ex-n">12</span><h2>What each system costs</h2><p>A cost line is one vendor's monthly bill from the supplier register; the views sort them by vendor, by kind and by what is approved but not billed yet.</p></div>
+  <div id="fig-cost"></div>
+  <details class="ex-facts" data-def="A cost line is what one vendor is paid a month, in Australian dollars, from the supplier register or an approved plan."></details>
+</section>
+
+<section class="ex-section" id="scale">
+  <div class="ex-head"><span class="ex-n">13</span><h2>Cost as customers grow</h2><p>The scaling model adds one Linode box, one tailnet device, one monitored host and two sign-in users per customer to the fixed bills; move the slider to read the total and the cost per customer.</p></div>
+  <div id="fig-scale"></div>
+  <details class="ex-facts" data-def="The scaling model is an estimate of the monthly cost at each customer count, from vendor list prices and guessed usage per customer."></details>
+</section>
+
 <section class="ex-section" id="logos">
-  <div class="ex-head"><span class="ex-n">12</span><h2>Logos</h2><p>Ubuntu, Linux and Windows show their own marks. Windows 11 uses the general Windows mark. macOS uses the Apple mark, because the macOS wordmark does not read at this size. A tool that is not a tile uses its own mark, or the parent project’s mark when it publishes none. LimaCharlie was rejected and stays off the landscape.</p></div>
+  <div class="ex-head"><span class="ex-n">14</span><h2>Logos</h2><p>Ubuntu, Linux and Windows show their own marks. Windows 11 uses the general Windows mark. macOS uses the Apple mark, because the macOS wordmark does not read at this size. A tool that is not a tile uses its own mark, or the parent project’s mark when it publishes none. LimaCharlie was rejected and stays off the landscape.</p></div>
   <div class="ex-figure" id="fig-nologo"></div>
   <details class="vl-attr"><summary>Logo sources and attributions</summary><div class="ex-table-wrap" id="fig-attr"></div></details>
   <p class="vl-foot">Logos and names are trademarks of their owners, shown only to identify each vendor.</p>
@@ -278,6 +298,7 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
 <script src="lib/d3-shape.min.js"></script>
 <script src="../../kit/themes.js"></script>
 <script src="../../kit/charts.js"></script>
+<script src="../../kit/draw.js"></script>
 <script>
 (function () {
   var V = window.VL_V, L = window.VL_LOGOS, LS = window.VL_LOGO_SRC, S = window.VL_S, EX = window.EX = {};
@@ -354,7 +375,7 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
 
   /* ---------- systems, statuses, categories ---------- */
   var SYSD = {
-    gw: ['The Forge gateway is the shared edge machine that routes model calls and holds the customer control lane.', ['It is a 4 gigabyte Linode in Sydney named prod-forge-gateway.', 'It runs LiteLLM, Caddy, the console and a customer metrics Prometheus; its database is on Supabase.', 'It holds wg-customers today, the WireGuard support link, with three peers including Haven.', 'The target removes that WireGuard link. Tailscale is the only mesh in the target. Any box that must keep WireGuard needs a named, tested reason, and that reason is under investigation in the Platform Upgrade Project.', srcs(['vps', 'rig', 'q25', 'pr128'])]],
+    gw: ['The Forge gateway is the shared edge machine that routes model calls and holds the customer control lane.', ['It is a 4 gigabyte Linode in Sydney named prod-forge-gateway.', 'It ran LiteLLM and the console until 25 October 2026; both are gone (Supabase deleted, LiteLLM retired). Today it runs Caddy, the deploy runner and a customer metrics Prometheus. A fresh forge server is built from code before customer data moves (platform issue 150).', 'It holds wg-customers today, the WireGuard support link, with three peers including Haven.', 'The target removes that WireGuard link. Tailscale is the only mesh in the target. Any box that must keep WireGuard needs a named, tested reason, and that reason is under investigation in the Platform Upgrade Project.', srcs(['vps', 'rig', 'q25', 'pr128'])]],
     ha: ['Haven and the customer gateways are the machines that run stock OpenClaw agents.', ['Haven is the 8 gigabyte Arc Forge agent machine, prod-arc-haven.', 'Each small business customer gets one Linode; OpenClaw runs there as a system service, with Docker only for its sandbox.', 'Customers reach their agent through Telegram and Cloudflare gates.', 'Enterprise customers move to Kubernetes on Azure later.', srcs(['vps', 'plt', 'rig'])]],
     mo: ['Monitoring is the machine and services that watch health and raise alerts.', ['prod-monitoring is a 2 gigabyte Linode with Prometheus, Grafana, Alertmanager and probes.', 'It also runs the RustDesk relay as a recovery path.', 'Metrics already flow to Grafana Cloud. If logs are not arriving, security detection and incident evidence have a hole.', 'Wazuh is planned as the threat detector on its own Linode.', 'Ark (security) owns each Wazuh alert for now. Alerts go automatically into workboards: ClickUp now, and OpenClaw workboards in the target, which is planned, not live.', srcs(['net', 'siem', 'rig', 'alertown', 'q25'])]],
     pl: ['The platform repository is arcforgelabs/platform, where a merged change is the deploy.', ['It holds OpenTofu stacks, Ansible roles, encrypted secret files and the Flux clusters folder.', 'Its rules: no tool without a Supplier change issue, no customer data, and every version pinned.', 'The per-customer build merged in pull request 118 and has never been applied.', 'Pull requests 128, 129 and 130 are open.', srcs(['plt', 'pr118', 'pr128', 'pr129', 'pr130'])]],
@@ -1092,5 +1113,6 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
   window.addEventListener('load', function () { setTimeout(openVendor, 200); });
 })();
 </script>
+<script src="money.js"></script>
 <script src="../../kit/explainer.js"></script>
 </body></html>
