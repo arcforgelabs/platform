@@ -87,7 +87,8 @@ run() {
   local quoted
   quoted="$(printf ' %q' "$@")"
   # The workstation keeps no YubiKey identity file; build it from the key.
-  export SOPS_AGE_KEY_CMD="${SOPS_AGE_KEY_CMD:-age-plugin-yubikey --identity}"
+  # Only the first key: with several plugged in, each one asks for its PIN.
+  export SOPS_AGE_KEY_CMD="${SOPS_AGE_KEY_CMD:-sh -c 'age-plugin-yubikey --identity | grep -m1 AGE-PLUGIN'}"
   echo "Type the YubiKey PIN if asked, then touch the key when it blinks." >&2
   # sudo -n never reads stdin, so the only line the gateway gets is the parent.
   {
