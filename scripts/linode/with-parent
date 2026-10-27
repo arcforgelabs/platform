@@ -19,6 +19,8 @@
 #       Decrypts the parent (one YubiKey tap), and sends it over SSH stdin to
 #       /usr/local/sbin/linode-mint-token on the gateway. The call to Linode
 #       goes out from the gateway. Use `run list` and `--dry-run` first.
+#       The PIN prompt needs a terminal. An agent with none (Remote Control)
+#       wraps the call in scripts/yubikey-pin-window.
 #
 # The parent is never in argv, never in a file in plain form and never
 # printed. The gateway has no recipient on this file, so it cannot open the

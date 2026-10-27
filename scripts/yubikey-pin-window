@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Opens a terminal window on the operator's desktop for one step that needs
+# the YubiKey PIN (age-plugin-yubikey asks for it only in a terminal). An
+# agent that runs with no terminal (Remote Control) uses this, so Samuel only
+# types the PIN and touches the key. Run it as the desktop user, on the
+# workstation:
+#
+#   scripts/yubikey-pin-window "Linode token list" -- \
+#     scripts/linode/with-parent run list --prefix platform-
+#
+# The command runs in this repo. The window shows its output and its exit
+# code, and waits for Enter. The command must never print a secret.
+set -euo pipefail
+
+die() { printf 'yubikey-pin-window: %s\n' "$*" >&2; exit 1; }
+[ $# -ge 3 ] && [ "$2" = -- ] || die 'usage: yubikey-pin-window "<title>" -- <command> [args...]'
+title="$1"; shift 2
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+command -v gnome-terminal >/dev/null || die "gnome-terminal is not installed"
+
+# A process outside the desktop session has none of these; take the
+# desktop's own values (GNOME on GDM, user session bus).
+run="/run/user/$(id -u)"
+[ -S "$run/bus" ] || die "no desktop session for $(id -un): sign in to the desktop first"
+export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$run/bus}"
+export DISPLAY="${DISPLAY:-:1}"
+if [ -z "${XAUTHORITY:-}" ] && [ -r "$run/gdm/Xauthority" ]; then export XAUTHORITY="$run/gdm/Xauthority"; fi
+
+quoted="$(printf ' %q' "$@")"
+inner="cd $(printf '%q' "$REPO") &&$quoted; rc=\$?; echo; echo \"exit code \$rc\"; read -r -p 'Press Enter to close. ' _"
+setsid gnome-terminal --title="$title" -- bash -c "$inner" </dev/null >/dev/null 2>&1 &
+echo "yubikey-pin-window: opened \"$title\""
