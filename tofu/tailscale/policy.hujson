@@ -24,6 +24,8 @@
     // Still on workstation-01 until the device tags move by code
     // (docs/tag-exceptions.md). No grant uses it.
     "tag:operator-admin-target": ["autogroup:owner"],
+    // Haven (prod-arc-haven), until it moves to its rebuilt box (platform#194
+    // tag plan). The Machines page showed this tag on Haven on 27 Oct 2026.
     "tag:openclaw-gateway": ["autogroup:owner"],
     "tag:database": ["autogroup:owner"],
     "tag:database-client": ["autogroup:owner"],
@@ -111,6 +113,14 @@
       "src": ["group:operators", "tag:workstation"],
       "dst": ["tag:openclaw-gateway"],
       "ip": ["tcp:443"],
+    },
+    {
+      // OpenSSH on Haven (prod-arc-haven) over the tailnet, so its public
+      // port 2222 can close (platform#127). One door: OpenSSH, not Tailscale
+      // SSH (docs/ssh-exceptions.md). Rollback: delete this grant object.
+      "src": ["group:operators", "tag:workstation"],
+      "dst": ["tag:openclaw-gateway"],
+      "ip": ["tcp:2222", "icmp:*"],
     },
     {
       // The LiteLLM on prod-forge-gateway serves X Forge's local models:
@@ -248,6 +258,7 @@
         "tag:monitoring:22",
         "tag:gateway:2222",
         "tag:server:2222",
+        "tag:openclaw-gateway:2222",
         "tag:workstation:1666",
       ],
       "deny": [
@@ -266,6 +277,7 @@
         "tag:gateway:2222",
         "tag:gateway:8443",
         "tag:server:2222",
+        "tag:openclaw-gateway:2222",
       ],
       "deny": [
         "tag:workstation:22",
@@ -306,7 +318,7 @@
     },
     {
       "src": "kayla@arcforge.au",
-      "deny": ["tag:database:5432"],
+      "deny": ["tag:database:5432", "tag:openclaw-gateway:2222"],
     },
     {
       "src": "group:operators",
