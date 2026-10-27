@@ -36,7 +36,7 @@
 . "$(dirname "$0")/lib.sh"
 
 need_root
-need_tools bao sops jq tailscale age-plugin-yubikey openssl ssh git
+need_tools bao sops jq tailscale age-plugin-yubikey openssl ssh
 KIT_RECIPIENTS="$(kit_recipients)"
 [ -f "$GATEWAY_CERT" ] || die "no gateway client certificate; run gateway-bootstrap.sh"
 

@@ -26,14 +26,19 @@
 . "$(dirname "$0")/lib.sh"
 
 need_root
-need_tools age-keygen sops openssl git
+need_tools age-keygen sops openssl
 
 SEAL_SOPS=secrets/openbao/seal-key.sops.yaml
 SEAL_MARKER=/etc/arcforge/secrets/openbao/seal-key-id
 
 # Stop while an earlier run's pull request is still open: its files are not
 # on main yet, and running again could make a second seal key.
-open_branches="$(git -C "$REPO" ls-remote --heads origin 'chore/openbao-bootstrap-*' | awk '{print $2}')"
+# Under platform-openbao there is no checkout: the seal marker check below
+# still stops a second seal key.
+open_branches=""
+if git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1; then
+  open_branches="$(git -C "$REPO" ls-remote --heads origin 'chore/openbao-bootstrap-*' | awk '{print $2}')"
+fi
 [ -z "$open_branches" ] || die "a bootstrap branch exists: ${open_branches//$'\n'/ }; merge or close its pull request, delete the branch, then run again"
 if gh auth status >/dev/null 2>&1; then
   open_prs="$(gh pr list -R arcforgelabs/platform --state open --search 'head:chore/openbao-bootstrap-' --json number --jq '.[].number')"
