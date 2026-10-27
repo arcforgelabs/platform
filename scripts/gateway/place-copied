@@ -7,7 +7,8 @@
 #   <NAME>      a name that place-key takes (scripts/gateway/place-key):
 #               GRAFANA_AUTH, GRAFANA_CLOUD_ACCESS_POLICY_TOKEN,
 #               TAILSCALE_OAUTH_CLIENT_SECRET (also places
-#               TAILSCALE_OAUTH_CLIENT_ID, read from the secret), and others
+#               TAILSCALE_OAUTH_CLIENT_ID, read from the secret),
+#               TF_VAR_samuel_email (an address, not secret), and others
 #   --copied    the key is on the clipboard already: do not wait for Enter
 #               (for a run with no terminal)
 #   --replace   replace a line that is there already
@@ -49,7 +50,7 @@ done
 target="$1"
 name="$2"
 [[ "$target" =~ ^(plan|apply)/[a-z0-9][a-z0-9-]*\.env$ ]] || die "the target must be plan/<stack>.env or apply/<stack>.env"
-[[ "$name" =~ ^[A-Z][A-Z0-9_]*$ ]] || usage
+[[ "$name" =~ ^[A-Z][A-Za-z0-9_]*$ ]] || usage
 [ -z "$scopes" ] || [ "$name" = TAILSCALE_OAUTH_CLIENT_SECRET ] || die "--scopes is for TAILSCALE_OAUTH_CLIENT_SECRET only"
 
 clip_read() {
@@ -98,6 +99,8 @@ case "$name" in
       want="$(tr ' ' '\n' <<<"$scopes" | grep . | sort | tr '\n' ' ' | sed 's/ $//')"
       [ "$granted" = "$want" ] || { key=""; die "the client must hold exactly: $want"; }
     fi ;;
+  TF_VAR_samuel_email)
+    [[ "$key" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}$ ]] || { key=""; die "the clipboard does not hold an email address"; } ;;
   *) [[ "$key" =~ ^[A-Za-z0-9._-]{8,200}$ ]] || { key=""; die "the clipboard does not hold one key"; } ;;
 esac
 

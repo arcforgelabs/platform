@@ -111,6 +111,20 @@ platform_apply_stacks:
   - tailscale
   - xforge-b2
 
+# Deploy keys (tasks/deploy-keys.yml): one SSH key per host the gateway builds
+# and configures. The public half goes into plan/ and apply/<stack>.env as
+# TF_VAR_gateway_ssh_public_key. hostname is the host's tailnet name, as in
+# ansible/inventory/hosts.yml.
+platform_deploy_keys:
+  - name: wazuh-deploy
+    host: wazuh-1
+    hostname: wazuh-1.tail652898.ts.net
+    stack: wazuh-host
+platform_deploy_key_dir: /root/.ssh
+# The tests set these to their own account.
+platform_deploy_key_owner: root
+platform_deploy_key_group: root
+
 # A cap so that a runaway job cannot starve the production gateway.
 platform_runner_memory_max: 1536M
 

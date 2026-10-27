@@ -8,9 +8,10 @@
 # (docs/workstations.md, Add a device), then a pull request sets
 # `joined: true` here and adds it to the inventory.
 
-# On since step 3.2 (platform#215): the apply OAuth client on the new forge
-# server holds `devices:core` (write), made at step 2.1.
-manage_tags: true
+# Off until the apply OAuth client holds tag:tailscale-apply. A client with
+# no tag may not set tags (the first apply, Deploy #267, failed with 400).
+# Turn on in the pull request after the tagged client is placed.
+manage_tags: false
 
 # One role tag per device: tag:workstation. tag:remote-desktop is the only
 # add-on (docs/tag-exceptions.md). samuel-laptop (workstation-02-framework) is
