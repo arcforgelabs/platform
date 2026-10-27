@@ -67,6 +67,7 @@ Not supported now. Each needs the device on the tailnet first.
 - `win11-gpu`, the Windows VM on X Forge. Not on the tailnet. Removed from both device lists.
 - `xforge-windows`, X Forge booted into Windows. On the tailnet with its tags; the RustDesk job runs on it later.
 - Kathryn's MacBook Air and the Pixel 6a. Not on the tailnet (the Pixel left it on 27 Oct 2026). They lose RustDesk when the relay on `prod-monitoring` goes.
+- Sessions into the laptop. Samuel chose one direction on 27 Oct 2026: the laptop connects to workstation-01, never the reverse. workstation-01 runs agents and the laptop acts as Samuel, so no grant reaches the laptop on `tcp:21118`.
 
 ## Steps to set up a device
 
