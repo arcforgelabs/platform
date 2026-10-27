@@ -19,8 +19,11 @@ import os
 import pty
 import re
 import select
+import signal
 import subprocess
 import sys
+import termios
+import time
 
 TOUCH_RE = re.compile(rb"touch the yubikey", re.I)
 PIN_RE = re.compile(rb"enter pin for yubikey", re.I)
@@ -38,7 +41,6 @@ def read_pin(prompt: str) -> str:
     """Like a login box: one dot for each character typed, Backspace works,
     Enter ends. Nothing typed is echoed. A YubiKey touch types a long code
     followed by Enter, so it ends here too and fails the length check."""
-    import termios
     import tty
     with open("/dev/tty", "rb+", buffering=0) as t:
         fd = t.fileno()
@@ -96,9 +98,26 @@ def reason_for(log: bytes, saw_touch: bool) -> str:
     return "It did not work. Claude reads the details in the log."
 
 
+def stop(pid: int) -> None:
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.kill(pid, sig)
+        except ProcessLookupError:
+            return
+        for _ in range(20):
+            if os.waitpid(pid, os.WNOHANG)[0]:
+                return
+            time.sleep(0.05)
+
+
 def run(cmd: list[str], pin: str, log_path: str) -> tuple[int, bytes, bool]:
     pid, fd = pty.fork()
     if pid == 0:
+        # No echo on the job's terminal: a tool that prints its prompt before
+        # it turns echo off would otherwise echo the PIN into the log.
+        attrs = termios.tcgetattr(0)
+        attrs[3] &= ~(termios.ECHO | termios.ECHONL)
+        termios.tcsetattr(0, termios.TCSANOW, attrs)
         try:
             os.execvp(cmd[0], cmd)
         except OSError as error:
@@ -129,13 +148,19 @@ def run(cmd: list[str], pin: str, log_path: str) -> tuple[int, bytes, bool]:
                 os.write(fd, pin.encode() + b"\n")
                 sent_pin, buf = True, b""
             elif sent_pin and PIN_RE.search(buf):
-                os.write(fd, b"\n")  # asked again: the PIN was refused; send nothing new
-                buf = b""
+                # Asked again: the PIN was refused. Send nothing (an empty PIN
+                # could cost a try or hang); stop the job and report the error.
+                stop(pid)
+                break
             if not saw_touch and TOUCH_RE.search(buf):
                 say("  Touch your YubiKey now...")
                 saw_touch = True
-    _, status = os.waitpid(pid, 0)
-    return os.waitstatus_to_exitcode(status), log, saw_touch
+    try:
+        _, status = os.waitpid(pid, 0)
+        code = os.waitstatus_to_exitcode(status)
+    except ChildProcessError:  # already reaped by stop()
+        code = 1
+    return (code if code > 0 else 1) if code != 0 else 0, log, saw_touch
 
 
 def main() -> int:
