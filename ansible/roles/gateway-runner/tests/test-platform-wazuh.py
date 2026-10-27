@@ -42,8 +42,10 @@ class PlatformWazuhTests(unittest.TestCase):
     def test_argv_takes_only_the_fixed_steps(self):
         with mock.patch.object(pw.os, "geteuid", return_value=0):
             for argv in ([], ["passwords"], ["seal"], ["shred", "-f"], ["status", "-v"], ["manager"],
-                         ["manager", SHA[:39]], ["manager", SHA, "--limit", "all"], ["shell"],
-                         ["seal", "main"], ["shred", SHA]):
+                         ["manager", SHA[:39]], ["manager", SHA, "--limit", "all"], ["manager", SHA, "--check"], ["shell"],
+                         ["seal", "main"], ["shred", SHA], ["agents", SHA], ["agents", "wazuh-1", SHA],
+                         ["agents", "Bad_Host", SHA], ["agents", "prod-staff-keycloak", SHA, "-e", "x=y"],
+                         ["agents", "prod-staff-keycloak", SHA, "--check"], ["agents", "all", "main"]):
                 with self.assertRaises(SystemExit, msg=argv):
                     pw.main(argv)
 
@@ -118,6 +120,17 @@ class PlatformWazuhTests(unittest.TestCase):
         self.assertEqual(cmd, ["ansible-playbook", "playbooks/security-monitoring.yml", "--limit", "wazuh-1"])
         self.assertEqual(kw["cwd"], os.path.join(work, SHA, "ansible"))
         self.assertEqual(kw["env"]["SOPS_AGE_KEY_FILE"], pw.SOPS_KEY)
+
+    def test_agents_runs_the_playbook_on_one_host(self):
+        for extra, tail in (([], []), (["--no-alloy-token"], ["-e", "security_agent_grafana_token_from_tofu=false"])):
+            rs, work = self.fake_role_self()
+            with self.patched(rs, work), mock.patch.object(pw.subprocess, "run") as run:
+                run.return_value.returncode = 0
+                self.assertEqual(pw.main(["agents", "prod-staff-keycloak", SHA] + extra), 0)
+            (cmd,), kw = run.call_args
+            self.assertEqual(cmd, ["ansible-playbook", "playbooks/security-monitoring.yml",
+                                   "--limit", "prod-staff-keycloak"] + tail)
+            self.assertEqual(kw["cwd"], os.path.join(work, SHA, "ansible"))
 
     # Helpers
 
