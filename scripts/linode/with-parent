@@ -21,17 +21,16 @@
 #
 # The parent is never in argv, never in a file in plain form and never
 # printed. The gateway has no recipient on this file, so it cannot open the
-# parent alone. Root SSH to the gateway is closed: the first stdin line is the
-# operator account's sudo password (GATEWAY_SUDO_PASSWORD_CMD), which
-# `sudo -k -S` reads every time; the second line is the parent.
+# parent alone. Root SSH to the gateway is closed: the operator account runs
+# `sudo -n linode-mint-token` (allowed for operators without a password, the
+# gateway-runner role's sudoers), so stdin holds the parent line only.
 #
 # Parent scopes (Linode console): Account read/write (Linode needs it to mint),
 # Linodes read/write, Firewalls read/write, Events read only. Expiry 6 months.
 set -euo pipefail
 umask 077
 
-GATEWAY_HOST="${GATEWAY_HOST:-prod-forge-gateway}"
-GATEWAY_SUDO_PASSWORD_CMD="${GATEWAY_SUDO_PASSWORD_CMD:-bitwarden-guard get password 'prod-forge-gateway samuel sudo'}"
+GATEWAY_HOST="${GATEWAY_HOST:-prod-forge-gateway-next}"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 FILE="secrets/vendor-parents/linode.sops.yaml"
 KEY='["linode_parent_token"]'
@@ -83,15 +82,12 @@ run() {
   [ -f "$REPO/$FILE" ] || die "$FILE is missing: run 'with-parent store' first"
   local quoted
   quoted="$(printf ' %q' "$@")"
-  local password
-  password="$(eval "$GATEWAY_SUDO_PASSWORD_CMD")" || die "could not read the gateway sudo password"
-  [ -n "$password" ] || die "the gateway sudo password is empty"
   echo "Touch the YubiKey when it blinks." >&2
+  # sudo -n never reads stdin, so the only line the gateway gets is the parent.
   {
-    printf '%s\n' "$password"
     (cd "$REPO" && sops --decrypt --extract "$KEY" "$FILE")
     echo
-  } | ssh "$GATEWAY_HOST" "sudo -k -S -p '' /usr/local/sbin/linode-mint-token$quoted"
+  } | ssh -o BatchMode=yes "$GATEWAY_HOST" "sudo -n /usr/local/sbin/linode-mint-token$quoted"
 }
 
 [ $# -ge 1 ] || usage
