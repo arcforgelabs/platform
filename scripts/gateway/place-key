@@ -39,6 +39,11 @@ NAMES = (
     "GRAFANA_AUTH",
     "GRAFANA_CLOUD_ACCESS_POLICY_TOKEN",
     "TF_VAR_samuel_email",
+    # tofu/retire: the ids of the servers it imports and then deletes.
+    "TF_VAR_golden_linode_id",
+    "TF_VAR_postgres_linode_id",
+    "TF_VAR_login_test_linode_id",
+    "TF_VAR_operator_agent_linode_id",
 )
 VALUE_RE = re.compile(r"^[A-Za-z0-9._-]{8,200}$")
 # Names whose values have their own form. A Grafana service account token is
