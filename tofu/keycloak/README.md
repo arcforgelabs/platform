@@ -97,3 +97,10 @@ a test person through a claw gate and check that Access sees `groups`.
 ```bash
 tofu -chdir=tofu/keycloak init -backend=false && tofu -chdir=tofu/keycloak test
 ```
+
+The real sign-in test lives in arcforgelabs/console (`e2e/`, console PR
+#13). It runs before each console release on Keycloak 26.8.1 with the theme,
+and `e2e/realm-arcforge.json` copies this stack: realm settings, required
+actions and the `arcforge browser` flow. It covers a password, a one-time
+code, a recovery code and a passkey. When you change any of those here,
+change that file in the same week, or ask the console owner to.
