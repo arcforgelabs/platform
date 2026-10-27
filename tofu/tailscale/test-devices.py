@@ -29,13 +29,13 @@ class DeviceTests(unittest.TestCase):
     def test_each_device_is_reachable_by_the_forge_server_and_has_known_tags(self) -> None:
         owned = set(re.findall(r'"(tag:[a-z-]+)":\s*\[', POLICY))
         for name, d in DEVICES["devices"].items():
-            self.assertIn("tag:operator-admin-target", d["tags"], name)
+            self.assertIn("tag:workstation", d["tags"], name)
             self.assertLessEqual(set(d["tags"]), owned, name)
             if "remote-desktop" in d["jobs"]:
                 self.assertIn("tag:remote-desktop", d["tags"], name)
             self.assertIn(d["os"], ("linux", "windows"), name)
 
-    def test_tags_stay_off_until_the_apply_client_can_write_devices(self) -> None:
+    def test_manage_tags_is_a_switch(self) -> None:
         self.assertIsInstance(DEVICES["manage_tags"], bool)
 
 

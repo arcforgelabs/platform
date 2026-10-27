@@ -8,11 +8,14 @@
 # (docs/workstations.md, Add a device), then a pull request sets
 # `joined: true` here and adds it to the inventory.
 
-# Off until the apply OAuth client holds `devices:core` (write). Today it holds
-# only `devices:core:read` (README.md, Credentials), and an apply with this on
-# would fail. Turn on in the pull request that follows the new client.
-manage_tags: false
+# On since step 3.2 (platform#215): the apply OAuth client on the new forge
+# server holds `devices:core` (write), made at step 2.1.
+manage_tags: true
 
+# One role tag per device: tag:workstation. tag:remote-desktop is the only
+# add-on (docs/tag-exceptions.md). samuel-laptop (workstation-02-framework) is
+# not here: it has no tag and acts as Samuel (platform#194 tag plan), so it is
+# a controlling device only and nothing deploys to it.
 devices:
   workstation-01-x-forge:
     os: linux
@@ -20,18 +23,6 @@ devices:
     jobs: [remote-desktop]
     tags:
       - tag:workstation
-      - tag:operator-admin-target
-      - tag:database-client
-      - tag:remote-desktop
-  # workstation-02-framework.
-  samuel-laptop:
-    os: linux
-    joined: true
-    jobs: [remote-desktop]
-    tags:
-      - tag:operator-workstation
-      - tag:operator-admin-target
-      - tag:database-client
       - tag:remote-desktop
   # X Forge booted into bare-metal Windows. User-owned today; the first tag
   # makes it a tagged device.
@@ -40,7 +31,7 @@ devices:
     joined: true
     jobs: [remote-desktop]
     tags:
-      - tag:operator-admin-target
+      - tag:workstation
       - tag:remote-desktop
   # The Windows VM on X Forge. Not on the tailnet yet.
   win11-gpu:
@@ -48,5 +39,5 @@ devices:
     joined: false
     jobs: [remote-desktop]
     tags:
-      - tag:operator-admin-target
+      - tag:workstation
       - tag:remote-desktop
