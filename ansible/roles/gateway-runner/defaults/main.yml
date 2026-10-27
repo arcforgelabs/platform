@@ -83,6 +83,9 @@ platform_plan_stacks:
   # The fresh gateway host (platform#150): its state holds a tailnet join
   # key. Applied from a root shell on the old gateway, never on merge.
   prod-forge-gateway: main
+  # The OpenBao host (platform#25, #198): its state holds a tailnet join key.
+  # Applied from a root shell (`platform-tofu apply`), never on merge.
+  prod-forge-openbao: main
   # tofu/vultr-identities is not listed on purpose: it has no plan key, its
   # state holds every Vultr service user's key, and it is planned and
   # applied only from a root shell with Samuel's one-time owner key.
@@ -131,3 +134,7 @@ platform_mint_scripts:
   # Puts tofu/vultr-identities' keys into their env files (platform#199).
   - src: scripts/vultr/place-keys
     dest: vultr-place-keys
+  # Puts one console-made key (Tailscale client, Linode token, Vultr owner
+  # key, GitHub App key) into its file, from stdin (#215 step 2.1).
+  - src: scripts/gateway/place-key
+    dest: place-key

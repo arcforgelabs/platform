@@ -1,6 +1,7 @@
 name: Estate and gateway test
 
-# Offline tests of the estate check, the prod-forge-gateway host stack and
+# Offline tests of the estate check, the prod-forge-gateway and
+# prod-forge-openbao host stacks and
 # the Vultr machine identities (platform#199, #150) on a GitHub-hosted runner.
 # The classify module has no provider, so no credential and no network to a
 # provider. The live plan runs on the gateway (plan.yml) once the stack is
@@ -13,6 +14,7 @@ on:
       - customers/**
       - tofu/estate/**
       - tofu/prod-forge-gateway/**
+      - tofu/prod-forge-openbao/**
       - tofu/vultr-identities/**
       - scripts/vultr/**
       - .github/workflows/estate-test.yml
@@ -57,6 +59,13 @@ jobs:
           tofu -chdir=tofu/prod-forge-gateway validate
           tofu -chdir=tofu/prod-forge-gateway test
           tofu fmt -check -recursive tofu/prod-forge-gateway
+
+      - name: Test the prod-forge-openbao host stack
+        run: |
+          tofu -chdir=tofu/prod-forge-openbao init -backend=false -input=false -lockfile=readonly
+          tofu -chdir=tofu/prod-forge-openbao validate
+          tofu -chdir=tofu/prod-forge-openbao test
+          tofu fmt -check -recursive tofu/prod-forge-openbao
 
       - name: Test the Vultr identities stack and place-keys
         run: |

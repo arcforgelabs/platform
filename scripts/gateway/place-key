@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Put one console-made key into a stack's env file on the gateway, from stdin.
+
+    <value> | sudo place-key <plan|apply>/<stack>.env <NAME> [--replace]
+    <pem>   | sudo place-key github-app.pem [--replace]
+    <json>  | sudo place-key github-app.json [--replace]
+
+For keys that only a person can make in a vendor console (a Tailscale OAuth
+client, a Linode token, a Vultr owner key, the GitHub App key; #215 step 2.1).
+The operator's workstation reads the key from the clipboard and sends it on
+stdin over SSH. Operators run this through sudo, so they can place a key
+without a root shell; they still cannot read any key back.
+
+An env file must already exist as a regular root-owned 0600 file in a
+root-owned folder closed to others: mint its R2 keys first (mint-token
+never writes into an existing file). NAME must be one of the names below,
+which platform-tofu accepts. The line is added; an existing line with that
+name is refused unless --replace. The write is a new file renamed into
+place. The value is never printed and never in argv.
+"""
+import json
+import os
+import re
+import stat
+import sys
+import tempfile
+
+SECRETS = "/etc/arcforge/secrets/platform"
+ENV_FILE_RE = re.compile(r"^(plan|apply)/[a-z0-9][a-z0-9-]*\.env$")
+NAMES = (
+    "TAILSCALE_OAUTH_CLIENT_ID",
+    "TAILSCALE_OAUTH_CLIENT_SECRET",
+    "TF_VAR_tailscale_oauth_client",
+    "TF_VAR_linode_token",
+    "VULTR_API_KEY",
+    "TF_VAR_vultr_api_key",
+)
+VALUE_RE = re.compile(r"^[A-Za-z0-9._-]{8,200}$")
+PEM_RE = re.compile(r"^-----BEGIN (RSA )?PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+-----END (RSA )?PRIVATE KEY-----\n?$")
+MAX_INPUT = 8192
+# Root. The tests set their own uid here.
+OWNER = 0
+
+
+def die(msg: str) -> None:
+    print(f"place-key: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def check_folder(folder: str) -> None:
+    st = os.lstat(folder)
+    if not stat.S_ISDIR(st.st_mode) or stat.S_IMODE(st.st_mode) & 0o077 or st.st_uid != OWNER:
+        die(f"{folder} must be a root-owned folder closed to group and others")
+
+
+def check_file(path: str) -> None:
+    st = os.lstat(path)
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != OWNER or stat.S_IMODE(st.st_mode) != 0o600:
+        die(f"{path} must be a regular root-owned 0600 file")
+
+
+def write(path: str, text: str) -> None:
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".place-key.")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def place_env(secrets: str, target: str, name: str, value: str, replace: bool) -> str:
+    if not ENV_FILE_RE.match(target):
+        die("the target must be plan/<stack>.env or apply/<stack>.env")
+    if name not in NAMES:
+        die(f"{name} is not a name this script places: {', '.join(NAMES)}")
+    if not VALUE_RE.match(value):
+        die("stdin did not hold one key line")
+    path = os.path.join(secrets, target)
+    check_folder(os.path.dirname(path))
+    try:
+        check_file(path)
+    except FileNotFoundError:
+        die(f"no {path}; mint its R2 keys first")
+    with open(path) as f:
+        lines = f.read().splitlines()
+    kept = [line for line in lines if not line.startswith(f"{name}=")]
+    if len(kept) != len(lines) and not replace:
+        die(f"{target} already holds {name}; pass --replace to change it")
+    write(path, "".join(f"{line}\n" for line in kept) + f"{name}={value}\n")
+    return "replaced" if len(kept) != len(lines) else "added"
+
+
+def place_app_file(secrets: str, target: str, text: str, replace: bool) -> str:
+    if target == "github-app.pem":
+        if not PEM_RE.match(text):
+            die("stdin did not hold one PEM private key")
+    else:
+        try:
+            ids = json.loads(text)
+        except ValueError:
+            die("stdin did not hold JSON")
+        if set(ids) != {"app_id", "installation_id"} or not all(isinstance(v, int) for v in ids.values()):
+            die('github-app.json must be {"app_id": <number>, "installation_id": <number>}')
+        text = json.dumps(ids) + "\n"
+    check_folder(secrets)
+    path = os.path.join(secrets, target)
+    try:
+        check_file(path)
+        if not replace:
+            die(f"{path} exists; pass --replace to change it")
+        action = "replaced"
+    except FileNotFoundError:
+        action = "added"
+    write(path, text)
+    return action
+
+
+def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> None:
+    replace = "--replace" in argv
+    args = [a for a in argv if a != "--replace"]
+    if not args or len(args) > 2:
+        die(__doc__.split("\n\n")[1])
+    data = stdin if stdin is not None else sys.stdin.read(MAX_INPUT + 1)
+    if len(data) > MAX_INPUT:
+        die("stdin is too long")
+    target = args[0]
+    if target in ("github-app.pem", "github-app.json") and len(args) == 1:
+        action = place_app_file(secrets, target, data, replace)
+        print(f"place-key: {target} {action}")
+    elif len(args) == 2:
+        action = place_env(secrets, target, args[1], data.strip("\n"), replace)
+        print(f"place-key: {args[1]} {action} in {target}")
+    else:
+        die(__doc__.split("\n\n")[1])
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
