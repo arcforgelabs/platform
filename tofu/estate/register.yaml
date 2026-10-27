@@ -66,6 +66,13 @@ servers:
     path: New tofu/work-gateway stack, rebuilt from code with the svc-work-gateway service user; then delete this hand build.
     issue: 176
 
+  wazuh-1:
+    vendor: vultr
+    state: code
+    stack: tofu/wazuh-host
+    job: The Wazuh security manager (no inbound; agents reach it over the tailnet). Built 27 Oct 2026 (Deploy record 297).
+    issue: 185
+
   # Built by code, not yet applied. Listed so that the plan knows them the
   # day they appear.
   prod-forge-gateway:
