@@ -19,8 +19,11 @@ root-owned folder closed to others: mint its R2 keys first (mint-token
 never writes into an existing file). NAME must be one of the names below,
 which platform-tofu accepts. The line is added; an existing line with that
 name is refused unless --replace. The write is a new file renamed into
-place. The value is never printed and never in argv.
+place, under a lock on the folder (flock, the same lock linode-mint-token
+takes), so two runs at once cannot lose a line; a second run stops and says
+so (#375). The value is never printed and never in argv.
 """
+import fcntl
 import json
 import os
 import re
@@ -88,6 +91,17 @@ def check_file(path: str) -> None:
         die(f"{path} must be a regular root-owned 0600 file")
 
 
+def lock(folder: str) -> int:
+    """Hold the folder's lock until close(fd): one writer at a time."""
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        die(f"another run is changing {folder}; wait for it and try again")
+    return fd
+
+
 def write(path: str, text: str) -> None:
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".place-key.")
     try:
@@ -111,16 +125,20 @@ def place_env(secrets: str, target: str, name: str, value: str, replace: bool) -
         die("plan keys are read-only: no write permission in a plan file")
     path = os.path.join(secrets, target)
     check_folder(os.path.dirname(path))
+    held = lock(os.path.dirname(path))
     try:
-        check_file(path)
-    except FileNotFoundError:
-        die(f"no {path}; mint its R2 keys first")
-    with open(path) as f:
-        lines = f.read().splitlines()
-    kept = [line for line in lines if not line.startswith(f"{name}=")]
-    if len(kept) != len(lines) and not replace:
-        die(f"{target} already holds {name}; pass --replace to change it")
-    write(path, "".join(f"{line}\n" for line in kept) + f"{name}={value}\n")
+        try:
+            check_file(path)
+        except FileNotFoundError:
+            die(f"no {path}; mint its R2 keys first")
+        with open(path) as f:
+            lines = f.read().splitlines()
+        kept = [line for line in lines if not line.startswith(f"{name}=")]
+        if len(kept) != len(lines) and not replace:
+            die(f"{target} already holds {name}; pass --replace to change it")
+        write(path, "".join(f"{line}\n" for line in kept) + f"{name}={value}\n")
+    finally:
+        os.close(held)
     return "replaced" if len(kept) != len(lines) else "added"
 
 
@@ -133,16 +151,20 @@ def remove_env(secrets: str, target: str, name: str) -> str:
         die(f"{name} is not a name this script places: {', '.join(NAMES)}")
     path = os.path.join(secrets, target)
     check_folder(os.path.dirname(path))
+    held = lock(os.path.dirname(path))
     try:
-        check_file(path)
-    except FileNotFoundError:
-        die(f"no {path}")
-    with open(path) as f:
-        lines = f.read().splitlines()
-    kept = [line for line in lines if not line.startswith(f"{name}=")]
-    if len(kept) == len(lines):
-        die(f"{target} holds no {name}")
-    write(path, "".join(f"{line}\n" for line in kept))
+        try:
+            check_file(path)
+        except FileNotFoundError:
+            die(f"no {path}")
+        with open(path) as f:
+            lines = f.read().splitlines()
+        kept = [line for line in lines if not line.startswith(f"{name}=")]
+        if len(kept) == len(lines):
+            die(f"{target} holds no {name}")
+        write(path, "".join(f"{line}\n" for line in kept))
+    finally:
+        os.close(held)
     return "removed"
 
 
@@ -160,14 +182,18 @@ def place_app_file(secrets: str, target: str, text: str, replace: bool) -> str:
         text = json.dumps(ids) + "\n"
     check_folder(secrets)
     path = os.path.join(secrets, target)
+    held = lock(secrets)
     try:
-        check_file(path)
-        if not replace:
-            die(f"{path} exists; pass --replace to change it")
-        action = "replaced"
-    except FileNotFoundError:
-        action = "added"
-    write(path, text)
+        try:
+            check_file(path)
+            if not replace:
+                die(f"{path} exists; pass --replace to change it")
+            action = "replaced"
+        except FileNotFoundError:
+            action = "added"
+        write(path, text)
+    finally:
+        os.close(held)
     return action
 
 
