@@ -22,17 +22,16 @@ README).
 
 Before the runner can plan it:
 
-1. Done: `customers` is in `state_stacks` in `tofu/bootstrap`. Apply
-   `tofu/bootstrap` from a root shell on the gateway to make the bucket.
-2. Make `secrets/tofu-state/customers.sops.yaml` on the gateway
-   (`platform-tofu new-state-key tofu/customers`), and merge it.
+1. Done: the bucket, from the one `tofu/bootstrap` apply (#215 step 1.2,
+   Deploy record #223).
+2. Done: `secrets/tofu-state/customers.sops.yaml` (#215 step 2.2, #237).
 3. Write `plan/customers.env` and `apply/customers.env` on the gateway:
    `CLOUDFLARE_API_TOKEN` (Access, Tunnel, DNS for arcforge.space, R2, and
    account token write for apply), `TF_VAR_linode_token`,
    `TF_VAR_tailscale_oauth_client` (auth_keys with `tag:customer`), and
    `TF_VAR_operator_ssh_public_key`.
-4. Run the gateway-runner role on the gateway, so it has #119's code and
-   policy entry.
+4. Done: the gateway-runner role on prod-forge-gateway has #119's code and
+   policy entry (#215 step 2.3, Deploy record #247).
 5. Add `tofu/customers` to both `PLAN_STACKS` and `PLAN_STACKS_MAIN` in
    `plan.yml`. Nothing applies until it is also in `APPLY_STACKS`.
 
