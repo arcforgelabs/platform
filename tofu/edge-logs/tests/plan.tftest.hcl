@@ -15,12 +15,12 @@ variables {
   push_secret_access_key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 }
 
-run "four_jobs_one_prefix_each" {
+run "three_jobs_one_prefix_each" {
   command = plan
 
   assert {
-    condition     = toset(keys(cloudflare_logpush_job.edge)) == toset(["access_requests", "audit_logs_v2", "firewall_events", "http_requests"])
-    error_message = "Four jobs: Access requests, audit logs, firewall events, HTTP requests."
+    condition     = toset(keys(cloudflare_logpush_job.edge)) == toset(["audit_logs_v2", "firewall_events", "http_requests"])
+    error_message = "Three jobs: audit logs, firewall events, HTTP requests."
   }
 
   assert {
@@ -39,8 +39,8 @@ run "four_jobs_one_prefix_each" {
   }
 
   assert {
-    condition     = alltrue([for k in ["access_requests", "audit_logs_v2", "firewall_events"] : cloudflare_logpush_job.edge[k].account_id == "fdc03af65091401927c0557d895df743" && cloudflare_logpush_job.edge[k].zone_id == null]) && cloudflare_logpush_job.edge["http_requests"].zone_id == "0123456789abcdef0123456789abcdef" && cloudflare_logpush_job.edge["http_requests"].account_id == null
-    error_message = "Access requests, audit logs and firewall events are account jobs; HTTP requests is a zone job."
+    condition     = alltrue([for k in ["audit_logs_v2", "firewall_events"] : cloudflare_logpush_job.edge[k].account_id == "fdc03af65091401927c0557d895df743" && cloudflare_logpush_job.edge[k].zone_id == null]) && cloudflare_logpush_job.edge["http_requests"].zone_id == "0123456789abcdef0123456789abcdef" && cloudflare_logpush_job.edge["http_requests"].account_id == null
+    error_message = "Audit logs and firewall events are account jobs; HTTP requests is a zone job."
   }
 
   assert {
