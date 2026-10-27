@@ -52,6 +52,7 @@ Rule: Wazuh and the alert path start and keep working with Tailscale down to its
 | Alloy on a Keycloak box | Keycloak management port 9000 | loopback or the box's own tailnet name | inventory |
 | Person-device list (rule 100417) | Tailscale device list | `tailscale status` on the gateway, no extra key | `tasks/main.yml` |
 | Cloud audit poller | Linode, Cloudflare, Tailscale audit logs | one read-only token each, in SOPS (gateway + YubiKeys) | `secrets/wazuh/cloud-audit*.sops.yaml` |
+| Tailscale token mints with no alert (rule 100266) | the cloud audit's own client and `wazuh_manager_tailscale_known_token_clients` | client ids, not secrets | `defaults/main.yml` |
 | Archive | R2 bucket `arcforge-wazuh-archive` | write-only key, bucket only, `wazuh-1`'s address only, in SOPS | `secrets/wazuh/r2-archive.sops.yaml` |
 
 Keycloak: people sign in to the Wazuh dashboard and Grafana with local accounts now. When the staff Keycloak is live, both move to it (Wazuh dashboard OpenID Connect, Grafana Generic OAuth on the stack), and the local `admin` and Grafana break-glass logins stay as the way in when Keycloak is down. Keycloak boxes are watched: rules 100410-100437 and 100301, 18 Grafana rules.

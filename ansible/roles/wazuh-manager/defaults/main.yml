@@ -23,6 +23,10 @@ wazuh_manager_archive_sops: "{{ wazuh_manager_secrets_dir }}/r2-archive.sops.yam
 wazuh_manager_cloudflare_account_id: fdc03af65091401927c0557d895df743
 wazuh_manager_r2_endpoint: "https://{{ wazuh_manager_cloudflare_account_id }}.r2.cloudflarestorage.com"
 wazuh_manager_archive_bucket: arcforge-wazuh-archive
+# Tailscale OAuth client ids that may mint access tokens with no alert (rule
+# 100266), for example the tofu/tailscale apply client. The cloud audit's own
+# client is always allowed. Ids only, never a secret.
+wazuh_manager_tailscale_known_token_clients: []
 wazuh_manager_age_recipients_dir: "{{ playbook_dir }}/../../secrets/age-recipients"
 
 # age-plugin-yubikey: needed even to encrypt to a YubiKey recipient. Same
