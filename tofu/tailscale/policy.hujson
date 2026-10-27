@@ -16,7 +16,14 @@
     "tag:gateway": ["autogroup:owner"],
     "tag:monitoring": ["autogroup:owner"],
     "tag:server": ["autogroup:owner"],
-    "tag:workstation": ["autogroup:owner"],
+    // The forge server's apply OAuth client holds tag:tailscale-apply, so it
+    // may set the workstation tags in devices.yaml (devices.tf). A client can
+    // set only the tags that its own tag owns. It is not a box tag.
+    "tag:tailscale-apply": ["autogroup:owner"],
+    "tag:workstation": ["autogroup:owner", "tag:tailscale-apply"],
+    // Still on workstation-01 until the device tags move by code
+    // (docs/tag-exceptions.md). No grant uses it.
+    "tag:operator-admin-target": ["autogroup:owner"],
     "tag:openclaw-gateway": ["autogroup:owner"],
     "tag:database": ["autogroup:owner"],
     "tag:database-client": ["autogroup:owner"],
@@ -26,7 +33,7 @@
     // A device that accepts RustDesk sessions by direct IP access, over the
     // tailnet only (docs/remote-desktop.md). Add it to a device as a second
     // tag; it opens only tcp:21118, and only to operators.
-    "tag:remote-desktop": ["autogroup:owner"],
+    "tag:remote-desktop": ["autogroup:owner", "tag:tailscale-apply"],
     // The staff Keycloak on its own Vultr box (tofu/staff-keycloak-host,
     // platform#182). It guards Linode sign-in, so only operators' browsers
     // reach its web port, and only the gateway reaches SSH (Ansible-style
