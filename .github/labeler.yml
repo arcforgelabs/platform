@@ -41,6 +41,14 @@
   - changed-files:
       - any-glob-to-any-file:
           - "tofu/docs-site/**"
+"stack: edge-logs":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/edge-logs/**"
+"stack: edge-rules":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/edge-rules/**"
 "stack: estate":
   - changed-files:
       - any-glob-to-any-file:
@@ -97,3 +105,7 @@
   - changed-files:
       - any-glob-to-any-file:
           - "tofu/xforge-p4-backup/**"
+"stack: zone-security":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/zone-security/**"
