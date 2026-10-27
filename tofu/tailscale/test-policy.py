@@ -16,6 +16,10 @@ from pathlib import Path
 POLICY = Path(__file__).resolve().parent / "policy.hujson"
 REPO = POLICY.parents[2]
 EXCEPTIONS = REPO / "docs" / "ssh-exceptions.md"
+TAG_EXCEPTIONS = REPO / "docs" / "tag-exceptions.md"
+DEVICES = POLICY.parent / "devices.yaml"
+# The one add-on tag a box may carry beside its role tag.
+ADD_ON = "tag:remote-desktop"
 # A line that turns on Tailscale SSH: `tailscale up/set ... --ssh`, not
 # `--ssh=false` and not a comment.
 TAILSCALE_SSH = re.compile(r"(?<![\w-])--ssh(?!=false)(?![\w-])")
@@ -42,16 +46,68 @@ class PolicyTests(unittest.TestCase):
         self.assertTrue(all(r["action"] == "check" and r.get("checkPeriod") == "12h" for r in agent_ssh))
 
 
-def ssh_exceptions() -> list[dict]:
-    """Rows of the Exceptions table in docs/ssh-exceptions.md."""
+def table_rows(path: Path, first: str, ends_at: int) -> list[dict]:
+    """Rows of the Exceptions table in an exceptions file."""
     rows = []
-    text = EXCEPTIONS.read_text().split("## Exceptions", 1)[1]
+    text = path.read_text().split("## Exceptions", 1)[1]
     for line in text.splitlines():
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if len(cells) != 5 or cells[0] in ("Where", "") or set(cells[0]) <= set("-"):
+        if len(cells) != 5 or cells[0] in (first, "") or set(cells[0]) <= set("-"):
             continue
-        rows.append({"where": cells[0].strip("`"), "ends": cells[3]})
+        rows.append({"where": cells[0].strip("`"), "ends": cells[ends_at]})
     return rows
+
+
+def ssh_exceptions() -> list[dict]:
+    """Rows of the Exceptions table in docs/ssh-exceptions.md."""
+    return table_rows(EXCEPTIONS, "Where", 3)
+
+
+def tag_exceptions() -> list[dict]:
+    """Rows of the Exceptions table in docs/tag-exceptions.md."""
+    return table_rows(TAG_EXCEPTIONS, "Item", 3)
+
+
+def devices() -> dict:
+    """Tags of each device in devices.yaml, read without a YAML library."""
+    found, name, in_tags = {}, None, False
+    for line in DEVICES.read_text().splitlines():
+        code = line.split("#", 1)[0].rstrip()
+        m = re.match(r"^  ([a-z0-9-]+):$", code)
+        if m:
+            name, in_tags = m.group(1), False
+            found[name] = []
+        elif name and re.match(r"^    tags:$", code):
+            in_tags = True
+        elif name and in_tags and re.match(r"^      - (tag:[a-z0-9-]+)$", code):
+            found[name].append(code.split("- ", 1)[1])
+        elif re.match(r"^    \S", code):
+            in_tags = False
+    return found
+
+
+def join_lines() -> dict:
+    """The tags on each --advertise-tags line in a cloud-init template."""
+    found = {}
+    for path in (REPO / "tofu").rglob("*.tftpl"):
+        for line in path.read_text(errors="replace").splitlines():
+            m = re.search(r"--advertise-tags=(\S+)", line.split("#", 1)[0])
+            if m:
+                found.setdefault(str(path.relative_to(REPO)), []).append(m.group(1).split(","))
+    return found
+
+
+def tags_in_code() -> set:
+    """Every tag a box in code joins with."""
+    tags = {t for runs in join_lines().values() for run in runs for t in run}
+    for path in (REPO / "tofu").rglob("*.tf"):
+        if POLICY.parent in path.parents:
+            continue
+        for m in re.finditer(r"tags\s*=\s*\[([^\]]*)\]", path.read_text(errors="replace")):
+            tags |= set(re.findall(r'"(tag:[a-z0-9-]+)"', m.group(1)))
+    for d in devices().values():
+        tags |= set(d)
+    return tags
 
 
 class OneSshDoorTests(unittest.TestCase):
@@ -82,6 +138,35 @@ class OneSshDoorTests(unittest.TestCase):
                         found.append(str(path.relative_to(REPO)))
         for f in found:
             self.assertTrue(any(f.startswith(w.rstrip("/") + "/") for w in listed), f"{f} turns on Tailscale SSH and is not in docs/ssh-exceptions.md")
+
+
+class OneTagPerBoxTests(unittest.TestCase):
+    """One role tag per box, plus the remote desktop add-on (platform#194)."""
+
+    def test_every_exception_has_a_date_that_has_not_passed(self) -> None:
+        today = datetime.date.today()
+        for row in tag_exceptions():
+            ends = datetime.date.fromisoformat(row["ends"])
+            self.assertGreaterEqual(ends, today, f"tag exception {row['where']} ended on {ends}")
+
+    def test_each_box_stack_joins_with_one_tag(self) -> None:
+        for path, runs in join_lines().items():
+            for run in runs:
+                self.assertEqual(len(run), 1, f"{path} joins with {run}: one role tag per box")
+
+    def test_each_device_has_one_role_tag_or_an_exception(self) -> None:
+        listed = {row["where"] for row in tag_exceptions()}
+        for name, tags in devices().items():
+            roles = [t for t in tags if t != ADD_ON]
+            if name in listed:
+                continue
+            self.assertLessEqual(len(roles), 1, f"{name} in devices.yaml has role tags {roles}")
+
+    def test_each_tag_owner_has_a_box_in_code_or_an_exception(self) -> None:
+        listed = {row["where"] for row in tag_exceptions()}
+        in_code = tags_in_code()
+        for tag in policy()["tagOwners"]:
+            self.assertTrue(tag in in_code or tag in listed, f"{tag} has no box in code and no row in docs/tag-exceptions.md")
 
 
 if __name__ == "__main__":
