@@ -48,6 +48,23 @@ clip_clear() {
   else printf '' | xclip -selection clipboard; fi
 }
 
+# The approved recipients: the three YubiKeys in secrets/age-recipients/.
+approved() {
+  grep -hE '^age1yubikey1[0-9a-z]+$' "$REPO"/secrets/age-recipients/yubikey-*.txt | sort -u
+}
+# True when <file> holds the parent encrypted, and its age recipients are
+# exactly the three approved YubiKeys: no gateway key, no other key or method.
+check_file() { # <file>
+  local want got
+  want="$(approved)"
+  [ "$(grep -c . <<<"$want")" -eq 3 ] || return 1
+  grep -qE '^linode_parent_token: ENC\[AES256_GCM,' "$1" || return 1
+  ! grep -qE '^[[:space:]]+(kms|gcp_kms|azure_kv|hc_vault|pgp|hc_vault_transit_uri):[[:space:]]*[^[:space:]]' "$1" || return 1
+  # SOPS writes each age entry as "- enc: |" then "recipient: age1...".
+  got="$(grep -E '^[[:space:]]+(- )?recipient:' "$1" | awk '{print $NF}' | sort)"
+  [ "$got" = "$want" ]
+}
+
 store() {
   command -v sops >/dev/null || die "sops is not installed"
   if [ "${1:-}" != --copied ]; then
@@ -58,7 +75,7 @@ store() {
   [[ "$parent" =~ ^[A-Za-z0-9]{32,128}$ ]] || { parent=""; die "the clipboard does not hold a Linode token"; }
   # One read call proves the token works. The token goes to curl on stdin.
   printf 'header = "Authorization: Bearer %s"\n' "$parent" |
-    curl -fsS --proto '=https' --max-time 30 -K - -o /dev/null https://api.linode.com/v4/profile ||
+    curl -q -fsS --proto '=https' --max-time 30 -K - -o /dev/null https://api.linode.com/v4/profile ||
     { parent=""; die "Linode refused the token"; }
   mkdir -p "$REPO/secrets/vendor-parents"
   local tmp
@@ -69,12 +86,7 @@ store() {
     rm -f "$tmp"; parent=""; die "sops could not encrypt the file"
   fi
   parent=""
-  # Every recipient must be a YubiKey: no gateway key, no other key.
-  local recipients
-  # SOPS writes each age entry as "- enc: |" then "recipient: age1...".
-  recipients="$(grep -E '^[[:space:]]+(- )?recipient:' "$tmp" | awk '{print $NF}')"
-  [ "$(grep -c . <<<"$recipients")" -eq 3 ] && ! grep -qv '^age1yubikey1' <<<"$recipients" ||
-    { rm -f "$tmp"; die "the file is not encrypted to the three YubiKeys only; check .sops.yaml"; }
+  check_file "$tmp" || { rm -f "$tmp"; die "the file is not encrypted to the three YubiKeys only; check .sops.yaml"; }
   mv "$tmp" "$REPO/$FILE"
   clip_clear
   echo "wrote $FILE (YubiKey recipients only). Commit it in a pull request."
@@ -84,6 +96,7 @@ run() {
   [ $# -ge 1 ] || usage
   command -v sops >/dev/null || die "sops is not installed"
   [ -f "$REPO/$FILE" ] || die "$FILE is missing: run 'with-parent store' first"
+  check_file "$REPO/$FILE" || die "$FILE is not encrypted to the three YubiKeys only; not decrypting"
   local quoted
   quoted="$(printf ' %q' "$@")"
   # The workstation keeps no YubiKey identity file; build it from the key.
