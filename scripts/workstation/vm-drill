@@ -205,7 +205,7 @@ def install(work, iso, cidata):
     check("install finished", "finish: subiquity/Install" in text or "reboot" in text.lower(), "qemu stopped at the installer's reboot")
 
 
-UNLOCK = [r"[Pp]assphrase for", r"[Uu]nlock disk", r"LUKS2 token PIN", r"[Ee]nter PIN"]
+UNLOCK = [r"[Pp]assphrase for", r"[Uu]nlock disk", r"LUKS2 token PIN", r"TPM2 PIN", r"[Ee]nter PIN"]
 
 
 @timed("2 first boot")
@@ -251,13 +251,14 @@ SWITCH_ROOT = [r"Switching root", r"initrd-switch-root"]
 
 
 def chip_boot(work, vars_file, name="chip-boot"):
-    """Unlock with the PIN. Returns (vm, True if the PIN alone opened the disk)."""
+    """Unlock with the PIN. Returns (vm, True if the chip and PIN opened the disk, with no passphrase)."""
     vm = Vm(work, vars_file, name=name)
-    pins, opened = 0, False
+    pins, opened, passphrase = 0, False, False
     i = vm.expect(UNLOCK, timeout=900)
     while True:
         if i < 2:  # the chip refused: the install passphrase opens it
             vm.send(DISK_PASS)
+            passphrase = True
             break
         if pins == 3:
             raise SystemExit("vm-drill: the PIN was asked for 4 times")
@@ -268,10 +269,12 @@ def chip_boot(work, vars_file, name="chip-boot"):
         except pexpect.TIMEOUT:
             break
         if i >= len(UNLOCK):
-            opened = pins == 1
+            opened = True
             break
     vm.keep_reading()
     wait_ssh(work)
+    opened = opened or not passphrase
+    check(f"{name}: PIN asked once", pins == 1, f"asked {pins} times")
     pcr7[name] = read_pcr7(work)
     journal = ssh(work, "sudo journalctl -b -o cat | grep -iE 'tpm2|token|cryptsetup|pcr' | tail -n 40", check_rc=False).stdout
     (work / f"journal-{name}.txt").write_text(journal)
@@ -290,6 +293,12 @@ def apply(work):
     script = """set -e
 sudo apt-get install -y -qq ansible-core >/dev/null
 cd platform
+# Step 6, bootstrap: with the drill key in place of the forge server's key, in this copy only.
+# It also proves its sudoers line passes Ubuntu 26.04's sudo-rs.
+pub=ansible/roles/workstation/files/workstation-deploy.pub
+[ -s "$pub" ] || head -n 1 ~/.ssh/authorized_keys > "$pub"
+sudo scripts/workstation/bootstrap-linux >&2
+sudo -u platform-deploy sudo -n true && echo "OK: platform-deploy has sudo" >&2
 sudo python3 -I scripts/workstation/audit-linux --home /home/samuelrodda > /tmp/audit-before.json
 sudo GOLDEN_TEST_THROWAWAY=yes ansible/roles/workstation/tests/test-local.sh >&2
 sudo python3 -I scripts/workstation/audit-linux --home /home/samuelrodda > /tmp/audit.json
@@ -299,6 +308,7 @@ python3 -c 'import json; print(json.dumps({k: json.load(open("/tmp/" + k + ".jso
 """
     r = ssh(work, "bash -s", stdin=script, check_rc=False, timeout=3600)
     sys.stderr.write(r.stderr[-6000:])
+    check("bootstrap: platform-deploy login with sudo (sudo-rs)", "OK: platform-deploy has sudo" in r.stderr)
     check("role applied twice, second run changed nothing", r.returncode == 0 and "OK: golden jobs applied" in r.stderr)
     if r.returncode != 0:
         raise SystemExit("vm-drill: the role run failed")
@@ -356,7 +366,7 @@ def main():
         shutil.copy(VARS_MS, vars_file)  # Secure Boot on, Microsoft keys, from the first boot of the installed disk
         disk_keys(work, first_boot(work, vars_file))
         vm, ok = timed("4 chip boot")(chip_boot)(work, vars_file)
-        check("second boot: the PIN alone opens the disk", ok, f"PCR 7 {pcr7}")
+        check("second boot: the chip and PIN open the disk, no passphrase", ok, f"PCR 7 {pcr7}")
         if not ok:
             # Learn whether the change was a one-time first-boot event: enrol again, boot again.
             e, dev = "platform/scripts/workstation/enrol-disk-keys", root_luks(work)
