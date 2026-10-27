@@ -101,8 +101,10 @@ MAIN = "refs/heads/main"
 MAIN_EVENTS = ("push", "schedule", "workflow_dispatch")
 CONFIG = "/etc/arcforge/platform/runner.json"
 POLICY = "/etc/arcforge/platform/plan-stacks"
-# Seconds between job reads while GitHub still shows our job as queued.
-JOB_WAITS = (1, 2, 3, None)
+# Seconds between job reads while GitHub still shows our job wrong. On
+# 27 Oct 2026 it showed a running job as queued, with no runner, for over
+# 35 seconds (#413).
+JOB_WAITS = (2, 3, 5, 8, 13, 21, 34, None)
 APPLY_POLICY = "/etc/arcforge/platform/apply-stacks"
 RUNNER_ID = "/run/platform-runner/runner-id"
 MAX_TOKEN = 16384
@@ -295,14 +297,13 @@ def check_github(claims: dict, repo: str, job: str, need_head: bool) -> str:
                 and str(j.get("run_attempt", attempt)) == str(attempt)
                 and j.get("name") == job)
 
-    # GitHub's API can lag the runner by some seconds, and reads in one job can
-    # disagree (27 Oct 2026, #413): the job that runs this can read as queued
-    # or without its runner. Ask again, only while the token's own job reads
-    # wrong and only for a short time; every check below still applies.
+    # GitHub's API can lag the runner (JOB_WAITS): the job that runs this can
+    # read as queued or without its runner. Ask again while the token's own
+    # job reads wrong but not finished; every check below still applies.
     for wait in JOB_WAITS:
         jobs = fetch()
         live = [j for j in jobs if ours(j) and j.get("status") == "in_progress" and str(j.get("runner_id")) == runner_id]
-        if live or not any(ours(j) for j in jobs) or wait is None:
+        if live or not any(ours(j) and j.get("status") != "completed" for j in jobs) or wait is None:
             break
         time.sleep(wait)
     if len(live) != 1:
