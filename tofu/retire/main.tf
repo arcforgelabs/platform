@@ -38,6 +38,12 @@ variable "operator_agent_linode_id" {
   default     = ""
 }
 
+variable "old_gateway_linode_id" {
+  type        = string
+  description = "Linode id of the old prod-forge-gateway (swap step 7, #150). Empty: nothing to import."
+  default     = ""
+}
+
 variable "hub_bucket_id" {
   type        = string
   description = "B2 bucket id of the old hub backups. Empty: nothing to import."
@@ -58,6 +64,8 @@ locals {
   unknown = merge(
     var.login_test_linode_id == "" ? {} : { (var.login_test_linode_id) = "login-test" },
     var.operator_agent_linode_id == "" ? {} : { (var.operator_agent_linode_id) = "operator-agent" },
+    # Swap step 7 (#150): the old host, replaced by prod-forge-gateway-next.
+    var.old_gateway_linode_id == "" ? {} : { (var.old_gateway_linode_id) = "prod-forge-gateway" },
   )
 }
 
