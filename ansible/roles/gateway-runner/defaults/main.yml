@@ -134,3 +134,7 @@ platform_mint_scripts:
   # Puts tofu/vultr-identities' keys into their env files (platform#199).
   - src: scripts/vultr/place-keys
     dest: vultr-place-keys
+  # Puts one console-made key (Tailscale client, Linode token, Vultr owner
+  # key, GitHub App key) into its file, from stdin (#215 step 2.1).
+  - src: scripts/gateway/place-key
+    dest: place-key
