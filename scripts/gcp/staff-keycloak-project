@@ -7,9 +7,15 @@
 #   gcloud auth login identity@arcforge.au
 #   scripts/gcp/staff-keycloak-project <billing account id>
 #
-# It makes, if missing: the project (identity@ is its owner, as creator), the
-# billing link, the Compute and IAM Credentials APIs, and two service
-# accounts with no key. Only identity@ may get a one-hour token for them
+# It makes, if missing: the project (identity@ is its owner, as creator), its
+# guard rails, the billing link, a budget alert, the Compute and IAM
+# Credentials APIs, and two service accounts with no key.
+#   Guard rails (project organisation policies, set before Compute is on):
+#     no service account keys, no default network, resources in Sydney only.
+#     identity@ gets Organisation Policy Administrator on the org to set them.
+#   Budget: BUDGET (default 30) a month in the billing account's currency,
+#     emails to the billing admins at 50, 90 and 100 per cent.
+# Only identity@ may get a one-hour token for the service accounts
 # (scripts/gcp/place-token):
 #   staff-keycloak-tofu  builds: Compute Instance, Network and Storage Admin
 #   staff-keycloak-plan  plans:  Compute Viewer
@@ -19,6 +25,7 @@ set -euo pipefail
 PROJECT="${PROJECT:-arcforge-staff-keycloak}"
 ORG="${ORG:-162490701549}" # arcforge.au
 OWNER="identity@arcforge.au"
+BUDGET="${BUDGET:-30}"
 die() { printf 'staff-keycloak-project: %s\n' "$*" >&2; exit 1; }
 
 [ $# -eq 1 ] || die "usage: staff-keycloak-project <billing account id>"
@@ -31,8 +38,28 @@ if ! gcloud projects describe "$PROJECT" --format='value(projectId)' >/dev/null 
   gcloud projects create "$PROJECT" --organization="$ORG" --name="Arc Forge staff Keycloak" \
     --labels=env=prod,role=staff-keycloak,owner=platform
 fi
+
+gcloud organizations add-iam-policy-binding "$ORG" --member="user:$OWNER" \
+  --role=roles/orgpolicy.policyAdmin --condition=None --format=none
+for rule in iam.disableServiceAccountKeyCreation compute.skipDefaultNetworkCreation; do
+  gcloud resource-manager org-policies enable-enforce "$rule" --project="$PROJECT" --format=none
+done
+gcloud resource-manager org-policies allow gcp.resourceLocations in:australia-southeast1-locations \
+  --project="$PROJECT" --format=none
+echo "staff-keycloak-project: guard rails set"
+
 gcloud billing projects link "$PROJECT" --billing-account="$billing" --format='value(billingEnabled)'
-gcloud services enable compute.googleapis.com iamcredentials.googleapis.com --project="$PROJECT"
+gcloud services enable compute.googleapis.com iamcredentials.googleapis.com \
+  billingbudgets.googleapis.com --project="$PROJECT"
+
+budget_name="$PROJECT monthly"
+if [ -z "$(gcloud billing budgets list --billing-account="$billing" --billing-project="$PROJECT" \
+  --filter="displayName=\"$budget_name\"" --format='value(name)')" ]; then
+  gcloud billing budgets create --billing-account="$billing" --billing-project="$PROJECT" \
+    --display-name="$budget_name" --budget-amount="$BUDGET" \
+    --threshold-rule=percent=0.5 --threshold-rule=percent=0.9 --threshold-rule=percent=1.0 --format=none
+fi
+echo "staff-keycloak-project: budget $BUDGET a month"
 
 account() { # <name> <display name> <role> ...
   local name="$1" display="$2" email="$1@$PROJECT.iam.gserviceaccount.com" role
