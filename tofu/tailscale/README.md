@@ -107,7 +107,7 @@ plan client must hold read scopes only). Then it writes the file, and the
 script clears the clipboard. `--copied` skips the Enter prompt when
 the secret is on the clipboard already. `--stack prod-arc-node` places the
 `tofu/prod-arc-node` clients the same way (that stack's README).
-Nothing is pasted or printed. On prod-forge-gateway-next the apply client
+Nothing is pasted or printed. On prod-forge-gateway the apply client
 since 27 October 2026 is `ky2airEYGz11CNTRL` (tag `tag:tailscale-apply`; it
 replaced the untagged step 2.1 client `knDFzur7Dw11CNTRL`, deleted that day).
 Tailscale also grants `devices:core:read` with `devices:core`, so the

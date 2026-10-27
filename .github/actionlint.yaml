@@ -1,6 +1,6 @@
 # actionlint settings (platform#250).
 self-hosted-runner:
-  # The gateway runner (prod-forge-gateway-next) that applies stacks.
+  # The gateway runner (prod-forge-gateway) that applies stacks.
   labels:
     - platform-gateway
 paths:
