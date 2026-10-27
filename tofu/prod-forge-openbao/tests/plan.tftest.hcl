@@ -40,6 +40,12 @@ run "host" {
     error_message = "The firewall is attached at create time."
   }
   assert {
+    # The Linode API refuses an image with no authorized_keys, authorized_users
+    # or root_pass (first apply, 27 Oct 2026, Deploy #395).
+    condition     = tolist(linode_instance.openbao.authorized_keys) == tolist(["ssh-ed25519 AAAATESTKEY gateway"])
+    error_message = "Root's only key is the gateway's deploy key, the one cloud-init lets in."
+  }
+  assert {
     condition     = tolist(tailscale_tailnet_key.join.tags) == tolist(["tag:openbao"]) && tailscale_tailnet_key.join.reusable == false && tailscale_tailnet_key.join.expiry == 3600
     error_message = "One single-use, one-hour join key, tag:openbao only."
   }

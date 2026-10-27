@@ -28,11 +28,15 @@ resource "linode_instance" "openbao" {
   # disk.
   swap_size = 0
 
-  # No Linode authorized key: nobody signs in over the internet. Ansible uses
-  # normal SSH with the gateway's deploy key, over the tailnet only (no
-  # Tailscale SSH, security#11). The root password is random and is not
-  # kept in state; the Linode console (Lish) plus a password reset from the
-  # gateway is the break-glass path.
+  # The Linode provider needs authorized_keys or root_pass with an image. So
+  # root gets the gateway's deploy key, the same one cloud-init lets in: no
+  # new door. Nobody signs in over the internet: the firewall drops all
+  # inbound, and Ansible uses normal SSH over the tailnet only (no Tailscale
+  # SSH, security#11). root_pass is not set: Linode makes a random one that
+  # is not kept in state; the Linode console (Lish) plus a password reset
+  # from the gateway is the break-glass path.
+  authorized_keys = [trimspace(var.gateway_ssh_public_key)]
+
   backups_enabled = false # Raft snapshots go to R2 every hour instead.
 
   # The firewall is attached when the Linode is created, so the host is never
@@ -53,8 +57,9 @@ resource "linode_instance" "openbao" {
 
   lifecycle {
     # The join key is spent after first boot. A new key must never replace
-    # the host and its Raft data.
-    ignore_changes = [metadata]
+    # the host and its Raft data. authorized_keys matters only when the host
+    # is built; a change to it would replace the host, so it is ignored.
+    ignore_changes = [metadata, authorized_keys]
   }
 }
 
