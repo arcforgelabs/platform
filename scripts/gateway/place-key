@@ -45,6 +45,9 @@ NAMES = (
     "TF_VAR_login_test_linode_id",
     "TF_VAR_operator_agent_linode_id",
     "TF_VAR_old_gateway_linode_id",
+    # tofu/retire: the old hub backups bucket (not secret).
+    "TF_VAR_hub_bucket_id",
+    "TF_VAR_hub_bucket_name",
 )
 VALUE_RE = re.compile(r"^[A-Za-z0-9._-]{8,200}$")
 # Names whose values have their own form. A Grafana service account token is
