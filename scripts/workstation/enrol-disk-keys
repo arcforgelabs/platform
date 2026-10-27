@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+# Enrol the golden unlock methods on a LUKS2 disk (platform#201).
+#
+#   sudo enrol-disk-keys status DEVICE
+#   sudo enrol-disk-keys enrol  DEVICE [--only tpm2|fido2]
+#   sudo enrol-disk-keys boot   DEVICE      # crypttab + initramfs for the root disk
+#   sudo enrol-disk-keys finish DEVICE      # remove the install passphrase and any recovery code
+#   sudo enrol-disk-keys data-disk DEVICE NAME   # ERASES DEVICE: a new encrypted data disk
+#
+# Run on the device, by Samuel, after the first boot of an autoinstall. Every
+# step needs his hands: the install passphrase, a new PIN, YubiKey touches.
+#
+# The golden unlock (workstations/golden.yaml, disk-unlock):
+#   tpm2      the trusted platform chip, bound to the Secure Boot state
+#             (PCR 7), with a PIN. Daily unlock.
+#   fido2     two YubiKeys (FIDO2, PIN and touch). The second way in, and the
+#             way in after a firmware or Secure Boot change.
+# No recovery key, paper code or stored passphrase (Samuel's rule, 26 Oct
+# 2026): nothing may bypass the YubiKeys. A disk that loses the chip and both
+# YubiKeys is wiped, rebuilt from code and restored from the R2 backup.
+# `finish` removes the typed install passphrase and any recovery code, only
+# when the chip and both YubiKeys exist.
+#
+# The existing passphrase is asked for at each step; systemd-cryptenroll also
+# reads it from $PASSWORD, which the tests use with a throwaway image file.
+set -euo pipefail
+
+die() { printf 'enrol-disk-keys: %s\n' "$*" >&2; exit 1; }
+[ "$(id -u)" -eq 0 ] || die "run as root"
+command -v systemd-cryptenroll >/dev/null || die "systemd-cryptenroll is missing"
+command -v cryptsetup >/dev/null || die "cryptsetup is missing"
+
+cmd="${1:-}"; dev="${2:-}"
+if [ -z "$cmd" ] || [ -z "$dev" ]; then die "usage: enrol-disk-keys status|enrol|boot|finish|data-disk DEVICE"; fi
+[ -e "$dev" ] || die "$dev does not exist"
+
+tokens() { # one token type per line: tpm2, fido2, recovery, ...
+  cryptsetup luksDump --dump-json-metadata "$dev" | python3 -I -c '
+import json, sys
+d = json.load(sys.stdin)
+for t in d["tokens"].values():
+    print(t["type"].removeprefix("systemd-"))'
+}
+count() { tokens | grep -cx "$1" || true; }
+passphrase_slots() {
+  cryptsetup luksDump --dump-json-metadata "$dev" | python3 -I -c '
+import json, sys
+d = json.load(sys.stdin)
+used = {s for t in d["tokens"].values() for s in t.get("keyslots", [])}
+print(len(set(d["keyslots"]) - used))'
+}
+
+status() {
+  cryptsetup isLuks --type luks2 "$dev" || die "$dev is not LUKS2"
+  printf 'device:           %s\n' "$dev"
+  printf 'tpm2 (chip+PIN):  %s\n' "$(count tpm2)"
+  printf 'fido2 (YubiKeys): %s (golden: 2)\n' "$(count fido2)"
+  printf 'recovery codes:   %s (golden: 0)\n' "$(count recovery)"
+  printf 'passphrase slots: %s (golden: 0 after finish)\n' "$(passphrase_slots)"
+}
+
+enrol() {
+  local only="${1:-}"
+  cryptsetup isLuks --type luks2 "$dev" || die "$dev is not LUKS2"
+  if [ -z "$only" ] || [ "$only" = tpm2 ]; then
+    if [ "$(count tpm2)" -eq 0 ]; then
+      [ "$(mokutil --sb-state 2>/dev/null)" = "SecureBoot enabled" ] || die "turn Secure Boot on first: the chip unlock is bound to its state (PCR 7)"
+      # The drill (scripts/workstation/vm-drill, 27 Oct 2026) saw PCR 7 change
+      # between the first and second boot after an install. The autoinstall
+      # records the first boot's id.
+      if [ "$(cat /var/lib/arc-forge/first-boot-id 2>/dev/null)" = "$(cat /proc/sys/kernel/random/boot_id)" ]; then
+        die "reboot once first: the first boot after the install changes PCR 7, so a chip unlock enrolled now fails at the next start-up"
+      fi
+      echo "== Trusted platform chip with a new PIN (asked twice)."
+      systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs=7 --tpm2-with-pin=yes "$dev"
+    fi
+  fi
+  if [ -z "$only" ] || [ "$only" = fido2 ]; then
+    while [ "$(count fido2)" -lt 2 ]; do
+      echo "== YubiKey $(( $(count fido2) + 1 )) of 2. Put in ONE YubiKey, then enter its FIDO2 PIN and touch it."
+      read -r -p "Press Enter when only that YubiKey is in. " _
+      systemd-cryptenroll --fido2-device=auto --fido2-with-client-pin=yes --fido2-with-user-presence=yes "$dev"
+    done
+  fi
+  status
+}
+
+boot() {
+  # The root disk unlocks in the initramfs. Ubuntu 26.04 builds it with dracut.
+  local uuid name
+  uuid="$(cryptsetup luksUUID "$dev")"
+  name="$(awk -v u="UUID=$uuid" '$2 == u {print $1}' /etc/crypttab)"
+  [ -n "$name" ] || die "no /etc/crypttab line for UUID=$uuid"
+  sed -i -E "/^${name}[[:space:]]/ s/^(\S+\s+\S+\s+\S+\s+)(\S+)(.*)$/\1luks,discard,tpm2-device=auto,fido2-device=auto,token-timeout=30\3/" /etc/crypttab
+  cat > /etc/dracut.conf.d/50-arc-forge-unlock.conf <<'EOF'
+# Managed by arcforgelabs/platform scripts/workstation/enrol-disk-keys (platform#201).
+add_dracutmodules+=" systemd-cryptsetup tpm2-tss fido2 "
+EOF
+  dracut --force --regenerate-all
+  echo "Now reboot and unlock with the PIN. Then reboot again and unlock with a YubiKey. Then run: enrol-disk-keys finish $dev"
+}
+
+finish() {
+  [ "$(count tpm2)" -ge 1 ] || die "no chip unlock yet: run enrol first"
+  [ "$(count fido2)" -ge 2 ] || die "fewer than 2 YubiKeys: run enrol first"
+  if [ -z "${PASSWORD:-}" ]; then
+    read -r -p "Did the disk unlock with the PIN AND with a YubiKey after a reboot? Type yes: " ok
+    [ "$ok" = yes ] || die "stopped; test both unlocks first"
+  fi
+  systemd-cryptenroll --wipe-slot=password,recovery "$dev"
+  status
+}
+
+data_disk() {
+  local name="${1:-}"
+  [[ "$name" =~ ^[a-z0-9-]+$ ]] || die "usage: enrol-disk-keys data-disk DEVICE NAME (NAME: a-z 0-9 -)"
+  [ -b "$dev" ] || die "$dev is not a block device"
+  findmnt -rno SOURCE | grep -q "^$dev" && die "$dev is mounted"
+  echo "This ERASES every byte on $dev:"
+  lsblk -o NAME,SIZE,MODEL,FSTYPE,MOUNTPOINTS "$dev"
+  read -r -p "Type the device path again to erase it: " again
+  [ "$again" = "$dev" ] || die "stopped; nothing changed"
+  # A random key file on the encrypted root unlocks it at boot, after the root
+  # disk. The two YubiKeys are the way in from any other machine. No recovery
+  # code: a lost data disk's content is gone (it is not in the backup).
+  install -d -m 0700 /etc/cryptsetup-keys.d
+  local key="/etc/cryptsetup-keys.d/$name.key"
+  [ -e "$key" ] && die "$key exists"
+  ( umask 077; head -c 64 /dev/urandom > "$key" )
+  cryptsetup luksFormat --type luks2 --batch-mode --key-file "$key" "$dev"
+  local n
+  for n in 1 2; do
+    echo "== YubiKey $n of 2. Put in ONE YubiKey, then enter its FIDO2 PIN and touch it."
+    read -r -p "Press Enter when only that YubiKey is in. " _
+    systemd-cryptenroll --unlock-key-file="$key" --fido2-device=auto --fido2-with-client-pin=yes --fido2-with-user-presence=yes "$dev"
+  done
+  echo "$name UUID=$(cryptsetup luksUUID "$dev") $key luks,discard,nofail" >> /etc/crypttab
+  echo "Added to /etc/crypttab as $name. Make a file system on /dev/mapper/$name after: cryptsetup open --key-file $key $dev $name"
+}
+
+case "$cmd" in
+  status) status ;;
+  enrol)
+    if [ "${3:-}" = --only ]; then
+      case "${4:-}" in tpm2|fido2) enrol "$4" ;; *) die "--only takes tpm2 or fido2 (no recovery codes)" ;; esac
+    else
+      enrol
+    fi ;;
+  boot) boot ;;
+  finish) finish ;;
+  data-disk) data_disk "${3:-}" ;;
+  *) die "unknown command $cmd" ;;
+esac
