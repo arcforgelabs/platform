@@ -10,6 +10,9 @@
 #
 # The command runs in this repo. The window shows its output and its exit
 # code, and waits for Enter. The command must never print a secret.
+#
+# One with-parent run per window: on 27 Oct a second YubiKey decrypt in the
+# same window failed twice, with the same key (platform#244).
 set -euo pipefail
 
 die() { printf 'yubikey-pin-window: %s\n' "$*" >&2; exit 1; }
@@ -26,7 +29,10 @@ export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$run/bus}
 export DISPLAY="${DISPLAY:-:1}"
 if [ -z "${XAUTHORITY:-}" ] && [ -r "$run/gdm/Xauthority" ]; then export XAUTHORITY="$run/gdm/Xauthority"; fi
 
+# The window's shell starts with the desktop's PATH, which lacks
+# ~/.local/bin (where sops is on workstation-01). Pass the caller's PATH.
+path="$HOME/.local/bin:$PATH"
 quoted="$(printf ' %q' "$@")"
-inner="cd $(printf '%q' "$REPO") &&$quoted; rc=\$?; echo; echo \"exit code \$rc\"; read -r -p 'Press Enter to close. ' _"
+inner="export PATH=$(printf '%q' "$path") && cd $(printf '%q' "$REPO") &&$quoted; rc=\$?; echo; echo \"exit code \$rc\"; read -r -p 'Press Enter to close. ' _"
 setsid gnome-terminal --title="$title" -- bash -c "$inner" </dev/null >/dev/null 2>&1 &
 echo "yubikey-pin-window: opened \"$title\""
