@@ -198,7 +198,7 @@
     var wrap = document.getElementById('fig-hero'); if (!wrap) return;
     wrap.innerHTML = '<div class="vl-money-bar"><span class="ex-tm">Costs</span><div class="ex-seg" role="group" aria-label="Costs on the map">' +
       [['off', 'Hidden'], ['month', 'A$ a month'], ['year', 'A$ a year']].map(function (o) { return '<button type="button" data-mode="' + o[0] + '" aria-pressed="' + (o[0] === heroMode) + '">' + o[1] + '</button>'; }).join('') +
-      '</div><button type="button" class="ex-cellbtn" data-ex="hero.toggle">What the toggle shows</button></div><div id="fig-hero-svg"></div>';
+      '</div><button type="button" class="ex-cellbtn" data-ex="hero.toggle">What the toggle shows</button></div><div id="fig-hero-svg" data-canvas></div>';
     var fig = document.getElementById('fig-hero-svg');
     heroDraw(fig);
     wrap.querySelectorAll('.ex-seg button').forEach(function (bt) {
