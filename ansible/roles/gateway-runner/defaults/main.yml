@@ -212,3 +212,7 @@ platform_mint_scripts:
   # (platform#185, wazuh-manager README rows 7 and 9).
   - src: ansible/roles/gateway-runner/files/platform-wazuh
     dest: platform-wazuh
+  # Runs playbooks/workstation.yml on one joined workstation from a commit on
+  # main, over the root-only workstation deploy key (platform#173).
+  - src: ansible/roles/gateway-runner/files/platform-workstation
+    dest: platform-workstation
