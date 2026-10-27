@@ -3,8 +3,8 @@
 
     python3 -I scripts/policy/test-box-policy.py
 
-Each test writes a small fake repo with one safe Linode box and one safe
-Vultr box, breaks one thing, and checks that box-policy.py names the right
+Each test writes a small fake repo with one safe Linode box, one safe
+Vultr box and one safe Google Cloud box, breaks one thing, and checks that box-policy.py names the right
 rule. The last test runs the gate on this repo, which must pass.
 """
 import datetime
@@ -81,6 +81,44 @@ resource "vultr_instance" "box" {
 }
 """
 
+GOOGLE = """
+variable "image" {
+  type    = string
+  default = "ubuntu-os-cloud/ubuntu-2604-lts-amd64"
+}
+
+# No firewall rule: Google's implied rules deny all ingress.
+resource "google_compute_network" "box" {
+  name                    = "box"
+  auto_create_subnetworks = false
+}
+
+resource "google_compute_subnetwork" "box" {
+  name          = "box"
+  network       = google_compute_network.box.id
+  ip_cidr_range = "10.80.0.0/28"
+}
+
+resource "google_compute_instance" "box" {
+  name = "box"
+
+  boot_disk {
+    initialize_params {
+      image = var.image
+    }
+  }
+
+  network_interface {
+    subnetwork = google_compute_subnetwork.box.id
+    access_config {}
+  }
+
+  metadata = {
+    user-data = templatefile("${path.module}/cloud-init.yaml.tftpl", {})
+  }
+}
+"""
+
 SOPS = """passphrase: ENC[AES256_GCM,data:abc=,iv:def=,tag:ghi=,type:str]
 sops:
     age: []
@@ -88,11 +126,11 @@ sops:
 
 
 class BoxGate(unittest.TestCase):
-    def repo(self, linode=LINODE, vultr=VULTR, cloud_init=CLOUD_INIT, files=None):
+    def repo(self, linode=LINODE, vultr=VULTR, google=GOOGLE, cloud_init=CLOUD_INIT, files=None):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
-        for stack, code in (("tofu/linode-box", linode), ("tofu/vultr-box", vultr)):
+        for stack, code in (("tofu/linode-box", linode), ("tofu/vultr-box", vultr), ("tofu/google-box", google)):
             (root / stack).mkdir(parents=True)
             (root / stack / "main.tf").write_text(code)
             (root / stack / "cloud-init.yaml.tftpl").write_text(cloud_init)
@@ -155,6 +193,35 @@ resource "vultr_firewall_rule" "ssh" {
         self.assertStops("BOX-FW-5", vultr=VULTR + rule)
 
     # Ubuntu version
+    def test_google_box_on_the_default_network(self):
+        self.assertStops("BOX-FW-6", google=GOOGLE.replace("subnetwork = google_compute_subnetwork.box.id", 'network = "default"'))
+
+    def test_google_box_on_a_subnetwork_from_elsewhere(self):
+        self.assertStops("BOX-FW-6", google=GOOGLE.replace("google_compute_subnetwork.box.id", "var.shared_subnetwork"))
+
+    def test_google_firewall_allows_ingress(self):
+        rule = """
+resource "google_compute_firewall" "ssh" {
+  network       = google_compute_network.box.id
+  source_ranges = ["0.0.0.0/0"]
+  allow {
+    protocol = "tcp"
+    ports    = ["22"]
+  }
+}
+"""
+        self.assertStops("BOX-FW-7", google=GOOGLE + rule)
+
+    def test_google_egress_rule_passes(self):
+        rule = 'resource "google_compute_firewall" "out" {\n  direction = "EGRESS"\n  allow {\n    protocol = "tcp"\n  }\n}\n'
+        self.assertEqual(self.rules(self.repo(google=GOOGLE + rule)), (set(), []))
+
+    def test_old_ubuntu_on_google(self):
+        self.assertStops("BOX-OS-1", google=GOOGLE.replace("ubuntu-2604-lts", "ubuntu-2404-lts"))
+
+    def test_google_box_without_template(self):
+        self.assertStops("BOX-SSH-1", google=GOOGLE.replace('templatefile("${path.module}/cloud-init.yaml.tftpl", {})', '"#cloud-config"'))
+
     def test_old_ubuntu_on_linode(self):
         self.assertStops("BOX-OS-1", linode=LINODE.replace("ubuntu26.04", "ubuntu22.04"))
 

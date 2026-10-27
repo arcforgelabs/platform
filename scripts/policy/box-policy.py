@@ -16,6 +16,9 @@ Rules (docs/box-exceptions.md lists the dated exceptions):
   BOX-FW-3   A Linode Cloud Firewall with an inbound rule.
   BOX-FW-4   A Vultr server with no firewall group from the same stack.
   BOX-FW-5   A Vultr firewall rule (one opens a port to the internet).
+  BOX-FW-6   A Google Cloud server not on a subnetwork from the same stack
+             (the project's "default" network allows SSH from the internet).
+  BOX-FW-7   A Google Cloud firewall rule that allows ingress.
   BOX-OS-1   A server that is not on the latest Ubuntu LTS (26.04).
   BOX-SSH-1  A first-boot template that does not turn off SSH passwords, or
              that lets root sign in with a password.
@@ -34,8 +37,8 @@ from pathlib import Path
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[2]
 
-# Every resource type that makes a server. Only the first two have rules; any
-# other fails BOX-NEW-1 until this gate learns it.
+# Every resource type that makes a server. Only RULED have rules; any other
+# fails BOX-NEW-1 until this gate learns it.
 BOX_TYPES = {
     "linode_instance",
     "vultr_instance",
@@ -47,7 +50,10 @@ BOX_TYPES = {
     "google_compute_instance",
     "hcloud_server",
 }
+RULED = {"linode_instance", "vultr_instance", "google_compute_instance"}
 LINODE_UBUNTU = "linode/ubuntu26.04"
+# Canonical's Ubuntu 26.04 LTS image families on Compute Engine.
+GOOGLE_UBUNTU = {"ubuntu-os-cloud/ubuntu-2604-lts-amd64", "ubuntu-os-cloud/ubuntu-2604-lts-arm64"}
 # Vultr /v2/os ids, read 26 Oct 2026 (tofu/staff-keycloak-host/variables.tf).
 VULTR_UBUNTU = {2760: "Ubuntu 26.04 LTS", 2284: "Ubuntu 24.04 LTS"}
 VULTR_LATEST = 2760
@@ -199,7 +205,7 @@ def check_template(where: str, tpl: Path, problems: list) -> None:
 def check_stack(root: Path, stack: Stack, problems: list) -> None:
     where = str(stack.path.relative_to(root))
     for (kind, name) in stack.resources:
-        if kind in BOX_TYPES and kind not in ("linode_instance", "vultr_instance"):
+        if kind in BOX_TYPES and kind not in RULED:
             problems.append(("BOX-NEW-1", where, f"{kind}.{name}: this gate has no rules for {kind} yet"))
 
     firewalls = stack.of_type("linode_firewall")
@@ -248,6 +254,27 @@ def check_stack(root: Path, stack: Stack, problems: list) -> None:
             check_template(where, tpl, problems)
     for name in stack.of_type("vultr_firewall_rule"):
         problems.append(("BOX-FW-5", where, f"vultr_firewall_rule.{name} opens a port"))
+
+    subnets = stack.of_type("google_compute_subnetwork")
+    for name, body in stack.of_type("google_compute_instance").items():
+        refs = re.findall(r"(?m)^\s*(subnetwork|network)\s*=\s*(.+?)\s*$", body)
+        own = [r for k, r in refs if k == "subnetwork" and re.fullmatch(r"google_compute_subnetwork\.([A-Za-z0-9_-]+)\.(id|self_link|name)", r)
+               and r.split(".")[1] in subnets]
+        if not refs or len(own) != len(refs):
+            problems.append(("BOX-FW-6", where, f"google_compute_instance.{name} is not only on a google_compute_subnetwork from this stack"))
+        m = re.search(r"(?m)^\s*image\s*=\s*(.+?)\s*$", body)
+        image = stack.value(m.group(1)) if m else None
+        if image not in GOOGLE_UBUNTU:
+            problems.append(("BOX-OS-1", where, f"google_compute_instance.{name} image is {image}, not Ubuntu 26.04 LTS"))
+        tpl = template_of(stack, body)
+        if tpl is None or not tpl.exists():
+            problems.append(("BOX-SSH-1", where, f"google_compute_instance.{name} has no first-boot template to check"))
+        else:
+            check_template(where, tpl, problems)
+    for name, body in stack.of_type("google_compute_firewall").items():
+        direction = stack.value(attr(body, "direction")) or "INGRESS"
+        if direction != "EGRESS" and re.search(r"(?m)^\s*allow\s*\{", body):
+            problems.append(("BOX-FW-7", where, f"google_compute_firewall.{name} allows ingress"))
 
 
 def check_secrets(root: Path, problems: list) -> None:

@@ -14,7 +14,7 @@ packages:
 users:
   - name: root
     ssh_authorized_keys:
-      # Dies at the end of the build window. Then only the Vultr console gets in.
+      # Dies at the end of the build window. Then only identity@ in the Google Cloud console gets in.
       - expiry-time="${gateway_ssh_expiry}Z" ${gateway_ssh_public_key}
 write_files:
   - path: /etc/ssh/sshd_config.d/10-staff-keycloak.conf
@@ -32,7 +32,7 @@ write_files:
     content: |
       #!/usr/sbin/nft -f
       # Inbound: loopback, replies, and on tailscale0 only SSH and Keycloak.
-      # The Vultr firewall group already drops all internet traffic; this is
+      # The network has no ingress rule, so Google drops all internet traffic; this is
       # the second wall, and it also covers the management port 9000.
       flush ruleset
       table inet staff_keycloak_guard {
@@ -87,7 +87,7 @@ write_files:
     permissions: "0700"
     content: |
       #!/bin/bash
-      # Nightly database dump, kept 14 days. The Vultr daily backup copies
+      # Nightly database dump, kept 14 days. The daily disk snapshot copies
       # the disk, dump included, off the host.
       set -euo pipefail
       dir=/var/backups/staff-keycloak
@@ -108,7 +108,7 @@ write_files:
     permissions: "0644"
     content: |
       [Unit]
-      Description=Dump the Keycloak database before the Vultr backup
+      Description=Dump the Keycloak database before the daily snapshot
       [Timer]
       OnCalendar=*-*-* 16:30:00 UTC
       Persistent=true
@@ -163,9 +163,8 @@ write_files:
       # Stops at the first error. If the apt key is not Tailscale's, nothing
       # is installed and the host never joins the tailnet.
       set -euo pipefail
-      # Vultr shows the first root password in its control panel and its
-      # web console accepts it. Lock it: the only way in is the gateway's
-      # SSH key over the tailnet.
+      # No password ever opens root. The only way in is the gateway's SSH
+      # key over the tailnet, during the build window.
       passwd -l root
       systemctl enable --now nftables
       nft -f /etc/nftables.conf

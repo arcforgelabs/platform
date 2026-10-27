@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Set up the Google Cloud project for the staff Keycloak box, once
+# (tofu/staff-keycloak-host, platform#182). Run on workstation-01, signed in
+# as identity@ with a YubiKey in its own gcloud folder:
+#
+#   export CLOUDSDK_CONFIG="$HOME/.config/gcloud-identity"
+#   gcloud auth login identity@arcforge.au
+#   scripts/gcp/staff-keycloak-project <billing account id>
+#
+# It makes, if missing: the project (identity@ is its owner, as creator), the
+# billing link, the Compute and IAM Credentials APIs, and two service
+# accounts with no key. Only identity@ may get a one-hour token for them
+# (scripts/gcp/place-token):
+#   staff-keycloak-tofu  builds: Compute Instance, Network and Storage Admin
+#   staff-keycloak-plan  plans:  Compute Viewer
+# It changes nothing else and prints no secret. Safe to run again.
+set -euo pipefail
+
+PROJECT="${PROJECT:-arcforge-staff-keycloak}"
+ORG="${ORG:-162490701549}" # arcforge.au
+OWNER="identity@arcforge.au"
+die() { printf 'staff-keycloak-project: %s\n' "$*" >&2; exit 1; }
+
+[ $# -eq 1 ] || die "usage: staff-keycloak-project <billing account id>"
+billing="$1"
+[[ "$billing" =~ ^[0-9A-F]{6}-[0-9A-F]{6}-[0-9A-F]{6}$ ]] || die "a billing account id looks like 012345-6789AB-CDEF01"
+[ -n "${CLOUDSDK_CONFIG:-}" ] || die "set CLOUDSDK_CONFIG to identity@'s own gcloud folder"
+[ "$(gcloud config get-value account 2>/dev/null)" = "$OWNER" ] || die "gcloud is not signed in as $OWNER"
+
+if ! gcloud projects describe "$PROJECT" --format='value(projectId)' >/dev/null 2>&1; then
+  gcloud projects create "$PROJECT" --organization="$ORG" --name="Arc Forge staff Keycloak" \
+    --labels=env=prod,role=staff-keycloak,owner=platform
+fi
+gcloud billing projects link "$PROJECT" --billing-account="$billing" --format='value(billingEnabled)'
+gcloud services enable compute.googleapis.com iamcredentials.googleapis.com --project="$PROJECT"
+
+account() { # <name> <display name> <role> ...
+  local name="$1" display="$2" email="$1@$PROJECT.iam.gserviceaccount.com" role
+  shift 2
+  gcloud iam service-accounts describe "$email" --project="$PROJECT" >/dev/null 2>&1 ||
+    gcloud iam service-accounts create "$name" --project="$PROJECT" --display-name="$display"
+  for role in "$@"; do
+    gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$email" \
+      --role="$role" --condition=None --format=none
+  done
+  gcloud iam service-accounts add-iam-policy-binding "$email" --project="$PROJECT" \
+    --member="user:$OWNER" --role=roles/iam.serviceAccountTokenCreator --format=none
+  echo "staff-keycloak-project: $email: $*"
+}
+account staff-keycloak-tofu "OpenTofu apply, tofu/staff-keycloak-host" \
+  roles/compute.instanceAdmin.v1 roles/compute.networkAdmin roles/compute.storageAdmin
+account staff-keycloak-plan "OpenTofu plan, tofu/staff-keycloak-host" roles/compute.viewer
+echo "staff-keycloak-project: $PROJECT is ready"

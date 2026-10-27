@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Put a one-hour Google access token for tofu/staff-keycloak-host into the
+# gateway's env file. Run on workstation-01, signed in as identity@ (see
+# scripts/gcp/staff-keycloak-project):
+#
+#   scripts/gcp/place-token plan     staff-keycloak-plan (Compute Viewer)
+#   scripts/gcp/place-token apply    staff-keycloak-tofu (builds)
+#
+# gcloud makes the token by impersonation, so no service-account key exists.
+# The token goes to SSH on stdin only, never into argv, a file or the output,
+# and dies after one hour. `sudo -n place-key` on the gateway checks its form
+# and writes it as TF_VAR_google_access_token.
+set -euo pipefail
+umask 077
+
+PROJECT="${PROJECT:-arcforge-staff-keycloak}"
+GATEWAY_HOST="${GATEWAY_HOST:-prod-forge-gateway}"
+die() { printf 'place-token: %s\n' "$*" >&2; exit 1; }
+
+case "${1:-}" in
+  plan) account=staff-keycloak-plan ;;
+  apply) account=staff-keycloak-tofu ;;
+  *) die "usage: place-token <plan|apply>" ;;
+esac
+[ -n "${CLOUDSDK_CONFIG:-}" ] || die "set CLOUDSDK_CONFIG to identity@'s own gcloud folder"
+
+gcloud auth print-access-token --verbosity=error \
+  --impersonate-service-account="$account@$PROJECT.iam.gserviceaccount.com" |
+  ssh -o BatchMode=yes "$GATEWAY_HOST" \
+    "sudo -n /usr/local/sbin/place-key $1/staff-keycloak-host.env TF_VAR_google_access_token --replace" ||
+  die "no token placed"
+echo "place-token: a one-hour $account token is in $GATEWAY_HOST:$1/staff-keycloak-host.env"

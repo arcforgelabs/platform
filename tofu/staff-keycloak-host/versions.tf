@@ -2,9 +2,9 @@ terraform {
   required_version = "1.13.1"
 
   required_providers {
-    vultr = {
-      source  = "vultr/vultr"
-      version = "2.33.2"
+    google = {
+      source  = "hashicorp/google"
+      version = "8.7.0"
     }
     tailscale = {
       source  = "tailscale/tailscale"
@@ -52,10 +52,16 @@ terraform {
   }
 }
 
-# VULTR_API_KEY comes from platform-tofu (apply/staff-keycloak-host.env). The
-# key belongs to a Vultr sub-user that may manage servers and firewalls only,
-# with its API access limited to the gateway's addresses.
-provider "vultr" {}
+# TF_VAR_google_access_token comes from platform-tofu: a one-hour token for
+# this project's builder (apply) or viewer (plan) service account, minted on
+# workstation-01 by identity@ (scripts/gcp/place-token). The gateway holds no
+# standing Google key.
+provider "google" {
+  access_token = var.google_access_token
+  project      = var.project
+  region       = var.region
+  zone         = var.zone
+}
 
 # TAILSCALE_OAUTH_CLIENT_ID and TAILSCALE_OAUTH_CLIENT_SECRET come from
 # platform-tofu: an OAuth client with scope auth_keys for tag:staff-keycloak.

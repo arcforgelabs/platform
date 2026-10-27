@@ -1,7 +1,7 @@
 # vultr-identities
 
 Machine identities on the **main** Vultr account (organisation "Arc Forge
-Labs"), platform#199. The staff identity box has its own Vultr account and is
+Labs"), platform#199. The staff identity box is in its own Google Cloud project,
 not here (`tofu/staff-keycloak-host`).
 
 Each identity is a Vultr **service user**: API only, no console sign-in, only
