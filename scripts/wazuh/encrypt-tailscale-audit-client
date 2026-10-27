@@ -53,7 +53,7 @@ secret="$(clip_read)"
 client_id="${BASH_REMATCH[1]}"
 
 granted="$(printf 'client_id=%s&client_secret=%s' "$client_id" "$secret" |
-  curl -fsS --proto '=https' --max-redir 0 --max-time 30 --data @- "$TAILSCALE_TOKEN_URL" |
+  curl -q -fsS --proto '=https' --max-redir 0 --max-time 30 --data @- "$TAILSCALE_TOKEN_URL" |
   python3 -I -c 'import json, sys; print(" ".join(sorted(json.load(sys.stdin).get("scope", "").split())))')" ||
   { secret=""; die "Tailscale refused the client"; }
 echo "client $client_id has scopes: $granted" >&2
@@ -66,11 +66,20 @@ if ! printf 'tailscale_enabled: true\ntailscale_client_id: %s\ntailscale_client_
   secret=""; die "sops could not encrypt the file"
 fi
 secret=""
-# The bootstrap rule: the gateway keys and the three YubiKeys. No plain value.
-# Three encrypted values; SOPS's own mac line is the fourth ENC[ line.
-[ "$(grep -v '^[[:space:]]*mac:' "$tmp" | grep -c 'ENC\[')" -eq 3 ] && ! grep -q 'tskey-' "$tmp" ||
-  die "the encrypted file is not as expected; nothing written"
-grep -qE '^[[:space:]]+(- )?recipient: age1yubikey1' "$tmp" || die "the file has no YubiKey recipient; check .sops.yaml"
+# The bootstrap rule: a gateway key and the three YubiKeys. No plain value.
+for field in tailscale_enabled tailscale_client_id tailscale_client_secret; do
+  grep -qE "^$field: ENC\\[AES256_GCM," "$tmp" || die "$field is not encrypted; nothing written"
+done
+! grep -q 'tskey-' "$tmp" || die "the encrypted file holds a plain value; nothing written"
+# SOPS writes each age entry as "- enc: |" then "recipient: age1...".
+got="$(grep -E '^[[:space:]]+(- )?recipient:' "$tmp" | awk '{print $NF}' | sort -u)"
+yubikeys="$(grep -hE '^age1yubikey1[0-9a-z]+$' "$REPO"/secrets/age-recipients/yubikey-*.txt | sort -u)"
+[ "$(grep -c . <<<"$yubikeys")" -eq 3 ] && [ -z "$(comm -13 <(echo "$got") <(echo "$yubikeys"))" ] ||
+  die "the file is not encrypted to all three YubiKeys; check .sops.yaml"
+grep -qv '^age1yubikey1' <<<"$got" || die "the file has no gateway recipient, so the gateway cannot apply it; check .sops.yaml"
+while read -r r; do
+  grep -qF "$r" "$REPO/.sops.yaml" || die "recipient $r is not in .sops.yaml; nothing written"
+done <<<"$got"
 mv "$tmp" "$REPO/$FILE"
 trap - EXIT
 clip_clear

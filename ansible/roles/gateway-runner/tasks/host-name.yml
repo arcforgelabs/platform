@@ -1,0 +1,31 @@
+---
+# One name for the host, its tailnet device and platform-role-self's target:
+# platform_host_name, or the inventory name. The gateway was built as
+# prod-forge-gateway-next beside the old one and takes the plain name after
+# the old one is gone (swap step 8, platform#150).
+- name: Keep the host name over reboots (first-boot user data names the old one)
+  ansible.builtin.copy:
+    dest: /etc/cloud/cloud.cfg.d/99-platform-hostname.cfg
+    content: |
+      # gateway-runner role: the role sets the host name, not cloud-init.
+      preserve_hostname: true
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Set the host name
+  ansible.builtin.hostname:
+    name: "{{ platform_host_name | default(inventory_hostname) }}"
+    use: systemd
+
+- name: Read the tailnet device name
+  ansible.builtin.command:
+    cmd: tailscale status --self --json
+  register: platform_tailscale_self
+  changed_when: false
+
+- name: Set the tailnet device name
+  ansible.builtin.command:
+    cmd: tailscale set --hostname={{ platform_host_name | default(inventory_hostname) | quote }}
+  when: (platform_tailscale_self.stdout | from_json).Self.HostName != (platform_host_name | default(inventory_hostname))
+  changed_when: true

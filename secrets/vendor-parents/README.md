@@ -11,7 +11,7 @@ into OpenBao, behind a control group.
 
 | File | Key | Made by | Used by |
 |---|---|---|---|
-| `linode.sops.yaml` (not made yet) | `linode_parent_token` | Samuel in the Linode console: Account read/write, Linodes read/write, Firewalls read/write, Events read only, 6 months. Stored with `scripts/linode/with-parent store` | `scripts/linode/with-parent run …` to `linode-mint-token` on the gateway |
+| `linode.sops.yaml` (made 27 Oct 2026, expires about 27 Apr 2027) | `linode_parent_token` | Samuel in the Linode console: Account read/write, Linodes read/write, Firewalls read/write, Events read only, 6 months. Stored with `scripts/linode/with-parent store` | `scripts/linode/with-parent run …` to `linode-mint-token` on the gateway |
 
 Child keys are never stored here. Each one goes straight into its env file on
 the gateway. To change a child, revoke it and mint it again.

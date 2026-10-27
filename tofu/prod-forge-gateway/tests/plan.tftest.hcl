@@ -20,7 +20,7 @@ run "new_host" {
   command = plan
 
   assert {
-    condition     = linode_instance.gateway.label == "prod-forge-gateway-next" && linode_instance.gateway.region == "ap-southeast"
+    condition     = linode_instance.gateway.label == "prod-forge-gateway" && linode_instance.gateway.region == "ap-southeast"
     error_message = "Built beside the old host, in Sydney."
   }
   assert {

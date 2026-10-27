@@ -88,6 +88,45 @@ th .vl-hb { font: 500 11px var(--font-mono); letter-spacing: .08em; text-transfo
 .vl-ctl select, .vl-ctl input { font: 500 13px var(--font-body); color: var(--text-strong); background: var(--card); border: 1px solid var(--border-strong); border-radius: var(--radius-md); padding: 6px 10px; min-height: 32px; }
 .vl-ctl input { width: 180px; }
 .vl-count { font: 500 12px var(--font-mono); color: var(--muted); margin-left: auto; }
+.vl-ctl-top { gap: 10px 14px; }
+.vl-ctl select { max-width: 100%; }
+.vl-flt { display: inline-flex; flex-direction: column; gap: 3px; }
+.vl-flt select { font: 400 12px var(--font-body); }
+.vl-list-ctl { display: inline-flex; gap: 6px; }
+.vl-list-ctl[hidden] { display: none; }
+#vl-body { min-width: 0; max-width: 100%; }
+.vl-board { display: flex; gap: 12px; padding: 14px 16px 16px; overflow-x: auto; align-items: flex-start; }
+.vl-col { flex: 0 0 236px; display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-accent); }
+.vl-col h4 { margin: 0 0 4px; font: 500 11px var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+.vl-col h4 span { color: var(--text-strong); }
+.vl-bcard, .vl-lrow { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); }
+.vl-bcard:hover, .vl-lrow:hover { border-color: var(--text-strong); }
+.vl-bcard:focus-visible, .vl-lrow:focus-visible, .vl-grp summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.vl-bcard[aria-expanded="true"], .vl-lrow[aria-expanded="true"] { border-color: var(--accent); }
+.vl-bcard.vl-st-planned, .vl-bcard.vl-st-testing, .vl-lrow.vl-st-planned, .vl-lrow.vl-st-testing { border-style: dashed; }
+.vl-bcard.vl-st-retired, .vl-lrow.vl-st-retired { opacity: .6; }
+.vl-bcard .vl-plate, .vl-lrow .vl-plate { width: 34px; height: 34px; flex: none; }
+.vl-bcard .vl-plate img, .vl-lrow .vl-plate img { max-width: 26px; max-height: 26px; }
+.vl-bcard-t, .vl-lrow-t { display: grid; gap: 1px; min-width: 0; flex: 1; }
+.vl-bcard-t b, .vl-lrow-t b { font: 600 13px var(--font-body); color: var(--text-strong); }
+.vl-bcard-t small, .vl-lrow-t small { font: 400 11px var(--font-body); color: var(--muted); }
+.vl-lrow-c { font: 400 11px var(--font-mono); color: var(--muted); max-width: 32%; text-align: right; overflow-wrap: anywhere; }
+.vl-list { padding: 8px 16px 16px; display: grid; gap: 6px; }
+.vl-grp { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-accent); }
+.vl-grp summary { cursor: pointer; list-style: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 14px; font: 600 13px var(--font-body); color: var(--text-strong); }
+.vl-grp summary::-webkit-details-marker { display: none; }
+.vl-grp summary::before { content: "\25B8"; color: var(--muted); font-size: 12px; width: 10px; }
+.vl-grp[open] summary::before { content: "\25BE"; }
+.vl-grp-n { font: 500 11px var(--font-mono); color: var(--muted); padding: 2px 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-full); }
+.vl-grp-logos { display: inline-flex; gap: 4px; margin-left: auto; align-items: center; }
+.vl-plate-xs { width: 22px; height: 22px; border-radius: 5px; }
+.vl-plate-xs img { max-width: 16px; max-height: 16px; }
+.vl-more { font: 500 10px var(--font-mono); color: var(--muted); }
+.vl-lrows { display: flex; flex-direction: column; gap: 4px; padding: 0 10px 10px; }
+.vl-tr-grp th { text-align: left; font: 500 11px var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); background: var(--bg-accent); padding: 8px 12px; }
+.vl-tr-grp th span { color: var(--text-strong); margin-left: 6px; }
+@media (max-width: 640px) { .vl-col { flex-basis: 200px; } .vl-lrow-c { display: none; } .vl-grp-logos { display: none; } }
+
 .vl-tbl { min-width: 1000px; }
 .vl-tbl th:first-child { width: 190px; }
 .vl-tbl th, .vl-tbl td { white-space: normal; height: auto; min-height: 44px; line-height: 1.35; overflow-wrap: anywhere; }
@@ -245,7 +284,7 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
 </section>
 
 <section class="ex-section" id="table">
-  <div class="ex-head"><span class="ex-n">08</span><h2>Every vendor in one table</h2><p id="vl-tblp">The table lists every vendor on this page; filter by status or category, or sort any column.</p></div>
+  <div class="ex-head"><span class="ex-n">08</span><h2>Every vendor, three ways</h2><p id="vl-tblp">The board, the list and the table show the same vendors; group them by any column, filter them, sort them, and open one group at a time in the list.</p></div>
   <div class="ex-figure" id="fig-table"></div>
 </section>
 
@@ -299,6 +338,7 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
 <script src="../../kit/themes.js"></script>
 <script src="../../kit/charts.js"></script>
 <script src="../../kit/draw.js"></script>
+<script src="../../kit/canvas.js"></script>
 <script>
 (function () {
   var V = window.VL_V, L = window.VL_LOGOS, LS = window.VL_LOGO_SRC, S = window.VL_S, EX = window.EX = {};
@@ -422,7 +462,7 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
   /* ---------- 00 counts ---------- */
   var nActive = active.length;
   document.getElementById('vl-lede').textContent = 'Arc Forge depends on ' + nActive + ' active vendors and tools, and each logo below opens what it does, what it holds and how to leave it.';
-  document.getElementById('vl-tblp').textContent = 'The table lists all ' + V.length + ' vendors on this page, including retired ones; filter by status or category, or sort any column.';
+  document.getElementById('vl-tblp').textContent = 'The board, the list and the table show the same ' + V.length + ' vendors, retired ones included; group them by any column, filter them, sort them, and open one group at a time in the list.';
   function countParts(list, label) {
     return { label: label, parts: ['live', 'testing', 'planned', 'retired'].map(function (s, i) {
       var sub = list.filter(function (v) { return v.st === s; }), n = sub.length;
@@ -761,31 +801,109 @@ svg .ex-hot[aria-expanded="true"] { stroke: var(--accent); stroke-width: 3; fill
         return { t: r + ' · ' + col, l: 'Blast radius and way out', d: n + ' live or testing vendors on ring ' + (ri + 1) + ' have this way out.', x: ['They are: ' + (list.map(short).join(', ') || 'none') + '.', RD[ri + 1], EXITS[ei][2], ei === 2 && ri === 0 && n ? 'A ring one vendor with no exit path is the sharpest risk on this page.' : 'Lower rings with a written way out are the safest cells.', 'Rings are dashed on the map because no failure test has been run.'].concat(listFacts(list).slice(0, 1)) }; } });
   })();
 
-  /* ---------- 06 sortable, filterable table ---------- */
+  /* ---------- 08 every vendor: board, list and table views with filters, sort and group-by ---------- */
   (function () {
-    var el = document.getElementById('fig-table'), f = { st: 'all', cat: 'all', q: '' }, sort = { k: 'cat', dir: 1 };
+    var el = document.getElementById('fig-table');
+    var STO = ['live', 'testing', 'planned', 'retired'];
+    var EXL = { self: 'Run it ourselves', swap: 'Swap the vendor', away: 'Move away', none: 'No way out written' };
+    var GROUPS = [['none', 'No grouping'], ['cat', 'Category'], ['st', 'Status'], ['co', 'Company'], ['j', 'Company country'], ['oss', 'Open source'], ['data', 'Data held'], ['at', 'Where it runs'], ['ring', 'Dependency ring'], ['ex', 'Way out'], ['src', 'Source']];
+    var FILTERS = [['cat', 'Category'], ['co', 'Company'], ['j', 'Country'], ['oss', 'Open source'], ['data', 'Data held'], ['ring', 'Ring']];
     var COLS = [['n', 'Vendor'], ['cat', 'Category'], ['st', 'Status'], ['j', 'Company country'], ['oss', 'Open source'], ['data', 'Data held'], ['cost', 'Cost a month'], ['src', 'Source']];
-    function val(v, k) { var holds = v.holds || {}; if (k === 'cat') return CATS.indexOf(v.cat) + ' ' + window.VL_field(v.n); if (k === 'st') return ['live', 'testing', 'planned', 'retired'].indexOf(v.st); if (k === 'data') return (holds.c || 0) * 4 + (holds.s || 0) * 2 + (holds.l || 0); if (k === 'src') return S[v.src] ? S[v.src][0] : 'Not recorded'; return window.VL_field(v[k]).toLowerCase(); }
+    var state = { view: 'board', grp: 'cat', f: { st: 'all', q: '' }, sort: { k: 'n', dir: 1 }, open: {} };
     function dshort(v) { var holds = v.holds || {}, a = []; if (holds.c) a.push('customer'); if (holds.s) a.push('secrets'); if (holds.l) a.push('logs'); return a.join(', ') || 'none'; }
-    el.innerHTML = '<div class="vl-ctl"><span class="vl-tg">Status</span>' + ['all', 'live', 'testing', 'planned', 'retired'].map(function (s) { return '<button type="button" class="vl-chip" data-st="' + s + '" aria-pressed="' + (s === 'all') + '">' + (s === 'all' ? 'All' : ST[s]) + '</button>'; }).join('') +
-      '<label class="vl-tg" for="vl-cat">Category</label><select id="vl-cat"><option value="all">All categories</option>' + CATS.map(function (c) { return '<option value="' + c + '">' + esc(CAT[c]) + '</option>'; }).join('') + '</select>' +
-      '<input id="vl-q" type="search" placeholder="Search vendors" aria-label="Search vendors"><span class="vl-count" id="vl-n"></span></div>' +
-      '<div class="ex-table-wrap" style="border:0;border-radius:0"><table class="ex-table vl-tbl"><thead><tr>' + COLS.map(function (c) { return '<th data-k="' + c[0] + '"><button type="button">' + c[1] + '</button></th>'; }).join('') + '</tr></thead><tbody></tbody></table></div>';
-    var tb = el.querySelector('tbody');
+    function srcName(v) { return S[v.src] ? S[v.src][0].split(' (')[0] : 'Not recorded'; }
+    // label(v, k): the text a vendor shows for a column, and the group it falls in.
+    function label(v, k) {
+      if (k === 'n') return short(v); if (k === 'cat') return CAT[v.cat]; if (k === 'st') return stl(v); if (k === 'co') return window.VL_providerGroup(v.co);
+      if (k === 'data') return dshort(v); if (k === 'ring') return v.ring ? 'Ring ' + v.ring : 'Off the map'; if (k === 'ex') return EXL[v.ex] || 'Not recorded';
+      if (k === 'src') return srcName(v); return window.VL_field(v[k]);
+    }
+    // val(v, k): the sort key for a column. Categories and statuses keep their page order.
+    function val(v, k) { var holds = v.holds || {}; if (k === 'cat') return CATS.indexOf(v.cat); if (k === 'st') return STO.indexOf(v.st); if (k === 'data') return -((holds.c || 0) * 4 + (holds.s || 0) * 2 + (holds.l || 0)); if (k === 'ring') return v.ring || 9; return label(v, k).toLowerCase(); }
+    function cmp(a, b) { var x = val(a, state.sort.k), y = val(b, state.sort.k); var d = (x > y ? 1 : x < y ? -1 : 0) * state.sort.dir; return d || short(a).localeCompare(short(b)); }
+    function rows() {
+      var f = state.f;
+      return V.filter(function (v) {
+        if (f.st !== 'all' && v.st !== f.st) return false;
+        if (f.q && (v.n + ' ' + v.co + ' ' + v.d + ' ' + label(v, 'j') + ' ' + label(v, 'cat')).toLowerCase().indexOf(f.q) < 0) return false;
+        return FILTERS.every(function (c) { return !f[c[0]] || f[c[0]] === 'all' || label(v, c[0]) === f[c[0]]; });
+      }).sort(cmp);
+    }
+    function groups(list) {
+      if (state.grp === 'none') return [{ k: 'All vendors', items: list }];
+      var m = {}, order = [];
+      list.forEach(function (v) { var g = label(v, state.grp); if (!m[g]) { m[g] = []; order.push(g); } m[g].push(v); });
+      if (state.grp === 'cat' || state.grp === 'st' || state.grp === 'ring' || state.grp === 'data') order.sort(function (a, b) { var x = m[a][0], y = m[b][0], p = val(x, state.grp), q = val(y, state.grp); return p > q ? 1 : p < q ? -1 : 0; });
+      else order.sort(function (a, b) { return m[b].length - m[a].length || a.localeCompare(b); });
+      return order.map(function (g) { return { k: g, items: m[g] }; });
+    }
+    function plate(v, cls) { return '<span class="vl-plate' + (cls ? ' ' + cls : '') + '"><img alt="" src="' + L[v.id] + '"></span>'; }
+    function stcls(v) { return 'vl-st-' + v.st; }
+    function sub(v) { var a = [stl(v)]; if (state.grp !== 'j') a.push(label(v, 'j')); if (state.grp !== 'cat' && state.view === 'list') a.push(CAT[v.cat]); return a.join(' · '); }
+    function opt(k, cur, items) { return items.map(function (i) { return '<option value="' + esc(i[0]) + '"' + (i[0] === cur ? ' selected' : '') + '>' + esc(i[1]) + '</option>'; }).join(''); }
+    function distinct(k) { var m = {}; V.forEach(function (v) { var g = label(v, k); m[g] = (m[g] || 0) + 1; }); return Object.keys(m).sort(function (a, b) { return k === 'cat' ? CATS.indexOf(V.filter(function (v) { return CAT[v.cat] === a; })[0].cat) - CATS.indexOf(V.filter(function (v) { return CAT[v.cat] === b; })[0].cat) : m[b] - m[a] || a.localeCompare(b); }).map(function (g) { return [g, g + ' (' + m[g] + ')']; }); }
+
+    el.innerHTML = '<div class="vl-ctl vl-ctl-top"><div class="ex-seg" role="group" aria-label="View">' + [['board', 'Board'], ['list', 'List'], ['table', 'Table']].map(function (o) { return '<button type="button" data-view="' + o[0] + '" aria-pressed="' + (o[0] === state.view) + '">' + o[1] + '</button>'; }).join('') + '</div>' +
+      '<label class="vl-tg" for="vl-grp">Group by</label><select id="vl-grp">' + opt('grp', state.grp, GROUPS) + '</select>' +
+      '<label class="vl-tg" for="vl-sort">Sort</label><select id="vl-sort">' + opt('sort', state.sort.k, COLS) + '</select><button type="button" class="vl-chip" id="vl-dir" aria-label="Sort direction">' + '↑' + '</button>' +
+      '<span class="vl-list-ctl"><button type="button" class="vl-chip" data-fold="open">Open all</button><button type="button" class="vl-chip" data-fold="close">Close all</button></span>' +
+      '<span class="vl-count" id="vl-n"></span></div>' +
+      '<div class="vl-ctl"><span class="vl-tg">Status</span>' + ['all'].concat(STO).map(function (s) { return '<button type="button" class="vl-chip" data-st="' + s + '" aria-pressed="' + (s === 'all') + '">' + (s === 'all' ? 'All' : ST[s]) + '</button>'; }).join('') +
+      FILTERS.map(function (c) { return '<label class="vl-tg vl-flt"><span>' + c[1] + '</span><select data-f="' + c[0] + '"><option value="all">All</option>' + opt(c[0], 'all', distinct(c[0])) + '</select></label>'; }).join('') +
+      '<input id="vl-q" type="search" placeholder="Search vendors" aria-label="Search vendors"><button type="button" class="vl-chip" id="vl-reset">Reset</button></div>' +
+      '<div id="vl-body"></div>';
+    var body = el.querySelector('#vl-body');
+
+    function drawBoard(gs) {
+      body.innerHTML = '<div class="vl-board">' + gs.map(function (g) {
+        return '<section class="vl-col" aria-label="' + esc(g.k) + '"><h4>' + esc(g.k) + ' <span>' + g.items.length + '</span></h4>' + g.items.map(function (v) {
+          return '<button type="button" class="vl-bcard ' + stcls(v) + '" data-ex="v.' + v.id + '">' + plate(v) + '<span class="vl-bcard-t"><b>' + esc(short(v)) + '</b><small>' + esc(sub(v)) + '</small></span></button>';
+        }).join('') + '</section>';
+      }).join('') + '</div>';
+    }
+    function drawList(gs) {
+      body.innerHTML = '<div class="vl-list">' + gs.map(function (g, i) {
+        var isOpen = state.open[g.k] != null ? state.open[g.k] : (state.grp === 'none' || i === 0);
+        return '<details class="vl-grp"' + (isOpen ? ' open' : '') + ' data-g="' + esc(g.k) + '"><summary><span class="vl-grp-t">' + esc(g.k) + '</span><span class="vl-grp-n">' + g.items.length + '</span><span class="vl-grp-logos">' + g.items.slice(0, 8).map(function (v) { return plate(v, 'vl-plate-xs'); }).join('') + (g.items.length > 8 ? '<span class="vl-more">+' + (g.items.length - 8) + '</span>' : '') + '</span></summary><div class="vl-rows">' + g.items.map(function (v) {
+          return '<button type="button" class="vl-lrow ' + stcls(v) + '" data-ex="v.' + v.id + '">' + plate(v) + '<span class="vl-lrow-t"><b>' + esc(short(v)) + '</b><small>' + esc(sub(v)) + '</small></span><span class="vl-lrow-c">' + esc(window.VL_field(v.cost)) + '</span></button>';
+        }).join('') + '</div></details>';
+      }).join('') + '</div>';
+      body.querySelectorAll('details.vl-grp').forEach(function (d) { d.addEventListener('toggle', function () { state.open[d.dataset.g] = d.open; }); });
+    }
+    function drawTable(gs) {
+      body.innerHTML = '<div class="ex-table-wrap" style="border:0;border-radius:0"><table class="ex-table vl-tbl"><thead><tr>' + COLS.map(function (c) { return '<th data-k="' + c[0] + '"' + (c[0] === state.sort.k ? ' aria-sort="' + (state.sort.dir > 0 ? 'ascending' : 'descending') + '"' : '') + '><button type="button">' + c[1] + '</button></th>'; }).join('') + '</tr></thead><tbody>' +
+        gs.map(function (g) {
+          return (state.grp === 'none' ? '' : '<tr class="vl-tr-grp"><th scope="rowgroup" colspan="' + COLS.length + '">' + esc(g.k) + ' <span>' + g.items.length + '</span></th></tr>') + g.items.map(function (v) { var s = S[v.src] || ['Not recorded'];
+            return '<tr><td><button type="button" class="ex-cellbtn vl-vn" data-ex="v.' + v.id + '">' + plate(v) + esc(short(v)) + '</button></td><td>' + esc(CAT[v.cat]) + '</td><td>' + esc(stl(v)) + '</td><td>' + esc(label(v, 'j')) + '</td><td>' + esc(label(v, 'oss')) + '</td><td>' + esc(dshort(v)) + '</td><td title="' + esc(window.VL_field(v.cost)) + '">' + esc(window.VL_field(v.cost)) + '</td><td title="' + esc(s[0]) + '">' + (s[1] ? '<a href="' + esc(s[1]) + '" target="_blank" rel="noopener">' + esc(srcName(v)) + '</a>' : esc(srcName(v))) + '</td></tr>'; }).join('');
+        }).join('') + '</tbody></table></div>';
+      body.querySelectorAll('th[data-k] button').forEach(function (b) { b.addEventListener('click', function () { var k = b.parentNode.dataset.k; state.sort.dir = state.sort.k === k ? -state.sort.dir : 1; state.sort.k = k; sync(); draw(); }); });
+    }
+    function sync() {
+      el.querySelector('#vl-sort').value = state.sort.k; el.querySelector('#vl-dir').textContent = state.sort.dir > 0 ? '↑' : '↓';
+      el.querySelectorAll('[data-view]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.view === state.view)); });
+      el.querySelector('.vl-list-ctl').hidden = state.view !== 'list';
+    }
     function draw() {
-      var rows = V.filter(function (v) { return (f.st === 'all' || v.st === f.st) && (f.cat === 'all' || v.cat === f.cat) && (!f.q || (v.n + ' ' + v.co + ' ' + v.d).toLowerCase().indexOf(f.q) >= 0); });
-      rows.sort(function (a, b) { var x = val(a, sort.k), y = val(b, sort.k); return (x > y ? 1 : x < y ? -1 : 0) * sort.dir; });
-      tb.innerHTML = rows.map(function (v) { var s = S[v.src];
-        return '<tr><td><button type="button" class="ex-cellbtn vl-vn" data-ex="v.' + v.id + '"><span class="vl-plate"><img alt="" src="' + L[v.id] + '"></span>' + esc(short(v)) + '</button></td><td>' + esc(CAT[v.cat]) + '</td><td>' + esc(stl(v)) + '</td><td>' + esc(window.VL_field(v.j)) + '</td><td>' + esc(window.VL_field(v.oss)) + '</td><td>' + esc(dshort(v)) + '</td><td title="' + esc(window.VL_field(v.cost)) + '">' + esc(window.VL_field(v.cost)) + '</td><td title="' + esc(s[0]) + '">' + (s[1] ? '<a href="' + esc(s[1]) + '" target="_blank" rel="noopener">' + esc(s[0].split(' (')[0]) + '</a>' : esc(s[0].split(' (')[0])) + '</td></tr>'; }).join('');
-      el.querySelector('#vl-n').textContent = rows.length + ' of ' + V.length + ' vendors';
-      el.querySelectorAll('th').forEach(function (th) { if (th.dataset.k === sort.k) th.setAttribute('aria-sort', sort.dir > 0 ? 'ascending' : 'descending'); else th.removeAttribute('aria-sort'); });
+      var list = rows(), gs = groups(list);
+      el.classList.remove('vl-v-board', 'vl-v-list', 'vl-v-table'); el.classList.add('vl-v-' + state.view);
+      if (state.view === 'board') drawBoard(gs); else if (state.view === 'list') drawList(gs); else drawTable(gs);
+      el.querySelector('#vl-n').textContent = list.length + ' of ' + V.length + ' vendors' + (state.grp === 'none' ? '' : ' in ' + gs.length + ' group' + (gs.length === 1 ? '' : 's'));
       document.dispatchEvent(new CustomEvent('ex:drawn'));
     }
-    el.querySelectorAll('.vl-chip').forEach(function (b) { b.addEventListener('click', function () { f.st = b.dataset.st; el.querySelectorAll('.vl-chip').forEach(function (x) { x.setAttribute('aria-pressed', x === b); }); draw(); }); });
-    el.querySelector('#vl-cat').addEventListener('change', function (e) { f.cat = e.target.value; draw(); });
-    el.querySelector('#vl-q').addEventListener('input', function (e) { f.q = e.target.value.trim().toLowerCase(); draw(); });
-    el.querySelectorAll('th button').forEach(function (b) { b.addEventListener('click', function () { var k = b.parentNode.dataset.k; sort.dir = sort.k === k ? -sort.dir : 1; sort.k = k; draw(); }); });
-    draw();
+    el.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-view], [data-st], [data-fold], #vl-dir, #vl-reset'); if (!b) return;
+      if (b.dataset.view) state.view = b.dataset.view;
+      else if (b.dataset.st) { state.f.st = b.dataset.st; el.querySelectorAll('[data-st]').forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); }); }
+      else if (b.dataset.fold) { var o = b.dataset.fold === 'open'; body.querySelectorAll('details.vl-grp').forEach(function (d) { d.open = o; state.open[d.dataset.g] = o; }); return; }
+      else if (b.id === 'vl-dir') state.sort.dir = -state.sort.dir;
+      else { state.f = { st: 'all', q: '' }; el.querySelectorAll('[data-st]').forEach(function (x) { x.setAttribute('aria-pressed', String(x.dataset.st === 'all')); }); el.querySelectorAll('select[data-f]').forEach(function (s) { s.value = 'all'; }); el.querySelector('#vl-q').value = ''; }
+      sync(); draw();
+    });
+    el.querySelector('#vl-grp').addEventListener('change', function (e) { state.grp = e.target.value; state.open = {}; draw(); });
+    el.querySelector('#vl-sort').addEventListener('change', function (e) { state.sort.k = e.target.value; state.sort.dir = 1; sync(); draw(); });
+    el.querySelectorAll('select[data-f]').forEach(function (s) { s.addEventListener('change', function () { state.f[s.dataset.f] = s.value; draw(); }); });
+    el.querySelector('#vl-q').addEventListener('input', function (e) { state.f.q = e.target.value.trim().toLowerCase(); draw(); });
+    sync(); draw();
   })();
 
   /* ---------- which vendors a ring shows, by mode and level ---------- */

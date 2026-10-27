@@ -25,7 +25,7 @@
 
 - name: Write this host's inventory name for platform-role-self
   ansible.builtin.copy:
-    content: "{{ inventory_hostname }}\n"
+    content: "{{ platform_host_name | default(inventory_hostname) }}\n"
     dest: "{{ platform_config_dir }}/role-target"
     owner: root
     group: root

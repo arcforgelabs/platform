@@ -11,6 +11,12 @@
 #       Then commit that file in a pull request. --copied: the token is on
 #       the clipboard already, do not wait for Enter (a run with no terminal).
 #
+#   scripts/linode/with-parent check --env-file <path> [--name <NAME>]
+#       Proof that a stored child token works, with no YubiKey: the gateway
+#       makes one harmless read call with the token in <path> and prints
+#       Linode's answer and the token's 8-character fingerprint (the same as
+#       at mint time). The parent is not used, so no PIN.
+#
 #   scripts/linode/with-parent run <linode-mint-token args>
 #       for example:
 #       scripts/linode/with-parent run mint platform-estate-read-20261027 \
@@ -19,6 +25,8 @@
 #       Decrypts the parent (one YubiKey tap), and sends it over SSH stdin to
 #       /usr/local/sbin/linode-mint-token on the gateway. The call to Linode
 #       goes out from the gateway. Use `run list` and `--dry-run` first.
+#       The PIN prompt needs a terminal. An agent with none (Remote Control)
+#       wraps the call in scripts/yubikey-pin-window.
 #
 # The parent is never in argv, never in a file in plain form and never
 # printed. The gateway has no recipient on this file, so it cannot open the
@@ -31,12 +39,12 @@
 set -euo pipefail
 umask 077
 
-GATEWAY_HOST="${GATEWAY_HOST:-prod-forge-gateway-next}"
+GATEWAY_HOST="${GATEWAY_HOST:-prod-forge-gateway}"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 FILE="secrets/vendor-parents/linode.sops.yaml"
 KEY='["linode_parent_token"]'
 die() { printf 'with-parent: %s\n' "$*" >&2; exit 1; }
-usage() { die "usage: with-parent store [--copied] | with-parent run <linode-mint-token args>"; }
+usage() { die "usage: with-parent store [--copied] | with-parent run <linode-mint-token args> | with-parent check --env-file <path> [--name <NAME>]"; }
 
 clip_read() {
   if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wl-paste >/dev/null; then wl-paste --no-newline
@@ -46,6 +54,23 @@ clip_read() {
 clip_clear() {
   if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wl-copy >/dev/null; then wl-copy --clear
   else printf '' | xclip -selection clipboard; fi
+}
+
+# The approved recipients: the three YubiKeys in secrets/age-recipients/.
+approved() {
+  grep -hE '^age1yubikey1[0-9a-z]+$' "$REPO"/secrets/age-recipients/yubikey-*.txt | sort -u
+}
+# True when <file> holds the parent encrypted, and its age recipients are
+# exactly the three approved YubiKeys: no gateway key, no other key or method.
+check_file() { # <file>
+  local want got
+  want="$(approved)"
+  [ "$(grep -c . <<<"$want")" -eq 3 ] || return 1
+  grep -qE '^linode_parent_token: ENC\[AES256_GCM,' "$1" || return 1
+  ! grep -qE '^[[:space:]]+(kms|gcp_kms|azure_kv|hc_vault|pgp|hc_vault_transit_uri):[[:space:]]*[^[:space:]]' "$1" || return 1
+  # SOPS writes each age entry as "- enc: |" then "recipient: age1...".
+  got="$(grep -E '^[[:space:]]+(- )?recipient:' "$1" | awk '{print $NF}' | sort)"
+  [ "$got" = "$want" ]
 }
 
 store() {
@@ -58,7 +83,7 @@ store() {
   [[ "$parent" =~ ^[A-Za-z0-9]{32,128}$ ]] || { parent=""; die "the clipboard does not hold a Linode token"; }
   # One read call proves the token works. The token goes to curl on stdin.
   printf 'header = "Authorization: Bearer %s"\n' "$parent" |
-    curl -fsS --proto '=https' --max-time 30 -K - -o /dev/null https://api.linode.com/v4/profile ||
+    curl -q -fsS --proto '=https' --max-time 30 -K - -o /dev/null https://api.linode.com/v4/profile ||
     { parent=""; die "Linode refused the token"; }
   mkdir -p "$REPO/secrets/vendor-parents"
   local tmp
@@ -69,12 +94,7 @@ store() {
     rm -f "$tmp"; parent=""; die "sops could not encrypt the file"
   fi
   parent=""
-  # Every recipient must be a YubiKey: no gateway key, no other key.
-  local recipients
-  # SOPS writes each age entry as "- enc: |" then "recipient: age1...".
-  recipients="$(grep -E '^[[:space:]]+(- )?recipient:' "$tmp" | awk '{print $NF}')"
-  [ "$(grep -c . <<<"$recipients")" -eq 3 ] && ! grep -qv '^age1yubikey1' <<<"$recipients" ||
-    { rm -f "$tmp"; die "the file is not encrypted to the three YubiKeys only; check .sops.yaml"; }
+  check_file "$tmp" || { rm -f "$tmp"; die "the file is not encrypted to the three YubiKeys only; check .sops.yaml"; }
   mv "$tmp" "$REPO/$FILE"
   clip_clear
   echo "wrote $FILE (YubiKey recipients only). Commit it in a pull request."
@@ -84,17 +104,36 @@ run() {
   [ $# -ge 1 ] || usage
   command -v sops >/dev/null || die "sops is not installed"
   [ -f "$REPO/$FILE" ] || die "$FILE is missing: run 'with-parent store' first"
+  check_file "$REPO/$FILE" || die "$FILE is not encrypted to the three YubiKeys only; not decrypting"
   local quoted
   quoted="$(printf ' %q' "$@")"
   # The workstation keeps no YubiKey identity file; build it from the key.
   # Only the first key: with several plugged in, each one asks for its PIN.
   export SOPS_AGE_KEY_CMD="${SOPS_AGE_KEY_CMD:-sh -c 'age-plugin-yubikey --identity | grep -m1 AGE-PLUGIN'}"
   echo "Type the YubiKey PIN if asked, then touch the key when it blinks." >&2
+  # sops's own error text is long and names every recipient; keep it for
+  # WITH_PARENT_DEBUG=1 and show one plain line. It holds no secret.
+  local err parent
+  err="$(mktemp)"
+  if ! parent="$( (cd "$REPO" && sops --decrypt --extract "$KEY" "$FILE") 2>"$err")" || [ -z "$parent" ]; then
+    parent=""
+    [ -z "${WITH_PARENT_DEBUG:-}" ] || cat "$err" >&2
+    rm -f "$err"
+    die "could not unlock the parent with the YubiKey. Nothing was changed. Check: one YubiKey plugged in, the right PIN, and a touch while it blinks. Then run the same step again."
+  fi
+  rm -f "$err"
   # sudo -n never reads stdin, so the only line the gateway gets is the parent.
-  {
-    (cd "$REPO" && sops --decrypt --extract "$KEY" "$FILE")
-    echo
-  } | ssh -o BatchMode=yes "$GATEWAY_HOST" "sudo -n /usr/local/sbin/linode-mint-token$quoted"
+  printf '%s\n' "$parent" | ssh -o BatchMode=yes "$GATEWAY_HOST" "sudo -n /usr/local/sbin/linode-mint-token$quoted"
+  local rc=$?
+  parent=""
+  return "$rc"
+}
+
+check() {
+  [ $# -ge 2 ] || usage
+  local quoted
+  quoted="$(printf ' %q' "$@")"
+  ssh -o BatchMode=yes "$GATEWAY_HOST" "sudo -n /usr/local/sbin/linode-mint-token check$quoted" </dev/null
 }
 
 [ $# -ge 1 ] || usage
@@ -102,5 +141,6 @@ cmd="$1"; shift
 case "$cmd" in
   store) [ $# -eq 0 ] || { [ $# -eq 1 ] && [ "$1" = --copied ]; } || usage; store "$@" ;;
   run) run "$@" ;;
+  check) check "$@" ;;
   *) usage ;;
 esac
