@@ -44,6 +44,17 @@ variable "dns_check" {
   description = "Synthetic Monitoring's check that arcforge.au's name servers are still Cloudflare's (synthetic.tf, platform#203)."
 }
 
+variable "public_pages" {
+  type        = map(string)
+  description = "Public pages that Synthetic Monitoring loads every 5 minutes (synthetic.tf, platform#155): name to HTTPS URL. A redirect is followed; the last page must answer 200."
+  default = {
+    arcforge-au = "https://arcforge.au"
+    team        = "https://team.arcforge.au/chat/arc"
+    gandalf     = "https://gandalf.arcforge.au/"
+    wit         = "https://gxzykqqpbg.arcforge.space/chat/wit"
+  }
+}
+
 variable "arcforge_nameservers" {
   type        = list(string)
   default     = ["burt.ns.cloudflare.com", "hazel.ns.cloudflare.com"]
