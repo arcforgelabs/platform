@@ -1,9 +1,9 @@
 # Which files SOPS encrypts, and to which age keys. Public keys only.
 #
 # Recipients, by name:
-#   gateway   prod-forge-gateway's SOPS key, /etc/arcforge/secrets/sops/platform.agekey
+#   gateway   the gateway's SOPS key, /etc/arcforge/secrets/sops/platform.agekey
 #             (made once by hand, ansible/roles/gateway-runner/README.md)
-#   gateway-next  prod-forge-gateway-next's SOPS key, same path on that host
+#   gateway-next  the gateway's SOPS key, same path on that host
 #             (made 27 Oct 2026, #215 step 2.2). The old gateway's key goes at
 #             swap step 7, when the old host is destroyed (platform#150).
 #   keychain  secrets/age-recipients/yubikey-keychain.txt

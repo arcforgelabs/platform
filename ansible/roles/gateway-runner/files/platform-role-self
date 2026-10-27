@@ -3,7 +3,7 @@
 
     sudo platform-role-self <40-character commit on main>
 
-For an operator on prod-forge-gateway-next (platform#150): after swap step 7
+For an operator on prod-forge-gateway (platform#150): since swap step 7
 no other host holds a root key to this one, so the role runs here, locally.
 The one argument is a commit. GitHub's compare API must show it on main
 (main is the same or ahead of it). The code is that commit's tarball, fetched

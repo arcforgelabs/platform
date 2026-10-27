@@ -13,7 +13,7 @@ Steps (ansible/roles/wazuh-manager/README.md, rows 7 and 9, platform#185):
     manager     ansible-playbook playbooks/security-monitoring.yml
                 --limit wazuh-1, from the commit
 
-An operator on prod-forge-gateway-next has no root shell, and only root holds
+An operator on prod-forge-gateway has no root shell, and only root holds
 the wazuh-1 deploy key. Each step runs one fixed command over that key.
 "passwords" needs a terminal on both ends: the two lines go from SSH straight
 to the screen, never into a pipe, a file or a log. "manager" fetches the

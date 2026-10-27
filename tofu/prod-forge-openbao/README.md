@@ -55,7 +55,7 @@ public key. No secret goes in argv. Every live apply gets a deploy record
 
 ## Install day
 
-Agents run every step on prod-forge-gateway-next as an operator. The
+Agents run every step on prod-forge-gateway as an operator. The
 operator has no root shell, so each root step runs through
 `sudo platform-openbao <step> <commit on main>` (gateway-runner role,
 platform#219). It fetches that commit and runs one fixed script. A step

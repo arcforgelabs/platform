@@ -11,7 +11,7 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day", platform#219):
     gate        scripts/openbao/gate-audit.sh
     drill       scripts/openbao/restore-drill.sh
 
-An operator on prod-forge-gateway-next has no root shell, so the scripts
+An operator on prod-forge-gateway has no root shell, so the scripts
 cannot run from a checkout as root. This fetches the commit the way
 platform-role-self does (on main, the tarball's top directory names this
 repo and that commit) into a fresh root-owned directory, and runs one fixed
