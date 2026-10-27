@@ -142,6 +142,16 @@
       "description": "OpenTofu stack tofu/docs-site"
     },
     {
+      "name": "stack: edge-logs",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/edge-logs"
+    },
+    {
+      "name": "stack: edge-rules",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/edge-rules"
+    },
+    {
       "name": "stack: estate",
       "color": "c2e0c6",
       "description": "OpenTofu stack tofu/estate"
@@ -210,6 +220,11 @@
       "name": "stack: xforge-p4-backup",
       "color": "c2e0c6",
       "description": "OpenTofu stack tofu/xforge-p4-backup"
+    },
+    {
+      "name": "stack: zone-security",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/zone-security"
     }
   ]
 }

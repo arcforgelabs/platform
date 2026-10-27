@@ -7,7 +7,7 @@ variable "subscription_id" {
 variable "operator_ip_ranges" {
   type        = list(string)
   description = "Where OpenTofu runs: prod-forge-gateway's public egress."
-  default     = ["172.105.161.15"]
+  default     = ["194.195.127.214"]
 }
 
 data "azurerm_resource_group" "canary" {

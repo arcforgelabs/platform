@@ -7,7 +7,7 @@ variable "subscription_id" {
 variable "operator_ip_ranges" {
   type        = list(string)
   description = "Who may reach the Kubernetes API from outside the cluster: prod-forge-gateway's public egress. No workstation."
-  default     = ["172.105.161.15/32"]
+  default     = ["194.195.127.214/32"]
 }
 
 variable "kubernetes_version" {

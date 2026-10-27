@@ -9,7 +9,7 @@ that the platform stacks need, with plain `curl`.
         [--bucket <name>] [--zone <zone id>] [--ttl 1d] (--allow-ip <cidr> ... | --any-ip)
         --env-file <path> [--append] [--fields cf,s3] [--s3-names ID,SECRET] [--set KEY=VALUE ...] [--dry-run]
     <master token on stdin> | mint-token revoke <name> [--env-file <path>] [--dry-run]
-    <master token on stdin> | mint-token list [--prefix <name prefix>]
+    <master token on stdin> | mint-token list [--prefix <name prefix>] [--perm <text> ...]
 
 The master token comes on stdin, one line. It is never in argv, never in a
 file on disk and never printed: curl gets it from a config file (`-K`) in a
@@ -37,6 +37,10 @@ token here and pass it to the stack instead.
 
 A zone permission (DNS Write, for example) needs --zone, and applies to the
 named zones only: this script never grants a zone permission on every zone.
+
+list --perm 'DNS' --perm 'Zone' finds every account token that can change
+DNS or zone settings, with its policies (#203). It lists account-owned tokens
+only: tokens on a person's profile are checked in the dashboard.
 
 --dry-run makes no change: mint resolves the permission groups and prints the
 request body; revoke prints the token ids it would delete. Both still read
@@ -309,11 +313,26 @@ def cmd_revoke(api: Api, a: argparse.Namespace) -> None:
     print(json.dumps({"name": a.name, "deleted": ids, "env_file_removed": removed}))
 
 
+def token_groups(t: dict) -> list[str]:
+    return [g.get("name") or g.get("id", "") for p in t.get("policies") or [] for g in p.get("permission_groups") or []]
+
+
 def cmd_list(api: Api, a: argparse.Namespace) -> None:
-    rows = [{"name": t.get("name"), "id": t.get("id"), "status": t.get("status"),
-             "expires_on": t.get("expires_on"),
-             "allow_ip": ((t.get("condition") or {}).get("request_ip") or {}).get("in")}
-            for t in api.tokens() if t.get("name", "").startswith(a.prefix)]
+    rows = []
+    for t in api.tokens():
+        if not t.get("name", "").startswith(a.prefix):
+            continue
+        groups = token_groups(t)
+        if a.perm and not any(m.lower() in g.lower() for m in a.perm for g in groups):
+            continue
+        row = {"name": t.get("name"), "id": t.get("id"), "status": t.get("status"),
+               "expires_on": t.get("expires_on"),
+               "allow_ip": ((t.get("condition") or {}).get("request_ip") or {}).get("in")}
+        if a.perm:
+            row["policies"] = [{"resources": sorted(p.get("resources") or {}),
+                                "permission_groups": [g.get("name") or g.get("id") for g in p.get("permission_groups") or []]}
+                               for p in t.get("policies") or []]
+        rows.append(row)
     print(json.dumps(rows, indent=2))
 
 
@@ -340,6 +359,8 @@ def parser() -> argparse.ArgumentParser:
     r.add_argument("--dry-run", action="store_true")
     ls = sub.add_parser("list")
     ls.add_argument("--prefix", default="")
+    ls.add_argument("--perm", action="append", default=[],
+                    help="only tokens with a permission group whose name contains this text (case ignored); shows their policies")
     return p
 
 

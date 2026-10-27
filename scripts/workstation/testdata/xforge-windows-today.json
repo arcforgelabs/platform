@@ -1,0 +1,17 @@
+{
+  "schema": "arc-forge-workstation-audit/v1",
+  "as_root": false,
+  "os": "windows",
+  "hostname": "xforge-windows",
+  "os_version": "10.0.26200",
+  "plain_partitions": [{"path": "D:", "fstype": "NTFS", "size_gb": 4001, "mounts": ["D:"]}],
+  "secure_boot": true,
+  "tpm2": null,
+  "firewall_on": true,
+  "auto_security_updates": true,
+  "tailscale_running": true,
+  "tailscale_tags": [],
+  "security_agents": [],
+  "tools_present": ["git", "winget"],
+  "rustdesk_present": true
+}

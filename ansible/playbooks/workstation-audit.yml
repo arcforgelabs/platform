@@ -1,0 +1,78 @@
+---
+# Read-only golden workstation audit (platform#201). Changes nothing on the
+# device. Run on prod-forge-gateway from a copy of a merged commit:
+#   cd ansible && ansible-playbook playbooks/workstation-audit.yml
+# Each device's audit lands in ansible/out/audit/<device>.json, and the
+# golden check of all of them prints at the end. Safe for a nightly drift job.
+- name: Folder for the audits
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: ansible/out/audit exists
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/../out/audit"
+        state: directory
+        mode: "0700"
+      check_mode: false
+
+- name: Audit Linux workstations
+  hosts: workstations_linux
+  gather_facts: false
+  become: true
+  vars_files:
+    - ../../workstations/devices.yaml
+  tasks:
+    - name: Run the audit as root
+      ansible.builtin.script:
+        cmd: >-
+          {{ playbook_dir }}/../../scripts/workstation/audit-linux
+          --home /home/{{ workstations[inventory_hostname].operator | quote }}
+        executable: /usr/bin/python3 -I
+      register: audit
+      changed_when: false
+      check_mode: false
+
+    - name: Keep the audit on the controller
+      ansible.builtin.copy:
+        content: "{{ audit.stdout }}"
+        dest: "{{ playbook_dir }}/../out/audit/{{ inventory_hostname }}.json"
+        mode: "0600"
+      delegate_to: localhost
+      become: false
+      check_mode: false
+
+- name: Audit Windows workstations
+  hosts: workstations_windows
+  gather_facts: false
+  tasks:
+    - name: Run the audit
+      ansible.builtin.script:
+        cmd: "{{ playbook_dir }}/../../scripts/workstation/audit-windows.ps1"
+      register: audit
+      changed_when: false
+      check_mode: false
+
+    - name: Keep the audit on the controller
+      ansible.builtin.copy:
+        content: "{{ audit.stdout }}"
+        dest: "{{ playbook_dir }}/../out/audit/{{ inventory_hostname }}.json"
+        mode: "0600"
+      delegate_to: localhost
+      check_mode: false
+
+- name: Golden check
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Compare every audit with workstations/golden.yaml
+      ansible.builtin.shell: >-
+        python3 -I {{ playbook_dir }}/../../scripts/workstation/golden-check.py
+        {{ playbook_dir }}/../out/audit/*.json
+      register: golden
+      changed_when: false
+      failed_when: golden.rc not in [0, 1]
+      check_mode: false
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: "{{ golden.stdout_lines }}"

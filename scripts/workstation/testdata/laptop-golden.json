@@ -1,0 +1,44 @@
+{
+  "schema": "arc-forge-workstation-audit/v1",
+  "as_root": true,
+  "os": "linux",
+  "hostname": "samuel-laptop",
+  "os_version": "26.04",
+  "plain_partitions": [],
+  "luks_unlock": [
+    "fido2",
+    "tpm2"
+  ],
+  "luks_passphrase_slots": 0,
+  "secure_boot": true,
+  "tpm2": true,
+  "sshd_password_auth": false,
+  "sshd_root_login": false,
+  "tailscale_running": true,
+  "tailscale_tags": [],
+  "tailscale_ssh": false,
+  "firewall_on": true,
+  "wide_listeners": [],
+  "auto_security_updates": true,
+  "pam_u2f": true,
+  "security_agents": [
+    "wazuh-agent",
+    "alloy"
+  ],
+  "backup_recent": true,
+  "tools_present": [
+    "git",
+    "gh",
+    "python3",
+    "jq",
+    "curl",
+    "shellcheck",
+    "btop",
+    "tailscale",
+    "claude",
+    "codex",
+    "rustdesk"
+  ],
+  "dotfiles_version": 1,
+  "rustdesk_present": true
+}

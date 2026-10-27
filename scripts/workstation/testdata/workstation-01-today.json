@@ -1,0 +1,29 @@
+{
+  "schema": "arc-forge-workstation-audit/v1",
+  "as_root": false,
+  "os": "linux",
+  "hostname": "workstation-01-x-forge",
+  "os_version": "24.04",
+  "plain_partitions": [
+    {"path": "/dev/nvme0n1p3", "fstype": "LVM2_member", "size_gb": 1999, "mounts": []},
+    {"path": "/dev/nvme1n1p1", "fstype": "ext4", "size_gb": 4001, "mounts": ["/mnt/data1"]}
+  ],
+  "luks_unlock": [],
+  "luks_passphrase_slots": null,
+  "secure_boot": false,
+  "tpm2": true,
+  "sshd_password_auth": false,
+  "sshd_root_login": false,
+  "tailscale_running": true,
+  "tailscale_tags": ["tag:database-client", "tag:operator-admin-target", "tag:remote-desktop", "tag:workstation"],
+  "tailscale_ssh": null,
+  "firewall_on": true,
+  "wide_listeners": ["tcp/22", "tcp/8096"],
+  "auto_security_updates": true,
+  "pam_u2f": false,
+  "security_agents": [],
+  "backup_recent": false,
+  "tools_present": ["git", "gh", "python3", "jq", "curl", "btop", "tailscale", "claude", "codex", "rustdesk"],
+  "dotfiles_version": null,
+  "rustdesk_present": true
+}

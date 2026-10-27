@@ -57,38 +57,6 @@ servers:
     path: New customers/<name>.yaml, start from zero (no data moved). Then delete this box.
     issue: 117
 
-  prod-forge-postgres:
-    vendor: linode
-    state: retire
-    risk: 4
-    job: None known. It was the Supabase pilot database; Supabase was retired on 25 Oct 2026.
-    path: Delete and shred (rule 2) by tofu/retire (platform#210), master order step 3.4 (#215), its own Deploy record and Samuel's go.
-    issue: 199
-
-  prod-golden:
-    vendor: linode
-    state: retire
-    risk: 5
-    job: Hand-built reference customer Gateway (18 Oct 2026). tofu/modules/customer-gateway now holds the design.
-    path: Delete (rule 2). The first customer file is the new reference.
-    issue: 117
-
-  login-test:
-    vendor: linode
-    state: retire
-    risk: 4
-    job: None known. No repository names it (first seen in the estate plan, 27 Oct 2026).
-    path: Delete and shred (rule 2) by tofu/retire. Samuel chose "Delete both" on 27 Oct 2026 05:15.
-    issue: 199
-
-  operator-agent:
-    vendor: linode
-    state: retire
-    risk: 4
-    job: None known. Its tailnet node operator-agent-1 was removed by Samuel on 27 Oct 2026.
-    path: Delete and shred (rule 2) by tofu/retire. Samuel chose "Delete both" on 27 Oct 2026 05:15.
-    issue: 199
-
   prod-arc-haven:
     vendor: linode
     state: hand
