@@ -1,5 +1,5 @@
 output "bucket" {
-  description = "The edge logs bucket. Prefixes: access_requests/, audit_logs_v2/, firewall_events/, http_requests/, each with a folder per day."
+  description = "The edge logs bucket. Prefixes: audit_logs_v2/, firewall_events/, http_requests/, each with a folder per day."
   value       = var.bucket_name
 }
 
