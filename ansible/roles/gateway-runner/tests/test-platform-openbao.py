@@ -81,6 +81,15 @@ class PlatformOpenbaoTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(made)).st_mode), 0o755)
         self.assertEqual(stat.S_IMODE(os.stat(made).st_mode), 0o644)
 
+    def test_the_step_gets_the_gateways_sops_key(self):
+        # The playbook reads the seal key id with sops on the gateway
+        # (Deploy #407): without SOPS_AGE_KEY_FILE, sops exits 128.
+        rs, work = self.fake_role_self(extra="printf '%s' \"${SOPS_AGE_KEY_FILE:-}\" > key-env\n")
+        with self.patched(rs, work):
+            self.assertEqual(po.main(["bootstrap", SHA]), 0)
+        with open(os.path.join(work, "src", SHA, "key-env")) as f:
+            self.assertEqual(f.read(), "/etc/arcforge/secrets/sops/platform.agekey")
+
     def test_a_file_without_sops_metadata_stays_root_only_and_fails_the_step(self):
         rs, work = self.fake_role_self(extra="printf 'seal_key_b64: plain\\n' > \"$PLATFORM_OPENBAO_OUT/plain.yaml\"\n")
         with self.patched(rs, work):
