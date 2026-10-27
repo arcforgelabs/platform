@@ -251,6 +251,7 @@ try "runner_environment is" tofu/bootstrap honest '{"runner_environment": "githu
 try "not from the plan job running now" tofu/bootstrap honest '{"check_run_id": "5003"}'
 try "not from the plan job running now" tofu/bootstrap honest '{"run_id": "1000", "check_run_id": "5004"}'
 try "not from the plan job running now" tofu/bootstrap honest '{"check_run_id": "5002"}'
+try "not from the plan job running now" tofu/bootstrap honest '{"run_id": "1009", "check_run_id": "5009"}'
 try "is not the one on main" tofu/bootstrap branch '{"check_run_id": null}'
 try "not in /etc/arcforge/platform/plan-stacks" tofu/worker honest
 try "may not plan" tofu/bootstrap honest '{"event_name": "pull_request_target"}'
@@ -273,6 +274,14 @@ echo "== 5. Without the check run id, the gate finds the job on this runner by r
 rm -f /tmp/sdrun.args
 out="$(runner_sudo /usr/local/sbin/platform-tofu plan tofu/bootstrap <<<"$(mint honest '{"check_run_id": null}')" 2>&1)" &&
   grep -qx tofu/bootstrap /tmp/sdrun.args && pass "planned, bound by run and runner id" || fail "fallback: $out"
+
+echo "== 5b. GitHub still shows the job as queued for a moment: the gate reads it again"
+rm -f /tmp/sdrun.args
+out="$(runner_sudo /usr/local/sbin/platform-tofu plan tofu/bootstrap <<<"$(mint honest '{"run_id": "1008", "check_run_id": "5008"}')" 2>&1)" &&
+  grep -qx tofu/bootstrap /tmp/sdrun.args && pass "planned after GitHub caught up" || fail "lagging job: $out"
+rm -f /tmp/sdrun.args
+out="$(runner_sudo /usr/local/sbin/platform-tofu plan tofu/bootstrap <<<"$(mint honest '{"run_id": "1010", "check_run_id": "5010"}')" 2>&1)" &&
+  grep -qx tofu/bootstrap /tmp/sdrun.args && pass "planned after GitHub showed the runner" || fail "job without runner: $out"
 
 echo "== 6. The gate trusts only root's files"
 chown platform-runner /etc/arcforge/platform/plan-stacks

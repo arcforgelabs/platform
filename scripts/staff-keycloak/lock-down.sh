@@ -32,7 +32,7 @@ ENV_FILE="${STAFF_KEYCLOAK_ENV:-/etc/arcforge/secrets/platform/apply/staff-keycl
 python3 "$KC_ADMIN" lock-down
 
 if [ -f "$KEY" ]; then
-  if ssh -i "$KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=10 "root@$HOST" \
+  if ssh -i "$KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 "root@$HOST" \
     "sed -i '/^KC_BOOTSTRAP_ADMIN_CLIENT_/d' /etc/staff-keycloak/keycloak.env"; then
     echo "removed the bootstrap client lines from $HOST:/etc/staff-keycloak/keycloak.env"
   else
