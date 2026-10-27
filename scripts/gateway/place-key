@@ -2,6 +2,7 @@
 """Put one console-made key into a stack's env file on the gateway, from stdin.
 
     <value> | sudo place-key <plan|apply>/<stack>.env <NAME> [--replace]
+              sudo place-key --remove <plan|apply>/<stack>.env <NAME>
     <pem>   | sudo place-key github-app.pem [--replace]
     <json>  | sudo place-key github-app.json [--replace]
 
@@ -112,6 +113,28 @@ def place_env(secrets: str, target: str, name: str, value: str, replace: bool) -
     return "replaced" if len(kept) != len(lines) else "added"
 
 
+def remove_env(secrets: str, target: str, name: str) -> str:
+    """Take one allowed name's line out of an env file. Nothing is read from
+    stdin and nothing is printed but the name."""
+    if not ENV_FILE_RE.match(target):
+        die("the target must be plan/<stack>.env or apply/<stack>.env")
+    if name not in NAMES:
+        die(f"{name} is not a name this script places: {', '.join(NAMES)}")
+    path = os.path.join(secrets, target)
+    check_folder(os.path.dirname(path))
+    try:
+        check_file(path)
+    except FileNotFoundError:
+        die(f"no {path}")
+    with open(path) as f:
+        lines = f.read().splitlines()
+    kept = [line for line in lines if not line.startswith(f"{name}=")]
+    if len(kept) == len(lines):
+        die(f"{target} holds no {name}")
+    write(path, "".join(f"{line}\n" for line in kept))
+    return "removed"
+
+
 def place_app_file(secrets: str, target: str, text: str, replace: bool) -> str:
     if target == "github-app.pem":
         if not PEM_RE.match(text):
@@ -138,6 +161,12 @@ def place_app_file(secrets: str, target: str, text: str, replace: bool) -> str:
 
 
 def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> None:
+    if argv[:1] == ["--remove"]:
+        if len(argv) != 3:
+            die(__doc__.split("\n\n")[1])
+        action = remove_env(secrets, argv[1], argv[2])
+        print(f"place-key: {argv[2]} {action} from {argv[1]}")
+        return
     replace = "--replace" in argv
     args = [a for a in argv if a != "--replace"]
     if not args or len(args) > 2:
