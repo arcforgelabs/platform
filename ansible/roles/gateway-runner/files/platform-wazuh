@@ -1,25 +1,32 @@
 #!/usr/bin/python3 -I
 """Run one wazuh-1 step from this host. Root only.
 
-    sudo platform-wazuh passwords
+    sudo platform-wazuh status
+    sudo platform-wazuh seal <40-character commit on main>
     sudo platform-wazuh shred
     sudo platform-wazuh manager <40-character commit on main>
 
 Steps (ansible/roles/wazuh-manager/README.md, rows 7 and 9, platform#185):
 
-    passwords   show the admin and wazuh-wui lines of wazuh-1's first-boot
-                password file on this terminal, wait for Enter, clear it
-    shred       shred that file on wazuh-1
+    status      first-boot state on wazuh-1, no secrets: cloud-init status,
+                services, the install folder's file names, the end of the
+                cloud-init log, and the installer's ERROR lines
+    seal        SOPS-encrypt the admin and wazuh-wui passwords from wazuh-1's
+                first-boot file to the three YubiKeys (the commit's
+                .sops.yaml), into /var/lib/platform-wazuh/out/<commit>-seal/
+                at their repo path, for a pull request
+    shred       shred that first-boot file on wazuh-1, once a sealed copy is
+                in the out folder
     manager     ansible-playbook playbooks/security-monitoring.yml
                 --limit wazuh-1, from the commit
 
-An operator on prod-forge-gateway-next has no root shell, and only root holds
-the wazuh-1 deploy key. Each step runs one fixed command over that key.
-"passwords" needs a terminal on both ends: the two lines go from SSH straight
-to the screen, never into a pipe, a file or a log. "manager" fetches the
-commit the way platform-openbao does (on main, the tarball's top directory
-names this repo and that commit). No other argument, option or path reaches
-SSH or Ansible.
+An operator on prod-forge-gateway has no root shell, and only root holds the
+wazuh-1 deploy key. Each step runs one fixed command over that key. "seal"
+and "manager" fetch the commit the way platform-openbao does (on main, the
+tarball's top directory names this repo and that commit). The passwords stay
+in this process's memory and go to sops on stdin; nothing prints them, and
+the gateway cannot decrypt the sealed file. No other argument, option or path
+reaches SSH, SOPS or Ansible.
 """
 import importlib.machinery
 import importlib.util
@@ -35,15 +42,26 @@ WORK = "/var/lib/platform-wazuh"
 SOPS_KEY = "/etc/arcforge/secrets/sops/platform.agekey"
 SHA = re.compile(r"[0-9a-f]{40}")
 FILE = "/root/wazuh-install/wazuh-passwords.txt"
+SEALED = "secrets/wazuh/break-glass/dashboard.sops.yaml"
 # wazuh-passwords-tool.sh -a names API users "Wazuh API user <name>".
-LINES = "The password for (user admin|(Wazuh API )?user wazuh-wui) is "
+LINE = re.compile(r"The password for (?:Wazuh API )?user (admin|wazuh-wui) is (\S+)\s*$")
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "root@wazuh-1"]
 REMOTE = {
-    "passwords": f"test -f {FILE} || {{ echo 'No passwords file yet (first boot still running, or it is shredded).'; exit 3; }}; "
-                 f"grep -E '{LINES}' {FILE}",
+    # cloud-init-output.log never holds a password: the first-boot script
+    # sends the installer's output to install.log, and only that log's
+    # ERROR lines are shown, without any line that names a password.
+    "status": "cloud-init status --long; echo; "
+              "systemctl is-active tailscaled wazuh-indexer wazuh-manager wazuh-dashboard; echo; "
+              "ls -l /root/wazuh-install; echo; "
+              "tail -n 25 /var/log/cloud-init-output.log; echo; "
+              "grep -E 'ERROR' /root/wazuh-install/install.log 2>/dev/null | grep -vi pass | tail -n 15",
+    "read": f"cat {FILE}",
     "shred": f"if test -f {FILE}; then shred -u {FILE} && echo shredded; else echo 'already gone'; fi",
 }
-CLEAR = "\033[3J\033[H\033[2J"
+
+
+class Refused(Exception):
+    pass
 
 
 def load_role_self(path: str = ROLE_SELF):
@@ -54,44 +72,95 @@ def load_role_self(path: str = ROLE_SELF):
 
 
 def parse(argv: list[str]) -> tuple[str, str | None]:
-    if argv in (["passwords"], ["shred"]):
+    if argv in (["status"], ["shred"]):
         return argv[0], None
-    if len(argv) == 2 and argv[0] == "manager" and SHA.fullmatch(argv[1]):
-        return "manager", argv[1]
+    if len(argv) == 2 and argv[0] in ("seal", "manager") and SHA.fullmatch(argv[1]):
+        return argv[0], argv[1]
     raise SystemExit(__doc__.split("\n\n")[1])
 
 
-def passwords() -> int:
-    if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        print("platform-wazuh: refused: passwords shows on a terminal only (ssh -t)", file=sys.stderr)
+def fetch(rs, sha: str) -> str:
+    """The commit's tree in a fresh root-only folder; returns its path."""
+    with open(rs.CONFIG) as f:
+        repo = json.load(f)["repo"]
+    token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
+    plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
+    token = token_tool.installation_token({"contents": "read"})
+    rs.on_main(token_tool.github, repo, token, sha)
+    os.makedirs(WORK, mode=0o700, exist_ok=True)
+    dest = os.path.join(WORK, sha)
+    shutil.rmtree(dest, ignore_errors=True)
+    os.makedirs(dest, 0o700)
+    with plan_source.tarball(repo, token, sha) as stream:
+        base = repo.replace("/", "-")
+        rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+    return dest
+
+
+def pick(text: str) -> dict[str, str]:
+    """admin and wazuh-wui from the first-boot file, each exactly once."""
+    found: dict[str, list[str]] = {}
+    for line in text.splitlines():
+        m = LINE.search(line)
+        if m:
+            found.setdefault(m.group(1), []).append(m.group(2))
+    if sorted(found) != ["admin", "wazuh-wui"] or any(len(v) != 1 for v in found.values()):
+        raise Refused("the first-boot file does not hold one admin and one wazuh-wui line")
+    return {name: values[0] for name, values in found.items()}
+
+
+def seal(rs, sha: str) -> int:
+    dest = fetch(rs, sha)
+    got = subprocess.run(SSH + [REMOTE["read"]], capture_output=True, text=True)
+    if got.returncode != 0:
+        raise Refused("no first-boot password file on wazuh-1 (run status)")
+    values = pick(got.stdout)
+    del got
+    # JSON strings are YAML strings, so any character in a password is safe.
+    plain = "".join(f"{json.dumps(k.replace('-', '_'))}: {json.dumps(v)}\n" for k, v in sorted(values.items()))
+    out = os.path.join(WORK, "out", f"{sha}-seal")
+    shutil.rmtree(out, ignore_errors=True)
+    target = os.path.join(out, SEALED)
+    os.makedirs(os.path.dirname(target), 0o755)
+    os.chmod(os.path.join(WORK, "out"), 0o755)
+    os.chmod(WORK, 0o711)
+    env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
+    enc = subprocess.run(["sops", "--encrypt", "--input-type", "yaml", "--output-type", "yaml",
+                          "--filename-override", SEALED, "/dev/stdin"],
+                         input=plain, capture_output=True, text=True, cwd=dest, env=env)
+    if enc.returncode != 0 or "\nsops:" not in enc.stdout or any(v in enc.stdout for v in values.values()):
+        raise Refused(f"sops did not encrypt (exit {enc.returncode}); nothing written")
+    with open(target, "w") as f:
+        f.write(enc.stdout)
+    os.chmod(target, 0o644)
+    print(f"platform-wazuh: sealed admin and wazuh-wui for a pull request: {target}", file=sys.stderr)
+    return 0
+
+
+def shred() -> int:
+    outs = os.path.join(WORK, "out")
+    sealed = [d for d in (os.listdir(outs) if os.path.isdir(outs) else [])
+              if os.path.isfile(os.path.join(outs, d, SEALED))]
+    if not sealed:
+        print("platform-wazuh: refused: seal first; no sealed copy in the out folder", file=sys.stderr)
         return 1
-    rc = subprocess.run(SSH + [REMOTE["passwords"]]).returncode
-    try:
-        input("\nPress Enter once both are in Bitwarden and on paper. The screen is then cleared. ")
-    except EOFError:
-        pass
-    sys.stdout.write(CLEAR)
-    sys.stdout.flush()
-    return rc
+    return subprocess.run(SSH + [REMOTE["shred"]]).returncode
 
 
-def manager(sha: str) -> int:
+def main(argv: list[str]) -> int:
+    step, sha = parse(argv)
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    if step == "status":
+        return subprocess.run(SSH + [REMOTE["status"]]).returncode
+    if step == "shred":
+        return shred()
     rs = load_role_self()
     try:
-        with open(rs.CONFIG) as f:
-            repo = json.load(f)["repo"]
-        token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
-        plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
-        token = token_tool.installation_token({"contents": "read"})
-        rs.on_main(token_tool.github, repo, token, sha)
-        os.makedirs(WORK, mode=0o700, exist_ok=True)
-        dest = os.path.join(WORK, sha)
-        shutil.rmtree(dest, ignore_errors=True)
-        os.makedirs(dest, 0o700)
-        with plan_source.tarball(repo, token, sha) as stream:
-            base = repo.replace("/", "-")
-            rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
-    except rs.Refused as reason:
+        if step == "seal":
+            return seal(rs, sha)
+        dest = fetch(rs, sha)
+    except (Refused, rs.Refused) as reason:
         print(f"platform-wazuh: refused: {reason}", file=sys.stderr)
         return 1
     except (ValueError, KeyError, OSError) as error:
@@ -102,17 +171,6 @@ def manager(sha: str) -> int:
            "SOPS_AGE_KEY_FILE": SOPS_KEY}
     cmd = ["ansible-playbook", "playbooks/security-monitoring.yml", "--limit", "wazuh-1"]
     return subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=env).returncode
-
-
-def main(argv: list[str]) -> int:
-    step, sha = parse(argv)
-    if os.geteuid() != 0:
-        raise SystemExit("run as root")
-    if step == "passwords":
-        return passwords()
-    if step == "shred":
-        return subprocess.run(SSH + [REMOTE["shred"]]).returncode
-    return manager(sha)
 
 
 if __name__ == "__main__":
