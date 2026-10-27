@@ -73,3 +73,21 @@
     - workstation_ts_prefs.rc == 0
     - (workstation_ts_prefs.stdout | from_json).RunSSH | default(false)
   changed_when: true
+
+# The desktop's mDNS responder (avahi, udp/5353) answers anyone on the LAN.
+# Nothing on a golden workstation needs LAN discovery: off and masked.
+- name: Is the mDNS responder installed?
+  ansible.builtin.command: systemctl list-unit-files --no-legend avahi-daemon.service avahi-daemon.socket
+  register: workstation_avahi
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: mDNS responder is off
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+    masked: true
+  loop: [avahi-daemon.socket, avahi-daemon.service]
+  when: workstation_avahi.rc == 0 and 'avahi-daemon' in workstation_avahi.stdout

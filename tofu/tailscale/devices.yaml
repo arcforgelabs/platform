@@ -83,7 +83,7 @@ devices:
     install:
       disk: {size: largest}
       drivers: false
-    allowed_listeners: [udp/41641]
+    allowed_listeners: [tcp/22, udp/41641]  # sshd: the forge server pushes on the tailnet; ufw closes it elsewhere
     dotfiles:
       # Internal display goes black after resume on i915 (infrastructure
       # docs/install/workstation-02-framework.md). Keep until Mutter fixes it.

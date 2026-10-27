@@ -36,7 +36,7 @@ Time it. The laptop is the pilot.
 1. **Before (agent).** Run the audit playbook. Check that the last backup to R2 is under 26 hours old. List the local files that are not in git or the backup, and show the list to Samuel.
 2. **Revoke (agent, with Samuel's go).** For a compromise: remove the device from the tailnet, revoke its Remote Control pairings and SSH keys from another machine. Do not trust anything on the old disk.
 3. **Install (Samuel's hands).** On a clean machine: `python3 -I scripts/workstation/make-autoinstall <device> <dir outside the repo>`. Copy `user-data` and `meta-data` to a USB drive labelled `CIDATA`. In firmware: TPM on, Secure Boot on. Boot the Ubuntu 26.04 Desktop USB with the `CIDATA` drive in. The install wipes the disk in `devices.yaml` `install.disk`.
-4. **Disk keys (Samuel's hands).** `sudo scripts/workstation/enrol-disk-keys enrol /dev/<root LUKS partition>`, then `boot`. Reboot and unlock with the PIN. Reboot and unlock with a YubiKey. Then `finish`.
+4. **Disk keys (Samuel's hands).** Reboot once (the first boot after the install changes PCR 7; the script refuses the chip until the second boot). `sudo scripts/workstation/enrol-disk-keys enrol /dev/<root LUKS partition>`, then `boot`. Reboot and unlock with the PIN. Reboot and unlock with a YubiKey. Then `finish`.
 5. **Tailscale (Samuel's hands).** `sudo tailscale up --hostname=<device>`. The tags come from `devices.yaml` on the next apply.
 6. **Bootstrap (Samuel's hands, once).** `sudo scripts/workstation/bootstrap-linux` makes the `platform-deploy` login for the forge server (docs/workstations.md).
 7. **Apply (agent, forge server).** `ansible-playbook playbooks/workstation.yml --check --diff --limit <device>`, then without `--check`.
