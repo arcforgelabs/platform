@@ -10,7 +10,7 @@ pull request is applied by the gateway runner, with no hand step.
 | `tailscale_acl.policy` | The whole policy file, [`policy.hujson`](policy.hujson) |
 | `tailscale_dns_configuration.tailnet` | MagicDNS, nameservers, search domains, split DNS |
 | `tailscale_tailnet_settings.tailnet` | Device and user approval, key expiry, auto-updates, external tailnets, console lock on the policy file. Network flow logs and HTTPS are set by an Owner in the admin console (the API refuses both) |
-| `tailscale_device_tags.workstation` | Tags on the operator workstations in [`devices.yaml`](devices.yaml) ([docs/workstations.md](../../docs/workstations.md)). Needs `devices:core` (write) on the apply client. The policy applies after the tags, so no device holds a tag the policy no longer owns |
+| `tailscale_device_tags.workstation` | Tags on the operator workstations in [`devices.yaml`](devices.yaml) ([docs/workstations.md](../../docs/workstations.md)). Needs `devices:core` (write) on the apply client. The policy applies first, so a new tag owner is live before the retag. The apply client may add or remove only tags that `tag:tailscale-apply` owns, so a device's old tags must list it too. A tag leaves `tagOwners` only in a later pull request, after no device holds it |
 
 Other devices' tags, routes and auth keys are not managed here. Do not
 edit the policy, DNS or these settings in the admin console: the next apply

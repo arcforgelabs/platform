@@ -44,6 +44,7 @@ NAMES = (
     "TF_VAR_postgres_linode_id",
     "TF_VAR_login_test_linode_id",
     "TF_VAR_operator_agent_linode_id",
+    "TF_VAR_old_gateway_linode_id",
     # Not a secret: the GitHub App permissions platform-tofu mints a token
     # with (tofu/github labels need issues, platform#250).
     "GITHUB_APP_PERMISSIONS",

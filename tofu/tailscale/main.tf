@@ -14,9 +14,6 @@ variable "state_passphrase" {
 # it; a failing test stops the apply, and the tailnet keeps its old policy.
 resource "tailscale_acl" "policy" {
   acl = file("${path.module}/policy.hujson")
-  # Retag the workstations first, so that no device still holds a tag that
-  # this policy no longer owns (step 3.2, platform#215).
-  depends_on = [tailscale_device_tags.workstation]
 }
 
 # MagicDNS only: no global nameservers, search domains or split DNS.
