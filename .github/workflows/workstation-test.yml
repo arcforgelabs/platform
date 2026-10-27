@@ -52,11 +52,11 @@ jobs:
           printf 'install-pass' | sudo cryptsetup luksFormat --type luks2 --batch-mode --pbkdf pbkdf2 --pbkdf-force-iterations 1000 "$img" -
           e=scripts/workstation/enrol-disk-keys
           # No recovery codes (Samuel's rule): enrol refuses one, status shows one.
-          ! sudo PASSWORD=install-pass "$e" enrol "$img" --only recovery
+          if sudo PASSWORD=install-pass "$e" enrol "$img" --only recovery; then exit 1; fi
           sudo PASSWORD=install-pass systemd-cryptenroll --recovery-key "$img" > /dev/null 2>&1
           sudo "$e" status "$img" | grep -qx 'recovery codes:   1 (golden: 0)'
           # finish must refuse while the chip and YubiKeys are missing.
-          ! sudo PASSWORD=install-pass "$e" finish "$img"
+          if sudo PASSWORD=install-pass "$e" finish "$img"; then exit 1; fi
           sudo "$e" status "$img" | grep -qx 'passphrase slots: 1 (golden: 0 after finish)'
 
       # The runner is a throwaway machine, so the golden jobs run for real here.
