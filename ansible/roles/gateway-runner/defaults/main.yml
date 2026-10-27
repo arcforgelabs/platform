@@ -190,11 +190,13 @@ platform_mint_scripts:
   - src: scripts/gateway/place-key
     dest: place-key
   # The staff Keycloak jobs (#182): the build-window copy of the bootstrap
-  # client, the lock-down, the 15-minute YubiKey admin token, the admin
+  # client and read-only status, the lock-down, the 15-minute YubiKey admin token, the admin
   # jobs and the Linode single sign-on steps. Each refuses unless root, and
   # none prints a secret.
   - src: scripts/staff-keycloak/fetch-admin-client.sh
     dest: staff-keycloak-fetch-client
+  - src: scripts/staff-keycloak/status.sh
+    dest: staff-keycloak-status
   - src: scripts/staff-keycloak/lock-down.sh
     dest: staff-keycloak-lock-down
   - src: scripts/staff-keycloak/admin-token.py

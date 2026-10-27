@@ -76,8 +76,9 @@ host's SSH window (2 hours after the host plan):
 3. Run it again for YubiKey 2 (the spare). `kc_admin.py keys <username>`
    must list two passkeys.
 
-Mail goes through the Google Workspace SMTP relay, which must accept the
-host's Vultr address (Samuel, Workspace admin console, once).
+Mail goes through the Google Workspace SMTP relay, for both realms. The
+relay must accept the host's external address (identity@, Workspace admin
+console, once).
 
 ## Rotate the signing key
 
