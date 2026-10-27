@@ -207,3 +207,8 @@ platform_mint_scripts:
   # as root, with no root shell (platform#219).
   - src: ansible/roles/gateway-runner/files/platform-openbao
     dest: platform-openbao
+  # Shows and shreds wazuh-1's first-boot passwords, and runs the Wazuh
+  # manager playbook from a commit on main, over the root-only deploy key
+  # (platform#185, wazuh-manager README rows 7 and 9).
+  - src: ansible/roles/gateway-runner/files/platform-wazuh
+    dest: platform-wazuh
