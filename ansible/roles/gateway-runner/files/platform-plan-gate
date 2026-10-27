@@ -101,6 +101,8 @@ MAIN = "refs/heads/main"
 MAIN_EVENTS = ("push", "schedule", "workflow_dispatch")
 CONFIG = "/etc/arcforge/platform/runner.json"
 POLICY = "/etc/arcforge/platform/plan-stacks"
+# Seconds between job reads while GitHub still shows our job as queued.
+JOB_WAITS = (1, 2, 3, None)
 APPLY_POLICY = "/etc/arcforge/platform/apply-stacks"
 RUNNER_ID = "/run/platform-runner/runner-id"
 MAX_TOKEN = 16384
@@ -280,22 +282,36 @@ def check_github(claims: dict, repo: str, job: str, need_head: bool) -> str:
     if not runner_id.isdigit():
         raise Refused(f"{RUNNER_ID} holds no runner id")
     run_id, attempt = claims.get("run_id"), claims.get("run_attempt")
-    if claims.get("check_run_id"):
-        jobs = [token_tool.github("GET", f"/repos/{repo}/actions/jobs/{int(claims['check_run_id'])}", token)]
-    else:
-        jobs = token_tool.github(
+
+    def fetch() -> list:
+        if claims.get("check_run_id"):
+            return [token_tool.github("GET", f"/repos/{repo}/actions/jobs/{int(claims['check_run_id'])}", token)]
+        return token_tool.github(
             "GET", f"/repos/{repo}/actions/runs/{int(run_id)}/attempts/{int(attempt)}/jobs?per_page=100", token
         ).get("jobs", [])
-        jobs = [j for j in jobs if str(j.get("runner_id")) == runner_id]
-    live = [
-        j for j in jobs
-        if str(j.get("run_id")) == str(run_id)
-        and str(j.get("run_attempt", attempt)) == str(attempt)
-        and j.get("status") == "in_progress"
-        and j.get("name") == job
-        and str(j.get("runner_id")) == runner_id
-    ]
+
+    def ours(j: dict) -> bool:
+        return (str(j.get("run_id")) == str(run_id)
+                and str(j.get("run_attempt", attempt)) == str(attempt)
+                and j.get("name") == job)
+
+    # GitHub's API can lag the runner by some seconds: the job that runs this
+    # can still read as queued, with no runner. Ask again only for that job,
+    # and only for a short time; every check below still applies.
+    for wait in JOB_WAITS:
+        jobs = fetch()
+        live = [j for j in jobs if ours(j) and j.get("status") == "in_progress" and str(j.get("runner_id")) == runner_id]
+        starting = [j for j in jobs if ours(j) and j.get("status") in ("queued", "waiting", "pending") and not j.get("runner_id")]
+        if live or not starting or wait is None:
+            break
+        time.sleep(wait)
     if len(live) != 1:
+        seen = "; ".join(
+            f"job {j.get('id')} run {j.get('run_id')}/{j.get('run_attempt')} {j.get('name')!r} {j.get('status')} runner {j.get('runner_id')}"
+            for j in jobs[:5]
+        )
+        print(f"platform-plan-gate: wanted run {run_id}/{attempt} {job!r} in_progress runner {runner_id}; GitHub says: {seen or 'no job'}",
+              file=sys.stderr)
         raise Refused(f"the token is not from the {job} job running now on this runner (id {runner_id})")
     return main_sha
 
