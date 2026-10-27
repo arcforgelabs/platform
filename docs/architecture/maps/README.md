@@ -51,6 +51,7 @@ Shared modules in `shared/` are the single source for both maps. Edit them, then
 | Pop-up fact lines shared by both maps | `shared/sysfacts.js`. It fills `window.EX` from the graph. `shared/pop.js` places the pop-up and turns `Name [address]` into a link. |
 | Logos | Official files in `vendor-landscape/logos/`. `shared/logos.js` embeds them as `window.VL_LOGOS` and records `window.VL_LOGO_SRC` (where the mark came from). A tool with no mark of its own uses the parent project’s mark or its site icon, and the logo note says so. Do not draw a made-up mark. A rejected tool can show its mark in section 12 and stay off the landscape. |
 | Money: what each vendor is paid, the provider connection map, the cost toggle and the scaling model | `vendor-landscape/src/money.js`. `COST` is one line per paid vendor (A$ a month, kind, status, plan, sources, `guess: true` for an estimate). `NODES` and `LINKS` draw the hero. `SCALE` and `BOX` hold the unit prices and the guessed usage per customer; `FX` is the exchange rate assumption. Every price names a `VL_S` key; the `p.*` keys are the vendor pricing pages. |
+| The board, list and table of every vendor (section 08): views, filters, sort, group-by columns | `vendor-landscape/src/vendor-landscape.src.html`, the `08 every vendor` block. `GROUPS` lists the group-by columns, `FILTERS` the filter selects, `COLS` the table columns, and `label(v, k)` turns a vendor field into the text a column shows and the group it falls in. Add a column to all three. |
 | Who holds which key | `specs/key-holder-view.json` is the spec. Copy that object into `vendor-landscape/src/keyholder.js` as `window.VL_KH`. `specs/key-holder-view.md` is the same spec for reading. `specs/build_key_holder_spec.py` regenerates the JSON and the markdown beside itself. |
 
 `shared/sysfacts.js` throws if a fact names a source key that `VL_S` does not have. That is intentional.
@@ -73,7 +74,9 @@ node docs/architecture/maps/build.js --check
 
 The build also fails when `keyholder.js` and `specs/key-holder-view.json` are not the same object.
 
-The build needs Node only. It does not install packages. It inlines `kit/` (the explainer kit these pages were drawn with: `tokens.css`, `explainer.css`, `themes.js`, `charts.js`, `draw.js`, `explainer.js`), `shared/`, the key-holder and money scripts, and the small drawing libraries under `vendor-landscape/src/lib/`.
+The build needs Node only. It does not install packages. It inlines `kit/` (the explainer kit these pages were drawn with: `tokens.css`, `explainer.css`, `themes.js`, `charts.js`, `draw.js`, `canvas.js`, `explainer.js`), `shared/`, the key-holder and money scripts, and the small drawing libraries under `vendor-landscape/src/lib/`.
+
+`kit/canvas.js` is ours, not a copy of the explainer kit: it adds an Expand button to every figure that holds a vector graphic and opens it on a full-window canvas (hand tool, select tool with shift-click and box select, zoom buttons, wheel and pinch, pop-ups kept). It reads tokens only, so it can be lifted into the explainer kit unchanged. Mark a figure `data-canvas="off"` to skip it, or `data-canvas` to include a figure that is not an `.ex-figure`.
 
 ## The kit check
 
