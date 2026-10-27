@@ -18,6 +18,10 @@ good="$ROOT/secrets/vendor-parents/linode.sops.yaml"
 cat >"$work/bin/sops" <<'EOF'
 #!/usr/bin/env bash
 echo sops >>"$STUB/calls"
+if [ -f "$STUB/sops.fail" ]; then
+  printf 'Failed to get the data key required to decrypt the SOPS file.\nGroup 0: FAILED\n' >&2
+  exit 128
+fi
 echo stub-parent
 EOF
 cat >"$work/bin/ssh" <<'EOF'
@@ -27,8 +31,9 @@ echo ssh >>"$STUB/calls"
 EOF
 chmod +x "$work/bin/"*
 
-run_list() { # <fixture file>; sets code
+run_list() { # <fixture file> [sops-fails]; sets code
   rm -rf "$work/s"; mkdir "$work/s"
+  [ -z "${2:-}" ] || touch "$work/s/sops.fail"
   cp "$1" "$work/repo/secrets/vendor-parents/linode.sops.yaml"
   set +e
   STUB="$work/s" PATH="$work/bin:$PATH" GATEWAY_HOST=gw SOPS_AGE_KEY_CMD=true \
@@ -57,5 +62,13 @@ run_list "$work/swapped.yaml"; refused "a YubiKey that is not approved"
 # The value in plain text, the YubiKey metadata kept.
 sed -E 's/^linode_parent_token: .*/linode_parent_token: plain-value/' "$good" >"$work/plain.yaml"
 run_list "$work/plain.yaml"; refused "a plain value"
+
+# The YubiKey unlock fails (wrong PIN, no touch): one plain line, and the
+# gateway is never called with an empty token.
+run_list "$good" sops-fails
+[ "$code" = 1 ] || fail "a failed unlock: exit $code"
+grep -qx sops "$work/s/calls" && ! grep -q ssh "$work/s/calls" || fail "ssh ran after a failed unlock"
+grep -q 'could not unlock the parent' "$work/s/out" || fail "no plain message after a failed unlock: $(cat "$work/s/out")"
+! grep -q 'Group 0' "$work/s/out" || fail "the raw sops dump was shown"
 
 echo "with-parent: all tests passed"
