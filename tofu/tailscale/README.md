@@ -20,9 +20,9 @@ overwrites a console edit.
 
 1. Edit `policy.hujson` or `main.tf` on a branch and open a pull request.
 2. The `plan` check plans this stack on the gateway runner. Read the diff in
-   the job output. The `static` check also runs `test-policy.py`: the
-   operator agent's grant is either absent or exactly the rotation window
-   (moved from infrastructure `scripts/test-operator-agent-rotation.py`).
+   the job output. The `static` check also runs `test-policy.py`: one SSH
+   door per box (`docs/ssh-exceptions.md`), one role tag per box
+   (`docs/tag-exceptions.md`), and no agent tag on the tailnet.
 3. Merge. The `apply` job applies it on the gateway, then plans again, which
    must show no changes. The `record` job writes the deploy record issue and
    closes it.

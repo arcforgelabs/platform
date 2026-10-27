@@ -142,7 +142,7 @@ Refinements 4 and 5 (Bitwarden event log and canary item) wait on Samuel: they n
 
 ## Tests in this repo
 
-- `tests/test-rules.py`: 72 synthetic events through a real Wazuh 4.14.9 manager (logtest socket).
+- `tests/test-rules.py`: 85 synthetic events through a real Wazuh 4.14.9 manager (logtest socket).
 - `tests/test-cloud-audit.py`: the poller against fake provider replies.
 - `.github/workflows/security-monitoring-test.yml` runs both, validates the Alloy configs and the two stacks, and lints both roles.
 

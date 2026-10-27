@@ -47,6 +47,15 @@
     <group>arcforge_high,</group>
   </rule>
 
+  <!-- The static seal key (#193, approved 26 Oct). It changes only when
+       the openbao role first writes it; any later change pages. -->
+  <rule id="100313" level="15">
+    <if_group>syscheck</if_group>
+    <field name="file" type="pcre2">^/etc/openbao/seal/</field>
+    <description>OpenBao seal key file $(file) changed on $(agent.name)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
   <rule id="100312" level="12">
     <if_group>syscheck</if_group>
     <field name="file" type="pcre2">^(/etc/systemd/system/|/etc/cron|/etc/tailscale/|/etc/alloy/|/var/ossec/etc/)</field>
@@ -175,6 +184,57 @@
     <same_field>request.remote_address</same_field>
     <description>OpenBao: 10 or more permission denied replies to $(request.remote_address) in 1 minute on $(agent.name)</description>
     <group>arcforge_high,</group>
+  </rule>
+
+  <!-- Sign-in method settings: the pinned Keycloak keys and bound issuer on
+       auth/jwt-staff, and the GitHub claims on the mint job's JWT role
+       (#193, approved 26 Oct). OpenTofu writes them from the gateway only. -->
+  <rule id="100409" level="15">
+    <if_sid>100400</if_sid>
+    <field name="request.path" type="pcre2">^auth/[^/]+/(config|role/)</field>
+    <field name="request.operation" type="pcre2">^(create|update|delete)$</field>
+    <list field="request.remote_address" lookup="not_address_match_key">etc/lists/arcforge-deploy-sources</list>
+    <description>OpenBao: $(request.operation) $(request.path) from $(request.remote_address), not the gateway, on $(agent.name)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <!-- A staff signing key change is a reviewed pull request; the issue is
+       the record that it went live. -->
+  <rule id="100441" level="12">
+    <if_sid>100400</if_sid>
+    <field name="request.path" type="pcre2">^auth/jwt-staff/config$</field>
+    <field name="request.operation" type="pcre2">^(create|update|delete)$</field>
+    <description>OpenBao: staff sign-in keys or issuer changed by OpenTofu on $(agent.name)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <rule id="100440" level="8">
+    <if_sid>100400</if_sid>
+    <field name="request.path" type="pcre2">^auth/[^/]+/(config|role/)</field>
+    <field name="request.operation" type="pcre2">^(create|update|delete)$</field>
+    <description>OpenBao: OpenTofu $(request.operation) $(request.path) on $(agent.name)</description>
+  </rule>
+
+  <!-- kv-admin/ holds the Cloudflare master. Every read needs a control
+       group tap and comes from the mint job on the gateway. -->
+  <rule id="100442" level="15">
+    <if_sid>100400</if_sid>
+    <field name="request.path" type="pcre2">^kv-admin/</field>
+    <list field="request.remote_address" lookup="not_address_match_key">etc/lists/arcforge-deploy-sources</list>
+    <description>OpenBao: $(request.operation) $(request.path) from $(request.remote_address), not the gateway, on $(agent.name)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <rule id="100443" level="8">
+    <if_sid>100400</if_sid>
+    <field name="request.path" type="pcre2">^kv-admin/</field>
+    <description>OpenBao: $(request.operation) $(request.path) by $(auth.display_name) on $(agent.name)</description>
+  </rule>
+
+  <rule id="100444" level="5">
+    <if_sid>100400</if_sid>
+    <field name="request.path" type="pcre2">^sys/control-group/authorize$</field>
+    <description>OpenBao: control group approved by $(auth.display_name) on $(agent.name)</description>
   </rule>
 
   <!-- Keycloak rules: arcforge_keycloak.xml (100410-100439). -->

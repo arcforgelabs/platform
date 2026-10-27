@@ -6,6 +6,6 @@
 Defaults:{{ op.name }} env_reset, !requiretty
 {% endfor %}
 {% for op in platform_operators %}
-{{ op.name }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-tofu plan tofu/*, /usr/local/sbin/platform-tofu apply tofu/*, /usr/local/sbin/platform-tofu new-state-key tofu/*, /usr/local/sbin/platform-tofu new-state-key --allow-missing-paper tofu/*{% for s in platform_mint_scripts %}, /usr/local/sbin/{{ s.dest }} *{% endfor %}
+{{ op.name }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-tofu plan tofu/*, /usr/local/sbin/platform-tofu apply tofu/*, /usr/local/sbin/platform-tofu new-state-key tofu/*{% for s in platform_mint_scripts %}, /usr/local/sbin/{{ s.dest }} *{% endfor %}
 
 {% endfor %}
