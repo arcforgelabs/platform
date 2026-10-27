@@ -1,18 +1,8 @@
 ---
 # Applies the golden Linux jobs to the machine it runs on, as device
-# samuel-laptop. For a throwaway runner or container only (test-local.sh).
-- name: Golden jobs on this machine
-  hosts: localhost
-  connection: local
-  gather_facts: false
-  become: true
-  vars_files:
-    - ../../../../tofu/tailscale/devices.yaml
+# samuel-laptop, through the laptop's own playbook. For a throwaway runner or
+# container only (test-local.sh).
+- name: The laptop's playbook
+  ansible.builtin.import_playbook: ../../../playbooks/workstation-local.yml
   vars:
-    inventory_hostname: samuel-laptop
-    workstation_os: linux
-    workstation_jobs: [baseline, toolchain, dotfiles, backup]
-    workstation_operator: "{{ devices['samuel-laptop'].operator }}"
-    workstation_dotfiles_extra: "{{ devices['samuel-laptop'].dotfiles }}"
-  roles:
-    - role: ../..
+    device: samuel-laptop

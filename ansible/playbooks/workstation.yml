@@ -4,18 +4,24 @@
 #   cd ansible && ansible-playbook playbooks/workstation.yml --check --diff
 #   cd ansible && ansible-playbook playbooks/workstation.yml
 # The forge server reaches each device over the tailnet on tcp:22 only
-# (policy.hujson: tag:gateway -> tag:operator-admin-target), as the
+# (policy.hujson: tag:gateway -> tag:workstation), as the
 # platform-deploy user that the bootstrap made (docs/workstations.md).
-# Each device's OS and jobs come from tofu/tailscale/devices.yaml.
+# Each device's OS and jobs come from tofu/tailscale/devices.yaml, its
+# login and device-only dotfiles from workstations/devices.yaml (platform#201).
+# A device with `apply: local` there (the laptop) is not in the inventory:
+# Samuel runs playbooks/workstation-local.yml on it.
 - name: Linux workstations
   hosts: workstations_linux
   gather_facts: false
   become: true
   vars_files:
     - ../../tofu/tailscale/devices.yaml
+    - ../../workstations/devices.yaml
   vars:
     workstation_os: "{{ devices[inventory_hostname].os }}"
     workstation_jobs: "{{ devices[inventory_hostname].jobs }}"
+    workstation_operator: "{{ workstations[inventory_hostname].operator }}"
+    workstation_dotfiles_extra: "{{ workstations[inventory_hostname].dotfiles | default([]) }}"
     workstation_operator: "{{ devices[inventory_hostname].operator }}"
     workstation_dotfiles_extra: "{{ devices[inventory_hostname].dotfiles | default([]) }}"
   roles:

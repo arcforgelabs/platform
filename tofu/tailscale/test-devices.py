@@ -3,7 +3,6 @@
 
     python3 -I tofu/tailscale/test-devices.py
 """
-import datetime
 import re
 import unittest
 from pathlib import Path
@@ -14,7 +13,6 @@ HERE = Path(__file__).resolve().parent
 DEVICES = yaml.safe_load((HERE / "devices.yaml").read_text())
 INVENTORY = yaml.safe_load((HERE.parent.parent / "ansible/inventory/hosts.yml").read_text())
 POLICY = (HERE / "policy.hujson").read_text()
-GOLDEN = yaml.safe_load((HERE.parent.parent / "workstations/golden.yaml").read_text())
 
 
 def inventory_group(name: str) -> set:
@@ -31,24 +29,13 @@ class DeviceTests(unittest.TestCase):
     def test_each_device_is_reachable_by_the_forge_server_and_has_known_tags(self) -> None:
         owned = set(re.findall(r'"(tag:[a-z-]+)":\s*\[', POLICY))
         for name, d in DEVICES["devices"].items():
-            self.assertIn("tag:operator-admin-target", d["tags"], name)
+            self.assertIn("tag:workstation", d["tags"], name)
             self.assertLessEqual(set(d["tags"]), owned, name)
             if "remote-desktop" in d["jobs"]:
                 self.assertIn("tag:remote-desktop", d["tags"], name)
             self.assertIn(d["os"], ("linux", "windows"), name)
 
-    def test_golden_fields_have_the_right_shape(self) -> None:
-        # platform#201: each exception names a golden control and has a
-        # reason, an owner and an end date, so it cannot stay forever.
-        controls = {c["id"] for c in GOLDEN["controls"]}
-        for name, d in DEVICES["devices"].items():
-            self.assertIsInstance(d.get("allowed_listeners", []), list, name)
-            for e in d.get("exceptions") or []:
-                self.assertIn(e["control"], controls, name)
-                self.assertTrue(e["reason"].strip() and e["owner"].strip(), name)
-                self.assertIsInstance(e["until"], datetime.date, f"{name}: until must be a date (YYYY-MM-DD)")
-
-    def test_tags_stay_off_until_the_apply_client_can_write_devices(self) -> None:
+    def test_manage_tags_is_a_switch(self) -> None:
         self.assertIsInstance(DEVICES["manage_tags"], bool)
 
 

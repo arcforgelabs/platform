@@ -16,6 +16,21 @@
   loop_control:
     label: "{{ item.dest }}"
 
+# platform-role-self runs this role here with -c local, so the host needs
+# Ansible itself, and its own inventory name (the only target it may use).
+- name: Install Ansible for platform-role-self
+  ansible.builtin.apt:
+    name: ansible-core
+    state: present
+
+- name: Write this host's inventory name for platform-role-self
+  ansible.builtin.copy:
+    content: "{{ inventory_hostname }}\n"
+    dest: "{{ platform_config_dir }}/role-target"
+    owner: root
+    group: root
+    mode: "0644"
+
 - name: Make each operator account
   ansible.builtin.user:
     name: "{{ item.name }}"

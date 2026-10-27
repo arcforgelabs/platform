@@ -1,0 +1,126 @@
+#!/usr/bin/python3 -I
+"""Run the gateway-runner role on this host, from a commit on main. Root only.
+
+    sudo platform-role-self <40-character commit on main>
+
+For an operator on prod-forge-gateway-next (platform#150): after swap step 7
+no other host holds a root key to this one, so the role runs here, locally.
+The one argument is a commit. GitHub's compare API must show it on main
+(main is the same or ahead of it). The code is that commit's tarball, fetched
+the way platform-plan-source fetches main: the API's redirect must name this
+repo and that commit, and the tar's top directory must be
+<owner>-<repo>-<commit> (GitHub writes the full commit; the 7-character
+form is accepted too). It is unpacked with Python's "data"
+filter into a fresh root-owned directory under /var/lib/platform-role, and
+the only command run is:
+
+    ansible-playbook playbooks/gateway-runner.yml -e target=<this host> -c local
+
+<this host> is the inventory name the role itself wrote to
+/etc/arcforge/platform/role-target. No other argument, option or path reaches
+Ansible. The App token is contents:read on this repo, lives one hour and is
+sent only to GitHub's API.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+
+LIBEXEC = "/usr/local/libexec/platform-runner"
+CONFIG = "/etc/arcforge/platform/runner.json"
+TARGET = "/etc/arcforge/platform/role-target"
+WORK = "/var/lib/platform-role"
+SHA = re.compile(r"[0-9a-f]{40}")
+HOST = re.compile(r"[a-z][a-z0-9-]{0,62}")
+PATH = "/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+
+class Refused(Exception):
+    pass
+
+
+def load(name: str, path: str):
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+
+
+def on_main(github, repo: str, token: str, sha: str) -> None:
+    """The commit is main or behind it: main is "identical" or "ahead"."""
+    result = github("GET", f"/repos/{repo}/compare/{sha}...main?per_page=1", token)
+    if result.get("status") not in ("identical", "ahead"):
+        raise Refused(f"{sha[:12]} is not on main (compare status {result.get('status')!r})")
+
+
+def unpack(stream, dest: str, tops) -> None:
+    """The tar's members, without the top directory, into dest. The top is
+    the first directory in the tar and must be one of tops."""
+    tops = (tops,) if isinstance(tops, str) else tuple(tops)
+    top = None
+    with tarfile.open(fileobj=stream, mode="r|gz") as tar:
+        for member in tar:
+            name = member.name.rstrip("/")
+            if member.type == tarfile.XGLTYPE:
+                continue
+            if top is None:
+                if member.type != tarfile.DIRTYPE or name not in tops:
+                    raise Refused(f"the tar starts with {name!r}, not one of {', '.join(tops)}")
+                top = name
+                continue
+            if name in (top, "pax_global_header") and member.type in (tarfile.DIRTYPE, tarfile.XGLTYPE):
+                continue
+            if not name.startswith(top + "/"):
+                raise Refused(f"the tar holds {name!r} outside {top}/")
+            member.name = name[len(top) + 1:]
+            if member.islnk():
+                member.linkname = member.linkname[len(top) + 1:] if member.linkname.startswith(top + "/") else member.linkname
+            tar.extract(member, dest, filter="data")
+
+
+def command(target: str) -> list[str]:
+    return ["ansible-playbook", "playbooks/gateway-runner.yml", "-e", f"target={target}", "-c", "local"]
+
+
+def main(argv: list[str]) -> int:
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    if len(argv) != 1 or not SHA.fullmatch(argv[0]):
+        raise SystemExit(__doc__.split("\n\n")[1])
+    sha = argv[0]
+    try:
+        with open(TARGET) as f:
+            target = f.read().strip()
+        if not HOST.fullmatch(target):
+            raise Refused(f"{TARGET} does not hold a host name")
+        with open(CONFIG) as f:
+            repo = json.load(f)["repo"]
+        token_tool = load("platform_github_token", f"{LIBEXEC}/platform-github-token")
+        plan_source = load("platform_plan_source", f"{LIBEXEC}/platform-plan-source")
+        token = token_tool.installation_token({"contents": "read"})
+        on_main(token_tool.github, repo, token, sha)
+        dest = os.path.join(WORK, sha)
+        os.makedirs(WORK, mode=0o700, exist_ok=True)
+        shutil.rmtree(dest, ignore_errors=True)
+        os.mkdir(dest, 0o755)
+        with plan_source.tarball(repo, token, sha) as stream:
+            base = repo.replace("/", "-")
+            unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+    except Refused as reason:
+        print(f"platform-role-self: refused: {reason}", file=sys.stderr)
+        return 1
+    except (ValueError, KeyError, OSError, tarfile.TarError) as error:
+        print(f"platform-role-self: refused: {type(error).__name__}: {error}", file=sys.stderr)
+        return 1
+    print(f"platform-role-self: main's code at {sha[:12]}, role on {target}, locally", file=sys.stderr)
+    env = {"PATH": PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1"}
+    return subprocess.run(command(target), cwd=os.path.join(dest, "ansible"), env=env).returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

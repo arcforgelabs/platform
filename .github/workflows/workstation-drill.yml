@@ -13,6 +13,9 @@ on:
       - scripts/workstation/make-autoinstall
       - scripts/workstation/enrol-disk-keys
       - scripts/workstation/vm-drill
+      - workstations/devices.yaml
+      - ansible/roles/workstation/**
+      - ansible/playbooks/workstation-local.yml
       - .github/workflows/workstation-drill.yml
 
 permissions:

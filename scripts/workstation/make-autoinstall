@@ -4,7 +4,7 @@
     python3 -I scripts/workstation/make-autoinstall DEVICE OUT_DIR
 
 Fills workstations/autoinstall/user-data.template.yaml from the device's entry
-in tofu/tailscale/devices.yaml, asks for the login password and a one-time
+in workstations/devices.yaml, asks for the login password and a one-time
 disk passphrase (each twice, never echoed), and writes OUT_DIR/user-data and
 OUT_DIR/meta-data. Copy both to the root of a USB drive labelled CIDATA and
 boot the Ubuntu 26.04 Desktop installer with it in. OUT_DIR must be outside
@@ -21,7 +21,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE = ROOT / "workstations/autoinstall/user-data.template.yaml"
-DEVICES = ROOT / "tofu/tailscale/devices.yaml"
+DEVICES = ROOT / "workstations/devices.yaml"
 
 
 def ask_twice(prompt):
@@ -65,9 +65,9 @@ def main():
     device, out = sys.argv[1], Path(sys.argv[2]).resolve()
     if ROOT in out.parents or out == ROOT:
         raise SystemExit("make-autoinstall: OUT_DIR must be outside the repository")
-    d = yaml.safe_load(DEVICES.read_text())["devices"].get(device)
+    d = yaml.safe_load(DEVICES.read_text())["workstations"].get(device)
     if not d or d["os"] != "linux":
-        raise SystemExit(f"make-autoinstall: {device} is not a Linux device in devices.yaml")
+        raise SystemExit(f"make-autoinstall: {device} is not a Linux device in workstations/devices.yaml")
     commit = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip() or "unknown"
 
     if os.environ.get("MAKE_AUTOINSTALL_TEST") == "1":  # tests only: fixed, fake values

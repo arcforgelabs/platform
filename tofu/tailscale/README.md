@@ -10,7 +10,7 @@ pull request is applied by the gateway runner, with no hand step.
 | `tailscale_acl.policy` | The whole policy file, [`policy.hujson`](policy.hujson) |
 | `tailscale_dns_configuration.tailnet` | MagicDNS, nameservers, search domains, split DNS |
 | `tailscale_tailnet_settings.tailnet` | Device and user approval, key expiry, auto-updates, external tailnets, console lock on the policy file. Network flow logs and HTTPS are set by an Owner in the admin console (the API refuses both) |
-| `tailscale_device_tags.workstation` | Tags on the operator workstations in [`devices.yaml`](devices.yaml) ([docs/workstations.md](../../docs/workstations.md)). Off while `manage_tags: false`: the apply client needs `devices:core` first |
+| `tailscale_device_tags.workstation` | Tags on the operator workstations in [`devices.yaml`](devices.yaml) ([docs/workstations.md](../../docs/workstations.md)). Needs `devices:core` (write) on the apply client. The policy applies after the tags, so no device holds a tag the policy no longer owns |
 
 Other devices' tags, routes and auth keys are not managed here. Do not
 edit the policy, DNS or these settings in the admin console: the next apply
@@ -20,9 +20,9 @@ overwrites a console edit.
 
 1. Edit `policy.hujson` or `main.tf` on a branch and open a pull request.
 2. The `plan` check plans this stack on the gateway runner. Read the diff in
-   the job output. The `static` check also runs `test-policy.py`: the
-   operator agent's grant is either absent or exactly the rotation window
-   (moved from infrastructure `scripts/test-operator-agent-rotation.py`).
+   the job output. The `static` check also runs `test-policy.py`: one SSH
+   door per box (`docs/ssh-exceptions.md`), one role tag per box
+   (`docs/tag-exceptions.md`), and no agent tag on the tailnet.
 3. Merge. The `apply` job applies it on the gateway, then plans again, which
    must show no changes. The `record` job writes the deploy record issue and
    closes it.
@@ -78,7 +78,7 @@ Names only. Each file is `root:root 0600` on prod-forge-gateway in
 | `plan/tailscale.env` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | `mint-token mint platform-tailscale-plan --perm 'Workers R2 Storage Bucket Item Read' --bucket arcforge-platform-tfstate-tailscale --fields s3 ...` |
 | | `TAILSCALE_OAUTH_CLIENT_ID`, `TAILSCALE_OAUTH_CLIENT_SECRET` | OAuth client `platform-tailscale-plan`, scopes `policy_file:read`, `dns:read`, `feature_settings:read`, and the two that Tailscale requires with `policy_file:read`: `devices:core:read`, `devices:posture_attributes:read`. No tag. `scripts/tailscale/place-oauth-client plan <client id>` |
 | `apply/tailscale.env` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | `mint-token mint platform-tailscale-apply --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-platform-tfstate-tailscale --fields s3 ...` |
-| | `TAILSCALE_OAUTH_CLIENT_ID`, `TAILSCALE_OAUTH_CLIENT_SECRET` | OAuth client `platform-tailscale-apply`, scopes `policy_file`, `dns`, `feature_settings` (write), and the two that Tailscale requires with `policy_file`: `devices:core:read`, `devices:posture_attributes`. No tag. `scripts/tailscale/place-oauth-client apply <client id>` |
+| | `TAILSCALE_OAUTH_CLIENT_ID`, `TAILSCALE_OAUTH_CLIENT_SECRET` | OAuth client `platform-tailscale-apply`, scopes `policy_file`, `dns`, `feature_settings`, `devices:core` and `devices:posture_attributes` (all write), tag `tag:tailscale-apply`. A client can set only the tags that its own tag owns, so `tag:workstation` and `tag:remote-desktop` list `tag:tailscale-apply` as an owner; with no tag the device-tag apply fails with 400 (Deploy #267). Place with `scripts/gateway/place-copied` (#257) |
 
 Mint the R2 tokens first, on the gateway, with the Cloudflare master token
 on stdin and both of the gateway's addresses (tofu/bootstrap/README.md,

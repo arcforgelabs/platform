@@ -20,7 +20,7 @@
     marker: "# {mark} arcforgelabs/platform workstation dotfiles"
     block: "{{ lookup('ansible.builtin.file', 'dotfiles/gitconfig') }}"
 
-- name: Device-only dotfiles from devices.yaml
+- name: Device-only dotfiles from workstations/devices.yaml
   ansible.builtin.copy:
     dest: "{{ workstation_home }}/{{ item.path }}"
     content: "{{ item.content }}"

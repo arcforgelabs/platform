@@ -1,5 +1,5 @@
 ---
-# Jobs come from tofu/tailscale/devices.yaml. The golden workstation jobs
+# Jobs come from tofu/tailscale/devices.yaml (pushed) or workstations/devices.yaml (local). The golden workstation jobs
 # (platform#201) are Linux only for now; Windows gets the audit and the plan
 # in docs/workstation-rebuild.md.
 - name: Golden baseline (Linux)

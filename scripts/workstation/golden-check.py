@@ -6,11 +6,12 @@
 
 Each audit comes from scripts/workstation/audit-linux or audit-windows.ps1.
 The device is the audit's host name, or --device NAME for a single audit.
-Controls are in workstations/golden.yaml; each device's tags, allowed
-listeners and dated exceptions are in tofu/tailscale/devices.yaml.
+Controls are in workstations/golden.yaml; each device's allowed listeners and
+dated exceptions are in workstations/devices.yaml, and its tailnet tags in
+tofu/tailscale/devices.yaml (none for a device that is not there).
 
 Result per control: PASS, FAIL, EXCEPTION (fails, but a dated exception in
-devices.yaml covers it), UNKNOWN (the audit could not read the fact), or
+workstations/devices.yaml covers it), UNKNOWN (the audit could not read the fact), or
 N/A (not for this OS). Exits 1 if any "must" control is FAIL, so a nightly
 run or the rebuild runbook can stop on it.
 """
@@ -24,7 +25,17 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 GOLDEN = ROOT / "workstations/golden.yaml"
-DEVICES = ROOT / "tofu/tailscale/devices.yaml"
+WORKSTATIONS = ROOT / "workstations/devices.yaml"
+TAILNET = ROOT / "tofu/tailscale/devices.yaml"
+
+
+def load_devices():
+    """Each workstation's golden fields, with its tailnet tags added."""
+    tailnet = yaml.safe_load(TAILNET.read_text())["devices"]
+    out = {}
+    for name, d in yaml.safe_load(WORKSTATIONS.read_text())["workstations"].items():
+        out[name] = {**d, "tags": (tailnet.get(name) or {}).get("tags", [])}
+    return out
 
 
 def version(v):
@@ -57,9 +68,9 @@ def evaluate(expect, value, device, name):
 
 
 def check(audit, device_name, golden, devices, today):
-    device = devices["devices"].get(device_name)
+    device = devices.get(device_name)
     if device is None:
-        raise SystemExit(f"{device_name}: not in devices.yaml")
+        raise SystemExit(f"{device_name}: not in workstations/devices.yaml")
     exceptions = {e["control"]: e for e in device.get("exceptions") or []}
     rows = []
     for c in golden["controls"]:
@@ -92,13 +103,13 @@ def short(value):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("audits", nargs="+", type=Path)
-    ap.add_argument("--device", help="device name in devices.yaml (one audit only)")
+    ap.add_argument("--device", help="device name in workstations/devices.yaml (one audit only)")
     ap.add_argument("--json", action="store_true", help="print the results as JSON")
     ap.add_argument("--today", default=datetime.date.today().isoformat(), help=argparse.SUPPRESS)
     args = ap.parse_args()
 
     golden = yaml.safe_load(GOLDEN.read_text())
-    devices = yaml.safe_load(DEVICES.read_text())
+    devices = load_devices()
     today = datetime.date.fromisoformat(args.today)
     if args.device and len(args.audits) != 1:
         ap.error("--device takes one audit")

@@ -10,7 +10,7 @@ runner groups (GitOps Plan, Repo).
 | Rule | Setting |
 |---|---|
 | Pull request | Required. One approval, code owner review (`CODEOWNERS`: Samuel, named again for `.github/workflows/`, `CODEOWNERS` and `tofu/github/`), stale approvals dismissed on push. Squash merge only. |
-| Required checks | `context`, `static`, `plan`, `role-test`, from the GitHub Actions app only, and the branch must be up to date with `main`. |
+| Required checks | `context`, `static`, `plan`, `role-test`, `box-policy`, `secret-scan`, from the GitHub Actions app only, and the branch must be up to date with `main`. |
 | History | No deletion, no force push, linear history, signed commits (a squash merge on github.com is signed by GitHub). |
 | Bypass | Organisation admins and repository admins, **in a pull request only** (`bypass_mode = "pull_request"`). Nobody can push to `main` directly. |
 
@@ -52,8 +52,8 @@ blocked.
 3. From a root shell on the gateway, in a copy of merged main:
    `platform-tofu apply tofu/github`. Read the plan: one import and one
    in-place update of `github_repository_ruleset.main`, nothing else.
-4. Open any pull request and check that it shows `context`, `static`, `plan`
-   and `role-test` as required.
+4. Open any pull request and check that it shows `context`, `static`, `plan`,
+   `role-test`, `box-policy` and `secret-scan` as required.
 
 ## Known limit: the plan never shows "No changes"
 

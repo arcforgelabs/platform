@@ -20,13 +20,13 @@
   gather_facts: false
   become: true
   vars_files:
-    - ../../tofu/tailscale/devices.yaml
+    - ../../workstations/devices.yaml
   tasks:
     - name: Run the audit as root
       ansible.builtin.script:
         cmd: >-
           {{ playbook_dir }}/../../scripts/workstation/audit-linux
-          --home /home/{{ devices[inventory_hostname].operator | quote }}
+          --home /home/{{ workstations[inventory_hostname].operator | quote }}
         executable: /usr/bin/python3 -I
       register: audit
       changed_when: false

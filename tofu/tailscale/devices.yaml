@@ -7,88 +7,24 @@
 # Add a device: it joins the tailnet once by Samuel's sign-in
 # (docs/workstations.md, Add a device), then a pull request sets
 # `joined: true` here and adds it to the inventory.
-#
-# Golden workstation fields (platform#201, workstations/golden.yaml):
-#   hardware:           what the device is, as evidence. Not a dependency.
-#   allowed_listeners:  ports that may listen on a non-tailnet address.
-#   exceptions:         a golden control this device does not meet yet. Each
-#                       needs a reason, an owner and an end date; the check
-#                       fails after that date (test-devices.py checks the shape).
 
-# Off until the apply OAuth client holds `devices:core` (write). Today it holds
-# only `devices:core:read` (README.md, Credentials), and an apply with this on
-# would fail. Turn on in the pull request that follows the new client.
+# Off until the apply OAuth client holds tag:tailscale-apply. A client with
+# no tag may not set tags (the first apply, Deploy #267, failed with 400).
+# Turn on in the pull request after the tagged client is placed.
 manage_tags: false
 
+# One role tag per device: tag:workstation. tag:remote-desktop is the only
+# add-on (docs/tag-exceptions.md). samuel-laptop (workstation-02-framework) is
+# not here: it has no tag and acts as Samuel (platform#194 tag plan), so it is
+# a controlling device only and nothing deploys to it.
 devices:
   workstation-01-x-forge:
     os: linux
     joined: true
     jobs: [baseline, toolchain, dotfiles, backup, remote-desktop]
-    operator: samuelrodda
     tags:
       - tag:workstation
-      - tag:operator-admin-target
-      - tag:database-client
       - tag:remote-desktop
-    hardware:
-      board: ASUS ProArt X670E-CREATOR WIFI
-      cpu: AMD Ryzen 9 7950X, 16 cores
-      memory_gib: 64
-      gpu: NVIDIA RTX 4090 (vfio-pci for win11-gpu, or host CUDA); AMD iGPU for the desktop
-      tpm: firmware TPM 2.0 (AMD fTPM)
-      disks: [Samsung 990 PRO 2 TB (root), 3x Seagate FireCuda 530 4 TB, Samsung 860 QVO 2 TB SATA]
-      notes: Dual boot with xforge-windows. Hosts the libvirt VMs win11-gpu and the CI runners.
-    # Read 26 Oct 2026: also tcp/8765 (a leftover web server), 53, 67 and 111
-    # (libvirt on the LAN side) and udp/5353. Each needs a reason or goes.
-    allowed_listeners: [tcp/22, udp/41641]
-    # Autoinstall (scripts/workstation/make-autoinstall): the root disk, and
-    # whether to add the NVIDIA driver.
-    install:
-      disk: {model: "Samsung SSD 990 PRO*"}
-      drivers: true
-    exceptions:
-      - control: disk-encryption
-        reason: 0 of 5 drives encrypted (read 26 Oct 2026). Needs a wipe and reinstall in a planned window, after the laptop pilot.
-        owner: samuel
-        until: 2026-12-18
-      - control: disk-unlock
-        reason: Comes with the reinstall.
-        owner: samuel
-        until: 2026-12-18
-      - control: os-latest
-        reason: Ubuntu 24.04.5; 26.04 comes with the reinstall.
-        owner: samuel
-        until: 2026-12-18
-      - control: secure-boot
-        reason: Off in firmware. Turned on at the reinstall, after the NVIDIA and vfio modules are checked as signed.
-        owner: samuel
-        until: 2026-12-18
-  # workstation-02-framework.
-  samuel-laptop:
-    os: linux
-    joined: true
-    jobs: [baseline, toolchain, dotfiles, backup, remote-desktop]
-    # Not read yet: the laptop was offline at the 26 Oct audit. Check before the first run.
-    operator: samuelrodda
-    tags:
-      - tag:operator-workstation
-      - tag:operator-admin-target
-      - tag:database-client
-      - tag:remote-desktop
-    hardware:
-      model: Framework Laptop (Intel, Iris Xe graphics)
-      tpm: firmware TPM 2.0 (Intel PTT)
-      notes: Ubuntu 26.04 on 11 Aug 2026. Pilot for the first wipe and rebuild. Leaves the desk, so its disk must never unlock without a PIN or a YubiKey.
-    install:
-      disk: {size: largest}
-      drivers: false
-    allowed_listeners: [tcp/22, udp/41641]  # sshd: the forge server pushes on the tailnet; ufw closes it elsewhere
-    dotfiles:
-      # Internal display goes black after resume on i915 (infrastructure
-      # docs/install/workstation-02-framework.md). Keep until Mutter fixes it.
-      - path: .config/environment.d/90-mutter-kms.conf
-        content: "MUTTER_DEBUG_FORCE_KMS_MODE=simple\n"
   # X Forge booted into bare-metal Windows. User-owned today; the first tag
   # makes it a tagged device.
   xforge-windows:
@@ -96,29 +32,13 @@ devices:
     joined: true
     jobs: [remote-desktop]
     tags:
-      - tag:operator-admin-target
+      - tag:workstation
       - tag:remote-desktop
-    hardware:
-      notes: The same machine as workstation-01-x-forge, booted into Windows. Shares the NTFS drives D, G and H with win11-gpu.
-    allowed_listeners: []
-    exceptions:
-      - control: disk-encryption
-        reason: D, G and H are read by two Windows installs; a protector in one locks out the other (infrastructure docs/install/x-forge-gpu-modes.md). Plan in docs/workstation-rebuild.md, X Forge.
-        owner: samuel
-        until: 2026-12-18
   # The Windows VM on X Forge. Not on the tailnet yet.
   win11-gpu:
     os: windows
     joined: false
     jobs: [remote-desktop]
     tags:
-      - tag:operator-admin-target
+      - tag:workstation
       - tag:remote-desktop
-    hardware:
-      notes: libvirt guest on workstation-01-x-forge (q35, OVMF Secure Boot, swtpm), RTX 4090 by vfio. Its disk image sits on the host's disk.
-    allowed_listeners: []
-    exceptions:
-      - control: disk-encryption
-        reason: The image is covered when the host's disk is LUKS2; D, G and H as for xforge-windows.
-        owner: samuel
-        until: 2026-12-18

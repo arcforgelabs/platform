@@ -20,11 +20,11 @@ ROOT = HERE.parents[1]
 DATA = HERE / "testdata"
 CHECK = HERE / "golden-check.py"
 GOLDEN = yaml.safe_load((ROOT / "workstations/golden.yaml").read_text())
-DEVICES = yaml.safe_load((ROOT / "tofu/tailscale/devices.yaml").read_text())
 
 spec = importlib.util.spec_from_file_location("golden_check", CHECK)
 gc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gc)
+DEVICES = gc.load_devices()
 
 
 def results(fixture, today="2026-10-26", device=None):
@@ -44,6 +44,22 @@ class GoldenFileTests(unittest.TestCase):
             self.assertEqual(len(c["expect"]), 1, c["id"])
             self.assertIn(next(iter(c["expect"])), ops, c["id"])
             self.assertTrue(c["why"].strip() and c["owner"].strip(), c["id"])
+
+    def test_device_fields_have_the_right_shape(self) -> None:
+        # Each exception names a golden control and has a reason, an owner
+        # and an end date, so it cannot stay forever.
+        controls = {c["id"] for c in GOLDEN["controls"]}
+        tailnet = yaml.safe_load((ROOT / "tofu/tailscale/devices.yaml").read_text())["devices"]
+        for name, d in DEVICES.items():
+            self.assertIn(d["os"], ("linux", "windows"), name)
+            self.assertIn(d["apply"], ("push", "local"), name)
+            # A pushed device is in the tailnet file; a local one has its own jobs.
+            self.assertTrue(name in tailnet if d["apply"] == "push" else bool(d.get("jobs")), name)
+            self.assertIsInstance(d.get("allowed_listeners", []), list, name)
+            for e in d.get("exceptions") or []:
+                self.assertIn(e["control"], controls, name)
+                self.assertTrue(e["reason"].strip() and e["owner"].strip(), name)
+                self.assertIsInstance(e["until"], datetime.date, f"{name}: until must be a date (YYYY-MM-DD)")
 
     def test_latest_ubuntu_matches_the_os_control(self) -> None:
         os_latest = next(c for c in GOLDEN["controls"] if c["id"] == "os-latest")
@@ -107,7 +123,7 @@ class CheckTests(unittest.TestCase):
     def test_an_unknown_device_is_refused(self) -> None:
         r = subprocess.run([sys.executable, "-I", str(CHECK), "--device", "nope", str(DATA / "laptop-golden.json")], capture_output=True, text=True)
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("not in devices.yaml", r.stderr)
+        self.assertIn("not in workstations/devices.yaml", r.stderr)
 
 
 class AutoinstallTests(unittest.TestCase):
@@ -120,7 +136,7 @@ class AutoinstallTests(unittest.TestCase):
         return yaml.safe_load((out / "user-data").read_text())["autoinstall"]
 
     def test_each_linux_device_renders_an_encrypted_install(self) -> None:
-        for name, d in DEVICES["devices"].items():
+        for name, d in DEVICES.items():
             if d["os"] != "linux":
                 continue
             doc = self.render(name)
@@ -137,7 +153,7 @@ class AutoinstallTests(unittest.TestCase):
             self.skipTest("SUBIQUITY_SCHEMA not set")
         import jsonschema
         schema = json.loads(Path(path).read_text())
-        for name, d in DEVICES["devices"].items():
+        for name, d in DEVICES.items():
             if d["os"] == "linux":
                 jsonschema.validate(self.render(name), schema)
 

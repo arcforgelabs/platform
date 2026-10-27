@@ -20,10 +20,15 @@ after each step. Write a Deploy record for each row.
 | # | Change | Command | Undo |
 |---|---|---|---|
 | 0 | none (read) | `linode_sso.py status` | – |
-| 1 | Emergency users `breakglass-1` (and `-2`): Samuel makes them in Cloud Manager, unrestricted, password 32+ characters in two halves, time-code two-factor, seed offline, mailbox only he opens. The agent never sees the secrets | – | delete the user |
+| 1 | One emergency user `breakglass-1` (Samuel, 27 Oct 2026: one user, no GitHub, no time code): Samuel makes it in Cloud Manager, unrestricted, email identity@arcforge.au, login method Google (identity@ is Tier 0: YubiKeys only, Advanced Protection, no codes). Linode keeps no password or time code for it. Google session length for the Tier 0 org unit is short, so no identity@ session stays open | – | delete the user |
 | 2 | IDP configuration, `enabled` true, `enforce` false | `linode_sso.py create --certs certs.json --go <card>` | `DELETE /v4/iam/idp-configs/<id>` |
 | 3 | SSO-required users: Samuel only. He signs in from a private window on the tailnet: Keycloak page, YubiKey prompt | `linode_sso.py include <samuel's username> --go <card>` | `PUT /v4/iam/idp-configs/<id>/users-included` with `{"usernames": []}` |
-| 4 | SSO exceptions: the emergency users. Samuel proves each one signs in | `linode_sso.py exclude breakglass-1 breakglass-2 --go <card>` | `exclude` again with the old list |
-| 5 | `enforce` true | `linode_sso.py enforce --emergency-proven breakglass-1 breakglass-2 --go <card>` | `linode_sso.py rollback --go <card>` |
+| 4 | SSO exceptions: the emergency user. Samuel proves it signs in with identity@ Google | `linode_sso.py exclude breakglass-1 --go <card>` | `exclude` again with the old list |
+| 5 | `enforce` true | `linode_sso.py enforce --emergency-proven breakglass-1 --go <card>` | `linode_sso.py rollback --go <card>` |
 
 `certs.json`: `tofu -chdir=tofu/staff-keycloak output -json saml_signing_certificates`.
+
+After step 5, prove twice more: `breakglass-1` still signs in with identity@
+Google (Linode documents that excluded users keep their own login method; this
+setup is not yet proven), and the Google button no longer opens Samuel's own
+user. If `breakglass-1` cannot sign in, run `rollback` at once.

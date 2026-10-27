@@ -40,7 +40,7 @@ workstation_rustdesk_options:
 workstation_jobs: []
 
 # ---- Golden workstation (platform#201, workstations/golden.yaml) ----------
-# The person's login account; from devices.yaml.
+# The person's login account; from workstations/devices.yaml.
 workstation_operator: ""
 workstation_home: "/home/{{ workstation_operator }}"
 
@@ -48,7 +48,7 @@ workstation_toolchain_apt: [git, gh, curl, jq, shellcheck, btop, python3, python
 
 # Bump with a change to files/dotfiles; golden.yaml expects this number.
 workstation_dotfiles_version: 1
-# Device-only dotfiles from devices.yaml: [{path, content}], path from home.
+# Device-only dotfiles from workstations/devices.yaml: [{path, content}], path from home.
 workstation_dotfiles_extra: []
 
 # Not backed up: rebuilt from code or the network, or too big to matter.

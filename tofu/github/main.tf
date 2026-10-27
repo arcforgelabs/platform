@@ -15,10 +15,12 @@ locals {
   # token can post a status with the same name.
   github_actions_app_id = 15368
   required_checks = [
-    "context",   # pr-context.yml: the four pull request sections
-    "static",    # plan.yml: format and validate
-    "plan",      # plan.yml: tofu plan on the gateway runner
-    "role-test", # role-tests.yml: attack tests on the gateway runner's root scripts
+    "context",     # pr-context.yml: the four pull request sections
+    "static",      # plan.yml: format and validate
+    "plan",        # plan.yml: tofu plan on the gateway runner
+    "role-test",   # role-tests.yml: attack tests on the gateway runner's root scripts
+    "box-policy",  # box-gates.yml: every server has a closed firewall, Ubuntu 26.04, no SSH passwords (platform#254)
+    "secret-scan", # box-gates.yml: no secret in plain text (platform#254)
   ]
 }
 

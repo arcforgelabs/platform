@@ -7,7 +7,7 @@ set -euo pipefail
 [ "${GOLDEN_TEST_THROWAWAY:-}" = yes ] || { echo "refused: set GOLDEN_TEST_THROWAWAY=yes on a throwaway machine" >&2; exit 2; }
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../../.." && pwd)"
-user="$(python3 -c 'import yaml,sys; print(yaml.safe_load(open(sys.argv[1]))["devices"]["samuel-laptop"]["operator"])' "$repo/tofu/tailscale/devices.yaml")"
+user="$(python3 -c 'import yaml,sys; print(yaml.safe_load(open(sys.argv[1]))["workstations"]["samuel-laptop"]["operator"])' "$repo/workstations/devices.yaml")"
 id "$user" >/dev/null 2>&1 || useradd -m "$user"
 # Ubuntu desktops have it; the apt module needs it for check mode.
 dpkg -s python3-apt >/dev/null 2>&1 || apt-get install -y -qq python3-apt >/dev/null
