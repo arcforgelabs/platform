@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Run one YubiKey job like a login prompt (platform#244).
+
+    yubikey-login --log <file> -- <command> [args...]
+
+yubikey-pin-window runs this in its window. The screen shows only:
+
+    YubiKey PIN: (hidden)
+    Touch your YubiKey now...
+    ✓ Done        or        ✗ <one reason>
+
+Everything the command prints goes to --log, never to the screen. The PIN is
+read here with no echo, held only in memory, and typed into the command's
+terminal when the YubiKey plugin asks for it. The exit code is the command's;
+the reason line is also written to <log>.reason for the agent.
+"""
+import argparse
+import getpass
+import os
+import pty
+import re
+import select
+import subprocess
+import sys
+
+TOUCH_RE = re.compile(rb"touch the yubikey", re.I)
+PIN_RE = re.compile(rb"enter pin for yubikey", re.I)
+# A YubiKey PIV PIN is 6 to 8 characters. A touch while the PIN prompt waits
+# makes the key type a 44-character one-time code instead.
+PIN_OK = re.compile(r"^.{6,8}$")
+
+
+def say(line: str) -> None:
+    sys.stdout.write(line + "\n")
+    sys.stdout.flush()
+
+
+def plugged_keys() -> int:
+    try:
+        out = subprocess.run(["age-plugin-yubikey", "--list"], capture_output=True, text=True, check=False).stdout
+    except FileNotFoundError:
+        return -1
+    return len(set(re.findall(r"Serial: (\d+)", out)))
+
+
+def reason_for(log: bytes, saw_touch: bool) -> str:
+    text = log.decode(errors="replace")
+    tries = re.search(r"Invalid PIN[^\n]*?(\d+)\s+tr", text)
+    if tries:
+        return f"Wrong PIN. {tries.group(1)} tries left."
+    if re.search(r"PIN locked", text):
+        return "The PIN is locked after 3 wrong tries. Unlock it with the PUK."
+    if re.search(r"by accident|PIN was too long", text):
+        return "The key was touched while it waited for the PIN. Run it again: type the PIN, then touch."
+    if re.search(r"PIN was too short", text):
+        return "The PIN was too short."
+    if re.search(r"Timed out while waiting|Please insert", text):
+        return "No YubiKey found. Plug one in."
+    if saw_touch and re.search(r"Failed to decrypt YubiKey stanza|could not unlock", text):
+        return "The key was not touched in time."
+    # A tool that knows the reason says it in its last "<tool>: ..." line.
+    lines = [l.strip() for l in text.splitlines() if re.match(r"^[a-z][a-z-]+: ", l.strip())]
+    if lines:
+        return lines[-1].split(": ", 1)[1]
+    return "It did not work. Claude reads the details in the log."
+
+
+def run(cmd: list[str], pin: str, log_path: str) -> tuple[int, bytes, bool]:
+    pid, fd = pty.fork()
+    if pid == 0:
+        try:
+            os.execvp(cmd[0], cmd)
+        except OSError as error:
+            print(f"yubikey-login: cannot run {cmd[0]}: {error.strerror}")
+            os._exit(127)
+    log, sent_pin, saw_touch, buf = b"", False, False, b""
+    with open(log_path, "ab") as out:
+        while True:
+            try:
+                ready, _, _ = select.select([fd], [], [], 0.2)
+            except InterruptedError:
+                continue
+            if not ready:
+                if os.waitpid(pid, os.WNOHANG)[0]:
+                    break
+                continue
+            try:
+                chunk = os.read(fd, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            out.write(chunk)
+            out.flush()
+            log += chunk
+            buf = (buf + chunk)[-512:]
+            if not sent_pin and PIN_RE.search(buf):
+                os.write(fd, pin.encode() + b"\n")
+                sent_pin, buf = True, b""
+            elif sent_pin and PIN_RE.search(buf):
+                os.write(fd, b"\n")  # asked again: the PIN was refused; send nothing new
+                buf = b""
+            if not saw_touch and TOUCH_RE.search(buf):
+                say("  Touch your YubiKey now...")
+                saw_touch = True
+    _, status = os.waitpid(pid, 0)
+    return os.waitstatus_to_exitcode(status), log, saw_touch
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(prog="yubikey-login")
+    p.add_argument("--log", required=True)
+    p.add_argument("cmd", nargs=argparse.REMAINDER)
+    a = p.parse_args()
+    cmd = a.cmd[1:] if a.cmd[:1] == ["--"] else a.cmd
+    if not cmd:
+        p.error("no command")
+    reason_file = a.log + ".reason"
+    for path in (a.log, reason_file):
+        if os.path.lexists(path):
+            os.unlink(path)
+
+    def finish(code: int, reason: str = "") -> int:
+        with open(reason_file, "w") as f:
+            f.write(reason + "\n")
+        say("")
+        say("  ✓ Done" if code == 0 else f"  ✗ {reason}")
+        return code
+
+    keys = plugged_keys()
+    if keys == 0:
+        return finish(1, "No YubiKey found. Plug one in.")
+    if keys > 1:
+        return finish(1, f"{keys} YubiKeys are plugged in. Leave only one.")
+
+    try:
+        pin = getpass.getpass("  YubiKey PIN: ")
+    except (EOFError, KeyboardInterrupt):
+        return finish(1, "No PIN was typed.")
+    if not PIN_OK.match(pin):
+        pin = ""
+        return finish(1, "That was not a PIN (a key touch types a long code). Type only the PIN, then touch when asked.")
+    code, log, saw_touch = run(cmd, pin, a.log)
+    pin = ""
+    return finish(code, "" if code == 0 else reason_for(log, saw_touch))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
