@@ -107,10 +107,15 @@ plan client must hold read scopes only). Then it writes the file, and the
 script clears the clipboard. `--copied` skips the Enter prompt when
 the secret is on the clipboard already. `--stack prod-arc-node` places the
 `tofu/prod-arc-node` clients the same way (that stack's README).
-Nothing is pasted or printed. The clients in use since 25 October 2026 are
-`koxMeJ1bFc11CNTRL` (plan) and `khWs2NoQUq11CNTRL` (apply). The old clients
-were revoked in the console that day: `Tailscale | terraform-oauth` (used by
-infrastructure `tf.sh`), and two other clients that are not replaced.
+Nothing is pasted or printed. On prod-forge-gateway-next the apply client
+since 27 October 2026 is `ky2airEYGz11CNTRL` (tag `tag:tailscale-apply`; it
+replaced the untagged step 2.1 client `knDFzur7Dw11CNTRL`, deleted that day).
+Tailscale also grants `devices:core:read` with `devices:core`, so the
+granted list that `place-copied --scopes` compares has six scopes. The
+25 October 2026 clients `koxMeJ1bFc11CNTRL` (plan) and `khWs2NoQUq11CNTRL`
+(apply) serve the old gateway and go at the clean-up sitting (#215). The
+clients before them were revoked on 25 October: `Tailscale | terraform-oauth`
+(used by infrastructure `tf.sh`), and two other clients that are not replaced.
 
 State: bucket `arcforge-platform-tfstate-tailscale` (from `state_stacks` in
 `tofu/bootstrap`), encrypted with this stack's own passphrase,
