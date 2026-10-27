@@ -144,3 +144,7 @@ platform_mint_scripts:
   # key, GitHub App key) into its file, from stdin (#215 step 2.1).
   - src: scripts/gateway/place-key
     dest: place-key
+  # Runs this role on this host, locally, from a commit on main (platform#150:
+  # after swap step 7 no other host holds a root key to the gateway).
+  - src: ansible/roles/gateway-runner/files/platform-role-self
+    dest: platform-role-self
