@@ -1,2 +1,0 @@
-# Deliberately bad (platform#254): a fake token that secret-scan must stop.
-slack = "xoxb-123456789012-1234567890123-AbCdEfGhIjKlMnOpQrStUvWx"
