@@ -183,8 +183,10 @@ PY
 if fenced "$out" "$(grep -c '^tofu/' /tmp/sdrun.args)"; then pass "the plan output's workflow command is printed only while commands are stopped"; else fail "workflow command not fenced: $out"; fi
 grep -q 'may plan bootstrap' <<<"$out" && pass "the gate let it through: $(grep -m1 'may plan bootstrap' <<<"$out")" || fail "gate output: $out"
 perms="$(sort -u "$fake/app-token-requests" 2>/dev/null)"
-[ "$perms" = '{"permissions": {"actions": "read", "contents": "read"}, "repositories": ["platform"]}' ] &&
-  pass "the gate's App token is read-only: contents and actions, this repo" || fail "App token asked for: $perms"
+# The gate's token, then the customers source builder's (it plans nothing here).
+[ "$perms" = '{"permissions": {"actions": "read", "contents": "read"}, "repositories": ["platform"]}
+{"permissions": {"contents": "read"}, "repositories": ["platform"]}' ] &&
+  pass "the App tokens are read-only and for this repo only" || fail "App token asked for: $perms"
 
 echo "== 2. The attack: the branch edits plan.yml to plan tofu/bootstrap with a dumped environment"
 python3 -I - "$fake/main.yml" "$fake/branch.yml" <<'PY'

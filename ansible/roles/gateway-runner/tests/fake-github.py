@@ -68,6 +68,8 @@ MAIN_TREE = {
 # tree mode, old name). The compare reply, the commit's tree for customers/
 # and the blobs all come from this.
 CHANGED = {
+    # The honest pull request changes code only, so customers plans nothing.
+    "b" * 40: [("tofu/github/main.tf", "modified", b"# HONEST\n", "100644", None)],
     "d" * 40: [("customers/acme.yaml", "modified", b"name: acme\nlogin: email_code\nstaff:\n  email_domain: acme.com.au\nsupport_email: support@arcforge.au\nagent_name: Acme\n# PR-ACME\n", "100644", None),
                ("customers/zed.yaml", "added", b"name: zed\nlogin: email_code\nstaff:\n  email_domain: zed.com.au\nsupport_email: support@arcforge.au\nagent_name: Zed\n# PR-ZED\n", "100644", None)],
     "f" * 40: [("customers/acme.yaml", "modified", b"name: acme\n", "100644", None),
