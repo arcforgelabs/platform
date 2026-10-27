@@ -21,7 +21,7 @@ checklist in #203.
 | `cloudflare_zone_setting.site["tls_1_3"]` | `on` |
 | `cloudflare_zone_setting.site["always_use_https"]` | `on` |
 | `cloudflare_zone_setting.site["automatic_https_rewrites"]` | `on` |
-| `cloudflare_zone_setting.site["ssl"]` | `strict` (`ssl_mode`): Cloudflare checks the origin certificate of every proxied record. |
+| `cloudflare_zone_setting.site["ssl"]` | `full` (`ssl_mode`), the zone's live value on 27 Oct 2026: the origin must answer HTTPS. `strict` also checks its certificate; move to it once every proxied origin has a valid certificate. |
 
 Bot Fight Mode stays off: it challenges apps and agents that call the
 sign-in token address, and no rule can skip it.
@@ -79,11 +79,13 @@ person's profile are not in that list: Samuel checks them in the dashboard
 
 ## Before the first apply
 
-1. List the proxied records. Each proxied origin must have a valid
-   certificate, or set `ssl_mode = "full"` until it does.
+1. Read the zone's current `ssl` setting. The default `full` matches the
+   live value read on 27 Oct 2026, so the first apply does not change it.
+   Before `ssl_mode = "strict"`, check that each proxied origin has a valid
+   certificate.
 2. Apply `tofu/bootstrap` for the state bucket. Add `tofu/zone-security` to
    `PLAN_STACKS_MAIN` in `.github/workflows/plan.yml`.
-3. Mint the stack token: Zone Settings Edit, DNS Write and Zone Read on
+3. Mint the stack token: Zone Settings Write, DNS Write and Zone Read on
    `arcforge.au` only, `--allow-ip` the forge server.
 4. Samuel's yes, by Deploy record.
 
