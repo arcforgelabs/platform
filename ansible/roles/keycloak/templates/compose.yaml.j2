@@ -47,6 +47,9 @@ services:
       KC_HTTP_METRICS_SLOS: "250"
       KC_SPI_EVENTS_LISTENER__JBOSS_LOGGING__SUCCESS_LEVEL: info
     env_file: [{{ keycloak_secrets_dir }}/keycloak.env]
+    volumes:
+      # The Arc Forge login theme (console release, SHA-256 checked).
+      - {{ keycloak_dir }}/providers/arcforge-keycloak-theme.jar:/opt/keycloak/providers/arcforge-keycloak-theme.jar:ro
     # To the journal, where the Wazuh agent reads the event lines.
     logging:
       driver: journald

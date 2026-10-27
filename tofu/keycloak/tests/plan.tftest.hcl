@@ -47,6 +47,15 @@ run "one_realm_with_organizations_and_no_self_sign_up" {
   }
 }
 
+run "sign_in_pages_use_the_arc_forge_theme" {
+  command = plan
+
+  assert {
+    condition     = keycloak_realm.arcforge.login_theme == "arcforge" && keycloak_realm.arcforge.account_theme == null
+    error_message = "Sign-in pages use the arcforge login theme; the account console keeps Keycloak's own."
+  }
+}
+
 run "recovery_codes_are_offered_not_forced" {
   command = plan
 

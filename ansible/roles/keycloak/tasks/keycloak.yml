@@ -7,6 +7,26 @@
     group: root
     mode: "0755"
 
+- name: Make the providers folder
+  ansible.builtin.file:
+    path: "{{ keycloak_dir }}/providers"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Keycloak builds itself again at start when a provider changes ("start",
+# not "start --optimized").
+- name: Download the login theme and check its SHA-256
+  ansible.builtin.get_url:
+    url: "{{ keycloak_theme_url }}"
+    dest: "{{ keycloak_dir }}/providers/arcforge-keycloak-theme.jar"
+    checksum: "sha256:{{ keycloak_theme_sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart keycloak
+
 - name: Write the compose file
   ansible.builtin.template:
     src: compose.yaml.j2

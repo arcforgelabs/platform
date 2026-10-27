@@ -24,6 +24,10 @@ resource "keycloak_realm" "arcforge" {
 
   organizations_enabled = true
 
+  # The Arc Forge sign-in pages (console release JAR, installed by
+  # ansible/roles/keycloak). The account console and mail keep Keycloak's own.
+  login_theme = "arcforge"
+
   registration_allowed     = false
   login_with_email_allowed = true
   duplicate_emails_allowed = false

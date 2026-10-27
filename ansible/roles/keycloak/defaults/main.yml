@@ -20,6 +20,15 @@ keycloak_dir: /opt/keycloak
 keycloak_secrets_dir: /etc/arcforge/secrets/keycloak
 keycloak_swap_size_mb: 2048
 
+# The Arc Forge login theme (one theme, "arcforge", type login only), from the
+# public console release. The box downloads it and checks the SHA-256; a new
+# release is a pull request that changes these lines.
+keycloak_theme_release: v0.2.0
+keycloak_theme_url: >-
+  https://github.com/arcforgelabs/console/releases/download/{{ keycloak_theme_release
+  }}/arcforge-keycloak-theme-{{ keycloak_theme_release }}.jar
+keycloak_theme_sha256: a19d22ba6a6cde755b472e5a2f802925407b20a0943f60f1a9e38ba1b268659b
+
 # The service client tofu/keycloak signs in with. Keycloak makes it in the
 # master realm at first start from the KC_BOOTSTRAP_ADMIN_CLIENT_* values.
 keycloak_admin_client_id: platform-tofu
