@@ -8,10 +8,9 @@
 # (docs/workstations.md, Add a device), then a pull request sets
 # `joined: true` here and adds it to the inventory.
 
-# Off until the apply OAuth client holds tag:tailscale-apply. A client with
-# no tag may not set tags (the first apply, Deploy #267, failed with 400).
-# Turn on in the pull request after the tagged client is placed.
-manage_tags: false
+# On: the apply OAuth client holds tag:tailscale-apply (placed 27 Oct 2026,
+# console sitting 2). A client with no tag may not set tags (Deploy #267).
+manage_tags: true
 
 # One role tag per device: tag:workstation. tag:remote-desktop is the only
 # add-on (docs/tag-exceptions.md). samuel-laptop (workstation-02-framework) is
