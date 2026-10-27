@@ -33,6 +33,10 @@
   - changed-files:
       - any-glob-to-any-file:
           - "tofu/bootstrap/**"
+"stack: console":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/console/**"
 "stack: customers":
   - changed-files:
       - any-glob-to-any-file:
@@ -61,6 +65,14 @@
   - changed-files:
       - any-glob-to-any-file:
           - "tofu/grafana/**"
+"stack: keycloak":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/keycloak/**"
+"stack: keycloak-host":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/keycloak-host/**"
 "stack: oce-canary":
   - changed-files:
       - any-glob-to-any-file:
