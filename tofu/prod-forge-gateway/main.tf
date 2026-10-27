@@ -20,6 +20,11 @@ resource "tailscale_tailnet_key" "join" {
   tags                = ["tag:gateway"]
   description         = "${var.label} first boot"
   recreate_if_invalid = "never"
+
+  # The key is spent after first boot. A new label must not make a new key.
+  lifecycle {
+    ignore_changes = [description]
+  }
 }
 
 resource "linode_instance" "gateway" {

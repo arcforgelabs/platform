@@ -31,7 +31,7 @@
 set -euo pipefail
 umask 077
 
-GATEWAY_HOST="${GATEWAY_HOST:-prod-forge-gateway-next}"
+GATEWAY_HOST="${GATEWAY_HOST:-prod-forge-gateway}"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 FILE="secrets/vendor-parents/linode.sops.yaml"
 KEY='["linode_parent_token"]'
