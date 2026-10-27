@@ -10,6 +10,9 @@ platform_runner_labels: [self-hosted, Linux, X64, platform-gateway]
 # Its own unprivileged account. uid 999 is taken twice on this host (the
 # container secret owner and github-runner-field, audit T18), so the uid is
 # fixed outside the system range that useradd allocates from.
+# false on a host that must not register yet: the role installs the runner
+# but keeps it stopped and disabled (one runner at a time, platform#150).
+platform_runner_start: true
 platform_runner_user: platform-runner
 platform_runner_uid: 1990
 platform_runner_home: /var/lib/platform-runner
