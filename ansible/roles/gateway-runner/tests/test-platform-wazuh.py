@@ -5,7 +5,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
-import re
+import subprocess
 import tempfile
 import types
 import unittest
@@ -34,34 +34,74 @@ TOOL_OUTPUT = """\
 27/10/2026 10:52:09 INFO: The password for Wazuh API user wazuh-wui is Ij5.made-up
 """
 
+# A stand-in for sops: reads stdin, prints a SOPS-shaped file without it.
+FAKE_SOPS = "cat >/dev/null; printf 'admin: ENC[x]\\nwazuh_wui: ENC[y]\\nsops:\\n  age: []\\n'"
+
 
 class PlatformWazuhTests(unittest.TestCase):
     def test_argv_takes_only_the_fixed_steps(self):
         with mock.patch.object(pw.os, "geteuid", return_value=0):
-            for argv in ([], ["passwords", SHA], ["shred", "-f"], ["manager"], ["manager", SHA[:39]],
-                         ["manager", SHA, "--limit", "all"], ["shell"], ["manager", "main"]):
+            for argv in ([], ["passwords"], ["seal"], ["shred", "-f"], ["status", "-v"], ["manager"],
+                         ["manager", SHA[:39]], ["manager", SHA, "--limit", "all"], ["shell"],
+                         ["seal", "main"], ["shred", SHA]):
                 with self.assertRaises(SystemExit, msg=argv):
                     pw.main(argv)
 
     def test_root_only(self):
         with mock.patch.object(pw.os, "geteuid", return_value=1000), \
                 mock.patch.object(pw.subprocess, "run") as run:
-            for argv in (["passwords"], ["shred"], ["manager", SHA]):
+            for argv in (["status"], ["seal", SHA], ["shred"], ["manager", SHA]):
                 with self.assertRaises(SystemExit):
                     pw.main(argv)
         run.assert_not_called()
 
-    def test_passwords_pick_only_admin_and_wazuh_wui(self):
-        shown = [l for l in TOOL_OUTPUT.splitlines() if re.search(pw.LINES, l)]
-        self.assertEqual([l.split(" is ")[0].split("for ")[1] for l in shown],
-                         ["user admin", "Wazuh API user wazuh-wui"])
+    def test_pick_takes_only_admin_and_wazuh_wui(self):
+        self.assertEqual(pw.pick(TOOL_OUTPUT), {"admin": "Ab1.made-up", "wazuh-wui": "Ij5.made-up"})
+        missing = "\n".join(l for l in TOOL_OUTPUT.splitlines() if "wazuh-wui" not in l)
+        twice = TOOL_OUTPUT + "INFO: The password for user admin is Zz9.made-up\n"
+        for text in ("", missing, twice):
+            with self.assertRaises(pw.Refused):
+                pw.pick(text)
 
-    def test_passwords_refused_without_a_terminal(self):
-        with mock.patch.object(pw.os, "geteuid", return_value=0), \
-                mock.patch.object(pw.sys.stdin, "isatty", return_value=False), \
+    def test_status_never_opens_the_password_file(self):
+        cmd = pw.REMOTE["status"]
+        self.assertNotIn("wazuh-passwords.txt", cmd)
+        self.assertIn("grep -vi pass", cmd)
+
+    def test_seal_writes_only_ciphertext(self):
+        rs, work = self.fake_role_self()
+        with self.patched(rs, work), self.fake_ssh_and_sops(work, FAKE_SOPS) as calls:
+            self.assertEqual(pw.main(["seal", SHA]), 0)
+        target = os.path.join(work, "out", f"{SHA}-seal", pw.SEALED)
+        with open(target) as f:
+            sealed = f.read()
+        self.assertIn("\nsops:", sealed)
+        for value in ("Ab1.made-up", "Ij5.made-up"):
+            self.assertNotIn(value, sealed)
+        # The values reached sops on stdin only, never argv.
+        sops = calls["sops"]
+        self.assertIn("Ab1.made-up", sops["input"])
+        self.assertNotIn("Ab1.made-up", " ".join(sops["args"]))
+        self.assertEqual(sops["cwd"], os.path.join(work, SHA))
+
+    def test_seal_refuses_when_sops_returns_plain_text(self):
+        rs, work = self.fake_role_self()
+        with self.patched(rs, work), self.fake_ssh_and_sops(work, "cat") as _:
+            self.assertEqual(pw.main(["seal", SHA]), 1)
+        self.assertFalse(os.path.exists(os.path.join(work, "out", f"{SHA}-seal", pw.SEALED)))
+
+    def test_shred_refused_until_a_sealed_copy_exists(self):
+        work = tempfile.mkdtemp()
+        with mock.patch.object(pw, "WORK", work), mock.patch.object(pw.os, "geteuid", return_value=0), \
                 mock.patch.object(pw.subprocess, "run") as run:
-            self.assertEqual(pw.main(["passwords"]), 1)
-        run.assert_not_called()
+            self.assertEqual(pw.main(["shred"]), 1)
+            run.assert_not_called()
+            path = os.path.join(work, "out", f"{SHA}-seal", pw.SEALED)
+            os.makedirs(os.path.dirname(path))
+            open(path, "w").close()
+            run.return_value.returncode = 0
+            self.assertEqual(pw.main(["shred"]), 0)
+        self.assertEqual(run.call_args.args[0], pw.SSH + [pw.REMOTE["shred"]])
 
     def test_manager_refused_when_the_commit_is_not_on_main(self):
         rs, work = self.fake_role_self(on_main_status="behind")
@@ -107,6 +147,21 @@ class PlatformWazuhTests(unittest.TestCase):
             load=lambda name, path: tools, on_main=on_main, unpack=unpack,
         )
         return rs, work
+
+    @contextlib.contextmanager
+    def fake_ssh_and_sops(self, work, sops_script):
+        """ssh prints TOOL_OUTPUT; sops is a real child process (sops_script)."""
+        calls = {}
+        real_run = subprocess.run
+
+        def run(cmd, **kw):
+            if cmd[:len(pw.SSH)] == pw.SSH:
+                return subprocess.CompletedProcess(cmd, 0, TOOL_OUTPUT, "")
+            calls["sops"] = {"args": cmd, "input": kw.get("input", ""), "cwd": kw.get("cwd")}
+            return real_run(["sh", "-c", sops_script], **{k: v for k, v in kw.items() if k != "env"})
+
+        with mock.patch.object(pw.subprocess, "run", side_effect=run):
+            yield calls
 
     @contextlib.contextmanager
     def patched(self, rs, work):
