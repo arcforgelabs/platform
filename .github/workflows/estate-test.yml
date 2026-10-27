@@ -18,6 +18,7 @@ on:
       - tofu/vultr-identities/**
       - scripts/vultr/**
       - scripts/linode/**
+      - scripts/gateway/**
       - .github/workflows/estate-test.yml
 
 permissions:
@@ -78,3 +79,8 @@ jobs:
 
       - name: Test the Linode token mint script
         run: python3 scripts/linode/test-mint-token
+
+      - name: Test the gateway key placement scripts
+        run: |
+          python3 scripts/gateway/test-place-key
+          bash scripts/gateway/test-place-copied
