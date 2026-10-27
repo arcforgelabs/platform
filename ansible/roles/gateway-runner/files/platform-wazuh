@@ -10,7 +10,8 @@ Steps (ansible/roles/wazuh-manager/README.md, rows 7 and 9, platform#185):
 
     status      first-boot state on wazuh-1, no secrets: cloud-init status,
                 services, the install folder's file names, the end of the
-                cloud-init log, and the installer's ERROR lines
+                cloud-init, install and indexer logs (no line that names a
+                password), memory and disk
     seal        SOPS-encrypt the admin and wazuh-wui passwords from wazuh-1's
                 first-boot file to the three YubiKeys (the commit's
                 .sops.yaml), into /var/lib/platform-wazuh/out/<commit>-seal/
@@ -48,13 +49,20 @@ LINE = re.compile(r"The password for (?:Wazuh API )?user (admin|wazuh-wui) is (\
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "root@wazuh-1"]
 REMOTE = {
     # cloud-init-output.log never holds a password: the first-boot script
-    # sends the installer's output to install.log, and only that log's
-    # ERROR lines are shown, without any line that names a password.
+    # sends the installer's output to install.log. From that log and the
+    # indexer's logs, every line that names a password is dropped.
     "status": "cloud-init status --long; echo; "
-              "systemctl is-active tailscaled wazuh-indexer wazuh-manager wazuh-dashboard; echo; "
+              "for u in tailscaled wazuh-indexer wazuh-manager wazuh-dashboard; do "
+              "echo \"$u: $(systemctl is-active $u)\"; done; echo; "
               "ls -l /root/wazuh-install; echo; "
               "tail -n 25 /var/log/cloud-init-output.log; echo; "
-              "grep -E 'ERROR' /root/wazuh-install/install.log 2>/dev/null | grep -vi pass | tail -n 15",
+              "echo '--- install.log (lines naming a password dropped)'; "
+              "grep -vi pass /root/wazuh-install/install.log 2>/dev/null | tail -n 40; echo; "
+              "echo '--- wazuh-indexer journal'; "
+              "journalctl -u wazuh-indexer -n 30 --no-pager -o cat 2>/dev/null | grep -vi pass; echo; "
+              "echo '--- wazuh-indexer log'; "
+              "tail -n 30 /var/log/wazuh-indexer/wazuh-cluster.log 2>/dev/null | grep -vi pass; echo; "
+              "free -m; df -h /",
     "read": f"cat {FILE}",
     "shred": f"if test -f {FILE}; then shred -u {FILE} && echo shredded; else echo 'already gone'; fi",
 }
