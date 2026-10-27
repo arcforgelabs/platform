@@ -6,7 +6,7 @@ here (infrastructure SECURITY.md). This script does the part of `cf token`
 that the platform stacks need, with plain `curl`.
 
     <master token on stdin> | mint-token mint <name> --perm '<group>' ...
-        [--bucket <name>] [--zone <zone id>] [--ttl 1d] (--allow-ip <cidr> ... | --any-ip)
+        [--bucket <name>] [--zone <zone id>] [--account-perm '<group>'] [--ttl 1d] (--allow-ip <cidr> ... | --any-ip)
         --env-file <path> [--append] [--fields cf,s3] [--s3-names ID,SECRET] [--set KEY=VALUE ...] [--dry-run]
     <master token on stdin> | mint-token revoke <name> [--env-file <path>] [--dry-run]
     <master token on stdin> | mint-token list [--prefix <name prefix>] [--perm <text> ...]
@@ -37,6 +37,9 @@ token here and pass it to the stack instead.
 
 A zone permission (DNS Write, for example) needs --zone, and applies to the
 named zones only: this script never grants a zone permission on every zone.
+A group with both an account and a zone scope (Logs Write) goes on the zone;
+--account-perm '<group>' grants it on the account as well (account-level
+Logpush jobs need that).
 
 list --perm 'DNS' --perm 'Zone' finds every account token that can change
 DNS or zone settings, with its policies (#203). It lists account-owned tokens
@@ -138,7 +141,7 @@ def parse_ttl(ttl: str, now: datetime) -> str:
 
 def token_body(name: str, groups: list[dict], perms: list[str], buckets: list[str],
                allow_ips: list[str], expires_on: str | None, account: str = ACCOUNT_ID,
-               zones: list[str] = (), any_ip: bool = False) -> dict:
+               zones: list[str] = (), any_ip: bool = False, account_perms: list[str] = ()) -> dict:
     """The POST body for a new account-owned token. groups: the account's permission groups."""
     by_name = {g["name"]: g for g in groups}
     selected = []
@@ -150,6 +153,12 @@ def token_body(name: str, groups: list[dict], perms: list[str], buckets: list[st
     bucket_groups = [g for g in selected if R2_BUCKET_SCOPE in g.get("scopes", [])]
     zone_groups = [g for g in selected if ZONE_SCOPE in g.get("scopes", [])]
     account_groups = [g for g in selected if g not in bucket_groups and g not in zone_groups]
+    for perm in account_perms:
+        group = by_name.get(perm) or next((g for g in groups if g["id"] == perm), None)
+        if group is None or ACCOUNT_SCOPE not in group.get("scopes", []):
+            die(f"--account-perm takes a group with an account scope, not {perm!r}")
+        if group not in account_groups:
+            account_groups.append(group)
     for zone in zones:
         if not ZONE_ID_RE.fullmatch(zone):
             die(f"--zone takes a 32-character zone id, not {zone!r}")
@@ -276,7 +285,8 @@ def cmd_mint(api: Api, a: argparse.Namespace, now: datetime) -> None:
     check_env_target(a.env_file, must_be_root=is_root, append=a.append, names=tuple(names))
     groups = api.request("GET", f"accounts/{api.account}/tokens/permission_groups")["result"]
     body = token_body(a.name, groups, a.perm, a.bucket, a.allow_ip,
-                      parse_ttl(a.ttl, now) if a.ttl else None, api.account, a.zone, a.any_ip)
+                      parse_ttl(a.ttl, now) if a.ttl else None, api.account, a.zone, a.any_ip,
+                      a.account_perm)
     existing = [t["id"] for t in api.tokens() if t.get("name") == a.name]
     if existing:
         die(f"a token named {a.name!r} exists ({', '.join(existing)}); revoke it first")
@@ -344,6 +354,8 @@ def parser() -> argparse.ArgumentParser:
     m.add_argument("--perm", action="append", required=True)
     m.add_argument("--bucket", action="append", default=[])
     m.add_argument("--zone", action="append", default=[])
+    m.add_argument("--account-perm", action="append", default=[],
+                   help="also grant this group on the account (a group with both scopes, such as Logs Write)")
     m.add_argument("--ttl")
     m.add_argument("--allow-ip", action="append", default=[])
     m.add_argument("--any-ip", action="store_true")
