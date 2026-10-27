@@ -158,6 +158,15 @@
       "ip": ["tcp:2222"],
     },
     {
+      // Gateway swap step 4 (platform#150): the old prod-forge-gateway runs
+      // the gateway-runner role on prod-forge-gateway-next over normal SSH.
+      // Both hosts are tag:gateway until swap step 7. Remove this grant at
+      // swap step 8.
+      "src": ["tag:gateway"],
+      "dst": ["tag:gateway"],
+      "ip": ["tcp:2222"],
+    },
+    {
       // prod-monitoring scrapes node_exporter and cAdvisor directly.
       "src": ["tag:monitoring"],
       "dst": ["tag:customer"],
