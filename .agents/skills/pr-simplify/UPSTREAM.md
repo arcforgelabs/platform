@@ -7,6 +7,6 @@ These files are a copy of the upstream OpenClaw `pr-simplify` skill. Do not edit
 - Licence: MIT, Copyright (c) 2026 OpenClaw Foundation
 - Copied files: `SKILL.md`
 
-The skill names sections of the upstream root `AGENTS.md` ("Design priorities", "One owner, complete cutover", "Runtime and code safeguards", "Product and validation"). This repository does not have those sections. Use this repository's `AGENTS.md` and [`docs/proof-standard.md`](../../../docs/proof-standard.md) in their place.
+The skill names sections of the upstream root `AGENTS.md`. This repository's `AGENTS.md` has them under the same names (shared from arcforgelabs/tools org-consistency, platform#250), except "Runtime and code safeguards": here it is "Platform safeguards".
 
 The weekly upstream watch (platform#250) reports changes to the upstream file. Copy it again, with the new commit, in a pull request.
