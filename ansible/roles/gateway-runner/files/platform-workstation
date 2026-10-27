@@ -1,0 +1,97 @@
+#!/usr/bin/python3 -I
+"""Run the workstation playbook on one device, from a commit on main. Root only.
+
+    sudo platform-workstation check|apply <device> <40-character commit on main> [<job>...]
+
+check   ansible-playbook playbooks/workstation.yml --check --diff --limit <device>
+apply   the same without --check
+
+The device must be joined in tofu/tailscale/devices.yaml at that commit.
+Named jobs must be among the device's jobs there; only they run. With no
+job named, all of the device's jobs run (docs/workstations.md).
+
+An operator on prod-forge-gateway has no root shell, and only root holds the
+workstation deploy key. This fetches the commit the way platform-wazuh does
+(on main, the tarball's top directory names this repo and that commit) and
+runs one fixed command. No other argument, option or path reaches Ansible.
+"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+ROLE_SELF = "/usr/local/sbin/platform-role-self"
+WORK = "/var/lib/platform-workstation"
+SHA = re.compile(r"[0-9a-f]{40}")
+NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
+
+
+def load_role_self(path: str = ROLE_SELF):
+    loader = importlib.machinery.SourceFileLoader("platform_role_self", path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("platform_role_self", loader))
+    loader.exec_module(module)
+    return module
+
+
+def parse(argv: list[str]) -> tuple[str, str, str, list[str]]:
+    if (len(argv) >= 3 and argv[0] in ("check", "apply") and NAME.fullmatch(argv[1])
+            and SHA.fullmatch(argv[2]) and all(NAME.fullmatch(j) for j in argv[3:])):
+        return argv[0], argv[1], argv[2], argv[3:]
+    raise SystemExit(__doc__.split("\n\n")[1])
+
+
+def device_jobs(dest: str, device: str) -> list[str]:
+    import yaml  # ansible-core depends on it; loaded only after the fetch
+
+    with open(os.path.join(dest, "tofu", "tailscale", "devices.yaml")) as f:
+        d = (yaml.safe_load(f).get("devices") or {}).get(device)
+    if not d or not d.get("joined"):
+        raise ValueError(f"{device} is not a joined device in tofu/tailscale/devices.yaml")
+    return list(d.get("jobs") or [])
+
+
+def main(argv: list[str]) -> int:
+    mode, device, sha, jobs = parse(argv)
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    rs = load_role_self()
+    try:
+        with open(rs.CONFIG) as f:
+            repo = json.load(f)["repo"]
+        token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
+        plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
+        token = token_tool.installation_token({"contents": "read"})
+        rs.on_main(token_tool.github, repo, token, sha)
+        os.makedirs(WORK, mode=0o700, exist_ok=True)
+        dest = os.path.join(WORK, sha)
+        shutil.rmtree(dest, ignore_errors=True)
+        os.makedirs(dest, 0o700)
+        with plan_source.tarball(repo, token, sha) as stream:
+            base = repo.replace("/", "-")
+            rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+        allowed = device_jobs(dest, device)
+        extra = [j for j in jobs if j not in allowed]
+        if extra:
+            raise ValueError(f"not a job of {device}: {', '.join(extra)}")
+    except rs.Refused as reason:
+        print(f"platform-workstation: refused: {reason}", file=sys.stderr)
+        return 1
+    except (ValueError, KeyError, OSError) as error:
+        print(f"platform-workstation: refused: {type(error).__name__}: {error}", file=sys.stderr)
+        return 1
+    print(f"platform-workstation: {mode} {device} from main's code at {sha[:12]}", file=sys.stderr)
+    env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1"}
+    cmd = ["ansible-playbook", "playbooks/workstation.yml", "--limit", device]
+    if mode == "check":
+        cmd += ["--check", "--diff"]
+    if jobs:
+        cmd += ["--extra-vars", json.dumps({"workstation_jobs": jobs})]
+    return subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=env).returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

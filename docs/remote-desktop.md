@@ -49,18 +49,24 @@ Set on each controlled device (the device you connect into) by the `workstation`
 - The exact settings file path on each device's install (user or service).
 - The YubiKey touch flow on Samuel's devices.
 
-## Devices before the rollout (read 26 Oct 2026)
+## Devices
 
-The device list is now [`tofu/tailscale/devices.yaml`](../tofu/tailscale/devices.yaml). This table records what each device had before the role ran.
+Samuel set the scope on 27 Oct 2026 (platform#173): RustDesk works only between devices on the tailnet. A device that is not on the tailnet is not supported. The first path is the laptop into workstation-01.
 
-| Device | On the tailnet | Tags now | RustDesk now |
+| Device | Role | On the tailnet | RustDesk |
 |---|---|---|---|
-| `workstation-01-x-forge` (Linux) | yes | `tag:workstation`, `tag:operator-admin-target`, `tag:database-client` | 1.4.4 service; relay `rustdesk.rodda.xyz`; permanent password only; no direct access, whitelist or two-factor |
-| `xforge-windows` (X Forge bare-metal Windows) | yes, offline | none (Samuel's user) | 1.4.9 service; relay `rustdesk.rodda.xyz` |
-| `win11-gpu` (Windows VM on X Forge) | no | | relay `rustdesk.rodda.xyz` |
-| `samuel-laptop` (`workstation-02-framework`; also a controlling device) | yes, offline | `tag:operator-workstation`, `tag:database-client` | relay `rustdesk.rodda.xyz` |
+| `samuel-laptop` (`workstation-02-framework`) | Controlling: you connect from it | yes, no tag (acts as Samuel) | Connect to `100.124.141.68:21118` (workstation-01's tailnet address). Nothing deploys to it |
+| `workstation-01-x-forge` | Controlled: you connect into it | yes, `tag:workstation`, `tag:remote-desktop` | The baseline above, from `sudo platform-workstation apply workstation-01-x-forge <commit> remote-desktop` on the forge server |
 
-A device that is not on the tailnet has no RustDesk path once `prod-monitoring` is gone. Samuel chose (26 Oct) to join `win11-gpu`.
+Read 27 Oct 2026, before the cutover: workstation-01 ran RustDesk 1.4.4 on the old `rustdesk.rodda.xyz` relay (prod-monitoring), with no direct access and no TCP listener on 21118.
+
+## Future work
+
+Not supported now. Each needs the device on the tailnet first.
+
+- `win11-gpu`, the Windows VM on X Forge. Not on the tailnet. Removed from both device lists.
+- `xforge-windows`, X Forge booted into Windows. On the tailnet with its tags; the RustDesk job runs on it later.
+- Kathryn's MacBook Air and the Pixel 6a. Not on the tailnet (the Pixel left it on 27 Oct 2026). They lose RustDesk when the relay on `prod-monitoring` goes.
 
 ## Steps to set up a device
 

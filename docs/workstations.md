@@ -23,7 +23,7 @@ The risk that Samuel accepted: if the forge server is broken into, the workstati
 1. **Samuel, on the device:** install Tailscale and sign in once (`tailscale up --hostname=<name>`).
 2. **Pull request:** add the device to `devices.yaml` with `joined: true`, and add it under its OS in `ansible/inventory/hosts.yml`. On merge, the device gets its tags.
 3. **Samuel, on the device, once:** run the bootstrap from a checkout of `main`. On Linux, `sudo scripts/workstation/bootstrap-linux`. On Windows, `scripts\workstation\bootstrap-windows.ps1` in an Administrator PowerShell.
-4. **Agent, on the forge server:** run `playbooks/workstation.yml --check --diff --limit <name>`, then without `--check`.
+4. **Agent, on the forge server:** `sudo platform-workstation check <name> <commit on main>`, then `apply`. It runs `playbooks/workstation.yml` on that device only, as root with the deploy key. Name jobs after the commit to run only those, for example `remote-desktop`.
 5. **Samuel:** turn on RustDesk two-factor (remote-desktop.md, Sign-in).
 
 ## One-time setup

@@ -81,14 +81,3 @@ workstations:
         reason: D, G and H are read by two Windows installs; a protector in one locks out the other (infrastructure docs/install/x-forge-gpu-modes.md). Plan in docs/workstation-rebuild.md, X Forge.
         owner: samuel
         until: 2026-12-18
-  win11-gpu:
-    os: windows
-    apply: push
-    hardware:
-      notes: libvirt guest on workstation-01-x-forge (q35, OVMF Secure Boot, swtpm), RTX 4090 by vfio. Its disk image sits on the host's disk.
-    allowed_listeners: []
-    exceptions:
-      - control: disk-encryption
-        reason: The image is covered when the host's disk is LUKS2; D, G and H as for xforge-windows.
-        owner: samuel
-        until: 2026-12-18
