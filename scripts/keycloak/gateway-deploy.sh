@@ -51,6 +51,9 @@ keys() {
   if has tunnel; then
     say "tunnel token: already in OpenBao, kept"
   else
+    # The tree is freshly fetched, so OpenTofu needs init before it reads state.
+    "$PLATFORM_TOFU" tofu tofu/keycloak-host init -input=false -lockfile=readonly >&2 ||
+      die "tofu init of tofu/keycloak-host failed"
     "$PLATFORM_TOFU" tofu tofu/keycloak-host output -json host_secrets |
       jq -er '.tunnel_token | select(length > 0)' |
       bao kv put -mount=secret -cas=0 "$KV/tunnel" token=- >/dev/null ||

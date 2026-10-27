@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Offline tests for platform-keycloak: python3 ansible/roles/gateway-runner/tests/test-platform-keycloak.py"""
+import contextlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import tempfile
+import types
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FILES = os.path.join(HERE, "..", "files")
+
+
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+
+
+pk = load("platform_keycloak", os.path.join(FILES, "platform-keycloak"))
+SHA = "a" * 40
+
+
+class PlatformKeycloakTests(unittest.TestCase):
+    def test_argv_takes_only_the_fixed_steps(self):
+        with mock.patch.object(pk.os, "geteuid", return_value=0), \
+                mock.patch.object(pk.subprocess, "run") as run:
+            for argv in ([], ["keys"], [SHA], ["keys", SHA[:39]], ["keys", "main"], ["shell", SHA],
+                         ["playbook", SHA, "--limit", "all"], ["realm", SHA, "-e", "x=1"],
+                         ["../keys", SHA], ["keys", SHA.upper()]):
+                with self.assertRaises(SystemExit, msg=argv):
+                    pk.main(argv)
+        run.assert_not_called()
+
+    def test_root_only(self):
+        with mock.patch.object(pk.os, "geteuid", return_value=1000), \
+                mock.patch.object(pk.subprocess, "run") as run:
+            for step in pk.STEPS:
+                with self.assertRaises(SystemExit):
+                    pk.main([step, SHA])
+        run.assert_not_called()
+
+    def test_refused_when_the_commit_is_not_on_main(self):
+        rs, work = self.fake_role_self(on_main_status="behind")
+        with self.patched(rs, work), mock.patch.object(pk.subprocess, "run") as run:
+            self.assertEqual(pk.main(["keys", SHA]), 1)
+        run.assert_not_called()
+
+    def test_each_step_runs_the_one_script_from_the_commit(self):
+        for step in pk.STEPS:
+            rs, work = self.fake_role_self()
+            with self.patched(rs, work), mock.patch.object(pk.subprocess, "run") as run:
+                run.return_value.returncode = 3
+                self.assertEqual(pk.main([step, SHA]), 3)
+            (cmd,), kw = run.call_args
+            self.assertEqual(cmd, ["scripts/keycloak/gateway-deploy.sh", step])
+            self.assertEqual(kw["cwd"], os.path.join(work, SHA))
+            # A clean environment: nothing from the caller (BAO_TOKEN,
+            # KEYCLOAK_KV, PLATFORM_TOFU ...) reaches the step.
+            self.assertEqual(sorted(kw["env"]), ["ANSIBLE_NOCOLOR", "HOME", "LANG", "PATH"])
+
+    def test_the_fetched_tree_is_root_only(self):
+        rs, work = self.fake_role_self()
+        with self.patched(rs, work), mock.patch.object(pk.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            pk.main(["realm", SHA])
+        self.assertEqual(os.stat(os.path.join(work, SHA)).st_mode & 0o777, 0o700)
+
+    # Helpers
+
+    def fake_role_self(self, on_main_status="identical"):
+        work = tempfile.mkdtemp()
+        config = os.path.join(work, "runner.json")
+        with open(config, "w") as f:
+            json.dump({"repo": "arcforgelabs/platform"}, f)
+
+        class Refused(Exception):
+            pass
+
+        def on_main(github, repo, token, sha):
+            if on_main_status not in ("identical", "ahead"):
+                raise Refused("not on main")
+
+        tools = types.SimpleNamespace(
+            installation_token=lambda perms: "t",
+            github=lambda *a: {},
+            tarball=lambda repo, token, sha: contextlib.nullcontext(None),
+        )
+        rs = types.SimpleNamespace(
+            CONFIG=config, LIBEXEC="/nonexistent", PATH=os.environ["PATH"], Refused=Refused,
+            load=lambda name, path: tools, on_main=on_main, unpack=lambda stream, dest, tops: None,
+        )
+        return rs, work
+
+    @contextlib.contextmanager
+    def patched(self, rs, work):
+        with mock.patch.object(pk, "load_role_self", return_value=rs), \
+                mock.patch.object(pk, "WORK", work), \
+                mock.patch.object(pk.os, "geteuid", return_value=0), \
+                mock.patch.dict(os.environ, {"BAO_TOKEN": "caller-token"}):
+            yield
+
+
+if __name__ == "__main__":
+    unittest.main()

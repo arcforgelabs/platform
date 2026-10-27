@@ -16,9 +16,9 @@ output "tunnel_id" {
   value = cloudflare_zero_trust_tunnel_cloudflared.keycloak.id
 }
 
-# The only way a secret leaves the state. The runner writes it to the
-# gateway's root-only /etc/arcforge/secrets/keycloak/host.json, where
-# ansible/roles/keycloak reads it.
+# The only way a secret leaves the state. `platform-keycloak keys` copies
+# the tunnel token to OpenBao (secret/keycloak-customer/tunnel), and the
+# playbook step gives it to ansible/roles/keycloak.
 output "host_secrets" {
   sensitive = true
   value = {

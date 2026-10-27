@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2015 # ok and bad never fail, so A && ok || bad is safe.
 # Offline test for gateway-deploy.sh, with stand-ins for bao, platform-tofu,
 # ansible-playbook and id. Runs on any machine with jq and openssl, as any
 # user, in a throwaway folder deleted on exit.
@@ -42,7 +43,12 @@ B
 cat >"$work/bin/platform-tofu" <<'T'
 #!/usr/bin/env bash
 echo "$* KEYCLOAK_CLIENT_SECRET=${KEYCLOAK_CLIENT_SECRET:+set}" >>"$LOG/tofu.argv"
-[ "$*" = "tofu tofu/keycloak-host output -json host_secrets" ] && echo '{"tunnel_token":"tunnel-SECRET-1"}'
+# Like OpenTofu in a freshly fetched tree: no output before init.
+[ "$*" = "tofu tofu/keycloak-host init -input=false -lockfile=readonly" ] && : >"$LOG/tofu-init"
+if [ "$*" = "tofu tofu/keycloak-host output -json host_secrets" ]; then
+  [ -f "$LOG/tofu-init" ] || { echo "Error: Backend initialization required" >&2; exit 1; }
+  echo '{"tunnel_token":"tunnel-SECRET-1"}'
+fi
 [ "$1" = apply ] && [ -n "${KEYCLOAK_CLIENT_SECRET:-}" ] && echo "$KEYCLOAK_CLIENT_SECRET" >"$LOG/realm-secret"
 exit 0
 T

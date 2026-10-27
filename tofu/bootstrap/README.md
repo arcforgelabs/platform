@@ -11,7 +11,7 @@ Cloudflare account `fdc03af65091401927c0557d895df743`, location hint `oc`.
 | `arcforge-edge-logs` | Cloudflare edge logs that Logpush writes for Wazuh (`tofu/edge-logs`, #191). Here for the same reason as `arcforge-docs`. | None. A lifecycle rule deletes each object after 30 days; Wazuh keeps its own copy. |
 | `arcforge-openbao-snapshots` | OpenBao Raft snapshots, hourly, `<host>/YYYY/MM/DD/` (`ansible/roles/openbao`, #193) | R2 bucket lock: 35 days. `prevent_destroy` on the bucket and on the lock. Written by the OpenBao host's R2 writer key (object write on this bucket only) |
 | `arcforge-tailnet-logs` | Tailscale network flow logs, streamed (#194) | R2 bucket lock: 365 days. `prevent_destroy` on the bucket and on the lock. Written by a stream token with object write on this bucket only |
-| `arcforge-keycloak-backups` | Customer Keycloak nightly encrypted `pg_dump` (prod-keycloak, #171) | R2 bucket lock: 35 days. `prevent_destroy` on the bucket and on the lock. Written by a key with object write on this bucket only, kept in OpenBao at `platform/kv/keycloak-customer/r2-backup` |
+| `arcforge-keycloak-backups` | Customer Keycloak nightly encrypted `pg_dump` (prod-keycloak, #171) | R2 bucket lock: 35 days. `prevent_destroy` on the bucket and on the lock. Written by a key with object write on this bucket only, kept in OpenBao at `secret/keycloak-customer/r2-backup` (kv-v2 mount `secret/`) |
 
 This stack keeps its own state in `arcforge-platform-tfstate-bootstrap`.
 
