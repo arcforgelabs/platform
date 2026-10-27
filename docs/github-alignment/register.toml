@@ -46,6 +46,20 @@ recheck_trigger = "Upstream changes the template."
 watch = ["pr_sections"]
 
 [[area]]
+id = "agents"
+title = "Agent instructions (AGENTS.md)"
+upstream = "One root AGENTS.md under 20,000 characters: Choose good compromises, Design priorities, Working agreement, Execution discipline, One owner complete cutover, Runtime and code safeguards, Product and validation, Authority and safety, Read when relevant. CLAUDE.md links to it."
+ours = "Every Arc Forge repo except the forks has one shared block with upstream's section names, synced from tools components/org-consistency, then its own <Area> safeguards and Read when relevant. CLAUDE.md is a symlink. The block adds Issues and Pull requests sections, which upstream keeps in CONTRIBUTING.md and its PR skill."
+status = "partial"
+score = [3, 3, 3]
+phase = "Phase 0"
+reason = "none"
+decided = 2026-10-27
+recheck_trigger = "Upstream renames, adds or drops a root AGENTS.md section."
+watch = ["agents_sections"]
+notes = "Samuel 27 Oct 2026: three layers (shared block, repo safeguards, CLAUDE.md symlink); forks keep upstream's file. Agents-pattern page JPS5Nw5Ug1ZsKmNkx2esQV."
+
+[[area]]
 id = "labels"
 title = "Labels and path rules"
 upstream = "195 path rules, triage, size, stale and advisory labels."
