@@ -114,12 +114,17 @@ platform_apply_stacks:
 # Deploy keys (tasks/deploy-keys.yml): one SSH key per host the gateway builds
 # and configures. The public half goes into plan/ and apply/<stack>.env as
 # TF_VAR_gateway_ssh_public_key. hostname is the host's tailnet name, as in
-# ansible/inventory/hosts.yml.
+# ansible/inventory/hosts.yml. host, hostname and stack are optional: a key
+# without them is only made and its public half printed.
 platform_deploy_keys:
   - name: wazuh-deploy
     host: wazuh-1
     hostname: wazuh-1.tail652898.ts.net
     stack: wazuh-host
+  # The workstation pushes (platform#173). Several hosts, and no stack: the
+  # inventory names the key, and its public half is
+  # ansible/roles/workstation/files/workstation-deploy.pub.
+  - name: workstation-deploy
 platform_deploy_key_dir: /root/.ssh
 # The tests set these to their own account.
 platform_deploy_key_owner: root

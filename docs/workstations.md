@@ -30,7 +30,7 @@ The risk that Samuel accepted: if the forge server is broken into, the workstati
 
 - **Apply key:** the forge server's apply OAuth client holds `devices:core` (write) and the tag `tag:tailscale-apply` (placed 27 Oct 2026). A client can set only the tags its own tag owns, so `tag:workstation` and `tag:remote-desktop` list `tag:tailscale-apply` as an owner (tofu/tailscale/README.md).
 - **One role tag (step 3.2, platform#194):** each managed workstation has `tag:workstation`, plus `tag:remote-desktop` as its one add-on. `samuel-laptop` has no tag and acts as Samuel, so it is a controlling device only and is not in the device list. Samuel drops its old tags with one sign-in (`sudo tailscale up --force-reauth --advertise-tags=`) before the step 3.2 merge.
-- **Deploy key:** an agent makes `/root/.ssh/workstation-deploy` (ed25519) on the forge server. A pull request adds its public half as `ansible/roles/workstation/files/workstation-deploy.pub`. Both bootstraps refuse to run without it.
+- **Deploy key:** the gateway-runner role makes `/root/.ssh/workstation-deploy` (ed25519) on the forge server once (`platform_deploy_keys`), when an operator runs `sudo platform-role-self <main commit>` there. The run prints the public half; a pull request adds it as `ansible/roles/workstation/files/workstation-deploy.pub`. Both bootstraps refuse to run without it.
 
 ## Not tested yet
 
