@@ -147,14 +147,14 @@
       pts[e.pointerId] = [e.clientX, e.clientY]; start = last = [e.clientX, e.clientY]; moved = false;
       var ids = Object.keys(pts); if (ids.length === 2) { var a = pts[ids[0]], b = pts[ids[1]]; pinch = Math.hypot(a[0] - b[0], a[1] - b[1]); }
       dragSel = tool === 'select' && !e.target.closest('[data-ex]');
-      try { stage.setPointerCapture(e.pointerId); } catch (x) {}
     });
     stage.addEventListener('pointermove', function (e) {
       if (!pts[e.pointerId]) return; pts[e.pointerId] = [e.clientX, e.clientY];
       var ids = Object.keys(pts);
       if (ids.length >= 2 && pinch) { var a = pts[ids[0]], b = pts[ids[1]], d = Math.hypot(a[0] - b[0], a[1] - b[1]); zoomAt(d / pinch, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2); pinch = d; moved = true; return; }
       if (!moved && Math.hypot(e.clientX - start[0], e.clientY - start[1]) < 5) return;
-      moved = true;
+      // Capture only once a drag starts: capture on pointerdown would retarget the click to the stage, and a part would never select or open.
+      if (!moved) { moved = true; try { stage.setPointerCapture(e.pointerId); } catch (x) {} }
       if (dragSel) {
         var r = stage.getBoundingClientRect();
         if (!box) { box = document.createElement('div'); box.className = 'ex-canvas-box'; marks.appendChild(box); }
@@ -175,18 +175,8 @@
       var r = Object.keys(pts)[0]; if (r) last = pts[r];
     }
     stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
-    // In select mode a click on a part selects it instead of opening its pop-up. This listener is
-    // registered before the runtime's, so it runs first in the capture phase.
-    document.addEventListener('click', function (e) {
-      if (cur !== null && cur.el === c && stage.contains(e.target) && !e.target.closest('.ex-canvas-side')) {
-        if (moved) { e.stopImmediatePropagation(); e.preventDefault(); moved = false; return; }
-        if (tool === 'select') {
-          e.stopImmediatePropagation(); e.preventDefault();
-          var p = e.target.closest('[data-ex]');
-          if (p) toggle(p, e.shiftKey || e.ctrlKey || e.metaKey); else if (!e.shiftKey) { sel = []; drawMarks(); }
-        }
-      }
-    }, true);
+    cur.stage = stage; cur.tool = function () { return tool; }; cur.moved = function () { var m = moved; moved = false; return m; };
+    cur.toggle = toggle; cur.clear = function () { sel = []; drawMarks(); };
     c.addEventListener('keydown', function (e) {
       var pop = document.querySelector('.ex-pop');
       if (e.key === 'Escape') { if (pop && !pop.hidden) return; e.stopPropagation(); close(); return; }
@@ -214,6 +204,17 @@
     var back = cur.back; cur = null;
     if (back && back.isConnected) back.focus();
   }
+
+  // In select mode a click on a part selects it instead of opening its pop-up, and a click that ends a drag does
+  // nothing. This listener is registered at load, before the runtime's, so it runs first in the capture phase.
+  document.addEventListener('click', function (e) {
+    if (!cur || !cur.stage || !cur.stage.contains(e.target) || e.target.closest('.ex-canvas-side')) return;
+    if (cur.moved()) { e.stopImmediatePropagation(); e.preventDefault(); return; }
+    if (cur.tool() !== 'select') return;
+    e.stopImmediatePropagation(); e.preventDefault();
+    var p = e.target.closest('[data-ex]');
+    if (p) cur.toggle(p, e.shiftKey || e.ctrlKey || e.metaKey); else if (!e.shiftKey) cur.clear();
+  }, true);
 
   window.ExCanvas = { attach: attach, open: open, close: close };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { attach(); }); else attach();
