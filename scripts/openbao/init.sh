@@ -13,8 +13,9 @@
 #     fails before init, not after.
 #  2. bao operator init. The output (the recovery key and the first root
 #     token) stays in this process's memory and is written only as
-#     secrets/recovery/openbao-init-<UTC>.sops.json, encrypted to the four
-#     recipients in secrets/age-recipients/ and nothing else. The gateway
+#     secrets/recovery/openbao-init-<UTC>.sops.json, encrypted to the
+#     recipients in secrets/age-recipients/ (three YubiKeys, and paper.txt
+#     once made) and nothing else. The gateway
 #     cannot decrypt that file.
 #  3. With the root token: the policies in policies/, cert auth, the kv-v2
 #     engine at secret/, and two cert roles: prod-forge-gateway (this host's
@@ -38,6 +39,7 @@
 need_root
 need_tools bao sops jq tailscale age-plugin-yubikey openssl ssh
 KIT_RECIPIENTS="$(kit_recipients)"
+KIT_COUNT="$(printf '%s\n' "$KIT_RECIPIENTS" | tr ',' '\n' | grep -c .)"
 [ -f "$GATEWAY_CERT" ] || die "no gateway client certificate; run gateway-bootstrap.sh"
 
 # BAO_ADDR from the environment wins (used by the local failure-path test).
@@ -90,7 +92,7 @@ stage=init
 init="$(bao operator init -recovery-shares=1 -recovery-threshold=1 -format=json)"
 printf '%s' "$init" | sops_encrypt_to "$kit" json "$KIT_RECIPIENTS"
 stanzas="$(jq '.sops.age | length' "$REPO/$kit")"
-[ "$stanzas" = 4 ] || die "kit file has $stanzas age recipients, expected 4"
+[ "$stanzas" = "$KIT_COUNT" ] || die "kit file has $stanzas age recipients, expected $KIT_COUNT"
 install -d -m 0700 "$RECOVERY_COPY_DIR"
 install -m 0600 "$REPO/$kit" "$RECOVERY_COPY_DIR/"
 stage=configure
