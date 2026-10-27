@@ -12,6 +12,17 @@ path "secret/*" {
   capabilities = ["create", "read", "update", "patch", "delete", "list"]
 }
 
+# The canary (platform#185, #193): scripts/openbao/init.sh puts one secret
+# under secret/break-glass/. No job reads it. Wazuh pages on any request to
+# that path, and this deny makes a gateway that tries fail as well.
+path "secret/data/break-glass/*" {
+  capabilities = ["deny"]
+}
+
+path "secret/metadata/break-glass/*" {
+  capabilities = ["deny"]
+}
+
 path "sys/mounts" {
   capabilities = ["read"]
 }

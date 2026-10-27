@@ -1,5 +1,5 @@
 terraform {
-  required_version = "1.12.6"
+  required_version = "1.13.1"
 
   required_providers {
     linode = {
@@ -12,22 +12,31 @@ terraform {
     }
   }
 
-  # Until GitOps 2 (platform#17) brings the R2 state bucket, the state is a
-  # local file on prod-forge-gateway, outside every checkout.
-  # scripts/tofu-openbao-gateway.sh mounts /var/lib/arcforge/tofu-state/prod-forge-openbao
-  # at /state. When the bucket exists, change this block and run
-  # `init -migrate-state`.
-  backend "local" {
-    path          = "/state/terraform.tfstate"
-    workspace_dir = "/state/workspaces"
+  # State in its own R2 bucket (tofu/bootstrap/README.md, Add a stack).
+  backend "s3" {
+    bucket = "arcforge-platform-tfstate-prod-forge-openbao"
+    key    = "terraform.tfstate"
+    region = "auto"
+    endpoints = {
+      s3 = "https://fdc03af65091401927c0557d895df743.r2.cloudflarestorage.com"
+    }
+    use_path_style              = true
+    skip_credentials_validation = true
+    skip_region_validation      = true
+    skip_requesting_account_id  = true
+    skip_metadata_api_check     = true
+    skip_s3_checksum            = true
+    use_lockfile                = true
   }
 
-  # OpenTofu encrypts the state and every saved plan. The passphrase is a
-  # root-only file on the gateway (made by scripts/openbao/gateway-bootstrap.sh,
-  # with a SOPS copy in secrets/tofu/). Plain-text state is refused.
+  # The state holds the one-off tailnet join key, so the stack is class
+  # `main`: never planned from a pull request. OpenTofu encrypts the state and
+  # every saved plan with this stack's own passphrase,
+  # secrets/tofu-state/prod-forge-openbao.sops.yaml; platform-tofu decrypts it
+  # on the gateway and passes it as TF_VAR_state_passphrase.
   encryption {
     key_provider "pbkdf2" "state" {
-      passphrase = trimspace(file(var.state_passphrase_file))
+      passphrase = var.state_passphrase
     }
 
     method "aes_gcm" "state" {
@@ -46,17 +55,12 @@ terraform {
   }
 }
 
-# The token is the gateway's Linode provisioner token. It is read from a file
-# that the wrapper mounts read-only; it never goes in an environment variable.
 provider "linode" {
-  token = trimspace(file(var.linode_token_file))
+  token = var.linode_token
 }
 
-# The gateway's "gateway-authkeys" OAuth client (scope auth_keys). Its secret
-# has the form tskey-client-<client id>-<secret part>, so the client id is read
-# from it.
+# TAILSCALE_OAUTH_CLIENT_ID and TAILSCALE_OAUTH_CLIENT_SECRET come from
+# platform-tofu: an OAuth client with scope auth_keys for tag:openbao.
 provider "tailscale" {
-  oauth_client_id     = regex("^tskey-client-([A-Za-z0-9]+)-", trimspace(file(var.tailscale_oauth_file)))[0]
-  oauth_client_secret = trimspace(file(var.tailscale_oauth_file))
-  tailnet             = "-"
+  tailnet = "-"
 }

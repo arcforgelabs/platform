@@ -186,6 +186,20 @@
       "ip": ["tcp:22", "tcp:8443"],
     },
     {
+      // OpenBao API and web page for operators (sign-in through the staff
+      // Keycloak later, platform#193). No SSH for people: Lish is break-glass.
+      "src": ["group:operators", "tag:operator-workstation"],
+      "dst": ["tag:openbao"],
+      "ip": ["tcp:8200"],
+    },
+    {
+      // prod-forge-gateway: Ansible and the install scripts over normal SSH
+      // with the gateway's deploy key, and the OpenBao API (cert sign-in).
+      "src": ["tag:gateway"],
+      "dst": ["tag:openbao"],
+      "ip": ["tcp:22", "tcp:8200"],
+    },
+    {
       // Wazuh agent events to wazuh-1. Customer hosts (tag:customer) join
       // only after Samuel's separate yes (platform#185 step 10).
       "src": ["tag:gateway", "tag:server", "tag:staff-keycloak", "tag:openbao", "tag:keycloak"],
@@ -382,6 +396,29 @@
       "src": "tag:gateway",
       "accept": ["tag:staff-keycloak:22", "tag:staff-keycloak:8443"],
       "deny": ["tag:staff-keycloak:9000", "tag:staff-keycloak:5432"],
+    },
+    {
+      "src": "group:operators",
+      "accept": ["tag:openbao:8200"],
+      "deny": ["tag:openbao:22", "tag:openbao:8201"],
+    },
+    {
+      "src": "tag:gateway",
+      "accept": ["tag:openbao:22", "tag:openbao:8200"],
+      "deny": ["tag:openbao:8201"],
+    },
+    {
+      // Nothing else reaches OpenBao. It reaches only wazuh-1's agent port.
+      "src": "tag:openbao",
+      "deny": ["tag:gateway:22", "tag:gateway:2222", "tag:customer:2222", "tag:staff-keycloak:22", "tag:staff-keycloak:8443", "tag:workstation:22", "tag:database:5432"],
+    },
+    {
+      "src": "tag:customer",
+      "deny": ["tag:openbao:8200", "tag:openbao:22"],
+    },
+    {
+      "src": "tag:workstation",
+      "deny": ["tag:openbao:8200", "tag:openbao:22"],
     },
     {
       // Nothing else reaches the staff Keycloak. It reaches only wazuh-1's

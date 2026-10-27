@@ -9,9 +9,9 @@ Configures `prod-forge-openbao` (platform#25). The host comes from
 | Storage | Integrated Raft at `/var/lib/openbao/raft`, one node |
 | Seal | Static seal. The 32-byte key comes from `secrets/openbao/seal-key.sops.yaml`, decrypted on the gateway and passed on stdin to `/etc/openbao/seal/<id>.key` (`root:openbao 0440`). It is never in argv, a log or a diff. The play stops if the host holds a key with another id, or a file whose sha256 differs from the SOPS key |
 | TLS | Tailscale HTTPS certificate for the tailnet name, renewed weekly. The private key is made on the host |
-| Network | Listens on 8200. The Linode Cloud Firewall (attached at create time) drops all inbound traffic; the `openbao_guard` nftables table drops 8200 and 8201 on every interface except `lo` and `tailscale0`, and `openbao.service` requires it. sshd is masked: Tailscale SSH only |
+| Network | Listens on 8200. The Linode Cloud Firewall (attached at create time) drops all inbound traffic; the `openbao_guard` nftables table drops 8200 and 8201 on every interface except `lo` and `tailscale0`, and `openbao.service` requires it. The same table drops SSH (22) off the tailnet. sshd is key-only with the gateway's deploy key; Tailscale SSH stays off (security#11), and the role fails if it is on |
 | Snapshots | `openbao-snapshot.timer`, hourly: signs in with the host's own client certificate (cert role `openbao-snapshot`, policy `raft-snapshot`), saves a Raft snapshot and uploads it to R2 `arcforge-openbao-snapshots/<host>/YYYY/MM/DD/` |
-| Audit | File audit device declared in the config. `openbao-audit-ship.timer`, hourly: rotates the file (SIGHUP), gzips it and uploads it to the locked bucket `arcforge-deploy-log/openbao-audit/<host>/` |
+| Audit | File audit device declared in the config. `openbao-audit-ship.timer`, hourly: rotates the file (SIGHUP), gzips it and uploads it to the locked bucket `arcforge-platform-deploy-log/openbao-audit/<host>/` |
 | Updates | Unattended security updates. OpenBao and Tailscale are held |
 
 ## SOPS inputs
@@ -23,8 +23,7 @@ writes them on the gateway; no person handles a value.
 |---|---|
 | `secrets/openbao/seal-key.sops.yaml` | `seal_key_id_unencrypted`, `seal_key_b64` |
 | `secrets/openbao/r2-writer.sops.yaml` | `r2_account_id`, `r2_access_key_id`, `r2_secret_access_key` |
-| `secrets/tofu/state-passphrase.sops.yaml` | `state_passphrase` |
-| `secrets/recovery/openbao-init-<UTC>.sops.json` | the init output; YubiKeys and the paper key only |
+| `secrets/recovery/openbao-init-<UTC>.sops.json` | the init output; the YubiKeys, plus the paper key once made |
 
 The recipients are in [`.sops.yaml`](../../../.sops.yaml).
 
