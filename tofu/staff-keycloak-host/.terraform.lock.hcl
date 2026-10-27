@@ -5,6 +5,11 @@ provider "registry.opentofu.org/hashicorp/google" {
   version     = "8.7.0"
   constraints = "8.7.0"
   hashes = [
+    "h1:4f5uR7DRaSDcWTCnI8ESIrjLcWBP6uvveOgb/fdaUq8=",
+    "h1:OTU1cJ4k7eTOT3gXrHqfUKhnr/Tev4kfK3g0s//VhEc=",
+    "h1:WppZq4GTyQzA/OukXL1hxZmzGmvdwfIXPNXQ2j5KeIc=",
+    "h1:awukiTNluGX6yRgCW+AjtLsi5He64VG9wNH1JgFsLOU=",
+    "h1:dIPWOtPEfzBV/4jfx2DxCHkco5MTHuummMIiryZKSZY=",
     "zh:008989fe85359406fc8360d22d2b16ed489af46d188c9977240af7728dd213e0",
     "zh:2517a434f1ba090f3acdb8e4233f7e25c8356e9fb1db3b783aef72a3de8fb3d7",
     "zh:5e966672da5706954d28a7827301bb6d10a571c008ff2053fb2ac1da6f9c4b64",
