@@ -36,8 +36,8 @@ run "tls_settings" {
   }
 
   assert {
-    condition     = cloudflare_zone_setting.site["ssl"].value == "strict"
-    error_message = "Origins are checked with a valid certificate by default."
+    condition     = cloudflare_zone_setting.site["ssl"].value == "full"
+    error_message = "The default keeps the zone's live ssl mode, full."
   }
 
   assert {
@@ -46,16 +46,16 @@ run "tls_settings" {
   }
 }
 
-run "full_mode_allowed" {
+run "strict_mode_allowed" {
   command = plan
 
   variables {
-    ssl_mode = "full"
+    ssl_mode = "strict"
   }
 
   assert {
-    condition     = cloudflare_zone_setting.site["ssl"].value == "full"
-    error_message = "full is allowed when one origin has no valid certificate yet."
+    condition     = cloudflare_zone_setting.site["ssl"].value == "strict"
+    error_message = "strict is allowed once every proxied origin has a valid certificate."
   }
 }
 

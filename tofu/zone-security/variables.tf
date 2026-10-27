@@ -17,8 +17,8 @@ variable "zone_name" {
 
 variable "ssl_mode" {
   type        = string
-  description = "How Cloudflare checks the origin certificate for proxied records. strict needs a valid certificate on every proxied origin; check the proxied records before the first apply (README.md)."
-  default     = "strict"
+  description = "How Cloudflare checks the origin certificate for proxied records. full is the zone's live value (read 27 Oct 2026). strict needs a valid certificate on every proxied origin; check the proxied records before moving to strict (README.md)."
+  default     = "full"
 
   validation {
     condition     = contains(["full", "strict"], var.ssl_mode)

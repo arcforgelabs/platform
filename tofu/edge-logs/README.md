@@ -34,8 +34,8 @@ stack (a token made by a token cannot make tokens):
 - `arcforge-edge-logs-wazuh-read`: `--perm 'Workers R2 Storage Bucket Item
   Read' --bucket arcforge-edge-logs --allow-ip <wazuh-1 address>/32 --fields
   s3` into wazuh-1's SOPS file beside the archive key.
-- The stack token: Logs Edit and Zero Trust: PII Read on the account
-  (Cloudflare needs both for the Access dataset), Logs Edit and Zone Read on
+- The stack token: Logs Write and Zero Trust: PII Read on the account
+  (Cloudflare needs both for the Access dataset), Logs Write and Zone Read on
   `arcforge.au`, `--allow-ip` the forge server.
 
 OpenBao takes these over when that plan is approved.
