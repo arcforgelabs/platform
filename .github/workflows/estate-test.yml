@@ -20,6 +20,8 @@ on:
       - scripts/vultr/**
       - scripts/linode/**
       - scripts/gateway/**
+      - scripts/yubikey-roundtrip
+      - scripts/test-yubikey-roundtrip
       - scripts/wazuh/**
       - scripts/yubikey-pin-window
       - scripts/test-yubikey-pin-window
@@ -93,6 +95,7 @@ jobs:
       - name: Test the SOPS recipient checks of the clipboard scripts
         run: |
           bash scripts/linode/test-with-parent
+          bash scripts/test-yubikey-roundtrip
           bash scripts/wazuh/test-encrypt-tailscale-audit-client
 
       - name: Test the gateway key placement scripts

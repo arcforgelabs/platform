@@ -50,7 +50,10 @@ status = "200"
 with open(os.path.join(state, "argv.log"), "a") as f:
     f.write(json.dumps(args) + "\n")
 conf = args[args.index("-K") + 1]
-assert "Authorization: Bearer " in open(conf).read()
+bearer = open(conf).read()
+assert "Authorization: Bearer " in bearer
+with open(os.path.join(state, "bearer.log"), "a") as f:
+    f.write(("child" if os.environ["FAKE_VALUE"] and os.environ["FAKE_VALUE"] in bearer else "parent") + "\n")
 method = args[args.index("-X") + 1]
 url = args[-1]
 existing = json.load(open(os.path.join(state, "existing.json")))
@@ -59,6 +62,12 @@ if method == "GET" and "/profile/tokens?" in url:
     half = len(existing) // 2 or len(existing)
     data = existing[:half] if page == 1 else existing[half:]
     print(json.dumps({"data": data, "page": page, "pages": 2 if len(existing) > 1 else 1}))
+elif method == "GET" and "/linode/instances" in url:
+    status = os.environ.get("FAKE_CHECK_STATUS", "200")
+    if status == "200":
+        print(json.dumps({"data": [{"id": 1}, {"id": 2}], "page": 1, "pages": 1, "results": 2}))
+    else:
+        print(json.dumps({"errors": [{"reason": "Invalid Token"}]}))
 elif method == "POST":
     body = sys.stdin.read()
     open(os.path.join(state, "post.json"), "w").write(body)
@@ -93,6 +102,7 @@ class LinodeMintTokenTest(unittest.TestCase):
         os.environ["FAKE_STATE"] = self.state
         os.environ["FAKE_VALUE"] = CHILD
         os.environ.pop("FAKE_DELETE_STATUS", None)
+        os.environ.pop("FAKE_CHECK_STATUS", None)
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -276,6 +286,33 @@ class LinodeMintTokenTest(unittest.TestCase):
         rows = json.loads(self.run_cli(["list", "--prefix", "platform-"]))
         self.assertEqual([r["id"] for r in rows], [1, 3])
         self.assertNotIn("token", json.dumps(rows))
+
+    def test_check_proves_the_stored_token_works(self):
+        env = self.env_with_r2_keys()
+        minted = json.loads(self.run_cli(["mint", "platform-estate-read-20261027", "--scope", "linodes:read_only",
+                                          "--expiry", "6m", "--env-file", env]))
+        os.remove(os.path.join(self.state, "bearer.log"))
+        out = io.StringIO()
+        with redirect_stdout(out):  # no parent on stdin: check uses the stored token only
+            mt.main(["check", "--env-file", env], stdin=io.StringIO(""), curl=self.curl, now=NOW)
+        proof = json.loads(out.getvalue())
+        self.assert_no_secret_leak(out.getvalue())
+        self.assertEqual(read(os.path.join(self.state, "bearer.log")), "child\n")  # the stored token, not the parent
+        self.assertEqual(proof["linode_answer"], {"linodes_visible": 2})
+        self.assertTrue(proof["works"])
+        # The same short fingerprint at mint time and at check time: the same token.
+        self.assertRegex(proof["fingerprint"], r"^[0-9a-f]{8}$")
+        self.assertEqual(proof["fingerprint"], minted["fingerprint"])
+
+    def test_check_fails_plainly_when_linode_refuses(self):
+        env = self.env_with_r2_keys()
+        with open(env, "a") as f:
+            f.write(f"TF_VAR_linode_token={CHILD}\n")
+        os.environ["FAKE_CHECK_STATUS"] = "401"
+        with self.assertRaises(SystemExit):
+            mt.main(["check", "--env-file", env], stdin=io.StringIO(""), curl=self.curl, now=NOW)
+        with self.assertRaises(SystemExit):  # no such line: nothing to check
+            mt.main(["check", "--env-file", env, "--name", "MISSING"], stdin=io.StringIO(""), curl=self.curl)
 
     def test_token_with_no_value_is_revoked(self):
         os.environ["FAKE_VALUE"] = ""

@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Offline tests for yubikey-roundtrip: bash scripts/test-yubikey-roundtrip
+# A stub sops "locks" with base64 and records its argv; no YubiKey. The
+# real lock and unlock are proved live in a PIN window.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+mkdir "$work/bin"
+cat >"$work/bin/sops" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$STUB/argv"
+case "$1" in
+  --encrypt) sed -E 's/^test_word: (.*)$/\1/' | { read -r w; printf 'test_word: ENC[stub,data:%s]\n' "$(printf '%s' "$w" | base64)"; } ;;
+  --decrypt)
+    w="$(sed -nE 's/^test_word: ENC\[stub,data:(.*)\]$/\1/p' "${@: -1}" | base64 -d)"
+    if [ -f "$STUB/wrong" ]; then echo "other-word"; else echo "$w"; fi ;;
+esac
+EOF
+chmod +x "$work/bin/sops"
+
+run() { # [wrong]; sets code
+  rm -rf "$work/s"; mkdir "$work/s"
+  [ -z "${1:-}" ] || touch "$work/s/wrong"
+  set +e
+  STUB="$work/s" PATH="$work/bin:$PATH" TMPDIR="$work" bash "$HERE/yubikey-roundtrip" >"$work/s/out" 2>&1
+  code=$?
+  set -e
+}
+
+before="$(cd "$HERE/.." && git status --porcelain -- secrets 2>/dev/null || true)"
+run
+[ "$code" = 0 ] || fail "a good round trip failed: $(cat "$work/s/out")"
+word="$(sed -nE 's/^1\. The test word \(not a secret\): (.*)$/\1/p' "$work/s/out")"
+[ -n "$word" ] || fail "step 1 did not show the test word"
+grep -qx "4. The unlocked word: $word" "$work/s/out" || fail "step 4 did not show the same word"
+grep -q '^MATCH:' "$work/s/out" || fail "no MATCH line"
+grep -q -- "--age age1yubikey1" "$work/s/argv" || fail "not locked to the YubiKey recipients"
+[ "$(grep -o 'age1yubikey1[0-9a-z]*' "$work/s/argv" | sort -u | wc -l)" = 3 ] || fail "not locked to all three YubiKeys"
+[ "$(cd "$HERE/.." && git status --porcelain -- secrets 2>/dev/null || true)" = "$before" ] || fail "a file in secrets/ changed"
+
+run wrong
+[ "$code" = 1 ] || fail "a wrong unlock: exit $code"
+! grep -q '^MATCH:' "$work/s/out" || fail "MATCH shown for a different word"
+grep -q 'NO MATCH' "$work/s/out" || fail "no NO MATCH line"
+
+echo "yubikey-roundtrip: all tests passed"
