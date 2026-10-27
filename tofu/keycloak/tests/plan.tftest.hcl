@@ -63,6 +63,21 @@ run "recovery_codes_are_offered_not_forced" {
     condition     = keycloak_required_action.recovery_codes.enabled && !keycloak_required_action.recovery_codes.default_action
     error_message = "People may set up recovery codes; nobody is made to."
   }
+
+  assert {
+    condition     = keycloak_authentication_execution.browser_second_step["recovery_code"].authenticator == "auth-recovery-authn-code-form" && keycloak_authentication_execution.browser_second_step["recovery_code"].requirement == "ALTERNATIVE"
+    error_message = "Sign-in offers a recovery code as a second step, so a code can be used."
+  }
+
+  assert {
+    condition     = keycloak_authentication_execution.browser_second_step["otp"].requirement == "ALTERNATIVE" && keycloak_authentication_execution.browser_password.requirement == "REQUIRED" && keycloak_authentication_subflow.browser_second_step.requirement == "CONDITIONAL"
+    error_message = "Password first, then a second step for every account that has one."
+  }
+
+  assert {
+    condition     = keycloak_authentication_bindings.arcforge.browser_flow == "arcforge browser"
+    error_message = "The realm signs people in with the arcforge browser flow."
+  }
 }
 
 run "recovery_codes_can_be_turned_off" {
@@ -75,6 +90,11 @@ run "recovery_codes_can_be_turned_off" {
   assert {
     condition     = !keycloak_required_action.recovery_codes.enabled
     error_message = "recovery_codes_enabled = false turns the option off."
+  }
+
+  assert {
+    condition     = !contains(keys(keycloak_authentication_execution.browser_second_step), "recovery_code")
+    error_message = "With codes off, sign-in does not offer a recovery code."
   }
 }
 

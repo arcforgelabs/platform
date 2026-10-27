@@ -79,9 +79,10 @@ resource "keycloak_realm" "arcforge" {
 # journal by jboss-logging, where Wazuh reads them (platform#185). The master
 # realm too: an admin console sign-in there must page.
 resource "keycloak_realm_events" "realm" {
-  for_each = toset([keycloak_realm.arcforge.id, "master"])
+  # Static keys: the arcforge realm id is not known until it is made.
+  for_each = toset(["arcforge", "master"])
 
-  realm_id                     = each.key
+  realm_id                     = each.key == "arcforge" ? keycloak_realm.arcforge.id : "master"
   events_enabled               = true
   events_expiration            = 7776000
   admin_events_enabled         = true
@@ -114,6 +115,137 @@ resource "keycloak_required_action" "recovery_codes" {
   alias          = "CONFIGURE_RECOVERY_AUTHN_CODES"
   enabled        = var.recovery_codes_enabled
   default_action = false
+}
+
+# The browser sign-in flow, written out in full. Keycloak's built-in
+# "browser" flow leaves the recovery code form DISABLED, so codes could be
+# made but never used (found by the console sign-in test, 27 Oct 2026). The
+# second step accepts a one-time code, a security key or a recovery code;
+# CONFIGURE_TOTP still makes every account set up a one-time code.
+resource "keycloak_authentication_flow" "browser" {
+  realm_id    = keycloak_realm.arcforge.id
+  alias       = "arcforge browser"
+  description = "Password, then one-time code, security key or recovery code."
+}
+
+resource "keycloak_authentication_execution" "browser_cookie" {
+  realm_id          = keycloak_realm.arcforge.id
+  parent_flow_alias = keycloak_authentication_flow.browser.alias
+  authenticator     = "auth-cookie"
+  requirement       = "ALTERNATIVE"
+  priority          = 10
+}
+
+resource "keycloak_authentication_execution" "browser_idp_redirector" {
+  realm_id          = keycloak_realm.arcforge.id
+  parent_flow_alias = keycloak_authentication_flow.browser.alias
+  authenticator     = "identity-provider-redirector"
+  requirement       = "ALTERNATIVE"
+  priority          = 20
+}
+
+# Organization choice by email domain, as in the built-in flow.
+resource "keycloak_authentication_subflow" "browser_organization" {
+  realm_id          = keycloak_realm.arcforge.id
+  parent_flow_alias = keycloak_authentication_flow.browser.alias
+  alias             = "arcforge browser organization"
+  requirement       = "ALTERNATIVE"
+  priority          = 30
+}
+
+resource "keycloak_authentication_subflow" "browser_organization_conditional" {
+  realm_id          = keycloak_realm.arcforge.id
+  parent_flow_alias = keycloak_authentication_subflow.browser_organization.alias
+  alias             = "arcforge browser conditional organization"
+  requirement       = "CONDITIONAL"
+  priority          = 10
+}
+
+resource "keycloak_authentication_execution" "browser_organization_condition" {
+  realm_id          = keycloak_realm.arcforge.id
+  parent_flow_alias = keycloak_authentication_subflow.browser_organization_conditional.alias
+  authenticator     = "conditional-user-configured"
+  requirement       = "REQUIRED"
+  priority          = 10
+}
+
+resource "keycloak_authentication_execution" "browser_organization_login" {
+  realm_id          = keycloak_realm.arcforge.id
+  parent_flow_alias = keycloak_authentication_subflow.browser_organization_conditional.alias
+  authenticator     = "organization"
+  requirement       = "ALTERNATIVE"
+  priority          = 20
+}
+
+resource "keycloak_authentication_subflow" "browser_forms" {
+  realm_id          = keycloak_realm.arcforge.id
+  parent_flow_alias = keycloak_authentication_flow.browser.alias
+  alias             = "arcforge browser forms"
+  requirement       = "ALTERNATIVE"
+  priority          = 40
+}
+
+resource "keycloak_authentication_execution" "browser_password" {
+  realm_id          = keycloak_realm.arcforge.id
+  parent_flow_alias = keycloak_authentication_subflow.browser_forms.alias
+  authenticator     = "auth-username-password-form"
+  requirement       = "REQUIRED"
+  priority          = 10
+}
+
+resource "keycloak_authentication_subflow" "browser_second_step" {
+  realm_id          = keycloak_realm.arcforge.id
+  parent_flow_alias = keycloak_authentication_subflow.browser_forms.alias
+  alias             = "arcforge browser second step"
+  requirement       = "CONDITIONAL"
+  priority          = 20
+}
+
+resource "keycloak_authentication_execution" "browser_second_step_condition" {
+  realm_id          = keycloak_realm.arcforge.id
+  parent_flow_alias = keycloak_authentication_subflow.browser_second_step.alias
+  authenticator     = "conditional-user-configured"
+  requirement       = "REQUIRED"
+  priority          = 10
+}
+
+locals {
+  # The second-step forms. The recovery code form is on only while people
+  # may set up codes.
+  second_step = merge(
+    {
+      otp      = { authenticator = "auth-otp-form", priority = 20 }
+      webauthn = { authenticator = "webauthn-authenticator", priority = 30 }
+    },
+    var.recovery_codes_enabled ? {
+      recovery_code = { authenticator = "auth-recovery-authn-code-form", priority = 40 }
+    } : {},
+  )
+}
+
+resource "keycloak_authentication_execution" "browser_second_step" {
+  for_each = local.second_step
+
+  realm_id          = keycloak_realm.arcforge.id
+  parent_flow_alias = keycloak_authentication_subflow.browser_second_step.alias
+  authenticator     = each.value.authenticator
+  requirement       = "ALTERNATIVE"
+  priority          = each.value.priority
+}
+
+resource "keycloak_authentication_bindings" "arcforge" {
+  realm_id     = keycloak_realm.arcforge.id
+  browser_flow = keycloak_authentication_flow.browser.alias
+
+  depends_on = [
+    keycloak_authentication_execution.browser_cookie,
+    keycloak_authentication_execution.browser_idp_redirector,
+    keycloak_authentication_execution.browser_organization_condition,
+    keycloak_authentication_execution.browser_organization_login,
+    keycloak_authentication_execution.browser_password,
+    keycloak_authentication_execution.browser_second_step_condition,
+    keycloak_authentication_execution.browser_second_step,
+  ]
 }
 
 locals {
@@ -179,10 +311,21 @@ resource "keycloak_openid_client" "cloudflare_access" {
   valid_redirect_uris = [local.access_back]
 }
 
+# A new client gets Keycloak's optional scopes, "organization" among them, and
+# a scope cannot be both default and optional. No optional scope is needed:
+# no offline tokens, no address or phone.
+resource "keycloak_openid_client_optional_scopes" "cloudflare_access" {
+  realm_id        = keycloak_realm.arcforge.id
+  client_id       = keycloak_openid_client.cloudflare_access.id
+  optional_scopes = []
+}
+
 resource "keycloak_openid_client_default_scopes" "cloudflare_access" {
   realm_id       = keycloak_realm.arcforge.id
   client_id      = keycloak_openid_client.cloudflare_access.id
   default_scopes = local.default_scopes
+
+  depends_on = [keycloak_openid_client_optional_scopes.cloudflare_access]
 }
 
 resource "cloudflare_zero_trust_access_identity_provider" "arcforge" {
@@ -226,10 +369,20 @@ resource "keycloak_openid_client" "console" {
   web_origins                     = [local.console_url]
 }
 
+resource "keycloak_openid_client_optional_scopes" "console" {
+  count = var.console_hostname == "" ? 0 : 1
+
+  realm_id        = keycloak_realm.arcforge.id
+  client_id       = keycloak_openid_client.console[0].id
+  optional_scopes = []
+}
+
 resource "keycloak_openid_client_default_scopes" "console" {
   count = var.console_hostname == "" ? 0 : 1
 
   realm_id       = keycloak_realm.arcforge.id
   client_id      = keycloak_openid_client.console[0].id
   default_scopes = local.default_scopes
+
+  depends_on = [keycloak_openid_client_optional_scopes.console]
 }
