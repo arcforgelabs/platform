@@ -3,12 +3,13 @@
 # mint run at a time on prod-forge-gateway (platform#244, #193). Run it on the
 # workstation, with a YubiKey in:
 #
-#   scripts/linode/with-parent store
+#   scripts/linode/with-parent store [--copied]
 #       Samuel made (or rotated) the parent in the Linode console and clicked
 #       Copy. This reads it from the clipboard, checks it with one read call,
 #       encrypts it to the three YubiKey recipients only, writes
 #       secrets/vendor-parents/linode.sops.yaml, and clears the clipboard.
-#       Then commit that file in a pull request.
+#       Then commit that file in a pull request. --copied: the token is on
+#       the clipboard already, do not wait for Enter (a run with no terminal).
 #
 #   scripts/linode/with-parent run <linode-mint-token args>
 #       for example:
@@ -35,7 +36,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 FILE="secrets/vendor-parents/linode.sops.yaml"
 KEY='["linode_parent_token"]'
 die() { printf 'with-parent: %s\n' "$*" >&2; exit 1; }
-usage() { die "usage: with-parent store | with-parent run <linode-mint-token args>"; }
+usage() { die "usage: with-parent store [--copied] | with-parent run <linode-mint-token args>"; }
 
 clip_read() {
   if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wl-paste >/dev/null; then wl-paste --no-newline
@@ -49,7 +50,9 @@ clip_clear() {
 
 store() {
   command -v sops >/dev/null || die "sops is not installed"
-  read -r -p "Click Copy next to the new Linode parent token, then press Enter. " _ </dev/tty
+  if [ "${1:-}" != --copied ]; then
+    read -r -p "Click Copy next to the new Linode parent token, then press Enter. " _ </dev/tty
+  fi
   local parent
   parent="$(clip_read)"
   [[ "$parent" =~ ^[A-Za-z0-9]{32,128}$ ]] || { parent=""; die "the clipboard does not hold a Linode token"; }
@@ -93,7 +96,7 @@ run() {
 [ $# -ge 1 ] || usage
 cmd="$1"; shift
 case "$cmd" in
-  store) [ $# -eq 0 ] || usage; store ;;
+  store) [ $# -eq 0 ] || { [ $# -eq 1 ] && [ "$1" = --copied ]; } || usage; store "$@" ;;
   run) run "$@" ;;
   *) usage ;;
 esac
