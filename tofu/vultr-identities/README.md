@@ -49,7 +49,7 @@ identities share an env file. `tests/plan.tftest.hcl` proves each refusal.
 
 ## Apply
 
-On the gateway that will use the keys: **prod-forge-gateway-next**, at step 5
+On the gateway that will use the keys: **prod-forge-gateway**, at step 5
 of its swap (`tofu/prod-forge-gateway/README.md`), so every key is made on
 the new host and none is copied. Each live step has a Deploy record.
 
