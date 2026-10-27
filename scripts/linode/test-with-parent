@@ -70,7 +70,8 @@ run_list "$good" sops-fails
 [ "$code" = 1 ] || fail "a failed unlock: exit $code"
 grep -qx sops "$work/s/calls" && ! grep -q ssh "$work/s/calls" || fail "ssh ran after a failed unlock"
 grep -q 'could not unlock the parent' "$work/s/out" || fail "no plain message after a failed unlock: $(cat "$work/s/out")"
-! grep -q 'Group 0' "$work/s/out" || fail "the raw sops dump was shown"
+[ "$(tail -n 1 "$work/s/out" | cut -c1-40)" = "with-parent: could not unlock the parent" ] || fail "the plain line is not last"
+grep -q 'Group 0' "$work/s/out" || fail "sops's error stream was hidden: the plugin's touch prompt travels on it"
 
 # check: no PIN, no decrypt; the gateway runs the check mode only.
 rm -rf "$work/s"; mkdir "$work/s"

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Offline tests for yubikey-pin-window: bash scripts/test-yubikey-pin-window
-# A stub gnome-terminal runs the window's command at once, with Enter on
-# stdin, and keeps what the window printed. No desktop, no YubiKey.
+# Offline tests for yubikey-pin-window and yubikey-login:
+#   bash scripts/test-yubikey-pin-window
+# A stub gnome-terminal runs the window in a real pseudo-terminal and types
+# like a person: the PIN at "YubiKey PIN:", Enter at "Press Enter". A fake
+# YubiKey tool asks for its PIN as age-plugin-yubikey does. No desktop, no key.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT="${PIN_WINDOW:-$HERE/yubikey-pin-window}"
@@ -12,49 +14,178 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 mkdir -p "$work/bin" "$work/run" "$work/home/.local/bin"
 python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$work/run/bus"
 cat >"$work/bin/gnome-terminal" <<'STUB'
-#!/usr/bin/env bash
-# gnome-terminal --title=<t> -- bash -c <cmd>
-echo "$1" >"$OUT.title"
-shift 2
-echo | env -i HOME="$HOME" PATH=/usr/bin:/bin "$@" >"$OUT" 2>&1
+#!/usr/bin/env python3
+# gnome-terminal --title=<t> -- bash -c <cmd>: run it in a pty, type like a person.
+import os, pty, select, sys
+out, typed = os.environ["OUT"], os.environ.get("TYPE_PIN", "")
+open(out + ".title", "w").write(sys.argv[1] + "\n")
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvpe(sys.argv[3], sys.argv[3:], {"HOME": os.environ["HOME"], "PATH": "/usr/bin:/bin",
+               "KEYS": os.environ.get("KEYS", "1"), "STUB": os.environ["STUB"]})
+screen, buf, closed = b"", b"", False
+while True:
+    r, _, _ = select.select([fd], [], [], 0.5)
+    if not r:
+        if not closed and ("✗".encode() in screen or "✓".encode() in screen):
+            os.write(fd, b"\n"); closed = True  # the operator closes a failed window
+            continue
+        if closed or len(screen) == 0 and False:
+            break
+        continue
+    try:
+        chunk = os.read(fd, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    screen += chunk
+    buf += chunk
+    if b"YubiKey PIN:" in buf:
+        os.write(fd, typed.encode() + b"\n"); buf = b""
+os.waitpid(pid, 0)
+import re
+screen = re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"", screen.replace(b"\r", b""))
+open(out, "wb").write(screen)
 STUB
-# A tool only in ~/.local/bin, as sops is on workstation-01.
-printf '#!/bin/sh\necho local-tool-ran\nexit "${1:-0}"\n' >"$work/home/.local/bin/localtool"
-chmod +x "$work/bin/gnome-terminal" "$work/home/.local/bin/localtool"
+cat >"$work/bin/age-plugin-yubikey" <<'STUB'
+#!/bin/sh
+i=0; while [ "$i" -lt "${KEYS:-1}" ]; do echo "#       Serial: 4015$i, Slot: 1"; i=$((i+1)); done
+STUB
+# The fake YubiKey job, only in ~/.local/bin as sops is on workstation-01.
+cat >"$work/home/.local/bin/yk-job" <<'STUB'
+#!/usr/bin/env python3
+import getpass, os, sys
+open(os.path.join(os.environ["STUB"], "ran"), "w").write("1")
+mode = sys.argv[1] if len(sys.argv) > 1 else ""
+if mode in ("echo-prompt", "reprompt"):
+    # Like a plugin that prints its prompt before it turns echo off: whatever
+    # the terminal echoes lands in the log.
+    print("Enter PIN for YubiKey with serial 40150: ", end="", flush=True)
+    pin = sys.stdin.readline().strip()
+else:
+    pin = getpass.getpass("Enter PIN for YubiKey with serial 40150: ")
+if mode == "reprompt" and pin != "123456":
+    print("Error: Invalid PIN (2 tries remaining before it is blocked)")
+    print("Enter PIN for YubiKey with serial 40150: ", end="", flush=True)
+    sys.stdin.readline()
+    open(os.path.join(os.environ["STUB"], "second-pin"), "w").write("1")  # must never happen
+    sys.exit(1)
+if pin != "123456":
+    print("Error: Invalid PIN (2 tries remaining before it is blocked)")
+    sys.exit(1)
+print("Please touch the YubiKey")
+if mode == "no-touch":
+    print("Failed to decrypt YubiKey stanza")
+    sys.exit(1)
+print("tool-detail: label proof-x, id 42")
+sys.exit(0)
+STUB
+# The window waits 10 s before it closes after Done; the test need not.
+printf '#!/bin/sh\necho "$@" >>"$STUB/slept"\n' >"$work/home/.local/bin/sleep"
+chmod +x "$work/bin/"* "$work/home/.local/bin/yk-job" "$work/home/.local/bin/sleep"
 
-window() { # <title> [--check <text>] <command...>; waits for the stub window
-  local title="$1"; shift
+window() { # <typed PIN> <keys> <title> [--check <text>] <command...>; waits for the window
+  local typed="$1" keys="$2" title="$3"; shift 3
   local opt=()
   if [ "$1" = --check ]; then opt=(--check "$2"); shift 2; fi
-  OUT="$work/out" HOME="$work/home" XDG_RUNTIME_DIR="$work/run" PATH="$work/bin:/usr/bin:/bin" \
+  rm -rf "$work/s" "$work/run/yubikey-pin-window"; mkdir "$work/s"
+  OUT="$work/s/screen" STUB="$work/s" TYPE_PIN="$typed" KEYS="$keys" HOME="$work/home" \
+    XDG_RUNTIME_DIR="$work/run" PATH="$work/bin:/usr/bin:/bin" \
     bash "$SCRIPT" "$title" "${opt[@]}" -- "$@" >/dev/null
-  for _ in $(seq 50); do [ -s "$work/run/yubikey-pin-window/last" ] && grep -qE '(DONE|FAILED):' "$work/out" 2>/dev/null && return; sleep 0.1; done
+  for _ in $(seq 100); do [ -s "$work/s/screen" ] && return; sleep 0.1; done
   fail "the window did not finish"
 }
+screen() { cat "$work/s/screen"; }
+last_code() { cut -f1 "$work/run/yubikey-pin-window/last"; }
 
-# A tool in ~/.local/bin is found, the steps show, DONE is last.
-window "Make a test token" --check "Console, API Tokens: the new token" localtool 0
-grep -q 'Check it yourself:' "$work/out" || fail "no check line under DONE"
-grep -q 'Console, API Tokens: the new token' "$work/out" || fail "check text missing"
-grep -q local-tool-ran "$work/out" || fail "~/.local/bin is not on the window's PATH: $(cat "$work/out")"
-grep -q 'Type your YubiKey PIN' "$work/out" || fail "no PIN step shown"
-grep -q 'DONE: Make a test token' "$work/out" || fail "no DONE line"
-grep -q FAILED "$work/out" && fail "FAILED shown for a good run"
-grep -q -- '--title=YubiKey: Make a test token' "$work/out.title" || fail "title: $(cat "$work/out.title")"
-[ "$(cut -f1 "$work/run/yubikey-pin-window/last")" = 0 ] || fail "result file does not hold 0"
+expect() { # <name> <expected screen>: the window shows exactly this, nothing else
+  [ "$(sed -e 's/[[:space:]]*$//' "$work/s/screen" | sed -e '/./,$!d')" = "$2" ] ||
+    fail "$1 screen differs. Got:
+$(cat "$work/s/screen")"
+}
 
-# A failed command shows FAILED and its code goes to the result file.
-rm -f "$work/run/yubikey-pin-window/last" "$work/out"
-window "Make a test token" --check "Console" localtool 3
-grep -q 'FAILED: Make a test token' "$work/out" || fail "no FAILED line"
-grep -q 'DONE:' "$work/out" && fail "DONE shown for a failed run"
-grep -q 'Check it yourself' "$work/out" && fail "a check shown for a failed run"
-[ "$(cut -f1 "$work/run/yubikey-pin-window/last")" = 3 ] || fail "result file does not hold 3"
+# Done, exactly as the mock-up: job, dotted PIN, touch line, tick. The window
+# closes itself after 10 seconds. The tool output is in the log only.
+window 123456 1 "Make test token" --check "Linode, API Tokens: the new row" yk-job
+expect done "  Make test token
+
+  YubiKey PIN: ••••••
+  Touch your YubiKey now...
+
+  ✓ Done"
+[ "$(cat "$work/s/slept")" = 10 ] || fail "the Done window does not close after 10 seconds"
+grep -q 'tool-detail: label proof-x' "$work/run/yubikey-pin-window/log" || fail "tool output not in the log"
+! grep -q 123456 "$work/run/yubikey-pin-window/log" || fail "the PIN is in the log"
+[ "$(last_code)" = 0 ] || fail "result file does not hold 0"
+[ "$(cat "$work/run/yubikey-pin-window/check")" = "Linode, API Tokens: the new row" ] || fail "the check is not kept for the agent"
+grep -q -- '--title=YubiKey: Make test token' "$work/s/screen.title" || fail "title: $(cat "$work/s/screen.title")"
+
+# Wrong PIN: no touch line, one reason with the tries left. It stays open.
+window 000000 1 "Make test token" yk-job
+expect wrong-pin "  Make test token
+
+  YubiKey PIN: ••••••
+
+  ✗ Wrong PIN. 2 tries left."
+[ ! -e "$work/s/slept" ] || fail "a failed window closed itself"
+[ "$(last_code)" = 1 ] || fail "result file does not hold 1"
+
+# No YubiKey: no PIN asked, the job never runs.
+window 123456 0 "Make test token" yk-job
+expect no-key "  Make test token
+
+  ✗ No YubiKey found. Plug one in."
+[ ! -e "$work/s/ran" ] || fail "the job ran with no key"
+
+# Two keys: the job never runs.
+window 123456 2 "Make test token" yk-job
+expect two-keys "  Make test token
+
+  ✗ 2 YubiKeys are plugged in. Leave only one."
+[ ! -e "$work/s/ran" ] || fail "the job ran with two keys"
+
+# A touch while the PIN prompt waits types a 44-character code and Enter.
+window "cccccdhfnccdutglthrihkbfeeudbkiekrblbruefugf" 1 "Make test token" yk-job
+expect touched-during-pin "  Make test token
+
+  YubiKey PIN: ••••••••••••••••••••••••••••••••••••••••••••
+
+  ✗ The key was touched too early. Type the PIN first, then touch."
+[ ! -e "$work/s/ran" ] || fail "the job ran with a touch code as the PIN"
+
+# Not touched: the touch line shows, then one reason.
+window 123456 1 "Make test token" yk-job no-touch
+expect not-touched "  Make test token
+
+  YubiKey PIN: ••••••
+  Touch your YubiKey now...
+
+  ✗ The key was not touched in time."
+
+# A prompt printed while the terminal still echoes: the PIN must not reach the log.
+window 123456 1 "Make test token" yk-job echo-prompt
+expect echo-prompt "  Make test token
+
+  YubiKey PIN: ••••••
+  Touch your YubiKey now...
+
+  ✓ Done"
+! grep -q 123456 "$work/run/yubikey-pin-window/log" || fail "the terminal echoed the PIN into the log"
+
+# A second PIN prompt after a wrong PIN: stop the job, never send anything
+# (an empty PIN could cost a try or hang), report the first error.
+window 000000 1 "Make test token" yk-job reprompt
+expect reprompt "  Make test token
+
+  YubiKey PIN: ••••••
+
+  ✗ Wrong PIN. 2 tries left."
+[ ! -e "$work/s/second-pin" ] || fail "something was sent at the second PIN prompt"
 
 # A shell line (two jobs in one window) is refused before a window opens.
-rm -f "$work/out"
-if XDG_RUNTIME_DIR="$work/run" PATH="$work/bin:/usr/bin:/bin" OUT="$work/out" \
+if XDG_RUNTIME_DIR="$work/run" PATH="$work/bin:/usr/bin:/bin" OUT="$work/x" STUB="$work" \
   bash "$SCRIPT" "Two jobs" -- bash -c 'a; b' 2>/dev/null; then fail "a shell line was accepted"; fi
-[ ! -e "$work/out" ] || fail "a window opened for a shell line"
+[ ! -e "$work/x" ] || fail "a window opened for a shell line"
 
 echo "yubikey-pin-window: all tests pass"

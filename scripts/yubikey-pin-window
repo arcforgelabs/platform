@@ -11,11 +11,12 @@
 #
 # The title says the job in plain words. --check names one thing the
 # operator can look at, outside this window, that proves the job worked
-# (a console page, a value they can see); it shows under DONE. The command runs in this repo. The
-# window shows the job, what to do (PIN, then touch), the tool output, and
-# last one line: DONE or FAILED. Then it waits for Enter. The job and exit
-# code go to $XDG_RUNTIME_DIR/yubikey-pin-window/last for the agent. The
-# command must never print a secret.
+# (a console page, a value they can see); it goes to .../check for the agent
+# to pass on, and is not shown in the window. The
+# window looks like a login prompt (scripts/yubikey-login): the job,
+# "YubiKey PIN:", "Touch your YubiKey now...", then "✓ Done" or one plain
+# reason. The tool output goes to $XDG_RUNTIME_DIR/yubikey-pin-window/log for
+# the agent, never to the screen. The command must never print a secret.
 #
 # One YubiKey job per window: a shell line (bash -c "a; b") is refused. On
 # 27 Oct a second decrypt in the same window failed after a good mint, and
@@ -52,9 +53,11 @@ case "$(basename -- "$1")" in
   bash|sh|dash|zsh) die "one command per window, not a shell line" ;;
 esac
 
-# What the operator sees: the job, the two things to do, the tool output,
-# and one result line last. The result also goes to $run/yubikey-pin-window
-# (job and exit code, no output) so the agent can read it.
+# What the operator sees, like a login prompt: the job, "YubiKey PIN:",
+# "Touch your YubiKey now...", then one line: "✓ Done" or "✗ <reason>"
+# (scripts/yubikey-login). All tool output goes to $run/yubikey-pin-window/log
+# for the agent, never to the screen. The job and exit code also go to
+# .../last, and the reason line to .../log.reason.
 state="$run/yubikey-pin-window"
 mkdir -p -m 0700 "$state"
 q() { printf '%q' "$1"; }
@@ -62,16 +65,15 @@ inner="export PATH=$(q "$path")
 cd $(q "$REPO") || exit 1
 job=$(q "$title")
 check=$(q "$check")
-printf '\n  %s\n\n  What you do:\n    1. Type your YubiKey PIN, then press Enter.\n    2. When the key blinks, touch it.\n\n  Tool output:\n' \"\$job\"
-$(printf ' %q' "$@")
+clear 2>/dev/null
+printf '\n  %s\n\n' \"\$job\"
+python3 -I $(q "$REPO/scripts/yubikey-login") --log $(q "$state/log") --$(printf ' %q' "$@")
 rc=\$?
 printf '%s\t%s\n' \"\$rc\" \"\$job\" > $(q "$state/last")
-if [ \"\$rc\" -eq 0 ]; then
-  printf '\n  ==============================\n  DONE: %s\n  ==============================\n' \"\$job\"
-  [ -z \"\$check\" ] || printf '\n  Check it yourself:\n    %s\n' \"\$check\"
-else
-  printf '\n  ==============================\n  FAILED: %s\n  Claude reads the result. You do nothing more.\n  ==============================\n' \"\$job\"
-fi
-read -r -p '  Press Enter to close. ' _"
+printf '%s\n' \"\$check\" > $(q "$state/check")
+printf '\033[?25l' # no blinking cursor under the result line
+# Done: the window closes itself after 10 seconds. A failure stays open
+# until the operator closes it, so the reason can be read.
+if [ \"\$rc\" -eq 0 ]; then sleep 10; else read -r -s _; fi"
 setsid gnome-terminal --title="YubiKey: $title" -- bash -c "$inner" </dev/null >/dev/null 2>&1 &
 echo "yubikey-pin-window: opened \"$title\""

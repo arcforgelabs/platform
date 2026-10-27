@@ -46,7 +46,9 @@ echo
 
 echo "3. Unlocking with the plugged-in YubiKey: type the PIN, then touch the key."
 export SOPS_AGE_KEY_CMD="${SOPS_AGE_KEY_CMD:-sh -c 'age-plugin-yubikey --identity | grep -m1 AGE-PLUGIN'}"
-got="$(sops --decrypt --extract '["test_word"]' locked.yaml 2>/dev/null)" ||
+# sops's error stream carries the plugin's prompts ("Please touch the
+# YubiKey"): never hide it.
+got="$(sops --decrypt --extract '["test_word"]' locked.yaml)" ||
   die "the YubiKey could not unlock the test file. Check: one YubiKey plugged in, the right PIN, and a touch while it blinks"
 echo
 echo "4. The unlocked word: $got"
