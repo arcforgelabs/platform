@@ -44,6 +44,9 @@ NAMES = (
     "TF_VAR_postgres_linode_id",
     "TF_VAR_login_test_linode_id",
     "TF_VAR_operator_agent_linode_id",
+    # Not a secret: the GitHub App permissions platform-tofu mints a token
+    # with (tofu/github labels need issues, platform#250).
+    "GITHUB_APP_PERMISSIONS",
 )
 VALUE_RE = re.compile(r"^[A-Za-z0-9._-]{8,200}$")
 # Names whose values have their own form. A Grafana service account token is
@@ -52,6 +55,8 @@ VALUE_RE = re.compile(r"^[A-Za-z0-9._-]{8,200}$")
 VALUE_RES = {
     "GRAFANA_AUTH": re.compile(r"^glsa_[A-Za-z0-9_]{20,120}$"),
     "GRAFANA_CLOUD_ACCESS_POLICY_TOKEN": re.compile(r"^glc_[A-Za-z0-9+/=_-]{20,600}$"),
+    # [<repo>:]<permission>=<read|write>[,...], as platform-github-token takes.
+    "GITHUB_APP_PERMISSIONS": re.compile(r"^([a-z0-9][a-z0-9-]{0,99}:)?[a-z_]{1,50}=(read|write)(,[a-z_]{1,50}=(read|write)){0,9}$"),
     # Not a secret, but kept out of git (tofu/grafana alert email).
     "TF_VAR_samuel_email": re.compile(r"^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$"),
 }
@@ -97,6 +102,8 @@ def place_env(secrets: str, target: str, name: str, value: str, replace: bool) -
         die(f"{name} is not a name this script places: {', '.join(NAMES)}")
     if not VALUE_RES.get(name, VALUE_RE).match(value):
         die(f"stdin did not hold one {name} line")
+    if name == "GITHUB_APP_PERMISSIONS" and target.startswith("plan/") and "=write" in value:
+        die("plan keys are read-only: no write permission in a plan file")
     path = os.path.join(secrets, target)
     check_folder(os.path.dirname(path))
     try:
