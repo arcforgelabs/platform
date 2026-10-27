@@ -23,11 +23,16 @@ pid, fd = pty.fork()
 if pid == 0:
     os.execvpe(sys.argv[3], sys.argv[3:], {"HOME": os.environ["HOME"], "PATH": "/usr/bin:/bin",
                "KEYS": os.environ.get("KEYS", "1"), "STUB": os.environ["STUB"]})
-screen, buf = b"", b""
+screen, buf, closed = b"", b"", False
 while True:
-    r, _, _ = select.select([fd], [], [], 10)
+    r, _, _ = select.select([fd], [], [], 0.5)
     if not r:
-        break
+        if not closed and ("✗".encode() in screen or "✓".encode() in screen):
+            os.write(fd, b"\n"); closed = True  # the operator closes a failed window
+            continue
+        if closed or len(screen) == 0 and False:
+            break
+        continue
     try:
         chunk = os.read(fd, 4096)
     except OSError:
@@ -38,10 +43,10 @@ while True:
     buf += chunk
     if b"YubiKey PIN:" in buf:
         os.write(fd, typed.encode() + b"\n"); buf = b""
-    if b"Press Enter" in buf:
-        os.write(fd, b"\n"); buf = b""
 os.waitpid(pid, 0)
-open(out, "wb").write(screen.replace(b"\r", b""))
+import re
+screen = re.sub(rb"\x1b\[[0-9;?]*[A-Za-z]", b"", screen.replace(b"\r", b""))
+open(out, "wb").write(screen)
 STUB
 cat >"$work/bin/age-plugin-yubikey" <<'STUB'
 #!/bin/sh
@@ -57,10 +62,15 @@ if pin != "123456":
     print("Error: Invalid PIN (2 tries remaining before it is blocked)")
     sys.exit(1)
 print("Please touch the YubiKey")
+if sys.argv[1:] == ["no-touch"]:
+    print("Failed to decrypt YubiKey stanza")
+    sys.exit(1)
 print("tool-detail: label proof-x, id 42")
-sys.exit(int(sys.argv[1]) if len(sys.argv) > 1 else 0)
+sys.exit(0)
 STUB
-chmod +x "$work/bin/"* "$work/home/.local/bin/yk-job"
+# The window waits 10 s before it closes after Done; the test need not.
+printf '#!/bin/sh\necho "$@" >>"$STUB/slept"\n' >"$work/home/.local/bin/sleep"
+chmod +x "$work/bin/"* "$work/home/.local/bin/yk-job" "$work/home/.local/bin/sleep"
 
 window() { # <typed PIN> <keys> <title> [--check <text>] <command...>; waits for the window
   local typed="$1" keys="$2" title="$3"; shift 3
@@ -76,41 +86,69 @@ window() { # <typed PIN> <keys> <title> [--check <text>] <command...>; waits for
 screen() { cat "$work/s/screen"; }
 last_code() { cut -f1 "$work/run/yubikey-pin-window/last"; }
 
-# Good run: only the job, the PIN prompt, the touch line, "✓ Done", the check.
-window 123456 1 "Make a test token" --check "Linode, API Tokens: the new row" yk-job
-screen | grep -q 'Make a test token' || fail "no job title"
-screen | grep -q 'YubiKey PIN:' || fail "no PIN prompt"
-screen | grep -q 'Touch your YubiKey now' || fail "no touch line"
-screen | grep -q '✓ Done' || fail "no Done line: $(screen)"
-screen | grep -q 'Check it yourself: Linode, API Tokens: the new row' || fail "no check line"
-! screen | grep -qE 'tool-detail|Enter PIN for|What you do|Tool output' || fail "tool output or extra steps on screen: $(screen)"
-! screen | grep -q 123456 || fail "the PIN was shown"
+expect() { # <name> <expected screen>: the window shows exactly this, nothing else
+  [ "$(sed -e 's/[[:space:]]*$//' "$work/s/screen" | sed -e '/./,$!d')" = "$2" ] ||
+    fail "$1 screen differs. Got:
+$(cat "$work/s/screen")"
+}
+
+# Done, exactly as the mock-up: job, dotted PIN, touch line, tick. The window
+# closes itself after 10 seconds. The tool output is in the log only.
+window 123456 1 "Make test token" --check "Linode, API Tokens: the new row" yk-job
+expect done "  Make test token
+
+  YubiKey PIN: ••••••
+  Touch your YubiKey now...
+
+  ✓ Done"
+[ "$(cat "$work/s/slept")" = 10 ] || fail "the Done window does not close after 10 seconds"
 grep -q 'tool-detail: label proof-x' "$work/run/yubikey-pin-window/log" || fail "tool output not in the log"
 ! grep -q 123456 "$work/run/yubikey-pin-window/log" || fail "the PIN is in the log"
 [ "$(last_code)" = 0 ] || fail "result file does not hold 0"
-grep -q -- '--title=YubiKey: Make a test token' "$work/s/screen.title" || fail "title: $(cat "$work/s/screen.title")"
+[ "$(cat "$work/run/yubikey-pin-window/check")" = "Linode, API Tokens: the new row" ] || fail "the check is not kept for the agent"
+grep -q -- '--title=YubiKey: Make test token' "$work/s/screen.title" || fail "title: $(cat "$work/s/screen.title")"
 
-# Wrong PIN: one plain reason with the tries left, no check line.
-window 000000 1 "Make a test token" --check "Linode" yk-job
-screen | grep -q '✗ Wrong PIN. 2 tries left.' || fail "no wrong-PIN reason: $(screen)"
-! screen | grep -qE '✓ Done|Check it yourself' || fail "Done or a check shown for a wrong PIN"
+# Wrong PIN: no touch line, one reason with the tries left. It stays open.
+window 000000 1 "Make test token" yk-job
+expect wrong-pin "  Make test token
+
+  YubiKey PIN: ••••••
+
+  ✗ Wrong PIN. 2 tries left."
+[ ! -e "$work/s/slept" ] || fail "a failed window closed itself"
 [ "$(last_code)" = 1 ] || fail "result file does not hold 1"
 
-# No YubiKey: said at once, no PIN asked, the job never runs.
-window 123456 0 "Make a test token" yk-job
-screen | grep -q '✗ No YubiKey found. Plug one in.' || fail "no missing-key reason: $(screen)"
-! screen | grep -q 'YubiKey PIN:' || fail "a PIN was asked with no key"
+# No YubiKey: no PIN asked, the job never runs.
+window 123456 0 "Make test token" yk-job
+expect no-key "  Make test token
+
+  ✗ No YubiKey found. Plug one in."
 [ ! -e "$work/s/ran" ] || fail "the job ran with no key"
 
-# Two keys: one plain reason, the job never runs.
-window 123456 2 "Make a test token" yk-job
-screen | grep -q '✗ 2 YubiKeys are plugged in. Leave only one.' || fail "no two-keys reason"
+# Two keys: the job never runs.
+window 123456 2 "Make test token" yk-job
+expect two-keys "  Make test token
+
+  ✗ 2 YubiKeys are plugged in. Leave only one."
 [ ! -e "$work/s/ran" ] || fail "the job ran with two keys"
 
-# A touch during the PIN prompt types a long code: refused, the job never runs.
-window "cccccdhfnccdutglthrihkbfeeudbkiekrblbruefugf" 1 "Make a test token" yk-job
-screen | grep -q '✗ That was not a PIN' || fail "no key-touch reason: $(screen)"
+# A touch while the PIN prompt waits types a 44-character code and Enter.
+window "cccccdhfnccdutglthrihkbfeeudbkiekrblbruefugf" 1 "Make test token" yk-job
+expect touched-during-pin "  Make test token
+
+  YubiKey PIN: ••••••••••••••••••••••••••••••••••••••••••••
+
+  ✗ The key was touched too early. Type the PIN first, then touch."
 [ ! -e "$work/s/ran" ] || fail "the job ran with a touch code as the PIN"
+
+# Not touched: the touch line shows, then one reason.
+window 123456 1 "Make test token" yk-job no-touch
+expect not-touched "  Make test token
+
+  YubiKey PIN: ••••••
+  Touch your YubiKey now...
+
+  ✗ The key was not touched in time."
 
 # A shell line (two jobs in one window) is refused before a window opens.
 if XDG_RUNTIME_DIR="$work/run" PATH="$work/bin:/usr/bin:/bin" OUT="$work/x" STUB="$work" \

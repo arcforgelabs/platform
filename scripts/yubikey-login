@@ -5,7 +5,7 @@
 
 yubikey-pin-window runs this in its window. The screen shows only:
 
-    YubiKey PIN: (hidden)
+    YubiKey PIN: ••••••
     Touch your YubiKey now...
     ✓ Done        or        ✗ <one reason>
 
@@ -15,7 +15,6 @@ terminal when the YubiKey plugin asks for it. The exit code is the command's;
 the reason line is also written to <log>.reason for the agent.
 """
 import argparse
-import getpass
 import os
 import pty
 import re
@@ -35,6 +34,38 @@ def say(line: str) -> None:
     sys.stdout.flush()
 
 
+def read_pin(prompt: str) -> str:
+    """Like a login box: one dot for each character typed, Backspace works,
+    Enter ends. Nothing typed is echoed. A YubiKey touch types a long code
+    followed by Enter, so it ends here too and fails the length check."""
+    import termios
+    import tty
+    with open("/dev/tty", "rb+", buffering=0) as t:
+        fd = t.fileno()
+        old = termios.tcgetattr(fd)
+        t.write(prompt.encode())
+        pin = []
+        try:
+            tty.setcbreak(fd)  # no echo, one key at a time
+            while True:
+                ch = t.read(1)
+                if ch in (b"\r", b"\n", b""):
+                    break
+                if ch == b"\x03":
+                    raise KeyboardInterrupt
+                if ch in (b"\x7f", b"\x08"):
+                    if pin:
+                        pin.pop()
+                        t.write("\b \b".encode())
+                    continue
+                pin.append(ch.decode(errors="replace"))
+                t.write("•".encode())
+        finally:
+            termios.tcsetattr(fd, termios.TCSADRAIN, old)
+            t.write(b"\n")
+    return "".join(pin)
+
+
 def plugged_keys() -> int:
     try:
         out = subprocess.run(["age-plugin-yubikey", "--list"], capture_output=True, text=True, check=False).stdout
@@ -51,7 +82,7 @@ def reason_for(log: bytes, saw_touch: bool) -> str:
     if re.search(r"PIN locked", text):
         return "The PIN is locked after 3 wrong tries. Unlock it with the PUK."
     if re.search(r"by accident|PIN was too long", text):
-        return "The key was touched while it waited for the PIN. Run it again: type the PIN, then touch."
+        return "The key was touched too early. Type the PIN first, then touch."
     if re.search(r"PIN was too short", text):
         return "The PIN was too short."
     if re.search(r"Timed out while waiting|Please insert", text):
@@ -120,10 +151,13 @@ def main() -> int:
         if os.path.lexists(path):
             os.unlink(path)
 
+    asked = []  # a gap before the result only under the PIN lines, as in the mock-up
+
     def finish(code: int, reason: str = "") -> int:
         with open(reason_file, "w") as f:
             f.write(reason + "\n")
-        say("")
+        if asked:
+            say("")
         say("  ✓ Done" if code == 0 else f"  ✗ {reason}")
         return code
 
@@ -134,12 +168,15 @@ def main() -> int:
         return finish(1, f"{keys} YubiKeys are plugged in. Leave only one.")
 
     try:
-        pin = getpass.getpass("  YubiKey PIN: ")
-    except (EOFError, KeyboardInterrupt):
+        asked.append(True)
+        pin = read_pin("  YubiKey PIN: ")
+    except (EOFError, KeyboardInterrupt, OSError):
         return finish(1, "No PIN was typed.")
     if not PIN_OK.match(pin):
+        too_long = len(pin) > 8
         pin = ""
-        return finish(1, "That was not a PIN (a key touch types a long code). Type only the PIN, then touch when asked.")
+        return finish(1, "The key was touched too early. Type the PIN first, then touch." if too_long
+                      else "A YubiKey PIN has 6 to 8 characters. Try again.")
     code, log, saw_touch = run(cmd, pin, a.log)
     pin = ""
     return finish(code, "" if code == 0 else reason_for(log, saw_touch))

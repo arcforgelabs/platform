@@ -11,7 +11,8 @@
 #
 # The title says the job in plain words. --check names one thing the
 # operator can look at, outside this window, that proves the job worked
-# (a console page, a value they can see); it shows under "✓ Done". The
+# (a console page, a value they can see); it goes to .../check for the agent
+# to pass on, and is not shown in the window. The
 # window looks like a login prompt (scripts/yubikey-login): the job,
 # "YubiKey PIN:", "Touch your YubiKey now...", then "✓ Done" or one plain
 # reason. The tool output goes to $XDG_RUNTIME_DIR/yubikey-pin-window/log for
@@ -69,8 +70,10 @@ printf '\n  %s\n\n' \"\$job\"
 python3 -I $(q "$REPO/scripts/yubikey-login") --log $(q "$state/log") --$(printf ' %q' "$@")
 rc=\$?
 printf '%s\t%s\n' \"\$rc\" \"\$job\" > $(q "$state/last")
-[ \"\$rc\" -ne 0 ] || [ -z \"\$check\" ] || printf '  Check it yourself: %s\n' \"\$check\"
-printf '\n'
-read -r -p '  Press Enter to close. ' _"
+printf '%s\n' \"\$check\" > $(q "$state/check")
+printf '\033[?25l' # no blinking cursor under the result line
+# Done: the window closes itself after 10 seconds. A failure stays open
+# until the operator closes it, so the reason can be read.
+if [ \"\$rc\" -eq 0 ]; then sleep 10; else read -r -s _; fi"
 setsid gnome-terminal --title="YubiKey: $title" -- bash -c "$inner" </dev/null >/dev/null 2>&1 &
 echo "yubikey-pin-window: opened \"$title\""
