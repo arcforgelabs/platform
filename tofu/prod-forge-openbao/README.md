@@ -49,8 +49,12 @@ platform-tofu apply tofu/prod-forge-openbao
 | `TAILSCALE_OAUTH_CLIENT_ID`, `TAILSCALE_OAUTH_CLIENT_SECRET` | An OAuth client with scope `auth_keys` for `tag:openbao` |
 | `TF_VAR_gateway_ssh_public_key` | The public half of `/root/.ssh/openbao-deploy` |
 
-`plan/prod-forge-openbao.env` holds a read-only Linode token and the same
-public key. No secret goes in argv. Every live apply gets a deploy record
+`plan/prod-forge-openbao.env` holds a read-only Linode token, the same
+public key, and its own Tailscale OAuth client with scope `auth_keys:read`
+only. The Tailscale provider needs a client even to plan; a plan never gets
+the apply client. Place it from the console with
+`scripts/gateway/place-copied --scopes 'auth_keys:read' plan/prod-forge-openbao.env TAILSCALE_OAUTH_CLIENT_SECRET`,
+which checks the granted scopes before it sends anything. No secret goes in argv. Every live apply gets a deploy record
 (docs/tracking.md).
 
 ## Install day
