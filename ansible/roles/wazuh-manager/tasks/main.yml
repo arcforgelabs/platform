@@ -37,7 +37,7 @@
   ansible.builtin.lineinfile:
     path: "{{ wazuh_manager_ossec }}/api/configuration/api.yaml"
     regexp: "^host:"
-    line: "host: 127.0.0.1"
+    line: "host: ['127.0.0.1']"
   notify: Restart wazuh-manager
 
 - name: Check that vulnerability detection and SCA are on (4.14 default)
