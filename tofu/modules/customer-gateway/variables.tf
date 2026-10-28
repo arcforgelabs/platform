@@ -96,5 +96,5 @@ variable "image" {
 variable "tailscale_version" {
   type        = string
   description = "Tailscale package installed at first boot."
-  default     = "1.104.1"
+  default     = "1.104.4"
 }
