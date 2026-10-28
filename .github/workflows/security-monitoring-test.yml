@@ -82,7 +82,9 @@ jobs:
           grep -qF "$api" ansible/roles/wazuh-manager/tasks/main.yml
           echo "$api" | sudo tee -a $o/api/configuration/api.yaml >/dev/null
           sudo $o/bin/wazuh-control start
-          sudo $o/bin/wazuh-control status | grep -q 'wazuh-apid is running'
+          state="$(sudo $o/bin/wazuh-control status)"
+          echo "$state"
+          grep -q 'wazuh-apid is running' <<<"$state"
           sleep 10
 
       - name: Replay sample events through the rules
