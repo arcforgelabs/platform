@@ -82,7 +82,8 @@ jobs:
           grep -qF "$api" ansible/roles/wazuh-manager/tasks/main.yml
           echo "$api" | sudo tee -a $o/api/configuration/api.yaml >/dev/null
           sudo $o/bin/wazuh-control start
-          state="$(sudo $o/bin/wazuh-control status)"
+          # status exits non-zero when any daemon is off; the apid line decides.
+          state="$(sudo $o/bin/wazuh-control status || true)"
           echo "$state"
           grep -q 'wazuh-apid is running' <<<"$state"
           sleep 10
