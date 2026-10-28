@@ -768,7 +768,7 @@ window.VL_KH = {
 "x": [
 "Checked on the customer's own server, so that is where it is changed.",
 "Cloudflare Access with multi-factor authentication guards it, so a leaked gateway password alone is not enough.",
-"Keycloak, an open-source sign-in system, was chosen for these logins on 26 October 2026; it is not built yet.",
+"Keycloak was chosen on 26 October 2026 (platform issue 175). Customer code is on main (pull request 171) and the box is not deployed. Staff code targets Google Cloud (pull request 391). Deploy record 385 is still open.",
 "Auth0 was ruled out for being closed source and holds nothing.",
 "Whether OpenClaw can accept two valid values during a change is still being tested."
 ]
@@ -783,7 +783,7 @@ window.VL_KH = {
 "layer": "",
 "store": "On each server, not yet registered. Interim: encrypted per server and registered. Planned: OpenBao, including issued certificates.",
 "usedBy": "Services on that server.",
-"blastRadius": "Per item and per server: a database password opens that service's data; an origin certificate can impersonate that server to Cloudflare; WireGuard private keys open that server's tunnel lane.",
+"blastRadius": "Per item and per server: a database password opens that service's data; an origin certificate can impersonate that server to Cloudflare. The customer WireGuard lane left with the old gateway (Deploy record 292). Tailscale is the mesh.",
 "rotationTrigger": "Every server move, plus per item: certificates per their validity, database passwords every 6 months.",
 "rotationPattern": "Single-secret cutover, or overlap with two alternating database roles.",
 "cells": [
@@ -806,9 +806,10 @@ window.VL_KH = {
 "popup": {
 "t": "S16 — Other server secrets",
 "l": "Secret class · Low risk (rank 16 of 17)",
-"d": "Other server secrets are the local passwords, WireGuard keys, certificates and database passwords that belong to one server's own services. Each reaches only that server.",
+"d": "Other server secrets are the local passwords, certificates and database passwords that belong to one server's own services. Each reaches only that server.",
 "x": [
-"Includes local and administrator passwords, WireGuard private keys, origin certificates and database passwords.",
+"Includes local and administrator passwords, origin certificates and database passwords.",
+     "The customer WireGuard lane left with the old gateway (Deploy record 292). Tailscale is the mesh.",
 "Cloudflare issues the origin certificates, so it is where they are revoked.",
 "All are re-issued, not copied, when a server moves.",
 "A payment webhook signing secret from Stripe may sit here too; to be confirmed."

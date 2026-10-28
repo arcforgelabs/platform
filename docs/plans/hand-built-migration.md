@@ -35,13 +35,15 @@ hand (packages, files, keys) and only hides it. A rebuild proves the code.
 | # | Deployment | Vendor | Today | Path | Owner | Waits on |
 |---|---|---|---|---|---|---|
 | 1 | Vultr work gateway | Vultr | No code, no record | Find it with the estate plan. Then `tofu/work-gateway` (Vultr, approved for high-performance, #176) plus the openclaw-gateway role; rebuild, then delete the old one | This plan | Estate plan keys; OpenBao for its secrets |
-| 1 | prod-forge-gateway (Linode 95292482) | Linode | By hand; runner part in Ansible | **First (Samuel, 26 Oct 2026).** `tofu/prod-forge-gateway` builds `prod-forge-gateway-next`; the gateway-runner role sets it up, with operator sudo rules in code. Every key made new, nothing copied. LiteLLM retires (infrastructure#441); Caddy, customer WireGuard edge and alert receiver retire. Then delete the old host (closes security#10). Steps: tofu/prod-forge-gateway/README.md | This plan (#150) | Samuel's go for the old host delete |
-| 2 | prod-monitoring | Linode | Scripts; SSH open to the internet (infrastructure#306) | Delete. Grafana Cloud takes its alerts (#155); the RustDesk relay moves to its own box in code, or retires | #155 | Grafana Cloud alerts live; a home for the RustDesk relay |
+| 1 | prod-forge-gateway (old Linode 95292482) | Linode | Destroyed 27 Oct 2026 | Done. The host built from code is the apply host (pull requests #345 and #373). Deploy record #292 destroyed the old host. The host built from code does not run LiteLLM, Caddy, the customer WireGuard edge or the alert receiver. | #150, #292 | — |
+| 2 | prod-monitoring | Linode | Scripts; SSH open to the internet (infrastructure#306). Marked retire in the estate register | Delete. Grafana Cloud is the monitoring system (#155). RustDesk has no relay or ID server ([remote desktop](../remote-desktop.md), pull requests #410 and #386) | #155 | The box is still in the estate register as retire |
 | 3 | prod-horizon, prod-embark | Linode | By hand; customer data | New `customers/<name>.yaml` each, start from zero (#117). Rename the old box to `<label>-hand` first (Linode labels are unique), then delete it | #117 | First customer file; OpenBao |
-| 4 | prod-forge-postgres | Linode | By hand; no known purpose | Delete and shred (rule 2) | Thread "Secure Linode sign-in with staff Keycloak" | Samuel's go (card in that thread) |
+| 4 | prod-forge-postgres | Linode | Deleted 27 Oct 2026 | Done. Deploy record #327. | #327 | — |
 | 4 | Recovery drill box | Linode | Exists? (infrastructure#302) | If the estate plan finds it: delete and shred (rule 2) | This plan | Estate plan |
 | 4 | Old hub backups | Backblaze B2 | No code | Delete and shred (rule 2; no Backblaze) | Map section 04 | Samuel's go |
-| 5 | prod-golden | Linode | By hand reference build | Delete (rule 2). The customer-gateway module is the reference now | #117 | Samuel's go |
+| 5 | prod-golden | Linode | Deleted 27 Oct 2026 | Done. Deploy record #291. The customer-gateway module is the reference. | #291 | — |
+| 5 | login-test | Linode | Deleted 27 Oct 2026 | Done. Deploy record #325. No known purpose. | #325 | — |
+| 5 | operator-agent | Linode | Deleted 27 Oct 2026 | Done. Deploy record #326. Agents do not join the tailnet (#194). | #326 | — |
 | 6 | prod-arc-haven | Linode | By hand | Handover to the Cloud claws project: a customer file like any other (#127). Security fixes only from here | Cloud claws | Their plan |
 | 7 | Cloudflare zones, Access, tunnels | Cloudflare | By hand in the dashboard | Import into OpenTofu (GitOps step 5, #20); edge rules in `tofu/edge-rules` (#191) | #191, #20 | — |
 | 8 | Grafana Cloud | Grafana Labs | By hand | `tofu/grafana` (#189) | #189 | — |
@@ -56,8 +58,9 @@ The Vultr work gateway, wazuh-1 and the estate check use machine identities
 on the main Vultr account, made by
 [`tofu/vultr-identities`](../../tofu/vultr-identities/README.md): one
 service user per job, API only, least ACLs, keys placed straight into the
-gateway's env files. They are made on prod-forge-gateway-next at step 5 of its
-swap, with Samuel's owner key for that one apply only.
+gateway's env files. They are made on prod-forge-gateway. The old host was
+destroyed on 27 Oct 2026 (Deploy record #292). Samuel's owner key is for that
+one apply only.
 
 ## Gate (from #199)
 
@@ -71,4 +74,5 @@ swap, with Samuel's owner key for that one apply only.
 
 It fails the plan when a server runs that no code names, and it lists the
 rest by risk. It reads servers only (Linode and the main Vultr account).
+It does not read Google Cloud, so the staff Keycloak box is not in this check.
 Volumes, firewalls, buckets and the other vendors come next.

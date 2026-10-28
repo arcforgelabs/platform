@@ -28,7 +28,9 @@ This note does **not** edit `docs/architecture/maps/` or [#131](https://github.c
 | **platform `main`** | Passphrase only: `secrets/tofu-state/tailscale.sops.yaml`; stack name reserved in `tofu/bootstrap` | Stack directory **not** on `main` yet |
 | **platform #100** (`feat/gitops3-tailscale-b2`) | `tofu/tailscale/{main.tf,policy.hujson,versions.tf,test-policy.py,README.md}`, `scripts/tailscale/place-oauth-client` | Intended merge → gateway `apply-merged` with write OAuth client in `/etc/arcforge/secrets/platform/apply/tailscale.env` |
 
-Inventory fragile item: applying the **repo** policy as-is would cut **prod-arc-haven** off — live tags and the `tcp:11434` / `tcp:11436` grant are not fully reflected in the copied repo file (Project INVENTORY §4 item 7, 25 Oct; live ≠ repo).
+The table above is the 25 October inventory. `tofu/tailscale` is on main and applies on merge (update at the top of this page). Do not read "not on main yet" as the current state.
+
+Inventory note, 25 Oct: applying the **repo** policy as-is would cut **prod-arc-haven** off — live tags and the `tcp:11434` / `tcp:11436` grant were not fully reflected in the copied repo file (Project INVENTORY §4 item 7; live ≠ repo). The gateway built from code does not run LiteLLM. Those two ports are still in the policy file and need a code pull request.
 
 ### Target: one copy in **platform**
 
@@ -224,11 +226,11 @@ Must assert at least:
 | Case | Expect |
 |---|---|
 | Haven / `tag:openclaw-gateway` SSH | operators (and agreed tags) **accept** `tcp:2222` (and icmp as agreed); align with #130 |
-| Model ports | gateway → workstation **accept** `11434` / `11436` as live requires; openclaw-gateway **deny** those ports to workstation unless live says otherwise |
+| Model ports | The gateway built from code does not run LiteLLM (platform#150, Deploy record #292). The policy file still grants `tcp:11434` and `tcp:11436`. That grant needs a code pull request. Do not treat it as a requirement of the current gateway |
 | Cross-customer | `tag:customer` **deny** reaching other customers / gateway admin ports / databases |
-| Agents vs admin | `tag:operator-agent` **deny** admin ports when no rotation window; no standing grants |
+| Agents vs admin | The operator-agent box was deleted on 27 October 2026 (Deploy record #326). Agents do not join the tailnet (platform#194). There is no `tag:operator-agent` grant |
 
-Expand beyond #100’s operator-agent-only `test-policy.py`.
+`tofu/tailscale/test-policy.py` rejects `tag:operator-agent`. The old operator-agent-only script is not the check.
 
 ### Headscale exit path
 
@@ -244,7 +246,7 @@ Policy IaC does **not** replace Tailnet Lock. Lock governs **which devices** may
 
 | Topic | Design | Source |
 |---|---|---|
-| When | **Ark §8 item 5:** enable **later**, after stack land (D) and Haven / WireGuard migration is stable | Ark |
+| When | **Ark §8 item 5:** enable **later**, after stack land (D) and the Haven move (platform#127). The customer WireGuard edge is not on the gateway built from code (Deploy record #292). Tailscale is the mesh | Ark |
 | Signing nodes | ≥2: Samuel’s workstation + a second Samuel-controlled device chosen at enable time (**not** gateway, **not** an agent box) | [Tailnet Lock](https://tailscale.com/docs/features/tailnet-lock) |
 | Key storage | TLK private keys are **stored on the node**; compromise of the device exposes the key | Same doc limitations |
 | YubiKey for TLK? | **Not supported** (on-device only). **Gap:** not hardware-bound like age/SSH sk keys | [Introducing tailnet lock](https://tailscale.com/blog/tailnet-lock); [Tailnet Lock](https://tailscale.com/docs/features/tailnet-lock) |
@@ -302,7 +304,7 @@ Do **not** merge write path until R1 is live. **Ark §8 item 7:** rebase #100 an
 
 3. **Alert channel:** Samuel by name via a **Grafana Cloud contact point** (same as R1). Samuel picks email or phone push.
 4. **Read client:** BWS machine account **`tailscale-policy-read`**, one secret. Gateway may hold it, **0600**, dedicated **drift user** (not root). Device-map exposure accepted. **R3:** never in CI / GHA / PR runners.
-5. **Tailnet Lock:** enable **later**, after step D and once Haven / WireGuard migration is stable. Second signing node = Samuel-controlled device chosen at enable time. **No** disablement secret to Tailscale support; ≥2 offline copies (home safe + offsite with third YubiKey). Accepted risk: losing everything means rebuilding the tailnet.
+5. **Tailnet Lock:** enable **later**, after step D and once the Haven move is stable (platform#127). The customer WireGuard edge is not on the gateway built from code (Deploy record #292). Tailscale is the mesh. Second signing node = Samuel-controlled device chosen at enable time. **No** disablement secret to Tailscale support; ≥2 offline copies (home safe + offsite with third YubiKey). Accepted risk: losing everything means rebuilding the tailnet.
 6. **Enrolment:** sign each node key; **never** pre-signed auth keys. Revisit at volume.
 7. **#100 / #130:** rebase under this design. #100’s gateway-resident write client must not merge.
 9. **Plan class:** **no** pull-request plans with the read client. Plans + drift only on the gateway.
