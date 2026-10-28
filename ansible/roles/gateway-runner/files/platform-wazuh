@@ -11,8 +11,8 @@ Steps (ansible/roles/wazuh-manager/README.md, rows 7 and 9, platform#185):
 
     status      first-boot state on wazuh-1, no secrets: cloud-init status,
                 services, the install folder's file names, the end of the
-                cloud-init, install and indexer logs (no line that names a
-                password), memory and disk
+                cloud-init, install, indexer and manager logs (no line that
+                names a password), memory and disk
     seal        SOPS-encrypt the admin and wazuh-wui passwords from wazuh-1's
                 first-boot file to the three YubiKeys (the commit's
                 .sops.yaml), into /var/lib/platform-wazuh/out/<commit>-seal/
@@ -80,6 +80,13 @@ REMOTE = {
               "journalctl -u wazuh-indexer -n 30 --no-pager -o cat 2>/dev/null | grep -vi pass; echo; "
               "echo '--- wazuh-indexer log'; "
               "tail -n 30 /var/log/wazuh-indexer/wazuh-cluster.log 2>/dev/null | grep -vi pass; echo; "
+              "echo '--- wazuh-manager journal'; "
+              "journalctl -u wazuh-manager -n 40 --no-pager -o cat 2>/dev/null | grep -vi pass; echo; "
+              "echo '--- ossec.log'; "
+              "tail -n 40 /var/ossec/logs/ossec.log 2>/dev/null | grep -vi pass; echo; "
+              "echo '--- api.log'; "
+              "tail -n 20 /var/ossec/logs/api.log 2>/dev/null | grep -vi pass; echo; "
+              "echo '--- api.yaml host lines'; grep -n '^host' /var/ossec/api/configuration/api.yaml; echo; "
               "free -m; df -h /",
     "read": f"cat {FILE}",
     "shred": f"if test -f {FILE}; then shred -u {FILE} && echo shredded; else echo 'already gone'; fi",
