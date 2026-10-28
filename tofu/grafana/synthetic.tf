@@ -21,13 +21,15 @@
 # Alloy when the customer boxes are rebuilt (platform#215 step 5.2). Five
 # minutes keeps all checks inside the free plan's monthly runs.
 
+# Synthetic Monitoring refuses to install without traces:write on the
+# publisher token (400 "publisher token missing required scopes").
 resource "grafana_cloud_access_policy" "sm_publish" {
   count = local.sm_on ? 1 : 0
 
   region       = data.grafana_cloud_stack.this.region_slug
   name         = "synthetic-monitoring-publish"
-  display_name = "Synthetic Monitoring publish (metrics and logs write only)"
-  scopes       = ["metrics:write", "logs:write", "stacks:read"]
+  display_name = "Synthetic Monitoring publish (metrics, logs and traces write only)"
+  scopes       = ["metrics:write", "logs:write", "traces:write", "stacks:read"]
 
   realm {
     type       = "stack"
