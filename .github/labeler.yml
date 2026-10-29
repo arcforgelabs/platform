@@ -109,6 +109,10 @@
   - changed-files:
       - any-glob-to-any-file:
           - "tofu/wazuh-host/**"
+"stack: work-gateway":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/work-gateway/**"
 "stack: xforge-b2":
   - changed-files:
       - any-glob-to-any-file:
