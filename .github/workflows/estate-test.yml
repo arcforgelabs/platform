@@ -15,6 +15,7 @@ on:
       - tofu/estate/**
       - tofu/prod-forge-gateway/**
       - tofu/prod-forge-openbao/**
+      - tofu/work-gateway/**
       - tofu/vultr-identities/**
       - tofu/retire/**
       - scripts/vultr/**
@@ -74,6 +75,13 @@ jobs:
           tofu -chdir=tofu/prod-forge-openbao validate
           tofu -chdir=tofu/prod-forge-openbao test
           tofu fmt -check -recursive tofu/prod-forge-openbao
+
+      - name: Test the work Gateway scaffold
+        run: |
+          tofu -chdir=tofu/work-gateway init -backend=false -input=false -lockfile=readonly
+          tofu -chdir=tofu/work-gateway validate
+          tofu -chdir=tofu/work-gateway test
+          tofu fmt -check -recursive tofu/work-gateway
 
       - name: Test the Vultr identities stack and place-keys
         run: |
