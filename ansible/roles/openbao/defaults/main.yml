@@ -18,6 +18,7 @@ openbao_audit_group: openbao-audit
 openbao_secrets_dir: "{{ playbook_dir }}/../../secrets/openbao"
 openbao_seal_sops_file: "{{ openbao_secrets_dir }}/seal-key.sops.yaml"
 openbao_r2_sops_file: "{{ openbao_secrets_dir }}/r2-writer.sops.yaml"
+openbao_audit_r2_sops_file: "{{ openbao_secrets_dir }}/audit-writer.sops.yaml"
 
 # R2 targets. The buckets come from GitOps 2 (platform#17); change the names
 # here if that stack names them differently.
