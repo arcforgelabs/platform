@@ -5,6 +5,9 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+from pathlib import Path
+import shlex
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -90,6 +93,58 @@ class PlatformOpenbaoTests(unittest.TestCase):
             self.assertEqual(po.main(["bootstrap", SHA]), 0)
         with open(os.path.join(work, "src", SHA, "key-env")) as f:
             self.assertEqual(f.read(), "/etc/arcforge/secrets/sops/platform.agekey")
+
+    def test_staff_exports_server_address_from_clean_environment_and_keeps_local_override(self):
+        rs, work = self.fake_role_self()
+        self.addCleanup(shutil.rmtree, work)
+        tools = Path(work) / "bin"
+        tools.mkdir()
+        openssl = shlex.quote(shutil.which("openssl"))
+        private = subprocess.run(["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt",
+                                  "ec_paramgen_curve:P-256"], check=True, capture_output=True).stdout
+        public = subprocess.run(["openssl", "pkey", "-pubout"], input=private,
+                                check=True, capture_output=True).stdout.decode()
+        # Observe the exported address at a real child boundary. Keep the hold.
+        (tools / "openssl").write_text(
+            '#!/bin/sh\nprintf "%s" "${BAO_ADDR-}" > "$0.addr"\n'
+            f'exec {openssl} "$@"\n')
+        (tools / "tailscale").write_text(
+            '#!/bin/sh\n[ "$*" = "status --json" ] || exit 90\n'
+            '[ -z "${BAO_ADDR-}" ] || exit 91\n'
+            'echo called >> "$0.calls"\n'
+            "printf '%s\\n' '{\"MagicDNSSuffix\":\"tail.example\"}'\n")
+        for tool in ("openssl", "tailscale"):
+            (tools / tool).chmod(0o755)
+        rs.PATH = f"{tools}:{rs.PATH}"
+
+        def unpack(stream, dest, tops):
+            scripts = Path(dest) / "scripts" / "openbao"
+            scripts.mkdir(parents=True)
+            for name in ("configure-staff.sh", "lib.sh"):
+                shutil.copy2(Path(LIB).with_name(name), scripts / name)
+            (scripts / "staff-jwt.json").write_text(json.dumps({
+                "bound_issuer": "https://staff.example/realms/staff",
+                "bound_audiences": ["openbao"], "client_id": "openbao-cli",
+                "public_keys": {"test": {"public_key": public}},
+            }))
+
+        rs.unpack = unpack
+        with self.patched(rs, work):
+            self.assertEqual(po.main(["staff", SHA]), 1)
+        address = tools / "openssl.addr"
+        self.assertEqual(address.read_text(), "https://prod-forge-openbao.tail.example:8200")
+        script = Path(work) / "src" / SHA / "scripts" / "openbao" / "configure-staff.sh"
+        for args, override in (([], "https://127.0.0.1:28463"), (["--check"], None)):
+            with self.subTest(args=args):
+                env = {"PATH": rs.PATH, "HOME": work}
+                if override is not None:
+                    env["BAO_ADDR"] = override
+                result = subprocess.run([str(script), *args], env=env,
+                                        capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(b"staff approval is blocked", result.stderr)
+                self.assertEqual(address.read_text(), override or "")
+        self.assertEqual((tools / "tailscale.calls").read_text().splitlines(), ["called"])
 
     def test_a_file_without_sops_metadata_stays_root_only_and_fails_the_step(self):
         rs, work = self.fake_role_self(extra="printf 'seal_key_b64: plain\\n' > \"$PLATFORM_OPENBAO_OUT/plain.yaml\"\n")

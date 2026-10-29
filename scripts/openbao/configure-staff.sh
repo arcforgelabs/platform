@@ -7,6 +7,11 @@
 . "$(dirname "$0")/lib.sh"
 need_tools jq openssl
 [ "$#" = 0 ] || { [ "$#" = 1 ] && [ "$1" = --check ]; } || die "use configure-staff.sh [--check]"
+# Keep --check offline and preserve the explicit address for local tests.
+if [ "${1:-}" != --check ]; then
+  BAO_ADDR="${BAO_ADDR:-$(bao_addr "$OPENBAO_HOST")}"
+  export BAO_ADDR
+fi
 pins="${OPENBAO_STAFF_JWT_FILE:-$REPO/scripts/openbao/staff-jwt.json}"
 jq -e '
   (.bound_issuer | type == "string" and startswith("https://")) and
