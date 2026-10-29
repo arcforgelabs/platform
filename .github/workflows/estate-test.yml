@@ -19,6 +19,7 @@ on:
       - tofu/vultr-identities/**
       - tofu/retire/**
       - scripts/vultr/**
+      - scripts/b2/**
       - scripts/linode/**
       - scripts/gateway/**
       - scripts/yubikey-roundtrip
@@ -99,6 +100,9 @@ jobs:
 
       - name: Test the Linode token mint script
         run: python3 scripts/linode/test-mint-token
+
+      - name: Test the Backblaze key mint script without credentials
+        run: python3 scripts/b2/test-mint-key
 
       - name: Test the SOPS recipient checks of the clipboard scripts
         run: |

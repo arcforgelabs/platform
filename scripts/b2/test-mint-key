@@ -13,10 +13,12 @@ import importlib.util
 import io
 import json
 import os
+import stat
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 loader = importlib.machinery.SourceFileLoader("mint_key", os.path.join(HERE, "mint-key"))
@@ -111,6 +113,50 @@ class MintKeyTests(unittest.TestCase):
         # Not root here: the file is not root-owned, so the root check refuses it.
         with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
             mint_key.check_env_file(self.env)
+
+    def test_root_file_policy(self):
+        def metadata(mode, owner=0):
+            return os.stat_result((mode, 0, 0, 1, owner, 0, 0, 0, 0, 0))
+
+        folder = metadata(stat.S_IFDIR | 0o700)
+        file = metadata(stat.S_IFREG | 0o600)
+        # File metadata stands in for root ownership. The guard still reads
+        # the real temporary file. No root access is needed.
+        with patch.object(mint_key.os, "lstat", side_effect=[folder, file]):
+            mint_key.check_env_file(self.env)
+
+        cases = [
+            ("folder permissions", metadata(stat.S_IFDIR | 0o750), file, "root-owned folder"),
+            ("folder symlink", metadata(stat.S_IFLNK | 0o700), file, "root-owned folder"),
+            ("file owner", folder, metadata(stat.S_IFREG | 0o600, owner=1), "regular root-owned 0600 file"),
+            ("file permissions", folder, metadata(stat.S_IFREG | 0o640), "regular root-owned 0600 file"),
+            ("file symlink", folder, metadata(stat.S_IFLNK | 0o600), "regular root-owned 0600 file"),
+            ("directory", folder, metadata(stat.S_IFDIR | 0o600), "regular root-owned 0600 file"),
+        ]
+        for name, folder_stat, file_stat, problem in cases:
+            with self.subTest(case=name), patch.object(mint_key.os, "lstat", side_effect=[folder_stat, file_stat]):
+                with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()) as err:
+                    mint_key.check_env_file(self.env)
+                self.assertIn(problem, err.getvalue())
+
+        with open(self.env, "a") as f:
+            f.write("B2_APPLICATION_KEY_ID=synthetic-id\n")
+        with patch.object(mint_key.os, "lstat", side_effect=[folder, file]):
+            with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()) as err:
+                mint_key.check_env_file(self.env)
+        self.assertIn("already holds a B2 key", err.getvalue())
+
+    def test_bad_admin_input_stops_before_the_provider_call(self):
+        cases = ("", ADMIN_ID, f"not-hex\n{ADMIN_KEY}\n", f"{ADMIN_ID}\nshort\n",
+                 f"{ADMIN_ID}\n{'x' * 20};\n", f"{ADMIN_ID}\n{ADMIN_KEY}\nextra\n")
+        for text in cases:
+            with self.subTest(input_length=len(text)), redirect_stderr(io.StringIO()) as err:
+                with self.assertRaises(SystemExit) as stopped:
+                    mint_key.main(["list"], stdin=io.StringIO(text))
+                self.assertEqual(stopped.exception.code, 1)
+                self.assertIn("stdin must hold the admin key id", err.getvalue())
+                self.assertNotIn(ADMIN_KEY, err.getvalue())
+        self.assertEqual(self.fake.calls, [])
 
     def test_list_prints_names_and_ids(self):
         code, out = self.run_main(["list"])
