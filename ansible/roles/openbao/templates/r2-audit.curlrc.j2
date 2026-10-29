@@ -1,0 +1,10 @@
+# {{ ansible_managed }}
+# R2 credentials for writes under openbao-audit/ in the deploy-log bucket only.
+# curl -K reads this file, so the key never appears in command arguments.
+user = "{{ lookup('ansible.builtin.pipe', 'sops --decrypt --extract ' ~ ('["r2_access_key_id"]' | quote) ~ ' ' ~ (openbao_audit_r2_sops_file | quote)) }}:{{ lookup('ansible.builtin.pipe', 'sops --decrypt --extract ' ~ ('["r2_secret_access_key"]' | quote) ~ ' ' ~ (openbao_audit_r2_sops_file | quote)) }}"
+aws-sigv4 = "aws:amz:auto:s3"
+header = "x-amz-content-sha256: UNSIGNED-PAYLOAD"
+fail
+silent
+show-error
+retry = 3
