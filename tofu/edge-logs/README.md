@@ -47,7 +47,11 @@ OpenBao takes these over when that plan is approved.
 ## Cost
 
 Logpush is on every plan since 30 September 2026. R2 is an internal
-destination: 25 GB a month included, then US$0.03 a GB. Set
+destination: 25 GB a month included, then US$0.03 a GB. On a Free zone,
+zone jobs (`http_requests`) need the self-service Logpush subscription
+first (zone › Observability › Logpush › Subscribe). Without it the API
+says "exceeded max jobs allowed" (error 1004) with no jobs listed. A zone
+holds at most 4 jobs. Set
 `enabled = false` to stop every push and keep the jobs.
 
 ## Before the first apply
