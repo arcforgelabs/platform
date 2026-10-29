@@ -5,15 +5,26 @@ Deletes by code, for hand builds with no known job (platform#199, rule 2:
 destroyed. The state and the Deploy record then show what was deleted, when,
 and from which commit.
 
-Samuel chose "Delete both now" on 26 Oct 2026 14:33:
+## Completed host deletions
 
-| Item | Vendor | How it is shredded |
+These deletions completed on 27 October 2026. Do not import these ids again.
+
+| Item | Linode id | Deploy record |
 |---|---|---|
-| prod-golden | Linode | `tofu destroy`. Linode wipes the disks when an instance is deleted |
-| prod-forge-postgres | Linode | `tofu destroy` of its target only, after Samuel's go on its own Deploy record (#215 step 3.4). Linode wipes the disks |
-| login-test, operator-agent | Linode | No known purpose (first seen in the estate plan, 27 Oct 2026). Samuel chose "Delete both" on 27 Oct 2026 05:15. `tofu destroy -target='linode_instance.unknown["<id>"]'` for each, after its Deploy record |
-| prod-forge-gateway (old) | Linode | Swap step 7 (#150): replaced by prod-forge-gateway-next. `destroy-target` on `linode_instance.unknown["<id>"]` after Deploy record #292 and Samuel's go |
-| Old hub backups bucket | Backblaze B2 | A lifecycle rule makes B2 hide and then delete every file (about two days), then `tofu destroy` deletes the empty bucket |
+| prod-golden | `108467671` | [arcforgelabs/platform#291](https://github.com/arcforgelabs/platform/issues/291) |
+| prod-forge-postgres | `105170134` | [arcforgelabs/platform#327](https://github.com/arcforgelabs/platform/issues/327) |
+| login-test | `109029453` | [arcforgelabs/platform#325](https://github.com/arcforgelabs/platform/issues/325) |
+| operator-agent | `107721836` | [arcforgelabs/platform#326](https://github.com/arcforgelabs/platform/issues/326) |
+| prod-forge-gateway (old) | `95292482` | [arcforgelabs/platform#292](https://github.com/arcforgelabs/platform/issues/292#issuecomment-6438829459) |
+
+The current `prod-forge-gateway` is the replacement host. It is not a retirement target.
+
+## Remaining bucket work
+
+The old hub backups bucket uses Backblaze B2. Its retirement is not verified here.
+Check [arcforgelabs/platform#149](https://github.com/arcforgelabs/platform/issues/149) and the current Deploy record before any change.
+The lifecycle rule hides each file, then deletes it about two days after upload.
+The empty bucket can then be deleted on Samuel's separate go.
 
 Not here: prod-golden's DNS records and Access app (Cloudflare, thread "Plan
 Cloudflare edge for accounts system", #191), and any Linode image or snapshot
@@ -25,11 +36,11 @@ From a root shell on prod-forge-gateway, in a checkout of main:
 
 | # | Step |
 |---|---|
-| 1 | Find the ids, read only: the Linode id of `prod-golden`, its images and snapshots, and the B2 bucket id and name of the hub backups |
-| 2 | `apply/retire.env` (root 0600): R2 state keys (mint-token), `TF_VAR_linode_token` (Linodes write), `B2_APPLICATION_KEY_ID`/`B2_APPLICATION_KEY` (that bucket's account, write buckets), `TF_VAR_golden_linode_id`, `TF_VAR_postgres_linode_id`, `TF_VAR_login_test_linode_id`, `TF_VAR_operator_agent_linode_id`, `TF_VAR_old_gateway_linode_id`, `TF_VAR_hub_bucket_id`, `TF_VAR_hub_bucket_name`. Nothing here is printed |
+| 1 | Confirm the approved target and its current id, read only. For the hub bucket, confirm both its id and name. |
+| 2 | Use `apply/retire.env` (root 0600) with the state keys, provider keys and ids for approved targets only. Remove completed host ids. An old id can make the next import fail (arcforgelabs/platform#325). Never print the file. |
 | 3 | `platform-tofu apply tofu/retire`. The plan must show one import per id set, the B2 lifecycle rule as the only change, and no add or destroy |
-| 4 | `sudo platform-tofu destroy-target tofu/retire 'linode_instance.golden["<id>"]'` (an operator may run it; it stops unless the plan is exactly that one delete). prod-golden is gone. prod-forge-postgres the same way, with `linode_instance.postgres["<id>"]`, after its own go |
-| 5 | When `b2 ls` shows the bucket empty (about two days): `platform-tofu tofu tofu/retire destroy`. Then remove the ids from `apply/retire.env` and the entries from `tofu/estate/register.yaml` in one pull request |
+| 4 | For a separately approved host deletion, use `sudo platform-tofu destroy-target tofu/retire '<resource address>'`. It refuses a plan that contains anything except that one delete. The completed hosts above need no further deletion. |
+| 5 | Confirm the hub bucket is empty. On Samuel's go, run `platform-tofu destroy-target tofu/retire 'b2_bucket.hub["<bucket id>"]'`. Remove completed ids from `apply/retire.env`. Update `tofu/estate/register.yaml` through a pull request. |
 
 The `ignore_changes` settings make sure an import never turns into an
 update or a replacement of the item being deleted.

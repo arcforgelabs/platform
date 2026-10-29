@@ -1,9 +1,11 @@
 # prod-forge-gateway
 
-The admin hub, built from code (platform#150, #199). It replaces the
-hand-built Linode 95292482 (made 8 Aug 2025, never rebuilt). Samuel chose a
-fresh build on 26 Oct 2026: no old data comes across, every key is made new,
-then the old host is destroyed.
+The admin hub, built from code (arcforgelabs/platform#150, arcforgelabs/platform#199).
+The old, hand-built Linode 95292482 was deleted on 27 October 2026.
+The replacement now uses the name `prod-forge-gateway`.
+The [swap record](#swap) below links the results and remaining clean-up.
+
+The diagram shows the original build, before the rename:
 
 ```text
 old prod-forge-gateway ──platform-tofu apply──> Linode + firewall + join key
@@ -31,13 +33,19 @@ old prod-forge-gateway ──platform-tofu apply──> Linode + firewall + join
    `--ssh`**: one SSH door, OpenSSH on the tailnet (security#11, #194).
 4. No Docker. The old host's Docker is root by another name.
 
+After first boot, the gateway-runner role disables root sign-in and removes
+root's authorized keys. This completed under
+[arcforgelabs/platform#292](https://github.com/arcforgelabs/platform/issues/292#issuecomment-6439093015).
+Later role runs use `sudo platform-role-self <main commit>` on the gateway.
+
 What it does **not** keep from the old host: LiteLLM, Caddy and its routes,
 the customer WireGuard edge, the alert receiver, the old console and its
 database, `/root/platform-main-*`. Each is retired (docs/plans/hand-built-migration.md).
 
 ## Swap
 
-Each live step has a Deploy record. Agents run them; Samuel approves.
+The table below is the original swap procedure. Do not repeat it on the current gateway.
+Each live step needs its own Deploy record and Samuel's go.
 
 | # | Who | Step |
 |---|---|---|
@@ -52,12 +60,22 @@ Each live step has a Deploy record. Agents run them; Samuel approves.
 | 7 | **Samuel's go** | Destroy the old host and its disk. Revoke every old key. Remove the old gateway's deploy key (`gateway-next-deploy`) from root's `authorized_keys` on the new host: from then on the role runs there with `sudo platform-role-self <main commit>`. This cannot be undone |
 | 8 | Agent | Rename: `label = "prod-forge-gateway"` (Linode updates the label in place), `tailscale set --hostname=prod-forge-gateway`, inventory and register entries. Remove the temporary rules: the `tag:gateway` to `tag:gateway` tcp:2222 grant (#228) and the workstation's temporary gateway allow rules (#150) |
 
-Progress (27 Oct 2026, #215): steps 1 to 5 are done (Deploy records #223,
-#225, #236, #247). Step 6 runs now: the runner on prod-forge-gateway-next is
-registered, and the old gateway's runner is stopped and disabled.
+Recorded results, 27 October 2026:
 
-Until step 7, both hosts are `tag:gateway`. Only one runner is registered at a
-time.
+| Swap step | Result | Evidence |
+|---|---|---|
+| 1–6 | The replacement was built. One plan and one apply passed on the new runner. The old runner stopped. | Deploy records arcforgelabs/platform#223, arcforgelabs/platform#225, arcforgelabs/platform#236 and [arcforgelabs/platform#247](https://github.com/arcforgelabs/platform/issues/247) |
+| 7: old host | Linode 95292482 was deleted. Its id was removed from `apply/retire.env`. | [arcforgelabs/platform#292](https://github.com/arcforgelabs/platform/issues/292#issuecomment-6438829459) |
+| 7: root access | The old deploy key was removed. Root sign-in was disabled. | [arcforgelabs/platform#292](https://github.com/arcforgelabs/platform/issues/292#issuecomment-6439093015) |
+| 8: gateway rename | The instance, firewall, host, tailnet device and role target use `prod-forge-gateway`. The temporary gateway-to-gateway grant was removed. | [arcforgelabs/platform#364](https://github.com/arcforgelabs/platform/issues/364#issuecomment-6440836424), commit `17e99d078e05625dd295a93781afd883f4bd8e65` |
+| 8: source clean-up | The transitional inventory entry and remaining current names were removed from code. | [arcforgelabs/platform#373](https://github.com/arcforgelabs/platform/pull/373), commit `a619c836c4e2c19c3397dc2845fca0668283c663` |
+
+The rename record remains open. It still lists temporary workstation rules for clean-up.
+Old-key revocation has separate tracking in
+[arcforgelabs/platform#322](https://github.com/arcforgelabs/platform/issues/322).
+Do not treat the host deletion as proof that every old key was revoked.
+The master order remains
+[arcforgelabs/platform#215](https://github.com/arcforgelabs/platform/issues/215).
 
 ## Operators
 
