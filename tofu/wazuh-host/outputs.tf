@@ -2,6 +2,11 @@ output "instance_id" {
   value = vultr_instance.wazuh.id
 }
 
+output "main_ip" {
+  description = "Public IPv4 address for owners of outbound allowlists. Inbound access stays closed."
+  value       = vultr_instance.wazuh.main_ip
+}
+
 output "fqdn" {
   description = "Tailnet name. Agents send to <fqdn>:1514; the dashboard is https://<fqdn>/."
   value       = "${var.label}.${var.tailnet_domain}"
