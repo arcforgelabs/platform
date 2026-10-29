@@ -81,14 +81,15 @@ Names only. Each file is `root:root 0600` on prod-forge-gateway in
 | | `TAILSCALE_OAUTH_CLIENT_ID`, `TAILSCALE_OAUTH_CLIENT_SECRET` | OAuth client `platform-tailscale-apply`, scopes `policy_file`, `dns`, `feature_settings`, `devices:core` and `devices:posture_attributes` (all write), tag `tag:tailscale-apply`. A client can set only the tags that its own tag owns, so `tag:workstation` and `tag:remote-desktop` list `tag:tailscale-apply` as an owner; with no tag the device-tag apply fails with 400 (Deploy #267). Place with `scripts/gateway/place-copied` (#257) |
 
 Mint the R2 tokens first, on the gateway, with the Cloudflare master token
-on stdin and both of the gateway's addresses (tofu/bootstrap/README.md,
+on stdin and the gateway's public addresses (tofu/bootstrap/README.md,
 Credentials). `mint-token` writes the file; `place-oauth-client` appends the
-client to it. The plan token, in full:
+client to it. The plan token, in full (IPv4 from code; add a `/128` for the
+host's public IPv6 when Cloudflare is reached over IPv6 — see that README):
 
 ```bash
 <master token> | scripts/cloudflare/mint-token mint platform-tailscale-plan \
   --perm 'Workers R2 Storage Bucket Item Read' --bucket arcforge-platform-tfstate-tailscale \
-  --allow-ip 172.105.161.15/32 --allow-ip 2400:8907::2000:ffff:fe6b:2d67/128 \
+  --allow-ip 194.195.127.214/32 \
   --fields s3 --env-file /etc/arcforge/secrets/platform/plan/tailscale.env
 ```
 
