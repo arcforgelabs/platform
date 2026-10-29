@@ -1,4 +1,4 @@
-# Edge logs for Wazuh (platform#191, #185, #203). Cloudflare pushes four
+# Edge logs for Wazuh (platform#191, #185, #203). Cloudflare pushes three
 # datasets into one R2 bucket; wazuh-1 reads them with its own read-only
 # token. Grafana Cloud does not read the bucket.
 
@@ -11,10 +11,6 @@ data "cloudflare_zone" "site" {
 locals {
   # Wazuh reads these fields only. Fewer fields cost less to push and store.
   datasets = {
-    access_requests = {
-      scope  = "account"
-      fields = ["CreatedAt", "Action", "Allowed", "AppDomain", "AppUUID", "Connection", "Country", "Email", "IPAddress", "RayID", "UserUID"]
-    }
     firewall_events = {
       # The account-scoped set covers every zone and adds ZoneName.
       scope  = "account"

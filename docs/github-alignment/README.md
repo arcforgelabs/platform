@@ -11,7 +11,7 @@ Upstream moves fast, so the target moves too. This folder is the living record.
 | File | What it holds |
 | --- | --- |
 | [register.toml](register.toml) | One row per area: upstream, ours, status, score today and after the plan, phase, the reason a gap stays, the date we decided, and the re-check trigger. |
-| [snapshot.json](snapshot.json) | The names upstream published when we last matched: workflows, path label rules, issue forms, PR sections, code owner teams, bot app keys, bot names and ClawSweeper labels, with the upstream commits. |
+| [snapshot.json](snapshot.json) | The names upstream published when we last matched: workflows, path label rules, issue forms, PR sections, root AGENTS.md sections, code owner teams, bot app keys, bot names and ClawSweeper labels, with the upstream commits. |
 
 ## How it stays current
 

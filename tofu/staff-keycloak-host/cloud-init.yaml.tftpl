@@ -57,8 +57,10 @@ write_files:
       # only asks for a new one near expiry. Keycloak re-reads the files
       # every hour (https-certificates-reload-period).
       set -euo pipefail
+      # The Keycloak image runs as uid 1000 with group 0 (root), not group
+      # 1000, so the folder must belong to uid 1000 for it to read the files.
       dir=/etc/staff-keycloak/tls
-      install -d -m 0750 -o root -g 1000 "$dir"
+      install -d -m 0700 -o 1000 -g 1000 "$dir"
       tailscale cert --cert-file "$dir/cert.pem" --key-file "$dir/key.pem" ${fqdn}
       chown 1000:1000 "$dir/key.pem" "$dir/cert.pem"
       chmod 0400 "$dir/key.pem"

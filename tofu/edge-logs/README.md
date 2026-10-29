@@ -1,16 +1,20 @@
 # edge-logs
 
 Cloudflare edge logs for Wazuh (platform#191, #185, #203). Cloudflare
-Logpush writes four datasets into the R2 bucket `arcforge-edge-logs`;
+Logpush writes three datasets into the R2 bucket `arcforge-edge-logs`;
 `wazuh-1` reads it with rclone and its own read-only key. Grafana Cloud does
-not read the bucket. Not applied yet.
+not read the bucket. Applied 27 Oct 2026 (#383).
 
 | Job | Scope | What Wazuh gets |
 |---|---|---|
-| `access_requests` | Account | Sign-ins through Cloudflare Access. |
 | `audit_logs_v2` | Account | Every change in the account: DNS records, zone settings, tokens, members, with who, from where and which token. Wazuh alerts on DNS and zone changes (#203). |
 | `firewall_events` | Account, every zone (adds `ZoneName`) | What the edge rules and Cloudflare blocked. DDoS attack traffic left out. |
 | `http_requests` | Zone `arcforge.au`, 8 fields only | The requests, for context. DDoS attack traffic left out. |
+
+`access_requests` (Access sign-ins) is left out: on 27 Oct 2026 Cloudflare
+refused that account job with error 1004 ("exceeded max jobs allowed") while
+the other account jobs were made. Keycloak, the sign-in service behind
+Access, logs the sign-ins.
 
 Objects land at `<dataset>/<YYYYMMDD>/…log.gz`: gzip NDJSON, RFC 3339 times.
 The field list per dataset is in `main.tf` (`local.datasets`). Add a field

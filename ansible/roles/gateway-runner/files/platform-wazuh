@@ -11,8 +11,8 @@ Steps (ansible/roles/wazuh-manager/README.md, rows 7 and 9, platform#185):
 
     status      first-boot state on wazuh-1, no secrets: cloud-init status,
                 services, the install folder's file names, the end of the
-                cloud-init, install and indexer logs (no line that names a
-                password), memory and disk
+                cloud-init, install, indexer and manager logs (no line that
+                names a password), memory and disk
     seal        SOPS-encrypt the admin and wazuh-wui passwords from wazuh-1's
                 first-boot file to the three YubiKeys (the commit's
                 .sops.yaml), into /var/lib/platform-wazuh/out/<commit>-seal/
@@ -34,6 +34,13 @@ tarball's top directory names this repo and that commit). The passwords stay
 in this process's memory and go to sops on stdin; nothing prints them, and
 the gateway cannot decrypt the sealed file. No other argument, option or path
 reaches SSH, SOPS or Ansible.
+
+A rebuilt wazuh-1 has new SSH host keys, and root's known_hosts still holds
+the old ones. Before each step on wazuh-1, the tailnet device named wazuh-1
+(exactly one, tagged tag:wazuh) is compared with the device recorded at the
+last step. When it is a new device, the old host keys are dropped and the
+new box's keys are trusted on first contact, over the tailnet only. The same
+device with a changed key still fails.
 """
 import importlib.machinery
 import importlib.util
@@ -53,6 +60,8 @@ FILE = "/root/wazuh-install/wazuh-passwords.txt"
 SEALED = "secrets/wazuh/break-glass/dashboard.sops.yaml"
 # wazuh-passwords-tool.sh -a names API users "Wazuh API user <name>".
 LINE = re.compile(r"The password for (?:Wazuh API )?user (admin|wazuh-wui) is (\S+)\s*$")
+TAILNET_NAME = "wazuh-1.tail652898.ts.net"
+KNOWN_HOSTS = "/root/.ssh/known_hosts"
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "root@wazuh-1"]
 REMOTE = {
     # cloud-init-output.log never holds a password: the first-boot script
@@ -71,6 +80,13 @@ REMOTE = {
               "journalctl -u wazuh-indexer -n 30 --no-pager -o cat 2>/dev/null | grep -vi pass; echo; "
               "echo '--- wazuh-indexer log'; "
               "tail -n 30 /var/log/wazuh-indexer/wazuh-cluster.log 2>/dev/null | grep -vi pass; echo; "
+              "echo '--- wazuh-manager journal'; "
+              "journalctl -u wazuh-manager -n 40 --no-pager -o cat 2>/dev/null | grep -vi pass; echo; "
+              "echo '--- ossec.log'; "
+              "tail -n 40 /var/ossec/logs/ossec.log 2>/dev/null | grep -vi pass; echo; "
+              "echo '--- api.log'; "
+              "tail -n 20 /var/ossec/logs/api.log 2>/dev/null | grep -vi pass; echo; "
+              "echo '--- api.yaml host lines'; grep -n '^host' /var/ossec/api/configuration/api.yaml; echo; "
               "free -m; df -h /",
     "read": f"cat {FILE}",
     "shred": f"if test -f {FILE}; then shred -u {FILE} && echo shredded; else echo 'already gone'; fi",
@@ -129,6 +145,37 @@ def fetch(rs, sha: str) -> str:
     return dest
 
 
+def tailnet_device() -> dict:
+    """The one tailnet device named wazuh-1, tagged tag:wazuh."""
+    got = subprocess.run(["tailscale", "status", "--json"], capture_output=True, text=True)
+    if got.returncode != 0:
+        raise Refused("tailscale status failed")
+    peers = [p for p in (json.loads(got.stdout).get("Peer") or {}).values()
+             if p.get("DNSName", "").rstrip(".") == TAILNET_NAME]
+    if len(peers) != 1 or "tag:wazuh" not in (peers[0].get("Tags") or []) or not peers[0].get("ID"):
+        raise Refused(f"want one tailnet device {TAILNET_NAME} tagged tag:wazuh; found {len(peers)}")
+    return peers[0]
+
+
+def trust_rebuilt_host() -> None:
+    """Drop wazuh-1's old host keys once, when the tailnet device is new."""
+    device = tailnet_device()
+    try:
+        with open(os.path.join(WORK, "wazuh-1.node")) as f:
+            known = f.read().strip()
+    except FileNotFoundError:
+        known = None
+    if known == device["ID"]:
+        return
+    for name in [TAILNET_NAME] + list(device.get("TailscaleIPs") or []):
+        subprocess.run(["ssh-keygen", "-R", name, "-f", KNOWN_HOSTS], capture_output=True)
+    os.makedirs(WORK, mode=0o700, exist_ok=True)
+    with open(os.path.join(WORK, "wazuh-1.node"), "w") as f:
+        f.write(device["ID"] + "\n")
+    print(f"platform-wazuh: wazuh-1 is a new tailnet device ({device['ID']}); its old host keys "
+          "are dropped and the new keys are trusted on first contact", file=sys.stderr)
+
+
 def pick(text: str) -> dict[str, str]:
     """admin and wazuh-wui from the first-boot file, each exactly once."""
     found: dict[str, list[str]] = {}
@@ -183,6 +230,12 @@ def main(argv: list[str]) -> int:
     step, sha = parse(argv)
     if os.geteuid() != 0:
         raise SystemExit("run as root")
+    if step != "agents":
+        try:
+            trust_rebuilt_host()
+        except (Refused, ValueError, OSError) as reason:
+            print(f"platform-wazuh: refused: {reason}", file=sys.stderr)
+            return 1
     if step == "status":
         return subprocess.run(SSH + [REMOTE["status"]]).returncode
     if step == "shred":

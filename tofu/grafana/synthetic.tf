@@ -12,14 +12,24 @@
 # not one of Cloudflare's two (platform#203). A registrar change at VentraIP
 # is not in Cloudflare's audit log, so this is its only alert path. DS and
 # the validated-answer flag join after DNSSEC is on (#192).
+#
+# The public pages (var.public_pages) replace the blackbox HTTPS probes of the
+# old prod-monitoring box (platform#155). Each loads every 5 minutes from
+# Sydney. The customer control pages sit behind Cloudflare Access, so a pass
+# means DNS, Cloudflare and Access answer, not that the customer gateway is up.
+# That is all the old probe proved too. The gateway's own health comes from
+# Alloy when the customer boxes are rebuilt (platform#215 step 5.2). Five
+# minutes keeps all checks inside the free plan's monthly runs.
 
+# Synthetic Monitoring refuses to install without traces:write on the
+# publisher token (400 "publisher token missing required scopes").
 resource "grafana_cloud_access_policy" "sm_publish" {
   count = local.sm_on ? 1 : 0
 
   region       = data.grafana_cloud_stack.this.region_slug
   name         = "synthetic-monitoring-publish"
-  display_name = "Synthetic Monitoring publish (metrics and logs write only)"
-  scopes       = ["metrics:write", "logs:write", "stacks:read"]
+  display_name = "Synthetic Monitoring publish (metrics, logs and traces write only)"
+  scopes       = ["metrics:write", "logs:write", "traces:write", "stacks:read"]
 
   realm {
     type       = "stack"
@@ -111,8 +121,49 @@ resource "grafana_synthetic_monitoring_check" "nameservers" {
   }
 }
 
+resource "grafana_synthetic_monitoring_check" "public_pages" {
+  for_each = var.public_pages
+  provider = grafana.sm
+
+  job       = "page-${each.key}"
+  target    = each.value
+  enabled   = true
+  frequency = 300000
+  timeout   = 10000
+  probes    = [data.grafana_synthetic_monitoring_probes.all[0].probes["Sydney"]]
+  labels = {
+    service = "public-page"
+  }
+
+  settings {
+    http {
+      method             = "GET"
+      ip_version         = "V4"
+      valid_status_codes = [200]
+      fail_if_not_ssl    = true
+    }
+  }
+}
+
 locals {
-  sm_on = var.public_signin_check || var.dns_check
+  sm_on = var.public_signin_check || var.dns_check || length(var.public_pages) > 0
+
+  public_page_rules = length(var.public_pages) > 0 ? {
+    "Public page down" = [
+      local.prom,
+      "min by (job, instance) (probe_success{job=~\"page-.*\"})",
+      "high", "10m", "Alerting",
+      "{{ $labels.instance }} does not load from Sydney (DNS, Cloudflare or the box behind it)",
+      "lt",
+    ]
+    "Public page certificate ends soon" = [
+      local.prom,
+      "min by (job, instance) (probe_ssl_earliest_cert_expiry{job=~\"page-.*\"}) - time() < bool 1209600",
+      "high", "0s", "OK",
+      "The certificate of {{ $labels.instance }} ends in less than 14 days",
+      "gt",
+    ]
+  } : {}
 
   dns_rules = var.dns_check ? {
     "arcforge.au name servers changed" = [
