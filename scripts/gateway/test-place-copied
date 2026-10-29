@@ -72,7 +72,7 @@ run "$glsa" apply/grafana.env GRAFANA_CLOUD_ACCESS_POLICY_TOKEN
 [ "$code" = 1 ] && [ ! -f "$work/s/ssh.argv" ] || fail "a glsa token went in as an access policy token"
 rm -rf "$work/s"; mkdir "$work/s"; printf '%s' "$glsa" >"$work/s/clip"; touch "$work/s/curl.fail"
 set +e; env -u WAYLAND_DISPLAY STUB="$work/s" PATH="$work/bin:$PATH" "$HERE/place-copied" --copied apply/grafana.env GRAFANA_AUTH >"$work/s/out" 2>&1; code=$?; set -e
-[ "$code" = 1 ] && [ ! -f "$work/s/ssh.argv" ] && [ -s "$work/s/clip" ] || fail "a refused token was sent or the clipboard cleared"
+[ "$code" = 1 ] && [ ! -f "$work/s/ssh.argv" ] && [ ! -s "$work/s/clip" ] || fail "a refused token was sent or the clipboard stayed populated"
 
 # Tailscale: the scopes must match exactly; the client id follows the secret.
 ts="tskey""-client-kAbC123CNTRL-SecretPart9xYz"

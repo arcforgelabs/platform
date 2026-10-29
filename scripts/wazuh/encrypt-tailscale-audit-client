@@ -46,6 +46,11 @@ clip_clear() {
 if ! $copied; then
   read -r -p "Click Copy next to the cloud audit client's secret in the Tailscale console, then press Enter. " _ </dev/tty
 fi
+# Once a secret is read, clear the clipboard on every exit.
+trap clip_clear EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 secret="$(clip_read)"
 # A client secret is tskey-client-<client id>-<secret part>.
 [[ "$secret" =~ ^tskey-client-([A-Za-z0-9]+)-[A-Za-z0-9-]+$ ]] ||
@@ -60,7 +65,7 @@ echo "client $client_id has scopes: $granted" >&2
 [ "$granted" = "$SCOPE" ] || { secret=""; die "the client must hold $SCOPE only"; }
 
 tmp="$(mktemp "$REPO/secrets/wazuh/.cloud-audit-tailscale.XXXXXX")"
-trap 'rm -f "$tmp"' EXIT
+trap 'rm -f "$tmp"; clip_clear' EXIT
 if ! printf 'tailscale_enabled: true\ntailscale_client_id: %s\ntailscale_client_secret: %s\n' "$client_id" "$secret" |
   (cd "$REPO" && sops --encrypt --filename-override "$FILE" --input-type yaml --output-type yaml /dev/stdin) >"$tmp"; then
   secret=""; die "sops could not encrypt the file"
@@ -81,6 +86,6 @@ while read -r r; do
   grep -qF "$r" "$REPO/.sops.yaml" || die "recipient $r is not in .sops.yaml; nothing written"
 done <<<"$got"
 mv "$tmp" "$REPO/$FILE"
-trap - EXIT
 clip_clear
+trap - EXIT
 echo "wrote $FILE for client $client_id. Commit it in a pull request."

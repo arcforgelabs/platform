@@ -147,21 +147,21 @@ no_secret_out 2; no_leftovers 2
 echo "ok 2 openai-admin: replaced and verified"
 
 # 3. The provider refuses the new key: the file is restored byte for byte and
-#    the container recreated again; the clipboard is kept.
+#    the container recreated again; the clipboard is cleared.
 reset; printf '%s' "$new_sk" >"$t/clip"
 ! run --var STRIPE_API_KEY stripe-key || fail "a refused key was accepted"
 unchanged 3; recreates 2
 grep -q "^STRIPE_API_KEY=$old_sk\$" "$t/container.env" || fail "container not back on the old key"
 [ "$(stat -c %a "$env_file")" = 640 ] || fail "mode not kept on restore"
-[ -s "$t/clip" ] || fail "clipboard cleared on failure"
+[ ! -s "$t/clip" ] || fail "clipboard retained on failure"
 grep -q 'answered HTTP 401' "$t/out" || fail "verify result not shown"
 no_secret_out 3; no_leftovers 3
-echo "ok 3 a key the provider refuses is rolled back, clipboard kept"
+echo "ok 3 a key the provider refuses is rolled back, clipboard cleared"
 
 # 4. The container does not come back healthy: rolled back.
 reset; echo "$new_sk" >"$t/good-keys"; echo unhealthy >"$t/health"; printf '%s' "$new_sk" >"$t/clip"
 ! run --var STRIPE_API_KEY stripe-key || fail "an unhealthy container was accepted"
-unchanged 4; [ -s "$t/clip" ] || fail "clipboard cleared on failure"; no_leftovers 4
+unchanged 4; [ ! -s "$t/clip" ] || fail "clipboard retained on failure"; no_leftovers 4
 echo "ok 4 an unhealthy container is rolled back"
 
 # 5. The recreate fails: rolled back.
@@ -175,8 +175,10 @@ echo "ok 5 a failed recreate is rolled back"
 reset; printf '%s' "$new_sk" >"$t/clip"
 ! run --var OPENAI_ADMIN_KEY stripe-key || fail "a variable of another kind was accepted"
 grep -q 'wrong --var' "$t/out" || fail "wrong message for a variable of another kind"
+printf '%s' "$new_sk" >"$t/clip"
 ! run --var STRIPE_SECRET_KEY stripe-key || fail "a missing variable was accepted"
 printf 'STRIPE_API_KEY=%s\n' "$old_sk" >>"$env_file"; cp "$env_file" "$t/original"
+printf '%s' "$new_sk" >"$t/clip"
 ! run --var STRIPE_API_KEY stripe-key || fail "a repeated variable was accepted"
 grep -q 'exactly once' "$t/out" || fail "wrong message for a repeated variable"
 unchanged 6; recreates 0; no_secret_out 6; no_leftovers 6
@@ -213,15 +215,15 @@ recreates 1
 no_secret_out 9; no_leftovers 9
 echo "ok 9 stripe-webhook confirmed: rotated, backup removed, clipboard cleared"
 
-# 10. stripe-webhook, not confirmed: rolled back, clipboard kept.
+# 10. stripe-webhook, not confirmed: rolled back, clipboard cleared.
 reset; printf '%s' "$new_wh" >"$t/clip"; echo n >"$t/tty"
 ! run --var STRIPE_WEBHOOK_SECRET stripe-webhook || fail "an unconfirmed webhook rotation succeeded"
 unchanged 10; recreates 2
 grep -q ' rotate-key rollback stripe-webhook ' "$t/argv.log" || fail "no rollback call"
 grep -q "^STRIPE_WEBHOOK_SECRET=$old_wh\$" "$t/container.env" || fail "container not back on the old webhook secret"
-[ -s "$t/clip" ] || fail "clipboard cleared on rollback"
+[ ! -s "$t/clip" ] || fail "clipboard retained on rollback"
 no_secret_out 10; no_leftovers 10
-echo "ok 10 stripe-webhook not confirmed: rolled back, clipboard kept"
+echo "ok 10 stripe-webhook not confirmed: rolled back, clipboard cleared"
 
 # 11. stripe-webhook with no terminal stops before anything.
 reset; printf '%s' "$new_wh" >"$t/clip"
@@ -259,7 +261,7 @@ reset; printf '%s' "$new_sk" >"$t/clip"
 ! GATEWAY_SUDO_PASSWORD_CMD='echo wrong-password' run --var STRIPE_API_KEY stripe-key || fail "a wrong password went on"
 grep -q 'the key was not sent' "$t/out" || fail "wrong message for a wrong password"
 ! grep -q ' rotate-key apply ' "$t/argv.log" || fail "the apply ran after a wrong password"
-unchanged 14; [ -s "$t/clip" ] || fail "clipboard cleared on a wrong password"
+unchanged 14; [ ! -s "$t/clip" ] || fail "clipboard retained on a wrong password"
 echo "ok 14 a wrong sudo password stops before the key is sent"
 
 # 15. The gateway side is stopped after the write, before the verify: its exit

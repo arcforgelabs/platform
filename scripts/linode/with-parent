@@ -79,6 +79,11 @@ store() {
     read -r -p "Click Copy next to the new Linode parent token, then press Enter. " _ </dev/tty
   fi
   local parent
+  # Once a secret is read, clear the clipboard on every exit.
+  trap clip_clear EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
   parent="$(clip_read)"
   [[ "$parent" =~ ^[A-Za-z0-9]{32,128}$ ]] || { parent=""; die "the clipboard does not hold a Linode token"; }
   # One read call proves the token works. The token goes to curl on stdin.
@@ -97,6 +102,7 @@ store() {
   check_file "$tmp" || { rm -f "$tmp"; die "the file is not encrypted to the three YubiKeys only; check .sops.yaml"; }
   mv "$tmp" "$REPO/$FILE"
   clip_clear
+  trap - EXIT
   echo "wrote $FILE (YubiKey recipients only). Commit it in a pull request."
 }
 

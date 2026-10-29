@@ -55,7 +55,7 @@
 # The sudo password is checked on its own first, so a wrong password never
 # sends the key to sudo as a second try. The verify request goes only to
 # https://api.stripe.com/ or https://api.openai.com/ and follows no redirect.
-# The clipboard is cleared after success and kept on failure. The key and the
+# The clipboard is cleared on success and failure. The key and the
 # sudo password are never printed, never in argv and never in a file on disk
 # other than the settings file.
 #
@@ -296,6 +296,11 @@ on_gateway() { # $1 phase, $2 backup; stdin goes to sudo, then the remote script
 if ! $copied; then
   read -r -p "Roll the $label in the console, click Copy, then press Enter. " _ <"$ROTATE_KEY_TTY"
 fi
+# Once a secret is read, clear the clipboard on every exit.
+trap clip_clear EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 secret="$(clip_read)" || die "could not read the clipboard"
 [[ "$secret" =~ $(shape "$kind") ]] || { secret=""; die "the clipboard does not hold a $label (checked prefix and length only)"; }
 echo "rotate-key: the clipboard holds a $label of ${#secret} characters"
@@ -308,7 +313,7 @@ printf '%s\n' "$password" | ssh -o BatchMode=yes "$GATEWAY_HOST" "sudo -k -S -p 
   { secret=""; password=""; die "sudo on $GATEWAY_HOST refused the password; the key was not sent"; }
 
 result="$(printf '%s\n%s\n' "$password" "$secret" | on_gateway apply -)" ||
-  { secret=""; password=""; die "the gateway did not report success. It restores the old value on any failure it sees, but if the connection dropped, check $var on $GATEWAY_HOST before you roll again. The clipboard still holds the key"; }
+  { secret=""; password=""; die "the gateway did not report success. It restores the old value on any failure it sees, but if the connection dropped, check $var on $GATEWAY_HOST before you roll again. Copy the key again before retry"; }
 secret=""
 
 if [ "$kind" = stripe-webhook ]; then
@@ -337,11 +342,12 @@ EOF
     *)
       trap - INT TERM HUP
       printf '%s\n' "$password" | on_gateway rollback "$backup" >/dev/null ||
-        { password=""; die "rollback failed; the old file is at $GATEWAY_HOST:$backup; the clipboard still holds the key"; }
+        { password=""; die "rollback failed; the old file is at $GATEWAY_HOST:$backup; copy the key again before retry"; }
       password=""
-      die "$var rolled back on $GATEWAY_HOST; the clipboard still holds the key" ;;
+      die "$var rolled back on $GATEWAY_HOST; copy the key again before retry" ;;
   esac
 fi
 password=""
 clip_clear
+trap - EXIT
 echo "rotate-key: $var in $GATEWAY_HOST:$file is rotated and verified; clipboard cleared"

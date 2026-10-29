@@ -23,7 +23,7 @@
 # The key goes to curl and to SSH on stdin only. On the gateway,
 # `sudo -n place-key` (allowed for operators without a password) checks its
 # form again and writes it. The key is never printed and never in argv. The
-# clipboard is cleared after success and kept on failure.
+# clipboard is cleared on success and failure.
 set -euo pipefail
 umask 077
 
@@ -80,6 +80,11 @@ place() { # <name> <value>
 if ! $copied; then
   read -r -p "Click Copy next to the $name value in the console, then press Enter. " _ </dev/tty
 fi
+# Once a secret is read, clear the clipboard on every exit.
+trap clip_clear EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 key="$(clip_read)"
 client_id=""
 case "$name" in
@@ -104,11 +109,12 @@ case "$name" in
   *) [[ "$key" =~ ^[A-Za-z0-9._-]{8,200}$ ]] || { key=""; die "the clipboard does not hold one key"; } ;;
 esac
 
-place "$name" "$key" || { key=""; die "place-key on $GATEWAY_HOST refused $name; the clipboard still holds it"; }
+place "$name" "$key" || { key=""; die "place-key on $GATEWAY_HOST refused $name; copy the key again before retry"; }
 key=""
 if [ -n "$client_id" ]; then
   place TAILSCALE_OAUTH_CLIENT_ID "$client_id" ||
     die "the secret is placed but TAILSCALE_OAUTH_CLIENT_ID is not; run again with --replace"
 fi
 clip_clear
+trap - EXIT
 echo "place-copied: $name is in $GATEWAY_HOST:$target; clipboard cleared"
