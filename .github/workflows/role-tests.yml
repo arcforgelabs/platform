@@ -25,6 +25,9 @@ jobs:
       - name: platform-role-self takes one commit on main and runs a fixed command
         run: python3 -I ansible/roles/gateway-runner/tests/test-role-self.py
 
+      - name: Plan gate binds each job read to one current run and attempt
+        run: python3 -I ansible/roles/gateway-runner/tests/test-plan-gate.py
+
       - name: platform-openbao takes one known step and one commit on main
         run: python3 -I ansible/roles/gateway-runner/tests/test-platform-openbao.py
 
@@ -42,6 +45,9 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -q ansible-core==2.17.7
           PATH="$RUNNER_TEMP/venv/bin:$PATH" bash ansible/roles/gateway-runner/tests/deploy-keys-test.sh
+
+      - name: Plan source limits archive size, members and file modes
+        run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/gateway-runner/tests/test-plan-source.py'
 
       - name: OpenBao audit uploads use a separate R2 key and endpoint
         run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/openbao/tests/test-r2-audit.py'
