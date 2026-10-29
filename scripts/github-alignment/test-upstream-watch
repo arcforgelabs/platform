@@ -63,8 +63,11 @@ class Diff(unittest.TestCase):
         self.assertEqual(uw.diff_sets({"w": ["a"]}, {"w": ["a"]}), {})
 
     def test_section_order(self):
-        d = uw.diff_sets({"pr_sections": ["A", "B"]}, {"pr_sections": ["B", "A"]})
-        self.assertIn("(order changed)", d["pr_sections"]["added"][0])
+        for section in ("pr_sections", "agents_sections"):
+            with self.subTest(section=section):
+                d = uw.diff_sets({section: ["A", "B"]}, {section: ["B", "A"]})
+                self.assertIn(section, d)
+                self.assertIn("(order changed)", d[section]["added"][0])
 
 
 class Register(unittest.TestCase):
@@ -86,6 +89,23 @@ class Register(unittest.TestCase):
         p = uw.validate_register({"area": [dict(ROW, status="recorded-gap")]})
         self.assertIn("labels: a recorded gap needs a reason", p)
 
+    def test_empty_register_is_refused(self):
+        self.assertIn("register has no [[area]] rows", uw.validate_register({"area": []}))
+
+    def test_dates_must_be_date_values(self):
+        for field in ("decided", "recheck_by"):
+            with self.subTest(field=field):
+                good = dict(ROW, **{field: datetime.date(2026, 10, 27)})
+                self.assertEqual(uw.validate_register({"area": [good]}), [])
+                bad = dict(ROW, **{field: "2026-10-27"})
+                self.assertIn(f"labels: {field} must be a date", "\n".join(uw.validate_register({"area": [bad]})))
+
+    def test_score_values_must_be_whole_numbers_from_zero_to_three(self):
+        for score in ([-1, 0, 3], [0, 1, 4], [0, 1, "3"], [0, 1, 2.5]):
+            with self.subTest(score=score):
+                problems = uw.validate_register({"area": [dict(ROW, score=score)]})
+                self.assertIn("labels: score must be three whole numbers 0 to 3", "\n".join(problems))
+
     def test_snapshot_covers_every_set(self):
         import json
         snap = json.loads((ROOT / uw.SNAPSHOT).read_text())
@@ -102,11 +122,17 @@ class Plan(unittest.TestCase):
         self.assertIn(items[0]["digest"], items[0]["body"])
 
     def test_recheck_due(self):
-        row = dict(ROW, status="recorded-gap", reason="budget", recheck_by=datetime.date(2027, 1, 27))
-        early = uw.plan_issues({}, {"area": [row]}, datetime.date(2027, 1, 26))
-        due = uw.plan_issues({}, {"area": [row]}, datetime.date(2027, 1, 27))
-        self.assertEqual(early, [])
-        self.assertEqual(due[0]["title"], "Re-check due: Labels and path rules")
+        alert = ["Re-check due: Labels and path rules"]
+        cases = (("gap", alert), ("partial", alert), ("recorded-gap", alert),
+                 ("match", []), ("not-for-us", []))
+        for status, expected in cases:
+            with self.subTest(status=status):
+                row = dict(ROW, status=status, reason="budget", recheck_by=datetime.date(2027, 1, 27))
+                early = uw.plan_issues({}, {"area": [row]}, datetime.date(2027, 1, 26))
+                self.assertEqual(early, [])
+                for today in (datetime.date(2027, 1, 27), datetime.date(2027, 1, 28)):
+                    due = uw.plan_issues({}, {"area": [row]}, today)
+                    self.assertEqual([item["title"] for item in due], expected)
 
     def test_same_input_same_digest(self):
         ch = {"workflows": {"added": ["a"], "removed": []}}
