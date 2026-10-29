@@ -6,6 +6,14 @@
 # at first boot. Tailscale SSH is off (security#11). The host configures
 # itself at first boot; the realm is OpenTofu code in tofu/staff-keycloak.
 
+# Change build to rebuild prod-staff-keycloak: one apply replaces the join
+# key and the instance. First delete the old prod-staff-keycloak device in
+# the Tailscale console, or first boot stops on the tailnet name check for
+# prod-staff-keycloak.tail652898.ts.net.
+locals {
+  build = "2026-10-29a"
+}
+
 # A one-off key to join the tailnet, tagged tag:staff-keycloak. Single use,
 # pre-approved, one hour. It is in the encrypted state and in the instance's
 # user data; after first boot it is spent.
@@ -15,7 +23,7 @@ resource "tailscale_tailnet_key" "join" {
   preauthorized       = true
   expiry              = 3600
   tags                = ["tag:staff-keycloak"]
-  description         = "${var.label} first boot"
+  description         = "${var.label} first boot ${local.build}"
   recreate_if_invalid = "never"
 }
 
@@ -114,10 +122,13 @@ resource "google_compute_instance" "keycloak" {
   }
 
   lifecycle {
-    # The join key is spent after first boot. A new key must never replace
-    # the host and its database.
-    ignore_changes  = [metadata["user-data"]]
-    prevent_destroy = true
+    # The join key is spent after first boot. Changed user data alone never
+    # replaces the host and its database. Only a new key (local.build) does.
+    ignore_changes       = [metadata["user-data"]]
+    replace_triggered_by = [tailscale_tailnet_key.join]
+    # Allow the rebuild: no realm data is on the failed host (platform#385).
+    # A follow-up pull request after a successful rebuild sets this to true.
+    prevent_destroy = false
   }
 }
 

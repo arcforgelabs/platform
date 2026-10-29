@@ -23,9 +23,24 @@ writes them on the gateway; no person handles a value.
 |---|---|
 | `secrets/openbao/seal-key.sops.yaml` | `seal_key_id_unencrypted`, `seal_key_b64` |
 | `secrets/openbao/r2-writer.sops.yaml` | `r2_account_id`, `r2_access_key_id`, `r2_secret_access_key` |
+| `secrets/openbao/audit-writer.sops.yaml` | `r2_account_id`, `r2_access_key_id`, `r2_secret_access_key` |
 | `secrets/recovery/openbao-init-<UTC>.sops.json` | the init output; the YubiKeys, plus the paper key once made |
 
 The recipients are in [`.sops.yaml`](../../../.sops.yaml).
+
+The snapshot key writes to `arcforge-openbao-snapshots` only.
+The role writes its endpoint to `/etc/openbao/backup/r2.env` and its credentials to `/etc/openbao/backup/r2.curlrc`.
+The audit job uses a separate key, `openbao-audit-writer` ([platform#219](https://github.com/arcforgelabs/platform/issues/219)).
+It writes only under `arcforge-platform-deploy-log/openbao-audit/`, from the public addresses of `prod-forge-openbao` only.
+The role writes its endpoint to `/etc/openbao/backup/r2-audit.env` and its credentials to `/etc/openbao/backup/r2-audit.curlrc`.
+Only root can read these files.
+
+After Samuel types go on the gateway, mint the audit key there.
+Place it in `/etc/arcforge/secrets/openbao/audit-writer.env`.
+Use `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`, as in `r2-writer.env`.
+Then run `scripts/openbao/gateway-bootstrap.sh` through `platform-openbao bootstrap` and open a pull request with the encrypted file.
+The bootstrap creates `audit-writer.sops.yaml` only when the env file exists.
+Merge that pull request before the role run. Do not add an empty secret file.
 
 ## Identities in OpenBao
 

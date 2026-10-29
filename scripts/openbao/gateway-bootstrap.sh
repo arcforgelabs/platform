@@ -16,8 +16,13 @@
 #      request exists
 #   3. /etc/arcforge/secrets/openbao/gateway-client.{key,crt}
 #      the gateway's OpenBao identity (cert auth); the key never leaves
-#   4. secrets/openbao/r2-writer.sops.yaml           from the R2 writer token
-#      file that GitOps 2 leaves at /etc/arcforge/secrets/openbao/r2-writer.env
+#   4. secrets/openbao/r2-writer.sops.yaml           from the snapshot key
+#      at /etc/arcforge/secrets/openbao/r2-writer.env
+#   5. secrets/openbao/audit-writer.sops.yaml        from the audit key
+#      at /etc/arcforge/secrets/openbao/audit-writer.env (platform#219).
+#      Mint this separate key on the gateway after Samuel types go.
+# Both R2 env files hold R2_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.
+# See ansible/roles/openbao/README.md and docs/secrets/register.toml for scope.
 # Then it opens one pull request with the SOPS files. Merge it before the
 # Ansible apply. The host stack's state passphrase is not made here: it is
 # secrets/tofu-state/prod-forge-openbao.sops.yaml, from
@@ -85,11 +90,11 @@ if [ ! -f "$GATEWAY_CERT" ]; then
 fi
 say "gateway client certificate: $(openssl x509 -in "$GATEWAY_CERT" -noout -fingerprint -sha256)"
 
-# 4. The R2 writer token for snapshots and audit logs.
+# 4. The R2 writer key for snapshots only.
 r2=/etc/arcforge/secrets/openbao/r2-writer.env
 if [ ! -f "$REPO/secrets/openbao/r2-writer.sops.yaml" ]; then
   if [ -f "$r2" ]; then
-    # shellcheck disable=SC1090,SC1091
+    # shellcheck source=/dev/null
     (. "$r2"
       printf 'r2_account_id: %s\nr2_access_key_id: %s\nr2_secret_access_key: %s\n' \
         "$R2_ACCOUNT_ID" "$R2_ACCESS_KEY_ID" "$R2_SECRET_ACCESS_KEY") |
@@ -100,10 +105,25 @@ if [ ! -f "$REPO/secrets/openbao/r2-writer.sops.yaml" ]; then
   fi
 fi
 
+# 5. The separate R2 writer key for audit logs only (platform#219).
+audit_r2=/etc/arcforge/secrets/openbao/audit-writer.env
+if [ ! -f "$REPO/secrets/openbao/audit-writer.sops.yaml" ]; then
+  if [ -f "$audit_r2" ]; then
+    # shellcheck source=/dev/null
+    (. "$audit_r2"
+      printf 'r2_account_id: %s\nr2_access_key_id: %s\nr2_secret_access_key: %s\n' \
+        "$R2_ACCOUNT_ID" "$R2_ACCESS_KEY_ID" "$R2_SECRET_ACCESS_KEY") |
+      sops_encrypt_to secrets/openbao/audit-writer.sops.yaml yaml
+    changed+=(secrets/openbao/audit-writer.sops.yaml)
+  else
+    say "waiting: $audit_r2 is missing; mint openbao-audit-writer on the gateway after Samuel types go (#219)"
+  fi
+fi
+
 if [ ${#changed[@]} -gt 0 ]; then
   open_pr "chore/openbao-bootstrap-$(date -u +%Y%m%d%H%M)" \
     "chore: add the OpenBao bootstrap secrets (SOPS)" \
-    "Refs #25. Made by scripts/openbao/gateway-bootstrap.sh on prod-forge-gateway. SOPS-encrypted to .sops.yaml; no value in this body." \
+    "Related: #25. Related: #219. Made by scripts/openbao/gateway-bootstrap.sh on prod-forge-gateway. SOPS-encrypted to .sops.yaml; no value in this body." \
     "${changed[@]}"
 else
   say "nothing new to commit"
