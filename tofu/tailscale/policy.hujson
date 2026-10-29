@@ -257,6 +257,11 @@
       "deny": ["tag:customer:22", "tag:customer:9100", "tag:customer:19189"],
     },
     {
+      "src": "tag:gateway",
+      "accept": ["tag:workstation:22"],
+      "deny": ["tag:workstation:11434", "tag:workstation:11436", "tag:workstation:3000", "tag:workstation:3389"],
+    },
+    {
       "src": "tag:openclaw-gateway",
       "deny": ["tag:workstation:11434", "tag:workstation:11436", "tag:workstation:22"],
     },
