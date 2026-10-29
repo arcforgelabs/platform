@@ -2,8 +2,10 @@
 # One owner for staff auth, policies and control groups (arcforgelabs/platform#220).
 # --check validates the public pins without a connection to OpenBao.
 # shellcheck source-path=SCRIPTDIR source=lib.sh
+# The staged setup below the replay hold is intentionally unreachable (#463).
+# shellcheck disable=SC2317
 . "$(dirname "$0")/lib.sh"
-need_tools bao jq openssl
+need_tools jq openssl
 [ "$#" = 0 ] || { [ "$#" = 1 ] && [ "$1" = --check ]; } || die "use configure-staff.sh [--check]"
 pins="${OPENBAO_STAFF_JWT_FILE:-$REPO/scripts/openbao/staff-jwt.json}"
 jq -e '
@@ -20,7 +22,13 @@ while IFS= read -r key; do
   details="$(printf '%s' "$key" | jq -r . | openssl pkey -pubin -text_pub -noout)" || die "bad public key in $pins"
   grep -q 'ASN1 OID: prime256v1' <<<"$details" || die "each pin must be an ES256 P-256 public key"
 done < <(jq -c '.jwt_validation_pubkeys[]' <<<"$config")
+# No OpenBao build has passed the one-use control-group gate. Block both
+# --check (also called before init) and configuration before any server request.
+# Remove this hold only with a pinned build that passes test-local.sh unchanged.
+# https://github.com/arcforgelabs/platform/pull/463
+die "staff approval is blocked: OpenBao 2.7.1 permits replay; resolve arcforgelabs/platform#463 and pass the one-use gate before setup"
 [ "${1:-}" != --check ] || exit 0
+need_tools bao
 
 # Control groups are built into OpenBao 2.7.1. The policy stanza enables them.
 for p in "$REPO"/scripts/openbao/policies/*.hcl; do

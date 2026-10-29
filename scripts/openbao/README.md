@@ -8,8 +8,21 @@ This code does not activate staff access on merge.
 **Draft blocker:** the local test found that OpenBao 2.7.1 can unwrap an approved
 control-group request more than once. Both body-token and bearer-token requests repeat the release.
 The final test assertion fails on this result. Do not activate this code until the OpenBao owner resolves this gate.
+`configure-staff.sh` now refuses valid pins too, before any server request.
+This also blocks `init.sh` at its public-pin check, before initialization.
+There is no override. No OpenBao build is approved for this staff setup yet.
 The normal response-wrapping path promises one use; this control-group path did not meet that promise in the local test.
-The rest of the checks still run, including the device helper.
+Before the setup hold, the failing run also checked the device helper.
+
+The [OpenBao 2.7.1 request handler](https://github.com/openbao/openbao/blob/v2.7.1/internal/vault/request_handling.go#L929-L962)
+executes the approved request before it reaches token use and revocation.
+Both token routes skip the [normal unwrap cleanup](https://github.com/openbao/openbao/blob/v2.7.1/internal/vault/logical_system.go#L3381-L3395).
+A helper that revokes the token after release cannot stop direct or concurrent requests.
+A shorter expiry does not enforce one use.
+
+Remove the setup hold only with a reviewed, pinned upstream build that passes
+the existing replay assertion on both routes. Do not replace that assertion with
+an expected replay, a skip, or a helper-only test.
 
 ## Groups and access
 
@@ -42,7 +55,7 @@ Run privileged commands only on `prod-forge-gateway`, from reviewed code on `mai
    Check the issuer, audience, client and each key fingerprint through the staff Keycloak owner.
    Keep all trusted keys during a rotation.
 4. Run `scripts/openbao/configure-staff.sh --check` locally. It checks public data only.
-   Empty pins stop this check and `init.sh` before OpenBao initialization.
+   Empty pins stop this check. Valid pins still hit the replay hold until a safe build passes the gate.
 5. Install the gateway-runner role from the merged commit to add the fixed `staff` step.
 6. For a new OpenBao, the existing `platform-openbao init <commit>` step calls this configuration.
    For an existing OpenBao, use `sudo platform-openbao staff <commit>` during an approved recovery session.
@@ -119,7 +132,16 @@ Use the OpenBao version in `versions.yaml` (2.7.1):
 scripts/openbao/test-local.sh
 ```
 
-The test starts one loopback server with synthetic keys and secrets.
+`python3 -I scripts/openbao/test-staff-gate.py` checks that valid pins cannot
+start setup or pass the pre-init check. It needs no OpenBao binary.
+Its passing result proves the setup hold only.
+
+While the setup hold remains, `test-local.sh` exits 1 before staff configuration.
+This is a blocked result, not a passing replay gate. The unchanged replay
+assertion remains in `test-staff.py`. The full run at commit `5ffb0b1`
+reproduces both replay failures with the pinned binary.
+
+After the hold is resolved, the test starts one loopback server with synthetic keys and secrets.
 It checks gateway denials, signed staff tokens, group access, approval, the one-use security gate,
 repeated configuration and the actual device helper against a local Keycloak stand-in.
 It never connects to the live realm. The server test takes more than five seconds because Raft must initialize.
