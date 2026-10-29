@@ -242,6 +242,11 @@
       "description": "OpenTofu stack tofu/wazuh-host"
     },
     {
+      "name": "stack: work-gateway",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/work-gateway"
+    },
+    {
       "name": "stack: xforge-b2",
       "color": "c2e0c6",
       "description": "OpenTofu stack tofu/xforge-b2"
