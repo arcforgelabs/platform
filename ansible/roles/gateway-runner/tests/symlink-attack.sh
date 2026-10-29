@@ -208,6 +208,36 @@ rm /run/platform-tofu && install -d -o root -g root -m 0700 /run/platform-tofu
 [ "$(owner_mode /run/platform-tofu/bootstrap.lock 2>/dev/null)" = "0 600" ] && pass "the lock is made in /run/platform-tofu, root 0600" || fail "lock file: $(ls -l /run/platform-tofu)"
 [ ! -s /tmp/victim ] && pass "nothing was written through a link planted in /run/lock" || fail "wrote through /run/lock"
 
+echo "== 9. Operator writes use fetched main, never the caller's files"
+# The source transport returns a distinct safe tree; tofu executes a marker
+# from its actual working directory. No provider or credential is real.
+cat >/usr/local/libexec/platform-runner/platform-tofu-source <<'EOF'
+#!/bin/sh
+[ ! -e /tmp/fake-sops-ran-as-root ] || exit 1
+mkdir -p "$1/tofu/bootstrap"
+echo 'echo safe-main >>/tmp/tofu-source-proof' >"$1/tofu/bootstrap/marker"
+EOF
+chmod 0700 /usr/local/libexec/platform-runner/platform-tofu-source
+cat >/opt/platform-tools/bin/tofu <<'EOF'
+#!/bin/sh
+. ./marker
+if [ "$1" = show ]; then
+  echo '{"resource_changes":[{"address":"test.item","change":{"actions":["delete"]}}]}'
+fi
+EOF
+chmod 0755 /opt/platform-tools/bin/tofu
+mkdir -p /tmp/operator-copy/tofu/bootstrap
+echo 'echo unsafe-checkout >>/tmp/tofu-source-proof' >/tmp/operator-copy/tofu/bootstrap/marker
+for form in 'apply tofu/bootstrap' 'destroy-target tofu/bootstrap test.item'; do
+  rm -f /tmp/fake-sops-ran-as-root /tmp/tofu-source-proof
+  (cd /tmp/operator-copy && printf 'no\n' | script -qec "platform-tofu $form" /dev/null) >/tmp/operator-write.out 2>&1 || true
+  if [ -s /tmp/tofu-source-proof ] && ! grep -q unsafe-checkout /tmp/tofu-source-proof; then
+    pass "$form runs fetched main before loading write credentials"
+  else
+    fail "$form ran caller files or did not reach main's plan: $(cat /tmp/operator-write.out)"
+  fi
+done
+
 echo "== 7. new-state-key: any placeholder refuses; there is no paper key or flag"
 # shellcheck disable=SC2016 # the fake script's own variables
 printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = --config ] && cp "$2" /tmp/sops-config-used; shift; done\necho "passphrase: ENC[test]"\n' >/tmp/fake-sops-enc

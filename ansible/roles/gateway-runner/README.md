@@ -392,3 +392,15 @@ userdel platform-runner
 
 Then remove the runner from the repo's Actions settings, and revoke the App
 key in GitHub.
+
+### Source for operator writes
+
+`platform-tofu apply`, `destroy-target`, and the root-only `tofu` form fetch
+main's current commit before they load write credentials. Each run uses a new
+root-only directory. Local checkout edits never reach OpenTofu in these forms.
+The helper prints the exact commit before the plan. Record it in Evidence.
+If main cannot be fetched, the command stops before it loads write credentials.
+The confirmation prompt and stack lock still apply.
+
+This source guard does not approve a live change. Samuel's go and a Deploy
+record remain required. Installation needs a separately approved gateway role run.

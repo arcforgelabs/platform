@@ -43,7 +43,8 @@
 # with only the pull request's data files. The checkout is not read then.
 #
 # apply and tofu use the stack's write keys (apply/<stack>.env). They run only
-# as root from a root shell.
+# as root from a root shell. Operator writes fetch main into a fresh root-only
+# directory before loading write keys. The caller checkout is never executed.
 #
 # apply-merged is the apply on merge (platform#18). The runner's apply job
 # runs it on a push to main, for each stack in APPLY_STACKS. platform-plan-gate
@@ -300,6 +301,14 @@ root_only() {
   case "$(pwd -P)/" in /var/lib/platform-runner/*) die "never $mode from the runner's checkout" ;; esac
 }
 
+write_source() {
+  trusted "$LIBEXEC/platform-tofu-source"
+  # Clear caller settings before any Python source helper or provider runs.
+  env -i PATH="$PATH" HOME=/root LANG=C.UTF-8 \
+    "$LIBEXEC/platform-tofu-source" "$tmp/source" || die "cannot fetch main; nothing applied"
+  cd "$tmp/source"
+}
+
 load_write_env() { # <stack name>
   local key value
   state_passphrase "$1" "$tmp/state-passphrase"
@@ -364,6 +373,7 @@ apply() {
   name="$(stack_name "$stack")"
   root_only
   lock "$name"
+  write_source
   load_write_env "$name"
   cd "$stack"
   tofu init -input=false -lockfile=readonly
@@ -385,6 +395,7 @@ destroy_target() {
     die "the address must look like type.name or type.name[\"key\"], not '$address'"
   root_only
   lock "$name"
+  write_source
   load_write_env "$name"
   cd "$stack"
   tofu init -input=false -lockfile=readonly
@@ -409,6 +420,7 @@ raw() {
   shift
   root_only
   lock "$name"
+  write_source
   load_write_env "$name"
   cd "$stack"
   tofu "$@"

@@ -1,0 +1,50 @@
+#!/usr/bin/python3 -I
+"""Fetch main's current commit into a fresh root-only directory for operator writes.
+
+Internal helper for platform-tofu. No operator sudo entry. Reuse the role
+wrapper's archive extraction and the plan source's authenticated transport.
+"""
+import json
+import os
+import re
+import runpy
+import sys
+
+LIBEXEC = '/usr/local/libexec/platform-runner'
+ROLE_SELF = '/usr/local/sbin/platform-role-self'
+CONFIG = '/etc/arcforge/platform/runner.json'
+
+
+def fetch(dest: str) -> str:
+    role = runpy.run_path(ROLE_SELF)
+    token_tool = role['load']('github_token', f'{LIBEXEC}/platform-github-token')
+    source = role['load']('plan_source', f'{LIBEXEC}/platform-plan-source')
+    with open(CONFIG) as f:
+        repo = json.load(f)['repo']
+    token = token_tool.installation_token({'contents': 'read'})
+    ref = token_tool.github('GET', f'/repos/{repo}/git/ref/heads/main', token)['object']
+    sha = ref['sha']
+    if ref.get('type') != 'commit' or not re.fullmatch(r'[0-9a-f]{40}', sha):
+        raise ValueError('main did not resolve to a commit')
+    os.mkdir(dest, 0o700)
+    with source.tarball(repo, token, sha) as stream:
+        base = repo.replace('/', '-')
+        role['unpack'](stream, dest, (f'{base}-{sha}', f'{base}-{sha[:7]}'))
+    return sha
+
+
+def main(argv: list[str]) -> int:
+    if os.geteuid() != 0 or len(argv) != 1 or not os.path.isabs(argv[0]):
+        raise SystemExit('root only: platform-tofu-source <new absolute directory>')
+    try:
+        sha = fetch(argv[0])
+    except Exception:
+        # Provider/API messages can contain private fields. Report no payload.
+        print('platform-tofu-source: main fetch failed; no write credentials loaded', file=sys.stderr)
+        return 1
+    print(f'platform-tofu-source: using main commit {sha}', file=sys.stderr)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
