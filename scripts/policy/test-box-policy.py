@@ -257,6 +257,10 @@ resource "google_compute_firewall" "ssh" {
     def test_plain_secret_file(self):
         self.assertStops("BOX-SEC-1", files={"secrets/tofu-state/leak.sops.yaml": "passphrase: hunter2-hunter2\n"})
 
+    def test_sops_json_file_passes(self):
+        kit = '{"root_token": "ENC[AES256_GCM,data:x,type:str]",\n\t"sops": {"age": []}\n}\n'
+        self.assertEqual(self.rules(self.repo(files={"secrets/recovery/kit.sops.json": kit})), (set(), []))
+
     def test_age_private_key_in_repo(self):
         key = "AGE-SECRET-KEY-1" + "Q" * 58
         self.assertStops("BOX-SEC-1", files={"notes/key.txt": key + "\n"})

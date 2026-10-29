@@ -284,7 +284,7 @@ def check_secrets(root: Path, problems: list) -> None:
             if not path.is_file() or path.name == "README.md" or "age-recipients" in path.parts:
                 continue
             text = path.read_text(errors="replace")
-            if "ENC[AES256_GCM" not in text or not re.search(r"(?m)^sops:", text):
+            if "ENC[AES256_GCM" not in text or not re.search(r'(?m)^(sops:|\s*"sops": \{)', text):
                 problems.append(("BOX-SEC-1", str(path.relative_to(root)), "not encrypted by SOPS"))
     for path in sorted(root.rglob("*")):
         if ".git" in path.parts or ".terraform" in path.parts or not path.is_file():
