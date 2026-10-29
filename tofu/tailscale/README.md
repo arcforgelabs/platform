@@ -88,7 +88,7 @@ client to it. The plan token, in full:
 ```bash
 <master token> | scripts/cloudflare/mint-token mint platform-tailscale-plan \
   --perm 'Workers R2 Storage Bucket Item Read' --bucket arcforge-platform-tfstate-tailscale \
-  --allow-ip 172.105.161.15/32 --allow-ip 2400:8907::2000:ffff:fe6b:2d67/128 \
+  --allow-ip 194.195.127.214/32 \
   --fields s3 --env-file /etc/arcforge/secrets/platform/plan/tailscale.env
 ```
 

@@ -75,16 +75,14 @@ without encryption.
 Names only. Each file is `root:root 0600` on prod-forge-gateway in
 `/etc/arcforge/secrets/platform/`. `platform-tofu` reads them
 (`ansible/roles/gateway-runner`). Mint every token at the gateway egress,
-limited to both of the gateway's addresses, and write it straight into its
+limited to the gateway's public address, and write it straight into its
 file; no value passes through a workstation or a chat. The S3 keys are the
 token's id and the SHA-256 of its value (Cloudflare R2 tokens).
 
-Allow both addresses: `--allow-ip 172.105.161.15/32 --allow-ip
-2400:8907::2000:ffff:fe6b:2d67/128`. The gateway has a public IPv6 address,
-and it reaches `api.cloudflare.com` and R2 over IPv6 first (checked on
-2026-10-15 with `/cdn-cgi/trace`). A token limited to the IPv4 address alone
-fails every call from the gateway. If the gateway's addresses change, mint
-the tokens again.
+Allow the rebuilt gateway's public egress as code defines it
+(`tofu/oce-canary` `operator_ip_ranges`): `--allow-ip 194.195.127.214/32`.
+The destroyed Linode 95292482 address must not appear (platform#445). If the
+gateway's addresses change, mint the tokens again.
 
 | File | Holds | Token |
 |---|---|---|

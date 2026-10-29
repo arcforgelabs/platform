@@ -76,7 +76,7 @@ for stack in worker $(python3 -c 'import sys, yaml; print(" ".join(yaml.safe_loa
   echo 'passphrase: ENC[test]' >"/etc/arcforge/platform/tofu-state/$stack.sops.yaml"
 done
 echo PLAN_REFRESH=false >>/etc/arcforge/secrets/platform/plan/bootstrap.env  # as tofu/bootstrap/README.md says
-echo 'localhost 172.105.161.15/32' >/etc/arcforge/platform/ip-deny
+echo 'localhost 194.195.127.214/32' >/etc/arcforge/platform/ip-deny
 # sops prints a marked passphrase and notes that it ran; systemd-run records.
 printf '#!/bin/sh\ntouch /tmp/sops-ran\necho SECRET-PASSPHRASE-0123456789abcdef0123456789\n' >/tmp/fake-sops
 install -o root -g root -m 0755 /tmp/fake-sops /opt/platform-tools/bin/sops
