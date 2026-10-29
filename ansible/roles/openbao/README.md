@@ -31,8 +31,13 @@ The recipients are in [`.sops.yaml`](../../../.sops.yaml).
 The snapshot key writes to `arcforge-openbao-snapshots` only.
 The role writes its endpoint to `/etc/openbao/backup/r2.env` and its credentials to `/etc/openbao/backup/r2.curlrc`.
 The audit job uses a separate key, `openbao-audit-writer` ([platform#219](https://github.com/arcforgelabs/platform/issues/219)).
-It writes only under `arcforge-platform-deploy-log/openbao-audit/`, from the public addresses of `prod-forge-openbao` only.
-The role writes its endpoint to `/etc/openbao/backup/r2-audit.env` and its credentials to `/etc/openbao/backup/r2-audit.curlrc`.
+Cloudflare R2 tokens are scoped per bucket, not per prefix (`tofu/bootstrap/README.md`).
+The minted key can read and write any object in `arcforge-platform-deploy-log`, from the public addresses of `prod-forge-openbao` only.
+The ship script only uploads under `openbao-audit/<host>/`.
+Ark should sign off on that bucket-wide boundary ([platform#457](https://github.com/arcforgelabs/platform/pull/457), [platform#418](https://github.com/arcforgelabs/platform/issues/418)).
+
+When `secrets/openbao/audit-writer.sops.yaml` is on main, the role writes `/etc/openbao/backup/r2-audit.env` and `r2-audit.curlrc` and the shipper uses them.
+Until then, the role skips those tasks and the shipper keeps using the snapshot `r2.env` and `r2.curlrc`, so a merge of this code does not break `platform-openbao playbook`.
 Only root can read these files.
 
 After Samuel types go on the gateway, mint the audit key there.
@@ -40,7 +45,7 @@ Place it in `/etc/arcforge/secrets/openbao/audit-writer.env`.
 Use `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`, as in `r2-writer.env`.
 Then run `scripts/openbao/gateway-bootstrap.sh` through `platform-openbao bootstrap` and open a pull request with the encrypted file.
 The bootstrap creates `audit-writer.sops.yaml` only when the env file exists.
-Merge that pull request before the role run. Do not add an empty secret file.
+Do not add an empty secret file.
 
 ## Identities in OpenBao
 

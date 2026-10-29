@@ -8,7 +8,7 @@ set -euo pipefail
 umask 077
 dir="{{ openbao_audit_dir }}"
 # shellcheck disable=SC1091
-. /etc/openbao/backup/r2-audit.env
+. {{ openbao_audit_ship_env }}
 
 if [ -s "$dir/audit.log" ]; then
   ts="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -25,7 +25,7 @@ done
 for f in "$dir"/audit-*.log.gz; do
   name="$(basename "$f")"
   key="{{ openbao_audit_prefix }}/${name:6:4}/$name"
-  curl -K /etc/openbao/backup/r2-audit.curlrc -o /dev/null \
+  curl -K {{ openbao_audit_ship_curlrc }} -o /dev/null \
     -T "$f" "$R2_ENDPOINT/{{ openbao_audit_bucket }}/$key"
   rm -f "$f"
   echo "uploaded {{ openbao_audit_bucket }}/$key"

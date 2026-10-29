@@ -240,6 +240,24 @@
       -keyout /etc/openbao/client/snapshot.key -out /etc/openbao/client/snapshot.crt
     creates: /etc/openbao/client/snapshot.crt
 
+- name: Check whether the audit writer SOPS file is on main yet (platform#219)
+  ansible.builtin.stat:
+    path: "{{ openbao_audit_r2_sops_file }}"
+  delegate_to: localhost
+  run_once: true
+  register: openbao_audit_r2_sops_stat
+
+- name: Choose audit upload credentials until the audit key is in git
+  ansible.builtin.set_fact:
+    openbao_audit_ship_env: >-
+      {{ '/etc/openbao/backup/r2-audit.env'
+         if openbao_audit_r2_sops_stat.stat.exists
+         else '/etc/openbao/backup/r2.env' }}
+    openbao_audit_ship_curlrc: >-
+      {{ '/etc/openbao/backup/r2-audit.curlrc'
+         if openbao_audit_r2_sops_stat.stat.exists
+         else '/etc/openbao/backup/r2.curlrc' }}
+
 - name: Write the snapshot R2 endpoint
   ansible.builtin.copy:
     dest: /etc/openbao/backup/r2.env
@@ -270,6 +288,7 @@
     group: root
     mode: "0600"
   no_log: true
+  when: openbao_audit_r2_sops_stat.stat.exists
 
 - name: Write the audit R2 credentials
   ansible.builtin.template:
@@ -280,6 +299,7 @@
     mode: "0600"
   no_log: true
   diff: false
+  when: openbao_audit_r2_sops_stat.stat.exists
 
 - name: Write the OpenBao configuration
   ansible.builtin.template:
