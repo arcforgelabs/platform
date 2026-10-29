@@ -79,10 +79,14 @@ limited to the gateway's public address, and write it straight into its
 file; no value passes through a workstation or a chat. The S3 keys are the
 token's id and the SHA-256 of its value (Cloudflare R2 tokens).
 
-Allow the rebuilt gateway's public egress as code defines it
+Allow the rebuilt gateway's public IPv4 as code defines it
 (`tofu/oce-canary` `operator_ip_ranges`): `--allow-ip 194.195.127.214/32`.
-The destroyed Linode 95292482 address must not appear (platform#445). If the
-gateway's addresses change, mint the tokens again.
+The destroyed Linode 95292482 address must not appear (platform#445). This
+repo does not pin a public IPv6 for the rebuilt host. Linode still assigns
+one by default, and outbound is open (`tofu/prod-forge-gateway`), so if the
+gateway reaches Cloudflare over IPv6, also pass `--allow-ip <host
+IPv6>/128` from an address read on that host (or force and verify IPv4
+egress first). If the gateway's addresses change, mint the tokens again.
 
 | File | Holds | Token |
 |---|---|---|
