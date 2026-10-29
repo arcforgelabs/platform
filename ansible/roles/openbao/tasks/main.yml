@@ -240,7 +240,7 @@
       -keyout /etc/openbao/client/snapshot.key -out /etc/openbao/client/snapshot.crt
     creates: /etc/openbao/client/snapshot.crt
 
-- name: Write the R2 endpoint
+- name: Write the snapshot R2 endpoint
   ansible.builtin.copy:
     dest: /etc/openbao/backup/r2.env
     content: |
@@ -251,10 +251,30 @@
   no_log: true
 
 # A curl config file, so the R2 key is never in argv.
-- name: Write the R2 writer credentials
+- name: Write the snapshot R2 credentials
   ansible.builtin.template:
     src: r2.curlrc.j2
     dest: /etc/openbao/backup/r2.curlrc
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  diff: false
+
+- name: Write the audit R2 endpoint
+  ansible.builtin.copy:
+    dest: /etc/openbao/backup/r2-audit.env
+    content: |
+      R2_ENDPOINT=https://{{ lookup('ansible.builtin.pipe', 'sops --decrypt --extract ' ~ ('["r2_account_id"]' | quote) ~ ' ' ~ (openbao_audit_r2_sops_file | quote)) }}.r2.cloudflarestorage.com
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Write the audit R2 credentials
+  ansible.builtin.template:
+    src: r2-audit.curlrc.j2
+    dest: /etc/openbao/backup/r2-audit.curlrc
     owner: root
     group: root
     mode: "0600"
