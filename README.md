@@ -20,6 +20,7 @@ Bootstrap. The first real stacks are live: `tofu/tailscale` and `tofu/xforge-b2`
 
 ## Where things are
 
+- **Next estate import gaps:** [Cloudflare cutover draft and inventory stub](docs/plans/cloudflare-estate-cutover.md) (arcforgelabs/platform#199, arcforgelabs/platform#20). Code review only; the live inventory is not read yet.
 - **Work and deploys:** issues in this repo, grouped by milestone. How: [docs/tracking.md](docs/tracking.md).
 - **Status board:** [Platform Build](https://claude.ai/artifact/Ga4Uv5TaerEHsNmi2JsCLE), a private page for Samuel, generated from these issues by `scripts/status-board.py`.
 - **Design:** [GitOps Plan](https://claude.ai/artifact/TbXFgVhPSxYBDCHC6LiuRS) and [Keys and Trust](https://claude.ai/artifact/DLT5rsvJokyxqxnMkGzpmS), whose views include the security end design. Start from the [Arc Forge Hub](https://claude.ai/artifact/AnhU499oL8fWsr97wmii9y), which lists every page. They are private pages for Samuel; the decisions in them land here as issues. The vendor landscape and the system map live in [docs/architecture/maps](docs/architecture/maps/README.md).

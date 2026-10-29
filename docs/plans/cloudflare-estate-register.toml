@@ -1,0 +1,24 @@
+# Inventory stub only. No runner or OpenTofu stack reads this file.
+# An empty list means NOT CHECKED, not an empty estate or a passed gate.
+source_commit = "4282925"
+source_checked_on = "2026-10-29"
+inventory_status = "not_read"
+tracking_issue = "https://github.com/arcforgelabs/platform/issues/20"
+inventory_evidence = "NOT_ENOUGH_INFO"
+accounts = []
+zones = []
+resources = []
+
+# After an approved read, replace resources = [] with [[resources]] rows.
+# Keep only metadata. Never store record contents, member lists or secrets.
+# Each row needs these fields; use NOT_ENOUGH_INFO for an unknown value:
+# resource_type: the pinned provider's resource type
+# resource_id: the live identifier, not a token
+# scope_id: the account or zone identifier
+# purpose: the current recorded use, without customer or personal details
+# decision: unresolved, import, already_managed or retire
+# stack: the one state owner, or NOT_ENOUGH_INFO
+# address: the full resource address, or NOT_ENOUGH_INFO
+# code_file: the repository path, or NOT_ENOUGH_INFO
+# evidence: the GitHub issue or comment URL for the read and owner decision
+# An already_managed row also needs evidence of existing state ownership.
