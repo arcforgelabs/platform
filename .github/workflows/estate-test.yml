@@ -21,6 +21,7 @@ on:
       - scripts/vultr/**
       - scripts/linode/**
       - scripts/gateway/**
+      - scripts/cloudflare/**
       - scripts/yubikey-roundtrip
       - scripts/test-yubikey-roundtrip
       - scripts/wazuh/**
@@ -96,6 +97,9 @@ jobs:
           tofu -chdir=tofu/retire init -backend=false -input=false -lockfile=readonly
           tofu -chdir=tofu/retire validate
           tofu fmt -check -recursive tofu/retire
+
+      - name: Test the Cloudflare token policy and file guards
+        run: python3 -I -B scripts/cloudflare/test-mint-token
 
       - name: Test the Linode token mint script
         run: python3 scripts/linode/test-mint-token
