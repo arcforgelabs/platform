@@ -1,5 +1,6 @@
 # {{ ansible_managed }}
-# R2 credentials for writes under openbao-audit/ in the deploy-log bucket only.
+# R2 credentials cover the whole deploy-log bucket, restricted by source IP.
+# The openbao-audit/ prefix is an upload path, not an access limit.
 # curl -K reads this file, so the key never appears in command arguments.
 user = "{{ lookup('ansible.builtin.pipe', 'sops --decrypt --extract ' ~ ('["r2_access_key_id"]' | quote) ~ ' ' ~ (openbao_audit_r2_sops_file | quote)) }}:{{ lookup('ansible.builtin.pipe', 'sops --decrypt --extract ' ~ ('["r2_secret_access_key"]' | quote) ~ ' ' ~ (openbao_audit_r2_sops_file | quote)) }}"
 aws-sigv4 = "aws:amz:auto:s3"

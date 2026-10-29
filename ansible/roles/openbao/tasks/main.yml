@@ -261,6 +261,15 @@
   no_log: true
   diff: false
 
+- name: Check for the audit R2 secret on the controller
+  ansible.builtin.stat:
+    path: "{{ openbao_audit_r2_sops_file }}"
+    get_checksum: false
+    get_mime: false
+  delegate_to: localhost
+  become: false
+  register: openbao_audit_r2_secret
+
 - name: Write the audit R2 endpoint
   ansible.builtin.copy:
     dest: /etc/openbao/backup/r2-audit.env
@@ -269,6 +278,7 @@
     owner: root
     group: root
     mode: "0600"
+  when: openbao_audit_r2_secret.stat.exists
   no_log: true
 
 - name: Write the audit R2 credentials
@@ -278,6 +288,7 @@
     owner: root
     group: root
     mode: "0600"
+  when: openbao_audit_r2_secret.stat.exists
   no_log: true
   diff: false
 

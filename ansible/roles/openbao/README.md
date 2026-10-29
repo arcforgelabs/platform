@@ -30,17 +30,25 @@ The recipients are in [`.sops.yaml`](../../../.sops.yaml).
 
 The snapshot key writes to `arcforge-openbao-snapshots` only.
 The role writes its endpoint to `/etc/openbao/backup/r2.env` and its credentials to `/etc/openbao/backup/r2.curlrc`.
-The audit job uses a separate key, `openbao-audit-writer` ([platform#219](https://github.com/arcforgelabs/platform/issues/219)).
-It writes only under `arcforge-platform-deploy-log/openbao-audit/`, from the public addresses of `prod-forge-openbao` only.
+The planned audit key is `openbao-audit-writer` ([platform#219](https://github.com/arcforgelabs/platform/issues/219)).
+It grants bucket-wide object access to `arcforge-platform-deploy-log`, restricted to the public Internet Protocol (IP) addresses of `prod-forge-openbao`.
+The shipper writes under `openbao-audit/`. This prefix is an upload path, not an access limit.
+[Cloudflare scopes R2 tokens to buckets](https://developers.cloudflare.com/r2/api/tokens/#access-policy).
+`scripts/cloudflare/mint-token` sets bucket resources and source address conditions. It cannot set a prefix condition.
+The key can reach deploy records outside `openbao-audit/`; bucket locks provide separate protection against replacement and deletion.
+Ark must sign off on this scope in [platform#219](https://github.com/arcforgelabs/platform/issues/219) before minting.
 The role writes its endpoint to `/etc/openbao/backup/r2-audit.env` and its credentials to `/etc/openbao/backup/r2-audit.curlrc`.
 Only root can read these files.
 
-After Samuel types go on the gateway, mint the audit key there.
+After Ark signs off and Samuel types go on the gateway, mint the audit key there.
 Place it in `/etc/arcforge/secrets/openbao/audit-writer.env`.
 Use `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`, as in `r2-writer.env`.
 Then run `scripts/openbao/gateway-bootstrap.sh` through `platform-openbao bootstrap` and open a pull request with the encrypted file.
 The bootstrap creates `audit-writer.sops.yaml` only when the env file exists.
-Merge that pull request before the role run. Do not add an empty secret file.
+Until the encrypted file exists, the role skips both audit credential tasks and keeps the shipper on `r2.env` and `r2.curlrc`.
+This keeps the old credential path; it does not grant the snapshot key access to the audit bucket.
+After that pull request merges, the next role run switches the shipper to the audit files.
+Do not add an empty secret file.
 
 ## Identities in OpenBao
 
