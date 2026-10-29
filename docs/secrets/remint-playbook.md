@@ -136,7 +136,7 @@ The [policy files](../../scripts/openbao/policies/) define three separate job sh
 
 | Policy | Allowed access | Not granted |
 |---|---|---|
-| `customers-apply` | Create/update customer provider values; update their metadata | Read, list, delete, patch, other paths |
+| `customers-apply` | Create/update customer provider values | Read, list, metadata, retention, delete, destroy, patch, other paths |
 | `openclaw-gateway` | Read customer provider values from the central deploy job | Write, list, other paths |
 | `runner-plan-read` | Read the listed runner plan keys | Write, list, apply keys, vendor parents, customer provider values |
 
@@ -147,8 +147,14 @@ It cannot read `kv-admin/`. Keep its existing deny rules intact.
 The new `openclaw-gateway` policy supports the separate job role requested in arcforgelabs/platform#221.
 It is not a role for a customer host.
 
-The writer needs no metadata read or list permission to write version-2 values.
-Its metadata update permission lets the delivery job set `custom_metadata.register_id`.
+The writer needs no metadata permission to write version-2 values.
+Metadata update also permits retention changes, including `max_versions` and `delete_version_after`.
+These settings can destroy old versions. Never grant metadata update to `customers-apply`.
+Before customer apply, a separate trusted preparation job sets `custom_metadata.register_id`.
+That job uses the existing gateway certificate identity and its `platform-gateway` policy.
+Keep its credentials and token outside the apply job. Do not attach that policy to the apply identity.
+The path list names this job as `metadata_writer`. It has no new policy grant.
+The local test proves this separate metadata write, denied retention changes, normal value writes, and retained old versions.
 See the [OpenBao version-2 policy rules](https://openbao.org/docs/secrets/kv/kv-v2/#acl-rules).
 
 `scripts/openbao/init.sh` already loads `policies/*.hcl`. It needs no loop change.
@@ -164,7 +170,7 @@ Runner jobs also need their OpenBao read and environment delivery before the pla
 For each concrete path:
 
 1. Check the register id, fields, provider scopes, expiry, and approved writer and reader.
-2. Set the metadata reference through the approved delivery job.
+2. Set the metadata reference through the approved trusted job. For customers, use the separate preparation identity above.
 3. Mint the replacement straight into OpenBao. Do not copy an old Bitwarden value.
 4. Point the consumer at OpenBao through its approved identity.
 5. Run the real consumer. Record the successful OpenBao read and the useful job result without values.

@@ -133,13 +133,31 @@ BAO_TOKEN="$test_root_token" bao write secret/data/runner/apply/customers/linode
 BAO_TOKEN="$test_root_token" bao write secret/data/customers/example-b/provider - \
   <<<'{"data":{"tunnel_token":"synthetic-other"}}' >/dev/null
 
+BAO_TOKEN="$gateway_token"
+check allowed "trusted gateway sets the register reference before apply" \
+  bao kv metadata put -mount=secret -custom-metadata=register_id=customer-example-a-provider customers/example-a/provider
+
 BAO_TOKEN="${job_tokens[customers-apply]}"
 check allowed "customers apply creates provider values" bao write secret/data/customers/example-a/provider - \
   <<<'{"data":{"tunnel_token":"synthetic-first","r2_access_key_id":"synthetic-id","r2_secret_access_key":"synthetic-key"}}'
 check allowed "customers apply replaces provider values" bao write secret/data/customers/example-a/provider - \
   <<<'{"data":{"tunnel_token":"synthetic-rotated","r2_access_key_id":"synthetic-id","r2_secret_access_key":"synthetic-key"}}'
-check allowed "customers apply sets the register reference" \
+check denied "customers apply changes the register reference" \
   bao kv metadata put -mount=secret -custom-metadata=register_id=customer-example-a-provider customers/example-a/provider
+# Metadata update also controls retention. Reject it before another value write
+# and prove that the earlier versions survive (platform#460, discussion_r4412953446).
+check denied "customers apply reduces retained versions" \
+  bao kv metadata put -mount=secret -max-versions=1 customers/example-a/provider
+check denied "customers apply schedules version deletion" \
+  bao kv metadata put -mount=secret -delete-version-after=24h customers/example-a/provider
+check denied "customers apply deletes all provider metadata and versions" \
+  bao kv metadata delete -mount=secret customers/example-a/provider
+check denied "customers apply deletes an old provider version" \
+  bao kv delete -mount=secret -versions=1 customers/example-a/provider
+check denied "customers apply destroys an old provider version" \
+  bao kv destroy -mount=secret -versions=1 customers/example-a/provider
+check allowed "customers apply writes after rejected retention changes" bao write secret/data/customers/example-a/provider - \
+  <<<'{"data":{"tunnel_token":"synthetic-rotated","r2_access_key_id":"synthetic-id","r2_secret_access_key":"synthetic-key"}}'
 check denied "customers apply reads its own provider values" bao read secret/data/customers/example-a/provider
 check denied "customers apply reads another customer's values" bao read secret/data/customers/example-b/provider
 check denied "customers apply reads metadata" bao read secret/metadata/customers/example-a/provider
@@ -173,6 +191,19 @@ check denied "runner reads a vendor parent" bao read kv-admin/data/linode/parent
 check denied "runner lists plan keys" bao list secret/metadata/runner/plan
 
 BAO_TOKEN="$gateway_token"
+provider_history_matches() {
+  bao read -format=json secret/metadata/customers/example-a/provider | jq -e '
+    .data | .max_versions == 0 and .delete_version_after == "0s" and
+    .custom_metadata.register_id == "customer-example-a-provider" and
+    .current_version == 3 and (.versions | keys == ["1", "2", "3"]) and
+    all(.versions[]; .destroyed == false and .deletion_time == "")' >/dev/null
+}
+check allowed "trusted gateway confirms retention and all three versions remain" provider_history_matches
+provider_first_version_matches() {
+  bao kv get -mount=secret -version=1 -format=json customers/example-a/provider | jq -e \
+    '.data.data == {tunnel_token: "synthetic-first", r2_access_key_id: "synthetic-id", r2_secret_access_key: "synthetic-key"}' >/dev/null
+}
+check allowed "trusted gateway reads the first version after the next write" provider_first_version_matches
 check allowed "existing gateway reads customer provider values" provider_values_match
 check denied "existing gateway reads a vendor parent" bao read kv-admin/data/linode/parent
 unset test_root_token job_tokens gateway_token
