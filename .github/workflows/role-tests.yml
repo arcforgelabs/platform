@@ -28,6 +28,9 @@ jobs:
       - name: platform-openbao takes one known step and one commit on main
         run: python3 -I ansible/roles/gateway-runner/tests/test-platform-openbao.py
 
+      - name: OpenBao audit upload uses its own R2 credentials
+        run: python3 -I ansible/roles/openbao/tests/test-r2-audit.py
+
       - name: platform-wazuh takes only its fixed steps
         run: python3 -I ansible/roles/gateway-runner/tests/test-platform-wazuh.py
 
