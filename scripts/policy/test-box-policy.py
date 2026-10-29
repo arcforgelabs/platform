@@ -257,6 +257,13 @@ resource "google_compute_firewall" "ssh" {
     def test_plain_secret_file(self):
         self.assertStops("BOX-SEC-1", files={"secrets/tofu-state/leak.sops.yaml": "passphrase: hunter2-hunter2\n"})
 
+    def test_sops_json_passes_and_plain_json_stops(self):
+        # SOPS JSON (the OpenBao recovery kit, #434) has "sops": {...}, not a
+        # YAML "sops:" line; it is just as encrypted.
+        kit = '{\n\t"root_token": "ENC[AES256_GCM,data:xyz,iv:a,tag:b,type:str]",\n\t"sops": {\n\t\t"age": []\n\t}\n}\n'
+        self.assertEqual(self.rules(self.repo(files={"secrets/recovery/kit.sops.json": kit})), (set(), []))
+        self.assertStops("BOX-SEC-1", files={"secrets/recovery/leak.sops.json": '{"root_token": "s.plain", "sops": {}}\n'})
+
     def test_age_private_key_in_repo(self):
         key = "AGE-SECRET-KEY-1" + "Q" * 58
         self.assertStops("BOX-SEC-1", files={"notes/key.txt": key + "\n"})
