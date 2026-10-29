@@ -12,7 +12,7 @@
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
-need_tools bao openssl jq tar
+need_tools bao openssl jq tar python3
 
 work="$(mktemp -d)"
 pid=""
@@ -62,10 +62,20 @@ for _ in $(seq 20); do bao status >/dev/null 2>&1 && break; [ $? = 2 ] && break;
 
 BAO_TOKEN="$(bao operator init -recovery-shares=1 -recovery-threshold=1 -format=json | jq -r .root_token)"
 export BAO_TOKEN
+root_token="$BAO_TOKEN"
 wait_unsealed || die "test server did not unseal"
-for p in "$REPO"/scripts/openbao/policies/*.hcl; do
-  bao policy write "$(basename "$p" .hcl)" "$p" >/dev/null
-done
+# Synthetic ES256 pins; no connection to staff Keycloak.
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$work/staff.key" 2>/dev/null
+openssl pkey -in "$work/staff.key" -pubout -out "$work/staff.pub" 2>/dev/null
+export OPENBAO_STAFF_JWT_FILE="$work/staff-jwt.json"
+jq -n --arg key "$(openssl pkey -pubin -in "$work/staff.pub" -outform DER | base64 -w0)" '{
+  bound_issuer: "https://staff.example/realms/staff", bound_audiences: ["openbao"],
+  client_id: "openbao-cli", public_keys: {test: {public_key: $key}}
+}' >"$OPENBAO_STAFF_JWT_FILE"
+"$REPO/scripts/openbao/configure-staff.sh"
+# A repeat must keep group ids and aliases valid, as a key rotation does.
+"$REPO/scripts/openbao/configure-staff.sh"
+bao kv put -mount=kv-admin cloudflare/master value=synthetic >/dev/null
 bao auth enable -path=cert cert >/dev/null
 bao secrets enable -path=secret -version=2 kv >/dev/null
 bao write auth/cert/certs/prod-forge-gateway certificate=@"$work/gateway.crt" \
@@ -111,6 +121,10 @@ check denied "change its own policy" bao policy write platform-gateway - <<<'pat
 check denied "change the default policy" bao policy write default - <<<'path "*" { capabilities = ["sudo"] }'
 check denied "restore a snapshot" bao operator raft snapshot restore "$work/test.snap"
 check denied "read raw storage" bao read sys/raw/core/keyring
+check denied "read kv-admin/cloudflare/master" bao read kv-admin/data/cloudflare/master
+check denied "read kv-admin metadata" bao read kv-admin/metadata/cloudflare/master
+check denied "write kv-admin/cloudflare/master" bao write kv-admin/data/cloudflare/master - <<<'{"data":{"value":"synthetic"}}'
+check denied "approve a control group" bao write sys/control-group/authorize accessor=synthetic
 
 if (check_snapshot "$work/test.snap"); then
   pass=$((pass + 1)); say "ok    snapshot header: gzip tar with meta.json, state.bin, SHA256SUMS"
@@ -126,3 +140,4 @@ fi
 
 say "$pass passed, $fail failed ($(bao version | head -n 1))"
 [ "$fail" = 0 ]
+BAO_TOKEN="$root_token" python3 "$REPO/scripts/openbao/test-staff.py" "$work"

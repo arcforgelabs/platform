@@ -1,0 +1,6 @@
+{
+  "bound_issuer": "https://prod-staff-keycloak.tail652898.ts.net:8443/realms/staff",
+  "bound_audiences": ["openbao"],
+  "client_id": "openbao-cli",
+  "public_keys": {}
+}

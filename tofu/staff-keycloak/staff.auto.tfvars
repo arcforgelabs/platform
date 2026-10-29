@@ -17,3 +17,8 @@ master_admins = {
     last_name  = "Rodda"
   }
 }
+
+openbao_groups = {
+  staff-write   = ["samuel"]
+  staff-approve = ["samuel"]
+}

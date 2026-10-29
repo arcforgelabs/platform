@@ -95,17 +95,25 @@ Sign in with the spare. `kc_admin.py keys <username>`, then
 
 ## OpenBao sign-in
 
-`openbao.tf` (platform#193, build #220). OpenBao never calls this box: its JWT
-mount `auth/jwt-staff` pins `bound_issuer`, `bound_audiences` and the ES256
-public keys from the `openbao_jwt` output. No OIDC role, no discovery.
+`openbao.tf` and `openbao-groups.tf` implement the realm side of
+arcforgelabs/platform#220 and arcforgelabs/platform#193.
+OpenBao pins the issuer, audience and ES256 public keys from `openbao_jwt`.
+It has no OpenID Connect role or discovery URL.
 
 - Client `openbao-cli`: public, device sign-in only, 5-minute access token,
   flow `openbao-browser` (a copy of `linode-browser`: YubiKey, every time).
-- Its tokens carry `sub`, `aud = openbao` and `groups` only. The groups and their
-  OpenBao policies come with #220.
+- Its tokens carry `sub`, `aud = openbao` and short `groups` names.
+  `openbao_groups` sets the complete membership of `staff-write` and `staff-approve`.
+  These names match the OpenBao policies. Neither group can read parent keys.
 - Key `openbao-2026` (ES256) signs only these tokens, so it rotates apart from
   the Linode key. To rotate: add a new ES256 key with `active = false` and a
   higher priority, apply, pin both public keys in OpenBao (reviewed pull
   request), set the new key active, prove a sign-in, then remove the old key
-  here and in OpenBao.
+  here and in OpenBao. Do not activate the key until OpenBao holds both pins.
 - None of this changes `keycloak_saml_client.linode` or `linode-browser`.
+
+The public pins start empty in `scripts/openbao/staff-jwt.json`.
+After the realm apply, export only `openbao_jwt` and add it through a reviewed pull request.
+Do not export the whole state. Follow the
+[activation and key rotation steps](../../scripts/openbao/README.md).
+Each apply and live configuration needs Samuel's typed go and a Deploy record.

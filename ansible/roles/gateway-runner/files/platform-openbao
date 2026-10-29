@@ -8,6 +8,7 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day", platform#219):
     bootstrap   scripts/openbao/gateway-bootstrap.sh
     playbook    ansible-playbook playbooks/openbao.yml
     init        scripts/openbao/init.sh
+    staff       scripts/openbao/configure-staff.sh (reviewed public pins required)
     gate        scripts/openbao/gate-audit.sh
     drill       scripts/openbao/restore-drill.sh
     publish     no script: makes the SOPS files that an earlier step left in
@@ -44,6 +45,7 @@ STEPS = {
     "bootstrap": ("", ["scripts/openbao/gateway-bootstrap.sh"]),
     "playbook": ("ansible", ["ansible-playbook", "playbooks/openbao.yml"]),
     "init": ("", ["scripts/openbao/init.sh"]),
+    "staff": ("", ["scripts/openbao/configure-staff.sh"]),
     "gate": ("", ["scripts/openbao/gate-audit.sh"]),
     "drill": ("", ["scripts/openbao/restore-drill.sh"]),
 }

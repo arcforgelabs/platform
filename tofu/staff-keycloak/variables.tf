@@ -33,6 +33,20 @@ variable "master_admins" {
   description = "Master realm admins, by username. Admin is root of the platform. Each one signs in with a YubiKey passkey only."
 }
 
+variable "openbao_groups" {
+  type        = map(set(string))
+  description = "Staff usernames per OpenBao group. Writers replace keys; approvers authorize each batch. Neither group can read parent keys."
+  default = {
+    staff-write   = []
+    staff-approve = []
+  }
+
+  validation {
+    condition     = toset(keys(var.openbao_groups)) == toset(["staff-write", "staff-approve"])
+    error_message = "Use only staff-write and staff-approve."
+  }
+}
+
 variable "smtp" {
   type = object({
     host     = string

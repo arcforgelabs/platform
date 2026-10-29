@@ -96,6 +96,18 @@ the gateway may and may not do.
 
 ## Gate
 
+Staff sign-in and control groups (arcforgelabs/platform#220,
+arcforgelabs/platform#215 step 4.2) use the
+[staff activation procedure](../../scripts/openbao/README.md).
+Before initialization, replace the empty public pins with the reviewed `openbao_jwt` output.
+`init.sh` stops before initialization if no ES256 key is pinned.
+For an existing instance, use the fixed `platform-openbao staff <commit>` step during an approved recovery session.
+Never repeat initialization. Pin each new ES256 key before you activate it in staff Keycloak.
+The `staff-approve` group approves each batch. The gateway certificate cannot access `kv-admin/*`.
+The staff sign-in, approval, audit and Keycloak outage gates still need Samuel's typed go and YubiKey taps.
+The local replay gate currently fails on OpenBao 2.7.1. Resolve the
+[draft blocker](../../scripts/openbao/README.md) before any live activation.
+
 1. **The audit log records a test read.** `scripts/openbao/gate-audit.sh`
    writes and reads `secret/gate/audit-<UTC>`, finds the read in
    `/var/log/openbao/audit.log` and ships the log to the locked bucket.

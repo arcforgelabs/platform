@@ -40,10 +40,11 @@ pwd > ran-in
 
 class PlatformOpenbaoTests(unittest.TestCase):
     def test_step_table_is_fixed(self):
-        self.assertEqual(sorted(po.STEPS), ["bootstrap", "drill", "gate", "init", "playbook"])
+        self.assertEqual(sorted(po.STEPS), ["bootstrap", "drill", "gate", "init", "playbook", "staff"])
         self.assertNotIn("publish", po.STEPS)
         self.assertEqual(po.STEPS["playbook"], ("ansible", ["ansible-playbook", "playbooks/openbao.yml"]))
         self.assertEqual(po.STEPS["init"], ("", ["scripts/openbao/init.sh"]))
+        self.assertEqual(po.STEPS["staff"], ("", ["scripts/openbao/configure-staff.sh"]))
 
     def test_argv_takes_one_known_step_and_one_commit(self):
         with mock.patch.object(po.os, "geteuid", return_value=0):

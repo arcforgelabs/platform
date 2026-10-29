@@ -38,6 +38,8 @@
 
 need_root
 need_tools bao sops jq tailscale age-plugin-yubikey openssl ssh
+# Fail before init if the reviewed public pins are not ready.
+"$REPO/scripts/openbao/configure-staff.sh" --check
 KIT_RECIPIENTS="$(kit_recipients)"
 KIT_COUNT="$(printf '%s\n' "$KIT_RECIPIENTS" | tr ',' '\n' | grep -c .)"
 [ -f "$GATEWAY_CERT" ] || die "no gateway client certificate; run gateway-bootstrap.sh"
@@ -103,9 +105,7 @@ say "initialised; recovery kit written to $kit ($stanzas recipients)"
 wait_unsealed || die "still sealed after init"
 
 # 3. Policies, auth and the secrets engine.
-for p in "$REPO"/scripts/openbao/policies/*.hcl; do
-  bao policy write "$(basename "$p" .hcl)" "$p" >/dev/null
-done
+"$REPO/scripts/openbao/configure-staff.sh"
 bao auth enable -path=cert cert >/dev/null
 bao secrets enable -path=secret -version=2 kv >/dev/null
 # The canary: a random value that nothing uses. Wazuh pages on any request
