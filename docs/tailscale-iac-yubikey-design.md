@@ -1,4 +1,31 @@
-# Tailscale policy under OpenTofu with YubiKey guard
+# Tailscale policy: historical YubiKey proposal
+
+**Status: superseded proposal.** Use the
+[current Tailscale runbook](../tofu/tailscale/README.md) for the operating procedure.
+Policy writes run from `prod-forge-gateway` through the gateway runner.
+Do not use the workstation mint or apply paths below.
+
+On 27 October 2026, Samuel approved closure of
+[arcforgelabs/platform#135](https://github.com/arcforgelabs/platform/pull/135#issuecomment-6433326467)
+and [arcforgelabs/platform#136](https://github.com/arcforgelabs/platform/pull/136#issuecomment-6433326920).
+Those write scripts and their runbook are not held work awaiting a merge.
+The replacement direction is
+[arcforgelabs/platform#244](https://github.com/arcforgelabs/platform/issues/244),
+within step 4.3 of the
+[master order, arcforgelabs/platform#215](https://github.com/arcforgelabs/platform/issues/215).
+The [vendor parent document](../secrets/vendor-parents/README.md) records the Linode path.
+A Tailscale parent can follow that pattern; this note does not implement it.
+
+The read-only export tools from
+[arcforgelabs/platform#137](https://github.com/arcforgelabs/platform/pull/137)
+merged as `4de40503ab835aae34d75a4045092f85272fb959`.
+Their [tooling guide](../scripts/tailscale/README.md) records the setup requirements.
+
+## Original proposal (25 October 2026)
+
+Everything below records the original proposal and review.
+Its hold states, stacking order and workstation path are historical.
+They do not override the current runbook linked above.
 
 **Status:** accepted by Ark (25 Oct 2026) with required changes **R1–R4** below. Docs only in this pull request.  
 Gateway apply remains the **default**, provided **R1** is in.  

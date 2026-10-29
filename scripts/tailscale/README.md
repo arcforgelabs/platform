@@ -1,9 +1,18 @@
 # Tailscale policy tooling (read-only export)
 
-Design: [`docs/tailscale-iac-yubikey-design.md`](../../docs/tailscale-iac-yubikey-design.md).
+Operating procedure: [Tailscale stack](../../tofu/tailscale/README.md).
+Historical proposal: [YubiKey design](../../docs/tailscale-iac-yubikey-design.md).
 
-**#137 is the home** for read-only `scripts/tailscale/` export/diff. Write-path
-scripts (including `drift-check`) stay on held **#135** until R1 exists.
+The read-only export and compare tools merged in
+[arcforgelabs/platform#137](https://github.com/arcforgelabs/platform/pull/137).
+The workstation write path in
+[arcforgelabs/platform#135](https://github.com/arcforgelabs/platform/pull/135#issuecomment-6433326467)
+and its runbook in
+[arcforgelabs/platform#136](https://github.com/arcforgelabs/platform/pull/136#issuecomment-6433326920)
+closed as superseded on 27 October 2026. They are not pending dependencies.
+The gateway runner owns policy writes. The parent-key work follows
+[arcforgelabs/platform#244](https://github.com/arcforgelabs/platform/issues/244)
+and [arcforgelabs/platform#215](https://github.com/arcforgelabs/platform/issues/215), step 4.3.
 
 | Script | Role |
 |---|---|
@@ -57,10 +66,10 @@ fake API only).
 (protocol-aware — `udp:N` is not reported as `tcp:N`). Pure IP / host-alias
 acl dsts → canonical JSON diff only. Non-object grants → exit 3.
 
-**Plan check on this PR:** base is #134’s branch, not `main`. Per platform#56,
-a red or empty plan against main-only stacks is expected; not a merge signal.
-
-Reviews of this PR are **Rig** reviews (not Samuel), unless Samuel writes them.
+**Plan checks:** the old stack on arcforgelabs/platform#134 is historical.
+Current checks use [the workflow on main](../../.github/workflows/plan.yml).
+A pull request that changes this workflow cannot get a gateway plan for that change
+until the workflow reaches main (arcforgelabs/platform#56).
 
 ## Tailworm check (arcforgelabs/security#11, P1)
 
