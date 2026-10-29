@@ -181,7 +181,9 @@ write_files:
       # host and placed on its host by the security-agent Ansible role.
       api=/var/ossec/api/configuration/api.yaml
       sed -i '/^host:/d' "$api"
-      printf 'host: 127.0.0.1\n' >>"$api"
+      # A list: Wazuh 4.14 refuses a plain string, and then wazuh-apid and
+      # the manager do not start (Deploy #399).
+      printf "host: ['127.0.0.1']\n" >>"$api"
       conf=/var/ossec/etc/ossec.conf
       sed -i '/<auth>/,/<\/auth>/ s#<disabled>no</disabled>#<disabled>yes</disabled>#' "$conf"
       sed -i 's#<logall_json>no</logall_json>#<logall_json>yes</logall_json>#' "$conf"

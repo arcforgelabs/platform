@@ -13,8 +13,9 @@
 # when the tailnet device named wazuh-1 is a new one.
 # 2026-10-27b: the rebuild after the failed first boot (platform#185).
 # 2026-10-27c: again, after 27b joined as wazuh-1-1 (Deploy #399).
+# 2026-10-28a: again, after 27c's manager refused api.yaml (Deploy #399).
 locals {
-  build = "2026-10-27c"
+  build = "2026-10-28a"
 }
 
 # A one-off key to join the tailnet, tagged tag:wazuh. Single use,
