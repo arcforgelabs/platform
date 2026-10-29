@@ -46,6 +46,9 @@ jobs:
       - name: OpenBao audit uploads use a separate R2 key and endpoint
         run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/openbao/tests/test-r2-audit.py'
 
+      - name: Plan source checks complete change lists and commit trees
+        run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/gateway-runner/tests/test-plan-metadata.py'
+
       - name: Attacks on platform-runner-prepare, platform-tofu and the sudo rule
         run: |
           docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
