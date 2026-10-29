@@ -43,10 +43,28 @@ and both gateway addresses (tofu/bootstrap/README.md, Credentials).
 | `plan/xforge-p4-backup.env` | `platform-xforge-p4-backup-plan` | `Workers R2 Storage Bucket Item Read` on `arcforge-platform-tfstate-xforge-p4-backup` (`--fields s3`); `Workers R2 Storage Read` and `Account API Tokens Read` on the account (`--fields cf`) |
 | `apply/xforge-p4-backup.env` | `platform-xforge-p4-backup-apply` | `Workers R2 Storage Bucket Item Write` on the state bucket; `Workers R2 Storage Write` and `Account API Tokens Write` on the account |
 
-The apply token can make account tokens. It lives only in
-`apply/xforge-p4-backup.env`, and only `apply-merged` on main's head reads it.
+The planned apply token can make account tokens. Only `apply-merged` on
+main's head may read `apply/xforge-p4-backup.env`.
 
 ## Bring-up
+
+### Recorded progress and blocker
+
+The [25 October 2026 bring-up record](https://github.com/arcforgelabs/platform/issues/149#issuecomment-6405133831)
+reports these results:
+
+- The bootstrap apply created the state buckets for `xforge-p4-backup` and `customers`. Its temporary apply token was revoked.
+- The state passphrase file went into [pull request #158](https://github.com/arcforgelabs/platform/pull/158).
+- The plan token was placed on the gateway used for that run.
+- Cloudflare refused the apply token: `1001 sub-token is not allowed to have permissions to manage other tokens`.
+
+The [29 October handover](https://github.com/arcforgelabs/platform/issues/149#issuecomment-6485528699)
+records that this stack was still not applied. Step 4 below is blocked:
+the master token cannot mint the required `Account API Tokens Write` permission.
+Samuel must choose the token design in #149 before steps 4 and 5 can continue.
+Check the current gateway against those records before resuming setup.
+
+### Original plan
 
 1. Merge the pull request that adds this stack and `xforge-p4-backup` to
    `state_stacks`. Nothing applies yet: the stack is not in the runner's lists.
