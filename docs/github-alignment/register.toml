@@ -1,4 +1,4 @@
-# GitHub alignment register (platform#250).
+# GitHub alignment register (arcforgelabs/platform#250).
 #
 # One row per area. It records how close our GitHub setup is to the public
 # upstream OpenClaw setup today, where the plan takes it, and why a gap stays.
@@ -12,7 +12,7 @@
 # reason: none | budget | tokens | scale | order
 #   budget = paid product or compute; tokens = a model call per item;
 #   scale  = pays off only with more people or items; order = waits on a
-#   master build order step (platform#215)
+#   master build order step (arcforgelabs/platform#215)
 # score: three whole numbers 0-3 (none, some, most, match):
 #   [today, after phases 0-1, after phases 2-4]
 # watch: upstream sets this row follows (see SET_TITLES in the script).
@@ -23,26 +23,26 @@
 id = "forms"
 title = "Issue forms and routing"
 upstream = "Bug, docs bug and feature forms; blank issues off; support links to the community site."
-ours = "Platform copies the forms; console has none."
+ours = "Platform and console have bug, docs bug and feature forms. Both disable blank issues. CONTRIBUTING.md owns Arc Forge routing."
 status = "partial"
 score = [2, 3, 3]
 phase = "Phase 0"
 reason = "none"
-decided = 2026-10-27
-recheck_trigger = "Upstream changes a form."
+decided = 2026-10-29
+recheck_trigger = "Upstream changes a form, or Arc Forge changes support intake."
 watch = ["issue_forms"]
 
 [[area]]
 id = "prt"
 title = "Pull request template"
 upstream = "Four sections and a type: description title rule."
-ours = "Same four sections, checked in platform."
-status = "match"
-score = [3, 3, 3]
+ours = "Platform has the four sections and a body check. The title rule is in the template only; no automated title check runs."
+status = "partial"
+score = [2, 3, 3]
 phase = "Phase 0"
 reason = "none"
-decided = 2026-10-27
-recheck_trigger = "Upstream changes the template."
+decided = 2026-10-29
+recheck_trigger = "Phase 0 adds an automated title check, or upstream changes the template."
 watch = ["pr_sections"]
 
 [[area]]
@@ -63,7 +63,7 @@ notes = "Samuel 27 Oct 2026: three layers (shared block, repo safeguards, CLAUDE
 id = "labels"
 title = "Labels and path rules"
 upstream = "195 path rules, triage, size, stale and advisory labels."
-ours = "48 labels in tofu/github from .github/labels.json (applied 27 Oct 2026, Deploy #302) and path rules in .github/labeler.yml, applied to each pull request by the labeler workflow (GITHUB_TOKEN until phase 2 gives it a bot App). Console labels, size labels and the label cap still to come."
+ours = "48 labels in tofu/github from .github/labels.json (applied 27 Oct 2026, Deploy arcforgelabs/platform#302) and path rules in .github/labeler.yml, applied to each pull request by the labeler workflow (GITHUB_TOKEN until phase 2 gives it a bot App). Console labels, size labels and the label cap still to come."
 status = "partial"
 score = [2, 3, 3]
 phase = "Phase 0 code, phase 1 apply"
@@ -102,29 +102,47 @@ watch = ["codeowner_teams"]
 id = "ids"
 title = "Bot identities"
 upstream = "One GitHub App per bot."
-ours = "1 runner app, 2 personal tokens, agents on Samuel's account."
+ours = "Runner and alert receiver Apps exist. ClawSweeper and review Apps exist. Claude, Codex, Cursor and Grok vendor Apps are installed. Local coding sessions still use IAMSamuelRodda. Work OpenClaw (Arc) has no named App in the installation list."
 status = "partial"
 score = [1, 1, 3]
 phase = "Phase 2"
 reason = "order"
-decided = 2026-10-27
-recheck_trigger = "Phase 1 applied (tofu/github)."
+decided = 2026-10-29
+recheck_trigger = "Samuel approves agent Apps; each coding harness proves its own author identity (arcforgelabs/platform#97)."
 watch = ["bot_app_keys", "bot_names"]
-notes = """Samuel, 27 Oct 2026: agent identities close the admin bypass (#97); \
+notes = """Samuel, 27 Oct 2026: agent identities close the admin bypass (arcforgelabs/platform#97); \
 agents stop acting as Samuel. Kept option: an agent may use Samuel's \
 elevated access for an admin bypass, but only after his passkey or YubiKey \
-confirmation each time, and that confirmation must be quick to give."""
+confirmation each time, and that confirmation must be quick to give. \
+Samuel also requires one author identity per harness and an identity check. \
+Grok and Codex keep access to all repositories; Grok admin write is an accepted risk. \
+The two ClawSweeper personal tokens stay read only until the replacement works. \
+Their deletion needs Samuel's go (arcforgelabs/platform#231)."""
+
+[[area]]
+id = "intake"
+title = "Issues to work OpenClaw"
+upstream = "Bot labels and commands route work to named bot identities."
+ours = "The 27 October survey found no GitHub issue webhook to work OpenClaw. Work still moves through threads and ClickUp."
+status = "gap"
+score = [0, 0, 2]
+phase = "Phase 2, after agent identities"
+reason = "order"
+decided = 2026-10-29
+recheck_trigger = "Arc has its own App; prove a labelled issue starts an arc/ branch and pull request."
+watch = ["bot_names", "bot_app_keys"]
+notes = "arcforgelabs/platform#250 sets the order: agent identities, issue intake, wider ClawSweeper review, then helper bots. This row does not authorize a live change."
 
 [[area]]
 id = "wfsec"
 title = "Workflow security checks"
 upstream = "actionlint, zizmor, pinned actions, no default permissions."
-ours = "Pinned actions and job permissions; no linters."
-status = "partial"
-score = [1, 3, 3]
+ours = "Platform runs actionlint and offline zizmor for workflow changes. Actions use pinned commits and explicit permissions."
+status = "match"
+score = [3, 3, 3]
 phase = "Phase 0"
 reason = "none"
-decided = 2026-10-27
+decided = 2026-10-29
 recheck_trigger = "Upstream adds a workflow linter."
 watch = ["workflows"]
 
@@ -132,54 +150,55 @@ watch = ["workflows"]
 id = "scan"
 title = "Code and dependency scanning"
 upstream = "24 CodeQL setups, opengrep, dependency audit, Dependabot."
-ours = "Console (public): CodeQL default setup, dependency review, Dependabot, secret scanning. Platform (private): none."
+ours = "Console is public and its CodeQL default setup is configured. The 27 October survey records dependency review, Dependabot and secret scanning there. Private platform has Dependabot for Actions and providers, plus a Trivy secret check. Platform has no CodeQL or opengrep workflow."
 status = "recorded-gap"
 score = [1, 2, 2]
 phase = "Recorded gap"
 reason = "budget"
-decided = 2026-10-27
+decided = 2026-10-29
 recheck_by = 2027-01-27
 recheck_trigger = "Platform goes public, or the quarterly budget review."
 watch = ["workflows"]
+notes = "The budget gap covers private-platform GitHub security products. Opengrep is free phase 0 work and remains open."
 
 [[area]]
 id = "review"
 title = "Review bot"
 upstream = "ClawSweeper reviews every open item."
-ours = "None."
-status = "gap"
-score = [0, 0, 2]
+ours = "ClawSweeper runs in part on field, flow and infrastructure, with opt-in reviews per the 27 October survey. It is not active on platform, console, business or tools in that survey. Codex vendor review activity exists on platform; this does not prove ClawSweeper coverage."
+status = "partial"
+score = [1, 1, 2]
 phase = "Phase 3"
 reason = "tokens"
-decided = 2026-10-27
-recheck_trigger = "ClawRouter private endpoint is live."
+decided = 2026-10-29
+recheck_trigger = "Agent identities work; verify ClawRouter access and prove ClawSweeper review in each remaining repository."
 watch = ["sweeper_labels", "bot_names"]
 
 [[area]]
 id = "stale"
 title = "Stale lifecycle"
 upstream = "Barnacle marks and closes quiet items."
-ours = "None."
+ours = "The arc-forge-barnacle App is installed on selected repositories. This check did not verify stale-item actions or command handling."
 status = "recorded-gap"
 score = [0, 0, 1]
 phase = "Recorded gap"
 reason = "scale"
-decided = 2026-10-27
+decided = 2026-10-29
 recheck_by = 2027-01-27
-recheck_trigger = "More than 300 open items in one repository."
+recheck_trigger = "Verify Barnacle operation before rollout, or more than 300 open items in one repository."
 watch = ["bot_names"]
 
 [[area]]
 id = "cmds"
 title = "Commands and auto response"
 upstream = "Slash commands with reactions; replies to outside items."
-ours = "Decision cards in Claude only."
+ours = "Decision cards run through threads. The 27 October survey found no slash commands. Barnacle is installed, but command handling is not proven."
 status = "gap"
 score = [0, 0, 2]
 phase = "Phase 2"
 reason = "scale"
-decided = 2026-10-27
-recheck_trigger = "The first outside contributor."
+decided = 2026-10-29
+recheck_trigger = "Prove Barnacle commands after agent identities, or the first outside contributor."
 watch = ["bot_names"]
 
 [[area]]
@@ -239,12 +258,12 @@ watch = ["issue_forms"]
 id = "agentdata"
 title = "Agent attribution and results"
 upstream = "Each bot acts under its own app name, and ClawSweeper publishes agent run time, failures and repeats on a dashboard."
-ours = "All agents act as Samuel, so nobody can tell which harness did which work."
-status = "gap"
-score = [0, 2, 3]
+ours = "Local coding sessions still act as IAMSamuelRodda. Vendor review bots identify themselves. No per-harness author check or agent results dashboard is proven."
+status = "partial"
+score = [1, 1, 3]
 phase = "Phase 2 + 3"
 reason = "order"
-decided = 2026-10-27
+decided = 2026-10-29
 recheck_trigger = "Phase 2 app identities live."
 watch = ["bot_names", "sweeper_labels"]
 
@@ -252,11 +271,11 @@ watch = ["bot_names", "sweeper_labels"]
 id = "refresh"
 title = "Upstream refresh loop"
 upstream = "Not an upstream part. Our way to follow upstream."
-ours = "None."
-status = "gap"
-score = [0, 3, 3]
+ours = "The upstream watch workflow exists with a Monday schedule. Pull request tests pass. No scheduled run exists as of 29 October. It watches root AGENTS.md section names, but not the requested testing skill and guide contents."
+status = "partial"
+score = [2, 3, 3]
 phase = "Phase 0"
 reason = "none"
-decided = 2026-10-27
-recheck_trigger = "Runs each week."
+decided = 2026-10-29
+recheck_trigger = "The first Monday run completes; add the testing files requested on arcforgelabs/platform#250."
 watch = []
