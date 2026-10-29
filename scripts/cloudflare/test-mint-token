@@ -8,6 +8,8 @@ that a minted value goes only into the env file, mode 0600, with the R2 S3
 keys; that dry-run makes no write; and that unsafe requests are refused.
 """
 import hashlib
+import fcntl
+from unittest import mock
 import importlib.machinery
 import importlib.util
 import io
@@ -80,7 +82,12 @@ class MintTokenTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.state = os.path.join(self.tmp, "state")
-        self.secrets = os.path.join(self.tmp, "secrets")
+        self.secret_root = os.path.join(self.tmp, "secrets")
+        os.mkdir(self.secret_root, 0o700)
+        self.secrets = os.path.join(self.secret_root, "plan")
+        self.patch_root = mock.patch.object(mt, "SECRETS", self.secret_root, create=True)
+        self.patch_root.start()
+        self.addCleanup(self.patch_root.stop)
         os.mkdir(self.state)
         os.mkdir(self.secrets, 0o700)
         self.curl = os.path.join(self.tmp, "curl")
@@ -114,12 +121,64 @@ class MintTokenTest(unittest.TestCase):
             self.assertNotIn(secret, output)
             self.assertNotIn(secret, self.argv_log())
 
+    def test_refuses_outside_paths_and_multiline_values_before_provider_writes(self):
+        outside = os.path.join(self.tmp, "victim.env")
+        with open(outside, "w") as f:
+            f.write("keep\n")
+        os.chmod(outside, 0o600)
+        self.existing([{"id": "old", "name": "x"}])
+        with self.assertRaises(SystemExit):
+            self.run_cli(["revoke", "x", "--env-file", outside])
+        self.assertEqual(read(outside), "keep\n")
+        self.assertFalse(os.path.exists(os.path.join(self.state, "deleted.log")))
+        for extra in ("SAFE=value\nINJECTED=value", "SAFE=value\rOTHER=value"):
+            with self.subTest(extra=extra), self.assertRaises(SystemExit):
+                self.run_cli(["mint", "new", "--perm", "Workers R2 Storage Read",
+                              "--allow-ip", "1.2.3.4/32", "--env-file",
+                              os.path.join(self.secrets, "x.env"), "--set", extra])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
+
+    def test_locked_folder_refuses_a_second_writer_before_mint(self):
+        fd = os.open(self.secrets, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with self.assertRaises(SystemExit):
+                self.run_cli(["mint", "x", "--perm", "Workers R2 Storage Read",
+                              "--allow-ip", "1.2.3.4/32", "--env-file", os.path.join(self.secrets, "x.env")])
+            self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
+        finally:
+            os.close(fd)
+
+    def test_global_and_invalid_address_ranges_cannot_bypass_any_ip_guard(self):
+        for cidr in ("0.0.0.0/0", "::/0", "invalid"):
+            with self.subTest(cidr=cidr), self.assertRaises(SystemExit):
+                mt.token_body("x", GROUPS, ["Workers R2 Storage Read"], [], [cidr], None)
+
+    def test_directory_symlinks_are_refused_and_swaps_cannot_redirect_writes(self):
+        env = os.path.join(self.secrets, "x.env")
+        original = mt.Api.tokens
+        moved = self.secrets + "-held"
+        outside = os.path.join(self.tmp, "outside")
+        os.mkdir(outside, 0o700)
+        def swapped(api):
+            os.rename(self.secrets, moved)
+            os.symlink(outside, self.secrets)
+            return original(api)
+        with mock.patch.object(mt.Api, "tokens", swapped):
+            self.run_cli(["mint", "x", "--perm", "Workers R2 Storage Read",
+                          "--allow-ip", "1.2.3.4/32", "--env-file", env])
+        self.assertTrue(os.path.exists(os.path.join(moved, "x.env")))
+        self.assertEqual(os.listdir(outside), [])
+        with self.assertRaises(OSError):
+            self.run_cli(["revoke", "x", "--env-file", env])
+
     def test_mint_writes_env_file_only(self):
         env = os.path.join(self.secrets, "bootstrap.env")
         out = self.run_cli(["mint", "platform-bootstrap-plan", "--perm", "Workers R2 Storage Read",
                             "--allow-ip", "194.195.127.214/32", "--allow-ip", "2400:8907::1/128",
                             "--env-file", env])
         self.assert_no_secret_leak(out)
+        self.assertTrue(all(json.loads(line)[0] == "-q" for line in self.argv_log().splitlines()))
         self.assertEqual(stat.S_IMODE(os.stat(env).st_mode), 0o600)
         lines = read(env).splitlines()
         self.assertEqual(lines, [f"CLOUDFLARE_API_TOKEN={MINTED}", "AWS_ACCESS_KEY_ID=tok-new",
@@ -299,6 +358,7 @@ class MintTokenTest(unittest.TestCase):
     def test_revoke_deletes_token_and_env_file(self):
         env = os.path.join(self.secrets, "apply.env")
         open(env, "w").close()
+        os.chmod(env, 0o600)
         self.existing([{"id": "t1", "name": "platform-bootstrap-apply"}, {"id": "t2", "name": "other"}])
         dry = self.run_cli(["revoke", "platform-bootstrap-apply", "--env-file", env, "--dry-run"])
         self.assertEqual(json.loads(dry)["would_delete"], ["t1"])

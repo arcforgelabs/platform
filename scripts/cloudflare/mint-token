@@ -16,7 +16,8 @@ file on disk and never printed: curl gets it from a config file (`-K`) in a
 root-only folder on /run (memory), deleted on exit.
 
 A minted token's value is written only into --env-file (root:root 0600, in a
-root-only folder, never over an existing file) and never printed. With
+root-only plan/apply folder under /etc/arcforge/secrets/platform, never over an
+existing file) and never printed. With
 --append the file must already exist (root-owned 0600, not a link) and hold
 none of the new names; the lines are added and the file is replaced whole.
 For a stack that needs two tokens in one file (tofu/docs-site: its own
@@ -50,6 +51,9 @@ request body; revoke prints the token ids it would delete. Both still read
 from the API, so they still need the master token.
 """
 import argparse
+import fcntl
+import ipaddress
+import secrets
 import hashlib
 import json
 import os
@@ -68,6 +72,8 @@ R2_BUCKET_SCOPE = "com.cloudflare.edge.r2.bucket"
 ZONE_SCOPE = "com.cloudflare.api.account.zone"
 ZONE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 CURL = "/usr/bin/curl"
+SECRETS = "/etc/arcforge/secrets/platform"
+ENV_FILE_RE = re.compile(r"^(plan|apply)/[a-z0-9][a-z0-9-]*\.env$")
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,200}$")
 ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 S3_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -101,7 +107,7 @@ class Api:
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def request(self, method: str, path: str, body: dict | None = None) -> dict:
-        args = [self.curl, "-sS", "--proto", "=https", "--max-time", "60", "-K", self.config,
+        args = [self.curl, "-q", "-sS", "--proto", "=https", "--max-time", "60", "-K", self.config,
                 "-X", method, "-H", "Content-Type: application/json", f"{API}/{path}"]
         data = None
         if body is not None:
@@ -182,6 +188,13 @@ def token_body(name: str, groups: list[dict], perms: list[str], buckets: list[st
         policies.append({"effect": "allow",
                          "resources": {f"{ZONE_SCOPE}.{z}": "*" for z in zones},
                          "permission_groups": [{"id": g["id"]} for g in zone_groups]})
+    for cidr in allow_ips:
+        try:
+            network = ipaddress.ip_network(cidr, strict=False)
+        except ValueError:
+            die("--allow-ip needs a valid address or network")
+        if network.prefixlen == 0:
+            die("--allow-ip cannot permit every address; use the bucket-only --any-ip path")
     if any_ip:
         if allow_ips:
             die("--any-ip and --allow-ip do not go together")
@@ -221,54 +234,94 @@ def env_lines(token_id: str, value: str, fields: list[str], extra: list[str],
     return "".join(f"{line}\n" for line in lines)
 
 
-def check_env_target(path: str, must_be_root: bool, append: bool = False, names: tuple = ()) -> None:
-    folder = os.path.dirname(os.path.abspath(path))
-    st = os.lstat(folder)
-    if not stat.S_ISDIR(st.st_mode) or stat.S_IMODE(st.st_mode) & 0o077:
-        die(f"{folder} must be a folder closed to group and others")
-    if must_be_root and st.st_uid != 0:
-        die(f"{folder} must be owned by root")
-    if not append:
-        if os.path.lexists(path):
-            die(f"{path} exists; revoke the old token and delete it first")
-        return
-    try:
-        fst = os.lstat(path)
-    except FileNotFoundError:
-        die(f"--append needs {path} to exist")
-    if not stat.S_ISREG(fst.st_mode) or stat.S_IMODE(fst.st_mode) != 0o600 or (must_be_root and fst.st_uid != 0):
-        die(f"{path} must be a regular 0600 file" + (" owned by root" if must_be_root else ""))
-    with open(path) as f:
-        have = {line.partition("=")[0] for line in f.read().splitlines()}
-    clash = sorted(set(names) & have)
-    if clash:
-        die(f"{path} already holds {', '.join(clash)}")
+class Target:
+    """Hold and lock one plan/apply folder through validation and provider calls."""
 
+    def __init__(self, path: str):
+        rel = os.path.relpath(os.path.abspath(path), SECRETS)
+        if not ENV_FILE_RE.fullmatch(rel):
+            die(f"--env-file must be {SECRETS}/plan|apply/<stack>.env")
+        folder, self.name = rel.split("/")
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+        self.fd = os.open(SECRETS, flags)
+        try:
+            self.check_folder()
+            child = os.open(folder, flags, dir_fd=self.fd)
+            os.close(self.fd)
+            self.fd = child
+            self.check_folder()
+            fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            self.close()
+            die("another run holds the secrets folder; wait and try again")
+        except BaseException:
+            self.close()
+            raise
 
-def write_env(path: str, content: str, owner_root: bool, append: bool = False) -> None:
-    if append:
-        with open(path) as f:
-            content = f.read() + content
-        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), prefix=".mint-token.")
+    def check_folder(self) -> None:
+        st = os.fstat(self.fd)
+        if stat.S_IMODE(st.st_mode) & 0o077 or (os.geteuid() == 0 and st.st_uid != 0):
+            die("the secrets folder must be private and owned by root")
+
+    def close(self) -> None:
+        os.close(self.fd)
+
+    def lstat(self):
+        try:
+            return os.stat(self.name, dir_fd=self.fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return None
+
+    def check_file(self) -> None:
+        st = self.lstat()
+        if st is None or not stat.S_ISREG(st.st_mode) or stat.S_IMODE(st.st_mode) != 0o600:
+            die("the target must be a plain 0600 file")
+        if os.geteuid() == 0 and st.st_uid != 0:
+            die("the target must be owned by root")
+
+    def read(self) -> str:
+        fd = os.open(self.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=self.fd)
+        with os.fdopen(fd) as f:
+            return f.read()
+
+    def write(self, content: str, append: bool) -> None:
+        if append:
+            old = self.read()
+            content = old + ("\n" if old and not old.endswith("\n") else "") + content
+            name = ".mint-token-" + secrets.token_hex(8)
+        else:
+            name = self.name
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=self.fd)
         try:
             with os.fdopen(fd, "w") as f:
                 f.write(content)
-            os.chmod(tmp, 0o600)
-            if owner_root:
-                os.chown(tmp, 0, 0, follow_symlinks=False)
-            os.replace(tmp, path)
+            if append:
+                os.replace(name, self.name, src_dir_fd=self.fd, dst_dir_fd=self.fd)
         except BaseException:
-            os.unlink(tmp)
+            os.unlink(name, dir_fd=self.fd)
             raise
+
+
+def check_env_target(target: Target, append: bool, names: list[str]) -> None:
+    if not append:
+        if target.lstat() is not None:
+            die("the target exists; revoke the old token first")
         return
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(content)
-    if owner_root:
-        os.chown(path, 0, 0, follow_symlinks=False)
+    target.check_file()
+    have = {line.partition("=")[0] for line in target.read().splitlines()}
+    if set(names) & have:
+        die("the target already holds one of the new names")
 
 
 def cmd_mint(api: Api, a: argparse.Namespace, now: datetime) -> None:
+    target = Target(a.env_file)
+    try:
+        mint_into(api, a, now, target)
+    finally:
+        target.close()
+
+
+def mint_into(api: Api, a: argparse.Namespace, now: datetime, target: Target) -> None:
     fields = [f for f in a.fields.split(",") if f]
     if not set(fields) <= {"cf", "s3"} or not fields:
         die("--fields takes cf, s3 or cf,s3")
@@ -277,12 +330,13 @@ def cmd_mint(api: Api, a: argparse.Namespace, now: datetime) -> None:
         die(f"--s3-names takes two names, ID,SECRET, not {a.s3_names!r}")
     for item in a.set:
         key = item.partition("=")[0]
-        if not ENV_NAME_RE.match(key) or "=" not in item:
-            die(f"--set needs KEY=VALUE, not {item!r}")
-    is_root = os.geteuid() == 0
+        if not ENV_NAME_RE.fullmatch(key) or "=" not in item or "\n" in item or "\r" in item or "\0" in item:
+            die("--set needs one KEY=VALUE line")
     names = (["CLOUDFLARE_API_TOKEN"] if "cf" in fields else []) + (list(s3_names) if "s3" in fields else [])
     names += [item.partition("=")[0] for item in a.set]
-    check_env_target(a.env_file, must_be_root=is_root, append=a.append, names=tuple(names))
+    if len(names) != len(set(names)):
+        die("the new names must be distinct")
+    check_env_target(target, a.append, names)
     groups = api.request("GET", f"accounts/{api.account}/tokens/permission_groups")["result"]
     body = token_body(a.name, groups, a.perm, a.bucket, a.allow_ip,
                       parse_ttl(a.ttl, now) if a.ttl else None, api.account, a.zone, a.any_ip,
@@ -300,7 +354,7 @@ def cmd_mint(api: Api, a: argparse.Namespace, now: datetime) -> None:
     if not value:
         die(f"token {created.get('id')} was made but no value came back; revoke it")
     try:
-        write_env(a.env_file, env_lines(created["id"], value, fields, a.set, s3_names), owner_root=is_root, append=a.append)
+        target.write(env_lines(created["id"], value, fields, a.set, s3_names), a.append)
     except OSError as error:
         api.request("DELETE", f"accounts/{api.account}/tokens/{created['id']}")
         die(f"could not write {a.env_file} ({error.strerror}); the new token was deleted")
@@ -308,6 +362,17 @@ def cmd_mint(api: Api, a: argparse.Namespace, now: datetime) -> None:
 
 
 def cmd_revoke(api: Api, a: argparse.Namespace) -> None:
+    target = Target(a.env_file) if a.env_file else None
+    try:
+        if target and target.lstat() is not None:
+            target.check_file()
+        revoke_from(api, a, target)
+    finally:
+        if target:
+            target.close()
+
+
+def revoke_from(api: Api, a: argparse.Namespace, target: Target | None) -> None:
     ids = [t["id"] for t in api.tokens() if t.get("name") == a.name]
     if not ids:
         die(f"no token named {a.name!r}")
@@ -317,8 +382,8 @@ def cmd_revoke(api: Api, a: argparse.Namespace) -> None:
     for token_id in ids:
         api.request("DELETE", f"accounts/{api.account}/tokens/{token_id}")
     removed = False
-    if a.env_file and os.path.lexists(a.env_file):
-        os.unlink(a.env_file)
+    if target and target.lstat() is not None:
+        os.unlink(target.name, dir_fd=target.fd)
         removed = True
     print(json.dumps({"name": a.name, "deleted": ids, "env_file_removed": removed}))
 
