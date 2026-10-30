@@ -2,6 +2,9 @@
 
 Decided by Samuel, 26 Oct 2026 (platform#173): adding a workstation is a pull request. On the merge, the forge server sets the device's Tailscale tags with OpenTofu. Then it applies the device's settings with Ansible over SSH.
 
+Desktop OpenSSH connection aliases are not managed here. See
+[customer host access](customer-access.md) for current routes and approval limits.
+
 ## Parts
 
 | Part | Owner | Runs |

@@ -18,6 +18,14 @@ specific reason and an end date, and it must be in the table below.
 The break-glass path is the provider's web console (Linode or Vultr). It is not
 a second SSH door, so it needs no entry here.
 
+## Current customer access
+
+The rule above is the target. The replacement customer lane is not built
+yet; see [#215 step 5.2](https://github.com/arcforgelabs/platform/issues/215).
+See [customer host access](customer-access.md) for the interim Haven route,
+pending Ark's confirmation and Samuel's go. Horizon and Embark are not on
+the tailnet and have no operator path yet.
+
 ## Switch a box to Tailscale SSH
 
 Only after the gate in platform#194 passes and Samuel says yes. One pull

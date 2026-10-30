@@ -80,6 +80,7 @@ The org default procedure is `.github/org-consistency/skill/SKILL.md`. A stricte
 
 ## Platform safeguards
 
+- **Customer access:** read [current routes](docs/customer-access.md). The old WireGuard lane, `10.248.x` addresses and gateway `nc` hop are gone. Tailscale direct is the interim route for Haven, pending Ark's confirmation and Samuel's go. Horizon and Embark have no operator path yet. The future lane is [#215 step 5.2](https://github.com/arcforgelabs/platform/issues/215). NetBird is legacy.
 - Privileged provider writes run only from prod-forge-gateway, through `platform-tofu` or the mint scripts, with a Deploy record (`docs/tracking.md`). Agents never hand-build a box or a setting.
 - A pull request cannot change `.github/workflows/plan.yml` and still get a gateway plan: the gateway plans only the workflow file on `main` (platform#56). Changes to it, `CODEOWNERS` and `tofu/github/` need Samuel's review.
 - A new long-lived key adds its row to `docs/secrets/register.toml` in the same pull request.

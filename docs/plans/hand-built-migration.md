@@ -30,6 +30,14 @@ hand-built box ───────┬──────────── yes 
 We do not import a hand build into OpenTofu. Import keeps what was made by
 hand (packages, files, keys) and only hides it. A rebuild proves the code.
 
+## Customer access status
+
+The old gateway and its customer WireGuard lane are gone. The replacement
+lane is not built yet. [Step 5.2 of #215](https://github.com/arcforgelabs/platform/issues/215)
+tracks customer Gateways from customer files under #117. See
+[current access](../customer-access.md) for the proposed interim Haven route.
+Horizon and Embark have no operator path yet.
+
 ## Order (highest risk first)
 
 | # | Deployment | Vendor | Today | Path | Owner | Waits on |

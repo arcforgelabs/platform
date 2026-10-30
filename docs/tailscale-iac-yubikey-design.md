@@ -1,5 +1,13 @@
 # Tailscale policy under OpenTofu with YubiKey guard
 
+Current access status: the old customer WireGuard lane and gateway hop are
+gone. See [customer host access](customer-access.md). Tailscale direct is
+the interim Haven route, pending Ark's confirmation and Samuel's go.
+Horizon and Embark have no operator path yet. The replacement lane waits
+on [#215 step 5.2](https://github.com/arcforgelabs/platform/issues/215).
+Haven's tags and the `tcp:11434` / `tcp:11436` grant remain live-only;
+reconciliation belongs to [#194](https://github.com/arcforgelabs/platform/issues/194).
+
 **Status:** accepted by Ark (25 Oct 2026) with required changes **R1–R4** below. Docs only in this pull request.  
 Gateway apply remains the **default**, provided **R1** is in.  
 **Do not** live plan or apply from a cloud agent. Live runs only from **prod-forge-gateway** on Samuel's go.  
