@@ -22,11 +22,16 @@ The upstream target remains the 27 October snapshot, with source commits in `sna
 A registered App does not prove that a bot runs in every repository.
 A vendor review bot does not prove that a coding session uses its own author identity.
 
+Samuel reduced the scope on 30 October 2026.
+Separate identities for Claude, Codex, Cursor and OpenClaw are not required.
+Use the existing RoboForge account when an automation identity is needed.
+This decision does not prove its repository access or close the approval gap in #97.
+
 | Register area | Current state | Target and next proof |
 | --- | --- | --- |
-| `ids`, `agentdata` | Runner, alert receiver, ClawSweeper and vendor Apps exist. Local coding sessions still use Samuel's account. Arc has no named App. | Each harness and Arc act as themselves. Check the author of a real pull request. |
-| `intake` | The 27 October survey found no issue webhook to work OpenClaw. Threads and ClickUp still carry work. | After Arc gets an identity, prove that a labelled issue starts an `arc/` branch and pull request. |
-| `review` | ClawSweeper runs in part on field, flow and infrastructure. The survey found no coverage on platform, console, business or tools. | Prove ClawSweeper review in each remaining repository after identities work. |
+| `ids`, `agentdata` | Existing service and vendor Apps remain. Separate coding-agent identities are out of scope. RoboForge is available as the intended shared automation account. | Prove RoboForge can access the target repository and open a pull request when needed. Do not require a new App per harness. |
+| `intake` | The 27 October survey found no issue webhook to work OpenClaw. Threads and ClickUp still carry work. | Prove that a selected issue reaches work OpenClaw and produces one branch and pull request. No dedicated Arc App is required. |
+| `review` | ClawSweeper runs in part on field, flow and infrastructure. The survey found no coverage on platform, console, business or tools. | Prove opt-in ClawSweeper review in each approved repository. Separate agent identities are not a gate. |
 | `stale`, `cmds` | Barnacle is installed on selected repositories. Its operation is unverified. The survey found no slash commands. | Prove stale-item actions and commands before wider rollout. |
 | `forms`, `prt` | Platform and console have issue forms. Platform checks the four pull request sections. The title rule has no automated check. | Keep the forms current. Add the title check in separate work. |
 | `wfsec`, `scan` | Platform runs actionlint, zizmor, Dependabot and a secret check. Public console has CodeQL configured. | Keep the existing checks. Record the private-platform CodeQL cost gap. Add opengrep in separate work. |
@@ -42,9 +47,14 @@ runners and support gaps. Their phase gates remain in
 - [The gap list](https://github.com/arcforgelabs/platform/issues/250#issuecomment-6443998784)
   records the bot coverage, missing identities, missing intake and proposed order on 27 October.
   Coverage outside the checks below remains dated survey evidence.
-- [The identity decisions](https://github.com/arcforgelabs/platform/issues/250#issuecomment-6440030082)
-  require a separate author identity for each harness. Later decisions keep
-  [Grok and Codex on all repositories](https://github.com/arcforgelabs/platform/issues/250#issuecomment-6440053664).
+- [The 27 October identity decision](https://github.com/arcforgelabs/platform/issues/250#issuecomment-6440030082)
+  required a separate author identity for each harness.
+  Samuel removed that requirement on 30 October in the
+  [handover session](https://team.arcforge.au/chat/arc/dashboard/73ce95ec-133b-41b0-aa6a-f0916fe9894f).
+  The decision to keep [coding Apps on all repositories](https://github.com/arcforgelabs/platform/issues/250#issuecomment-6440053664) remains.
+- A read-only App inventory on 30 October confirms the runner, alert receiver,
+  ClawSweeper, review and Barnacle Apps still exist.
+  It does not prove their repository grants or current operation.
 - `gh api orgs/arcforgelabs/installations` confirms the named Apps on 29 October.
   This check reads App names and repository selection only. It does not read keys.
 - `gh api user --jq .login` returns `IAMSamuelRodda` in this session.
@@ -70,14 +80,55 @@ This follow-up corrects the register and docs only. It does not finish arcforgel
 Phase 0 still needs the title check, opengrep, docs link check and testing-watch additions.
 Check whether platform has Python dependencies that need Dependabot before adding that ecosystem.
 
-The issue's proposed order is identities, issue intake, wider ClawSweeper review, then helper bots.
-Samuel must approve App creation. Live GitHub settings need his go and a Deploy record.
+The next source work is issue intake, wider ClawSweeper review, then useful helper bots.
+Repository rules run as a separate work item under the same project.
+Do not create separate agent identities as a prerequisite.
+Live GitHub settings need Samuel's go and a Deploy record.
 The two read-only ClawSweeper personal tokens stay until their replacement works.
 Their deletion needs his go under
 [arcforgelabs/platform#231](https://github.com/arcforgelabs/platform/issues/231).
 
 This task makes no change to `tofu/github` or `.github/workflows/plan.yml`.
-Ruleset work stays with arcforgelabs/platform#129. No apply or production action forms part of this task.
+Ruleset work follows the findings in [#468](https://github.com/arcforgelabs/platform/issues/468).
+[#129](https://github.com/arcforgelabs/platform/pull/129) is the separate secret-scanning proposal.
+No apply or production action forms part of this task.
+
+### Delivery gates
+
+```mermaid
+flowchart TD
+    A["Scope and register corrected"] --> B["Issue intake: source and proof"]
+    B --> C["ClawSweeper: approved repository pilot"]
+    C --> D["Helper bots: one useful flow at a time"]
+    A --> E["Repository rules: baseline and exceptions"]
+    B --> F["Live activation: separate go and Deploy record"]
+    C --> F
+    D --> F
+    E --> F
+```
+
+| Work item | Reviewable source result | Acceptance proof |
+| --- | --- | --- |
+| Issue intake | Select the work Gateway and its stock hook route. Define the approved repositories, event, existing label or command, and worker. Reuse an existing integration where it fits. | One authorised issue produces one tracked run, branch and PR. Duplicate delivery does not create duplicate work. An unauthorised event starts no work. |
+| ClawSweeper | Record current enrollment. Prepare one missing repository as an opt-in pilot. Define model routing and cost before rollout. | A current-head review appears on the pilot PR. Its labels reach intake without a second work item. |
+| Repository rules | Prepare rules in `tofu/github` from #468. Select meaningful checks per repository. Record approval and bypass exceptions. | Read-only inventory and the gateway plan agree with the approved baseline. No rule relies on an unproved independent reviewer. |
+| Helper bots | Select one missing flow with a present need. Verify Barnacle operation before adding another installation. | Prove the selected flow on a named test item. Keep automatic closes off until separately approved. |
+
+Issue content is task data, not authority to change credentials or settings.
+The intake design must verify the event source and the requesting actor.
+It must define delivery authentication, retry handling and a disable path.
+A label must not bypass repository review or deployment rules.
+No webhook, key, worker or queue is deployed by this documentation change.
+
+The runner swap gate passed on 27 October, as recorded on
+[#215](https://github.com/arcforgelabs/platform/issues/215#issuecomment-6433717934).
+That historical result is not a fresh gateway health check.
+The newer [platform handover](https://github.com/arcforgelabs/platform/issues/491)
+keeps current live gates and per-merge approval in force.
+It assigns platform coordination to RoboForge.
+This alignment task does not take over that coordination.
+Teams and code owners remain deferred until a second staff member joins.
+Every legal-repository merge still needs Samuel's explicit approval.
 
 ## How it stays current
 
