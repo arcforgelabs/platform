@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// Rebuild both architecture maps into self-contained HTML files.
+// Rebuild the architecture maps into self-contained HTML files.
 // Local style and script links are inlined and marked data-ex-kit, the same
 // way the explainer kit's scripts/bundle does it. Remote links (the font
 // stylesheet) stay as links.
 //
 // Usage, from anywhere:
-//   node docs/architecture/maps/build.js           write both HTML files
+//   node docs/architecture/maps/build.js           write the HTML files
 //   node docs/architecture/maps/build.js --check   fail if a committed file would change
 'use strict';
 const fs = require('fs');
@@ -149,6 +149,7 @@ assertProviderView();
 const pages = [
   ['vendor-landscape/src/vendor-landscape.src.html', 'vendor-landscape/vendor-landscape.html'],
   ['system-map/src/system-map.src.html', 'system-map/system-map.html'],
+  ['ssh-key-flow/src/ssh-key-flow.src.html', 'ssh-key-flow/ssh-key-flow.html'],
 ];
 
 let failed = false;

@@ -1,0 +1,1601 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="ex-theme" content="arc-forge">
+<title>Secure Shell key flow: today and target</title>
+<style data-ex-kit="tokens.css">
+/* Token contract. Every colour, font, radius and chart series on a page reads one of these variables.
+   Pages and chart code hold no literal colours (scripts/check fails on one).
+   The values here are Arc Forge: the Knot values of the Arc Forge Design System (tokens.json), except dark --accent
+   (#e7364b, not #e5243b) and dark --on-accent (dark ink): the Knot red reads at 4.17:1 as small text on the dark
+   card, and Web Content Accessibility Guidelines (WCAG), level AA, needs 4.5:1; white on the lighter red is 4.18:1. Arc Forge is
+   the fallback theme: a page shows it when no other theme is chosen, and before the runtime starts.
+   kit/themes.js holds the other themes as token sets with the same names (scripts/sync-themes writes it).
+
+   Per mode:  --bg-accent (page)  --card (surface)  --text  --text-strong  --muted
+              --border  --border-strong  --ring  --accent (the one key thing)  --accent-subtle  --on-accent
+              --accent-2 (second family)  --accent-2-subtle  --series-1 … --series-5  --shadow-md  --shadow-lg
+   Shape:     --radius-sm  --radius-md  --radius-lg  --radius-full  --font-body  --font-display  --font-mono
+   Derived:   --seq-1 … --seq-3 (heatmap scale)   Fixed in every theme: --key-* (diagram colour key) */
+:root{
+  --bg-accent:#f2f2f5;--card:#ffffff;--text:#3a3a42;--text-strong:#18181b;--muted:#68676f;
+  --border:#e2e2e8;--border-strong:#ccccd4;--accent:#c41e30;--accent-subtle:rgba(196,30,48,.08);--ring:#c41e30;--on-accent:#ffffff;
+  --accent-2:#5a626e;--accent-2-subtle:rgba(90,98,110,.08);
+  --series-1:#c41e30;--series-2:#5a626e;--series-3:#18181b;--series-4:#8a6d3b;--series-5:#3f6f8f;
+  --shadow-md:0 4px 12px rgba(0,0,0,.06);--shadow-lg:0 12px 28px rgba(0,0,0,.08);
+  --radius-sm:6px;--radius-md:10px;--radius-lg:14px;--radius-full:9999px;
+  --font-body:"Geist",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;--font-display:var(--font-body);
+  --font-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg-accent:#0d0d0f;--card:#111113;--text:#c6c6cb;--text-strong:#f5f5f7;--muted:#8a8a94;
+  --border:#202026;--border-strong:#303038;--accent:#e7364b;--accent-subtle:rgba(229,36,59,.12);--ring:#e5243b;--on-accent:#0d0d0f;
+  --accent-2:#b8bdc4;--accent-2-subtle:rgba(184,189,196,.1);
+  --series-1:#ef4e61;--series-2:#b8bdc4;--series-3:#f5f5f7;--series-4:#d9b26a;--series-5:#7fb3d5;
+  --shadow-md:0 4px 16px rgba(0,0,0,.5);--shadow-lg:0 12px 32px rgba(0,0,0,.6);color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg-accent:#0d0d0f;--card:#111113;--text:#c6c6cb;--text-strong:#f5f5f7;--muted:#8a8a94;
+  --border:#202026;--border-strong:#303038;--accent:#e7364b;--accent-subtle:rgba(229,36,59,.12);--ring:#e5243b;--on-accent:#0d0d0f;
+  --accent-2:#b8bdc4;--accent-2-subtle:rgba(184,189,196,.1);
+  --series-1:#ef4e61;--series-2:#b8bdc4;--series-3:#f5f5f7;--series-4:#d9b26a;--series-5:#7fb3d5;
+  --shadow-md:0 4px 16px rgba(0,0,0,.5);--shadow-lg:0 12px 32px rgba(0,0,0,.6);color-scheme:dark}
+
+*,*::before,*::after{box-sizing:border-box}
+body{background:var(--bg-accent);color:var(--text)}
+
+/* Chart scale (heatmaps): from the card colour to the accent. */
+:root{--seq-1:color-mix(in srgb,var(--accent) 6%,var(--card));--seq-2:color-mix(in srgb,var(--accent) 45%,var(--card));--seq-3:var(--accent)}
+
+/* Diagram colour key (arcforgelabs/themes docs/diagram-colour-key.md). One colour, one meaning, every page and every theme. */
+:root{--key-stock:oklch(0.55 0.12 150);--key-conf:oklch(0.52 0.12 240);--key-exp:oklch(0.70 0.15 90);--key-ours:oklch(0.64 0.17 50);--key-risk:oklch(0.55 0.22 25);--key-outside:oklch(0.60 0.01 60)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--key-stock:oklch(0.74 0.13 150);--key-conf:oklch(0.72 0.12 240);--key-exp:oklch(0.86 0.15 95);--key-ours:oklch(0.76 0.16 55);--key-risk:oklch(0.68 0.21 22);--key-outside:oklch(0.70 0.01 60)}}
+:root[data-theme="dark"]{--key-stock:oklch(0.74 0.13 150);--key-conf:oklch(0.72 0.12 240);--key-exp:oklch(0.86 0.15 95);--key-ours:oklch(0.76 0.16 55);--key-risk:oklch(0.68 0.21 22);--key-outside:oklch(0.70 0.01 60)}
+</style>
+<style data-ex-kit="explainer.css">
+/* ---------- Explainer pages (explainers.md). Prefix .ex-. Tokens only. ---------- */
+.ex-page { background: var(--bg-accent); color: var(--text); font-family: var(--font-body); font-size: 16px; line-height: 1.6; letter-spacing: -.005em; margin: 0; }
+.ex-shell { max-width: 1040px; margin: 0 auto; padding: 40px max(16px, env(safe-area-inset-right, 0px)) 72px max(16px, env(safe-area-inset-left, 0px)); }
+.ex-section { padding-block: 40px; border-bottom: 1px solid var(--border); display: grid; gap: 20px; scroll-margin-top: 12px; }
+.ex-title { display: grid; gap: 8px; }
+.ex-title h1 { margin: 0; color: var(--text-strong); font-family: var(--font-display, var(--font-body)); font-weight: 650; font-size: clamp(32px, 5vw, 48px); letter-spacing: -.04em; line-height: 1.04; }
+.ex-title p { margin: 0; max-width: 66ch; color: var(--muted); }
+.ex-meta { font: 400 12px var(--font-mono); letter-spacing: .06em; color: var(--muted); }
+
+/* ExplainerHead */
+.ex-head { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 18px; row-gap: 6px; align-items: baseline; border-top: 3px solid var(--accent); padding: 28px 0 4px; }
+.ex-head .ex-n { grid-row: 1 / span 2; font: 500 clamp(36px, 6vw, 56px)/1 var(--font-mono); color: var(--accent); letter-spacing: -.04em; }
+.ex-head h2 { margin: 0; color: var(--text-strong); font-family: var(--font-display, var(--font-body)); font-weight: 650; font-size: clamp(26px, 4vw, 40px); letter-spacing: -.035em; line-height: 1.08; }
+.ex-head p { grid-column: 2; margin: 0; max-width: 66ch; color: var(--text); }
+
+/* FlowLanes */
+.ex-flow { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 20px; display: grid; gap: 18px; }
+.ex-layers { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; font-size: 13px; color: var(--muted); }
+.ex-layers span { display: inline-flex; gap: 8px; align-items: center; }
+.ex-layers .ex-tap { margin-left: auto; font: 500 11px var(--font-mono); letter-spacing: .08em; }
+.ex-ly { width: 14px; height: 14px; border-radius: 4px; display: inline-block; background: var(--card); border: 1.5px solid var(--border-strong); }
+.ex-ly--key { background: var(--accent-subtle); border-color: var(--accent); }
+.ex-ly--alt { background: var(--accent-2-subtle); border-color: var(--accent-2); }
+.ex-ly--off { border-style: dashed; }
+.ex-lane { display: grid; gap: 8px; padding-top: 14px; border-top: 1px solid var(--border); }
+.ex-lane-h { display: flex; gap: 10px; align-items: center; font: 500 11px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.ex-tag { color: var(--text-strong); border: 1px solid var(--border-strong); border-radius: var(--radius-full); padding: 1px 8px; }
+.ex-tag--key { color: var(--accent); border-color: var(--accent); }
+.ex-nodes { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ex-node { font: 500 14px var(--font-body); color: var(--text-strong); background: var(--card); border: 1px solid var(--border-strong); border-radius: var(--radius-md); padding: 10px 14px; min-height: 44px; cursor: pointer; text-align: left; }
+.ex-node--key { background: var(--accent-subtle); border-color: var(--accent); }
+.ex-node--alt { background: var(--accent-2-subtle); border-color: var(--accent-2); }
+.ex-node--off { border-style: dashed; }
+.ex-node--main { border-width: 2px; font-weight: 650; }
+.ex-node:hover { border-color: var(--text-strong); }
+.ex-node:focus-visible { outline: 2px solid var(--ring, var(--accent)); outline-offset: 3px; }
+.ex-node[aria-expanded="true"] { box-shadow: 0 0 0 3px var(--text-strong); }
+.ex-arr { font-style: normal; font-family: var(--font-mono); color: var(--muted); }
+.ex-arr--key { color: var(--accent); }
+
+/* Clickable areas over an SVG diagram */
+.ex-figure { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow-x: auto; }
+.ex-figure svg { display: block; width: 100%; min-width: 760px; height: auto; }
+.ex-hot { fill: transparent; stroke: transparent; stroke-width: 2; cursor: pointer; transition: stroke .12s; }
+.ex-hot:hover, .ex-hot:focus-visible { stroke: var(--text-strong); outline: none; }
+.ex-hot[aria-expanded="true"] { stroke: var(--accent); }
+
+/* DetailPopover */
+.ex-pop { position: absolute; z-index: 20; width: min(380px, calc(100vw - 32px)); background: var(--card); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: var(--shadow-lg); padding: 14px 16px; display: grid; gap: 8px; }
+.ex-pop[hidden] { display: none; }
+.ex-pop-l { font: 500 11px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--accent); }
+.ex-pop h4 { margin: 0; display: flex; justify-content: space-between; gap: 12px; font-size: 15px; font-weight: 650; color: var(--text-strong); }
+.ex-pop h4 button { background: none; border: 0; color: var(--muted); font: 500 16px var(--font-mono); line-height: 1; cursor: pointer; }
+.ex-def { margin: 0; padding-bottom: 8px; border-bottom: 1px solid var(--border); font-size: 14px; color: var(--text-strong); }
+.ex-pop ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; font-size: 14px; color: var(--text); }
+
+/* CrispTable */
+.ex-table-wrap { overflow-x: auto; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.ex-table { border-collapse: collapse; width: 100%; min-width: 760px; table-layout: fixed; font-size: 14px; }
+.ex-table th, .ex-table td { height: 44px; padding: 8px 12px; text-align: left; vertical-align: middle; border-bottom: 1px solid var(--border); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ex-table th { font: 500 11px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); background: var(--bg-accent); }
+.ex-table th:first-child { width: 220px; }
+.ex-table td:first-child { color: var(--text-strong); font-weight: 600; }
+.ex-table .ex-c { width: 76px; padding-inline: 4px; text-align: center; }
+.ex-table .ex-dt { color: var(--muted); font-size: 13px; }
+.ex-table .ex-dt span { display: inline-block; max-width: calc(100% - 92px); overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+.ex-more { margin-left: 10px; vertical-align: middle; font: 500 11px var(--font-mono); letter-spacing: .06em; color: var(--accent); background: none; border: 1px solid var(--accent); border-radius: var(--radius-full); padding: 2px 9px; cursor: pointer; }
+.ex-g { display: inline-block; width: 16px; height: 16px; border-radius: 50%; vertical-align: middle; box-sizing: border-box; }
+.ex-g--full { background: var(--accent-2); }
+.ex-g--half { background: linear-gradient(90deg, var(--accent-2) 50%, transparent 50%); border: 1.5px solid var(--accent-2); }
+.ex-g--gap { border: 2px solid var(--accent); }
+.ex-g--off { border: 1.5px dashed var(--muted); }
+.ex-keys { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; font-size: 13px; color: var(--muted); }
+.ex-keys span { display: inline-flex; gap: 8px; align-items: center; }
+
+/* FactsList */
+.ex-facts { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 12px 18px; }
+.ex-facts summary { cursor: pointer; font: 500 12px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text-strong); }
+.ex-facts .ex-def { margin-top: 12px; max-width: 70ch; }
+.ex-facts ol { list-style: none; margin: 12px 0 4px; padding: 0; columns: 2; column-gap: 32px; }
+.ex-facts li { break-inside: avoid; margin-bottom: 2px; }
+.ex-fx { all: unset; box-sizing: border-box; display: flex; gap: 10px; align-items: baseline; width: 100%; padding: 4px 6px; margin-left: -6px; border-radius: 6px; cursor: pointer; font-size: 14px; color: var(--text); }
+.ex-fx:hover, .ex-fx:focus-visible { background: var(--accent-subtle); color: var(--text-strong); }
+.ex-fx:focus-visible { outline: 2px solid var(--ring, var(--accent)); outline-offset: 1px; }
+.ex-fx i { font: 500 11px var(--font-mono); font-style: normal; color: var(--muted); min-width: 1.8em; text-align: right; }
+.ex-fx b { flex: 1; font-weight: 400; }
+.ex-fx em { font: 500 10px var(--font-mono); font-style: normal; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+@keyframes ex-pulse-svg { 0%, 100% { stroke: var(--accent); stroke-width: 2; } 35% { stroke: var(--accent); stroke-width: 7; fill: var(--accent-subtle); } }
+@keyframes ex-pulse { 0%, 100% { box-shadow: 0 0 0 0 var(--accent); } 35% { box-shadow: 0 0 0 7px var(--accent-subtle), 0 0 0 2px var(--accent); } }
+.ex-hot.ex-pulse { animation: ex-pulse-svg .55s ease-in-out 2; }
+.ex-node.ex-pulse, .ex-more.ex-pulse { animation: ex-pulse .55s ease-in-out 2; }
+
+/* TickRail */
+.ex-rail { position: fixed; left: max(20px, env(safe-area-inset-left, 0px)); top: 50%; transform: translateY(-50%); z-index: 15; display: flex; flex-direction: column; gap: 4px; }
+.ex-rail a { position: relative; display: flex; align-items: center; width: 32px; height: 16px; text-decoration: none; }
+.ex-rail a:focus-visible { outline: none; }
+.ex-tk { display: block; width: 14px; height: 2px; border-radius: 2px; background: var(--border-strong); transition: width .18s ease-out, background .15s; }
+.ex-rail:hover .ex-tk { width: 18px; }
+.ex-rail a:hover + a .ex-tk, .ex-rail a:has(+ a:hover) .ex-tk { width: 23px; }
+.ex-rail a:hover .ex-tk, .ex-rail a:focus-visible .ex-tk { width: 30px; background: var(--text-strong); }
+.ex-rail a.ex-on .ex-tk { height: 3px; background: var(--accent); }
+.ex-rail a:focus-visible .ex-tk { outline: 2px solid var(--accent); outline-offset: 3px; }
+.ex-tip { position: absolute; left: 40px; top: 50%; transform: translateY(-50%); display: none; gap: 8px; align-items: baseline; white-space: nowrap; padding: 7px 12px; background: var(--card); border: 1px solid var(--border-strong); border-radius: var(--radius-md); box-shadow: var(--shadow-md); font-size: 13px; color: var(--text-strong); }
+.ex-tip b { font: 500 11px var(--font-mono); color: var(--accent); }
+.ex-rail a:hover .ex-tip, .ex-rail a:focus-visible .ex-tip { display: inline-flex; }
+@media (min-width: 901px) and (max-width: 1200px) { .ex-rail ~ .ex-shell { padding-left: 64px; padding-right: 64px; } }
+@media (max-width: 900px) { .ex-rail { display: none; } .ex-facts ol { columns: 1; } }
+@media (prefers-reduced-motion: reduce) { .ex-tk { transition: none; } .ex-hot.ex-pulse, .ex-node.ex-pulse, .ex-more.ex-pulse { animation: none; } }
+
+/* Connection diagram: vector parts, joined by labelled arrows. A structure view. */
+.ex-box { fill: var(--card); stroke: var(--border-strong); stroke-width: 1; }
+.ex-box--key { fill: var(--accent-subtle); stroke: var(--accent); stroke-width: 1.5; }
+.ex-box--alt { fill: var(--accent-2-subtle); stroke: var(--accent-2); stroke-width: 1.5; }
+.ex-box--off { stroke-dasharray: 4 3; }
+.ex-zone { fill: var(--bg-accent); stroke: var(--border-strong); stroke-width: 1; }
+.ex-t { fill: var(--text-strong); font: 500 14px var(--font-body); }
+.ex-ts { fill: var(--muted); font: 400 12px var(--font-body); }
+.ex-tm { fill: var(--muted); font: 500 11px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; }
+.ex-ta { fill: var(--accent); font: 500 11px var(--font-mono); letter-spacing: .06em; }
+.ex-tl { fill: var(--text); font: 400 11px var(--font-mono); }
+.ex-line { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+.ex-line--key { stroke: var(--accent); }
+.ex-line--off { stroke-dasharray: 5 4; }
+.ex-head-fill { fill: var(--muted); }
+.ex-head-fill--key { fill: var(--accent); }
+.ex-bar { fill: var(--border-strong); }
+.ex-figure svg *:not(.ex-hot) { pointer-events: none; }
+.ex-figure svg .ex-hot { pointer-events: all; }
+
+/* Hand-drawn figures (kit/draw.js, references/creative.md). Tones: plain, --key (the one red thing), --alt, --off (dashed). */
+.ex-figure svg .ex-hit, .ex-figure svg .ex-hit * { pointer-events: visiblePainted; }
+.ex-hit { cursor: pointer; outline: none; }
+.ex-hit:hover .ex-disc, .ex-hit:hover .ex-plate, .ex-hit:hover .ex-box, .ex-hit:hover .ex-ring { stroke-width: 2.5; }
+.ex-hit:focus-visible .ex-disc, .ex-hit:focus-visible .ex-plate, .ex-hit:focus-visible .ex-box { stroke: var(--ring); stroke-width: 3; }
+.ex-ic { fill: none; stroke: var(--text-strong); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.ex-ic--key { stroke: var(--accent); } .ex-ic--alt { stroke: var(--accent-2); }
+.ex-disc { fill: var(--card); stroke: var(--border-strong); stroke-width: 1.5; }
+.ex-disc--key { fill: var(--accent-subtle); stroke: var(--accent); }
+.ex-disc--alt { fill: var(--accent-2-subtle); stroke: var(--accent-2); }
+.ex-disc--off { stroke-dasharray: 4 3; }
+/* Logos are drawn for a light ground: the plate stays light in dark mode. */
+.ex-plate { fill: var(--card); stroke: var(--border-strong); stroke-width: 1.5; }
+@media (prefers-color-scheme:dark) { :root:not([data-theme="light"]) .ex-plate { fill: var(--text-strong); } }
+:root[data-theme="dark"] .ex-plate { fill: var(--text-strong); }
+.ex-plate--key { stroke: var(--accent); stroke-width: 2.5; }
+.ex-plate--off { stroke-dasharray: 4 3; }
+.ex-dot { fill: var(--muted); } .ex-dot--key { fill: var(--accent); } .ex-dot--alt { fill: var(--accent-2); }
+.ex-lead { stroke: var(--border-strong); stroke-width: 1; fill: none; }
+.ex-ring { fill: none; stroke-width: 2; }
+.ex-ring--hit { stroke: var(--accent); fill: var(--accent-subtle); }
+.ex-ring--safe { stroke: var(--border-strong); stroke-dasharray: 6 5; }
+.ex-core { fill: var(--accent-subtle); stroke: var(--accent); stroke-width: 2; }
+.ex-wall { fill: none; stroke: var(--accent); stroke-width: 7; stroke-dasharray: 2 6; stroke-linecap: round; }
+.ex-stamp rect { fill: none; stroke: var(--accent); stroke-width: 2; }
+.ex-stamp-t { fill: var(--accent); font: 600 12px var(--font-mono); letter-spacing: .12em; }
+.ex-solid { fill: var(--text-strong); } .ex-solid--key { fill: var(--accent); } .ex-solid--alt { fill: var(--accent-2); }
+
+/* Diagram colour key boxes (charts.js layer "k-stock", "k-conf", …). Use one family per page: plain/key/alt/off, or the key. */
+.ex-box--k-stock{fill:color-mix(in srgb,var(--key-stock) 14%,var(--card));stroke:var(--key-stock);stroke-width:1.5}
+.ex-box--k-conf{fill:color-mix(in srgb,var(--key-conf) 14%,var(--card));stroke:var(--key-conf);stroke-width:1.5}
+.ex-box--k-exp{fill:color-mix(in srgb,var(--key-exp) 14%,var(--card));stroke:var(--key-exp);stroke-width:1.5}
+.ex-box--k-ours{fill:color-mix(in srgb,var(--key-ours) 14%,var(--card));stroke:var(--key-ours);stroke-width:1.5}
+.ex-box--k-risk{fill:color-mix(in srgb,var(--key-risk) 14%,var(--card));stroke:var(--key-risk);stroke-width:1.5}
+.ex-box--k-outside{fill:color-mix(in srgb,var(--key-outside) 14%,var(--card));stroke:var(--key-outside);stroke-width:1.5}
+.ex-keyrow{display:flex;flex-wrap:wrap;gap:8px 16px;font:500 13px var(--font-body);color:var(--text-strong)}
+.ex-key{position:relative;cursor:help;border-radius:4px;outline:none}
+.ex-key:focus-visible{box-shadow:0 0 0 2px var(--ring)}
+.ex-key::before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;background:var(--c)}
+.ex-key:hover::after,.ex-key:focus::after{content:attr(data-tip);position:absolute;z-index:5;left:0;bottom:calc(100% + 6px);width:max-content;max-width:240px;padding:6px 10px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--text-strong);font:400 12px var(--font-body);box-shadow:var(--shadow-md)}
+
+/* Corner radii from the token contract (charts.js adds the class; rx is the CSS geometry property). */
+.ex-figure .ex-r-sm { rx: var(--radius-sm); }
+.ex-figure .ex-r-md { rx: var(--radius-md); }
+.ex-figure .ex-r-lg { rx: var(--radius-lg); }
+
+/* Bars (charts.js bars): chart series tokens, never the diagram key. */
+.ex-bar--s1 { fill: var(--series-1); } .ex-bar--s2 { fill: var(--series-2); } .ex-bar--s3 { fill: var(--series-3); }
+.ex-bar--s4 { fill: var(--series-4); } .ex-bar--s5 { fill: var(--series-5); } .ex-bar--key { fill: var(--accent); }
+.ex-cellbtn { all: unset; cursor: pointer; border-radius: var(--radius-sm); color: var(--text-strong); font-weight: 600; }
+.ex-cellbtn:hover { text-decoration: underline; }
+.ex-cellbtn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* View switch (charts.js views and data): one segmented control per data block. */
+.ex-views { display: grid; gap: 10px; }
+.ex-seg { display: inline-flex; justify-self: start; gap: 2px; padding: 3px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-full); }
+.ex-seg button { all: unset; cursor: pointer; padding: 4px 14px; min-height: 28px; display: inline-flex; align-items: center; border-radius: var(--radius-full); font: 500 12px var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.ex-seg button:hover { color: var(--text-strong); }
+.ex-seg button[aria-pressed="true"] { background: var(--text-strong); color: var(--card); }
+.ex-seg button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+/* Tabs (charts.js tabs): the same control, drawn as tabs, to switch between items such as customers or options. */
+.ex-tabs > .ex-seg { display: flex; flex-wrap: wrap; justify-self: stretch; gap: 4px; padding: 0; background: none; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; }
+.ex-tabs > .ex-seg button { border-radius: var(--radius-sm) var(--radius-sm) 0 0; padding: 8px 14px; margin-bottom: -1px; border-bottom: 2px solid transparent; font: 600 13px var(--font-body); letter-spacing: 0; text-transform: none; }
+.ex-tabs > .ex-seg button[aria-pressed="true"] { background: none; color: var(--text-strong); border-bottom-color: var(--accent); }
+
+/* ThemeEngine (explainer.js): one floating button per page, fixed in the bottom-right corner. */
+.ex-theme { position: fixed; z-index: 30; right: max(16px, env(safe-area-inset-right, 0px)); bottom: max(16px, env(safe-area-inset-bottom, 0px)); font-family: var(--font-body); }
+.ex-theme-btn { width: 44px; height: 44px; display: grid; place-items: center; border-radius: var(--radius-full); background: var(--card); color: var(--text-strong); border: 1px solid var(--border-strong); box-shadow: var(--shadow-md); cursor: pointer; }
+.ex-theme-btn:hover { border-color: var(--text-strong); }
+.ex-theme-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+.ex-theme-btn svg { width: 20px; height: 20px; }
+.ex-theme-menu { position: absolute; right: 0; bottom: 54px; width: min(320px, calc(100vw - 32px)); max-height: calc(100vh - 96px); overflow: auto; background: var(--card); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); padding: 12px; display: grid; gap: 10px; }
+.ex-theme-menu[hidden] { display: none; }
+.ex-theme-h { font: 500 11px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.ex-theme-list { display: grid; gap: 4px; }
+.ex-theme-opt { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: auto 1fr auto; gap: 2px 10px; align-items: center; padding: 8px; border-radius: var(--radius-md); border: 1px solid transparent; }
+.ex-theme-opt:hover, .ex-theme-opt:focus-visible { border-color: var(--border-strong); }
+.ex-theme-opt:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ex-theme-opt[aria-checked="true"] { border-color: var(--text-strong); }
+.ex-theme-opt b { color: var(--text-strong); font: 600 14px var(--font-body); }
+.ex-theme-opt em { grid-column: 2; font: 400 12px var(--font-body); font-style: normal; color: var(--muted); }
+.ex-theme-opt .ex-theme-tag { grid-row: 1 / span 2; grid-column: 3; font: 500 10px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.ex-sw { grid-row: 1 / span 2; display: flex; width: 44px; height: 28px; border-radius: var(--radius-sm); overflow: hidden; border: 1px solid var(--border-strong); background: var(--bg-accent); }
+.ex-sw i { flex: 1; }
+.ex-sw i:nth-child(1) { background: var(--card); } .ex-sw i:nth-child(2) { background: var(--accent); }
+.ex-sw i:nth-child(3) { background: var(--series-2); } .ex-sw i:nth-child(4) { background: var(--text-strong); }
+.ex-theme-acts { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 10px; border-top: 1px solid var(--border); }
+.ex-theme-acts button { all: unset; cursor: pointer; padding: 6px 12px; border-radius: var(--radius-full); border: 1px solid var(--border-strong); font: 500 12px var(--font-body); color: var(--text-strong); }
+.ex-theme-acts button:hover { border-color: var(--text-strong); }
+.ex-theme-acts button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ex-theme-acts button[disabled] { cursor: default; color: var(--muted); border-color: var(--border); }
+.ex-theme-note { margin: 0; font-size: 12px; color: var(--muted); }
+@media print { .ex-theme { display: none; } }
+</style>
+<style>
+.key-intro { padding-top: 0; }
+.key-nav, .key-legend { display: flex; flex-wrap: wrap; gap: 12px 22px; font-size: 13px; }
+.key-nav a, .key-sources a { color: var(--text-strong); text-underline-offset: 4px; }
+.key-nav a:focus-visible, .key-sources a:focus-visible { outline: 2px solid var(--ring); outline-offset: 4px; }
+.key-legend { color: var(--muted); }
+.key-legend span { display: inline-flex; align-items: center; gap: 8px; }
+.key-legend i { display: inline-block; width: 26px; border-top: 2px solid var(--border-strong); }
+.key-legend .key-dashed { border-top-style: dashed; }
+.key-screen, .key-rack { fill: var(--bg-accent); stroke: var(--border-strong); stroke-width: 1.5; }
+.key-screen { rx: var(--radius-lg); }
+.key-case { fill: none; stroke: var(--border-strong); stroke-width: 2; }
+.key-zone { fill: var(--accent-2-subtle); stroke: var(--accent-2); stroke-width: 1.5; stroke-dasharray: 6 5; }
+.key-off { stroke-dasharray: 6 5; }
+.key-label { fill: var(--text-strong); font: 500 12px var(--font-mono); }
+.key-small { fill: var(--muted); font: 400 12px var(--font-body); }
+.key-large { fill: var(--text-strong); font: 600 18px var(--font-body); }
+.key-tag { fill: var(--accent); font: 500 12px var(--font-mono); }
+.key-sources { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 16px 20px; }
+.key-sources summary { cursor: pointer; color: var(--text-strong); font-weight: 600; }
+.key-sources ol { padding-left: 22px; font-size: 14px; }
+.key-sources li { margin-block: 12px; }
+</style>
+</head>
+<body class="ex-page">
+<nav class="ex-rail" aria-label="Sections"></nav>
+<main class="ex-shell">
+<header class="ex-section key-intro">
+  <div class="ex-title"><h1>Secure Shell (SSH) key flow</h1><p>A private key proves who can sign in to a host.</p><div class="ex-meta">Today and target · 30 October 2026 · names only</div></div>
+  <nav class="key-nav" aria-label="Page"><a href="#today">Today</a><a href="#target">Target</a><a href="#move">Re-mint order</a><a href="#sources">Sources and limits</a></nav>
+</header>
+<section class="ex-section" id="today">
+  <div class="ex-head"><span class="ex-n">01</span><h2>Today: agents and disk files</h2><p>An agent signs for a person, while the gateway role makes deploy key files.</p></div>
+  <div id="today-map"></div>
+  <div class="key-legend"><span><i></i>Reported path or source code</span><span><i class="key-dashed"></i>No route or not checked</span><span>Open a part or an arrow label for its definition.</span></div>
+  <details class="ex-facts" data-def="The current state combines Samuel’s report with the gateway role in this repository."></details>
+</section>
+<section class="ex-section" id="target">
+  <div class="ex-head"><span class="ex-n">02</span><h2>Target: keys stay off disk</h2><p>The target keeps raw private login keys off desktop, gateway and host disks.</p></div>
+  <div id="target-map"></div>
+  <div class="key-legend"><span><i class="key-dashed"></i>PROPOSAL, NOT APPROVED</span><span>Runtime keys and short-lived certificates are alternatives.</span></div>
+  <details class="ex-facts" data-def="The target is a proposed access design, not evidence that it is live."></details>
+</section>
+<section class="ex-section" id="move">
+  <div class="ex-head"><span class="ex-n">03</span><h2>Replace, prove, revoke, remove</h2><p>Re-mint means to make a new secret at its new owner.</p></div>
+  <div id="move-map"></div>
+  <details class="ex-facts" data-def="A secret move replaces the old credential and ends the old access."></details>
+</section>
+<section class="ex-section" id="sources">
+  <div class="ex-head"><span class="ex-n">04</span><h2>Sources and limits</h2><p>A source states where a fact came from and what was checked.</p></div>
+  <details class="key-sources"><summary>Read the sources and limits</summary>
+    <p class="ex-def">These records support the page; no host or private key file was read.</p>
+    <ol>
+      <li>Samuel’s task report, 30 October 2026: 10 desktop agent keys, desktop private key files, shared deploy access, direct Haven access, and two customer hosts without a route.</li>
+      <li><a href="https://github.com/arcforgelabs/platform/blob/main/ansible/roles/gateway-runner/tasks/deploy-keys.yml#L16">Gateway role: deploy-keys.yml, line 16</a> makes deploy keys on the gateway; it does not upload desktop keys.</li>
+      <li><a href="https://github.com/arcforgelabs/platform/blob/main/ansible/roles/gateway-runner/defaults/main.yml#L154">Gateway defaults</a> set the key directory to /root/.ssh.</li>
+      <li><a href="https://github.com/arcforgelabs/platform/issues/193">OpenBao plan, #193, point 9</a> places certificates and the jump host after the secret move.</li>
+      <li><a href="https://github.com/arcforgelabs/platform/issues/215">Build order, #215</a> puts re-minting in step 4.3 and customer gateway builds in step 5.2.</li>
+      <li><a href="https://github.com/arcforgelabs/platform/issues/486">Backup gap, #486</a> links to #215 step 5.2; it does not specify per-gateway login keys.</li>
+      <li><a href="https://github.com/arcforgelabs/platform/blob/main/docs/ssh-exceptions.md">Access standard</a> calls for OpenSSH on Tailscale with short-lived OpenBao certificates.</li>
+      <li>The runtime-only keys and per-gateway key scope are targets from this task; their exact delivery design is open.</li>
+      <li>Product marks reuse the repository’s Simple Icons assets for Bitwarden, Yubico, OpenBao and Tailscale.</li>
+    </ol>
+  </details>
+  <nav class="key-nav" aria-label="Related pages"><a href="../vendor-security/vendor-security.html">Vendor security map</a><a href="../vendor-landscape/vendor-landscape.html">Who holds which key</a><a href="../system-map/system-map.html">System map</a></nav>
+</section>
+</main>
+<script data-ex-kit="themes.js">
+/* Theme registry. Generated by scripts/sync-themes; do not edit by hand. Each theme is a token set for the
+   contract in kit/tokens.css. explainer.js (themeEngine) applies one; Arc Forge is the fallback. */
+window.ExThemes = {
+  "fallback": "arc-forge",
+  "themes": [
+    {"id":"arc-forge","label":"Arc Forge","description":"Red, steel & grey","source":"kit/tokens.css (Arc Forge Design System)","fonts":"https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap","shape":{"radius-sm":"6px","radius-md":"10px","radius-lg":"14px","radius-full":"9999px","font-body":"\"Geist\",-apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,sans-serif","font-display":"var(--font-body)","font-mono":"\"JetBrains Mono\",ui-monospace,SFMono-Regular,Menlo,monospace"},"light":{"bg-accent":"#f2f2f5","card":"#ffffff","text":"#3a3a42","text-strong":"#18181b","muted":"#68676f","border":"#e2e2e8","border-strong":"#ccccd4","ring":"#c41e30","accent":"#c41e30","accent-subtle":"rgba(196,30,48,.08)","on-accent":"#ffffff","accent-2":"#5a626e","accent-2-subtle":"rgba(90,98,110,.08)","series-1":"#c41e30","series-2":"#5a626e","series-3":"#18181b","series-4":"#8a6d3b","series-5":"#3f6f8f","shadow-md":"0 4px 12px rgba(0,0,0,.06)","shadow-lg":"0 12px 28px rgba(0,0,0,.08)"},"dark":{"bg-accent":"#0d0d0f","card":"#111113","text":"#c6c6cb","text-strong":"#f5f5f7","muted":"#8a8a94","border":"#202026","border-strong":"#303038","ring":"#e5243b","accent":"#e7364b","accent-subtle":"rgba(229,36,59,.12)","on-accent":"#0d0d0f","accent-2":"#b8bdc4","accent-2-subtle":"rgba(184,189,196,.1)","series-1":"#ef4e61","series-2":"#b8bdc4","series-3":"#f5f5f7","series-4":"#d9b26a","series-5":"#7fb3d5","shadow-md":"0 4px 16px rgba(0,0,0,.5)","shadow-lg":"0 12px 32px rgba(0,0,0,.6)"}},
+    {"id":"maia-rose","label":"Maia Rose","description":"Soft and rounded","source":"arcforgelabs/themes themes/maia-rose (shadcn preset b4W4Iv9tfn)","fonts":"https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Merriweather:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap","shape":{"radius-sm":"8.4px","radius-md":"11.2px","radius-lg":"14px","radius-full":"9999px","font-body":"\"IBM Plex Sans\", ui-sans-serif, system-ui, sans-serif","font-display":"\"Merriweather\", serif","font-mono":"\"JetBrains Mono\",ui-monospace,SFMono-Regular,Menlo,monospace"},"light":{"bg-accent":"oklch(1 0 0)","card":"oklch(1 0 0)","text":"oklch(0.147 0.004 49.25)","text-strong":"oklch(0.147 0.004 49.25)","muted":"#6f6862","border":"oklch(0.923 0.003 48.717)","border-strong":"#bbbaba","ring":"#99938f","accent":"oklch(0.514 0.222 16.935)","accent-subtle":"rgba(199, 0, 54, 0.1)","on-accent":"oklch(0.969 0.015 12.422)","accent-2":"oklch(0.444 0.011 73.639)","accent-2-subtle":"rgba(87, 83, 77, 0.12)","series-1":"oklch(0.514 0.222 16.935)","series-2":"oklch(0.553 0.013 58.071)","series-3":"oklch(0.444 0.011 73.639)","series-4":"oklch(0.374 0.01 67.558)","series-5":"oklch(0.268 0.007 34.298)","shadow-md":"0 4px 12px rgba(0,0,0,.06)","shadow-lg":"0 12px 28px rgba(0,0,0,.08)"},"dark":{"bg-accent":"oklch(0.147 0.004 49.25)","card":"oklch(0.216 0.006 56.043)","text":"oklch(0.985 0.001 106.423)","text-strong":"oklch(0.985 0.001 106.423)","muted":"oklch(0.709 0.01 56.259)","border":"oklch(1 0 0 / 10%)","border-strong":"#5a5856","ring":"oklch(0.553 0.013 58.071)","accent":"#c76182","accent-subtle":"rgba(165, 0, 54, 0.1)","on-accent":"#000000","accent-2":"#6b6862","accent-2-subtle":"rgba(87, 83, 77, 0.12)","series-1":"#b7335e","series-2":"oklch(0.553 0.013 58.071)","series-3":"#6b6862","series-4":"#696662","series-5":"#696666","shadow-md":"0 4px 16px rgba(0,0,0,.5)","shadow-lg":"0 12px 32px rgba(0,0,0,.6)"}},
+    {"id":"harbour","label":"Harbour","description":"Teal, mint & cream","source":"arcforgelabs/flow server/theme/themes.js (harbour)","fonts":"https://fonts.googleapis.com/css2?family=Nunito+Sans:wght@400;600;700&family=Playfair+Display:wght@400;700&family=JetBrains+Mono:wght@400;500&display=swap","shape":{"radius-sm":"4px","radius-md":"6px","radius-lg":"10px","radius-full":"9999px","font-body":"'Nunito Sans Variable', 'Nunito Sans', system-ui, -apple-system, 'Segoe UI', sans-serif","font-display":"'Playfair Display Variable', 'Playfair Display', Georgia, 'Times New Roman', serif","font-mono":"'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace"},"light":{"bg-accent":"#fdfaf8","card":"#fefffe","text":"#0d4e5f","text-strong":"#0a3c49","muted":"#4e6365","border":"#dee5e6","border-strong":"#8fb7be","ring":"#4a7c88","accent":"#0d4e5f","accent-subtle":"#e4ffff","on-accent":"#fefffe","accent-2":"#5d7374","accent-2-subtle":"rgba(93, 115, 116, 0.1)","series-1":"#0d4e5f","series-2":"#22663f","series-3":"#8a5a00","series-4":"#4a7c88","series-5":"#5d7374","shadow-md":"0 1px 2px rgba(13, 78, 95, 0.05), 0 2px 6px rgba(13, 78, 95, 0.06)","shadow-lg":"0 1px 2px rgba(13, 78, 95, 0.05), 0 2px 6px rgba(13, 78, 95, 0.06)"},"dark":{"bg-accent":"#071f26","card":"#0c2830","text":"#d9e8ea","text-strong":"#fefffe","muted":"#a5bfc3","border":"#1b414b","border-strong":"#4a7c88","ring":"#8fb7be","accent":"#c5feff","accent-subtle":"rgba(197, 254, 255, 0.10)","on-accent":"#0d4e5f","accent-2":"#8fb0b5","accent-2-subtle":"rgba(143, 176, 181, 0.1)","series-1":"#c5feff","series-2":"#86d3a1","series-3":"#e7b75c","series-4":"rgba(197, 254, 255, 0.45)","series-5":"#8fb0b5","shadow-md":"0 1px 2px rgba(0, 0, 0, 0.30), 0 4px 12px rgba(0, 0, 0, 0.20)","shadow-lg":"0 1px 2px rgba(0, 0, 0, 0.30), 0 4px 12px rgba(0, 0, 0, 0.20)"}},
+    {"id":"meridian","label":"Meridian","description":"Navy, champagne & stone","source":"arcforgelabs/flow server/theme/themes.js (meridian)","fonts":"https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700&family=Playfair+Display:wght@400;700&family=JetBrains+Mono:wght@400;500&display=swap","shape":{"radius-sm":"0px","radius-md":"0px","radius-lg":"2px","radius-full":"9999px","font-body":"'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif","font-display":"'Playfair Display Variable', 'Playfair Display', Georgia, 'Times New Roman', serif","font-mono":"'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace"},"light":{"bg-accent":"#f6f3ef","card":"#ffffff","text":"#1d3444","text-strong":"#13242f","muted":"#4d6575","border":"#e0dbd1","border-strong":"#b8a685","ring":"#b08850","accent":"#1d3444","accent-subtle":"#faefdd","on-accent":"#f8dfb9","accent-2":"#526a7a","accent-2-subtle":"rgba(82, 106, 122, 0.1)","series-1":"#1d3444","series-2":"#22663f","series-3":"#8a5a00","series-4":"#ae9064","series-5":"#526a7a","shadow-md":"0 1px 2px rgba(29, 52, 68, 0.06)","shadow-lg":"0 1px 2px rgba(29, 52, 68, 0.06)"},"dark":{"bg-accent":"#14252f","card":"#192d3a","text":"#ece5d8","text-strong":"#fbf4e8","muted":"#b9c3c9","border":"#2c4555","border-strong":"#56707f","ring":"#f8dfb9","accent":"#f8dfb9","accent-subtle":"rgba(248, 223, 185, 0.12)","on-accent":"#1d3444","accent-2":"#a3b2bb","accent-2-subtle":"rgba(163, 178, 187, 0.1)","series-1":"#f8dfb9","series-2":"#86d3a1","series-3":"#e7b75c","series-4":"rgba(248, 223, 185, 0.45)","series-5":"#a3b2bb","shadow-md":"0 1px 2px rgba(0, 0, 0, 0.30)","shadow-lg":"0 1px 2px rgba(0, 0, 0, 0.30)"}}
+  ]
+};
+</script>
+<script data-ex-kit="charts.js">
+/* Explainer charts (references/charts.md). Data-driven vector graphics for the top-rated Chart Lab kinds.
+   Each renderer draws into an element (usually a .ex-figure), puts an .ex-hot rect with data-ex
+   over every part, and adds inline items to window.EX. Load this file and call the renderers
+   BEFORE explainer.js, so the runtime finds every [data-ex].
+   Item field `ex`: a key into window.EX, or an object {t, l, d, x} that is added under an auto key.
+   Layers: "" (plain), "key" (red, the one thing to see first), "alt" (steel), "off" (dashed, optional).
+   Colours, fonts and radii come from the token contract (kit/tokens.css) through classes and var(); no literal colours.
+   Every chart is kept with its data. ExCharts.redraw() draws them all again (explainer.js calls it on a theme change),
+   with the same auto keys, so a pop-up or a Facts list still finds its part. */
+(function () {
+  var drawn = [], depth = 0, ctx = { p: 'c', n: 0 };
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function key(ex, hint) {
+    if (!ex) return '';
+    if (typeof ex === 'string') return ex;
+    var k = 'auto.' + ctx.p + '.' + (hint || 'item') + '.' + (++ctx.n);
+    (window.EX = window.EX || {})[k] = ex; return k;
+  }
+  function mod(base, layer) { return base + (layer ? ' ' + base + '--' + layer : ''); }
+  // Corner radius from the token contract: a class sets the rx property; the attribute is the fallback when styles do not apply.
+  function rc(rx) { return rx >= 14 ? 'ex-r-lg' : rx >= 10 ? 'ex-r-md' : 'ex-r-sm'; }
+  function hot(k, x, y, w, h, rx) {
+    rx = rx == null ? 10 : rx;
+    return k ? '<rect class="ex-hot ' + rc(rx) + '" data-ex="' + esc(k) + '" x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + rx + '"/>' : '';
+  }
+  function svg(el, w, h, label, body, hots, minW) {
+    var id = 'exc-' + ctx.p;
+    var defs = '<defs>' +
+      '<marker id="' + id + 'h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ex-head-fill" d="M0 0 L10 5 L0 10 z"/></marker>' +
+      '<marker id="' + id + 'k" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ex-head-fill ex-head-fill--key" d="M0 0 L10 5 L0 10 z"/></marker></defs>';
+    el.innerHTML = '<svg viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="' + esc(label || '') + '"' +
+      ' style="max-width:' + w + 'px;min-width:' + Math.min(minW || w, w) + 'px">' + defs + body.replace(/\{M\}/g, id).replace(/(<rect class="[^"]*)("[^>]*? rx="(\d+)")/g, function (m, a, b, rx) { return a + ' ' + rc(+rx) + b; }) + '<g>' + hots + '</g></svg>';
+    return el.firstChild;
+  }
+  function boxText(x, y, w, h, title, sub) {
+    var cy = y + h / 2;
+    return sub
+      ? '<text class="ex-t" x="' + (x + 14) + '" y="' + (cy - 3) + '">' + esc(title) + '</text><text class="ex-ts" x="' + (x + 14) + '" y="' + (cy + 15) + '">' + esc(sub) + '</text>'
+      : '<text class="ex-t" x="' + (x + 14) + '" y="' + (cy + 5) + '">' + esc(title) + '</text>';
+  }
+
+  /* Connection diagram: parts as boxes in columns, joined by labelled arrows. A structure view.
+     {cols: ["Reader", "Page"], nodes: [{id, col, row, title, sub, layer, ex}],
+      edges: [{from, to, label, layer, ex}], boxW, boxH, gapX, gapY} */
+  function connection(el, o) {
+    var bw = o.boxW || 200, bh = o.boxH || 62, gx = o.gapX || 120, gy = o.gapY || 34, top = o.cols ? 44 : 16, pad = 20;
+    var byId = {}, maxCol = 0, maxRow = 0, body = '', hots = '';
+    o.nodes.forEach(function (n) { n.x = pad + n.col * (bw + gx); n.y = top + n.row * (bh + gy); byId[n.id] = n; maxCol = Math.max(maxCol, n.col); maxRow = Math.max(maxRow, n.row); });
+    var W = pad * 2 + (maxCol + 1) * bw + maxCol * gx, H = top + (maxRow + 1) * bh + maxRow * gy + 20;
+    (o.cols || []).forEach(function (c, i) { body += '<text class="ex-tm" x="' + (pad + i * (bw + gx)) + '" y="24">' + esc(c) + '</text>'; });
+    (o.edges || []).forEach(function (e) {
+      var a = byId[e.from], b = byId[e.to], d, lx, ly;
+      if (!a || !b) throw new Error('connection: unknown node in edge ' + e.from + ' → ' + e.to);
+      if (a.col === b.col) {
+        var down = b.row > a.row, x = a.x + bw / 2, y1 = down ? a.y + bh : a.y, y2 = down ? b.y : b.y + bh;
+        d = 'M' + x + ' ' + y1 + ' V' + y2; lx = x + 8; ly = (y1 + y2) / 2 + 4;
+      } else {
+        var right = b.col > a.col, x1 = right ? a.x + bw : a.x, x2 = right ? b.x : b.x + bw;
+        var ya = a.y + bh / 2 + (e.offset || 0), yb = b.y + bh / 2 + (e.offset || 0), mx = (x1 + x2) / 2;
+        d = ya === yb ? 'M' + x1 + ' ' + ya + ' H' + x2 : 'M' + x1 + ' ' + ya + ' H' + mx + ' V' + yb + ' H' + x2;
+        lx = Math.min(x1, x2) + 8; ly = ya - 8;
+      }
+      body += '<path class="' + mod('ex-line', e.layer === 'key' ? 'key' : e.layer === 'off' ? 'off' : '') + '" d="' + d + '" marker-end="url(#{M}' + (e.layer === 'key' ? 'k' : 'h') + ')"/>';
+      if (e.label) {
+        body += '<text class="' + (e.ex ? 'ex-ta' : 'ex-tl') + '" x="' + lx + '" y="' + ly + '">' + esc(e.label) + '</text>';
+        if (e.ex) hots += hot(key(e.ex, 'edge'), lx - 4, ly - 13, e.label.length * 7 + 8, 18, 4);
+      }
+    });
+    o.nodes.forEach(function (n) {
+      body += '<rect class="' + mod('ex-box', n.layer) + (n.layer === 'off' ? '' : '') + '" x="' + n.x + '" y="' + n.y + '" width="' + bw + '" height="' + bh + '" rx="10"/>' + boxText(n.x, n.y, bw, bh, n.title, n.sub);
+      hots += hot(key(n.ex, n.id), n.x, n.y, bw, bh);
+    });
+    return svg(el, W, H, o.label, body, hots, o.minWidth || 760);
+  }
+
+  /* Container diagram: zones that hold parts. Rated great.
+     {zones: [{title, layer, ex, items: [{title, sub, layer, ex}]}], perRow: 2, zoneCols: 2} */
+  function container(el, o) {
+    var per = o.perRow || 2, zc = o.zoneCols || Math.min(o.zones.length, 3), iw = o.itemW || 170, ih = o.itemH || 54, g = 12, pad = 20, zh0 = 40;
+    var zw = per * iw + (per - 1) * g + 2 * 16, body = '', hots = '', rowsH = [];
+    o.zones.forEach(function (z, i) { var r = Math.floor(i / zc), h = zh0 + Math.ceil(z.items.length / per) * (ih + g) + 4; rowsH[r] = Math.max(rowsH[r] || 0, h); });
+    var W = pad * 2 + zc * zw + (zc - 1) * 24, H = pad * 2 + rowsH.reduce(function (s, h) { return s + h; }, 0) + (rowsH.length - 1) * 24;
+    o.zones.forEach(function (z, i) {
+      var r = Math.floor(i / zc), c = i % zc, zx = pad + c * (zw + 24), zy = pad;
+      for (var k = 0; k < r; k++) zy += rowsH[k] + 24;
+      var zcls = z.layer ? mod('ex-box', z.layer) : 'ex-zone';
+      body += '<rect class="' + zcls + '" x="' + zx + '" y="' + zy + '" width="' + zw + '" height="' + rowsH[r] + '" rx="14"/><text class="ex-tm" x="' + (zx + 16) + '" y="' + (zy + 26) + '">' + esc(z.title) + '</text>';
+      hots += hot(key(z.ex, 'zone'), zx, zy, zw, 34, 14);
+      z.items.forEach(function (it, j) {
+        var x = zx + 16 + (j % per) * (iw + g), y = zy + zh0 + Math.floor(j / per) * (ih + g);
+        body += '<rect class="' + mod('ex-box', it.layer) + '" x="' + x + '" y="' + y + '" width="' + iw + '" height="' + ih + '" rx="10"/>' + boxText(x, y, iw, ih, it.title, it.sub);
+        hots += hot(key(it.ex, 'part'), x, y, iw, ih);
+      });
+    });
+    return svg(el, W, H, o.label, body, hots, o.minWidth || 760);
+  }
+
+  /* Capacity bars: one limit split into named parts, one bar per step. Rated good.
+     {limit: 200, unit: "k", rows: [{label, parts: [{label, value, layer, ex}]}]} */
+  function capacity(el, o) {
+    var lw = o.labelW || 150, bw = o.barW || 560, bh = 30, gy = 30, pad = 20, top = 34, body = '', hots = '';
+    var W = pad * 2 + lw + bw + 60, H = top + o.rows.length * (bh + gy) + 10, u = o.unit || '';
+    body += '<text class="ex-tm" x="' + (pad + lw) + '" y="20">0</text><text class="ex-tm" x="' + (pad + lw + bw) + '" y="20" text-anchor="end">' + esc(o.limit + u) + ' limit</text>';
+    o.rows.forEach(function (r, i) {
+      var y = top + i * (bh + gy), x = pad + lw, used = 0;
+      body += '<text class="ex-t" x="' + pad + '" y="' + (y + 20) + '">' + esc(r.label) + '</text>';
+      body += '<rect class="ex-box ex-box--off" x="' + x + '" y="' + y + '" width="' + bw + '" height="' + bh + '" rx="6"/>';
+      r.parts.forEach(function (p) {
+        var w = bw * p.value / o.limit;
+        body += '<rect class="' + mod('ex-box', p.layer) + '" x="' + x + '" y="' + y + '" width="' + w + '" height="' + bh + '" rx="6"/>';
+        if (w > 60) body += '<text class="ex-ts" x="' + (x + 8) + '" y="' + (y + 19) + '">' + esc(p.label) + '</text>';
+        hots += hot(key(p.ex || { t: p.label, l: r.label, d: p.label + ' is one part of ' + r.label + '.', x: ['It uses ' + p.value + u + ' of ' + o.limit + u + '.', 'That is ' + Math.round(100 * p.value / o.limit) + '% of the limit.'] }, 'part'), x, y, w, bh, 6);
+        x += w; used += p.value;
+      });
+      body += '<text class="' + (used > o.limit ? 'ex-ta' : 'ex-tl') + '" x="' + (pad + lw + bw + 8) + '" y="' + (y + 20) + '">' + Math.round(100 * used / o.limit) + '%</text>';
+    });
+    return svg(el, W, H, o.label, body, hots, o.minWidth || 760);
+  }
+
+  /* Heatmap: a value for each row and column pair. Rated great.
+     {rows: [..], cols: [..], values: [[..]], fmt: v => text, cellEx: (row, col, v) => {t,l,d,x}} */
+  /* Column headers for fixed-width columns. headers: 'auto' (default), 'flat', 'wrap' or 'angle'.
+     auto: flat when every title fits its column, two wrapped lines when that fits, else angled.
+     Angled titles rise left to right at 40 degrees from the column centre, with a short guide line,
+     the usual form for a matrix with fixed columns. Returns {svg, top, right}: header height and the
+     extra width the last angled title needs. Widths are estimated for .ex-tm (11px mono, uppercase). */
+  function colHeads(cols, x0, cw, mode) {
+    var cpx = 7.7, room = cw - 10, out = '', top = 40, right = 0, A = 40 * Math.PI / 180;
+    function fits(s) { return String(s).length * cpx <= room; }
+    function wrap(s) {
+      var lines = [''];
+      String(s).split(' ').forEach(function (w) { var cur = lines[lines.length - 1], next = cur ? cur + ' ' + w : w; if (!cur || fits(next)) lines[lines.length - 1] = next; else lines.push(w); });
+      return lines;
+    }
+    mode = mode || 'auto';
+    if (mode === 'auto') mode = cols.every(fits) ? 'flat' : cols.every(function (c) { var l = wrap(c); return l.length <= 2 && l.every(fits); }) ? 'wrap' : 'angle';
+    if (mode === 'flat') {
+      cols.forEach(function (c, j) { out += '<text class="ex-tm" x="' + (x0 + j * cw + cw / 2) + '" y="26" text-anchor="middle">' + esc(c) + '</text>'; });
+    } else if (mode === 'wrap') {
+      top = 56;
+      cols.forEach(function (c, j) {
+        var l = wrap(c), cx = x0 + j * cw + cw / 2, y = top - 14 - (l.length - 1) * 15;
+        l.forEach(function (line, k) { out += '<text class="ex-tm" x="' + cx + '" y="' + (y + k * 15) + '" text-anchor="middle">' + esc(line) + '</text>'; });
+      });
+    } else {
+      var maxLen = Math.max.apply(null, cols.map(function (c) { return String(c).length * cpx; }));
+      top = Math.ceil(maxLen * Math.sin(A)) + 30;
+      cols.forEach(function (c, j) {
+        var cx = x0 + j * cw + cw / 2, by = top - 10, len = String(c).length * cpx;
+        out += '<path d="M' + cx + ' ' + (top - 2) + 'V' + (by + 2) + '" style="stroke:var(--border);stroke-width:1"/>';
+        out += '<text class="ex-tm" x="' + (cx + 2) + '" y="' + by + '" transform="rotate(-40 ' + cx + ' ' + by + ')">' + esc(c) + '</text>';
+        right = Math.max(right, cx + 2 + len * Math.cos(A) - (x0 + cols.length * cw));
+      });
+      right = Math.max(0, Math.ceil(right));
+    }
+    return { svg: out, top: top, right: right };
+  }
+
+  function heatmap(el, o) {
+    var lw = o.labelW || 140, cw = o.cellW || 64, ch = o.cellH || 40, pad = 20, body = '', hots = '';
+    var flat = [].concat.apply([], o.values), lo = Math.min.apply(null, flat), hi = Math.max.apply(null, flat), fmt = o.fmt || String;
+    var heads = colHeads(o.cols, pad + lw, cw, o.headers), top = heads.top;
+    var W = pad * 2 + lw + o.cols.length * cw + heads.right, H = top + o.rows.length * ch + pad;
+    body += heads.svg;
+    o.rows.forEach(function (r, i) {
+      var y = top + i * ch;
+      body += '<text class="ex-t" x="' + pad + '" y="' + (y + ch / 2 + 5) + '">' + esc(r) + '</text>';
+      o.cols.forEach(function (c, j) {
+        var v = o.values[i][j], t = hi === lo ? 1 : (v - lo) / (hi - lo), x = pad + lw + j * cw;
+        var fill = t < .5 ? 'color-mix(in oklab, var(--seq-2) ' + Math.round(t * 200) + '%, var(--seq-1))' : 'color-mix(in oklab, var(--seq-3) ' + Math.round((t - .5) * 200) + '%, var(--seq-2))';
+        body += '<rect class="ex-cell" x="' + (x + 1) + '" y="' + (y + 1) + '" width="' + (cw - 2) + '" height="' + (ch - 2) + '" rx="4" style="fill:' + fill + '"/>';
+        body += '<text class="ex-tl" x="' + (x + cw / 2) + '" y="' + (y + ch / 2 + 4) + '" text-anchor="middle" style="fill:' + inkOn(el, fill) + '">' + esc(fmt(v)) + '</text>';
+        var ex = o.cellEx ? o.cellEx(r, c, v) : { t: r + ' · ' + c, l: 'Heatmap', d: 'This cell is ' + r + ' against ' + c + '.', x: ['Its value is ' + fmt(v) + '.'] };
+        hots += hot(key(ex, 'cell'), x + 1, y + 1, cw - 2, ch - 2, 4);
+      });
+    });
+    return svg(el, W, H, o.label, body, hots, o.minWidth || Math.min(760, W));
+  }
+
+  /* Sankey: flows as bands; band width = amount. Rated great.
+     {nodes: [{id, col, title, layer, ex}], links: [{from, to, value, layer, ex}], unit} */
+  function sankey(el, o) {
+    var nw = 14, gap = o.gapY || 26, pad = 20, H = o.height || 320, W = o.width || 760, labelW = o.labelW || 150, body = '', hots = '', u = o.unit || '';
+    var byId = {}, cols = [];
+    o.nodes.forEach(function (n) { n.inV = 0; n.outV = 0; byId[n.id] = n; (cols[n.col] = cols[n.col] || []).push(n); });
+    o.links.forEach(function (l) { byId[l.from].outV += l.value; byId[l.to].inV += l.value; });
+    o.nodes.forEach(function (n) { n.v = Math.max(n.inV, n.outV); });
+    var scale = Infinity;
+    cols.forEach(function (c) { var s = c.reduce(function (a, n) { return a + n.v; }, 0); scale = Math.min(scale, (H - 2 * pad - (c.length - 1) * gap) / s); });
+    var x0 = pad + labelW, colW = cols.length > 1 ? (W - pad - labelW - nw - x0) / (cols.length - 1) : 0;
+    cols.forEach(function (c, ci) {
+      var y = pad;
+      c.forEach(function (n) { n.left = ci === 0 && cols.length > 1; n.x = x0 + ci * colW; n.y = y; n.h = n.v * scale; n.oy = y; n.iy = y; y += n.h + gap; });
+    });
+    o.links.forEach(function (l) {
+      var a = byId[l.from], b = byId[l.to], h = l.value * scale, x1 = a.x + nw, x2 = b.x, y1 = a.oy, y2 = b.iy, mx = (x1 + x2) / 2;
+      a.oy += h; b.iy += h;
+      var d = 'M' + x1 + ' ' + y1 + ' C' + mx + ' ' + y1 + ' ' + mx + ' ' + y2 + ' ' + x2 + ' ' + y2 + ' V' + (y2 + h) + ' C' + mx + ' ' + (y2 + h) + ' ' + mx + ' ' + (y1 + h) + ' ' + x1 + ' ' + (y1 + h) + ' Z';
+      var k = key(l.ex || { t: a.title + ' → ' + b.title, l: 'Flow', d: 'This flow goes from ' + a.title + ' to ' + b.title + '.', x: ['It carries ' + l.value + u + '.', 'That is ' + Math.round(100 * l.value / a.v) + '% of ' + a.title + '.'] }, 'flow');
+      body += '<path d="' + d + '" style="fill:' + (l.layer === 'key' ? 'var(--accent)' : l.layer === 'alt' ? 'var(--accent-2)' : 'var(--border-strong)') + ';fill-opacity:' + (l.layer ? .35 : .5) + '"/>';
+      hots += '<path class="ex-hot" data-ex="' + esc(k) + '" d="' + d + '"/>';
+    });
+    o.nodes.forEach(function (n) {
+      body += '<rect class="ex-cell" x="' + n.x + '" y="' + n.y + '" width="' + nw + '" height="' + Math.max(n.h, 2) + '" rx="3" style="fill:' + (n.layer === 'key' ? 'var(--accent)' : n.layer === 'alt' ? 'var(--accent-2)' : 'var(--text-strong)') + '"/>';
+      var tx = n.left ? n.x - 8 : n.x + nw + 8, anchor = n.left ? ' text-anchor="end"' : '';
+      body += '<text class="ex-t"' + anchor + ' x="' + tx + '" y="' + (n.y + n.h / 2 + 1) + '">' + esc(n.title) + '</text><text class="ex-ts"' + anchor + ' x="' + tx + '" y="' + (n.y + n.h / 2 + 17) + '">' + esc(n.v + u) + '</text>';
+      hots += hot(key(n.ex || { t: n.title, l: 'Node', d: n.title + ' is one stage of the flow.', x: [n.title + ' carries ' + n.v + u + '.'] }, n.id), n.left ? n.x - labelW + 10 : n.x - 2, n.y, nw + labelW - 10, Math.max(n.h, 34), 4);
+    });
+    return svg(el, W, H, o.label, body, hots, o.minWidth || 760);
+  }
+
+  /* ---- Colour reading: a token expression as the browser paints it (for ink choice and the check). ---- */
+  var cv = null;
+  function rgba(el, expr) {
+    var probe = document.createElement('i');
+    probe.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;color:' + expr;
+    (el || document.body).appendChild(probe);
+    var c = getComputedStyle(probe).color; probe.remove();
+    cv = cv || document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    cv.clearRect(0, 0, 1, 1); cv.fillStyle = c; cv.fillRect(0, 0, 1, 1);
+    var d = cv.getImageData(0, 0, 1, 1).data;
+    return [d[0], d[1], d[2], d[3] / 255];
+  }
+  function lum(c) { return c.slice(0, 3).map(function (x) { x /= 255; return x <= .04045 ? x / 12.92 : Math.pow((x + .055) / 1.055, 2.4); }).reduce(function (s, x, i) { return s + x * [.2126, .7152, .0722][i]; }, 0); }
+  function contrast(a, b) { var x = lum(a), y = lum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); }
+  // The text token that reads best on a fill: --text-strong or --on-accent.
+  function inkOn(el, fill) {
+    if (!el.isConnected) return 'var(--text-strong)';
+    var f = rgba(el, fill);
+    return contrast(rgba(el, 'var(--text-strong)'), f) >= contrast(rgba(el, 'var(--on-accent)'), f) ? 'var(--text-strong)' : 'var(--on-accent)';
+  }
+
+  /* Bars: one bar per row, coloured from the chart series tokens. Rated good.
+     {rows: [{label, value, layer, ex}], unit, max, label} */
+  function bars(el, o) {
+    var lw = o.labelW || 160, bw = o.barW || 520, bh = 26, gy = 14, pad = 20, top = 30, body = '', hots = '', u = o.unit || '';
+    var max = o.max || Math.max.apply(null, o.rows.map(function (r) { return r.value; }));
+    var W = pad * 2 + lw + bw + 70, H = top + o.rows.length * (bh + gy) + 6;
+    body += '<text class="ex-tm" x="' + (pad + lw) + '" y="18">0</text><text class="ex-tm" x="' + (pad + lw + bw) + '" y="18" text-anchor="end">' + esc(max + u) + '</text>';
+    o.rows.forEach(function (r, i) {
+      var y = top + i * (bh + gy), w = Math.max(2, bw * r.value / max), s = r.layer === 'key' ? 'ex-bar--key' : 'ex-bar--s' + (i % 5 + 1);
+      body += '<text class="ex-t" x="' + pad + '" y="' + (y + 18) + '">' + esc(r.label) + '</text>';
+      body += '<rect class="ex-bar ' + s + '" x="' + (pad + lw) + '" y="' + y + '" width="' + w + '" height="' + bh + '" rx="4"/>';
+      body += '<text class="ex-tl" x="' + (pad + lw + w + 8) + '" y="' + (y + 17) + '">' + esc(r.value + u) + '</text>';
+      hots += hot(key(r.ex || { t: r.label, l: o.layer || 'Value', d: r.label + ' is one row of ' + (o.label || 'this data') + '.', x: ['Its value is ' + r.value + u + '.'] }, 'row' + i), pad, y - 4, lw + w + 60, bh + 8, 4);
+    });
+    return svg(el, W, H, o.label, body, hots, o.minWidth || 760);
+  }
+
+  /* CrispTable from rows. {cols: ["Part", "Value"], rows: [{cells: [..], ex}]} */
+  function table(el, o) {
+    var h = '<div class="ex-table-wrap"><table class="ex-table"><thead><tr>' + o.cols.map(function (c) { return '<th scope="col">' + esc(c) + '</th>'; }).join('') + '</tr></thead><tbody>';
+    o.rows.forEach(function (r, i) {
+      var k = key(r.ex, 'row' + i);
+      h += '<tr>' + r.cells.map(function (c, j) { return j === 0 && k ? '<td><button type="button" class="ex-cellbtn" data-ex="' + esc(k) + '">' + esc(c) + '</button></td>' : '<td>' + esc(c) + '</td>'; }).join('') + '</tr>';
+    });
+    el.innerHTML = h + '</tbody></table></div>';
+    return el.firstChild;
+  }
+
+  /* View switch: the same data as a chart, a table or a diagram. One segmented control per data block.
+     {label, views: [{id, label, draw: function (el) {..}}], start} */
+  function views(el, o) {
+    var cur = el.dataset.view || o.start || o.views[0].id, v = o.views.filter(function (x) { return x.id === cur; })[0] || o.views[0];
+    el.classList.add('ex-views');
+    el.innerHTML = '<div class="ex-seg" role="group" aria-label="' + esc((o.label || 'Data') + ': view') + '">' +
+      o.views.map(function (x) { return '<button type="button" data-view="' + esc(x.id) + '" aria-pressed="' + (x === v) + '">' + esc(x.label) + '</button>'; }).join('') +
+      '</div><div class="ex-view"></div>';
+    var body = el.lastChild;
+    if (v.id !== 'table') body.classList.add('ex-figure');
+    v.draw(body);
+    el.querySelectorAll('.ex-seg button').forEach(function (b) {
+      b.addEventListener('click', function (e) { e.stopPropagation(); el.dataset.view = b.dataset.view; redrawOne(el); el.querySelector('[data-view="' + b.dataset.view + '"]').focus(); });
+    });
+    return el;
+  }
+
+  /* Data block: one data set, three views. Chart = bars, table = CrispTable, diagram = capacity (each row's share of the limit).
+     {label, unit, cols, rows: [{label, value, layer, ex}], limit, total, views: ["chart", "table", "diagram"], start} */
+  function data(el, o) {
+    var u = o.unit || '', sum = o.rows.reduce(function (s, r) { return s + r.value; }, 0), limit = o.limit || sum;
+    var rows = o.rows.map(function (r) {
+      return { label: r.label, value: r.value, layer: r.layer, ex: r.ex || { t: r.label, l: o.layer || 'Value', d: r.label + ' is one part of ' + (o.label || 'the total') + '.', x: ['Its value is ' + r.value + u + '.', 'That is ' + Math.round(100 * r.value / limit) + '% of ' + limit + u + '.'] } };
+    });
+    var all = {
+      chart: { id: 'chart', label: 'Chart', draw: function (b) { bars(b, { label: o.label, unit: u, rows: rows }); } },
+      table: { id: 'table', label: 'Table', draw: function (b) { table(b, { cols: o.cols || ['Part', 'Value', 'Share'], rows: rows.map(function (r) { return { cells: [r.label, r.value + u, Math.round(100 * r.value / limit) + '%'], ex: r.ex }; }) }); } },
+      diagram: { id: 'diagram', label: 'Diagram', draw: function (b) { capacity(b, { label: o.label, unit: u, limit: limit, rows: [{ label: o.total || 'Total', parts: rows.map(function (r, i) { return { label: r.label, value: r.value, layer: r.layer || (i % 2 ? 'alt' : ''), ex: r.ex }; }) }] }); } }
+    };
+    return views(el, { label: o.label, start: o.start, views: (o.views || ['chart', 'table', 'diagram']).map(function (id) { return all[id]; }) });
+  }
+
+  /* Timeline: events and spans on a real time scale. Rated good. Use it for dated changes, not a table of dates.
+     {events: [{at: "2026-05-17", title, sub, layer, ex}], spans: [{from, to, title, layer, ex}], start, end} */
+  function timeline(el, o) {
+    var W = o.width || 760, pad = 24, bw = o.boxW || 150, bh = o.boxH || 50, gy = 12, body = '', hots = '';
+    var ev = (o.events || []).map(function (e) { return { e: e, t: Date.parse(e.at) }; }).sort(function (a, b) { return a.t - b.t; });
+    var sp = (o.spans || []).map(function (s) { return { s: s, a: Date.parse(s.from), b: Date.parse(s.to || o.end || new Date().toISOString().slice(0, 10)) }; });
+    var all = [].concat(ev.map(function (x) { return x.t; }), [].concat.apply([], sp.map(function (x) { return [x.a, x.b]; })));
+    if (o.start) all.push(Date.parse(o.start)); if (o.end) all.push(Date.parse(o.end));
+    if (all.some(isNaN)) throw new Error('timeline: a date does not parse (use YYYY-MM-DD)');
+    var t0 = Math.min.apply(null, all), t1 = Math.max.apply(null, all); if (t1 === t0) t1 = t0 + 864e5;
+    var x0 = pad + bw / 2, x1 = W - pad - bw / 2, X = function (t) { return x0 + (x1 - x0) * (t - t0) / (t1 - t0); };
+    // Events alternate above and below the axis; a box moves out one level while it would cover the last box on that side.
+    var lanes = { up: [], dn: [] };
+    ev.forEach(function (x, i) {
+      var side = i % 2 ? 'dn' : 'up', cx = X(x.t), lv = 0;
+      while (lanes[side][lv] != null && lanes[side][lv] > cx - bw / 2 - 8) lv++;
+      lanes[side][lv] = cx + bw / 2; x.side = side; x.lv = lv; x.cx = cx;
+    });
+    var up = lanes.up.length, dn = lanes.dn.length, axis = 30 + up * (bh + gy) + 14, spanTop = axis + 34 + dn * (bh + gy);
+    var H = spanTop + sp.length * 34 + 16;
+    // Ticks: weeks for a range up to 10 weeks, months up to 18 months, else years.
+    var d = new Date(t0), span = t1 - t0, mode = span <= 70 * 864e5 ? 'week' : span <= 18 * 2.63e9 ? 'month' : 'year';
+    var MON = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'], shown = 0;
+    function next(t) {
+      return mode === 'week' ? new Date(t.getTime() + 7 * 864e5) : mode === 'month' ? new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 1)) : new Date(Date.UTC(t.getUTCFullYear() + 1, 0, 1));
+    }
+    var tick = mode === 'week' ? new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())) : next(new Date(Date.UTC(d.getUTCFullYear(), mode === 'month' ? d.getUTCMonth() : 0, 1)));
+    body += '<path class="ex-line" d="M' + (x0 - 12) + ' ' + axis + ' H' + (x1 + 12) + '"/>';
+    while (tick.getTime() <= t1 && shown < 40) {
+      var tx = X(tick.getTime()), lab = mode === 'week' ? tick.getUTCDate() + ' ' + MON[tick.getUTCMonth()] : mode === 'month' ? MON[tick.getUTCMonth()] + (tick.getUTCMonth() === 0 ? ' ' + tick.getUTCFullYear() : '') : String(tick.getUTCFullYear());
+      body += '<path class="ex-line" d="M' + tx + ' ' + (axis - 4) + ' V' + (axis + 4) + '"/><text class="ex-tm" x="' + tx + '" y="' + (axis + 18) + '" text-anchor="middle">' + lab + '</text>';
+      tick = next(tick); shown++;
+    }
+    ev.forEach(function (x) {
+      var e = x.e, by = x.side === 'up' ? axis - 14 - (x.lv + 1) * (bh + gy) + gy : axis + 28 + x.lv * (bh + gy);
+      var bx = Math.max(pad, Math.min(W - pad - bw, x.cx - bw / 2)), sy = x.side === 'up' ? by + bh : by;
+      body += '<path class="' + mod('ex-line', e.layer === 'key' ? 'key' : e.layer === 'off' ? 'off' : '') + '" d="M' + x.cx + ' ' + axis + ' V' + sy + '"/>';
+      body += '<circle class="' + (e.layer === 'key' ? 'ex-head-fill ex-head-fill--key' : 'ex-head-fill') + '" cx="' + x.cx + '" cy="' + axis + '" r="5"/>';
+      body += '<rect class="' + mod('ex-box', e.layer) + '" x="' + bx + '" y="' + by + '" width="' + bw + '" height="' + bh + '" rx="10"/>' + boxText(bx - 4, by, bw, bh, e.title, e.sub || e.at);
+      hots += hot(key(e.ex || { t: e.title, l: e.at, d: e.title + ' happened on ' + e.at + '.', x: [] }, 'event'), bx, by, bw, bh);
+    });
+    sp.forEach(function (x, i) {
+      var s = x.s, y = spanTop + i * 34, a = X(x.a), b = Math.max(X(x.b), a + 6);
+      body += '<rect class="' + mod('ex-box', s.layer || 'alt') + '" x="' + a + '" y="' + y + '" width="' + (b - a) + '" height="24" rx="6"/>';
+      var inside = (b - a) > s.title.length * 7 + 16;
+      body += '<text class="ex-ts" x="' + (inside ? a + 8 : b + 8) + '" y="' + (y + 16) + '">' + esc(s.title) + '</text>';
+      hots += hot(key(s.ex || { t: s.title, l: 'SPAN', d: s.title + ' lasted from ' + s.from + ' to ' + (s.to || 'now') + '.', x: [] }, 'span'), a, y, Math.max(b - a, 40), 24, 6);
+    });
+    return svg(el, W, H, o.label, body, hots, o.minWidth || 760);
+  }
+
+  /* Tree: parent and child parts, left to right. Rated good. Use it for causes, ownership or a breakdown.
+     {root: {title, sub, layer, ex, edge, children: [..]}, boxW, boxH, cols: ["CAUSE", ..]} */
+  function tree(el, o) {
+    var hasEdge = JSON.stringify(o.root).indexOf('"edge"') > -1;
+    var bw = o.boxW || 200, bh = o.boxH || 54, gx = o.gapX || (hasEdge ? 120 : 64), gy = o.gapY || 14, pad = 20, top = o.cols ? 40 : 16, body = '', hots = '', leaf = 0, depthMax = 0;
+    function place(n, dep) {
+      depthMax = Math.max(depthMax, dep); n.x = pad + dep * (bw + gx);
+      if (n.children && n.children.length) { n.children.forEach(function (c) { place(c, dep + 1); }); n.y = (n.children[0].y + n.children[n.children.length - 1].y) / 2; }
+      else n.y = top + (leaf++) * (bh + gy);
+    }
+    place(o.root, 0);
+    var W = pad * 2 + (depthMax + 1) * bw + depthMax * gx, H = top + leaf * (bh + gy) - gy + 20;
+    (o.cols || []).forEach(function (c, i) { body += '<text class="ex-tm" x="' + (pad + i * (bw + gx)) + '" y="24">' + esc(c) + '</text>'; });
+    (function draw(n) {
+      (n.children || []).forEach(function (c) {
+        var x1 = n.x + bw, y1 = n.y + bh / 2, x2 = c.x, y2 = c.y + bh / 2, mx = x1 + (hasEdge ? 24 : gx / 2);
+        body += '<path class="' + mod('ex-line', c.layer === 'key' ? 'key' : c.layer === 'off' ? 'off' : '') + '" d="M' + x1 + ' ' + y1 + ' H' + mx + ' V' + y2 + ' H' + x2 + '"/>';
+        if (c.edge) body += '<text class="ex-tl" x="' + (mx + 6) + '" y="' + (y2 - 6) + '">' + esc(c.edge) + '</text>';
+        draw(c);
+      });
+      body += '<rect class="' + mod('ex-box', n.layer) + '" x="' + n.x + '" y="' + n.y + '" width="' + bw + '" height="' + bh + '" rx="10"/>' + boxText(n.x, n.y, bw, bh, n.title, n.sub);
+      hots += hot(key(n.ex, 'node'), n.x, n.y, bw, bh);
+    })(o.root);
+    return svg(el, W, H, o.label, body, hots, o.minWidth || 760);
+  }
+
+  /* Tabs: one figure per item (a customer, an option, a before and after). The reader switches; the page does not stack them.
+     {label, tabs: [{id, label, draw: function (el) {..}}], start} */
+  function tabs(el, o) {
+    var r = views(el, { label: o.label, start: o.start, views: o.tabs });
+    el.classList.add('ex-tabs');
+    return r;
+  }
+
+  /* ---- Keep each chart with its data, so a theme change can draw it again with the same keys. ---- */
+  var count = 0;
+  function run(el, kind, o) {
+    if (!el.dataset.exChart) el.dataset.exChart = el.id || 'c' + (++count);
+    var keep = ctx; ctx = { p: el.dataset.exChart, n: 0 }; depth++;
+    try { return api[kind](el, o); } finally { depth--; ctx = keep; }
+  }
+  function redrawOne(el) {
+    drawn.forEach(function (d) { if (d.el === el) run(d.el, d.kind, d.o); });
+    document.dispatchEvent(new CustomEvent('ex:drawn', { detail: { el: el } }));
+  }
+  function redraw() {
+    drawn.forEach(function (d) { if (d.el.isConnected) run(d.el, d.kind, d.o); });
+    document.dispatchEvent(new CustomEvent('ex:drawn', { detail: { el: null } }));
+  }
+  var api = { connection: connection, container: container, capacity: capacity, heatmap: heatmap, sankey: sankey, bars: bars, timeline: timeline, tree: tree, tabs: tabs, table: table, views: views, data: data };
+  var pub = { redraw: redraw, rgba: rgba, contrast: contrast };
+  Object.keys(api).forEach(function (kind) {
+    pub[kind] = function (el, o) {
+      if (depth) return api[kind](el, o);
+      drawn = drawn.filter(function (d) { return d.el !== el; }); drawn.push({ el: el, kind: kind, o: o });
+      return run(el, kind, o);
+    };
+  });
+  window.ExCharts = pub;
+})();
+</script>
+<script data-ex-kit="draw.js">
+/* ExDraw: parts for hand-drawn figures (references/creative.md). Load after kit/charts.js and before kit/explainer.js.
+   Every helper returns vector-graphic markup as a string; ExDraw.svg puts the string into an element.
+   Tokens only: every colour comes from an .ex- class in kit/explainer.css.
+   Tones: '' (plain), 'key' (the one red thing), 'alt' (second family), 'off' (dashed: planned or unknown).
+   Clickable groups carry data-ex and the class ex-hit, so the runtime opens their pop-up. */
+(function () {
+  'use strict';
+  var REDUCE = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  function n(v) { return Math.round(v * 10) / 10; }
+
+  /* Line icons on a 24 by 24 grid. Add a page icon with ExDraw.icons.name = '<path d="…"/>'. */
+  var IC = {
+    key: '<circle cx="7" cy="12" r="4"/><path d="M11 12h10M17 12v4M20 12v3"/>',
+    hardkey: '<rect x="7" y="2" width="10" height="15" rx="2.5"/><circle cx="12" cy="8" r="2.2"/><path d="M9.5 17v5h5v-5"/>',
+    person: '<circle cx="12" cy="7" r="3.5"/><path d="M5 21c0-4 3-7 7-7s7 3 7 7"/>',
+    people: '<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.5 2.5-6 6-6s6 2.5 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14c3 0 5 2 5 5"/>',
+    agent: '<rect x="5" y="8" width="14" height="11" rx="3"/><circle cx="9.5" cy="13.5" r="1.2"/><circle cx="14.5" cy="13.5" r="1.2"/><path d="M12 8V5"/><circle cx="12" cy="4" r="1"/>',
+    server: '<rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="13" width="16" height="7" rx="2"/><path d="M8 7.5h.01M8 16.5h.01"/>',
+    database: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+    lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+    unlock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>',
+    vault: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="12" cy="12" r="5"/><path d="M12 7v2M12 15v2M7 12h2M15 12h2"/>',
+    shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
+    file: '<path d="M6 3h9l4 4v14H6zM15 3v4h4M9 12h6M9 16h6"/>',
+    cloud: '<path d="M7 18h10a4 4 0 0 0 0-8 6 6 0 0 0-11.5 1.5A3.5 3.5 0 0 0 7 18z"/>',
+    phone: '<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>',
+    laptop: '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/>',
+    terminal: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    door: '<rect x="6" y="3" width="12" height="18" rx="1"/><path d="M15 12h.01"/>',
+    bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
+    eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    no: '<circle cx="12" cy="12" r="9"/><path d="M6 18 18 6"/>',
+    check: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/>',
+    warn: '<path d="M12 3 22 20H2z"/><path d="M12 10v4M12 17h.01"/>',
+    globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/>',
+    coin: '<circle cx="12" cy="12" r="9"/><path d="M15 9c-.5-1-1.6-1.5-3-1.5-1.8 0-3 .9-3 2.2 0 3 6 1.6 6 4.6 0 1.3-1.2 2.2-3 2.2-1.4 0-2.6-.6-3-1.6M12 6v1.5M12 16.5V18"/>',
+    gauge: '<path d="M3 16a9 9 0 0 1 18 0"/><path d="M12 16l4-5"/><circle cx="12" cy="16" r="1.2"/>',
+    spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>',
+    gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/>',
+    mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+    chat: '<path d="M4 5h16v11H9l-5 4z"/>',
+    box: '<path d="M3 7l9-4 9 4v10l-9 4-9-4z"/><path d="M3 7l9 4 9-4M12 11v10"/>',
+    branch: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 4-6 3-12 7"/>'
+  };
+
+  function t(x, y, txt, cls, anchor) {
+    return '<text class="' + (cls || 'ex-t') + '" x="' + n(x) + '" y="' + n(y) + '"' + (anchor ? ' text-anchor="' + anchor + '"' : '') + '>' + esc(txt) + '</text>';
+  }
+  function icon(name, x, y, size, tone) {
+    var s = (size || 24) / 24;
+    if (!IC[name]) throw new Error('ExDraw: no icon "' + name + '"');
+    return '<g class="ex-ic' + (tone ? ' ex-ic--' + tone : '') + '" transform="translate(' + n(x) + ' ' + n(y) + ') scale(' + n(s * 100) / 100 + ')">' + IC[name] + '</g>';
+  }
+  /* A clickable group: the runtime opens EX[ex] on a click. */
+  function hit(ex, inner) { return ex ? '<g class="ex-hit" data-ex="' + esc(ex) + '">' + inner + '</g>' : '<g>' + inner + '</g>'; }
+  /* An icon on a disc, with a title and a sub line under it. */
+  function badge(x, y, o) {
+    var r = o.r || 34, tone = o.tone || '';
+    return hit(o.ex, '<circle class="ex-disc' + (tone ? ' ex-disc--' + tone : '') + '" cx="' + n(x) + '" cy="' + n(y) + '" r="' + r + '"/>' +
+      icon(o.icon, x - r * 0.53, y - r * 0.53, r * 1.06, tone === 'off' ? '' : tone) +
+      (o.title ? t(x, y + r + 22, o.title, 'ex-t', 'middle') : '') + (o.sub ? t(x, y + r + 40, o.sub, 'ex-ts', 'middle') : ''));
+  }
+  /* A real product or company logo on a light plate, so dark logos read in dark mode too. src: a data URI or a file. */
+  function logo(x, y, o) {
+    var r = o.r || 34, s = r * 1.3, tone = o.tone || '';
+    return hit(o.ex, '<circle class="ex-plate' + (tone ? ' ex-plate--' + tone : '') + '" cx="' + n(x) + '" cy="' + n(y) + '" r="' + r + '"/>' +
+      '<image href="' + esc(o.src) + '" x="' + n(x - s / 2) + '" y="' + n(y - s / 2) + '" width="' + n(s) + '" height="' + n(s) + '" preserveAspectRatio="xMidYMid meet"/>' +
+      (o.title ? t(x, y + r + 22, o.title, 'ex-t', 'middle') : '') + (o.sub ? t(x, y + r + 40, o.sub, 'ex-ts', 'middle') : ''));
+  }
+  /* A path with an arrow head. Give it an id when dots will run along it. */
+  function arrow(d, o) {
+    o = o || {};
+    var tone = o.tone || '', cls = 'ex-line' + (tone === 'key' ? ' ex-line--key' : '') + (tone === 'off' || o.dashed ? ' ex-line--off' : '');
+    return '<path' + (o.id ? ' id="' + esc(o.id) + '"' : '') + ' class="' + cls + '" d="' + d + '"' + (o.head === false ? '' : ' marker-end="url(#' + (tone === 'key' ? 'exk' : 'exh') + '-{M})"') + '/>';
+  }
+  /* Dots that run along a path: flow, traffic or an attack in motion. None when the reader asks for reduced motion. */
+  function dots(pathId, count, dur, tone) {
+    if (REDUCE) return '';
+    var o = '', c = count || 3, d = dur || 3;
+    for (var i = 0; i < c; i++) o += '<circle class="ex-dot' + (tone ? ' ex-dot--' + tone : '') + '" r="4"><animateMotion dur="' + d + 's" begin="' + (i * d / c).toFixed(2) + 's" repeatCount="indefinite"><mpath href="#' + esc(pathId) + '"/></animateMotion></circle>';
+    return o;
+  }
+  /* A rubber stamp: HYPOTHETICAL, ANALOGY, PROPOSAL, NOT APPROVED, SYNTHETIC. */
+  function stamp(x, y, txt) {
+    return '<g class="ex-stamp" transform="rotate(-4 ' + n(x) + ' ' + n(y) + ')"><rect x="' + n(x - 6) + '" y="' + n(y - 16) + '" width="' + n(String(txt).length * 9.8 + 14) + '" height="24" rx="3"/>' + t(x, y, txt, 'ex-stamp-t') + '</g>';
+  }
+  /* A thin leader line from a part to its label. */
+  function lead(x1, y1, x2, y2) { return '<path class="ex-lead" d="M' + n(x1) + ' ' + n(y1) + 'L' + n(x2) + ' ' + n(y2) + '"/>'; }
+  /* Blast radius: rings spread out from the point of impact. ring: {r, ex, title, sub, hit}. hit = reached (solid red); else dashed. */
+  function rings(cx, cy, list, core) {
+    var b = '', sorted = list.slice().sort(function (a, z) { return z.r - a.r; });
+    sorted.forEach(function (g, i) {
+      var a = -0.8 + i * 0.32, lx = cx + g.r * Math.cos(a), ly = cy + g.r * Math.sin(a), tx = cx + sorted[0].r + 40;
+      var ty = cy - sorted[0].r + 20 + i * 54;
+      b += hit(g.ex, '<circle class="ex-ring' + (g.hit ? ' ex-ring--hit' : ' ex-ring--safe') + '" cx="' + n(cx) + '" cy="' + n(cy) + '" r="' + g.r + '"/>' +
+        lead(lx, ly, tx - 8, ty - 4) + t(tx, ty, g.title, 'ex-t') + (g.sub ? t(tx, ty + 18, g.sub, g.hit ? 'ex-ta' : 'ex-ts') : ''));
+    });
+    if (core) b += hit(core.ex, '<circle class="ex-core" cx="' + n(cx) + '" cy="' + n(cy) + '" r="' + (core.r || 40) + '"/>' + (core.icon ? icon(core.icon, cx - 14, cy - 24, 28, 'key') : '') + t(cx, cy + 18, core.title || '', 'ex-ta', 'middle'));
+    return b;
+  }
+  /* Put the markup into el as one vector graphic. minW: the width below which the figure scrolls sideways inside its card. */
+  function svg(el, w, h, body, label, minW) {
+    el.classList.add('ex-figure');
+    var id = el.id || ('exd' + Math.random().toString(36).slice(2, 8));
+    el.innerHTML = '<svg viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="' + esc(label) + '" style="display:block;width:100%;min-width:' + (minW || 0) + 'px;height:auto">' +
+      '<defs><marker id="exh-' + id + '" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ex-head-fill" d="M0 0L10 5L0 10z"/></marker>' +
+      '<marker id="exk-' + id + '" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ex-head-fill--key" d="M0 0L10 5L0 10z"/></marker></defs>' +
+      body.replace(/\{M\}/g, id) + '</svg>';
+    if (minW) el.style.overflowX = 'auto';
+    document.dispatchEvent(new CustomEvent('ex:drawn'));
+    return el;
+  }
+
+  window.ExDraw = { icons: IC, t: t, icon: icon, hit: hit, badge: badge, logo: logo, arrow: arrow, dots: dots, stamp: stamp, lead: lead, rings: rings, svg: svg, esc: esc };
+})();
+</script>
+<script data-ex-kit="canvas.js">
+/* ExCanvas: a full-window canvas for any explainer figure.
+   Every figure that holds a vector graphic gets an Expand button. The button opens the same
+   figure on a canvas that fills the window, with a hand tool (drag to move), a select tool
+   (click parts, shift-click or drag a box to select many), zoom buttons, the mouse wheel and
+   pinch. Parts keep their pop-ups. Esc closes. Tokens only; no literal colours.
+   Load it after charts.js and draw.js and before explainer.js. It needs nothing else. */
+(function () {
+  'use strict';
+  var CSS = [
+    '.ex-canvas-host { position: relative; }',
+    '.ex-expand { position: absolute; top: 6px; right: 6px; z-index: 3; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 1px solid var(--border-strong); border-radius: var(--radius-full); background: var(--card); color: var(--muted); cursor: pointer; opacity: .85; transition: opacity .15s; }',
+    '.ex-expand:hover, .ex-expand:focus-visible { color: var(--text-strong); border-color: var(--text-strong); opacity: 1; }',
+    '@media (hover: hover) { .ex-expand { opacity: 0; } .ex-canvas-host:hover > .ex-expand, .ex-canvas-host:focus-within > .ex-expand { opacity: 1; } }',
+    '.ex-expand:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }',
+    '.ex-figure .ex-expand svg, .ex-expand svg { flex: none; width: 14px; height: 14px; min-width: 0; }',
+    '.ex-canvas { position: fixed; inset: 0; z-index: 18; display: grid; grid-template-rows: auto 1fr; background: var(--bg-accent); color: var(--text); font-family: var(--font-body); }',
+    '.ex-canvas-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px max(16px, env(safe-area-inset-right, 0px)) 10px max(16px, env(safe-area-inset-left, 0px)); border-bottom: 1px solid var(--border); background: var(--card); }',
+    '.ex-canvas-bar h3 { margin: 0 auto 0 0; font: 600 14px var(--font-body); color: var(--text-strong); }',
+    '.ex-canvas-bar .ex-seg button { padding: 4px 10px; gap: 6px; }',
+    '.ex-canvas-bar .ex-seg button svg { width: 14px; height: 14px; }',
+    '.ex-canvas-pct { min-width: 52px; text-align: center; }',
+    '.ex-canvas-x { all: unset; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border: 1px solid var(--border-strong); border-radius: var(--radius-full); color: var(--text-strong); font: 500 16px var(--font-mono); }',
+    '.ex-canvas-x:hover { border-color: var(--text-strong); }',
+    '.ex-canvas-x:focus-visible, .ex-canvas-side button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }',
+    '.ex-canvas-stage { position: relative; overflow: hidden; touch-action: none; cursor: grab; }',
+    '.ex-canvas-stage.ex-canvas-drag { cursor: grabbing; }',
+    '.ex-canvas-stage.ex-canvas-selmode { cursor: crosshair; }',
+    '.ex-canvas-view { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }',
+    '.ex-canvas-view.ex-figure { border: 0; border-radius: 0; background: none; overflow: visible; }',
+    '.ex-canvas-view svg { min-width: 0; width: auto; height: auto; }',
+    '.ex-canvas-marks { position: absolute; inset: 0; pointer-events: none; }',
+    '.ex-canvas-mark { position: absolute; border: 2px solid var(--accent); border-radius: var(--radius-sm); box-shadow: 0 0 0 3px var(--card); }',
+    '.ex-canvas-box { position: absolute; border: 1px dashed var(--accent); background: var(--accent-subtle); opacity: .5; pointer-events: none; }',
+    '.ex-canvas-side { position: absolute; right: 12px; bottom: 12px; z-index: 2; width: min(300px, calc(100vw - 24px)); max-height: 45%; overflow: auto; display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--card); box-shadow: var(--shadow-lg); }',
+    '.ex-canvas-side[hidden] { display: none; }',
+    '.ex-canvas-side header { display: flex; align-items: center; gap: 8px; font: 500 11px var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }',
+    '.ex-canvas-side header button { all: unset; cursor: pointer; margin-left: auto; color: var(--text-strong); font: 500 11px var(--font-mono); text-decoration: underline; }',
+    '.ex-canvas-side .ex-cellbtn { display: block; width: 100%; text-align: left; font: 500 13px var(--font-body); color: var(--text-strong); padding: 3px 0; }',
+    '.ex-canvas-hint { position: absolute; left: 12px; bottom: 12px; z-index: 2; padding: 6px 10px; border-radius: var(--radius-sm); background: var(--card); border: 1px solid var(--border); color: var(--muted); font: 400 11px var(--font-mono); }',
+    'body.ex-canvas-open { overflow: hidden; }',
+    'body.ex-canvas-open .ex-theme, body.ex-canvas-open .ex-rail { visibility: hidden; }',
+    '@media (max-width: 640px) { .ex-canvas-hint { display: none; } .ex-canvas-bar h3 { flex-basis: 100%; } }'
+  ].join('\n');
+
+  var ICON = {
+    expand: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9"/></svg>',
+    hand: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8V3.2a1 1 0 0 1 2 0V7m0-4.5a1 1 0 0 1 2 0V7m0-3.5a1 1 0 0 1 2 0V8m0-2a1 1 0 0 1 2 0v4.2c0 2.4-1.8 4.3-4.2 4.3H8.3c-1.2 0-2.3-.5-3.1-1.4L2.8 10.6a1 1 0 0 1 1.5-1.3L5 10"/></svg>',
+    select: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.5 13 7.2l-4.3 1.3L7.2 13z"/></svg>'
+  };
+
+  // The artifact viewer blocks style elements added at runtime.
+  var sheet = new CSSStyleSheet();
+  sheet.replaceSync(CSS);
+  document.adoptedStyleSheets = document.adoptedStyleSheets.concat(sheet);
+
+  function hostOf(svg) {
+    var el = svg.parentNode;
+    while (el && el !== document.body) {
+      if (el.classList && (el.classList.contains('ex-figure') || el.hasAttribute('data-canvas'))) return el;
+      el = el.parentNode;
+    }
+    return null;
+  }
+
+  function attach(root) {
+    (root || document).querySelectorAll('svg[viewBox]').forEach(function (svg) {
+      if (svg.closest('.ex-canvas, .ex-expand, .ex-seg, .ex-pop, button')) return;
+      var host = hostOf(svg);
+      if (!host || host.getAttribute('data-canvas') === 'off' || host.querySelector(':scope > .ex-expand')) return;
+      var vb = (svg.getAttribute('viewBox') || '').split(/[\s,]+/).map(Number);
+      if (vb.length < 4 || vb[2] < 320 || vb[3] < 120) return;
+      host.classList.add('ex-canvas-host');
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'ex-expand';
+      b.title = 'Open full screen';
+      b.setAttribute('aria-label', b.title);
+      b.innerHTML = ICON.expand;
+      b.addEventListener('click', function (e) { e.stopPropagation(); open(host); });
+      host.appendChild(b);
+    });
+  }
+
+  var cur = null;
+
+  function titleFor(host) {
+    var sec = host.closest('section'), h = sec && sec.querySelector('h2, h3');
+    return h ? h.textContent.replace(/^\s*\d+\s*/, '').trim() : (document.title || 'Figure');
+  }
+
+  function open(host) {
+    if (cur) close();
+    var svg = host.querySelector('svg[viewBox]'), vb = svg.getAttribute('viewBox').split(/[\s,]+/).map(Number);
+    var W = vb[2], H = vb[3], tool = 'hand', k = 1, x = 0, y = 0, sel = [];
+    var c = document.createElement('div');
+    c.className = 'ex-canvas'; c.setAttribute('role', 'dialog'); c.setAttribute('aria-modal', 'true'); c.setAttribute('aria-label', titleFor(host) + ' on a full-window canvas');
+    c.innerHTML = '<div class="ex-canvas-bar"><h3></h3>' +
+      '<div class="ex-seg" role="group" aria-label="Tool"><button type="button" data-tool="hand" aria-pressed="true">' + ICON.hand + 'Hand</button><button type="button" data-tool="select" aria-pressed="false">' + ICON.select + 'Select</button></div>' +
+      '<div class="ex-seg" role="group" aria-label="Zoom"><button type="button" data-zoom="out" aria-label="Zoom out">−</button><button type="button" class="ex-canvas-pct" data-zoom="fit" aria-label="Fit the figure">100%</button><button type="button" data-zoom="in" aria-label="Zoom in">+</button></div>' +
+      '<button type="button" class="ex-canvas-x" aria-label="Close the canvas">×</button></div>' +
+      '<div class="ex-canvas-stage"><div class="ex-canvas-view ex-figure"></div><div class="ex-canvas-marks"></div>' +
+      '<aside class="ex-canvas-side" hidden><header><span class="ex-canvas-n"></span><button type="button" data-act="clear">Clear</button></header><div class="ex-canvas-list"></div></aside>' +
+      '<div class="ex-canvas-hint">Wheel or pinch zooms · drag moves · Esc closes</div></div>';
+    c.querySelector('h3').textContent = titleFor(host);
+    var stage = c.querySelector('.ex-canvas-stage'), view = c.querySelector('.ex-canvas-view'), marks = c.querySelector('.ex-canvas-marks');
+    var side = c.querySelector('.ex-canvas-side'), list = c.querySelector('.ex-canvas-list'), pct = c.querySelector('.ex-canvas-pct');
+    // Clone the figure without its Expand button. The clone keeps every data-ex part, so pop-ups work.
+    var clone = svg.cloneNode(true);
+    clone.removeAttribute('width'); clone.removeAttribute('height');
+    clone.style.width = W + 'px'; clone.style.height = H + 'px';
+    clone.querySelectorAll('[id]').forEach(function (el) { el.id = 'exc-' + el.id; });
+    // Keep url(#id) references (markers, gradients, motion paths) pointing at the renamed ids.
+    clone.querySelectorAll('*').forEach(function (el) {
+      ['marker-end', 'marker-start', 'fill', 'stroke', 'mask', 'clip-path', 'filter', 'href'].forEach(function (a) {
+        var v = el.getAttribute(a); if (v && v.indexOf('#') >= 0) el.setAttribute(a, v.replace(/#([A-Za-z0-9_:.-]+)/g, '#exc-$1'));
+      });
+      var mp = el.tagName === 'mpath' && el.getAttribute('href'); if (mp) el.setAttribute('href', mp);
+    });
+    view.appendChild(clone);
+    document.body.appendChild(c); document.body.classList.add('ex-canvas-open');
+    cur = { el: c, host: host, back: document.activeElement };
+
+    function apply() { view.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + k + ')'; pct.textContent = Math.round(k * 100) + '%'; drawMarks(); }
+    function fit() { var r = stage.getBoundingClientRect(); k = Math.min(r.width / W, r.height / H) * 0.94; x = (r.width - W * k) / 2; y = (r.height - H * k) / 2; apply(); }
+    function zoomAt(f, cx, cy) { var r = stage.getBoundingClientRect(); if (cx == null) { cx = r.left + r.width / 2; cy = r.top + r.height / 2; } var px = cx - r.left, py = cy - r.top, nk = Math.min(12, Math.max(0.1, k * f)); f = nk / k; x = px - (px - x) * f; y = py - (py - y) * f; k = nk; apply(); }
+    function drawMarks() {
+      var r = stage.getBoundingClientRect();
+      marks.innerHTML = sel.map(function (el) { var b = el.getBoundingClientRect(); return '<div class="ex-canvas-mark" style="left:' + (b.left - r.left - 3) + 'px;top:' + (b.top - r.top - 3) + 'px;width:' + (b.width + 2) + 'px;height:' + (b.height + 2) + 'px"></div>'; }).join('');
+      side.hidden = !sel.length; stage.classList.toggle('ex-canvas-selmode', tool === 'select');
+      c.querySelector('.ex-canvas-n').textContent = sel.length + ' selected';
+      var EX = window.EX || {};
+      list.textContent = '';
+      sel.forEach(function (el) { var key = el.getAttribute('data-ex'), d = EX[key], b = document.createElement('button'); b.type = 'button'; b.className = 'ex-cellbtn'; b.setAttribute('data-ex', key); b.textContent = d ? d.t : key; list.appendChild(b); });
+    }
+    function toggle(el, add) { var i = sel.indexOf(el); if (!add) sel = i >= 0 && sel.length === 1 ? [] : [el]; else if (i >= 0) sel.splice(i, 1); else sel.push(el); drawMarks(); }
+    function setTool(t) { tool = t; c.querySelectorAll('[data-tool]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.tool === t)); }); drawMarks(); }
+
+    c.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-tool], [data-zoom], .ex-canvas-x, [data-act]'); if (!b) return;
+      e.stopPropagation();
+      if (b.dataset.tool) setTool(b.dataset.tool);
+      else if (b.dataset.zoom === 'fit') fit(); else if (b.dataset.zoom) zoomAt(b.dataset.zoom === 'in' ? 1.4 : 1 / 1.4);
+      else if (b.dataset.act === 'clear') { sel = []; drawMarks(); }
+      else close();
+    });
+    stage.addEventListener('wheel', function (e) { e.preventDefault(); zoomAt(Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015)), e.clientX, e.clientY); }, { passive: false });
+
+    var pts = {}, pinch = null, last = null, start = null, moved = false, box = null, dragSel = false;
+    stage.addEventListener('pointerdown', function (e) {
+      if (e.target.closest('.ex-canvas-side') || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      pts[e.pointerId] = [e.clientX, e.clientY]; start = last = [e.clientX, e.clientY]; moved = false;
+      var ids = Object.keys(pts); if (ids.length === 2) { var a = pts[ids[0]], b = pts[ids[1]]; pinch = Math.hypot(a[0] - b[0], a[1] - b[1]); }
+      dragSel = tool === 'select' && !e.target.closest('[data-ex]');
+    });
+    stage.addEventListener('pointermove', function (e) {
+      if (!pts[e.pointerId]) return; pts[e.pointerId] = [e.clientX, e.clientY];
+      var ids = Object.keys(pts);
+      if (ids.length >= 2 && pinch) { var a = pts[ids[0]], b = pts[ids[1]], d = Math.hypot(a[0] - b[0], a[1] - b[1]); zoomAt(d / pinch, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2); pinch = d; moved = true; return; }
+      if (!moved && Math.hypot(e.clientX - start[0], e.clientY - start[1]) < 5) return;
+      // Capture only once a drag starts: capture on pointerdown would retarget the click to the stage, and a part would never select or open.
+      if (!moved) { moved = true; try { stage.setPointerCapture(e.pointerId); } catch (x) {} }
+      if (dragSel) {
+        var r = stage.getBoundingClientRect();
+        if (!box) { box = document.createElement('div'); box.className = 'ex-canvas-box'; marks.appendChild(box); }
+        var l = Math.min(start[0], e.clientX) - r.left, t = Math.min(start[1], e.clientY) - r.top;
+        box.style.left = l + 'px'; box.style.top = t + 'px'; box.style.width = Math.abs(e.clientX - start[0]) + 'px'; box.style.height = Math.abs(e.clientY - start[1]) + 'px';
+        return;
+      }
+      stage.classList.add('ex-canvas-drag');
+      x += e.clientX - last[0]; y += e.clientY - last[1]; last = [e.clientX, e.clientY]; apply();
+    });
+    function up(e) {
+      delete pts[e.pointerId]; if (Object.keys(pts).length < 2) pinch = null; stage.classList.remove('ex-canvas-drag');
+      if (box) {
+        var b = box.getBoundingClientRect(); box.remove(); box = null;
+        var hits = [].filter.call(view.querySelectorAll('[data-ex]'), function (el) { var q = el.getBoundingClientRect(); return q.width && q.left < b.right && q.right > b.left && q.top < b.bottom && q.bottom > b.top; });
+        if (!e.shiftKey) sel = []; hits.forEach(function (el) { if (sel.indexOf(el) < 0) sel.push(el); }); drawMarks();
+      }
+      var r = Object.keys(pts)[0]; if (r) last = pts[r];
+    }
+    stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
+    cur.stage = stage; cur.tool = function () { return tool; }; cur.moved = function () { var m = moved; moved = false; return m; };
+    cur.toggle = toggle; cur.clear = function () { sel = []; drawMarks(); };
+    c.addEventListener('keydown', function (e) {
+      var pop = document.querySelector('.ex-pop');
+      if (e.key === 'Escape') { if (pop && !pop.hidden) return; e.stopPropagation(); close(); return; }
+      if (e.target.closest('input, textarea')) return;
+      var st = 60;
+      if (e.key === '+' || e.key === '=') zoomAt(1.25); else if (e.key === '-' || e.key === '_') zoomAt(0.8); else if (e.key === '0') fit();
+      else if (e.key === 'h' || e.key === 'H') setTool('hand'); else if (e.key === 'v' || e.key === 'V' || e.key === 's' || e.key === 'S') setTool('select');
+      else if (e.key === 'ArrowLeft') { x += st; apply(); } else if (e.key === 'ArrowRight') { x -= st; apply(); }
+      else if (e.key === 'ArrowUp') { y += st; apply(); } else if (e.key === 'ArrowDown') { y -= st; apply(); } else return;
+      e.preventDefault();
+    });
+    addEventListener('resize', onResize);
+    function onResize() { drawMarks(); }
+    cur.off = function () { removeEventListener('resize', onResize); };
+    stage.tabIndex = 0; stage.setAttribute('aria-label', 'Canvas. Plus and minus zoom, zero fits, arrow keys move, H hand tool, V select tool.');
+    document.dispatchEvent(new CustomEvent('ex:drawn'));
+    fit();
+    c.querySelector('.ex-canvas-x').focus();
+  }
+
+  function close() {
+    if (!cur) return;
+    var pop = document.querySelector('.ex-pop'); if (pop && !pop.hidden && pop.contains(document.activeElement)) pop.hidden = true;
+    cur.off(); cur.el.remove(); document.body.classList.remove('ex-canvas-open');
+    var back = cur.back; cur = null;
+    if (back && back.isConnected) back.focus();
+  }
+
+  // In select mode a click on a part selects it instead of opening its pop-up, and a click that ends a drag does
+  // nothing. This listener is registered at load, before the runtime's, so it runs first in the capture phase.
+  document.addEventListener('click', function (e) {
+    if (!cur || !cur.stage || !cur.stage.contains(e.target) || e.target.closest('.ex-canvas-side')) return;
+    if (cur.moved()) { e.stopImmediatePropagation(); e.preventDefault(); return; }
+    if (cur.tool() !== 'select') return;
+    e.stopImmediatePropagation(); e.preventDefault();
+    var p = e.target.closest('[data-ex]');
+    if (p) cur.toggle(p, e.shiftKey || e.ctrlKey || e.metaKey); else if (!e.shiftKey) cur.clear();
+  }, true);
+
+  window.ExCanvas = { attach: attach, open: open, close: close };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { attach(); }); else attach();
+  document.addEventListener('ex:drawn', function () { attach(); });
+})();
+</script>
+<script>
+// Keep facts local to this page. Never load a vault, an agent or a host.
+window.EX = {};
+function part(id, title, state, definition, facts) { EX[id] = {t:title, l:state, d:definition, x:facts}; }
+part('desktop', 'Samuel’s desktop', 'Reported today', 'The desktop is Samuel’s computer for human access.', [
+  'The task report says its Bitwarden agent holds 10 keys.',
+  'Some private key files also remain on its disk.',
+  'The desktop reaches prod-arc-haven directly through Tailscale.',
+  'No agent, private key file or host was inspected for this page.'
+]);
+part('agent', 'Bitwarden agent', 'Human access', 'The Bitwarden agent is a local service that signs with keys from Samuel’s vault.', [
+  'Today’s count of 10 keys comes from Samuel’s task report.',
+  'A login sends a signature to the host, not the private key.',
+  'The human vault stays with people in the target design.',
+  'Encrypted vault storage is separate from raw private key files.'
+]);
+part('yubikey', 'YubiKey', 'Human access', 'A YubiKey is a hardware device that can keep a signing secret.', [
+  'A security-key handle refers to the secret held by the device.',
+  'A handle file is not a copy of the signing secret.',
+  'The device must be present for a hardware-backed signature.',
+  'The target keeps human signing on the device or in the Bitwarden agent.'
+]);
+part('disk', 'Desktop private key files', 'Reported today', 'These files contain private signing keys on the desktop disk.', [
+  'Samuel reports that some files remain.',
+  'They are separate from the 10 keys reported in the agent.',
+  'No file names, contents or count were read.',
+  'The target removes these copies after replacement access is proved.'
+]);
+part('handle', 'Security-key handles (-sk)', 'Human access', 'A handle is a reference that lets the client ask a hardware key to sign.', [
+  'The signing secret stays on the YubiKey.',
+  'A handle can be a local file without being a raw private key copy.',
+  'The target must keep the hardware requirement when it changes access.',
+  'This page contains no handles or key values.'
+]);
+part('gateway', 'prod-forge-gateway', 'Gateway', 'The gateway is the host that runs platform builds and deploys.', [
+  'The gateway-runner role makes deploy keys with ssh-keygen.',
+  'The role sets private key file permissions to owner-only access.',
+  'Its defaults put these files in /root/.ssh.',
+  'This source check does not prove which files exist on the live gateway.'
+]);
+part('write', 'Role writes deploy keys', 'Source code today', 'This step makes deploy private key files on the gateway.', [
+  'The command starts at deploy-keys.yml, line 16.',
+  'The creates setting keeps an existing key file.',
+  'The role reads the public half for host setup.',
+  'The role does not copy a desktop private key to the gateway.'
+]);
+part('shared', 'prod-shared-deploy', 'Reported today', 'This is the deploy key name reported as shared with Haven.', [
+  'Samuel reports shared deploy access to prod-arc-haven.',
+  'The diagram shows the same credential granting access to more than one host.',
+  'It does not claim a private key is copied onto each destination host.',
+  'The target replaces shared access with one credential scope per gateway.',
+  'Live trust and the key’s location were not checked.'
+]);
+part('haven', 'prod-arc-haven', 'Host', 'This is the Haven host named in the task.', [
+  'Today Samuel reaches it directly through Tailscale.',
+  'The task also reports that prod-shared-deploy grants access here.',
+  'The target routes host access through prod-forge-gateway.',
+  'A host checks a signature against a trusted public key or certificate authority.'
+]);
+part('work', 'prod-forge-work', 'Host', 'This is the work host named in the task.', [
+  'It is a destination in the access map.',
+  'Its current route and exact key trust were not checked.',
+  'Its current line is dashed to keep this limit visible.',
+  'The target gives each gateway its own deploy credential scope.'
+]);
+part('customers', 'Customer hosts', 'Names omitted', 'These are customer hosts that need a controlled access path.', [
+  'Samuel reports that two customer hosts have no route today.',
+  'Their names are omitted under the names-only rule for customer data.',
+  'The target builds customer gateways from code after the secret move.',
+  'A login key cannot create a missing network route.',
+  'The target route must be built and proved before it counts as access.'
+]);
+part('direct', 'Direct Haven access', 'Reported today', 'This is the desktop-to-Haven login path over Tailscale.', [
+  'This path bypasses prod-forge-gateway today.',
+  'Tailscale carries the connection; the login still needs authentication.',
+  'The target uses the gateway as the jump host.',
+  'No connection was made to check this reported route.'
+]);
+part('signatures', 'Agent signatures', 'Human access', 'A signature is proof made by a private key for a login.', [
+  'The private key stays with its signing agent or hardware device.',
+  'The destination checks the signature with public trust material.',
+  'A jump host passes the connection towards the destination.',
+  'The target does not require forwarding the human agent to the gateway.'
+]);
+part('bao-today', 'OpenBao today', 'Not checked', 'OpenBao is the planned owner of machine secrets and certificate signing.', [
+  'The repository’s current deploy-key task writes files locally.',
+  'This task has no OpenBao runtime key fetch.',
+  'No OpenBao service or live policy was inspected.',
+  'The dashed link does not claim a working runtime path.'
+]);
+part('bao', 'OpenBao target', 'Proposal', 'OpenBao is the proposed owner that supplies runtime deploy credentials.', [
+  'Option A supplies a scoped deploy key to a memory-only signer.',
+  'Option B signs a public key for a short-lived login certificate.',
+  'The private key for option B must also stay in memory.',
+  'Certificate expiry limits the time a credential can grant access.',
+  'Issue 193 point 9 places certificates and the jump host after re-minting.',
+  'Encrypted vault data and signing-authority key storage need their own controls.'
+]);
+part('runtime', 'Gateway memory only', 'Proposal: alternatives', 'This is the gateway’s proposed temporary signer for one deploy.', [
+  'A runtime key from OpenBao is one option.',
+  'An in-memory key with a short-lived certificate is the other option.',
+  'A certificate alone cannot sign; it still needs its matching private key.',
+  'The signer ends when the job ends.',
+  'The delivery design must prevent key writes to disk, swap, crash dumps and logs.',
+  'Neither alternative is implemented by this documentation change.'
+]);
+part('scope', 'One scope per gateway', 'Target requirement', 'A credential scope limits which gateway a deploy credential can access.', [
+  'The target stops reuse of prod-shared-deploy across gateways.',
+  'Each destination gateway gets its own key or certificate restrictions.',
+  'A stolen credential must not grant access to every gateway.',
+  'Step 5.2 is in issue 215; issue 486 covers backups and only links to that step.',
+  'The per-gateway login key requirement comes from Samuel’s task.'
+]);
+part('no-disk', 'No private key files on disk', 'Target boundary', 'This is the target rule for raw private login key files.', [
+  'The rule covers the desktop, deploy gateway and destination hosts.',
+  'Public keys, public certificates and hardware handles are not private signing secrets.',
+  'Bitwarden and OpenBao can keep encrypted vault data.',
+  'This target is not a claim that vault storage is empty.',
+  'Server host identity keys are separate; their disk-free design remains open.',
+  'Key removal waits until replacement access works and old access is revoked.'
+]);
+part('route', 'Gateway access path', 'Proposal', 'This is the proposed network route from the gateway to each host.', [
+  'The gateway acts as the jump host for human access.',
+  'Deploy jobs sign in from the gateway with temporary credentials.',
+  'The host trusts a public key or the certificate authority.',
+  'The network policy must permit this route; keys alone are not enough.',
+  'OpenSSH runs over Tailscale under the repository’s access standard.'
+]);
+part('mint', '1 · Re-mint', 'Planned order', 'Re-minting makes a new secret at the owner that will keep it.', [
+  'Issue 215 step 4.3 moves secrets into OpenBao by re-minting.',
+  'The OpenBao thread owns this planned second mint.',
+  'The source order starts with customer sign-in secrets.',
+  'Copying an old desktop key does not complete this step.'
+]);
+part('prove', '2 · Prove access', 'Planned gate', 'This gate checks that the new credential and its route work together.', [
+  'A new key is not useful if the network route is absent.',
+  'Check the intended destination and the allowed role.',
+  'For certificates, check expiry and destination limits.',
+  'Keep a recovery path until the replacement is proved.'
+]);
+part('revoke', '3 · Revoke old access', 'Planned gate', 'Revocation stops the old credential from granting access.', [
+  'Remove the old public trust at its destination after replacement proof.',
+  'Revoke the old secret at its issuer where that is supported.',
+  'Replacing a local file alone does not revoke the old credential.',
+  'Record the result before the old copy is removed.'
+]);
+part('remove', '4 · Remove old copies', 'Planned end state', 'This step removes the replaced private key files and shared access.', [
+  'The desktop and gateway no longer keep raw deploy private key files.',
+  'Stop the old file-writing path when the runtime path takes over.',
+  'Do not keep prod-shared-deploy as a second deploy route.',
+  'Live cleanup needs its own approval and deploy record.',
+  'This page performs no key move, revocation or host change.'
+]);
+// Official marks from the same local assets used by the existing maps.
+const logos = {"bitwarden": "data:image/svg+xml;base64,PHN2ZyBmaWxsPSIjMTc1RERDIiByb2xlPSJpbWciIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU+Qml0d2FyZGVuPC90aXRsZT48cGF0aCBkPSJNMjEuNzIyLjI5NkEuOTY0Ljk2NCAwIDAgMCAyMS4wMTggMEgyLjk4MmEuOTU5Ljk1OSAwIDAgMC0uNzAzLjI5Ni45Ni45NiAwIDAgMC0uMjk3LjcwMnYxMmMwIC44OTUuMTc0IDEuNzgzLjUyMyAyLjY2NS4zNDkuODguNzgzIDEuNjYgMS4zIDIuMzQ1LjUxNy42OCAxLjEzMiAxLjM0NiAxLjg0OCAxLjk5M2EyMS44MDcgMjEuODA3IDAgMCAwIDEuOTggMS42MDljLjYwNS40MjcgMS4yMzUuODMgMS44OTMgMS4yMTIuNjU3LjM4MSAxLjEyNS42MzggMS40Ljc3Mi4yNzYuMTM0LjUuMjQxLjY2NC4zMTFhLjkxNi45MTYgMCAwIDAgLjgxNCAwYy4xNjgtLjA3My4zODktLjE3Ny42NjctLjMxMS4yNzUtLjEzNC43NDMtLjM5NCAxLjQwMS0uNzcyYTI1LjMwNSAyNS4zMDUgMCAwIDAgMS44OTQtMS4yMTJBMjEuODkxIDIxLjg5MSAwIDAgMCAxOC4zNDggMjBjLjcxNi0uNjQ3IDEuMzMtMS4zMSAxLjg0Ny0xLjk5M3MuOTQ5LTEuNDYzIDEuMy0yLjM0NWMuMzUtLjg3OS41MjQtMS43NjcuNTI0LTIuNjY1VjEuMDAxYS45NS45NSAwIDAgMC0uMjk3LS43MDV6bS0yLjMyNSAxMi44MTVjMCA0LjM0NC03LjM5NyA4LjA4Ny03LjM5NyA4LjA4N1YyLjU3aDcuMzk3djEwLjU0eiIvPjwvc3ZnPg==", "yubico": "data:image/svg+xml;base64,PHN2ZyBmaWxsPSIjODRCRDAwIiByb2xlPSJpbWciIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU+WXViaWNvPC90aXRsZT48cGF0aCBkPSJtMTIuMzU2IDEyLjM4OCAyLjUyMS03LjEzOGgzLjY0bC02LjEzNSAxNS4wOTNIOC41MzlsMS43NTUtNC4xMzZMNiA1LjI1aDMuNzE3Wk0xMiAwQzUuMzgxIDAgMCA1LjM4MSAwIDEyczUuMzgxIDEyIDEyIDEyIDEyLTUuMzgxIDEyLTEyUzE4LjYxOSAwIDEyIDBabTAgMS41YzUuODA4IDAgMTAuNSA0LjY5MiAxMC41IDEwLjVTMTcuODA4IDIyLjUgMTIgMjIuNSAxLjUgMTcuODA4IDEuNSAxMiA2LjE5MiAxLjUgMTIgMS41WiIvPjwvc3ZnPg==", "openbao": "data:image/svg+xml;base64,PHN2ZyBmaWxsPSIjMzM2RDVDIiByb2xlPSJpbWciIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU+T3BlbkJhbzwvdGl0bGU+PHBhdGggZD0iTTExLjk5NyA0LjYzMWEzIDMgMCAwIDAtLjMwOS4wMmMtMy4yNzcuMDk4LTYuNDI3IDEuNzM3LTguMDg0IDQuNzRhOC4yIDguMiAwIDAgMC0uOTkgMy4xMTdDLjkyMiAxMy4yNTYgMCAxNC4xODUgMCAxNS4xNDJjMCAxLjEyIDEuMjY0IDIuMTk2IDMuNTE1IDIuOTg5IDIuMjUuNzkzIDUuMzAyIDEuMjM4IDguNDg1IDEuMjM4czYuMjM1LS40NDUgOC40ODUtMS4yMzhTMjQgMTYuMjYzIDI0IDE1LjE0YzAtLjk1Ni0uOTIyLTEuODg1LTIuNjE0LTIuNjMzYTguMiA4LjIgMCAwIDAtLjk5LTMuMTE3Yy0xLjY1Ny0zLjAwMy00LjgwNy00LjY0Mi04LjA4NC00Ljc0YTMgMyAwIDAgMC0uMzE1LS4wMm0uOSAyLjA5LjAzNy4wMmMuMzU0LjE5OC42ODcuNDg4LjczNy41NDcuMzE3LjM4Ljc0IDEuMDkuNzQgMS40NzNhLjg5Ni44OTYgMCAwIDAgMS43OTMgMCAzLjI0IDMuMjQgMCAwIDAtLjMyMi0xLjM5IDcuMiA3LjIgMCAwIDEgMi45NDUgMi44ODZjLjY3NiAxLjIyNi45MDIgMi42MzQuNzUgMy42MDUtLjA3Ny40ODYtLjI0NC44NDctLjQxOSAxLjA0NnMtLjMyLjI3OC0uNjIyLjI3OEg1LjQ2NGMtLjMwMSAwLS40NDctLjA3OS0uNjIyLS4yNzgtLjE3NS0uMi0uMzQyLS41Ni0uNDE5LTEuMDQ2LS4xNTItLjk3LjA3NC0yLjM4Ljc1LTMuNjA1QTcuMiA3LjIgMCAwIDEgOC4xMTggNy4zN2EzLjI0IDMuMjQgMCAwIDAtLjMyMiAxLjM5Ljg5Ni44OTYgMCAwIDAgMS43OTIgMGMwLS4zODIuNDI0LTEuMDkzLjc0MS0xLjQ3M2EzLjcgMy43IDAgMCAxIC43NzUtLjU2N3YyLjA0YS44OTYuODk2IDAgMSAwIDEuNzkyIDB6bTIuMTQxIDMuNTIzYTEuMzggMS4zOCAwIDAgMC0xLjEzOC42MWMtLjIxLjMwOS0uMjc4LjU2Mi4xNTEuODI3LjI4LjE3My42MDUuMTEuNzk1LjAxNi4xMjQtLjA2LjE3LS4xMDcuMzg3LS4wMDcuNDM5LjIwMy42OTUuMTkzLjk0OC0uMDE3LjI4NC0uMjM2LjIzNi0uNTguMDIzLS44My0uMzA2LS4zNTktLjcyLS41OTEtMS4xNjYtLjU5OW0tNi43OTcuMDE3Yy0uNDQ1LjAwNy0uODYuMjQtMS4xNjcuNi0uMjEzLjI1LS4yNi41OTMuMDI0LjgyOS4yNTMuMjEuNTEuMjIuOTQ4LjAxNy4yMTctLjEuMjYzLS4wNTMuMzg2LjAwNy4xOTEuMDkzLjUxNi4xNTYuNzk2LS4wMTYuNDI5LS4yNjUuMzYtLjUxOS4xNS0uODI3YTEuMzggMS4zOCAwIDAgMC0xLjEzNy0uNjEiLz48L3N2Zz4=", "tailscale": "data:image/svg+xml;base64,PHN2ZyBmaWxsPSIjMjQyNDI0IiByb2xlPSJpbWciIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU+VGFpbHNjYWxlPC90aXRsZT48cGF0aCBkPSJNMjQgMTJhMyAzIDAgMSAxLTYgMCAzIDMgMCAwIDEgNiAwem0tOSA5YTMgMyAwIDEgMS02IDAgMyAzIDAgMCAxIDYgMHptMC05YTMgMyAwIDEgMS02IDAgMyAzIDAgMCAxIDYgMHptNi02YTMgMyAwIDEgMSAwLTYgMyAzIDAgMCAxIDAgNnptMC0uNWEyLjUgMi41IDAgMSAwIDAtNSAyLjUgMi41IDAgMCAwIDAgNXpNMyAyNGEzIDMgMCAxIDEgMC02IDMgMyAwIDAgMSAwIDZ6bTAtLjVhMi41IDIuNSAwIDEgMCAwLTUgMi41IDIuNSAwIDAgMCAwIDV6bTE4IC41YTMgMyAwIDEgMSAwLTYgMyAzIDAgMCAxIDAgNnptMC0uNWEyLjUgMi41IDAgMSAwIDAtNSAyLjUgMi41IDAgMCAwIDAgNXpNNiAxMmEzIDMgMCAxIDEtNiAwIDMgMyAwIDAgMSA2IDB6bTktOWEzIDMgMCAxIDEtNiAwIDMgMyAwIDAgMSA2IDB6bS0zIDIuNWEyLjUgMi41IDAgMSAwIDAtNSAyLjUgMi41IDAgMCAwIDAgNXpNNiAzYTMgMyAwIDEgMS02IDAgMyAzIDAgMCAxIDYgMHpNMyA1LjVhMi41IDIuNSAwIDEgMCAwLTUgMi41IDIuNSAwIDAgMCAwIDV6Ii8+PC9zdmc+"};
+const D = ExDraw;
+function text(x,y,s,kind,anchor) { return D.t(x,y,s,kind || 'key-label',anchor || 'middle'); }
+function label(ex,x,y,s) { return D.hit(ex,text(x,y,s)); }
+function line(ex,path,x,y,s,options) { return D.arrow(path,options) + label(ex,x,y,s); }
+function product(id,x,y,title,sub,logo,off) { return D.logo(x,y,{ex:id,title,sub,src:logos[logo],r:27,tone:off?'off':''}); }
+function badge(id,x,y,title,sub,icon,off) { return D.badge(x,y,{ex:id,title,sub,icon,r:30,tone:off?'off':''}); }
+function desktop(target) {
+  let b = D.hit('desktop','<rect class="key-screen" x="28" y="110" width="310" height="265" rx="14"/>' + '<path class="key-case" d="M10 385H356L337 400H29Z"/>' + text(183,95,'Samuel’s desktop','key-large'));
+  b += product('agent',105,170,'Bitwarden agent',target?'human keys':'10 keys · reported','bitwarden');
+  b += product('yubikey',258,170,'YubiKey','signing secret','yubico');
+  b += badge(target?'no-disk':'disk',105,290,target?'No key files':'Private key files',target?'target':'on disk · reported',target?'no':'file');
+  b += badge('handle',258,290,'-sk handles','references only','hardkey');
+  return b;
+}
+function host(id,x,y,title,sub,off) { return badge(id,x,y,title,sub,'server',off); }
+function map(el,target) {
+  let b = '';
+  if (target) b += D.stamp(20,35,'PROPOSAL, NOT APPROVED');
+  else b += text(20,30,'REPORTED + SOURCE CODE','key-small','start');
+  b += desktop(target);
+  b += line('signatures','M338 185H477',408,170,'signatures',{id:target?'target-human':'today-human',dashed:target});
+  b += D.dots(target?'target-human':'today-human',2,4);
+  b += badge('gateway',560,185,'prod-forge-gateway',target?'jump host + deploy':'deploy runner','server',target);
+  if (target) {
+    b += D.hit('runtime','<rect class="key-zone" x="440" y="287" width="240" height="128" rx="12"/>');
+    b += badge('runtime',560,325,'Memory-only signer','key OR key + certificate','key',true);
+    b += line('runtime','M560 221V287',635,275,'job signing',{dashed:true});
+    b += product('bao',560,555,'OpenBao','runtime owner','openbao',true);
+    b += line('bao','M560 523V418',642,468,'key OR certificate',{id:'runtime-feed',dashed:true});
+    b += D.dots('runtime-feed',2,4);
+    b += host('haven',875,140,'prod-arc-haven','own credential scope',true);
+    b += host('work',875,365,'prod-forge-work','own credential scope',true);
+    b += host('customers',875,590,'Customer hosts','own credential scope',true);
+    b += line('route','M680 318H735V140H841',680,204,'signed login',{dashed:true});
+    b += line('route','M680 350H760V365H841',772,340,'signed login',{dashed:true});
+    b += line('route','M680 388H735V590H841',775,535,'signed login',{dashed:true});
+    b += D.hit('scope',text(790,682,'ONE SCOPE PER GATEWAY','key-tag'));
+    b += D.hit('no-disk',text(195,460,'No private key files on any disk','key-label') + text(195,482,'Raw login keys · open for storage limits','key-small'));
+    b += product('route',395,605,'Tailscale','network path','tailscale');
+  } else {
+    b += line('direct','M184 110V58H875V106',525,48,'direct Haven login · Tailscale',{id:'direct-haven'});
+    b += D.dots('direct-haven',3,6);
+    b += line('write','M560 221V292',665,276,'role writes /root/.ssh');
+    b += badge('shared',560,327,'prod-shared-deploy','private deploy credential','key');
+    b += host('haven',875,140,'prod-arc-haven','shared deploy access');
+    b += host('work',875,365,'prod-forge-work','route / trust not checked',true);
+    b += host('customers',875,590,'Customer hosts','two hosts · no route',true);
+    b += line('shared','M594 327H735V140H841',680,170,'shared access');
+    b += line('work','M594 347H760V365H841',760,400,'? not checked',{dashed:true});
+    b += line('customers','M594 366H720V590H841',778,548,'no route',{dashed:true,head:false});
+    b += product('bao-today',560,555,'OpenBao','runtime link not checked','openbao',true);
+    b += line('bao-today','M560 523V413',642,468,'? no runtime fetch',{dashed:true,head:false});
+    b += product('direct',395,605,'Tailscale','direct Haven path','tailscale');
+    b += D.hit('disk',text(183,455,'Private files remain','key-tag'));
+    b += D.hit('write',text(560,685,'deploy-keys.yml:16 → /root/.ssh','key-label'));
+  }
+  D.svg(document.getElementById(el),1000,720,b,target?'Target: human signatures and runtime deploy credentials':'Today: desktop signing, disk keys and access gaps',900);
+}
+map('today-map',false);
+map('target-map',true);
+let flow = D.stamp(20,32,'PROPOSAL, NOT APPROVED');
+const steps = [['mint','Re-mint','OpenBao owns the new secret','vault'],['prove','Prove access','credential + network route','check'],['revoke','Revoke','old access ends','lock'],['remove','Remove copies','old key files go','no']];
+steps.forEach(function(s,i) {
+  const x = 120 + i*250;
+  flow += badge(s[0],x,118,s[1],s[2],s[3],true);
+  if (i<3) flow += line(s[0],'M'+(x+36)+' 118H'+(x+211),x+124,103,'then',{dashed:true});
+});
+flow += label('mint',120,218,'Issue 215 · step 4.3');
+flow += label('scope',870,218,'Issue 215 · step 5.2');
+D.svg(document.getElementById('move-map'),1000,250,flow,'Proposed secret move: re-mint, prove, revoke, remove copies',900);
+</script>
+<script data-ex-kit="explainer.js">
+/* Explainer runtime (explainers.md). Data: window.EX = {"<key>": {t, l, d, x: []}}.
+   Items: any element with data-ex="<key>". Facts lists: <details class="ex-facts" data-def="…"> in a section.
+   Rail: <nav class="ex-rail"></nav>, filled from .ex-section[id] heads.
+   Theme: one floating button per page (themeEngine, below). Themes come from kit/themes.js (window.ExThemes). */
+(function () {
+  if (window.ExRuntime) return; window.ExRuntime = true;
+  var EX = window.EX = window.EX || {};
+  var reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var pop = document.createElement('div');
+  pop.className = 'ex-pop'; pop.hidden = true; pop.setAttribute('role', 'dialog');
+  pop.innerHTML = '<div class="ex-pop-l"></div><h4><span></span><button type="button" aria-label="Close">×</button></h4><p class="ex-def"></p><ol></ol>';
+  document.body.appendChild(pop);
+  var cur = null;
+  function close() { pop.hidden = true; if (cur && cur.isConnected) { cur.setAttribute('aria-expanded', 'false'); cur.focus({ preventScroll: true }); } cur = null; }
+  function open(el) {
+    if (cur === el) { close(); return; }
+    var d = EX[el.dataset.ex]; if (!d) return;
+    pop.querySelector('.ex-pop-l').textContent = d.l || ''; pop.querySelector('.ex-pop-l').hidden = !d.l;
+    pop.querySelector('h4 span').textContent = d.t;
+    pop.querySelector('.ex-def').textContent = d.d;
+    var ol = pop.querySelector('ol'); ol.textContent = '';
+    (d.x || []).forEach(function (f) { var li = document.createElement('li'); li.textContent = f; ol.appendChild(li); });
+    ol.hidden = !(d.x && d.x.length);
+    pop.hidden = false;
+    var r = el.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+    var left = Math.max(16, Math.min(r.left, document.documentElement.clientWidth - w - 16)) + scrollX;
+    var top = r.bottom + 6 + scrollY;
+    if (r.bottom + 6 + h > innerHeight && r.top - 6 - h > 0) top = r.top - 6 - h + scrollY;
+    pop.style.left = left + 'px'; pop.style.top = top + 'px';
+    if (cur) cur.setAttribute('aria-expanded', 'false');
+    cur = el; el.setAttribute('aria-expanded', 'true');
+  }
+  function prep(root) {
+    root.querySelectorAll('[data-ex]').forEach(function (el) {
+      if (el.hasAttribute('aria-haspopup')) return;
+      el.setAttribute('aria-haspopup', 'dialog'); el.setAttribute('aria-expanded', 'false');
+      if (!/^(BUTTON|A)$/.test(el.tagName)) { el.setAttribute('tabindex', '0'); el.setAttribute('role', 'button'); }
+      if (!el.getAttribute('aria-label') && EX[el.dataset.ex]) el.setAttribute('aria-label', EX[el.dataset.ex].t);
+    });
+  }
+  prep(document);
+  // A chart drawn again (theme change, view switch) has new elements: mark them, and close a pop-up whose part is gone.
+  document.addEventListener('ex:drawn', function () { prep(document); if (cur && !cur.isConnected) { pop.hidden = true; cur = null; } });
+  document.addEventListener('click', function (e) {
+    var el = e.target.closest && e.target.closest('[data-ex]');
+    if (el && !pop.contains(el)) { e.stopPropagation(); open(el); return; }
+    if (!pop.hidden && (!pop.contains(e.target) || e.target.closest('h4 button'))) close();
+  }, true);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !pop.hidden) { close(); return; }
+    var el = e.target.closest && e.target.closest('[data-ex]');
+    if (el && el.getAttribute('role') === 'button' && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(el); }
+  });
+
+  // FactsList: every fact comes from an item and leads back to it
+  function go(el) {
+    el.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
+    var last = -1, still = 0, t0 = performance.now();
+    (function wait() {
+      if (scrollY === last) still++; else still = 0; last = scrollY;
+      if (still >= 4 || performance.now() - t0 > 1500) {
+        el.classList.remove('ex-pulse'); void el.getBoundingClientRect(); el.classList.add('ex-pulse');
+        setTimeout(function () { el.classList.remove('ex-pulse'); }, 1200);
+        if (cur !== el) open(el); return;
+      }
+      requestAnimationFrame(wait);
+    })();
+  }
+  document.querySelectorAll('details.ex-facts').forEach(function (det) {
+    var scope = det.closest('.ex-section') || document, seen = {}, facts = [];
+    scope.querySelectorAll('[data-ex]').forEach(function (el) {
+      var d = EX[el.dataset.ex]; if (!d) return;
+      (d.x || []).forEach(function (f) { if (!seen[f]) { seen[f] = 1; facts.push({ f: f, k: el.dataset.ex, t: d.t }); } });
+    });
+    det.textContent = '';
+    var s = document.createElement('summary'); s.textContent = 'Facts · ' + facts.length; det.appendChild(s);
+    if (det.dataset.def) { var p = document.createElement('p'); p.className = 'ex-def'; p.textContent = det.dataset.def; det.appendChild(p); }
+    var ol = document.createElement('ol');
+    facts.forEach(function (o, i) {
+      var li = document.createElement('li'), b = document.createElement('button');
+      b.type = 'button'; b.className = 'ex-fx';
+      b.innerHTML = '<i></i><b></b><em></em>';
+      b.children[0].textContent = i + 1; b.children[1].textContent = o.f; b.children[2].textContent = o.t;
+      b.addEventListener('click', function (e) {
+        e.stopPropagation();
+        var el = [].filter.call(scope.querySelectorAll('[data-ex]'), function (x) { return x.dataset.ex === o.k; })[0];
+        if (el) go(el);
+      });
+      li.appendChild(b); ol.appendChild(li);
+    });
+    det.appendChild(ol);
+  });
+
+  // TickRail
+  var rail = document.querySelector('.ex-rail');
+  if (rail) {
+    var secs = [].slice.call(document.querySelectorAll('.ex-section[id]')).filter(function (s) { return s.querySelector('.ex-head h2'); });
+    secs.forEach(function (s) {
+      var n = (s.querySelector('.ex-n') || {}).textContent || '', t = s.querySelector('.ex-head h2').textContent;
+      var a = document.createElement('a'); a.href = '#' + s.id; a.dataset.s = s.id; a.setAttribute('aria-label', n + ' ' + t);
+      a.innerHTML = '<i class="ex-tk"></i><span class="ex-tip"><b></b></span>';
+      a.querySelector('b').textContent = n; a.querySelector('.ex-tip').appendChild(document.createTextNode(t));
+      rail.appendChild(a);
+    });
+    var links = [].slice.call(rail.querySelectorAll('a')), lock = null, raf = 0;
+    function set(id) { links.forEach(function (l) { l.classList.toggle('ex-on', l.dataset.s === id); }); }
+    function pick() {
+      raf = 0; if (lock || !secs.length) return;
+      var line = innerHeight * .35, id = secs[0].id;
+      secs.forEach(function (s) { if (s.getBoundingClientRect().top <= line) id = s.id; });
+      if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) id = secs[secs.length - 1].id;
+      set(id);
+    }
+    addEventListener('scroll', function () { if (!raf) raf = requestAnimationFrame(pick); }, { passive: true });
+    addEventListener('resize', pick);
+    links.forEach(function (a) { a.addEventListener('click', function () { set(a.dataset.s); clearTimeout(lock); lock = setTimeout(function () { lock = null; pick(); }, 900); }); });
+    pick();
+  }
+
+  // ThemeEngine: one button, a menu of themes with live preview, "Set as default", and a saved choice.
+  // Order: this view's pick > the viewer's saved default > the page's theme (<meta name="ex-theme">) > Arc Forge.
+  // Mode (Auto, Light, Dark) sets data-theme on <html>; Auto gives it back to the host or the system.
+  // Saved default: the artifact's db (data/users/<id>/explainer-theme) when the page has the db and user
+  // capabilities, and localStorage always. A pick lasts for this view only (sessionStorage).
+  (function themeEngine() {
+    var reg = window.ExThemes || { fallback: 'arc-forge', themes: [] }, byId = {};
+    reg.themes.forEach(function (t) { byId[t.id] = t; });
+    var root = document.documentElement, hostMode = root.getAttribute('data-theme');
+    var FB = byId[reg.fallback] ? reg.fallback : 'arc-forge', DKEY = 'ex.theme.default', PKEY = 'ex.theme.pick:' + location.pathname;
+    var meta = document.querySelector('meta[name="ex-theme"]'), pageTheme = meta && byId[meta.content] ? meta.content : null;
+    function read(store, k) { try { var v = JSON.parse(window[store].getItem(k)); return v && byId[v.id] ? v : null; } catch (e) { return null; } }
+    function write(store, k, v) { try { if (v) window[store].setItem(k, JSON.stringify(v)); else window[store].removeItem(k); } catch (e) { /* storage off */ } }
+    var saved = read('localStorage', DKEY), pick = read('sessionStorage', PKEY), remote = null, shown = null;
+
+    // One CSS rule set per theme, for <html> and for its swatch, in light and dark.
+    function decl(o) { return Object.keys(o).map(function (k) { return '--' + k + ':' + o[k]; }).join(';'); }
+    var css = reg.themes.map(function (t) {
+      var a = ':root[data-ex-theme="' + t.id + '"]', w = '.ex-sw[data-ex-swatch="' + t.id + '"]';
+      var light = decl(t.shape) + ';' + decl(t.light) + ';color-scheme:light', dark = decl(t.dark) + ';color-scheme:dark';
+      return a + ',' + w + '{' + light + '}' +
+        '@media (prefers-color-scheme:dark){' + a + ':not([data-theme="light"]),:root:not([data-theme="light"]) ' + w + '{' + dark + '}}' +
+        a + '[data-theme="dark"],:root[data-theme="dark"] ' + w + '{' + dark + '}';
+    }).join('\n');
+    var style = document.createElement('style'); style.id = 'ex-themes'; style.textContent = css; document.head.appendChild(style);
+
+    function want() {
+      var c = pick || saved || { id: pageTheme || FB, mode: 'auto' };
+      return { id: c.id, mode: c.mode || 'auto' };
+    }
+    var fonts = {};
+    function show(s) {
+      if (shown && shown.id === s.id && shown.mode === s.mode) return;
+      root.setAttribute('data-ex-theme', s.id);
+      if (s.mode === 'auto') { if (hostMode) root.setAttribute('data-theme', hostMode); else root.removeAttribute('data-theme'); }
+      else root.setAttribute('data-theme', s.mode);
+      var t = byId[s.id];
+      if (t && t.fonts && !fonts[t.fonts]) {
+        fonts[t.fonts] = 1;
+        var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = t.fonts; document.head.appendChild(l);
+        if (document.fonts) document.fonts.ready.then(redraw);
+      }
+      shown = { id: s.id, mode: s.mode };
+      redraw();
+      document.dispatchEvent(new CustomEvent('ex:theme', { detail: { id: s.id, mode: s.mode } }));
+    }
+    var raf = 0;
+    function redraw() { if (raf) return; raf = requestAnimationFrame(function () { raf = 0; if (window.ExCharts) ExCharts.redraw(); }); }
+    function apply() { show(want()); paint(); }
+
+    function choose(id, mode) { pick = { id: id, mode: mode || want().mode }; write('sessionStorage', PKEY, pick); apply(); }
+    function setDefault() {
+      saved = want(); write('localStorage', DKEY, saved);
+      if (remote) remote.set({ id: saved.id, mode: saved.mode }).catch(function () { /* local copy kept */ });
+      paint();
+    }
+    function clearDefault() {
+      saved = null; write('localStorage', DKEY, null); pick = null; write('sessionStorage', PKEY, null);
+      if (remote) remote.delete().catch(function () { /* local copy cleared */ });
+      apply();
+    }
+
+    // The button and its menu.
+    var box = document.createElement('div'); box.className = 'ex-theme';
+    box.innerHTML = '<button type="button" class="ex-theme-btn" aria-label="Theme" title="Theme" aria-haspopup="dialog" aria-expanded="false">' +
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/></svg></button>' +
+      '<div class="ex-theme-menu" role="dialog" aria-label="Theme" hidden><div class="ex-theme-h" id="ex-theme-h">Theme</div>' +
+      '<div class="ex-theme-list" role="radiogroup" aria-labelledby="ex-theme-h"></div>' +
+      '<div class="ex-theme-h">Mode</div><div class="ex-seg" role="group" aria-label="Mode">' +
+      ['auto', 'light', 'dark'].map(function (m) { return '<button type="button" data-mode="' + m + '">' + m.charAt(0).toUpperCase() + m.slice(1) + '</button>'; }).join('') + '</div>' +
+      '<div class="ex-theme-acts"><button type="button" data-act="default">Set as default</button><button type="button" data-act="clear">Clear default</button></div>' +
+      '<p class="ex-theme-note"></p></div>';
+    document.body.appendChild(box);
+    var btn = box.firstChild, menu = box.lastChild, list = menu.querySelector('.ex-theme-list');
+    reg.themes.forEach(function (t) {
+      var o = document.createElement('button'); o.type = 'button'; o.className = 'ex-theme-opt'; o.setAttribute('role', 'radio'); o.dataset.id = t.id;
+      o.innerHTML = '<span class="ex-sw" data-ex-swatch="' + t.id + '" aria-hidden="true"><i></i><i></i><i></i><i></i></span><b></b><em></em><span class="ex-theme-tag"></span>';
+      o.querySelector('b').textContent = t.label; o.querySelector('em').textContent = t.description || '';
+      list.appendChild(o);
+    });
+    var opts = [].slice.call(list.children);
+    function paint() {
+      var s = want();
+      opts.forEach(function (o) {
+        var on = o.dataset.id === s.id; o.setAttribute('aria-checked', on); o.tabIndex = on ? 0 : -1;
+        o.querySelector('.ex-theme-tag').textContent = saved && saved.id === o.dataset.id ? 'Default' : o.dataset.id === (pageTheme || FB) ? 'Page' : '';
+      });
+      menu.querySelectorAll('[data-mode]').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.mode === s.mode); });
+      var isDef = saved && saved.id === s.id && saved.mode === s.mode;
+      menu.querySelector('[data-act="default"]').disabled = !!isDef;
+      menu.querySelector('[data-act="default"]').textContent = isDef ? 'Default' : 'Set as default';
+      menu.querySelector('[data-act="clear"]').hidden = !saved;
+      menu.querySelector('.ex-theme-note').textContent = saved ? 'Default: ' + byId[saved.id].label + ', ' + saved.mode + '.' : 'Default: the page theme.';
+    }
+    function openMenu() { menu.hidden = false; btn.setAttribute('aria-expanded', 'true'); paint(); (opts.filter(function (o) { return o.tabIndex === 0; })[0] || opts[0]).focus(); }
+    function closeMenu(focus) { if (menu.hidden) return; menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); show(want()); if (focus) btn.focus(); }
+    btn.addEventListener('click', function () { if (menu.hidden) openMenu(); else closeMenu(true); });
+    // Live preview: pointing at or focusing a theme shows it on the page; leaving the list shows the choice again.
+    opts.forEach(function (o, i) {
+      o.addEventListener('pointerenter', function () { show({ id: o.dataset.id, mode: want().mode }); });
+      o.addEventListener('focus', function () { show({ id: o.dataset.id, mode: want().mode }); });
+      o.addEventListener('click', function () { choose(o.dataset.id); o.focus(); });
+      o.addEventListener('keydown', function (e) {
+        var j = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? i - 1 : null;
+        if (j === null) return; e.preventDefault(); opts[(j + opts.length) % opts.length].focus();
+      });
+    });
+    list.addEventListener('pointerleave', function () { show(want()); });
+    list.addEventListener('focusout', function (e) { if (!list.contains(e.relatedTarget)) show(want()); });
+    menu.querySelectorAll('[data-mode]').forEach(function (b) { b.addEventListener('click', function () { choose(want().id, b.dataset.mode); }); });
+    menu.querySelector('[data-act="default"]').addEventListener('click', setDefault);
+    menu.querySelector('[data-act="clear"]').addEventListener('click', clearDefault);
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !menu.hidden) closeMenu(true); });
+    document.addEventListener('click', function (e) { if (!box.contains(e.target)) closeMenu(false); });
+
+    apply();
+
+    // Artifact storage: the viewer's default follows them to other devices, when the page may keep it.
+    if (window.claude && typeof window.claude.use === 'function') {
+      Promise.all([window.claude.use('db'), window.claude.use('user')]).then(function (r) {
+        var db = r[0], user = r[1];
+        if (!db || !user) return null;
+        return user.id().then(function (uid) {
+          if (!uid) return null;
+          remote = db.doc('data/users/' + uid + '/explainer-theme');
+          return remote.get().then(function (snap) {
+            var d = snap.exists && snap.data();
+            if (d && byId[d.id]) { saved = { id: d.id, mode: d.mode || 'auto' }; write('localStorage', DKEY, saved); apply(); }
+            else if (saved) remote.set({ id: saved.id, mode: saved.mode }).catch(function () { remote = null; });
+          });
+        });
+      }).catch(function () { remote = null; });
+    }
+
+    window.ExTheme = {
+      themes: reg.themes.map(function (t) { return t.id; }),
+      current: want, page: function () { return pageTheme || FB; }, saved: function () { return saved; },
+      set: choose, setDefault: setDefault, clearDefault: clearDefault
+    };
+  })();
+
+})();
+</script>
+</body>
+</html>

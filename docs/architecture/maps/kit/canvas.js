@@ -8,10 +8,11 @@
   'use strict';
   var CSS = [
     '.ex-canvas-host { position: relative; }',
-    '.ex-expand { position: absolute; top: 8px; right: 8px; z-index: 3; display: inline-flex; align-items: center; gap: 6px; padding: 5px 9px; border: 1px solid var(--border-strong); border-radius: var(--radius-full); background: var(--card); color: var(--muted); font: 500 11px var(--font-mono); letter-spacing: .06em; text-transform: uppercase; cursor: pointer; opacity: .85; }',
+    '.ex-expand { position: absolute; top: 6px; right: 6px; z-index: 3; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 1px solid var(--border-strong); border-radius: var(--radius-full); background: var(--card); color: var(--muted); cursor: pointer; opacity: .85; transition: opacity .15s; }',
     '.ex-expand:hover, .ex-expand:focus-visible { color: var(--text-strong); border-color: var(--text-strong); opacity: 1; }',
+    '@media (hover: hover) { .ex-expand { opacity: 0; } .ex-canvas-host:hover > .ex-expand, .ex-canvas-host:focus-within > .ex-expand { opacity: 1; } }',
     '.ex-expand:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }',
-    '.ex-expand svg { width: 14px; height: 14px; }',
+    '.ex-figure .ex-expand svg, .ex-expand svg { flex: none; width: 14px; height: 14px; min-width: 0; }',
     '.ex-canvas { position: fixed; inset: 0; z-index: 18; display: grid; grid-template-rows: auto 1fr; background: var(--bg-accent); color: var(--text); font-family: var(--font-body); }',
     '.ex-canvas-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px max(16px, env(safe-area-inset-right, 0px)) 10px max(16px, env(safe-area-inset-left, 0px)); border-bottom: 1px solid var(--border); background: var(--card); }',
     '.ex-canvas-bar h3 { margin: 0 auto 0 0; font: 600 14px var(--font-body); color: var(--text-strong); }',
@@ -47,10 +48,10 @@
     select: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.5 13 7.2l-4.3 1.3L7.2 13z"/></svg>'
   };
 
-  var style = document.createElement('style');
-  style.setAttribute('data-ex-canvas', '');
-  style.textContent = CSS;
-  document.head.appendChild(style);
+  // The artifact viewer blocks style elements added at runtime.
+  var sheet = new CSSStyleSheet();
+  sheet.replaceSync(CSS);
+  document.adoptedStyleSheets = document.adoptedStyleSheets.concat(sheet);
 
   function hostOf(svg) {
     var el = svg.parentNode;
@@ -71,8 +72,9 @@
       host.classList.add('ex-canvas-host');
       var b = document.createElement('button');
       b.type = 'button'; b.className = 'ex-expand';
-      b.setAttribute('aria-label', 'Open this figure on a full-window canvas');
-      b.innerHTML = ICON.expand + '<span>Expand</span>';
+      b.title = 'Open full screen';
+      b.setAttribute('aria-label', b.title);
+      b.innerHTML = ICON.expand;
       b.addEventListener('click', function (e) { e.stopPropagation(); open(host); });
       host.appendChild(b);
     });

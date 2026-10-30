@@ -10,6 +10,7 @@ Samuel's private copies on claude.ai: [vendor landscape](https://claude.ai/artif
 |---|---|
 | [vendor-landscape/vendor-landscape.html](vendor-landscape/vendor-landscape.html) | Every vendor and tool: what it does, what it holds, its status, and how to leave it. Opens with the provider connection map (every link between providers, with a cost toggle), then Current and Target, three levels of detail, trust and data boundaries, blast radius, the dependency matrix, who holds which key, open questions, what each system costs, and the scaling model (cost as customers grow). |
 | [system-map/system-map.html](system-map/system-map.html) | What Arc Forge runs, from five systems down to the functions inside them, and which product does each job. The same picture as an outline. |
+| [ssh-key-flow/ssh-key-flow.html](ssh-key-flow/ssh-key-flow.html) | Today and target: desktop signing, gateway deploy keys, OpenBao, host access, and the re-mint order. Names only; no host checks. |
 | [vendor-security/vendor-security.html](vendor-security/vendor-security.html) | Vendor security map: secrets by tier (Tier 0 security roots first), the trust and recovery chain, admin accounts per vendor, and YubiKey hold points. Planned and proposed parts are dashed. Built from `vendor-security/src/` with the explainer skill's kit (see the note at the top of that file); `build.js` does not rebuild it. |
 | [Deployment map](https://claude.ai/artifact/FhRiAKQcarZ9G5XvMGJdCn) (claude.ai) | Every deployment, with its code tool and vendor, its hardware vendor, and the repository path that holds its code. Owned by the staff Keycloak work (platform#182); not a copy in this folder. |
 | [supply-chain-dependency-map.html](supply-chain-dependency-map.html) | Linked explainer: from a known-vulnerability alert to a fix. The vendor map links here from the full inventory. |
@@ -64,7 +65,9 @@ From the repository root:
 node docs/architecture/maps/build.js
 ```
 
-That writes `vendor-landscape/vendor-landscape.html` and `system-map/system-map.html`. Commit both files with the source change.
+That writes `vendor-landscape/vendor-landscape.html`, `system-map/system-map.html` and `ssh-key-flow/ssh-key-flow.html`. Commit each changed page with its source.
+
+The key-flow source is `ssh-key-flow/src/ssh-key-flow.src.html`. It uses the existing kit and embeds four product marks from `vendor-landscape/logos/`.
 
 To fail when a committed file would change:
 
@@ -87,6 +90,7 @@ cd docs/architecture/maps
 npm install
 CHROMIUM_PATH=/usr/bin/google-chrome node check.js vendor-landscape/vendor-landscape.html
 CHROMIUM_PATH=/usr/bin/google-chrome node check.js system-map/system-map.html
+CHROMIUM_PATH=/usr/bin/google-chrome node check.js ssh-key-flow/ssh-key-flow.html
 ```
 
 `npm install` writes `node_modules/` in this folder. Do not commit it.

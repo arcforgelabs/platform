@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="ex-theme" content="arc-forge">
+<title>Secure Shell key flow: today and target</title>
+<link rel="stylesheet" href="../../kit/tokens.css">
+<link rel="stylesheet" href="../../kit/explainer.css">
+<style>
+.key-intro { padding-top: 0; }
+.key-nav, .key-legend { display: flex; flex-wrap: wrap; gap: 12px 22px; font-size: 13px; }
+.key-nav a, .key-sources a { color: var(--text-strong); text-underline-offset: 4px; }
+.key-nav a:focus-visible, .key-sources a:focus-visible { outline: 2px solid var(--ring); outline-offset: 4px; }
+.key-legend { color: var(--muted); }
+.key-legend span { display: inline-flex; align-items: center; gap: 8px; }
+.key-legend i { display: inline-block; width: 26px; border-top: 2px solid var(--border-strong); }
+.key-legend .key-dashed { border-top-style: dashed; }
+.key-screen, .key-rack { fill: var(--bg-accent); stroke: var(--border-strong); stroke-width: 1.5; }
+.key-screen { rx: var(--radius-lg); }
+.key-case { fill: none; stroke: var(--border-strong); stroke-width: 2; }
+.key-zone { fill: var(--accent-2-subtle); stroke: var(--accent-2); stroke-width: 1.5; stroke-dasharray: 6 5; }
+.key-off { stroke-dasharray: 6 5; }
+.key-label { fill: var(--text-strong); font: 500 12px var(--font-mono); }
+.key-small { fill: var(--muted); font: 400 12px var(--font-body); }
+.key-large { fill: var(--text-strong); font: 600 18px var(--font-body); }
+.key-tag { fill: var(--accent); font: 500 12px var(--font-mono); }
+.key-sources { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 16px 20px; }
+.key-sources summary { cursor: pointer; color: var(--text-strong); font-weight: 600; }
+.key-sources ol { padding-left: 22px; font-size: 14px; }
+.key-sources li { margin-block: 12px; }
+</style>
+</head>
+<body class="ex-page">
+<nav class="ex-rail" aria-label="Sections"></nav>
+<main class="ex-shell">
+<header class="ex-section key-intro">
+  <div class="ex-title"><h1>Secure Shell (SSH) key flow</h1><p>A private key proves who can sign in to a host.</p><div class="ex-meta">Today and target · 30 October 2026 · names only</div></div>
+  <nav class="key-nav" aria-label="Page"><a href="#today">Today</a><a href="#target">Target</a><a href="#move">Re-mint order</a><a href="#sources">Sources and limits</a></nav>
+</header>
+<section class="ex-section" id="today">
+  <div class="ex-head"><span class="ex-n">01</span><h2>Today: agents and disk files</h2><p>An agent signs for a person, while the gateway role makes deploy key files.</p></div>
+  <div id="today-map"></div>
+  <div class="key-legend"><span><i></i>Reported path or source code</span><span><i class="key-dashed"></i>No route or not checked</span><span>Open a part or an arrow label for its definition.</span></div>
+  <details class="ex-facts" data-def="The current state combines Samuel’s report with the gateway role in this repository."></details>
+</section>
+<section class="ex-section" id="target">
+  <div class="ex-head"><span class="ex-n">02</span><h2>Target: keys stay off disk</h2><p>The target keeps raw private login keys off desktop, gateway and host disks.</p></div>
+  <div id="target-map"></div>
+  <div class="key-legend"><span><i class="key-dashed"></i>PROPOSAL, NOT APPROVED</span><span>Runtime keys and short-lived certificates are alternatives.</span></div>
+  <details class="ex-facts" data-def="The target is a proposed access design, not evidence that it is live."></details>
+</section>
+<section class="ex-section" id="move">
+  <div class="ex-head"><span class="ex-n">03</span><h2>Replace, prove, revoke, remove</h2><p>Re-mint means to make a new secret at its new owner.</p></div>
+  <div id="move-map"></div>
+  <details class="ex-facts" data-def="A secret move replaces the old credential and ends the old access."></details>
+</section>
+<section class="ex-section" id="sources">
+  <div class="ex-head"><span class="ex-n">04</span><h2>Sources and limits</h2><p>A source states where a fact came from and what was checked.</p></div>
+  <details class="key-sources"><summary>Read the sources and limits</summary>
+    <p class="ex-def">These records support the page; no host or private key file was read.</p>
+    <ol>
+      <li>Samuel’s task report, 30 October 2026: 10 desktop agent keys, desktop private key files, shared deploy access, direct Haven access, and two customer hosts without a route.</li>
+      <li><a href="https://github.com/arcforgelabs/platform/blob/main/ansible/roles/gateway-runner/tasks/deploy-keys.yml#L16">Gateway role: deploy-keys.yml, line 16</a> makes deploy keys on the gateway; it does not upload desktop keys.</li>
+      <li><a href="https://github.com/arcforgelabs/platform/blob/main/ansible/roles/gateway-runner/defaults/main.yml#L154">Gateway defaults</a> set the key directory to /root/.ssh.</li>
+      <li><a href="https://github.com/arcforgelabs/platform/issues/193">OpenBao plan, #193, point 9</a> places certificates and the jump host after the secret move.</li>
+      <li><a href="https://github.com/arcforgelabs/platform/issues/215">Build order, #215</a> puts re-minting in step 4.3 and customer gateway builds in step 5.2.</li>
+      <li><a href="https://github.com/arcforgelabs/platform/issues/486">Backup gap, #486</a> links to #215 step 5.2; it does not specify per-gateway login keys.</li>
+      <li><a href="https://github.com/arcforgelabs/platform/blob/main/docs/ssh-exceptions.md">Access standard</a> calls for OpenSSH on Tailscale with short-lived OpenBao certificates.</li>
+      <li>The runtime-only keys and per-gateway key scope are targets from this task; their exact delivery design is open.</li>
+      <li>Product marks reuse the repository’s Simple Icons assets for Bitwarden, Yubico, OpenBao and Tailscale.</li>
+    </ol>
+  </details>
+  <nav class="key-nav" aria-label="Related pages"><a href="../vendor-security/vendor-security.html">Vendor security map</a><a href="../vendor-landscape/vendor-landscape.html">Who holds which key</a><a href="../system-map/system-map.html">System map</a></nav>
+</section>
+</main>
+<script src="../../kit/themes.js"></script>
+<script src="../../kit/charts.js"></script>
+<script src="../../kit/draw.js"></script>
+<script src="../../kit/canvas.js"></script>
+<script>
+// Keep facts local to this page. Never load a vault, an agent or a host.
+window.EX = {};
+function part(id, title, state, definition, facts) { EX[id] = {t:title, l:state, d:definition, x:facts}; }
+part('desktop', 'Samuel’s desktop', 'Reported today', 'The desktop is Samuel’s computer for human access.', [
+  'The task report says its Bitwarden agent holds 10 keys.',
+  'Some private key files also remain on its disk.',
+  'The desktop reaches prod-arc-haven directly through Tailscale.',
+  'No agent, private key file or host was inspected for this page.'
+]);
+part('agent', 'Bitwarden agent', 'Human access', 'The Bitwarden agent is a local service that signs with keys from Samuel’s vault.', [
+  'Today’s count of 10 keys comes from Samuel’s task report.',
+  'A login sends a signature to the host, not the private key.',
+  'The human vault stays with people in the target design.',
+  'Encrypted vault storage is separate from raw private key files.'
+]);
+part('yubikey', 'YubiKey', 'Human access', 'A YubiKey is a hardware device that can keep a signing secret.', [
+  'A security-key handle refers to the secret held by the device.',
+  'A handle file is not a copy of the signing secret.',
+  'The device must be present for a hardware-backed signature.',
+  'The target keeps human signing on the device or in the Bitwarden agent.'
+]);
+part('disk', 'Desktop private key files', 'Reported today', 'These files contain private signing keys on the desktop disk.', [
+  'Samuel reports that some files remain.',
+  'They are separate from the 10 keys reported in the agent.',
+  'No file names, contents or count were read.',
+  'The target removes these copies after replacement access is proved.'
+]);
+part('handle', 'Security-key handles (-sk)', 'Human access', 'A handle is a reference that lets the client ask a hardware key to sign.', [
+  'The signing secret stays on the YubiKey.',
+  'A handle can be a local file without being a raw private key copy.',
+  'The target must keep the hardware requirement when it changes access.',
+  'This page contains no handles or key values.'
+]);
+part('gateway', 'prod-forge-gateway', 'Gateway', 'The gateway is the host that runs platform builds and deploys.', [
+  'The gateway-runner role makes deploy keys with ssh-keygen.',
+  'The role sets private key file permissions to owner-only access.',
+  'Its defaults put these files in /root/.ssh.',
+  'This source check does not prove which files exist on the live gateway.'
+]);
+part('write', 'Role writes deploy keys', 'Source code today', 'This step makes deploy private key files on the gateway.', [
+  'The command starts at deploy-keys.yml, line 16.',
+  'The creates setting keeps an existing key file.',
+  'The role reads the public half for host setup.',
+  'The role does not copy a desktop private key to the gateway.'
+]);
+part('shared', 'prod-shared-deploy', 'Reported today', 'This is the deploy key name reported as shared with Haven.', [
+  'Samuel reports shared deploy access to prod-arc-haven.',
+  'The diagram shows the same credential granting access to more than one host.',
+  'It does not claim a private key is copied onto each destination host.',
+  'The target replaces shared access with one credential scope per gateway.',
+  'Live trust and the key’s location were not checked.'
+]);
+part('haven', 'prod-arc-haven', 'Host', 'This is the Haven host named in the task.', [
+  'Today Samuel reaches it directly through Tailscale.',
+  'The task also reports that prod-shared-deploy grants access here.',
+  'The target routes host access through prod-forge-gateway.',
+  'A host checks a signature against a trusted public key or certificate authority.'
+]);
+part('work', 'prod-forge-work', 'Host', 'This is the work host named in the task.', [
+  'It is a destination in the access map.',
+  'Its current route and exact key trust were not checked.',
+  'Its current line is dashed to keep this limit visible.',
+  'The target gives each gateway its own deploy credential scope.'
+]);
+part('customers', 'Customer hosts', 'Names omitted', 'These are customer hosts that need a controlled access path.', [
+  'Samuel reports that two customer hosts have no route today.',
+  'Their names are omitted under the names-only rule for customer data.',
+  'The target builds customer gateways from code after the secret move.',
+  'A login key cannot create a missing network route.',
+  'The target route must be built and proved before it counts as access.'
+]);
+part('direct', 'Direct Haven access', 'Reported today', 'This is the desktop-to-Haven login path over Tailscale.', [
+  'This path bypasses prod-forge-gateway today.',
+  'Tailscale carries the connection; the login still needs authentication.',
+  'The target uses the gateway as the jump host.',
+  'No connection was made to check this reported route.'
+]);
+part('signatures', 'Agent signatures', 'Human access', 'A signature is proof made by a private key for a login.', [
+  'The private key stays with its signing agent or hardware device.',
+  'The destination checks the signature with public trust material.',
+  'A jump host passes the connection towards the destination.',
+  'The target does not require forwarding the human agent to the gateway.'
+]);
+part('bao-today', 'OpenBao today', 'Not checked', 'OpenBao is the planned owner of machine secrets and certificate signing.', [
+  'The repository’s current deploy-key task writes files locally.',
+  'This task has no OpenBao runtime key fetch.',
+  'No OpenBao service or live policy was inspected.',
+  'The dashed link does not claim a working runtime path.'
+]);
+part('bao', 'OpenBao target', 'Proposal', 'OpenBao is the proposed owner that supplies runtime deploy credentials.', [
+  'Option A supplies a scoped deploy key to a memory-only signer.',
+  'Option B signs a public key for a short-lived login certificate.',
+  'The private key for option B must also stay in memory.',
+  'Certificate expiry limits the time a credential can grant access.',
+  'Issue 193 point 9 places certificates and the jump host after re-minting.',
+  'Encrypted vault data and signing-authority key storage need their own controls.'
+]);
+part('runtime', 'Gateway memory only', 'Proposal: alternatives', 'This is the gateway’s proposed temporary signer for one deploy.', [
+  'A runtime key from OpenBao is one option.',
+  'An in-memory key with a short-lived certificate is the other option.',
+  'A certificate alone cannot sign; it still needs its matching private key.',
+  'The signer ends when the job ends.',
+  'The delivery design must prevent key writes to disk, swap, crash dumps and logs.',
+  'Neither alternative is implemented by this documentation change.'
+]);
+part('scope', 'One scope per gateway', 'Target requirement', 'A credential scope limits which gateway a deploy credential can access.', [
+  'The target stops reuse of prod-shared-deploy across gateways.',
+  'Each destination gateway gets its own key or certificate restrictions.',
+  'A stolen credential must not grant access to every gateway.',
+  'Step 5.2 is in issue 215; issue 486 covers backups and only links to that step.',
+  'The per-gateway login key requirement comes from Samuel’s task.'
+]);
+part('no-disk', 'No private key files on disk', 'Target boundary', 'This is the target rule for raw private login key files.', [
+  'The rule covers the desktop, deploy gateway and destination hosts.',
+  'Public keys, public certificates and hardware handles are not private signing secrets.',
+  'Bitwarden and OpenBao can keep encrypted vault data.',
+  'This target is not a claim that vault storage is empty.',
+  'Server host identity keys are separate; their disk-free design remains open.',
+  'Key removal waits until replacement access works and old access is revoked.'
+]);
+part('route', 'Gateway access path', 'Proposal', 'This is the proposed network route from the gateway to each host.', [
+  'The gateway acts as the jump host for human access.',
+  'Deploy jobs sign in from the gateway with temporary credentials.',
+  'The host trusts a public key or the certificate authority.',
+  'The network policy must permit this route; keys alone are not enough.',
+  'OpenSSH runs over Tailscale under the repository’s access standard.'
+]);
+part('mint', '1 · Re-mint', 'Planned order', 'Re-minting makes a new secret at the owner that will keep it.', [
+  'Issue 215 step 4.3 moves secrets into OpenBao by re-minting.',
+  'The OpenBao thread owns this planned second mint.',
+  'The source order starts with customer sign-in secrets.',
+  'Copying an old desktop key does not complete this step.'
+]);
+part('prove', '2 · Prove access', 'Planned gate', 'This gate checks that the new credential and its route work together.', [
+  'A new key is not useful if the network route is absent.',
+  'Check the intended destination and the allowed role.',
+  'For certificates, check expiry and destination limits.',
+  'Keep a recovery path until the replacement is proved.'
+]);
+part('revoke', '3 · Revoke old access', 'Planned gate', 'Revocation stops the old credential from granting access.', [
+  'Remove the old public trust at its destination after replacement proof.',
+  'Revoke the old secret at its issuer where that is supported.',
+  'Replacing a local file alone does not revoke the old credential.',
+  'Record the result before the old copy is removed.'
+]);
+part('remove', '4 · Remove old copies', 'Planned end state', 'This step removes the replaced private key files and shared access.', [
+  'The desktop and gateway no longer keep raw deploy private key files.',
+  'Stop the old file-writing path when the runtime path takes over.',
+  'Do not keep prod-shared-deploy as a second deploy route.',
+  'Live cleanup needs its own approval and deploy record.',
+  'This page performs no key move, revocation or host change.'
+]);
+// Official marks from the same local assets used by the existing maps.
+const logos = {"bitwarden": "data:image/svg+xml;base64,PHN2ZyBmaWxsPSIjMTc1RERDIiByb2xlPSJpbWciIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU+Qml0d2FyZGVuPC90aXRsZT48cGF0aCBkPSJNMjEuNzIyLjI5NkEuOTY0Ljk2NCAwIDAgMCAyMS4wMTggMEgyLjk4MmEuOTU5Ljk1OSAwIDAgMC0uNzAzLjI5Ni45Ni45NiAwIDAgMC0uMjk3LjcwMnYxMmMwIC44OTUuMTc0IDEuNzgzLjUyMyAyLjY2NS4zNDkuODguNzgzIDEuNjYgMS4zIDIuMzQ1LjUxNy42OCAxLjEzMiAxLjM0NiAxLjg0OCAxLjk5M2EyMS44MDcgMjEuODA3IDAgMCAwIDEuOTggMS42MDljLjYwNS40MjcgMS4yMzUuODMgMS44OTMgMS4yMTIuNjU3LjM4MSAxLjEyNS42MzggMS40Ljc3Mi4yNzYuMTM0LjUuMjQxLjY2NC4zMTFhLjkxNi45MTYgMCAwIDAgLjgxNCAwYy4xNjgtLjA3My4zODktLjE3Ny42NjctLjMxMS4yNzUtLjEzNC43NDMtLjM5NCAxLjQwMS0uNzcyYTI1LjMwNSAyNS4zMDUgMCAwIDAgMS44OTQtMS4yMTJBMjEuODkxIDIxLjg5MSAwIDAgMCAxOC4zNDggMjBjLjcxNi0uNjQ3IDEuMzMtMS4zMSAxLjg0Ny0xLjk5M3MuOTQ5LTEuNDYzIDEuMy0yLjM0NWMuMzUtLjg3OS41MjQtMS43NjcuNTI0LTIuNjY1VjEuMDAxYS45NS45NSAwIDAgMC0uMjk3LS43MDV6bS0yLjMyNSAxMi44MTVjMCA0LjM0NC03LjM5NyA4LjA4Ny03LjM5NyA4LjA4N1YyLjU3aDcuMzk3djEwLjU0eiIvPjwvc3ZnPg==", "yubico": "data:image/svg+xml;base64,PHN2ZyBmaWxsPSIjODRCRDAwIiByb2xlPSJpbWciIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU+WXViaWNvPC90aXRsZT48cGF0aCBkPSJtMTIuMzU2IDEyLjM4OCAyLjUyMS03LjEzOGgzLjY0bC02LjEzNSAxNS4wOTNIOC41MzlsMS43NTUtNC4xMzZMNiA1LjI1aDMuNzE3Wk0xMiAwQzUuMzgxIDAgMCA1LjM4MSAwIDEyczUuMzgxIDEyIDEyIDEyIDEyLTUuMzgxIDEyLTEyUzE4LjYxOSAwIDEyIDBabTAgMS41YzUuODA4IDAgMTAuNSA0LjY5MiAxMC41IDEwLjVTMTcuODA4IDIyLjUgMTIgMjIuNSAxLjUgMTcuODA4IDEuNSAxMiA2LjE5MiAxLjUgMTIgMS41WiIvPjwvc3ZnPg==", "openbao": "data:image/svg+xml;base64,PHN2ZyBmaWxsPSIjMzM2RDVDIiByb2xlPSJpbWciIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU+T3BlbkJhbzwvdGl0bGU+PHBhdGggZD0iTTExLjk5NyA0LjYzMWEzIDMgMCAwIDAtLjMwOS4wMmMtMy4yNzcuMDk4LTYuNDI3IDEuNzM3LTguMDg0IDQuNzRhOC4yIDguMiAwIDAgMC0uOTkgMy4xMTdDLjkyMiAxMy4yNTYgMCAxNC4xODUgMCAxNS4xNDJjMCAxLjEyIDEuMjY0IDIuMTk2IDMuNTE1IDIuOTg5IDIuMjUuNzkzIDUuMzAyIDEuMjM4IDguNDg1IDEuMjM4czYuMjM1LS40NDUgOC40ODUtMS4yMzhTMjQgMTYuMjYzIDI0IDE1LjE0YzAtLjk1Ni0uOTIyLTEuODg1LTIuNjE0LTIuNjMzYTguMiA4LjIgMCAwIDAtLjk5LTMuMTE3Yy0xLjY1Ny0zLjAwMy00LjgwNy00LjY0Mi04LjA4NC00Ljc0YTMgMyAwIDAgMC0uMzE1LS4wMm0uOSAyLjA5LjAzNy4wMmMuMzU0LjE5OC42ODcuNDg4LjczNy41NDcuMzE3LjM4Ljc0IDEuMDkuNzQgMS40NzNhLjg5Ni44OTYgMCAwIDAgMS43OTMgMCAzLjI0IDMuMjQgMCAwIDAtLjMyMi0xLjM5IDcuMiA3LjIgMCAwIDEgMi45NDUgMi44ODZjLjY3NiAxLjIyNi45MDIgMi42MzQuNzUgMy42MDUtLjA3Ny40ODYtLjI0NC44NDctLjQxOSAxLjA0NnMtLjMyLjI3OC0uNjIyLjI3OEg1LjQ2NGMtLjMwMSAwLS40NDctLjA3OS0uNjIyLS4yNzgtLjE3NS0uMi0uMzQyLS41Ni0uNDE5LTEuMDQ2LS4xNTItLjk3LjA3NC0yLjM4Ljc1LTMuNjA1QTcuMiA3LjIgMCAwIDEgOC4xMTggNy4zN2EzLjI0IDMuMjQgMCAwIDAtLjMyMiAxLjM5Ljg5Ni44OTYgMCAwIDAgMS43OTIgMGMwLS4zODIuNDI0LTEuMDkzLjc0MS0xLjQ3M2EzLjcgMy43IDAgMCAxIC43NzUtLjU2N3YyLjA0YS44OTYuODk2IDAgMSAwIDEuNzkyIDB6bTIuMTQxIDMuNTIzYTEuMzggMS4zOCAwIDAgMC0xLjEzOC42MWMtLjIxLjMwOS0uMjc4LjU2Mi4xNTEuODI3LjI4LjE3My42MDUuMTEuNzk1LjAxNi4xMjQtLjA2LjE3LS4xMDcuMzg3LS4wMDcuNDM5LjIwMy42OTUuMTkzLjk0OC0uMDE3LjI4NC0uMjM2LjIzNi0uNTguMDIzLS44My0uMzA2LS4zNTktLjcyLS41OTEtMS4xNjYtLjU5OW0tNi43OTcuMDE3Yy0uNDQ1LjAwNy0uODYuMjQtMS4xNjcuNi0uMjEzLjI1LS4yNi41OTMuMDI0LjgyOS4yNTMuMjEuNTEuMjIuOTQ4LjAxNy4yMTctLjEuMjYzLS4wNTMuMzg2LjAwNy4xOTEuMDkzLjUxNi4xNTYuNzk2LS4wMTYuNDI5LS4yNjUuMzYtLjUxOS4xNS0uODI3YTEuMzggMS4zOCAwIDAgMC0xLjEzNy0uNjEiLz48L3N2Zz4=", "tailscale": "data:image/svg+xml;base64,PHN2ZyBmaWxsPSIjMjQyNDI0IiByb2xlPSJpbWciIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU+VGFpbHNjYWxlPC90aXRsZT48cGF0aCBkPSJNMjQgMTJhMyAzIDAgMSAxLTYgMCAzIDMgMCAwIDEgNiAwem0tOSA5YTMgMyAwIDEgMS02IDAgMyAzIDAgMCAxIDYgMHptMC05YTMgMyAwIDEgMS02IDAgMyAzIDAgMCAxIDYgMHptNi02YTMgMyAwIDEgMSAwLTYgMyAzIDAgMCAxIDAgNnptMC0uNWEyLjUgMi41IDAgMSAwIDAtNSAyLjUgMi41IDAgMCAwIDAgNXpNMyAyNGEzIDMgMCAxIDEgMC02IDMgMyAwIDAgMSAwIDZ6bTAtLjVhMi41IDIuNSAwIDEgMCAwLTUgMi41IDIuNSAwIDAgMCAwIDV6bTE4IC41YTMgMyAwIDEgMSAwLTYgMyAzIDAgMCAxIDAgNnptMC0uNWEyLjUgMi41IDAgMSAwIDAtNSAyLjUgMi41IDAgMCAwIDAgNXpNNiAxMmEzIDMgMCAxIDEtNiAwIDMgMyAwIDAgMSA2IDB6bTktOWEzIDMgMCAxIDEtNiAwIDMgMyAwIDAgMSA2IDB6bS0zIDIuNWEyLjUgMi41IDAgMSAwIDAtNSAyLjUgMi41IDAgMCAwIDAgNXpNNiAzYTMgMyAwIDEgMS02IDAgMyAzIDAgMCAxIDYgMHpNMyA1LjVhMi41IDIuNSAwIDEgMCAwLTUgMi41IDIuNSAwIDAgMCAwIDV6Ii8+PC9zdmc+"};
+const D = ExDraw;
+function text(x,y,s,kind,anchor) { return D.t(x,y,s,kind || 'key-label',anchor || 'middle'); }
+function label(ex,x,y,s) { return D.hit(ex,text(x,y,s)); }
+function line(ex,path,x,y,s,options) { return D.arrow(path,options) + label(ex,x,y,s); }
+function product(id,x,y,title,sub,logo,off) { return D.logo(x,y,{ex:id,title,sub,src:logos[logo],r:27,tone:off?'off':''}); }
+function badge(id,x,y,title,sub,icon,off) { return D.badge(x,y,{ex:id,title,sub,icon,r:30,tone:off?'off':''}); }
+function desktop(target) {
+  let b = D.hit('desktop','<rect class="key-screen" x="28" y="110" width="310" height="265" rx="14"/>' + '<path class="key-case" d="M10 385H356L337 400H29Z"/>' + text(183,95,'Samuel’s desktop','key-large'));
+  b += product('agent',105,170,'Bitwarden agent',target?'human keys':'10 keys · reported','bitwarden');
+  b += product('yubikey',258,170,'YubiKey','signing secret','yubico');
+  b += badge(target?'no-disk':'disk',105,290,target?'No key files':'Private key files',target?'target':'on disk · reported',target?'no':'file');
+  b += badge('handle',258,290,'-sk handles','references only','hardkey');
+  return b;
+}
+function host(id,x,y,title,sub,off) { return badge(id,x,y,title,sub,'server',off); }
+function map(el,target) {
+  let b = '';
+  if (target) b += D.stamp(20,35,'PROPOSAL, NOT APPROVED');
+  else b += text(20,30,'REPORTED + SOURCE CODE','key-small','start');
+  b += desktop(target);
+  b += line('signatures','M338 185H477',408,170,'signatures',{id:target?'target-human':'today-human',dashed:target});
+  b += D.dots(target?'target-human':'today-human',2,4);
+  b += badge('gateway',560,185,'prod-forge-gateway',target?'jump host + deploy':'deploy runner','server',target);
+  if (target) {
+    b += D.hit('runtime','<rect class="key-zone" x="440" y="287" width="240" height="128" rx="12"/>');
+    b += badge('runtime',560,325,'Memory-only signer','key OR key + certificate','key',true);
+    b += line('runtime','M560 221V287',635,275,'job signing',{dashed:true});
+    b += product('bao',560,555,'OpenBao','runtime owner','openbao',true);
+    b += line('bao','M560 523V418',642,468,'key OR certificate',{id:'runtime-feed',dashed:true});
+    b += D.dots('runtime-feed',2,4);
+    b += host('haven',875,140,'prod-arc-haven','own credential scope',true);
+    b += host('work',875,365,'prod-forge-work','own credential scope',true);
+    b += host('customers',875,590,'Customer hosts','own credential scope',true);
+    b += line('route','M680 318H735V140H841',680,204,'signed login',{dashed:true});
+    b += line('route','M680 350H760V365H841',772,340,'signed login',{dashed:true});
+    b += line('route','M680 388H735V590H841',775,535,'signed login',{dashed:true});
+    b += D.hit('scope',text(790,682,'ONE SCOPE PER GATEWAY','key-tag'));
+    b += D.hit('no-disk',text(195,460,'No private key files on any disk','key-label') + text(195,482,'Raw login keys · open for storage limits','key-small'));
+    b += product('route',395,605,'Tailscale','network path','tailscale');
+  } else {
+    b += line('direct','M184 110V58H875V106',525,48,'direct Haven login · Tailscale',{id:'direct-haven'});
+    b += D.dots('direct-haven',3,6);
+    b += line('write','M560 221V292',665,276,'role writes /root/.ssh');
+    b += badge('shared',560,327,'prod-shared-deploy','private deploy credential','key');
+    b += host('haven',875,140,'prod-arc-haven','shared deploy access');
+    b += host('work',875,365,'prod-forge-work','route / trust not checked',true);
+    b += host('customers',875,590,'Customer hosts','two hosts · no route',true);
+    b += line('shared','M594 327H735V140H841',680,170,'shared access');
+    b += line('work','M594 347H760V365H841',760,400,'? not checked',{dashed:true});
+    b += line('customers','M594 366H720V590H841',778,548,'no route',{dashed:true,head:false});
+    b += product('bao-today',560,555,'OpenBao','runtime link not checked','openbao',true);
+    b += line('bao-today','M560 523V413',642,468,'? no runtime fetch',{dashed:true,head:false});
+    b += product('direct',395,605,'Tailscale','direct Haven path','tailscale');
+    b += D.hit('disk',text(183,455,'Private files remain','key-tag'));
+    b += D.hit('write',text(560,685,'deploy-keys.yml:16 → /root/.ssh','key-label'));
+  }
+  D.svg(document.getElementById(el),1000,720,b,target?'Target: human signatures and runtime deploy credentials':'Today: desktop signing, disk keys and access gaps',900);
+}
+map('today-map',false);
+map('target-map',true);
+let flow = D.stamp(20,32,'PROPOSAL, NOT APPROVED');
+const steps = [['mint','Re-mint','OpenBao owns the new secret','vault'],['prove','Prove access','credential + network route','check'],['revoke','Revoke','old access ends','lock'],['remove','Remove copies','old key files go','no']];
+steps.forEach(function(s,i) {
+  const x = 120 + i*250;
+  flow += badge(s[0],x,118,s[1],s[2],s[3],true);
+  if (i<3) flow += line(s[0],'M'+(x+36)+' 118H'+(x+211),x+124,103,'then',{dashed:true});
+});
+flow += label('mint',120,218,'Issue 215 · step 4.3');
+flow += label('scope',870,218,'Issue 215 · step 5.2');
+D.svg(document.getElementById('move-map'),1000,250,flow,'Proposed secret move: re-mint, prove, revoke, remove copies',900);
+</script>
+<script src="../../kit/explainer.js"></script>
+</body>
+</html>
