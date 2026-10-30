@@ -51,7 +51,7 @@ The apply token can make account tokens. It lives only in
 1. Merge the pull request that adds this stack and `xforge-p4-backup` to
    `state_stacks`. Nothing applies yet: the stack is not in the runner's lists.
 2. Root shell on the gateway, from a copy of merged main:
-   `platform-tofu apply tofu/bootstrap` makes `arcforge-platform-tfstate-xforge-p4-backup`.
+   `platform-tofu apply tofu/bootstrap <reviewed-40-character-commit>` makes `arcforge-platform-tfstate-xforge-p4-backup`.
    Revoke the bootstrap apply token afterwards, as always.
 3. `platform-tofu new-state-key tofu/xforge-p4-backup` and commit the printed
    `secrets/tofu-state/xforge-p4-backup.sops.yaml`.
@@ -68,7 +68,7 @@ The apply token can make account tokens. It lives only in
 Once, after the first apply, from a root shell on the gateway:
 
 ```bash
-platform-tofu tofu tofu/xforge-p4-backup output -json
+platform-tofu tofu tofu/xforge-p4-backup <reviewed-40-character-commit> output -json
 ```
 
 Put `restic_access_key_id` (username) and `restic_secret_access_key`

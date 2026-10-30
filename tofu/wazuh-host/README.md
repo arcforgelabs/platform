@@ -19,7 +19,7 @@ The Vultr firewall still drops all inbound traffic.
 After an approved apply records the output, an authorised operator can read it on `prod-forge-gateway`:
 
 ```bash
-sudo platform-tofu tofu tofu/wazuh-host output -raw main_ip
+sudo platform-tofu tofu tofu/wazuh-host <reviewed-40-character-commit> output -raw main_ip
 ```
 
 Do not use a workstation or copy the state to obtain this output.

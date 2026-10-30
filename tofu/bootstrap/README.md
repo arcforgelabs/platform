@@ -128,19 +128,13 @@ Steps 1 to 3 make no Cloudflare change.
    install it.
 4. Mint `platform-bootstrap-plan` and `platform-bootstrap-apply` at the
    gateway egress into `plan/bootstrap.env` and `apply/bootstrap.env`.
-5. First apply, from a root shell on the gateway in a copy of merged main. The
-   state bucket does not exist yet, so the first apply uses local state, then
-   moves it:
-
-   ```bash
-   printf 'terraform {\n  backend "local" {}\n}\n' > tofu/bootstrap/backend_override.tf
-   platform-tofu apply tofu/bootstrap
-   rm tofu/bootstrap/backend_override.tf
-   platform-tofu tofu tofu/bootstrap init -migrate-state -force-copy
-   ```
-
-   Check that `terraform.tfstate` is in `arcforge-platform-tfstate-bootstrap`,
-   then delete the local `terraform.tfstate`.
+5. **First-apply/state-migration hold:** the operator source guard fetches only
+   the reviewed commit into a disposable directory. It ignores a local
+   backend override and does not retain local state between invocations.
+   The former local-override/bootstrap migration recipe is therefore not
+   supported by this wrapper. Do not run it or bypass the source guard;
+   first prepare a separately reviewed bootstrap/state-migration procedure
+   and obtain Samuel's go with a Deploy record.
 6. Revoke `platform-bootstrap-apply` and delete `apply/bootstrap.env`.
 7. Open any pull request. The `plan` job must run on the gateway and show
    `No changes.` for `tofu/bootstrap`. That is the gate of platform#17.
@@ -148,7 +142,7 @@ Steps 1 to 3 make no Cloudflare change.
 ## Way back
 
 Nothing depends on these buckets until the next stack moves in. Remove
-`prevent_destroy`, then `platform-tofu tofu tofu/bootstrap destroy` with a
+`prevent_destroy`, then `platform-tofu tofu tofu/bootstrap <reviewed-40-character-commit> destroy` with a
 fresh apply token. The deploy-log bucket cannot be emptied until its records
 are 400 days old; to delete it sooner, remove the lock rule first.
 

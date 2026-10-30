@@ -27,9 +27,9 @@ From a root shell on prod-forge-gateway, in a checkout of main:
 |---|---|
 | 1 | Find the ids, read only: the Linode id of `prod-golden`, its images and snapshots, and the B2 bucket id and name of the hub backups |
 | 2 | `apply/retire.env` (root 0600): R2 state keys (mint-token), `TF_VAR_linode_token` (Linodes write), `B2_APPLICATION_KEY_ID`/`B2_APPLICATION_KEY` (that bucket's account, write buckets), `TF_VAR_golden_linode_id`, `TF_VAR_postgres_linode_id`, `TF_VAR_login_test_linode_id`, `TF_VAR_operator_agent_linode_id`, `TF_VAR_old_gateway_linode_id`, `TF_VAR_hub_bucket_id`, `TF_VAR_hub_bucket_name`. Nothing here is printed |
-| 3 | `platform-tofu apply tofu/retire`. The plan must show one import per id set, the B2 lifecycle rule as the only change, and no add or destroy |
-| 4 | `sudo platform-tofu destroy-target tofu/retire 'linode_instance.golden["<id>"]'` (an operator may run it; it stops unless the plan is exactly that one delete). prod-golden is gone. prod-forge-postgres the same way, with `linode_instance.postgres["<id>"]`, after its own go |
-| 5 | When `b2 ls` shows the bucket empty (about two days): `platform-tofu tofu tofu/retire destroy`. Then remove the ids from `apply/retire.env` and the entries from `tofu/estate/register.yaml` in one pull request |
+| 3 | `platform-tofu apply tofu/retire <reviewed-40-character-commit>`. The plan must show one import per id set, the B2 lifecycle rule as the only change, and no add or destroy |
+| 4 | `sudo platform-tofu destroy-target tofu/retire 'linode_instance.golden["<id>"]' <reviewed-40-character-commit>` (an operator may run it; it stops unless the plan is exactly that one delete). prod-golden is gone. prod-forge-postgres the same way, with `linode_instance.postgres["<id>"]`, after its own go |
+| 5 | When `b2 ls` shows the bucket empty (about two days): `platform-tofu tofu tofu/retire <reviewed-40-character-commit> destroy`. Then remove the ids from `apply/retire.env` and the entries from `tofu/estate/register.yaml` in one pull request |
 
 The `ignore_changes` settings make sure an import never turns into an
 update or a replacement of the item being deleted.

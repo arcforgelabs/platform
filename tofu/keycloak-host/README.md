@@ -52,7 +52,7 @@ record:
    `TF_VAR_operator_ssh_public_key`, `CLOUDFLARE_API_TOKEN` (Tunnel Write,
    DNS Write for arcforge.au, R2 Write, Account API Tokens Write) and the
    state bucket's `AWS_*`.
-5. `platform-tofu apply tofu/keycloak-host`.
+5. `platform-tofu apply tofu/keycloak-host <reviewed-40-character-commit>`.
 6. Write `host.json`: `host_secrets` plus `admin_client_secret` (made on the
    gateway, 32 bytes of random hex, never printed).
 7. `ansible-playbook playbooks/keycloak.yml --diff`.

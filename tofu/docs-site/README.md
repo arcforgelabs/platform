@@ -84,7 +84,7 @@ First apply, by Deploy record, from the gateway:
    `platform_apply_stacks` (`ansible/roles/gateway-runner/defaults/main.yml`),
    and `tofu/docs-site` to `PLAN_STACKS_MAIN` and `APPLY_STACKS` in
    `.github/workflows/plan.yml`. Run the role. From then on a merge applies it.
-4. `platform-tofu apply tofu/docs-site`. Read the plan: three secrets and a
+4. `platform-tofu apply tofu/docs-site <reviewed-40-character-commit>`. Read the plan: three secrets and a
    Worker; no custom domain.
 5. Run arcforgelabs/docs's R2 Pages workflow. Its summary names the number
    of files uploaded; the bucket's object count in the Cloudflare API matches

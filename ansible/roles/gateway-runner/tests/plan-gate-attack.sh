@@ -401,7 +401,7 @@ try_apply "signature does not verify" tofu/github apply --key other
 # A killed apply leaves its unit running: no write may start beside it.
 touch /tmp/apply-unit-active
 try_apply "an apply unit is still running" tofu/github apply
-out="$(cd /tmp && script -qec 'platform-tofu tofu tofu/github version' /dev/null 2>&1)"
+out="$(cd /tmp && script -qec 'platform-tofu tofu tofu/github aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa version' /dev/null 2>&1)"
 grep -q 'an apply unit is still running' <<<"$out" && pass "a root shell's tofu also waits for a running apply unit" || fail "root tofu beside a running unit: $out"
 rm -f /tmp/apply-unit-active
 # The plan mode never takes an apply job's token, and an apply token never

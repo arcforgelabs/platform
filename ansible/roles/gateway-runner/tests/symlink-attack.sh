@@ -131,8 +131,8 @@ as_runner sh -c "mkdir -p $co/tofu/bootstrap $co/tofu/hidden && echo 'terraform 
 runner_sudo() { (cd "$co" && as_runner env HOME=/var/lib/platform-runner/runner sudo -n "$@"); }
 
 echo "== 6. The sudo rule: plan and apply-merged tofu/<stack> only"
-runner_sudo platform-tofu apply tofu/bootstrap >/dev/null 2>&1 && fail "sudo allowed apply" || pass "sudo refuses apply"
-runner_sudo platform-tofu tofu tofu/bootstrap version >/dev/null 2>&1 && fail "sudo allowed tofu" || pass "sudo refuses tofu"
+runner_sudo platform-tofu apply tofu/bootstrap aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa >/dev/null 2>&1 && fail "sudo allowed apply" || pass "sudo refuses apply"
+runner_sudo platform-tofu tofu tofu/bootstrap aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa version >/dev/null 2>&1 && fail "sudo allowed tofu" || pass "sudo refuses tofu"
 runner_sudo platform-tofu plan /etc >/dev/null 2>&1 && fail "sudo allowed plan /etc" || pass "sudo refuses a plan outside tofu/"
 runner_sudo platform-tofu apply-merged /etc >/dev/null 2>&1 && fail "sudo allowed apply-merged /etc" || pass "sudo refuses an apply-merged outside tofu/"
 runner_sudo platform-tofu new-state-key tofu/bootstrap >/dev/null 2>&1 && fail "sudo allowed new-state-key" || pass "sudo refuses new-state-key"
@@ -198,26 +198,55 @@ as_runner ln -sf /tmp/victim /run/lock/platform-tofu-bootstrap.lock 2>/dev/null 
 mkdir -p /root/copy/tofu/bootstrap
 in_tty() { script -qec "$*" /dev/null; }
 chown platform-runner /run/platform-tofu
-out="$(cd /root/copy && in_tty platform-tofu tofu tofu/bootstrap version 2>&1)"
+out="$(cd /root/copy && in_tty platform-tofu tofu tofu/bootstrap aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa version 2>&1)"
 grep -q 'must be root:root 0700' <<<"$out" && pass "apply refuses a lock directory root does not own" || fail "lock dir owner: $out"
 chown root /run/platform-tofu && rmdir /run/platform-tofu && ln -s /tmp /run/platform-tofu
-out="$(cd /root/copy && in_tty platform-tofu tofu tofu/bootstrap version 2>&1)"
+out="$(cd /root/copy && in_tty platform-tofu tofu tofu/bootstrap aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa version 2>&1)"
 grep -q 'missing or not a directory' <<<"$out" && pass "apply refuses a symlinked lock directory" || fail "lock dir symlink: $out"
 rm /run/platform-tofu && install -d -o root -g root -m 0700 /run/platform-tofu
-(cd /root/copy && in_tty platform-tofu tofu tofu/bootstrap version >/dev/null 2>&1) || true
+(cd /root/copy && in_tty platform-tofu tofu tofu/bootstrap aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa version >/dev/null 2>&1) || true
 [ "$(owner_mode /run/platform-tofu/bootstrap.lock 2>/dev/null)" = "0 600" ] && pass "the lock is made in /run/platform-tofu, root 0600" || fail "lock file: $(ls -l /run/platform-tofu)"
 [ ! -s /tmp/victim ] && pass "nothing was written through a link planted in /run/lock" || fail "wrote through /run/lock"
 
-echo "== 9. Operator writes use fetched main, never the caller's files"
-# The source transport returns a distinct safe tree; tofu executes a marker
-# from its actual working directory. No provider or credential is real.
-cat >/usr/local/libexec/platform-runner/platform-tofu-source <<'EOF'
-#!/bin/sh
-[ ! -e /tmp/fake-sops-ran-as-root ] || exit 1
-mkdir -p "$1/tofu/bootstrap"
-echo 'echo safe-main >>/tmp/tofu-source-proof' >"$1/tofu/bootstrap/marker"
+echo "== 9. Operator writes require the reviewed commit, not moving main"
+# Real shell/helper/extractor, synthetic GitHub and OpenTofu. The unreviewed
+# main head differs from the reviewed ancestor; no provider or key is real.
+install -m 0700 /role/files/platform-tofu-source /usr/local/libexec/platform-runner/
+install -m 0755 /role/files/platform-role-self /usr/local/sbin/
+cat >/usr/local/libexec/platform-runner/platform-github-token <<'EOF'
+from pathlib import Path
+
+def installation_token(permissions):
+    if Path('/tmp/fake-sops-ran-as-root').exists():
+        raise RuntimeError('source fetched after credential decryption')
+    return 'synthetic'
+
+def github(method, path, token):
+    if path.endswith('/git/ref/heads/main'):
+        return {'object': {'type': 'commit', 'sha': 'b' * 40}}
+    if '/compare/' in path:
+        sha = path.split('/compare/')[1].split('...')[0]
+        return {'status': 'ahead' if sha == 'a' * 40 else 'diverged'}
+    raise RuntimeError('unexpected request')
 EOF
-chmod 0700 /usr/local/libexec/platform-runner/platform-tofu-source
+cat >/usr/local/libexec/platform-runner/platform-plan-source <<'EOF'
+import io
+import tarfile
+
+def tarball(repo, token, sha):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode='w:gz') as tar:
+        top = 'arcforgelabs-platform-' + sha
+        folder = tarfile.TarInfo(top)
+        folder.type = tarfile.DIRTYPE
+        tar.addfile(folder)
+        value = b'echo reviewed >>/tmp/tofu-source-proof' if sha == 'a' * 40 else b'echo unreviewed-main >>/tmp/tofu-source-proof'
+        marker = tarfile.TarInfo(top + '/tofu/bootstrap/marker')
+        marker.size = len(value)
+        tar.addfile(marker, io.BytesIO(value))
+    buf.seek(0)
+    return buf
+EOF
 cat >/opt/platform-tools/bin/tofu <<'EOF'
 #!/bin/sh
 . ./marker
@@ -228,14 +257,26 @@ EOF
 chmod 0755 /opt/platform-tools/bin/tofu
 mkdir -p /tmp/operator-copy/tofu/bootstrap
 echo 'echo unsafe-checkout >>/tmp/tofu-source-proof' >/tmp/operator-copy/tofu/bootstrap/marker
-for form in 'apply tofu/bootstrap' 'destroy-target tofu/bootstrap test.item'; do
-  rm -f /tmp/fake-sops-ran-as-root /tmp/tofu-source-proof
-  (cd /tmp/operator-copy && printf 'no\n' | script -qec "platform-tofu $form" /dev/null) >/tmp/operator-write.out 2>&1 || true
-  if [ -s /tmp/tofu-source-proof ] && ! grep -q unsafe-checkout /tmp/tofu-source-proof; then
-    pass "$form runs fetched main before loading write credentials"
-  else
-    fail "$form ran caller files or did not reach main's plan: $(cat /tmp/operator-write.out)"
-  fi
+reviewed=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+for form in 'apply tofu/bootstrap' 'destroy-target tofu/bootstrap test.item' 'tofu tofu/bootstrap'; do
+  for sha in missing main cccccccccccccccccccccccccccccccccccccccc "$reviewed"; do
+    rm -f /tmp/fake-sops-ran-as-root /tmp/tofu-source-proof
+    args="$form"
+    [ "$sha" = missing ] || args="$args $sha"
+    [[ "$form" == tofu* ]] && args="$args version"
+    (cd /tmp/operator-copy && printf 'no\n' | script -qec "platform-tofu $args" /dev/null) >/tmp/operator-write.out 2>&1 || true
+    if [ "$sha" = "$reviewed" ]; then
+      if [ -s /tmp/tofu-source-proof ] && ! grep -qv '^reviewed$' /tmp/tofu-source-proof; then
+        pass "$form executes only the reviewed ancestor before credentials"
+      else
+        fail "$form did not execute reviewed source: $(cat /tmp/operator-write.out)"
+      fi
+    elif [ ! -e /tmp/fake-sops-ran-as-root ] && [ ! -e /tmp/tofu-source-proof ]; then
+      pass "$form refuses $sha before credentials or OpenTofu"
+    else
+      fail "$form accepted $sha: $(cat /tmp/tofu-source-proof 2>/dev/null)"
+    fi
+  done
 done
 
 echo "== 7. new-state-key: any placeholder refuses; there is no paper key or flag"

@@ -51,7 +51,7 @@ blocked.
    tokens. Write the two files above on the gateway.
 2. Merge this pull request.
 3. From a root shell on the gateway, in a copy of merged main:
-   `platform-tofu apply tofu/github`. Read the plan: one import and one
+   `platform-tofu apply tofu/github <reviewed-40-character-commit>`. Read the plan: one import and one
    in-place update of `github_repository_ruleset.main`, nothing else.
 4. Open any pull request and check that it shows `context`, `static`, `plan`,
    `role-test`, `box-policy` and `secret-scan` as required.
@@ -75,12 +75,12 @@ The plan token is an App token with `administration: read`. GitHub returns a
 ruleset's bypass list only to a caller that can administer the repo, so a
 plan reads `bypass_actors` as empty and always shows both entries as added:
 `Plan: 0 to add, 1 to change`. The ruleset itself matches this stack: a plan
-with the apply keys (`platform-tofu tofu tofu/github plan`, administration
+with the apply keys (`platform-tofu tofu tofu/github <reviewed-40-character-commit> plan`, administration
 write) shows `No changes.` (2026-10-15, deploy record #81). Read the plan's
 diff, not its summary line, until this is resolved.
 
 ## Way back
 
-`platform-tofu tofu tofu/github state rm github_repository_ruleset.main`
+`platform-tofu tofu tofu/github <reviewed-40-character-commit> state rm github_repository_ruleset.main`
 leaves the ruleset in place and stops managing it. To restore the old rules,
 set them back in the repo's settings (a `break-glass` issue first).

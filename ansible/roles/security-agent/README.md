@@ -9,3 +9,7 @@ The Wazuh agent and Grafana Alloy on one Arc Forge server (platform#185). Overvi
 - Customer hosts: the role stops unless the inventory sets `security_agent_customer_approved` (Samuel's step 10 yes).
 
 Inventory variables: `security_agent_provider`, `security_agent_roles`, `security_agent_wazuh`. Keycloak boxes: `security_agent_keycloak_management`, `security_agent_keycloak_management_scheme`, `security_agent_keycloak_cert_url`, and `security_agent_backup_glob` where the backup job writes no age metric.
+
+When Grafana tokens come from OpenTofu, set `security_agent_platform_commit`
+to the full reviewed commit on main. `platform-wazuh` passes its selected
+commit; direct playbook callers must supply it explicitly.

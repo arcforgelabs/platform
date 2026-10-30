@@ -318,7 +318,8 @@
     security_agent_grafana_env: >-
       {{ (lookup('ansible.builtin.pipe',
           'cd ' ~ (security_agent_platform_repo | quote) ~
-          ' && platform-tofu tofu tofu/grafana output -json alloy_env') | from_json)[inventory_hostname] | default('') }}
+          ' && platform-tofu tofu tofu/grafana ' ~
+          (security_agent_platform_commit | mandatory | quote) ~ ' output -json alloy_env') | from_json)[inventory_hostname] | default('') }}
   when: security_agent_grafana_token_from_tofu | bool
   no_log: true
 

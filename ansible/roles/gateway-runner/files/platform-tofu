@@ -7,12 +7,12 @@
 #                                             the runner's apply job, on a
 #                                             push to main, with its OIDC token
 #   platform-tofu plan  tofu/<stack>          root, from any checkout
-#   platform-tofu apply tofu/<stack>          root, from a copy of merged main
-#   platform-tofu tofu  tofu/<stack> <args>   root: any tofu command, write keys
-#   platform-tofu destroy-target tofu/<stack> <address>
+#   platform-tofu apply tofu/<stack> <commit> root, from the reviewed commit on main
+#   platform-tofu tofu  tofu/<stack> <commit> <args> root: any tofu command, write keys
+#   platform-tofu destroy-target tofu/<stack> <address> <commit>
 #                                             root, interactive: destroy one
-#                                             resource only, from a copy of
-#                                             merged main (the operators' delete)
+#                                             resource only, from the reviewed
+#                                             commit on main (the operators' delete)
 #   platform-tofu new-state-key tofu/<stack>
 #                                             root: print a new encrypted
 #                                             secrets/tofu-state/<stack>.sops.yaml
@@ -43,8 +43,9 @@
 # with only the pull request's data files. The checkout is not read then.
 #
 # apply and tofu use the stack's write keys (apply/<stack>.env). They run only
-# as root from a root shell. Operator writes fetch main into a fresh root-only
-# directory before loading write keys. The caller checkout is never executed.
+# as root from a root shell. Operator writes require a full reviewed commit on
+# main, fetched into a fresh root-only directory before loading write keys.
+# The caller checkout is never executed.
 #
 # apply-merged is the apply on merge (platform#18). The runner's apply job
 # runs it on a push to main, for each stack in APPLY_STACKS. platform-plan-gate
@@ -294,18 +295,19 @@ apply_merged() {
   echo "platform-tofu: applied commit for $name: $sha" >&2
 }
 
-# Root, interactive, in a copy of merged main. Never from the runner.
+# Root, interactive, using a reviewed commit on main. Never from the runner.
 root_only() {
   $from_runner && die "the runner may only plan"
   [ -t 0 ] || die "$mode is interactive: run it from a root shell on the gateway"
   case "$(pwd -P)/" in /var/lib/platform-runner/*) die "never $mode from the runner's checkout" ;; esac
 }
 
-write_source() {
+write_source() { # <reviewed commit on main>
+  [[ "$1" =~ ^[0-9a-f]{40}$ ]] || die "a full reviewed 40-character commit on main is required"
   trusted "$LIBEXEC/platform-tofu-source"
   # Clear caller settings before any Python source helper or provider runs.
   env -i PATH="$PATH" HOME=/root LANG=C.UTF-8 \
-    "$LIBEXEC/platform-tofu-source" "$tmp/source" || die "cannot fetch main; nothing applied"
+    "$LIBEXEC/platform-tofu-source" "$1" "$tmp/source" || die "cannot fetch reviewed commit; nothing applied"
   cd "$tmp/source"
 }
 
@@ -368,12 +370,12 @@ record_applied() { # <stack name> <commit>
 }
 
 apply() {
-  [ $# -eq 1 ] || usage
+  [ $# -eq 2 ] || usage
   local stack="$1" name answer
   name="$(stack_name "$stack")"
   root_only
   lock "$name"
-  write_source
+  write_source "$2"
   load_write_env "$name"
   cd "$stack"
   tofu init -input=false -lockfile=readonly
@@ -388,14 +390,14 @@ apply() {
 # replacement, an import) stops it before the prompt. Operators may run this
 # (sudoers-operators.j2); "tofu" stays root-shell only.
 destroy_target() {
-  [ $# -eq 2 ] || usage
+  [ $# -eq 3 ] || usage
   local stack="$1" address="$2" name answer
   name="$(stack_name "$stack")"
   [[ "$address" =~ ^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*(\[\"[A-Za-z0-9._-]+\"\])?$ ]] ||
     die "the address must look like type.name or type.name[\"key\"], not '$address'"
   root_only
   lock "$name"
-  write_source
+  write_source "$3"
   load_write_env "$name"
   cd "$stack"
   tofu init -input=false -lockfile=readonly
@@ -414,13 +416,13 @@ if changes != [(sys.argv[1], ["delete"])]:
 }
 
 raw() {
-  [ $# -ge 2 ] || usage
-  local stack="$1" name
+  [ $# -ge 3 ] || usage
+  local stack="$1" sha="$2" name
   name="$(stack_name "$stack")"
-  shift
+  shift 2
   root_only
   lock "$name"
-  write_source
+  write_source "$sha"
   load_write_env "$name"
   cd "$stack"
   tofu "$@"

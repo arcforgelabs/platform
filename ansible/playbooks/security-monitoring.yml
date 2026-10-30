@@ -4,7 +4,8 @@
 # prod-forge-gateway from a copy of a merged commit, with the gateway's SOPS
 # age key and the tofu/grafana state (for Alloy tokens):
 #   cd ansible && SOPS_AGE_KEY_FILE=/etc/arcforge/secrets/sops/platform.agekey \
-#     ansible-playbook playbooks/security-monitoring.yml [--limit <host>]
+#     ansible-playbook playbooks/security-monitoring.yml [--limit <host>] \
+#       -e security_agent_platform_commit=<reviewed-40-character-commit>
 # wazuh-1 itself is built by tofu/wazuh-host. Customer hosts need Samuel's yes.
 - name: Wazuh manager
   hosts: wazuh_manager

@@ -37,7 +37,7 @@ from a copy of merged main:
 
 ```bash
 platform-tofu plan  tofu/prod-forge-openbao
-platform-tofu apply tofu/prod-forge-openbao
+platform-tofu apply tofu/prod-forge-openbao <reviewed-40-character-commit>
 ```
 
 `platform-tofu` reads the write keys from
@@ -79,7 +79,7 @@ env files above hold the Linode token (minted from the YubiKey-held parent,
 | 0 | Agent | `sudo platform-role-self <commit>`: the role makes `/root/.ssh/openbao-deploy` once, its SSH config block, and puts its public half in the plan and apply env files (`platform_deploy_keys`) |
 | 1 | Agent | `sudo platform-openbao bootstrap <commit>` reuses the gateway's SOPS key (gateway-runner README). It makes the seal key (encrypted only) and the gateway's client certificate. It encrypts two R2 files: `secrets/openbao/r2-writer.sops.yaml` for snapshots and `secrets/openbao/audit-writer.sops.yaml` for audit logs. Mint the audit key on the gateway after Samuel types go (#219). The agent then opens a pull request with the SOPS files from the output folder. `sudo platform-openbao publish <commit>` makes an earlier step's output readable again without a re-run. The state passphrase is already on main (`secrets/tofu-state/prod-forge-openbao.sops.yaml`, re-keyed to the gateway in #237), so `new-state-key` is not run |
 | 2 | Agent | Merge that pull request when CI is green |
-| 3 | Agent | `sudo platform-tofu apply tofu/prod-forge-openbao` (Deploy record, Samuel's typed go) |
+| 3 | Agent | `sudo platform-tofu apply tofu/prod-forge-openbao <reviewed-40-character-commit>` (Deploy record, Samuel's typed go) |
 | 4 | Agent | `sudo platform-openbao playbook <commit>` |
 | 5 | Agent | `sudo platform-openbao init <commit>`: init, recovery kit file, policies, cert auth, checks, root token revoked. The agent opens a pull request with the kit file |
 | 6 | **Samuel** | One PIN and touch for `sops --decrypt secrets/recovery/openbao-init-<UTC>.sops.json >/dev/null` on the workstation (proves the kit opens; prints nothing). The agent then merges the kit pull request |
@@ -99,19 +99,19 @@ the gateway may and may not do.
 1. **The audit log records a test read.** `scripts/openbao/gate-audit.sh`
    writes and reads `secret/gate/audit-<UTC>`, finds the read in
    `/var/log/openbao/audit.log` and ships the log to the locked bucket.
-2. **A snapshot restores on a throwaway host.** In the `drill` workspace:
-   ```bash
-   platform-tofu tofu tofu/prod-forge-openbao workspace select -or-create drill
-   platform-tofu tofu tofu/prod-forge-openbao apply -var label=prod-forge-openbao-drill
+2. **A snapshot restores on a throwaway host.** Host provisioning is held:
+   the source guard makes a fresh directory for each operator invocation,
+   so the former separate workspace-select/apply recipe does not preserve
+   workspace selection or initialization. A reviewed drill provisioning
+   procedure must explicitly select the drill workspace for every command
+   and initialize the fetched source; do not run the old recipe or bypass
+   the source guard. Once a separately approved drill host exists:
    (cd ansible && ansible-playbook -i inventory/drill.yml playbooks/openbao.yml)
-   scripts/openbao/restore-drill.sh        # latest snapshot from R2
-   platform-tofu tofu tofu/prod-forge-openbao destroy -var label=prod-forge-openbao-drill
-   platform-tofu tofu tofu/prod-forge-openbao workspace select default
-   ```
+   then scripts/openbao/restore-drill.sh (latest snapshot from R2).
    The drill passes when the drill host unseals with the shared seal key and
    the gateway signs in and reads the gate secret back.
 
 ## Way back
 
-Nothing reads OpenBao yet. `platform-tofu tofu tofu/prod-forge-openbao destroy` in the default workspace removes the
+Nothing reads OpenBao yet. `platform-tofu tofu tofu/prod-forge-openbao <reviewed-40-character-commit> destroy` in the default workspace removes the
 host, the firewall and the join key. The snapshots and audit logs stay in R2.

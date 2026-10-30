@@ -122,6 +122,8 @@ def playbook(argv: list[str]) -> list[str]:
     """The one ansible-playbook command for manager or agents."""
     cmd = ["ansible-playbook", "playbooks/security-monitoring.yml", "--limit"]
     cmd.append("wazuh-1" if argv[0] == "manager" else argv[1])
+    sha = argv[1] if argv[0] == "manager" else argv[2]
+    cmd += ["-e", f"security_agent_platform_commit={sha}"]
     if argv[-1] == "--no-alloy-token":
         cmd += ["-e", "security_agent_grafana_token_from_tofu=false"]
     return cmd

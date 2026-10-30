@@ -117,7 +117,7 @@ class PlatformWazuhTests(unittest.TestCase):
             run.return_value.returncode = 0
             self.assertEqual(pw.main(["manager", SHA]), 0)
         (cmd,), kw = run.call_args
-        self.assertEqual(cmd, ["ansible-playbook", "playbooks/security-monitoring.yml", "--limit", "wazuh-1"])
+        self.assertEqual(cmd, ["ansible-playbook", "playbooks/security-monitoring.yml", "--limit", "wazuh-1", "-e", f"security_agent_platform_commit={SHA}"])
         self.assertEqual(kw["cwd"], os.path.join(work, SHA, "ansible"))
         self.assertEqual(kw["env"]["SOPS_AGE_KEY_FILE"], pw.SOPS_KEY)
 
@@ -129,7 +129,7 @@ class PlatformWazuhTests(unittest.TestCase):
                 self.assertEqual(pw.main(["agents", "prod-staff-keycloak", SHA] + extra), 0)
             (cmd,), kw = run.call_args
             self.assertEqual(cmd, ["ansible-playbook", "playbooks/security-monitoring.yml",
-                                   "--limit", "prod-staff-keycloak"] + tail)
+                                   "--limit", "prod-staff-keycloak", "-e", f"security_agent_platform_commit={SHA}"] + tail)
             self.assertEqual(kw["cwd"], os.path.join(work, SHA, "ansible"))
 
     def test_a_new_wazuh_1_device_drops_the_old_host_keys_once(self):

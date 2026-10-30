@@ -396,11 +396,31 @@ key in GitHub.
 ### Source for operator writes
 
 `platform-tofu apply`, `destroy-target`, and the root-only `tofu` form fetch
-main's current commit before they load write credentials. Each run uses a new
-root-only directory. Local checkout edits never reach OpenTofu in these forms.
+the explicitly supplied reviewed commit on main before they load write
+credentials. Each run uses a new root-only directory. Local checkout edits never reach OpenTofu in these forms.
 The helper prints the exact commit before the plan. Record it in Evidence.
-If main cannot be fetched, the command stops before it loads write credentials.
+The full 40-character commit is mandatory; branch names, missing commits and
+commits not on main are refused before write credentials are loaded. Advancing
+main does not change the selected archive. The membership check and archive
+extractor are shared with platform-role-self.
 The confirmation prompt and stack lock still apply.
+
+After separate live approval, the command forms are:
+
+```bash
+sudo platform-tofu apply tofu/<stack> <reviewed-40-character-commit>
+sudo platform-tofu destroy-target tofu/<stack> <address> <reviewed-40-character-commit>
+# Root shell only:
+platform-tofu tofu tofu/<stack> <reviewed-40-character-commit> <args>
+```
+
+An older commit on main remains selectable: main membership is not an approval
+or an anti-rollback policy. Use only the commit reviewed for the Deploy record.
+
+The raw form still runs one OpenTofu command; it does not initialize the fresh
+source or preserve a workspace/local state between calls. The old bootstrap
+local-override and separate workspace-select drill recipes are held in their
+README files, not silently restored through caller checkout trust.
 
 This source guard does not approve a live change. Samuel's go and a Deploy
 record remain required. Installation needs a separately approved gateway role run.

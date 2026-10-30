@@ -7,12 +7,12 @@
 #   sudo scripts/openbao/restore-drill.sh            # latest snapshot in R2
 #   sudo scripts/openbao/restore-drill.sh --live     # a fresh snapshot instead
 #
-# Before: the drill host exists and is configured, with the same seal key:
-#   platform-tofu tofu tofu/prod-forge-openbao workspace select -or-create drill
-#   platform-tofu tofu tofu/prod-forge-openbao apply -var label=prod-forge-openbao-drill
-#   cd ansible && ansible-playbook -i inventory/drill.yml playbooks/openbao.yml
-# After: destroy it with `destroy -var label=prod-forge-openbao-drill` in the
-# drill workspace.
+# Before: a separately approved drill provisioning procedure has created and
+# configured a host in the drill workspace with the same seal key. The old
+# separate platform-tofu workspace-select/apply recipe is not supported:
+# operator source directories are fresh per invocation. See
+# tofu/prod-forge-openbao/README.md, Gate. Do not bypass the source guard.
+# After: separately approved teardown of that drill host only.
 #
 # The drill host is initialised with a throwaway init whose output is never
 # kept: the restore replaces its keyring with production's, which the shared

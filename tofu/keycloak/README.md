@@ -89,7 +89,7 @@ that holds only the roles this stack needs, and delete the bootstrap one.
 
 After `tofu/keycloak-host` and the Ansible role (its README, Apply), by
 Deploy record from the gateway: `platform-tofu new-state-key tofu/keycloak`,
-write the env files, `platform-tofu apply tofu/keycloak`. Then sign in once as
+write the env files, `platform-tofu apply tofu/keycloak <reviewed-40-character-commit>`. Then sign in once as
 a test person through a claw gate and check that Access sees `groups`.
 
 ## Tests
