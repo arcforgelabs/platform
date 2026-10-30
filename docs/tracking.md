@@ -4,7 +4,7 @@ Every piece of build-out work and every deploy is a GitHub issue in this repo. P
 
 ## Work cards
 
-Each piece of agent work also has a card in [Work Card v1](work-cards.md) format, so any agent system can pick it up. The card says what is next and who has it. The issue stays the source of truth.
+Each piece of agent work also has a card in [Work Card v1](work-cards.md) format. The existing **Platform** Workboard on prod-arc-haven owns the execution queue. GitHub owns issues, gates, evidence and Deploy records. A card source link is not automatic GitHub status sync.
 
 ## Tracks
 
