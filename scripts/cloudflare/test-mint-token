@@ -149,10 +149,39 @@ class MintTokenTest(unittest.TestCase):
         finally:
             os.close(fd)
 
-    def test_global_and_invalid_address_ranges_cannot_bypass_any_ip_guard(self):
-        for cidr in ("0.0.0.0/0", "::/0", "invalid"):
-            with self.subTest(cidr=cidr), self.assertRaises(SystemExit):
-                mt.token_body("x", GROUPS, ["Workers R2 Storage Read"], [], [cidr], None)
+    def test_wide_and_invalid_address_ranges_stop_before_provider_writes(self):
+        for index, ranges in enumerate((
+            ["0.0.0.0/0"], ["0.0.0.0/1", "128.0.0.0/1"], ["0.0.0.0/2"],
+            ["0.0.0.0/8"], ["192.0.2.0/24"], ["192.0.2.0/31"], ["192.0.2.1/31"],
+            ["::/0"], ["::/1", "8000::/1"], ["::/2"], ["2000::/8"],
+            ["2001:db8::/64"], ["2001:db8::/127"], ["invalid"],
+        )):
+            env = os.path.join(self.secrets, f"range{index}.env")
+            before = len(self.argv_log().splitlines())
+            argv = ["mint", "x", "--perm", "Workers R2 Storage Read", "--env-file", env]
+            for cidr in ranges:
+                argv += ["--allow-ip", cidr]
+            with self.subTest(ranges=ranges):
+                with self.assertRaises(SystemExit):
+                    self.run_cli(argv)
+                calls = [json.loads(line) for line in self.argv_log().splitlines()[before:]]
+                self.assertFalse(any("POST" in call for call in calls))
+                self.assertFalse(os.path.exists(env))
+
+    def test_single_host_prefixes_and_bare_addresses_remain_allowed(self):
+        for index, hosts in enumerate((
+            ["192.0.2.1/32", "2001:db8::1/128"],
+            ["192.0.2.1", "2001:db8::1"],
+        )):
+            argv = ["mint", "x", "--perm", "Workers R2 Storage Read", "--env-file",
+                    os.path.join(self.secrets, f"hosts{index}.env")]
+            for host in hosts:
+                argv += ["--allow-ip", host]
+            with self.subTest(hosts=hosts):
+                out = self.run_cli(argv)
+                body = json.loads(read(os.path.join(self.state, "post.json")))
+                self.assertEqual(body["condition"], {"request_ip": {"in": hosts}})
+                self.assert_no_secret_leak(out)
 
     def test_directory_symlinks_are_refused_and_swaps_cannot_redirect_writes(self):
         env = os.path.join(self.secrets, "x.env")

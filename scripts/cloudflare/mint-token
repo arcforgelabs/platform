@@ -28,6 +28,10 @@ the token id and AWS_SECRET_ACCESS_KEY is the SHA-256 of its value
 key that a stack takes as input (TF_VAR_...). Output is names, ids, expiry and
 policies only.
 
+--allow-ip permits one gateway host per entry. The minimum prefix length is
+/32 for IPv4 and /128 for IPv6. Subnets are refused. Bare addresses name one
+host and are also accepted. These limits have no command-line override.
+
 --any-ip leaves out the IP condition. It is allowed only for a token whose
 every permission is object access to named R2 buckets: a key for a CI job on
 GitHub's hosted runners, which have no fixed address (tofu/docs-site).
@@ -193,8 +197,8 @@ def token_body(name: str, groups: list[dict], perms: list[str], buckets: list[st
             network = ipaddress.ip_network(cidr, strict=False)
         except ValueError:
             die("--allow-ip needs a valid address or network")
-        if network.prefixlen == 0:
-            die("--allow-ip cannot permit every address; use the bucket-only --any-ip path")
+        if network.prefixlen < network.max_prefixlen:
+            die("--allow-ip needs one host per entry: use IPv4 /32 or IPv6 /128")
     if any_ip:
         if allow_ips:
             die("--any-ip and --allow-ip do not go together")
