@@ -40,7 +40,7 @@ for bucket-item permissions), and the stack takes its S3 key pair as input:
 <master token on stdin> | mint-token mint arcforge-docs-upload \
   --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-docs --any-ip \
   --fields s3 --s3-names TF_VAR_upload_access_key_id,TF_VAR_upload_secret_access_key \
-  --env-file /etc/arcforge/secrets/platform/apply/docs-site-upload.new
+  --env-file /etc/arcforge/secrets/platform/apply/docs-site-upload.env
 ```
 
 Then, as root, append that file to `plan/docs-site.env` and
