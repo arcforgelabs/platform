@@ -78,6 +78,14 @@ or duplicate API/console secret store. Follow the existing write-only remint and
 consumer proof sequence in221;298 remains the inventory owner. Customer files
 contain secret references and permitted model/policy identifiers, never values.
 Existing provider refresh/revocation owners remain responsible for grant lifecycle.
+Current ClawRouter also has a GRANT_CREDENTIALS raw-secret authority in Durable
+Objects. It is not an OpenBao reference resolver. Therefore this arrow is a
+proposed delivery integration, not a claim that one-mint OpenBao delivery works
+unchanged today. Ark must approve the lifetime, residency and recovery boundary
+of any necessary runtime projection, or require a qualified reference/ephemeral
+delivery adapter. Do not silently create a second permanent source of credential
+truth or call two stored copies one store. This remains a Part2 implementation
+and acceptance gap, not permission to mint or transfer anything now.
 
 Alternatives are a standing master credential on every Gateway or direct customer
 provider accounts. Reject the first. Bring-your-own-key remains the independent
