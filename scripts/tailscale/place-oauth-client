@@ -33,6 +33,7 @@
 # read scopes only). Then it appends the client to
 # /etc/arcforge/secrets/platform/<plan|apply>/<stack>.env (root 0600, after
 # the R2 keys that mint-token wrote), and the script clears the clipboard.
+# Failed handoffs clear the clipboard too; copy again before retry.
 # The secret and the token are never printed and never in argv. The client
 # id is not secret.
 #
@@ -129,6 +130,19 @@ PY
 if ! $copied; then
   read -r -p "Click Copy next to the $mode client's secret in the Tailscale console, then press Enter. " _ </dev/tty
 fi
+# Arm cleanup before reading, including partial reads and failed handoffs.
+cleanup() {
+  local status=$?
+  trap - EXIT
+  secret=""
+  password=""
+  clip_clear >/dev/null 2>&1 || true
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 secret="$(clip_read)"
 # A client secret is tskey-client-<client id>-<secret part>.
 [[ "$secret" =~ ^tskey-client-([A-Za-z0-9]+)-[A-Za-z0-9-]+$ ]] ||
@@ -165,8 +179,9 @@ PY
     prod-arc-node) printf 'TF_VAR_tailscale_oauth_client=%s\n' "$secret" ;;
   esac
 } | ssh -o BatchMode=yes "$GATEWAY_HOST" "sudo -k -S -p '' sh -c $(printf '%q' "$remote")" ||
-  { secret=""; password=""; die "could not write $file on $GATEWAY_HOST; the clipboard still holds the secret"; }
+  { secret=""; password=""; die "could not write $file on $GATEWAY_HOST; copy the secret again before retry"; }
 secret=""
 password=""
 clip_clear
+trap - EXIT
 echo "place-oauth-client: $mode client $client_id is in $GATEWAY_HOST:$file; clipboard cleared"
