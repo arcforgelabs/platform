@@ -75,7 +75,17 @@ jobs:
           echo '100.70.1.1:samuel-laptop' | sudo tee $o/etc/lists/arcforge-person-devices >/dev/null
           sudo sed -i '0,/<list>etc\/lists\/audit-keys<\/list>/s##<list>etc/lists/audit-keys</list>\n    <list>etc/lists/arcforge-deploy-sources</list>\n    <list>etc/lists/arcforge-person-devices</list>#' $o/etc/ossec.conf
           sudo $o/bin/wazuh-analysisd -t
+          # The API line that wazuh-1's first boot and the wazuh-manager role
+          # write: wazuh-apid must accept it, or the manager does not start.
+          api="host: ['127.0.0.1']"
+          grep -qF "$api" tofu/wazuh-host/cloud-init.yaml.tftpl
+          grep -qF "$api" ansible/roles/wazuh-manager/tasks/main.yml
+          echo "$api" | sudo tee -a $o/api/configuration/api.yaml >/dev/null
           sudo $o/bin/wazuh-control start
+          # status exits non-zero when any daemon is off; the apid line decides.
+          state="$(sudo $o/bin/wazuh-control status || true)"
+          echo "$state"
+          grep -q 'wazuh-apid is running' <<<"$state"
           sleep 10
 
       - name: Replay sample events through the rules

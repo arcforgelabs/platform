@@ -117,7 +117,7 @@ class MintTokenTest(unittest.TestCase):
     def test_mint_writes_env_file_only(self):
         env = os.path.join(self.secrets, "bootstrap.env")
         out = self.run_cli(["mint", "platform-bootstrap-plan", "--perm", "Workers R2 Storage Read",
-                            "--allow-ip", "172.105.161.15/32", "--allow-ip", "2400:8907::1/128",
+                            "--allow-ip", "194.195.127.214/32", "--allow-ip", "2400:8907::1/128",
                             "--env-file", env])
         self.assert_no_secret_leak(out)
         self.assertEqual(stat.S_IMODE(os.stat(env).st_mode), 0o600)
@@ -126,7 +126,7 @@ class MintTokenTest(unittest.TestCase):
                                  f"AWS_SECRET_ACCESS_KEY={hashlib.sha256(MINTED.encode()).hexdigest()}"])
         body = json.loads(read(os.path.join(self.state, "post.json")))
         self.assertNotIn(MASTER, json.dumps(body))
-        self.assertEqual(body["condition"], {"request_ip": {"in": ["172.105.161.15/32", "2400:8907::1/128"]}})
+        self.assertEqual(body["condition"], {"request_ip": {"in": ["194.195.127.214/32", "2400:8907::1/128"]}})
         self.assertEqual(body["policies"][0]["permission_groups"], [{"id": "g-r2-read"}])
         self.assertNotIn("expires_on", body)
 
@@ -134,7 +134,7 @@ class MintTokenTest(unittest.TestCase):
         env = os.path.join(self.secrets, "github.env")
         self.run_cli(["mint", "platform-github-plan", "--perm", "Workers R2 Storage Bucket Item Read",
                       "--bucket", "arcforge-platform-tfstate-github", "--ttl", "1d",
-                      "--allow-ip", "172.105.161.15/32", "--env-file", env, "--fields", "s3",
+                      "--allow-ip", "194.195.127.214/32", "--env-file", env, "--fields", "s3",
                       "--set", "GITHUB_APP_PERMISSIONS=administration=read"])
         body = json.loads(read(os.path.join(self.state, "post.json")))
         self.assertEqual(body["expires_on"], "2026-10-16T03:00:00Z")
@@ -149,7 +149,7 @@ class MintTokenTest(unittest.TestCase):
         zone = "a" * 32
         self.run_cli(["mint", "platform-customers-apply", "--perm", "Workers R2 Storage Write",
                       "--perm", "DNS Write", "--zone", zone,
-                      "--allow-ip", "172.105.161.15/32", "--env-file", env])
+                      "--allow-ip", "194.195.127.214/32", "--env-file", env])
         body = json.loads(read(os.path.join(self.state, "post.json")))
         self.assertEqual(len(body["policies"]), 2)
         self.assertEqual(body["policies"][0]["permission_groups"], [{"id": "g-r2-write"}])
@@ -160,7 +160,7 @@ class MintTokenTest(unittest.TestCase):
     def test_group_with_account_and_zone_scopes_stays_on_the_zone(self):
         zone = "b" * 32
         self.run_cli(["mint", "both", "--perm", "Account and Zone Read", "--zone", zone,
-                      "--allow-ip", "172.105.161.15/32", "--env-file", os.path.join(self.secrets, "both.env")])
+                      "--allow-ip", "194.195.127.214/32", "--env-file", os.path.join(self.secrets, "both.env")])
         body = json.loads(read(os.path.join(self.state, "post.json")))
         self.assertEqual([list(p["resources"]) for p in body["policies"]],
                          [[f"com.cloudflare.api.account.zone.{zone}"]])
@@ -169,7 +169,7 @@ class MintTokenTest(unittest.TestCase):
         zone = "c" * 32
         self.run_cli(["mint", "logs", "--perm", "Account and Zone Read", "--zone", zone,
                       "--account-perm", "Account and Zone Read",
-                      "--allow-ip", "172.105.161.15/32", "--env-file", os.path.join(self.secrets, "logs.env")])
+                      "--allow-ip", "194.195.127.214/32", "--env-file", os.path.join(self.secrets, "logs.env")])
         body = json.loads(read(os.path.join(self.state, "post.json")))
         self.assertEqual([(list(p["resources"]), p["permission_groups"]) for p in body["policies"]],
                          [(["com.cloudflare.api.account.fdc03af65091401927c0557d895df743"], [{"id": "g-both"}]),
@@ -183,7 +183,7 @@ class MintTokenTest(unittest.TestCase):
     def test_dry_run_makes_no_write(self):
         env = os.path.join(self.secrets, "x.env")
         out = self.run_cli(["mint", "x", "--perm", "Workers R2 Storage Write", "--ttl", "1d",
-                            "--allow-ip", "172.105.161.15/32", "--env-file", env, "--dry-run"])
+                            "--allow-ip", "194.195.127.214/32", "--env-file", env, "--dry-run"])
         self.assertTrue(json.loads(out)["dry_run"])
         self.assertFalse(os.path.exists(env))
         self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
@@ -205,7 +205,7 @@ class MintTokenTest(unittest.TestCase):
     def test_append_adds_the_upload_key_to_the_stack_file(self):
         env = os.path.join(self.secrets, "docs-site.env")
         self.run_cli(["mint", "platform-docs-site-apply", "--perm", "Workers R2 Storage Bucket Item Read",
-                      "--bucket", "arcforge-platform-tfstate-docs-site", "--allow-ip", "172.105.161.15/32",
+                      "--bucket", "arcforge-platform-tfstate-docs-site", "--allow-ip", "194.195.127.214/32",
                       "--env-file", env, "--fields", "s3"])
         first = read(env)
         out = self.run_cli(["mint", "arcforge-docs-upload", "--perm", "Workers R2 Storage Bucket Item Read",

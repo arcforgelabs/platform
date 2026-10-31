@@ -24,10 +24,10 @@ platform_libexec_dir: /usr/local/libexec/platform-runner
 platform_config_dir: /etc/arcforge/platform
 platform_secrets_dir: /etc/arcforge/secrets/platform
 
-# Addresses that no job and no plan may connect to. 172.105.161.15 is the
-# gateway's public IPv4 address; services bound to all addresses answer on
-# it. The role adds every other address the host has (IPv4 and IPv6, from
-# facts), so the public IPv6 address is denied too.
+# Addresses that no job and no plan may connect to. 194.195.127.214 is the
+# rebuilt gateway's public IPv4 (tofu/oce-canary operator_ip_ranges;
+# platform#445). Services bound to all addresses answer on it. The role adds
+# every other address the host has (IPv4 and IPv6, from facts).
 platform_ip_deny:
   - localhost
   - link-local
@@ -37,7 +37,7 @@ platform_ip_deny:
   - 192.168.0.0/16
   - 100.64.0.0/10
   - fc00::/7
-  - 172.105.161.15/32
+  - 194.195.127.214/32
 
 # The stacks the runner may plan (platform-plan-gate, platform#56). A stack
 # that is not listed is never planned from the runner. This class is the real

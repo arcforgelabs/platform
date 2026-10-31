@@ -1,0 +1,71 @@
+variable "state_passphrase" {
+  type        = string
+  sensitive   = true
+  description = "This stack's state passphrase from secrets/tofu-state/work-gateway.sops.yaml. The gateway runner sets it."
+
+  validation {
+    condition     = length(var.state_passphrase) >= 32
+    error_message = "The state passphrase must be at least 32 characters."
+  }
+}
+
+variable "label" {
+  type        = string
+  description = "The internal work Gateway's Vultr label and tailnet host name."
+  default     = "prod-forge-work"
+
+  validation {
+    condition     = var.label == "prod-forge-work"
+    error_message = "This stack owns prod-forge-work only."
+  }
+}
+
+variable "tailnet_domain" {
+  type        = string
+  description = "The Arc Forge tailnet name suffix."
+  default     = "tail652898.ts.net"
+
+  validation {
+    condition     = can(regex("^[a-z0-9-]+\\.ts\\.net$", var.tailnet_domain))
+    error_message = "Use a Tailscale domain, such as tail652898.ts.net."
+  }
+}
+
+variable "region" {
+  type        = string
+  description = "Vultr Sydney, from the host manifest in arcforgelabs/infrastructure#439."
+  default     = "syd"
+}
+
+variable "plan" {
+  type        = string
+  description = "The live VX1 plan: 4 virtual processors, 16 GB memory, 240 GB disk. Samuel keeps this plan (arcforgelabs/business#160)."
+  default     = "vx1-g-4c-16g-240s"
+}
+
+variable "os_id" {
+  type        = number
+  description = "Ubuntu 26.04 LTS x64. Vultr public /v2/os lists id 2760 (29 October 2026)."
+  default     = 2760
+}
+
+variable "tailscale_version" {
+  type        = string
+  description = "The Tailscale package version installed at first boot."
+  default     = "1.104.4"
+
+  validation {
+    condition     = can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+$", var.tailscale_version))
+    error_message = "Use a Tailscale version such as 1.104.4."
+  }
+}
+
+variable "gateway_ssh_public_key" {
+  type        = string
+  description = "The gateway deploy public key. Only arcforge accepts it, over the tailnet on port 2222."
+
+  validation {
+    condition     = can(regex("^ssh-ed25519 [A-Za-z0-9+/]+={0,2}( [^\\r\\n]+)?$", var.gateway_ssh_public_key))
+    error_message = "Use one Ed25519 public key on one line."
+  }
+}
