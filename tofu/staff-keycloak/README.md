@@ -36,6 +36,13 @@ Proven on Keycloak 26.8.1 (platform#182 PR, Evidence): a key with
 attestation `none` is refused when AAGUIDs are set, and a key whose
 attestation chain is not Yubico's is refused ("invalid cert path").
 
+## Proposed admin security correction
+
+The current device-token flow has unresolved D-1/D-2/D-3 findings.
+[The proposed correction](../../docs/staff-admin-authorization.md) defines the
+PKCE, firm lifetime and truthful server-clear contract. It is design only; do
+not treat the existing admin resume recipe below as activation approval.
+
 ## Apply
 
 prod-forge-gateway holds nothing that opens this Keycloak between applies
