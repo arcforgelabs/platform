@@ -90,6 +90,14 @@ class MintTokenTest(unittest.TestCase):
         self.addCleanup(self.patch_root.stop)
         os.mkdir(self.state)
         os.mkdir(self.secrets, 0o700)
+        self.egress = os.path.join(self.tmp, "egress")
+        with open(self.egress, "w") as f:
+            f.write(chr(10).join(["1.2.3.4", "194.195.127.214", "2400:8907::1",
+                                 "192.0.2.1", "2001:db8::1", ""]))
+        os.chmod(self.egress, 0o600)
+        patch_egress = mock.patch.object(mt, "EGRESS_FILE", self.egress, create=True)
+        patch_egress.start()
+        self.addCleanup(patch_egress.stop)
         self.curl = os.path.join(self.tmp, "curl")
         with open(self.curl, "w") as f:
             f.write(FAKE_CURL)
@@ -120,6 +128,66 @@ class MintTokenTest(unittest.TestCase):
         for secret in (MASTER, MINTED):
             self.assertNotIn(secret, output)
             self.assertNotIn(secret, self.argv_log())
+
+    def test_revoke_refuses_unrelated_file_before_delete_and_preserves_shared_fields(self):
+        env = os.path.join(self.secrets, "shared.env")
+        unrelated = "TF_VAR_linode_token=synthetic-unrelated-token" + chr(10)
+        with open(env, "w") as f:
+            f.write(unrelated)
+        os.chmod(env, 0o600)
+        self.existing([{"id": "other-id", "name": "other"}])
+        with self.assertRaises(SystemExit):
+            self.run_cli(["revoke", "other", "--env-file", env])
+        self.assertEqual(read(env), unrelated)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "deleted.log")))
+        self.existing([])
+        self.run_cli(["mint", "owned", "--perm", "Workers R2 Storage Read",
+                      "--allow-ip", "1.2.3.4/32", "--env-file", env, "--append"])
+        self.existing([{"id": "tok-new", "name": "owned"}])
+        self.run_cli(["revoke", "owned", "--env-file", env, "--dry-run"])
+        self.assertIn(MINTED, read(env))
+        original = read(env)
+        with open(env, "w") as f:
+            f.write(original.replace(MINTED, "replacement-value"))
+        with self.assertRaises(SystemExit):
+            self.run_cli(["revoke", "owned", "--env-file", env])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "deleted.log")))
+        with open(env, "w") as f:
+            f.write(original)
+        self.run_cli(["revoke", "owned", "--env-file", env])
+        self.assertEqual(read(env), unrelated)
+        self.assertEqual(read(os.path.join(self.state, "deleted.log")), "tok-new" + chr(10))
+
+    def test_off_gateway_host_and_untrusted_egress_config_stop_before_mint(self):
+        config = os.path.join(self.tmp, "override-egress")
+        with open(config, "w") as f:
+            f.write(chr(10).join(["192.0.2.1", "2001:db8::1", ""]))
+        os.chmod(config, 0o600)
+        with mock.patch.object(mt, "EGRESS_FILE", config, create=True):
+            for index, host in enumerate(("198.51.100.99/32", "2001:db8::99/128")):
+                with self.subTest(host=host), self.assertRaises(SystemExit):
+                    self.run_cli(["mint", "off-host", "--perm", "Workers R2 Storage Read",
+                                  "--allow-ip", host, "--env-file", os.path.join(self.secrets, "x" + str(index) + ".env")])
+            os.chmod(config, 0o666)
+            with self.assertRaises(SystemExit):
+                self.run_cli(["mint", "untrusted", "--perm", "Workers R2 Storage Read",
+                              "--allow-ip", "192.0.2.1/32", "--env-file", os.path.join(self.secrets, "x.env")])
+            os.chmod(config, 0o600)
+            for contents in ("", "192.0.2.0/24", "not-an-address"):
+                with open(config, "w") as f:
+                    f.write(contents)
+                with self.subTest(config=contents), self.assertRaises(SystemExit):
+                    self.run_cli(["mint", "bad-config", "--perm", "Workers R2 Storage Read",
+                                  "--allow-ip", "192.0.2.1", "--env-file", os.path.join(self.secrets, "x.env")])
+            os.unlink(config)
+            with self.assertRaises(SystemExit):
+                self.run_cli(["mint", "missing-config", "--perm", "Workers R2 Storage Read",
+                              "--allow-ip", "192.0.2.1", "--env-file", os.path.join(self.secrets, "x.env")])
+            os.symlink(self.egress, config)
+            with self.assertRaises(SystemExit):
+                self.run_cli(["mint", "symlink-config", "--perm", "Workers R2 Storage Read",
+                              "--allow-ip", "192.0.2.1", "--env-file", os.path.join(self.secrets, "x.env")])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
 
     def test_refuses_outside_paths_and_multiline_values_before_provider_writes(self):
         outside = os.path.join(self.tmp, "victim.env")
@@ -209,7 +277,7 @@ class MintTokenTest(unittest.TestCase):
         self.assert_no_secret_leak(out)
         self.assertTrue(all(json.loads(line)[0] == "-q" for line in self.argv_log().splitlines()))
         self.assertEqual(stat.S_IMODE(os.stat(env).st_mode), 0o600)
-        lines = read(env).splitlines()
+        lines = [line for line in read(env).splitlines() if not line.startswith("#")]
         self.assertEqual(lines, [f"CLOUDFLARE_API_TOKEN={MINTED}", "AWS_ACCESS_KEY_ID=tok-new",
                                  f"AWS_SECRET_ACCESS_KEY={hashlib.sha256(MINTED.encode()).hexdigest()}"])
         body = json.loads(read(os.path.join(self.state, "post.json")))
@@ -286,7 +354,7 @@ class MintTokenTest(unittest.TestCase):
         self.assertEqual(json.loads(out)["allow_ip"], "any")
         body = json.loads(read(os.path.join(self.state, "post.json")))
         self.assertNotIn("condition", body)
-        self.assertEqual(read(env).splitlines(),
+        self.assertEqual([line for line in read(env).splitlines() if not line.startswith("#")],
                          ["TF_VAR_upload_access_key_id=tok-new",
                           f"TF_VAR_upload_secret_access_key={hashlib.sha256(MINTED.encode()).hexdigest()}"])
 
@@ -302,7 +370,7 @@ class MintTokenTest(unittest.TestCase):
                             "--append"])
         self.assert_no_secret_leak(out)
         self.assertTrue(read(env).startswith(first))
-        self.assertEqual([line.partition("=")[0] for line in read(env).splitlines()],
+        self.assertEqual([line.partition("=")[0] for line in read(env).splitlines() if not line.startswith("#")],
                          ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
                           "TF_VAR_upload_access_key_id", "TF_VAR_upload_secret_access_key"])
         self.assertEqual(stat.S_IMODE(os.stat(env).st_mode), 0o600)
@@ -386,16 +454,16 @@ class MintTokenTest(unittest.TestCase):
 
     def test_revoke_deletes_token_and_env_file(self):
         env = os.path.join(self.secrets, "apply.env")
-        open(env, "w").close()
-        os.chmod(env, 0o600)
-        self.existing([{"id": "t1", "name": "platform-bootstrap-apply"}, {"id": "t2", "name": "other"}])
+        self.run_cli(["mint", "platform-bootstrap-apply", "--perm", "Workers R2 Storage Read",
+                      "--allow-ip", "1.2.3.4/32", "--env-file", env])
+        self.existing([{"id": "tok-new", "name": "platform-bootstrap-apply"}, {"id": "t2", "name": "other"}])
         dry = self.run_cli(["revoke", "platform-bootstrap-apply", "--env-file", env, "--dry-run"])
-        self.assertEqual(json.loads(dry)["would_delete"], ["t1"])
+        self.assertEqual(json.loads(dry)["would_delete"], ["tok-new"])
         self.assertTrue(os.path.exists(env))
         out = json.loads(self.run_cli(["revoke", "platform-bootstrap-apply", "--env-file", env]))
-        self.assertEqual(out["deleted"], ["t1"])
+        self.assertEqual(out["deleted"], ["tok-new"])
         self.assertFalse(os.path.exists(env))
-        self.assertEqual(read(os.path.join(self.state, "deleted.log")), "t1\n")
+        self.assertEqual(read(os.path.join(self.state, "deleted.log")), "tok-new" + chr(10))
         self.assert_no_secret_leak(json.dumps(out))
 
 

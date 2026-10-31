@@ -30,7 +30,9 @@ policies only.
 
 --allow-ip permits one gateway host per entry. The minimum prefix length is
 /32 for IPv4 and /128 for IPv6. Subnets are refused. Bare addresses name one
-host and are also accepted. These limits have no command-line override.
+host and are also accepted. Every host must appear in the fixed root-owned
+/etc/arcforge/platform/cloudflare-egress file; missing/unsafe policy fails closed.
+There is no caller-selected policy path, environment override or limit bypass.
 
 --any-ip leaves out the IP condition. It is allowed only for a token whose
 every permission is object access to named R2 buckets: a key for a CI job on
@@ -49,6 +51,12 @@ Logpush jobs need that).
 list --perm 'DNS' --perm 'Zone' finds every account token that can change
 DNS or zone settings, with its policies (#203). It lists account-owned tokens
 only: tokens on a person's profile are checked in the dashboard.
+
+Mint stores a comment receipt binding the token id to its credential fields'
+SHA-256 fingerprints. Revoke with --env-file validates this association before
+any provider deletion and removes only those fields, preserving other entries.
+Legacy files without receipts are refused: omit --env-file for provider-only
+revocation, then reconcile local credentials through a separately reviewed change.
 
 --dry-run makes no change: mint resolves the permission groups and prints the
 request body; revoke prints the token ids it would delete. Both still read
@@ -77,6 +85,8 @@ ZONE_SCOPE = "com.cloudflare.api.account.zone"
 ZONE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 CURL = "/usr/bin/curl"
 SECRETS = "/etc/arcforge/secrets/platform"
+EGRESS_FILE = "/etc/arcforge/platform/cloudflare-egress"
+TOKEN_RECORD = "# cloudflare-token "
 ENV_FILE_RE = re.compile(r"^(plan|apply)/[a-z0-9][a-z0-9-]*\.env$")
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,200}$")
 ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
@@ -149,6 +159,51 @@ def parse_ttl(ttl: str, now: datetime) -> str:
     return (now + delta).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def approved_egress() -> set:
+    """A fixed root-owned policy, never caller arguments or environment."""
+    folder = os.path.dirname(EGRESS_FILE)
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+    try:
+        # Root checks every ancestor; non-root tests use private fixtures.
+        if os.geteuid() == 0:
+            ancestor = folder
+            while True:
+                st = os.lstat(ancestor)
+                if not stat.S_ISDIR(st.st_mode) or st.st_uid != 0 or st.st_mode & 0o022:
+                    die("approved-egress ancestors must be root-owned, not links or writable by others")
+                parent = os.path.dirname(ancestor)
+                if parent == ancestor:
+                    break
+                ancestor = parent
+        directory = os.open(folder, flags | os.O_DIRECTORY)
+    except OSError:
+        die("cannot open approved gateway egress; activation requires a reviewed root-owned policy")
+    try:
+        st = os.fstat(directory)
+        if st.st_mode & 0o022 or (os.geteuid() == 0 and st.st_uid != 0):
+            die("the approved-egress folder must be root-owned and not writable by others")
+        fd = os.open(os.path.basename(EGRESS_FILE), flags | os.O_NONBLOCK, dir_fd=directory)
+        with os.fdopen(fd) as f:
+            st = os.fstat(f.fileno())
+            if not stat.S_ISREG(st.st_mode) or st.st_mode & 0o022 or (os.geteuid() == 0 and st.st_uid != 0):
+                die("the approved-egress file must be regular, root-owned and not writable by others")
+            hosts = set()
+            for line in f:
+                line = line.partition("#")[0].strip()
+                if line:
+                    network = ipaddress.ip_network(line, strict=False)
+                    if network.prefixlen != network.max_prefixlen:
+                        die("approved egress must contain single hosts only")
+                    hosts.add(network.network_address)
+            if not hosts:
+                die("approved egress must not be empty")
+            return hosts
+    except (OSError, ValueError):
+        die("cannot read approved gateway egress; activation requires a reviewed root-owned policy")
+    finally:
+        os.close(directory)
+
+
 def token_body(name: str, groups: list[dict], perms: list[str], buckets: list[str],
                allow_ips: list[str], expires_on: str | None, account: str = ACCOUNT_ID,
                zones: list[str] = (), any_ip: bool = False, account_perms: list[str] = ()) -> dict:
@@ -208,6 +263,9 @@ def token_body(name: str, groups: list[dict], perms: list[str], buckets: list[st
     elif not allow_ips:
         die("--allow-ip is required: every token works only from the gateway's egress")
     else:
+        approved = approved_egress()
+        if any(ipaddress.ip_network(host, strict=False).network_address not in approved for host in allow_ips):
+            die("--allow-ip must name approved gateway egress only")
         body = {"name": name, "policies": policies, "condition": {"request_ip": {"in": allow_ips}}}
     if expires_on:
         body["expires_on"] = expires_on
@@ -226,7 +284,7 @@ def summary(body: dict, groups: list[dict]) -> dict:
     }
 
 
-def env_lines(token_id: str, value: str, fields: list[str], extra: list[str],
+def env_lines(token_id: str, value: str, fields: list[str],
               s3_names: tuple[str, str] = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")) -> str:
     lines = []
     if "cf" in fields:
@@ -234,7 +292,6 @@ def env_lines(token_id: str, value: str, fields: list[str], extra: list[str],
     if "s3" in fields:
         lines.append(f"{s3_names[0]}={token_id}")
         lines.append(f"{s3_names[1]}={hashlib.sha256(value.encode()).hexdigest()}")
-    lines += extra
     return "".join(f"{line}\n" for line in lines)
 
 
@@ -288,10 +345,11 @@ class Target:
         with os.fdopen(fd) as f:
             return f.read()
 
-    def write(self, content: str, append: bool) -> None:
+    def write(self, content: str, append: bool, replace: bool = False) -> None:
         if append:
             old = self.read()
             content = old + ("\n" if old and not old.endswith("\n") else "") + content
+        if append or replace:
             name = ".mint-token-" + secrets.token_hex(8)
         else:
             name = self.name
@@ -299,7 +357,7 @@ class Target:
         try:
             with os.fdopen(fd, "w") as f:
                 f.write(content)
-            if append:
+            if append or replace:
                 os.replace(name, self.name, src_dir_fd=self.fd, dst_dir_fd=self.fd)
         except BaseException:
             os.unlink(name, dir_fd=self.fd)
@@ -330,7 +388,7 @@ def mint_into(api: Api, a: argparse.Namespace, now: datetime, target: Target) ->
     if not set(fields) <= {"cf", "s3"} or not fields:
         die("--fields takes cf, s3 or cf,s3")
     s3_names = tuple(a.s3_names.split(","))
-    if len(s3_names) != 2 or not all(S3_NAME_RE.match(n) for n in s3_names):
+    if len(s3_names) != 2 or not all(S3_NAME_RE.fullmatch(n) for n in s3_names):
         die(f"--s3-names takes two names, ID,SECRET, not {a.s3_names!r}")
     for item in a.set:
         key = item.partition("=")[0]
@@ -358,7 +416,14 @@ def mint_into(api: Api, a: argparse.Namespace, now: datetime, target: Target) ->
     if not value:
         die(f"token {created.get('id')} was made but no value came back; revoke it")
     try:
-        target.write(env_lines(created["id"], value, fields, a.set, s3_names), a.append)
+        content = env_lines(created["id"], value, fields, s3_names)
+        # Bind minted fields to their token without storing another secret.
+        record = {"id": created["id"], "fields": {
+            key: hashlib.sha256(val.encode()).hexdigest()
+            for key, val in (line.split("=", 1) for line in content.splitlines())}}
+        content += TOKEN_RECORD + json.dumps(record) + chr(10)
+        content += "".join(item + chr(10) for item in a.set)
+        target.write(content, a.append)
     except OSError as error:
         api.request("DELETE", f"accounts/{api.account}/tokens/{created['id']}")
         die(f"could not write {a.env_file} ({error.strerror}); the new token was deleted")
@@ -376,19 +441,58 @@ def cmd_revoke(api: Api, a: argparse.Namespace) -> None:
             target.close()
 
 
+def without_token(target: Target, ids: list[str]) -> str:
+    """Validate the mint receipt and field fingerprints before any DELETE."""
+    lines = target.read().splitlines(keepends=True)
+    remove, names, found = set(), set(), set()
+    for index, line in enumerate(lines):
+        if not line.startswith(TOKEN_RECORD):
+            continue
+        try:
+            record = json.loads(line[len(TOKEN_RECORD):])
+            if record["id"] not in ids:
+                continue
+            fields = record["fields"]
+            if record["id"] in found or not isinstance(fields, dict) or not fields:
+                raise ValueError()
+            found.add(record["id"])
+            for key, digest in fields.items():
+                if not S3_NAME_RE.fullmatch(key) or key in names:
+                    raise ValueError()
+                matches = [(i, text.rstrip(chr(10)).partition("=")[2])
+                           for i, text in enumerate(lines) if text.startswith(key + "=")]
+                if len(matches) != 1 or hashlib.sha256(matches[0][1].encode()).hexdigest() != digest:
+                    raise ValueError()
+                names.add(key)
+                remove.add(matches[0][0])
+            remove.add(index)
+        except (ValueError, KeyError, TypeError):
+            die("the file has an invalid token association; no token revoked")
+    if found != set(ids):
+        die("the file is not associated with every selected token; no token revoked")
+    return "".join(line for index, line in enumerate(lines) if index not in remove)
+
+
 def revoke_from(api: Api, a: argparse.Namespace, target: Target | None) -> None:
     ids = [t["id"] for t in api.tokens() if t.get("name") == a.name]
     if not ids:
         die(f"no token named {a.name!r}")
+    remaining = None
+    if target:
+        target.check_file()
+        remaining = without_token(target, ids)
     if a.dry_run:
         print(json.dumps({"dry_run": True, "name": a.name, "would_delete": ids, "env_file": a.env_file}))
         return
     for token_id in ids:
         api.request("DELETE", f"accounts/{api.account}/tokens/{token_id}")
     removed = False
-    if target and target.lstat() is not None:
-        os.unlink(target.name, dir_fd=target.fd)
-        removed = True
+    if target:
+        if remaining:
+            target.write(remaining, append=False, replace=True)
+        else:
+            os.unlink(target.name, dir_fd=target.fd)
+            removed = True
     print(json.dumps({"name": a.name, "deleted": ids, "env_file_removed": removed}))
 
 
