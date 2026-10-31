@@ -136,7 +136,7 @@ cleanup() {
   trap - EXIT
   secret=""
   password=""
-  clip_clear >/dev/null 2>&1 || true
+  clip_clear >/dev/null 2>&1 || printf 'place-oauth-client: clipboard clearing failed; clear it manually before retry\n' >&2
   exit "$status"
 }
 trap cleanup EXIT

@@ -16,8 +16,8 @@ if [ "\${1:-}" = -o ]; then
   cat "$t/clip"
   exit "\${CLIP_READ_STATUS:-0}"
 else
+  [ "\${CLIP_CLEAR_STATUS:-0}" = 0 ] || exit "\$CLIP_CLEAR_STATUS"
   cat >"$t/clip"
-  exit "\${CLIP_CLEAR_STATUS:-0}"
 fi
 EOF
 # sudo: the first stdin line must be the password, then run the command.
@@ -88,7 +88,13 @@ run() {
   local status=0 copied_value
   copied_value="$(cat "$t/clip")"
   "$here/place-oauth-client" --copied "$@" >"$t/out" 2>&1 || status=$?
-  [ ! -s "$t/clip" ] || fail "clipboard retained after handoff (exit $status)"
+  if [ "${CLIP_CLEAR_STATUS:-0}" = 0 ]; then
+    [ ! -s "$t/clip" ] || fail "clipboard retained after handoff (exit $status)"
+  else
+    [ "$(cat "$t/clip")" = "$copied_value" ] || fail "failed clear fixture changed clipboard"
+    grep -q 'clipboard clearing failed; clear it manually' "$t/out" || fail "failed clear was hidden"
+    ! grep -q 'clipboard cleared' "$t/out" || fail "failed clear reported success"
+  fi
   ! grep -Fq 'test-sudo-password' "$t/out" || fail "handoff printed a secret"
   [ -z "$copied_value" ] || ! grep -Fq -- "$copied_value" "$t/out" || fail "copied value reached output"
   return "$status"
@@ -212,9 +218,9 @@ for pair in 'plan auth_keys' 'plan dns:read' 'apply auth_keys:read'; do
 done
 echo "ok 12 staff Keycloak: wrong scopes refused before write, clipboard cleared"
 
-# 13. Read/credential/transport failures and signals clear copied data while
-# preserving the entry point's original failure status, even if clear fails.
-for phase in read password empty-password ssh INT TERM HUP clear-failure; do
+# 13. Failure/signal cleanup clears copied data when possible; a failed clear
+# leaves an actionable warning without masking the original status.
+for phase in read password empty-password ssh INT TERM HUP clear-failure clear-after-success; do
   printf '%s' "$secret" >"$t/clip"
   status=0
   expected=1
@@ -227,10 +233,17 @@ for phase in read password empty-password ssh INT TERM HUP clear-failure; do
     TERM) expected=143; HANDOFF_SIGNAL=TERM run --stack staff-keycloak-host plan || status=$? ;;
     HUP) expected=129; HANDOFF_SIGNAL=HUP run --stack staff-keycloak-host plan || status=$? ;;
     clear-failure) CLIP_CLEAR_STATUS=79 GATEWAY_SUDO_PASSWORD_CMD=false run --stack staff-keycloak-host plan || status=$? ;;
+    clear-after-success)
+      expected=79
+      scopes "{\"$id\": \"auth_keys:read\"}"
+      new_file "$t/secrets/plan/staff-keycloak-host.env"
+      CLIP_CLEAR_STATUS=79 run --stack staff-keycloak-host plan || status=$?
+      grep -q '^TAILSCALE_OAUTH_CLIENT_ID=' "$t/secrets/plan/staff-keycloak-host.env" || fail "successful write was not exercised"
+      ;;
   esac
   [ "$status" = "$expected" ] || fail "$phase changed exit status: $status instead of $expected"
 done
-echo "ok 13 partial read, password, SSH, handled signals and failed clearing preserve failure status and clear clipboard"
+echo "ok 13 partial read, password, SSH, handled signals preserve failure status; failed clearing warns honestly"
 
 [ -z "$(ls -A "$t/run")" ] || fail "a temporary file was left on /run"
 echo "ALL PASS"
