@@ -1,5 +1,25 @@
 # Migrate prod-arc-haven onto platform
 
+## Current continuation — 1 November 2026
+
+**This dated plan is not proof of native Linux login or artifact feedback.**
+
+Cloudflare Access + Keycloak → fresh Linux app login → authorised remote Haven → local artifact → annotation in chat.
+
+Use the [current Claude Code handover](https://github.com/arcforgelabs/artifacts/blob/cursor/platform-upgrade-2026-10-30/artifacts/platform-upgrade-2026-10-30/next-steps.md).
+It owns the seven acceptance checks and current source findings.
+Keep the separate MFA workaround paused under [#498](https://github.com/arcforgelabs/platform/issues/498).
+Keep Haven data and conversations. Do not apply an older “start from zero” instruction to this path.
+Workstation provisioning, server desktop setup and SSH routing do not prove native-app authentication or annotation.
+Existing review, merge, Deploy, recovery and live approval gates remain.
+This documentation update authorises no implementation, installation or cutover.
+
+This PR has a merge conflict. Reconcile its source before review.
+The Linux app can use the current remote Haven without a server rebuild.
+Do not delete Haven data or sessions from the older migration instructions.
+A future migration needs backup, restore, access, continuity and rollback proof.
+
+
 Docs-only runbook. **No live plan/apply from this document alone.** Privileged
 provider writes run only from **prod-forge-gateway**, never from a cloud agent
 or workstation. Stock OpenClaw only. No secret values in issues, PRs, logs, or
