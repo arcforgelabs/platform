@@ -3,7 +3,7 @@
 # Bitwarden.
 resource "cloudflare_r2_bucket" "backups" {
   account_id    = var.account_id
-  name          = "${var.name}-openclaw-backups"
+  name          = "${var.client_id}-gw-backups"
   location      = "oc"
   storage_class = "Standard"
 
@@ -16,7 +16,7 @@ resource "cloudflare_r2_bucket" "backups" {
 # SHA-256 of the token value (Cloudflare R2, Authentication).
 resource "cloudflare_account_token" "backups" {
   account_id = var.account_id
-  name       = "${var.name}-openclaw-backups"
+  name       = "${var.client_id}-gw-backups"
 
   policies = [{
     effect            = "allow"

@@ -420,7 +420,7 @@ grep -q '"class": "pull_request_data"' /etc/arcforge/platform/plan-stacks && pas
 # The checkout holds the branch's own code and data. None of it may reach
 # the plan unit.
 as_runner mkdir -p "$co/tofu/customers" "$co/customers"
-as_runner sh -c "echo '# BRANCH-CODE' >'$co/tofu/customers/main.tf'; echo 'name: acme # BRANCH-ACME' >'$co/customers/acme.yaml'"
+as_runner sh -c "echo '# BRANCH-CODE' >'$co/tofu/customers/main.tf'; echo 'id: cacme0 # BRANCH-ACME' >'$co/customers/cacme0.yaml'"
 listing() { tar -tvf "$1" | awk '{print substr($1, 1, 1), $NF}' | sort; }
 out="$(run_step "$fake/main.yml" data pull_request PLAN_STACKS=tofu/customers 2>&1)"; code=$?
 [ "$code" = 0 ] && grep -qx tofu/customers /tmp/sdrun.args && pass "main's plan step plans customers for a customer-file pull request" ||
@@ -430,7 +430,7 @@ tarball=/tmp/sdrun.tar.customers
 src="$(mktemp -d)"
 tar -C "$src" -xf "$tarball" 2>/dev/null
 [ "$(cat "$src/tofu/customers/main.tf" 2>&1)" = '# MAIN-CODE' ] && pass "the plan unit got main's code" || fail "code: $(cat "$src/tofu/customers/main.tf" 2>&1)"
-grep -qx '# PR-ACME' "$src/customers/acme.yaml" 2>/dev/null && grep -qx '# PR-ZED' "$src/customers/zed.yaml" 2>/dev/null &&
+grep -qx '# PR-ACME' "$src/customers/cacme0.yaml" 2>/dev/null && grep -qx '# PR-ZED' "$src/customers/czed00.yaml" 2>/dev/null &&
   pass "the plan unit got the pull request's changed and added customer files" || fail "data: $(ls -R "$src" 2>&1)"
 [ -f "$src/customers/old.yaml" ] && [ -f "$src/customers/README.md" ] && pass "main's other files stay" ||
   fail "tree: $(ls -R "$src" 2>&1)"
@@ -462,15 +462,15 @@ try_source "customers/ files and other files (tofu/customers/main.tf)" mixed
 try_source "customers/ files and other files (customers/Acme.yaml)" badname
 try_source "customers/link.yaml is not a plain file (mode 100644) with the compared content in the pull request (mode '120000')" symlink
 try_source "customers/run.yaml is not a plain file (mode 100644) with the compared content in the pull request (mode '100755')" exec
-try_source "customers/acme.yaml is not a plain file (mode 100644) with the compared content" swapped
-try_source "customers/zed.yaml is renamed; only an added or changed customers/ file plans" rename
+try_source "customers/cacme0.yaml is not a plain file (mode 100644) with the compared content" swapped
+try_source "customers/czed00.yaml is renamed; only an added or changed customers/ file plans" rename
 try_source "customers/old.yaml is removed; only an added or changed customers/ file plans" delete
 try_source "a file with an unsafe name 'customers/../x.yaml'" climb
-try_source "customers/acme.yaml is not YAML" badyaml
-try_source "customers/acme.yaml: the keys must be name, login, staff, support_email and agent_name" extrakey
-try_source "customers/acme.yaml: support_email is not a lower-case email address" bademail
-try_source "customers/acme.yaml: name must be the file name" namemismatch
-try_source "customers/acme.yaml uses a YAML anchor or alias" anchor
+try_source "customers/cacme0.yaml is not YAML" badyaml
+try_source "customers/cacme0.yaml: the keys must be id, display_name, login, staff, support_email, agent_name and an optional instance" extrakey
+try_source "customers/cacme0.yaml: support_email is not a lower-case email address" bademail
+try_source "customers/cacme0.yaml: id must be the file name" namemismatch
+try_source "customers/cacme0.yaml uses a YAML anchor or alias" anchor
 touch "$fake/redirect-other-commit"
 try_source "the tarball redirect is for 'arcforgelabs/platform/legacy.tar.gz/cccccccccccc" data
 rm -f "$fake/redirect-other-commit"

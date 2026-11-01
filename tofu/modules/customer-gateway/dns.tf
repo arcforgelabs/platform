@@ -9,7 +9,7 @@ resource "cloudflare_dns_record" "gateway" {
   content = "${cloudflare_zero_trust_tunnel_cloudflared.gateway.id}.cfargotunnel.com"
   proxied = true
   ttl     = 1
-  comment = "${var.name} OpenClaw, tofu/customers"
+  comment = "${var.client_id} OpenClaw, tofu/customers"
 
   depends_on = [cloudflare_zero_trust_tunnel_cloudflared_config.gateway]
 }

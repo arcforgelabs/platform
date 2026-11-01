@@ -28,7 +28,7 @@ variable "operator_ssh_public_key" {
 
 variable "customers_dir" {
   type        = string
-  description = "Folder of customer files, one <name>.yaml each."
+  description = "Folder of customer files, one <client id>.yaml each."
   default     = "../../customers"
 }
 

@@ -1,4 +1,4 @@
-# customers: one customer OpenClaw Gateway for each customers/<name>.yaml
+# customers: one customer OpenClaw Gateway for each customers/<client id>.yaml
 # (platform#117). Adding a file adds a Gateway; this file never changes for a
 # new customer. The reference build is prod-golden, made by hand on
 # 18 October 2026 (New Customer Gateway page, Test build tab).
@@ -58,7 +58,8 @@ module "gateway" {
   source   = "../modules/customer-gateway"
   for_each = local.customers
 
-  name               = each.key
+  client_id          = each.key
+  instance           = try(each.value.instance, "01")
   login              = each.value.login
   staff_email_domain = try(each.value.staff.email_domain, "")
   staff_emails       = try(each.value.staff.emails, [])
@@ -74,10 +75,15 @@ module "gateway" {
   operator_ssh_public_key      = var.operator_ssh_public_key
 }
 
-# The file name is the short name, so they can never disagree.
+# The file name is the client ID, so they can never disagree. The display
+# name is the only place the client's real name is written (platform#514).
 check "file_names" {
   assert {
-    condition     = alltrue([for k, c in local.customers : try(c.name, k) == k])
-    error_message = "A customer file's name field differs from its file name."
+    condition     = alltrue([for k, c in local.customers : try(c.id, k) == k])
+    error_message = "A customer file's id field differs from its file name."
+  }
+  assert {
+    condition     = alltrue([for c in local.customers : trimspace(try(c.display_name, "")) != ""]) && length(distinct([for c in local.customers : lower(trimspace(try(c.display_name, "")))])) == length(local.customers)
+    error_message = "Each customer file needs its own display_name."
   }
 }

@@ -1,4 +1,4 @@
-name: acme
+id: acme
 login: arcforge
 staff:
   email_domain: acme.example

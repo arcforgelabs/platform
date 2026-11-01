@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""Client IDs for customer files (platform#514).
+
+    scripts/customers/client-id new            print a new, unused client ID
+    scripts/customers/client-id whois <text>   find a client by ID or by part of its name
+
+A client ID is c and five Crockford base 32 characters (0-9 and a-z without
+i, l, o and u), for example c7k2mq. It is random, so a box name, address or
+bucket says nothing about the client. customers/<client id>.yaml is the only
+place that holds the client's real name (display_name). This script reads
+those files only: no network, no secret.
+"""
+import pathlib
+import re
+import secrets
+import sys
+
+ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"
+ID = re.compile(r"c[0-9abcdefghjkmnpqrstvwxyz]{5}")
+CUSTOMERS = pathlib.Path(__file__).resolve().parents[2] / "customers"
+
+
+def files(folder: pathlib.Path) -> dict:
+    """{client id: display name} from the customer files, without a YAML library."""
+    found = {}
+    for path in sorted(folder.glob("*.yaml")):
+        name = next((m.group(1).strip().strip("'\"") for m in
+                     (re.match(r"display_name:\s*(.+?)\s*(#.*)?$", line) for line in path.read_text().splitlines()) if m), "")
+        found[path.stem] = name
+    return found
+
+
+def new(folder: pathlib.Path) -> str:
+    used = set(files(folder))
+    while True:
+        cid = "c" + "".join(secrets.choice(ALPHABET) for _ in range(5))
+        if cid not in used:
+            return cid
+
+
+def whois(folder: pathlib.Path, text: str) -> list:
+    text = text.strip().lower()
+    return [(cid, name) for cid, name in files(folder).items() if text == cid or (text and text in name.lower())]
+
+
+def main(argv: list) -> int:
+    folder = CUSTOMERS
+    if len(argv) >= 2 and argv[0] == "--dir":
+        folder, argv = pathlib.Path(argv[1]), argv[2:]
+    if argv == ["new"]:
+        print(new(folder))
+        return 0
+    if len(argv) == 2 and argv[0] == "whois":
+        hits = whois(folder, argv[1])
+        for cid, name in hits:
+            print(f"{cid}  {name or '(no display_name)'}  host prod-gw-{cid}-<instance>  https://{cid}.arcforge.space/")
+        if not hits:
+            print(f"No customer file matches {argv[1]!r}. The files are in {folder}.", file=sys.stderr)
+        return 0 if hits else 1
+    print("usage: scripts/customers/client-id new | whois <client id or part of a name>", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
