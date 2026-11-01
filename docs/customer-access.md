@@ -1,5 +1,24 @@
 # Customer host access
 
+## Current continuation — 1 November 2026
+
+**This dated plan is not proof of native Linux login or artifact feedback.**
+
+Cloudflare Access + Keycloak → fresh Linux app login → authorised remote Haven → local artifact → annotation in chat.
+
+Use the [current Claude Code handover](https://github.com/arcforgelabs/artifacts/blob/cursor/platform-upgrade-2026-10-30/artifacts/platform-upgrade-2026-10-30/next-steps.md).
+It owns the seven acceptance checks and current source findings.
+Keep the separate MFA workaround paused under [#498](https://github.com/arcforgelabs/platform/issues/498).
+Keep Haven data and conversations. Do not apply an older “start from zero” instruction to this path.
+Workstation provisioning, server desktop setup and SSH routing do not prove native-app authentication or annotation.
+Existing review, merge, Deploy, recovery and live approval gates remain.
+This documentation update authorises no implementation, installation or cutover.
+
+The #485 stack still uses the older #430 base. Reconcile its source without force-push.
+Current #430 repaired the old Wazuh map failure. The earlier #485 proof remains dated evidence.
+The Haven SSH route is separate from the native app connection.
+
+
 The old customer access route is gone. The old `prod-forge-gateway` hosted
 `wg-customers` and the `nc` hop in `ProxyCommand`. Both ended with that
 host. The `10.248.x` addresses no longer route.
