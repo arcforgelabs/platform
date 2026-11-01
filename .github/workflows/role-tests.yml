@@ -54,6 +54,9 @@ jobs:
         working-directory: ansible
         run: '"$RUNNER_TEMP/venv/bin/ansible-playbook" playbooks/openclaw-gateway.yml --syntax-check'
 
+      - name: Managed desktop refuses a default-port listener in normal and check mode
+        run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/openclaw-gateway/tests/prove-desktop-listener.py'
+
       - name: OpenBao audit uploads use a separate R2 key and endpoint
         run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/openbao/tests/test-r2-audit.py'
 

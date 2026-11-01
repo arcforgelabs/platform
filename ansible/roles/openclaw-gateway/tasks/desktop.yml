@@ -9,6 +9,18 @@
     fail_msg: Official Google Chrome Stable for Linux requires AMD64; this desktop baseline does not support other architectures.
     quiet: true
 
+# Stock OpenClaw prefers a listener here even without an explicit attach port.
+# Refuse it before package/configuration writes; never stop another VNC owner.
+- name: Refuse an existing default-port desktop listener
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: 5900
+    state: stopped
+    timeout: 1
+    connect_timeout: 1
+    msg: Port 5900 already has a listener. Review the existing desktop owner before enabling managed mode.
+  check_mode: false
+
 - name: Read existing desktop mode without changing Gateway configuration
   ansible.builtin.slurp:
     src: "{{ openclaw_gateway_home }}/.openclaw/openclaw.json"

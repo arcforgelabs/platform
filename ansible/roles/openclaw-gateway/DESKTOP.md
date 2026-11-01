@@ -17,7 +17,10 @@ package/configuration change because official Google Chrome Linux Stable is AMD6
    `desktop.host.enabled=true` and `desktop.host.managed=true`, with no port or
    password file. Other config is recursively preserved. Explicit attach
    settings (port/passwordFile, or an enabled non-managed source) refuse
-   implicit migration. The full initial role retains its existing stopped
+   implicit migration. A read-only guard also refuses any existing loopback
+   listener on port 5900, which stock OpenClaw otherwise prefers over managed
+   mode. The guard runs in check mode too. It never stops the existing owner.
+   The full initial role retains its existing stopped
    Gateway config merge; it is **not** the desktop-only update entry point.
 3. Stock OpenClaw starts the desktop lazily on first viewer observation or
    computer discovery. It owns the display number, authenticated loopback
