@@ -131,6 +131,15 @@
   # unrestricted project as restricted and refuses the volatile.uuid that stock
   # Crabbox sets on create. This key only lifts that false check; the project
   # stays unrestricted, which the assert below requires. Later Incus ignores it.
+  - name: Read the restriction flag of the test project
+    ansible.builtin.command:
+      argv: [incus, project, get, '{{ crabbox_project }}', restricted]
+    register: crabbox_restricted
+    changed_when: false
+  - name: Require an unrestricted test project before any low-level change
+    ansible.builtin.assert:
+      that: crabbox_restricted.stdout | trim in ['', 'false']
+      fail_msg: The existing Incus project is restricted. Inspect it before any change.
   - name: Read the low-level VM key of the test project
     ansible.builtin.command:
       argv: [incus, project, get, '{{ crabbox_project }}', restricted.virtual-machines.lowlevel]
