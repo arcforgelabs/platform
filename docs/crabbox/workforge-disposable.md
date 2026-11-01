@@ -2,9 +2,9 @@
 
 Issue: [platform#504](https://github.com/arcforgelabs/platform/issues/504).
 
-Samuel approved a small Linode coordinator and disposable local machines on 1 November 2026.
+Samuel approved disposable local machines on 1 November 2026.
 This change owns only the local stock Incus setup.
-The Linode coordinator has a separate record.
+The stock Incus provider is direct-only and needs no coordinator; coordinator work is on hold.
 
 ## Scope
 
@@ -42,7 +42,7 @@ Check mode reports package changes but skips Incus configuration.
 The playbook creates a dedicated project, pool and bridge.
 It does not replace existing host files, libvirt networks or guest definitions.
 It refuses a pre-existing network listener for the Incus API.
-The job refuses an existing project or profile with different limits or devices.
+The job refuses an existing pool, bridge, project or profile with different settings.
 Inspect existing resources before a later change.
 
 ## Crabbox

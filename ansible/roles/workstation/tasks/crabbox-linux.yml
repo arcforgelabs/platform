@@ -17,7 +17,13 @@
     name:
     - incus
     - incus-client
+    # Recommended by incus or qemu, so not pulled in with install_recommends
+    # false: the in-guest agent for exec and file transfer, DHCP and DNS on
+    # the bridge, and the SPICE module that every Incus VM starts with.
+    - incus-agent
+    - dnsmasq-base
     - qemu-system-x86
+    - qemu-system-modules-spice
     - qemu-utils
     - ovmf
     state: present
@@ -57,6 +63,15 @@
       - dir
     when: crabbox_pool not in (crabbox_pools.stdout | from_json | map(attribute='name') | list)
     changed_when: true
+  - name: Read the dedicated storage pool
+    ansible.builtin.command:
+      argv: [incus, storage, show, '{{ crabbox_pool }}']
+    register: crabbox_pool_state
+    changed_when: false
+  - name: Require the dedicated pool to use the directory driver
+    ansible.builtin.assert:
+      that: (crabbox_pool_state.stdout | from_yaml).driver == 'dir'
+      fail_msg: The existing Incus storage pool differs from the approved driver. Inspect it before any change.
   - name: Read the network list
     ansible.builtin.command: incus network list --format json
     register: crabbox_networks
@@ -73,6 +88,20 @@
       - ipv6.address=none
     when: crabbox_bridge not in (crabbox_networks.stdout | from_json | map(attribute='name') | list)
     changed_when: true
+  - name: Read the dedicated guest bridge
+    ansible.builtin.command:
+      argv: [incus, network, show, '{{ crabbox_bridge }}']
+    register: crabbox_bridge_state
+    changed_when: false
+  - name: Require the dedicated NAT bridge settings
+    ansible.builtin.assert:
+      that:
+      - (crabbox_bridge_state.stdout | from_yaml).type == 'bridge'
+      - (crabbox_bridge_state.stdout | from_yaml).managed
+      - (crabbox_bridge_state.stdout | from_yaml).config.get('ipv4.address') == crabbox_subnet
+      - (crabbox_bridge_state.stdout | from_yaml).config.get('ipv4.nat') == 'true'
+      - (crabbox_bridge_state.stdout | from_yaml).config.get('ipv6.address') == 'none'
+      fail_msg: The existing Incus network differs from the approved bridge. Inspect it before any change.
   - name: Read the project list
     ansible.builtin.command: incus project list --format json
     register: crabbox_projects
