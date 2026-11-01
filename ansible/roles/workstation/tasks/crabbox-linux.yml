@@ -1,0 +1,188 @@
+---
+# Stock Incus VM setup. Scope: platform#504.
+- name: Read the workstation OS
+  ansible.builtin.setup:
+    gather_subset:
+    - '!all'
+    - '!min'
+    - distribution
+- name: Require a supported Ubuntu host
+  ansible.builtin.assert:
+    that:
+    - ansible_facts.distribution == 'Ubuntu'
+    - ansible_facts.distribution_version == '24.04'
+    fail_msg: The initial Crabbox VM job requires Ubuntu 24.04.
+- name: Install stock Ubuntu virtualization packages
+  ansible.builtin.apt:
+    name:
+    - incus
+    - incus-client
+    - qemu-system-x86
+    - qemu-utils
+    - ovmf
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+    install_recommends: false
+    lock_timeout: 180
+  environment:
+    NEEDRESTART_MODE: l
+- name: Configure the local Incus resources
+  when: not ansible_check_mode
+  block:
+  - name: Start the stock Incus service
+    ansible.builtin.systemd_service:
+      name: incus
+      enabled: true
+      state: started
+  - name: Read the Incus listener setting
+    ansible.builtin.command: incus config get core.https_address
+    register: crabbox_https
+    changed_when: false
+  - name: Require a local-only Incus API
+    ansible.builtin.assert:
+      that: crabbox_https.stdout | trim == ''
+      fail_msg: An existing Incus network listener needs a separate review.
+  - name: Read the storage pool list
+    ansible.builtin.command: incus storage list --format json
+    register: crabbox_pools
+    changed_when: false
+  - name: Create the dedicated directory storage pool
+    ansible.builtin.command:
+      argv:
+      - incus
+      - storage
+      - create
+      - '{{ crabbox_pool }}'
+      - dir
+    when: crabbox_pool not in (crabbox_pools.stdout | from_json | map(attribute='name') | list)
+    changed_when: true
+  - name: Read the network list
+    ansible.builtin.command: incus network list --format json
+    register: crabbox_networks
+    changed_when: false
+  - name: Create the dedicated guest bridge
+    ansible.builtin.command:
+      argv:
+      - incus
+      - network
+      - create
+      - '{{ crabbox_bridge }}'
+      - ipv4.address={{ crabbox_subnet }}
+      - ipv4.nat=true
+      - ipv6.address=none
+    when: crabbox_bridge not in (crabbox_networks.stdout | from_json | map(attribute='name') | list)
+    changed_when: true
+  - name: Read the project list
+    ansible.builtin.command: incus project list --format json
+    register: crabbox_projects
+    changed_when: false
+  - name: Create the resource-limited test project
+    ansible.builtin.command:
+      argv:
+      - incus
+      - project
+      - create
+      - '{{ crabbox_project }}'
+      - -c
+      - features.profiles=true
+      - -c
+      - features.images=true
+      - -c
+      - features.networks=false
+      - -c
+      - limits.instances=1
+      - -c
+      - limits.cpu=2
+      - -c
+      - limits.memory=2GiB
+    when: crabbox_project not in (crabbox_projects.stdout | from_json | map(attribute='name') | list)
+    changed_when: true
+  - name: Read the dedicated project configuration
+    ansible.builtin.command:
+      argv:
+      - incus
+      - project
+      - show
+      - '{{ crabbox_project }}'
+    register: crabbox_project_state
+    changed_when: false
+  - name: Require the promised project resource limits
+    ansible.builtin.assert:
+      that:
+      - (crabbox_project_state.stdout | from_yaml).config.get('limits.instances') == '1'
+      - (crabbox_project_state.stdout | from_yaml).config.get('limits.cpu') == '2'
+      - (crabbox_project_state.stdout | from_yaml).config.get('limits.memory') == '2GiB'
+      - (crabbox_project_state.stdout | from_yaml).config.get('features.profiles') == 'true'
+      - (crabbox_project_state.stdout | from_yaml).config.get('features.images') == 'true'
+      - (crabbox_project_state.stdout | from_yaml).config.get('features.networks') == 'false'
+      fail_msg: The existing Incus project differs from the approved limits. Inspect it before any change.
+  - name: Read the dedicated default profile
+    ansible.builtin.command: incus profile show default --project {{ crabbox_project }}
+    register: crabbox_profile
+    changed_when: false
+  - name: Set the dedicated guest profile
+    ansible.builtin.command:
+      argv:
+      - incus
+      - profile
+      - edit
+      - default
+      - --project
+      - '{{ crabbox_project }}'
+      stdin: |
+        config:
+          limits.cpu: '2'
+          limits.memory: 2GiB
+        description: Disposable Crabbox Linux VM with bounded resources.
+        devices:
+          root:
+            path: /
+            pool: {{ crabbox_pool }}
+            size: 24GiB
+            type: disk
+          eth0:
+            name: eth0
+            nictype: bridged
+            parent: {{ crabbox_bridge }}
+            type: nic
+        name: default
+    when: (crabbox_profile.stdout | from_yaml).devices == {}
+    changed_when: true
+  - name: Read the final guest profile
+    ansible.builtin.command:
+      argv:
+      - incus
+      - profile
+      - show
+      - default
+      - --project
+      - '{{ crabbox_project }}'
+    register: crabbox_final_profile
+    changed_when: false
+  - name: Require the bounded guest profile without host mounts
+    ansible.builtin.assert:
+      that:
+      - (crabbox_final_profile.stdout | from_yaml).config == crabbox_expected_config
+      - (crabbox_final_profile.stdout | from_yaml).devices == crabbox_expected_devices
+      fail_msg: The existing Incus profile differs from the approved guest profile. Inspect it before any change.
+    vars:
+      crabbox_expected_config:
+        limits.cpu: '2'
+        limits.memory: 2GiB
+      crabbox_expected_devices:
+        root:
+          path: /
+          pool: '{{ crabbox_pool }}'
+          size: 24GiB
+          type: disk
+        eth0:
+          name: eth0
+          nictype: bridged
+          parent: '{{ crabbox_bridge }}'
+          type: nic
+  - name: Grant the operator local Incus control
+    ansible.builtin.user:
+      name: '{{ workstation_operator }}'
+      groups: incus-admin
+      append: true

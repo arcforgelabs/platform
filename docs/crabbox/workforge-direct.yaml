@@ -1,0 +1,15 @@
+# Trusted operator configuration for stock Crabbox 0.80.0.
+# Use an explicit CRABBOX_CONFIG path during proof. Do not replace defaults.
+provider: incus
+target: linux
+incus:
+  remote: local
+  project: arcforge-crabbox
+  profile: default
+  instanceType: vm
+  image: images:ubuntu/24.04/cloud
+  remoteImageServer: https://images.linuxcontainers.org
+  user: crabbox
+  workRoot: /home/crabbox/work
+  deleteOnRelease: true
+  startTimeout: 10m

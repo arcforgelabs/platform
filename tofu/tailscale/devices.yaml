@@ -20,7 +20,7 @@ devices:
   workstation-01-x-forge:
     os: linux
     joined: true
-    jobs: [baseline, toolchain, dotfiles, backup, remote-desktop]
+    jobs: [baseline, toolchain, dotfiles, backup, remote-desktop, crabbox]
     tags:
       - tag:workstation
       - tag:remote-desktop
