@@ -259,7 +259,25 @@ and `TAILSCALE_API_KEY` a placeholder that is not a key when the file has
 none. A stack with data sources still needs a real read key: a data source is
 read even with `-refresh=false`.
 
+## Bounded root audit (source preparation, platform#447/#450)
+
+The role installs `platform-gateway-audit` as root:root 0700.
+Existing operators can run it with no arguments only.
+It reads root password **status**, four selected SSH settings and host nftables rules.
+SSH output covers defaults and one fixed root context.
+Failed or incomplete reads cause a nonzero exit. Independent reads continue.
+It does not change passwords, SSH or firewall rules.
+
+[Approval, audit and recovery test procedure](../../../docs/gateway-audit-recovery.md).
+Installation requires separate approval and a Deploy record for the full-role run.
+Merging source is not deployment or emergency recovery proof.
+
 ## Tests
+
+`python3 -I ansible/roles/gateway-runner/tests/test-platform-gateway-audit.py`
+runs synthetic entry-boundary cases. It does not execute host root commands.
+The hosted `role-test` check owns this proof.
+Live installation, audit and recovery each need separate approval.
 
 `tests/symlink-attack.sh` runs the attacks from the security reviews in a
 throwaway container, and checks that each one fails:

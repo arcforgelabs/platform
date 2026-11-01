@@ -1,0 +1,66 @@
+#!/usr/bin/python3 -I
+"""Read only root password status, selected sshd settings and host nftables rules.
+
+    sudo /usr/local/sbin/platform-gateway-audit
+
+No arguments, caller environment, paths or shell commands are accepted.
+"""
+import os
+import subprocess
+import sys
+
+
+def read(command):
+    result = subprocess.run(
+        command, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+        cwd="/", env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"},
+        timeout=15, check=True,
+    )
+    return result.stdout
+
+
+def password_status(output):
+    fields = output.split()
+    if len(fields) < 2 or fields[0] != "root" or fields[1] not in ("L", "P", "NP"):
+        raise ValueError("missing root password status")
+    return "root " + fields[1]
+
+
+def ssh_settings(output):
+    selected = {"permitrootlogin", "port", "listenaddress", "passwordauthentication"}
+    lines = [line for line in output.splitlines() if line.split() and line.split()[0] in selected]
+    if {line.split()[0] for line in lines if len(line.split()) >= 2} != selected:
+        raise ValueError("missing selected SSH settings")
+    return "\n".join(lines)
+
+
+def main(argv):
+    if os.geteuid() != 0:
+        print("platform-gateway-audit: run as root", file=sys.stderr)
+        return 1
+    if argv:
+        print("platform-gateway-audit: no arguments accepted", file=sys.stderr)
+        return 1
+    failed = False
+    for label, command, select in (
+        ("Root password status (L=locked, P=password set, NP=no password)",
+         ["/usr/bin/passwd", "-S", "root"], password_status),
+        ("SSH defaults (configuration, not listener state)",
+         ["/usr/sbin/sshd", "-T"], ssh_settings),
+        ("SSH root context (host=check, addr=100.64.0.1; not every Match context)",
+         ["/usr/sbin/sshd", "-T", "-C", "user=root,host=check,addr=100.64.0.1"], ssh_settings),
+        ("Host nftables rules (not provider firewall)",
+         ["/usr/sbin/nft", "list", "ruleset"], lambda output: output.strip() or "(empty ruleset)"),
+    ):
+        print(f"=== {label} ===", flush=True)
+        try:
+            print(select(read(command)))
+        except (OSError, subprocess.SubprocessError, ValueError):
+            # Child errors may contain unrelated config values: never echo them.
+            print("FAILED: read unavailable or incomplete; root maintainer must investigate", file=sys.stderr)
+            failed = True
+    return int(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

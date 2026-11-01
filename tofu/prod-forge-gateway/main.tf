@@ -37,14 +37,16 @@ resource "linode_instance" "gateway" {
   # The Linode provider needs authorized_keys or root_pass with an image. So
   # root gets the old gateway's deploy key, the same one cloud-init lets in:
   # no new door. Nobody reaches it from the internet: the firewall drops all
-  # inbound, and sshd listens on the tailnet only. root_pass is not set:
-  # Linode makes a random one that is never stored; the Linode console
-  # (Lish) with a password reset is the break-glass path.
+  # inbound; host nftables limits SSH to the tailnet. root_pass is omitted:
+  # provider generation/state behaviour and live root password status remain
+  # unconfirmed (#447, #450). Console reachability is not recovery proof;
+  # see docs/gateway-audit-recovery.md before choosing a reset or rebuild.
   authorized_keys = var.gateway_ssh_public_key == "" ? null : [trimspace(var.gateway_ssh_public_key)]
 
   # No Linode backups: this host holds every stack's keys and the SOPS age
-  # key, and a backup would copy them out of our hands. Recovery is a rebuild
-  # from this stack plus the sealed recovery kit (VISION.md).
+  # key, and a backup would copy them out of our hands. Rebuild from this
+  # stack plus a sealed recovery kit is design intent (VISION.md), not a
+  # proven drill or evidence that a complete kit is available.
   backups_enabled = false
 
   # Attached at create time, so the host is never reachable from the

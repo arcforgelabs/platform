@@ -66,6 +66,15 @@
   loop_control:
     label: "{{ item.name }}"
 
+# Separate from platform_mint_scripts: that list grants wildcard arguments.
+- name: Install the argument-free root audit helper
+  ansible.builtin.copy:
+    src: platform-gateway-audit
+    dest: /usr/local/sbin/platform-gateway-audit
+    owner: root
+    group: root
+    mode: "0700"
+
 - name: Allow the operators these commands, and nothing else, as root
   ansible.builtin.template:
     src: sudoers-operators.j2

@@ -25,6 +25,9 @@ jobs:
       - name: platform-role-self takes one commit on main and runs a fixed command
         run: python3 -I ansible/roles/gateway-runner/tests/test-role-self.py
 
+      - name: platform-gateway-audit bounds root reads and reports incomplete results
+        run: python3 -I ansible/roles/gateway-runner/tests/test-platform-gateway-audit.py
+
       - name: platform-openbao takes one known step and one commit on main
         run: python3 -I ansible/roles/gateway-runner/tests/test-platform-openbao.py
 
