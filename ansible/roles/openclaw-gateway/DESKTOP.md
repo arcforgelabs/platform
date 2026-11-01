@@ -173,3 +173,18 @@ indicators, exo-open HTTPS launch with renderer Seccomp=2/NoNewPrivs=1, a real
 revocation/Gateway health, private audio playback/unmute, supported sizing,
 security-update dispatch, and profile/access-preserving upgrade/rollback.
 The Xvfb proof does not substitute for these gates. No live deployment occurred.
+
+## Parent verification — 2 November 2026
+
+At source revision bd916d6, the parent reran the two layout tests: both passed
+in 1.277 seconds. The isolated fresh-session proof reported a 0.01-second gap,
+one Plank and no panel. The diff check passed.
+
+An isolated validation environment with ansible-core 2.17.7 ran the actual
+playbook syntax check successfully. The desktop-tag task list contained only
+customer discovery, read-only role guards and desktop tasks. It contained no
+Gateway stop/start, base, golden, backup or tunnel task. Dynamic customer hosts
+were absent during these read-only checks, as expected. No host apply ran.
+
+This extends source proof only. All clean-VM, distribution, update and runtime
+acceptance gates above remain open. No source was pushed or deployed.
