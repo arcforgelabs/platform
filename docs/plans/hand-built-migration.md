@@ -4,6 +4,33 @@ Tracker: platform#199. Check: [`tofu/estate`](../../tofu/estate/README.md).
 Source list: the [Deployment Map](https://claude.ai/artifact/FhRiAKQcarZ9G5XvMGJdCn)
 (26 Oct 2026, from repository files; providers not queried).
 
+## Current desktop handover — 1 November 2026
+
+**Source work advanced. Native login and artifact feedback remain unproved.**
+
+Cloudflare Access + Keycloak → fresh Linux app login → authorised Haven connection → local artifact → annotation in chat
+
+Use the [current Claude Code handover](https://github.com/arcforgelabs/artifacts/blob/cursor/platform-upgrade-2026-10-30/artifacts/platform-upgrade-2026-10-30/next-steps.md).
+It defines the seven acceptance checks and the source/live boundary.
+The separate MFA workaround stays paused under [#498](https://github.com/arcforgelabs/platform/issues/498).
+No implementation, installation, merge or live change is authorised by this documentation update.
+
+The native Linux app uses remote Haven. A work-host rebuild is not an annotation prerequisite.
+Do not apply the older “start from zero” rule to Haven conversation data.
+Preserve sessions, data, access, backups and rollback before any later Haven migration.
+The work-host scaffold does not migrate Haven.
+Merged infrastructure #435 and #439 record source decisions, not a live cutover.
+
+#430 repaired its merge conflict and Wazuh map defect at 2760c4c.
+#485 still needs source reconciliation with that newer parent.
+#503 prepares the root audit; it is not installed and recovery remains unproved.
+Console access does not prove a recovery login. Do not request another reset or console session from old notes.
+#467 prepares staff plan credentials; actual placement and the staff rebuild remain open.
+#462 has no live Cloudflare inventory. Confirm the Team application owner before cutover.
+Keep the #463 replay hold and the OpenBao gates on #460, #464 and #466.
+
+The dated rules and estate table below remain historical context where this section supersedes them.
+
 ## Rules (Samuel, 26 Oct 2026)
 
 1. A hand-built server is a red flag. Every deployment goes into code, so we
