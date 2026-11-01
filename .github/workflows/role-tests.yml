@@ -26,7 +26,7 @@ jobs:
         run: |
           # Throwaway GitHub runner only; this is not a customer apply.
           sudo env NEEDRESTART_MODE=l apt-get install -y --no-install-recommends \
-            plank xfconf dbus-daemon libglib2.0-bin dconf-gsettings-backend desktop-file-utils xdg-utils
+            plank xfconf libxfconf-0-3 dbus-daemon libglib2.0-bin dconf-gsettings-backend desktop-file-utils xdg-utils
           python3 -I ansible/roles/openclaw-gateway/tests/test-desktop-layout.py
 
       - name: platform-role-self takes one commit on main and runs a fixed command
