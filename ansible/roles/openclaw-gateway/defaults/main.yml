@@ -11,7 +11,7 @@ openclaw_gateway_repo_root: "{{ playbook_dir }}/../.."
 openclaw_gateway_controller_secrets: "/etc/arcforge/secrets/customers/{{ openclaw_gateway_customer.name }}.json"
 
 # Upstream's installer and version (New Customer Gateway, phase 3).
-openclaw_gateway_version: 2026.10.4
+openclaw_gateway_version: 2026.10.9
 openclaw_gateway_installer_url: https://openclaw.ai/install.sh
 openclaw_gateway_cache_dir: /var/cache/openclaw-gateway
 
@@ -45,3 +45,31 @@ openclaw_gateway_backup_args: [--to, offsite, --every, 6h, --keep-daily, "7", --
 # The audit warnings upstream expects behind Cloudflare Access. Any more,
 # or any critical finding, fails the role.
 openclaw_gateway_audit_max_warnings: 3
+
+# Managed Linux desktop baseline (#496). False opts out of management; it does
+# not tear down an existing desktop or convert an attach-mode setup.
+openclaw_gateway_desktop_enabled: true
+openclaw_gateway_desktop_position: bottom
+# Explicit maintenance choice; leave false to preserve user layout changes.
+openclaw_gateway_desktop_reset_layout: false
+openclaw_gateway_desktop_packages:
+  - tigervnc-standalone-server
+  - tigervnc-tools
+  - xfce4-session
+  - xfce4-settings
+  - xfwm4
+  - xfdesktop4
+  - xfce4-terminal
+  - dbus-daemon
+  - dbus-x11
+  - thunar
+  - plank
+  - desktop-file-utils
+  - librsvg2-common
+  - adwaita-icon-theme
+  - xdg-utils
+  - libglib2.0-bin
+  - dconf-gsettings-backend
+  - pulseaudio
+  - pulseaudio-utils
+  - google-chrome-stable

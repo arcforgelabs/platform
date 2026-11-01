@@ -22,6 +22,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Managed desktop defaults preserve user changes and refuse live XML writes
+        run: |
+          # Throwaway GitHub runner only; this is not a customer apply.
+          sudo env NEEDRESTART_MODE=l apt-get install -y --no-install-recommends \
+            plank xfconf libxfconf-0-3 dbus-daemon libglib2.0-bin dconf-gsettings-backend desktop-file-utils xdg-utils
+          python3 -I ansible/roles/openclaw-gateway/tests/test-desktop-layout.py
+
       - name: platform-role-self takes one commit on main and runs a fixed command
         run: python3 -I ansible/roles/gateway-runner/tests/test-role-self.py
 
@@ -42,6 +49,13 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -q ansible-core==2.17.7
           PATH="$RUNNER_TEMP/venv/bin:$PATH" bash ansible/roles/gateway-runner/tests/deploy-keys-test.sh
+
+      - name: Customer Gateway playbook syntax
+        working-directory: ansible
+        run: '"$RUNNER_TEMP/venv/bin/ansible-playbook" playbooks/openclaw-gateway.yml --syntax-check'
+
+      - name: Managed desktop refuses a default-port listener in normal and check mode
+        run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/openclaw-gateway/tests/prove-desktop-listener.py'
 
       - name: OpenBao audit uploads use a separate R2 key and endpoint
         run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/openbao/tests/test-r2-audit.py'

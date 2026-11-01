@@ -8,6 +8,7 @@
       - inventory_hostname == 'prod-' ~ openclaw_gateway_customer.name
       - openclaw_gateway_customer.login == 'email_code'
     quiet: true
+  tags: [always]
 
 - name: Set the customer facts
   ansible.builtin.set_fact:
@@ -17,12 +18,18 @@
     # Runs the stock CLI from the service user's login shell, wherever the
     # installer put it. Arguments go after the script, never into it.
     openclaw_gateway_cli: [bash, -lc, 'exec openclaw "$@"', openclaw]
+  tags: [always]
 
 - name: Base setup
   ansible.builtin.import_tasks: base.yml
 
 - name: Node and stock OpenClaw
   ansible.builtin.import_tasks: openclaw.yml
+
+- name: Managed desktop baseline
+  ansible.builtin.import_tasks: desktop.yml
+  when: openclaw_gateway_desktop_enabled | bool
+  tags: [desktop]
 
 - name: Secrets file
   ansible.builtin.import_tasks: secrets.yml
