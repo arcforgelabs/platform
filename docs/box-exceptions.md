@@ -29,5 +29,6 @@ problem needs any more. Remove the row in the pull request that ends it.
 |---|---|---|---|---|---|
 | `BOX-OS-1` | `tofu/wazuh-host` | Wazuh 4.14 supports Ubuntu up to 24.04 (vendor need, Samuel's Ubuntu rule). | Move wazuh-1 to 26.04 when Wazuh supports it. | 2027-04-30 | #185 |
 | `BOX-FW-1` | `tofu/retire` | Its servers are hand builds imported only to be destroyed (rule 2). `ignore_changes = all`, so the stack never builds or changes a box. | Destroy each one; the rows go when tofu/retire holds no server. | 2026-11-30 | #199 |
+| `BOX-FW-4` | `tofu/retire` | prod-forge-work is a Vultr hand build imported only to be destroyed (#511). `ignore_changes = all`; a firewall group would be a new live object for a box that is about to go. | Destroy it; the row goes when tofu/retire holds no Vultr server. | 2026-11-30 | #511 |
 | `BOX-OS-1` | `tofu/retire` | The same: import-only servers, never built from this code. | The same. | 2026-11-30 | #199 |
 | `BOX-SSH-1` | `tofu/retire` | The same: no first boot runs from this code. | The same. | 2026-11-30 | #199 |
