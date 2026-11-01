@@ -43,6 +43,8 @@ The playbook creates a dedicated project, pool and bridge.
 It does not replace existing host files, libvirt networks or guest definitions.
 It refuses a pre-existing network listener for the Incus API.
 The job refuses an existing pool, bridge, project or profile with different settings.
+The project sets `restricted.virtual-machines.lowlevel=allow` and must stay unrestricted.
+Incus 6.0.0 checks a misspelt `restrict` key and otherwise refuses the `volatile.uuid` that stock Crabbox sets on create (Deploy #509).
 Inspect existing resources before a later change.
 
 ## Crabbox
