@@ -1,5 +1,24 @@
 # Cloudflare estate: next code gaps
 
+## Current continuation — 1 November 2026
+
+**This dated plan is not proof of native Linux login or artifact feedback.**
+
+Cloudflare Access + Keycloak → fresh Linux app login → authorised remote Haven → local artifact → annotation in chat.
+
+Use the [current Claude Code handover](https://github.com/arcforgelabs/artifacts/blob/cursor/platform-upgrade-2026-10-30/artifacts/platform-upgrade-2026-10-30/next-steps.md).
+It owns the seven acceptance checks and current source findings.
+Keep the separate MFA workaround paused under [#498](https://github.com/arcforgelabs/platform/issues/498).
+Keep Haven data and conversations. Do not apply an older “start from zero” instruction to this path.
+Workstation provisioning, server desktop setup and SSH routing do not prove native-app authentication or annotation.
+Existing review, merge, Deploy, recovery and live approval gates remain.
+This documentation update authorises no implementation, installation or cutover.
+
+Confirm exact Team application, policy, identity provider and tunnel ownership before any cutover.
+The inventory remains not_read. The console stack does not establish ownership of team.arcforge.au.
+Preserve identity restrictions, MFA and origin authorisation. No separate workaround is active.
+
+
 Related: [arcforgelabs/platform#199](https://github.com/arcforgelabs/platform/issues/199),
 [arcforgelabs/platform#215](https://github.com/arcforgelabs/platform/issues/215),
 [arcforgelabs/platform#20](https://github.com/arcforgelabs/platform/issues/20).
