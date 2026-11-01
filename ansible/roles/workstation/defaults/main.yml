@@ -72,3 +72,8 @@ workstation_backup_excludes:
   - "**/target"
   - "**/.venv"
 
+# Dedicated disposable VM resources on Workforge (platform#504).
+crabbox_project: arcforge-crabbox
+crabbox_pool: arcforge-crabbox
+crabbox_bridge: crabboxbr0
+crabbox_subnet: 10.178.80.1/24
