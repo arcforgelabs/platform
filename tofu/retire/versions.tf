@@ -6,6 +6,10 @@ terraform {
       source  = "linode/linode"
       version = "4.7.0"
     }
+    vultr = {
+      source  = "vultr/vultr"
+      version = "2.33.2"
+    }
     b2 = {
       source  = "Backblaze/b2"
       version = "0.14.0"
@@ -57,6 +61,10 @@ terraform {
 provider "linode" {
   token = var.linode_token
 }
+
+# VULTR_API_KEY from apply/retire.env: the svc-work-gateway key
+# (provisioning, subscriptions), only for the prod-forge-work delete (#511).
+provider "vultr" {}
 
 # B2_APPLICATION_KEY_ID and B2_APPLICATION_KEY from apply/retire.env: a key
 # for the hub bucket's account that can write buckets.

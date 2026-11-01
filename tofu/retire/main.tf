@@ -44,6 +44,12 @@ variable "old_gateway_linode_id" {
   default     = ""
 }
 
+variable "work_vultr_id" {
+  type        = string
+  description = "Vultr instance id of prod-forge-work, the idle hand-built work Gateway (#511). Empty: nothing to import."
+  default     = ""
+}
+
 variable "hub_bucket_id" {
   type        = string
   description = "B2 bucket id of the old hub backups. Empty: nothing to import."
@@ -58,6 +64,7 @@ variable "hub_bucket_name" {
 locals {
   golden   = var.golden_linode_id == "" ? toset([]) : toset([var.golden_linode_id])
   postgres = var.postgres_linode_id == "" ? toset([]) : toset([var.postgres_linode_id])
+  work     = var.work_vultr_id == "" ? toset([]) : toset([var.work_vultr_id])
   hub      = var.hub_bucket_id == "" ? {} : { (var.hub_bucket_id) = var.hub_bucket_name }
 
   # Samuel chose "Delete both" for these two on 27 Oct 2026 05:15.
@@ -117,6 +124,25 @@ resource "linode_instance" "unknown" {
   }
 }
 
+# Samuel, 1 Nov 2026 (#511): "delete the box for now", no backup, because a
+# later work Gateway is rebuilt from tofu/work-gateway anyway.
+import {
+  for_each = local.work
+  to       = vultr_instance.work[each.key]
+  id       = each.key
+}
+
+resource "vultr_instance" "work" {
+  for_each = local.work
+  label    = "prod-forge-work"
+  region   = "syd"
+  plan     = "vx1-g-4c-16g-240s"
+
+  lifecycle {
+    ignore_changes = all
+  }
+}
+
 import {
   for_each = local.hub
   to       = b2_bucket.hub[each.key]
@@ -154,6 +180,7 @@ output "retiring" {
     golden   = [for i in values(linode_instance.golden) : { id = i.id, label = i.label }]
     postgres = [for i in values(linode_instance.postgres) : { id = i.id, label = i.label }]
     unknown  = [for i in values(linode_instance.unknown) : { id = i.id, label = i.label }]
+    work     = [for i in values(vultr_instance.work) : { id = i.id, label = i.label }]
     hub      = [for b in values(b2_bucket.hub) : { id = b.bucket_id, name = b.bucket_name }]
   }
 }
