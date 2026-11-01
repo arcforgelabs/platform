@@ -3,7 +3,20 @@
 Related: #447, #450. This is source preparation only.
 No password is saved or changed. No recovery path is selected or tested.
 
-## Evidence boundary
+```mermaid
+flowchart TD
+  A[Source review] --> B[Separate installation approval]
+  B --> C[Review full-role changes]
+  C --> D[Install and verify]
+  D --> E[Approve and run bounded audit]
+  E --> F[Separate attended recovery test]
+```
+
+**Current stage: source review. No installation, reset or restart.**
+
+<details>
+<summary>Existing evidence and its limits</summary>
+
 
 The [1 November checkpoint](https://github.com/arcforgelabs/platform/issues/447#issuecomment-6557294044)
 proved normal operator SSH. The operator password is locked.
@@ -14,9 +27,12 @@ Provider firewall screenshots do not establish host nftables rules or network ex
 
 The stack omits `root_pass`.
 Do not infer live root status from that omission.
-The claim about a generated, recoverable password in state is unconfirmed.
-Verify the pinned provider and API contract separately. Do not dump state.
+The [pinned provider source](https://github.com/arcforgelabs/platform/issues/450#issuecomment-6557393420) does not support the recoverable-password assumption.
+It hashes explicitly configured input for the password state field.
+The API behaviour when no password is supplied remains unchecked. Do not dump state.
 A sealed-kit rebuild is design intent, not proof of custody, completeness or recovery.
+
+</details>
 
 ## 1. Review source, then approve installation
 
@@ -94,6 +110,16 @@ Before choosing either path, require:
 - A private inventory of encrypted state, decryption capability and required provider permissions.
 - Verified source revisions, host trust and recovery material.
 - Actual kit custody and safe private handling. Do not assume the kit exists.
+
+```mermaid
+flowchart TD
+  A[Choose an attended test] --> B[Provider reset or rescue]
+  A --> C[Isolated kit rebuild]
+  B --> D[Restore normal access]
+  C --> E[Keep production unchanged]
+  D --> F[Record proof and remaining limits]
+  E --> F
+```
 
 ### Option A: attended provider reset or rescue
 

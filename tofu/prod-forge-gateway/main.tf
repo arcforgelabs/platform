@@ -38,8 +38,9 @@ resource "linode_instance" "gateway" {
   # root gets the old gateway's deploy key, the same one cloud-init lets in:
   # no new door. Nobody reaches it from the internet: the firewall drops all
   # inbound; host nftables limits SSH to the tailnet. root_pass is omitted:
-  # provider generation/state behaviour and live root password status remain
-  # unconfirmed (#447, #450). Console reachability is not recovery proof;
+  # do not assume a recoverable password exists in state. The pinned
+  # provider hashes configured input; omitted-password API behaviour and
+  # live root status remain unconfirmed (#450). Console access is not proof;
   # see docs/gateway-audit-recovery.md before choosing a reset or rebuild.
   authorized_keys = var.gateway_ssh_public_key == "" ? null : [trimspace(var.gateway_ssh_public_key)]
 
