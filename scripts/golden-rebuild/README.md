@@ -15,15 +15,16 @@ nothing more per rebuild.
 | `rebuild.sh` | prod-forge-gateway | Wipe, playbook, wait for the 302 to Access, write a JSON result |
 | `wipe-openclaw.sh` | the test host, as root (piped by `rebuild.sh`) | Remove the OpenClaw user and data, Node, the sandbox image, the cloudflared unit and token, the swap file |
 
-Both scripts refuse every host whose name does not start with
-`prod-goldtest`. prod-golden is never touched.
+The test host is client ID `c0test` (host `prod-gw-c0test-01`). The ID is
+reserved: `scripts/customers/client-id new` never hands it out (platform#514).
+Both scripts refuse every other host. prod-golden is never touched.
 
 ## Before the first run
 
-1. `customers/goldtest.yaml` merged, and the customers stack applied from
-   the gateway under a Deploy record: it makes `prod-goldtest`, its tunnel,
+1. `customers/c0test.yaml` merged, and the customers stack applied from
+   the gateway under a Deploy record: it makes `prod-gw-c0test-01`, its tunnel,
    Access app and R2 bucket.
-2. `/etc/arcforge/secrets/customers/goldtest.json` on the gateway (see the
+2. `/etc/arcforge/secrets/customers/c0test.json` on the gateway (see the
    role's README).
 
 ## Run
@@ -48,7 +49,7 @@ The exit code is 0 only when the playbook passed and the address answered
 Crabbox's Linode provider is direct-only: the coordinator does not broker
 it, so the machine that runs `crabbox` must hold the Linode token. Our rule
 keeps provider tokens on prod-forge-gateway. Crabbox's static SSH provider
-can point at `prod-goldtest` for ad hoc runs and its telemetry, but it does
+can point at `prod-gw-c0test-01` for ad hoc runs and its telemetry, but it does
 not make or delete the Linode.
 
 ## Compare with a legacy Gateway
@@ -61,6 +62,6 @@ each passing rebuild, so the fresh control box and a legacy host (for
 example prod-arc-haven, with its owner's yes) give the same numbers.
 
 ```bash
-scripts/golden-rebuild/measure.sh prod-goldtest
+scripts/golden-rebuild/measure.sh prod-gw-c0test-01
 scripts/golden-rebuild/measure.sh <legacy host> --user <admin> --port 22
 ```

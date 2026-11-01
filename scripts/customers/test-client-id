@@ -22,7 +22,16 @@ class ClientId(unittest.TestCase):
         for _ in range(200):
             cid = tool.new(self.dir)
             self.assertRegex(cid, r"^c[0-9abcdefghjkmnpqrstvwxyz]{5}$")
-            self.assertNotEqual(cid, "c7k2mq")
+            self.assertNotIn(cid, {"c7k2mq", "c0test"})
+
+    def test_new_never_hands_out_the_reserved_test_id(self):
+        draws = iter("0test" + "7k2mr")
+        real = tool.secrets.choice
+        tool.secrets.choice = lambda _: next(draws)
+        try:
+            self.assertEqual(tool.new(self.dir), "c7k2mr")
+        finally:
+            tool.secrets.choice = real
 
     def test_whois_by_id_and_by_name(self):
         self.assertEqual(tool.whois(self.dir, "c7k2mq"), [("c7k2mq", "Acme Pty Ltd")])

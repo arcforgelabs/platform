@@ -4,7 +4,10 @@
 # to answer 302 to Cloudflare Access. Run it on prod-forge-gateway from a copy
 # of a merged commit, as the user that runs the openclaw-gateway playbook:
 #
-#   scripts/golden-rebuild/rebuild.sh [--customer goldtest] [--no-wipe] [--out DIR]
+#   scripts/golden-rebuild/rebuild.sh [--no-wipe] [--out DIR]
+#
+# The test host is client ID c0test, which scripts/customers/client-id never
+# hands out (platform#514): host prod-gw-c0test-01, file customers/c0test.yaml.
 #
 # No Linode is made or deleted, so a rebuild adds no Linode hour. It writes
 # DIR/<UTC time>.json (phase times, the ten slowest tasks, peak memory, peak
@@ -12,19 +15,17 @@
 # read or printed here; the playbook reads the customer's secrets file.
 set -euo pipefail
 
-customer=goldtest
+customer=c0test
 wipe=1
 out="${HOME}/golden-rebuild-results"
 while [ $# -gt 0 ]; do
   case "$1" in
-    --customer) customer="$2"; shift 2 ;;
     --no-wipe) wipe=0; shift ;;
     --out) out="$2"; shift 2 ;;
-    *) sed -n '2,13p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,16p' "$0" >&2; exit 2 ;;
   esac
 done
-host="prod-${customer}"
-case "$host" in prod-goldtest*) ;; *) echo "refusing: $host is not a golden test host" >&2; exit 1 ;; esac
+host="prod-gw-${customer}-01"
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
