@@ -127,6 +127,29 @@
       - limits.memory=2GiB
     when: crabbox_project not in (crabbox_projects.stdout | from_json | map(attribute='name') | list)
     changed_when: true
+  # Incus 6.0.0 (Ubuntu 24.04) checks a misspelt "restrict" key, so it treats an
+  # unrestricted project as restricted and refuses the volatile.uuid that stock
+  # Crabbox sets on create. This key only lifts that false check; the project
+  # stays unrestricted, which the assert below requires. Later Incus ignores it.
+  - name: Read the restriction flag of the test project
+    ansible.builtin.command:
+      argv: [incus, project, get, '{{ crabbox_project }}', restricted]
+    register: crabbox_restricted
+    changed_when: false
+  - name: Require an unrestricted test project before any low-level change
+    ansible.builtin.assert:
+      that: crabbox_restricted.stdout | trim in ['', 'false']
+      fail_msg: The existing Incus project is restricted. Inspect it before any change.
+  - name: Read the low-level VM key of the test project
+    ansible.builtin.command:
+      argv: [incus, project, get, '{{ crabbox_project }}', restricted.virtual-machines.lowlevel]
+    register: crabbox_lowlevel
+    changed_when: false
+  - name: Allow Crabbox to set the VM UUID in the unrestricted test project
+    ansible.builtin.command:
+      argv: [incus, project, set, '{{ crabbox_project }}', restricted.virtual-machines.lowlevel=allow]
+    when: crabbox_lowlevel.stdout | trim != 'allow'
+    changed_when: true
   - name: Read the dedicated project configuration
     ansible.builtin.command:
       argv:
@@ -145,6 +168,8 @@
       - (crabbox_project_state.stdout | from_yaml).config.get('features.profiles') == 'true'
       - (crabbox_project_state.stdout | from_yaml).config.get('features.images') == 'true'
       - (crabbox_project_state.stdout | from_yaml).config.get('features.networks') == 'false'
+      - (crabbox_project_state.stdout | from_yaml).config.get('restricted', 'false') == 'false'
+      - (crabbox_project_state.stdout | from_yaml).config.get('restricted.virtual-machines.lowlevel') == 'allow'
       fail_msg: The existing Incus project differs from the approved limits. Inspect it before any change.
   - name: Read the dedicated default profile
     ansible.builtin.command: incus profile show default --project {{ crabbox_project }}
