@@ -84,3 +84,25 @@ Names only. Each file is `root:root 0600` on prod-forge-gateway in
 Callers get the shared token and the Access service token from the stack's
 outputs. `output -raw` on the gateway writes them into a root-only env file
 for X Forge. They never go into chat or git.
+
+## X Forge serve agent
+
+The workstation job `crabbox-serve` (`ansible/roles/workstation/tasks/crabbox-serve-linux.yml`)
+installs the pinned upstream release in `/opt/crabbox/<version>/` and Docker
+from Ubuntu, and runs `crabbox serve` as the system user `crabbox-serve`
+(group `docker`, so root-equivalent on X Forge). It offers 8 CPUs, 16 GiB
+memory and 4 leases on the tailnet address only (`--no-lan-candidates`). The
+service starts only once `/etc/arc-forge/crabbox-serve.env` exists
+(root, 0600), placed from the gateway after the apply:
+
+```text
+CRABBOX_COORDINATOR=https://crabbox.arcforge.au
+CRABBOX_COORDINATOR_TOKEN=<output shared_token>
+CRABBOX_ACCESS_CLIENT_ID=<output access_client_id>
+CRABBOX_ACCESS_CLIENT_SECRET=<output access_client_secret>
+```
+
+A remote caller reaches a lease over SSH on X Forge's tailnet address, port
+2222. Today only operators can reach `tag:workstation`. An OpenClaw gateway
+needs a tailnet grant for that port, which comes with that gateway's caller
+setup.
