@@ -1,5 +1,24 @@
 # Access and deploy plan
 
+## Current continuation — 1 November 2026
+
+**This dated plan is not proof of native Linux login or artifact feedback.**
+
+Cloudflare Access + Keycloak → fresh Linux app login → authorised remote Haven → local artifact → annotation in chat.
+
+Use the [current Claude Code handover](https://github.com/arcforgelabs/artifacts/blob/cursor/platform-upgrade-2026-10-30/artifacts/platform-upgrade-2026-10-30/next-steps.md).
+It owns the seven acceptance checks and current source findings.
+Keep the separate MFA workaround paused under [#498](https://github.com/arcforgelabs/platform/issues/498).
+Keep Haven data and conversations. Do not apply an older “start from zero” instruction to this path.
+Workstation provisioning, server desktop setup and SSH routing do not prove native-app authentication or annotation.
+Existing review, merge, Deploy, recovery and live approval gates remain.
+This documentation update authorises no implementation, installation or cutover.
+
+The old gateway swap is complete. Do not repeat it from this older plan.
+Current #503 prepares the bounded root audit; installation and recovery remain unproved.
+The staff Keycloak host decision moved to Google Cloud. Merged work-host records are not a Haven cutover.
+
+
 State on 25 October 2026, 23:35 UTC. Visual page: [access-and-deploy-plan.html](access-and-deploy-plan.html) (open it in a browser).
 Tracking issue: see the issue that links this file.
 
