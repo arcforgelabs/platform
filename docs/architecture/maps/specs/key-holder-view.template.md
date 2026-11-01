@@ -123,11 +123,11 @@ Each pop-up gives the definition first, then the facts. The same text is in `row
 | On each server | `linode` + `openclaw` | A holder, not a vendor. It means the customer or platform server itself. |
 | Operator workstations | (none) | A holder, not a vendor. |
 | Agents and Cursor | `cursor` | Also covers the shared agent machine and its bot secret cards, which are not on the map. |
-| Keycloak (in S7 pop-up only) | `keycloak` | Status planned on the map. Described as chosen, not built. |
+| Keycloak (in S7 pop-up only) | `keycloak` | Status planned on the map. Customer code is on main (pull request 171) and the box is not deployed. Staff code targets Google Cloud (pull request 391). |
 | Auth0 (in S7 pop-up only) | `auth0` | Status retired on the map (ruled out 24 October 2026). Holds nothing. |
-| Wazuh (in S15 pop-up only) | `wazuh` | Status planned. Not deployed. |
+| Wazuh (in S15 pop-up only) | `wazuh` | Built 27 October 2026 (Deploy record 297), on the main Vultr account. |
 | Stripe (in S16 pop-up only) | `stripe` | Marked to be confirmed (see section 6). |
-| WireGuard, PostgreSQL, Litestream, Caddy | `wireguard`, `postgresql`, `litestream`, `caddy` | Named only inside S16 and S6 text, with no column of their own. |
+| PostgreSQL, Litestream, Caddy | `postgresql`, `litestream`, `caddy` | Named only inside S16 and S6 text, with no column of their own. The customer WireGuard lane left with the old gateway (Deploy record 292). |
 
 ---
 

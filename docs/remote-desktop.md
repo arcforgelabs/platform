@@ -44,7 +44,7 @@ Set on each controlled device (the device you connect into) by the `workstation`
 
 ## Red shield on the session tab
 
-A session shows a red shield with an X. This is expected. RustDesk shows a green shield only when an ID server has signed the other device's key. We have no ID server, so RustDesk does not check the key or add its own encryption, and it marks the session as not secure. The tailnet protects the session instead: WireGuard encrypts all traffic, and only a device that has the tailnet grant reaches `tcp:21118`. A pinned key does not make the shield green without an ID server. To get a green shield we would need an ID server (`hbbs`) on the tailnet, which is a new box. Samuel saw the red shield on 27 Oct 2026 (platform#173).
+A session shows a red shield with an X. This is expected. RustDesk shows a green shield only when an ID server has signed the other device's key. We have no ID server, so RustDesk does not check the key or add its own encryption, and it marks the session as not secure. The tailnet protects the session instead: the tailnet encrypts the traffic, and only a device that has the tailnet grant reaches `tcp:21118`. A pinned key does not make the shield green without an ID server. To get a green shield we would need an ID server (`hbbs`) on the tailnet, which is a new box. Samuel saw the red shield on 27 Oct 2026 (platform#173).
 
 ## Not tested yet
 

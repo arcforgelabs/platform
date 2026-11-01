@@ -31,7 +31,7 @@ Risk tiers: **Critical** reaches the whole account or every customer. **High** c
 | 13 | **S8 — Customer app secrets** | Configuration files on each customer server today. Interim: encrypted per server and read through OpenClaw secret references. Planned: OpenBao per customer. | The OpenClaw gateway on that customer's server. | Spend on the provider account, impersonating the customer's bot on its chat channels, data taken out through integrations. Cross-customer only if one provider key is shared. | Provider event, customer request, compromise. Default 6 months.<br>*Pattern:* Overlap where the provider allows two keys, which most model providers do. Zero downtime. | Medium |
 | 14 | **S5 — Cloudflare Tunnel tokens** | On the customer server, and in OpenTofu state if the tunnel is created by code. Interim: encrypted to that server's key. Planned: OpenBao per customer. | The tunnel connector on the customer server. | Anyone holding it can run a connector for that tunnel, so serve or intercept that one customer's web traffic. | Every 12 months and every server move; on compromise, also force-disconnect live connectors.<br>*Pattern:* In-place roll: rotate at Cloudflare, deliver, restart the connector. Brief restart. | Medium |
 | 15 | **S7 — Customer gateway credentials** | A root-only file on the customer server today. Interim (decided): encrypted to that server's key in that customer's state path. Planned: OpenBao per customer. | The customer's staff reaching their gateway, behind Cloudflare Access sign-in with multi-factor authentication. | Control of that customer's agent gateway (tools, channels, data), limited by the Access sign-in in front of it. Must never unlock another customer. | Every 6 months and every server move; customer staff change; compromise.<br>*Pattern:* Single-secret cutover: set new, reload, staff log in again. Brief re-login. | Medium |
-| 16 | **S16 — Other server secrets** | On each server, not yet registered. Interim: encrypted per server and registered. Planned: OpenBao, including issued certificates. | Services on that server. | Per item and per server: a database password opens that service's data; an origin certificate can impersonate that server to Cloudflare; WireGuard private keys open that server's tunnel lane. | Every server move, plus per item: certificates per their validity, database passwords every 6 months.<br>*Pattern:* Single-secret cutover, or overlap with two alternating database roles. | Low |
+| 16 | **S16 — Other server secrets** | On each server, not yet registered. Interim: encrypted per server and registered. Planned: OpenBao, including issued certificates. | Services on that server. | Per item and per server: a database password opens that service's data; an origin certificate can impersonate that server to Cloudflare. The customer WireGuard lane left with the old gateway (Deploy record 292). Tailscale is the mesh. | Every server move, plus per item: certificates per their validity, database passwords every 6 months.<br>*Pattern:* Single-secret cutover, or overlap with two alternating database roles. | Low |
 | 17 | **S2 — Secure Shell (SSH) host keys** | On each server. Planned: host certificates from OpenBao so clients never have to trust on first use. | The server's login service and administrators' known-hosts lists. | Impersonating the server to an administrator, only if the attacker also controls the network path. Low on the Tailscale network. | Rebuild only; compromise.<br>*Pattern:* Re-issue identity: the new server generates fresh keys. | Low |
 
 ---
@@ -896,7 +896,7 @@ A standalone copy of this block is saved beside this file as `key-holder-view.js
     "x": [
      "Checked on the customer's own server, so that is where it is changed.",
      "Cloudflare Access with multi-factor authentication guards it, so a leaked gateway password alone is not enough.",
-     "Keycloak, an open-source sign-in system, was chosen for these logins on 26 October 2026; it is not built yet.",
+     "Keycloak was chosen on 26 October 2026 (platform issue 175). Customer code is on main (pull request 171) and the box is not deployed. Staff code targets Google Cloud (pull request 391). Deploy record 385 is still open.",
      "Auth0 was ruled out for being closed source and holds nothing.",
      "Whether OpenClaw can accept two valid values during a change is still being tested."
     ]
@@ -911,7 +911,7 @@ A standalone copy of this block is saved beside this file as `key-holder-view.js
    "layer": "",
    "store": "On each server, not yet registered. Interim: encrypted per server and registered. Planned: OpenBao, including issued certificates.",
    "usedBy": "Services on that server.",
-   "blastRadius": "Per item and per server: a database password opens that service's data; an origin certificate can impersonate that server to Cloudflare; WireGuard private keys open that server's tunnel lane.",
+   "blastRadius": "Per item and per server: a database password opens that service's data; an origin certificate can impersonate that server to Cloudflare. The customer WireGuard lane left with the old gateway (Deploy record 292). Tailscale is the mesh.",
    "rotationTrigger": "Every server move, plus per item: certificates per their validity, database passwords every 6 months.",
    "rotationPattern": "Single-secret cutover, or overlap with two alternating database roles.",
    "cells": [
@@ -934,9 +934,10 @@ A standalone copy of this block is saved beside this file as `key-holder-view.js
    "popup": {
     "t": "S16 — Other server secrets",
     "l": "Secret class · Low risk (rank 16 of 17)",
-    "d": "Other server secrets are the local passwords, WireGuard keys, certificates and database passwords that belong to one server's own services. Each reaches only that server.",
+    "d": "Other server secrets are the local passwords, certificates and database passwords that belong to one server's own services. Each reaches only that server.",
     "x": [
-     "Includes local and administrator passwords, WireGuard private keys, origin certificates and database passwords.",
+     "Includes local and administrator passwords, origin certificates and database passwords.",
+     "The customer WireGuard lane left with the old gateway (Deploy record 292). Tailscale is the mesh.",
      "Cloudflare issues the origin certificates, so it is where they are revoked.",
      "All are re-issued, not copied, when a server moves.",
      "A payment webhook signing secret from Stripe may sit here too; to be confirmed."
@@ -1123,12 +1124,13 @@ Each pop-up gives the definition first, then the facts. The same text is in `row
 **S7 — Customer gateway credentials** — Customer gateway credentials are the token or password that opens one customer's OpenClaw gateway. Cloudflare Access sign-in stands in front of it as a second lock.
 - Checked on the customer's own server, so that is where it is changed.
 - Cloudflare Access with multi-factor authentication guards it, so a leaked gateway password alone is not enough.
-- Keycloak, an open-source sign-in system, was chosen for these logins on 26 October 2026; it is not built yet.
+- Keycloak was chosen on 26 October 2026 (platform issue 175). Customer code is on main (pull request 171) and the box is not deployed. Staff code targets Google Cloud (pull request 391). Deploy record 385 is still open.
 - Auth0 was ruled out for being closed source and holds nothing.
 - Whether OpenClaw can accept two valid values during a change is still being tested.
 
-**S16 — Other server secrets** — Other server secrets are the local passwords, WireGuard keys, certificates and database passwords that belong to one server's own services. Each reaches only that server.
-- Includes local and administrator passwords, WireGuard private keys, origin certificates and database passwords.
+**S16 — Other server secrets** — Other server secrets are the local passwords, certificates and database passwords that belong to one server's own services. Each reaches only that server.
+- Includes local and administrator passwords, origin certificates and database passwords.
+- The customer WireGuard lane left with the old gateway (Deploy record 292). Tailscale is the mesh.
 - Cloudflare issues the origin certificates, so it is where they are revoked.
 - All are re-issued, not copied, when a server moves.
 - A payment webhook signing secret from Stripe may sit here too; to be confirmed.
@@ -1161,11 +1163,11 @@ Each pop-up gives the definition first, then the facts. The same text is in `row
 | On each server | `linode` + `openclaw` | A holder, not a vendor. It means the customer or platform server itself. |
 | Operator workstations | (none) | A holder, not a vendor. |
 | Agents and Cursor | `cursor` | Also covers the shared agent machine and its bot secret cards, which are not on the map. |
-| Keycloak (in S7 pop-up only) | `keycloak` | Status planned on the map. Described as chosen, not built. |
+| Keycloak (in S7 pop-up only) | `keycloak` | Status planned on the map. Customer code is on main (pull request 171) and the box is not deployed. Staff code targets Google Cloud (pull request 391). |
 | Auth0 (in S7 pop-up only) | `auth0` | Status retired on the map (ruled out 24 October 2026). Holds nothing. |
-| Wazuh (in S15 pop-up only) | `wazuh` | Status planned. Not deployed. |
+| Wazuh (in S15 pop-up only) | `wazuh` | Built 27 October 2026 (Deploy record 297), on the main Vultr account. |
 | Stripe (in S16 pop-up only) | `stripe` | Marked to be confirmed (see section 6). |
-| WireGuard, PostgreSQL, Litestream, Caddy | `wireguard`, `postgresql`, `litestream`, `caddy` | Named only inside S16 and S6 text, with no column of their own. |
+| PostgreSQL, Litestream, Caddy | `postgresql`, `litestream`, `caddy` | Named only inside S16 and S6 text, with no column of their own. The customer WireGuard lane left with the old gateway (Deploy record 292). |
 
 ---
 

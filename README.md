@@ -4,6 +4,9 @@ All Arc Forge infrastructure as code, and the tracker for building it. Merge is 
 
 ## Status
 
+Current continuation: [Linux desktop, remote Haven and artifact feedback](docs/plans/hand-built-migration.md#current-desktop-handover--1-november-2026).
+Source progress does not prove native login or annotation.
+
 Bootstrap. The first real stacks are live: `tofu/tailscale` and `tofu/xforge-b2` apply on merge (GitOps 3, platform#18, gate passed 25 October 2026). The gateway runner plans every pull request. It applies on merge only the stacks in `APPLY_STACKS` (`.github/workflows/plan.yml`), and writes their deploy records. Every other live change gets a deploy record issue by hand ([docs/tracking.md](docs/tracking.md)).
 
 ## What lives here
