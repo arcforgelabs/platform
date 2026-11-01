@@ -4,7 +4,13 @@ Issue: [platform#504](https://github.com/arcforgelabs/platform/issues/504).
 
 Samuel approved disposable local machines on 1 November 2026.
 This change owns only the local stock Incus setup.
-The stock Incus provider is direct-only and needs no coordinator; coordinator work is on hold.
+The stock Incus provider is direct-only and needs no coordinator.
+It serves callers on Workforge only (local socket).
+
+Remote gateways use the stock coordinator instead (Samuel, 1 November 2026):
+`tofu/crabbox-coordinator` runs it on Cloudflare, and Workforge offers capacity with `crabbox serve`.
+The coordination layer never runs on Workforge.
+Whether this Incus lane stays, for jobs that need a full VM, is a separate decision.
 
 ## Scope
 
