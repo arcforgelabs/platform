@@ -55,6 +55,9 @@
     'encryption': {'passphrase': main_ref | combine({'id': '/storage/offsite/passphrase'})},
   }}},
 } -%}
+{%- if openclaw_gateway_desktop_enabled | bool -%}
+{%- set _ = golden.update({'desktop': {'host': {'enabled': true, 'managed': true}}}) -%}
+{%- endif -%}
 {#- Memory search needs the customer's OpenAI key, which a person adds. -#}
 {%- if openclaw_gateway_has_openai_key | bool -%}
 {%- set _ = golden.update({'memory': {'search': {

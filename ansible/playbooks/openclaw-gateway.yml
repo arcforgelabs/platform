@@ -11,6 +11,7 @@
   hosts: localhost
   connection: local
   gather_facts: false
+  tags: [always]
   tasks:
     - name: Load every customer file
       ansible.builtin.set_fact:

@@ -1,0 +1,200 @@
+---
+# This file is also the safe --tags desktop entry: no base/golden/service tasks.
+- name: Check supported managed desktop platform
+  ansible.builtin.assert:
+    that:
+      - ansible_distribution == 'Ubuntu'
+      - ansible_architecture == 'x86_64'
+      - openclaw_gateway_desktop_position in ['bottom', 'top', 'left', 'right']
+    fail_msg: Official Google Chrome Stable for Linux requires AMD64; this desktop baseline does not support other architectures.
+    quiet: true
+
+- name: Read existing desktop mode without changing Gateway configuration
+  ansible.builtin.slurp:
+    src: "{{ openclaw_gateway_home }}/.openclaw/openclaw.json"
+  register: openclaw_gateway_desktop_config
+  no_log: true
+
+- name: Refuse implicit conversion of an existing attach desktop
+  ansible.builtin.assert:
+    that:
+      - "'port' not in (openclaw_gateway_desktop_config.content | b64decode | from_json).get('desktop', {}).get('host', {})"
+      - "'passwordFile' not in (openclaw_gateway_desktop_config.content | b64decode | from_json).get('desktop', {}).get('host', {})"
+      - >-
+        not ((openclaw_gateway_desktop_config.content | b64decode | from_json).get('desktop', {}).get('host', {}).get('enabled', false)
+             and not (openclaw_gateway_desktop_config.content | b64decode | from_json).get('desktop', {}).get('host', {}).get('managed', false))
+    fail_msg: Existing attach-mode desktop settings need a separately approved migration; use desktop_enabled=false to leave that setup unmanaged.
+    quiet: true
+
+- name: Read installed OpenClaw version
+  ansible.builtin.command:
+    argv: [bash, -lc, openclaw --version]
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment:
+    HOME: "{{ openclaw_gateway_home }}"
+  register: openclaw_gateway_desktop_version
+  changed_when: false
+  check_mode: false
+
+- name: Require the stock managed desktop and private audio contract
+  ansible.builtin.assert:
+    that: "(openclaw_gateway_desktop_version.stdout | regex_search('[0-9]+[.][0-9]+[.][0-9]+')) is version('2026.10.9', '>=')"
+    fail_msg: Upgrade stock OpenClaw through its approved update lane to at least 2026.10.9 before enabling this baseline.
+    quiet: true
+
+- name: Check layout maintenance safety before package changes
+  ansible.builtin.script:
+    cmd: >-
+      {{ role_path }}/files/desktop-layout.py --check --position {{ openclaw_gateway_desktop_position }}
+      {{ '--reset' if openclaw_gateway_desktop_reset_layout | bool else '' }}
+    executable: /usr/bin/python3
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment:
+    HOME: "{{ openclaw_gateway_home }}"
+  register: openclaw_gateway_desktop_plan
+  changed_when: (openclaw_gateway_desktop_plan.stdout | from_json).changed
+  check_mode: false
+
+- name: Make the layout tool directory
+  ansible.builtin.file:
+    path: /usr/local/libexec
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the reviewed user layout tool
+  ansible.builtin.copy:
+    src: desktop-layout.py
+    dest: /usr/local/libexec/openclaw-desktop-layout
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Look for a legacy competing Chrome source
+  ansible.builtin.stat:
+    path: /etc/apt/sources.list.d/google-chrome.list
+  register: openclaw_gateway_desktop_legacy_source
+
+- name: Require review before migrating a legacy Chrome repository
+  ansible.builtin.assert:
+    that: not openclaw_gateway_desktop_legacy_source.stat.exists
+    fail_msg: Existing google-chrome.list needs a separately reviewed source migration; no duplicate repository will be created.
+    quiet: true
+
+- name: Add the scoped Google public signing key
+  ansible.builtin.copy:
+    src: desktop/google-chrome.gpg
+    dest: /usr/share/keyrings/arcforge-google-chrome.gpg
+    owner: root
+    group: root
+    mode: "0644"
+  register: openclaw_gateway_desktop_key
+
+# The package can maintain its own key file, but may not add a competing source.
+- name: Keep the Google package from owning repository configuration
+  ansible.builtin.lineinfile:
+    path: /etc/default/google-chrome
+    regexp: '^{{ item.key }}='
+    line: '{{ item.key }}="false"'
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+  loop:
+    - {key: repo_add_once}
+    - {key: repo_reenable_on_distupgrade}
+
+- name: Configure only the signed official Stable repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/google-chrome.sources
+    content: |
+      Types: deb
+      URIs: https://dl.google.com/linux/chrome-stable/deb/
+      Suites: stable
+      Components: main
+      Architectures: amd64
+      Signed-By: /usr/share/keyrings/arcforge-google-chrome.gpg
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+  register: openclaw_gateway_desktop_source
+
+- name: Verify signed package metadata
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: "{{ 0 if openclaw_gateway_desktop_source is changed or openclaw_gateway_desktop_key is changed else 3600 }}"
+  environment:
+    NEEDRESTART_MODE: l
+
+# Present does not silently upgrade installed packages. Chrome updates use the
+# separately approved OS patch transaction, not a new unattended origin rule.
+- name: Preview the minimal package transaction
+  ansible.builtin.command:
+    argv: "{{ ['apt-get', '--simulate', '--no-install-recommends', '--no-upgrade', 'install'] + openclaw_gateway_desktop_packages }}"
+  environment:
+    LC_ALL: C
+    NEEDRESTART_MODE: l
+  register: openclaw_gateway_desktop_apt_plan
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Refuse an unrelated upgrade or removal in desktop provisioning
+  ansible.builtin.assert:
+    that:
+      - "openclaw_gateway_desktop_apt_plan.stdout is not search('(?m)^Remv ')"
+      - "openclaw_gateway_desktop_apt_plan.stdout is search('0 upgraded, [0-9]+ newly installed, 0 to remove')"
+    fail_msg: Review the APT simulation and use the approved OS update lane for upgrades/removals; desktop provisioning will not perform them.
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Install packaged desktop browser and private audio prerequisites
+  ansible.builtin.apt:
+    name: "{{ openclaw_gateway_desktop_packages }}"
+    state: present
+    install_recommends: false
+    fail_on_autoremove: true
+    allow_unauthenticated: false
+  environment:
+    NEEDRESTART_MODE: l
+
+- name: Make the shared artwork directory
+  ansible.builtin.file:
+    path: /usr/local/share/backgrounds
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install approved mountain artwork without login downloads
+  ansible.builtin.copy:
+    src: desktop/mountains.jpg
+    dest: /usr/local/share/backgrounds/arcforge-mountains.jpg
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Seed defaults once or apply an explicitly requested layout change
+  ansible.builtin.command:
+    argv: >-
+      {{ ['/usr/bin/python3', '/usr/local/libexec/openclaw-desktop-layout', '--apply', '--position', openclaw_gateway_desktop_position]
+         + (['--reset'] if openclaw_gateway_desktop_reset_layout | bool else []) }}
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment:
+    HOME: "{{ openclaw_gateway_home }}"
+  register: openclaw_gateway_desktop_apply
+  changed_when: (openclaw_gateway_desktop_apply.stdout | from_json).changed
+
+- name: Keep the persistent desktop browser profile private
+  ansible.builtin.file:
+    path: "{{ openclaw_gateway_home }}/.local/share/openclaw-desktop-chrome"
+    state: directory
+    owner: "{{ openclaw_gateway_user }}"
+    group: "{{ openclaw_gateway_user }}"
+    mode: "0700"
