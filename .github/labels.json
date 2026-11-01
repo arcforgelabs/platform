@@ -152,6 +152,11 @@
       "description": "OpenTofu stack tofu/console"
     },
     {
+      "name": "stack: crabbox-coordinator",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/crabbox-coordinator"
+    },
+    {
       "name": "stack: customers",
       "color": "c2e0c6",
       "description": "OpenTofu stack tofu/customers"
