@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Offline test for fetch-admin-client.sh: a rebuilt staff Keycloak (a new
+# tailnet device) gets its old host keys and old bootstrap client dropped
+# once; the same device keeps them. Fakes id, tailscale, ssh and ssh-keygen.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
+mkdir -p "$t/bin"
+cat >"$t/bin/id" <<'X'
+#!/bin/sh
+echo 0
+X
+cat >"$t/bin/tailscale" <<'X'
+#!/bin/sh
+cat "$FAKE_STATUS"
+X
+cat >"$t/bin/ssh-keygen" <<'X'
+#!/bin/sh
+echo "$2" >>"$FAKE_LOG"
+X
+cat >"$t/bin/ssh" <<'X'
+#!/bin/sh
+printf 'KC_BOOTSTRAP_ADMIN_CLIENT_ID=platform-tofu\nKC_BOOTSTRAP_ADMIN_CLIENT_SECRET=%064d\n' 7
+X
+chmod +x "$t/bin/"*
+status() {
+  printf '{"Peer":{"k":{"DNSName":"prod-staff-keycloak.tail652898.ts.net.","ID":"%s","Tags":["%s"],"TailscaleIPs":["100.1.2.3"]}}}' "$1" "$2" >"$t/status.json"
+}
+run() {
+  PATH="$t/bin:$PATH" FAKE_STATUS="$t/status.json" FAKE_LOG="$t/log" \
+    STAFF_KEYCLOAK_ENV="$t/env" STAFF_KEYCLOAK_KNOWN_HOSTS="$t/kh" STAFF_KEYCLOAK_NODE_FILE="$t/state/node" \
+    bash "$here/fetch-admin-client.sh"
+}
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+# 1. Old box recorded, old client in the env file; a new device appears.
+mkdir -p "$t/state"; echo old-node >"$t/state/node"
+printf 'AWS_ACCESS_KEY_ID=x\nKEYCLOAK_CLIENT_ID=platform-tofu\nKEYCLOAK_CLIENT_SECRET=%064d\n' 1 >"$t/env"
+status new-node tag:staff-keycloak; : >"$t/log"
+run 2>/dev/null
+grep -qx prod-staff-keycloak.tail652898.ts.net "$t/log" || fail "old host key for the FQDN not dropped"
+grep -qx 100.1.2.3 "$t/log" || fail "old host key for the tailnet address not dropped"
+[ "$(cat "$t/state/node")" = new-node ] || fail "new device not recorded"
+grep -q "^KEYCLOAK_CLIENT_SECRET=0*7$" "$t/env" || fail "new bootstrap client not written"
+[ "$(grep -c '^KEYCLOAK_CLIENT_SECRET=' "$t/env")" = 1 ] || fail "old bootstrap client kept"
+grep -q '^AWS_ACCESS_KEY_ID=x$' "$t/env" || fail "other keys lost"
+echo "ok 1 a new device drops old host keys and the old client"
+
+# 2. The same device again: no key is dropped, nothing new is written.
+: >"$t/log"; run 2>/dev/null
+[ ! -s "$t/log" ] || fail "host keys dropped for the same device"
+echo "ok 2 the same device keeps its host keys"
+
+# 3. No device, or one without the tag: refused, nothing changed.
+status other-node tag:server; : >"$t/log"
+if run 2>/dev/null; then fail "untagged device accepted"; fi
+[ ! -s "$t/log" ] && [ "$(cat "$t/state/node")" = new-node ] || fail "refused run changed state"
+echo "ok 3 a device without tag:staff-keycloak is refused"
+echo "ALL PASS"
