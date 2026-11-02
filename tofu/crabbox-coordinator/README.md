@@ -70,7 +70,7 @@ request.
 4. Run the gateway-runner role (it adds the stack to `plan-stacks`).
 5. `platform-tofu apply tofu/crabbox-coordinator` from a copy of merged main: the Access app, then the Worker, then the address.
 6. Check: `/v1/health` through Access with the service token gives 200, and without it Access refuses.
-7. `platform-workstation apply workstation-01-x-forge <main commit> crabbox-serve`: places the serve key, starts serve, and checks `/v1/health` from X Forge with the placed key.
+7. `platform-workstation apply workstation-01-x-forge <main commit> crabbox-serve`: places the serve key, starts serve, checks `/v1/health` from X Forge with the placed key, and takes one stock test lease (`crabbox run --provider serve`) through the coordinator.
 
 ## Credentials
 
