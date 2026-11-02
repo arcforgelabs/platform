@@ -1,0 +1,106 @@
+{
+  "agents": {
+    "entries": {
+      "cato": {
+        "name": "Cato",
+        "description": "Coordination only. Independent Arc and RoboForge lanes own execution and review.",
+        "workspace": "/home/deploy/.openclaw/workspace-cato",
+        "runtime": {
+          "type": "embedded"
+        },
+        "models": {
+          "openai/gpt-6.1-sol": {
+            "agentRuntime": {
+              "id": "openclaw"
+            },
+            "codeMode": false
+          },
+          "xai/grok-4.7": {
+            "agentRuntime": {
+              "id": "openclaw"
+            },
+            "codeMode": false
+          }
+        },
+        "modelPolicy": {
+          "allow": [
+            "openai/gpt-6.1-sol",
+            "xai/grok-4.7"
+          ]
+        },
+        "skills": [],
+        "heartbeat": {
+          "every": "0m"
+        },
+        "tools": {
+          "profile": "full",
+          "allow": [
+            "sessions_send",
+            "ask_user"
+          ],
+          "deny": [
+            "group:runtime",
+            "group:fs",
+            "group:web",
+            "group:ui",
+            "group:nodes",
+            "group:media",
+            "group:automation",
+            "group:plugins",
+            "bundle-mcp",
+            "sessions_list",
+            "sessions_history",
+            "sessions_search",
+            "sessions_spawn",
+            "sessions_yield",
+            "subagents",
+            "session_status",
+            "tool_search",
+            "tool_describe",
+            "tool_call",
+            "memory_search",
+            "memory_get",
+            "skill_workshop",
+            "transcripts"
+          ],
+          "codeMode": false,
+          "agentToAgent": {
+            "send": [
+              "arc",
+              "roboforge"
+            ]
+          }
+        }
+      },
+      "arc": {
+        "tools": {
+          "agentToAgent": {
+            "send": [
+              "roboforge",
+              "cato"
+            ]
+          }
+        }
+      },
+      "roboforge": {
+        "tools": {
+          "agentToAgent": {
+            "send": [
+              "arc",
+              "cato"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "tools": {
+    "agentToAgent": {
+      "allow": [
+        "arc",
+        "roboforge",
+        "cato"
+      ]
+    }
+  }
+}
