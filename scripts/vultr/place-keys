@@ -2,6 +2,7 @@
 """Put each Vultr service user's API key into its env file on the gateway.
 
     sudo vultr-place-keys [--dry-run] [--only <identity>]
+    sudo vultr-place-keys [--dry-run] --only <identity> --to apply/<stack>.env
 
 Run on prod-forge-gateway, as root, from the platform checkout that applied
 tofu/vultr-identities. It reads that stack's outputs through
@@ -12,6 +13,11 @@ that name is replaced, or added after the file's R2 lines. The file must be a
 root-owned 0600 file in a root-owned folder closed to others; mint its R2
 keys first. The write is a new file renamed into place, so a reader sees the
 old file or the new one, never half.
+
+--to lends one identity's key to another stack's apply file for one run,
+in place of its own file (tofu/retire deletes prod-forge-work with the
+svc-work-gateway key, #511, before tofu/work-gateway has an env file). Take
+the line out after the run (place-key --remove).
 
 A key is never printed and never in argv. Output names identities, user ids,
 ACLs and files only.
@@ -78,7 +84,7 @@ def set_line(path: str, name: str, key: str) -> str:
     return action
 
 
-def plan_writes(outputs: dict, only: str | None) -> list[tuple[str, dict, str]]:
+def plan_writes(outputs: dict, only: str | None, to: str | None = None) -> list[tuple[str, dict, str]]:
     try:
         placement = outputs["placement"]["value"]
         keys = outputs["api_keys"]["value"]
@@ -91,6 +97,8 @@ def plan_writes(outputs: dict, only: str | None) -> list[tuple[str, dict, str]]:
         if only is not None and name != only:
             continue
         p = placement[name]
+        if to is not None:
+            p = p | {"env_file": to}
         if not NAME_RE.match(name) or not ENV_FILE_RE.match(p.get("env_file", "")) or p.get("env_name") not in ENV_NAMES:
             die(f"{name}: placement must name plan|apply/<stack>.env and VULTR_API_KEY or TF_VAR_vultr_api_key")
         if not KEY_RE.match(keys.get(name) or ""):
@@ -103,13 +111,19 @@ def main(argv: list[str], outputs: dict | None = None, secrets: str = SECRETS) -
     a = argparse.ArgumentParser(prog="place-keys", description="Vultr service user keys into gateway env files.")
     a.add_argument("--dry-run", action="store_true")
     a.add_argument("--only")
+    a.add_argument("--to")
     args = a.parse_args(argv)
+    if args.to is not None:
+        if args.only is None:
+            die("--to needs --only: one identity's key goes to one file")
+        if not ENV_FILE_RE.match(args.to) or not args.to.startswith("apply/"):
+            die("--to must be apply/<stack>.env: a write key never goes into a plan file")
     if outputs is None:
         if os.geteuid() != 0:
             die("run as root (sudo vultr-place-keys)")
         outputs = read_outputs()
     done = []
-    for name, p, key in plan_writes(outputs, args.only):
+    for name, p, key in plan_writes(outputs, args.only, args.to):
         path = os.path.join(secrets, p["env_file"])
         row = {"identity": name, "user_id": p.get("user_id"), "acl": p.get("acl"), "env_file": p["env_file"], "env_name": p["env_name"]}
         if args.dry_run:
