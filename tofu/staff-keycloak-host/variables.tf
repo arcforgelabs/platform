@@ -74,6 +74,23 @@ variable "keycloak_image" {
   default     = "quay.io/keycloak/keycloak@sha256:79c623a22abacf3fe6c00a5fb30f5b7843d717b234033b80995891c06116d244"
 }
 
+variable "keycloak_theme_release" {
+  type        = string
+  description = "arcforgelabs/console release whose theme JAR (sign-in emails, platform#575) the host installs at first boot. The same release as ansible/roles/keycloak."
+  default     = "v0.3.0"
+}
+
+variable "keycloak_theme_sha256" {
+  type        = string
+  description = "SHA-256 of that JAR, from the release's .sha256 file."
+  default     = "c6fccfe491a3127dc8dac357593d8d57f05d3339bc4ecdce472e0143cf806380"
+
+  validation {
+    condition     = can(regex("^[0-9a-f]{64}$", var.keycloak_theme_sha256))
+    error_message = "keycloak_theme_sha256 is 64 lowercase hex characters."
+  }
+}
+
 variable "gateway_ssh_public_key" {
   type        = string
   description = "prod-forge-gateway's deploy key for this host (public). sshd accepts it on the tailnet only, and only until gateway_ssh_window_hours after the plan."

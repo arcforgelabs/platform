@@ -38,9 +38,11 @@ resource "keycloak_realm" "arcforge" {
 
   organizations_enabled = true
 
-  # The Arc Forge sign-in pages (console release JAR, installed by
-  # ansible/roles/keycloak). The account console and mail keep Keycloak's own.
+  # The Arc Forge sign-in pages and sign-in emails (console release JAR,
+  # installed by ansible/roles/keycloak; email design platform#575). The
+  # account console keeps Keycloak's own.
   login_theme = "arcforge"
+  email_theme = "arcforge"
 
   registration_allowed     = false
   login_with_email_allowed = true
@@ -60,6 +62,10 @@ resource "keycloak_realm" "arcforge" {
   sso_session_idle_timeout = "1h"
   sso_session_max_lifespan = "10h"
   access_token_lifespan    = "5m"
+  # Links in emails an admin sends (invite, security key, set-up) last 15
+  # minutes, not Keycloak's 12-hour default; the same as the staff realm
+  # (Samuel, 2 Nov 2026, #575). Reset and confirm links keep the 5-minute default.
+  action_token_generated_by_admin_lifespan = "15m"
 
   security_defenses {
     brute_force_detection {
