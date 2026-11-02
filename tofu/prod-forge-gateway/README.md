@@ -52,12 +52,11 @@ Each live step has a Deploy record. Agents run them; Samuel approves.
 | 7 | **Samuel's go** | Destroy the old host and its disk. Revoke every old key. Remove the old gateway's deploy key (`gateway-next-deploy`) from root's `authorized_keys` on the new host: from then on the role runs there with `sudo platform-role-self <main commit>`. This cannot be undone |
 | 8 | Agent | Rename: `label = "prod-forge-gateway"` (Linode updates the label in place), `tailscale set --hostname=prod-forge-gateway`, inventory and register entries. Remove the temporary rules: the `tag:gateway` to `tag:gateway` tcp:2222 grant (#228) and the workstation's temporary gateway allow rules (#150) |
 
-Progress (27 Oct 2026, #215): steps 1 to 5 are done (Deploy records #223,
-#225, #236, #247). Step 6 runs now: the runner on prod-forge-gateway-next is
-registered, and the old gateway's runner is stopped and disabled.
-
-Until step 7, both hosts are `tag:gateway`. Only one runner is registered at a
-time.
+Done (27 Oct 2026, #215): all eight steps. Deploy records #223, #225, #236,
+#247 and #292. The old host (Linode 95292482) was deleted on 27 Oct 2026 under
+#292, and this host now has the plain name `prod-forge-gateway`
+(`tofu/estate/register.yaml`). The table above is the record of the swap, not
+open work.
 
 ## Operators
 
