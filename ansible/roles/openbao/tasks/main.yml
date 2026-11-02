@@ -56,6 +56,16 @@
     name: swap.target
     masked: true
 
+- name: Read the active swap again
+  ansible.builtin.command: swapon --show=NAME --noheadings
+  register: openbao_swap_after
+  changed_when: false
+
+- name: Stop if any swap is still active
+  ansible.builtin.assert:
+    that: openbao_swap_after.stdout | length == 0
+    fail_msg: "swap is still active: {{ openbao_swap_after.stdout_lines }}"
+
 - name: Turn on unattended security updates
   ansible.builtin.copy:
     dest: /etc/apt/apt.conf.d/20auto-upgrades
