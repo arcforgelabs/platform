@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Staff and Arc sign-in checks with synthetic ES256 tokens (platform#220).
+"""Staff sign-in checks with synthetic ES256 tokens (platform#220).
 
 Called by test-local.sh after staff-setup.sh has run against its throwaway
 OpenBao: python3 test-staff.py <work dir with staff.key>. BAO_ADDR,
@@ -76,7 +76,7 @@ check(info["explicit_max_ttl"] == 900 and info["policies"] == ["default"]
       "staff: 15-minute token with default and, through group staff-write, staff-write only")
 for what, token_jwt in [
     ("no staff group", jwt("person-2", "openbao-cli", ["other"])),
-    ("wrong client", jwt("person-1", "arc-openbao", ["staff-write"])),
+    ("wrong client", jwt("person-1", "other-client", ["staff-write"])),
     ("wrong issuer", jwt("person-1", "openbao-cli", ["staff-write"], iss="https://wrong.example")),
     ("wrong audience", jwt("person-1", "openbao-cli", ["staff-write"], aud="other")),
     ("expired", jwt("person-1", "openbao-cli", ["staff-write"], exp=int(time.time()) - 60)),
@@ -105,15 +105,5 @@ check(got.returncode == 0 and json.loads(got.stdout)["data"]["data"]["value"] ==
       "gateway: reads the parent key after approval")
 check(denied(bao(["read", "kv-admin/data/cloudflare/master"], approver)), "staff-approve: cannot read a parent key")
 
-check(bao(["kv", "put", "-mount=secret", "arc/flow-cloudflare", "value=synthetic"], GATEWAY).returncode == 0,
-      "gateway: write Arc's key under secret/arc/")
-arc = login("arc", jwt("service-account-arc", "arc-openbao"))
-check(arc is not None, "Arc signs in as client arc-openbao")
-got = bao(["kv", "get", "-format=json", "-mount=secret", "arc/flow-cloudflare"], arc)
-check(got.returncode == 0 and json.loads(got.stdout)["data"]["data"]["value"] == "synthetic", "Arc: reads its own key")
-check(denied(bao(["kv", "get", "-mount=secret", "flow/test"], arc)), "Arc: refused outside secret/arc/")
-check(denied(bao(["kv", "put", "-mount=secret", "arc/flow-cloudflare", "value=x"], arc)), "Arc: cannot write its keys")
-check(login("arc", jwt("person-1", "openbao-cli", ["staff-write"])) is None, "Arc role refuses a staff token")
-
-print(f"{passed} passed, {failed} failed (staff and Arc sign-in)")
+print(f"{passed} passed, {failed} failed (staff sign-in)")
 sys.exit(1 if failed else 0)

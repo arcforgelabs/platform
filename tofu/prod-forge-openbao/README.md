@@ -94,14 +94,30 @@ Before a change to the policies, run `scripts/openbao/test-local.sh` on any
 machine with `bao`: it starts a throwaway OpenBao on loopback and checks what
 the gateway may and may not do.
 
-## Staff and Arc sign-in (4.2, #220)
+## Staff and machine sign-in (4.2, #220)
 
-`scripts/openbao/configure-staff.sh` owns `auth/jwt-staff`: the pinned staff
-Keycloak public keys (`scripts/openbao/staff-jwt.json`), role `staff` (client
-`openbao-cli`; groups `staff-write`: put keys, never read them, and
-`staff-approve`: approve a parent-key read) and role `arc` (client
-`arc-openbao`, policy `arc-read`: read `secret/arc/*` only). Tokens live 15
-minutes. OpenBao never calls Keycloak.
+People sign in with the staff Keycloak; machines sign in with certificates
+(Samuel, 2 Nov 2026). No machine uses Keycloak.
+
+`scripts/openbao/configure-staff.sh` owns both:
+
+- `auth/jwt-staff`: the pinned staff Keycloak public keys
+  (`scripts/openbao/staff-jwt.json`) and role `staff` (client `openbao-cli`;
+  groups `staff-write`: put keys, never read them, and `staff-approve`:
+  approve a parent-key read). Tokens live 15 minutes. OpenBao never calls
+  Keycloak.
+- `pki-machines/`: a CA whose key never leaves OpenBao, and for each machine
+  in its `machines=` list a pki role that issues only that name and a cert
+  role that maps it to one policy. Today: `prod-arc-haven`, policy `arc-read`
+  (read `secret/arc/*`, renew its own certificate).
+
+A machine runs the stock OpenBao Agent (`ansible/roles/openbao-agent`,
+`sudo platform-openbao agent <commit>`). The gateway issues its first
+certificate (`scripts/openbao/issue-machine-cert.sh`). After that the Agent
+signs in, keeps the token in `/run/openbao-agent/token` for the app (OpenClaw's
+stock vault plugin reads it with `token_file`) and renews the 30-day
+certificate itself. A new machine, for example a customer Gateway, is one
+more `machines=` entry, one more staff-setup run and one Agent run.
 
 Vendor parent keys (#244) go in `kv-admin/`. The gateway reads one only after
 a person in `staff-approve` approves (`bao write sys/control-group/authorize
@@ -109,8 +125,8 @@ accessor=…`), and the approval lasts 5 minutes. Accepted risk (Samuel, 2 Nov
 2026): OpenBao 2.7.1 does not spend the wrapping token of an approved request,
 so the job that holds it can read again within those 5 minutes.
 
-Only a root token can change sign-in, and none is kept. To set up, or after a
-key rotation, run on a workstation with a YubiKey:
+Only a root token can change sign-in, and none is kept. To set up, after a
+key rotation, or for a new machine, run on a workstation with a YubiKey:
 
     scripts/openbao/staff-ceremony.sh <commit on main>
 

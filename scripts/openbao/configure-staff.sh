@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Staff and Arc sign-in to OpenBao (platform#220, design #193). The one owner
-# of auth/jwt-staff: its pinned public keys, its roles and the policies.
+# Staff and machine sign-in to OpenBao (platform#220, design #193). The one
+# owner of auth/jwt-staff (its pinned public keys and role), of the machine
+# CA pki-machines/ with its cert roles, and of the policies.
 #
 #   scripts/openbao/configure-staff.sh --check   pins only, offline
 #   BAO_TOKEN=<root> scripts/openbao/configure-staff.sh
@@ -10,7 +11,7 @@
 # again: a key rotation is a reviewed change to staff-jwt.json and one more run.
 #
 # OpenBao never calls Keycloak: no OIDC discovery, no JWKS URL. If Keycloak is
-# down, only new staff and Arc sign-ins stop.
+# down, only new staff sign-ins stop. Machines never use Keycloak.
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
@@ -74,9 +75,30 @@ for group in staff-write staff-approve; do
   bao write "identity/group-alias${alias_id:+/id/$alias_id}" \
     name="$group" mount_accessor="$accessor" canonical_id="$id" >/dev/null
 done
-# Arc's job: the confidential client arc-openbao (client credentials).
-jq -n --argjson ttl "$ttl" '$ttl + {
-  role_type: "jwt", bound_audiences: ["openbao"], user_claim: "sub",
-  bound_claims: {azp: "arc-openbao"}, token_policies: ["arc-read"]
-}' | bao write auth/jwt-staff/role/arc - >/dev/null
-say "auth/jwt-staff: roles $(bao list -format=json auth/jwt-staff/role | jq -r 'join(" ")'); policies $(bao policy list | tr '\n' ' ')"
+# Machine sign-in (platform#220, Samuel 2 Nov 2026: people sign in with
+# Keycloak, machines with certificates). pki-machines/ is a CA that never
+# leaves OpenBao. Each machine gets a pki role that issues only its own name,
+# and a cert role that maps that name to one policy. The gateway issues the
+# first certificate (platform-gateway.hcl); the stock OpenBao Agent on the
+# machine renews it with its own token (ansible/roles/openbao-agent).
+# <machine name>:<policy>. A new machine is one more entry and one more run.
+machines=(prod-arc-haven:arc-read)
+if ! bao secrets list -format=json | jq -e 'has("pki-machines/")' >/dev/null; then
+  bao secrets enable -path=pki-machines -max-lease-ttl=87600h pki >/dev/null
+fi
+if ! bao read -field=certificate pki-machines/cert/ca >/dev/null 2>&1; then
+  bao write -field=certificate pki-machines/root/generate/internal common_name="Arc Forge OpenBao machines" \
+    key_type=ec key_bits=256 ttl=87600h >/dev/null
+fi
+ca="$(bao read -field=certificate pki-machines/cert/ca)"
+for entry in "${machines[@]}"; do
+  name="${entry%%:*}" policy="${entry#*:}"
+  # 30-day client certificates for this name only; the Agent renews early.
+  bao write "pki-machines/roles/$name" allowed_domains="$name" allow_bare_domains=true \
+    allow_subdomains=false allow_localhost=false allow_ip_sans=false enforce_hostnames=false \
+    server_flag=false client_flag=true key_type=ec key_bits=256 ttl=720h max_ttl=720h >/dev/null
+  printf '%s' "$ca" | jq -Rs --arg name "$name" --arg policy "$policy" '{
+    display_name: $name, certificate: ., allowed_common_names: [$name], token_policies: [$policy],
+    token_ttl: "1h", token_max_ttl: "24h"}' | bao write "auth/cert/certs/$name" - >/dev/null
+done
+say "auth/jwt-staff roles: $(bao list -format=json auth/jwt-staff/role | jq -r 'join(" ")'); machines: ${machines[*]%%:*}; policies: $(bao policy list | tr '\n' ' ')"

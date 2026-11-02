@@ -31,6 +31,14 @@ path "kv-admin/data/*" {
   }
 }
 
+# Machine certificates (platform#220): the gateway issues a machine's first
+# certificate from pki-machines/ (ansible/roles/openbao-agent). Each pki role
+# issues one name only. The CA and the roles are root-only
+# (configure-staff.sh), so the gateway cannot add a name or a new way in.
+path "pki-machines/issue/*" {
+  capabilities = ["update"]
+}
+
 # The canary (platform#185, #193): scripts/openbao/init.sh puts one secret
 # under secret/break-glass/. No job reads it. Wazuh pages on any request to
 # that path, and this deny makes a gateway that tries fail as well.

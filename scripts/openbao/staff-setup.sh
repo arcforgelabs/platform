@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Set up staff and Arc sign-in on the live OpenBao (platform#220). Run on
+# Set up staff and machine sign-in on the live OpenBao (platform#220). Run on
 # prod-forge-gateway by `platform-openbao staff <commit>`, with the recovery
 # key on stdin. staff-ceremony.sh on a workstation with a YubiKey does that:
 #
@@ -92,4 +92,4 @@ bao token revoke -self >/dev/null
 if bao token lookup >/dev/null 2>&1; then die "root token still valid after revoke"; fi
 unset BAO_TOKEN
 stage=finished
-say "root token revoked; staff and Arc sign-in set up"
+say "root token revoked; staff and machine sign-in set up"

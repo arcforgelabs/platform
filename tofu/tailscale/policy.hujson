@@ -189,6 +189,21 @@
       "ip": ["tcp:22", "tcp:8200"],
     },
     {
+      // Arc on Haven (prod-arc-haven): the stock OpenBao Agent signs in with
+      // its machine certificate and reads Arc's keys (platform#220). API only.
+      "src": ["tag:openclaw-gateway"],
+      "dst": ["tag:openbao"],
+      "ip": ["tcp:8200"],
+    },
+    {
+      // prod-forge-gateway runs the openbao-agent playbook on Haven over
+      // OpenSSH 2222, as it does for customer hosts (platform#220). Ends when
+      // Haven moves to a customer file with tag:customer (#127).
+      "src": ["tag:gateway"],
+      "dst": ["tag:openclaw-gateway"],
+      "ip": ["tcp:2222"],
+    },
+    {
       // Wazuh agent events to wazuh-1. Customer hosts (tag:customer) join
       // only after Samuel's separate yes (platform#185 step 10). tag:server
       // left with prod-forge-postgres (Deploy #327, #215 step 3.4).
@@ -340,6 +355,15 @@
     {
       "src": "tag:customer",
       "deny": ["tag:openbao:8200", "tag:openbao:22"],
+    },
+    {
+      "src": "tag:openclaw-gateway",
+      "accept": ["tag:openbao:8200"],
+      "deny": ["tag:openbao:22", "tag:openbao:8201", "tag:gateway:22", "tag:gateway:2222"],
+    },
+    {
+      "src": "tag:gateway",
+      "accept": ["tag:openclaw-gateway:2222"],
     },
     {
       // workstation-01 opens the OpenBao page (8200), never SSH or cluster.

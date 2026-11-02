@@ -31,13 +31,16 @@ jobs:
       - name: OpenBao audit upload uses its own R2 credentials
         run: python3 -I ansible/roles/openbao/tests/test-r2-audit.py
 
-      - name: OpenBao policies and staff and Arc sign-in, on a throwaway loopback server
+      - name: OpenBao policies, staff sign-in and machine sign-in (Agent), on a throwaway loopback server
         run: |
           read -r url sha < <(awk '/^  bao:/{f=1;next} f&&/url:/{u=$2} f&&/sha256:/{print u, $2; exit}' versions.yaml)
           curl -fsSLo "$RUNNER_TEMP/bao.tgz" "$url"
           echo "$sha  $RUNNER_TEMP/bao.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/bao.tgz" -C "$RUNNER_TEMP" bao
-          PATH="$RUNNER_TEMP:$PATH" scripts/openbao/test-local.sh
+          # The Agent test renders the role's template with Jinja.
+          python3 -m venv "$RUNNER_TEMP/agent-venv"
+          "$RUNNER_TEMP/agent-venv/bin/pip" install -q jinja2==3.1.6 pyyaml==6.0.2
+          PATH="$RUNNER_TEMP:$RUNNER_TEMP/agent-venv/bin:$PATH" scripts/openbao/test-local.sh
 
       - name: platform-wazuh takes only its fixed steps
         run: python3 -I ansible/roles/gateway-runner/tests/test-platform-wazuh.py
