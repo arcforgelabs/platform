@@ -37,19 +37,6 @@ openclaw_gateway_r2_account_id: fdc03af65091401927c0557d895df743
 # docs.openclaw.ai/gateway/sandboxing/images-and-setup (read 2026-10-18).
 openclaw_gateway_sandbox_image: openclaw-sandbox:bookworm-slim
 
-# Gateway-side tools that sandboxed chats may call (platform#569). Groups as
-# in OpenClaw 2026.10.9 docs/gateway/sandbox-vs-tool-policy-vs-elevated.md.
-# skill_workshop works only in a signed-in person's turn; background learning
-# never runs in a sandbox.
-openclaw_gateway_sandbox_also_allow:
-  - group:web
-  - group:memory
-  - group:plugins
-  - group:automation
-  - automations
-  - group:messaging
-  - skill_workshop
-
 openclaw_gateway_dreaming_timezone: Australia/Adelaide
 
 # Backups to the customer's own R2 bucket (phase 5).

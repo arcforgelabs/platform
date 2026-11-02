@@ -44,7 +44,9 @@
   }}},
   'tools': {
     'elevated': {'enabled': false},
-    'sandbox': {'tools': {'alsoAllow': openclaw_gateway_sandbox_also_allow}},
+    'sandbox': {'tools': {'alsoAllow': [
+      'group:web', 'group:memory', 'group:plugins', 'group:automation', 'automations', 'group:messaging', 'skill_workshop',
+    ]}},
   },
   'session': {'dmScope': 'per-channel-peer'},
   'skills': {'workshop': {'autonomous': {'mode': 'off'}}},
@@ -65,7 +67,9 @@
     shell and file tools in its own container with no network, so no chat can
     read ~/.openclaw/secrets.json. 'rw' mounts the agent folder, because memory
     notes need a writable folder. The also-allow list gives sandboxed chats the
-    Gateway-side tools; an entry also lifts the same name off the stock deny list.
+    Gateway-side tools (groups as in OpenClaw 2026.10.9); an entry also lifts the
+    same name off the stock deny list. skill_workshop works only in a signed-in
+    person's turn; background learning never runs in a sandbox.
     A public bot gets its own agent with its own folder (follow-up). -#}
 {#- Skill Workshop: 2026.10.9 has no 'propose' mode; 'off' leaves skill
     changes to a person. Dreaming settings belong to the memory-core plugin. -#}
