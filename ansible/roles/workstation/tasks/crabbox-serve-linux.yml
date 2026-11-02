@@ -168,8 +168,20 @@
   when: crabbox_serve_keys is defined and not ansible_check_mode
   no_log: true
   ansible.builtin.command:
-    argv: [/opt/crabbox/{{ crabbox_cli_version }}/crabbox, run, --provider, serve, --no-sync,
-           --ttl, 5m, --stop-after, always, --, sh, -c, "echo lease-on-$(cat /etc/hostname 2>/dev/null || hostname)"]
+    argv:
+      - "/opt/crabbox/{{ crabbox_cli_version }}/crabbox"
+      - run
+      - --provider
+      - serve
+      - --no-sync
+      - --ttl
+      - 5m
+      - --stop-after
+      - always
+      - --
+      - sh
+      - -c
+      - "echo lease-on-$(cat /etc/hostname 2>/dev/null || hostname)"
   environment: "{{ crabbox_serve_keys }}"
   changed_when: false
   failed_when: false
