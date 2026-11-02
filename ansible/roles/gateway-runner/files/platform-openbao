@@ -7,6 +7,13 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day", platform#219):
 
     bootstrap   scripts/openbao/gateway-bootstrap.sh
     playbook    ansible-playbook playbooks/openbao.yml
+    drill-host-up / drill-host-down
+                make or delete the throwaway restore-drill host
+                prod-forge-openbao-drill: platform-tofu on
+                tofu/prod-forge-openbao in the workspace "drill" only. Each
+                checks the workspace is "drill" before apply or destroy, so
+                the production host's state is never touched. Interactive:
+                OpenTofu asks "yes" before it changes anything.
     drill-playbook
                 ansible-playbook -i inventory/drill.yml playbooks/openbao.yml:
                 the throwaway restore-drill host only
@@ -56,6 +63,29 @@ STEPS = {
     "drill": ("", ["scripts/openbao/restore-drill.sh"]),
 }
 
+TOFU = ["platform-tofu", "tofu", "tofu/prod-forge-openbao"]
+DRILL_LABEL = ["-var", "label=prod-forge-openbao-drill"]
+DRILL_HOST = {
+    "drill-host-up": (["workspace", "select", "-or-create", "drill"], ["apply", "-input=false", *DRILL_LABEL]),
+    "drill-host-down": (["workspace", "select", "drill"], ["destroy", "-input=false", *DRILL_LABEL]),
+}
+
+
+def drill_host(step: str, tree: str, env: dict) -> int:
+    """Make or delete the drill host from the commit's tree, in the drill
+    workspace only. Stops at the first failed command."""
+    select, change = DRILL_HOST[step]
+    for args in (["init", "-input=false", "-lockfile=readonly"], select):
+        rc = subprocess.run(TOFU + args, cwd=tree, env=env).returncode
+        if rc:
+            return rc
+    shown = subprocess.run(TOFU + ["workspace", "show"], cwd=tree, env=env,
+                           capture_output=True, text=True)
+    if shown.returncode or shown.stdout.strip() != "drill":
+        print(f"platform-openbao: refused: the workspace is {shown.stdout.strip()!r}, not 'drill'", file=sys.stderr)
+        return 1
+    return subprocess.run(TOFU + change, cwd=tree, env=env).returncode
+
 
 def load_role_self(path: str = ROLE_SELF):
     loader = importlib.machinery.SourceFileLoader("platform_role_self", path)
@@ -65,7 +95,7 @@ def load_role_self(path: str = ROLE_SELF):
 
 
 def parse(argv: list[str]) -> tuple[str, str]:
-    if len(argv) != 2 or argv[0] not in (*STEPS, "publish") or not SHA.fullmatch(argv[1]):
+    if len(argv) != 2 or argv[0] not in (*STEPS, *DRILL_HOST, "publish") or not SHA.fullmatch(argv[1]):
         raise SystemExit(__doc__.split("\n\n")[1])
     return argv[0], argv[1]
 
@@ -142,12 +172,14 @@ def main(argv: list[str]) -> int:
     except (ValueError, KeyError, OSError) as error:
         print(f"platform-openbao: refused: {type(error).__name__}: {error}", file=sys.stderr)
         return 1
-    cwd, cmd = STEPS[step]
     print(f"platform-openbao: {step} from main's code at {sha[:12]}", file=sys.stderr)
     # The gateway's SOPS key: the playbook decrypts the seal key and the R2
     # file with it (playbooks/openbao.yml); the scripts default to it too.
     env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1",
            "PLATFORM_OPENBAO_OUT": out, "SOPS_AGE_KEY_FILE": SOPS_KEY}
+    if step in DRILL_HOST:
+        return drill_host(step, dest, env)
+    cwd, cmd = STEPS[step]
     rc = subprocess.run(cmd, cwd=os.path.join(dest, cwd), env=env).returncode
     return 1 if publish(out) and rc == 0 else rc
 

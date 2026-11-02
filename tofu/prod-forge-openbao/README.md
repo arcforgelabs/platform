@@ -101,12 +101,10 @@ the gateway may and may not do.
    `/var/log/openbao/audit.log` and ships the log to the locked bucket.
 2. **A snapshot restores on a throwaway host.** In the `drill` workspace:
    ```bash
-   platform-tofu tofu tofu/prod-forge-openbao workspace select -or-create drill
-   platform-tofu tofu tofu/prod-forge-openbao apply -var label=prod-forge-openbao-drill
+   sudo platform-openbao drill-host-up <commit>    # workspace "drill" only
    sudo platform-openbao drill-playbook <commit>   # inventory/drill.yml
    sudo platform-openbao drill <commit>            # latest snapshot from R2
-   platform-tofu tofu tofu/prod-forge-openbao destroy -var label=prod-forge-openbao-drill
-   platform-tofu tofu tofu/prod-forge-openbao workspace select default
+   sudo platform-openbao drill-host-down <commit>  # deletes the drill host
    ```
    The drill reads the snapshot with the read-only key `openbao-r2-reader`
    (`/etc/arcforge/secrets/openbao/r2-reader.env`, from `mint-token`). The

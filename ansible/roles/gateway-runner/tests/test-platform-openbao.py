@@ -65,6 +65,31 @@ class PlatformOpenbaoTests(unittest.TestCase):
             self.assertEqual(po.main(["bootstrap", SHA]), 1)
         self.assertFalse(os.path.exists(os.path.join(work, "out")))
 
+    def drill_host_calls(self, step, workspace):
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd[3:])
+            out = workspace + "\n" if cmd[3:] == ["workspace", "show"] else ""
+            return subprocess.CompletedProcess(cmd, 0, stdout=out)
+        with mock.patch.object(po.subprocess, "run", side_effect=run):
+            rc = po.drill_host(step, "/tree", {})
+        return rc, calls
+
+    def test_the_drill_host_is_made_and_deleted_only_in_the_drill_workspace(self):
+        rc, calls = self.drill_host_calls("drill-host-up", "drill")
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls[1], ["workspace", "select", "-or-create", "drill"])
+        self.assertEqual(calls[-1], ["apply", "-input=false", "-var", "label=prod-forge-openbao-drill"])
+        rc, calls = self.drill_host_calls("drill-host-down", "drill")
+        self.assertEqual((rc, calls[1], calls[-1][0]), (0, ["workspace", "select", "drill"], "destroy"))
+
+    def test_the_drill_host_step_never_changes_the_default_workspace(self):
+        for step in po.DRILL_HOST:
+            rc, calls = self.drill_host_calls(step, "default")
+            self.assertEqual(rc, 1)
+            self.assertNotIn(calls[-1][0], ("apply", "destroy"))
+
     def test_runs_the_fixed_step_in_the_tree_and_lists_the_files(self):
         rs, work = self.fake_role_self()
         with self.patched(rs, work):
