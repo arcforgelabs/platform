@@ -4,6 +4,12 @@
 bootcmd:
   - [systemctl, stop, tailscaled.service, keycloak.service]
 write_files:
+  # The copy keeps the live sshd settings; this repeats the key one.
+  - path: /etc/ssh/sshd_config.d/05-drill.conf
+    permissions: "0644"
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
   - path: /run/drill-check.sh
     permissions: "0700"
     content: |
