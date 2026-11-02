@@ -108,6 +108,6 @@ CRABBOX_ACCESS_CLIENT_SECRET=<output access_client_secret>
 ```
 
 A remote caller reaches a lease over SSH on X Forge's tailnet address, port
-2222. Today only operators can reach `tag:workstation`. An OpenClaw gateway
-needs a tailnet grant for that port, which comes with that gateway's caller
-setup.
+2222. The tailnet policy (`tofu/tailscale/policy.hujson`) lets operators and
+`tag:openclaw-gateway` (Haven) reach that port, and no other workstation port
+for Haven.

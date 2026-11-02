@@ -115,6 +115,14 @@
       "ip": ["tcp:11434"],
     },
     {
+      // Arc on Haven calls Crabbox (platform#504, #558): the coordinator
+      // hands out a lease on X Forge, and the caller reaches the lease's SSH
+      // on the workstation's port 2222. Port 2222 only.
+      "src": ["tag:openclaw-gateway"],
+      "dst": ["tag:workstation"],
+      "ip": ["tcp:2222"],
+    },
+    {
       "src": ["kayla@arcforge.au"],
       "dst": ["tag:openclaw-gateway"],
       "ip": ["tcp:443"],
@@ -279,6 +287,12 @@
       "src": "tag:monitoring",
       "accept": ["tag:workstation:9100"],
       "deny": ["tag:workstation:22", "tag:workstation:3000", "tag:workstation:9090"],
+    },
+    {
+      // Haven reaches only Crabbox lease SSH on the workstations.
+      "src": "tag:openclaw-gateway",
+      "accept": ["tag:workstation:2222"],
+      "deny": ["tag:workstation:22", "tag:workstation:1666", "tag:workstation:11434", "tag:gateway:2222"],
     },
     {
       "src": "kayla@arcforge.au",
