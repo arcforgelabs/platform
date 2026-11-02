@@ -176,9 +176,10 @@ check allowed "issue a machine's first certificate" \
   bash -c "bao write -format=json pki-machines/issue/$machine common_name=$machine ttl=40s >'$work/issued.json'"
 check denied "change the machine CA" bao write pki-machines/roles/extra allowed_domains=extra
 mkdir -m 0700 "$work/agent"
-jq -r .data.certificate "$work/issued.json" >"$work/agent/machine.crt"
-jq -r .data.private_key "$work/issued.json" >"$work/agent/machine.key"
-first_serial="$(openssl x509 -in "$work/agent/machine.crt" -noout -serial)"
+jq -r '.data.certificate, .data.private_key' "$work/issued.json" >"$work/agent/machine.pem"
+pem="$work/agent/machine.pem"
+first_serial="$(openssl x509 -in "$pem" -noout -serial)"
+pair() { openssl x509 -in "$pem" -noout -pubkey | cmp -s - <(openssl pkey -in "$pem" -pubout); }
 python3 "$REPO/scripts/openbao/render-agent.py" "$REPO/ansible/roles/openbao-agent" "$work/agent/agent.hcl" \
   openbao_agent_name="$machine" openbao_agent_addr="$BAO_ADDR" openbao_agent_dir="$work/agent" \
   openbao_agent_token_file="$work/agent/token" openbao_agent_cert_ttl=40s openbao_agent_ca_cert="$BAO_CACERT"
@@ -209,13 +210,16 @@ result "a self-signed certificate with Arc's name cannot sign in" self_signed
 renewed() {
   local _
   for _ in $(seq 60); do
-    [ "$(openssl x509 -in "$work/agent/machine.crt" -noout -serial)" != "$first_serial" ] && break
+    [ "$(openssl x509 -in "$pem" -noout -serial)" != "$first_serial" ] && break
     sleep 1
   done
-  [ "$(openssl x509 -in "$work/agent/machine.crt" -noout -serial)" != "$first_serial" ] &&
-    openssl x509 -in "$work/agent/machine.crt" -noout -pubkey | cmp -s - <(openssl pkey -in "$work/agent/machine.key" -pubout)
+  [ "$(openssl x509 -in "$pem" -noout -serial)" != "$first_serial" ] && pair
 }
 result "Agent: renews the certificate before it ends, with the matching key" renewed
+# A restart while the certificate is still valid: pkiCert reads the pair back
+# from its file, and must keep the key (#581).
+restart_valid() { stop_agent; start_agent; pair && policies; }
+result "Agent: a restart while the certificate is valid keeps its key" restart_valid
 sleep 45 # the first certificate has ended; a new sign-in must use the new one
 relogin() { stop_agent; start_agent; policies; }
 result "Agent: after a restart, signs in with the renewed certificate" relogin

@@ -69,17 +69,24 @@
     group: openbao-token
     mode: "0700"
 
-- name: Check for a certificate that is valid for at least one more day
-  ansible.builtin.command: >-
-    openssl x509 -checkend 86400 -noout -in {{ openbao_agent_dir }}/machine.crt
+# The certificate and its key are one file (machine.pem): pkiCert reads the
+# pair back from its destination (templates/agent.hcl.j2).
+- name: Check for a certificate that is valid for one more day, with its key
+  ansible.builtin.shell: >-
+    set -o pipefail;
+    openssl x509 -checkend 86400 -noout -in {{ openbao_agent_dir }}/machine.pem &&
+    openssl x509 -noout -pubkey -in {{ openbao_agent_dir }}/machine.pem |
+    cmp -s - <(openssl pkey -pubout -in {{ openbao_agent_dir }}/machine.pem)
+  args:
+    executable: /bin/bash
   register: openbao_agent_cert_ok
   changed_when: false
   failed_when: false
   check_mode: false
 
 # The first certificate, or a new one after the Agent was off past the end
-# date: the gateway issues it with its own OpenBao sign-in. The key goes to
-# the host in this task's memory only.
+# date or lost its key: the gateway issues it with its own OpenBao sign-in.
+# The key goes to the host in this task's memory only.
 - name: Issue a certificate on the gateway
   ansible.builtin.command:
     argv: ["{{ playbook_dir }}/../../scripts/openbao/issue-machine-cert.sh", "{{ openbao_agent_name }}"]
@@ -92,19 +99,21 @@
 
 - name: Write the certificate and its key
   ansible.builtin.copy:
-    content: "{{ (openbao_agent_issued.stdout | from_json)[item.field] }}\n"
-    dest: "{{ openbao_agent_dir }}/{{ item.file }}"
+    content: "{{ (openbao_agent_issued.stdout | from_json).certificate }}\n{{ (openbao_agent_issued.stdout | from_json).private_key }}\n"
+    dest: "{{ openbao_agent_dir }}/machine.pem"
     owner: openbao-agent
     group: openbao-token
     mode: "0600"
-  loop:
-    - {field: certificate, file: machine.crt}
-    - {field: private_key, file: machine.key}
-  loop_control:
-    label: "{{ item.file }}"
   no_log: true
   notify: Restart the OpenBao Agent
   when: openbao_agent_issued is not skipped
+
+# The two files of the first version (#581): machine.pem replaces them.
+- name: Remove the old certificate and key files
+  ansible.builtin.file:
+    path: "{{ openbao_agent_dir }}/{{ item }}"
+    state: absent
+  loop: [machine.crt, machine.key]
 
 - name: Write the Agent settings
   ansible.builtin.template:

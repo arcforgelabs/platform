@@ -12,8 +12,8 @@ auto_auth {
   method "cert" {
     config = {
       name        = "{{ openbao_agent_name }}"
-      client_cert = "{{ openbao_agent_dir }}/machine.crt"
-      client_key  = "{{ openbao_agent_dir }}/machine.key"
+      client_cert = "{{ openbao_agent_dir }}/machine.pem"
+      client_key  = "{{ openbao_agent_dir }}/machine.pem"
 {% if openbao_agent_ca_cert %}
       ca_cert     = "{{ openbao_agent_ca_cert }}"
 {% endif %}
@@ -30,14 +30,16 @@ auto_auth {
   }
 }
 
-# pkiCert keeps the certificate in the file while it is valid and asks for a
-# new one shortly before it ends. The new key is written next to it.
+# pkiCert keeps the certificate and its key in one file while the
+# certificate is valid, and asks for a new pair shortly before it ends. Both
+# go in the destination: pkiCert reads the pair back from it after a restart,
+# and a key kept in a second file was written empty then (#581).
 template {
-  destination = "{{ openbao_agent_dir }}/machine.crt"
+  destination = "{{ openbao_agent_dir }}/machine.pem"
   perms       = "0600"
   contents    = <<-EOT
   {% raw %}{{- with pkiCert {% endraw %}"pki-machines/issue/{{ openbao_agent_name }}" "common_name={{ openbao_agent_name }}" "ttl={{ openbao_agent_cert_ttl }}"{% raw %} -}}
-  {{ .Cert }}{{ .Key | writeToFile {% endraw %}"{{ openbao_agent_dir }}/machine.key" "" "" "0600"{% raw %} }}
+  {{ .Cert }}{{ .Key }}
   {{- end -}}{% endraw %}
 
   EOT
