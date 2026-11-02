@@ -35,17 +35,21 @@ variable "master_admins" {
 
 variable "smtp" {
   type = object({
-    host     = string
-    port     = number
-    from     = string
-    starttls = bool
+    host              = string
+    port              = number
+    from              = string
+    from_display_name = string
+    starttls          = bool
   })
   description = "Mail for enrolment links only (execute-actions email). Google Workspace SMTP relay, which accepts the host's address with no password, so no secret is in state."
   default = {
-    host     = "smtp-relay.gmail.com"
-    port     = 587
-    from     = "staff-keycloak@arcforge.au"
-    starttls = true
+    host = "smtp-relay.gmail.com"
+    port = 587
+    # The same sender as customer sign-in mail (tofu/keycloak), which
+    # non-technical staff recognise (Samuel, 2 Nov 2026).
+    from              = "noreply@arcforge.au"
+    from_display_name = "Arc Forge"
+    starttls          = true
   }
 }
 
