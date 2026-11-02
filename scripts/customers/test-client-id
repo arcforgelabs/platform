@@ -16,7 +16,7 @@ loader.exec_module(tool)
 class ClientId(unittest.TestCase):
     def setUp(self):
         self.dir = pathlib.Path(tempfile.mkdtemp())
-        (self.dir / "c7k2mq.yaml").write_text("id: c7k2mq\ndisplay_name: Acme Pty Ltd  # client\nlogin: email_code\n")
+        (self.dir / "c7k2mq.yaml").write_text("id: c7k2mq\ndisplay_name: Acme Pty Ltd  # client\nlegal_name: Acme Holdings Group Pty Ltd\nlogin: email_code\n")
 
     def test_new_id_has_the_shape_and_is_unused(self):
         for _ in range(200):
@@ -36,6 +36,7 @@ class ClientId(unittest.TestCase):
     def test_whois_by_id_and_by_name(self):
         self.assertEqual(tool.whois(self.dir, "c7k2mq"), [("c7k2mq", "Acme Pty Ltd")])
         self.assertEqual(tool.whois(self.dir, "acme"), [("c7k2mq", "Acme Pty Ltd")])
+        self.assertEqual(tool.whois(self.dir, "holdings group"), [("c7k2mq", "Acme Pty Ltd")])
         self.assertEqual(tool.whois(self.dir, "zed"), [])
 
 

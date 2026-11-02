@@ -11,7 +11,7 @@ The file name is the client ID: `c` and five Crockford base 32 characters
 (0-9 and a-z without i, l, o and u), random, for example `c7k2mq`. It says
 nothing about the client. Make one with `scripts/customers/client-id new`, never by
 hand, and never change it. Every name takes the ID, and only this file
-holds the client's real name (`display_name`):
+holds the client's real names (`display_name` and `legal_name`):
 
 | Thing | Name |
 |---|---|
@@ -29,13 +29,15 @@ beside the old one; the old one is deleted after the new one passes its
 restore test (platform#486).
 
 Find a client from an ID, or an ID from a name, with
-`scripts/customers/client-id whois <client id or part of a name>`. In chat, write the
+`scripts/customers/client-id whois <client id or part of a name>`. It searches
+`display_name` and `legal_name`, not `agent_name`: name a client by its business name. In chat, write the
 ID; add the display name only in private threads.
 
 ```yaml
 # customers/c7k2mq.yaml
 id: c7k2mq                     # the same as the file name
-display_name: Acme Pty Ltd     # the client's real name; only here
+display_name: Acme Pty Ltd     # the name we use in chat; only here
+legal_name: Acme Holdings Group Pty Ltd  # optional: the registered company name; only here
 login: email_code              # email_code, or arcforge (Arc Forge sign-in, tofu/keycloak); google or microsoft later
 staff:
   email_domain: acme.com.au    # or emails: [a@acme.com.au, b@acme.com.au]
@@ -47,7 +49,8 @@ agent_name: Acme
 | Field | Goes to |
 |---|---|
 | `id` | Every resource name and both host names |
-| `display_name` | Nothing outside this folder. Must be unique |
+| `display_name` | Nothing outside this folder. The name we use for the client. Must be unique |
+| `legal_name` | Nothing outside this folder. Optional: the registered company name, when it differs |
 | `instance` | The host name. Optional, two digits, default `01` |
 | `login` | The only login method on the Access app |
 | `staff.email_domain` or `staff.emails` | The `<client id> staff` Access group. `staff.emails` is also OpenClaw's `allowUsers` |
