@@ -100,9 +100,22 @@ resource "cloudflare_workers_script" "coordinator" {
     directory = "${each.value}/public"
   }
 
+  # The values the API keeps once logs are on. Unset, every plan shows them
+  # going to null (Deploy #517).
   observability = {
     enabled            = true
     head_sampling_rate = 1
+    logs = {
+      enabled            = true
+      head_sampling_rate = 1
+      invocation_logs    = true
+      persist            = true
+    }
+    traces = {
+      enabled            = false
+      head_sampling_rate = 1
+      persist            = true
+    }
   }
 
   # The upstream Durable Object classes, as SQLite classes (upstream
@@ -123,6 +136,13 @@ resource "cloudflare_workers_script" "coordinator" {
     ],
     [for k, v in local.vars : { type = "plain_text", name = k, text = v }],
   )
+
+  # Cloudflare fills in the Durable Object namespace ids, and provider 5.27.0
+  # then plans them as unknown on every run (Deploy #517). FLEET and
+  # SERVE_RELAY are the first two bindings above.
+  lifecycle {
+    ignore_changes = [bindings[0].namespace_id, bindings[1].namespace_id]
+  }
 }
 
 # Upstream's maintenance schedule (lease expiry and cleanup).
