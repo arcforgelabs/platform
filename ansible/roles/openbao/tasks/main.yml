@@ -42,6 +42,34 @@
     group: root
     mode: "0644"
 
+# OpenBao does not lock memory, so secrets must never page to disk. Linode
+# makes a 512 MB swap disk even with swap_size = 0 (#545), so turn swap off
+# here and keep it off; the stack's swap_size drift is cleaned up separately.
+- name: Keep swap out of fstab
+  ansible.builtin.replace:
+    path: /etc/fstab
+    regexp: '^([^#\s]\S*\s+\S+\s+swap\s.*)$'
+    replace: '# off for OpenBao (#545): \1'
+
+- name: Mask any swap unit, so no boot turns swap back on
+  ansible.builtin.systemd_service:
+    name: swap.target
+    masked: true
+
+- name: Turn swap off now
+  ansible.builtin.command: swapoff -a
+  changed_when: false
+
+- name: Read the active swap
+  ansible.builtin.command: cat /proc/swaps
+  register: openbao_swaps
+  changed_when: false
+
+- name: Stop if any swap is still active
+  ansible.builtin.assert:
+    that: openbao_swaps.stdout_lines | length == 1
+    fail_msg: "swap is still active: {{ openbao_swaps.stdout_lines[1:] }}"
+
 - name: Keep sshd key-only, root by key, for the gateway's deploy key
   ansible.builtin.copy:
     dest: /etc/ssh/sshd_config.d/10-openbao.conf

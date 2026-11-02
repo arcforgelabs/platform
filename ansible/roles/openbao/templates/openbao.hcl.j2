@@ -2,8 +2,8 @@
 # One node, integrated Raft storage, static seal key from SOPS (platform#25).
 ui        = false
 log_level = "info"
-# OpenBao does not use mlock. The host has no swap (swap_size = 0 in the
-# stack), so memory is never paged to disk.
+# OpenBao does not use mlock. The role turns swap off and keeps it off
+# (tasks/main.yml, #545), so memory is never paged to disk.
 
 api_addr     = "https://{{ openbao_fqdn }}:{{ openbao_port }}"
 cluster_addr = "https://127.0.0.1:{{ openbao_cluster_port }}"
