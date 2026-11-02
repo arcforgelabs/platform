@@ -7,8 +7,9 @@
 #
 # Off until the key exists: /etc/arc-forge/crabbox-serve.env (root, 0600)
 # holds CRABBOX_COORDINATOR, CRABBOX_COORDINATOR_TOKEN,
-# CRABBOX_ACCESS_CLIENT_ID and CRABBOX_ACCESS_CLIENT_SECRET. It is placed from
-# prod-forge-gateway from the stack's outputs, never from git.
+# CRABBOX_ACCESS_CLIENT_ID and CRABBOX_ACCESS_CLIENT_SECRET. platform-workstation
+# on prod-forge-gateway reads them from the stack's outputs and passes them as
+# crabbox_serve_keys (platform#541). They never come from git.
 - name: Read the installed packages
   ansible.builtin.package_facts:
 
@@ -97,6 +98,30 @@
       WantedBy=multi-user.target
   register: crabbox_serve_unit
 
+- name: Key folder
+  when: crabbox_serve_keys is defined
+  ansible.builtin.file:
+    path: /etc/arc-forge
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Place the serve key from the coordinator stack
+  when: crabbox_serve_keys is defined
+  no_log: true
+  diff: false
+  ansible.builtin.copy:
+    dest: /etc/arc-forge/crabbox-serve.env
+    owner: root
+    group: root
+    mode: "0600"
+    content: |
+      {% for name, value in crabbox_serve_keys | dictsort %}
+      {{ name }}={{ value }}
+      {% endfor %}
+  register: crabbox_serve_key
+
 - name: Is the serve key placed?
   ansible.builtin.stat:
     path: /etc/arc-forge/crabbox-serve.env
@@ -113,5 +138,25 @@
   ansible.builtin.systemd_service:
     name: crabbox-serve.service
     enabled: "{{ crabbox_serve_env.stat.exists }}"
-    state: "{{ 'started' if crabbox_serve_env.stat.exists else 'stopped' }}"
+    state: "{{ 'stopped' if not crabbox_serve_env.stat.exists else 'restarted' if (crabbox_serve_key is changed or crabbox_serve_unit is changed) else 'started' }}"
     daemon_reload: true
+
+# The coordinator answers through Access with the placed service token.
+# Only the status is shown.
+- name: Ask the coordinator for its health with the placed key
+  when: crabbox_serve_keys is defined and not ansible_check_mode
+  no_log: true
+  ansible.builtin.uri:
+    url: "{{ crabbox_serve_keys.CRABBOX_COORDINATOR }}/v1/health"
+    headers:
+      CF-Access-Client-Id: "{{ crabbox_serve_keys.CRABBOX_ACCESS_CLIENT_ID }}"
+      CF-Access-Client-Secret: "{{ crabbox_serve_keys.CRABBOX_ACCESS_CLIENT_SECRET }}"
+  failed_when: false
+  register: crabbox_serve_health
+
+- name: The coordinator answers 200
+  when: crabbox_serve_keys is defined and not ansible_check_mode
+  ansible.builtin.assert:
+    that: crabbox_serve_health.status == 200
+    fail_msg: "crabbox.arcforge.au answered {{ crabbox_serve_health.status }} to the placed key"
+    success_msg: "crabbox.arcforge.au answered 200 to the placed key"

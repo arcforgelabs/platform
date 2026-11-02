@@ -70,6 +70,7 @@ request.
 4. Run the gateway-runner role (it adds the stack to `plan-stacks`).
 5. `platform-tofu apply tofu/crabbox-coordinator` from a copy of merged main: the Access app, then the Worker, then the address.
 6. Check: `/v1/health` through Access with the service token gives 200, and without it Access refuses.
+7. `platform-workstation apply workstation-01-x-forge <main commit> crabbox-serve`: places the serve key, starts serve, and checks `/v1/health` from X Forge with the placed key.
 
 ## Credentials
 
@@ -82,8 +83,9 @@ Names only. Each file is `root:root 0600` on prod-forge-gateway in
 | `apply/crabbox-coordinator.env` | `CLOUDFLARE_API_TOKEN`: Access Apps and Policies Write, Access Service Tokens Write, Workers Scripts Write, Workers Routes Write, Zone Read and DNS Write for arcforge.au. `AWS_*`: Item Write on the state bucket only. |
 
 Callers get the shared token and the Access service token from the stack's
-outputs. `output -raw` on the gateway writes them into a root-only env file
-for X Forge. They never go into chat or git.
+outputs. For X Forge, `platform-workstation` reads them as root on the
+gateway and the `crabbox-serve` job writes them into a root-only env file
+(platform#541). They never go into chat, argv or git.
 
 ## X Forge serve agent
 
@@ -93,7 +95,9 @@ from Ubuntu, and runs `crabbox serve` as the system user `crabbox-serve`
 (group `docker`, so root-equivalent on X Forge). It offers 8 CPUs, 16 GiB
 memory and 4 leases on the tailnet address only (`--no-lan-candidates`). The
 service starts only once `/etc/arc-forge/crabbox-serve.env` exists
-(root, 0600), placed from the gateway after the apply:
+(root, 0600). Each `platform-workstation` run of the job writes it again from
+the stack's outputs, so a rotated token reaches X Forge on the next run. That
+run reads state as root, so it needs a terminal (an operator's `ssh -t`):
 
 ```text
 CRABBOX_COORDINATOR=https://crabbox.arcforge.au
