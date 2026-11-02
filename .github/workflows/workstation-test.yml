@@ -72,6 +72,9 @@ jobs:
         run: |
           ansible-playbook playbooks/workstation.yml --syntax-check
           ansible-playbook playbooks/workstation-audit.yml --syntax-check
+          # --syntax-check does not load include_tasks files; a YAML error
+          # there shows only on a live run (#517, 2 Nov 2026).
+          python3 -I -c 'import sys, yaml; [yaml.safe_load(open(f)) for f in sys.argv[1:]]' roles/*/tasks/*.yml roles/*/handlers/*.yml
 
       - name: Scripts parse
         run: |
