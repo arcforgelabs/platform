@@ -18,8 +18,9 @@ The host-operations README explicitly owns Haven's lifecycle. A historical busin
 The current infrastructure tree has no openclaw/haven-host-ops directory. Do not publish a second owner there.
 RoboForgeBot has Write and Maintain on platform, infrastructure, artifacts and tools, without Admin.
 No grant is requested for a vault, credential, provider or live host.
-If Haven source publication is approved, the minimum missing permission is branch push and draft-PR access in openclaw-host-operations.
-No account switch, borrowed credential or fork is proposed.
+A [reviewable Haven patch](proposals/bitwarden-haven/README.md) is available without remote Write. Its delivery does not authorize application or publication.
+Only a later bounded decision can permit source branch push and a draft PR in openclaw-host-operations.
+No broader permission, account switch, borrowed credential or fork is requested.
 
 ## Selected source pins
 
@@ -74,6 +75,14 @@ The v0.11.0 run command supports AAC_TOKEN from its environment. Never put the t
 Private token delivery through a supported protected environment consumer remains unproved. Do not request a token before that path is verified.
 Only Samuel's private provider display may show the token. Agent tool output, transcripts and screenshots must not capture it.
 
+**The child inherits AAC_TOKEN when it is present in the parent environment.**
+Upstream [run.rs195–211](https://github.com/bitwarden/agent-access/blob/3b000d15af71be5ddcf8893b099f3a66d386be9d/crates/ap-cli/src/command/run.rs#L195-L211) adds credential variables without clearing inherited variables.
+Private delivery is not token isolation. Single-use PSK mode does not prove that the child cannot read or disclose the token.
+The future synthetic proof must cover token creation, private delivery, use, expiry or consumption, cleanup and redaction.
+It must also check the child's inherited environment and inherited variables passed to later descendants.
+Keep the synthetic token outside model context. Report only Boolean results, not token values.
+No token-isolation claim or live token request is permitted before that evidence exists.
+
 [Run arguments](https://github.com/bitwarden/agent-access/blob/3b000d15af71be5ddcf8893b099f3a66d386be9d/crates/ap-cli/src/command/run.rs#L27-L91)
 and [ephemeral connection handling](https://github.com/bitwarden/agent-access/blob/3b000d15af71be5ddcf8893b099f3a66d386be9d/crates/ap-cli/src/command/connect.rs#L710-L725)
 are source evidence, not successful pairing tests.
@@ -81,8 +90,15 @@ The [provider PSK path](https://github.com/bitwarden/agent-access/blob/3b000d15a
 
 Ephemeral connection mode uses an in-memory remote session store but still persists remote_client.key under ~/.access-protocol.
 The provider also keeps identity/session state. Pairing material is not the requested vault password.
-Use restricted account permissions and an encrypted filesystem before any future trial; no storage change is made here.
+Pairing needs restricted permissions and verified protected storage, or Samuel's explicit exception for the named risk. No storage change is made here.
 No promise of zero pairing secrets on disk is possible with this stock mode.
+
+**X Forge's current storage protection is unverified. Pairing is blocked.**
+[devices.yaml](../workstations/devices.yaml#L34-L38) records zero of five drives encrypted at the 26 October 2026 audit.
+That dated exception is not approval to store pairing keys on an unprotected drive.
+Before pairing, verify a protected storage location through supported upstream settings, or obtain Samuel's explicit exception for the named risk.
+Do not infer current encryption from the golden target or from the dormant package job.
+No disk audit, encryption change or storage relocation occurred in this source lane.
 
 ## Exec approval proposal: review the entire child command
 
@@ -129,7 +145,8 @@ If the endpoint is non-Bitwarden, Samuel must approve that supplier or request a
 No relay deployment, supplier account or new credential is authorized here.
 
 Before install or live testing: Arc reviews this source; Samuel authorizes the named action; a Deploy record identifies the reviewed commit.
-Before real use: verify private pairing delivery, storage controls, effective approval enforcement and a consumer that cannot disclose the value.
+Before pairing: verify protected key storage or Samuel's explicit exception, plus private token delivery and the complete token lifecycle.
+Before real use: verify redaction, child token inheritance, effective approval enforcement and an approved consumer with no secret output or persistence.
 Then run T1–T5 with synthetic data in the authorized environment. Every test remains NOT RUN in this proposal.
 Do not search a transcript for a real password by supplying that password to the model.
 Any later leakage check must retain the value outside model context and report only a Boolean result.
@@ -142,4 +159,8 @@ Any later leakage check must retain the value outside model context and report o
 - Source validation and hosted check results belong in the PR Evidence section, keyed by commit.
 - NOT RUN: install, idempotence, live check-mode, provider approval/denial, pairing, revocation, T1–T5 and consumer execution.
 - NOT RUN: stock skill install, operator schema validation and effective final-session policy verification.
-- PENDING: Arc's independent source review. This does not complete tools#433.
+- Arc's review of 01c8145 accepts dormant source only, not activation. Pin provenance and attended Y-only approval were accepted.
+- This revision adds the requested token-inheritance and X Forge storage gates. Independent confirmation of the new head remains pending.
+- Historical checks at 01c8145: 10 successful runs across nine distinct names; two skipped apply/record runs. Context ran twice.
+- No runtime T1–T5, installation or idempotence proof exists. The unchanged stock skill stays uninstalled until effective controls are proved.
+- This does not complete tools#433.

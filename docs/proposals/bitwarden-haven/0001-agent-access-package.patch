@@ -1,0 +1,157 @@
+From 895dacc21058ae1c6face930d0b6e1c5163618a4 Mon Sep 17 00:00:00 2001
+From: RoboForgeBot <350118608+RoboForgeBot@users.noreply.github.com>
+Date: Mon, 2 Nov 2026 23:53:16 +0000
+Subject: [PATCH] feat: propose checksum-pinned Haven Agent Access package
+ source
+
+Related: arcforgelabs/tools#433. Local review artifact only; remote publication and all live actions remain unauthorized.
+
+Co-authored-by: IAMSamuelRodda <7961255+IAMSamuelRodda@users.noreply.github.com>
+---
+ README.md                              |  2 +
+ docs/bitwarden-agent-access-package.md | 45 ++++++++++++++++
+ packages/agent-access/install.yml      | 71 ++++++++++++++++++++++++++
+ 3 files changed, 118 insertions(+)
+ create mode 100644 docs/bitwarden-agent-access-package.md
+ create mode 100644 packages/agent-access/install.yml
+
+diff --git a/README.md b/README.md
+index f51e2c2..35fe848 100644
+--- a/README.md
++++ b/README.md
+@@ -1,5 +1,7 @@
+ # OpenClaw host operations
+
++Source-only package proposal: [Bitwarden Agent Access](docs/bitwarden-agent-access-package.md). Nothing is installed or enabled.
++
+ Production source for Arc Haven's system-owned OpenClaw lifecycle.
+
+ ## Architecture
+diff --git a/docs/bitwarden-agent-access-package.md b/docs/bitwarden-agent-access-package.md
+new file mode 100644
+index 0000000..5a447fb
+--- /dev/null
++++ b/docs/bitwarden-agent-access-package.md
+@@ -0,0 +1,45 @@
++# Agent Access package source proposal
++
++Related: [tools#433](https://github.com/arcforgelabs/tools/issues/433).
++
++**Not installed. No live action is authorized.**
++
++This repository owns Haven's package lifecycle. The standalone Ansible playbook at packages/agent-access/install.yml is a source proposal only.
++It installs the unchanged aac v0.11.0 Linux x86_64 release by its verified archive checksum.
++It does not install bw on Haven, start a listener, select a relay, pair devices or change OpenClaw.
++No supervisor, updater, provider, account, credential or skill change forms part of this proposal.
++
++The default invocation fails before package work. It requires an explicit package flag and a platform Deploy record reference.
++Those inputs are accident guards, not evidence of Samuel's approval. An operator must independently verify approval for the exact reviewed commit.
++Do not attach this playbook to a timer, unit, updater or automatic workflow.
++Ansible is required for future application. No dependency or package was installed during source preparation.
++
++The playbook creates root-owned version files under /opt/bitwarden-agent-access and a /usr/local/bin/aac symlink.
++It refuses to replace an existing regular file at that link path.
++Initial check mode skips extraction, permission changes and the symlink because new files do not yet exist.
++A syntax check is not an installation or idempotence result.
++
++## Offline checks only
++
++From this repository, with an existing Ansible core installation:
++
++    ansible-playbook -i localhost, packages/agent-access/install.yml --syntax-check
++    git diff --check
++
++Neither command applies the playbook. YAML parsing and git apply --check of the delivered patch are also feasible offline.
++No T1–T5, installation, idempotence, pairing or vault proof exists.
++
++## Gates outside this patch
++
++The [platform source proposal](https://github.com/arcforgelabs/platform/pull/596) owns the workstation package task and operator proposal.
++The stock skill remains uninstalled until effective execution controls are proved.
++Use attended Y-only approval; optional A is not a blocker for that procedure.
++Relay ownership remains unknown. No relay or real-secret use is authorized.
++
++Private pairing delivery must prove token lifecycle, redaction and child inheritance. aac run inherits AAC_TOKEN from its parent environment.
++Ephemeral connection mode still writes the remote identity key. Current key storage protection must be verified before pairing.
++X Forge's last recorded audit found zero of five drives encrypted. Its current protection remains unverified.
++Pairing waits for verified protected storage through supported settings, or Samuel's explicit exception for the named risk.
++
++This local source patch does not grant remote Write. It must not be pushed to this repository under another identity.
++An authorized source owner can review it before any bounded source-write decision. No access grant or live approval is requested here.
+diff --git a/packages/agent-access/install.yml b/packages/agent-access/install.yml
+new file mode 100644
+index 0000000..530602b
+--- /dev/null
++++ b/packages/agent-access/install.yml
+@@ -0,0 +1,71 @@
++---
++# Source-only package proposal for tools#433. No Gateway/config/service changes.
++- name: Install the pinned Agent Access remote binary on Haven
++  hosts: localhost
++  connection: local
++  gather_facts: false
++  become: true
++  vars:
++    agent_access_version: "0.11.0"
++    agent_access_archive_sha256: a05b35bcc2cb9c87bc32c2ffaf83a1e8f29ac32590e609621f92e8b94d86e368
++  pre_tasks:
++    - name: Require an explicit package action and a Deploy record reference
++      ansible.builtin.assert:
++        that:
++          - agent_access_package_install | default(false) | bool
++          - agent_access_deploy_record | default('') is match('^https://github.com/arcforgelabs/platform/issues/[0-9]+$')
++        fail_msg: "Source proposal only. Verify Samuel's approval and a Deploy record before any package action (tools#433)."
++  tasks:
++    - name: Read the release target facts
++      ansible.builtin.setup:
++        filter: [ansible_system, ansible_architecture]
++
++    - name: Only the pinned Linux x86_64 asset is supported
++      ansible.builtin.assert:
++        that:
++          - ansible_facts.system == 'Linux'
++          - ansible_facts.architecture == 'x86_64'
++
++    - name: Download the checksum-pinned upstream archive
++      ansible.builtin.get_url:
++        url: "https://github.com/bitwarden/agent-access/releases/download/v{{ agent_access_version }}/aac-linux-x86_64.tar.gz"
++        dest: "/var/cache/aac-{{ agent_access_version }}-linux-x86_64.tar.gz"
++        checksum: "sha256:{{ agent_access_archive_sha256 }}"
++        owner: root
++        group: root
++        mode: "0644"
++
++    - name: Root-owned version folder
++      ansible.builtin.file:
++        path: "/opt/bitwarden-agent-access/aac-{{ agent_access_version }}"
++        state: directory
++        owner: root
++        group: root
++        mode: "0755"
++
++    # An initial check run has not created the archive or version directory.
++    - name: Unpack the unchanged upstream binary
++      when: not ansible_check_mode
++      ansible.builtin.unarchive:
++        src: "/var/cache/aac-{{ agent_access_version }}-linux-x86_64.tar.gz"
++        dest: "/opt/bitwarden-agent-access/aac-{{ agent_access_version }}"
++        remote_src: true
++        owner: root
++        group: root
++        creates: "/opt/bitwarden-agent-access/aac-{{ agent_access_version }}/aac"
++
++    - name: Set binary permissions without executing it
++      when: not ansible_check_mode
++      ansible.builtin.file:
++        path: "/opt/bitwarden-agent-access/aac-{{ agent_access_version }}/aac"
++        owner: root
++        group: root
++        mode: "0755"
++
++    - name: Link the pinned binary without replacing regular files
++      when: not ansible_check_mode
++      ansible.builtin.file:
++        src: "/opt/bitwarden-agent-access/aac-{{ agent_access_version }}/aac"
++        dest: /usr/local/bin/aac
++        state: link
++        force: false
