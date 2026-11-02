@@ -13,6 +13,7 @@ on:
       - tofu/customers/**
       - tofu/modules/customer-gateway/**
       - scripts/customers/**
+      - ansible/roles/openclaw-gateway/**
       - .github/workflows/customers-test.yml
 
 permissions:
@@ -46,3 +47,25 @@ jobs:
           tofu -chdir=tofu/customers init -backend=false -input=false -lockfile=readonly
           tofu -chdir=tofu/customers validate
           tofu -chdir=tofu/customers test
+
+  golden-config:
+    # The golden config must pass `openclaw config validate` on the pinned
+    # OpenClaw release, so a version bump that drops a key fails here.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Full commit SHA. This org rejects a floating tag such as @v4.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # OpenClaw needs Node 24.22.1 or later.
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: "24"
+
+      - name: Golden config passes the pinned OpenClaw release
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q ansible-core==2.17.7
+          PATH="$RUNNER_TEMP/venv/bin:$PATH" bash ansible/roles/openclaw-gateway/tests/test-golden-config.sh
