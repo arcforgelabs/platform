@@ -99,7 +99,9 @@ SH
 install -o root -g root -m 0755 /tmp/fake-systemd-run /usr/local/bin/systemd-run
 # systemctl stand-in: an apply unit is "running" while /tmp/apply-unit-active exists.
 # shellcheck disable=SC2016 # the fake script's own variables
-printf '#!/bin/sh\n[ "$1" = list-units ] && [ -e /tmp/apply-unit-active ] && echo "platform-apply-tailscale-1-2.service loaded active running"\nexit 0\n' >/tmp/fake-systemctl
+# The file holds the stack whose unit runs; like systemctl, the fake lists it
+# only when it matches a pattern argument.
+printf '#!/bin/sh\n[ "$1" = list-units ] && [ -e /tmp/apply-unit-active ] || exit 0\nu="platform-apply-$(cat /tmp/apply-unit-active)-1-2.service"\nfor a; do case "$u" in $a) echo "$u loaded active running" ;; esac; done\nexit 0\n' >/tmp/fake-systemctl
 install -o root -g root -m 0755 /tmp/fake-systemctl /usr/local/bin/systemctl
 install -d -o root -g root -m 0700 /var/lib/platform-tofu
 sed -e 's/{{ ansible_managed }}/test/' -e 's/{{ platform_runner_user }}/platform-runner/g' /role/templates/sudoers.j2 >/etc/sudoers.d/platform-runner
@@ -399,10 +401,10 @@ try_apply "not in /etc/arcforge/platform/apply-stacks" tofu/bootstrap apply
 try_apply "is not the one on main" tofu/github apply "{\"sha\": \"$(printf 'e%.0s' $(seq 40))\", \"workflow_sha\": \"$(printf 'e%.0s' $(seq 40))\", \"job_workflow_sha\": \"$(printf 'e%.0s' $(seq 40))\"}"
 try_apply "signature does not verify" tofu/github apply --key other
 # A killed apply leaves its unit running: no write may start beside it.
-touch /tmp/apply-unit-active
-try_apply "an apply unit is still running" tofu/github apply
+echo github >/tmp/apply-unit-active
+try_apply "an apply unit for github is still running" tofu/github apply
 out="$(cd /tmp && script -qec 'platform-tofu tofu tofu/github version' /dev/null 2>&1)"
-grep -q 'an apply unit is still running' <<<"$out" && pass "a root shell's tofu also waits for a running apply unit" || fail "root tofu beside a running unit: $out"
+grep -q 'an apply unit for github is still running' <<<"$out" && pass "a root shell's tofu also waits for a running apply unit" || fail "root tofu beside a running unit: $out"
 rm -f /tmp/apply-unit-active
 # The plan mode never takes an apply job's token, and an apply token never
 # plans a main stack it should not: the job name is checked per mode.
