@@ -8,13 +8,11 @@
 #   sudo scripts/openbao/restore-drill.sh --live     # a fresh snapshot instead
 #
 # Before: the drill host exists and is configured, with the same seal key:
-#   platform-tofu tofu tofu/prod-forge-openbao workspace select -or-create drill
-#   platform-tofu tofu tofu/prod-forge-openbao apply -var label=prod-forge-openbao-drill
+#   platform-openbao drill-host-up <commit>    (tofu workspace "drill")
 #   platform-openbao drill-playbook <commit>   (inventory/drill.yml)
 # and the read-only key openbao-r2-reader is in $R2_ENV, as mint-token wrote
 # it (R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY).
-# After: destroy it with `destroy -var label=prod-forge-openbao-drill` in the
-# drill workspace.
+# After: platform-openbao drill-host-down <commit>.
 #
 # The drill host is initialised with a throwaway init whose output is never
 # kept: the restore replaces its keyring with production's, which the shared
@@ -100,4 +98,4 @@ gate="$(bao kv list -mount=secret -format=json gate/ | jq -r '.[]' | sort | tail
 [ "$(bao kv get -mount=secret -field=result "gate/$gate")" = ok ] || die "gate/$gate did not read back"
 bao token revoke -self >/dev/null
 say "gate: snapshot restored on $DRILL; gateway signed in and read secret/gate/$gate"
-say "next: destroy $DRILL in the tofu workspace drill"
+say "next: platform-openbao drill-host-down <commit> deletes $DRILL"
