@@ -12,11 +12,12 @@
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
-need_tools bao openssl jq tar
+need_tools bao openssl jq tar python3 curl
 
 work="$(mktemp -d)"
-pid=""
+pid="" agent_pid=""
 cleanup() {
+  [ -z "$agent_pid" ] || kill "$agent_pid" 2>/dev/null || true
   [ -n "$pid" ] && kill -INT "$pid" 2>/dev/null && wait "$pid" 2>/dev/null
   rm -rf "$work"
 }
@@ -44,6 +45,12 @@ listener "tcp" {
   tls_cert_file   = "$work/localhost.crt"
   tls_key_file    = "$work/localhost.key"
 }
+# As the openbao role: the recovery listener, loopback and plain HTTP.
+listener "tcp" {
+  address                                  = "127.0.0.1:$((port + 2))"
+  tls_disable                              = true
+  disable_unauthed_generate_root_endpoints = false
+}
 seal "static" {
   current_key_id = "test-1"
   current_key    = "file://$work/seal.key"
@@ -60,7 +67,10 @@ export BAO_ADDR="https://127.0.0.1:$port" BAO_CACERT="$work/localhost.crt"
 for _ in $(seq 20); do bao status >/dev/null 2>&1 && break; [ $? = 2 ] && break; sleep 0.5; done
 [ "$(bao_state)" = uninitialised ] || die "test server did not start; see $work/server.log"
 
-BAO_TOKEN="$(bao operator init -recovery-shares=1 -recovery-threshold=1 -format=json | jq -r .root_token)"
+init="$(bao operator init -recovery-shares=1 -recovery-threshold=1 -format=json)"
+BAO_TOKEN="$(jq -r .root_token <<<"$init")"
+recovery="$(jq -r '.recovery_keys_b64[0]' <<<"$init")"
+unset init
 export BAO_TOKEN
 wait_unsealed || die "test server did not unseal"
 for p in "$REPO"/scripts/openbao/policies/*.hcl; do
@@ -123,6 +133,93 @@ if (check_snapshot "$work/bad.snap") 2>/dev/null; then
 else
   pass=$((pass + 1)); say "ok    a non-snapshot file fails check_snapshot"
 fi
+
+# Staff and Arc sign-in (platform#220): staff-setup.sh gets the recovery key
+# on stdin, as `platform-openbao staff` does, with synthetic ES256 pins.
+for k in staff other; do
+  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$work/$k.key" 2>/dev/null
+done
+export OPENBAO_STAFF_JWT_FILE="$work/staff-jwt.json"
+jq -n --arg key "$(openssl pkey -in "$work/staff.key" -pubout -outform DER | base64 -w0)" '{
+  bound_issuer: "https://staff.example/realms/staff", bound_audiences: ["openbao"],
+  public_keys: {test: {public_key: $key}}}' >"$OPENBAO_STAFF_JWT_FILE"
+gateway_token="$BAO_TOKEN"
+export OPENBAO_RECOVERY_ADDR="http://127.0.0.1:$((port + 2))" OPENBAO_RECOVERY_SSH=''
+setup() { BAO_TOKEN='' "$REPO/scripts/openbao/staff-setup.sh"; }
+not_open() { curl -sS "$OPENBAO_RECOVERY_ADDR/v1/sys/generate-root/attempt" | jq -e '.started == false' >/dev/null; }
+result() { # result <description> <command...>
+  local what="$1"
+  shift
+  if "$@"; then pass=$((pass + 1)); say "ok    $what"; else fail=$((fail + 1)); say "FAIL  $what"; fi
+}
+bad_input() { ! printf 'not a key\n' | setup >/dev/null 2>&1; }
+wrong_key() { ! openssl rand -base64 32 | setup >/dev/null 2>&1 && not_open; }
+right_key() { printf '%s\n' "$recovery" | setup >>"$work/setup.log" 2>&1 && not_open; }
+result "staff setup refuses stdin that is not a key" bad_input
+result "staff setup with a wrong recovery key fails and cancels the generation" wrong_key
+result "staff setup with the recovery key" right_key
+result "staff setup a second time (key rotation run)" right_key
+grep -qx 'root token revoked; staff and machine sign-in set up' "$work/setup.log" || { fail=$((fail + 1)); say "FAIL  setup log"; }
+unset recovery
+if GATEWAY_TOKEN="$gateway_token" python3 "$REPO/scripts/openbao/test-staff.py" "$work"; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1))
+fi
+
+# Machine sign-in (platform#220): the gateway issues Arc's first certificate,
+# then the stock Agent, with the role's own settings file, signs in, keeps a
+# token file and renews the certificate.
+machine=prod-arc-haven
+export BAO_TOKEN="$gateway_token"
+check allowed "issue a machine's first certificate" \
+  bash -c "bao write -format=json pki-machines/issue/$machine common_name=$machine ttl=40s >'$work/issued.json'"
+check denied "change the machine CA" bao write pki-machines/roles/extra allowed_domains=extra
+mkdir -m 0700 "$work/agent"
+jq -r .data.certificate "$work/issued.json" >"$work/agent/machine.crt"
+jq -r .data.private_key "$work/issued.json" >"$work/agent/machine.key"
+first_serial="$(openssl x509 -in "$work/agent/machine.crt" -noout -serial)"
+python3 "$REPO/scripts/openbao/render-agent.py" "$REPO/ansible/roles/openbao-agent" "$work/agent/agent.hcl" \
+  openbao_agent_name="$machine" openbao_agent_addr="$BAO_ADDR" openbao_agent_dir="$work/agent" \
+  openbao_agent_token_file="$work/agent/token" openbao_agent_cert_ttl=40s openbao_agent_ca_cert="$BAO_CACERT"
+sed -i "s|^pid_file = .*|pid_file = \"$work/agent/agent.pid\"|" "$work/agent/agent.hcl"
+start_agent() {
+  rm -f "$work/agent/token"
+  BAO_TOKEN='' bao agent -config="$work/agent/agent.hcl" >>"$work/agent.log" 2>&1 &
+  agent_pid=$!
+  local _
+  for _ in $(seq 30); do [ -s "$work/agent/token" ] && break; sleep 1; done
+}
+stop_agent() { kill "$agent_pid" 2>/dev/null; wait "$agent_pid" 2>/dev/null || true; agent_pid=""; }
+start_agent
+agent_token() { BAO_TOKEN="$(cat "$work/agent/token")" "$@"; }
+policies() { agent_token bao token lookup -format=json | jq -e '.data.policies == ["arc-read", "default"]' >/dev/null; }
+result "Agent: signs in with the certificate and writes the token file" policies
+bao kv put -mount=secret arc/flow-cloudflare value=synthetic >/dev/null
+check allowed "Arc: read its own key" agent_token bao kv get -mount=secret arc/flow-cloudflare
+check denied "Arc: read outside secret/arc/" agent_token bao kv get -mount=secret gate/test
+check denied "Arc: write its keys" agent_token bao kv put -mount=secret arc/flow-cloudflare value=x
+check denied "Arc: issue a certificate for another machine" \
+  agent_token bao write pki-machines/issue/prod-forge-gateway common_name=prod-forge-gateway
+other_name() { ! agent_token bao write pki-machines/issue/$machine common_name=prod-forge-gateway >/dev/null 2>&1; }
+result "Arc: its pki role refuses another name" other_name
+mkcert "$machine"
+self_signed() { ! bao login -method=cert -token-only -client-cert="$work/$machine.crt" -client-key="$work/$machine.key" name=$machine >/dev/null 2>&1; }
+result "a self-signed certificate with Arc's name cannot sign in" self_signed
+renewed() {
+  local _
+  for _ in $(seq 60); do
+    [ "$(openssl x509 -in "$work/agent/machine.crt" -noout -serial)" != "$first_serial" ] && break
+    sleep 1
+  done
+  [ "$(openssl x509 -in "$work/agent/machine.crt" -noout -serial)" != "$first_serial" ] &&
+    openssl x509 -in "$work/agent/machine.crt" -noout -pubkey | cmp -s - <(openssl pkey -in "$work/agent/machine.key" -pubout)
+}
+result "Agent: renews the certificate before it ends, with the matching key" renewed
+sleep 45 # the first certificate has ended; a new sign-in must use the new one
+relogin() { stop_agent; start_agent; policies; }
+result "Agent: after a restart, signs in with the renewed certificate" relogin
+stop_agent
 
 say "$pass passed, $fail failed ($(bao version | head -n 1))"
 [ "$fail" = 0 ]

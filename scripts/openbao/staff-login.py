@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Sign in to OpenBao with a staff YubiKey (platform#220). Standard library only.
+
+Set BAO_ADDR, then run scripts/openbao/staff-login.py on your workstation.
+Open the link, check the code, and use your YubiKey. Never approve another
+person's code. The OpenBao token goes to the configured bao token helper.
+No access token goes to the terminal or a command argument.
+"""
+import json
+import os
+from pathlib import Path
+import ssl
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def post(op, issuer, path, fields):
+    req = urllib.request.Request(
+        issuer + "/protocol/openid-connect/" + path,
+        data=urllib.parse.urlencode(fields).encode(),
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    try:
+        with op.open(req, timeout=30) as response:
+            return response.status, json.load(response)
+    except urllib.error.HTTPError as error:
+        try:
+            return error.code, json.load(error)
+        except ValueError:
+            return error.code, {}
+
+
+def bao(args, payload, env):
+    result = subprocess.run(["bao", *args], input=payload, capture_output=True, env=env, timeout=30)
+    if result.returncode:
+        # A child or server error can contain a token. Do not echo it.
+        sys.exit("OpenBao sign-in failed. Check the address, trust certificates, role and public pins; then try again.")
+    return result.stdout
+
+
+def main():
+    if len(sys.argv) != 1:
+        sys.exit(__doc__)
+    pins = Path(os.environ.get("OPENBAO_STAFF_JWT_FILE", Path(__file__).with_name("staff-jwt.json")))
+    issuer = json.loads(pins.read_text())["bound_issuer"]
+    if not issuer.startswith("https://") or not os.environ.get("BAO_ADDR", "").startswith("https://"):
+        sys.exit("Set BAO_ADDR and the pinned staff issuer to HTTPS addresses; see scripts/openbao/README.md.")
+    ctx = ssl.create_default_context(cafile=os.environ.get("STAFF_KEYCLOAK_CA"))
+    op = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx), NoRedirect(),
+    )
+    code, dev = post(op, issuer, "auth/device", {"client_id": "openbao-cli"})
+    if code != 200:
+        sys.exit(f"Device sign-in refused (HTTP {code}). Check the staff client; then try again.")
+    print("Open this link on the tailnet and sign in with your YubiKey:")
+    print(dev["verification_uri_complete"])
+    print("Check this code: " + dev["user_code"])
+    deadline = time.monotonic() + int(dev["expires_in"])
+    interval = int(dev.get("interval", 5))
+    while time.monotonic() < deadline:
+        time.sleep(interval)
+        if time.monotonic() >= deadline:
+            break
+        code, token = post(op, issuer, "token", {
+            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+            "client_id": "openbao-cli", "device_code": dev["device_code"],
+        })
+        if code == 200:
+            env = os.environ.copy()
+            # An old token or a wrapping setting must not change this login.
+            for name in ("BAO_TOKEN", "VAULT_TOKEN", "BAO_WRAP_TTL", "VAULT_WRAP_TTL"):
+                env.pop(name, None)
+            reply = bao(["write", "-format=json", "auth/jwt-staff/login", "-"],
+                        json.dumps({"role": "staff", "jwt": token["access_token"]}).encode(), env)
+            auth = json.loads(reply)["auth"]
+            bao(["login", "-no-print", "-"], auth["client_token"].encode(), env)
+            print("Staff sign-in complete. The bao token helper holds the token for at most 15 minutes.")
+            print("Clear BAO_TOKEN and VAULT_TOKEN before your next bao command if either holds an old token.")
+            return
+        if token.get("error") == "slow_down":
+            interval += 5
+        elif token.get("error") != "authorization_pending":
+            sys.exit("Device sign-in stopped. Start again and approve your own code.")
+    sys.exit("The code expired. Start sign-in again.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError, urllib.error.URLError):
+        sys.exit("Sign-in failed. Check the addresses, certificates and bao installation; then try again.")
+    except KeyboardInterrupt:
+        sys.exit("Sign-in stopped.")

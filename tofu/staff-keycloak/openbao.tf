@@ -99,3 +99,21 @@ data "keycloak_realm_keys" "staff_es256" {
 
   depends_on = [keycloak_realm_keystore_ecdsa_generated.openbao_2026]
 }
+
+# OpenBao groups (#220): staff-write puts keys and never reads them back;
+# staff-approve approves a gateway read of a vendor parent key. The jwt-staff
+# role staff maps each to the OpenBao group and policy of the same name.
+resource "keycloak_group" "openbao" {
+  for_each = var.openbao_groups
+
+  realm_id = keycloak_realm.staff.id
+  name     = each.key
+}
+
+resource "keycloak_group_memberships" "openbao" {
+  for_each = var.openbao_groups
+
+  realm_id = keycloak_realm.staff.id
+  group_id = keycloak_group.openbao[each.key].id
+  members  = [for username in each.value : keycloak_user.staff[username].username]
+}

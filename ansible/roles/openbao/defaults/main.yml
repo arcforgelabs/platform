@@ -7,6 +7,8 @@ openbao_deb_sha256: "aa5dd78f590a89256dffae7c7f8664b11e4380478da86454d8030020f6a
 
 openbao_port: 8200
 openbao_cluster_port: 8201
+# Loopback, plain HTTP: the recovery-only generate-root API (templates/openbao.hcl.j2).
+openbao_recovery_port: 8210
 openbao_data_dir: /var/lib/openbao/raft
 openbao_audit_dir: /var/log/openbao
 # Readers of the audit log (Grafana Alloy). Not group openbao: that group can

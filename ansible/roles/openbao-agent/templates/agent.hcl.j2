@@ -1,0 +1,44 @@
+# {{ ansible_managed }}
+# Stock OpenBao Agent (ansible/roles/openbao-agent, platform#220). It signs
+# in with this machine's certificate, keeps a token in one file, and renews
+# the certificate with that token before the certificate ends.
+pid_file = "/run/openbao-agent/agent.pid"
+
+vault {
+  address = "{{ openbao_agent_addr }}"
+}
+
+auto_auth {
+  method "cert" {
+    config = {
+      name        = "{{ openbao_agent_name }}"
+      client_cert = "{{ openbao_agent_dir }}/machine.crt"
+      client_key  = "{{ openbao_agent_dir }}/machine.key"
+{% if openbao_agent_ca_cert %}
+      ca_cert     = "{{ openbao_agent_ca_cert }}"
+{% endif %}
+      # Read the files again at each sign-in, so a renewed certificate is used.
+      reload = true
+    }
+  }
+
+  sink "file" {
+    config = {
+      path = "{{ openbao_agent_token_file }}"
+      mode = 0640
+    }
+  }
+}
+
+# pkiCert keeps the certificate in the file while it is valid and asks for a
+# new one shortly before it ends. The new key is written next to it.
+template {
+  destination = "{{ openbao_agent_dir }}/machine.crt"
+  perms       = "0600"
+  contents    = <<-EOT
+  {% raw %}{{- with pkiCert {% endraw %}"pki-machines/issue/{{ openbao_agent_name }}" "common_name={{ openbao_agent_name }}" "ttl={{ openbao_agent_cert_ttl }}"{% raw %} -}}
+  {{ .Cert }}{{ .Key | writeToFile {% endraw %}"{{ openbao_agent_dir }}/machine.key" "" "" "0600"{% raw %} }}
+  {{- end -}}{% endraw %}
+
+  EOT
+}
