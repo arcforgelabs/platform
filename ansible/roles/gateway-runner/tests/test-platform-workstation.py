@@ -28,6 +28,9 @@ devices:
   ws-1:
     joined: true
     jobs: [baseline, remote-desktop]
+  ws-3:
+    joined: true
+    jobs: [baseline, crabbox-serve]
   ws-2:
     joined: false
     jobs: [remote-desktop]
@@ -72,6 +75,44 @@ class PlatformWorkstationTests(unittest.TestCase):
             self.assertEqual(pws.main(["apply", "ws-1", SHA]), 0)
             (cmd,), _ = run.call_args
             self.assertEqual(cmd, ["ansible-playbook", "playbooks/workstation.yml", "--limit", "ws-1"])
+
+    def test_a_job_that_needs_keys_gets_them_from_the_stack_in_a_file_never_in_argv(self):
+        outputs = {"url": {"value": "https://crabbox.example"}, "shared_token": {"value": "tok-1"},
+                   "access_client_id": {"value": "id.access"}, "access_client_secret": {"value": "sec-1"}}
+        rs, work = self.fake_role_self()
+        seen = {}
+
+        def run(cmd, **kw):
+            if cmd[0] == pws.PLATFORM_TOFU:
+                self.assertEqual(cmd[1:3], ["tofu", "tofu/crabbox-coordinator"])
+                self.assertEqual(kw["cwd"], os.path.join(work, SHA))
+                return types.SimpleNamespace(returncode=0, stdout=json.dumps(outputs).encode())
+            vars_file = cmd[-1][1:]
+            seen["mode"] = os.stat(vars_file).st_mode & 0o777
+            with open(vars_file) as f:
+                seen["keys"] = json.load(f)
+            seen["cmd"] = cmd
+            return types.SimpleNamespace(returncode=0)
+
+        with self.patched(rs, work), mock.patch.object(pws.subprocess, "run", side_effect=run):
+            self.assertEqual(pws.main(["apply", "ws-3", SHA, "crabbox-serve"]), 0)
+        self.assertEqual(seen["mode"], 0o600)
+        self.assertEqual(seen["keys"]["crabbox_serve_keys"], {
+            "CRABBOX_COORDINATOR": "https://crabbox.example", "CRABBOX_COORDINATOR_TOKEN": "tok-1",
+            "CRABBOX_ACCESS_CLIENT_ID": "id.access", "CRABBOX_ACCESS_CLIENT_SECRET": "sec-1"})
+        self.assertNotIn("tok-1", " ".join(seen["cmd"]))
+        self.assertFalse(os.path.exists(seen["cmd"][-1][1:]), "the vars file outlived the run")
+
+    def test_refused_when_the_stack_has_no_key_yet(self):
+        rs, work = self.fake_role_self()
+
+        def run(cmd, **kw):
+            if cmd[0] != pws.PLATFORM_TOFU:
+                raise AssertionError("Ansible ran without the keys")
+            return types.SimpleNamespace(returncode=0, stdout=b'{"url": {"value": null}}')
+
+        with self.patched(rs, work), mock.patch.object(pws.subprocess, "run", side_effect=run):
+            self.assertEqual(pws.main(["apply", "ws-3", SHA]), 1)
 
     # Helpers
 
