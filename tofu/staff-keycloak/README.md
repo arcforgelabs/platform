@@ -103,11 +103,12 @@ public keys from the `openbao_jwt` output. No OIDC role, no discovery.
 
 - Client `openbao-cli`: public, device sign-in only, 5-minute access token,
   flow `openbao-browser` (a copy of `linode-browser`: YubiKey, every time).
-- Its tokens carry `sub`, `aud = openbao` and `groups` only. The groups and their
-  OpenBao policies come with #220.
+- Its tokens carry `sub`, `aud = openbao` and `groups` only. Group
+  `staff-write` (members in `openbao_staff_writers`) gets OpenBao role `staff`
+  and policy `staff-write`: put keys, never read them back (#220).
 - Key `openbao-2026` (ES256) signs only these tokens, so it rotates apart from
   the Linode key. To rotate: add a new ES256 key with `active = false` and a
   higher priority, apply, pin both public keys in OpenBao (reviewed pull
-  request), set the new key active, prove a sign-in, then remove the old key
+  request to `scripts/openbao/staff-jwt.json`, then the OpenBao `staff` step), set the new key active, prove a sign-in, then remove the old key
   here and in OpenBao.
 - None of this changes `keycloak_saml_client.linode` or `linode-browser`.

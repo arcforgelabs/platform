@@ -12,7 +12,7 @@
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
-need_tools bao openssl jq tar
+need_tools bao openssl jq tar python3 curl
 
 work="$(mktemp -d)"
 pid=""
@@ -44,6 +44,12 @@ listener "tcp" {
   tls_cert_file   = "$work/localhost.crt"
   tls_key_file    = "$work/localhost.key"
 }
+# As the openbao role: the recovery listener, loopback and plain HTTP.
+listener "tcp" {
+  address                                  = "127.0.0.1:$((port + 2))"
+  tls_disable                              = true
+  disable_unauthed_generate_root_endpoints = false
+}
 seal "static" {
   current_key_id = "test-1"
   current_key    = "file://$work/seal.key"
@@ -60,7 +66,10 @@ export BAO_ADDR="https://127.0.0.1:$port" BAO_CACERT="$work/localhost.crt"
 for _ in $(seq 20); do bao status >/dev/null 2>&1 && break; [ $? = 2 ] && break; sleep 0.5; done
 [ "$(bao_state)" = uninitialised ] || die "test server did not start; see $work/server.log"
 
-BAO_TOKEN="$(bao operator init -recovery-shares=1 -recovery-threshold=1 -format=json | jq -r .root_token)"
+init="$(bao operator init -recovery-shares=1 -recovery-threshold=1 -format=json)"
+BAO_TOKEN="$(jq -r .root_token <<<"$init")"
+recovery="$(jq -r '.recovery_keys_b64[0]' <<<"$init")"
+unset init
 export BAO_TOKEN
 wait_unsealed || die "test server did not unseal"
 for p in "$REPO"/scripts/openbao/policies/*.hcl; do
@@ -122,6 +131,39 @@ if (check_snapshot "$work/bad.snap") 2>/dev/null; then
   fail=$((fail + 1)); say "FAIL  a non-snapshot file passed check_snapshot"
 else
   pass=$((pass + 1)); say "ok    a non-snapshot file fails check_snapshot"
+fi
+
+# Staff and Arc sign-in (platform#220): staff-setup.sh gets the recovery key
+# on stdin, as `platform-openbao staff` does, with synthetic ES256 pins.
+for k in staff other; do
+  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$work/$k.key" 2>/dev/null
+done
+export OPENBAO_STAFF_JWT_FILE="$work/staff-jwt.json"
+jq -n --arg key "$(openssl pkey -in "$work/staff.key" -pubout -outform DER | base64 -w0)" '{
+  bound_issuer: "https://staff.example/realms/staff", bound_audiences: ["openbao"],
+  public_keys: {test: {public_key: $key}}}' >"$OPENBAO_STAFF_JWT_FILE"
+gateway_token="$BAO_TOKEN"
+export OPENBAO_RECOVERY_ADDR="http://127.0.0.1:$((port + 2))" OPENBAO_RECOVERY_SSH=''
+setup() { BAO_TOKEN='' "$REPO/scripts/openbao/staff-setup.sh"; }
+not_open() { curl -sS "$OPENBAO_RECOVERY_ADDR/v1/sys/generate-root/attempt" | jq -e '.started == false' >/dev/null; }
+result() { # result <description> <command...>
+  local what="$1"
+  shift
+  if "$@"; then pass=$((pass + 1)); say "ok    $what"; else fail=$((fail + 1)); say "FAIL  $what"; fi
+}
+bad_input() { ! printf 'not a key\n' | setup >/dev/null 2>&1; }
+wrong_key() { ! openssl rand -base64 32 | setup >/dev/null 2>&1 && not_open; }
+right_key() { printf '%s\n' "$recovery" | setup >>"$work/setup.log" 2>&1 && not_open; }
+result "staff setup refuses stdin that is not a key" bad_input
+result "staff setup with a wrong recovery key fails and cancels the generation" wrong_key
+result "staff setup with the recovery key" right_key
+result "staff setup a second time (key rotation run)" right_key
+grep -qx 'root token revoked; staff and Arc sign-in set up' "$work/setup.log" || { fail=$((fail + 1)); say "FAIL  setup log"; }
+unset recovery
+if GATEWAY_TOKEN="$gateway_token" python3 "$REPO/scripts/openbao/test-staff.py" "$work"; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1))
 fi
 
 say "$pass passed, $fail failed ($(bao version | head -n 1))"

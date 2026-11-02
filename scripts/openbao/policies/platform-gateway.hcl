@@ -6,7 +6,7 @@
 # storage. So the gateway cannot give itself more than this, and it cannot
 # make the audit log record secrets in clear text (a mount's
 # audit_non_hmac_* settings are set by tuning it). A change to sign-in needs a
-# person: a root token from the recovery key (bao operator generate-root),
+# person: a root token from the recovery key (scripts/openbao/staff-setup.sh),
 # revoked after use. scripts/openbao/test-local.sh checks these rules.
 path "secret/*" {
   capabilities = ["create", "read", "update", "patch", "delete", "list"]

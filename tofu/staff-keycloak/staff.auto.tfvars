@@ -17,3 +17,6 @@ master_admins = {
     last_name  = "Rodda"
   }
 }
+
+# May put keys into OpenBao, never read them back (platform#220).
+openbao_staff_writers = ["samuel"]

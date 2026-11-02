@@ -33,6 +33,12 @@ variable "master_admins" {
   description = "Master realm admins, by username. Admin is root of the platform. Each one signs in with a YubiKey passkey only."
 }
 
+variable "openbao_staff_writers" {
+  type        = set(string)
+  description = "Staff usernames in group staff-write: they may put keys into OpenBao, never read them back (platform#220)."
+  default     = []
+}
+
 variable "smtp" {
   type = object({
     host              = string

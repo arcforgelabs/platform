@@ -32,7 +32,7 @@
 # One recovery share: the file is already encrypted to each YubiKey (and
 # the paper key, once made), and any one of them opens it. Splitting the key inside one
 # file adds no protection. A root token later comes only from
-# `bao operator generate-root` with that recovery key.
+# the recovery key (scripts/openbao/staff-setup.sh shows how).
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
 

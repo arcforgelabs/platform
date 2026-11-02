@@ -94,6 +94,30 @@ Before a change to the policies, run `scripts/openbao/test-local.sh` on any
 machine with `bao`: it starts a throwaway OpenBao on loopback and checks what
 the gateway may and may not do.
 
+## Staff and Arc sign-in (4.2, #220)
+
+`scripts/openbao/configure-staff.sh` owns `auth/jwt-staff`: the pinned staff
+Keycloak public keys (`scripts/openbao/staff-jwt.json`), role `staff` (group
+`staff-write`, client `openbao-cli`, policy `staff-write`: write, never read)
+and role `arc` (client `arc-openbao`, policy `arc-read`: read `secret/arc/*`
+only). Tokens live 15 minutes. OpenBao never calls Keycloak.
+
+Only a root token can change sign-in, and none is kept. To set up, or after a
+key rotation, run on a workstation with a YubiKey:
+
+    scripts/openbao/staff-ceremony.sh <commit on main>
+
+It opens the recovery kit (PIN and touch) and pipes the recovery key to
+`sudo platform-openbao staff <commit>` on the gateway. `staff-setup.sh` makes
+a root token with it, runs `configure-staff.sh`, revokes the token and checks
+it is dead. OpenBao 2.5.3 and later turn the unauthenticated generate-root API
+off by default, and no token has the policy for the authenticated one, so the
+openbao role keeps it on one loopback listener (`openbao_recovery_port`,
+plain HTTP) that the gateway reaches over its root SSH to the host.
+
+Staff sign in with `scripts/openbao/staff-login.py` (device sign-in and the
+YubiKey).
+
 ## Gate
 
 1. **The audit log records a test read.** `scripts/openbao/gate-audit.sh`

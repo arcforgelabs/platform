@@ -18,6 +18,9 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day", platform#219):
                 ansible-playbook -i inventory/drill.yml playbooks/openbao.yml:
                 the throwaway restore-drill host only
     init        scripts/openbao/init.sh
+    staff       scripts/openbao/staff-setup.sh: staff and Arc sign-in
+                (platform#220). Reads the recovery key on stdin, from
+                scripts/openbao/staff-ceremony.sh on a YubiKey workstation
     gate        scripts/openbao/gate-audit.sh
     drill       scripts/openbao/restore-drill.sh
     publish     no script: makes the SOPS files that an earlier step left in
@@ -59,6 +62,7 @@ STEPS = {
     "playbook": ("ansible", ["ansible-playbook", "playbooks/openbao.yml"]),
     "drill-playbook": ("ansible", ["ansible-playbook", "-i", "inventory/drill.yml", "playbooks/openbao.yml"]),
     "init": ("", ["scripts/openbao/init.sh"]),
+    "staff": ("", ["scripts/openbao/staff-setup.sh"]),
     "gate": ("", ["scripts/openbao/gate-audit.sh"]),
     "drill": ("", ["scripts/openbao/restore-drill.sh"]),
 }

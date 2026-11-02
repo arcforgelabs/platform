@@ -99,3 +99,16 @@ data "keycloak_realm_keys" "staff_es256" {
 
   depends_on = [keycloak_realm_keystore_ecdsa_generated.openbao_2026]
 }
+
+# People who may put keys into OpenBao: the jwt-staff role staff binds this
+# group claim and gives policy staff-write (write, never read back; #220).
+resource "keycloak_group" "openbao_staff_write" {
+  realm_id = keycloak_realm.staff.id
+  name     = "staff-write"
+}
+
+resource "keycloak_group_memberships" "openbao_staff_write" {
+  realm_id = keycloak_realm.staff.id
+  group_id = keycloak_group.openbao_staff_write.id
+  members  = [for username in var.openbao_staff_writers : keycloak_user.staff[username].username]
+}
