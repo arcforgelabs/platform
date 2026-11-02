@@ -2,6 +2,10 @@
 
 Design: [`docs/tailscale-iac-yubikey-design.md`](../../docs/tailscale-iac-yubikey-design.md).
 
+For `place-oauth-client --stack staff-keycloak-host`, see the
+[plan and apply setup](../../tofu/staff-keycloak-host/README.md#tailscale-credentials-for-plan-and-apply).
+Plan needs a separate `auth_keys:read` client. Apply keeps the `auth_keys` client.
+
 **#137 is the home** for read-only `scripts/tailscale/` export/diff. Write-path
 scripts (including `drift-check`) stay on held **#135** until R1 exists.
 

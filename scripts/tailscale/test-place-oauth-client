@@ -12,7 +12,13 @@ chmod 700 "$t/secrets" "$t/secrets/plan" "$t/secrets/apply"
 # The clipboard is a file.
 cat >"$t/bin/xclip" <<EOF
 #!/usr/bin/env bash
-if [ "\${1:-}" = -o ]; then cat "$t/clip"; else cat >"$t/clip"; fi
+if [ "\${1:-}" = -o ]; then
+  cat "$t/clip"
+  exit "\${CLIP_READ_STATUS:-0}"
+else
+  [ "\${CLIP_CLEAR_STATUS:-0}" = 0 ] || exit "\$CLIP_CLEAR_STATUS"
+  cat >"$t/clip"
+fi
 EOF
 # sudo: the first stdin line must be the password, then run the command.
 cat >"$t/bin/sudo" <<'EOF'
@@ -26,6 +32,12 @@ EOF
 # ssh: run the command here, with the gateway's paths moved into $t.
 cat >"$t/bin/ssh" <<EOF
 #!/usr/bin/env bash
+if [ -n "\${HANDOFF_SIGNAL:-}" ]; then
+  cat >/dev/null
+  kill -s "\$HANDOFF_SIGNAL" "\$PPID"
+  exit 23
+fi
+if [ -n "\${SSH_FAIL:-}" ]; then cat >/dev/null; exit 23; fi
 while [ "\${1#-}" != "\$1" ]; do shift 2; done
 shift
 cmd="\$*"
@@ -58,15 +70,35 @@ print(s.server_address[1], flush=True)
 s.serve_forever()
 EOF
 echo '{}' >"$t/scopes"
-coproc SERVER { python3 -I "$t/server.py" "$t/scopes"; }
+coproc SERVER { exec python3 -I "$t/server.py" "$t/scopes"; }
+listener_pid=$SERVER_PID
+cleanup() {
+  kill "$listener_pid" 2>/dev/null || true
+  wait "$listener_pid" 2>/dev/null || true
+  rm -rf "$t"
+}
+trap cleanup EXIT
 read -r port <&"${SERVER[0]}"
-trap 'kill "$SERVER_PID" 2>/dev/null; rm -rf "$t"' EXIT
 scopes() { printf '%s' "$1" >"$t/scopes"; }
 
 export PATH="$t/bin:$PATH" GATEWAY_SUDO_PASSWORD_CMD='echo test-sudo-password'
 export TAILSCALE_TOKEN_URL="http://127.0.0.1:$port/token"
 unset WAYLAND_DISPLAY
-run() { "$here/place-oauth-client" --copied "$@" >"$t/out" 2>&1; }
+run() {
+  local status=0 copied_value
+  copied_value="$(cat "$t/clip")"
+  "$here/place-oauth-client" --copied "$@" >"$t/out" 2>&1 || status=$?
+  if [ "${CLIP_CLEAR_STATUS:-0}" = 0 ]; then
+    [ ! -s "$t/clip" ] || fail "clipboard retained after handoff (exit $status)"
+  else
+    [ "$(cat "$t/clip")" = "$copied_value" ] || fail "failed clear fixture changed clipboard"
+    grep -q 'clipboard clearing failed; clear it manually' "$t/out" || fail "failed clear was hidden"
+    ! grep -q 'clipboard cleared' "$t/out" || fail "failed clear reported success"
+  fi
+  ! grep -Fq 'test-sudo-password' "$t/out" || fail "handoff printed a secret"
+  [ -z "$copied_value" ] || ! grep -Fq -- "$copied_value" "$t/out" || fail "copied value reached output"
+  return "$status"
+}
 fail() { echo "FAIL: $*"; cat "$t/out"; exit 1; }
 id=kTestClient1CNTRL
 secret="tskey-client-$id-SecretPart0123456789abcdef"
@@ -80,21 +112,19 @@ printf '%s' "$secret" >"$t/clip"
 run plan "$id" || fail "tailscale plan was refused"
 [ "$(cat "$t/secrets/plan/tailscale.env")" = "$(printf 'AWS_ACCESS_KEY_ID=x\nAWS_SECRET_ACCESS_KEY=y\nTAILSCALE_OAUTH_CLIENT_ID=%s\nTAILSCALE_OAUTH_CLIENT_SECRET=%s' "$id" "$secret")" ] ||
   fail "tailscale plan file is wrong"
-[ ! -s "$t/clip" ] || fail "clipboard not cleared"
-! grep -q SecretPart "$t/out" || fail "secret printed"
 echo "ok 1 tailscale plan: appended, clipboard cleared, no secret printed"
 
 # 2. A second client for the same file is refused.
 printf '%s' "$secret" >"$t/clip"
 ! run plan "$id" || fail "second client was accepted"
 [ "$(grep -c ^TAILSCALE_ "$t/secrets/plan/tailscale.env")" = 2 ] || fail "second client was written"
-[ -s "$t/clip" ] || fail "clipboard cleared on failure"
-echo "ok 2 a second client is refused, clipboard kept"
+echo "ok 2 a second client is refused, clipboard cleared"
 
 # 3. prod-arc-node apply: the secret only, as TF_VAR_tailscale_oauth_client.
 #    The client id comes from the secret.
 scopes "{\"$id\": \"auth_keys\"}"
 new_file "$t/secrets/apply/prod-arc-node.env"
+printf '%s' "$secret" >"$t/clip"
 run --stack prod-arc-node apply || fail "prod-arc-node apply was refused"
 [ "$(tail -n 1 "$t/secrets/apply/prod-arc-node.env")" = "TF_VAR_tailscale_oauth_client=$secret" ] ||
   fail "prod-arc-node file is wrong"
@@ -138,10 +168,12 @@ echo "ok 8 a plan client with a write scope is refused"
 # 9. A tailscale apply client without dns is refused; all:read too.
 new_file "$t/secrets/apply/tailscale.env"
 scopes "{\"$id\": \"policy_file feature_settings devices:core:read devices:posture_attributes\"}"
+printf '%s' "$secret" >"$t/clip"
 ! run apply "$id" || fail "apply client without dns accepted"
 grep -q "missing \['dns'\]" "$t/out" || fail "wrong message for a missing scope"
 new_file "$t/secrets/plan/tailscale.env"
 scopes "{\"$id\": \"$ts_plan all:read\"}"
+printf '%s' "$secret" >"$t/clip"
 ! run plan "$id" || fail "plan client with all:read accepted"
 grep -q "not allowed \['all:read'\]" "$t/out" || fail "wrong message for all:read"
 [ "$(wc -l <"$t/secrets/plan/tailscale.env")" = 2 ] || fail "all:read client was written"
@@ -149,12 +181,69 @@ echo "ok 9 a missing scope, and all:read on a plan client, are refused"
 
 # 10. A token answer with no scopes, or a refused secret, writes nothing.
 scopes "{\"$id\": null}"
+printf '%s' "$secret" >"$t/clip"
 ! run apply "$id" || fail "answer without scopes accepted"
 scopes '{}'
+printf '%s' "$secret" >"$t/clip"
 ! run apply "$id" || fail "refused secret accepted"
 grep -q 'Tailscale refused the client' "$t/out" || fail "wrong message for a refused secret"
 [ "$(wc -l <"$t/secrets/apply/tailscale.env")" = 2 ] || fail "apply/tailscale.env was written"
 echo "ok 10 no scopes or a refused secret writes nothing"
+
+# 11. Staff Keycloak plan and apply keep separate scopes and preserve other keys.
+for mode in plan apply; do
+  if [ "$mode" = plan ]; then granted=auth_keys:read; else granted='auth_keys auth_keys:read'; fi
+  scopes "{\"$id\": \"$granted\"}"
+  file="$t/secrets/$mode/staff-keycloak-host.env"
+  new_file "$file"
+  printf 'TF_VAR_google_access_token=fake-google-token\n' >>"$file"
+  printf '%s' "$secret" >"$t/clip"
+  run --stack staff-keycloak-host "$mode" || fail "staff Keycloak $mode was refused"
+  [ "$(cat "$file")" = "$(printf 'AWS_ACCESS_KEY_ID=x\nAWS_SECRET_ACCESS_KEY=y\nTF_VAR_google_access_token=fake-google-token\nTAILSCALE_OAUTH_CLIENT_ID=%s\nTAILSCALE_OAUTH_CLIENT_SECRET=%s' "$id" "$secret")" ] ||
+    fail "staff Keycloak $mode file is wrong"
+  [ "$(stat -c %a "$file")" = 600 ] || fail "staff Keycloak $mode permissions changed"
+done
+echo "ok 11 staff Keycloak: separate plan and apply clients, other keys kept, clipboard cleared"
+
+# 12. Staff Keycloak refuses writes in plan, missing read scope, and read-only apply.
+for pair in 'plan auth_keys' 'plan dns:read' 'apply auth_keys:read'; do
+  read -r mode granted <<<"$pair"
+  scopes "{\"$id\": \"$granted\"}"
+  file="$t/secrets/$mode/staff-keycloak-host.env"
+  new_file "$file"
+  printf '%s' "$secret" >"$t/clip"
+  ! run --stack staff-keycloak-host "$mode" || fail "staff Keycloak $mode accepted $granted"
+  grep -q "wrong scopes for $mode/staff-keycloak-host" "$t/out" || fail "wrong staff Keycloak scope error"
+  [ "$(cat "$file")" = "$(printf 'AWS_ACCESS_KEY_ID=x\nAWS_SECRET_ACCESS_KEY=y')" ] || fail "staff Keycloak wrong scopes changed file"
+done
+echo "ok 12 staff Keycloak: wrong scopes refused before write, clipboard cleared"
+
+# 13. Failure/signal cleanup clears copied data when possible; a failed clear
+# leaves an actionable warning without masking the original status.
+for phase in read password empty-password ssh INT TERM HUP clear-failure clear-after-success; do
+  printf '%s' "$secret" >"$t/clip"
+  status=0
+  expected=1
+  case "$phase" in
+    read) expected=42; CLIP_READ_STATUS=42 run --stack staff-keycloak-host plan || status=$? ;;
+    password) GATEWAY_SUDO_PASSWORD_CMD=false run --stack staff-keycloak-host plan || status=$? ;;
+    empty-password) GATEWAY_SUDO_PASSWORD_CMD='printf ""' run --stack staff-keycloak-host plan || status=$? ;;
+    ssh) SSH_FAIL=1 run --stack staff-keycloak-host plan || status=$? ;;
+    INT) expected=130; HANDOFF_SIGNAL=INT run --stack staff-keycloak-host plan || status=$? ;;
+    TERM) expected=143; HANDOFF_SIGNAL=TERM run --stack staff-keycloak-host plan || status=$? ;;
+    HUP) expected=129; HANDOFF_SIGNAL=HUP run --stack staff-keycloak-host plan || status=$? ;;
+    clear-failure) CLIP_CLEAR_STATUS=79 GATEWAY_SUDO_PASSWORD_CMD=false run --stack staff-keycloak-host plan || status=$? ;;
+    clear-after-success)
+      expected=79
+      scopes "{\"$id\": \"auth_keys:read\"}"
+      new_file "$t/secrets/plan/staff-keycloak-host.env"
+      CLIP_CLEAR_STATUS=79 run --stack staff-keycloak-host plan || status=$?
+      grep -q '^TAILSCALE_OAUTH_CLIENT_ID=' "$t/secrets/plan/staff-keycloak-host.env" || fail "successful write was not exercised"
+      ;;
+  esac
+  [ "$status" = "$expected" ] || fail "$phase changed exit status: $status instead of $expected"
+done
+echo "ok 13 partial read, password, SSH, handled signals preserve failure status; failed clearing warns honestly"
 
 [ -z "$(ls -A "$t/run")" ] || fail "a temporary file was left on /run"
 echo "ALL PASS"
