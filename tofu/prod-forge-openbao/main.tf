@@ -25,7 +25,9 @@ resource "linode_instance" "openbao" {
   tags   = ["prod", "openbao", "platform"]
 
   # No swap: OpenBao does not lock memory, so secrets must never be paged to
-  # disk.
+  # disk. Linode still makes a 512 MB swap disk at create (seen on this host
+  # and the drill host, platform#543), so the openbao role turns swap off and
+  # masks swap.target; swap_size is ignored below so state stops drifting.
   swap_size = 0
 
   # The Linode provider needs authorized_keys or root_pass with an image. So
@@ -59,7 +61,8 @@ resource "linode_instance" "openbao" {
     # The join key is spent after first boot. A new key must never replace
     # the host and its Raft data. authorized_keys matters only when the host
     # is built; a change to it would replace the host, so it is ignored.
-    ignore_changes = [metadata, authorized_keys]
+    # swap_size: see above; the role, not Linode, keeps swap off.
+    ignore_changes = [metadata, authorized_keys, swap_size]
   }
 }
 
