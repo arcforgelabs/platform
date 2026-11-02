@@ -162,6 +162,35 @@ class PlaceKeyTests(unittest.TestCase):
             code, _, _ = self.run_main(["apply/tailscale.env", "GITHUB_APP_PERMISSIONS", "--replace"], value)
             self.assertEqual(code, 1, value)
 
+    def test_copy_moves_one_key_between_env_files_and_never_prints_it(self):
+        # #511: tofu/retire borrows the svc-work-gateway key from its own file.
+        src = os.path.join(self.dir, "apply", "work-gateway.env")
+        with open(src, "w") as f:
+            f.write("AWS_ACCESS_KEY_ID=a\nVULTR_API_KEY=VULTRKEY1234567890\n")
+        os.chmod(src, 0o600)
+        code, out, err = self.run_main(["--copy", "apply/work-gateway.env", "apply/tailscale.env", "VULTR_API_KEY"], None)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("VULTRKEY", out + err)
+        self.assertEqual(self.read(self.env), "AWS_ACCESS_KEY_ID=a\nAWS_SECRET_ACCESS_KEY=b\nVULTR_API_KEY=VULTRKEY1234567890\n")
+        again, _, err = self.run_main(["--copy", "apply/work-gateway.env", "apply/tailscale.env", "VULTR_API_KEY"], None)
+        self.assertEqual(again, 1)
+        self.assertIn("already holds", err)
+        os.mkdir(os.path.join(self.dir, "plan"), 0o700)
+        plan = os.path.join(self.dir, "plan", "tailscale.env")
+        with open(plan, "w") as f:
+            f.write("")
+        os.chmod(plan, 0o600)
+        for argv in (
+            ["--copy", "apply/work-gateway.env", "plan/tailscale.env", "VULTR_API_KEY"],
+            ["--copy", "apply/work-gateway.env", "apply/tailscale.env", "AWS_ACCESS_KEY_ID"],
+            ["--copy", "apply/missing.env", "apply/tailscale.env", "VULTR_API_KEY"],
+            ["--copy", "apply/tailscale.env", "apply/work-gateway.env", "TF_VAR_linode_token"],
+        ):
+            code, out, err = self.run_main(argv, None)
+            self.assertEqual(code, 1, argv)
+            self.assertNotIn("VULTRKEY", out + err)
+        self.assertEqual(self.read(plan), "")
+
     def test_refuses_an_open_file(self):
         os.chmod(self.env, 0o644)
         code, _, err = self.run_main(["apply/tailscale.env", "TF_VAR_linode_token"], "a" * 64)
