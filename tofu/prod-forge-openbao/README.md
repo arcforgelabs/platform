@@ -116,8 +116,12 @@ A machine runs the stock OpenBao Agent (`ansible/roles/openbao-agent`,
 certificate (`scripts/openbao/issue-machine-cert.sh`). After that the Agent
 signs in, keeps the token in `/run/openbao-agent/token` for the app (OpenClaw's
 stock vault plugin reads it with `token_file`) and renews the 30-day
-certificate itself. A new machine, for example a customer Gateway, is one
-more `machines=` entry, one more staff-setup run and one Agent run.
+certificate itself. A new Arc Forge machine is one more `machines=` entry, one
+more staff-setup run and one Agent run. Customer Gateways use the same Agent
+and certificate sign-in later, but into their own namespace
+`customers/<name>/` only: the last step of the #193 build order, after the
+unseal box and three Raft nodes. The customer Keycloak box never calls
+OpenBao (#193 item 8).
 
 Vendor parent keys (#244) go in `kv-admin/`. The gateway reads one only after
 a person in `staff-approve` approves (`bao write sys/control-group/authorize
