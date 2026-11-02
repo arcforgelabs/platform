@@ -83,6 +83,9 @@ platform_plan_stacks:
   # coordinator's shared and admin tokens and the Access service token
   # secret. tofu/crabbox-coordinator/README.md.
   crabbox-coordinator: main
+  # The Claude to Arc A2A door (platform#529): its state holds the A2A peer
+  # token and the Access service token secret. tofu/arc-a2a/README.md.
+  arc-a2a: main
   # The estate check (platform#199): data sources only. Its plan keys can
   # read every Linode and Vultr server, so no pull request's code gets them.
   # tofu/estate/README.md.
