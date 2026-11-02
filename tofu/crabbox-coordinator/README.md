@@ -28,10 +28,10 @@ service token, and the Worker checks the shared token
 | `random_password.shared_token`, `.admin_token`, `.session_secret` | The coordinator's bearer tokens and session secret. They live in this stack's encrypted state, so the stack is `main` in `platform_plan_stacks`. |
 | `cloudflare_zero_trust_access_service_token.cli` | The one service token that callers and the serve agent send. It lasts 90 days. |
 | `cloudflare_zero_trust_access_policy.cli`, `..._application.coordinator` | `crabbox.arcforge.au` lets in only that service token. The app exists before the address, so the coordinator is never open. |
-| `cloudflare_workers_script.coordinator` | `arcforge-crabbox-coordinator`, from `bundle/` only when `bundle_dir` is set. |
+| `cloudflare_workers_script.coordinator` | `arcforge-crabbox-coordinator`, from `bundle/` (`bundle_dir`, default `bundle`). |
 | `cloudflare_workers_cron_trigger.coordinator` | Upstream's `*/15 * * * *` maintenance. |
 | `cloudflare_workers_script_subdomain.coordinator` | No `workers.dev` route. |
-| `cloudflare_workers_custom_domain.coordinator` | The address, only when `serve_hostname = true`. |
+| `cloudflare_workers_custom_domain.coordinator` | The address (`serve_hostname`, default `true`). It depends on the Access app, so the address is never open. |
 
 ## Settings (upstream names)
 
@@ -54,7 +54,7 @@ openclaw/crabbox, tag in bundle/RELEASE
   -> bundle/index.js (that build) and bundle/public/ (upstream worker/public)
   -> CI: scripts/crabbox/check-bundle.sh clones the tag, checks the commit,
      builds again and requires the same files
-  -> merge: the gateway applies with bundle_dir = "bundle"
+  -> merge: the gateway applies main (bundle_dir defaults to "bundle")
 ```
 
 The build is byte-reproducible, so CI proves that the bundle is the stock
@@ -68,7 +68,7 @@ request.
 2. `platform-tofu new-state-key tofu/crabbox-coordinator`.
 3. Mint the plan and apply tokens (below), with `--ttl 90d` and the gateway's addresses only.
 4. Run the gateway-runner role (it adds the stack to `plan-stacks`).
-5. Apply with `bundle_dir = "bundle"`, then with `serve_hostname = true`.
+5. `platform-tofu apply tofu/crabbox-coordinator` from a copy of merged main: the Access app, then the Worker, then the address.
 6. Check: `/v1/health` through Access with the service token gives 200, and without it Access refuses.
 
 ## Credentials
