@@ -20,7 +20,7 @@ internet ──X──> own network, no ingress rule ──X──> nftables (ta
 
 | Resource | What it is |
 |---|---|
-| `google_compute_instance.keycloak` | Ubuntu 26.04 LTS, Shielded VM, no service account, no IPv6, `prevent_destroy = false` for the rebuild (#385) |
+| `google_compute_instance.keycloak` | Ubuntu 26.04 LTS, Shielded VM, no service account, no IPv6, `prevent_destroy = true` (set again after the 2 Nov 2026 rebuild, #385) |
 | `google_compute_network.keycloak` and its subnetwork | Its own network with no firewall rule, so Google's implied rules drop all ingress. Not `default`, which allows SSH from the internet |
 | `google_compute_resource_policy.daily` | Daily disk snapshot in Sydney, kept 14 days |
 | `tailscale_tailnet_key.join` | Single use, pre-approved, `tag:staff-keycloak`, one hour |

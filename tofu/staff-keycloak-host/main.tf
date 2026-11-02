@@ -126,9 +126,9 @@ resource "google_compute_instance" "keycloak" {
     # replaces the host and its database. Only a new key (local.build) does.
     ignore_changes       = [metadata["user-data"]]
     replace_triggered_by = [tailscale_tailnet_key.join]
-    # Allow the rebuild: no realm data is on the failed host (platform#385).
-    # A follow-up pull request after a successful rebuild sets this to true.
-    prevent_destroy = false
+    # The host holds the staff realm and its passkeys (rebuilt 2 Nov 2026,
+    # platform#385). To rebuild again, set this to false in a pull request.
+    prevent_destroy = true
   }
 }
 
