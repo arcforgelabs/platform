@@ -265,6 +265,7 @@ plan() {
       esac
     fi
   fi
+  role_shared # plans share a stack, but never overlap a role run
   state_passphrase "$name" "$tmp/state-passphrase"
   credentials plan "$name" "$tmp/provider.env"
   sandbox plan "$stack" "$name" "$src"
@@ -337,12 +338,16 @@ no_apply_running() {
   fi
 }
 
+role_shared() { # a gateway role run (platform-role-self) holds it alone (#527)
+  root_dir "$LOCK_DIR"
+  exec 8>"$LOCK_DIR/gateway-role.lock"
+  flock -s -n 8 || die "a gateway role run holds $LOCK_DIR/gateway-role.lock; run again when it ends"
+}
+
 lock() { # one OpenTofu run per stack on this host
   root_dir "$LOCK_DIR"
   no_apply_running
-  # Shared: a gateway role run (platform-role-self) holds it alone (#527).
-  exec 8>"$LOCK_DIR/gateway-role.lock"
-  flock -s -n 8 || die "a gateway role run holds $LOCK_DIR/gateway-role.lock; run again when it ends"
+  role_shared
   exec 9>"$LOCK_DIR/$1.lock"
   flock -n 9 || die "another run on this stack holds $LOCK_DIR/$1.lock"
 }
@@ -428,6 +433,7 @@ new_state_key() {
   [ $# -eq 1 ] || usage
   name="$(stack_name "$1")"
   $from_runner && die "the runner may only plan"
+  role_shared
   config="$(pwd -P)/.sops.yaml"
   [ -f "$config" ] || die "run from the root of a platform checkout"
   trusted "$config"
