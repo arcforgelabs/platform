@@ -1,0 +1,12 @@
+#cloud-config
+# Restore drill only (drill.tf). Stop the copy's tailnet and Keycloak at
+# once: the copy must never act as the live host.
+bootcmd:
+  - [systemctl, stop, tailscaled.service, keycloak.service]
+write_files:
+  - path: /run/drill-check.sh
+    permissions: "0700"
+    content: |
+      ${indent(6, check)}
+runcmd:
+  - [bash, -c, "systemctl mask --now tailscaled.service keycloak.service; bash /run/drill-check.sh > /dev/ttyS0 2>&1"]
