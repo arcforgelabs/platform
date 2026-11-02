@@ -7,7 +7,8 @@
 A client ID is c and five Crockford base 32 characters (0-9 and a-z without
 i, l, o and u), for example c7k2mq. It is random, so a box name, address or
 bucket says nothing about the client. customers/<client id>.yaml is the only
-place that holds the client's real name (display_name). This script reads
+place that holds the client's real names: display_name (the name we use) and
+the optional legal_name (the registered company name). This script reads
 those files only: no network, no secret.
 """
 import pathlib
@@ -22,14 +23,16 @@ RESERVED = {"c0test"}
 CUSTOMERS = pathlib.Path(__file__).resolve().parents[2] / "customers"
 
 
+def field(text: str, key: str) -> str:
+    """One top-level string value, without a YAML library."""
+    return next((m.group(1).strip().strip("'\"") for m in
+                 (re.match(rf"{key}:\s*(.+?)\s*(#.*)?$", line) for line in text.splitlines()) if m), "")
+
+
 def files(folder: pathlib.Path) -> dict:
-    """{client id: display name} from the customer files, without a YAML library."""
-    found = {}
-    for path in sorted(folder.glob("*.yaml")):
-        name = next((m.group(1).strip().strip("'\"") for m in
-                     (re.match(r"display_name:\s*(.+?)\s*(#.*)?$", line) for line in path.read_text().splitlines()) if m), "")
-        found[path.stem] = name
-    return found
+    """{client id: (display name, legal name)} from the customer files."""
+    return {path.stem: (field(path.read_text(), "display_name"), field(path.read_text(), "legal_name"))
+            for path in sorted(folder.glob("*.yaml"))}
 
 
 def new(folder: pathlib.Path) -> str:
@@ -42,7 +45,8 @@ def new(folder: pathlib.Path) -> str:
 
 def whois(folder: pathlib.Path, text: str) -> list:
     text = text.strip().lower()
-    return [(cid, name) for cid, name in files(folder).items() if text == cid or (text and text in name.lower())]
+    return [(cid, name) for cid, (name, legal) in files(folder).items()
+            if text == cid or (text and (text in name.lower() or text in legal.lower()))]
 
 
 def main(argv: list) -> int:

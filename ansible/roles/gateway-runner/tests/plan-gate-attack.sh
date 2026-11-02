@@ -467,7 +467,7 @@ try_source "customers/czed00.yaml is renamed; only an added or changed customers
 try_source "customers/old.yaml is removed; only an added or changed customers/ file plans" delete
 try_source "a file with an unsafe name 'customers/../x.yaml'" climb
 try_source "customers/cacme0.yaml is not YAML" badyaml
-try_source "customers/cacme0.yaml: the keys must be id, display_name, login, staff, support_email, agent_name and an optional instance" extrakey
+try_source "customers/cacme0.yaml: the keys must be id, display_name, login, staff, support_email, agent_name, an optional instance and an optional legal_name" extrakey
 try_source "customers/cacme0.yaml: support_email is not a lower-case email address" bademail
 try_source "customers/cacme0.yaml: id must be the file name" namemismatch
 try_source "customers/cacme0.yaml uses a YAML anchor or alias" anchor
