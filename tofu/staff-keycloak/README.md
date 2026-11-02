@@ -46,7 +46,9 @@ host's SSH window (2 hours after the host plan):
 
 1. `sudo staff-keycloak-fetch-client` puts `KEYCLOAK_CLIENT_ID`
    and `KEYCLOAK_CLIENT_SECRET` (the bootstrap admin client) into
-   `apply/staff-keycloak.env`.
+   `apply/staff-keycloak.env`. After a rebuild (a new tailnet device), it
+   first drops the old box's host keys and its old bootstrap client, so the
+   new box is trusted on first contact (#385).
 2. `platform-tofu` plan and apply this stack. Then plan again: the first
    apply reads the signing keys before the new key exists, so the
    `saml_signing_certificates` output is complete only after the second run.
