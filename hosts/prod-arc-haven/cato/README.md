@@ -4,6 +4,19 @@ Related: [platform#127](https://github.com/arcforgelabs/platform/issues/127).
 
 **Source prepared. Not installed. Board cutover remains blocked by live gates.**
 
+## Live state (2 November 2026)
+
+**Live Cato differs from config.patch.json.** Samuel gave Cato full tools again on 2 November 2026 (thread message, 10:52 UTC).
+Reason: on 2026.10.9, delegated agents inherit the requester's tool limits, so the restricted Cato blocked its workers.
+Until 2026.10.10 brings tool delegation, Cato has soft guardrails only (instructions), not the hard allow and deny lists below.
+config.patch.json and check-policy.mjs stay as the target for 2026.10.10. They are not a record of the live config.
+
+Observed on Haven, `openclaw sandbox explain --agent cato` (2026.10.9, run by Samuel, 10:54 UTC): mode off, runtime direct,
+workspace `/home/deploy/.openclaw/workspace-cato`. The default sandbox tool list prints but has no effect without a sandbox.
+The Skill Workshop runs in "auto" mode: a background review created the learned skill session-execution-check in a Cato chat.
+
+Next: on 2026.10.10, restore the allow and deny lists, use tool delegation for the workers, and run the live gates below.
+
 ## Owner and authority
 
 Platform owns the config-in-code target for Haven under issue #127. The existing customer role is not a safe Haven deployment path.
