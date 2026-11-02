@@ -40,7 +40,7 @@ Nothing is applied yet. Each step is from prod-forge-gateway by Deploy
 record:
 
 1. Supplier record: Keycloak and PostgreSQL on our own box, Cloudflare Tunnel
-   and the Google Workspace SMTP relay (all under existing suppliers), in
+   and Cloudflare Email Service (all under existing suppliers), in
    arcforgelabs/business `docs/suppliers.md`. The box costs US$24 a month.
 2. `tofu/tailscale`: merge the `tag:keycloak` grants (a separate pull request at step 5.1, because `tofu/tailscale` applies on merge).
    `tailscale serve` needs tailnet HTTPS certificates: `https_enabled = true`
@@ -56,9 +56,9 @@ record:
 6. Write `host.json`: `host_secrets` plus `admin_client_secret` (made on the
    gateway, 32 bytes of random hex, never printed).
 7. `ansible-playbook playbooks/keycloak.yml --diff`.
-8. Google Admin console (Samuel): allow the box's public IPv4 in the SMTP
-   relay, sender `noreply@arcforge.au` as an alias on an existing user.
-   Check SPF and DKIM for arcforge.au first.
+8. Mail needs no step here: `tofu/keycloak` sends through Cloudflare Email
+   Service with a token (platform#549), not by the box's address. No Google
+   Admin relay rule for this box.
 9. Restore drill (role README) before the first customer account.
 
 ## Tests

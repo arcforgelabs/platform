@@ -21,7 +21,8 @@ CI). The issuer is `https://accounts.arcforge.au/realms/arcforge`.
 
 | Resource | What it is |
 |---|---|
-| `keycloak_realm.arcforge` | Organizations on. No self-registration, verified email, no duplicate email. Passwords 12 or more, not the username or email, not the last 3. Lockout after 5 failures (wait grows to 15 minutes). Sessions: idle 1 h, at most 10 h. Mail through `smtp-relay.gmail.com:587` (STARTTLS) from `noreply@arcforge.au`, allowed by IP, so no password is stored. Passkeys on the login form. |
+| `keycloak_realm.arcforge` | Organizations on. No self-registration, verified email, no duplicate email. Passwords 12 or more, not the username or email, not the last 3. Lockout after 5 failures (wait grows to 15 minutes). Sessions: idle 1 h, at most 10 h. Mail through Cloudflare Email Service (`smtp.mx.cloudflare.net:465`, implicit TLS) as `Arc Forge <noreply@accounts.arcforge.au>`, signed in with the Email Sending token (platform#549). Passkeys on the login form. |
+| `cloudflare_email_sending_subdomain.signin` | Onboards `accounts.arcforge.au` as the mail sending subdomain. Cloudflare keeps its mail records on child names (DKIM selector, `cf-bounce`, `_dmarc`), so the sign-in host's tunnel CNAME stays. Email Sending is in public beta (since 16 Apr 2026, SMTP since 8 Jun 2026); the fallback is the Google Workspace relay. |
 | `keycloak_realm_events.realm` | `arcforge` and `master`: sign-in and admin events with details, 90 days, to `jboss-logging` (the journal), for the Wazuh rules (platform#185). |
 | `keycloak_required_action.configure_totp` | Default action: every account sets up a one-time code at first sign-in, and the browser flow asks for it each time. |
 | `keycloak_required_action.register_passkey` | Enabled, not forced: a person can add a passkey. |
@@ -79,7 +80,8 @@ Names only, root 0600 on prod-forge-gateway in
 
 | File | Contents |
 |---|---|
-| `plan/` and `apply/keycloak.env` | `KEYCLOAK_CLIENT_ID=platform-tofu`, `KEYCLOAK_CLIENT_SECRET` (the `admin_client_secret` the role gives Keycloak at first start), `CLOUDFLARE_API_TOKEN` (Access Identity Providers Read; Write for apply), the state bucket's `AWS_*`. |
+| `plan/` and `apply/keycloak.env` | `KEYCLOAK_CLIENT_ID=platform-tofu`, `KEYCLOAK_CLIENT_SECRET` (the `admin_client_secret` the role gives Keycloak at first start), `CLOUDFLARE_API_TOKEN` (Access Identity Providers Read, Zone Read and Email Sending Read for arcforge.au; Write for apply), `TF_VAR_mail_token`, the state bucket's `AWS_*`. |
+| `TF_VAR_mail_token` | A separate Cloudflare token with Email Sending Edit only, minted with `mint-token --ttl 90d`. It is Keycloak's SMTP password (the user name is the literal `api_token`), so it sits in the realm and in this stack's encrypted state. Rotate: mint a new one, apply, then revoke the old one. Register row `keycloak-mail-token`. |
 
 The first-start admin client is a temporary bootstrap client in the master
 realm. Before the first customer, replace it with a permanent service client
@@ -90,7 +92,10 @@ that holds only the roles this stack needs, and delete the bootstrap one.
 After `tofu/keycloak-host` and the Ansible role (its README, Apply), by
 Deploy record from the gateway: `platform-tofu new-state-key tofu/keycloak`,
 write the env files, `platform-tofu apply tofu/keycloak`. Then sign in once as
-a test person through a claw gate and check that Access sees `groups`.
+a test person through a claw gate and check that Access sees `groups`, and
+send one password-reset mail each to a Gmail and an Outlook inbox. Check that
+it lands in the inbox from `Arc Forge <noreply@accounts.arcforge.au>`, and
+read its DKIM and DMARC result in the message headers (platform#549).
 
 ## Tests
 

@@ -16,6 +16,7 @@ mock_provider "keycloak" {
 
 variables {
   state_passphrase = "test-passphrase-that-is-long-enough-000"
+  mail_token       = "fake-email-sending-token"
 }
 
 run "one_realm_with_organizations_and_no_self_sign_up" {
@@ -42,8 +43,13 @@ run "one_realm_with_organizations_and_no_self_sign_up" {
   }
 
   assert {
-    condition     = keycloak_realm.arcforge.smtp_server[0].host == "smtp-relay.gmail.com" && length(keycloak_realm.arcforge.smtp_server[0].auth) == 0
-    error_message = "Mail goes through the Google Workspace relay, locked by IP, with no stored password."
+    condition     = keycloak_realm.arcforge.smtp_server[0].host == "smtp.mx.cloudflare.net" && keycloak_realm.arcforge.smtp_server[0].port == "465" && keycloak_realm.arcforge.smtp_server[0].ssl && keycloak_realm.arcforge.smtp_server[0].auth[0].username == "api_token"
+    error_message = "Mail goes through Cloudflare Email Service: port 465 with implicit TLS, signed in with the Email Sending token (platform#549)."
+  }
+
+  assert {
+    condition     = keycloak_realm.arcforge.smtp_server[0].from == "noreply@accounts.arcforge.au" && cloudflare_email_sending_subdomain.signin.name == "accounts.arcforge.au"
+    error_message = "Mail comes from the sign-in host, and that host is the onboarded sending subdomain."
   }
 }
 
