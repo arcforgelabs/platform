@@ -14,6 +14,8 @@ Decided by Samuel, 26 Oct 2026 (platform#173): adding a workstation is a pull re
 | Login on each device | `platform-deploy`: key only, from tailnet addresses only. Sudo on Linux, an administrator on Windows | Made once by the bootstrap |
 | Checks | [`test-devices.py`](../tofu/tailscale/test-devices.py) and `.github/workflows/workstation-test.yml` | Each pull request |
 
+Source-only proposal: [Bitwarden Agent Access](bitwarden-agent-access.md) adds an unselected Linux package job. No relay, vault or skill is enabled.
+
 Jobs today: `remote-desktop`, the RustDesk baseline of [remote-desktop.md](remote-desktop.md). The golden workstation (platform#201) adds `baseline`, `toolchain`, `dotfiles` and `backup` on Linux, a read-only audit (`playbooks/workstation-audit.yml`), and the wipe and rebuild runbook: [workstation-rebuild.md](workstation-rebuild.md).
 
 The risk that Samuel accepted: if the forge server is broken into, the workstations are too. In return, no agent holds Samuel's sudo password.

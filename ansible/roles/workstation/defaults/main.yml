@@ -91,3 +91,17 @@ crabbox_serve_user: crabbox-serve
 crabbox_serve_cpus: 8
 crabbox_serve_memory: 16g
 crabbox_serve_max_leases: 4
+
+# tools#433: upstream binaries only; no inventory selects the agent-access job.
+# Asset digests: GitHub release API. Skill/config promotion is operator-owned.
+workstation_agent_access_packages:
+  - name: aac
+    version: "0.11.0"
+    archive: aac-0.11.0-linux-x86_64.tar.gz
+    url: https://github.com/bitwarden/agent-access/releases/download/v0.11.0/aac-linux-x86_64.tar.gz
+    sha256: a05b35bcc2cb9c87bc32c2ffaf83a1e8f29ac32590e609621f92e8b94d86e368
+  - name: bw
+    version: "2026.10.1"
+    archive: bw-linux-2026.10.1.zip
+    url: https://github.com/bitwarden/clients/releases/download/cli-v2026.10.1/bw-linux-2026.10.1.zip
+    sha256: eb09c3715291c21cf744819b873a255c1247b1b8b45bae138621a644ec7ad8f5

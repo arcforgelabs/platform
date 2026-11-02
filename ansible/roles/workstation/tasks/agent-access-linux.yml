@@ -1,0 +1,66 @@
+---
+# Package source only (tools#433). No listener, relay, vault, skill or pairing setup.
+- name: Read the architecture for the pinned release assets
+  ansible.builtin.setup:
+    filter: ansible_architecture
+
+- name: Only the reviewed Linux x86_64 assets are supported
+  ansible.builtin.assert:
+    that: ansible_facts.architecture == "x86_64"
+    fail_msg: "Agent Access package pins cover Linux x86_64 only (tools#433)."
+
+- name: Archive tools
+  ansible.builtin.apt:
+    name: [unzip, tar]
+    state: present
+
+- name: Download the checksum-pinned upstream archives
+  ansible.builtin.get_url:
+    url: "{{ item.url }}"
+    dest: "/var/cache/{{ item.archive }}"
+    checksum: "sha256:{{ item.sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ workstation_agent_access_packages }}"
+  loop_control:
+    label: "{{ item.name }} {{ item.version }}"
+
+- name: Root-owned version folders
+  ansible.builtin.file:
+    path: "/opt/bitwarden-agent-access/{{ item.name }}-{{ item.version }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ workstation_agent_access_packages }}"
+
+# Downloads and folders do not exist yet during an initial check-mode run.
+- name: Unpack the unchanged upstream binaries
+  when: not ansible_check_mode
+  ansible.builtin.unarchive:
+    src: "/var/cache/{{ item.archive }}"
+    dest: "/opt/bitwarden-agent-access/{{ item.name }}-{{ item.version }}"
+    remote_src: true
+    owner: root
+    group: root
+    creates: "/opt/bitwarden-agent-access/{{ item.name }}-{{ item.version }}/{{ item.name }}"
+  loop: "{{ workstation_agent_access_packages }}"
+
+- name: Set executable permissions without running the binaries
+  when: not ansible_check_mode
+  ansible.builtin.file:
+    path: "/opt/bitwarden-agent-access/{{ item.name }}-{{ item.version }}/{{ item.name }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ workstation_agent_access_packages }}"
+
+- name: Put the pinned binaries on the system path without replacing regular files
+  when: not ansible_check_mode
+  ansible.builtin.file:
+    src: "/opt/bitwarden-agent-access/{{ item.name }}-{{ item.version }}/{{ item.name }}"
+    dest: "/usr/local/bin/{{ item.name }}"
+    state: link
+    force: false
+  loop: "{{ workstation_agent_access_packages }}"

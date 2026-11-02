@@ -8,6 +8,13 @@
     - "'baseline' in workstation_jobs"
     - workstation_os == 'linux'
 
+# No device selects this job. Activation needs review and a Deploy record (tools#433).
+- name: Bitwarden Agent Access binaries (Linux, opt-in)
+  ansible.builtin.include_tasks: agent-access-linux.yml
+  when:
+    - "'agent-access' in workstation_jobs"
+    - workstation_os == 'linux'
+
 - name: Dev toolchain (Linux)
   ansible.builtin.include_tasks: toolchain-linux.yml
   when:
