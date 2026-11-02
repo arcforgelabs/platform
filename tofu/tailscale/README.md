@@ -30,8 +30,10 @@ overwrites a console edit.
 The plan runs `validate-policy.py` through an external data source. It calls
 `POST /api/v2/tailnet/-/acl/validate` with the proposed policy. Tailscale checks
 the policy and its `tests` section without applying it. A failed test, denied
-request or API failure stops the plan. The script uses the existing OAuth
-client without requesting scopes. Tokens stay in memory, not OpenTofu state
+request or API failure stops the plan. HTTP 200 alone does not mean success:
+Tailscale also returns failed tests in an HTTP 200 response. Only an empty
+body or `{}` passes. Warnings also stop the plan for review. The script uses
+the existing OAuth client without requesting scopes. Tokens stay in memory, not OpenTofu state
 or output. The result contains only the validated policy SHA-256.
 
 The existing read-only plan client can call this endpoint (platform#560).

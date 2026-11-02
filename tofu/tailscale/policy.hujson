@@ -110,14 +110,6 @@
       "ip": ["tcp:2222", "icmp:*"],
     },
     {
-      // The LiteLLM on prod-forge-gateway serves X Forge's local models:
-      // Ollama on 11434 and Bonsai on 11436 (consolidated from Haven on
-      // 2026-09-29; Haven no longer runs LiteLLM and gets no grant here).
-      "src": ["tag:gateway"],
-      "dst": ["tag:workstation"],
-      "ip": ["tcp:11434", "tcp:11436"],
-    },
-    {
       "src": ["group:operators"],
       "dst": ["tag:workstation"],
       "ip": ["tcp:11434"],
@@ -183,7 +175,9 @@
     {
       // OpenBao API and web page for operators (sign-in through the staff
       // Keycloak later, platform#193). No SSH for people: Lish is break-glass.
-      "src": ["group:operators"],
+      // tag:workstation: Samuel works from workstation-01, a tagged device
+      // (2 Nov 2026, same reason as the staff Keycloak grant, #553).
+      "src": ["group:operators", "tag:workstation"],
       "dst": ["tag:openbao"],
       "ip": ["tcp:8200"],
     },
@@ -195,6 +189,21 @@
       "ip": ["tcp:22", "tcp:8200"],
     },
     {
+      // Arc on Haven (prod-arc-haven): the stock OpenBao Agent signs in with
+      // its machine certificate and reads Arc's keys (platform#220). API only.
+      "src": ["tag:openclaw-gateway"],
+      "dst": ["tag:openbao"],
+      "ip": ["tcp:8200"],
+    },
+    {
+      // prod-forge-gateway runs the openbao-agent playbook on Haven over
+      // OpenSSH 2222, as it does for customer hosts (platform#220). Ends when
+      // Haven moves to a customer file with tag:customer (#127).
+      "src": ["tag:gateway"],
+      "dst": ["tag:openclaw-gateway"],
+      "ip": ["tcp:2222"],
+    },
+    {
       // Wazuh agent events to wazuh-1. Customer hosts (tag:customer) join
       // only after Samuel's separate yes (platform#185 step 10). tag:server
       // left with prod-forge-postgres (Deploy #327, #215 step 3.4).
@@ -203,8 +212,8 @@
       "ip": ["tcp:1514"],
     },
     {
-      // The Wazuh dashboard, from operators' browsers.
-      "src": ["group:operators"],
+      // The Wazuh dashboard, from operators' browsers and workstation-01.
+      "src": ["group:operators", "tag:workstation"],
       "dst": ["tag:wazuh"],
       "ip": ["tcp:443"],
     },
@@ -282,8 +291,10 @@
     },
     {
       "src": "tag:gateway",
-      "accept": ["tag:workstation:11434", "tag:workstation:11436", "tag:workstation:22"],
-      "deny": ["tag:workstation:3000", "tag:workstation:3389"],
+      // The gateway's LiteLLM that used X Forge's models (11434, 11436) went with
+      // the old host on 27 Oct 2026 (#292); the grant was removed (#565).
+      "accept": ["tag:workstation:22"],
+      "deny": ["tag:workstation:11434", "tag:workstation:11436", "tag:workstation:3000", "tag:workstation:3389"],
     },
     {
       "src": "tag:openclaw-gateway",
@@ -346,8 +357,19 @@
       "deny": ["tag:openbao:8200", "tag:openbao:22"],
     },
     {
+      "src": "tag:openclaw-gateway",
+      "accept": ["tag:openbao:8200"],
+      "deny": ["tag:openbao:22", "tag:openbao:8201", "tag:gateway:22", "tag:gateway:2222"],
+    },
+    {
+      "src": "tag:gateway",
+      "accept": ["tag:openclaw-gateway:2222"],
+    },
+    {
+      // workstation-01 opens the OpenBao page (8200), never SSH or cluster.
       "src": "tag:workstation",
-      "deny": ["tag:openbao:8200", "tag:openbao:22"],
+      "accept": ["tag:openbao:8200", "tag:wazuh:443"],
+      "deny": ["tag:openbao:22", "tag:openbao:8201", "tag:wazuh:22", "tag:wazuh:9200", "tag:wazuh:55000"],
     },
     {
       // Nothing else reaches the staff Keycloak. It reaches only wazuh-1's
@@ -364,8 +386,9 @@
       "deny": ["tag:staff-keycloak:8443", "tag:staff-keycloak:22"],
     },
     {
+      // workstation-01 opens the sign-in page (8443) since #553, never SSH.
       "src": "tag:workstation",
-      "deny": ["tag:staff-keycloak:8443", "tag:staff-keycloak:22"],
+      "deny": ["tag:staff-keycloak:22"],
     },
     {
       "src": "group:operators",
