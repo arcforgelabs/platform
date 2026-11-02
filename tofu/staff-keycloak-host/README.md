@@ -53,6 +53,12 @@ internet ──X──> own network, no ingress rule ──X──> nftables (ta
    certificates in `yubico-fido-roots.pem` are its trust store, so a key must
    prove it is a YubiKey 5 to register.
 7. A nightly `pg_dump` (kept 14 days) before the daily snapshot.
+8. The Arc Forge theme JAR from the console release `keycloak_theme_release`,
+   checked against `keycloak_theme_sha256`, in `/etc/staff-keycloak/providers`
+   (mounted read-only). It holds the sign-in email theme `arcforge`
+   (platform#575). The host has had it only since the build after
+   2 Nov 2026; the running host (built 2 Nov 2026) does not. After a rebuild,
+   set `email_theme = "arcforge"` on the staff realms in `tofu/staff-keycloak`.
 
 ## Before the first apply
 

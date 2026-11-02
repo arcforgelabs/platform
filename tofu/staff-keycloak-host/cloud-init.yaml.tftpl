@@ -140,6 +140,8 @@ write_files:
       EnvironmentFile=/etc/staff-keycloak/keycloak.env
       Volume=/etc/staff-keycloak/tls:/opt/keycloak/conf/tls:ro
       Volume=/etc/staff-keycloak/truststore:/opt/keycloak/conf/truststore:ro
+      # The Arc Forge theme JAR (sign-in emails, platform#575), from the console release.
+      Volume=/etc/staff-keycloak/providers:/opt/keycloak/providers:ro
       Exec=start \
         --db=postgres --db-url=jdbc:postgresql://127.0.0.1:5432/keycloak --db-username=keycloak \
         --hostname=https://${fqdn}:8443 --hostname-strict=true \
@@ -209,6 +211,12 @@ write_files:
       # client secret, which prod-forge-gateway reads over SSH into its
       # apply env file (scripts/staff-keycloak/fetch-admin-client.sh).
       install -d -m 0700 /etc/staff-keycloak
+      # The theme JAR, pinned by hash. A wrong file stops the build here.
+      install -d -m 0755 /etc/staff-keycloak/providers
+      curl -fsSL "${keycloak_theme_url}" -o /run/arcforge-keycloak-theme.jar
+      echo "${keycloak_theme_sha256}  /run/arcforge-keycloak-theme.jar" | sha256sum -c -
+      install -m 0644 /run/arcforge-keycloak-theme.jar /etc/staff-keycloak/providers/arcforge-keycloak-theme.jar
+      rm -f /run/arcforge-keycloak-theme.jar
       umask 077
       db_pw="$(openssl rand -hex 32)"
       cat >/etc/staff-keycloak/keycloak.env <<ENV
