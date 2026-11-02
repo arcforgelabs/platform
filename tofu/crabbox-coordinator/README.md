@@ -27,6 +27,7 @@ service token, and the Worker checks the shared token
 |---|---|
 | `random_password.shared_token`, `.admin_token`, `.session_secret` | The coordinator's bearer tokens and session secret. They live in this stack's encrypted state, so the stack is `main` in `platform_plan_stacks`. |
 | `cloudflare_zero_trust_access_service_token.cli` | The one service token that callers and the serve agent send. It lasts 90 days. |
+| `cloudflare_zero_trust_access_service_token.caller["<host>"]` | One Access service token per caller host in `callers` (default `haven`), so one caller can be cut off at Access alone. It lasts 90 days. Output `caller_access`. The coordinator token stays shared: stock Crabbox has one. |
 | `cloudflare_zero_trust_access_policy.cli`, `..._application.coordinator` | `crabbox.arcforge.au` lets in only that service token. The app exists before the address, so the coordinator is never open. |
 | `cloudflare_workers_script.coordinator` | `arcforge-crabbox-coordinator`, from `bundle/` (`bundle_dir`, default `bundle`). |
 | `cloudflare_workers_cron_trigger.coordinator` | Upstream's `*/15 * * * *` maintenance. |

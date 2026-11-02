@@ -50,3 +50,14 @@ variable "serve_hostname" {
   description = "Attach the Worker to the coordinator address. The Access app is made first (depends_on), so the address is never open."
   default     = true
 }
+
+variable "callers" {
+  description = "Caller hosts. Each gets its own Access service token; output caller_access."
+  type        = set(string)
+  default     = ["haven"]
+
+  validation {
+    condition     = alltrue([for c in var.callers : can(regex("^[a-z][a-z0-9-]{1,30}$", c))])
+    error_message = "A caller name is lowercase letters, digits and dashes."
+  }
+}
