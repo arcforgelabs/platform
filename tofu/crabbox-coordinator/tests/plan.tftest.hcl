@@ -29,6 +29,10 @@ run "service_token_only" {
 run "no_worker_without_a_bundle" {
   command = plan
 
+  variables {
+    bundle_dir = ""
+  }
+
   assert {
     condition     = length(cloudflare_workers_script.coordinator) == 0 && length(cloudflare_workers_custom_domain.coordinator) == 0
     error_message = "No Worker and no address until a checked bundle is given."
@@ -39,7 +43,7 @@ run "stock_worker_from_the_bundle" {
   command = plan
 
   variables {
-    bundle_dir = "bundle"
+    serve_hostname = false
   }
 
   assert {
@@ -70,5 +74,14 @@ run "stock_worker_from_the_bundle" {
   assert {
     condition     = length(cloudflare_workers_custom_domain.coordinator) == 0
     error_message = "The address waits for serve_hostname."
+  }
+}
+
+run "defaults_serve_the_address" {
+  command = plan
+
+  assert {
+    condition     = length(cloudflare_workers_script.coordinator) == 1 && cloudflare_workers_custom_domain.coordinator["coordinator"].hostname == "crabbox.arcforge.au"
+    error_message = "Main deploys the checked bundle at crabbox.arcforge.au."
   }
 }

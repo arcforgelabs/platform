@@ -41,12 +41,12 @@ variable "owner" {
 
 variable "bundle_dir" {
   type        = string
-  description = "The checked upstream coordinator build (bundle/, see RELEASE). platform-tofu sets it; empty means no Worker."
-  default     = ""
+  description = "The checked upstream coordinator build (bundle/, see RELEASE). Empty means no Worker (the tests use it)."
+  default     = "bundle"
 }
 
 variable "serve_hostname" {
   type        = bool
-  description = "Attach the Worker to the coordinator address. Keep false until the Worker passes its test behind the Access app."
-  default     = false
+  description = "Attach the Worker to the coordinator address. The Access app is made first (depends_on), so the address is never open."
+  default     = true
 }
