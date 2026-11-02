@@ -116,8 +116,16 @@ A machine runs the stock OpenBao Agent (`ansible/roles/openbao-agent`,
 certificate (`scripts/openbao/issue-machine-cert.sh`). After that the Agent
 signs in, keeps the token in `/run/openbao-agent/token` for the app (OpenClaw's
 stock vault plugin reads it with `token_file`) and renews the 30-day
-certificate itself. A new machine, for example a customer Gateway, is one
-more `machines=` entry, one more staff-setup run and one Agent run.
+certificate itself. A new Arc Forge machine is one more `machines=` entry, one
+more staff-setup run and one Agent run.
+
+Customer boxes never sign in to OpenBao. OpenBao holds our own machine
+identities and the secrets of boxes outside the cluster (#215 scope rule, 27
+October 2026). An open-source customer Gateway's provider keys are written
+write-only to `secret/customers/<name>/provider`, and the gateway places them
+on the box at deploy (#193 fit check, step 5.2). OpenClaw Enterprise uses its
+built-in Kubernetes secret driver. The customer Keycloak box never calls
+OpenBao (#193 item 8).
 
 Vendor parent keys (#244) go in `kv-admin/`. The gateway reads one only after
 a person in `staff-approve` approves (`bao write sys/control-group/authorize
