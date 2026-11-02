@@ -9,6 +9,10 @@
 #   --stack wazuh-host      appends TAILSCALE_OAUTH_CLIENT_ID and
 #                           TAILSCALE_OAUTH_CLIENT_SECRET, scope auth_keys
 #                           for tag:wazuh (tofu/wazuh-host, platform#185)
+#   --stack staff-keycloak-host appends TAILSCALE_OAUTH_CLIENT_ID and
+#                           TAILSCALE_OAUTH_CLIENT_SECRET; plan needs
+#                           auth_keys:read, apply needs auth_keys
+#                           (tofu/staff-keycloak-host, arcforgelabs/platform#385)
 #   --stack prod-arc-node   appends TF_VAR_tailscale_oauth_client, the secret
 #                           only; the stack reads the client id from it
 #                           (tofu/prod-arc-node)
@@ -29,6 +33,7 @@
 # read scopes only). Then it appends the client to
 # /etc/arcforge/secrets/platform/<plan|apply>/<stack>.env (root 0600, after
 # the R2 keys that mint-token wrote), and the script clears the clipboard.
+# Failed handoffs clear the clipboard too; copy again before retry.
 # The secret and the token are never printed and never in argv. The client
 # id is not secret.
 #
@@ -43,7 +48,7 @@ umask 077
 GATEWAY_HOST="${GATEWAY_HOST:-prod-forge-gateway}"
 GATEWAY_SUDO_PASSWORD_CMD="${GATEWAY_SUDO_PASSWORD_CMD:-bitwarden-guard get password 'prod-forge-gateway samuel sudo'}"
 die() { printf 'place-oauth-client: %s\n' "$*" >&2; exit 1; }
-usage() { die "usage: place-oauth-client [--stack tailscale|wazuh-host|prod-arc-node] [--copied] plan|apply [<client id>]"; }
+usage() { die "usage: place-oauth-client [--stack tailscale|wazuh-host|staff-keycloak-host|prod-arc-node] [--copied] plan|apply [<client id>]"; }
 
 stack=tailscale
 copied=false
@@ -62,7 +67,7 @@ mode="$1"
 client_id="${2:-}"
 case "$mode" in plan | apply) ;; *) usage ;; esac
 case "$stack" in
-  tailscale | wazuh-host) names='TAILSCALE_OAUTH_CLIENT_ID|TAILSCALE_OAUTH_CLIENT_SECRET'; guard='^TAILSCALE_'; lines=2 ;;
+  tailscale | wazuh-host | staff-keycloak-host) names='TAILSCALE_OAUTH_CLIENT_ID|TAILSCALE_OAUTH_CLIENT_SECRET'; guard='^TAILSCALE_'; lines=2 ;;
   prod-arc-node) names='TF_VAR_tailscale_oauth_client'; guard='^TF_VAR_tailscale_oauth_client='; lines=1 ;;
   *) usage ;;
 esac
@@ -100,6 +105,8 @@ rules = {
     ("tailscale", "apply"): ({"policy_file", "dns", "feature_settings"},
                              device_read | {"devices:posture_attributes", "policy_file:read", "dns:read", "feature_settings:read"}),
     ("prod-arc-node", "plan"): ({"auth_keys:read"}, set()),
+    ("staff-keycloak-host", "plan"): ({"auth_keys:read"}, set()),
+    ("staff-keycloak-host", "apply"): ({"auth_keys"}, {"auth_keys:read"}),
     ("wazuh-host", "apply"): ({"auth_keys"}, {"auth_keys:read"}),
     ("prod-arc-node", "apply"): ({"auth_keys"}, {"auth_keys:read"}),
 }
@@ -123,6 +130,19 @@ PY
 if ! $copied; then
   read -r -p "Click Copy next to the $mode client's secret in the Tailscale console, then press Enter. " _ </dev/tty
 fi
+# Arm cleanup before reading, including partial reads and failed handoffs.
+cleanup() {
+  local status=$?
+  trap - EXIT
+  secret=""
+  password=""
+  clip_clear >/dev/null 2>&1 || printf 'place-oauth-client: clipboard clearing failed; clear it manually before retry\n' >&2
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 secret="$(clip_read)"
 # A client secret is tskey-client-<client id>-<secret part>.
 [[ "$secret" =~ ^tskey-client-([A-Za-z0-9]+)-[A-Za-z0-9-]+$ ]] ||
@@ -155,12 +175,13 @@ PY
 {
   printf '%s\n' "$password"
   case "$stack" in
-    tailscale | wazuh-host) printf 'TAILSCALE_OAUTH_CLIENT_ID=%s\nTAILSCALE_OAUTH_CLIENT_SECRET=%s\n' "$client_id" "$secret" ;;
+    tailscale | wazuh-host | staff-keycloak-host) printf 'TAILSCALE_OAUTH_CLIENT_ID=%s\nTAILSCALE_OAUTH_CLIENT_SECRET=%s\n' "$client_id" "$secret" ;;
     prod-arc-node) printf 'TF_VAR_tailscale_oauth_client=%s\n' "$secret" ;;
   esac
 } | ssh -o BatchMode=yes "$GATEWAY_HOST" "sudo -k -S -p '' sh -c $(printf '%q' "$remote")" ||
-  { secret=""; password=""; die "could not write $file on $GATEWAY_HOST; the clipboard still holds the secret"; }
+  { secret=""; password=""; die "could not write $file on $GATEWAY_HOST; copy the secret again before retry"; }
 secret=""
 password=""
 clip_clear
+trap - EXIT
 echo "place-oauth-client: $mode client $client_id is in $GATEWAY_HOST:$file; clipboard cleared"
