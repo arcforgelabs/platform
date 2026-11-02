@@ -38,8 +38,14 @@
     },
   },
   'mcp': {'apps': {'sandboxOrigin': 'https://' ~ openclaw_gateway_widget_hostname}},
-  'agents': {'defaults': {'sandbox': {'mode': 'all', 'backend': 'docker', 'scope': 'agent'}}},
-  'tools': {'elevated': {'enabled': false}},
+  'agents': {'defaults': {'sandbox': {
+    'mode': 'all', 'backend': 'docker', 'scope': 'session',
+    'workspaceAccess': 'rw', 'docker': {'network': 'none'},
+  }}},
+  'tools': {
+    'elevated': {'enabled': false},
+    'sandbox': {'tools': {'alsoAllow': openclaw_gateway_sandbox_also_allow}},
+  },
   'session': {'dmScope': 'per-channel-peer'},
   'skills': {'workshop': {'autonomous': {'mode': 'off'}}},
   'plugins': {'entries': {'memory-core': {'config': {'dreaming': {'timezone': openclaw_gateway_dreaming_timezone}}}}},
@@ -55,6 +61,12 @@
     'encryption': {'passphrase': main_ref | combine({'id': '/storage/offsite/passphrase'})},
   }}},
 } -%}
+{#- Sandbox (platform#569, option B chosen 2 Nov 2026): every chat runs its
+    shell and file tools in its own container with no network, so no chat can
+    read ~/.openclaw/secrets.json. 'rw' mounts the agent folder, because memory
+    notes need a writable folder. The also-allow list gives sandboxed chats the
+    Gateway-side tools; an entry also lifts the same name off the stock deny list.
+    A public bot gets its own agent with its own folder (follow-up). -#}
 {#- Skill Workshop: 2026.10.9 has no 'propose' mode; 'off' leaves skill
     changes to a person. Dreaming settings belong to the memory-core plugin. -#}
 {#- Memory search needs the customer's OpenAI key, which a person adds. -#}
