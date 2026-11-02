@@ -35,7 +35,7 @@ for openai in false true; do
   if HOME="$home" "${openclaw[@]}" sandbox explain --json >"$work/explain" 2>"$work/out" &&
     node -e '
       const p = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).sandbox;
-      const need = ["memory_search", "web_search", "cron", "gateway", "skill_workshop"];
+      const need = ["memory_search", "web_search", "automations", "gateway", "skill_workshop"];
       const miss = need.filter((t) => !p.tools.allow.includes(t) || p.tools.deny.includes(t));
       if (!p.sessionIsSandboxed || p.workspaceAccess !== "rw" || miss.length) {
         console.error("sandboxed=" + p.sessionIsSandboxed + " workspaceAccess=" + p.workspaceAccess + " missing=" + miss.join(","));
