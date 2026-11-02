@@ -364,8 +364,9 @@
       "deny": ["tag:staff-keycloak:8443", "tag:staff-keycloak:22"],
     },
     {
+      // workstation-01 opens the sign-in page (8443) since #553, never SSH.
       "src": "tag:workstation",
-      "deny": ["tag:staff-keycloak:8443", "tag:staff-keycloak:22"],
+      "deny": ["tag:staff-keycloak:22"],
     },
     {
       "src": "group:operators",
