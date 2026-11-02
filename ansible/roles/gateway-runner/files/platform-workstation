@@ -16,7 +16,7 @@ workstation deploy key. This fetches the commit the way platform-wazuh does
 runs one fixed command. No other argument, option or path reaches Ansible.
 
 A job in JOB_KEYS needs keys that a stack owns. They are read from that
-stack's outputs with `platform-tofu tofu` (root, interactive) and reach
+stack's outputs with `platform-tofu output` (root, no terminal) and reach
 Ansible in a 0600 vars file that is deleted after the run. A key is never in
 argv and never printed (platform#541).
 """
@@ -72,10 +72,7 @@ def device_jobs(dest: str, device: str) -> list[str]:
 
 def stack_keys(dest: str, job: str, env: dict) -> tuple[str, dict]:
     stack, var, names = JOB_KEYS[job]
-    run = lambda *args, **kw: subprocess.run([PLATFORM_TOFU, "tofu", stack, *args], cwd=dest, env=env, **kw)
-    if run("init", "-input=false", "-lockfile=readonly", "-no-color", stdout=sys.stderr).returncode:
-        raise ValueError(f"platform-tofu could not init {stack}")
-    out = run("output", "-json", stdout=subprocess.PIPE)
+    out = subprocess.run([PLATFORM_TOFU, "output", stack], cwd=dest, env=env, stdout=subprocess.PIPE)
     if out.returncode:
         raise ValueError(f"platform-tofu could not read {stack}'s outputs")
     outputs = json.loads(out.stdout)
