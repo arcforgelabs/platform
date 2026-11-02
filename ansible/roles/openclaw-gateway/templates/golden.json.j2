@@ -41,8 +41,8 @@
   'agents': {'defaults': {'sandbox': {'mode': 'all', 'backend': 'docker', 'scope': 'agent'}}},
   'tools': {'elevated': {'enabled': false}},
   'session': {'dmScope': 'per-channel-peer'},
-  'skills': {'workshop': {'autonomous': {'mode': 'propose'}}},
-  'dreaming': {'timezone': openclaw_gateway_dreaming_timezone},
+  'skills': {'workshop': {'autonomous': {'mode': 'off'}}},
+  'plugins': {'entries': {'memory-core': {'config': {'dreaming': {'timezone': openclaw_gateway_dreaming_timezone}}}}},
   'storage': {'locations': {'offsite': {
     'provider': 'r2',
     'settings': {
@@ -55,6 +55,8 @@
     'encryption': {'passphrase': main_ref | combine({'id': '/storage/offsite/passphrase'})},
   }}},
 } -%}
+{#- Skill Workshop: 2026.10.9 has no 'propose' mode; 'off' leaves skill
+    changes to a person. Dreaming settings belong to the memory-core plugin. -#}
 {#- Memory search needs the customer's OpenAI key, which a person adds. -#}
 {%- if openclaw_gateway_has_openai_key | bool -%}
 {%- set _ = golden.update({'memory': {'search': {

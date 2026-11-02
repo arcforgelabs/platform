@@ -20,7 +20,7 @@ ansible-playbook playbooks/openclaw-gateway.yml -e customer=acme --tags restore-
 | Tasks | What |
 |---|---|
 | `base.yml` | `arcforge` admin (key only, passwordless sudo), `openclaw` service user (docker group, linger), Docker from Ubuntu, 2 GB swap, unattended upgrades, sshd on 2222 only with root login off (`ssh.socket` drop-in, daemon-reload and socket restart) |
-| `openclaw.yml` | Node 24 from NodeSource as root (key checked by fingerprint), then as `openclaw`: `install.sh --no-onboard --version 2026.10.4 --verify`, `openclaw onboard --non-interactive --accept-risk --auth-choice skip --install-daemon --agent-name <agent>`, and the upstream sandbox image `openclaw-sandbox:bookworm-slim` from its inline Dockerfile (`files/sandbox.Dockerfile`) |
+| `openclaw.yml` | Node 24 from NodeSource as root (key checked by fingerprint), then as `openclaw`: `install.sh --no-onboard --version 2026.10.9 --verify`, `openclaw onboard --non-interactive --accept-risk --auth-choice skip --install-daemon --agent-name <agent>`, and the upstream sandbox image `openclaw-sandbox:bookworm-slim` from its inline Dockerfile (`files/sandbox.Dockerfile`) |
 | `secrets.yml` | `~/.openclaw/secrets.json`, mode 600: the Gateway password and backup passphrase (made once on the host), the R2 key pair (from the gateway's store). Values go in on stdin with `no_log`, never in argv |
 | `golden.yml` | The golden settings (`templates/golden.json.j2`) merged into the config in one write with the Gateway stopped, then `config validate` and mode 600. Memory search is added once a person has put the OpenAI key in the secrets file |
 | `backups.yml` | `storage init offsite`, `storage test offsite`, then once `backup enable --to offsite --every 6h --keep-daily 7 --keep-weekly 4 --keep-monthly 12` |
@@ -47,11 +47,12 @@ code. The nightly job itself is open in platform#117 (#21).
 
 ## Not proven yet
 
-This role has passed `ansible-lint` (production profile) and a syntax check
-only. It has not run on a host. Upstream names it relies on and the first
-live run must confirm: `openclaw gateway stop` and `start`, the
-`dreaming.timezone` key, the config file being plain JSON, and the
-`security audit --json` finding shape.
+This role has passed `ansible-lint` (production profile) and a syntax check.
+`tests/test-golden-config.sh` checks the golden config with `openclaw config
+validate` on the pinned release. The role has not run on a host. Upstream
+names the first live run must confirm: `openclaw gateway stop` and `start`,
+the config file being plain JSON, and the `security audit --json` finding
+shape.
 
 ## Stays manual
 
