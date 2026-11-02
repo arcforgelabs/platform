@@ -33,7 +33,7 @@ Before the runner can plan it:
    `TF_VAR_operator_ssh_public_key`.
 4. Run the gateway-runner role on the gateway, so it has #119's code and
    policy entry.
-5. Add `tofu/customers` to both `PLAN_STACKS` and `PLAN_STACKS_MAIN` in
+5. Done: `tofu/customers` is in both `PLAN_STACKS` and `PLAN_STACKS_MAIN` in
    `plan.yml`. Nothing applies until it is also in `APPLY_STACKS`.
 
 ## Tests
