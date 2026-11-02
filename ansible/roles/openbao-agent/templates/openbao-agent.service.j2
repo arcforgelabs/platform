@@ -1,0 +1,29 @@
+# {{ ansible_managed }}
+[Unit]
+Description=OpenBao Agent (machine sign-in, platform#220)
+Documentation=https://openbao.org/docs/agent-and-proxy/agent/
+Wants=network-online.target
+After=network-online.target tailscaled.service
+
+[Service]
+User=openbao-agent
+Group=openbao-token
+ExecStart=/usr/bin/bao agent -config={{ openbao_agent_dir }}/agent.hcl
+RuntimeDirectory=openbao-agent
+RuntimeDirectoryMode=0750
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ReadWritePaths={{ openbao_agent_dir }}
+
+[Install]
+WantedBy=multi-user.target

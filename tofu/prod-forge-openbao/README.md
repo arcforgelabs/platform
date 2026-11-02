@@ -94,6 +94,71 @@ Before a change to the policies, run `scripts/openbao/test-local.sh` on any
 machine with `bao`: it starts a throwaway OpenBao on loopback and checks what
 the gateway may and may not do.
 
+## Staff and machine sign-in (4.2, #220)
+
+People sign in with the staff Keycloak; machines sign in with certificates
+(Samuel, 2 Nov 2026). No machine uses Keycloak.
+
+`scripts/openbao/configure-staff.sh` owns both:
+
+- `auth/jwt-staff`: the pinned staff Keycloak public keys
+  (`scripts/openbao/staff-jwt.json`) and role `staff` (client `openbao-cli`;
+  groups `staff-write`: put keys, never read them, and `staff-approve`:
+  approve a parent-key read). Tokens live 15 minutes. OpenBao never calls
+  Keycloak.
+- `pki-machines/`: a CA whose key never leaves OpenBao, and for each machine
+  in its `machines=` list a pki role that issues only that name and a cert
+  role that maps it to one policy. Today: `prod-arc-haven`, policy `arc-read`
+  (read `secret/arc/*`, renew its own certificate).
+
+A machine runs the stock OpenBao Agent (`ansible/roles/openbao-agent`,
+`sudo platform-openbao agent <commit>`). The gateway issues its first
+certificate (`scripts/openbao/issue-machine-cert.sh`). After that the Agent
+signs in, keeps the token in `/run/openbao-agent/token` for the app (OpenClaw's
+stock vault plugin reads it with `token_file`) and renews the 30-day
+certificate itself. A new Arc Forge machine is one more `machines=` entry, one
+more staff-setup run and one Agent run.
+
+Customer boxes never sign in to OpenBao. OpenBao holds our own machine
+identities and the secrets of boxes outside the cluster (#215 scope rule, 27
+October 2026). An open-source customer Gateway's provider keys are written
+write-only to `secret/customers/<name>/provider`, and the gateway places them
+on the box at deploy (#193 fit check, step 5.2). OpenClaw Enterprise uses its
+built-in Kubernetes secret driver. The customer Keycloak box never calls
+OpenBao (#193 item 8).
+
+Arc's keys (#508 lane A, #221): `sudo platform-openbao arc-keys <commit>`
+(`scripts/openbao/put-arc-keys.sh`) reads the stacks that make them and
+writes `secret/arc/a2a` and, once #558 gives Haven its own Crabbox caller,
+`secret/arc/crabbox`. Each path carries its register id. The same run writes
+the Claude side of the A2A link to `secret/handoff/claude-link`, which only
+`staff-approve` reads and which is unreadable after 1 hour. Samuel pastes it
+into Claude's settings with `scripts/openbao/handoff-paste.sh` (YubiKey sign-in,
+each value on the clipboard for one paste, nothing printed). Then
+`sudo platform-openbao handoff-clear <commit>` removes it.
+
+Vendor parent keys (#244) go in `kv-admin/`. The gateway reads one only after
+a person in `staff-approve` approves (`bao write sys/control-group/authorize
+accessor=…`), and the approval lasts 5 minutes. Accepted risk (Samuel, 2 Nov
+2026): OpenBao 2.7.1 does not spend the wrapping token of an approved request,
+so the job that holds it can read again within those 5 minutes.
+
+Only a root token can change sign-in, and none is kept. To set up, after a
+key rotation, or for a new machine, run on a workstation with a YubiKey:
+
+    scripts/openbao/staff-ceremony.sh <commit on main>
+
+It opens the recovery kit (PIN and touch) and pipes the recovery key to
+`sudo platform-openbao staff <commit>` on the gateway. `staff-setup.sh` makes
+a root token with it, runs `configure-staff.sh`, revokes the token and checks
+it is dead. OpenBao 2.5.3 and later turn the unauthenticated generate-root API
+off by default, and no token has the policy for the authenticated one, so the
+openbao role keeps it on one loopback listener (`openbao_recovery_port`,
+plain HTTP) that the gateway reaches over its root SSH to the host.
+
+Staff sign in with `scripts/openbao/staff-login.py` (device sign-in and the
+YubiKey).
+
 ## Gate
 
 1. **The audit log records a test read.** `scripts/openbao/gate-audit.sh`

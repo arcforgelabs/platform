@@ -114,6 +114,8 @@ resource "google_compute_instance" "keycloak" {
       tailscale_apt_key_fpr  = "2596A99EAAB33821893C0A79458CA832957F5868" # gitleaks:allow (public key fingerprint)
       authkey                = tailscale_tailnet_key.join.key
       keycloak_image         = var.keycloak_image
+      keycloak_theme_url     = "https://github.com/arcforgelabs/console/releases/download/${var.keycloak_theme_release}/arcforge-keycloak-theme-${var.keycloak_theme_release}.jar"
+      keycloak_theme_sha256  = var.keycloak_theme_sha256
       gateway_ssh_public_key = var.gateway_ssh_public_key
       # UTC, as OpenSSH expiry-time reads it. Fixed at create (user-data is ignored after).
       gateway_ssh_expiry = formatdate("YYYYMMDDhhmm", timeadd(plantimestamp(), "${var.gateway_ssh_window_hours}h"))
@@ -126,9 +128,9 @@ resource "google_compute_instance" "keycloak" {
     # replaces the host and its database. Only a new key (local.build) does.
     ignore_changes       = [metadata["user-data"]]
     replace_triggered_by = [tailscale_tailnet_key.join]
-    # Allow the rebuild: no realm data is on the failed host (platform#385).
-    # A follow-up pull request after a successful rebuild sets this to true.
-    prevent_destroy = false
+    # The host holds the staff realm and its passkeys (rebuilt 2 Nov 2026,
+    # platform#385). To rebuild again, set this to false in a pull request.
+    prevent_destroy = true
   }
 }
 

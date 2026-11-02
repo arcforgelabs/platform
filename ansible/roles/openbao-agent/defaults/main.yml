@@ -1,0 +1,16 @@
+---
+# The machine's name: its pki-machines/ role, its cert role and the common
+# name of its certificate (scripts/openbao/configure-staff.sh, machines=).
+openbao_agent_name: "{{ inventory_hostname }}"
+# OpenBao over the tailnet. Its listener certificate comes from Tailscale, so
+# the system CA list checks it.
+openbao_agent_addr: https://prod-forge-openbao.tail652898.ts.net:8200
+# Empty: the system CA list. Only the local test sets it.
+openbao_agent_ca_cert: ""
+# The certificate lives 30 days; the Agent asks for a new one before it ends.
+openbao_agent_cert_ttl: 720h
+# Users that may read the token file, for example the OpenClaw service user.
+# They join group openbao-token; nobody else reads the token.
+openbao_agent_token_readers: []
+openbao_agent_dir: /etc/openbao-agent
+openbao_agent_token_file: /run/openbao-agent/token

@@ -20,7 +20,7 @@ internet ──X──> own network, no ingress rule ──X──> nftables (ta
 
 | Resource | What it is |
 |---|---|
-| `google_compute_instance.keycloak` | Ubuntu 26.04 LTS, Shielded VM, no service account, no IPv6, `prevent_destroy = false` for the rebuild (#385) |
+| `google_compute_instance.keycloak` | Ubuntu 26.04 LTS, Shielded VM, no service account, no IPv6, `prevent_destroy = true` (set again after the 2 Nov 2026 rebuild, #385) |
 | `google_compute_network.keycloak` and its subnetwork | Its own network with no firewall rule, so Google's implied rules drop all ingress. Not `default`, which allows SSH from the internet |
 | `google_compute_resource_policy.daily` | Daily disk snapshot in Sydney, kept 14 days |
 | `tailscale_tailnet_key.join` | Single use, pre-approved, `tag:staff-keycloak`, one hour |
@@ -53,6 +53,12 @@ internet ──X──> own network, no ingress rule ──X──> nftables (ta
    certificates in `yubico-fido-roots.pem` are its trust store, so a key must
    prove it is a YubiKey 5 to register.
 7. A nightly `pg_dump` (kept 14 days) before the daily snapshot.
+8. The Arc Forge theme JAR from the console release `keycloak_theme_release`,
+   checked against `keycloak_theme_sha256`, in `/etc/staff-keycloak/providers`
+   (mounted read-only). It holds the sign-in email theme `arcforge`
+   (platform#575). The host has had it only since the build after
+   2 Nov 2026; the running host (built 2 Nov 2026) does not. After a rebuild,
+   set `email_theme = "arcforge"` on the staff realms in `tofu/staff-keycloak`.
 
 ## Before the first apply
 

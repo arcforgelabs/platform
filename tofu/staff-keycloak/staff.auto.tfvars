@@ -17,3 +17,10 @@ master_admins = {
     last_name  = "Rodda"
   }
 }
+
+# OpenBao groups (platform#220): put keys (never read them back), and approve
+# a gateway read of a vendor parent key.
+openbao_groups = {
+  staff-write   = ["samuel"]
+  staff-approve = ["samuel"]
+}

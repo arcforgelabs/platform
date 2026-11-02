@@ -6,7 +6,7 @@
 
 Run on prod-forge-gateway, as root, from the platform checkout that applied
 tofu/vultr-identities. It reads that stack's outputs through
-`platform-tofu tofu tofu/vultr-identities output -json`: `placement` (where
+`platform-tofu output tofu/vultr-identities`: `placement` (where
 each key goes) and `api_keys` (the keys). For each identity it sets one line,
 <env_name>=<key>, in /etc/arcforge/secrets/platform/<env_file>: the line with
 that name is replaced, or added after the file's R2 lines. The file must be a
@@ -46,7 +46,7 @@ def die(msg: str) -> None:
 
 def read_outputs() -> dict:
     run = subprocess.run(
-        ["platform-tofu", "tofu", STACK, "output", "-json"],
+        ["platform-tofu", "output", STACK],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False,
     )
     if run.returncode != 0:

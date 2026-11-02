@@ -30,6 +30,17 @@ listener "tcp" {
   }
 }
 
+# Recovery only (platform#220): the unauthenticated generate-root API, which
+# OpenBao turns off by default since 2.5.3. A root token still needs the
+# recovery key from the YubiKey kit. Loopback only, so only root on this host
+# (the gateway's deploy key) reaches it; scripts/openbao/staff-setup.sh calls
+# it over SSH. Plain HTTP: the traffic never leaves this host.
+listener "tcp" {
+  address                                  = "127.0.0.1:{{ openbao_recovery_port }}"
+  tls_disable                              = true
+  disable_unauthed_generate_root_endpoints = false
+}
+
 telemetry {
   prometheus_retention_time = "24h"
   disable_hostname          = true

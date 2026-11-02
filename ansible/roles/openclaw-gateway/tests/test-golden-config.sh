@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# The golden config must pass `openclaw config validate` on the pinned
+# OpenClaw release, with and without the OpenAI memory key. A key that the
+# release does not know stops the Gateway, so a version bump runs this first.
+# Needs: ansible, Node 24 or later, npm. Synthetic customer only.
+set -euo pipefail
+
+role="$(cd "$(dirname "$0")/.." && pwd)"
+version="$(awk '$1 == "openclaw_gateway_version:" {print $2}' "$role/defaults/main.yml")"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+npm install --prefix "$work/oc" --no-audit --no-fund --ignore-scripts --silent "openclaw@$version"
+openclaw=("node" "$work/oc/node_modules/openclaw/openclaw.mjs")
+echo "OpenClaw: $("${openclaw[@]}" --version 2>/dev/null | tail -n 1)"
+
+fail=0
+for openai in false true; do
+  home="$work/home-$openai"
+  mkdir -p "$home/.openclaw"
+  ANSIBLE_LOCALHOST_WARNING=false ansible localhost -c local -i localhost, \
+    -m ansible.builtin.copy \
+    -a "dest=$home/.openclaw/openclaw.json content={{ lookup('ansible.builtin.template', '$role/templates/golden.json.j2') }}" \
+    -e "@$role/tests/golden-vars.yml" -e "openclaw_gateway_has_openai_key=$openai" -e ansible_python_interpreter=auto_silent >/dev/null
+  if HOME="$home" "${openclaw[@]}" config validate >"$work/out" 2>&1; then
+    echo "PASS openai_key=$openai"
+  else
+    echo "FAIL openai_key=$openai"
+    grep -v -i 'experimentalwarning\|trace-warnings' "$work/out" || true
+    fail=1
+  fi
+done
+exit "$fail"
