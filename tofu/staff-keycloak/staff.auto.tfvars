@@ -18,5 +18,9 @@ master_admins = {
   }
 }
 
-# May put keys into OpenBao, never read them back (platform#220).
-openbao_staff_writers = ["samuel"]
+# OpenBao groups (platform#220): put keys (never read them back), and approve
+# a gateway read of a vendor parent key.
+openbao_groups = {
+  staff-write   = ["samuel"]
+  staff-approve = ["samuel"]
+}

@@ -12,6 +12,25 @@ path "secret/*" {
   capabilities = ["create", "read", "update", "patch", "delete", "list"]
 }
 
+# Vendor parent keys (platform#244, #220): a mint job reads one only after a
+# person in staff-approve approves it with a YubiKey sign-in. The approval
+# lasts 5 minutes. Accepted risk (Samuel, 2 Nov 2026): OpenBao 2.7.1 does not
+# spend the wrapping token of an approved request, so the job that holds it
+# can read the key again within those 5 minutes. No other identity can.
+path "kv-admin/data/*" {
+  capabilities = ["read"]
+  control_group = {
+    ttl = "5m"
+    factor "staff-approval" {
+      controlled_capabilities = ["read"]
+      identity {
+        group_names = ["staff-approve"]
+        approvals   = 1
+      }
+    }
+  }
+}
+
 # The canary (platform#185, #193): scripts/openbao/init.sh puts one secret
 # under secret/break-glass/. No job reads it. Wazuh pages on any request to
 # that path, and this deny makes a gateway that tries fail as well.

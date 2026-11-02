@@ -103,9 +103,10 @@ public keys from the `openbao_jwt` output. No OIDC role, no discovery.
 
 - Client `openbao-cli`: public, device sign-in only, 5-minute access token,
   flow `openbao-browser` (a copy of `linode-browser`: YubiKey, every time).
-- Its tokens carry `sub`, `aud = openbao` and `groups` only. Group
-  `staff-write` (members in `openbao_staff_writers`) gets OpenBao role `staff`
-  and policy `staff-write`: put keys, never read them back (#220).
+- Its tokens carry `sub`, `aud = openbao` and `groups` only. The groups in
+  `openbao_groups` map to OpenBao groups and policies of the same name (#220):
+  `staff-write` puts keys and never reads them back; `staff-approve` approves
+  a gateway read of a vendor parent key (5-minute control group).
 - Key `openbao-2026` (ES256) signs only these tokens, so it rotates apart from
   the Linode key. To rotate: add a new ES256 key with `active = false` and a
   higher priority, apply, pin both public keys in OpenBao (reviewed pull

@@ -97,10 +97,17 @@ the gateway may and may not do.
 ## Staff and Arc sign-in (4.2, #220)
 
 `scripts/openbao/configure-staff.sh` owns `auth/jwt-staff`: the pinned staff
-Keycloak public keys (`scripts/openbao/staff-jwt.json`), role `staff` (group
-`staff-write`, client `openbao-cli`, policy `staff-write`: write, never read)
-and role `arc` (client `arc-openbao`, policy `arc-read`: read `secret/arc/*`
-only). Tokens live 15 minutes. OpenBao never calls Keycloak.
+Keycloak public keys (`scripts/openbao/staff-jwt.json`), role `staff` (client
+`openbao-cli`; groups `staff-write`: put keys, never read them, and
+`staff-approve`: approve a parent-key read) and role `arc` (client
+`arc-openbao`, policy `arc-read`: read `secret/arc/*` only). Tokens live 15
+minutes. OpenBao never calls Keycloak.
+
+Vendor parent keys (#244) go in `kv-admin/`. The gateway reads one only after
+a person in `staff-approve` approves (`bao write sys/control-group/authorize
+accessor=…`), and the approval lasts 5 minutes. Accepted risk (Samuel, 2 Nov
+2026): OpenBao 2.7.1 does not spend the wrapping token of an approved request,
+so the job that holds it can read again within those 5 minutes.
 
 Only a root token can change sign-in, and none is kept. To set up, or after a
 key rotation, run on a workstation with a YubiKey:

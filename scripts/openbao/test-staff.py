@@ -70,11 +70,12 @@ check(bao(["kv", "put", "-mount=secret", "flow/test", "value=synthetic"], staff)
 check(denied(bao(["kv", "get", "-mount=secret", "flow/test"], staff)), "staff: cannot read a key back")
 check(denied(bao(["kv", "put", "-mount=secret", "break-glass/x", "value=x"], staff)), "staff: cannot write the canary path")
 check(denied(bao(["auth", "enable", "userpass"], staff)), "staff: cannot change sign-in")
-ttl = json.loads(bao(["token", "lookup", "-format=json"], staff).stdout)["data"]
-check(ttl["explicit_max_ttl"] == 900 and set(ttl["policies"]) == {"default", "staff-write"},
-      "staff: 15-minute token with default and staff-write only")
+info = json.loads(bao(["token", "lookup", "-format=json"], staff).stdout)["data"]
+check(info["explicit_max_ttl"] == 900 and info["policies"] == ["default"]
+      and info.get("identity_policies") == ["staff-write"],
+      "staff: 15-minute token with default and, through group staff-write, staff-write only")
 for what, token_jwt in [
-    ("no staff-write group", jwt("person-2", "openbao-cli", ["other"])),
+    ("no staff group", jwt("person-2", "openbao-cli", ["other"])),
     ("wrong client", jwt("person-1", "arc-openbao", ["staff-write"])),
     ("wrong issuer", jwt("person-1", "openbao-cli", ["staff-write"], iss="https://wrong.example")),
     ("wrong audience", jwt("person-1", "openbao-cli", ["staff-write"], aud="other")),
@@ -82,6 +83,27 @@ for what, token_jwt in [
     ("unpinned key", jwt("person-1", "openbao-cli", ["staff-write"], key="other.key")),
 ]:
     check(login("staff", token_jwt) is None, f"staff sign-in refused: {what}")
+
+# A vendor parent key: staff put it, the gateway reads it only after approval.
+check(bao(["kv", "put", "-mount=kv-admin", "cloudflare/master", "value=synthetic"], staff).returncode == 0,
+      "staff: put a vendor parent key")
+check(denied(bao(["read", "kv-admin/data/cloudflare/master"], staff)), "staff: cannot read a parent key")
+held = bao(["read", "-format=json", "kv-admin/data/cloudflare/master"], GATEWAY)
+wrap = json.loads(held.stdout).get("wrap_info", {}) if held.returncode == 0 else {}
+check(bool(wrap.get("token")) and not json.loads(held.stdout).get("data"),
+      "gateway: a parent key read waits for approval (no value yet)")
+unwrap = ["write", "-format=json", "sys/wrapping/unwrap", "-"]
+check(bao(unwrap, GATEWAY, {"token": wrap.get("token", "x")}).returncode != 0, "gateway: cannot unwrap before approval")
+check(denied(bao(["write", "sys/control-group/authorize", f"accessor={wrap.get('accessor', 'x')}"], staff)),
+      "staff-write alone cannot approve")
+approver = login("staff", jwt("person-3", "openbao-cli", ["staff-approve"]))
+check(approver is not None and bao(["write", "sys/control-group/authorize",
+                                    f"accessor={wrap.get('accessor', 'x')}"], approver).returncode == 0,
+      "a person in staff-approve approves the read")
+got = bao(unwrap, GATEWAY, {"token": wrap.get("token", "x")})
+check(got.returncode == 0 and json.loads(got.stdout)["data"]["data"]["value"] == "synthetic",
+      "gateway: reads the parent key after approval")
+check(denied(bao(["read", "kv-admin/data/cloudflare/master"], approver)), "staff-approve: cannot read a parent key")
 
 check(bao(["kv", "put", "-mount=secret", "arc/flow-cloudflare", "value=synthetic"], GATEWAY).returncode == 0,
       "gateway: write Arc's key under secret/arc/")
