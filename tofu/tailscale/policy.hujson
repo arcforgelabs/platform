@@ -183,7 +183,9 @@
     {
       // OpenBao API and web page for operators (sign-in through the staff
       // Keycloak later, platform#193). No SSH for people: Lish is break-glass.
-      "src": ["group:operators"],
+      // tag:workstation: Samuel works from workstation-01, a tagged device
+      // (2 Nov 2026, same reason as the staff Keycloak grant, #553).
+      "src": ["group:operators", "tag:workstation"],
       "dst": ["tag:openbao"],
       "ip": ["tcp:8200"],
     },
@@ -203,8 +205,8 @@
       "ip": ["tcp:1514"],
     },
     {
-      // The Wazuh dashboard, from operators' browsers.
-      "src": ["group:operators"],
+      // The Wazuh dashboard, from operators' browsers and workstation-01.
+      "src": ["group:operators", "tag:workstation"],
       "dst": ["tag:wazuh"],
       "ip": ["tcp:443"],
     },
@@ -346,8 +348,10 @@
       "deny": ["tag:openbao:8200", "tag:openbao:22"],
     },
     {
+      // workstation-01 opens the OpenBao page (8200), never SSH or cluster.
       "src": "tag:workstation",
-      "deny": ["tag:openbao:8200", "tag:openbao:22"],
+      "accept": ["tag:openbao:8200", "tag:wazuh:443"],
+      "deny": ["tag:openbao:22", "tag:openbao:8201", "tag:wazuh:22", "tag:wazuh:9200", "tag:wazuh:55000"],
     },
     {
       // Nothing else reaches the staff Keycloak. It reaches only wazuh-1's
