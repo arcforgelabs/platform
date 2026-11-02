@@ -6,7 +6,7 @@ US$12 a month.
 
 | Resource | What it is |
 |---|---|
-| `linode_instance.openbao` | Ubuntu 26.04, no swap, no public SSH key, no Linode backups (Raft snapshots go to R2 every hour) |
+| `linode_instance.openbao` | Ubuntu 26.04, no swap (Linode adds a swap disk anyway; the openbao role turns it off, #543), no public SSH key, no Linode backups (Raft snapshots go to R2 every hour) |
 | `linode_firewall.openbao` | Inbound: drop everything. Outbound: open (apt, Tailscale, the OpenBao release, R2). Attached through the instance's `firewall_id`, so it is in place at first boot |
 | `tailscale_tailnet_key.join` | A single-use, pre-approved key tagged `tag:openbao` that expires after one hour. The host uses it at first boot |
 

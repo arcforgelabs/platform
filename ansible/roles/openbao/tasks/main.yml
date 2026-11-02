@@ -32,6 +32,40 @@
     update_cache: true
     cache_valid_time: 3600
 
+# No swap: OpenBao does not lock memory, so secrets must never be paged to
+# disk. Linode makes a 512 MB swap disk at create even with swap_size = 0
+# (tofu/prod-forge-openbao), so the host turns it off itself (platform#543).
+- name: Read the active swap areas
+  ansible.builtin.command: swapon --show=NAME --noheadings
+  register: openbao_swap
+  changed_when: false
+
+- name: Turn swap off now
+  ansible.builtin.command: swapoff -a
+  when: openbao_swap.stdout | length > 0
+  changed_when: true
+
+- name: Take swap out of /etc/fstab
+  ansible.builtin.replace:
+    path: /etc/fstab
+    regexp: '^(?!#)(\S+\s+\S+\s+swap\s.*)$'
+    replace: '# \1  # off: OpenBao never pages to disk (platform#543)'
+
+- name: Never start swap at boot
+  ansible.builtin.systemd_service:
+    name: swap.target
+    masked: true
+
+- name: Read the active swap again
+  ansible.builtin.command: swapon --show=NAME --noheadings
+  register: openbao_swap_after
+  changed_when: false
+
+- name: Stop if any swap is still active
+  ansible.builtin.assert:
+    that: openbao_swap_after.stdout | length == 0
+    fail_msg: "swap is still active: {{ openbao_swap_after.stdout_lines }}"
+
 - name: Turn on unattended security updates
   ansible.builtin.copy:
     dest: /etc/apt/apt.conf.d/20auto-upgrades
