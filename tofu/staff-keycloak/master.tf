@@ -23,10 +23,11 @@ resource "keycloak_realm" "master" {
   # Admin enrolment links (kc_admin.py --realm master enrol) are
   # execute-actions emails, so this realm needs mail too.
   smtp_server {
-    host     = var.smtp.host
-    port     = var.smtp.port
-    from     = var.smtp.from
-    starttls = var.smtp.starttls
+    host              = var.smtp.host
+    port              = var.smtp.port
+    from              = var.smtp.from
+    from_display_name = var.smtp.from_display_name
+    starttls          = var.smtp.starttls
   }
 
   web_authn_passwordless_policy {

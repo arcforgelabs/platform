@@ -23,10 +23,11 @@ resource "keycloak_realm" "staff" {
   action_token_generated_by_admin_lifespan = "15m"
 
   smtp_server {
-    host     = var.smtp.host
-    port     = var.smtp.port
-    from     = var.smtp.from
-    starttls = var.smtp.starttls
+    host              = var.smtp.host
+    port              = var.smtp.port
+    from              = var.smtp.from
+    from_display_name = var.smtp.from_display_name
+    starttls          = var.smtp.starttls
   }
 
   web_authn_passwordless_policy {
