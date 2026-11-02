@@ -110,14 +110,6 @@
       "ip": ["tcp:2222", "icmp:*"],
     },
     {
-      // The LiteLLM on prod-forge-gateway serves X Forge's local models:
-      // Ollama on 11434 and Bonsai on 11436 (consolidated from Haven on
-      // 2026-09-29; Haven no longer runs LiteLLM and gets no grant here).
-      "src": ["tag:gateway"],
-      "dst": ["tag:workstation"],
-      "ip": ["tcp:11434", "tcp:11436"],
-    },
-    {
       "src": ["group:operators"],
       "dst": ["tag:workstation"],
       "ip": ["tcp:11434"],
@@ -284,8 +276,10 @@
     },
     {
       "src": "tag:gateway",
-      "accept": ["tag:workstation:11434", "tag:workstation:11436", "tag:workstation:22"],
-      "deny": ["tag:workstation:3000", "tag:workstation:3389"],
+      // The gateway's LiteLLM that used X Forge's models (11434, 11436) went with
+      // the old host on 27 Oct 2026 (#292); the grant was removed (#565).
+      "accept": ["tag:workstation:22"],
+      "deny": ["tag:workstation:11434", "tag:workstation:11436", "tag:workstation:3000", "tag:workstation:3389"],
     },
     {
       "src": "tag:openclaw-gateway",
