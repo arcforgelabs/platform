@@ -326,15 +326,19 @@ root_dir() { # <dir>: a real directory, root:root 0700
 # runner crash): systemd-run --wait does not take its unit down with it, and
 # the EXIT trap does not run on SIGKILL. The host lock goes with the killed
 # process, so without this check the next run could write a stack while the
-# old unit still does. Any running apply unit, for any stack, stops every
-# write path. Fail closed when systemd cannot be asked.
-no_apply_running() {
+# old unit still does. A running apply unit for this stack stops every write
+# path to it; units of other stacks do not, so stacks run side by side
+# (#527). Unit names are platform-apply-<stack>-<seconds>-<pid>, so the exact
+# pattern keeps xforge from matching xforge-b2. Fail closed when systemd
+# cannot be asked.
+no_apply_running() { # <stack name>
   local units
   units="$(systemctl list-units --plain --no-legend --type=service \
-    --state=active,activating,deactivating,reloading 'platform-apply-*')" ||
+    --state=active,activating,deactivating,reloading "platform-apply-$1-*")" ||
     die "cannot list platform-apply units; refusing to start"
+  units="$(grep -E "^platform-apply-$1-[0-9]+-[0-9]+\.service" <<<"$units")" || true
   if [ -n "$units" ]; then
-    die "an apply unit is still running (${units%% *}); wait for it, or stop it and plan before anything else"
+    die "an apply unit for $1 is still running (${units%% *}); wait for it, or stop it and plan before anything else"
   fi
 }
 
@@ -346,7 +350,7 @@ role_shared() { # a gateway role run (platform-role-self) holds it alone (#527)
 
 lock() { # one OpenTofu run per stack on this host
   root_dir "$LOCK_DIR"
-  no_apply_running
+  no_apply_running "$1"
   role_shared
   exec 9>"$LOCK_DIR/$1.lock"
   flock -n 9 || die "another run on this stack holds $LOCK_DIR/$1.lock"

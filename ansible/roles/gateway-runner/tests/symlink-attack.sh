@@ -119,7 +119,9 @@ printf '#!/bin/sh\ncat >/dev/null\nif [ "$1" = --apply ]; then echo aaaaaaaaaaaa
 install -o root -g root -m 0700 /tmp/allow-gate /usr/local/libexec/platform-runner/platform-plan-gate
 # systemctl stand-in: an apply unit is "running" while /tmp/apply-unit-active exists.
 # shellcheck disable=SC2016 # the fake script's own variables
-printf '#!/bin/sh\n[ "$1" = list-units ] && [ -e /tmp/apply-unit-active ] && echo "platform-apply-tailscale-1-2.service loaded active running"\nexit 0\n' >/tmp/fake-systemctl
+# The file holds the stack whose unit runs; like systemctl, the fake lists it
+# only when it matches a pattern argument.
+printf '#!/bin/sh\n[ "$1" = list-units ] && [ -e /tmp/apply-unit-active ] || exit 0\nu="platform-apply-$(cat /tmp/apply-unit-active)-1-2.service"\nfor a; do case "$u" in $a) echo "$u loaded active running" ;; esac; done\nexit 0\n' >/tmp/fake-systemctl
 install -o root -g root -m 0755 /tmp/fake-systemctl /usr/local/bin/systemctl
 install -d -o root -g root -m 0700 /var/lib/platform-tofu
 sed -e 's/{{ ansible_managed }}/test/' -e 's/{{ platform_runner_user }}/platform-runner/g' /role/templates/sudoers.j2 >/etc/sudoers.d/platform-runner
@@ -179,10 +181,17 @@ done
 grep -aq 'apply-id' /tmp/sdrun.tar && fail "a write key reached the checkout stream" || pass "no write key in the checkout stream"
 [ -e /run/platform-tofu/bootstrap.lock ] && pass "apply-merged takes the stack's host lock" || fail "no lock for apply-merged"
 rm -f /run/platform-tofu/bootstrap.lock
-touch /tmp/apply-unit-active
+echo bootstrap >/tmp/apply-unit-active
 rm -f /tmp/sdrun.args
 out="$(runner_sudo platform-tofu apply-merged tofu/bootstrap 2>&1)" && fail "apply-merged ran beside a running apply unit" ||
-  { grep -q 'an apply unit is still running' <<<"$out" && [ ! -e /tmp/sdrun.args ] && pass "apply-merged refuses while an apply unit still runs" || fail "running unit: $out"; }
+  { grep -q 'an apply unit for bootstrap is still running' <<<"$out" && [ ! -e /tmp/sdrun.args ] && pass "apply-merged refuses while an apply unit of its stack still runs" || fail "running unit: $out"; }
+# Units of other stacks, even one whose name starts with this stack's, do not
+# block it (#527).
+for other in tailscale bootstrap-extra; do
+  echo "$other" >/tmp/apply-unit-active
+  out="$(cd /root && script -qec 'platform-tofu tofu tofu/bootstrap version' /dev/null 2>&1)" || true
+  grep -q 'apply unit' <<<"$out" && fail "a $other apply unit blocked tofu/bootstrap: $out" || pass "a $other apply unit does not block tofu/bootstrap"
+done
 rm -f /tmp/apply-unit-active /run/platform-tofu/bootstrap.lock
 chmod 0755 /var/lib/platform-tofu
 out="$(runner_sudo platform-tofu apply-merged tofu/bootstrap 2>&1)" && fail "apply-merged ran with an open record folder" ||
