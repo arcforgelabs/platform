@@ -54,7 +54,7 @@ variable "serve_hostname" {
 variable "callers" {
   description = "Caller hosts. Each gets its own Access service token; output caller_access."
   type        = set(string)
-  default     = ["haven"]
+  default     = ["haven", "x-forge-tests"]
 
   validation {
     condition     = alltrue([for c in var.callers : can(regex("^[a-z][a-z0-9-]{1,30}$", c))])

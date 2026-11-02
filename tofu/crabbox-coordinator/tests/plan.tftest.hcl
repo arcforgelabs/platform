@@ -16,8 +16,8 @@ run "service_token_only" {
   command = plan
 
   assert {
-    condition     = cloudflare_zero_trust_access_policy.cli.decision == "non_identity" && length(local.access_token_ids) == 2
-    error_message = "Access lets in only the serve token and the one default caller token."
+    condition     = cloudflare_zero_trust_access_policy.cli.decision == "non_identity" && length(local.access_token_ids) == 3
+    error_message = "Access lets in only the serve token and the default caller tokens (haven, x-forge-tests)."
   }
 
   assert {
