@@ -84,7 +84,7 @@ class PlatformWorkstationTests(unittest.TestCase):
 
         def run(cmd, **kw):
             if cmd[0] == pws.PLATFORM_TOFU:
-                self.assertEqual(cmd[1:3], ["tofu", "tofu/crabbox-coordinator"])
+                self.assertEqual(cmd[1:], ["output", "tofu/crabbox-coordinator"])
                 self.assertEqual(kw["cwd"], os.path.join(work, SHA))
                 return types.SimpleNamespace(returncode=0, stdout=json.dumps(outputs).encode())
             vars_file = cmd[-1][1:]

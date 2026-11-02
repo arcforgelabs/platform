@@ -218,6 +218,20 @@ rm /run/platform-tofu && install -d -o root -g root -m 0700 /run/platform-tofu
 [ "$(owner_mode /run/platform-tofu/gateway-role.lock 2>/dev/null)" = "0 600" ] && pass "the gateway role lock is made in /run/platform-tofu, root 0600 (#527)" || fail "role lock file: $(ls -l /run/platform-tofu)"
 [ ! -s /tmp/victim ] && pass "nothing was written through a link planted in /run/lock" || fail "wrote through /run/lock"
 
+echo "== 8b. output: a root script with no terminal gets the outputs, and nothing else reaches tofu (#592)"
+# shellcheck disable=SC2016 # the fake script's own variables
+printf '#!/bin/sh\necho "$*" >>/tmp/tofu.args\n[ "$1" = output ] && echo "{\\"k\\":{\\"value\\":\\"v\\"}}"\nexit 0\n' >/tmp/fake-tofu
+install -o root -g root -m 0755 /tmp/fake-tofu /usr/local/bin/tofu
+rm -f /tmp/tofu.args
+out="$(cd /root/copy && platform-tofu output tofu/bootstrap </dev/null 2>/dev/null)"
+[ "$out" = '{"k":{"value":"v"}}' ] && pass "output works with no terminal" || fail "output with no terminal: $out"
+[ "$(cat /tmp/tofu.args 2>/dev/null)" = $'init -input=false -lockfile=readonly -no-color\noutput -json' ] && pass "output runs only init and output -json" || fail "output ran: $(cat /tmp/tofu.args 2>/dev/null)"
+out="$(cd /root/copy && platform-tofu tofu tofu/bootstrap output -json </dev/null 2>&1)" && fail "tofu mode ran with no terminal" ||
+  { grep -q 'is interactive' <<<"$out" && pass "the tofu mode still needs a terminal" || fail "tofu mode: $out"; }
+(cd /root/copy && platform-tofu output tofu/bootstrap extra </dev/null >/dev/null 2>&1) && fail "output with an extra argument ran" || pass "output refuses an extra argument"
+runner_sudo platform-tofu output tofu/bootstrap >/dev/null 2>&1 && fail "sudo allowed output" || pass "sudo refuses output to the runner"
+rm -f /usr/local/bin/tofu /tmp/tofu.args
+
 echo "== 7. new-state-key: any placeholder refuses; there is no paper key or flag"
 # shellcheck disable=SC2016 # the fake script's own variables
 printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = --config ] && cp "$2" /tmp/sops-config-used; shift; done\necho "passphrase: ENC[test]"\n' >/tmp/fake-sops-enc

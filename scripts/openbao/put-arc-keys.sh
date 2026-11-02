@@ -27,7 +27,7 @@ BAO_TOKEN="$(gateway_login)" || die "gateway sign-in to OpenBao failed"
 export BAO_TOKEN
 trap 'bao token revoke -self >/dev/null 2>&1 || true' EXIT
 
-outputs() { platform-tofu tofu "tofu/$1" output -json || die "cannot read tofu/$1 outputs; apply it first"; }
+outputs() { platform-tofu output "tofu/$1" || die "cannot read tofu/$1 outputs; apply it first"; }
 
 # put <path> <register id> [metadata flags]: the JSON object on stdin becomes
 # the path's new version.
