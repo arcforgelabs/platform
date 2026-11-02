@@ -79,6 +79,10 @@ platform_plan_stacks:
   # The open core docs site (platform#152): its state holds the docs upload
   # key's secret. tofu/docs-site/README.md.
   docs-site: main
+  # The Crabbox coordinator Worker (platform#504): its state holds the
+  # coordinator's shared and admin tokens and the Access service token
+  # secret. tofu/crabbox-coordinator/README.md.
+  crabbox-coordinator: main
   # The estate check (platform#199): data sources only. Its plan keys can
   # read every Linode and Vultr server, so no pull request's code gets them.
   # tofu/estate/README.md.

@@ -1,0 +1,9 @@
+# The stock Crabbox coordinator, built from upstream worker/ at this tag:
+#   npm ci --ignore-scripts && npx wrangler deploy --dry-run --outdir <dir>
+# index.js is that build (wrangler from upstream's package-lock.json);
+# public/ is upstream worker/public. CI rebuilds and compares with
+# scripts/crabbox/check-bundle.sh.
+repo=openclaw/crabbox
+tag=v0.80.0
+commit=4431387c9ae4a132972f8b8d97f9bc725bce1168
+sha256=a0d240eac0d0039208764f07b369198451493d66bfd860906cb0116891433fac

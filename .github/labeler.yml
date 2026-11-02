@@ -37,6 +37,10 @@
   - changed-files:
       - any-glob-to-any-file:
           - "tofu/console/**"
+"stack: crabbox-coordinator":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/crabbox-coordinator/**"
 "stack: customers":
   - changed-files:
       - any-glob-to-any-file:

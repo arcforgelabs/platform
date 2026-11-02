@@ -43,3 +43,9 @@
   when:
     - "'crabbox' in workstation_jobs"
     - workstation_os == 'linux'
+
+- name: Crabbox serve for the coordinator (Linux)
+  ansible.builtin.include_tasks: crabbox-serve-linux.yml
+  when:
+    - "'crabbox-serve' in workstation_jobs"
+    - workstation_os == 'linux'
