@@ -103,12 +103,14 @@ the gateway may and may not do.
    ```bash
    platform-tofu tofu tofu/prod-forge-openbao workspace select -or-create drill
    platform-tofu tofu tofu/prod-forge-openbao apply -var label=prod-forge-openbao-drill
-   (cd ansible && ansible-playbook -i inventory/drill.yml playbooks/openbao.yml)
-   scripts/openbao/restore-drill.sh        # latest snapshot from R2
+   sudo platform-openbao drill-playbook <commit>   # inventory/drill.yml
+   sudo platform-openbao drill <commit>            # latest snapshot from R2
    platform-tofu tofu tofu/prod-forge-openbao destroy -var label=prod-forge-openbao-drill
    platform-tofu tofu tofu/prod-forge-openbao workspace select default
    ```
-   The drill passes when the drill host unseals with the shared seal key and
+   The drill reads the snapshot with the read-only key `openbao-r2-reader`
+   (`/etc/arcforge/secrets/openbao/r2-reader.env`, from `mint-token`). The
+   drill passes when the drill host unseals with the shared seal key and
    the gateway signs in and reads the gate secret back.
 
 ## Way back

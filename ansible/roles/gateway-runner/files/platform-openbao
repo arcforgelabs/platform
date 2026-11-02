@@ -7,6 +7,9 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day", platform#219):
 
     bootstrap   scripts/openbao/gateway-bootstrap.sh
     playbook    ansible-playbook playbooks/openbao.yml
+    drill-playbook
+                ansible-playbook -i inventory/drill.yml playbooks/openbao.yml:
+                the throwaway restore-drill host only
     init        scripts/openbao/init.sh
     gate        scripts/openbao/gate-audit.sh
     drill       scripts/openbao/restore-drill.sh
@@ -47,6 +50,7 @@ SOPS = re.compile(rb'^sops:|"sops":', re.M)
 STEPS = {
     "bootstrap": ("", ["scripts/openbao/gateway-bootstrap.sh"]),
     "playbook": ("ansible", ["ansible-playbook", "playbooks/openbao.yml"]),
+    "drill-playbook": ("ansible", ["ansible-playbook", "-i", "inventory/drill.yml", "playbooks/openbao.yml"]),
     "init": ("", ["scripts/openbao/init.sh"]),
     "gate": ("", ["scripts/openbao/gate-audit.sh"]),
     "drill": ("", ["scripts/openbao/restore-drill.sh"]),

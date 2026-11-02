@@ -40,7 +40,9 @@ pwd > ran-in
 
 class PlatformOpenbaoTests(unittest.TestCase):
     def test_step_table_is_fixed(self):
-        self.assertEqual(sorted(po.STEPS), ["bootstrap", "drill", "gate", "init", "playbook"])
+        self.assertEqual(sorted(po.STEPS), ["bootstrap", "drill", "drill-playbook", "gate", "init", "playbook"])
+        self.assertEqual(po.STEPS["drill-playbook"],
+                         ("ansible", ["ansible-playbook", "-i", "inventory/drill.yml", "playbooks/openbao.yml"]))
         self.assertNotIn("publish", po.STEPS)
         self.assertEqual(po.STEPS["playbook"], ("ansible", ["ansible-playbook", "playbooks/openbao.yml"]))
         self.assertEqual(po.STEPS["init"], ("", ["scripts/openbao/init.sh"]))
