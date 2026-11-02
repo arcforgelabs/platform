@@ -17,6 +17,20 @@ locals {
   console_url = var.console_hostname == "" ? "" : "https://${var.console_hostname}"
 }
 
+data "cloudflare_zone" "site" {
+  filter = {
+    name = var.zone_name
+  }
+}
+
+# The sign-in host is the sending subdomain: mail comes from
+# noreply@accounts.arcforge.au. Cloudflare keeps its mail records on child
+# names (DKIM selector, cf-bounce, _dmarc), so the host's tunnel CNAME stays.
+resource "cloudflare_email_sending_subdomain" "signin" {
+  zone_id = data.cloudflare_zone.site.zone_id
+  name    = var.issuer_host
+}
+
 resource "keycloak_realm" "arcforge" {
   realm        = "arcforge"
   display_name = "Arc Forge"
@@ -57,14 +71,22 @@ resource "keycloak_realm" "arcforge" {
     }
   }
 
-  # The Google Workspace SMTP relay, locked to the box's IP in the Google
-  # Admin console, so no password is stored here.
+  # Cloudflare Email Service, by SMTP (platform#549, Samuel 2 Nov 2026).
+  # Sign-in already depends on Cloudflare (Access, tunnel, DNS), so mail adds
+  # no new supplier and no tie to the office mail account. Port 465 with
+  # implicit TLS is the only submission Cloudflare offers.
   smtp_server {
-    host              = "smtp-relay.gmail.com"
-    port              = "587"
-    starttls          = true
+    host              = "smtp.mx.cloudflare.net"
+    port              = "465"
+    ssl               = true
+    starttls          = false
     from              = var.mail_from
     from_display_name = "Arc Forge"
+
+    auth {
+      username = "api_token"
+      password = var.mail_token
+    }
   }
 
   web_authn_passwordless_policy {

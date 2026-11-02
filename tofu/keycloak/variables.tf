@@ -38,10 +38,32 @@ variable "team_name" {
   default     = "steep-queen-0096"
 }
 
+variable "zone_name" {
+  type        = string
+  description = "The Cloudflare zone that holds the sign-in host and its mail sending subdomain."
+  default     = "arcforge.au"
+}
+
 variable "mail_from" {
   type        = string
-  description = "Sender of sign-in mail: an alias on an existing Google Workspace user, sent through the Workspace SMTP relay (platform#175). No new seat."
-  default     = "noreply@arcforge.au"
+  description = "Sender of sign-in mail, on the sign-in host so that people see one name for the page and the mail (platform#549). Cloudflare Email Service sends it."
+  default     = "noreply@accounts.arcforge.au"
+
+  validation {
+    condition     = endswith(var.mail_from, "@${var.issuer_host}")
+    error_message = "Send from an address on the sign-in host: that is the onboarded sending subdomain."
+  }
+}
+
+variable "mail_token" {
+  type        = string
+  sensitive   = true
+  description = "Cloudflare API token with Email Sending Edit on this account only: the SMTP password for smtp.mx.cloudflare.net (the user name is the literal api_token). Minted on prod-forge-gateway with mint-token; set as TF_VAR_mail_token in the plan and apply env files. Keycloak keeps it in its realm, and it sits in this stack's encrypted state."
+
+  validation {
+    condition     = length(var.mail_token) > 0
+    error_message = "Give the Email Sending token. Without it Keycloak cannot send sign-in mail."
+  }
 }
 
 variable "console_hostname" {
