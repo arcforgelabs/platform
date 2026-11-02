@@ -10,10 +10,19 @@ variable "state_passphrase" {
 }
 
 # The whole policy file. policy.hujson, beside this file, is the source of
-# truth. Tailscale checks it and runs its "tests" section when the apply sets
-# it; a failing test stops the apply, and the tailnet keeps its old policy.
+# truth. The data source runs Tailscale tests during the plan. It uses the
+# same policy bytes and only the credentials already present in the sandbox.
+data "external" "policy_validation" {
+  program = ["python3", "-I", "${path.module}/validate-policy.py"]
+  query = {
+    policy = file("${path.module}/policy.hujson")
+  }
+}
+
 resource "tailscale_acl" "policy" {
   acl = file("${path.module}/policy.hujson")
+
+  depends_on = [data.external.policy_validation]
 }
 
 # MagicDNS only: no global nameservers, search domains or split DNS.

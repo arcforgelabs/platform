@@ -27,11 +27,17 @@ overwrites a console edit.
    must show no changes. The `record` job writes the deploy record issue and
    closes it.
 
-Tailscale checks the policy and runs its `tests` section when the apply sets
-the policy, not during the plan: provider 0.29.2 checks only the HuJSON
-syntax at plan time. A failing test fails the apply job, and the tailnet
-keeps its old policy. The deploy record stays open. Fix the policy in a new
-pull request.
+The plan runs `validate-policy.py` through an external data source. It calls
+`POST /api/v2/tailnet/-/acl/validate` with the proposed policy. Tailscale checks
+the policy and its `tests` section without applying it. A failed test, denied
+request or API failure stops the plan. The script uses the existing OAuth
+client without requesting scopes. Tokens stay in memory, not OpenTofu state
+or output. The result contains only the validated policy SHA-256.
+
+The existing read-only plan client can call this endpoint (platform#560).
+No workflow, runner installation or credential change is required. The apply
+also validates the policy, then Tailscale checks it again when it sets the
+policy. No validation call changes the live policy.
 
 The network rules in infrastructure `docs/network.md` still apply: customer
 hosts join only under the NET-002 quarantine contract, and every grant is by

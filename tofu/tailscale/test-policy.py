@@ -8,10 +8,17 @@ scripts/test-operator-agent-rotation.py (platform#18). The `static` job in
 .github/workflows/plan.yml runs it on every pull request.
 """
 import datetime
+import hashlib
+import io
 import json
+import os
 import re
+import runpy
 import unittest
+import urllib.error
+import urllib.parse
 from pathlib import Path
+from unittest.mock import patch
 
 POLICY = Path(__file__).resolve().parent / "policy.hujson"
 REPO = POLICY.parents[2]
@@ -163,6 +170,68 @@ class OneTagPerBoxTests(unittest.TestCase):
         in_code = tags_in_code() | CLIENT_TAGS
         for tag in policy()["tagOwners"]:
             self.assertTrue(tag in in_code or tag in listed, f"{tag} has no box in code and no row in docs/tag-exceptions.md")
+
+
+class ValidationTests(unittest.TestCase):
+    """The external-data command must fail closed without logging credentials."""
+
+    def run_validator(self, validation_error=None):
+        main = runpy.run_path(str(POLICY.parent / "validate-policy.py"))["main"]
+        body = b'{"tests": []}'
+        token = "fixture-access-token-not-a-credential"
+
+        def respond(request, timeout):
+            self.assertEqual(request.get_method(), "POST")
+            if request.full_url == "https://api.tailscale.com/api/v2/oauth/token":
+                fields = urllib.parse.parse_qs(request.data.decode())
+                self.assertNotIn("scope", fields)
+                self.assertEqual(fields["grant_type"], ["client_credentials"])
+                return io.BytesIO(json.dumps({"access_token": token}).encode())
+            self.assertEqual(request.full_url,
+                             "https://api.tailscale.com/api/v2/tailnet/-/acl/validate")
+            self.assertEqual(request.data, body)
+            self.assertEqual(request.get_header("Authorization"), "Bearer " + token)
+            if validation_error is not None:
+                raise validation_error
+            response = io.BytesIO(b"{}")
+            response.status = 200
+            return response
+
+        out, err = io.StringIO(), io.StringIO()
+        with patch.dict(os.environ, {
+            "TAILSCALE_OAUTH_CLIENT_ID": "fixture-client",
+            "TAILSCALE_OAUTH_CLIENT_SECRET": "fixture-secret-not-a-credential",
+        }), patch("urllib.request.urlopen", side_effect=respond), \
+                patch("sys.stdin", io.StringIO(json.dumps({"policy": body.decode()}))), \
+                patch("sys.stdout", out), patch("sys.stderr", err):
+            code = main()
+        self.assertNotIn(token, out.getvalue() + err.getvalue())
+        self.assertNotIn("fixture-secret-not-a-credential", out.getvalue() + err.getvalue())
+        return code, out.getvalue(), err.getvalue()
+
+    def test_validation_success_returns_only_policy_digest(self):
+        code, out, err = self.run_validator()
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out), {
+            "validated_sha256": hashlib.sha256(b'{"tests": []}').hexdigest(),
+        })
+        self.assertEqual(err, "")
+
+    def test_validation_or_access_failure_stops_plan_without_response_body(self):
+        for status in (400, 401, 403):
+            with self.subTest(status=status):
+                error = urllib.error.HTTPError(
+                    "https://api.tailscale.com", status,
+                    "fixture-secret-not-a-credential", {},
+                    io.BytesIO(b"fixture-secret-not-a-credential"))
+                code, out, err = self.run_validator(error)
+                self.assertEqual(code, 1)
+                self.assertEqual(out, "")
+                self.assertIn(f"HTTP {status}", err)
+        code, out, err = self.run_validator(urllib.error.URLError("fixture-secret-not-a-credential"))
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("no policy was applied", err)
 
 
 if __name__ == "__main__":
