@@ -105,5 +105,16 @@ check(got.returncode == 0 and json.loads(got.stdout)["data"]["data"]["value"] ==
       "gateway: reads the parent key after approval")
 check(denied(bao(["read", "kv-admin/data/cloudflare/master"], approver)), "staff-approve: cannot read a parent key")
 
+# The Claude link hand-off (platform#221): the gateway writes it, staff-approve
+# reads it once, nobody else reads it, and staff-approve reads no other key.
+check(bao(["kv", "put", "-mount=secret", "handoff/claude-link", "authorization=synthetic"], GATEWAY).returncode == 0,
+      "gateway: write the Claude link hand-off")
+got = bao(["kv", "get", "-format=json", "-mount=secret", "handoff/claude-link"], approver)
+check(got.returncode == 0 and json.loads(got.stdout)["data"]["data"]["authorization"] == "synthetic",
+      "staff-approve: read the Claude link hand-off")
+check(denied(bao(["kv", "get", "-mount=secret", "handoff/claude-link"], staff)), "staff-write: cannot read the hand-off")
+check(denied(bao(["kv", "get", "-mount=secret", "flow/test"], approver)), "staff-approve: cannot read another key")
+check(denied(bao(["kv", "get", "-mount=secret", "handoff/other"], approver)), "staff-approve: cannot read another hand-off")
+
 print(f"{passed} passed, {failed} failed (staff sign-in)")
 sys.exit(1 if failed else 0)

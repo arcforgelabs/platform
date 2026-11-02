@@ -40,7 +40,7 @@ pwd > ran-in
 
 class PlatformOpenbaoTests(unittest.TestCase):
     def test_step_table_is_fixed(self):
-        self.assertEqual(sorted(po.STEPS), ["agent", "bootstrap", "drill", "drill-playbook", "gate", "init", "playbook", "staff"])
+        self.assertEqual(sorted(po.STEPS), ["agent", "arc-keys", "bootstrap", "drill", "drill-playbook", "gate", "handoff-clear", "init", "playbook", "staff"])
         self.assertEqual(po.STEPS["drill-playbook"],
                          ("ansible", ["ansible-playbook", "-i", "inventory/drill.yml", "playbooks/openbao.yml"]))
         self.assertNotIn("publish", po.STEPS)
@@ -48,6 +48,8 @@ class PlatformOpenbaoTests(unittest.TestCase):
         self.assertEqual(po.STEPS["init"], ("", ["scripts/openbao/init.sh"]))
         self.assertEqual(po.STEPS["staff"], ("", ["scripts/openbao/staff-setup.sh"]))
         self.assertEqual(po.STEPS["agent"], ("ansible", ["ansible-playbook", "playbooks/openbao-agent.yml"]))
+        self.assertEqual(po.STEPS["arc-keys"], ("", ["scripts/openbao/put-arc-keys.sh"]))
+        self.assertEqual(po.STEPS["handoff-clear"], ("", ["scripts/openbao/clear-handoff.sh"]))
 
     def test_argv_takes_one_known_step_and_one_commit(self):
         with mock.patch.object(po.os, "geteuid", return_value=0):

@@ -127,6 +127,16 @@ on the box at deploy (#193 fit check, step 5.2). OpenClaw Enterprise uses its
 built-in Kubernetes secret driver. The customer Keycloak box never calls
 OpenBao (#193 item 8).
 
+Arc's keys (#508 lane A, #221): `sudo platform-openbao arc-keys <commit>`
+(`scripts/openbao/put-arc-keys.sh`) reads the stacks that make them and
+writes `secret/arc/a2a` and, once #558 gives Haven its own Crabbox caller,
+`secret/arc/crabbox`. Each path carries its register id. The same run writes
+the Claude side of the A2A link to `secret/handoff/claude-link`, which only
+`staff-approve` reads and which is unreadable after 1 hour. Samuel pastes it
+into Claude's settings with `scripts/openbao/handoff-paste.sh` (YubiKey sign-in,
+each value on the clipboard for one paste, nothing printed). Then
+`sudo platform-openbao handoff-clear <commit>` removes it.
+
 Vendor parent keys (#244) go in `kv-admin/`. The gateway reads one only after
 a person in `staff-approve` approves (`bao write sys/control-group/authorize
 accessor=…`), and the approval lasts 5 minutes. Accepted risk (Samuel, 2 Nov

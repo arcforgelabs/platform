@@ -23,6 +23,10 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day", platform#219):
                 scripts/openbao/staff-ceremony.sh on a YubiKey workstation
     agent       ansible-playbook playbooks/openbao-agent.yml: the OpenBao
                 Agent on each machine that signs in with a certificate
+    arc-keys    scripts/openbao/put-arc-keys.sh: Arc's keys into secret/arc/,
+                and the Claude link hand-off copy (platform#221)
+    handoff-clear
+                scripts/openbao/clear-handoff.sh: remove the hand-off copy
     gate        scripts/openbao/gate-audit.sh
     drill       scripts/openbao/restore-drill.sh
     publish     no script: makes the SOPS files that an earlier step left in
@@ -66,6 +70,8 @@ STEPS = {
     "init": ("", ["scripts/openbao/init.sh"]),
     "staff": ("", ["scripts/openbao/staff-setup.sh"]),
     "agent": ("ansible", ["ansible-playbook", "playbooks/openbao-agent.yml"]),
+    "arc-keys": ("", ["scripts/openbao/put-arc-keys.sh"]),
+    "handoff-clear": ("", ["scripts/openbao/clear-handoff.sh"]),
     "gate": ("", ["scripts/openbao/gate-audit.sh"]),
     "drill": ("", ["scripts/openbao/restore-drill.sh"]),
 }

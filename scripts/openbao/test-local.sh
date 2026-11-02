@@ -199,6 +199,7 @@ result "Agent: signs in with the certificate and writes the token file" policies
 bao kv put -mount=secret arc/flow-cloudflare value=synthetic >/dev/null
 check allowed "Arc: read its own key" agent_token bao kv get -mount=secret arc/flow-cloudflare
 check denied "Arc: read outside secret/arc/" agent_token bao kv get -mount=secret gate/test
+check denied "Arc: read the Claude link hand-off" agent_token bao kv get -mount=secret handoff/claude-link
 check denied "Arc: write its keys" agent_token bao kv put -mount=secret arc/flow-cloudflare value=x
 check denied "Arc: issue a certificate for another machine" \
   agent_token bao write pki-machines/issue/prod-forge-gateway common_name=prod-forge-gateway
