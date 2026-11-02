@@ -26,6 +26,8 @@ if [ -n "$newest" ]; then
 else
   echo "newest nightly dump: none"
 fi
+# For step 2 (#599): the door plan needs Google's guest agent to run a startup script.
+echo "google guest agent: $(systemctl is-enabled google-guest-agent.service 2>&1 | head -n 1)"
 keys="$(q "SELECT count(*) FROM credential c JOIN user_entity u ON u.id = c.user_id JOIN realm r ON r.id = u.realm_id WHERE r.name = 'staff' AND c.type LIKE 'webauthn%'")"
 if [ "${keys:-0}" -gt 0 ] 2>/dev/null; then echo "result PASS: $keys staff passkeys restored"; else echo "result FAIL: no staff passkeys in the copy"; fi
 echo DRILL-END
