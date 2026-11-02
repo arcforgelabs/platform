@@ -25,6 +25,10 @@ init: the recovery kit file) writes them SOPS-encrypted to
 /var/lib/platform-openbao/out/<commit>-<step>/, at their repo paths. The
 operator puts them in a pull request. Only a file with SOPS metadata is made
 readable; any other file stays root-only and is named as refused.
+
+A step holds the OpenBao lock alone and the gateway role lock shared
+(platform-role-self, platform#527): two OpenBao steps, or a step and a role
+run, never overlap. Other gateway jobs may run beside it.
 """
 import importlib.machinery
 import importlib.util
@@ -107,6 +111,8 @@ def main(argv: list[str]) -> int:
         return publish_all(sha)
     rs = load_role_self()
     try:
+        rs.host_lock(rs.ROLE_LOCK, shared=True)
+        rs.host_lock("openbao")
         import json
         with open(rs.CONFIG) as f:
             repo = json.load(f)["repo"]

@@ -60,6 +60,9 @@ def main(argv: list[str]) -> int:
         raise SystemExit("run as root")
     rs = load_role_self()
     try:
+        # A role run alone; one run per device (platform#527).
+        rs.host_lock(rs.ROLE_LOCK, shared=True)
+        rs.host_lock(f"workstation-{device}")
         with open(rs.CONFIG) as f:
             repo = json.load(f)["repo"]
         token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")

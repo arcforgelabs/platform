@@ -20,7 +20,7 @@ platform#18). A later step adds the drift jobs.
 | The stacks the runner may plan, and from what (`platform_plan_stacks`) | `/etc/arcforge/platform/plan-stacks` | root |
 | The stacks the runner applies on merge (`platform_apply_stacks`) | `/etc/arcforge/platform/apply-stacks` | root |
 | The addresses no job or plan may reach (`platform_ip_deny` plus every address of the host, from facts) | `/etc/arcforge/platform/ip-deny` | root |
-| Lock directory for applies, `root:root 0700` | `/run/platform-tofu`, from `/etc/tmpfiles.d/platform-tofu.conf` | root |
+| Lock directory for every gateway job, `root:root 0700` | `/run/platform-tofu`, from `/etc/tmpfiles.d/platform-tofu.conf` | root |
 | Each stack's last applied commit (`<stack>.applied`), `root:root 0700` | `/var/lib/platform-tofu` | root |
 | No SSH login as root (`PermitRootLogin no`), and no `/root/.ssh/authorized_keys`: the first boot's `gateway-next-deploy` key is removed. The role runs on the host with `sudo platform-role-self` | `/etc/ssh/sshd_config.d/05-no-root-login.conf` | root |
 
@@ -79,6 +79,13 @@ The role stops if another account holds 1990.
 6. `apply` and `tofu` lock each stack in `/run/platform-tofu/` (`root:root
    0700`, from tmpfiles.d) and refuse to run if that directory is anything
    else.
+7. `platform-role-self` holds `/run/platform-tofu/gateway-role.lock` alone,
+   because a role run replaces the tools every job uses. `platform-tofu`,
+   `platform-openbao`, `platform-wazuh` and `platform-workstation` hold it
+   shared, plus a lock for their own target (stack, `openbao`, `wazuh`,
+   `workstation-<device>`). Jobs on different targets run side by side; no
+   job overlaps a role run. A taken lock refuses at once, so no job waits
+   (platform#527).
 
 The runner is registered on the repo, so no other repo can send it a job.
 `platform-gateway` is its own label; the field runner on this host uses

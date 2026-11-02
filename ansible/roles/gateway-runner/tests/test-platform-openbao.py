@@ -67,6 +67,8 @@ class PlatformOpenbaoTests(unittest.TestCase):
         rs, work = self.fake_role_self()
         with self.patched(rs, work):
             self.assertEqual(po.main(["bootstrap", SHA]), 0)
+        # A role run alone; one OpenBao step at a time (platform#527).
+        self.assertEqual(rs.locks, [("gateway-role", True), ("openbao", False)])
         tree = os.path.join(work, "src", SHA)
         with open(os.path.join(tree, "ran-in")) as f:
             self.assertEqual(f.read().strip(), os.path.realpath(tree))
@@ -159,7 +161,9 @@ class PlatformOpenbaoTests(unittest.TestCase):
         rs = types.SimpleNamespace(
             CONFIG=config, LIBEXEC="/nonexistent", PATH=os.environ["PATH"], Refused=Refused,
             load=lambda name, path: tools, on_main=on_main, unpack=unpack,
+            ROLE_LOCK="gateway-role", locks=[],
         )
+        rs.host_lock = lambda name, shared=False: rs.locks.append((name, shared))
         return rs, work
 
     @contextlib.contextmanager
