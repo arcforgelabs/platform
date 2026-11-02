@@ -166,7 +166,9 @@
     {
       // Staff sign-in page (Linode SAML, later OpenBao OIDC). The signing-in
       // browser must be on the tailnet: Linode never calls Keycloak.
-      "src": ["group:operators"],
+      // tag:workstation: workstation-01 is tagged, so it has no user identity
+      // and group:operators does not reach it (platform#385, 2 Nov 2026).
+      "src": ["group:operators", "tag:workstation"],
       "dst": ["tag:staff-keycloak"],
       "ip": ["tcp:8443"],
     },
@@ -249,8 +251,10 @@
         "tag:gateway:2222",
         "tag:gateway:8443",
         "tag:openclaw-gateway:2222",
+        "tag:staff-keycloak:8443",
       ],
       "deny": [
+        "tag:staff-keycloak:22",
         "tag:workstation:22",
         "tag:workstation:3000",
         "tag:monitoring:80",
