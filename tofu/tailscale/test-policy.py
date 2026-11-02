@@ -175,7 +175,7 @@ class OneTagPerBoxTests(unittest.TestCase):
 class ValidationTests(unittest.TestCase):
     """The external-data command must fail closed without logging credentials."""
 
-    def run_validator(self, validation_error=None):
+    def run_validator(self, validation_error=None, validation_body=b"{}"):
         main = runpy.run_path(str(POLICY.parent / "validate-policy.py"))["main"]
         body = b'{"tests": []}'
         token = "fixture-access-token-not-a-credential"
@@ -193,7 +193,7 @@ class ValidationTests(unittest.TestCase):
             self.assertEqual(request.get_header("Authorization"), "Bearer " + token)
             if validation_error is not None:
                 raise validation_error
-            response = io.BytesIO(b"{}")
+            response = io.BytesIO(validation_body)
             response.status = 200
             return response
 
@@ -229,6 +229,12 @@ class ValidationTests(unittest.TestCase):
                 self.assertEqual(out, "")
                 self.assertIn(f"HTTP {status}", err)
         code, out, err = self.run_validator(urllib.error.URLError("fixture-secret-not-a-credential"))
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("no policy was applied", err)
+        # The live API uses HTTP 200 for failed tests, not HTTP 400.
+        failed = b'{"message":"test(s) failed","data":[{"errors":["want: Drop, got: Accept"]}]}'
+        code, out, err = self.run_validator(validation_body=failed)
         self.assertEqual(code, 1)
         self.assertEqual(out, "")
         self.assertIn("no policy was applied", err)

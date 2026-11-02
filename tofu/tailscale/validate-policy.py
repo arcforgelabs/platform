@@ -31,6 +31,11 @@ def validate(policy):
     with urllib.request.urlopen(request, timeout=30) as response:
         if response.status != 200:
             raise ValueError("unexpected validation status")
+        # Tailscale reports failed tests with HTTP 200 and a nonempty object.
+        # Empty bodies and {} mean success. Fail closed on any other result.
+        body = response.read()
+        if body.strip() and json.loads(body) != {}:
+            raise ValueError("policy tests or validation did not pass")
     return {"validated_sha256": hashlib.sha256(policy).hexdigest()}
 
 
