@@ -160,3 +160,25 @@
     that: crabbox_serve_health.status == 200
     fail_msg: "crabbox.arcforge.au answered {{ crabbox_serve_health.status }} to the placed key"
     success_msg: "crabbox.arcforge.au answered 200 to the placed key"
+
+# One short lease through the coordinator, with the stock caller command
+# (upstream `crabbox run --provider serve`). It proves the coordinator lists
+# this machine and hands it a lease. Keys come from the environment, never argv.
+- name: Take one test lease through the coordinator
+  when: crabbox_serve_keys is defined and not ansible_check_mode
+  no_log: true
+  ansible.builtin.command:
+    argv: [/opt/crabbox/{{ crabbox_cli_version }}/crabbox, run, --provider, serve, --no-sync,
+           --ttl, 5m, --stop-after, always, --, sh, -c, "echo lease-on-$(cat /etc/hostname 2>/dev/null || hostname)"]
+  environment: "{{ crabbox_serve_keys }}"
+  changed_when: false
+  failed_when: false
+  register: crabbox_serve_lease
+
+- name: The test lease ran and was released
+  when: crabbox_serve_keys is defined and not ansible_check_mode
+  ansible.builtin.assert:
+    that: crabbox_serve_lease.rc == 0 and 'lease-on-' in crabbox_serve_lease.stdout
+    fail_msg: "the test lease failed (exit {{ crabbox_serve_lease.rc }}): {{ crabbox_serve_lease.stderr_lines[-3:] | default([]) | join(' / ') | regex_replace('[A-Za-z0-9_.-]{32,}', '<redacted>') }}"
+    success_msg: "test lease ran: {{ crabbox_serve_lease.stdout_lines | select('search', 'lease-on-') | first }}"
+
