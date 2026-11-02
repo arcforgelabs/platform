@@ -3,6 +3,7 @@
 
     <value> | sudo place-key <plan|apply>/<stack>.env <NAME> [--replace]
               sudo place-key --remove <plan|apply>/<stack>.env <NAME>
+              sudo place-key --copy <plan|apply>/<from>.env <plan|apply>/<stack>.env <NAME>
     <pem>   | sudo place-key github-app.pem [--replace]
     <json>  | sudo place-key github-app.json [--replace]
 
@@ -10,6 +11,10 @@ For keys that only a person can make in a vendor console (a Tailscale OAuth
 client, a Linode token, a Vultr owner key, the GitHub App key; #215 step 2.1;
 the two Grafana Cloud tokens of tofu/grafana, step 3.1). It also places
 TF_VAR_samuel_email, which is not secret but is kept out of git.
+--copy moves one key that is on the gateway already from one env file to
+another, so an operator with no root shell can lend a stack a key for one
+run (tofu/retire borrows the svc-work-gateway key to delete prod-forge-work,
+#511). A write key never goes into a plan file.
 The operator's workstation reads the key from the clipboard and sends it on
 stdin over SSH. Operators run this through sudo, so they can place a key
 without a root shell; they still cannot read any key back.
@@ -52,6 +57,7 @@ NAMES = (
     "TF_VAR_login_test_linode_id",
     "TF_VAR_operator_agent_linode_id",
     "TF_VAR_old_gateway_linode_id",
+    "TF_VAR_work_vultr_id",
     # tofu/retire: the old hub backups bucket (not secret).
     "TF_VAR_hub_bucket_id",
     "TF_VAR_hub_bucket_name",
@@ -173,6 +179,25 @@ def remove_env(secrets: str, target: str, name: str) -> str:
     return "removed"
 
 
+def read_env_value(secrets: str, source: str, name: str) -> str:
+    """The value of one allowed name in another env file, never printed."""
+    if not ENV_FILE_RE.match(source):
+        die("the source must be plan/<stack>.env or apply/<stack>.env")
+    if name not in NAMES:
+        die(f"{name} is not a name this script places: {', '.join(NAMES)}")
+    path = os.path.join(secrets, source)
+    check_folder(os.path.dirname(path))
+    try:
+        check_file(path)
+    except FileNotFoundError:
+        die(f"no {path}")
+    with open(path) as f:
+        values = [line[len(name) + 1:] for line in f.read().splitlines() if line.startswith(f"{name}=")]
+    if len(values) != 1:
+        die(f"{source} must hold exactly one {name} line")
+    return values[0]
+
+
 def place_app_file(secrets: str, target: str, text: str, replace: bool) -> str:
     if target == "github-app.pem":
         if not PEM_RE.match(text):
@@ -208,6 +233,15 @@ def main(argv: list[str], stdin: str | None = None, secrets: str = SECRETS) -> N
             die(__doc__.split("\n\n")[1])
         action = remove_env(secrets, argv[1], argv[2])
         print(f"place-key: {argv[2]} {action} from {argv[1]}")
+        return
+    if argv[:1] == ["--copy"]:
+        if len(argv) != 4:
+            die(__doc__.split("\n\n")[1])
+        source, target, name = argv[1:]
+        if source.startswith("apply/") and target.startswith("plan/"):
+            die("a write key never goes into a plan file")
+        action = place_env(secrets, target, name, read_env_value(secrets, source, name), False)
+        print(f"place-key: {name} {action} in {target}, copied from {source}")
         return
     replace = "--replace" in argv
     args = [a for a in argv if a != "--replace"]
