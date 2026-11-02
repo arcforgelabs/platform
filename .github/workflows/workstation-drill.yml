@@ -4,8 +4,14 @@ name: Workstation rebuild drill
 # virtual machine with Secure Boot and a software trusted platform chip, and
 # timed. scripts/workstation/vm-drill says what it covers and what it cannot.
 
+# The drill takes 40 to 90 minutes, so a pull request runs it only when the
+# install, first boot or disk keys change. Workstation test (two minutes)
+# applies the golden jobs to the runner twice on every role change. The weekly
+# run on main catches anything that only shows on a real installed desktop.
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "17 16 * * 6"
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
     paths:
@@ -14,9 +20,6 @@ on:
       - scripts/workstation/enrol-disk-keys
       - scripts/workstation/vm-drill
       - workstations/devices.yaml
-      - ansible/roles/workstation/**
-      - ansible/playbooks/workstation-local.yml
-      - .github/workflows/workstation-drill.yml
 
 permissions:
   contents: read

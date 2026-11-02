@@ -63,7 +63,7 @@ The role's `backup` job runs restic to Cloudflare R2 each night: the home folder
 
 ## Drill
 
-[`scripts/workstation/vm-drill`](../scripts/workstation/vm-drill) runs steps 3, 4, 7 and 10 for the laptop in a KVM virtual machine with Secure Boot and a software trusted platform chip, and times each one ([workflow](../.github/workflows/workstation-drill.yml), on each change to the install files or disk script, or by hand). A virtual machine has no YubiKey, so the YubiKeys and `finish` are not drilled.
+[`scripts/workstation/vm-drill`](../scripts/workstation/vm-drill) runs steps 3, 4, 7 and 10 for the laptop in a KVM virtual machine with Secure Boot and a software trusted platform chip, and times each one ([workflow](../.github/workflows/workstation-drill.yml), on each change to the install files or disk script, every Saturday on main, or by hand). A virtual machine has no YubiKey, so the YubiKeys and `finish` are not drilled.
 
 ## Not built yet
 

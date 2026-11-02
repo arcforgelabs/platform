@@ -146,10 +146,10 @@ resource "cloudflare_workers_custom_domain" "console" {
   depends_on = [cloudflare_zero_trust_access_application.console]
 }
 
-# The file name is the short name, so they can never disagree.
+# The file name is the client ID, so they can never disagree (platform#514).
 check "file_names" {
   assert {
-    condition     = alltrue([for k, c in local.customers : try(c.name, k) == k])
-    error_message = "A customer file's name field differs from its file name."
+    condition     = alltrue([for k, c in local.customers : try(c.id, k) == k])
+    error_message = "A customer file's id field differs from its file name."
   }
 }

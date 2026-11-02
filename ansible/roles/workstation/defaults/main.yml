@@ -72,3 +72,22 @@ workstation_backup_excludes:
   - "**/target"
   - "**/.venv"
 
+# Dedicated disposable VM resources on Workforge (platform#504).
+crabbox_project: arcforge-crabbox
+crabbox_pool: arcforge-crabbox
+crabbox_bridge: crabboxbr0
+crabbox_subnet: 10.178.80.1/24
+
+# Crabbox serve on Workforge (platform#504): the stock agent that offers
+# spare capacity to the coordinator at crabbox.arcforge.au
+# (tofu/crabbox-coordinator). Upstream release, pinned by checksum.
+crabbox_cli_version: 0.80.0
+crabbox_cli_url: "https://github.com/openclaw/crabbox/releases/download/v{{ crabbox_cli_version }}/crabbox_{{ crabbox_cli_version }}_linux_amd64.tar.gz"
+crabbox_cli_sha256: 0d2473c651a66c2f08d5df42a23209d8f384ec1bcf64130bc8c9a41efa885374
+crabbox_serve_user: crabbox-serve
+# A share of the 16 cores and 64 GiB: the desktop and the libvirt guests keep
+# the rest. Serve also offers nothing while the host is busy (upstream
+# availability gate).
+crabbox_serve_cpus: 8
+crabbox_serve_memory: 16g
+crabbox_serve_max_leases: 4

@@ -1,5 +1,5 @@
 ---
-# The customer file this host serves, customers/<name>.yaml. The playbook
+# The customer file this host serves, customers/<client id>.yaml. The playbook
 # sets openclaw_gateway_customer from it; nothing here names a customer.
 openclaw_gateway_repo_root: "{{ playbook_dir }}/../.."
 
@@ -8,7 +8,7 @@ openclaw_gateway_repo_root: "{{ playbook_dir }}/../.."
 # r2_access_key_id and r2_secret_access_key. Written from the customers
 # stack's sensitive host_secrets output (platform#117, open). Read with
 # no_log; no value goes in argv or a log.
-openclaw_gateway_controller_secrets: "/etc/arcforge/secrets/customers/{{ openclaw_gateway_customer.name }}.json"
+openclaw_gateway_controller_secrets: "/etc/arcforge/secrets/customers/{{ openclaw_gateway_customer.id }}.json"
 
 # Upstream's installer and version (New Customer Gateway, phase 3).
 openclaw_gateway_version: 2026.10.4

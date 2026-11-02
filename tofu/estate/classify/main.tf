@@ -38,7 +38,7 @@ variable "register" {
 
 variable "customer_labels" {
   type        = set(string)
-  description = "Linode labels that tofu/customers builds: prod-<name> for each customers/<name>.yaml."
+  description = "Linode labels that tofu/customers builds: prod-gw-<client id>-<instance> for each customers/<client id>.yaml."
 }
 
 variable "live" {
@@ -51,7 +51,7 @@ variable "live" {
 
 locals {
   # A customer file claims its label. A register entry for the same label is
-  # the old hand build, and must be renamed first (register.yaml, prod-horizon).
+  # the old hand build, and must be renamed first (register.yaml).
   clash = sort([for l in var.customer_labels : l if contains(keys(var.register), l)])
 
   known = merge(

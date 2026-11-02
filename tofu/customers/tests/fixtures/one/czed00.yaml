@@ -1,4 +1,5 @@
-name: zed
+id: czed00
+display_name: Zed Earthmoving
 login: email_code
 staff:
   email_domain: zed.example
