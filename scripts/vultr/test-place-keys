@@ -108,6 +108,19 @@ class PlaceKeys(unittest.TestCase):
         self.assertEqual(self.read(self.estate), before)
         self.assertIn(WAZUH_KEY, self.read(self.wazuh))
 
+    def test_to_lends_one_key_to_another_apply_file(self):
+        # #511: tofu/retire borrows the svc-work-gateway key; any identity shows it.
+        retire = self.make("apply/retire.env", "AWS_ACCESS_KEY_ID=r2id\n")
+        before = self.read(self.wazuh)
+        code, out, err = self.run_main(["--only", "wazuh-host", "--to", "apply/retire.env"], outputs())
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.read(retire), f"AWS_ACCESS_KEY_ID=r2id\nVULTR_API_KEY={WAZUH_KEY}\n")
+        self.assertEqual(self.read(self.wazuh), before)
+        self.assertNotIn(WAZUH_KEY, out + err)
+        for argv in (["--to", "apply/retire.env"], ["--only", "wazuh-host", "--to", "plan/estate.env"], ["--only", "wazuh-host", "--to", "../x.env"]):
+            self.assertEqual(self.run_main(argv, outputs())[0], 1, argv)
+        self.assertNotIn(WAZUH_KEY, self.read(self.estate))
+
     def test_refuses_a_path_outside_the_secrets_folder(self):
         bad = outputs(placement={"wazuh-host": {"user_id": "u2", "acl": [], "env_file": "../../etc/passwd", "env_name": "VULTR_API_KEY"}})
         code, _, err = self.run_main([], bad)

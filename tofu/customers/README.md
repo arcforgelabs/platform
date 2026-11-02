@@ -1,6 +1,6 @@
 # customers
 
-One customer OpenClaw Gateway for each `customers/<name>.yaml`
+One customer OpenClaw Gateway for each `customers/<client id>.yaml`
 (platform#117), through [`modules/customer-gateway`](../modules/customer-gateway/README.md).
 A new customer is one new file; this stack does not change.
 
@@ -12,7 +12,7 @@ The stack also makes the one Access group that every Gateway shares,
 Its state holds secrets: tailnet join keys, tunnel tokens and R2 tokens. So
 its code is planned only from `main`. It is a `pull_request_data` stack
 (#119; gateway-runner README, Which job may plan which stack): a pull request
-that changes only `customers/<name>.yaml` files gets a plan of main's code
+that changes only `customers/<client id>.yaml` files gets a plan of main's code
 with those files. Each file must first pass the `customers` schema in
 `platform-plan-source`. Keep that schema and `customers/README.md` the same.
 
@@ -49,7 +49,7 @@ tofu test
 They check what a customer file turns into: names, the Access app settings,
 policy lengths, the ingress rules, the bucket, the join key, the Linode and
 the firewall. They also check that an empty staff list, a login method that
-is not built yet and a file whose `name` differs from its file name are
+is not built yet and a file whose `id` differs, or that has no `display_name`, or a client name used as the ID, from its file name are
 refused. They do not prove that Cloudflare, Linode or Tailscale accept the
 values; only a live plan does.
 

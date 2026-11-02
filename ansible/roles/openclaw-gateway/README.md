@@ -32,9 +32,9 @@ the Access login.
 
 ## Inputs
 
-- `customers/<name>.yaml` (the playbook loads every file, or one with
-  `-e customer=<name>`).
-- `/etc/arcforge/secrets/customers/<name>.json` on the gateway, root only:
+- `customers/<client id>.yaml` (the playbook loads every file, or one with
+  `-e customer=<client id>`).
+- `/etc/arcforge/secrets/customers/<client id>.json` on the gateway, root only:
   `tunnel_token`, `r2_access_key_id`, `r2_secret_access_key`. **Not made yet.**
   It comes from the customers stack's sensitive `host_secrets` output; the
   runner step that writes it is open in platform#117.

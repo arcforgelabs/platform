@@ -70,7 +70,10 @@ provider "vultr" {}
 # for the hub bucket's account that can write buckets.
 provider "b2" {}
 
+# Empty when a run deletes no Linode (the prod-forge-work delete, #511): the
+# provider is then never called.
 variable "linode_token" {
   type      = string
   sensitive = true
+  default   = ""
 }

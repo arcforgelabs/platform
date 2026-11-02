@@ -1,4 +1,6 @@
-name: acme
+id: cacme0
+display_name: Acme Pty Ltd
+instance: "02"
 login: email_code
 staff:
   emails: [ann@acme.example, bob@acme.example]

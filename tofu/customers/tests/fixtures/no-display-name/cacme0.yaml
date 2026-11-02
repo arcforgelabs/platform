@@ -1,4 +1,4 @@
-name: wrong
+id: cacme0
 login: email_code
 staff:
   email_domain: acme.example
