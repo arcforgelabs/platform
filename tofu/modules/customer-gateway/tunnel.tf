@@ -3,7 +3,7 @@
 
 resource "cloudflare_zero_trust_tunnel_cloudflared" "gateway" {
   account_id = var.account_id
-  name       = "${var.name}-openclaw"
+  name       = "${var.client_id}-gw"
   config_src = "cloudflare"
 }
 

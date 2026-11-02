@@ -30,7 +30,7 @@ variable "vultr_api_key" {
 
 variable "customers_dir" {
   type        = string
-  description = "Customer files. Each customers/<name>.yaml builds the Linode prod-<name> (tofu/customers)."
+  description = "Customer files. Each customers/<client id>.yaml builds the Linode prod-gw-<client id>-<instance> (tofu/customers)."
   default     = "../../customers"
 }
 
@@ -47,8 +47,10 @@ data "vultr_instances" "all" {
 locals {
   register = yamldecode(file("${path.module}/register.yaml")).servers
 
+  # prod-gw-<client id>-<instance>, as tofu/modules/customer-gateway names it (platform#514).
   customer_labels = toset([
-    for f in fileset(var.customers_dir, "*.yaml") : "prod-${trimsuffix(f, ".yaml")}"
+    for f in fileset(var.customers_dir, "*.yaml") :
+    "prod-gw-${trimsuffix(f, ".yaml")}-${try(yamldecode(file("${var.customers_dir}/${f}")).instance, "01")}"
   ])
 }
 

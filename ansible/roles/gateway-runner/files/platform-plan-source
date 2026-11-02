@@ -177,7 +177,7 @@ DOMAIN = re.compile(r"[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63}){1,8}")
 
 
 def check_customer(path: str, doc) -> None:
-    """customers/<name>.yaml (tofu/customers, customers/README.md)."""
+    """customers/<client id>.yaml (tofu/customers, customers/README.md)."""
     def need(ok: bool, what: str) -> None:
         if not ok:
             raise Refused(f"{path}: {what}")
@@ -186,11 +186,14 @@ def check_customer(path: str, doc) -> None:
         return isinstance(value, str) and pattern.fullmatch(value) is not None
 
     need(isinstance(doc, dict), "must hold one YAML mapping")
-    need(set(doc) == {"name", "login", "staff", "support_email", "agent_name"},
-         "the keys must be name, login, staff, support_email and agent_name, and nothing else")
+    need(set(doc) - {"instance"} == {"id", "display_name", "login", "staff", "support_email", "agent_name"},
+         "the keys must be id, display_name, login, staff, support_email, agent_name and an optional instance, and nothing else")
     stem = path.rsplit("/", 1)[1].removesuffix(".yaml")
-    need(text(doc["name"], re.compile(r"[a-z][a-z0-9]{1,20}")) and doc["name"] == stem,
-         "name must be the file name: lower-case letters and digits, 2 to 21, starting with a letter")
+    need(text(doc["id"], re.compile(r"c[0-9abcdefghjkmnpqrstvwxyz]{5}")) and doc["id"] == stem,
+         "id must be the file name: c and five of 0-9 and a-z without i, l, o and u (scripts/customers/client-id new)")
+    need(text(doc["display_name"], re.compile(r"[A-Za-z0-9][A-Za-z0-9 .,&'()-]{0,79}")),
+         "display_name must be 1 to 80 letters, digits, spaces or . , & ' ( ) -")
+    need("instance" not in doc or text(doc["instance"], re.compile(r"[0-9]{2}")), "instance must be two digits")
     need(doc["login"] == "email_code", "login must be email_code")
     staff = doc["staff"]
     need(isinstance(staff, dict) and len(staff) == 1 and set(staff) <= {"email_domain", "emails"},

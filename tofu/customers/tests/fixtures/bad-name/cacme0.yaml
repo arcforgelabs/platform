@@ -1,0 +1,7 @@
+id: czed00
+display_name: Acme Pty Ltd
+login: email_code
+staff:
+  email_domain: acme.example
+support_email: support@arcforge.example
+agent_name: Acme

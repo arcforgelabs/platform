@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Read-only performance snapshot of one OpenClaw Gateway host (platform#122).
-# The same numbers for the fresh control box (prod-goldtest) and for a legacy
+# The same numbers for the fresh control box (prod-gw-c0test-01) and for a legacy
 # Gateway, so tuning a legacy host can be compared with a clean build. It
 # changes nothing on the host. Run it from prod-forge-gateway:
 #

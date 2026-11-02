@@ -1,4 +1,4 @@
-name: beta
+id: beta
 login: email_code
 staff:
   emails: [ann@beta.example]

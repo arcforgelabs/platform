@@ -1,10 +1,21 @@
-variable "name" {
+variable "client_id" {
   type        = string
-  description = "The customer's short name. It names the address, the Access app, the tunnel, the bucket and the host."
+  description = "The client ID: c and five Crockford base 32 characters, made once by scripts/customers/client-id new (platform#514). It names the address, the Access app, the tunnel, the bucket and the host, and carries nothing about the client."
 
   validation {
-    condition     = can(regex("^[a-z][a-z0-9]{1,20}$", var.name))
-    error_message = "Lower-case letters and digits only, 2 to 21 characters, starting with a letter. The name goes into a hostname and a bucket name."
+    condition     = can(regex("^c[0-9abcdefghjkmnpqrstvwxyz]{5}$", var.client_id))
+    error_message = "A client ID is c and five characters from 0-9 and a-z without i, l, o and u, for example c7k2mq. Make one with scripts/customers/client-id new."
+  }
+}
+
+variable "instance" {
+  type        = string
+  description = "Two digits. A replacement Gateway is built as the next instance beside the old one, which is deleted after its restore test (platform#486)."
+  default     = "01"
+
+  validation {
+    condition     = can(regex("^[0-9]{2}$", var.instance))
+    error_message = "Two digits, for example 01."
   }
 }
 
