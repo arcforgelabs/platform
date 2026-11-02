@@ -200,12 +200,13 @@ in_tty() { script -qec "$*" /dev/null; }
 chown platform-runner /run/platform-tofu
 out="$(cd /root/copy && in_tty platform-tofu tofu tofu/bootstrap version 2>&1)"
 grep -q 'must be root:root 0700' <<<"$out" && pass "apply refuses a lock directory root does not own" || fail "lock dir owner: $out"
-chown root /run/platform-tofu && rmdir /run/platform-tofu && ln -s /tmp /run/platform-tofu
+chown root /run/platform-tofu && rm -f /run/platform-tofu/gateway-role.lock && rmdir /run/platform-tofu && ln -s /tmp /run/platform-tofu
 out="$(cd /root/copy && in_tty platform-tofu tofu tofu/bootstrap version 2>&1)"
 grep -q 'missing or not a directory' <<<"$out" && pass "apply refuses a symlinked lock directory" || fail "lock dir symlink: $out"
 rm /run/platform-tofu && install -d -o root -g root -m 0700 /run/platform-tofu
 (cd /root/copy && in_tty platform-tofu tofu tofu/bootstrap version >/dev/null 2>&1) || true
 [ "$(owner_mode /run/platform-tofu/bootstrap.lock 2>/dev/null)" = "0 600" ] && pass "the lock is made in /run/platform-tofu, root 0600" || fail "lock file: $(ls -l /run/platform-tofu)"
+[ "$(owner_mode /run/platform-tofu/gateway-role.lock 2>/dev/null)" = "0 600" ] && pass "the gateway role lock is made in /run/platform-tofu, root 0600 (#527)" || fail "role lock file: $(ls -l /run/platform-tofu)"
 [ ! -s /tmp/victim ] && pass "nothing was written through a link planted in /run/lock" || fail "wrote through /run/lock"
 
 echo "== 7. new-state-key: any placeholder refuses; there is no paper key or flag"

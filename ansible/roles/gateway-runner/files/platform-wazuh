@@ -230,6 +230,15 @@ def main(argv: list[str]) -> int:
     step, sha = parse(argv)
     if os.geteuid() != 0:
         raise SystemExit("run as root")
+    if step != "status":
+        # A role run alone; one wazuh step at a time (platform#527).
+        rs = load_role_self()
+        try:
+            rs.host_lock(rs.ROLE_LOCK, shared=True)
+            rs.host_lock("wazuh")
+        except rs.Refused as reason:
+            print(f"platform-wazuh: refused: {reason}", file=sys.stderr)
+            return 1
     if step != "agents":
         try:
             trust_rebuilt_host()

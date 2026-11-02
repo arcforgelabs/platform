@@ -94,9 +94,12 @@ class PlatformWazuhTests(unittest.TestCase):
 
     def test_shred_refused_until_a_sealed_copy_exists(self):
         work = tempfile.mkdtemp()
+        rs, _ = self.fake_role_self()
         with mock.patch.object(pw, "WORK", work), mock.patch.object(pw.os, "geteuid", return_value=0), \
+                mock.patch.object(pw, "load_role_self", return_value=rs), \
                 mock.patch.object(pw, "trust_rebuilt_host"), mock.patch.object(pw.subprocess, "run") as run:
             self.assertEqual(pw.main(["shred"]), 1)
+            self.assertEqual(rs.locks, [("gateway-role", True), ("wazuh", False)])
             run.assert_not_called()
             path = os.path.join(work, "out", f"{SHA}-seal", pw.SEALED)
             os.makedirs(os.path.dirname(path))
@@ -195,7 +198,9 @@ class PlatformWazuhTests(unittest.TestCase):
         rs = types.SimpleNamespace(
             CONFIG=config, LIBEXEC="/nonexistent", PATH=os.environ["PATH"], Refused=Refused,
             load=lambda name, path: tools, on_main=on_main, unpack=unpack,
+            ROLE_LOCK="gateway-role", locks=[],
         )
+        rs.host_lock = lambda name, shared=False: rs.locks.append((name, shared))
         return rs, work
 
     @contextlib.contextmanager

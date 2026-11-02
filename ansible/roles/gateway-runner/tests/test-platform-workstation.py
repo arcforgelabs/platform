@@ -102,7 +102,9 @@ class PlatformWorkstationTests(unittest.TestCase):
         rs = types.SimpleNamespace(
             CONFIG=config, LIBEXEC="/nonexistent", PATH=os.environ["PATH"], Refused=Refused,
             load=lambda name, path: tools, on_main=on_main, unpack=unpack,
+            ROLE_LOCK="gateway-role", locks=[],
         )
+        rs.host_lock = lambda name, shared=False: rs.locks.append((name, shared))
         return rs, work
 
     @contextlib.contextmanager

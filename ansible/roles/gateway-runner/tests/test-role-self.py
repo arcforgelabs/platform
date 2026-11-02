@@ -43,6 +43,29 @@ class RoleSelfTests(unittest.TestCase):
     def setUp(self):
         self.dest = tempfile.mkdtemp()
 
+    def test_a_role_run_and_another_gateway_job_never_overlap(self):
+        locks = os.path.join(self.dest, "locks")
+        held = rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=locks)
+        rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=locks)  # jobs share it
+        with self.assertRaisesRegex(rs.Refused, "another job holds"):
+            rs.host_lock(rs.ROLE_LOCK, lock_dir=locks)
+        os.close(held)
+
+    def test_a_job_is_refused_while_a_role_run_holds_the_lock(self):
+        locks = os.path.join(self.dest, "locks")
+        held = rs.host_lock(rs.ROLE_LOCK, lock_dir=locks)
+        with self.assertRaisesRegex(rs.Refused, "a gateway role run holds"):
+            rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=locks)
+        os.close(held)
+        os.close(rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=locks))
+
+    def test_a_lock_folder_others_can_open_is_refused(self):
+        locks = os.path.join(self.dest, "open")
+        os.mkdir(locks, 0o755)
+        os.chmod(locks, 0o755)
+        with self.assertRaisesRegex(rs.Refused, "not a folder only this user"):
+            rs.host_lock("openbao", lock_dir=locks)
+
     def test_on_main_accepts_identical_and_ahead_only(self):
         for status in ("identical", "ahead"):
             rs.on_main(lambda *a: {"status": status}, "o/r", "t", SHA)

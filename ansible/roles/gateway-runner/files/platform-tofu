@@ -340,6 +340,9 @@ no_apply_running() {
 lock() { # one OpenTofu run per stack on this host
   root_dir "$LOCK_DIR"
   no_apply_running
+  # Shared: a gateway role run (platform-role-self) holds it alone (#527).
+  exec 8>"$LOCK_DIR/gateway-role.lock"
+  flock -s -n 8 || die "a gateway role run holds $LOCK_DIR/gateway-role.lock; run again when it ends"
   exec 9>"$LOCK_DIR/$1.lock"
   flock -n 9 || die "another run on this stack holds $LOCK_DIR/$1.lock"
 }

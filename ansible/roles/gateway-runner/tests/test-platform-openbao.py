@@ -40,7 +40,9 @@ pwd > ran-in
 
 class PlatformOpenbaoTests(unittest.TestCase):
     def test_step_table_is_fixed(self):
-        self.assertEqual(sorted(po.STEPS), ["bootstrap", "drill", "gate", "init", "playbook"])
+        self.assertEqual(sorted(po.STEPS), ["bootstrap", "drill", "drill-playbook", "gate", "init", "playbook"])
+        self.assertEqual(po.STEPS["drill-playbook"],
+                         ("ansible", ["ansible-playbook", "-i", "inventory/drill.yml", "playbooks/openbao.yml"]))
         self.assertNotIn("publish", po.STEPS)
         self.assertEqual(po.STEPS["playbook"], ("ansible", ["ansible-playbook", "playbooks/openbao.yml"]))
         self.assertEqual(po.STEPS["init"], ("", ["scripts/openbao/init.sh"]))
@@ -67,6 +69,8 @@ class PlatformOpenbaoTests(unittest.TestCase):
         rs, work = self.fake_role_self()
         with self.patched(rs, work):
             self.assertEqual(po.main(["bootstrap", SHA]), 0)
+        # A role run alone; one OpenBao step at a time (platform#527).
+        self.assertEqual(rs.locks, [("gateway-role", True), ("openbao", False)])
         tree = os.path.join(work, "src", SHA)
         with open(os.path.join(tree, "ran-in")) as f:
             self.assertEqual(f.read().strip(), os.path.realpath(tree))
@@ -159,7 +163,9 @@ class PlatformOpenbaoTests(unittest.TestCase):
         rs = types.SimpleNamespace(
             CONFIG=config, LIBEXEC="/nonexistent", PATH=os.environ["PATH"], Refused=Refused,
             load=lambda name, path: tools, on_main=on_main, unpack=unpack,
+            ROLE_LOCK="gateway-role", locks=[],
         )
+        rs.host_lock = lambda name, shared=False: rs.locks.append((name, shared))
         return rs, work
 
     @contextlib.contextmanager
