@@ -1,0 +1,8 @@
+# Golden rebuild test host (platform#122, scripts/golden-rebuild). Never a client.
+id: c0test
+display_name: Arc Forge golden test
+login: email_code
+staff:
+  emails: [samuel@arcforge.au]
+support_email: samuel@arcforge.au
+agent_name: Golden Test

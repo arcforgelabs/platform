@@ -16,8 +16,8 @@ run "service_token_only" {
   command = plan
 
   assert {
-    condition     = cloudflare_zero_trust_access_policy.cli.decision == "non_identity" && length(cloudflare_zero_trust_access_policy.cli.include) == 1
-    error_message = "Access lets in only the one CLI service token."
+    condition     = cloudflare_zero_trust_access_policy.cli.decision == "non_identity" && length(local.access_token_ids) == 3
+    error_message = "Access lets in only the serve token and the default caller tokens (haven, x-forge-tests)."
   }
 
   assert {
@@ -83,5 +83,18 @@ run "defaults_serve_the_address" {
   assert {
     condition     = length(cloudflare_workers_script.coordinator) == 1 && cloudflare_workers_custom_domain.coordinator["coordinator"].hostname == "crabbox.arcforge.au"
     error_message = "Main deploys the checked bundle at crabbox.arcforge.au."
+  }
+}
+
+run "each_caller_has_its_own_access_token" {
+  command = plan
+
+  variables {
+    callers = ["haven", "test-caller"]
+  }
+
+  assert {
+    condition     = length(cloudflare_zero_trust_access_service_token.caller) == 2 && length(local.access_token_ids) == 3
+    error_message = "Each caller needs its own service token, and the policy must let in each one and the serve agent's."
   }
 }

@@ -27,6 +27,7 @@ service token, and the Worker checks the shared token
 |---|---|
 | `random_password.shared_token`, `.admin_token`, `.session_secret` | The coordinator's bearer tokens and session secret. They live in this stack's encrypted state, so the stack is `main` in `platform_plan_stacks`. |
 | `cloudflare_zero_trust_access_service_token.cli` | The one service token that callers and the serve agent send. It lasts 90 days. |
+| `cloudflare_zero_trust_access_service_token.caller["<host>"]` | One Access service token per caller in `callers` (default `haven`, and `x-forge-tests` for desktop app tests that run from X Forge), so one caller can be cut off at Access alone. It lasts 90 days. Output `caller_access`. The coordinator token stays shared: stock Crabbox has one. |
 | `cloudflare_zero_trust_access_policy.cli`, `..._application.coordinator` | `crabbox.arcforge.au` lets in only that service token. The app exists before the address, so the coordinator is never open. |
 | `cloudflare_workers_script.coordinator` | `arcforge-crabbox-coordinator`, from `bundle/` (`bundle_dir`, default `bundle`). |
 | `cloudflare_workers_cron_trigger.coordinator` | Upstream's `*/15 * * * *` maintenance. |
@@ -107,6 +108,6 @@ CRABBOX_ACCESS_CLIENT_SECRET=<output access_client_secret>
 ```
 
 A remote caller reaches a lease over SSH on X Forge's tailnet address, port
-2222. Today only operators can reach `tag:workstation`. An OpenClaw gateway
-needs a tailnet grant for that port, which comes with that gateway's caller
-setup.
+2222. The tailnet policy (`tofu/tailscale/policy.hujson`) lets operators and
+`tag:openclaw-gateway` (Haven) reach that port, and no other workstation port
+for Haven.

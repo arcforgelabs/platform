@@ -26,3 +26,12 @@ output "access_client_secret" {
   value       = cloudflare_zero_trust_access_service_token.cli.client_secret
   sensitive   = true
 }
+
+output "caller_access" {
+  description = "Per caller host: CRABBOX_ACCESS_CLIENT_ID and CRABBOX_ACCESS_CLIENT_SECRET."
+  value = { for name, t in cloudflare_zero_trust_access_service_token.caller : name => {
+    client_id     = t.client_id
+    client_secret = t.client_secret
+  } }
+  sensitive = true
+}

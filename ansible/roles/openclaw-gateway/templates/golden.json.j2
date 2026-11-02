@@ -38,11 +38,19 @@
     },
   },
   'mcp': {'apps': {'sandboxOrigin': 'https://' ~ openclaw_gateway_widget_hostname}},
-  'agents': {'defaults': {'sandbox': {'mode': 'all', 'backend': 'docker', 'scope': 'agent'}}},
-  'tools': {'elevated': {'enabled': false}},
+  'agents': {'defaults': {'sandbox': {
+    'mode': 'all', 'backend': 'docker', 'scope': 'session',
+    'workspaceAccess': 'rw', 'docker': {'network': 'none'},
+  }}},
+  'tools': {
+    'elevated': {'enabled': false},
+    'sandbox': {'tools': {'alsoAllow': [
+      'group:web', 'group:memory', 'group:plugins', 'group:automation', 'automations', 'group:messaging', 'skill_workshop',
+    ]}},
+  },
   'session': {'dmScope': 'per-channel-peer'},
-  'skills': {'workshop': {'autonomous': {'mode': 'propose'}}},
-  'dreaming': {'timezone': openclaw_gateway_dreaming_timezone},
+  'skills': {'workshop': {'autonomous': {'mode': 'off'}}},
+  'plugins': {'entries': {'memory-core': {'config': {'dreaming': {'timezone': openclaw_gateway_dreaming_timezone}}}}},
   'storage': {'locations': {'offsite': {
     'provider': 'r2',
     'settings': {
@@ -55,6 +63,16 @@
     'encryption': {'passphrase': main_ref | combine({'id': '/storage/offsite/passphrase'})},
   }}},
 } -%}
+{#- Sandbox (platform#569, option B chosen 2 Nov 2026): every chat runs its
+    shell and file tools in its own container with no network, so no chat can
+    read ~/.openclaw/secrets.json. 'rw' mounts the agent folder, because memory
+    notes need a writable folder. The also-allow list gives sandboxed chats the
+    Gateway-side tools (groups as in OpenClaw 2026.10.9); an entry also lifts the
+    same name off the stock deny list. skill_workshop works only in a signed-in
+    person's turn; background learning never runs in a sandbox.
+    A public bot gets its own agent with its own folder (follow-up). -#}
+{#- Skill Workshop: 2026.10.9 has no 'propose' mode; 'off' leaves skill
+    changes to a person. Dreaming settings belong to the memory-core plugin. -#}
 {#- Memory search needs the customer's OpenAI key, which a person adds. -#}
 {%- if openclaw_gateway_has_openai_key | bool -%}
 {%- set _ = golden.update({'memory': {'search': {

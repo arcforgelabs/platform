@@ -11,7 +11,7 @@ openclaw_gateway_repo_root: "{{ playbook_dir }}/../.."
 openclaw_gateway_controller_secrets: "/etc/arcforge/secrets/customers/{{ openclaw_gateway_customer.id }}.json"
 
 # Upstream's installer and version (New Customer Gateway, phase 3).
-openclaw_gateway_version: 2026.10.4
+openclaw_gateway_version: 2026.10.9
 openclaw_gateway_installer_url: https://openclaw.ai/install.sh
 openclaw_gateway_cache_dir: /var/cache/openclaw-gateway
 

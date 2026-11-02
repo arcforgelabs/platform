@@ -32,10 +32,20 @@ resource "random_password" "session_secret" {
   special = false
 }
 
-# Machines only: the CLI and the serve agent send this token's headers.
+# Machines only. "cli" is the serve agent's token on X Forge (its name is
+# kept so the live token is not replaced). Each caller host has its own
+# token, so one caller can be cut off at Access alone. The coordinator's
+# shared token stays one for all: stock Crabbox has no per-caller token.
 resource "cloudflare_zero_trust_access_service_token" "cli" {
   account_id = var.account_id
   name       = "Crabbox coordinator CLI"
+  duration   = "2160h"
+}
+
+resource "cloudflare_zero_trust_access_service_token" "caller" {
+  for_each   = var.callers
+  account_id = var.account_id
+  name       = "Crabbox coordinator caller ${each.key}"
   duration   = "2160h"
 }
 
@@ -43,7 +53,14 @@ resource "cloudflare_zero_trust_access_policy" "cli" {
   account_id = var.account_id
   name       = "Crabbox coordinator: CLI service token only"
   decision   = "non_identity"
-  include    = [{ service_token = { token_id = cloudflare_zero_trust_access_service_token.cli.id } }]
+  include    = [for id in local.access_token_ids : { service_token = { token_id = id } }]
+}
+
+locals {
+  access_token_ids = concat(
+    [cloudflare_zero_trust_access_service_token.cli.id],
+    [for name in sort(tolist(var.callers)) : cloudflare_zero_trust_access_service_token.caller[name].id],
+  )
 }
 
 # The app exists before the address does, so the coordinator is never open.
