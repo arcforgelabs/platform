@@ -37,6 +37,10 @@
   - changed-files:
       - any-glob-to-any-file:
           - "tofu/console/**"
+"stack: arc-a2a":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/arc-a2a/**"
 "stack: crabbox-coordinator":
   - changed-files:
       - any-glob-to-any-file:

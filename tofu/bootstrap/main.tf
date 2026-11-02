@@ -13,7 +13,7 @@ variable "state_stacks" {
   # #192 edge-logs, edge-rules, zone-security; #198 prod-forge-openbao; #210
   # retire). An empty bucket costs nothing and changes no live system.
   default = [
-    "bootstrap", "console", "crabbox-coordinator", "customers", "docs-site", "edge-logs", "edge-rules", "estate", "github", "grafana",
+    "arc-a2a", "bootstrap", "console", "crabbox-coordinator", "customers", "docs-site", "edge-logs", "edge-rules", "estate", "github", "grafana",
     "keycloak", "keycloak-host", "prod-arc-node", "prod-forge-gateway", "prod-forge-openbao", "retire",
     "staff-keycloak", "staff-keycloak-host", "tailscale", "vultr-identities", "wazuh-host", "work-gateway", "xforge-b2",
     "xforge-p4-backup", "zone-security",

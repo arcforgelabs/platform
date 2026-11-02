@@ -152,6 +152,11 @@
       "description": "OpenTofu stack tofu/console"
     },
     {
+      "name": "stack: arc-a2a",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/arc-a2a"
+    },
+    {
       "name": "stack: crabbox-coordinator",
       "color": "c2e0c6",
       "description": "OpenTofu stack tofu/crabbox-coordinator"
