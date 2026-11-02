@@ -13,7 +13,7 @@ sudo platform-openbao agent <commit>
 | Step | What |
 |---|---|
 | Package | OpenBao from the `openbao` role's pinned package (one owner of the version). The server unit stays off |
-| Users | `openbao-agent` reads the certificate key. Group `openbao-token` reads the token file; `openbao_agent_token_readers` (for example `openclaw`) join it |
+| Users | `openbao-agent` reads the certificate key. Group `openbao-token` reads the token file; `openbao_agent_token_readers` (on Haven: `deploy`) join it |
 | First certificate | Only when the machine has none valid for one more day: the gateway runs `scripts/openbao/issue-machine-cert.sh <name>` with its own OpenBao sign-in, and the key goes to the host in a `no_log` task |
 | Agent | `templates/agent.hcl.j2`: cert sign-in with `reload = true`, a file sink at `/run/openbao-agent/token` (mode 0640), and a `pkiCert` template that renews the 30-day certificate before it ends |
 | Check | The token file appears, and its token holds the machine's policy, never root |
