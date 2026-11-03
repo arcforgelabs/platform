@@ -1,82 +1,106 @@
 # X Forge Perforce backup stack
 
-The Cloudflare R2 bucket for X Forge's Perforce backups (a restic repository)
-and its data token. It replaces `tofu/xforge-b2`, so that Backblaze can be
-closed (platform#149). Merge is the deploy once the stack is wired into the
-runner (Bring-up, step 5).
+This stack owns the private R2 bucket `xforge-p4-backup` only.
+Samuel selected option B in platform#149: temporary account-wide setup access,
+then a bucket-only backup writer. Backblaze remains the return path until
+the migration passes its restore and observation gates.
 
-| Resource | What it holds |
-|---|---|
-| `cloudflare_r2_bucket.p4_backup` | Bucket `xforge-p4-backup`, location hint `oc`, private. `prevent_destroy`. |
-| `cloudflare_account_token.p4_backup` | Token `xforge-p4-backup-restic`: object read and write on this bucket only. restic and rclone on the workstation use its S3 keys. |
+## Resources and outputs
 
-| Output | What |
-|---|---|
-| `restic_repository` | The `RESTIC_REPOSITORY` value for the workstation |
-| `restic_access_key_id` | `AWS_ACCESS_KEY_ID`: the token id |
-| `restic_secret_access_key` | `AWS_SECRET_ACCESS_KEY`: the SHA-256 of the token value. Sensitive. |
+`cloudflare_r2_bucket.p4_backup` uses Standard storage and the `oc` location
+hint. `prevent_destroy` protects the bucket from an accidental stack delete.
+This stack creates no account token and stores no backup key in its state.
 
-The workstation gets the keys from Bitwarden `Cloudflare | R2
-xforge-p4-backup-restic` (infrastructure `scripts/workstation/perforce/README.md`).
+The outputs are `bucket_name` and `restic_repository`. The repository address
+keeps the existing `/p4` prefix. The workstation receives its keys through
+the approved secret delivery path, not stack outputs.
 
-## Class: `main`
+## Class: `pull_request`
 
-Cloudflare returns a token's value only when the token is made, so the
-provider keeps it in state, and `restic_secret_access_key` is derived from
-it. Anyone with this stack's state and passphrase can read, overwrite and
-delete every Perforce backup. So this stack is `main`, as `tofu/xforge-b2`
-was: planned only on a push to `main`, applied by that push's apply job. A
-pull request gets only `static` (format and validate).
+The runner plans this stack with its own state key, its own read-only state
+bucket credential, and `PLAN_REFRESH=false`. It receives no Cloudflare API
+token. This follows the bootstrap plan design. The plan compares code with
+recorded state; it does not detect provider drift.
 
-Known limit, not changed here: the restic token can delete objects, and the
-bucket has no lock. An R2 bucket lock would also block restic's own `forget`,
-`prune` and lock-file deletes, so backup immutability stays with platform#101.
+The stack is absent from `platform_apply_stacks` and `APPLY_STACKS`.
+A merge does not create the backup bucket or a backup key.
+An approved operator apply refreshes the real provider state.
+
+Before installation, verify that the live state contains no backup secret.
+The 25 October setup record reports that this stack was never applied.
+If later evidence shows a token in state, stop before enabling pull request
+plans. Review the state transition separately; do not expose that state to
+pull request code.
 
 ## Credentials
 
-Names only. Each file is `root:root 0600` on prod-forge-gateway in
-`/etc/arcforge/secrets/platform/`. Mint each with `scripts/cloudflare/mint-token`
-and both gateway addresses (tofu/bootstrap/README.md, Credentials).
+Keep each gateway credential file root-owned with mode `0600`.
+See [gateway access](../../docs/gateway-access.md) for the permitted commands.
+The gateway has no operator root shell or sudo password.
 
-| File | Token | Permissions |
-|---|---|---|
-| `plan/xforge-p4-backup.env` | `platform-xforge-p4-backup-plan` | `Workers R2 Storage Bucket Item Read` on `arcforge-platform-tfstate-xforge-p4-backup` (`--fields s3`); `Workers R2 Storage Read` and `Account API Tokens Read` on the account (`--fields cf`) |
-| `apply/xforge-p4-backup.env` | `platform-xforge-p4-backup-apply` | `Workers R2 Storage Bucket Item Write` on the state bucket; `Workers R2 Storage Write` and `Account API Tokens Write` on the account |
+- Plan: `platform-xforge-p4-backup-plan`, object read on
+  `arcforge-platform-tfstate-xforge-p4-backup` only. Its file is
+  `plan/xforge-p4-backup.env`, with the S3 fields and `PLAN_REFRESH=false`.
+  Do not retain the old account-read or token-read permissions.
+- Setup: `platform-xforge-p4-backup-apply`, object write on that state bucket
+  and `Workers R2 Storage Write` for bucket administration. Limit it to the
+  verified gateway egress addresses and a maximum lifetime of one day.
+  Revoke it immediately after the apply, including after failure.
+  It must not contain `Account API Tokens Write`.
+- Backup: `xforge-p4-backup-restic`, object read and write on
+  `xforge-p4-backup` only. It has no bucket administration or token-management
+  permission. Use the existing mint tool with `--any-ip` because the
+  workstation has no fixed address. All provider writes still run on the
+  gateway, never the workstation. Set a 90-day expiry and record its actual
+  dates in the secret register after creation.
 
-The apply token can make account tokens. It lives only in
-`apply/xforge-p4-backup.env`, and only `apply-merged` on main's head reads it.
+A bucket-only writer can still delete or overwrite backup objects.
+It cannot change other buckets or remove the deploy-log retention lock.
+Account-wide setup access can remove that lock, so it must remain temporary.
 
 ## Bring-up
 
-1. Merge the pull request that adds this stack and `xforge-p4-backup` to
-   `state_stacks`. Nothing applies yet: the stack is not in the runner's lists.
-2. Root shell on the gateway, from a copy of merged main:
-   `platform-tofu apply tofu/bootstrap` makes `arcforge-platform-tfstate-xforge-p4-backup`.
-   Revoke the bootstrap apply token afterwards, as always.
-3. `platform-tofu new-state-key tofu/xforge-p4-backup` and commit the printed
-   `secrets/tofu-state/xforge-p4-backup.sops.yaml`.
-4. Mint the plan and apply tokens (Credentials).
-5. Pull request: add `xforge-p4-backup: main` to `platform_plan_stacks` and
-   `xforge-p4-backup` to `platform_apply_stacks`
-   (`ansible/roles/gateway-runner/defaults/main.yml`), add
-   `tofu/xforge-p4-backup` to `PLAN_STACKS_MAIN` and `APPLY_STACKS` in
-   `.github/workflows/plan.yml`, with the sops file. Run the role, then merge:
-   the push applies the bucket and the token.
+1. Read the current setup record in [platform#149](https://github.com/arcforgelabs/platform/issues/149#issuecomment-6485528699).
+   Verify current gateway files, state and egress before a live change.
+   The historical state bucket and encrypted passphrase do not need a new
+   bootstrap apply merely because the backup bucket is still absent.
+2. Review this source change, including the workflow edit, with Samuel.
+   Keep the main-workflow plan gate intact; platform#56 prevents a normal
+   gateway plan for a pull request that changes that workflow.
+3. Prepare a Deploy record and obtain the go for its exact merged commit.
+   Use the approved parent-key read path for each mint operation.
+   See [gateway access](../../docs/gateway-access.md).
+4. Place the restricted plan credential before installing the runner lists.
+   Install the reviewed role through `sudo -n platform-role-self <main commit>`.
+   Use the current encrypted state key from merged main.
+5. Mint the one-day setup credential through the installed mint tool.
+   Apply a copy of merged main with
+   `sudo -n platform-tofu apply tofu/xforge-p4-backup`.
+   Expect one bucket create, no account token, and no delete.
+   Stop if the plan differs. Revoke the named setup token after the attempt.
+6. Mint the bucket-only backup key separately. Write its S3 fields directly
+   to a protected handoff file. Do not print them or send them through chat.
+   Complete the approved delivery into Bitwarden
+   `Cloudflare | R2 xforge-p4-backup-restic` before the workstation switch.
+   If the delivery path is unavailable, stop before the switch.
+7. Record the apply, key scope, expiry, revocation and delivery results.
+   A passing source check does not complete these live steps.
 
-## Hand the key to the workstation
+## Migration and way back
 
-Once, after the first apply, from a root shell on the gateway:
+Refresh and review infrastructure#443 before the workstation changes.
+Copy the repository from B2 to R2, then run `write-secrets.sh` with
+`win11-gpu` running. Run `restore-test.ps1` on Windows against R2.
+Keep B2 read-only during seven clean days of hourly R2 backups.
+The observation log is `H:\Perforce\logs\backup.log`.
 
-```bash
-platform-tofu tofu tofu/xforge-p4-backup output -json
-```
+Until separately approved retirement, the old repository is the return path:
+point `write-secrets.sh` back at B2. Do not delete any B2 key or bucket, or
+close the supplier account, under the credential-design decision.
 
-Put `restic_access_key_id` (username) and `restic_secret_access_key`
-(password) into Bitwarden `Cloudflare | R2 xforge-p4-backup-restic`. Then the
-workstation copies the restic repository from B2 and switches over
-(infrastructure `scripts/workstation/perforce/README.md`, Move to R2).
+## Protection gate
 
-## Way back
-
-Until platform#149 closes the Backblaze account, the B2 bucket still holds
-the whole repository: point `write-secrets.sh` back at B2.
+Backup immutability remains platform#101. The bucket has no retention lock.
+A blanket lock can block restic `forget`, `prune` and lock-file deletion.
+Use a tested design before adding retention rules. The protection gate needs
+a failed delete/overwrite test with the backup key and a successful restore.

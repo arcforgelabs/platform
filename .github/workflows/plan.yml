@@ -43,7 +43,7 @@ env:
   # (ansible/roles/gateway-runner/defaults/main.yml) must match the list.
   # The OCE canary stacks still run through scripts/tofu-azure-gateway.sh.
   # `pull_request` stacks: planned for each pull request.
-  PLAN_STACKS: tofu/bootstrap tofu/customers tofu/github tofu/tailscale
+  PLAN_STACKS: tofu/bootstrap tofu/customers tofu/github tofu/tailscale tofu/xforge-p4-backup
   # `main` stacks: planned only on a push to main. tofu/prod-arc-node (#94)
   # goes here.
   # tofu/customers (pull_request_data) comes back here when
@@ -89,6 +89,11 @@ jobs:
             tofu -chdir="$stack" validate
             echo "::endgroup::"
           done
+
+      - name: Perforce backup plan contains no token or secret output
+        run: |
+          tofu -chdir=tofu/xforge-p4-backup test -verbose -json |
+            python3 -I tofu/xforge-p4-backup/tests/check-plan.py
 
   plan:
     # Never a fork: the repo is private and takes no fork pull requests, and

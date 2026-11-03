@@ -54,6 +54,6 @@ terraform {
 
 provider "cloudflare" {
   # CLOUDFLARE_API_TOKEN comes from platform-tofu: a read-only token for a
-  # plan, a token that can write R2 buckets and account tokens for an apply
-  # (README.md, Credentials).
+  # refreshing plan, or a temporary account writer for an approved apply.
+  # Pull request plans use PLAN_REFRESH=false and no Cloudflare API key.
 }
