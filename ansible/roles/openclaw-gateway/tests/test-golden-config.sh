@@ -35,10 +35,11 @@ for openai in false true; do
   if HOME="$home" "${openclaw[@]}" sandbox explain --json >"$work/explain" 2>"$work/out" &&
     node -e '
       const p = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).sandbox;
-      const need = ["memory_search", "web_search", "automations", "gateway", "skill_workshop"];
+      const need = ["memory_search", "web_search", "automations", "skill_workshop"];
       const miss = need.filter((t) => !p.tools.allow.includes(t) || p.tools.deny.includes(t));
-      if (!p.sessionIsSandboxed || p.workspaceAccess !== "rw" || miss.length) {
-        console.error("sandboxed=" + p.sessionIsSandboxed + " workspaceAccess=" + p.workspaceAccess + " missing=" + miss.join(","));
+      const gateway = p.tools.allow.includes("gateway");
+      if (!p.sessionIsSandboxed || p.workspaceAccess !== "rw" || miss.length || gateway) {
+        console.error("sandboxed=" + p.sessionIsSandboxed + " workspaceAccess=" + p.workspaceAccess + " missing=" + miss.join(",") + " gateway=" + gateway);
         process.exit(1);
       }' "$work/explain" 2>>"$work/out"; then
     echo "PASS sandbox openai_key=$openai"
