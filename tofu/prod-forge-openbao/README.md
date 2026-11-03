@@ -149,8 +149,9 @@ The Cloudflare master (#221) lives at `kv-admin/cloudflare/master`, field
 `scripts/openbao/put-parent.sh cloudflare/master` on workstation-01 (YubiKey,
 staff-write, from the clipboard, nothing shown). A mint run on the gateway is
 `sudo mint-token --master openbao mint …`: it prints an accessor and waits;
-`scripts/openbao/staff-approve.sh <accessor>` shows the path and approves after
-a typed yes.
+`scripts/openbao/staff-approve.sh <accessor> [<accessor> ...]` shows each path
+and approves after one typed yes: one sign-in for a batch of at most 8 reads
+(#690; the steps are in `docs/gateway-access.md`).
 
 Only a root token can change sign-in, and none is kept. To set up, after a
 key rotation, or for a new machine, run on a workstation with a YubiKey:

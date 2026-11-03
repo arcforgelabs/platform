@@ -318,6 +318,27 @@ class MintTokenTest(unittest.TestCase):
                           "--env-file", os.path.join(open_folder, "w.env")])
         self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
 
+    def test_bad_input_stops_before_the_master_read(self):
+        # Deploy #677 step 3: a placeholder zone id used up a YubiKey approval (platform#690).
+        reads = []
+        real, mt.master_from_openbao = mt.master_from_openbao, lambda: reads.append(1) or MASTER
+        self.addCleanup(setattr, mt, "master_from_openbao", real)
+        env = os.path.join(self.secrets, "y.env")
+        base = ["mint", "y", "--perm", "DNS Write", "--allow-ip", "1.2.3.4/32", "--env-file", env]
+        with self.assertRaises(SystemExit):
+            mt.main([*base, "--zone", "<zone id>"], curl=self.curl)
+        open(env, "w").close()
+        with self.assertRaises(SystemExit):  # an env file that is there already
+            mt.main([*base, "--zone", "a" * 32], curl=self.curl)
+        os.unlink(env)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            mt.main([*base, "--zone", "a" * 32, "--preflight"], curl=self.curl)
+        self.assertEqual(json.loads(out.getvalue()), {"preflight": "ok", "name": "y"})
+        self.assertEqual(reads, [])
+        self.assertFalse(os.path.exists(env))
+        self.assertEqual(self.argv_log(), "")
+
     def test_list_perm_filter_shows_policies(self):
         dns = {"id": "t1", "name": "edge-rules-apply", "status": "active",
                "policies": [{"resources": {"com.cloudflare.api.account.zone.z1": "*"},

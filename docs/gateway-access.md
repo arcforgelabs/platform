@@ -72,5 +72,21 @@ link and the click steps:
 | A typed go line that names the step (and the commit) | Every live change, with its Deploy record (`docs/tracking.md`) |
 | identity@ Google sign-in with his YubiKey on workstation-01 | A one-hour Google token for a GCP stack (`scripts/gcp/place-token`) |
 | Bitwarden unlock on workstation-01 | A key read by `bitwarden-guard` that is not in OpenBao yet |
-| YubiKey sign-in and a typed `yes` in the window that `scripts/openbao/staff-approve.sh` opens | Each `mint-token` and `linode-mint-token` run: it reads the Cloudflare master or the Linode parent from OpenBao once (platform#221) |
+| YubiKey sign-in and a typed `yes` in the window that `scripts/openbao/staff-approve.sh` opens | One batch of `mint-token` and `linode-mint-token` runs, at most 8: each run reads the Cloudflare master or the Linode parent from OpenBao once (platform#221, #690) |
 | A provider console click (for example **Copy** on a new Tailscale OAuth client) | Only where the provider has no API; `scripts/gateway/place-copied` then moves it with no paste |
+
+### One sign-in for a batch of mints
+
+Plan every mint of a step together, so that Samuel signs in once (platform#690):
+
+1. List each mint command in the Deploy record. One typed go names the list and the commit.
+2. Run each command with `--preflight` on the gateway. It checks every input
+   that needs no API call and reads no key. Fix every failure before step 3.
+3. On workstation-01, start `scripts/openbao/staff-approve.sh --count <N>`.
+   Samuel signs in with his YubiKey.
+4. Start the N mint commands on the gateway together. Paste each accessor
+   they print into the waiting script.
+5. The script shows each path. Samuel types `yes` once. Each job reads its key
+   once; the staff token is revoked.
+
+Never approve a read outside this script, and never more reads than the list holds.
