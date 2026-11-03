@@ -44,7 +44,7 @@ python3 -I scripts/secrets/test-expiry-watch
 
 ## Rotation
 
-Cloudflare child tokens rotate in batches (#629). When a `Secret due` issue names Cloudflare stack tokens, an agent opens a Deploy record, runs `mint-token rotate` on the gateway with [`cloudflare-rotation.toml`](cloudflare-rotation.toml), and Samuel gives one staff-approve approval for the whole batch. The run mints each due token again with the same scope and a 90-day expiry, proves it, swaps it into its env file and deletes the old one. The agent then updates `made` and `expires` here in a pull request. Its `unmapped` list shows live `platform-` tokens that have no rotation row.
+Cloudflare child tokens rotate in batches (#629). When a `Secret due` issue names Cloudflare stack tokens, an agent opens a Deploy record, runs `mint-token rotate` on the gateway with [`cloudflare-rotation.toml`](cloudflare-rotation.toml), and Samuel gives one staff-approve approval for the whole batch. The run finds each token in the gateway env files, mints it again with the same scope and a 90-day expiry, proves it, swaps its lines and deletes the old one. The agent then updates `made` and `expires` here in a pull request. Its `unmapped` list shows live `platform-` tokens that sit in no env file and have no skip entry with a reason.
 
 Not automated yet: Linode children (wait for the Linode parent in OpenBao, #244), keys that also sit in SOPS or tofu state, and keys that only a console makes.
 
