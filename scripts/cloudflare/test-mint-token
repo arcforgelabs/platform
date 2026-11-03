@@ -481,19 +481,20 @@ class OpenBaoClientTest(unittest.TestCase):
             if args[0] == "read":
                 out = {"wrap_info": {"token": "wrap-1", "accessor": "acc-1"}}
             elif args[0] == "unwrap":
-                seen.append((read(mt.ACCESSOR_FILE), oct(os.stat(mt.ACCESSOR_FILE).st_mode & 0o777)))
+                f = os.path.join(mt.ACCESSOR_DIR, f"{os.getpid()}.accessor")
+                seen.append((read(f), oct(os.stat(f).st_mode & 0o777)))
                 out = {"data": {"data": {"token": "synthetic-master"}}}
             else:
                 out = {}
             return mt.subprocess.CompletedProcess(args, 0, json.dumps(out).encode(), b"")
 
         for name, value in (("bao", fake_bao), ("gateway_login", lambda: "gw-1"),
-                            ("ACCESSOR_FILE", os.path.join(d, "run", "accessor"))):
+                            ("ACCESSOR_DIR", os.path.join(d, "run"))):
             self.addCleanup(setattr, mt, name, getattr(mt, name))
             setattr(mt, name, value)
         self.assertEqual(mt.master_from_openbao(show=lambda a: None), "synthetic-master")
         self.assertEqual(seen, [("acc-1\n", "0o644")])
-        self.assertFalse(os.path.exists(mt.ACCESSOR_FILE))
+        self.assertEqual(os.listdir(mt.ACCESSOR_DIR), [])
 
 
 if __name__ == "__main__":
