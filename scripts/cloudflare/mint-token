@@ -76,7 +76,9 @@ R2_BUCKET_SCOPE = "com.cloudflare.edge.r2.bucket"
 ZONE_SCOPE = "com.cloudflare.api.account.zone"
 ZONE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 CURL = "/usr/bin/curl"
-BAO = "bao"
+# The gateway-runner role installs the pinned bao here (versions.yaml); sudo's
+# secure_path does not hold it. Elsewhere (tests), bao comes from PATH.
+TOOLS_BAO = "/opt/platform-tools/bin/bao"
 OPENBAO_HOST = "prod-forge-openbao"
 MASTER_PATH = "kv-admin/data/cloudflare/master"
 APPROVAL_WAIT = 300  # seconds: the control group's ttl (policies/platform-gateway.hcl)
@@ -147,7 +149,8 @@ def bao(args: list[str], token: str) -> subprocess.CompletedProcess:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("BAO_", "VAULT_"))
            or k in ("BAO_ADDR", "BAO_CACERT")}
     env["BAO_TOKEN"] = token
-    return subprocess.run([BAO, *args], env=env, capture_output=True, check=False)
+    exe = TOOLS_BAO if os.access(TOOLS_BAO, os.X_OK) else "bao"
+    return subprocess.run([exe, *args], env=env, capture_output=True, check=False)
 
 
 def bao_json(args: list[str], token: str, what: str) -> dict:

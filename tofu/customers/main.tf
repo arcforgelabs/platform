@@ -38,8 +38,10 @@ locals {
 # Shared by every Gateway: only Arc Forge support addresses.
 resource "cloudflare_zero_trust_access_group" "support" {
   account_id = var.account_id
-  name       = "Arc Forge support"
-  include    = [for e in local.support_emails : { email = { email = e } }]
+  # Not "Arc Forge support": a hand-built group outside any stack holds that
+  # name, and Cloudflare group names are unique (Deploy #615).
+  name    = "Arc Forge support (customers)"
+  include = [for e in local.support_emails : { email = { email = e } }]
 
   lifecycle {
     precondition {
