@@ -428,9 +428,6 @@ def cmd_revoke(api: Api, a: argparse.Namespace) -> None:
     print(json.dumps({"deleted": found, "env_file_removed": removed}))
 
 
-DATED_RE = r"(-\d{8})?"
-
-
 def load_rotation_plan(path: str, stdin) -> dict:
     try:
         if path == "-":
@@ -484,28 +481,9 @@ def copy_body(old: dict, name: str, expires_on: str) -> dict:
     return body
 
 
-def read_env(path: str, must_be_root: bool) -> list[str]:
-    folder = os.path.dirname(path)
-    st = os.lstat(folder)
-    if not stat.S_ISDIR(st.st_mode) or stat.S_IMODE(st.st_mode) & 0o077 or (must_be_root and st.st_uid != 0):
-        die(f"{folder} must be a folder closed to group and others" + (", owned by root" if must_be_root else ""))
-    try:
-        fst = os.lstat(path)
-    except FileNotFoundError:
-        die(f"{path} does not exist")
-    if not stat.S_ISREG(fst.st_mode) or stat.S_IMODE(fst.st_mode) != 0o600 or (must_be_root and fst.st_uid != 0):
-        die(f"{path} must be a regular 0600 file" + (" owned by root" if must_be_root else ""))
-    with open(path) as f:
-        return f.read().splitlines()
-
-
 def swap_lines(lines: list[str], new: dict[str, str]) -> str:
     out = [f"{k}={new[k]}" if (k := line.partition("=")[0]) in new else line for line in lines]
     return "".join(f"{line}\n" for line in out)
-
-
-def rotate_names(row: dict) -> list[str]:
-    return (["CLOUDFLARE_API_TOKEN"] if "cf" in row["fields"] else []) + (list(row["s3_names"]) if "s3" in row["fields"] else [])
 
 
 def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
@@ -518,7 +496,7 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
     matched = set()
     # Check every row before the first change.
     for row in plan["token"]:
-        hits = [t for t in tokens if re.fullmatch(re.escape(row["name"]) + DATED_RE, t.get("name", ""))]
+        hits = [t for t in tokens if re.fullmatch(re.escape(row["name"]) + r"(-\d{8})?", t.get("name", ""))]
         matched.update(t["id"] for t in hits)
         if len(hits) != 1:
             die(f"{row['name']}: {len(hits)} live tokens match, need exactly 1; nothing changed")
@@ -529,9 +507,12 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
         new_name = f"{row['name']}-{stamp}"
         if old["name"] == new_name:
             die(f"{new_name} was made today; nothing changed")
-        lines = read_env(row["env_path"], is_root)
+        check_env_target(row["env_path"], must_be_root=is_root, append=True)
+        with open(row["env_path"]) as f:
+            lines = f.read().splitlines()
         have = [line.partition("=")[0] for line in lines]
-        missing = [n for n in rotate_names(row) if have.count(n) != 1]
+        names = (["CLOUDFLARE_API_TOKEN"] if "cf" in row["fields"] else []) + (list(row["s3_names"]) if "s3" in row["fields"] else [])
+        missing = [n for n in names if have.count(n) != 1]
         if missing:
             die(f"{row['env_path']} must hold {', '.join(missing)} once each; nothing changed")
         if "s3" in row["fields"] and f"{row['s3_names'][0]}={old['id']}" not in lines:
