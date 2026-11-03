@@ -20,10 +20,10 @@ name in brackets below. It never runs a file an operator can change.
 
 Use a short-lived token with account read/write in
 `/etc/arcforge/secrets/platform/linode-sso.token` (root 0600), from the
-YubiKey-held parent (#244): `scripts/linode/with-parent run mint
+Linode parent in OpenBao (#244): `linode-mint-token mint
 platform-linode-sso-<date> --account-write --expiry 12h --token-file
-/etc/arcforge/secrets/platform/linode-sso.token`. Revoke it after each step
-(`run revoke … --token-file …`). Write a Deploy record for each row.
+/etc/arcforge/secrets/platform/linode-sso.token` on the gateway, after one
+staff-approve approval. Revoke it after each step (`revoke … --token-file …`). Write a Deploy record for each row.
 
 | # | Change | Command | Undo |
 |---|---|---|---|

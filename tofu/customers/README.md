@@ -31,8 +31,8 @@ Before the runner can plan it:
    `TF_VAR_linode_token` and `TF_VAR_tailscale_oauth_client` (auth_keys with
    `tag:customer`). The gateway has no root shell: mint the Cloudflare keys
    with `mint-token` (`--zone 12fe42498f29eb06c3eefc6a147e5625`, the
-   arcforge.space zone, which the master token cannot read) and the Linode child with `scripts/linode/with-parent
-   run`, then place the Tailscale client with `scripts/gateway/place-copied`
+   arcforge.space zone, which the master token cannot read) and the Linode child with `linode-mint-token`
+   (one staff-approve approval), then place the Tailscale client with `scripts/gateway/place-copied`
    (`--scopes auth_keys:read` for plan, `auth_keys` for apply). The
    gateway-runner role adds `TF_VAR_gateway_ssh_public_key`, the public half
    of the gateway's `customers-deploy` key, to both files (deploy keys).

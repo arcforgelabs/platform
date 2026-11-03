@@ -29,8 +29,8 @@ creation_rules:
       age1yubikey1q08laufh5f2ednqkjju8nu5ef4fqdavaslxkdgd4huefd0f8yg4hcjs0ze5,
       age1yubikey1q2y8kw6536sthkszpjsgug2s8csyj6m8gjkk6mkyedy3yyujw9raqm8a6rr
   # Vendor parent keys (platform#244, #193): people only. A parent mints
-  # per-stack keys; each use needs a YubiKey tap (scripts/linode/with-parent).
-  # The gateway gets the plain value on stdin for one run and cannot open it.
+  # per-stack keys. The Linode parent moved to OpenBao kv-admin/linode/parent
+  # (#221); no file here now. The rule stays for a future vendor parent.
   - path_regex: secrets/vendor-parents/.*\.sops\.(yaml|json)$
     age: >-
       age1yubikey1q2kcejhfvr8crf7d448ug58nv8e9ueaaxjyj8wuk33rt7vvmt6des3wnf36,

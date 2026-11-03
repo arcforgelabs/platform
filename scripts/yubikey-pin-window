@@ -5,9 +5,9 @@
 # types the PIN and touches the key. Run it as the desktop user, on the
 # workstation:
 #
-#   scripts/yubikey-pin-window "Make the OpenBao Linode token" \
-#     --check "Linode, My Profile, API Tokens: the new token, made now" -- \
-#     scripts/linode/with-parent run mint ...
+#   scripts/yubikey-pin-window "Open the Wazuh login" \
+#     --check "the Wazuh sign-in page accepts it" -- \
+#     <a command that needs the YubiKey PIN> ...
 #
 # The title says the job in plain words. --check names one thing the
 # operator can look at, outside this window, that proves the job worked

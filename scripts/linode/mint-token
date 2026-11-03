@@ -1,24 +1,22 @@
 #!/usr/bin/python3 -I
 """Mint, list and revoke per-stack Linode personal access tokens on prod-forge-gateway.
 
-Samuel makes ONE parent token in the Linode console. It lives in SOPS under
-secrets/vendor-parents/, encrypted only to the YubiKey recipients, so each
-use needs a tap (platform#244, the design amendment on #193). This script
-makes every per-stack child token from it, so routine Linode keys need no
-console visit.
+Samuel makes ONE parent token in the Linode console and puts it into OpenBao
+kv-admin/linode/parent (scripts/openbao/put-parent.sh linode/parent). This
+script makes every per-stack child token from it, so routine Linode keys need
+no console visit (platform#244, #221).
 
-    <parent token on stdin> | linode-mint-token mint <label> --scope linodes:read_only ...
+    linode-mint-token mint <label> --scope linodes:read_only ...
         --expiry 6m --env-file <path> [--name TF_VAR_linode_token] [--dry-run]
-    <parent token on stdin> | linode-mint-token mint <label> --account-write --expiry 12h
+    linode-mint-token mint <label> --account-write --expiry 12h
         --token-file /etc/arcforge/secrets/platform/linode-sso.token [--dry-run]
-    <parent token on stdin> | linode-mint-token revoke <label> [--env-file <path> [--name ...] | --token-file <path>] [--dry-run]
-    <parent token on stdin> | linode-mint-token list [--prefix <label prefix>]
+    linode-mint-token revoke <label> [--env-file <path> [--name ...] | --token-file <path>] [--dry-run]
+    linode-mint-token list [--prefix <label prefix>]
     linode-mint-token check --env-file <path> [--name TF_VAR_linode_token]
 
-The parent token comes on stdin, one line. With --parent openbao it comes
-from OpenBao kv-admin/linode/parent (field token) instead, after one
-staff-approve approval, read once the same way as the Cloudflare master
-(scripts/cloudflare/mint-token, platform#221, #244). It is never in argv, never in a
+Each run except check reads the parent once from OpenBao (field token), after
+one staff-approve approval, the same way as the Cloudflare master
+(scripts/cloudflare/mint-token). It is never in argv, never in a
 file on disk and never printed: curl reads it from a config on a pipe
 (`-K /dev/fd/N`), so even a killed run leaves no copy behind (#375). Linode
 lets a token mint only when it holds account:read_write, and a child never
@@ -466,9 +464,6 @@ def cmd_list(api: Api, a: argparse.Namespace) -> None:
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="linode-mint-token", description=__doc__.split("\n\n")[0])
-    p.add_argument("--parent", choices=["stdin", "openbao"], default="stdin",
-                   help="where the parent comes from: stdin (SOPS, scripts/linode/with-parent run) "
-                        "or openbao (kv-admin/linode/parent, after a staff-approve approval)")
     sub = p.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("mint")
     m.add_argument("label")
@@ -507,12 +502,12 @@ def parent_from_openbao(**wait) -> str:
     return lib.master_from_openbao(path=PARENT_PATH, **wait)
 
 
-def main(argv: list[str], stdin=sys.stdin, curl: str = CURL, now: datetime | None = None) -> None:
+def main(argv: list[str], parent=parent_from_openbao, curl: str = CURL, now: datetime | None = None) -> None:
     a = parser().parse_args(argv)
-    if a.cmd == "check":  # uses the stored token, so no parent on stdin
+    if a.cmd == "check":  # uses the stored token, so no parent read
         cmd_check(a, curl)
         return
-    api = Api(parent_from_openbao() if a.parent == "openbao" else stdin.readline().strip(), curl=curl)
+    api = Api(parent(), curl=curl)
     try:
         if a.cmd == "mint":
             cmd_mint(api, a, now or datetime.now(timezone.utc))
