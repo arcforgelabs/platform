@@ -44,3 +44,18 @@ template {
 
   EOT
 }
+{% for f in openbao_agent_env_files %}
+
+# An environment file for an app that takes its keys from the environment
+# (systemd EnvironmentFile=). The Agent writes it again when a key changes.
+template {
+  destination = "{{ f.path }}"
+  perms       = "0640"
+  contents    = <<-EOT
+{% for v in f.entries %}
+  {% raw %}{{ with secret {% endraw %}"{{ openbao_agent_kv_mount }}/data/{{ v.secret }}"{% raw %} }}{% endraw %}{{ v.env }}={% raw %}{{ {% endraw %}.Data.data.{{ v.field }}{% raw %} }}{{ end }}{% endraw %}
+
+{% endfor %}
+  EOT
+}
+{% endfor %}

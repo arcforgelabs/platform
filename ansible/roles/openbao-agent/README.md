@@ -15,7 +15,7 @@ sudo platform-openbao agent <commit>
 | Package | OpenBao from the `openbao` role's pinned package (one owner of the version). The server unit stays off |
 | Users | `openbao-agent` reads the certificate key. Group `openbao-token` reads the token file; `openbao_agent_token_readers` (on Haven: `deploy`) join it |
 | First certificate | Only when the machine has none valid for one more day: the gateway runs `scripts/openbao/issue-machine-cert.sh <name>` with its own OpenBao sign-in, and the key goes to the host in a `no_log` task |
-| Agent | `templates/agent.hcl.j2`: cert sign-in with `reload = true`, a file sink at `/run/openbao-agent/token` (mode 0640), and a `pkiCert` template that renews the 30-day certificate before it ends. The certificate and its key share one file, `machine.pem`, because pkiCert reads the pair back from it after a restart |
+| Agent | `templates/agent.hcl.j2`: cert sign-in with `reload = true`, a file sink at `/run/openbao-agent/token` (mode 0640), one template per `openbao_agent_env_files` item, and a `pkiCert` template that renews the 30-day certificate before it ends. The certificate and its key share one file, `machine.pem`, because pkiCert reads the pair back from it after a restart |
 | Check | The token file appears, and its token holds the machine's policy, never root |
 
 ## Before the first run on a machine
@@ -27,9 +27,17 @@ sudo platform-openbao agent <commit>
 3. Inventory `openbao_agents` names the machine, its SSH user, and the token
    readers.
 
-Then point the app at the token file. For OpenClaw: the stock vault secrets
-plugin with `token_file = /run/openbao-agent/token`. That setting belongs to
-the Gateway's own config, not this role.
+Then point the app at its keys. That setting belongs to the Gateway's own
+config, not this role:
+
+- A setting that takes a SecretRef: OpenClaw's stock vault plugin with
+  `token_file = /run/openbao-agent/token`.
+- A setting that does not (A2A peer tokens, Crabbox's coordinator and Access
+  values): `openbao_agent_env_files`. The Agent writes the file from KV fields
+  (mode 0640, group `openbao-token`) and writes it again when a key changes;
+  the Gateway unit reads it with `EnvironmentFile=` and the config names the
+  variable, such as `"${A2A_CLAUDE_TOKEN}"`. A changed key needs a Gateway
+  restart.
 
 ## If the Agent stops
 
@@ -40,6 +48,6 @@ playbook again: the gateway issues a new certificate.
 ## Test
 
 `scripts/openbao/test-local.sh` renders this role's `agent.hcl.j2` and runs the
-real Agent against a throwaway OpenBao: sign-in, token file, Arc's reads and
+real Agent against a throwaway OpenBao: sign-in, token file, environment file, Arc's reads and
 refusals, renewal with a 40-second certificate, and a fresh sign-in with the
 renewed one.

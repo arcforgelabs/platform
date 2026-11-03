@@ -14,3 +14,11 @@ openbao_agent_cert_ttl: 720h
 openbao_agent_token_readers: []
 openbao_agent_dir: /etc/openbao-agent
 openbao_agent_token_file: /run/openbao-agent/token
+# KV v2 mount for openbao_agent_env_files.
+openbao_agent_kv_mount: secret
+# Environment files the Agent writes from KV v2 fields, for apps that take
+# keys from the environment, not from a SecretRef. Mode 0640, group
+# openbao-token, so only the token readers read them. Each item:
+#   path: /run/openbao-agent/<name>.env
+#   entries: [{env: NAME, secret: <path under the mount>, field: <field>}]
+openbao_agent_env_files: []

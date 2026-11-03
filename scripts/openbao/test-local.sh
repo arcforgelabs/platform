@@ -182,7 +182,10 @@ first_serial="$(openssl x509 -in "$pem" -noout -serial)"
 pair() { openssl x509 -in "$pem" -noout -pubkey | cmp -s - <(openssl pkey -in "$pem" -pubout); }
 python3 "$REPO/scripts/openbao/render-agent.py" "$REPO/ansible/roles/openbao-agent" "$work/agent/agent.hcl" \
   openbao_agent_name="$machine" openbao_agent_addr="$BAO_ADDR" openbao_agent_dir="$work/agent" \
-  openbao_agent_token_file="$work/agent/token" openbao_agent_cert_ttl=40s openbao_agent_ca_cert="$BAO_CACERT"
+  openbao_agent_token_file="$work/agent/token" openbao_agent_cert_ttl=40s openbao_agent_ca_cert="$BAO_CACERT" \
+  "openbao_agent_env_files:=[{\"path\": \"$work/agent/app.env\", \"entries\": [
+    {\"env\": \"A2A_CLAUDE_TOKEN\", \"secret\": \"arc/a2a\", \"field\": \"claude_peer_token\"},
+    {\"env\": \"CRABBOX_COORDINATOR\", \"secret\": \"arc/crabbox\", \"field\": \"CRABBOX_COORDINATOR\"}]}]"
 sed -i "s|^pid_file = .*|pid_file = \"$work/agent/agent.pid\"|" "$work/agent/agent.hcl"
 start_agent() {
   rm -f "$work/agent/token"
@@ -192,10 +195,19 @@ start_agent() {
   for _ in $(seq 30); do [ -s "$work/agent/token" ] && break; sleep 1; done
 }
 stop_agent() { kill "$agent_pid" 2>/dev/null; wait "$agent_pid" 2>/dev/null || true; agent_pid=""; }
+bao kv put -mount=secret arc/a2a claude_peer_token=synthetic-peer >/dev/null
+bao kv put -mount=secret arc/crabbox CRABBOX_COORDINATOR=https://coordinator.invalid >/dev/null
 start_agent
 agent_token() { BAO_TOKEN="$(cat "$work/agent/token")" "$@"; }
 policies() { agent_token bao token lookup -format=json | jq -e '.data.policies == ["arc-read", "default"]' >/dev/null; }
 result "Agent: signs in with the certificate and writes the token file" policies
+# Apps that take keys from the environment (A2A, Crabbox): one file, mode 0640.
+env_file() {
+  for _ in $(seq 15); do [ -s "$work/agent/app.env" ] && break; sleep 1; done
+  [ "$(stat -c %a "$work/agent/app.env")" = 640 ] &&
+    [ "$(cat "$work/agent/app.env")" = "$(printf 'A2A_CLAUDE_TOKEN=synthetic-peer\nCRABBOX_COORDINATOR=https://coordinator.invalid')" ]
+}
+result "Agent: writes the environment file from Arc's keys" env_file
 bao kv put -mount=secret arc/flow-cloudflare value=synthetic >/dev/null
 check allowed "Arc: read its own key" agent_token bao kv get -mount=secret arc/flow-cloudflare
 check denied "Arc: read outside secret/arc/" agent_token bao kv get -mount=secret gate/test
