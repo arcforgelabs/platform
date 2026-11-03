@@ -11,15 +11,18 @@
 - name: Merge the golden settings into it
   ansible.builtin.set_fact:
     openclaw_gateway_config_now: "{{ openclaw_gateway_config_raw.content | b64decode | from_json }}"
+    # gateway.auth is replaced whole, not merged: onboarding writes a token,
+    # and trusted-proxy refuses to start while a token is also set.
     openclaw_gateway_config_want: >-
-      {{ (openclaw_gateway_config_raw.content | b64decode | from_json)
-         | combine(openclaw_gateway_golden, recursive=True, list_merge='replace') }}
+      {%- set merged = (openclaw_gateway_config_raw.content | b64decode | from_json)
+         | combine(openclaw_gateway_golden, recursive=True, list_merge='replace') -%}
+      {{ merged | combine({'gateway': merged.gateway | combine({'auth': openclaw_gateway_golden.gateway.auth})}) }}
 
 # Upstream: a config write can restart the Gateway, so the whole change is
 # one write with the Gateway stopped.
 - name: Stop the Gateway for the one config write
   ansible.builtin.command:
-    argv: "{{ openclaw_gateway_cli + ['gateway', 'stop'] }}"
+    argv: "{{ openclaw_gateway_cli + ['gateway', 'stop', '--force'] }}"
   become: true
   become_user: "{{ openclaw_gateway_user }}"
   environment: "{{ openclaw_gateway_env }}"

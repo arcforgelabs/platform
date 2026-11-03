@@ -1,7 +1,7 @@
 ---
 - name: Install the base packages
   ansible.builtin.apt:
-    name: [acl, ca-certificates, curl, gnupg, jq, docker.io, unattended-upgrades]
+    name: [acl, ca-certificates, curl, gnupg, jq, docker.io, python3-debian, unattended-upgrades]
     state: present
     update_cache: true
     cache_valid_time: 3600
