@@ -193,6 +193,37 @@ showed the guest agent is enabled on this host.
 Only a Compute API caller can write metadata. Only identity@ can get that
 right, through the one-hour token. The host has no service account.
 
+## Off-box copy
+
+platform#599 step 3. Each night, after `staff-keycloak-dump` (16:30 UTC),
+`staff-keycloak-upload` (16:45 UTC) seals the newest dump to Samuel's three
+YubiKeys only (his choice, 3 Nov 2026) and uploads it to the R2 bucket
+`arcforge-staff-keycloak-backups` (tofu/bootstrap, Oceania, 35-day lock). The
+gateway and agents cannot open a copy; each restore needs a YubiKey tap. The
+`staff-keycloak` role (ansible/roles/staff-keycloak) installs it, run over the
+door. With Samuel's go and a Deploy record:
+
+1. `platform-tofu apply tofu/bootstrap` makes the bucket and its lock.
+2. The writer key, for that bucket only:
+   ```bash
+   <master token on stdin> | mint-token mint staff-keycloak-backup \
+     --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-staff-keycloak-backups \
+     --fields s3 --s3-names r2_access_key_id,r2_secret_access_key \
+     --env-file /etc/arcforge/secrets/staff-keycloak/backup.env
+   ```
+   No `--allow-ip`: the host's outbound address is ephemeral. Sealed copies
+   and the bucket lock mean the key can add objects, not read or delete them.
+3. A role run (`platform-role-self`) installs `platform-staff-keycloak` and,
+   when `staff-keycloak-lock-down` shredded it, makes a new
+   `staff-keycloak-deploy` key and its `TF_VAR_gateway_ssh_public_key`.
+4. Open the door (above).
+5. `sudo -n platform-staff-keycloak check <commit>`, then `apply <commit>`.
+6. Close the door.
+
+Not yet: the 26-hour "no upload" alarm (needs the monitoring rebuild,
+platform#155; the host writes `/var/lib/staff-keycloak-upload.last`), and a
+restore drill from R2 (download, YubiKey tap, `pg_restore --list`).
+
 ## Restore drill
 
 `drill.tf` (platform#599, step 1) proves the database comes back from a disk
