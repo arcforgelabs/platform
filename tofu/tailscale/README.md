@@ -87,7 +87,7 @@ client to it. The plan token, in full (IPv4 from code; add a `/128` for the
 host's public IPv6 when Cloudflare is reached over IPv6 — see that README):
 
 ```bash
-<master token> | scripts/cloudflare/mint-token mint platform-tailscale-plan \
+sudo mint-token mint platform-tailscale-plan \
   --perm 'Workers R2 Storage Bucket Item Read' --bucket arcforge-platform-tfstate-tailscale \
   --allow-ip 194.195.127.214/32 \
   --fields s3 --env-file /etc/arcforge/secrets/platform/plan/tailscale.env

@@ -75,7 +75,7 @@ as tofu/docs-site's upload key). So after the apply, `mint-token` makes the
 key on the gateway, for that bucket only and from the host's own addresses:
 
 ```bash
-<master token on stdin> | mint-token mint <client id>-gw-backups \
+sudo mint-token mint <client id>-gw-backups \
   --perm 'Workers R2 Storage Bucket Item Write' --bucket <client id>-gw-backups \
   --allow-ip <host IPv4>/32 --allow-ip <host IPv6>/128 \
   --fields s3 --s3-names r2_access_key_id,r2_secret_access_key \

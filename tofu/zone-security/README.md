@@ -52,7 +52,7 @@ log: a Grafana Cloud synthetic DNS check on the `NS` and `DS` answers for
 
 ## Cut the tokens that can edit DNS
 
-On the forge server, with the master token on stdin:
+On prod-forge-gateway (`sudo`, with a staff-approve approval):
 
     mint-token list --perm 'DNS' --perm 'Zone'
 

@@ -70,5 +70,6 @@ link and the click steps:
 | A typed go line that names the step (and the commit) | Every live change, with its Deploy record (`docs/tracking.md`) |
 | identity@ Google sign-in with his YubiKey on workstation-01 | A one-hour Google token for a GCP stack (`scripts/gcp/place-token`) |
 | YubiKey PIN at the window that `yubikey-pin-window` opens | The Linode parent key (`scripts/linode/with-parent`) |
-| Bitwarden unlock on workstation-01 | A master key read by `bitwarden-guard` (for example the Cloudflare master for `mint-token`) |
+| Bitwarden unlock on workstation-01 | A key read by `bitwarden-guard` that is not in OpenBao yet |
+| YubiKey sign-in and a typed `yes` in the window that `scripts/openbao/staff-approve.sh` opens | Each `mint-token` run: it reads the Cloudflare master from OpenBao once (platform#221) |
 | A provider console click (for example **Copy** on a new Tailscale OAuth client) | Only where the provider has no API; `scripts/gateway/place-copied` then moves it with no paste |
