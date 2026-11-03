@@ -9,7 +9,7 @@ The stack also makes the one Access group that every Gateway shares,
 
 ## State and class
 
-Its state holds secrets: tailnet join keys, tunnel tokens and R2 tokens. So
+Its state holds secrets: tailnet join keys and tunnel tokens. So
 its code is planned only from `main`. It is a `pull_request_data` stack
 (#119; gateway-runner README, Which job may plan which stack): a pull request
 that changes only `customers/<client id>.yaml` files gets a plan of main's code
@@ -27,14 +27,14 @@ Before the runner can plan it:
 2. Make `secrets/tofu-state/customers.sops.yaml` on the gateway
    (`platform-tofu new-state-key tofu/customers`), and merge it.
 3. Write `plan/customers.env` and `apply/customers.env` on the gateway:
-   `CLOUDFLARE_API_TOKEN` (Access, Tunnel, DNS for arcforge.space, R2, and
-   account token write for apply), `TF_VAR_linode_token`,
-   `TF_VAR_tailscale_oauth_client` (auth_keys with `tag:customer`), and
-   `TF_VAR_operator_ssh_public_key`. The gateway has no root shell: mint the
-   Cloudflare keys with `mint-token` and the Linode child with
-   `scripts/linode/with-parent run`, then place the Tailscale client
-   (`--scopes auth_keys:read` for plan, `auth_keys` for apply) and the public
-   key with `scripts/gateway/place-copied`.
+   `CLOUDFLARE_API_TOKEN` (Access, Tunnel, DNS for arcforge.space and R2),
+   `TF_VAR_linode_token` and `TF_VAR_tailscale_oauth_client` (auth_keys with
+   `tag:customer`). The gateway has no root shell: mint the Cloudflare keys
+   with `mint-token` and the Linode child with `scripts/linode/with-parent
+   run`, then place the Tailscale client with `scripts/gateway/place-copied`
+   (`--scopes auth_keys:read` for plan, `auth_keys` for apply). The
+   gateway-runner role adds `TF_VAR_gateway_ssh_public_key`, the public half
+   of the gateway's `customers-deploy` key, to both files (deploy keys).
 4. Run the gateway-runner role on the gateway, so it has #119's code and
    policy entry.
 5. `tofu/customers` is in `PLAN_STACKS`. Add it to `PLAN_STACKS_MAIN` in
@@ -57,6 +57,33 @@ the firewall. They also check that an empty staff list, a login method that
 is not built yet and a file whose `id` differs, or that has no `display_name`, or a client name used as the ID, from its file name are
 refused. They do not prove that Cloudflare, Linode or Tailscale accept the
 values; only a live plan does.
+
+## Host key
+
+Each host takes one SSH key: the gateway's `customers-deploy` key. Only the
+gateway's root holds its private half, so only the gateway runs
+`playbooks/openclaw-gateway.yml` on a customer host, and every sign-in to a
+customer host starts on the gateway, where it is logged.
+
+## Backup key
+
+The stack makes each Gateway's bucket, `<client id>-gw-backups`, but not its
+key. Cloudflare never lets a token minted by another token hold Account API
+Tokens Write, and the apply token is minted from the master (the same reason
+as tofu/docs-site's upload key). So after the apply, `mint-token` makes the
+key on the gateway, for that bucket only and from the host's own addresses:
+
+```bash
+<master token on stdin> | mint-token mint <client id>-gw-backups \
+  --perm 'Workers R2 Storage Bucket Item Write' --bucket <client id>-gw-backups \
+  --allow-ip <host IPv4>/32 --allow-ip <host IPv6>/128 \
+  --fields s3 --s3-names r2_access_key_id,r2_secret_access_key \
+  --env-file /etc/arcforge/secrets/customers/<client id>-backup.env
+```
+
+The step that joins this key and the stack's `host_secrets` output into the
+host's secrets file is open in platform#117. To rotate: revoke, mint again,
+run the playbook.
 
 ## The reference build
 

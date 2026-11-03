@@ -39,8 +39,6 @@ output "backup_bucket" {
 output "host_secrets" {
   sensitive = true
   value = {
-    tunnel_token         = data.cloudflare_zero_trust_tunnel_cloudflared_token.gateway.token
-    r2_access_key_id     = cloudflare_account_token.backups.id
-    r2_secret_access_key = sha256(cloudflare_account_token.backups.value)
+    tunnel_token = data.cloudflare_zero_trust_tunnel_cloudflared_token.gateway.token
   }
 }

@@ -36,8 +36,10 @@ the Access login.
   `-e customer=<client id>`).
 - `/etc/arcforge/secrets/customers/<client id>.json` on the gateway, root only:
   `tunnel_token`, `r2_access_key_id`, `r2_secret_access_key`. **Not made yet.**
-  It comes from the customers stack's sensitive `host_secrets` output; the
-  runner step that writes it is open in platform#117.
+  The tunnel token comes from the customers stack's sensitive `host_secrets`
+  output and the R2 key pair from `<client id>-backup.env`, minted by
+  `mint-token` (tofu/customers README, Backup key); the runner step that
+  joins them is open in platform#117.
 
 ## Check mode
 

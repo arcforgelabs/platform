@@ -51,8 +51,9 @@ NAMES = (
     "GRAFANA_AUTH",
     "GRAFANA_CLOUD_ACCESS_POLICY_TOKEN",
     "TF_VAR_samuel_email",
-    # tofu/customers and tofu/keycloak-host: the operator public key, the
-    # only SSH key on each host. Not secret.
+    # tofu/keycloak-host: the operator public key, the only SSH key on the
+    # host. Not secret. (tofu/customers takes the gateway's deploy key from
+    # the gateway-runner role instead.)
     "TF_VAR_operator_ssh_public_key",
     # tofu/retire: the ids of the servers it imports and then deletes.
     "TF_VAR_golden_linode_id",
