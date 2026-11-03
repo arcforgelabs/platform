@@ -170,17 +170,19 @@ as root on every Linode, and it needs the same YubiKey:
 snapshot, with no door into the live host. With Samuel's go and a Deploy record,
 after `scripts/gcp/place-token apply` (identity@, YubiKey):
 
-1. `platform-tofu tofu tofu/staff-keycloak-host apply -var restore_drill=true`:
-   a fresh snapshot of the live disk, a disk from it, and a scratch machine with
-   no public address. The network has no NAT, so the copy reaches nothing. Its
-   first boot stops Tailscale and Keycloak, then prints counts only (people and
-   credentials per realm, key providers, newest nightly dump) to serial port 1.
-2. About five minutes later: `platform-tofu tofu tofu/staff-keycloak-host apply -refresh-only -var restore_drill=true`,
-   then `platform-tofu output tofu/staff-keycloak-host` and read
-   `restore_drill_report`. Pass: `result PASS: <n> staff passkeys restored`.
-3. `platform-tofu tofu tofu/staff-keycloak-host apply -var restore_drill=false`
-   removes the machine, its disk and the drill snapshot the same hour. The copy
-   holds the realm's private signing keys.
+1. A pull request sets `restore_drill` to `true`. After the merge,
+   `platform-tofu apply tofu/staff-keycloak-host` makes a fresh snapshot of the
+   live disk, a disk from it, and a scratch machine with no public address. The
+   network has no NAT, so the copy reaches nothing. Its first boot stops
+   Tailscale and Keycloak, then prints counts only (people and credentials per
+   realm, key providers, newest nightly dump) to serial port 1.
+2. About five minutes later, `platform-tofu apply tofu/staff-keycloak-host`
+   again (no changes). Its Outputs show `restore_drill_report`. Pass:
+   `result PASS: <n> staff passkeys restored`.
+3. The same hour, `platform-tofu destroy-target tofu/staff-keycloak-host` for
+   `google_compute_instance.drill[0]`, `google_compute_disk.drill[0]` and
+   `google_compute_snapshot.drill[0]`. The copy holds the realm's private
+   signing keys. Then a pull request sets `restore_drill` back to `false`.
 
 ## Way back
 

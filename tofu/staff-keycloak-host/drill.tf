@@ -1,16 +1,19 @@
 # Restore drill (platform#599, step 1): prove the staff database comes back
-# from a disk snapshot, with no door into the live host. Off by default.
+# from a disk snapshot, with no door into the live host. Operators run only
+# plain `platform-tofu apply`, so the switch is code: a pull request sets
+# restore_drill's default.
 #
-#   platform-tofu tofu tofu/staff-keycloak-host apply -var restore_drill=true
+#   restore_drill = true, then `platform-tofu apply tofu/staff-keycloak-host`:
 #     a fresh snapshot of the live disk, a disk from it and a scratch machine
 #     with no public address (the network has no NAT, so it reaches nothing).
 #     First boot of the copy runs only drill-check.sh, which prints counts
 #     (no secret, no name) between DRILL-BEGIN and DRILL-END on serial port 1.
-#   wait about five minutes, then
-#   platform-tofu tofu tofu/staff-keycloak-host apply -refresh-only -var restore_drill=true
-#   platform-tofu output tofu/staff-keycloak-host     # restore_drill_report
-#   platform-tofu tofu tofu/staff-keycloak-host apply -var restore_drill=false
-#     removes the scratch machine, its disk and the drill snapshot.
+#   about five minutes later, `platform-tofu apply` again (no changes): its
+#     Outputs show restore_drill_report.
+#   clean-up the same hour: `platform-tofu destroy-target` for
+#     google_compute_instance.drill[0], google_compute_disk.drill[0] and
+#     google_compute_snapshot.drill[0], then a pull request sets the default
+#     back to false.
 #
 # The copy holds the realm's private signing keys, so it lives only in this
 # project, has no service account and no public address, and is removed the
@@ -19,7 +22,8 @@
 variable "restore_drill" {
   type        = bool
   description = "true makes the restore drill snapshot, disk and scratch machine; false removes them."
-  default     = false
+  # Deploy #603: on for the drill only. Set back to false right after it.
+  default = true
 }
 
 locals {
