@@ -13,8 +13,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 case "${1:-}" in
-  cloudflare/master) ;;
-  *) echo "usage: put-parent.sh cloudflare/master" >&2; exit 2 ;;
+  cloudflare/master|linode/parent) ;;
+  *) echo "usage: put-parent.sh cloudflare/master|linode/parent" >&2; exit 2 ;;
 esac
 [ -n "${BAO_ADDR:-}" ] || { echo "error: set BAO_ADDR" >&2; exit 1; }
 for t in bao xclip python3; do
