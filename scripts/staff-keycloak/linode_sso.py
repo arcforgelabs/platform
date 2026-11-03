@@ -7,7 +7,7 @@ Samuel's go on its own decision card first (platform#182, handover section
 
     linode_sso.py status
     linode_sso.py create   --certs certs.json --go <card>
-    linode_sso.py include  <username>...  --go <card>
+    linode_sso.py include  [<username>...]  --go <card>   # none: empty list
     linode_sso.py exclude  <username>...  --go <card>
     linode_sso.py enforce  --emergency-proven <username>... --go <card>
     linode_sso.py rollback --go <card>          # enforce false
@@ -110,7 +110,8 @@ def main() -> None:
         s.add_argument("--go", required=True)
     for name in ("include", "exclude"):
         s = sub.add_parser(name)
-        s.add_argument("usernames", nargs="+")
+        # No usernames empties the list: the undo for include (README row 3).
+        s.add_argument("usernames", nargs="*")
         s.add_argument("--go", required=True)
     s = sub.add_parser("enforce")
     s.add_argument("--emergency-proven", nargs="+", required=True)

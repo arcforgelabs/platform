@@ -30,7 +30,7 @@ staff-approve approval. Revoke it after each step (`revoke … --token-file …`
 | 0 | none (read) | `linode_sso.py status` | – |
 | 1 | One emergency user `breakglass-1` (Samuel, 27 Oct 2026: one user, no GitHub, no time code): Samuel made it in Cloud Manager on 27 Oct 2026 (Deploy #323), role `account_admin`, email identity@arcforge.au, login method Google (identity@ is Tier 0: YubiKeys only, Advanced Protection, no codes). Linode keeps no password or time code for it. Google session length for the Tier 0 org unit is short, so no identity@ session stays open | – | delete the user |
 | 2 | IDP configuration, `enabled` true, `enforce` false | `linode_sso.py create --certs certs.json --go <card>` | `DELETE /v4/iam/idp-configs/<id>` |
-| 3 | SSO-required users: Samuel only. He signs in from a private window on the tailnet: Keycloak page, YubiKey prompt | `linode_sso.py include <samuel's username> --go <card>` | `PUT /v4/iam/idp-configs/<id>/users-included` with `{"usernames": []}` |
+| 3 | SSO-required users: Samuel only. He signs in from a private window on the tailnet: Keycloak page, YubiKey prompt | `linode_sso.py include <samuel's username> --go <card>` | `linode_sso.py include --go <card>` (no username: empty list) |
 | 4 | SSO exceptions: the emergency user. Samuel proves it signs in with identity@ Google | `linode_sso.py exclude breakglass-1 --go <card>` | `exclude` again with the old list |
 | 5 | `enforce` true | `linode_sso.py enforce --emergency-proven breakglass-1 --go <card>` | `linode_sso.py rollback --go <card>` |
 
