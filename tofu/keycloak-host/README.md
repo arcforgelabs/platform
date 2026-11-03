@@ -46,10 +46,11 @@ live apply has a Deploy record and Samuel's typed go.
 1. Supplier record: Keycloak and PostgreSQL on our own box, Cloudflare Tunnel
    and Cloudflare Email Service (all under existing suppliers), in
    arcforgelabs/business `docs/suppliers.md`. The box costs US$24 a month.
-2. `tofu/tailscale`: merge the `tag:keycloak` grants (a separate pull
-   request, because `tofu/tailscale` applies on merge). `tailscale serve`
-   needs tailnet HTTPS certificates (`https_enabled = true` in
-   `tofu/tailscale/main.tf`).
+2. `tofu/tailscale`: the `tag:keycloak` grants (operators and workstation-01
+   to 443, the gateway to 443 and 2222) are in `policy.hujson`. They go live
+   when the pull request that holds them merges, because `tofu/tailscale`
+   applies on merge. `tailscale serve` needs tailnet HTTPS certificates
+   (`https_enabled = true` in `tofu/tailscale/main.tf`).
 3. `sudo platform-role-self <sha>`: makes `/root/.ssh/keycloak-deploy` once,
    its SSH config block, and puts its public half in the plan and apply env
    files as `TF_VAR_gateway_ssh_public_key` (`platform_deploy_keys`).

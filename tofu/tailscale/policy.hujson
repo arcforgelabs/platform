@@ -43,9 +43,9 @@
     // the dashboard on 443; only the gateway reaches SSH. It reaches
     // nothing. 1515 (enrolment), 9200 (indexer) and 55000 (API) stay local.
     "tag:wazuh": ["autogroup:owner"],
-    // The OpenBao box (platform#193, PR #198) and the customer Keycloak box
-    // (PR #171). Their own grants come with those pull requests; here they
-    // only send Wazuh agent events (monitoring first, from first boot).
+    // The OpenBao box (platform#193) and the customer Keycloak box
+    // (tofu/keycloak-host, #215 step 5.1). Both send Wazuh agent events
+    // from first boot; their own grants are below.
     "tag:openbao": ["autogroup:owner"],
     // The transit unseal box prod-forge-openbao-unseal (platform#675). It
     // holds the one key that unseals the OpenBao nodes. Only the gateway
@@ -216,6 +216,22 @@
       "ip": ["tcp:8200"],
     },
     {
+      // Customer Keycloak (tofu/keycloak-host, #215 step 5.1): the admin
+      // console and admin API, on the tailnet only (tailscale serve 443).
+      // People sign in at accounts.arcforge.au through the tunnel, not here.
+      "src": ["group:operators", "tag:workstation"],
+      "dst": ["tag:keycloak"],
+      "ip": ["tcp:443"],
+    },
+    {
+      // prod-forge-gateway: tofu/keycloak applies the realm (443) and
+      // playbooks/keycloak.yml runs over normal SSH on 2222 with the
+      // keycloak-deploy key (not Tailscale SSH).
+      "src": ["tag:gateway"],
+      "dst": ["tag:keycloak"],
+      "ip": ["tcp:443", "tcp:2222"],
+    },
+    {
       // Arc on Haven (prod-arc-haven): the stock OpenBao Agent signs in with
       // its machine certificate and reads Arc's keys (platform#220). API only.
       "src": ["tag:openclaw-gateway"],
@@ -262,6 +278,22 @@
   "ssh": [],
 
   "tests": [
+    {
+      // Customer Keycloak: operators reach the admin console only; the
+      // gateway reaches the admin API and SSH 2222; customers reach nothing.
+      "src": "group:operators",
+      "accept": ["tag:keycloak:443"],
+      "deny": ["tag:keycloak:2222", "tag:keycloak:22", "tag:keycloak:9000", "tag:keycloak:5432"],
+    },
+    {
+      "src": "tag:gateway",
+      "accept": ["tag:keycloak:443", "tag:keycloak:2222"],
+      "deny": ["tag:keycloak:22", "tag:keycloak:9000", "tag:keycloak:5432"],
+    },
+    {
+      "src": "tag:customer",
+      "deny": ["tag:keycloak:443", "tag:keycloak:2222"],
+    },
     {
       "src": "group:operators",
       "accept": [
