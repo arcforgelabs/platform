@@ -81,6 +81,7 @@ The org default procedure is `.github/org-consistency/skill/SKILL.md`. A stricte
 ## Platform safeguards
 
 - Privileged provider writes run only from prod-forge-gateway, through `platform-tofu` or the mint scripts, with a Deploy record (`docs/tracking.md`). Agents never hand-build a box or a setting.
+- The gateway has no sudo password and no root shell. Operators run only `sudo -n platform-tofu plan|apply|destroy-target|new-state-key` and the installed mint scripts. Never ask Samuel for a sudo password: a step off that list goes in as code (a pull request, then a plain apply). His hand steps are a typed go, a YubiKey sign-in or PIN, a Bitwarden unlock and a console click. Read [gateway access](docs/gateway-access.md) before you plan a gateway step.
 - A pull request cannot change `.github/workflows/plan.yml` and still get a gateway plan: the gateway plans only the workflow file on `main` (platform#56). Changes to it, `CODEOWNERS` and `tofu/github/` need Samuel's review.
 - A new long-lived key adds its row to `docs/secrets/register.toml` in the same pull request.
 - Never change ClickUp task statuses. Card rules are in `docs/work-cards.md`.
@@ -88,6 +89,7 @@ The org default procedure is `.github/org-consistency/skill/SKILL.md`. A stricte
 ## Read when relevant
 
 - **Recording work and deploys:** [tracking](docs/tracking.md).
+- **Gateway steps and Samuel's hand steps:** [gateway access](docs/gateway-access.md).
 - **Tests and proof:** [proof standard](docs/proof-standard.md) (platform#262); the `arcforge-proof` skill in `.agents/skills/` says which skill proves each rule.
 - **Work cards:** [work cards](docs/work-cards.md), read before you take or change a card.
 - **Secrets:** [secret register](docs/secrets/README.md).
