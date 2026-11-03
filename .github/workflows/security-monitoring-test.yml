@@ -23,6 +23,8 @@ permissions:
 
 jobs:
   test:
+    # Pinned: Wazuh 4.14 supports no Ubuntu newer than 24.04, the same as the
+    # wazuh-1 box (platform#185). Other jobs run on ubuntu-latest (26.04).
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
