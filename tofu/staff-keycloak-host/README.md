@@ -14,7 +14,7 @@ this disk (#385).
 
 ```text
 operator browser on the tailnet ──https :8443──> prod-staff-keycloak (tag:staff-keycloak)
-prod-forge-gateway (tag:gateway) ──ssh :22 (build window only), admin API :8443 (15-minute token)──> prod-staff-keycloak
+prod-forge-gateway (tag:gateway) ──ssh :22 (build window or door only), admin API :8443 (15-minute token)──> prod-staff-keycloak
 internet ──X──> own network, no ingress rule ──X──> nftables (tailscale0 only)
 ```
 
@@ -38,8 +38,7 @@ internet ──X──> own network, no ingress rule ──X──> nftables (ta
    **No `--ssh`**: Tailscale SSH stays off (security#11). The gateway uses
    normal sshd with its deploy key, on the tailnet only, and the key carries
    an OpenSSH `expiry-time` of `gateway_ssh_window_hours` (2) after the plan.
-   After that, the only way onto the host is identity@ in the Google Cloud
-   console (Break glass).
+   After that, the way in is the door (below), which identity@ opens.
 3. Stops if the tailnet name is not `prod-staff-keycloak.tail652898.ts.net`.
    That name is the WebAuthn relying party ID: every YubiKey is bound to it.
 4. `tailscale cert` for that name (needs tailnet HTTPS, set by an Owner in the console).
@@ -164,6 +163,36 @@ as root on every Linode, and it needs the same YubiKey:
 - identity@ also signs in breakglass-1 on Linode, so this adds no new account
   to guard.
 
+## Door
+
+`door.tf` (platform#599, step 2) lets an update or repair reach the live host
+without a rebuild. `door-startup.sh` is the instance `startup-script`. Google's
+guest agent runs it as root at every boot. It installs a timer that copies the
+metadata value `door-key` into `/etc/ssh/door/root` once a minute, and removes
+the file when the value is empty. sshd reads that file as a second
+`authorized_keys`. nftables still allows port 22 on the tailnet only.
+
+With Samuel's go and a Deploy record, after `scripts/gcp/place-token apply`
+(identity@, YubiKey):
+
+1. Open: a pull request sets `door_until` (UTC, at most 6 hours after the
+   plan; the plan stops otherwise). After the merge, one plain
+   `platform-tofu apply tofu/staff-keycloak-host` puts prod-forge-gateway's key
+   in metadata, with that OpenSSH `expiry-time`. Within a minute the gateway
+   gets in.
+2. Close: the key stops working at `door_until` by itself. A pull request sets
+   `door_until` back to `""`, and a plain apply removes it from metadata.
+
+First install only: the host built on 2 Nov 2026 ran its first boot before
+`door.tf`, so its guest agent runs the script only after one reboot. After the
+apply that adds `startup-script`, identity@ resets the instance once in the
+[Google Cloud console](https://console.cloud.google.com/compute/instances?project=arcforge-staff-keycloak)
+(Keycloak is down for about two minutes). The restore drill (Deploy #603)
+showed the guest agent is enabled on this host.
+
+Only a Compute API caller can write metadata. Only identity@ can get that
+right, through the one-hour token. The host has no service account.
+
 ## Restore drill
 
 `drill.tf` (platform#599, step 1) proves the database comes back from a disk
@@ -179,10 +208,12 @@ after `scripts/gcp/place-token apply` (identity@, YubiKey):
 2. About five minutes later, `platform-tofu apply tofu/staff-keycloak-host`
    again (no changes). Its Outputs show `restore_drill_report`. Pass:
    `result PASS: <n> staff passkeys restored`.
-3. The same hour, `platform-tofu destroy-target tofu/staff-keycloak-host` for
-   `google_compute_instance.drill[0]`, `google_compute_disk.drill[0]` and
-   `google_compute_snapshot.drill[0]`. The copy holds the realm's private
-   signing keys. Then a pull request sets `restore_drill` back to `false`.
+3. The same hour, a pull request sets `restore_drill` back to `false`. After
+   the merge, one plain `platform-tofu apply tofu/staff-keycloak-host` whose
+   plan destroys only `google_compute_instance.drill[0]`,
+   `google_compute_disk.drill[0]` and `google_compute_snapshot.drill[0]`. The
+   copy holds the realm's private signing keys; with the default back at
+   `false`, no later apply makes a new copy.
 
 ## Way back
 
@@ -214,12 +245,11 @@ After step D, set Linode
 
 ## Break glass
 
-identity@ in the Google Cloud console (YubiKey) is the only way onto the host.
-To get a new admin when no master admin can sign in: set a one-off
-`startup-script` in the instance metadata that runs Keycloak's `kc.sh
-bootstrap-admin user` (same database settings as the service), reset the
-instance, then enrol a passkey, delete the temporary admin and remove the
-script. A Deploy record names each step.
+identity@ (YubiKey) opens the door, the only way onto the host.
+To get a new admin when no master admin can sign in: open the door, run
+Keycloak's `kc.sh bootstrap-admin user` (same database settings as the
+service), enrol a passkey, delete the temporary admin and close the door. A
+Deploy record names each step.
 
 ## Paper recovery (later)
 

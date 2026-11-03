@@ -14,7 +14,7 @@ packages:
 users:
   - name: root
     ssh_authorized_keys:
-      # Dies at the end of the build window. Then only identity@ in the Google Cloud console gets in.
+      # Dies at the end of the build window. Then the way in is the door (door.tf).
       - expiry-time="${gateway_ssh_expiry}Z" ${gateway_ssh_public_key}
 write_files:
   - path: /etc/ssh/sshd_config.d/10-staff-keycloak.conf

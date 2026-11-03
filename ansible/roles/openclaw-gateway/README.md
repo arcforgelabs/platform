@@ -34,10 +34,14 @@ the Access login.
 
 - `customers/<client id>.yaml` (the playbook loads every file, or one with
   `-e customer=<client id>`).
-- `/etc/arcforge/secrets/customers/<client id>.json` on the gateway, root only:
-  `tunnel_token`, `r2_access_key_id`, `r2_secret_access_key`. **Not made yet.**
-  It comes from the customers stack's sensitive `host_secrets` output; the
-  runner step that writes it is open in platform#117.
+- `openclaw_gateway_controller_secrets`: a JSON file on the gateway, root
+  only, with `tunnel_token`, `r2_access_key_id`, `r2_secret_access_key`.
+  `sudo -n platform-customer-gateway check|apply <client id> <commit>`
+  (gateway-runner role) writes it for one run and deletes it after: the
+  tunnel token from the customers stack's sensitive `host_secrets` output,
+  the R2 key pair from `/etc/arcforge/secrets/customers/<client id>-backup.env`
+  (tofu/customers README, Backup key). Run the playbook that way; the
+  operator account has no root shell and no key to a customer host.
 
 ## Check mode
 

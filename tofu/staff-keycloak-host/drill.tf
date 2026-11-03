@@ -7,13 +7,13 @@
 #     a fresh snapshot of the live disk, a disk from it and a scratch machine
 #     with no public address (the network has no NAT, so it reaches nothing).
 #     First boot of the copy runs only drill-check.sh, which prints counts
-#     (no secret, no name) between DRILL-BEGIN and DRILL-END on serial port 1.
+#     (no secret, no name) in one block on serial port 1.
 #   about five minutes later, `platform-tofu apply` again (no changes): its
 #     Outputs show restore_drill_report.
-#   clean-up the same hour: `platform-tofu destroy-target` for
-#     google_compute_instance.drill[0], google_compute_disk.drill[0] and
-#     google_compute_snapshot.drill[0], then a pull request sets the default
-#     back to false.
+#   clean-up the same hour: a pull request sets the default back to false,
+#     then one plain `platform-tofu apply` whose plan destroys only the three
+#     drill resources. Code and state then agree, so no later apply of this
+#     stack makes a new copy of the realm signing keys.
 #
 # The copy holds the realm's private signing keys, so it lives only in this
 # project, has no service account and no public address, and is removed the
@@ -22,8 +22,7 @@
 variable "restore_drill" {
   type        = bool
   description = "true makes the restore drill snapshot, disk and scratch machine; false removes them."
-  # Deploy #603: on for the drill only. Set back to false right after it.
-  default = true
+  default     = false
 }
 
 locals {
@@ -96,7 +95,7 @@ output "restore_drill_report" {
   description = "Counts from the restored copy, or a note that the drill is off or not finished."
   value = (
     var.restore_drill
-    ? try(regex("DRILL-BEGIN\\s*([\\s\\S]*?)\\s*DRILL-END", data.google_compute_instance_serial_port.drill[0].contents)[0], "not finished: wait, then apply -refresh-only")
+    ? try(regex("people per realm[\\s\\S]*?result (?:PASS|FAIL)[^\\r\\n]*", data.google_compute_instance_serial_port.drill[0].contents), "not finished: wait, then apply again")
     : "drill off"
   )
 }

@@ -51,6 +51,10 @@ NAMES = (
     "GRAFANA_AUTH",
     "GRAFANA_CLOUD_ACCESS_POLICY_TOKEN",
     "TF_VAR_samuel_email",
+    # tofu/keycloak-host: the operator public key, the only SSH key on the
+    # host. Not secret. (tofu/customers takes the gateway's deploy key from
+    # the gateway-runner role instead.)
+    "TF_VAR_operator_ssh_public_key",
     # tofu/retire: the ids of the servers it imports and then deletes.
     "TF_VAR_golden_linode_id",
     "TF_VAR_postgres_linode_id",
@@ -78,6 +82,8 @@ VALUE_RES = {
     "TF_VAR_google_access_token": re.compile(r"^ya29\.[A-Za-z0-9._-]{20,4000}$"),
     # Not a secret, but kept out of git (tofu/grafana alert email).
     "TF_VAR_samuel_email": re.compile(r"^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$"),
+    # One OpenSSH ed25519 public key line, with an optional comment.
+    "TF_VAR_operator_ssh_public_key": re.compile(r"^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5[A-Za-z0-9+/]{48,52}={0,2}( [A-Za-z0-9@._-]{1,64})?$"),
 }
 PEM_RE = re.compile(r"^-----BEGIN (RSA )?PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+-----END (RSA )?PRIVATE KEY-----\n?$")
 MAX_INPUT = 8192

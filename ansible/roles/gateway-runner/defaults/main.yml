@@ -158,6 +158,11 @@ platform_deploy_keys:
     host: prod-forge-openbao
     hostname: prod-forge-openbao.tail652898.ts.net
     stack: prod-forge-openbao
+  # Customer Gateways (platform#117): tofu/customers puts this key on every
+  # prod-gw-<client id>-<instance> host, and playbooks/openclaw-gateway.yml
+  # signs in with it. Many hosts, so no SSH config block.
+  - name: customers-deploy
+    stack: customers
   # Arc's hand-built Gateway (platform#127, #220): no stack puts the key on
   # the host, so its public half is added to deploy's authorized_keys by hand
   # with a Deploy record.
@@ -235,3 +240,8 @@ platform_mint_scripts:
   # main, over the root-only workstation deploy key (platform#173).
   - src: ansible/roles/gateway-runner/files/platform-workstation
     dest: platform-workstation
+  # Runs playbooks/openclaw-gateway.yml on one customer host from a commit on
+  # main, over the root-only customers-deploy key, with that host's secrets
+  # from their owners (platform#117).
+  - src: ansible/roles/gateway-runner/files/platform-customer-gateway
+    dest: platform-customer-gateway

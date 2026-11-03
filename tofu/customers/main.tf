@@ -27,11 +27,6 @@ data "cloudflare_zero_trust_access_identity_providers" "all" {
   account_id = var.account_id
 }
 
-data "cloudflare_account_api_token_permission_groups_list" "r2_write" {
-  account_id = var.account_id
-  name       = "Workers R2 Storage Bucket Item Write"
-}
-
 locals {
   idp_by_login = {
     email_code = one([for p in data.cloudflare_zero_trust_access_identity_providers.all.result : p.id if p.type == "onetimepin"])
@@ -43,8 +38,10 @@ locals {
 # Shared by every Gateway: only Arc Forge support addresses.
 resource "cloudflare_zero_trust_access_group" "support" {
   account_id = var.account_id
-  name       = "Arc Forge support"
-  include    = [for e in local.support_emails : { email = { email = e } }]
+  # Not "Arc Forge support": a hand-built group outside any stack holds that
+  # name, and Cloudflare group names are unique (Deploy #615).
+  name    = "Arc Forge support (customers)"
+  include = [for e in local.support_emails : { email = { email = e } }]
 
   lifecycle {
     precondition {
@@ -65,14 +62,13 @@ module "gateway" {
   staff_emails       = try(each.value.staff.emails, [])
   agent_name         = each.value.agent_name
 
-  support_group_id             = cloudflare_zero_trust_access_group.support.id
-  account_id                   = var.account_id
-  zone_id                      = data.cloudflare_zone.space.zone_id
-  zone_name                    = var.zone_name
-  team_name                    = var.team_name
-  identity_provider_id         = local.idp_by_login[each.value.login]
-  r2_write_permission_group_id = one(data.cloudflare_account_api_token_permission_groups_list.r2_write.result).id
-  operator_ssh_public_key      = var.operator_ssh_public_key
+  support_group_id       = cloudflare_zero_trust_access_group.support.id
+  account_id             = var.account_id
+  zone_id                = data.cloudflare_zone.space.zone_id
+  zone_name              = var.zone_name
+  team_name              = var.team_name
+  identity_provider_id   = local.idp_by_login[each.value.login]
+  gateway_ssh_public_key = var.gateway_ssh_public_key
 }
 
 # The file name is the client ID, so they can never disagree. The display

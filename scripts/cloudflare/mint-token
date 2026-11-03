@@ -10,8 +10,15 @@ that the platform stacks need, with plain `curl`.
         --env-file <path> [--append] [--fields cf,s3] [--s3-names ID,SECRET] [--set KEY=VALUE ...] [--dry-run]
     <master token on stdin> | mint-token revoke <name> [--env-file <path>] [--dry-run]
     <master token on stdin> | mint-token list [--prefix <name prefix>] [--perm <text> ...]
+    mint-token --master openbao <mint|revoke|list> ...
 
-The master token comes on stdin, one line. It is never in argv, never in a
+The master token comes on stdin, one line, or with --master openbao from
+OpenBao kv-admin/cloudflare/master (field token, platform#221). That read
+waits for a person in staff-approve to approve it with a YubiKey
+(scripts/openbao/staff-approve.sh <accessor>; the accessor is printed on
+stderr), for at most 5 minutes. The job unwraps the value once and then
+revokes the wrapping token, so it cannot read the key again; its own gateway
+token is revoked on exit. The master token It is never in argv, never in a
 file on disk and never printed: curl gets it from a config file (`-K`) in a
 root-only folder on /run (memory), deleted on exit.
 
@@ -59,6 +66,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime, timedelta, timezone
 
 API = "https://api.cloudflare.com/client/v4"
@@ -68,6 +76,12 @@ R2_BUCKET_SCOPE = "com.cloudflare.edge.r2.bucket"
 ZONE_SCOPE = "com.cloudflare.api.account.zone"
 ZONE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 CURL = "/usr/bin/curl"
+# The gateway-runner role installs the pinned bao here (versions.yaml); sudo's
+# secure_path does not hold it. Elsewhere (tests), bao comes from PATH.
+TOOLS_BAO = "/opt/platform-tools/bin/bao"
+OPENBAO_HOST = "prod-forge-openbao"
+MASTER_PATH = "kv-admin/data/cloudflare/master"
+APPROVAL_WAIT = 300  # seconds: the control group's ttl (policies/platform-gateway.hcl)
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,200}$")
 ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 S3_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -128,6 +142,70 @@ class Api:
             if page >= int(info.get("total_pages") or 1):
                 return out
             page += 1
+
+
+def bao(args: list[str], token: str) -> subprocess.CompletedProcess:
+    """Run bao with this token. A token goes only into the child's environment."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("BAO_", "VAULT_"))
+           or k in ("BAO_ADDR", "BAO_CACERT")}
+    env["BAO_TOKEN"] = token
+    exe = TOOLS_BAO if os.access(TOOLS_BAO, os.X_OK) else "bao"
+    return subprocess.run([exe, *args], env=env, capture_output=True, check=False)
+
+
+def bao_json(args: list[str], token: str, what: str) -> dict:
+    run = bao([*args[:1], "-format=json", *args[1:]], token)
+    if run.returncode != 0:
+        # bao's error text names paths and reasons, never a value.
+        die(f"OpenBao {what}: {run.stderr.decode(errors='replace').strip()[:300]}")
+    return json.loads(run.stdout or b"{}")
+
+
+def openbao_addr() -> str:
+    run = subprocess.run(["tailscale", "status", "--json"], capture_output=True, check=False)
+    suffix = json.loads(run.stdout or b"{}").get("MagicDNSSuffix") if run.returncode == 0 else None
+    if not suffix:
+        die("no MagicDNS suffix; is tailscale up?")
+    return f"https://{OPENBAO_HOST}.{suffix}:8200"
+
+
+def master_from_openbao(show=None, wait: int = APPROVAL_WAIT, poll: float = 3) -> str:
+    """The master token from OpenBao, after one staff-approve approval. Never printed."""
+    if not os.environ.get("BAO_ADDR"):
+        os.environ["BAO_ADDR"] = openbao_addr()
+    cert = os.environ.get("GATEWAY_CERT", "/etc/arcforge/secrets/openbao/gateway-client.crt")
+    key = os.environ.get("GATEWAY_KEY", "/etc/arcforge/secrets/openbao/gateway-client.key")
+    login = bao(["login", "-method=cert", "-token-only", f"-client-cert={cert}", f"-client-key={key}",
+                 "name=prod-forge-gateway"], "")
+    if login.returncode != 0:
+        die("gateway sign-in to OpenBao failed")
+    gateway = login.stdout.decode().strip()
+    try:
+        wrap = bao_json(["read", MASTER_PATH], gateway, f"read {MASTER_PATH}").get("wrap_info") or {}
+        if not wrap.get("token") or not wrap.get("accessor"):
+            die(f"{MASTER_PATH} did not ask for approval; check policies/platform-gateway.hcl")
+        (show or (lambda a: print(f"mint-token: waiting up to {wait // 60} minutes for approval. On a "
+                                  f"workstation: scripts/openbao/staff-approve.sh {a}", file=sys.stderr)))(wrap["accessor"])
+        # Until the approval, unwrap fails and leaves the token as it was.
+        # The gateway policy has no sys/control-group/request, so this is the
+        # status check. OpenBao 2.7.1 keeps an approved wrapping token usable
+        # until its ttl: revoke it, and the job's own token (its parent),
+        # right after, so this job reads the key once (test-staff.py).
+        deadline = time.monotonic() + wait
+        try:
+            while (got := bao(["unwrap", "-format=json"], wrap["token"])).returncode != 0:
+                if time.monotonic() >= deadline:
+                    die("no approval within the time limit; nothing read")
+                time.sleep(poll)
+        finally:
+            bao(["token", "revoke", "-self"], wrap["token"])
+        got = json.loads(got.stdout)
+        value = ((got.get("data") or {}).get("data") or {}).get("token")
+        if not value:
+            die(f"{MASTER_PATH} has no field token")
+        return value
+    finally:
+        bao(["token", "revoke", "-self"], gateway)
 
 
 def parse_ttl(ttl: str, now: datetime) -> str:
@@ -348,6 +426,8 @@ def cmd_list(api: Api, a: argparse.Namespace) -> None:
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="mint-token", description=__doc__.split("\n\n")[0])
+    p.add_argument("--master", choices=["stdin", "openbao"], default="stdin",
+                   help="where the master token comes from (openbao: after a staff-approve approval)")
     sub = p.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("mint")
     m.add_argument("name")
@@ -378,7 +458,8 @@ def parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str], stdin=sys.stdin, curl: str = CURL, now: datetime | None = None) -> None:
     a = parser().parse_args(argv)
-    api = Api(stdin.readline().strip(), curl=curl)
+    master = master_from_openbao() if a.master == "openbao" else stdin.readline().strip()
+    api = Api(master, curl=curl)
     try:
         if a.cmd == "mint":
             cmd_mint(api, a, now or datetime.now(timezone.utc))

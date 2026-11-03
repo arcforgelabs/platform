@@ -15,9 +15,6 @@ mock_provider "cloudflare" {
       ]
     }
   }
-  mock_data "cloudflare_account_api_token_permission_groups_list" {
-    defaults = { result = [{ id = "pg-r2-write", name = "Workers R2 Storage Bucket Item Write", category = "R2", is_selectable = true, scopes = ["com.cloudflare.edge.r2.bucket"] }] }
-  }
   mock_resource "cloudflare_zero_trust_tunnel_cloudflared" {
     defaults = { id = "11111111-2222-3333-4444-555555555555" }
   }
@@ -34,11 +31,11 @@ mock_provider "linode" {
 mock_provider "tailscale" {}
 
 variables {
-  state_passphrase        = "test-passphrase-that-is-long-enough-000"
-  linode_token            = "test"
-  tailscale_oauth_client  = "tskey-client-kTEST-notreal"
-  operator_ssh_public_key = "ssh-ed25519 AAAATEST operator"
-  customers_dir           = "tests/fixtures/one"
+  state_passphrase       = "test-passphrase-that-is-long-enough-000"
+  linode_token           = "test"
+  tailscale_oauth_client = "tskey-client-kTEST-notreal"
+  gateway_ssh_public_key = "ssh-ed25519 AAAATEST gateway"
+  customers_dir          = "tests/fixtures/one"
 }
 
 run "two_customers" {
@@ -55,7 +52,7 @@ run "two_customers" {
     error_message = "Host names."
   }
   assert {
-    condition     = cloudflare_zero_trust_access_group.support.name == "Arc Forge support" && length(cloudflare_zero_trust_access_group.support.include) == 1
+    condition     = cloudflare_zero_trust_access_group.support.name == "Arc Forge support (customers)" && length(cloudflare_zero_trust_access_group.support.include) == 1
     error_message = "One shared support group, with the support address once."
   }
 
@@ -74,17 +71,16 @@ run "access_app_and_tunnel" {
   }
 
   variables {
-    client_id                    = "cacme0"
-    login                        = "email_code"
-    staff_emails                 = ["ann@acme.example"]
-    agent_name                   = "Acme"
-    support_group_id             = "grp-support"
-    account_id                   = "acct0000000000000000000000000000"
-    zone_id                      = "zone0000000000000000000000000000"
-    zone_name                    = "arcforge.space"
-    team_name                    = "steep-queen-0096"
-    identity_provider_id         = "idp-otp"
-    r2_write_permission_group_id = "pg-r2-write"
+    client_id            = "cacme0"
+    login                = "email_code"
+    staff_emails         = ["ann@acme.example"]
+    agent_name           = "Acme"
+    support_group_id     = "grp-support"
+    account_id           = "acct0000000000000000000000000000"
+    zone_id              = "zone0000000000000000000000000000"
+    zone_name            = "arcforge.space"
+    team_name            = "steep-queen-0096"
+    identity_provider_id = "idp-otp"
   }
 
   assert {
@@ -143,7 +139,7 @@ run "access_app_and_tunnel" {
       linode_instance.gateway.root_pass == null &&
       length(linode_instance.gateway.authorized_keys) == 1
     )
-    error_message = "Linode: size, region, image, backups, tag, operator key only, no stored root password."
+    error_message = "Linode: size, region, image, backups, tag, gateway key only, no stored root password."
   }
   assert {
     condition     = linode_firewall.gateway.inbound_policy == "DROP" && linode_firewall.gateway.outbound_policy == "ACCEPT"
@@ -159,16 +155,15 @@ run "empty_staff_is_refused" {
   }
 
   variables {
-    client_id                    = "cacme0"
-    login                        = "email_code"
-    agent_name                   = "Acme"
-    support_group_id             = "grp-support"
-    account_id                   = "acct0000000000000000000000000000"
-    zone_id                      = "zone0000000000000000000000000000"
-    zone_name                    = "arcforge.space"
-    team_name                    = "steep-queen-0096"
-    identity_provider_id         = "idp-otp"
-    r2_write_permission_group_id = "pg-r2-write"
+    client_id            = "cacme0"
+    login                = "email_code"
+    agent_name           = "Acme"
+    support_group_id     = "grp-support"
+    account_id           = "acct0000000000000000000000000000"
+    zone_id              = "zone0000000000000000000000000000"
+    zone_name            = "arcforge.space"
+    team_name            = "steep-queen-0096"
+    identity_provider_id = "idp-otp"
   }
 
   expect_failures = [cloudflare_zero_trust_access_group.staff]
@@ -182,17 +177,16 @@ run "login_not_built_yet_is_refused" {
   }
 
   variables {
-    client_id                    = "cacme0"
-    login                        = "google"
-    staff_emails                 = ["ann@acme.example"]
-    agent_name                   = "Acme"
-    support_group_id             = "grp-support"
-    account_id                   = "acct0000000000000000000000000000"
-    zone_id                      = "zone0000000000000000000000000000"
-    zone_name                    = "arcforge.space"
-    team_name                    = "steep-queen-0096"
-    identity_provider_id         = "idp-google"
-    r2_write_permission_group_id = "pg-r2-write"
+    client_id            = "cacme0"
+    login                = "google"
+    staff_emails         = ["ann@acme.example"]
+    agent_name           = "Acme"
+    support_group_id     = "grp-support"
+    account_id           = "acct0000000000000000000000000000"
+    zone_id              = "zone0000000000000000000000000000"
+    zone_name            = "arcforge.space"
+    team_name            = "steep-queen-0096"
+    identity_provider_id = "idp-google"
   }
 
   expect_failures = [var.login]
@@ -216,17 +210,16 @@ run "arcforge_login_is_accepted" {
   }
 
   variables {
-    client_id                    = "cacme0"
-    login                        = "arcforge"
-    staff_emails                 = ["ann@acme.example"]
-    agent_name                   = "Acme"
-    support_group_id             = "grp-support"
-    account_id                   = "acct0000000000000000000000000000"
-    zone_id                      = "zone0000000000000000000000000000"
-    zone_name                    = "arcforge.space"
-    team_name                    = "steep-queen-0096"
-    identity_provider_id         = "idp-arcforge"
-    r2_write_permission_group_id = "pg-r2-write"
+    client_id            = "cacme0"
+    login                = "arcforge"
+    staff_emails         = ["ann@acme.example"]
+    agent_name           = "Acme"
+    support_group_id     = "grp-support"
+    account_id           = "acct0000000000000000000000000000"
+    zone_id              = "zone0000000000000000000000000000"
+    zone_name            = "arcforge.space"
+    team_name            = "steep-queen-0096"
+    identity_provider_id = "idp-arcforge"
   }
 
   assert {
@@ -243,17 +236,16 @@ run "client_name_as_id_is_refused" {
   }
 
   variables {
-    client_id                    = "horizon"
-    login                        = "email_code"
-    staff_emails                 = ["ann@acme.example"]
-    agent_name                   = "Acme"
-    support_group_id             = "grp-support"
-    account_id                   = "acct0000000000000000000000000000"
-    zone_id                      = "zone0000000000000000000000000000"
-    zone_name                    = "arcforge.space"
-    team_name                    = "steep-queen-0096"
-    identity_provider_id         = "idp-otp"
-    r2_write_permission_group_id = "pg-r2-write"
+    client_id            = "horizon"
+    login                = "email_code"
+    staff_emails         = ["ann@acme.example"]
+    agent_name           = "Acme"
+    support_group_id     = "grp-support"
+    account_id           = "acct0000000000000000000000000000"
+    zone_id              = "zone0000000000000000000000000000"
+    zone_name            = "arcforge.space"
+    team_name            = "steep-queen-0096"
+    identity_provider_id = "idp-otp"
   }
 
   expect_failures = [var.client_id]
