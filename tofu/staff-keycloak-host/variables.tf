@@ -98,7 +98,7 @@ variable "gateway_ssh_public_key" {
 
 variable "gateway_ssh_window_hours" {
   type        = number
-  description = "Hours after the plan that sshd accepts prod-forge-gateway's key (OpenSSH expiry-time). After that, the only way in is identity@ in the Google Cloud console (Samuel, 26 Oct 2026)."
+  description = "Hours after the plan that sshd accepts prod-forge-gateway's key (OpenSSH expiry-time). After that, the way in is the door (door.tf), which identity@ opens."
   default     = 2
 
   validation {
