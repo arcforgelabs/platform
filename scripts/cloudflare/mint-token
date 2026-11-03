@@ -61,8 +61,9 @@ or expires within --due-days. For each due token it copies the live token's
 policies and address condition, mints <name>-<YYYYMMDD> with --ttl, proves the
 new token with Cloudflare's verify call from this host, swaps only the named
 lines in the env file, and then deletes the old token. Every row is checked
-before the first change. A row that fails after that loses only its new
-token, and the run goes on to the next row and exits 1. It also lists the
+before the first change: a dry run lists each row's problem, and a real run
+with any problem changes nothing. A row that fails after that loses only its
+new token, and the run goes on to the next row and exits 1. It also lists the
 live platform- tokens that no row names, so the plan stays complete.
 
 --dry-run makes no change: mint resolves the permission groups and prints the
@@ -494,30 +495,40 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
     expires_on = parse_ttl(a.ttl, now)
     jobs, report = [], {"dry_run": a.dry_run, "rotated": [], "not_due": [], "failed": [], "unmapped": []}
     matched = set()
-    # Check every row before the first change.
+    # Check every row before the first change. A dry run lists every problem;
+    # a real run stops on any of them, before it changes anything.
+    problems = []
     for row in plan["token"]:
         hits = [t for t in tokens if re.fullmatch(re.escape(row["name"]) + r"(-\d{8})?", t.get("name", ""))]
         matched.update(t["id"] for t in hits)
-        if len(hits) != 1:
-            die(f"{row['name']}: {len(hits)} live tokens match, need exactly 1; nothing changed")
-        old = hits[0]
-        if not is_due(old, now, a.due_days):
-            report["not_due"].append({"name": old["name"], "expires_on": old.get("expires_on")})
+        try:
+            if len(hits) != 1:
+                raise ValueError(f"{len(hits)} live tokens match, need exactly 1")
+            old = hits[0]
+            if not is_due(old, now, a.due_days):
+                report["not_due"].append({"name": old["name"], "expires_on": old.get("expires_on")})
+                continue
+            new_name = f"{row['name']}-{stamp}"
+            if old["name"] == new_name:
+                raise ValueError(f"{new_name} was made today")
+            try:
+                check_env_target(row["env_path"], must_be_root=is_root, append=True)
+            except SystemExit:
+                raise ValueError(f"{row['env_path']} failed the env-file check (see stderr)")
+            with open(row["env_path"]) as f:
+                lines = f.read().splitlines()
+            have = [line.partition("=")[0] for line in lines]
+            names = (["CLOUDFLARE_API_TOKEN"] if "cf" in row["fields"] else []) + (list(row["s3_names"]) if "s3" in row["fields"] else [])
+            missing = [n for n in names if have.count(n) != 1]
+            if missing:
+                raise ValueError(f"{row['env_path']} must hold {', '.join(missing)} once each")
+            if "s3" in row["fields"] and f"{row['s3_names'][0]}={old['id']}" not in lines:
+                raise ValueError(f"{row['env_path']} does not hold {old['name']}'s key")
+        except ValueError as error:
+            problems.append({"name": row["name"], "problem": str(error)})
             continue
-        new_name = f"{row['name']}-{stamp}"
-        if old["name"] == new_name:
-            die(f"{new_name} was made today; nothing changed")
-        check_env_target(row["env_path"], must_be_root=is_root, append=True)
-        with open(row["env_path"]) as f:
-            lines = f.read().splitlines()
-        have = [line.partition("=")[0] for line in lines]
-        names = (["CLOUDFLARE_API_TOKEN"] if "cf" in row["fields"] else []) + (list(row["s3_names"]) if "s3" in row["fields"] else [])
-        missing = [n for n in names if have.count(n) != 1]
-        if missing:
-            die(f"{row['env_path']} must hold {', '.join(missing)} once each; nothing changed")
-        if "s3" in row["fields"] and f"{row['s3_names'][0]}={old['id']}" not in lines:
-            die(f"{row['env_path']} does not hold {old['name']}'s key; nothing changed")
         jobs.append((row, old, new_name, lines))
+    report["problems"] = problems
     report["unmapped"] = sorted(t["name"] for t in tokens
                                 if t["id"] not in matched and t.get("name", "").startswith("platform-"))
     if a.dry_run:
@@ -525,6 +536,8 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
                              for r, o, n, _ in jobs]
         print(json.dumps(report, indent=2))
         return
+    if problems:
+        die("; ".join(f"{p['name']}: {p['problem']}" for p in problems) + "; nothing changed")
     for row, old, new_name, lines in jobs:
         created = api.request("POST", f"accounts/{api.account}/tokens", copy_body(old, new_name, expires_on))["result"]
         value = created.get("value")
