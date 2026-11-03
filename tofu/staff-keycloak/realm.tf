@@ -5,6 +5,9 @@ resource "keycloak_realm" "staff" {
   realm        = "staff"
   enabled      = true
   display_name = "Arc Forge staff"
+  # Arc Forge sign-in emails (platform#575). The theme JAR comes from
+  # ansible/roles/staff-keycloak: run it before this apply.
+  email_theme = "arcforge"
 
   registration_allowed     = false
   reset_password_allowed   = false

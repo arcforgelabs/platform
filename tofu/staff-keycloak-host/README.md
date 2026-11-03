@@ -55,9 +55,9 @@ internet ──X──> own network, no ingress rule ──X──> nftables (ta
 8. The Arc Forge theme JAR from the console release `keycloak_theme_release`,
    checked against `keycloak_theme_sha256`, in `/etc/staff-keycloak/providers`
    (mounted read-only). It holds the sign-in email theme `arcforge`
-   (platform#575). The host has had it only since the build after
-   2 Nov 2026; the running host (built 2 Nov 2026) does not. After a rebuild,
-   set `email_theme = "arcforge"` on the staff realms in `tofu/staff-keycloak`.
+   (platform#575). The running host (built 2 Nov 2026) got it later from
+   `ansible/roles/staff-keycloak` over the door; both realms in
+   `tofu/staff-keycloak` use it as `email_theme`.
 
 ## Before the first apply
 
