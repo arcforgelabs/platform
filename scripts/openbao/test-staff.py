@@ -171,7 +171,7 @@ check(not again and json.loads(got.stdout)["data"]["data"] == {"r2_access_key_id
       "mint-token: refuses to write over a key that is there (cas=0)")
 mt.bao = real_bao
 
-# linode-mint-token --parent openbao (platform#244): the Linode parent from
+# linode-mint-token (platform#244): the Linode parent from
 # kv-admin/linode/parent, read through the Cloudflare mint's approved read.
 put = subprocess.run(["bao", "kv", "put", "-mount=kv-admin", "linode/parent", "token=-"], input=b"synthetic-linode",
                      env={**os.environ, "BAO_TOKEN": staff}, capture_output=True)

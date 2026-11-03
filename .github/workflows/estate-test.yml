@@ -102,7 +102,6 @@ jobs:
 
       - name: Test the SOPS recipient checks of the clipboard scripts
         run: |
-          bash scripts/linode/test-with-parent
           bash scripts/test-yubikey-roundtrip
           bash scripts/wazuh/test-encrypt-tailscale-audit-client
 

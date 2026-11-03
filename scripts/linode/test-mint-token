@@ -130,7 +130,7 @@ class LinodeMintTokenTest(unittest.TestCase):
     def run_cli(self, argv):
         out = io.StringIO()
         with redirect_stdout(out):
-            mt.main(argv, stdin=io.StringIO(PARENT + "\n"), curl=self.curl, now=NOW)
+            mt.main(argv, parent=lambda: PARENT, curl=self.curl, now=NOW)
         return out.getvalue()
 
     def argv_log(self):
@@ -270,9 +270,9 @@ class LinodeMintTokenTest(unittest.TestCase):
             self.run_cli(["mint", "platform-linode-sso-x", "--account-write", "--expiry", "1d", "--token-file", path])
         self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
 
-    def test_bad_stdin_is_refused(self):
+    def test_empty_parent_is_refused(self):
         with self.assertRaises(SystemExit):
-            mt.main(["list"], stdin=io.StringIO("\n"), curl=self.curl)
+            mt.main(["list"], parent=lambda: "", curl=self.curl)
 
     def test_revoke_removes_only_its_line(self):
         env = self.env_with_r2_keys()
@@ -304,7 +304,7 @@ class LinodeMintTokenTest(unittest.TestCase):
         os.remove(os.path.join(self.state, "bearer.log"))
         out = io.StringIO()
         with redirect_stdout(out):  # no parent on stdin: check uses the stored token only
-            mt.main(["check", "--env-file", env], stdin=io.StringIO(""), curl=self.curl, now=NOW)
+            mt.main(["check", "--env-file", env], curl=self.curl, now=NOW)
         proof = json.loads(out.getvalue())
         self.assert_no_secret_leak(out.getvalue())
         self.assertEqual(read(os.path.join(self.state, "bearer.log")), "child\n")  # the stored token, not the parent
@@ -320,9 +320,9 @@ class LinodeMintTokenTest(unittest.TestCase):
             f.write(f"TF_VAR_linode_token={CHILD}\n")
         os.environ["FAKE_CHECK_STATUS"] = "401"
         with self.assertRaises(SystemExit):
-            mt.main(["check", "--env-file", env], stdin=io.StringIO(""), curl=self.curl, now=NOW)
+            mt.main(["check", "--env-file", env], curl=self.curl, now=NOW)
         with self.assertRaises(SystemExit):  # no such line: nothing to check
-            mt.main(["check", "--env-file", env, "--name", "MISSING"], stdin=io.StringIO(""), curl=self.curl)
+            mt.main(["check", "--env-file", env, "--name", "MISSING"], curl=self.curl)
 
     def test_only_the_secrets_folders_are_targets(self):
         # Finding 3 / #360: a safe-looking folder elsewhere is still refused,
@@ -342,7 +342,7 @@ class LinodeMintTokenTest(unittest.TestCase):
             with self.subTest(argv=argv), self.assertRaises(SystemExit):
                 self.run_cli(argv)
         with self.assertRaises(SystemExit):
-            mt.main(["check", "--env-file", stray], stdin=io.StringIO(""), curl=self.curl, now=NOW)
+            mt.main(["check", "--env-file", stray], curl=self.curl, now=NOW)
         self.assertEqual(self.argv_log(), "")
 
     def test_a_folder_swapped_during_the_call_gets_no_write(self):

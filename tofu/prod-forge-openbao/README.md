@@ -71,8 +71,8 @@ types a secret.
 Before: the three YubiKey files in [`secrets/age-recipients/`](../../secrets/age-recipients/README.md)
 exist (from `scripts/yubikey-setup.sh`; `paper.txt` is optional and comes later),
 and `.sops.yaml` holds the same recipients in place of its placeholders. The
-env files above hold the Linode token (minted from the YubiKey-held parent,
-`scripts/linode/with-parent`) and the Tailscale join client (`place-copied`).
+env files above hold the Linode token (minted by `linode-mint-token` from the
+parent in OpenBao) and the Tailscale join client (`place-copied`).
 
 | # | Who | What |
 |---|---|---|
