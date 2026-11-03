@@ -154,7 +154,10 @@ PY
 
 echo "== 1. The real plan step from main's plan.yml, on an honest pull request"
 # PLAN_STACKS_MAIN as #94 sets it: a pull request must still not plan it.
-out="$(run_step "$fake/main.yml" honest pull_request PLAN_STACKS_MAIN=tofu/prod-arc-node 2>&1)"; code=$?
+# The pull_request stacks only: the pull_request_data stack (customers) needs
+# the data scenario, and section 9 runs it.
+pr_stacks="$(python3 -I -c 'import sys, yaml; print(" ".join(s for s in yaml.safe_load(open(sys.argv[1]))["env"]["PLAN_STACKS"].split() if s != "tofu/customers"))' "$fake/main.yml")"
+out="$(run_step "$fake/main.yml" honest pull_request "PLAN_STACKS=$pr_stacks" PLAN_STACKS_MAIN=tofu/prod-arc-node 2>&1)"; code=$?
 [ "$code" = 0 ] && pass "main's plan step succeeded" || fail "main's plan step failed ($code): $out"
 for stack in tofu/bootstrap tofu/github; do
   grep -qx "$stack" /tmp/sdrun.args 2>/dev/null && pass "a plan unit started for $stack" || fail "no plan unit for $stack: $out"
