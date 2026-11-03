@@ -4,6 +4,7 @@
     scripts/staff-keycloak/kc_admin.py [--realm staff|master] enrol <username>
     scripts/staff-keycloak/kc_admin.py [--realm staff|master] keys <username>
     scripts/staff-keycloak/kc_admin.py [--realm staff|master] delete-key <username> <credential id>
+    scripts/staff-keycloak/kc_admin.py [--realm staff|master] test-email
     scripts/staff-keycloak/kc_admin.py lock-down
 
 enrol       Sends the person a 15-minute link (execute-actions email) that
@@ -11,6 +12,9 @@ enrol       Sends the person a 15-minute link (execute-actions email) that
             keys. The link is the only way to add a key: there is no password.
 keys        Lists the person's passkeys: id, label, created. No secret.
 delete-key  Removes one passkey, for a lost YubiKey. Use the spare first.
+test-email  Sends Keycloak's test email, with the realm's mail settings and
+            email theme, to the signed-in admin's own email address. Proves
+            mail and the theme after a change, with no enrolment link.
 lock-down   After the first apply only: checks that a master admin with a
             passkey exists, then deletes the bootstrap admin client
             `platform-tofu`. Run it through lock-down.sh.
@@ -123,6 +127,7 @@ def main() -> None:
     d = sub.add_parser("delete-key")
     d.add_argument("username")
     d.add_argument("credential_id")
+    sub.add_parser("test-email")
     sub.add_parser("lock-down")
     a = p.parse_args()
 
@@ -131,6 +136,12 @@ def main() -> None:
         lock_down(kc)
         return
     realm = a.realm
+    if a.cmd == "test-email":
+        # Keycloak sends to the admin who calls it, with the settings given.
+        smtp = kc.call(realm, "GET", "")["smtpServer"]
+        kc.call(realm, "POST", "/testSMTPConnection", smtp)
+        print(f"test email sent ({realm}) to the signed-in admin's email address")
+        return
     uid = kc.user_id(realm, a.username)
     if a.cmd == "enrol":
         q = urllib.parse.urlencode({"lifespan": ENROL_SECONDS})
