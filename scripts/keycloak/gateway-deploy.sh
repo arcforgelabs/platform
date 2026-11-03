@@ -11,7 +11,8 @@
 #
 # The keys live in OpenBao at secret/keycloak-customer/{tunnel,admin-client,
 # r2-backup} (kv-v2). The gateway reads them at deploy; the box never calls
-# OpenBao. The R2 key comes from OpenBao step 4.3 (#221). A key is written
+# OpenBao. mint-token --openbao-path keycloak-customer/r2-backup (#658) mints
+# the R2 key, with fields r2_access_key_id and r2_secret_access_key. A key is written
 # with check-and-set 0, so a second run never overwrites it. Values move
 # through pipes, the environment and one root-only file under /run that
 # lives only for the playbook; never in argv, never printed.
@@ -67,7 +68,7 @@ keys() {
       die "could not store the admin client secret"
     say "admin client secret: made and stored at secret/$KV/admin-client"
   fi
-  has r2-backup || die "no secret/$KV/r2-backup: OpenBao step 4.3 (#221) mints it first"
+  has r2-backup || die "no secret/$KV/r2-backup: mint it first with mint-token --openbao-path keycloak-customer/r2-backup"
   say "R2 backup key: present"
 }
 
@@ -81,8 +82,8 @@ playbook() {
     jq -n \
       --rawfile t <(field tunnel token) \
       --rawfile a <(field admin-client secret) \
-      --rawfile k <(field r2-backup access_key_id) \
-      --rawfile s <(field r2-backup secret_access_key) \
+      --rawfile k <(field r2-backup r2_access_key_id) \
+      --rawfile s <(field r2-backup r2_secret_access_key) \
       '{tunnel_token: ($t | rtrimstr("\n")), admin_client_secret: ($a | rtrimstr("\n")),
         r2_access_key_id: ($k | rtrimstr("\n")), r2_secret_access_key: ($s | rtrimstr("\n"))}' \
       >"$run/host.json"

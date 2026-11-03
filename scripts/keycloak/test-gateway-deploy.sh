@@ -72,14 +72,14 @@ run() {
 if out="$(run nonsense)"; then bad "a bad step ran: $out"; else ok "a bad step is refused"; fi
 [ -s "$work/log/bao.argv" ] && bad "bao ran for a bad step" || ok "no OpenBao call for a bad step"
 
-# 2. keys without the 4.3 R2 key: stores tunnel and admin client, then stops.
+# 2. keys without the minted R2 key: stores tunnel and admin client, then stops.
 if out="$(run keys)"; then bad "keys passed with no R2 key: $out"; else ok "keys stops when the R2 key is missing"; fi
 [ "$(jq -r .token "$work/kv/keycloak-customer_tunnel")" = tunnel-SECRET-1 ] && ok "tunnel token stored from the stack output" || bad "tunnel token not stored"
 adm="$(jq -r .secret "$work/kv/keycloak-customer_admin-client")"
 [ "${#adm}" = 64 ] && ok "admin client secret is 32 random bytes in hex" || bad "admin secret length ${#adm}"
 
 # 3. A second keys run keeps both, never overwrites.
-echo '{"access_key_id":"AKID-SECRET","secret_access_key":"SAK-SECRET"}' >"$work/kv/keycloak-customer_r2-backup"
+echo '{"r2_access_key_id":"AKID-SECRET","r2_secret_access_key":"SAK-SECRET"}' >"$work/kv/keycloak-customer_r2-backup"
 out="$(run keys)" && ok "keys passes once the R2 key is there" || bad "keys failed: $out"
 [ "$(jq -r .secret "$work/kv/keycloak-customer_admin-client")" = "$adm" ] && ok "admin client secret kept on a second run" || bad "admin secret changed"
 grep -q -- "-cas=0" "$work/log/bao.argv" && ok "writes use check-and-set 0" || bad "no -cas=0"
