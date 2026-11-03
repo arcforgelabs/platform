@@ -52,15 +52,6 @@ variable "monitoring_linode_id" {
   default     = "93464052"
 }
 
-# The 100 GB volume of prod-monitoring. Empty until its id is known: the
-# Linode parent has no Volumes scope (docs/secrets/register.toml,
-# linode-parent), so no child token can read or delete a volume yet.
-variable "monitoring_volume_id" {
-  type        = string
-  description = "Linode volume id of prod-monitoring's 100 GB volume (#155). Empty: nothing to import."
-  default     = ""
-}
-
 variable "hub_bucket_id" {
   type        = string
   description = "B2 bucket id of the old hub backups. Empty: nothing to import."
@@ -73,11 +64,10 @@ variable "hub_bucket_name" {
 }
 
 locals {
-  golden         = var.golden_linode_id == "" ? toset([]) : toset([var.golden_linode_id])
-  postgres       = var.postgres_linode_id == "" ? toset([]) : toset([var.postgres_linode_id])
-  monitor        = var.monitoring_linode_id == "" ? toset([]) : toset([var.monitoring_linode_id])
-  monitor_volume = var.monitoring_volume_id == "" ? toset([]) : toset([var.monitoring_volume_id])
-  hub            = var.hub_bucket_id == "" ? {} : { (var.hub_bucket_id) = var.hub_bucket_name }
+  golden   = var.golden_linode_id == "" ? toset([]) : toset([var.golden_linode_id])
+  postgres = var.postgres_linode_id == "" ? toset([]) : toset([var.postgres_linode_id])
+  monitor  = var.monitoring_linode_id == "" ? toset([]) : toset([var.monitoring_linode_id])
+  hub      = var.hub_bucket_id == "" ? {} : { (var.hub_bucket_id) = var.hub_bucket_name }
 
   # Samuel chose "Delete both" for these two on 27 Oct 2026 05:15.
   unknown = merge(
@@ -139,8 +129,9 @@ resource "linode_instance" "unknown" {
 # prod-monitoring (#155): Grafana Cloud carries its alerts and checks (Deploy
 # #436), and RustDesk runs direct over the tailnet (#173). Samuel chose to
 # finish this clean-up on 3 Nov 2026. No data is kept. Linode keeps a volume
-# when its instance is deleted, so the volume is its own item. It stays
-# after the box is gone, detached, until a token with Volumes scope exists.
+# when its instance is deleted, so the 100 GB volume is its own item, found
+# by the Linode it is attached to. Delete the volume first (the provider
+# detaches it), then the box: a detached volume has no linode_id to find.
 import {
   for_each = local.monitor
   to       = linode_instance.monitoring[each.key]
@@ -157,14 +148,29 @@ resource "linode_instance" "monitoring" {
   }
 }
 
+data "linode_volumes" "monitoring" {
+  for_each = local.monitor
+
+  filter {
+    name   = "linode_id"
+    values = [each.key]
+  }
+}
+
+locals {
+  monitoring_volumes = toset(flatten([
+    for d in values(data.linode_volumes.monitoring) : [for v in d.volumes : tostring(v.id)]
+  ]))
+}
+
 import {
-  for_each = local.monitor_volume
+  for_each = local.monitoring_volumes
   to       = linode_volume.monitoring[each.key]
   id       = each.key
 }
 
 resource "linode_volume" "monitoring" {
-  for_each = local.monitor_volume
+  for_each = local.monitoring_volumes
   label    = "prod-monitoring"
   region   = "ap-southeast"
 
