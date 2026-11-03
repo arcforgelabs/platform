@@ -16,7 +16,7 @@ The master token comes from OpenBao kv-admin/cloudflare/master (field
 token, platform#221), its only home since 3 Nov 2026. That read
 waits for a person in staff-approve to approve it with a YubiKey
 (scripts/openbao/staff-approve.sh <accessor>; the accessor is printed on
-stderr), for at most 5 minutes. The job unwraps the value once and then
+stderr and is in /run/arcforge-mint/<pid>.accessor while the job waits), for at most 5 minutes. The job unwraps the value once and then
 revokes the wrapping token, so it cannot read the key again; its own gateway
 token is revoked on exit. --master stdin takes one line on stdin
 instead, for break glass only: a new master made in the dashboard while
@@ -87,6 +87,7 @@ import argparse
 import hashlib
 import json
 import os
+import pathlib
 import re
 import shutil
 import stat
@@ -110,6 +111,11 @@ TOOLS_BAO = "/opt/platform-tools/bin/bao"
 OPENBAO_HOST = "prod-forge-openbao"
 MASTER_PATH = "kv-admin/data/cloudflare/master"
 APPROVAL_WAIT = 300  # seconds: the control group's ttl (policies/platform-gateway.hcl)
+# The waiting accessor, for an operator's second ssh session: sudo's use_pty
+# relay held the stderr line back until the job ended (Deploy #652, 3 Nov).
+# An accessor is not a secret: it cannot unwrap, only staff-approve can approve it.
+# One file per job, so a batch of waiting jobs shows every accessor (platform#693).
+ACCESSOR_DIR = "/run/arcforge-mint"
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,200}$")
 ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 S3_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -230,8 +236,17 @@ def master_from_openbao(show=None, wait: int = APPROVAL_WAIT, poll: float = 3, p
         wrap = bao_json(["read", path], gateway, f"read {path}").get("wrap_info") or {}
         if not wrap.get("token") or not wrap.get("accessor"):
             die(f"{path} did not ask for approval; check policies/platform-gateway.hcl")
-        (show or (lambda a: print(f"mint-token: waiting up to {wait // 60} minutes for approval. On a "
-                                  f"workstation: scripts/openbao/staff-approve.sh {a}", file=sys.stderr)))(wrap["accessor"])
+        accessor_file = os.path.join(ACCESSOR_DIR, f"{os.getpid()}.accessor")
+        try:  # root on the gateway; a non-root test run has only the stderr line
+            os.makedirs(ACCESSOR_DIR, mode=0o755, exist_ok=True)
+            with open(accessor_file, "w") as f:
+                f.write(wrap["accessor"] + "\n")
+            os.chmod(accessor_file, 0o644)
+        except OSError as e:
+            print(f"mint-token: could not write {accessor_file}: {e.strerror}", file=sys.stderr, flush=True)
+        (show or (lambda a: print(f"mint-token: waiting up to {wait // 60} minutes for approval (accessor also in "
+                                  f"{accessor_file}). On a workstation: scripts/openbao/staff-approve.sh {a}",
+                                  file=sys.stderr, flush=True)))(wrap["accessor"])
         # Until the approval, unwrap fails and leaves the token as it was.
         # The gateway policy has no sys/control-group/request, so this is the
         # status check. OpenBao 2.7.1 keeps an approved wrapping token usable
@@ -245,6 +260,7 @@ def master_from_openbao(show=None, wait: int = APPROVAL_WAIT, poll: float = 3, p
                 time.sleep(poll)
         finally:
             bao(["token", "revoke", "-self"], wrap["token"])
+            pathlib.Path(accessor_file).unlink(missing_ok=True)
         got = json.loads(got.stdout)
         value = ((got.get("data") or {}).get("data") or {}).get("token")
         if not value:
