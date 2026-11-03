@@ -30,7 +30,8 @@ Before the runner can plan it:
    `CLOUDFLARE_API_TOKEN` (Access, Tunnel, DNS for arcforge.space and R2),
    `TF_VAR_linode_token` and `TF_VAR_tailscale_oauth_client` (auth_keys with
    `tag:customer`). The gateway has no root shell: mint the Cloudflare keys
-   with `mint-token` and the Linode child with `scripts/linode/with-parent
+   with `mint-token` (`--zone 12fe42498f29eb06c3eefc6a147e5625`, the
+   arcforge.space zone, which the master token cannot read) and the Linode child with `scripts/linode/with-parent
    run`, then place the Tailscale client with `scripts/gateway/place-copied`
    (`--scopes auth_keys:read` for plan, `auth_keys` for apply). The
    gateway-runner role adds `TF_VAR_gateway_ssh_public_key`, the public half
@@ -81,9 +82,10 @@ key on the gateway, for that bucket only and from the host's own addresses:
   --env-file /etc/arcforge/secrets/customers/<client id>-backup.env
 ```
 
-The step that joins this key and the stack's `host_secrets` output into the
-host's secrets file is open in platform#117. To rotate: revoke, mint again,
-run the playbook.
+Then `sudo -n platform-customer-gateway check|apply <client id> <commit on
+main>` (gateway-runner role) runs `playbooks/openclaw-gateway.yml` for that
+customer, with the tunnel token from `host_secrets` and this key pair. To
+rotate: revoke, mint again, run it again.
 
 ## The reference build
 

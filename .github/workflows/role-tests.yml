@@ -51,6 +51,9 @@ jobs:
       - name: platform-workstation runs one joined device's own jobs from a commit on main
         run: python3 -I ansible/roles/gateway-runner/tests/test-platform-workstation.py
 
+      - name: platform-customer-gateway runs one customer's playbook from a commit on main
+        run: python3 -I ansible/roles/gateway-runner/tests/test-platform-customer-gateway.py
+
       - name: Deploy keys are made once, and only their public half reaches the stacks
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
