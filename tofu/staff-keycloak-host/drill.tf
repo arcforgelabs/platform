@@ -7,7 +7,7 @@
 #     a fresh snapshot of the live disk, a disk from it and a scratch machine
 #     with no public address (the network has no NAT, so it reaches nothing).
 #     First boot of the copy runs only drill-check.sh, which prints counts
-#     (no secret, no name) between DRILL-BEGIN and DRILL-END on serial port 1.
+#     (no secret, no name) in one block on serial port 1.
 #   about five minutes later, `platform-tofu apply` again (no changes): its
 #     Outputs show restore_drill_report.
 #   clean-up the same hour: a pull request sets the default back to false,
@@ -95,7 +95,7 @@ output "restore_drill_report" {
   description = "Counts from the restored copy, or a note that the drill is off or not finished."
   value = (
     var.restore_drill
-    ? try(regex("DRILL-BEGIN\\s*([\\s\\S]*?)\\s*DRILL-END", data.google_compute_instance_serial_port.drill[0].contents)[0], "not finished: wait, then apply -refresh-only")
+    ? try(regex("people per realm[\\s\\S]*?result (?:PASS|FAIL)[^\\r\\n]*", data.google_compute_instance_serial_port.drill[0].contents), "not finished: wait, then apply again")
     : "drill off"
   )
 }
