@@ -132,6 +132,46 @@ class MintTokenTest(unittest.TestCase):
         self.assertEqual(body["policies"][0]["permission_groups"], [{"id": "g-r2-read"}])
         self.assertNotIn("expires_on", body)
 
+    def test_openbao_path_puts_the_fields_in_openbao_not_a_file(self):
+        # The customer Keycloak backup key goes to secret/keycloak-customer/r2-backup (#221, #390).
+        put = {}
+        self.patch_put(lambda path, data: put.update(path=path, data=data))
+        out = self.run_cli(["mint", "keycloak-customer-r2-backup", "--perm", "Workers R2 Storage Bucket Item Read",
+                            "--bucket", "arcforge-keycloak-backups", "--allow-ip", "192.0.2.10/32",
+                            "--fields", "s3", "--s3-names", "r2_access_key_id,r2_secret_access_key",
+                            "--openbao-path", "keycloak-customer/r2-backup"])
+        self.assert_no_secret_leak(out)
+        self.assertEqual(put, {"path": "keycloak-customer/r2-backup",
+                               "data": {"r2_access_key_id": "tok-new",
+                                        "r2_secret_access_key": hashlib.sha256(MINTED.encode()).hexdigest()}})
+        self.assertEqual(json.loads(out)["openbao_path"], "secret/keycloak-customer/r2-backup")
+        self.assertEqual(os.listdir(self.secrets), [])
+
+    def test_openbao_path_write_fails_so_the_new_token_is_deleted(self):
+        def refuse(path, data):
+            mt.die("OpenBao write secret/x: check-and-set parameter did not match")
+        self.patch_put(refuse)
+        with self.assertRaises(SystemExit):
+            self.run_cli(["mint", "x-key", "--perm", "Workers R2 Storage Read", "--allow-ip", "192.0.2.10/32",
+                          "--openbao-path", "keycloak-customer/r2-backup"])
+        self.assertEqual(read(os.path.join(self.state, "deleted.log")).split(), ["tok-new"])
+
+    def test_openbao_path_refusals(self):
+        self.patch_put(lambda path, data: self.fail("no write expected"))
+        env = os.path.join(self.secrets, "a.env")
+        base = ["mint", "x-key", "--perm", "Workers R2 Storage Read", "--allow-ip", "192.0.2.10/32"]
+        for extra in (["--env-file", env, "--openbao-path", "a/b"], [],
+                      ["--openbao-path", "break-glass/linode"], ["--openbao-path", "../kv-admin/x"],
+                      ["--openbao-path", "toplevel"], ["--openbao-path", "a/b", "--append"]):
+            with self.subTest(extra=extra), self.assertRaises(SystemExit):
+                self.run_cli([*base, *extra])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
+
+    def patch_put(self, fake):
+        real = mt.put_openbao
+        mt.put_openbao = fake
+        self.addCleanup(setattr, mt, "put_openbao", real)
+
     def test_bucket_scope_ttl_and_extra_lines(self):
         env = os.path.join(self.secrets, "github.env")
         self.run_cli(["mint", "platform-github-plan", "--perm", "Workers R2 Storage Bucket Item Read",
