@@ -35,7 +35,8 @@
 # gateway-runner role's sudoers), so stdin holds the parent line only.
 #
 # Parent scopes (Linode console): Account read/write (Linode needs it to mint),
-# Linodes read/write, Firewalls read/write, Events read only. Expiry 6 months.
+# Linodes read/write, Firewalls read/write, Volumes read/write,
+# Events read only. Expiry 6 months.
 set -euo pipefail
 umask 077
 

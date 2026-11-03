@@ -11,7 +11,7 @@ of [arcforgelabs/platform#221](https://github.com/arcforgelabs/platform/issues/2
 
 | File | Key | Made by | Used by |
 |---|---|---|---|
-| `linode.sops.yaml` (made 27 Oct 2026, expires about 27 Apr 2027) | `linode_parent_token` | Samuel in the Linode console: Account read/write, Linodes read/write, Firewalls read/write, Events read only, 6 months. Stored with `scripts/linode/with-parent store` | `scripts/linode/with-parent run …` to `linode-mint-token` on the gateway |
+| `linode.sops.yaml` (made 27 Oct 2026, expires about 27 Apr 2027) | `linode_parent_token` | Samuel in the Linode console: Account read/write, Linodes read/write, Firewalls read/write, Volumes read/write, Events read only, 6 months. Stored with `scripts/linode/with-parent store` | `scripts/linode/with-parent run …` to `linode-mint-token` on the gateway |
 
 Before step 4.3, child keys go straight into gateway environment files.
 They never live in this folder.
@@ -36,7 +36,7 @@ Use their batch order and cutover gates. This parent path feeds their `4-before-
 | Metadata path | `kv-admin/metadata/linode/parent`, with `custom_metadata.register_id = "linode-parent"`. |
 | Writer | The approved parent rotation job on `prod-forge-gateway`. Samuel creates the parent in the Linode console. |
 | Reader | The Linode mint job on `prod-forge-gateway`, through its own short-lived OpenBao token after YubiKey approval. |
-| Parent scopes | `account:read_write`, `linodes:read_write`, `firewall:read_write`, `events:read_only`. |
+| Parent scopes | `account:read_write`, `linodes:read_write`, `firewall:read_write`, `volumes:read_write`, `events:read_only`. |
 | Parent expiry | Six months. Confirm the provider date and record the next rotation date before use. |
 
 The [design amendment](https://github.com/arcforgelabs/platform/issues/193#issuecomment-6433079376)
