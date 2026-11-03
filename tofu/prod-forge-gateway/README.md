@@ -61,8 +61,9 @@ open work.
 ## Operators
 
 The gateway-runner role makes one account per entry in `platform_operators`,
-with one SSH key and sudo for `platform-tofu plan`, `apply` and
-`new-state-key`, and the key mint scripts, and nothing else
+with one SSH key and sudo for `platform-tofu plan`, `apply`,
+`destroy-target`, `new-state-key` and `list-outputs`, and the key mint
+scripts, and nothing else
 (`templates/sudoers-operators.j2`). A root plan runs the code in the caller's
 checkout with that stack's keys, so an operator is trusted like root for those
 keys. Samuel names the operators.

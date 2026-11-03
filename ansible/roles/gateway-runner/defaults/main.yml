@@ -181,8 +181,8 @@ platform_runner_memory_max: 1536M
 platform_repo_root: "{{ playbook_dir }}/../.."
 
 # Gateway operators (tasks/operators.yml, platform#150): one account and one
-# SSH key each, with sudo for platform-tofu plan, apply and new-state-key and
-# the key mint scripts only. A root plan runs the code in the caller's
+# SSH key each, with sudo for platform-tofu plan, apply, destroy-target,
+# new-state-key and list-outputs and the key mint scripts only. A root plan runs the code in the caller's
 # checkout with the stack's keys, so an operator is trusted like root for
 # those keys: add only people and agents Samuel names. Set in the inventory.
 #   - name: forge-agent

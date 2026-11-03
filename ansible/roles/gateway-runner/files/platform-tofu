@@ -11,6 +11,9 @@
 #   platform-tofu tofu  tofu/<stack> <args>   root: any tofu command, write keys
 #   platform-tofu output tofu/<stack>         root, from a script too: init, then
 #                                             `tofu output -json` (mint scripts)
+#   platform-tofu list-outputs tofu/<stack>   root or an operator: init, then
+#                                             plain `tofu output`; a sensitive
+#                                             value shows as <sensitive>
 #   platform-tofu destroy-target tofu/<stack> <address>
 #                                             root, interactive: destroy one
 #                                             resource only, from a copy of
@@ -89,7 +92,7 @@ APPLIED_DIR=/var/lib/platform-tofu
 ALLOWED='^(CLOUDFLARE_API_TOKEN|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|GITHUB_OWNER|TAILSCALE_OAUTH_CLIENT_ID|TAILSCALE_OAUTH_CLIENT_SECRET|B2_APPLICATION_KEY_ID|B2_APPLICATION_KEY|VULTR_API_KEY|KEYCLOAK_CLIENT_ID|KEYCLOAK_CLIENT_SECRET|KEYCLOAK_ACCESS_TOKEN|GRAFANA_AUTH|GRAFANA_CLOUD_ACCESS_POLICY_TOKEN|TF_VAR_[a-z0-9_]+)$'
 
 die() { echo "platform-tofu: $*" >&2; exit 1; }
-usage() { sed -n '2,20p' "$0" >&2; exit 2; }
+usage() { sed -n '2,23p' "$0" >&2; exit 2; }
 
 [ "$(id -u)" = 0 ] || die "run as root"
 
@@ -303,12 +306,12 @@ root_only() {
   case "$(pwd -P)/" in /var/lib/platform-runner/*) die "never $mode from the runner's checkout" ;; esac
 }
 
-load_write_env() { # <stack name>
+load_env() { # <plan|apply> <stack name>
   local key value
-  state_passphrase "$1" "$tmp/state-passphrase"
+  state_passphrase "$2" "$tmp/state-passphrase"
   TF_VAR_state_passphrase="$(<"$tmp/state-passphrase")"
   export TF_VAR_state_passphrase
-  credentials apply "$1" "$tmp/provider.env"
+  credentials "$1" "$2" "$tmp/provider.env"
   while IFS='=' read -r key value; do export "$key=$value"; done <"$tmp/provider.env"
   export TF_IN_AUTOMATION=1
 }
@@ -378,7 +381,7 @@ apply() {
   name="$(stack_name "$stack")"
   root_only
   lock "$name"
-  load_write_env "$name"
+  load_env apply "$name"
   cd "$stack"
   tofu init -input=false -lockfile=readonly
   tofu plan -input=false -out="$tmp/tfplan"
@@ -399,7 +402,7 @@ destroy_target() {
     die "the address must look like type.name or type.name[\"key\"], not '$address'"
   root_only
   lock "$name"
-  load_write_env "$name"
+  load_env apply "$name"
   cd "$stack"
   tofu init -input=false -lockfile=readonly
   tofu plan -input=false -destroy -target="$address" -out="$tmp/tfplan"
@@ -423,7 +426,7 @@ raw() {
   shift
   root_only
   lock "$name"
-  load_write_env "$name"
+  load_env apply "$name"
   cd "$stack"
   tofu "$@"
 }
@@ -439,10 +442,30 @@ output() {
   $from_runner && die "the runner may only plan"
   case "$(pwd -P)/" in /var/lib/platform-runner/*) die "never output from the runner's checkout" ;; esac
   lock "$name"
-  load_write_env "$name"
+  load_env apply "$name"
   cd "$stack"
   tofu init -input=false -lockfile=readonly -no-color >&2
   tofu output -json
+}
+
+# The stack's outputs as plain text, for operators (platform#634): addresses
+# and other facts that are not secret. Plain `tofu output` with no name prints
+# each sensitive output as <sensitive>, and OpenTofu refuses to apply an output
+# that holds a sensitive value without the sensitive mark. So this mode takes
+# no other argument: -json, -raw or an output name would print the value. It
+# reads with the plan keys, never the write keys, and takes no stack lock, so
+# it runs beside a plan or an apply. It runs only init and output.
+list_outputs() {
+  [ $# -eq 1 ] || usage
+  local stack="$1" name
+  name="$(stack_name "$stack")"
+  $from_runner && die "the runner may only plan"
+  case "$(pwd -P)/" in /var/lib/platform-runner/*) die "never list-outputs from the runner's checkout" ;; esac
+  role_shared
+  load_env plan "$name"
+  cd "$stack"
+  tofu init -input=false -lockfile=readonly -no-color >&2
+  tofu output -no-color
 }
 
 # A new random state passphrase, encrypted to the recipients in the
@@ -475,6 +498,7 @@ case "$mode" in
   apply) apply "$@" ;;
   tofu) raw "$@" ;;
   output) output "$@" ;;
+  list-outputs) list_outputs "$@" ;;
   destroy-target) destroy_target "$@" ;;
   new-state-key) new_state_key "$@" ;;
   *) usage ;;
