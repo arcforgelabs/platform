@@ -12,8 +12,9 @@
 #                              after it is written (delete_version_after).
 #                              scripts/openbao/handoff-paste.sh reads it once.
 #
-# Arc's OpenBao Agent token (policy arc-read) reads secret/arc/*; OpenClaw's
-# stock vault plugin resolves the SecretRefs from it. Each path carries its
+# Arc's OpenBao Agent (policy arc-read) reads secret/arc/* and writes these
+# keys into /run/openbao-agent/openclaw.env for the Gateway (inventory
+# openbao_agent_env_files): A2A and Crabbox take no SecretRef. Each path carries its
 # register id (docs/secrets/register.toml). Values move only through pipes;
 # the script prints paths and field names.
 # shellcheck source-path=SCRIPTDIR source=lib.sh
