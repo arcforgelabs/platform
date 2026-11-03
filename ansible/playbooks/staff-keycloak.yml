@@ -6,5 +6,7 @@
 - name: Staff Keycloak
   hosts: prod-staff-keycloak
   gather_facts: false
+  # A later failed task must not drop the Keycloak restart (theme).
+  force_handlers: true
   roles:
     - staff-keycloak
