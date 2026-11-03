@@ -55,7 +55,7 @@ run "one_ssh_door" {
   command = plan
 
   assert {
-    condition     = contains(tailscale_tailnet_key.join.tags, "tag:openbao") && strcontains(file("cloud-init.yaml.tftpl"), "--advertise-tags=tag:openbao\n") && !strcontains(file("cloud-init.yaml.tftpl"), "--advertise-tags=tag:openbao --ssh")
+    condition     = contains(tailscale_tailnet_key.join.tags, "tag:openbao") && strcontains(file("cloud-init.yaml.tftpl"), "--advertise-tags=$${tag}\n") && !strcontains(file("cloud-init.yaml.tftpl"), "--advertise-tags=$${tag} --ssh")
     error_message = "No Tailscale SSH (security#11); OpenSSH on the tailnet only."
   }
 }
@@ -70,6 +70,48 @@ run "drill_label" {
   assert {
     condition     = linode_instance.openbao.label == "prod-forge-openbao-drill"
     error_message = "The restore drill builds its own host."
+  }
+  assert {
+    condition     = length(linode_instance.unseal) == 0 && length(tailscale_tailnet_key.unseal) == 0
+    error_message = "The drill workspace never makes an unseal box."
+  }
+}
+
+run "unseal_box" {
+  command = plan
+
+  assert {
+    condition     = linode_instance.unseal["prod-forge-openbao-unseal"].type == "g6-nanode-1" && linode_instance.unseal["prod-forge-openbao-unseal"].region == "ap-southeast" && linode_instance.unseal["prod-forge-openbao-unseal"].image == "linode/ubuntu26.04"
+    error_message = "One Nanode in Sydney, latest Ubuntu LTS."
+  }
+  assert {
+    condition     = linode_instance.unseal["prod-forge-openbao-unseal"].swap_size == 0 && linode_instance.unseal["prod-forge-openbao-unseal"].backups_enabled == false
+    error_message = "No swap and no Linode backups, like the main host."
+  }
+  assert {
+    condition     = linode_firewall.unseal["prod-forge-openbao-unseal"].inbound_policy == "DROP" && linode_firewall.unseal["prod-forge-openbao-unseal"].label == "prod-forge-openbao-unseal-fw"
+    error_message = "Its own firewall, dropping all inbound."
+  }
+  assert {
+    condition     = tolist(tailscale_tailnet_key.unseal["prod-forge-openbao-unseal"].tags) == tolist(["tag:openbao-unseal"]) && tailscale_tailnet_key.unseal["prod-forge-openbao-unseal"].reusable == false && tailscale_tailnet_key.unseal["prod-forge-openbao-unseal"].expiry == 3600
+    error_message = "One single-use, one-hour join key, tag:openbao-unseal only."
+  }
+  assert {
+    condition     = tolist(linode_instance.unseal["prod-forge-openbao-unseal"].authorized_keys) == tolist(["ssh-ed25519 AAAATESTKEY gateway"])
+    error_message = "Root's only key is the gateway's deploy key."
+  }
+}
+
+run "unseal_box_off" {
+  command = plan
+
+  variables {
+    unseal_box = false
+  }
+
+  assert {
+    condition     = length(linode_instance.unseal) == 0
+    error_message = "unseal_box = false makes no unseal box."
   }
 }
 

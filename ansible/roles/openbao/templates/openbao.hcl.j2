@@ -1,5 +1,6 @@
 # {{ ansible_managed }}
-# One node, integrated Raft storage, static seal key from SOPS (platform#25).
+# One node, integrated Raft storage. Seal: {{ openbao_seal }} (platform#25,
+# #675: the transit unseal box uses the default Shamir seal).
 ui        = false
 log_level = "info"
 # OpenBao does not use mlock. The role turns swap off and keeps it off
@@ -46,10 +47,12 @@ telemetry {
   disable_hostname          = true
 }
 
+{% if openbao_seal == 'static' %}
 seal "static" {
   current_key_id = "{{ openbao_seal_key_id }}"
   current_key    = "file:///etc/openbao/seal/{{ openbao_seal_key_id }}.key"
 }
+{% endif %}
 
 # Every request and response, with secret values HMACed. The file is rotated
 # and shipped to the locked R2 bucket every hour (openbao-audit-ship).

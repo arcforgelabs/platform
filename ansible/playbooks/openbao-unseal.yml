@@ -1,0 +1,9 @@
+---
+# The transit unseal box (platform#675): the openbao role with the default
+# Shamir seal. Run on prod-forge-gateway through
+#   sudo platform-openbao unseal-playbook <commit on main>
+- name: OpenBao transit unseal box
+  hosts: openbao_unseal
+  gather_facts: true
+  roles:
+    - openbao

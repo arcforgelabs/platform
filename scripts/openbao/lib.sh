@@ -187,3 +187,38 @@ open_pr() {
   git -C "$REPO" push -q -u origin "$branch"
   gh pr create -R arcforgelabs/platform --head "$branch" --title "$title" --body "$body"
 }
+
+# The transit unseal box (platform#675).
+UNSEAL_HOST="${UNSEAL_HOST:-prod-forge-openbao-unseal}"
+UNSEAL_KEY_NAME=openbao-autounseal
+
+# Root SSH to the unseal box with the OpenBao deploy key. Only the main host
+# has an SSH config block on the gateway (gateway-runner defaults).
+unseal_ssh() {
+  ssh -i /root/.ssh/openbao-deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new \
+    "root@$UNSEAL_HOST" "$@"
+}
+
+# Unseal $BAO_ADDR with the one Shamir share read on stdin. The share goes
+# through a pipe to the HTTP API, never in argv. Prints the sealed flag.
+unseal_from_stdin() {
+  local cacert=()
+  [ -n "${BAO_CACERT:-}" ] && cacert=(--cacert "$BAO_CACERT")
+  jq -Rc '{key: .}' | curl -sS --fail "${cacert[@]}" -X PUT --data-binary @- \
+    "$BAO_ADDR/v1/sys/unseal" | jq -r .sealed
+}
+
+# With a root token on the unseal box: the transit engine, the one key, its
+# policy and the main OpenBao's token. Prints the token on stdout, for
+# capture into a variable only. Periodic and orphan: the transit seal renews
+# it, and no parent token's revoke can take it away.
+unseal_configure() {
+  bao secrets enable -path=transit transit >/dev/null
+  bao write -f "transit/keys/$UNSEAL_KEY_NAME" type=aes256-gcm96 >/dev/null
+  bao read -format=json "transit/keys/$UNSEAL_KEY_NAME" |
+    jq -e '.data.exportable == false and .data.deletion_allowed == false' >/dev/null ||
+    die "transit key $UNSEAL_KEY_NAME is exportable or deletable"
+  bao policy write "$UNSEAL_KEY_NAME" "$REPO/scripts/openbao/unseal-policies/$UNSEAL_KEY_NAME.hcl" >/dev/null
+  bao token create -orphan -no-default-policy -policy="$UNSEAL_KEY_NAME" \
+    -period=24h -display-name="$UNSEAL_KEY_NAME" -field=token
+}

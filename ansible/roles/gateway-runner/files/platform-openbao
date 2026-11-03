@@ -29,6 +29,14 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day", platform#219):
                 scripts/openbao/clear-handoff.sh: remove the hand-off copy
     gate        scripts/openbao/gate-audit.sh
     drill       scripts/openbao/restore-drill.sh
+    unseal-playbook
+                ansible-playbook playbooks/openbao-unseal.yml: the transit
+                unseal box prod-forge-openbao-unseal (platform#675)
+    unseal-init scripts/openbao/unseal-init.sh: init the unseal box once,
+                its transit key and the main OpenBao's transit token
+    unseal-open scripts/openbao/unseal-open.sh: unseal the unseal box after
+                a restart. Reads the one Shamir share on stdin, from
+                scripts/openbao/unseal-ceremony.sh on a YubiKey workstation
     publish     no script: makes the SOPS files that an earlier step left in
                 out/<commit>-*/ readable to the operator (folders 0755,
                 SOPS files 0644). Every step does this at its end too.
@@ -74,6 +82,9 @@ STEPS = {
     "handoff-clear": ("", ["scripts/openbao/clear-handoff.sh"]),
     "gate": ("", ["scripts/openbao/gate-audit.sh"]),
     "drill": ("", ["scripts/openbao/restore-drill.sh"]),
+    "unseal-playbook": ("ansible", ["ansible-playbook", "playbooks/openbao-unseal.yml"]),
+    "unseal-init": ("", ["scripts/openbao/unseal-init.sh"]),
+    "unseal-open": ("", ["scripts/openbao/unseal-open.sh"]),
 }
 
 TOFU = ["platform-tofu", "tofu", "tofu/prod-forge-openbao"]

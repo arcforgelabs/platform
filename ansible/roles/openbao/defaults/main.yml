@@ -5,6 +5,12 @@ openbao_version: "2.7.1"
 openbao_deb_url: "https://github.com/openbao/openbao/releases/download/v{{ openbao_version }}/openbao_{{ openbao_version }}_linux_amd64.deb"
 openbao_deb_sha256: "aa5dd78f590a89256dffae7c7f8664b11e4380478da86454d8030020f6af0add"
 
+# static: the main host, sealed by the 32-byte key in SOPS (platform#25).
+# shamir: the transit unseal box prod-forge-openbao-unseal (platform#675),
+# OpenBao's default seal; its one share is encrypted to the YubiKeys only, so
+# a restart waits for Samuel (scripts/openbao/unseal-unseal.sh).
+openbao_seal: static
+
 openbao_port: 8200
 openbao_cluster_port: 8201
 # Loopback, plain HTTP: the recovery-only generate-root API (templates/openbao.hcl.j2).

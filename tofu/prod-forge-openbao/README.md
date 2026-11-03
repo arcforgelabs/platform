@@ -9,6 +9,7 @@ US$12 a month.
 | `linode_instance.openbao` | Ubuntu 26.04, no swap (Linode adds a swap disk anyway; the openbao role turns it off, #543), no public SSH key, no Linode backups (Raft snapshots go to R2 every hour) |
 | `linode_firewall.openbao` | Inbound: drop everything. Outbound: open (apt, Tailscale, the OpenBao release, R2). Attached through the instance's `firewall_id`, so it is in place at first boot |
 | `tailscale_tailnet_key.join` | A single-use, pre-approved key tagged `tag:openbao` that expires after one hour. The host uses it at first boot |
+| `linode_instance.unseal`, `linode_firewall.unseal`, `tailscale_tailnet_key.unseal` | The transit unseal box `prod-forge-openbao-unseal` (#675): Nanode 1GB (`g6-nanode-1`), US$5 a month, the same shape as the main host, tag `tag:openbao-unseal`. Default workspace only (`unseal_box`, default `true`); the drill workspace never makes one |
 
 The stack builds the host and nothing inside it. At first boot, cloud-init
 installs Tailscale and joins the tailnet as `tag:openbao` without Tailscale SSH
@@ -184,7 +185,45 @@ YubiKey).
    drill passes when the drill host unseals with the shared seal key and
    the gateway signs in and reads the gate secret back.
 
+## Transit unseal box (#675, #193 point 3)
+
+The main OpenBao's static key sits in SOPS for the gateway, so anyone with
+the gateway's SOPS key and a Raft snapshot can open everything. The unseal
+box removes that: it holds one transit key, `openbao-autounseal`, and the
+main OpenBao (and later nodes 2 and 3) unseal by asking it to decrypt.
+The unseal box itself has a Shamir seal whose one share only a YubiKey opens.
+
+| # | Who | What |
+|---|---|---|
+| 1 | Agent | The tailnet grants: gateway to `tag:openbao-unseal` on 22 and 8200, `tag:openbao` to it on 8200 (`tofu/tailscale`, live on merge, Samuel's go) |
+| 2 | Agent | `sudo platform-tofu apply tofu/prod-forge-openbao` makes the box (Deploy record, Samuel's typed go) |
+| 3 | Agent | Mint `openbao-r2-writer` and `openbao-audit-writer` again with the box's public addresses added (`mint-token`, a staff-approve YubiKey approval), then the SOPS pull request and `sudo platform-openbao playbook <commit>` for the main host |
+| 4 | Agent | `sudo platform-openbao unseal-playbook <commit>` |
+| 5 | Agent | `sudo platform-openbao unseal-init <commit>`: init with one share, the kit file (YubiKeys only), unseal, snapshot role, the transit key, its policy, one orphan periodic token in `secrets/openbao/transit-token.sops.yaml`, checks, root token revoked. The agent opens a pull request with both files |
+| 6 | **Samuel** | One PIN and touch for `sops --decrypt secrets/recovery/openbao-unseal-init-<UTC>.sops.json >/dev/null` (proves the kit opens; prints nothing) |
+| 7 | Agent | Seal migration of the main host, then nodes 2 and 3 (a later pull request on #675) |
+
+After the unseal box restarts it stays sealed, and the main OpenBao does
+not start again until it is open (OpenBao 2.7.1 exits with `Error
+configuring seal "transit"`; systemd restarts it every 5 seconds). Samuel
+runs `scripts/openbao/unseal-ceremony.sh <commit>` on a YubiKey
+workstation: it pipes the share to `sudo platform-openbao unseal-open
+<commit>`. A running main OpenBao stays unsealed while the unseal box is
+down; only its restart waits.
+
+`scripts/openbao/test-unseal-local.sh` proves the flow on two throwaway
+loopback servers: the token can only encrypt and decrypt with the one key,
+the main server unseals through the box, does not start while the box is
+sealed, and unseals again once the share opens the box.
+
 ## Way back
 
 Nothing reads OpenBao yet. `platform-tofu tofu tofu/prod-forge-openbao destroy` in the default workspace removes the
 host, the firewall and the join key. The snapshots and audit logs stay in R2.
+
+The unseal box alone, before the seal migration (nothing depends on it yet):
+`sudo platform-tofu destroy-target tofu/prod-forge-openbao <address>` for
+`linode_instance.unseal["prod-forge-openbao-unseal"]`, then its firewall and
+join key, with a Deploy record and Samuel's go for each. After the migration, the way back is a migration to the static seal
+(`seal "transit"` marked `disabled = "true"` and `bao operator unseal
+-migrate`), never a delete.
