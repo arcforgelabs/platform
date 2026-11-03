@@ -171,6 +171,30 @@ check(not again and json.loads(got.stdout)["data"]["data"] == {"r2_access_key_id
       "mint-token: refuses to write over a key that is there (cas=0)")
 mt.bao = real_bao
 
+# linode-mint-token --parent openbao (platform#244): the Linode parent from
+# kv-admin/linode/parent, read through the Cloudflare mint's approved read.
+put = subprocess.run(["bao", "kv", "put", "-mount=kv-admin", "linode/parent", "token=-"], input=b"synthetic-linode",
+                     env={**os.environ, "BAO_TOKEN": staff}, capture_output=True)
+check(put.returncode == 0, "staff: put the Linode parent from stdin, as put-parent.sh does")
+lloader = importlib.machinery.SourceFileLoader("linode_mint", str(Path(__file__).parents[1] / "linode/mint-token"))
+lm = importlib.util.module_from_spec(importlib.util.spec_from_loader(lloader.name, lloader))
+lloader.exec_module(lm)
+
+
+def linode_read(approve_with, wait=30):
+    def show(accessor):
+        if approve_with:
+            threading.Timer(1, bao, (["write", "sys/control-group/authorize", f"accessor={accessor}"],
+                                     approve_with)).start()
+    try:
+        return lm.parent_from_openbao(show=show, wait=wait, poll=0.5)
+    except SystemExit:
+        return None
+
+
+check(linode_read(None, wait=2) is None, "linode-mint-token: no approval, no parent")
+check(linode_read(approver) == "synthetic-linode", "linode-mint-token: reads the Linode parent once after a staff-approve approval")
+
 # The Claude link hand-off (platform#221): the gateway writes it, staff-approve
 # reads it once, nobody else reads it, and staff-approve reads no other key.
 check(bao(["kv", "put", "-mount=secret", "handoff/claude-link", "authorization=synthetic"], GATEWAY).returncode == 0,

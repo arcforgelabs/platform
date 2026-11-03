@@ -213,13 +213,15 @@ def put_openbao(path: str, data: dict) -> None:
         bao(["token", "revoke", "-self"], gateway)
 
 
-def master_from_openbao(show=None, wait: int = APPROVAL_WAIT, poll: float = 3) -> str:
-    """The master token from OpenBao, after one staff-approve approval. Never printed."""
+def master_from_openbao(show=None, wait: int = APPROVAL_WAIT, poll: float = 3, path: str = MASTER_PATH) -> str:
+    """A parent key's field token from kv-admin, after one staff-approve approval. Never printed.
+
+    The Cloudflare master by default; scripts/linode/mint-token reads the Linode parent with it."""
     gateway = gateway_login()
     try:
-        wrap = bao_json(["read", MASTER_PATH], gateway, f"read {MASTER_PATH}").get("wrap_info") or {}
+        wrap = bao_json(["read", path], gateway, f"read {path}").get("wrap_info") or {}
         if not wrap.get("token") or not wrap.get("accessor"):
-            die(f"{MASTER_PATH} did not ask for approval; check policies/platform-gateway.hcl")
+            die(f"{path} did not ask for approval; check policies/platform-gateway.hcl")
         (show or (lambda a: print(f"mint-token: waiting up to {wait // 60} minutes for approval. On a "
                                   f"workstation: scripts/openbao/staff-approve.sh {a}", file=sys.stderr)))(wrap["accessor"])
         # Until the approval, unwrap fails and leaves the token as it was.
@@ -238,7 +240,7 @@ def master_from_openbao(show=None, wait: int = APPROVAL_WAIT, poll: float = 3) -
         got = json.loads(got.stdout)
         value = ((got.get("data") or {}).get("data") or {}).get("token")
         if not value:
-            die(f"{MASTER_PATH} has no field token")
+            die(f"{path} has no field token")
         return value
     finally:
         bao(["token", "revoke", "-self"], gateway)
