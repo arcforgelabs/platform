@@ -162,6 +162,12 @@ class BoxGate(unittest.TestCase):
     def test_linode_box_on_a_firewall_from_elsewhere(self):
         self.assertStops("BOX-FW-1", linode=LINODE.replace("linode_firewall.box.id", "var.shared_firewall_id"))
 
+    def test_linode_for_each_box_on_its_own_firewall_passes(self):
+        self.assertEqual(self.rules(self.repo(linode=LINODE.replace("linode_firewall.box.id", "linode_firewall.box[each.key].id"))), (set(), []))
+
+    def test_linode_for_each_box_on_another_key_firewall(self):
+        self.assertStops("BOX-FW-1", linode=LINODE.replace("linode_firewall.box.id", 'linode_firewall.box["other"].id'))
+
     def test_linode_inbound_rule(self):
         rule = """
   inbound {

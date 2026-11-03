@@ -211,7 +211,8 @@ def check_stack(root: Path, stack: Stack, problems: list) -> None:
     firewalls = stack.of_type("linode_firewall")
     for name, body in stack.of_type("linode_instance").items():
         ref = attr(body, "firewall_id") or ""
-        m = re.fullmatch(r"linode_firewall\.([A-Za-z0-9_-]+)\.id", ref)
+        # One box, or one per for_each key with its own firewall (#675).
+        m = re.fullmatch(r"linode_firewall\.([A-Za-z0-9_-]+)(?:\[each\.key\])?\.id", ref)
         if not m or m.group(1) not in firewalls:
             problems.append(("BOX-FW-1", where, f"linode_instance.{name} has no firewall_id from a linode_firewall in this stack"))
         image = stack.value(attr(body, "image"))
