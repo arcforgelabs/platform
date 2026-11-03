@@ -8,11 +8,13 @@
 #               GRAFANA_AUTH, GRAFANA_CLOUD_ACCESS_POLICY_TOKEN,
 #               TAILSCALE_OAUTH_CLIENT_SECRET (also places
 #               TAILSCALE_OAUTH_CLIENT_ID, read from the secret),
-#               TF_VAR_samuel_email (an address, not secret), and others
+#               TF_VAR_samuel_email (an address, not secret),
+#               TF_VAR_tailscale_oauth_client (the secret only),
+#               TF_VAR_operator_ssh_public_key (not secret), and others
 #   --copied    the key is on the clipboard already: do not wait for Enter
 #               (for a run with no terminal)
 #   --replace   replace a line that is there already
-#   --scopes    Tailscale only: the exact scopes the client must hold, for
+#   --scopes    Tailscale clients only: the exact scopes the client must hold, for
 #               example 'auth_keys'. Checked before anything is sent
 #
 # Before it sends the key, the script proves it with one read call:
@@ -51,7 +53,8 @@ target="$1"
 name="$2"
 [[ "$target" =~ ^(plan|apply)/[a-z0-9][a-z0-9-]*\.env$ ]] || die "the target must be plan/<stack>.env or apply/<stack>.env"
 [[ "$name" =~ ^[A-Z][A-Za-z0-9_]*$ ]] || usage
-[ -z "$scopes" ] || [ "$name" = TAILSCALE_OAUTH_CLIENT_SECRET ] || die "--scopes is for TAILSCALE_OAUTH_CLIENT_SECRET only"
+[ -z "$scopes" ] || [ "$name" = TAILSCALE_OAUTH_CLIENT_SECRET ] || [ "$name" = TF_VAR_tailscale_oauth_client ] ||
+  die "--scopes is for TAILSCALE_OAUTH_CLIENT_SECRET or TF_VAR_tailscale_oauth_client only"
 
 clip_read() {
   if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wl-paste >/dev/null; then wl-paste --no-newline
@@ -89,16 +92,21 @@ case "$name" in
   GRAFANA_CLOUD_ACCESS_POLICY_TOKEN)
     [[ "$key" =~ ^glc_[A-Za-z0-9+/=_-]{20,600}$ ]] || { key=""; die "the clipboard does not hold a Grafana Cloud access policy token"; }
     bearer_get "$GRAFANA_COM_URL/api/instances" || { key=""; die "Grafana Cloud refused the token"; } ;;
-  TAILSCALE_OAUTH_CLIENT_SECRET)
-    # A client secret is tskey-client-<client id>-<secret part>.
+  TAILSCALE_OAUTH_CLIENT_SECRET | TF_VAR_tailscale_oauth_client)
+    # A client secret is tskey-client-<client id>-<secret part>. A stack that
+    # takes TF_VAR_tailscale_oauth_client reads the id from the secret, so
+    # only the secret line is placed for it.
     [[ "$key" =~ ^tskey-client-([A-Za-z0-9]+)-[A-Za-z0-9-]+$ ]] || { key=""; die "the clipboard does not hold a Tailscale OAuth client secret"; }
-    client_id="${BASH_REMATCH[1]}"
-    granted="$(tailscale_scopes "$client_id")" || { key=""; die "Tailscale refused the client"; }
-    echo "client $client_id has scopes: $granted" >&2
+    secret_client_id="${BASH_REMATCH[1]}"
+    [ "$name" = TF_VAR_tailscale_oauth_client ] || client_id="$secret_client_id"
+    granted="$(tailscale_scopes "$secret_client_id")" || { key=""; die "Tailscale refused the client"; }
+    echo "client $secret_client_id has scopes: $granted" >&2
     if [ -n "$scopes" ]; then
       want="$(tr ' ' '\n' <<<"$scopes" | grep . | sort | tr '\n' ' ' | sed 's/ $//')"
       [ "$granted" = "$want" ] || { key=""; die "the client must hold exactly: $want"; }
     fi ;;
+  TF_VAR_operator_ssh_public_key)
+    [[ "$key" =~ ^ssh-ed25519\ AAAAC3NzaC1lZDI1NTE5[A-Za-z0-9+/]{48,52}={0,2}(\ [A-Za-z0-9@._-]{1,64})?$ ]] || { key=""; die "the clipboard does not hold one ssh-ed25519 public key line"; } ;;
   TF_VAR_samuel_email)
     [[ "$key" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}$ ]] || { key=""; die "the clipboard does not hold an email address"; } ;;
   *) [[ "$key" =~ ^[A-Za-z0-9._-]{8,200}$ ]] || { key=""; die "the clipboard does not hold one key"; } ;;

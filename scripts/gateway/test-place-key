@@ -143,6 +143,15 @@ class PlaceKeyTests(unittest.TestCase):
             code, _, _ = self.run_main(["apply/tailscale.env", "TF_VAR_samuel_email", "--replace"], value)
             self.assertEqual(code, 1, value)
 
+    def test_operator_ssh_public_key(self):
+        key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKAmqotUI93x9SXSqUWALNpOV8RbhY0ldbXo/m9to8zq ops@example"
+        code, _, _ = self.run_main(["apply/tailscale.env", "TF_VAR_operator_ssh_public_key"], key + "\n")
+        self.assertEqual(code, 0)
+        self.assertIn(f"TF_VAR_operator_ssh_public_key={key}\n", self.read(self.env))
+        for value in ["ssh-rsa AAAAB3NzaC1yc2E", key.replace("ops@example", "a b"), key + "\nX=1", "-----BEGIN OPENSSH PRIVATE KEY-----"]:
+            code, _, _ = self.run_main(["apply/tailscale.env", "TF_VAR_operator_ssh_public_key", "--replace"], value)
+            self.assertEqual(code, 1, value)
+
     def test_github_app_permissions(self):
         code, _, _ = self.run_main(["apply/tailscale.env", "GITHUB_APP_PERMISSIONS"], "administration=write,issues=write\n")
         self.assertEqual(code, 0)
