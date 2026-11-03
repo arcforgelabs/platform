@@ -36,11 +36,12 @@ resource "linode_instance" "gateway" {
   image  = var.image
   tags   = local.tags
 
-  # The operator key only. Root login is off (cloud-init), so the key is for
-  # the arcforge user. root_pass is not set: Linode makes a random one that
-  # is never stored. The break-glass path is the Linode console (Lish) with a
+  # The gateway's customers-deploy key only (gateway-runner role, deploy
+  # keys), so only the gateway's root runs Ansible here. Root login is off
+  # (cloud-init), so the key is for the arcforge user. root_pass is not set:
+  # Linode makes a random one that is never stored. The break-glass path is the Linode console (Lish) with a
   # password reset.
-  authorized_keys = [trimspace(var.operator_ssh_public_key)]
+  authorized_keys = [trimspace(var.gateway_ssh_public_key)]
 
   backups_enabled = true
 
@@ -49,9 +50,9 @@ resource "linode_instance" "gateway" {
 
   metadata {
     user_data = base64encode(templatefile("${path.module}/cloud-init.yaml.tftpl", {
-      hostname                = local.host
-      operator_ssh_public_key = trimspace(var.operator_ssh_public_key)
-      tailscale_version       = var.tailscale_version
+      hostname               = local.host
+      gateway_ssh_public_key = trimspace(var.gateway_ssh_public_key)
+      tailscale_version      = var.tailscale_version
       # Package signing keys, checked with gpg --show-keys before each repo
       # is trusted. Re-read on 2026-10-26 from pkgs.tailscale.com (ubuntu/resolute)
       # and pkg.cloudflare.com (cloudflare-public-v2.gpg).

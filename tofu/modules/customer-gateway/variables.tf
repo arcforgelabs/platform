@@ -76,14 +76,9 @@ variable "identity_provider_id" {
   description = "The Access login method for this customer. The only one on the app, so Access skips the chooser."
 }
 
-variable "r2_write_permission_group_id" {
+variable "gateway_ssh_public_key" {
   type        = string
-  description = "Id of the 'Workers R2 Storage Bucket Item Write' permission group."
-}
-
-variable "operator_ssh_public_key" {
-  type        = string
-  description = "The operator public key, the only SSH key on the host. Not secret."
+  description = "The public half of the gateway's customers-deploy key, the only SSH key on the host. Not secret."
 }
 
 variable "region" {

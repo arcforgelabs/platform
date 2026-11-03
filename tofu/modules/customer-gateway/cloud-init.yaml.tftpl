@@ -13,7 +13,7 @@ users:
     sudo: "ALL=(ALL) NOPASSWD:ALL"
     lock_passwd: true
     ssh_authorized_keys:
-      - ${operator_ssh_public_key}
+      - ${gateway_ssh_public_key}
 disable_root: true
 ssh_pwauth: false
 write_files:

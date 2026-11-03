@@ -158,6 +158,11 @@ platform_deploy_keys:
     host: prod-forge-openbao
     hostname: prod-forge-openbao.tail652898.ts.net
     stack: prod-forge-openbao
+  # Customer Gateways (platform#117): tofu/customers puts this key on every
+  # prod-gw-<client id>-<instance> host, and playbooks/openclaw-gateway.yml
+  # signs in with it. Many hosts, so no SSH config block.
+  - name: customers-deploy
+    stack: customers
   # Arc's hand-built Gateway (platform#127, #220): no stack puts the key on
   # the host, so its public half is added to deploy's authorized_keys by hand
   # with a Deploy record.

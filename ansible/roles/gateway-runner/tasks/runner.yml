@@ -75,6 +75,9 @@
     - "{{ platform_secrets_dir }}"
     - "{{ platform_secrets_dir }}/plan"
     - "{{ platform_secrets_dir }}/apply"
+    # Each customer Gateway's backup key (tofu/customers README, Backup key)
+    # and secrets file (openclaw-gateway role README, Inputs).
+    - "{{ platform_secrets_dir | dirname }}/customers"
 
 - name: Install the root scripts
   ansible.builtin.copy:
