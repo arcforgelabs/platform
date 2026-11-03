@@ -2,6 +2,7 @@
 """Run one wazuh-1 step from this host. Root only.
 
     sudo platform-wazuh status
+    sudo platform-wazuh report
     sudo platform-wazuh seal <40-character commit on main>
     sudo platform-wazuh shred
     sudo platform-wazuh manager <40-character commit on main> [--no-alloy-token]
@@ -13,6 +14,9 @@ Steps (ansible/roles/wazuh-manager/README.md, rows 7 and 9, platform#185):
                 services, the install folder's file names, the end of the
                 cloud-init, install, indexer and manager logs (no line that
                 names a password), memory and disk
+    report      the first-boot password tool's output with every password
+                hidden: which users got a new password, and the tool's
+                errors (first boot stops when the tool fails, Deploy #399)
     seal        SOPS-encrypt the admin and wazuh-wui passwords from wazuh-1's
                 first-boot file to the three YubiKeys (the commit's
                 .sops.yaml), into /var/lib/platform-wazuh/out/<commit>-seal/
@@ -105,7 +109,7 @@ def load_role_self(path: str = ROLE_SELF):
 
 
 def parse(argv: list[str]) -> tuple[str, str | None]:
-    if argv in (["status"], ["shred"]):
+    if argv in (["status"], ["report"], ["shred"]):
         return argv[0], None
     if len(argv) == 2 and argv[0] == "seal" and SHA.fullmatch(argv[1]):
         return argv[0], argv[1]
@@ -188,6 +192,27 @@ def pick(text: str) -> dict[str, str]:
     return {name: values[0] for name, values in found.items()}
 
 
+def hide(text: str) -> str:
+    """The tool's output with each password replaced; a line that still holds one is dropped."""
+    shown, values = [], set()
+    for line in text.splitlines():
+        m = re.search(r"(The password for (?:Wazuh API )?user \S+ is )(\S+)", line)
+        if m:
+            values.add(m.group(2))
+            line = line[:m.start(2)] + "<hidden>" + line[m.end(2):]
+        shown.append(line)
+    return "".join(l + "\n" for l in shown if not any(v in l for v in values))
+
+
+def report() -> int:
+    got = subprocess.run(SSH + [REMOTE["read"]], capture_output=True, text=True)
+    if got.returncode != 0:
+        print("platform-wazuh: no first-boot password file on wazuh-1", file=sys.stderr)
+        return 1
+    print(hide(got.stdout), end="")
+    return 0
+
+
 def seal(rs, sha: str) -> int:
     dest = fetch(rs, sha)
     got = subprocess.run(SSH + [REMOTE["read"]], capture_output=True, text=True)
@@ -230,7 +255,7 @@ def main(argv: list[str]) -> int:
     step, sha = parse(argv)
     if os.geteuid() != 0:
         raise SystemExit("run as root")
-    if step != "status":
+    if step not in ("status", "report"):
         # A role run alone; one wazuh step at a time (platform#527).
         rs = load_role_self()
         try:
@@ -247,6 +272,8 @@ def main(argv: list[str]) -> int:
             return 1
     if step == "status":
         return subprocess.run(SSH + [REMOTE["status"]]).returncode
+    if step == "report":
+        return report()
     if step == "shred":
         return shred()
     rs = load_role_self()

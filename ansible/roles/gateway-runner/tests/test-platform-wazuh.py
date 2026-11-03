@@ -70,7 +70,17 @@ class PlatformWazuhTests(unittest.TestCase):
         self.assertNotIn("wazuh-passwords.txt", cmd)
         self.assertIn("grep -vi pass", cmd)
 
-    def test_seal_writes_only_ciphertext(self):
+    def test_report_hides_every_password(self):
+        failed = TOOL_OUTPUT + "27/10/2026 10:52:10 ERROR: Invalid admin user credentials\n"
+        shown = pw.hide(failed)
+        for value in ("Ab1.made-up", "Cd2.made-up", "Ef3.made-up", "Gh4.made-up", "Ij5.made-up"):
+            self.assertNotIn(value, shown)
+        self.assertIn("user kibanaserver is <hidden>", shown)
+        self.assertIn("ERROR: Invalid admin user credentials", shown)
+        # A line that repeats a value elsewhere is dropped whole.
+        self.assertNotIn("echo", pw.hide(TOOL_OUTPUT + "echo Ab1.made-up\n"))
+
+
         rs, work = self.fake_role_self()
         with self.patched(rs, work), self.fake_ssh_and_sops(work, FAKE_SOPS) as calls:
             self.assertEqual(pw.main(["seal", SHA]), 0)
