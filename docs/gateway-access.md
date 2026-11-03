@@ -84,8 +84,9 @@ Plan every mint of a step together, so that Samuel signs in once (platform#690):
    that needs no API call and reads no key. Fix every failure before step 3.
 3. On workstation-01, start `scripts/openbao/staff-approve.sh --count <N>`.
    Samuel signs in with his YubiKey.
-4. Start the N mint commands on the gateway together. Paste each accessor
-   they print into the waiting script.
+4. Start the N mint commands on the gateway together. Paste each waiting
+   accessor into the waiting script: `cat /run/arcforge-mint/*.accessor` on
+   the gateway lists them (one file per job, #694).
 5. The script shows each path. Samuel types `yes` once. Each job reads its key
    once; the staff token is revoked.
 
