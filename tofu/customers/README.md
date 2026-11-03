@@ -30,7 +30,11 @@ Before the runner can plan it:
    `CLOUDFLARE_API_TOKEN` (Access, Tunnel, DNS for arcforge.space, R2, and
    account token write for apply), `TF_VAR_linode_token`,
    `TF_VAR_tailscale_oauth_client` (auth_keys with `tag:customer`), and
-   `TF_VAR_operator_ssh_public_key`.
+   `TF_VAR_operator_ssh_public_key`. The gateway has no root shell: mint the
+   Cloudflare keys with `mint-token` and the Linode child with
+   `scripts/linode/with-parent run`, then place the Tailscale client
+   (`--scopes auth_keys:read` for plan, `auth_keys` for apply) and the public
+   key with `scripts/gateway/place-copied`.
 4. Run the gateway-runner role on the gateway, so it has #119's code and
    policy entry.
 5. `tofu/customers` is in `PLAN_STACKS`. Add it to `PLAN_STACKS_MAIN` in
