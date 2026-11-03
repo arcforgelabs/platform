@@ -124,9 +124,8 @@ unseal_ssh systemctl start openbao-snapshot.service ||
   say "warning: first snapshot failed; see journalctl -u openbao-snapshot on $UNSEAL_HOST"
 journal="$(unseal_ssh journalctl -u openbao-snapshot.service -n 20 --no-pager)"
 grep -q 'login ok' <<<"$journal" || die "snapshot job could not sign in"
-# The R2 writer keys accept only the addresses they were minted for: re-mint
-# them with this box's addresses first (tofu/prod-forge-openbao README).
-grep -q '^uploaded ' <<<"$journal" || die "snapshot job signed in but did not upload; are the R2 writer keys minted for $UNSEAL_HOST's addresses?"
+# The box's own R2 key accepts only its addresses (openbao-unseal-r2-writer).
+grep -q '^uploaded ' <<<"$journal" || die "snapshot job signed in but did not upload; is openbao-unseal-r2-writer minted for $UNSEAL_HOST's addresses?"
 unset journal
 say "snapshot sign-in and upload: ok"
 
