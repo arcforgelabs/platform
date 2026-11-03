@@ -29,7 +29,7 @@ OUTPUTS = {"host_secrets": {"value": {"c0test": {"tunnel_token": "tun-1"}}}}
 class PlatformCustomerGatewayTests(unittest.TestCase):
     def test_argv_takes_only_a_mode_a_client_id_and_a_commit(self):
         with mock.patch.object(pcg.os, "geteuid", return_value=0):
-            for argv in ([], ["check", "c0test"], ["run", "c0test", SHA], ["apply", "acme", SHA],
+            for argv in ([], ["check", "c0test"], ["run", "c0test", SHA], ["model-login", "c0test"], ["apply", "acme", SHA],
                          ["apply", "c0test", "main"], ["apply", "c0test", SHA, "--tags=x"],
                          ["check", "-e", SHA], ["apply", "../c0te", SHA]):
                 with self.assertRaises(SystemExit, msg=argv):
@@ -92,6 +92,38 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         self.assertFalse(os.path.exists(seen["path"]), "the secrets file outlived the run")
         self.assertIn(("customer-c0test", False), rs.locks)
         self.assertIn(("gateway-role", True), rs.locks)
+
+    def test_sandbox_test_is_an_apply_with_the_chat_turns_on(self):
+        rs, work, secrets = self.fake()
+        seen = {}
+
+        def run(cmd, **kw):
+            if cmd[0] == pcg.PLATFORM_TOFU:
+                return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS).encode())
+            seen["cmd"] = cmd
+            return types.SimpleNamespace(returncode=0)
+
+        with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
+            self.assertEqual(pcg.main(["sandbox-test", "c0test", SHA]), 0)
+        self.assertEqual(len(seen["cmd"]), 4, "sandbox-test must not be a --check run")
+        self.assertIs(json.loads(seen["cmd"][3])["openclaw_gateway_sandbox_test"], True)
+
+    def test_model_login_runs_one_fixed_command_on_the_host_with_no_secrets(self):
+        rs, work, secrets = self.fake(backup=None)
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            return types.SimpleNamespace(returncode=0)
+
+        with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
+            self.assertEqual(pcg.main(["model-login", "c0test", SHA]), 0)
+        self.assertEqual(len(calls), 1, "model-login read secrets or ran Ansible")
+        cmd = calls[0]
+        self.assertEqual(cmd[0], "ssh")
+        self.assertIn("arcforge@prod-gw-c0test-01", cmd)
+        self.assertEqual(cmd[-1], pcg.MODEL_LOGIN)
+        self.assertIn(("customer-c0test", False), rs.locks)
 
     # Helpers
 

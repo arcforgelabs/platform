@@ -25,7 +25,7 @@ ansible-playbook playbooks/openclaw-gateway.yml -e customer=acme --tags restore-
 | `golden.yml` | The golden settings (`templates/golden.json.j2`) merged into the config in one write with the Gateway stopped, then `config validate` and mode 600. Every chat runs its shell in its own Docker sandbox with the agent folder writable and no network; the Gateway-side tools that sandboxed chats may call are in `tools.sandbox.tools.alsoAllow` (platform#569). Memory search is added once a person has put the OpenAI key in the secrets file |
 | `backups.yml` | `storage init offsite`, `storage test offsite`, then once `backup enable --to offsite --every 6h --keep-daily 7 --keep-weekly 4 --keep-monthly 12` |
 | `cloudflared.yml` | `/etc/cloudflared/token` (root only), `cloudflared.service` with `tunnel run --token-file` |
-| `checks.yml` | `gateway status --deep`; `security audit --json` with no critical finding and at most three warnings; no listener outside loopback except sshd and tailscaled. With `--tags restore-check`: `backup create --verify`, then `backup restore --from offsite --namespace <host> latest --target <spare folder>` |
+| `checks.yml` | `gateway status --deep`; `security audit --json` with no critical finding and at most three warnings; `sandbox explain` for the main chat, a new chat and a scheduled job's run (platform#569); no listener outside loopback except sshd and tailscaled. With `openclaw_gateway_sandbox_test` (`platform-customer-gateway sandbox-test`): two real chat turns through the signed-in model, a shell probe that must see no secrets file and no network, and a Skill Workshop call. With `--tags restore-check`: `backup create --verify`, then `backup restore --from offsite --namespace <host> latest --target <spare folder>` |
 
 The playbook also checks from the gateway that the address answers 302 to
 the Access login.
@@ -36,7 +36,7 @@ the Access login.
   `-e customer=<client id>`).
 - `openclaw_gateway_controller_secrets`: a JSON file on the gateway, root
   only, with `tunnel_token`, `r2_access_key_id`, `r2_secret_access_key`.
-  `sudo -n platform-customer-gateway check|apply <client id> <commit>`
+  `sudo -n platform-customer-gateway check|apply|sandbox-test|model-login <client id> <commit>`
   (gateway-runner role) writes it for one run and deletes it after: the
   tunnel token from the customers stack's sensitive `host_secrets` output,
   the R2 key pair from `/etc/arcforge/secrets/customers/<client id>-backup.env`
@@ -60,7 +60,9 @@ shape.
 
 ## Stays manual
 
-The model OAuth sign-in (`openclaw models auth login --provider openai
---method device-code`), the customer's OpenAI embeddings key, copying the
+The model OAuth sign-in: a person approves OpenAI's one-time code that
+`sudo -n platform-customer-gateway model-login <client id> <commit>` shows
+(stock `openclaw models auth login --provider openai --method device-code`).
+The customer's OpenAI embeddings key, copying the
 backup passphrase to Bitwarden, and each person's first sign-in and role
 (`users.setRole`).
