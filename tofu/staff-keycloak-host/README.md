@@ -179,10 +179,12 @@ after `scripts/gcp/place-token apply` (identity@, YubiKey):
 2. About five minutes later, `platform-tofu apply tofu/staff-keycloak-host`
    again (no changes). Its Outputs show `restore_drill_report`. Pass:
    `result PASS: <n> staff passkeys restored`.
-3. The same hour, `platform-tofu destroy-target tofu/staff-keycloak-host` for
-   `google_compute_instance.drill[0]`, `google_compute_disk.drill[0]` and
-   `google_compute_snapshot.drill[0]`. The copy holds the realm's private
-   signing keys. Then a pull request sets `restore_drill` back to `false`.
+3. The same hour, a pull request sets `restore_drill` back to `false`. After
+   the merge, one plain `platform-tofu apply tofu/staff-keycloak-host` whose
+   plan destroys only `google_compute_instance.drill[0]`,
+   `google_compute_disk.drill[0]` and `google_compute_snapshot.drill[0]`. The
+   copy holds the realm's private signing keys; with the default back at
+   `false`, no later apply makes a new copy.
 
 ## Way back
 
