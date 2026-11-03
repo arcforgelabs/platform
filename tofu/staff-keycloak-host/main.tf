@@ -99,12 +99,15 @@ resource "google_compute_instance" "keycloak" {
 
   # No service account: nothing on the host can call Google APIs.
 
-  metadata = {
+  metadata = merge({
     # Only the gateway's key, for the build window, in user-data below.
     # Project-wide SSH keys and OS Login stay off; sshd allows root only.
     block-project-ssh-keys = "TRUE"
     enable-oslogin         = "FALSE"
     serial-port-enable     = "FALSE"
+
+    # The door (door.tf): installed at every boot by Google's guest agent.
+    startup-script = file("${path.module}/door-startup.sh")
 
     # First boot (cloud-init reads user-data from the metadata server).
     user-data = templatefile("${path.module}/cloud-init.yaml.tftpl", {
@@ -121,7 +124,7 @@ resource "google_compute_instance" "keycloak" {
       gateway_ssh_expiry = formatdate("YYYYMMDDhhmm", timeadd(plantimestamp(), "${var.gateway_ssh_window_hours}h"))
       yubico_roots       = trimspace(file("${path.module}/yubico-fido-roots.pem"))
     })
-  }
+  }, local.door_key == "" ? {} : { door-key = local.door_key })
 
   lifecycle {
     # The join key is spent after first boot. Changed user data alone never
@@ -131,6 +134,12 @@ resource "google_compute_instance" "keycloak" {
     # The host holds the staff realm and its passkeys (rebuilt 2 Nov 2026,
     # platform#385). To rebuild again, set this to false in a pull request.
     prevent_destroy = true
+
+    # The door stays open at most 6 hours (door.tf).
+    precondition {
+      condition     = var.door_until == "" || timecmp(var.door_until, timeadd(plantimestamp(), "6h")) <= 0
+      error_message = "door_until is more than 6 hours after this plan. Pick a closer time."
+    }
   }
 }
 
