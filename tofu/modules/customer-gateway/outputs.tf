@@ -15,6 +15,11 @@ output "linode_id" {
   value = linode_instance.gateway.id
 }
 
+output "public_ips" {
+  description = "The host's public IPv4 and SLAAC IPv6 (no prefix). Its backup key works only from these (tofu/customers README, Backup key)."
+  value       = [one(linode_instance.gateway.ipv4), split("/", linode_instance.gateway.ipv6)[0]]
+}
+
 output "tunnel_id" {
   value = cloudflare_zero_trust_tunnel_cloudflared.gateway.id
 }
