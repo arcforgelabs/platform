@@ -46,6 +46,7 @@ The gateway has no operator root shell or sudo password.
   and `Workers R2 Storage Write` for bucket administration. Limit it to the
   verified gateway egress addresses and a maximum lifetime of one day.
   Revoke it immediately after the apply, including after failure.
+  The shipped rotation plan excludes this token so rotation cannot renew it.
   It must not contain `Account API Tokens Write`.
 - Backup: `xforge-p4-backup-restic`, object read and write on
   `xforge-p4-backup` only. It has no bucket administration or token-management
@@ -77,12 +78,17 @@ Account-wide setup access can remove that lock, so it must remain temporary.
    Apply a copy of merged main with
    `sudo -n platform-tofu apply tofu/xforge-p4-backup`.
    Expect one bucket create, no account token, and no delete.
-   Stop if the plan differs. Revoke the named setup token after the attempt.
-6. Mint the bucket-only backup key separately. Write its S3 fields directly
-   to a protected handoff file. Do not print them or send them through chat.
-   Complete the approved delivery into Bitwarden
-   `Cloudflare | R2 xforge-p4-backup-restic` before the workstation switch.
-   If the delivery path is unavailable, stop before the switch.
+   Stop if the plan differs. Revoke the named setup token after the attempt:
+   `sudo -n mint-token revoke platform-xforge-p4-backup-apply --env-file /etc/arcforge/secrets/platform/apply/xforge-p4-backup.env`.
+   Verify both token removal and credential-file removal.
+6. Verify the protected delivery route before minting the backup key.
+   The installed operator commands cannot export a root-only handoff file
+   to Bitwarden. Do not assume that `--env-file` completes delivery.
+   A reviewed delivery job or another approved protected route is required.
+   Then mint the bucket-only backup key separately and deliver its S3 fields
+   into Bitwarden `Cloudflare | R2 xforge-p4-backup-restic`.
+   Do not print the fields or send them through chat.
+   Prove key renewal and workstation vault access before the switch.
 7. Record the apply, key scope, expiry, revocation and delivery results.
    A passing source check does not complete these live steps.
 
