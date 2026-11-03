@@ -36,3 +36,13 @@
     regexp: ^KC_BOOTSTRAP_ADMIN_CLIENT_
     state: absent
   notify: Restart keycloak
+
+# A run that failed after these changes, before its handler, leaves Keycloak
+# on the old mounts. Restart while the running container lacks the theme.
+- name: Check the running Keycloak has the providers mount
+  ansible.builtin.command: podman inspect keycloak --format '{{ "{{" }}range .Mounts{{ "}}" }}{{ "{{" }}.Destination{{ "}}" }} {{ "{{" }}end{{ "}}" }}'
+  register: staff_keycloak_mounts
+  changed_when: "'/opt/keycloak/providers' not in staff_keycloak_mounts.stdout"
+  failed_when: false
+  check_mode: false
+  notify: Restart keycloak
