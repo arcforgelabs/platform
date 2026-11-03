@@ -108,3 +108,11 @@
     enabled: true
     state: started
     daemon_reload: true
+
+# One upload now, so each apply proves the path end to end (the run fails if
+# the upload fails). Not in check mode.
+- name: Upload the newest dump now
+  ansible.builtin.systemd_service:
+    name: staff-keycloak-upload.service
+    state: started
+  when: not ansible_check_mode
