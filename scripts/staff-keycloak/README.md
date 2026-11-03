@@ -34,7 +34,11 @@ platform-linode-sso-<date> --account-write --expiry 12h --token-file
 | 4 | SSO exceptions: the emergency user. Samuel proves it signs in with identity@ Google | `linode_sso.py exclude breakglass-1 --go <card>` | `exclude` again with the old list |
 | 5 | `enforce` true | `linode_sso.py enforce --emergency-proven breakglass-1 --go <card>` | `linode_sso.py rollback --go <card>` |
 
-`certs.json`: `tofu -chdir=tofu/staff-keycloak output -json saml_signing_certificates`.
+`certs.json`: the public `saml_signing_certificates` output, which an operator reads with
+`sudo -n platform-tofu list-outputs tofu/staff-keycloak` (plain `tofu output -json` is
+root only, `docs/gateway-access.md`). Write it as JSON, by key id:
+`{"<kid>": {"status": "ACTIVE", "priority": 100, "certificate": "MII…"}}`, and check the
+certificate against the realm's public SAML descriptor (`saml_metadata_url`).
 
 After step 5, prove twice more: `breakglass-1` still signs in with identity@
 Google (Linode documents that excluded users keep their own login method; this

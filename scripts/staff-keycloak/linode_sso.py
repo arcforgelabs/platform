@@ -150,7 +150,7 @@ def main() -> None:
             "saml": {
                 "entity_id": KC,
                 "idp_url": KC + "/protocol/saml",
-                "identity_element": "NAME_ID",
+                "identity_element": "name_id",
                 "public_certificates": [{"certificate": top_cert(a.certs)}],
             },
         }
