@@ -228,11 +228,14 @@ def master_from_openbao(show=None, wait: int = APPROVAL_WAIT, poll: float = 3, p
         wrap = bao_json(["read", path], gateway, f"read {path}").get("wrap_info") or {}
         if not wrap.get("token") or not wrap.get("accessor"):
             die(f"{path} did not ask for approval; check policies/platform-gateway.hcl")
-        os.makedirs(ACCESSOR_DIR, mode=0o755, exist_ok=True)
         accessor_file = os.path.join(ACCESSOR_DIR, f"{os.getpid()}.accessor")
-        with open(accessor_file, "w") as f:
-            f.write(wrap["accessor"] + "\n")
-        os.chmod(accessor_file, 0o644)
+        try:  # root on the gateway; a non-root test run has only the stderr line
+            os.makedirs(ACCESSOR_DIR, mode=0o755, exist_ok=True)
+            with open(accessor_file, "w") as f:
+                f.write(wrap["accessor"] + "\n")
+            os.chmod(accessor_file, 0o644)
+        except OSError as e:
+            print(f"mint-token: could not write {accessor_file}: {e.strerror}", file=sys.stderr, flush=True)
         (show or (lambda a: print(f"mint-token: waiting up to {wait // 60} minutes for approval (accessor also in "
                                   f"{accessor_file}). On a workstation: scripts/openbao/staff-approve.sh {a}",
                                   file=sys.stderr, flush=True)))(wrap["accessor"])
