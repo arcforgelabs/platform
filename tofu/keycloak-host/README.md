@@ -1,0 +1,83 @@
+# Keycloak host stack
+
+The box that runs the Arc Forge sign-in (platform#170). Samuel chose
+Keycloak, self-hosted, on 26 October 2026 (platform#175). One job on one
+Linode: Keycloak and its own PostgreSQL. The realm itself is
+[`tofu/keycloak`](../keycloak/README.md); the inside of the box is
+[`ansible/roles/keycloak`](../../ansible/roles/keycloak/README.md).
+
+```text
+person   -> accounts.arcforge.au (Cloudflare, proxied)
+         -> Cloudflare Tunnel: only ^/realms/arcforge/ and ^/resources/, else 404
+         -> Keycloak 127.0.0.1:8080 -> PostgreSQL (docker network, no route out)
+operator, gateway -> tailnet (tag:keycloak, 443 and 2222 only)
+         -> tailscale serve https://prod-keycloak.tail652898.ts.net
+         -> admin console and admin API
+```
+
+| Resource | What it is |
+|---|---|
+| `linode_instance.keycloak` | `prod-keycloak`, Linode 4GB (`g6-standard-2`, US$24 a month), Sydney, Ubuntu 26.04 LTS (latest LTS rule). Operator SSH key only, sshd on 2222 (cloud-init). No Linode Backup Service: the database dump is the backup. |
+| `linode_firewall.keycloak` | Drops every inbound packet. cloudflared and Tailscale dial out. Attached when the box is made. |
+| `tailscale_tailnet_key.join` | Single use, one hour, `tag:keycloak`. Tailscale SSH stays off (security#11). |
+| `cloudflare_zero_trust_tunnel_cloudflared*` | The tunnel and its ingress: only `/realms/arcforge/` and `/resources/` (narrower than Keycloak's advice of `/realms/`), so the master realm, `/admin/`, `/metrics` and `/health` get a 404 at the edge. Zone rules and rate limits belong to `tofu/edge-rules` (PR #192), not here. |
+| `cloudflare_dns_record.accounts` | `accounts.arcforge.au` CNAME to the tunnel, proxied, made after the ingress rules. |
+
+This stack makes no bucket and no token. The backup bucket
+`arcforge-keycloak-backups` comes from the one bootstrap apply
+(`tofu/bootstrap`, platform#215), because making a bucket needs an
+account-wide R2 right. Its writer key (object write on that bucket only) is
+minted in the same credentials order and kept in OpenBao at
+`secret/keycloak-customer/r2-backup` (kv-v2 mount `secret/`) (platform#193).
+
+Output `host_secrets` (sensitive) holds the tunnel token. `sudo
+platform-keycloak keys` copies it to OpenBao once, at
+`secret/keycloak-customer/tunnel`, next to `admin-client` and `r2-backup`.
+The gateway reads the three at deploy; the box never calls OpenBao. No key
+stays in a file on the gateway.
+
+## Apply
+
+Nothing is applied yet (#215 step 5.1). Its keys come from OpenBao: no
+interim keys. Agents run each step on prod-forge-gateway as an operator,
+through a root wrapper that fetches a commit on main (`<sha>` below). Every
+live apply has a Deploy record and Samuel's typed go.
+
+1. Supplier record: Keycloak and PostgreSQL on our own box, Cloudflare Tunnel
+   and Cloudflare Email Service (all under existing suppliers), in
+   arcforgelabs/business `docs/suppliers.md`. The box costs US$24 a month.
+2. `tofu/tailscale`: the `tag:keycloak` grants (operators and workstation-01
+   to 443, the gateway to 443 and 2222) are in `policy.hujson`. They go live
+   when the pull request that holds them merges, because `tofu/tailscale`
+   applies on merge. `tailscale serve` needs tailnet HTTPS certificates; they
+   are already on for the tailnet (an Owner setting, `tofu/tailscale/main.tf`).
+3. `sudo platform-role-self <sha>`: makes `/root/.ssh/keycloak-deploy` once,
+   its SSH config block, and puts its public half in the plan and apply env
+   files as `TF_VAR_gateway_ssh_public_key` (`platform_deploy_keys`).
+4. `platform-tofu new-state-key tofu/keycloak-host` and `tofu/keycloak` (the
+   state buckets come from `tofu/bootstrap`). Env files `plan/` and
+   `apply/keycloak-host.env`: `TF_VAR_linode_token` (`linode-mint-token`),
+   `TF_VAR_tailscale_oauth_client` (auth_keys, `tag:keycloak`),
+   `CLOUDFLARE_API_TOKEN` (`mint-token`: Tunnel Write and DNS Write for
+   arcforge.au) and the state bucket's `AWS_*`. For `tofu/keycloak`, the
+   plan and apply env files also get `TF_VAR_mail_token` (`mint-token`:
+   Email Sending Edit, platform#549).
+5. `sudo platform-tofu apply tofu/keycloak-host`.
+6. `sudo platform-keycloak keys <sha>`: the tunnel token to OpenBao, a new
+   admin client secret (32 random bytes) to OpenBao, each once
+   (check-and-set 0), and a check that the R2 writer key is there
+   (`mint-token mint ... --openbao-path keycloak-customer/r2-backup`,
+   platform#658).
+7. `sudo platform-keycloak playbook <sha>`.
+8. `sudo platform-keycloak realm <sha>`: `tofu/keycloak` with the admin
+   client from OpenBao.
+9. Mail needs no step here: `tofu/keycloak` sends through Cloudflare Email
+   Service with a token (platform#549), not by the box's address. No Google
+   Admin relay rule for this box.
+10. Restore drill (role README) before the first customer account.
+
+## Tests
+
+```bash
+tofu -chdir=tofu/keycloak-host init -backend=false && tofu -chdir=tofu/keycloak-host test
+```

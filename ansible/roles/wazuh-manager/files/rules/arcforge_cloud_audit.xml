@@ -1,0 +1,286 @@
+<!--
+  Arc Forge cloud audit rules (platform#185, handover steps 7a to 7d).
+  Input: JSON lines from files/cloud_audit.py, one object
+  {"cloud_audit": {...}} per Linode, Cloudflare or Tailscale record.
+
+  Severity contract with Grafana Cloud (tofu/grafana/security.tf):
+    level 15 + group arcforge_critical  -> page now (phone push + email)
+    level 12 + group arcforge_high      -> GitHub issue + email
+    level 3                             -> dashboard only
+  Ids: 100100-100199 Linode, 100200-100249 Cloudflare, 100250-100299 Tailscale.
+
+  Event names marked "check in a test" are from provider docs, not yet seen
+  in a real record. The step 7 check replays a real one for each.
+-->
+<group name="arcforge,cloud_audit,">
+
+  <!-- ===== Linode ===== -->
+  <rule id="100100" level="3">
+    <decoded_as>json</decoded_as>
+    <field name="cloud_audit.source">^linode$</field>
+    <description>Linode: $(cloud_audit.action) by $(cloud_audit.actor) on $(cloud_audit.target)</description>
+  </rule>
+
+  <rule id="100110" level="15">
+    <if_sid>100100</if_sid>
+    <field name="cloud_audit.breakglass">^yes$</field>
+    <description>Linode: emergency user $(cloud_audit.actor) $(cloud_audit.action) from $(cloud_audit.ip)</description>
+    <group>arcforge_critical,breakglass,</group>
+  </rule>
+
+  <rule id="100111" level="12">
+    <if_sid>100100</if_sid>
+    <field name="cloud_audit.kind">^login$</field>
+    <field name="cloud_audit.first_seen_ip">^yes$</field>
+    <description>Linode: sign-in by $(cloud_audit.actor) from an address not seen in 30 days ($(cloud_audit.ip))</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <rule id="100112" level="5">
+    <if_sid>100100</if_sid>
+    <field name="cloud_audit.kind">^login$</field>
+    <field name="cloud_audit.status">^failed$</field>
+    <description>Linode: failed sign-in by $(cloud_audit.actor) from $(cloud_audit.ip)</description>
+  </rule>
+
+  <rule id="100120" level="15">
+    <if_sid>100100</if_sid>
+    <field name="cloud_audit.action" type="pcre2">^(password_reset|linode_rebuild)$</field>
+    <description>Linode: $(cloud_audit.action) on $(cloud_audit.target) by $(cloud_audit.actor) (root access path)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <!-- Rescue boot: check in a test. Linode logs it as a boot event whose
+       message names rescue mode. -->
+  <rule id="100121" level="15">
+    <if_sid>100100</if_sid>
+    <field name="cloud_audit.action" type="pcre2">^linode_(boot|reboot)$</field>
+    <field name="cloud_audit.message" type="pcre2">(?i)rescue</field>
+    <description>Linode: rescue boot of $(cloud_audit.target) by $(cloud_audit.actor)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <rule id="100122" level="12">
+    <if_sid>100100</if_sid>
+    <field name="cloud_audit.action">^lish_boot$</field>
+    <description>Linode: Lish boot of $(cloud_audit.target) by $(cloud_audit.actor)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <rule id="100123" level="15">
+    <if_sid>100100</if_sid>
+    <field name="cloud_audit.action" type="pcre2">^(user_create|user_delete|user_update|tfa_disabled)$</field>
+    <description>Linode: $(cloud_audit.action) ($(cloud_audit.target)) by $(cloud_audit.actor)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <rule id="100124" level="12">
+    <if_sid>100100</if_sid>
+    <field name="cloud_audit.action" type="pcre2">^(token_create|oauth_client_create)$</field>
+    <description>Linode: $(cloud_audit.action) by $(cloud_audit.actor)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <rule id="100125" level="12">
+    <if_sid>100100</if_sid>
+    <field name="cloud_audit.action" type="pcre2">^firewall_(update|rules_update|device_remove|device_add|delete|disable)$</field>
+    <description>Linode: $(cloud_audit.action) on $(cloud_audit.target) by $(cloud_audit.actor)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <!-- Single sign-on configuration: event name not known yet, check in a test. -->
+  <rule id="100126" level="15">
+    <if_sid>100100</if_sid>
+    <field name="cloud_audit.action" type="pcre2">(?i)(sso|saml|login_method|account_settings_update)</field>
+    <description>Linode: sign-in configuration change $(cloud_audit.action) by $(cloud_audit.actor)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <!-- ===== Cloudflare ===== -->
+  <rule id="100200" level="3">
+    <decoded_as>json</decoded_as>
+    <field name="cloud_audit.source">^cloudflare$</field>
+    <description>Cloudflare: $(cloud_audit.action) $(cloud_audit.target_type) by $(cloud_audit.actor)</description>
+  </rule>
+
+  <rule id="100210" level="15">
+    <if_sid>100200</if_sid>
+    <field name="cloud_audit.retired_token">^yes$</field>
+    <description>Cloudflare: retired token $(cloud_audit.actor_id) used after its replacement date</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <rule id="100211" level="15">
+    <if_sid>100200</if_sid>
+    <field name="cloud_audit.action" type="pcre2">(?i)(global.?api.?key|api_key_view|api_key_roll)</field>
+    <description>Cloudflare: Global API Key $(cloud_audit.action) by $(cloud_audit.actor)</description>
+    <group>arcforge_critical,breakglass,</group>
+  </rule>
+
+  <rule id="100212" level="15">
+    <if_sid>100200</if_sid>
+    <field name="cloud_audit.target_type" type="pcre2">(?i)member</field>
+    <description>Cloudflare: account member $(cloud_audit.action) by $(cloud_audit.actor)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <!-- An R2 lock rule can be removed by an account R2 token, unlike a
+       compliance lock. Any lock change or bucket delete pages. -->
+  <rule id="100213" level="15">
+    <if_sid>100200</if_sid>
+    <field name="cloud_audit.target_type" type="pcre2">(?i)(r2|bucket)</field>
+    <field name="cloud_audit.action" type="pcre2">(?i)(lock|retention|delete)</field>
+    <description>Cloudflare: R2 $(cloud_audit.action) on $(cloud_audit.target) by $(cloud_audit.actor) (evidence archive guard)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <rule id="100214" level="12">
+    <if_sid>100200</if_sid>
+    <field name="cloud_audit.action" type="pcre2">(?i)^login$</field>
+    <description>Cloudflare: dashboard sign-in by $(cloud_audit.actor) from $(cloud_audit.ip)</description>
+    <group>arcforge_high,breakglass,</group>
+  </rule>
+
+  <rule id="100215" level="12">
+    <if_sid>100200</if_sid>
+    <field name="cloud_audit.target_type" type="pcre2">(?i)token</field>
+    <description>Cloudflare: API token $(cloud_audit.action) by $(cloud_audit.actor)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <rule id="100216" level="12">
+    <if_sid>100200</if_sid>
+    <field name="cloud_audit.target_type" type="pcre2">(?i)(access|zero.?trust|teams)</field>
+    <description>Cloudflare: Zero Trust Access $(cloud_audit.target_type) $(cloud_audit.action) by $(cloud_audit.actor)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <rule id="100217" level="12">
+    <if_sid>100200</if_sid>
+    <field name="cloud_audit.target_type" type="pcre2">(?i)tunnel</field>
+    <description>Cloudflare: tunnel $(cloud_audit.action) by $(cloud_audit.actor)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <rule id="100218" level="12">
+    <if_sid>100200</if_sid>
+    <field name="cloud_audit.dns_by_other">^yes$</field>
+    <description>Cloudflare: DNS $(cloud_audit.action) by $(cloud_audit.actor), not the OpenTofu token</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <!-- arcforge.au is Tier 0 (platform#203): whoever controls its records
+       can try a recovery of Google identity@ by DNS proof. Every record or
+       zone change there pages unless the OpenTofu token made it; a DNSSEC
+       turn-off pages always. Check in a test: zone_name comes from the
+       record's metadata, and the zone and DNSSEC names are from docs. A
+       name-server change at the registrar is not in this log: Grafana's
+       DNS check (tofu/grafana/synthetic.tf) watches that. -->
+  <rule id="100219" level="15">
+    <if_sid>100200</if_sid>
+    <field name="cloud_audit.zone" type="pcre2">^arcforge\.au$</field>
+    <field name="cloud_audit.dns_by_other">^yes$</field>
+    <description>Cloudflare: arcforge.au DNS record $(cloud_audit.action) by $(cloud_audit.actor), not the OpenTofu token</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <rule id="100220" level="15">
+    <if_sid>100200</if_sid>
+    <field name="cloud_audit.zone" type="pcre2">^arcforge\.au$</field>
+    <field name="cloud_audit.target_type" type="pcre2">(?i)(zone|dnssec|nameserver)</field>
+    <field name="cloud_audit.by_tofu">^no$</field>
+    <description>Cloudflare: arcforge.au zone $(cloud_audit.action) $(cloud_audit.target_type) by $(cloud_audit.actor), not the OpenTofu token</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <rule id="100221" level="15">
+    <if_sid>100200</if_sid>
+    <field name="cloud_audit.action" type="pcre2">(?i)dnssec.*(disable|delete|off)|(disable|delete).*dnssec</field>
+    <description>Cloudflare: DNSSEC $(cloud_audit.action) on $(cloud_audit.zone) by $(cloud_audit.actor)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <rule id="100222" level="8">
+    <if_sid>100200</if_sid>
+    <field name="cloud_audit.zone" type="pcre2">^arcforge\.au$</field>
+    <field name="cloud_audit.by_tofu">^yes$</field>
+    <description>Cloudflare: arcforge.au $(cloud_audit.target_type) $(cloud_audit.action) by the OpenTofu token</description>
+  </rule>
+
+  <!-- ===== Tailscale ===== -->
+  <!-- action is TARGET_TYPE.PROPERTY.TYPE from the configuration audit log. -->
+  <rule id="100250" level="3">
+    <decoded_as>json</decoded_as>
+    <field name="cloud_audit.source">^tailscale$</field>
+    <description>Tailscale: $(cloud_audit.action) $(cloud_audit.target) by $(cloud_audit.actor)</description>
+  </rule>
+
+  <rule id="100260" level="12">
+    <if_sid>100250</if_sid>
+    <field name="cloud_audit.action" type="pcre2">^TAILNET\.ACL\.</field>
+    <description>Tailscale: policy file changed by $(cloud_audit.actor) ($(cloud_audit.origin))</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <rule id="100261" level="12">
+    <if_sid>100250</if_sid>
+    <field name="cloud_audit.action" type="pcre2">^NODE\.(-|APPROVED|AUTHORIZED|KEY_EXPIRY\w*)\.(CREATE|UPDATE)$</field>
+    <description>Tailscale: device $(cloud_audit.target) $(cloud_audit.action) by $(cloud_audit.actor)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <rule id="100262" level="12">
+    <if_sid>100250</if_sid>
+    <field name="cloud_audit.action" type="pcre2">(?i)^(API_KEY|AUTH_KEY|OAUTH_CLIENT|TRUST_CREDENTIAL|FEDERATED_IDENTITY)\..*\.CREATE$</field>
+    <description>Tailscale: $(cloud_audit.target_type) created by $(cloud_audit.actor)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <rule id="100263" level="15">
+    <if_sid>100250</if_sid>
+    <field name="cloud_audit.action" type="pcre2">(?i)(TAILNET_LOCK|TKA|\.ROLE\.)</field>
+    <description>Tailscale: $(cloud_audit.action) on $(cloud_audit.target) by $(cloud_audit.actor)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <!-- From the never-allow list of the R1 relay design (Cursor branch
+       tailscale-r1-detection-relay): log streaming, webhooks, tags and token
+       mints. Property names are from the audit log reference labels: check
+       in a test. -->
+  <rule id="100264" level="15">
+    <if_sid>100250</if_sid>
+    <field name="cloud_audit.action" type="pcre2">(?i)(LOG_?STREAM|WEBHOOK|NETWORK_FLOW|FLOW_LOG)</field>
+    <description>Tailscale: log or alert path $(cloud_audit.action) by $(cloud_audit.actor)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <rule id="100265" level="15">
+    <if_sid>100250</if_sid>
+    <field name="cloud_audit.details" type="pcre2">(?i)(log ?stream|webhook|network flow log)</field>
+    <description>Tailscale: log or alert path changed by $(cloud_audit.actor): $(cloud_audit.details)</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
+  <rule id="100266" level="12">
+    <if_sid>100250</if_sid>
+    <field name="cloud_audit.action" type="pcre2">^OAUTH_ACCESS_TOKEN\..*\.CREATE$</field>
+    <field name="cloud_audit.known_client">^no$</field>
+    <description>Tailscale: access token minted by unlisted client $(cloud_audit.actor)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <rule id="100267" level="12">
+    <if_sid>100250</if_sid>
+    <field name="cloud_audit.action" type="pcre2">^NODE\.TAGS?\.</field>
+    <description>Tailscale: tags of $(cloud_audit.target) changed by $(cloud_audit.actor)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+  <rule id="100268" level="12">
+    <if_sid>100250</if_sid>
+    <field name="cloud_audit.action" type="pcre2">(?i)^TAILNET\.\w*(APPROVAL|KEY_DURATION)\w*\.</field>
+    <description>Tailscale: tailnet setting $(cloud_audit.action) by $(cloud_audit.actor)</description>
+    <group>arcforge_high,</group>
+  </rule>
+
+</group>

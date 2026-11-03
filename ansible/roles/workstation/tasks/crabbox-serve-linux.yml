@@ -1,0 +1,196 @@
+---
+# Crabbox serve (platform#504): stock `crabbox serve` offers Workforge's spare
+# capacity to the coordinator at crabbox.arcforge.au (tofu/crabbox-coordinator).
+# The coordinator runs on Cloudflare, never here, so it sees when this machine
+# is down. Leases are Docker containers for our own trusted code (upstream
+# docs/providers/serve.md).
+#
+# Off until the key exists: /etc/arc-forge/crabbox-serve.env (root, 0600)
+# holds CRABBOX_COORDINATOR, CRABBOX_COORDINATOR_TOKEN,
+# CRABBOX_ACCESS_CLIENT_ID and CRABBOX_ACCESS_CLIENT_SECRET. platform-workstation
+# on prod-forge-gateway reads them from the stack's outputs and passes them as
+# crabbox_serve_keys (platform#541). They never come from git.
+- name: Read the installed packages
+  ansible.builtin.package_facts:
+
+- name: Install Ubuntu's Docker unless Docker's own packages are present
+  ansible.builtin.apt:
+    name: docker.io
+    state: present
+  when: "'docker-ce' not in ansible_facts.packages"
+
+- name: The serve user runs containers through Docker only
+  ansible.builtin.user:
+    name: "{{ crabbox_serve_user }}"
+    system: true
+    shell: /usr/sbin/nologin
+    home: "/var/lib/{{ crabbox_serve_user }}"
+    create_home: true
+    groups: [docker]
+    append: true
+
+# The whole release goes in one version folder: the binary finds the
+# crabbox-runtime/ helpers next to itself (upstream runtimeartifact).
+- name: Is the pinned Crabbox release unpacked?
+  ansible.builtin.stat:
+    path: "/opt/crabbox/{{ crabbox_cli_version }}/crabbox"
+  register: crabbox_cli_installed
+
+- name: Install the pinned Crabbox release
+  when: not crabbox_cli_installed.stat.exists
+  block:
+    - name: Download the pinned Crabbox release
+      ansible.builtin.get_url:
+        url: "{{ crabbox_cli_url }}"
+        dest: "/var/cache/crabbox_{{ crabbox_cli_version }}_linux_amd64.tar.gz"
+        checksum: "sha256:{{ crabbox_cli_sha256 }}"
+        mode: "0644"
+
+    - name: Version folder
+      ansible.builtin.file:
+        path: "/opt/crabbox/{{ crabbox_cli_version }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    # In check mode the download above only reports; there is no file yet.
+    - name: Unpack the release
+      when: not ansible_check_mode
+      ansible.builtin.unarchive:
+        src: "/var/cache/crabbox_{{ crabbox_cli_version }}_linux_amd64.tar.gz"
+        dest: "/opt/crabbox/{{ crabbox_cli_version }}"
+        remote_src: true
+        owner: root
+        group: root
+
+- name: crabbox on the operator's path
+  when: not ansible_check_mode or crabbox_cli_installed.stat.exists
+  ansible.builtin.file:
+    src: "/opt/crabbox/{{ crabbox_cli_version }}/crabbox"
+    dest: /usr/local/bin/crabbox
+    state: link
+    force: true
+
+- name: Serve service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/crabbox-serve.service
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # platform#504, ansible/roles/workstation/tasks/crabbox-serve-linux.yml
+      [Unit]
+      Description=Crabbox served capacity (stock crabbox serve)
+      After=network-online.target docker.service tailscaled.service
+      Wants=network-online.target
+      ConditionPathExists=/etc/arc-forge/crabbox-serve.env
+
+      [Service]
+      User={{ crabbox_serve_user }}
+      EnvironmentFile=/etc/arc-forge/crabbox-serve.env
+      # Tailnet address only: LAN candidates would bypass the tailnet policy.
+      ExecStart=/opt/crabbox/{{ crabbox_cli_version }}/crabbox serve --runtime docker --cpus {{ crabbox_serve_cpus }} --memory {{ crabbox_serve_memory }} --max-leases {{ crabbox_serve_max_leases }} --no-lan-candidates --drain-on-exit --state-dir /var/lib/{{ crabbox_serve_user }}/state
+      Restart=on-failure
+      RestartSec=5
+
+      [Install]
+      WantedBy=multi-user.target
+  register: crabbox_serve_unit
+
+- name: Key folder
+  when: crabbox_serve_keys is defined
+  ansible.builtin.file:
+    path: /etc/arc-forge
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Place the serve key from the coordinator stack
+  when: crabbox_serve_keys is defined
+  no_log: true
+  diff: false
+  ansible.builtin.copy:
+    dest: /etc/arc-forge/crabbox-serve.env
+    owner: root
+    group: root
+    mode: "0600"
+    content: |
+      {% for name, value in crabbox_serve_keys | dictsort %}
+      {{ name }}={{ value }}
+      {% endfor %}
+  register: crabbox_serve_key
+
+- name: Is the serve key placed?
+  ansible.builtin.stat:
+    path: /etc/arc-forge/crabbox-serve.env
+  register: crabbox_serve_env
+
+- name: Is systemd running?
+  ansible.builtin.stat:
+    path: /run/systemd/system
+  register: crabbox_serve_systemd
+
+- name: Serve runs once the key is placed
+  # A test container has no systemd; a check run has not written the unit yet.
+  when: crabbox_serve_systemd.stat.exists and not (ansible_check_mode and crabbox_serve_unit is changed)
+  ansible.builtin.systemd_service:
+    name: crabbox-serve.service
+    enabled: "{{ crabbox_serve_env.stat.exists }}"
+    state: "{{ 'stopped' if not crabbox_serve_env.stat.exists else 'restarted' if (crabbox_serve_key is changed or crabbox_serve_unit is changed) else 'started' }}"
+    daemon_reload: true
+
+# The coordinator answers through Access with the placed service token.
+# Only the status is shown.
+- name: Ask the coordinator for its health with the placed key
+  when: crabbox_serve_keys is defined and not ansible_check_mode
+  no_log: true
+  ansible.builtin.uri:
+    url: "{{ crabbox_serve_keys.CRABBOX_COORDINATOR }}/v1/health"
+    headers:
+      CF-Access-Client-Id: "{{ crabbox_serve_keys.CRABBOX_ACCESS_CLIENT_ID }}"
+      CF-Access-Client-Secret: "{{ crabbox_serve_keys.CRABBOX_ACCESS_CLIENT_SECRET }}"
+  failed_when: false
+  register: crabbox_serve_health
+
+- name: The coordinator answers 200
+  when: crabbox_serve_keys is defined and not ansible_check_mode
+  ansible.builtin.assert:
+    that: crabbox_serve_health.status == 200
+    fail_msg: "crabbox.arcforge.au answered {{ crabbox_serve_health.status }} to the placed key"
+    success_msg: "crabbox.arcforge.au answered 200 to the placed key"
+
+# One short lease through the coordinator, with the stock caller command
+# (upstream `crabbox run --provider serve`). It proves the coordinator lists
+# this machine and hands it a lease. Keys come from the environment, never argv.
+- name: Take one test lease through the coordinator
+  when: crabbox_serve_keys is defined and not ansible_check_mode
+  no_log: true
+  ansible.builtin.command:
+    argv:
+      - "/opt/crabbox/{{ crabbox_cli_version }}/crabbox"
+      - run
+      - --provider
+      - serve
+      - --no-sync
+      - --ttl
+      - 5m
+      - --stop-after
+      - always
+      - --
+      - sh
+      - -c
+      - "echo lease-on-$(cat /etc/hostname 2>/dev/null || hostname)"
+  environment: "{{ crabbox_serve_keys }}"
+  changed_when: false
+  failed_when: false
+  register: crabbox_serve_lease
+
+- name: The test lease ran and was released
+  when: crabbox_serve_keys is defined and not ansible_check_mode
+  ansible.builtin.assert:
+    that: crabbox_serve_lease.rc == 0 and 'lease-on-' in crabbox_serve_lease.stdout
+    fail_msg: "the test lease failed (exit {{ crabbox_serve_lease.rc }}): {{ crabbox_serve_lease.stderr_lines[-3:] | default([]) | join(' / ') | regex_replace('[A-Za-z0-9_.-]{32,}', '<redacted>') }}"
+    success_msg: "test lease ran: {{ crabbox_serve_lease.stdout_lines | select('search', 'lease-on-') | first }}"
+

@@ -1,0 +1,36 @@
+---
+# Keycloak version update in place (platform#599). The database, and with it
+# every passkey and signing key, stays on the disk. Before the new image
+# starts, the newest data goes off the box: a fresh dump, sealed and
+# uploaded. If the new version fails, restore that dump (README, Restore).
+- name: Read the running Keycloak image
+  ansible.builtin.command: grep -m1 '^Image=' /etc/containers/systemd/keycloak.container
+  register: staff_keycloak_image_line
+  changed_when: false
+  check_mode: false
+
+- name: Update Keycloak
+  when: staff_keycloak_image_line.stdout != 'Image=' ~ staff_keycloak_image
+  block:
+    - name: Pull the new image before the stop
+      ansible.builtin.command: podman pull {{ staff_keycloak_image }}
+      changed_when: true
+
+    - name: Fresh dump before the update
+      ansible.builtin.systemd_service:
+        name: staff-keycloak-dump.service
+        state: started
+      when: not ansible_check_mode
+
+    - name: Seal and upload that dump before the update
+      ansible.builtin.systemd_service:
+        name: staff-keycloak-upload.service
+        state: started
+      when: not ansible_check_mode
+
+    - name: Set the new image
+      ansible.builtin.lineinfile:
+        path: /etc/containers/systemd/keycloak.container
+        regexp: "^Image="
+        line: "Image={{ staff_keycloak_image }}"
+      notify: Restart keycloak

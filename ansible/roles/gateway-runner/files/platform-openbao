@@ -1,0 +1,212 @@
+#!/usr/bin/python3 -I
+"""Run one OpenBao install step on this host, from a commit on main. Root only.
+
+    sudo platform-openbao <step> <40-character commit on main>
+
+Steps (tofu/prod-forge-openbao/README.md, "Install day", platform#219):
+
+    bootstrap   scripts/openbao/gateway-bootstrap.sh
+    playbook    ansible-playbook playbooks/openbao.yml
+    drill-host-up / drill-host-down
+                make or delete the throwaway restore-drill host
+                prod-forge-openbao-drill: platform-tofu on
+                tofu/prod-forge-openbao in the workspace "drill" only. Each
+                checks the workspace is "drill" before apply or destroy, so
+                the production host's state is never touched. Interactive:
+                OpenTofu asks "yes" before it changes anything.
+    drill-playbook
+                ansible-playbook -i inventory/drill.yml playbooks/openbao.yml:
+                the throwaway restore-drill host only
+    init        scripts/openbao/init.sh
+    staff       scripts/openbao/staff-setup.sh: staff and machine sign-in
+                (platform#220). Reads the recovery key on stdin, from
+                scripts/openbao/staff-ceremony.sh on a YubiKey workstation
+    agent       ansible-playbook playbooks/openbao-agent.yml: the OpenBao
+                Agent on each machine that signs in with a certificate
+    arc-keys    scripts/openbao/put-arc-keys.sh: Arc's keys into secret/arc/,
+                and the Claude link hand-off copy (platform#221)
+    handoff-clear
+                scripts/openbao/clear-handoff.sh: remove the hand-off copy
+    gate        scripts/openbao/gate-audit.sh
+    drill       scripts/openbao/restore-drill.sh
+    unseal-playbook
+                ansible-playbook playbooks/openbao-unseal.yml: the transit
+                unseal box prod-forge-openbao-unseal (platform#675)
+    unseal-init scripts/openbao/unseal-init.sh: init the unseal box once,
+                its transit key and the main OpenBao's transit token
+    unseal-open scripts/openbao/unseal-open.sh: unseal the unseal box after
+                a restart. Reads the one Shamir share on stdin, from
+                scripts/openbao/unseal-ceremony.sh on a YubiKey workstation
+    publish     no script: makes the SOPS files that an earlier step left in
+                out/<commit>-*/ readable to the operator (folders 0755,
+                SOPS files 0644). Every step does this at its end too.
+
+An operator on prod-forge-gateway has no root shell, so the scripts
+cannot run from a checkout as root. This fetches the commit the way
+platform-role-self does (on main, the tarball's top directory names this
+repo and that commit) into a fresh root-owned directory, and runs one fixed
+command there. No other argument, option or path reaches the step.
+
+A step that makes repo files (bootstrap: the seal key and R2 SOPS files;
+init: the recovery kit file) writes them SOPS-encrypted to
+/var/lib/platform-openbao/out/<commit>-<step>/, at their repo paths. The
+operator puts them in a pull request. Only a file with SOPS metadata is made
+readable; any other file stays root-only and is named as refused.
+
+A step holds the OpenBao lock alone and the gateway role lock shared
+(platform-role-self, platform#527): two OpenBao steps, or a step and a role
+run, never overlap. Other gateway jobs may run beside it.
+"""
+import importlib.machinery
+import importlib.util
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+
+ROLE_SELF = "/usr/local/sbin/platform-role-self"
+WORK = "/var/lib/platform-openbao"
+SOPS_KEY = "/etc/arcforge/secrets/sops/platform.agekey"
+SHA = re.compile(r"[0-9a-f]{40}")
+SOPS = re.compile(rb'^sops:|"sops":', re.M)
+STEPS = {
+    "bootstrap": ("", ["scripts/openbao/gateway-bootstrap.sh"]),
+    "playbook": ("ansible", ["ansible-playbook", "playbooks/openbao.yml"]),
+    "drill-playbook": ("ansible", ["ansible-playbook", "-i", "inventory/drill.yml", "playbooks/openbao.yml"]),
+    "init": ("", ["scripts/openbao/init.sh"]),
+    "staff": ("", ["scripts/openbao/staff-setup.sh"]),
+    "agent": ("ansible", ["ansible-playbook", "playbooks/openbao-agent.yml"]),
+    "arc-keys": ("", ["scripts/openbao/put-arc-keys.sh"]),
+    "handoff-clear": ("", ["scripts/openbao/clear-handoff.sh"]),
+    "gate": ("", ["scripts/openbao/gate-audit.sh"]),
+    "drill": ("", ["scripts/openbao/restore-drill.sh"]),
+    "unseal-playbook": ("ansible", ["ansible-playbook", "playbooks/openbao-unseal.yml"]),
+    "unseal-init": ("", ["scripts/openbao/unseal-init.sh"]),
+    "unseal-open": ("", ["scripts/openbao/unseal-open.sh"]),
+}
+
+TOFU = ["platform-tofu", "tofu", "tofu/prod-forge-openbao"]
+DRILL_LABEL = ["-var", "label=prod-forge-openbao-drill"]
+DRILL_HOST = {
+    "drill-host-up": (["workspace", "select", "-or-create", "drill"], ["apply", "-input=false", *DRILL_LABEL]),
+    "drill-host-down": (["workspace", "select", "drill"], ["destroy", "-input=false", *DRILL_LABEL]),
+}
+
+
+def drill_host(step: str, tree: str, env: dict) -> int:
+    """Make or delete the drill host from the commit's tree, in the drill
+    workspace only. Stops at the first failed command."""
+    select, change = DRILL_HOST[step]
+    for args in (["init", "-input=false", "-lockfile=readonly"], select):
+        rc = subprocess.run(TOFU + args, cwd=tree, env=env).returncode
+        if rc:
+            return rc
+    shown = subprocess.run(TOFU + ["workspace", "show"], cwd=tree, env=env,
+                           capture_output=True, text=True)
+    if shown.returncode or shown.stdout.strip() != "drill":
+        print(f"platform-openbao: refused: the workspace is {shown.stdout.strip()!r}, not 'drill'", file=sys.stderr)
+        return 1
+    return subprocess.run(TOFU + change, cwd=tree, env=env).returncode
+
+
+def load_role_self(path: str = ROLE_SELF):
+    loader = importlib.machinery.SourceFileLoader("platform_role_self", path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("platform_role_self", loader))
+    loader.exec_module(module)
+    return module
+
+
+def parse(argv: list[str]) -> tuple[str, str]:
+    if len(argv) != 2 or argv[0] not in (*STEPS, *DRILL_HOST, "publish") or not SHA.fullmatch(argv[1]):
+        raise SystemExit(__doc__.split("\n\n")[1])
+    return argv[0], argv[1]
+
+
+def publish(out: str) -> int:
+    """Make out's SOPS files readable to the operator and list them. A step
+    runs under umask 077, so what it makes is root-only. Returns how many
+    files were refused (not SOPS, or not a plain file)."""
+    refused = 0
+    for d, dirs, files in os.walk(out):
+        if os.path.islink(d):
+            continue
+        os.chmod(d, 0o755)
+        for name in sorted(files):
+            path = os.path.join(d, name)
+            rel = os.path.relpath(path, out)
+            st = os.lstat(path)
+            ok = stat.S_ISREG(st.st_mode)
+            if ok:
+                with open(path, "rb") as f:
+                    ok = bool(SOPS.search(f.read()))
+            if not ok:
+                if stat.S_ISREG(st.st_mode):
+                    os.chmod(path, 0o600)
+                print(f"platform-openbao: refused, not a SOPS file (left root-only): {out}/{rel}", file=sys.stderr)
+                refused += 1
+                continue
+            os.chmod(path, 0o644)
+            print(f"platform-openbao: encrypted file for a pull request: {out}/{rel}", file=sys.stderr)
+    return refused
+
+
+def publish_all(sha: str) -> int:
+    base = os.path.join(WORK, "out")
+    outs = sorted(n for n in os.listdir(base) if n.startswith(f"{sha}-")) if os.path.isdir(base) else []
+    if not outs:
+        print(f"platform-openbao: no output for {sha[:12]}", file=sys.stderr)
+        return 1
+    return 1 if sum(publish(os.path.join(base, n)) for n in outs) else 0
+
+
+def main(argv: list[str]) -> int:
+    step, sha = parse(argv)
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    if step == "publish":
+        return publish_all(sha)
+    rs = load_role_self()
+    try:
+        rs.host_lock(rs.ROLE_LOCK, shared=True)
+        rs.host_lock("openbao")
+        import json
+        with open(rs.CONFIG) as f:
+            repo = json.load(f)["repo"]
+        token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
+        plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
+        token = token_tool.installation_token({"contents": "read"})
+        rs.on_main(token_tool.github, repo, token, sha)
+        os.makedirs(WORK, mode=0o700, exist_ok=True)
+        dest = os.path.join(WORK, "src", sha)
+        shutil.rmtree(dest, ignore_errors=True)
+        os.makedirs(dest, 0o700)
+        with plan_source.tarball(repo, token, sha) as stream:
+            base = repo.replace("/", "-")
+            rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+        out = os.path.join(WORK, "out", f"{sha}-{step}")
+        shutil.rmtree(out, ignore_errors=True)
+        os.makedirs(out, 0o755)
+        os.chmod(os.path.join(WORK, "out"), 0o755)
+        os.chmod(WORK, 0o711)
+    except rs.Refused as reason:
+        print(f"platform-openbao: refused: {reason}", file=sys.stderr)
+        return 1
+    except (ValueError, KeyError, OSError) as error:
+        print(f"platform-openbao: refused: {type(error).__name__}: {error}", file=sys.stderr)
+        return 1
+    print(f"platform-openbao: {step} from main's code at {sha[:12]}", file=sys.stderr)
+    # The gateway's SOPS key: the playbook decrypts the seal key and the R2
+    # file with it (playbooks/openbao.yml); the scripts default to it too.
+    env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1",
+           "PLATFORM_OPENBAO_OUT": out, "SOPS_AGE_KEY_FILE": SOPS_KEY}
+    if step in DRILL_HOST:
+        return drill_host(step, dest, env)
+    cwd, cmd = STEPS[step]
+    rc = subprocess.run(cmd, cwd=os.path.join(dest, cwd), env=env).returncode
+    return 1 if publish(out) and rc == 0 else rc
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

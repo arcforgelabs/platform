@@ -1,0 +1,7 @@
+id: czed00
+display_name: Zed Earthmoving
+login: email_code
+staff:
+  email_domain: zed.example
+support_email: support@arcforge.example
+agent_name: Zed

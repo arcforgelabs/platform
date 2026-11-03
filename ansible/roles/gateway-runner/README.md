@@ -20,8 +20,9 @@ platform#18). A later step adds the drift jobs.
 | The stacks the runner may plan, and from what (`platform_plan_stacks`) | `/etc/arcforge/platform/plan-stacks` | root |
 | The stacks the runner applies on merge (`platform_apply_stacks`) | `/etc/arcforge/platform/apply-stacks` | root |
 | The addresses no job or plan may reach (`platform_ip_deny` plus every address of the host, from facts) | `/etc/arcforge/platform/ip-deny` | root |
-| Lock directory for applies, `root:root 0700` | `/run/platform-tofu`, from `/etc/tmpfiles.d/platform-tofu.conf` | root |
+| Lock directory for every gateway job, `root:root 0700` | `/run/platform-tofu`, from `/etc/tmpfiles.d/platform-tofu.conf` | root |
 | Each stack's last applied commit (`<stack>.applied`), `root:root 0700` | `/var/lib/platform-tofu` | root |
+| No SSH login as root (`PermitRootLogin no`), and no `/root/.ssh/authorized_keys`: the first boot's `gateway-next-deploy` key is removed. The role runs on the host with `sudo platform-role-self` | `/etc/ssh/sshd_config.d/05-no-root-login.conf` | root |
 
 uid 1990 is fixed because uid 999 is taken twice on this host (audit T18 in
 infrastructure `servers/prod-forge-gateway/docs/host-audit-2026-10-14.md`).
@@ -78,6 +79,14 @@ The role stops if another account holds 1990.
 6. `apply` and `tofu` lock each stack in `/run/platform-tofu/` (`root:root
    0700`, from tmpfiles.d) and refuse to run if that directory is anything
    else.
+7. `platform-role-self` holds `/run/platform-tofu/gateway-role.lock` alone,
+   because a role run replaces the tools every job uses. `platform-tofu`,
+   `platform-openbao`, `platform-wazuh`, `platform-workstation`,
+   `platform-customer-gateway` and `platform-staff-keycloak` hold it shared,
+   plus a lock for their own target (stack, `openbao`, `wazuh`,
+   `workstation-<device>`, `customer-<client id>`, `staff-keycloak`). Jobs on different targets run side by side; no
+   job overlaps a role run. A taken lock refuses at once, so no job waits
+   (platform#527).
 
 The runner is registered on the repo, so no other repo can send it a job.
 `platform-gateway` is its own label; the field runner on this host uses
@@ -247,9 +256,16 @@ Allowed names in an `.env` file: `CLOUDFLARE_API_TOKEN`, `AWS_ACCESS_KEY_ID`,
 `TAILSCALE_OAUTH_CLIENT_ID`, `TAILSCALE_OAUTH_CLIENT_SECRET`,
 `B2_APPLICATION_KEY_ID`, `B2_APPLICATION_KEY`, `TF_VAR_*`, and
 `GITHUB_APP_PERMISSIONS` (for example `administration=read`), which mints a
-token from the App for that run instead of storing one. A plan file may also
+token from the App for that run instead of storing one. The token covers this
+repo only, unless the value names another repo of the owner first:
+`docs:secrets=write` is a token for arcforgelabs/docs (tofu/docs-site). The
+App must be installed on that repo. A plan file may also
 hold `PLAN_REFRESH=false`: the plan then reads no provider, so its keys can be
-the stack's own state bucket read key and nothing else.
+the stack's own state bucket read key and nothing else. OpenTofu still
+configures each provider, so `platform-tofu-sandbox` gives `VULTR_API_KEY`
+and `TAILSCALE_API_KEY` a placeholder that is not a key when the file has
+none. A stack with data sources still needs a real read key: a data source is
+read even with `-refresh=false`.
 
 ## Tests
 
@@ -309,7 +325,9 @@ The runner registers itself with a GitHub App, so no person's token is on the
 host. The App needs these permissions, on `arcforgelabs/platform` only:
 **Administration: read and write** (registers the runner), and **Contents:
 read** and **Actions: read** (`platform-plan-gate` compares the workflow file
-with main's and finds the job on this runner).
+with main's and finds the job on this runner), and **Issues: read and
+write** (`tofu/github` manages this repo's labels, platform#250; added 27
+October 2026, Deploy #302).
 
 GitHub makes Apps only in the web console. This is a hand step and needs
 Samuel's GitHub sign-in:

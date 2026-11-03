@@ -1,12 +1,12 @@
 #!/usr/sbin/nft -f
-# Defence in depth under the Linode Cloud Firewall: OpenBao's ports answer
-# only on loopback and the tailnet. Only this table is replaced, so
+# Defence in depth under the Linode Cloud Firewall: OpenBao's ports and SSH
+# answer only on loopback and the tailnet. Only this table is replaced, so
 # Tailscale's own rules stay in place.
 table inet openbao_guard {}
 delete table inet openbao_guard
 table inet openbao_guard {
   chain input {
     type filter hook input priority filter - 10; policy accept;
-    iifname != { "lo", "tailscale0" } tcp dport { 8200, 8201 } drop
+    iifname != { "lo", "tailscale0" } tcp dport { 22, 8200, 8201 } drop
   }
 }

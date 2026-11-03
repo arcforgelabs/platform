@@ -13,13 +13,13 @@
 # cloudflared package (cloud-init installed it; the role does not).
 #
 # The test host holds no customer data. The script stops unless the host's
-# own name is the one given and starts with prod-goldtest.
+# own name is the one given and is the test host prod-gw-c0test-01.
 set -euo pipefail
 
 want="${1:-}"
 [ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 1; }
 [ -n "$want" ] || { echo "usage: wipe-openclaw.sh <expected-hostname>" >&2; exit 2; }
-case "$want" in prod-goldtest*) ;; *) echo "refusing: $want is not a golden test host" >&2; exit 1 ;; esac
+case "$want" in prod-gw-c0test-01) ;; *) echo "refusing: $want is not a golden test host" >&2; exit 1 ;; esac
 [ "$(hostname -s)" = "$want" ] || { echo "refusing: this host is $(hostname -s), not $want" >&2; exit 1; }
 
 if id openclaw >/dev/null 2>&1; then

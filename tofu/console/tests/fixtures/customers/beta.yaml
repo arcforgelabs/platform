@@ -1,0 +1,6 @@
+id: beta
+login: email_code
+staff:
+  emails: [ann@beta.example]
+support_email: support@example.com
+agent_name: Beta

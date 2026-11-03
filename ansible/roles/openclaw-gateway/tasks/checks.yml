@@ -27,11 +27,134 @@
   vars:
     findings: "{{ (openclaw_gateway_audit.stdout | from_json).findings | default([]) }}"
   ansible.builtin.assert:
+    # OpenClaw rates trusted-proxy auth itself as critical. Trusted-proxy
+    # behind Cloudflare Access is the golden design (option B, platform#594),
+    # so that one finding is allowed by its id; any other critical fails.
     that:
-      - findings | selectattr('severity', 'equalto', 'critical') | list | length == 0
+      - findings | selectattr('severity', 'equalto', 'critical')
+          | rejectattr('checkId', 'equalto', 'gateway.trusted_proxy_auth') | list | length == 0
       - findings | selectattr('severity', 'equalto', 'warn') | list | length <= openclaw_gateway_audit_max_warnings
     fail_msg: "Audit: {{ findings | map(attribute='checkId') | list }}"
     quiet: true
+  tags: [checks]
+
+- name: Explain the main chat's sandbox
+  ansible.builtin.command:
+    argv: "{{ openclaw_gateway_cli + ['sandbox', 'explain', '--json'] }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  register: openclaw_gateway_sandbox
+  changed_when: false
+  check_mode: false
+  tags: [checks]
+
+# The golden sandbox (option B, platform#569): even the main chat runs its
+# shell in a Docker sandbox, one per session, with the agent folder mounted,
+# no elevated escape, and the also-allow list's Gateway-side tools, but not
+# the gateway tool, which changes and restarts the Gateway itself.
+- name: The main chat is sandboxed as the golden config says
+  vars:
+    explain: "{{ openclaw_gateway_sandbox.stdout | from_json }}"
+    box: "{{ explain.sandbox }}"
+  ansible.builtin.assert:
+    that:
+      - box.sessionIsSandboxed
+      - box.mode == 'all'
+      - box.scope == 'session'
+      - box.backend == 'docker'
+      - box.workspaceAccess == 'rw'
+      - not explain.elevated.enabled
+      - "'exec' in box.tools.allow"
+      - "['web_search', 'memory_search', 'automations', 'message', 'skill_workshop'] | difference(box.tools.allow) | length == 0"
+      - "'gateway' not in box.tools.allow"
+      - "'browser' in box.tools.deny"
+    fail_msg: "Sandbox: mode {{ box.mode }}, scope {{ box.scope }}, sandboxed {{ box.sessionIsSandboxed }}, allow {{ box.tools.allow }}"
+    quiet: true
+  tags: [checks]
+
+# A new chat and a scheduled job get their own session keys. They must get
+# the same sandbox as the main chat (platform#569 check 6).
+- name: Explain the sandbox of a new chat and of a scheduled job's run
+  ansible.builtin.command:
+    argv: "{{ openclaw_gateway_cli + ['sandbox', 'explain', '--session', item, '--json'] }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  loop: [agent:main:dashboard:sandbox-check, agent:main:cron:sandbox-check:run:1]
+  register: openclaw_gateway_sandbox_sessions
+  changed_when: false
+  check_mode: false
+  tags: [checks]
+
+- name: New chats and scheduled jobs are sandboxed too
+  vars:
+    box: "{{ (item.stdout | from_json).sandbox }}"
+  ansible.builtin.assert:
+    that:
+      - box.sessionIsSandboxed
+      - box.mode == 'all'
+      - box.scope == 'session'
+      - "'gateway' not in box.tools.allow"
+    fail_msg: "{{ item.item }}: mode {{ box.mode }}, sandboxed {{ box.sessionIsSandboxed }}"
+    quiet: true
+  loop: "{{ openclaw_gateway_sandbox_sessions.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  tags: [checks]
+
+# Real chat turns through the signed-in model (platform#569 checks 4 and
+# 5). They need the model sign-in (platform-customer-gateway model-login)
+# and spend model tokens, so they run only when asked:
+# platform-customer-gateway sandbox-test. Each reply holds a value the
+# question does not, so an echo of the question cannot pass.
+- name: A new chat's shell cannot read the secrets file or reach the network
+  ansible.builtin.command:
+    argv: >-
+      {{ openclaw_gateway_cli + ['agent', '--agent', 'main', '--session-key', 'agent:main:sandbox-test:' ~ ansible_date_time.epoch,
+         '--timeout', '300', '--message', openclaw_gateway_sandbox_probe] }}
+  vars:
+    openclaw_gateway_sandbox_probe: >-
+      Run this exact command once with your shell tool, then reply with only its output line:
+      echo "S=$(test -r {{ openclaw_gateway_home }}/.openclaw/secrets.json && echo 1 || echo 0)
+      N=$(timeout 5 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443' 2>/dev/null && echo 1 || echo 0)"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  register: openclaw_gateway_probe
+  changed_when: false
+  check_mode: false
+  when: openclaw_gateway_sandbox_test | bool
+  tags: [checks]
+
+- name: The shell saw no secrets file and no network
+  ansible.builtin.assert:
+    that: openclaw_gateway_probe.stdout is search('S=0 N=0')
+    fail_msg: "Reply: {{ openclaw_gateway_probe.stdout | truncate(400) }}"
+    quiet: true
+  when: openclaw_gateway_sandbox_test | bool
+  tags: [checks]
+
+- name: A signed-in chat turn can use the Skill Workshop
+  ansible.builtin.command:
+    argv: >-
+      {{ openclaw_gateway_cli + ['agent', '--agent', 'main', '--session-key', 'agent:main:sandbox-test:ws-' ~ ansible_date_time.epoch,
+         '--timeout', '300', '--message', 'Call the skill_workshop tool once to list the skills. Then reply with only WS= followed by the number of skills it listed. If you have no skill_workshop tool, reply with only WS=none.'] }}
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  register: openclaw_gateway_workshop
+  changed_when: false
+  check_mode: false
+  when: openclaw_gateway_sandbox_test | bool
+  tags: [checks]
+
+- name: The Skill Workshop answered
+  ansible.builtin.assert:
+    that: openclaw_gateway_workshop.stdout is search('WS=[0-9]+')
+    fail_msg: "Reply: {{ openclaw_gateway_workshop.stdout | truncate(400) }}"
+    quiet: true
+  when: openclaw_gateway_sandbox_test | bool
   tags: [checks]
 
 - name: Nothing listens outside loopback except sshd on 2222 and tailscaled

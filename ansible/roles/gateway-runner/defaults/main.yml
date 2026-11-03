@@ -10,6 +10,9 @@ platform_runner_labels: [self-hosted, Linux, X64, platform-gateway]
 # Its own unprivileged account. uid 999 is taken twice on this host (the
 # container secret owner and github-runner-field, audit T18), so the uid is
 # fixed outside the system range that useradd allocates from.
+# false on a host that must not register yet: the role installs the runner
+# but keeps it stopped and disabled (one runner at a time, platform#150).
+platform_runner_start: true
 platform_runner_user: platform-runner
 platform_runner_uid: 1990
 platform_runner_home: /var/lib/platform-runner
@@ -21,10 +24,10 @@ platform_libexec_dir: /usr/local/libexec/platform-runner
 platform_config_dir: /etc/arcforge/platform
 platform_secrets_dir: /etc/arcforge/secrets/platform
 
-# Addresses that no job and no plan may connect to. 172.105.161.15 is the
-# gateway's public IPv4 address; services bound to all addresses answer on
-# it. The role adds every other address the host has (IPv4 and IPv6, from
-# facts), so the public IPv6 address is denied too.
+# Addresses that no job and no plan may connect to. 194.195.127.214 is the
+# rebuilt gateway's public IPv4 (tofu/oce-canary operator_ip_ranges;
+# platform#445). Services bound to all addresses answer on it. The role adds
+# every other address the host has (IPv4 and IPv6, from facts).
 platform_ip_deny:
   - localhost
   - link-local
@@ -34,7 +37,7 @@ platform_ip_deny:
   - 192.168.0.0/16
   - 100.64.0.0/10
   - fc00::/7
-  - 172.105.161.15/32
+  - 194.195.127.214/32
 
 # The stacks the runner may plan (platform-plan-gate, platform#56). A stack
 # that is not listed is never planned from the runner. This class is the real
@@ -73,11 +76,50 @@ platform_plan_stacks:
   # holds the restic data key's secret, and its plan keys can list every
   # B2 key in the account. tofu/xforge-b2/README.md.
   xforge-b2: main
-  # The R2 bucket for X Forge's Perforce backups (platform#149). Its state
-  # holds the restic token's value, and its plan keys can read every R2
-  # bucket's settings and list the account's tokens.
-  # tofu/xforge-p4-backup/README.md.
-  xforge-p4-backup: main
+  # The open core docs site (platform#152): its state holds the docs upload
+  # key's secret. tofu/docs-site/README.md.
+  docs-site: main
+  # The Crabbox coordinator Worker (platform#504): its state holds the
+  # coordinator's shared and admin tokens and the Access service token
+  # secret. tofu/crabbox-coordinator/README.md.
+  crabbox-coordinator: main
+  # The Claude to Arc A2A door (platform#529): its state holds the A2A peer
+  # token and the Access service token secret. tofu/arc-a2a/README.md.
+  arc-a2a: main
+  # The estate check (platform#199): data sources only. Its plan keys can
+  # read every Linode and Vultr server, so no pull request's code gets them.
+  # tofu/estate/README.md.
+  estate: main
+  # The fresh gateway host (platform#150): its state holds a tailnet join
+  # key. Applied from a root shell on the old gateway, never on merge.
+  prod-forge-gateway: main
+  # The OpenBao host (platform#25, #198): its state holds a tailnet join key.
+  # Applied from a root shell (`platform-tofu apply`), never on merge.
+  prod-forge-openbao: main
+  # The arcforge.au zone settings and DNSSEC (#203). Plan key: Zone Read,
+  # Zone Settings Read and DNS Read on arcforge.au only, the gateway's
+  # addresses only. tofu/zone-security/README.md.
+  zone-security: main
+  # The zone's custom-rule and rate-limit entry points (#191). Plan key:
+  # Zone Read and Zone WAF Read on arcforge.au only, the gateway's addresses
+  # only. tofu/edge-rules/README.md.
+  edge-rules: main
+  # Logpush jobs into arcforge-edge-logs (#191, #185). Its state holds the
+  # push key's secret. Plan key: Logs Read on the account and arcforge.au,
+  # Zone Read, the gateway's addresses only. tofu/edge-logs/README.md.
+  edge-logs: main
+  # The customer Keycloak host (platform#170): its state holds a tailnet
+  # join key and the Cloudflare Tunnel token. Applied from a root shell.
+  keycloak-host: main
+  # The customer realm (platform#170): its plan reads the realm with the
+  # admin client, and its state holds the cloudflare-access client secret.
+  keycloak: main
+  # The customer console (platform#170): Access app, KV claw list and
+  # Worker. Its plan key can read the account's Access apps.
+  console: main
+  # tofu/vultr-identities is not listed on purpose: it has no plan key, its
+  # state holds every Vultr service user's key, and it is planned and
+  # applied only from a root shell with Samuel's one-time owner key.
   # Customer Gateways (#117): its state holds tailnet join keys, tunnel
   # tokens and R2 keys. A pull request adds or changes customers/<name>.yaml.
   customers:
@@ -93,12 +135,138 @@ platform_plan_stacks:
 # can remove the deploy-log lock and is revoked after each apply. Keep
 # .github/workflows/plan.yml's APPLY_STACKS in step with this list.
 platform_apply_stacks:
+  - docs-site
   - tailscale
   - xforge-b2
-  - xforge-p4-backup
+
+# Deploy keys (tasks/deploy-keys.yml): one SSH key per host the gateway builds
+# and configures. The public half goes into plan/ and apply/<stack>.env as
+# TF_VAR_gateway_ssh_public_key. hostname is the host's tailnet name, as in
+# ansible/inventory/hosts.yml. host, hostname and stack are optional: a key
+# without them is only made and its public half printed.
+platform_deploy_keys:
+  - name: wazuh-deploy
+    host: wazuh-1
+    hostname: wazuh-1.tail652898.ts.net
+    stack: wazuh-host
+  # The staff Keycloak (#182). Its host accepts this key during the build
+  # window and while its door is open (tofu/staff-keycloak-host/door.tf,
+  # platform#599). staff-keycloak-lock-down shreds it after the build; the
+  # next role run makes a new one for the door.
+  - name: staff-keycloak-deploy
+    host: prod-staff-keycloak
+    hostname: prod-staff-keycloak.tail652898.ts.net
+    stack: staff-keycloak-host
+  # The workstation pushes (platform#173). Several hosts, and no stack: the
+  # inventory names the key, and its public half is
+  # ansible/roles/workstation/files/workstation-deploy.pub.
+  - name: workstation-deploy
+  # OpenBao (platform#219): the host and its restore-drill twin take the same
+  # key (ansible/inventory). Only the live host gets an SSH config block.
+  - name: openbao-deploy
+    host: prod-forge-openbao
+    hostname: prod-forge-openbao.tail652898.ts.net
+    stack: prod-forge-openbao
+  # Customer Gateways (platform#117): tofu/customers puts this key on every
+  # prod-gw-<client id>-<instance> host, and playbooks/openclaw-gateway.yml
+  # signs in with it. Many hosts, so no SSH config block.
+  - name: customers-deploy
+    stack: customers
+  # Arc's hand-built Gateway (platform#127, #220): no stack puts the key on
+  # the host, so its public half is added to deploy's authorized_keys by hand
+  # with a Deploy record.
+  - name: haven-deploy
+    host: prod-arc-haven
+    hostname: prod-arc-haven.tail652898.ts.net
+  # The customer Keycloak (platform#170, #215 step 5.1): the only SSH key on
+  # prod-keycloak, for user arcforge on port 2222 over the tailnet.
+  - name: keycloak-deploy
+    host: prod-keycloak
+    hostname: prod-keycloak.tail652898.ts.net
+    stack: keycloak-host
+platform_deploy_key_dir: /root/.ssh
+# The tests set these to their own account.
+platform_deploy_key_owner: root
+platform_deploy_key_group: root
 
 # A cap so that a runaway job cannot starve the production gateway.
 platform_runner_memory_max: 1536M
 
 # The repo checkout that holds versions.yaml and secrets/.
 platform_repo_root: "{{ playbook_dir }}/../.."
+
+# Gateway operators (tasks/operators.yml, platform#150): one account and one
+# SSH key each, with sudo for platform-tofu plan, apply, destroy-target,
+# new-state-key and list-outputs and the key mint scripts only. A root plan runs the code in the caller's
+# checkout with the stack's keys, so an operator is trusted like root for
+# those keys: add only people and agents Samuel names. Set in the inventory.
+#   - name: forge-agent
+#     ssh_public_key: ssh-ed25519 AAAA... workstation-01 agents
+#     comment: workstation-01 agents
+platform_operators: []
+
+# The key mint scripts, installed root-owned in /usr/local/sbin so sudo never
+# runs a file an operator can change.
+platform_mint_scripts:
+  - src: scripts/cloudflare/mint-token
+    dest: mint-token
+  - src: scripts/b2/mint-key
+    dest: b2-mint-key
+  # Per-stack Linode tokens from the YubiKey-held parent (platform#244).
+  - src: scripts/linode/mint-token
+    dest: linode-mint-token
+  # Puts tofu/vultr-identities' keys into their env files (platform#199).
+  - src: scripts/vultr/place-keys
+    dest: vultr-place-keys
+  # Puts one console-made key (Tailscale client, Linode token, Vultr owner
+  # key, GitHub App key) into its file, from stdin (#215 step 2.1).
+  - src: scripts/gateway/place-key
+    dest: place-key
+  # The staff Keycloak jobs (#182): the build-window copy of the bootstrap
+  # client and read-only status, the lock-down, the 15-minute YubiKey admin token, the admin
+  # jobs and the Linode single sign-on steps. Each refuses unless root, and
+  # none prints a secret.
+  - src: scripts/staff-keycloak/fetch-admin-client.sh
+    dest: staff-keycloak-fetch-client
+  - src: scripts/staff-keycloak/status.sh
+    dest: staff-keycloak-status
+  - src: scripts/staff-keycloak/lock-down.sh
+    dest: staff-keycloak-lock-down
+  - src: scripts/staff-keycloak/admin-token.py
+    dest: staff-keycloak-admin-token
+  - src: scripts/staff-keycloak/kc_admin.py
+    dest: staff-keycloak-admin
+  - src: scripts/staff-keycloak/linode_sso.py
+    dest: staff-keycloak-linode-sso
+  # Runs this role on this host, locally, from a commit on main (platform#150:
+  # after swap step 7 no other host holds a root key to the gateway).
+  - src: ansible/roles/gateway-runner/files/platform-role-self
+    dest: platform-role-self
+  # Runs one OpenBao install step (scripts/openbao) from a commit on main,
+  # as root, with no root shell (platform#219).
+  - src: ansible/roles/gateway-runner/files/platform-openbao
+    dest: platform-openbao
+  # Shows and shreds wazuh-1's first-boot passwords, and runs the Wazuh
+  # manager playbook from a commit on main, over the root-only deploy key
+  # (platform#185, wazuh-manager README rows 7 and 9).
+  - src: ansible/roles/gateway-runner/files/platform-wazuh
+    dest: platform-wazuh
+  # Runs playbooks/workstation.yml on one joined workstation from a commit on
+  # main, over the root-only workstation deploy key (platform#173).
+  - src: ansible/roles/gateway-runner/files/platform-workstation
+    dest: platform-workstation
+  # Runs playbooks/openclaw-gateway.yml on one customer host from a commit on
+  # main, over the root-only customers-deploy key, with that host's secrets
+  # from their owners (platform#117).
+  - src: ansible/roles/gateway-runner/files/platform-customer-gateway
+    dest: platform-customer-gateway
+  # Runs playbooks/staff-keycloak.yml on prod-staff-keycloak from a commit on
+  # main, over the root-only staff-keycloak-deploy key, while its door is open
+  # (platform#599 step 3).
+  - src: ansible/roles/gateway-runner/files/platform-staff-keycloak
+    dest: platform-staff-keycloak
+  # Runs one customer Keycloak deploy step (scripts/keycloak/gateway-deploy.sh)
+  # from a commit on main, as root, with the keys read from OpenBao
+  # (platform#170, #215 step 5.1).
+  - src: ansible/roles/gateway-runner/files/platform-keycloak
+    dest: platform-keycloak

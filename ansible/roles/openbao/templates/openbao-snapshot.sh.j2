@@ -3,8 +3,9 @@
 # Hourly Raft snapshot to R2 {{ openbao_snapshot_bucket }}/{{ openbao_snapshot_prefix }}/.
 # Signs in with this host's own client certificate (cert role
 # openbao-snapshot, policy raft-snapshot). Prints names and sizes only.
-# The snapshot is encrypted by OpenBao's keyring: restoring it needs the
-# static seal key.
+# The snapshot is encrypted by OpenBao's keyring: restoring it needs this
+# host's seal ({{ openbao_seal }}: the static key in SOPS, or the unseal
+# box's Shamir share in its recovery kit).
 set -euo pipefail
 umask 077
 export BAO_ADDR="https://{{ openbao_fqdn }}:{{ openbao_port }}"
@@ -26,3 +27,9 @@ key="{{ openbao_snapshot_prefix }}/$(date -u +%Y/%m/%d/%Y%m%dT%H%M%SZ).snap"
 curl -K /etc/openbao/backup/r2.curlrc -o /dev/null \
   -T "$work/raft.snap" "$R2_ENDPOINT/{{ openbao_snapshot_bucket }}/$key"
 echo "uploaded {{ openbao_snapshot_bucket }}/$key ($(stat -c %s "$work/raft.snap") bytes)"
+
+# For the "snapshot older than 2 hours" alert (Grafana Alloy reads this file).
+prom=/var/lib/arcforge/metrics/openbao_snapshot.prom
+printf 'openbao_snapshot_last_success_timestamp_seconds %s\n' "$(date -u +%s)" >"$prom.tmp"
+chmod 0644 "$prom.tmp"
+mv "$prom.tmp" "$prom"

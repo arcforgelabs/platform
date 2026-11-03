@@ -1,0 +1,105 @@
+# The estate register (platform#199). Every server that runs in an Arc Forge
+# cloud account is named here, or it is built by a stack that the estate
+# stack reads (customer Gateways from customers/*.yaml). A server that is in
+# neither fails the plan: it is unknown, so it is a hand build with no owner.
+#
+# Rules (Samuel, 26 Oct 2026):
+#   1. A hand-built server is a red flag. Every deployment goes into code.
+#   2. An item that is not in the current plan and has no known purpose is
+#      deleted and shredded. Only what is needed is built again, from code.
+#
+# state:
+#   code    built and changed only by `stack` (or `role`). The goal for all.
+#   hand    live, built by hand. `path` says how it moves into code. Each
+#           one keeps the gate red.
+#   retire  live, to be deleted (rule 2, or replaced). `path` names the
+#           delete. Each one keeps the gate red.
+#
+# risk: 1 is the highest. It sets the order of the work, not a score.
+#
+# A delete or rebuild is a live change: it runs from prod-forge-gateway with
+# a Deploy record, after Samuel's go. When a server is gone, delete its entry
+# in the same pull request that records the delete.
+
+servers:
+  # ----- Linode (main account) -----
+  prod-monitoring:
+    vendor: linode
+    state: retire
+    risk: 2
+    job: Old Prometheus, Alertmanager, Grafana and RustDesk relay. Its SSH port is open to the internet (infrastructure#306).
+    path: Delete when Grafana Cloud carries its alerts and the RustDesk relay has its own box in code or is retired. No data is kept.
+    issue: 155
+
+  # Live label (estate plan, 27 Oct 2026). It already differs from the
+  # customer file label prod-<name>, so no rename is needed first.
+  horizon-pro-dental-prod:
+    vendor: linode
+    state: hand
+    risk: 3
+    job: Customer Gateway (Gandalf) and Lab Flow for the dental lab customer. Customer data.
+    path: New customers/<name>.yaml, start from zero (no data moved). Then delete this box.
+    issue: 117
+
+  embark-earthworks-prod:
+    vendor: linode
+    state: hand
+    risk: 3
+    job: Customer Gateway (Wit) for the Embark customer. Customer data. Its manifest still names Bitwarden Secrets Manager.
+    path: New customers/<name>.yaml, start from zero (no data moved). Then delete this box.
+    issue: 117
+
+  prod-arc-haven:
+    vendor: linode
+    state: hand
+    risk: 6
+    job: Arc Forge's own OpenClaw Gateway. Owned by the Cloud claws project; this project makes security changes only.
+    path: Handover to Cloud claws. Its code path is a customer file like any other (platform#127).
+    issue: 127
+
+  # ----- Vultr (main account) -----
+  prod-forge-work:
+    vendor: vultr
+    state: code
+    stack: tofu/work-gateway
+    risk: 2
+    job: The internal work Gateway. Code exists but is not applied; the live host is still hand-built (arcforgelabs/platform#176).
+    path: Rebuild from this stack with svc-work-gateway, then delete the hand build. Both steps need Samuel's go and a Deploy record.
+    issue: 176
+
+  wazuh-1:
+    vendor: vultr
+    state: code
+    stack: tofu/wazuh-host
+    job: The Wazuh security manager (no inbound; agents reach it over the tailnet). Built 27 Oct 2026 (Deploy record 297).
+    issue: 185
+
+  # Built by code, not yet applied. Listed so that the plan knows them the
+  # day they appear.
+  prod-forge-gateway:
+    vendor: linode
+    state: code
+    stack: tofu/prod-forge-gateway
+    job: The admin hub. Built as prod-forge-gateway-next beside the old hub; the old hub was deleted on 27 Oct 2026 (record 292) and this one renamed (swap step 8).
+    issue: 150
+
+  prod-forge-openbao:
+    vendor: linode
+    state: code
+    stack: tofu/prod-forge-openbao
+    job: The one secret store.
+    issue: 193
+
+  prod-arc-node:
+    vendor: linode
+    state: code
+    stack: tofu/prod-arc-node
+    job: Arc's worker host for browser and node jobs.
+    issue: 94
+
+# Not in this register on purpose, so that the first live plan names them:
+#   - The recovery drill box (infrastructure#302). If it exists, rule 2
+#     applies: delete it.
+#   - Any other server the plan finds.
+# The staff Keycloak is in its own Google Cloud project, which this stack
+# does not read (tofu/staff-keycloak-host).

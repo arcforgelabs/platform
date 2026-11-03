@@ -1,0 +1,125 @@
+#cloud-config
+# First boot only: the host name, the arcforge admin user, sshd on port 2222
+# with root login off, Tailscale (joined as tag:customer) and cloudflared
+# (installed, not started). The openclaw-gateway role owns later configuration,
+# which Ansible runs from the gateway over the tailnet to port 2222.
+hostname: ${hostname}
+preserve_hostname: false
+# Ubuntu already has an "operator" group, so the admin user is "arcforge".
+users:
+  - name: arcforge
+    shell: /bin/bash
+    groups: [sudo]
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    lock_passwd: true
+    ssh_authorized_keys:
+      - ${jsonencode(gateway_ssh_public_key)}
+package_update: true
+packages: [ca-certificates, curl, gnupg, jq, nftables, python3, sudo]
+disable_root: true
+ssh_pwauth: false
+write_files:
+  - path: /etc/ssh/sshd_config.d/10-arcforge.conf
+    permissions: "0644"
+    owner: root:root
+    content: |
+      Port 2222
+      PermitRootLogin no
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+  # Ubuntu 26.04 starts sshd from ssh.socket, which sets the port itself.
+  - path: /etc/systemd/system/ssh.socket.d/10-arcforge.conf
+    permissions: "0644"
+    owner: root:root
+    content: |
+      [Socket]
+      ListenStream=
+      ListenStream=0.0.0.0:2222
+      ListenStream=[::]:2222
+  - path: /etc/nftables.conf
+    permissions: "0644"
+    owner: root:root
+    content: |
+      #!/usr/sbin/nft -f
+      flush ruleset
+      table inet work_guard {
+        chain input {
+          type filter hook input priority 0; policy drop;
+          iif lo accept
+          ct state established,related accept
+          ct state invalid drop
+          iifname "tailscale0" tcp dport 2222 accept
+          iifname "tailscale0" icmp type echo-request accept
+        }
+      }
+  - path: /run/tailscale-join.key
+    permissions: "0600"
+    owner: root:root
+    content: ${authkey}
+  - path: /run/arcforge-firstboot.sh
+    permissions: "0700"
+    owner: root:root
+    content: |
+      #!/bin/bash
+      # Stops at the first error. If an apt key is not the expected one,
+      # nothing from that repo is installed and the host never joins.
+      set -euo pipefail
+      umask 077
+      trap 'rm -f /run/tailscale-join.key' EXIT
+
+      # trust_key <url> <fingerprint> <keyring>
+      trust_key() {
+        local key=/run/apt-key.gpg pubs got
+        curl -fsSL --proto '=https' "$1" -o "$key"
+        GNUPGHOME="$(mktemp -d)"
+        export GNUPGHOME
+        pubs="$(gpg --show-keys --with-colons "$key" | grep -c '^pub:')"
+        got="$(gpg --show-keys --with-colons "$key" | awk -F: '/^fpr:/ {print $10; exit}')"
+        rm -rf "$GNUPGHOME"
+        unset GNUPGHOME
+        if [ "$pubs" != 1 ] || [ "$got" != "$2" ]; then
+          echo "apt key mismatch for $1: got $got ($pubs keys), want $2" >&2
+          rm -f "$key" /run/tailscale-join.key
+          exit 1
+        fi
+        gpg --dearmor <"$key" >"$3" 2>/dev/null || install -m 0644 "$key" "$3"
+        chmod 0644 "$3"
+        rm -f "$key"
+      }
+
+      # Vultr can start ssh.service directly. Handle that image too.
+      passwd -l root
+      systemctl enable --now nftables
+      nft -f /etc/nftables.conf
+      systemctl daemon-reload
+      if systemctl is-active --quiet ssh.socket; then
+        systemctl restart ssh.socket
+        systemctl try-restart ssh.service
+      else
+        systemctl restart ssh.service
+      fi
+
+      trust_key https://pkgs.tailscale.com/stable/ubuntu/resolute.noarmor.gpg \
+        ${tailscale_apt_key_fpr} /usr/share/keyrings/tailscale-archive-keyring.gpg
+      echo 'deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/ubuntu resolute main' \
+        >/etc/apt/sources.list.d/tailscale.list
+
+      trust_key https://pkg.cloudflare.com/cloudflare-public-v2.gpg \
+        ${cloudflare_apt_key_fpr} /usr/share/keyrings/cloudflare-public-v2.gpg
+      echo 'deb [signed-by=/usr/share/keyrings/cloudflare-public-v2.gpg] https://pkg.cloudflare.com/cloudflared any main' \
+        >/etc/apt/sources.list.d/cloudflared.list
+
+      apt-get update
+      apt-get install -y "tailscale=${tailscale_version}" cloudflared
+      apt-mark hold tailscale
+      tailscale up --auth-key=file:/run/tailscale-join.key --hostname=${hostname} \
+        --advertise-tags=tag:customer --ssh=false
+      rm -f /run/tailscale-join.key
+
+      name="$(tailscale status --json | jq -r '.Self.DNSName' | sed 's/\.$//')"
+      if [ "$name" != "${fqdn}" ]; then
+        echo "Unexpected tailnet name. Resolve the old device before a rebuild." >&2
+        exit 1
+      fi
+runcmd:
+  - [bash, /run/arcforge-firstboot.sh]

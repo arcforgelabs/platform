@@ -21,14 +21,14 @@ variable "tailscale_oauth_client" {
   description = "Tailscale OAuth client secret (tskey-client-...). platform-tofu sets it from plan/ or apply/customers.env on the gateway."
 }
 
-variable "operator_ssh_public_key" {
+variable "gateway_ssh_public_key" {
   type        = string
-  description = "The operator public key, the only SSH key on each customer host. Not secret; TF_VAR_operator_ssh_public_key in the stack's env files."
+  description = "The public half of the gateway's customers-deploy key, the only SSH key on each customer host. Not secret; the gateway-runner role writes TF_VAR_gateway_ssh_public_key into the stack's env files."
 }
 
 variable "customers_dir" {
   type        = string
-  description = "Folder of customer files, one <name>.yaml each."
+  description = "Folder of customer files, one <client id>.yaml each."
   default     = "../../customers"
 }
 

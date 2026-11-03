@@ -1,0 +1,28 @@
+---
+# The golden Linux jobs on the machine this runs on, for a device with
+# `apply: local` in workstations/devices.yaml (the laptop: nothing deploys to
+# it, platform#194). Samuel runs it on the device, from a merged commit:
+#   cd ansible && sudo ansible-playbook playbooks/workstation-local.yml -e device=samuel-laptop --check --diff
+#   cd ansible && sudo ansible-playbook playbooks/workstation-local.yml -e device=samuel-laptop
+# Then: sudo python3 -I ../scripts/workstation/audit-linux > /tmp/audit.json &&
+#       python3 -I ../scripts/workstation/golden-check.py /tmp/audit.json
+- name: Golden jobs on this machine
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: true
+  vars_files:
+    - ../../workstations/devices.yaml
+  vars:
+    inventory_hostname: "{{ device }}"
+    workstation_os: "{{ workstations[device].os }}"
+    workstation_jobs: "{{ workstations[device].jobs }}"
+    workstation_operator: "{{ workstations[device].operator }}"
+    workstation_dotfiles_extra: "{{ workstations[device].dotfiles | default([]) }}"
+  pre_tasks:
+    - name: Only for a local device
+      ansible.builtin.assert:
+        that: workstations[device].apply == 'local'
+        fail_msg: "{{ device }} is applied by the forge server (playbooks/workstation.yml)"
+  roles:
+    - workstation

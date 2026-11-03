@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Proof that the YubiKey unlocks what SOPS locks, which you can see with your
+# own eyes, with no real secret (platform#244). Run it in a PIN window:
+#
+#   scripts/yubikey-pin-window "YubiKey round trip, test word only" \
+#     --check "The test word in step 1 and step 4 is the same" -- \
+#     scripts/yubikey-roundtrip
+#
+# 1. It makes a new test word (not a secret) and shows it.
+# 2. It locks the word with SOPS to the three YubiKey recipients in
+#    secrets/age-recipients/, the same keys and tool as the real files, and
+#    shows the locked file: the word is not in it.
+# 3. It unlocks the file with the plugged-in YubiKey (PIN, then touch).
+# 4. It shows the unlocked word, and says MATCH only when it is the same word.
+#
+# Everything happens in a new temporary folder outside the repo, which is
+# deleted at the end. No file in secrets/ is read for a value or written.
+set -euo pipefail
+umask 077
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+die() { printf 'yubikey-roundtrip: %s\n' "$*" >&2; exit 1; }
+command -v sops >/dev/null || die "sops is not installed"
+
+recipients="$(grep -hE '^age1yubikey1[0-9a-z]+$' "$REPO"/secrets/age-recipients/yubikey-*.txt | sort -u)"
+[ "$(grep -c . <<<"$recipients")" -eq 3 ] || die "secrets/age-recipients/ does not list three YubiKeys"
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+case "$work/" in "$REPO"/*) die "the temporary folder is inside the repo; set TMPDIR elsewhere" ;; esac
+cd "$work" # no .sops.yaml here: the recipients come from --age only
+
+word="test-word-$(date -u +%Y%m%d-%H%M%S)-$RANDOM"
+echo "1. The test word (not a secret): $word"
+echo
+
+printf 'test_word: %s\n' "$word" |
+  sops --encrypt --age "$(paste -sd, <<<"$recipients")" --input-type yaml --output-type yaml /dev/stdin >locked.yaml
+echo "2. The locked file, as SOPS stores it, to these three YubiKeys:"
+sed 's/^/     /' <<<"$recipients"
+echo "   The locked line:"
+grep '^test_word:' locked.yaml | cut -c1-72 | sed 's/^/     /'
+! grep -qF "$word" locked.yaml || die "the test word is readable in the locked file"
+echo "   The test word is not in the locked file."
+echo
+
+echo "3. Unlocking with the plugged-in YubiKey: type the PIN, then touch the key."
+export SOPS_AGE_KEY_CMD="${SOPS_AGE_KEY_CMD:-sh -c 'age-plugin-yubikey --identity | grep -m1 AGE-PLUGIN'}"
+# sops's error stream carries the plugin's prompts ("Please touch the
+# YubiKey"): never hide it.
+got="$(sops --decrypt --extract '["test_word"]' locked.yaml)" ||
+  die "the YubiKey could not unlock the test file. Check: one YubiKey plugged in, the right PIN, and a touch while it blinks"
+echo
+echo "4. The unlocked word: $got"
+[ "$got" = "$word" ] || die "NO MATCH: the unlocked word is not the test word"
+echo "MATCH: the YubiKey unlocked exactly the word that was locked in step 2."

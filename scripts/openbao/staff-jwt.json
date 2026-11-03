@@ -1,0 +1,11 @@
+{
+  "bound_issuer": "https://prod-staff-keycloak.tail652898.ts.net:8443/realms/staff",
+  "bound_audiences": ["openbao"],
+  "client_id": "openbao-cli",
+  "public_keys": {
+    "J1Bo_d3u16rXyTaBlrpSXrMvnek8DiM-TfRK3xknRjE": {
+      "name": "openbao-2026",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAElUDzj7rjLaxNn1vbWjXnVgYbMYzJnDZW2z12jvgdLr+V/hszu746c5vL7oy/LqQZm7YEiVRYmZSiZsRuAedZGg=="
+    }
+  }
+}

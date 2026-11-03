@@ -1,0 +1,350 @@
+---
+# wazuh-1 from git (platform#185). Every task that holds a secret has no_log.
+
+- name: Check that this is wazuh-1
+  ansible.builtin.assert:
+    that:
+      - inventory_hostname == 'wazuh-1'
+      - ansible_distribution == 'Ubuntu'
+      - ansible_distribution_release == 'noble'   # Wazuh 4.14 supports Ubuntu up to 24.04
+    quiet: true
+
+- name: Check that first boot installed Wazuh
+  ansible.builtin.stat:
+    path: "{{ wazuh_manager_ossec }}/bin/wazuh-control"
+  register: wazuh_manager_installed
+  failed_when: not wazuh_manager_installed.stat.exists
+
+# --- Settings that first boot set, enforced again --------------------------
+
+- name: Keep every event in archives.json (logall_json)
+  ansible.builtin.replace:
+    path: "{{ wazuh_manager_ossec }}/etc/ossec.conf"
+    regexp: "<logall_json>no</logall_json>"
+    replace: "<logall_json>yes</logall_json>"
+  notify: Check and restart wazuh-manager
+
+- name: No password enrolment (agent keys are made here and placed by Ansible)
+  ansible.builtin.replace:
+    path: "{{ wazuh_manager_ossec }}/etc/ossec.conf"
+    after: "<auth>"
+    before: "</auth>"
+    regexp: "<disabled>no</disabled>"
+    replace: "<disabled>yes</disabled>"
+  notify: Check and restart wazuh-manager
+
+- name: Wazuh API on localhost only
+  ansible.builtin.lineinfile:
+    path: "{{ wazuh_manager_ossec }}/api/configuration/api.yaml"
+    regexp: "^host:"
+    line: "host: ['127.0.0.1']"
+  notify: Restart wazuh-manager
+
+- name: Check that vulnerability detection and SCA are on (4.14 default)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    c={{ wazuh_manager_ossec }}/etc/ossec.conf
+    awk '/<vulnerability-detection>/,/<\/vulnerability-detection>/' "$c" | grep -q '<enabled>yes</enabled>'
+    awk '/<sca>/,/<\/sca>/' "$c" | grep -q '<enabled>yes</enabled>'
+  args:
+    executable: /bin/bash
+  changed_when: false
+
+# --- Inputs and rules --------------------------------------------------------
+
+- name: Read prod-forge-gateway's tailnet address (the deploy path)
+  ansible.builtin.command: tailscale ip -4
+  delegate_to: localhost
+  run_once: true
+  register: wazuh_manager_gateway_ip
+  changed_when: false
+
+- name: Deploy source list (root SSH from the gateway is not a page, rule 100300)
+  ansible.builtin.copy:
+    dest: "{{ wazuh_manager_ossec }}/etc/lists/arcforge-deploy-sources"
+    content: "{{ wazuh_manager_gateway_ip.stdout_lines[0] }}:gateway\n"
+    owner: wazuh
+    group: wazuh
+    mode: "0660"
+  notify: Check and restart wazuh-manager
+
+- name: Register the deploy source list
+  ansible.builtin.lineinfile:
+    path: "{{ wazuh_manager_ossec }}/etc/ossec.conf"
+    line: "    <list>etc/lists/arcforge-deploy-sources</list>"
+    insertafter: "<list>etc/lists/audit-keys</list>"
+  notify: Check and restart wazuh-manager
+
+# A staff Keycloak sign-in from any other address pages (rule 100417).
+# People's devices are the untagged nodes; servers carry a tag. A new device
+# needs approval in the tailnet, and the Tailscale audit rules page on it.
+- name: Read the tailnet's person-owned devices
+  ansible.builtin.command: tailscale status --json
+  delegate_to: localhost
+  run_once: true
+  register: wazuh_manager_tailnet_status
+  changed_when: false
+
+- name: Person-device list (Keycloak rule 100417)
+  vars:
+    wazuh_manager_peers: "{{ (wazuh_manager_tailnet_status.stdout | from_json).Peer | default({}) | dict2items | map(attribute='value') }}"
+  ansible.builtin.copy:
+    dest: "{{ wazuh_manager_ossec }}/etc/lists/arcforge-person-devices"
+    content: |
+      {% for p in wazuh_manager_peers | rejectattr('Tags', 'defined') | sort(attribute='HostName') %}
+      {% for ip in p.TailscaleIPs | select('match', '^[0-9.]+$') %}
+      {{ ip }}:{{ p.HostName | regex_replace('[^A-Za-z0-9_.-]', '-') }}
+      {% endfor %}
+      {% endfor %}
+    owner: wazuh
+    group: wazuh
+    mode: "0660"
+  notify: Check and restart wazuh-manager
+
+- name: Register the person-device list
+  ansible.builtin.lineinfile:
+    path: "{{ wazuh_manager_ossec }}/etc/ossec.conf"
+    line: "    <list>etc/lists/arcforge-person-devices</list>"
+    insertafter: "<list>etc/lists/arcforge-deploy-sources</list>"
+  notify: Check and restart wazuh-manager
+
+- name: Cloud audit inputs and the manager heartbeat
+  ansible.builtin.blockinfile:
+    path: "{{ wazuh_manager_ossec }}/etc/ossec.conf"
+    marker: "<!-- {mark} arcforge: cloud audit inputs (ansible role wazuh-manager) -->"
+    block: "{{ lookup('ansible.builtin.file', 'cloud-audit-localfile.xml') }}"
+    insertafter: EOF
+  notify: Check and restart wazuh-manager
+
+- name: Arc Forge rules
+  ansible.builtin.copy:
+    src: "rules/{{ item }}"
+    dest: "{{ wazuh_manager_ossec }}/etc/rules/{{ item }}"
+    owner: wazuh
+    group: wazuh
+    mode: "0660"
+  loop: [arcforge_cloud_audit.xml, arcforge_hosts.xml, arcforge_keycloak.xml]
+  notify: Check and restart wazuh-manager
+
+- name: Arc Forge decoders
+  ansible.builtin.copy:
+    src: "decoders/{{ item }}"
+    dest: "{{ wazuh_manager_ossec }}/etc/decoders/{{ item }}"
+    owner: wazuh
+    group: wazuh
+    mode: "0660"
+  loop: [arcforge_keycloak.xml]
+  notify: Check and restart wazuh-manager
+
+- name: Apply the manager changes now (checked first)
+  ansible.builtin.meta: flush_handlers
+
+# --- Indexer retention ---------------------------------------------------------
+
+# The indexer's admin certificate from the install: no password is needed.
+- name: Retention policy file
+  ansible.builtin.template:
+    src: ism-retention.json.j2
+    dest: /etc/wazuh-indexer/arcforge-retention.json
+    owner: root
+    group: root
+    mode: "0644"
+  register: wazuh_manager_ism_file
+
+- name: Apply the retention policy
+  ansible.builtin.shell: |
+    set -euo pipefail
+    c=/etc/wazuh-indexer/certs
+    api() { curl -sS --cacert $c/root-ca.pem --cert $c/admin.pem --key $c/admin-key.pem "$@"; }
+    url=https://127.0.0.1:9200/_plugins/_ism/policies/arcforge-retention
+    cur="$(api "$url" || true)"
+    if echo "$cur" | jq -e '.policy' >/dev/null 2>&1; then
+      if [ "$(echo "$cur" | jq -c '.policy.states')" = "$(jq -c '.policy.states' "$POLICY")" ]; then echo same; exit 0; fi
+      seq="$(echo "$cur" | jq -r '._seq_no')"; term="$(echo "$cur" | jq -r '._primary_term')"
+      url="$url?if_seq_no=$seq&if_primary_term=$term"
+    fi
+    api -f -X PUT "$url" -H 'Content-Type: application/json' --data-binary @"$POLICY" -o /dev/null
+    echo changed
+  args:
+    executable: /bin/bash
+  environment:
+    POLICY: /etc/wazuh-indexer/arcforge-retention.json
+  register: wazuh_manager_ism
+  changed_when: wazuh_manager_ism.stdout == 'changed'
+
+# --- Cloud audit poller --------------------------------------------------------
+
+- name: Poller user
+  ansible.builtin.user:
+    name: cloud-audit
+    system: true
+    home: /var/lib/cloud-audit
+    create_home: false
+    shell: /usr/sbin/nologin
+    groups: [wazuh, alloy]
+    append: true
+
+- name: Poller folders
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: /var/lib/cloud-audit, owner: cloud-audit, group: cloud-audit, mode: "0700" }
+    - { path: /var/log/cloud-audit, owner: cloud-audit, group: wazuh, mode: "0750" }
+    - { path: /etc/cloud-audit, owner: root, group: root, mode: "0700" }
+    - { path: /opt/cloud-audit, owner: root, group: root, mode: "0755" }
+
+- name: Poller program
+  ansible.builtin.copy:
+    src: cloud_audit.py
+    dest: /opt/cloud-audit/cloud_audit.py
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Poller units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [cloud-audit.service, cloud-audit.timer]
+
+# One SOPS file per source, so each owner encrypts its own without a tap
+# (cloud-audit.sops.yaml holds Linode). The keys of all files that exist merge.
+- name: Read the cloud audit credentials from SOPS
+  ansible.builtin.set_fact:
+    wazuh_manager_cloud_audit: >-
+      {{ (wazuh_manager_cloud_audit | default({})) |
+         combine(lookup('ansible.builtin.pipe', 'sops --decrypt ' ~ (item | quote)) | from_yaml) }}
+  delegate_to: localhost
+  run_once: true
+  loop: "{{ wazuh_manager_cloud_audit_sops_files }}"
+  when: item is file
+  no_log: true
+
+- name: Cloud audit credential files (one per source, root 0600)
+  ansible.builtin.template:
+    src: "cloud-audit-{{ item }}.env.j2"
+    dest: "/etc/cloud-audit/{{ item }}.env"
+    owner: root
+    group: root
+    mode: "0600"
+  loop: [linode, cloudflare, tailscale]
+  when: (wazuh_manager_cloud_audit | default({})).get(item ~ '_enabled', false) | bool
+  no_log: true
+
+# --- Evidence archive ------------------------------------------------------------
+
+- name: Archive packages
+  ansible.builtin.apt:
+    name: [age, rclone, libpcsclite1, jq]
+    state: present
+
+- name: Check age-plugin-yubikey
+  ansible.builtin.command: /usr/local/bin/age-plugin-yubikey --version
+  register: wazuh_manager_age_plugin
+  changed_when: false
+  failed_when: false
+
+- name: Install age-plugin-yubikey (pinned by SHA-256)
+  when: wazuh_manager_age_plugin.rc != 0 or wazuh_manager_age_plugin_version not in wazuh_manager_age_plugin.stdout
+  block:
+    - name: Download age-plugin-yubikey
+      ansible.builtin.get_url:
+        url: "{{ wazuh_manager_age_plugin_url }}"
+        checksum: "sha256:{{ wazuh_manager_age_plugin_sha256 }}"
+        dest: /root/age-plugin-yubikey.tar.gz
+        mode: "0600"
+
+    - name: Unpack age-plugin-yubikey
+      ansible.builtin.unarchive:
+        src: /root/age-plugin-yubikey.tar.gz
+        dest: /root/
+        remote_src: true
+
+    - name: Install the age-plugin-yubikey binary
+      ansible.builtin.copy:
+        src: /root/age-plugin-yubikey/age-plugin-yubikey
+        dest: /usr/local/bin/age-plugin-yubikey
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0755"
+
+- name: Archive folder
+  ansible.builtin.file:
+    path: /etc/wazuh-archive
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+# Every recipient in secrets/age-recipients/ (the YubiKeys, later the paper
+# key), as for the OpenBao snapshots.
+- name: Archive age recipients
+  ansible.builtin.copy:
+    dest: /etc/wazuh-archive/age-recipients.txt
+    content: |
+      {% for f in query('ansible.builtin.fileglob', wazuh_manager_age_recipients_dir ~ '/*.txt') | sort %}
+      {% for l in lookup('ansible.builtin.file', f).splitlines() if l is match('^age1') %}
+      {{ l }}
+      {% endfor %}
+      {% endfor %}
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Count the archive recipients
+  ansible.builtin.command: grep -c '^age1' /etc/wazuh-archive/age-recipients.txt
+  register: wazuh_manager_recipient_count
+  changed_when: false
+
+- name: Check there are at least two recipients
+  ansible.builtin.assert:
+    that: wazuh_manager_recipient_count.stdout | int >= 2
+    fail_msg: "the archive needs at least two age recipients"
+    quiet: true
+
+- name: Read the archive writer key from SOPS
+  ansible.builtin.set_fact:
+    wazuh_manager_archive: >-
+      {{ lookup('ansible.builtin.pipe', 'sops --decrypt ' ~ (wazuh_manager_archive_sops | quote)) | from_yaml }}
+  delegate_to: localhost
+  run_once: true
+  when: wazuh_manager_archive_sops is file
+  no_log: true
+
+- name: Archive writer key (root 0600)
+  ansible.builtin.template:
+    src: r2-archive.env.j2
+    dest: /etc/wazuh-archive/r2.env
+    owner: root
+    group: root
+    mode: "0600"
+  when: wazuh_manager_archive is defined
+  no_log: true
+
+- name: Archive script and units
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { src: wazuh-archive.sh, dest: /usr/local/sbin/wazuh-archive, mode: "0755" }
+    - { src: wazuh-archive.service, dest: /etc/systemd/system/wazuh-archive.service, mode: "0644" }
+    - { src: wazuh-archive.timer, dest: /etc/systemd/system/wazuh-archive.timer, mode: "0644" }
+
+- name: Start the poller and archive timers
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop: [cloud-audit.timer, wazuh-archive.timer]

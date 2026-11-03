@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+"""Read-only audit of a Linux workstation against the golden standard (platform#201).
+
+    python3 -I scripts/workstation/audit-linux [--home DIR] > audit.json
+
+It changes nothing and needs no sudo. Run as a normal user, it reads what
+that user can read; facts that need root (the LUKS key slots, `sshd -T`) are
+null. Run as root (the forge server's playbook does), it reads them all.
+Prints one JSON object. scripts/workstation/golden-check.py compares it with
+workstations/golden.yaml. It never prints a key, a serial number or a secret.
+"""
+import argparse
+import datetime
+import glob
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+
+TOOLS = ["git", "gh", "python3", "jq", "curl", "shellcheck", "btop", "tailscale", "claude", "codex", "rustdesk", "ansible"]
+# File systems that hold data. vfat (the EFI partition) and an ext4 /boot hold
+# only signed boot files, so they are left plain on purpose.
+DATA_FS = {"ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs", "ntfs", "ntfs3", "exfat", "swap", "LVM2_member", "zfs_member", "linux_raid_member"}
+SAFE_PLAIN_MOUNTS = {"/boot", "/boot/efi", "/efi"}
+EFI_SB = "/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
+BACKUP_STAMP = "/var/lib/arc-forge/backup/last-success"
+
+
+def run(cmd, timeout=20):
+    """stdout of a command, or None if it is missing or fails."""
+    if not shutil.which(cmd[0]):
+        return None
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def os_release():
+    info = {}
+    for line in (read("/etc/os-release") or "").splitlines():
+        k, _, v = line.partition("=")
+        info[k] = v.strip('"')
+    return info
+
+
+def lsblk_tree():
+    out = run(["lsblk", "-J", "-b", "-o", "NAME,PATH,TYPE,FSTYPE,MOUNTPOINTS,RM,SIZE,MODEL,TRAN"])
+    return json.loads(out)["blockdevices"] if out else None
+
+
+def plain_partitions(tree):
+    """Data partitions with no crypt layer under them."""
+    found, blind = [], []
+
+    def walk(dev, encrypted):
+        if dev.get("type") == "crypt" or dev.get("fstype") in ("crypto_LUKS", "BitLocker"):
+            encrypted = True
+        fs = dev.get("fstype")
+        mounts = {m for m in (dev.get("mountpoints") or []) if m}
+        if mounts and not fs:
+            blind.append(dev["path"])  # no udev data: cannot tell
+        if not encrypted and fs in DATA_FS and not (mounts and mounts <= SAFE_PLAIN_MOUNTS):
+            found.append({"path": dev["path"], "fstype": fs, "size_gb": round(int(dev["size"]) / 1e9), "mounts": sorted(mounts)})
+            return  # report a plain LVM volume group once, not each volume in it
+        for child in dev.get("children") or []:
+            walk(child, encrypted)
+
+    for disk in tree:
+        if disk.get("type") != "disk" or disk.get("rm") in (True, "1") or disk["name"].startswith(("zram", "loop", "sr")):
+            continue
+        walk(disk, False)
+    return None if blind else found
+
+
+def disks(tree):
+    out = []
+    for d in tree or []:
+        if d.get("type") == "disk" and not d["name"].startswith(("zram", "loop", "sr")) and d.get("rm") not in (True, "1"):
+            out.append({"name": d["name"], "model": (d.get("model") or "").strip(), "bus": d.get("tran"), "size_gb": round(int(d["size"]) / 1e9)})
+    return out
+
+
+def root_luks_device():
+    src = run(["findmnt", "-n", "-o", "SOURCE", "/"])
+    if not src:
+        return None
+    out = run(["lsblk", "-s", "-l", "-n", "-p", "-o", "PATH,FSTYPE", src.strip()])
+    for line in (out or "").splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[1] == "crypto_LUKS":
+            return parts[0]
+    return ""
+
+
+def luks_slots(device):
+    """(unlock methods, passphrase slot count) for the root LUKS device. Needs root."""
+    if device == "":
+        return [], None  # root is not encrypted
+    if not device or os.geteuid() != 0:
+        return None, None
+    out = run(["cryptsetup", "luksDump", "--dump-json-metadata", device])
+    if not out:
+        return None, None
+    meta = json.loads(out)
+    methods, token_slots = set(), set()
+    names = {"systemd-tpm2": "tpm2", "systemd-fido2": "fido2", "systemd-recovery": "recovery", "systemd-pkcs11": "pkcs11"}
+    for tok in meta.get("tokens", {}).values():
+        methods.add(names.get(tok.get("type"), tok.get("type")))
+        token_slots.update(tok.get("keyslots", []))
+    passphrase = len(set(meta.get("keyslots", {})) - token_slots)
+    return sorted(methods), passphrase
+
+
+def secure_boot():
+    try:
+        with open(EFI_SB, "rb") as f:
+            return f.read()[-1] == 1
+    except OSError:
+        return False if not os.path.isdir("/sys/firmware/efi") else None
+
+
+def tpm2():
+    return (read("/sys/class/tpm/tpm0/tpm_version_major") or "").strip() == "2"
+
+
+def sshd():
+    """(password auth, root login) as booleans. sshd -T as root; else the config files."""
+    if os.geteuid() == 0:
+        out = run(["sshd", "-T"])
+        if out:
+            cfg = dict(line.split(None, 1) for line in out.splitlines() if " " in line)
+            return cfg.get("passwordauthentication") == "yes" or cfg.get("kbdinteractiveauthentication") == "yes", cfg.get("permitrootlogin") != "no"
+    if not os.path.exists("/etc/ssh/sshd_config"):
+        return False, False  # no sshd: nothing takes a password
+    files = sorted(glob.glob("/etc/ssh/sshd_config.d/*.conf")) + ["/etc/ssh/sshd_config"]
+    seen = {}
+    for path in files:
+        text = read(path)
+        if text is None:
+            return None, None
+        for line in text.splitlines():
+            line = line.strip()
+            if line.lower().startswith("match "):
+                break
+            m = re.match(r"(\w+)\s+(\S+)", line)
+            if m and not line.startswith("#"):
+                seen.setdefault(m.group(1).lower(), m.group(2).lower())
+    password = seen.get("passwordauthentication", "yes") == "yes" or seen.get("kbdinteractiveauthentication", "no") == "yes"
+    return password, seen.get("permitrootlogin", "prohibit-password") != "no"
+
+
+def tailscale():
+    status = run(["tailscale", "status", "--json"])
+    if status is None:
+        return {"running": False, "tags": [], "ssh": None, "tailnet": None}
+    s = json.loads(status)
+    me = s.get("Self") or {}
+    prefs = run(["tailscale", "debug", "prefs"])
+    ssh = json.loads(prefs).get("RunSSH") if prefs else None
+    return {"running": s.get("BackendState") == "Running", "tags": sorted(me.get("Tags") or []), "ssh": ssh,
+            "tailnet": (s.get("CurrentTailnet") or {}).get("Name"), "dns_name": (me.get("DNSName") or "").rstrip(".")}
+
+
+def firewall_on():
+    conf = read("/etc/ufw/ufw.conf")
+    if conf is None:
+        return False
+    active = run(["systemctl", "is-active", "ufw"])
+    return bool(re.search(r"^ENABLED=yes", conf, re.M)) and (active or "").strip() == "active"
+
+
+def wide_listeners():
+    out = run(["ss", "-H", "-l", "-n", "-t", "-u"])
+    if out is None:
+        return None
+    found = set()
+    for line in out.splitlines():
+        cols = line.split()
+        if len(cols) < 5:
+            continue
+        addr, _, port = cols[4].rpartition(":")
+        addr = addr.strip("[]").split("%")[0]
+        if addr.startswith(("127.", "::1", "100.", "fd7a:115c:a1e0:")) or addr == "::ffff:127.0.0.1":
+            continue
+        # Not a service: a UDP client's own port (ephemeral range) or a DHCP client.
+        if cols[0] == "udp" and port.isdigit() and (int(port) >= 32768 or int(port) in (68, 546)):
+            continue
+        found.add(f"{cols[0]}/{port}")
+    return sorted(found)
+
+
+def auto_updates():
+    dump = run(["apt-config", "dump"])
+    if dump is None:
+        return None
+    on = re.search(r'^APT::Periodic::Unattended-Upgrade "1";', dump, re.M) is not None
+    return on and os.path.exists("/usr/bin/unattended-upgrade")
+
+
+def pam_u2f():
+    return all("pam_u2f.so" in (read(p) or "") for p in ("/etc/pam.d/sudo", "/etc/pam.d/gdm-password"))
+
+
+def active_units(names):
+    return [n for n in names if (run(["systemctl", "is-active", n]) or "").strip() == "active"]
+
+
+def backup_recent():
+    try:
+        return time.time() - os.path.getmtime(BACKUP_STAMP) < 26 * 3600
+    except OSError:
+        return False
+
+
+def hardware():
+    dmi = {k: (read(f"/sys/class/dmi/id/{k}") or "").strip() for k in ("sys_vendor", "product_name", "board_name", "bios_version", "bios_date")}
+    cpu = re.search(r"^model name\s*:\s*(.+)$", read("/proc/cpuinfo") or "", re.M)
+    mem = re.search(r"^MemTotal:\s*(\d+)", read("/proc/meminfo") or "", re.M)
+    gpus = [l.split(": ", 1)[-1] for l in (run(["lspci"]) or "").splitlines() if re.search(r"VGA|3D controller|Display", l)]
+    return {**dmi, "cpu": cpu.group(1) if cpu else None, "memory_gib": round(int(mem.group(1)) / 1048576) if mem else None, "gpus": gpus}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--home", default=os.path.expanduser("~"), help="the operator's home, for the dotfiles fact")
+    args = ap.parse_args()
+
+    rel = os_release()
+    tree = lsblk_tree()
+    root_dev = root_luks_device()
+    unlock, passphrase_slots = luks_slots(root_dev)
+    password_auth, root_login = sshd()
+    ts = tailscale()
+    dot_path = os.path.join(args.home, ".config/arc-forge/dotfiles.version")
+    dot = read(dot_path)
+    if dot is None and os.access(args.home, os.R_OK | os.X_OK) and not os.path.exists(dot_path):
+        dot = "0"  # readable home, no managed dotfiles: version 0
+
+    facts = {
+        "schema": "arc-forge-workstation-audit/v1",
+        "taken_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        "as_root": os.geteuid() == 0,
+        "os": "linux",
+        "hostname": socket.gethostname(),
+        "os_id": rel.get("ID"),
+        "os_version": rel.get("VERSION_ID"),
+        "kernel": os.uname().release,
+        "hardware": hardware(),
+        "disks": disks(tree),
+        "plain_partitions": plain_partitions(tree) if tree is not None else None,
+        "root_encrypted": bool(root_dev) if root_dev is not None else None,
+        "luks_unlock": unlock,
+        "luks_passphrase_slots": passphrase_slots,
+        "secure_boot": secure_boot(),
+        "tpm2": tpm2(),
+        "sshd_password_auth": password_auth,
+        "sshd_root_login": root_login,
+        "tailscale_running": ts["running"],
+        "tailscale_tags": ts["tags"],
+        "tailscale_ssh": ts["ssh"],
+        "firewall_on": firewall_on(),
+        "wide_listeners": wide_listeners(),
+        "auto_security_updates": auto_updates(),
+        "pam_u2f": pam_u2f(),
+        "security_agents": active_units(["wazuh-agent", "alloy"]),
+        "backup_recent": backup_recent(),
+        "tools_present": [t for t in TOOLS if shutil.which(t) or os.path.exists(os.path.join(args.home, ".local/bin", t))],
+        "dotfiles_version": int(dot) if dot and dot.strip().isdigit() else None,
+        "rustdesk_present": shutil.which("rustdesk") is not None,
+    }
+    json.dump(facts, sys.stdout, indent=2)
+    print()
+
+
+if __name__ == "__main__":
+    main()

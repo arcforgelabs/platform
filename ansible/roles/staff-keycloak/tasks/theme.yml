@@ -1,0 +1,48 @@
+---
+# The Arc Forge email theme (platform#575, #599 step 4). A host built after
+# 2 Nov 2026 has all of this from cloud-init already; then nothing changes.
+- name: Theme providers folder
+  ansible.builtin.file:
+    path: /etc/staff-keycloak/providers
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+# Keycloak builds itself again at start when a provider changes ("start",
+# not "start --optimized").
+- name: Download the theme JAR and check its SHA-256
+  ansible.builtin.get_url:
+    url: "{{ staff_keycloak_theme_url }}"
+    dest: /etc/staff-keycloak/providers/arcforge-keycloak-theme.jar
+    checksum: "sha256:{{ staff_keycloak_theme_sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart keycloak
+
+- name: Mount the providers folder in the Keycloak container
+  ansible.builtin.lineinfile:
+    path: /etc/containers/systemd/keycloak.container
+    line: "Volume=/etc/staff-keycloak/providers:/opt/keycloak/providers:ro"
+    insertafter: "^Volume=/etc/staff-keycloak/truststore:"
+  notify: Restart keycloak
+
+# The bootstrap admin client was deleted after the first apply (tofu/staff-
+# keycloak admin.tf). Its secret has no purpose on disk (Samuel, 2 Nov 2026).
+- name: Remove the bootstrap admin client secret
+  ansible.builtin.lineinfile:
+    path: /etc/staff-keycloak/keycloak.env
+    regexp: ^KC_BOOTSTRAP_ADMIN_CLIENT_
+    state: absent
+  notify: Restart keycloak
+
+# A run that failed after these changes, before its handler, leaves Keycloak
+# on the old mounts. Restart while the running container lacks the theme.
+- name: Check the running Keycloak has the providers mount
+  ansible.builtin.command: podman inspect keycloak --format '{{ "{{" }}range .Mounts{{ "}}" }}{{ "{{" }}.Destination{{ "}}" }} {{ "{{" }}end{{ "}}" }}'
+  register: staff_keycloak_mounts
+  changed_when: "'/opt/keycloak/providers' not in staff_keycloak_mounts.stdout"
+  failed_when: false
+  check_mode: false
+  notify: Restart keycloak

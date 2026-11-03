@@ -13,7 +13,7 @@ users:
     sudo: "ALL=(ALL) NOPASSWD:ALL"
     lock_passwd: true
     ssh_authorized_keys:
-      - ${operator_ssh_public_key}
+      - ${gateway_ssh_public_key}
 disable_root: true
 ssh_pwauth: false
 write_files:
@@ -25,7 +25,7 @@ write_files:
       PermitRootLogin no
       PasswordAuthentication no
       KbdInteractiveAuthentication no
-  # Ubuntu 24.04 starts sshd from ssh.socket, which sets the port itself.
+  # Ubuntu 26.04 starts sshd from ssh.socket, which sets the port itself.
   - path: /etc/systemd/system/ssh.socket.d/10-arcforge.conf
     permissions: "0644"
     owner: root:root
@@ -69,14 +69,14 @@ write_files:
       systemctl daemon-reload
       systemctl restart ssh.socket
 
-      trust_key https://pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg \
+      trust_key https://pkgs.tailscale.com/stable/ubuntu/resolute.noarmor.gpg \
         ${tailscale_apt_key_fpr} /usr/share/keyrings/tailscale-archive-keyring.gpg
-      echo 'deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/ubuntu noble main' \
+      echo 'deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/ubuntu resolute main' \
         >/etc/apt/sources.list.d/tailscale.list
 
       trust_key https://pkg.cloudflare.com/cloudflare-public-v2.gpg \
         ${cloudflare_apt_key_fpr} /usr/share/keyrings/cloudflare-public-v2.gpg
-      echo 'deb [signed-by=/usr/share/keyrings/cloudflare-public-v2.gpg] https://pkg.cloudflare.com/cloudflared noble main' \
+      echo 'deb [signed-by=/usr/share/keyrings/cloudflare-public-v2.gpg] https://pkg.cloudflare.com/cloudflared any main' \
         >/etc/apt/sources.list.d/cloudflared.list
 
       apt-get update

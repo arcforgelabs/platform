@@ -3,17 +3,17 @@
   ansible.builtin.assert:
     that:
       - ansible_distribution == 'Ubuntu'
-      - ansible_distribution_release == 'noble'
-      - openclaw_gateway_customer.name is match('^[a-z][a-z0-9]{1,20}$')
-      - inventory_hostname == 'prod-' ~ openclaw_gateway_customer.name
+      - ansible_distribution_release == 'resolute'
+      - openclaw_gateway_customer.id is match('^c[0-9abcdefghjkmnpqrstvwxyz]{5}$')
+      - inventory_hostname == 'prod-gw-' ~ openclaw_gateway_customer.id ~ '-' ~ (openclaw_gateway_customer.instance | default('01'))
       - openclaw_gateway_customer.login == 'email_code'
     quiet: true
 
 - name: Set the customer facts
   ansible.builtin.set_fact:
-    openclaw_gateway_hostname: "{{ openclaw_gateway_customer.name }}.{{ openclaw_gateway_zone }}"
-    openclaw_gateway_widget_hostname: "{{ openclaw_gateway_customer.name }}-widgets.{{ openclaw_gateway_zone }}"
-    openclaw_gateway_bucket: "{{ openclaw_gateway_customer.name }}-openclaw-backups"
+    openclaw_gateway_hostname: "{{ openclaw_gateway_customer.id }}.{{ openclaw_gateway_zone }}"
+    openclaw_gateway_widget_hostname: "{{ openclaw_gateway_customer.id }}-widgets.{{ openclaw_gateway_zone }}"
+    openclaw_gateway_bucket: "{{ openclaw_gateway_customer.id }}-gw-backups"
     # Runs the stock CLI from the service user's login shell, wherever the
     # installer put it. Arguments go after the script, never into it.
     openclaw_gateway_cli: [bash, -lc, 'exec openclaw "$@"', openclaw]

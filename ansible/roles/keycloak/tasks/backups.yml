@@ -1,0 +1,48 @@
+---
+- name: Install the backup script
+  ansible.builtin.template:
+    src: keycloak-backup.sh.j2
+    dest: /usr/local/sbin/keycloak-backup
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Install the backup service and its nightly timer
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}"
+    content: "{{ item.content }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - name: keycloak-backup.service
+      content: |
+        [Unit]
+        Description=Encrypted Keycloak database dump to R2
+        Requires=keycloak.service
+        After=keycloak.service
+
+        [Service]
+        Type=oneshot
+        ExecStart=/usr/local/sbin/keycloak-backup
+    - name: keycloak-backup.timer
+      content: |
+        [Unit]
+        Description=Nightly Keycloak backup
+
+        [Timer]
+        OnCalendar=*-*-* 16:30:00 UTC
+        RandomizedDelaySec=15m
+        Persistent=true
+
+        [Install]
+        WantedBy=timers.target
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Enable the backup timer
+  ansible.builtin.systemd_service:
+    name: keycloak-backup.timer
+    enabled: true
+    state: started
+    daemon_reload: true

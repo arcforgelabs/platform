@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""Offline tests for platform-wazuh: python3 ansible/roles/gateway-runner/tests/test-platform-wazuh.py"""
+import contextlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import subprocess
+import tempfile
+import types
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FILES = os.path.join(HERE, "..", "files")
+
+
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+
+
+pw = load("platform_wazuh", os.path.join(FILES, "platform-wazuh"))
+SHA = "a" * 40
+
+# The shape wazuh-passwords-tool.sh -a writes (values made up).
+TOOL_OUTPUT = """\
+27/10/2026 10:52:01 INFO: The password for user admin is Ab1.made-up
+27/10/2026 10:52:01 INFO: The password for user kibanaserver is Cd2.made-up
+27/10/2026 10:52:01 INFO: The password for user admin_backup is Ef3.made-up
+27/10/2026 10:52:09 INFO: The password for Wazuh API user wazuh is Gh4.made-up
+27/10/2026 10:52:09 INFO: The password for Wazuh API user wazuh-wui is Ij5.made-up
+"""
+
+# A stand-in for sops: reads stdin, prints a SOPS-shaped file without it.
+FAKE_SOPS = "cat >/dev/null; printf 'admin: ENC[x]\\nwazuh_wui: ENC[y]\\nsops:\\n  age: []\\n'"
+
+
+class PlatformWazuhTests(unittest.TestCase):
+    def test_argv_takes_only_the_fixed_steps(self):
+        with mock.patch.object(pw.os, "geteuid", return_value=0):
+            for argv in ([], ["passwords"], ["seal"], ["shred", "-f"], ["status", "-v"], ["manager"],
+                         ["manager", SHA[:39]], ["manager", SHA, "--limit", "all"], ["manager", SHA, "--check"], ["shell"],
+                         ["seal", "main"], ["shred", SHA], ["agents", SHA], ["agents", "wazuh-1", SHA],
+                         ["agents", "Bad_Host", SHA], ["agents", "prod-staff-keycloak", SHA, "-e", "x=y"],
+                         ["agents", "prod-staff-keycloak", SHA, "--check"], ["agents", "all", "main"]):
+                with self.assertRaises(SystemExit, msg=argv):
+                    pw.main(argv)
+
+    def test_root_only(self):
+        with mock.patch.object(pw.os, "geteuid", return_value=1000), \
+                mock.patch.object(pw.subprocess, "run") as run:
+            for argv in (["status"], ["seal", SHA], ["shred"], ["manager", SHA]):
+                with self.assertRaises(SystemExit):
+                    pw.main(argv)
+        run.assert_not_called()
+
+    def test_pick_takes_only_admin_and_wazuh_wui(self):
+        self.assertEqual(pw.pick(TOOL_OUTPUT), {"admin": "Ab1.made-up", "wazuh-wui": "Ij5.made-up"})
+        missing = "\n".join(l for l in TOOL_OUTPUT.splitlines() if "wazuh-wui" not in l)
+        twice = TOOL_OUTPUT + "INFO: The password for user admin is Zz9.made-up\n"
+        for text in ("", missing, twice):
+            with self.assertRaises(pw.Refused):
+                pw.pick(text)
+
+    def test_status_never_opens_the_password_file(self):
+        cmd = pw.REMOTE["status"]
+        self.assertNotIn("wazuh-passwords.txt", cmd)
+        self.assertIn("grep -vi pass", cmd)
+
+    def test_report_hides_every_password(self):
+        failed = TOOL_OUTPUT + "27/10/2026 10:52:10 ERROR: Invalid admin user credentials\n"
+        shown = pw.hide(failed)
+        for value in ("Ab1.made-up", "Cd2.made-up", "Ef3.made-up", "Gh4.made-up", "Ij5.made-up"):
+            self.assertNotIn(value, shown)
+        self.assertIn("user kibanaserver is <hidden>", shown)
+        self.assertIn("ERROR: Invalid admin user credentials", shown)
+        # A line that repeats a value elsewhere is dropped whole.
+        self.assertNotIn("echo", pw.hide(TOOL_OUTPUT + "echo Ab1.made-up\n"))
+
+
+        rs, work = self.fake_role_self()
+        with self.patched(rs, work), self.fake_ssh_and_sops(work, FAKE_SOPS) as calls:
+            self.assertEqual(pw.main(["seal", SHA]), 0)
+        target = os.path.join(work, "out", f"{SHA}-seal", pw.SEALED)
+        with open(target) as f:
+            sealed = f.read()
+        self.assertIn("\nsops:", sealed)
+        for value in ("Ab1.made-up", "Ij5.made-up"):
+            self.assertNotIn(value, sealed)
+        # The values reached sops on stdin only, never argv.
+        sops = calls["sops"]
+        self.assertIn("Ab1.made-up", sops["input"])
+        self.assertNotIn("Ab1.made-up", " ".join(sops["args"]))
+        self.assertEqual(sops["cwd"], os.path.join(work, SHA))
+
+    def test_seal_refuses_when_sops_returns_plain_text(self):
+        rs, work = self.fake_role_self()
+        with self.patched(rs, work), self.fake_ssh_and_sops(work, "cat") as _:
+            self.assertEqual(pw.main(["seal", SHA]), 1)
+        self.assertFalse(os.path.exists(os.path.join(work, "out", f"{SHA}-seal", pw.SEALED)))
+
+    def test_shred_refused_until_a_sealed_copy_exists(self):
+        work = tempfile.mkdtemp()
+        rs, _ = self.fake_role_self()
+        with mock.patch.object(pw, "WORK", work), mock.patch.object(pw.os, "geteuid", return_value=0), \
+                mock.patch.object(pw, "load_role_self", return_value=rs), \
+                mock.patch.object(pw, "trust_rebuilt_host"), mock.patch.object(pw.subprocess, "run") as run:
+            self.assertEqual(pw.main(["shred"]), 1)
+            self.assertEqual(rs.locks, [("gateway-role", True), ("wazuh", False)])
+            run.assert_not_called()
+            path = os.path.join(work, "out", f"{SHA}-seal", pw.SEALED)
+            os.makedirs(os.path.dirname(path))
+            open(path, "w").close()
+            run.return_value.returncode = 0
+            self.assertEqual(pw.main(["shred"]), 0)
+        self.assertEqual(run.call_args.args[0], pw.SSH + [pw.REMOTE["shred"]])
+
+    def test_manager_refused_when_the_commit_is_not_on_main(self):
+        rs, work = self.fake_role_self(on_main_status="behind")
+        with self.patched(rs, work), mock.patch.object(pw.subprocess, "run") as run:
+            self.assertEqual(pw.main(["manager", SHA]), 1)
+        run.assert_not_called()
+
+    def test_manager_runs_the_fixed_playbook_on_wazuh_1_only(self):
+        rs, work = self.fake_role_self()
+        with self.patched(rs, work), mock.patch.object(pw.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            self.assertEqual(pw.main(["manager", SHA]), 0)
+        (cmd,), kw = run.call_args
+        self.assertEqual(cmd, ["ansible-playbook", "playbooks/security-monitoring.yml", "--limit", "wazuh-1"])
+        self.assertEqual(kw["cwd"], os.path.join(work, SHA, "ansible"))
+        self.assertEqual(kw["env"]["SOPS_AGE_KEY_FILE"], pw.SOPS_KEY)
+
+    def test_agents_runs_the_playbook_on_one_host(self):
+        for extra, tail in (([], []), (["--no-alloy-token"], ["-e", "security_agent_grafana_token_from_tofu=false"])):
+            rs, work = self.fake_role_self()
+            with self.patched(rs, work), mock.patch.object(pw.subprocess, "run") as run:
+                run.return_value.returncode = 0
+                self.assertEqual(pw.main(["agents", "prod-staff-keycloak", SHA] + extra), 0)
+            (cmd,), kw = run.call_args
+            self.assertEqual(cmd, ["ansible-playbook", "playbooks/security-monitoring.yml",
+                                   "--limit", "prod-staff-keycloak"] + tail)
+            self.assertEqual(kw["cwd"], os.path.join(work, SHA, "ansible"))
+
+    def test_a_new_wazuh_1_device_drops_the_old_host_keys_once(self):
+        work = tempfile.mkdtemp()
+        device = {"ID": "nNew", "DNSName": pw.TAILNET_NAME + ".", "Tags": ["tag:wazuh"],
+                  "TailscaleIPs": ["100.87.132.109"]}
+        with self.fake_tailnet(work, [device]) as calls:
+            self.assertEqual(pw.main(["status"]), 0)
+            self.assertEqual(pw.main(["status"]), 0)
+        dropped = [c for c in calls if c[0] == "ssh-keygen"]
+        self.assertEqual(dropped, [["ssh-keygen", "-R", n, "-f", pw.KNOWN_HOSTS]
+                                   for n in (pw.TAILNET_NAME, "100.87.132.109")])
+        self.assertEqual([c for c in calls if c[0] == "ssh"], [pw.SSH + [pw.REMOTE["status"]]] * 2)
+        # The same device with a changed key is not this case: nothing is dropped.
+        with self.fake_tailnet(work, [device]) as calls:
+            pw.main(["status"])
+        self.assertFalse([c for c in calls if c[0] == "ssh-keygen"])
+
+    def test_no_ssh_unless_one_tagged_wazuh_1_device(self):
+        work = tempfile.mkdtemp()
+        one = {"ID": "nA", "DNSName": pw.TAILNET_NAME + ".", "Tags": ["tag:wazuh"]}
+        for peers in ([], [one, dict(one, ID="nB")], [dict(one, Tags=["tag:gateway"])]):
+            with self.fake_tailnet(work, peers) as calls:
+                self.assertEqual(pw.main(["status"]), 1)
+            self.assertEqual([c[0] for c in calls], ["tailscale"], msg=peers)
+
+    # Helpers
+
+    @contextlib.contextmanager
+    def fake_tailnet(self, work, peers):
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            out = json.dumps({"Peer": {str(i): p for i, p in enumerate(peers)}}) if cmd[0] == "tailscale" else ""
+            return subprocess.CompletedProcess(cmd, 0, out, "")
+
+        with mock.patch.object(pw, "WORK", work), mock.patch.object(pw.os, "geteuid", return_value=0), \
+                mock.patch.object(pw.subprocess, "run", side_effect=run):
+            yield calls
+
+    def fake_role_self(self, on_main_status="identical"):
+        work = tempfile.mkdtemp()
+        config = os.path.join(work, "runner.json")
+        with open(config, "w") as f:
+            json.dump({"repo": "arcforgelabs/platform"}, f)
+
+        class Refused(Exception):
+            pass
+
+        def on_main(github, repo, token, sha):
+            if on_main_status not in ("identical", "ahead"):
+                raise Refused("not on main")
+
+        def unpack(stream, dest, tops):
+            os.makedirs(os.path.join(dest, "ansible"), exist_ok=True)
+
+        tools = types.SimpleNamespace(
+            installation_token=lambda perms: "t",
+            github=lambda *a: {},
+            tarball=lambda repo, token, sha: contextlib.nullcontext(None),
+        )
+        rs = types.SimpleNamespace(
+            CONFIG=config, LIBEXEC="/nonexistent", PATH=os.environ["PATH"], Refused=Refused,
+            load=lambda name, path: tools, on_main=on_main, unpack=unpack,
+            ROLE_LOCK="gateway-role", locks=[],
+        )
+        rs.host_lock = lambda name, shared=False: rs.locks.append((name, shared))
+        return rs, work
+
+    @contextlib.contextmanager
+    def fake_ssh_and_sops(self, work, sops_script):
+        """ssh prints TOOL_OUTPUT; sops is a real child process (sops_script)."""
+        calls = {}
+        real_run = subprocess.run
+
+        def run(cmd, **kw):
+            if cmd[:len(pw.SSH)] == pw.SSH:
+                return subprocess.CompletedProcess(cmd, 0, TOOL_OUTPUT, "")
+            calls["sops"] = {"args": cmd, "input": kw.get("input", ""), "cwd": kw.get("cwd")}
+            return real_run(["sh", "-c", sops_script], **{k: v for k, v in kw.items() if k != "env"})
+
+        with mock.patch.object(pw.subprocess, "run", side_effect=run):
+            yield calls
+
+    @contextlib.contextmanager
+    def patched(self, rs, work):
+        with mock.patch.object(pw, "load_role_self", return_value=rs), \
+                mock.patch.object(pw, "WORK", work), mock.patch.object(pw, "trust_rebuilt_host"), \
+                mock.patch.object(pw.os, "geteuid", return_value=0):
+            yield
+
+
+if __name__ == "__main__":
+    unittest.main()

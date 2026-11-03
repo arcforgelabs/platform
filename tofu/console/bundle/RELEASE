@@ -1,0 +1,6 @@
+# The arcforgelabs/console release unpacked in this folder. CI checks it with
+# scripts/console/check-bundle.sh: same tarball, same files.
+repo=arcforgelabs/console
+tag=v0.2.0
+commit=aeaba4ddd9a8eaf7ba6ef54d9b090d6f91070638
+sha256=7abdc08e2653158fd530caafacd031c03e55331064da412cf668dadc7320abc1

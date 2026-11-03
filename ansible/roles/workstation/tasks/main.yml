@@ -1,0 +1,51 @@
+---
+# Jobs come from tofu/tailscale/devices.yaml (pushed) or workstations/devices.yaml (local). The golden workstation jobs
+# (platform#201) are Linux only for now; Windows gets the audit and the plan
+# in docs/workstation-rebuild.md.
+- name: Golden baseline (Linux)
+  ansible.builtin.include_tasks: baseline-linux.yml
+  when:
+    - "'baseline' in workstation_jobs"
+    - workstation_os == 'linux'
+
+- name: Dev toolchain (Linux)
+  ansible.builtin.include_tasks: toolchain-linux.yml
+  when:
+    - "'toolchain' in workstation_jobs"
+    - workstation_os == 'linux'
+
+- name: Dotfiles (Linux)
+  ansible.builtin.include_tasks: dotfiles-linux.yml
+  when:
+    - "'dotfiles' in workstation_jobs"
+    - workstation_os == 'linux'
+
+- name: Backup to Cloudflare R2 (Linux)
+  ansible.builtin.include_tasks: backup-linux.yml
+  when:
+    - "'backup' in workstation_jobs"
+    - workstation_os == 'linux'
+
+- name: RustDesk baseline (Linux)
+  ansible.builtin.include_tasks: rustdesk-linux.yml
+  when:
+    - "'remote-desktop' in workstation_jobs"
+    - workstation_os == 'linux'
+
+- name: RustDesk baseline (Windows)
+  ansible.builtin.include_tasks: rustdesk-windows.yml
+  when:
+    - "'remote-desktop' in workstation_jobs"
+    - workstation_os == 'windows'
+
+- name: Disposable Crabbox virtual machines (Linux)
+  ansible.builtin.include_tasks: crabbox-linux.yml
+  when:
+    - "'crabbox' in workstation_jobs"
+    - workstation_os == 'linux'
+
+- name: Crabbox serve for the coordinator (Linux)
+  ansible.builtin.include_tasks: crabbox-serve-linux.yml
+  when:
+    - "'crabbox-serve' in workstation_jobs"
+    - workstation_os == 'linux'

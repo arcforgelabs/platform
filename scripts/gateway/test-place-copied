@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# Offline tests for place-copied: bash scripts/gateway/test-place-copied
+# Stubs for the clipboard, curl and ssh record what each got; no network.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/bin"
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+cat >"$work/bin/xclip" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = -o ]; then cat "$STUB/clip"; else cat >/dev/null; : >"$STUB/clip"; fi
+EOF
+cat >"$work/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$STUB/curl.argv"
+cat >>"$STUB/curl.stdin"
+[ -f "$STUB/curl.fail" ] && exit 22
+case "$*" in *oauth/token*) printf '{"access_token":"x","scope":"%s"}' "$(cat "$STUB/scopes")" ;; esac
+EOF
+cat >"$work/bin/ssh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$STUB/ssh.argv"
+cat >>"$STUB/ssh.stdin"
+[ ! -f "$STUB/ssh.fail" ]
+EOF
+chmod +x "$work/bin/"*
+
+run() { # <clipboard> <args...>
+  local clip="$1"; shift
+  rm -rf "$work/s"; mkdir "$work/s"
+  printf '%s' "$clip" >"$work/s/clip"
+  set +e
+  env -u WAYLAND_DISPLAY STUB="$work/s" PATH="$work/bin:$PATH" GATEWAY_HOST=gw \
+    "$HERE/place-copied" --copied "$@" >"$work/s/out" 2>&1
+  code=$?
+  set -e
+}
+no_leak() { # <secret>
+  ! grep -qF -- "$1" "$work/s/out" || fail "the secret was printed"
+  ! grep -qF -- "$1" "$work/s/ssh.argv" 2>/dev/null || fail "the secret was in ssh argv"
+  ! grep -qF -- "$1" "$work/s/curl.argv" 2>/dev/null || fail "the secret was in curl argv"
+}
+
+# Fake keys are built in parts, so the secret scan does not take them for real ones.
+glsa="glsa""_abcdefghijklmnopqrstuvwxyz012345_0123abcd"
+run "$glsa" apply/grafana.env GRAFANA_AUTH
+[ "$code" = 0 ] || fail "GRAFANA_AUTH: exit $code: $(cat "$work/s/out")"
+grep -q 'arcforgelabs.grafana.net/api/folders' "$work/s/curl.argv" || fail "GRAFANA_AUTH not proved"
+grep -qF "Bearer $glsa" "$work/s/curl.stdin" || fail "curl did not get the token on stdin"
+grep -qx -- '-o BatchMode=yes gw sudo -n /usr/local/sbin/place-key apply/grafana.env GRAFANA_AUTH' "$work/s/ssh.argv" || fail "wrong place-key call"
+[ "$(cat "$work/s/ssh.stdin")" = "$glsa" ] || fail "ssh did not get the token on stdin"
+[ ! -s "$work/s/clip" ] || fail "the clipboard was not cleared"
+no_leak "$glsa"
+
+glc="glc""_eyJvIjoiMTIzIiwibiI6InRvZnUiLCJrIjoiYWJjIn0="
+run "$glc" apply/grafana.env GRAFANA_CLOUD_ACCESS_POLICY_TOKEN
+[ "$code" = 0 ] || fail "glc token: exit $code"
+grep -q 'grafana.com/api/instances' "$work/s/curl.argv" || fail "access policy token not proved"
+grep -q 'place-key apply/grafana.env GRAFANA_CLOUD_ACCESS_POLICY_TOKEN$' "$work/s/ssh.argv" || fail "wrong place-key call"
+no_leak "$glc"
+
+# Options go before the target.
+run "$glc" apply/grafana.env GRAFANA_CLOUD_ACCESS_POLICY_TOKEN --replace
+[ "$code" = 1 ] || fail "an option after the name was taken"
+run "$glc" --replace apply/grafana.env GRAFANA_CLOUD_ACCESS_POLICY_TOKEN
+[ "$code" = 0 ] && grep -q 'GRAFANA_CLOUD_ACCESS_POLICY_TOKEN --replace$' "$work/s/ssh.argv" || fail "--replace not passed"
+
+# A token of the wrong kind or one Grafana refuses is never sent.
+run "$glsa" apply/grafana.env GRAFANA_CLOUD_ACCESS_POLICY_TOKEN
+[ "$code" = 1 ] && [ ! -f "$work/s/ssh.argv" ] || fail "a glsa token went in as an access policy token"
+rm -rf "$work/s"; mkdir "$work/s"; printf '%s' "$glsa" >"$work/s/clip"; touch "$work/s/curl.fail"
+set +e; env -u WAYLAND_DISPLAY STUB="$work/s" PATH="$work/bin:$PATH" "$HERE/place-copied" --copied apply/grafana.env GRAFANA_AUTH >"$work/s/out" 2>&1; code=$?; set -e
+[ "$code" = 1 ] && [ ! -f "$work/s/ssh.argv" ] && [ -s "$work/s/clip" ] || fail "a refused token was sent or the clipboard cleared"
+
+# Tailscale: the scopes must match exactly; the client id follows the secret.
+ts="tskey""-client-kAbC123CNTRL-SecretPart9xYz"
+run "$ts" --scopes auth_keys apply/wazuh-host.env TAILSCALE_OAUTH_CLIENT_SECRET
+[ "$code" = 1 ] && [ ! -f "$work/s/ssh.argv" ] || fail "a client with no scopes was placed"
+rm -rf "$work/s"; mkdir "$work/s"; printf '%s' "$ts" >"$work/s/clip"; printf 'auth_keys' >"$work/s/scopes"
+set +e; env -u WAYLAND_DISPLAY STUB="$work/s" PATH="$work/bin:$PATH" GATEWAY_HOST=gw "$HERE/place-copied" --copied --scopes auth_keys apply/wazuh-host.env TAILSCALE_OAUTH_CLIENT_SECRET >"$work/s/out" 2>&1; code=$?; set -e
+[ "$code" = 0 ] || fail "tailscale: exit $code: $(cat "$work/s/out")"
+[ "$(sed -n 2p "$work/s/ssh.argv")" = '-o BatchMode=yes gw sudo -n /usr/local/sbin/place-key apply/wazuh-host.env TAILSCALE_OAUTH_CLIENT_ID' ] || fail "client id not placed"
+[ "$(sed -n 2p "$work/s/ssh.stdin")" = kAbC123CNTRL ] || fail "wrong client id"
+no_leak "SecretPart9xYz"
+printf 'auth_keys devices:core' >"$work/s/scopes"; printf '%s' "$ts" >"$work/s/clip"; rm -f "$work/s/ssh.argv"
+set +e; env -u WAYLAND_DISPLAY STUB="$work/s" PATH="$work/bin:$PATH" "$HERE/place-copied" --copied --scopes auth_keys apply/wazuh-host.env TAILSCALE_OAUTH_CLIENT_SECRET >"$work/s/out" 2>&1; code=$?; set -e
+[ "$code" = 1 ] && [ ! -f "$work/s/ssh.argv" ] || fail "a client with an extra scope was placed"
+
+# A stack that takes TF_VAR_tailscale_oauth_client gets the secret line only.
+printf 'auth_keys:read' >"$work/s/scopes"; printf '%s' "$ts" >"$work/s/clip"; rm -f "$work/s/ssh.argv" "$work/s/ssh.stdin"
+set +e; env -u WAYLAND_DISPLAY STUB="$work/s" PATH="$work/bin:$PATH" GATEWAY_HOST=gw "$HERE/place-copied" --copied --scopes auth_keys:read plan/customers.env TF_VAR_tailscale_oauth_client >"$work/s/out" 2>&1; code=$?; set -e
+[ "$code" = 0 ] || fail "TF_VAR_tailscale_oauth_client: exit $code: $(cat "$work/s/out")"
+[ "$(cat "$work/s/ssh.argv")" = '-o BatchMode=yes gw sudo -n /usr/local/sbin/place-key plan/customers.env TF_VAR_tailscale_oauth_client' ] || fail "the client id was placed too, or the wrong call"
+grep -q 'client_id=kAbC123CNTRL&' "$work/s/curl.stdin" || fail "the scope check did not use the secret's client id"
+no_leak "SecretPart9xYz"
+printf 'auth_keys' >"$work/s/scopes"; printf '%s' "$ts" >"$work/s/clip"; rm -f "$work/s/ssh.argv"
+set +e; env -u WAYLAND_DISPLAY STUB="$work/s" PATH="$work/bin:$PATH" "$HERE/place-copied" --copied --scopes auth_keys:read plan/customers.env TF_VAR_tailscale_oauth_client >"$work/s/out" 2>&1; code=$?; set -e
+[ "$code" = 1 ] && [ ! -f "$work/s/ssh.argv" ] || fail "a write client went into a plan file"
+
+# The operator public key: form check only, no read call.
+pub="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKAmqotUI93x9SXSqUWALNpOV8RbhY0ldbXo/m9to8zq ops@example"
+run "$pub" plan/customers.env TF_VAR_operator_ssh_public_key
+[ "$code" = 0 ] && [ ! -f "$work/s/curl.argv" ] && [ "$(cat "$work/s/ssh.stdin")" = "$pub" ] || fail "the public key was not placed: $(cat "$work/s/out")"
+run "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ" plan/customers.env TF_VAR_operator_ssh_public_key
+[ "$code" = 1 ] && [ ! -f "$work/s/ssh.argv" ] || fail "a non-ed25519 key was placed"
+
+# The alert email: form check only, no read call.
+run "ops.person@example.org" plan/grafana.env TF_VAR_samuel_email
+[ "$code" = 0 ] && [ ! -f "$work/s/curl.argv" ] && [ "$(cat "$work/s/ssh.stdin")" = ops.person@example.org ] || fail "the email was not placed"
+run "not an address" plan/grafana.env TF_VAR_samuel_email
+[ "$code" = 1 ] && [ ! -f "$work/s/ssh.argv" ] || fail "a bad email was placed"
+
+# Bad targets and names stop before the clipboard is read.
+run "$glsa" ../grafana.env GRAFANA_AUTH
+[ "$code" = 1 ] || fail "a bad target was taken"
+run "$glsa" --scopes auth_keys apply/grafana.env GRAFANA_AUTH
+[ "$code" = 1 ] || fail "--scopes was taken for a Grafana token"
+
+echo "place-copied: all tests passed"

@@ -109,7 +109,7 @@ install -d -o root -g root -m 0700 /run/platform-tofu /etc/arcforge/secrets/plat
 printf 'AWS_ACCESS_KEY_ID=plan-id\n' >/etc/arcforge/secrets/platform/plan/bootstrap.env
 printf 'AWS_ACCESS_KEY_ID=apply-id\n' >/etc/arcforge/secrets/platform/apply/bootstrap.env
 echo 'passphrase: ENC[test]' >/etc/arcforge/platform/tofu-state/bootstrap.sops.yaml
-echo 'localhost 172.105.161.15/32' >/etc/arcforge/platform/ip-deny
+echo 'localhost 194.195.127.214/32' >/etc/arcforge/platform/ip-deny
 printf '#!/bin/sh\nprintf "%%s\\n" "$@" >/tmp/sdrun.args\ncat >/tmp/sdrun.tar\n' >/tmp/fake-systemd-run
 install -o root -g root -m 0755 /tmp/fake-systemd-run /usr/local/bin/systemd-run
 # The OIDC gate has its own attack test (plan-gate-attack.sh). Here it lets
@@ -119,7 +119,9 @@ printf '#!/bin/sh\ncat >/dev/null\nif [ "$1" = --apply ]; then echo aaaaaaaaaaaa
 install -o root -g root -m 0700 /tmp/allow-gate /usr/local/libexec/platform-runner/platform-plan-gate
 # systemctl stand-in: an apply unit is "running" while /tmp/apply-unit-active exists.
 # shellcheck disable=SC2016 # the fake script's own variables
-printf '#!/bin/sh\n[ "$1" = list-units ] && [ -e /tmp/apply-unit-active ] && echo "platform-apply-tailscale-1-2.service loaded active running"\nexit 0\n' >/tmp/fake-systemctl
+# The file holds the stack whose unit runs; like systemctl, the fake lists it
+# only when it matches a pattern argument.
+printf '#!/bin/sh\n[ "$1" = list-units ] && [ -e /tmp/apply-unit-active ] || exit 0\nu="platform-apply-$(cat /tmp/apply-unit-active)-1-2.service"\nfor a; do case "$u" in $a) echo "$u loaded active running" ;; esac; done\nexit 0\n' >/tmp/fake-systemctl
 install -o root -g root -m 0755 /tmp/fake-systemctl /usr/local/bin/systemctl
 install -d -o root -g root -m 0700 /var/lib/platform-tofu
 sed -e 's/{{ ansible_managed }}/test/' -e 's/{{ platform_runner_user }}/platform-runner/g' /role/templates/sudoers.j2 >/etc/sudoers.d/platform-runner
@@ -154,7 +156,7 @@ binds="$(grep '^BindReadOnlyPaths=' /tmp/sdrun.args || true)"
 [ "$binds" = "BindReadOnlyPaths=/run/systemd/resolve/stub-resolv.conf" ] && pass "plan unit: only the DNS stub file is bound from /run" || fail "plan unit binds: ${binds//$'\n'/;}"
 grep -q '^RuntimeDirectory=' /tmp/sdrun.args && fail "plan unit has a RuntimeDirectory under /run" || pass "plan unit: no RuntimeDirectory"
 grep -q '^PrivateTmp=yes$' /tmp/sdrun.args && pass "plan unit: private /tmp" || fail "plan unit: no private /tmp"
-grep -q '^IPAddressDeny=127.0.0.0/8 ::1/128 172.105.161.15/32$' /tmp/sdrun.args && pass "plan unit: IPAddressDeny from ip-deny, keywords as prefixes" || fail "plan unit IPAddressDeny: $(grep IPAddressDeny /tmp/sdrun.args)"
+grep -q '^IPAddressDeny=127.0.0.0/8 ::1/128 194.195.127.214/32$' /tmp/sdrun.args && pass "plan unit: IPAddressDeny from ip-deny, keywords as prefixes" || fail "plan unit IPAddressDeny: $(grep IPAddressDeny /tmp/sdrun.args)"
 # List once into a variable: `tar | grep -q` with pipefail is flaky, because
 # grep can exit before tar finishes writing.
 listing="$(tar -tvf /tmp/sdrun.tar 2>&1 || true)"
@@ -173,16 +175,23 @@ rm -f /tmp/sdrun.args /tmp/sdrun.tar
 runner_sudo platform-tofu apply-merged tofu/bootstrap >/tmp/apply.out 2>&1 || true
 grep -qx apply /tmp/sdrun.args 2>/dev/null && grep -qx tofu/bootstrap /tmp/sdrun.args && pass "apply-merged started an apply unit" || fail "no apply unit: $(cat /tmp/apply.out)"
 for prop in 'DynamicUser=yes' 'InaccessiblePaths=/etc/arcforge' 'TemporaryFileSystem=/run:ro' 'PrivateTmp=yes' 'NoNewPrivileges=yes' \
-  'RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX' 'IPAddressDeny=127.0.0.0/8 ::1/128 172.105.161.15/32'; do
+  'RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX' 'IPAddressDeny=127.0.0.0/8 ::1/128 194.195.127.214/32'; do
   grep -qx "$prop" /tmp/sdrun.args 2>/dev/null && pass "apply unit: $prop" || fail "apply unit lacks $prop"
 done
 grep -aq 'apply-id' /tmp/sdrun.tar && fail "a write key reached the checkout stream" || pass "no write key in the checkout stream"
 [ -e /run/platform-tofu/bootstrap.lock ] && pass "apply-merged takes the stack's host lock" || fail "no lock for apply-merged"
 rm -f /run/platform-tofu/bootstrap.lock
-touch /tmp/apply-unit-active
+echo bootstrap >/tmp/apply-unit-active
 rm -f /tmp/sdrun.args
 out="$(runner_sudo platform-tofu apply-merged tofu/bootstrap 2>&1)" && fail "apply-merged ran beside a running apply unit" ||
-  { grep -q 'an apply unit is still running' <<<"$out" && [ ! -e /tmp/sdrun.args ] && pass "apply-merged refuses while an apply unit still runs" || fail "running unit: $out"; }
+  { grep -q 'an apply unit for bootstrap is still running' <<<"$out" && [ ! -e /tmp/sdrun.args ] && pass "apply-merged refuses while an apply unit of its stack still runs" || fail "running unit: $out"; }
+# Units of other stacks, even one whose name starts with this stack's, do not
+# block it (#527).
+for other in tailscale bootstrap-extra; do
+  echo "$other" >/tmp/apply-unit-active
+  out="$(cd /root && script -qec 'platform-tofu tofu tofu/bootstrap version' /dev/null 2>&1)" || true
+  grep -q 'apply unit' <<<"$out" && fail "a $other apply unit blocked tofu/bootstrap: $out" || pass "a $other apply unit does not block tofu/bootstrap"
+done
 rm -f /tmp/apply-unit-active /run/platform-tofu/bootstrap.lock
 chmod 0755 /var/lib/platform-tofu
 out="$(runner_sudo platform-tofu apply-merged tofu/bootstrap 2>&1)" && fail "apply-merged ran with an open record folder" ||
@@ -200,15 +209,68 @@ in_tty() { script -qec "$*" /dev/null; }
 chown platform-runner /run/platform-tofu
 out="$(cd /root/copy && in_tty platform-tofu tofu tofu/bootstrap version 2>&1)"
 grep -q 'must be root:root 0700' <<<"$out" && pass "apply refuses a lock directory root does not own" || fail "lock dir owner: $out"
-chown root /run/platform-tofu && rmdir /run/platform-tofu && ln -s /tmp /run/platform-tofu
+chown root /run/platform-tofu && rm -f /run/platform-tofu/gateway-role.lock && rmdir /run/platform-tofu && ln -s /tmp /run/platform-tofu
 out="$(cd /root/copy && in_tty platform-tofu tofu tofu/bootstrap version 2>&1)"
 grep -q 'missing or not a directory' <<<"$out" && pass "apply refuses a symlinked lock directory" || fail "lock dir symlink: $out"
 rm /run/platform-tofu && install -d -o root -g root -m 0700 /run/platform-tofu
 (cd /root/copy && in_tty platform-tofu tofu tofu/bootstrap version >/dev/null 2>&1) || true
 [ "$(owner_mode /run/platform-tofu/bootstrap.lock 2>/dev/null)" = "0 600" ] && pass "the lock is made in /run/platform-tofu, root 0600" || fail "lock file: $(ls -l /run/platform-tofu)"
+[ "$(owner_mode /run/platform-tofu/gateway-role.lock 2>/dev/null)" = "0 600" ] && pass "the gateway role lock is made in /run/platform-tofu, root 0600 (#527)" || fail "role lock file: $(ls -l /run/platform-tofu)"
 [ ! -s /tmp/victim ] && pass "nothing was written through a link planted in /run/lock" || fail "wrote through /run/lock"
 
-echo "== 7. new-state-key: only the paper placeholder may be missing, and only with the flag"
+echo "== 8b. output: a root script with no terminal gets the outputs, and nothing else reaches tofu (#592)"
+# shellcheck disable=SC2016 # the fake script's own variables
+printf '#!/bin/sh\necho "$*" >>/tmp/tofu.args\n[ "$1" = output ] && echo "{\\"k\\":{\\"value\\":\\"v\\"}}"\nexit 0\n' >/tmp/fake-tofu
+install -o root -g root -m 0755 /tmp/fake-tofu /usr/local/bin/tofu
+rm -f /tmp/tofu.args
+out="$(cd /root/copy && platform-tofu output tofu/bootstrap </dev/null 2>/dev/null)"
+[ "$out" = '{"k":{"value":"v"}}' ] && pass "output works with no terminal" || fail "output with no terminal: $out"
+[ "$(cat /tmp/tofu.args 2>/dev/null)" = $'init -input=false -lockfile=readonly -no-color\noutput -json' ] && pass "output runs only init and output -json" || fail "output ran: $(cat /tmp/tofu.args 2>/dev/null)"
+out="$(cd /root/copy && platform-tofu tofu tofu/bootstrap output -json </dev/null 2>&1)" && fail "tofu mode ran with no terminal" ||
+  { grep -q 'is interactive' <<<"$out" && pass "the tofu mode still needs a terminal" || fail "tofu mode: $out"; }
+(cd /root/copy && platform-tofu output tofu/bootstrap extra </dev/null >/dev/null 2>&1) && fail "output with an extra argument ran" || pass "output refuses an extra argument"
+runner_sudo platform-tofu output tofu/bootstrap >/dev/null 2>&1 && fail "sudo allowed output" || pass "sudo refuses output to the runner"
+rm -f /usr/local/bin/tofu /tmp/tofu.args
+
+echo "== 8c. list-outputs: an operator reads outputs with each sensitive one hidden, and nothing more (#634)"
+command -v python3 >/dev/null && python3 -c 'import jinja2' 2>/dev/null ||
+  apt-get install -y -qq python3-jinja2 >/dev/null 2>&1 || { apt-get update -qq >/dev/null && apt-get install -y -qq python3-jinja2 >/dev/null; }
+groupadd -g 1991 op && useradd -u 1991 -g 1991 -m -s /bin/bash op
+python3 -I - <<'PY2' >/etc/sudoers.d/platform-operators
+import jinja2
+t = jinja2.Template(open("/role/templates/sudoers-operators.j2").read())
+print(t.render(ansible_managed="test", platform_operators=[{"name": "op"}],
+               platform_mint_scripts=[{"dest": "mint-token"}]))
+PY2
+chmod 0440 /etc/sudoers.d/platform-operators
+visudo -cf /etc/sudoers.d/platform-operators >/dev/null && pass "operator sudo rule parses" || fail "operator sudo rule does not parse"
+# The fake prints what plain `tofu output` prints, and records its arguments
+# and which key it got.
+# shellcheck disable=SC2016 # the fake script's own variables
+printf '#!/bin/sh\nmkdir -p "${TF_DATA_DIR:-.terraform}"\necho "$* key=$AWS_ACCESS_KEY_ID" >>/tmp/tofu.args\n[ "$1" = output ] && printf "ipv4 = \\"203.0.113.5\\"\\nkey = <sensitive>\\n"\nexit 0\n' >/tmp/fake-tofu
+install -o root -g root -m 0755 /tmp/fake-tofu /usr/local/bin/tofu
+setpriv --reuid=1991 --regid=1991 --clear-groups -- mkdir -p /home/op/co/tofu/bootstrap
+op_sudo() { (cd /home/op/co && setpriv --reuid=1991 --regid=1991 --init-groups -- env HOME=/home/op sudo -n "$@" </dev/null); }
+rm -f /tmp/tofu.args
+out="$(op_sudo platform-tofu list-outputs tofu/bootstrap 2>/dev/null)"
+[ "$out" = $'ipv4 = "203.0.113.5"\nkey = <sensitive>' ] && pass "an operator gets the plain list" || fail "operator list-outputs: $out"
+[ "$(cat /tmp/tofu.args 2>/dev/null)" = $'init -input=false -lockfile=readonly -no-color key=plan-id\noutput -no-color key=plan-id' ] &&
+  pass "list-outputs runs only init and plain output, with the plan key" || fail "list-outputs ran: $(cat /tmp/tofu.args 2>/dev/null)"
+[ -z "$(find /home/op/co -user 0 -print -quit)" ] && pass "list-outputs leaves nothing root-owned in the operator's checkout" || fail "root-owned files left: $(find /home/op/co -user 0)"
+rm -f /tmp/tofu.args
+for extra in key -json -raw "-json key"; do
+  # Word splitting is the point: "-json key" is two arguments.
+  # shellcheck disable=SC2086
+  op_sudo platform-tofu list-outputs tofu/bootstrap $extra >/dev/null 2>&1 && fail "list-outputs ran with '$extra'" || pass "list-outputs refuses '$extra'"
+done
+[ ! -e /tmp/tofu.args ] && pass "tofu never ran for an extra argument" || fail "tofu ran: $(cat /tmp/tofu.args)"
+op_sudo platform-tofu output tofu/bootstrap >/dev/null 2>&1 && fail "sudo allowed output (-json) to an operator" || pass "sudo refuses output to an operator"
+op_sudo platform-tofu tofu tofu/bootstrap output key >/dev/null 2>&1 && fail "sudo allowed tofu to an operator" || pass "sudo refuses tofu to an operator"
+op_sudo platform-tofu list-outputs /etc >/dev/null 2>&1 && fail "sudo allowed list-outputs outside tofu/" || pass "sudo refuses list-outputs outside tofu/"
+runner_sudo platform-tofu list-outputs tofu/bootstrap >/dev/null 2>&1 && fail "sudo allowed list-outputs to the runner" || pass "sudo refuses list-outputs to the runner"
+rm -f /usr/local/bin/tofu /tmp/tofu.args
+
+echo "== 7. new-state-key: any placeholder refuses; there is no paper key or flag"
 # shellcheck disable=SC2016 # the fake script's own variables
 printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = --config ] && cp "$2" /tmp/sops-config-used; shift; done\necho "passphrase: ENC[test]"\n' >/tmp/fake-sops-enc
 install -o root -g root -m 0755 /tmp/fake-sops-enc /opt/platform-tools/bin/sops
@@ -222,31 +284,16 @@ sops_rules() { # <first list> <second list>, one recipient per line
   printf '      %s\n' $2
 }
 new_key() { (cd /root/sk && platform-tofu new-state-key "$@" tofu/bootstrap 2>&1); }
-sops_rules "age1k1, age1k2, age1k3, REPLACE_ME_paper" "age1gw, age1k1, age1k2, age1k3, REPLACE_ME_paper" >/root/sk/.sops.yaml
-out="$(new_key)" && fail "new-state-key ran with the paper placeholder and no flag" ||
-  { grep -q 'REPLACE_ME_paper' <<<"$out" && pass "no flag: the paper placeholder still refuses" || fail "no flag: $out"; }
+sops_rules "age1k1, age1k2, REPLACE_ME_offsite" "age1gw, age1k1, age1k2, REPLACE_ME_offsite" >/root/sk/.sops.yaml
+out="$(new_key)" && fail "new-state-key ran with a placeholder recipient" ||
+  { grep -q 'REPLACE_ME_offsite' <<<"$out" && pass "a placeholder recipient refuses" || fail "placeholder: $out"; }
+out="$(new_key --allow-missing-paper)" && fail "the removed --allow-missing-paper flag was accepted" ||
+  pass "the removed --allow-missing-paper flag is refused"
+sops_rules "age1k1, age1k2, age1k3" "age1gw, age1k1, age1k2, age1k3" >/root/sk/.sops.yaml
 rm -f /tmp/sops-config-used
-out="$(new_key --allow-missing-paper)"
-grep -q 'passphrase: ENC\[test\]' <<<"$out" && pass "--allow-missing-paper: encrypted" || fail "--allow-missing-paper: $out"
-grep -q 'WARNING: --allow-missing-paper' <<<"$out" && pass "--allow-missing-paper warns" || fail "no warning: $out"
-used="$(grep -v '^[[:space:]]*#' /tmp/sops-config-used 2>/dev/null)"
-if [ -n "$used" ] && ! grep -q REPLACE_ME_ <<<"$used" && ! grep -q 'age1k3,' <<<"$used" && [ "$(grep -c 'age1k2,' <<<"$used")" = 2 ]; then
-  pass "sops got the rules without the paper placeholder or a dangling comma"
-else
-  fail "rules given to sops: $used"
-fi
-sops_rules "age1k1, REPLACE_ME_paper, age1k3" "age1gw, REPLACE_ME_paper, age1k3" >/root/sk/.sops.yaml
-rm -f /tmp/sops-config-used
-new_key --allow-missing-paper >/dev/null
-used="$(grep -v '^[[:space:]]*#' /tmp/sops-config-used 2>/dev/null)"
-[ -n "$used" ] && ! grep -q REPLACE_ME_ <<<"$used" && [ "$(grep -c 'age1k1,' <<<"$used")" = 1 ] && [ "$(grep -c 'age1gw,' <<<"$used")" = 1 ] &&
-  pass "a paper placeholder inside a list is removed cleanly" || fail "rules given to sops: $used"
-sops_rules "age1k1, age1k2, age1k3, REPLACE_ME_paper" "REPLACE_ME_platform, age1k1, age1k2, age1k3, REPLACE_ME_paper" >/root/sk/.sops.yaml
-out="$(new_key --allow-missing-paper)" && fail "the flag let another placeholder through" ||
-  { grep -q 'REPLACE_ME_platform' <<<"$out" && pass "the flag still refuses any other placeholder" || fail "other placeholder: $out"; }
-sops_rules "age1k1, age1k2, age1k3, age1paper" "age1gw, age1k1, age1k2, age1k3, age1paper" >/root/sk/.sops.yaml
 out="$(new_key)"
-grep -q 'passphrase: ENC\[test\]' <<<"$out" && ! grep -q WARNING <<<"$out" && pass "complete recipients: encrypted with no flag and no warning" || fail "complete: $out"
+grep -q 'passphrase: ENC\[test\]' <<<"$out" && ! grep -q WARNING <<<"$out" && pass "complete recipients: encrypted with no warning" || fail "complete: $out"
+cmp -s /tmp/sops-config-used /root/sk/.sops.yaml && pass "sops got the checkout's rules unchanged" || fail "rules given to sops differ"
 
 echo
 [ "$fails" = 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

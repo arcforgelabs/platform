@@ -15,6 +15,11 @@ output "linode_id" {
   value = linode_instance.gateway.id
 }
 
+output "public_ips" {
+  description = "The host's public IPv4 and SLAAC IPv6 (no prefix). Its backup key works only from these (tofu/customers README, Backup key)."
+  value       = [one(linode_instance.gateway.ipv4), split("/", linode_instance.gateway.ipv6)[0]]
+}
+
 output "tunnel_id" {
   value = cloudflare_zero_trust_tunnel_cloudflared.gateway.id
 }
@@ -39,8 +44,6 @@ output "backup_bucket" {
 output "host_secrets" {
   sensitive = true
   value = {
-    tunnel_token         = data.cloudflare_zero_trust_tunnel_cloudflared_token.gateway.token
-    r2_access_key_id     = cloudflare_account_token.backups.id
-    r2_secret_access_key = sha256(cloudflare_account_token.backups.value)
+    tunnel_token = data.cloudflare_zero_trust_tunnel_cloudflared_token.gateway.token
   }
 }

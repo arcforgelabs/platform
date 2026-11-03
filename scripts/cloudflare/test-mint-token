@@ -61,6 +61,10 @@ existing = json.load(open(os.path.join(state, "existing.json")))
 if method == "GET" and url.endswith("/permission_groups"):
     result = json.load(open(os.path.join(state, "groups.json")))
     print(json.dumps({"success": True, "result": result}))
+elif method == "GET" and url.endswith("/tokens/verify"):
+    bearer = open(conf).read().split("Bearer ", 1)[1].split('"', 1)[0]
+    known = json.load(open(os.path.join(state, "verify.json"))) if os.path.exists(os.path.join(state, "verify.json")) else {}
+    print(json.dumps({"success": True, "result": known.get(bearer, {"id": "tok-new", "status": os.environ.get("FAKE_VERIFY", "active")})}))
 elif method == "GET" and "/tokens?" in url:
     print(json.dumps({"success": True, "result": existing, "result_info": {"total_pages": 1}}))
 elif method == "POST":
@@ -101,7 +105,7 @@ class MintTokenTest(unittest.TestCase):
     def run_cli(self, argv):
         out = io.StringIO()
         with redirect_stdout(out):
-            mt.main(argv, stdin=io.StringIO(MASTER + "\n"), curl=self.curl,
+            mt.main(["--master", "stdin", *argv], stdin=io.StringIO(MASTER + "\n"), curl=self.curl,
                     now=datetime(2026, 10, 15, 3, 0, tzinfo=timezone.utc))
         return out.getvalue()
 
@@ -117,7 +121,7 @@ class MintTokenTest(unittest.TestCase):
     def test_mint_writes_env_file_only(self):
         env = os.path.join(self.secrets, "bootstrap.env")
         out = self.run_cli(["mint", "platform-bootstrap-plan", "--perm", "Workers R2 Storage Read",
-                            "--allow-ip", "172.105.161.15/32", "--allow-ip", "2400:8907::1/128",
+                            "--allow-ip", "194.195.127.214/32", "--allow-ip", "2400:8907::1/128",
                             "--env-file", env])
         self.assert_no_secret_leak(out)
         self.assertEqual(stat.S_IMODE(os.stat(env).st_mode), 0o600)
@@ -126,15 +130,55 @@ class MintTokenTest(unittest.TestCase):
                                  f"AWS_SECRET_ACCESS_KEY={hashlib.sha256(MINTED.encode()).hexdigest()}"])
         body = json.loads(read(os.path.join(self.state, "post.json")))
         self.assertNotIn(MASTER, json.dumps(body))
-        self.assertEqual(body["condition"], {"request_ip": {"in": ["172.105.161.15/32", "2400:8907::1/128"]}})
+        self.assertEqual(body["condition"], {"request_ip": {"in": ["194.195.127.214/32", "2400:8907::1/128"]}})
         self.assertEqual(body["policies"][0]["permission_groups"], [{"id": "g-r2-read"}])
         self.assertNotIn("expires_on", body)
+
+    def test_openbao_path_puts_the_fields_in_openbao_not_a_file(self):
+        # The customer Keycloak backup key goes to secret/keycloak-customer/r2-backup (#221, #390).
+        put = {}
+        self.patch_put(lambda path, data: put.update(path=path, data=data))
+        out = self.run_cli(["mint", "keycloak-customer-r2-backup", "--perm", "Workers R2 Storage Bucket Item Read",
+                            "--bucket", "arcforge-keycloak-backups", "--allow-ip", "192.0.2.10/32",
+                            "--fields", "s3", "--s3-names", "r2_access_key_id,r2_secret_access_key",
+                            "--openbao-path", "keycloak-customer/r2-backup"])
+        self.assert_no_secret_leak(out)
+        self.assertEqual(put, {"path": "keycloak-customer/r2-backup",
+                               "data": {"r2_access_key_id": "tok-new",
+                                        "r2_secret_access_key": hashlib.sha256(MINTED.encode()).hexdigest()}})
+        self.assertEqual(json.loads(out)["openbao_path"], "secret/keycloak-customer/r2-backup")
+        self.assertEqual(os.listdir(self.secrets), [])
+
+    def test_openbao_path_write_fails_so_the_new_token_is_deleted(self):
+        def refuse(path, data):
+            mt.die("OpenBao write secret/x: check-and-set parameter did not match")
+        self.patch_put(refuse)
+        with self.assertRaises(SystemExit):
+            self.run_cli(["mint", "x-key", "--perm", "Workers R2 Storage Read", "--allow-ip", "192.0.2.10/32",
+                          "--openbao-path", "keycloak-customer/r2-backup"])
+        self.assertEqual(read(os.path.join(self.state, "deleted.log")).split(), ["tok-new"])
+
+    def test_openbao_path_refusals(self):
+        self.patch_put(lambda path, data: self.fail("no write expected"))
+        env = os.path.join(self.secrets, "a.env")
+        base = ["mint", "x-key", "--perm", "Workers R2 Storage Read", "--allow-ip", "192.0.2.10/32"]
+        for extra in (["--env-file", env, "--openbao-path", "a/b"], [],
+                      ["--openbao-path", "break-glass/linode"], ["--openbao-path", "../kv-admin/x"],
+                      ["--openbao-path", "toplevel"], ["--openbao-path", "a/b", "--append"]):
+            with self.subTest(extra=extra), self.assertRaises(SystemExit):
+                self.run_cli([*base, *extra])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
+
+    def patch_put(self, fake):
+        real = mt.put_openbao
+        mt.put_openbao = fake
+        self.addCleanup(setattr, mt, "put_openbao", real)
 
     def test_bucket_scope_ttl_and_extra_lines(self):
         env = os.path.join(self.secrets, "github.env")
         self.run_cli(["mint", "platform-github-plan", "--perm", "Workers R2 Storage Bucket Item Read",
                       "--bucket", "arcforge-platform-tfstate-github", "--ttl", "1d",
-                      "--allow-ip", "172.105.161.15/32", "--env-file", env, "--fields", "s3",
+                      "--allow-ip", "194.195.127.214/32", "--env-file", env, "--fields", "s3",
                       "--set", "GITHUB_APP_PERMISSIONS=administration=read"])
         body = json.loads(read(os.path.join(self.state, "post.json")))
         self.assertEqual(body["expires_on"], "2026-10-16T03:00:00Z")
@@ -149,7 +193,7 @@ class MintTokenTest(unittest.TestCase):
         zone = "a" * 32
         self.run_cli(["mint", "platform-customers-apply", "--perm", "Workers R2 Storage Write",
                       "--perm", "DNS Write", "--zone", zone,
-                      "--allow-ip", "172.105.161.15/32", "--env-file", env])
+                      "--allow-ip", "194.195.127.214/32", "--env-file", env])
         body = json.loads(read(os.path.join(self.state, "post.json")))
         self.assertEqual(len(body["policies"]), 2)
         self.assertEqual(body["policies"][0]["permission_groups"], [{"id": "g-r2-write"}])
@@ -160,23 +204,89 @@ class MintTokenTest(unittest.TestCase):
     def test_group_with_account_and_zone_scopes_stays_on_the_zone(self):
         zone = "b" * 32
         self.run_cli(["mint", "both", "--perm", "Account and Zone Read", "--zone", zone,
-                      "--allow-ip", "172.105.161.15/32", "--env-file", os.path.join(self.secrets, "both.env")])
+                      "--allow-ip", "194.195.127.214/32", "--env-file", os.path.join(self.secrets, "both.env")])
         body = json.loads(read(os.path.join(self.state, "post.json")))
         self.assertEqual([list(p["resources"]) for p in body["policies"]],
                          [[f"com.cloudflare.api.account.zone.{zone}"]])
 
+    def test_account_perm_grants_a_two_scope_group_on_the_account_too(self):
+        zone = "c" * 32
+        self.run_cli(["mint", "logs", "--perm", "Account and Zone Read", "--zone", zone,
+                      "--account-perm", "Account and Zone Read",
+                      "--allow-ip", "194.195.127.214/32", "--env-file", os.path.join(self.secrets, "logs.env")])
+        body = json.loads(read(os.path.join(self.state, "post.json")))
+        self.assertEqual([(list(p["resources"]), p["permission_groups"]) for p in body["policies"]],
+                         [(["com.cloudflare.api.account.fdc03af65091401927c0557d895df743"], [{"id": "g-both"}]),
+                          ([f"com.cloudflare.api.account.zone.{zone}"], [{"id": "g-both"}])])
+
+    def test_account_perm_refuses_a_zone_only_group(self):
+        with self.assertRaises(SystemExit):
+            self.run_cli(["mint", "x", "--perm", "DNS Write", "--zone", "d" * 32, "--account-perm", "DNS Write",
+                          "--allow-ip", "1.2.3.4/32", "--env-file", os.path.join(self.secrets, "x.env")])
+
     def test_dry_run_makes_no_write(self):
         env = os.path.join(self.secrets, "x.env")
         out = self.run_cli(["mint", "x", "--perm", "Workers R2 Storage Write", "--ttl", "1d",
-                            "--allow-ip", "172.105.161.15/32", "--env-file", env, "--dry-run"])
+                            "--allow-ip", "194.195.127.214/32", "--env-file", env, "--dry-run"])
         self.assertTrue(json.loads(out)["dry_run"])
         self.assertFalse(os.path.exists(env))
         self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
         self.assertNotIn('"POST"', self.argv_log())
 
+    def test_any_ip_upload_key_with_stack_input_names(self):
+        env = os.path.join(self.secrets, "upload.env")
+        out = self.run_cli(["mint", "arcforge-docs-upload", "--perm", "Workers R2 Storage Bucket Item Read",
+                            "--bucket", "arcforge-docs", "--any-ip", "--env-file", env, "--fields", "s3",
+                            "--s3-names", "TF_VAR_upload_access_key_id,TF_VAR_upload_secret_access_key"])
+        self.assert_no_secret_leak(out)
+        self.assertEqual(json.loads(out)["allow_ip"], "any")
+        body = json.loads(read(os.path.join(self.state, "post.json")))
+        self.assertNotIn("condition", body)
+        self.assertEqual(read(env).splitlines(),
+                         ["TF_VAR_upload_access_key_id=tok-new",
+                          f"TF_VAR_upload_secret_access_key={hashlib.sha256(MINTED.encode()).hexdigest()}"])
+
+    def test_append_adds_the_upload_key_to_the_stack_file(self):
+        env = os.path.join(self.secrets, "docs-site.env")
+        self.run_cli(["mint", "platform-docs-site-apply", "--perm", "Workers R2 Storage Bucket Item Read",
+                      "--bucket", "arcforge-platform-tfstate-docs-site", "--allow-ip", "194.195.127.214/32",
+                      "--env-file", env, "--fields", "s3"])
+        first = read(env)
+        out = self.run_cli(["mint", "arcforge-docs-upload", "--perm", "Workers R2 Storage Bucket Item Read",
+                            "--bucket", "arcforge-docs", "--any-ip", "--env-file", env, "--fields", "s3",
+                            "--s3-names", "TF_VAR_upload_access_key_id,TF_VAR_upload_secret_access_key",
+                            "--append"])
+        self.assert_no_secret_leak(out)
+        self.assertTrue(read(env).startswith(first))
+        self.assertEqual([line.partition("=")[0] for line in read(env).splitlines()],
+                         ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
+                          "TF_VAR_upload_access_key_id", "TF_VAR_upload_secret_access_key"])
+        self.assertEqual(stat.S_IMODE(os.stat(env).st_mode), 0o600)
+
+    def test_append_refuses_a_missing_file_or_a_name_it_holds(self):
+        env = os.path.join(self.secrets, "docs-site.env")
+        base = ["mint", "arcforge-docs-upload", "--perm", "Workers R2 Storage Bucket Item Read",
+                "--bucket", "arcforge-docs", "--any-ip", "--env-file", env, "--fields", "s3", "--append"]
+        with self.assertRaises(SystemExit):
+            self.run_cli(base)
+        with open(env, "w") as f:
+            f.write("AWS_ACCESS_KEY_ID=x\n")
+        os.chmod(env, 0o600)
+        with self.assertRaises(SystemExit):
+            self.run_cli(base)
+        self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
+
     def test_refusals(self):
         env = os.path.join(self.secrets, "y.env")
         cases = [
+            ["mint", "y", "--perm", "Workers R2 Storage Read", "--any-ip",
+             "--env-file", env],  # --any-ip with an account permission
+            ["mint", "y", "--perm", "Workers R2 Storage Bucket Item Read", "--bucket", "b", "--any-ip",
+             "--allow-ip", "1.2.3.4/32", "--env-file", env],  # both
+            ["mint", "y", "--perm", "Workers R2 Storage Read", "--allow-ip", "1.2.3.4/32",
+             "--s3-names", "ONE", "--env-file", env],  # one name
+            ["mint", "y", "--perm", "Workers R2 Storage Read", "--allow-ip", "1.2.3.4/32",
+             "--s3-names", "A=B,C", "--env-file", env],  # a name with =
             ["mint", "y", "--perm", "Workers R2 Storage Read", "--env-file", env],  # no --allow-ip
             ["mint", "y", "--perm", "Workers R2 Storage Bucket Item Read", "--allow-ip", "1.2.3.4/32",
              "--env-file", env],  # bucket-item permission on every bucket
@@ -208,22 +318,157 @@ class MintTokenTest(unittest.TestCase):
                           "--env-file", os.path.join(open_folder, "w.env")])
         self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
 
+    def test_list_perm_filter_shows_policies(self):
+        dns = {"id": "t1", "name": "edge-rules-apply", "status": "active",
+               "policies": [{"resources": {"com.cloudflare.api.account.zone.z1": "*"},
+                             "permission_groups": [{"id": "g-dns-write", "name": "DNS Write"}]}]}
+        r2 = {"id": "t2", "name": "docs-upload", "status": "active",
+              "policies": [{"resources": {"com.cloudflare.edge.r2.bucket.a_default_b": "*"},
+                            "permission_groups": [{"id": "g-item-read", "name": "Workers R2 Storage Bucket Item Read"}]}]}
+        self.existing([dns, r2])
+        out = self.run_cli(["list", "--perm", "dns"])
+        rows = json.loads(out)
+        self.assertEqual([r["name"] for r in rows], ["edge-rules-apply"])
+        self.assertEqual(rows[0]["policies"], [{"resources": ["com.cloudflare.api.account.zone.z1"],
+                                                "permission_groups": ["DNS Write"]}])
+        plain = json.loads(self.run_cli(["list"]))
+        self.assertEqual(len(plain), 2)
+        self.assertNotIn("policies", plain[0])
+        self.assert_no_secret_leak(out)
+
     def test_bad_stdin_is_refused(self):
         with self.assertRaises(SystemExit):
-            mt.main(["list"], stdin=io.StringIO("\n"), curl=self.curl)
+            mt.main(["--master", "stdin", "list"], stdin=io.StringIO("\n"), curl=self.curl)
+
+    def rotation_setup(self, verify="active"):
+        os.environ["FAKE_VERIFY"] = verify
+        self.addCleanup(os.environ.pop, "FAKE_VERIFY", None)
+        policy = {"id": "p1", "effect": "allow", "resources": {"com.cloudflare.edge.r2.bucket.x_default_b": "*"},
+                  "permission_groups": [{"id": "g-item-read", "name": "Workers R2 Storage Bucket Item Read"}]}
+        cond = {"request_ip": {"in": ["194.195.127.214/32"]}}
+        old_cf = "C" * 40
+        self.existing([
+            {"id": "tok-old", "name": "platform-tailscale-plan-20261027", "policies": [policy], "condition": cond},
+            {"id": "tok-cf", "name": "platform-console-plan-20261027", "policies": [policy], "condition": cond},
+            {"id": "tok-fresh", "name": "platform-xforge-b2-plan-20261001", "expires_on": "2026-12-30T00:00:00Z",
+             "policies": [policy], "condition": cond},
+            {"id": "tok-stray", "name": "platform-stray-plan", "policies": [policy], "condition": cond},
+            {"id": "tok-master", "name": "platform-master-20261103", "policies": [policy], "condition": cond},
+        ])
+        write_json(os.path.join(self.state, "verify.json"), {old_cf: {"id": "tok-cf", "status": "active"}})
+        os.mkdir(os.path.join(self.secrets, "plan"), 0o700)
+        self.env = os.path.join(self.secrets, "plan", "tailscale.env")
+        self.console = os.path.join(self.secrets, "plan", "console.env")
+        for path, text in [
+                (self.env, "AWS_ACCESS_KEY_ID=tok-old\nAWS_SECRET_ACCESS_KEY=oldhash\nTAILSCALE_OAUTH_CLIENT_ID=keep\n"),
+                (self.console, f"CLOUDFLARE_API_TOKEN={old_cf}\nAWS_ACCESS_KEY_ID=tok-cf\nAWS_SECRET_ACCESS_KEY=h\n"),
+                (os.path.join(self.secrets, "plan", "xforge-b2.env"), "AWS_ACCESS_KEY_ID=tok-fresh\nAWS_SECRET_ACCESS_KEY=h\n")]:
+            with open(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
+                f.write(text)
+        self.plan = os.path.join(self.tmp, "plan.toml")
+        with open(self.plan, "w") as f:
+            f.write(f'env_dir = "{self.secrets}"\nskip = ["platform-master"]\n')
+
+    def deleted(self):
+        path = os.path.join(self.state, "deleted.log")
+        return read(path).split() if os.path.exists(path) else []
+
+    def test_rotate_finds_homes_swaps_lines_then_deletes_the_old(self):
+        self.rotation_setup()
+        out = self.run_cli(["rotate", "--plan", self.plan])
+        self.assert_no_secret_leak(out)
+        report = json.loads(out)
+        self.assertEqual([r["new"] for r in report["rotated"]],
+                         ["platform-console-plan-20261015", "platform-tailscale-plan-20261015"])
+        self.assertEqual([r["name"] for r in report["not_due"]], ["platform-xforge-b2-plan-20261001"])
+        self.assertEqual(report["unmapped"], ["platform-stray-plan"])
+        self.assertEqual(report["skipped"], ["platform-master-20261103"])
+        body = json.loads(read(os.path.join(self.state, "post.json")))
+        self.assertEqual(body["condition"], {"request_ip": {"in": ["194.195.127.214/32"]}})
+        self.assertEqual(body["policies"][0]["permission_groups"], [{"id": "g-item-read"}])
+        self.assertEqual(body["expires_on"], "2027-01-13T03:00:00Z")
+        new_hash = hashlib.sha256(MINTED.encode()).hexdigest()
+        self.assertEqual(read(self.env).splitlines(), [
+            "AWS_ACCESS_KEY_ID=tok-new", f"AWS_SECRET_ACCESS_KEY={new_hash}", "TAILSCALE_OAUTH_CLIENT_ID=keep"])
+        self.assertEqual(read(self.console).splitlines(), [
+            f"CLOUDFLARE_API_TOKEN={MINTED}", "AWS_ACCESS_KEY_ID=tok-new", f"AWS_SECRET_ACCESS_KEY={new_hash}"])
+        self.assertEqual(stat.S_IMODE(os.stat(self.env).st_mode), 0o600)
+        self.assertEqual(self.deleted(), ["tok-cf", "tok-old"])
+
+    def test_rotate_keeps_the_old_token_when_the_new_one_fails_verify(self):
+        self.rotation_setup(verify="disabled")
+        before = read(self.env)
+        with self.assertRaises(SystemExit):
+            self.run_cli(["rotate", "--plan", self.plan])
+        self.assertEqual(read(self.env), before)
+        self.assertEqual(self.deleted(), ["tok-new", "tok-new"])
+
+    def test_rotate_dry_run_lists_problems_and_a_real_run_then_changes_nothing(self):
+        self.rotation_setup()
+        bad = os.path.join(self.secrets, "plan", "dead.env")
+        with open(os.open(bad, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
+            f.write("CLOUDFLARE_API_TOKEN=" + "D" * 40 + "\n")
+        write_json(os.path.join(self.state, "verify.json"),
+                   {"C" * 40: {"id": "tok-cf", "status": "active"}, "D" * 40: {"id": "tok-gone", "status": "active"}})
+        report = json.loads(self.run_cli(["rotate", "--plan", self.plan, "--dry-run"]))
+        self.assertEqual(report["problems"], [{"env_file": bad, "problem": "CLOUDFLARE_API_TOKEN did not verify as a live token"}])
+        self.assertEqual(len(report["rotated"]), 2)
+        with self.assertRaises(SystemExit):
+            self.run_cli(["rotate", "--plan", self.plan])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
+        self.assertEqual(self.deleted(), [])
+
+    def test_revoke_many_names_only_from_a_dead_host(self):
+        # 3 Nov 2026: tokens still locked to the deleted old gateway (Deploy #621).
+        self.existing([
+            {"id": "t1", "name": "old-a", "condition": {"request_ip": {"in": ["198.51.100.7/32", "2001:db8::7/128"]}}},
+            {"id": "t2", "name": "old-b", "condition": {"request_ip": {"in": ["198.51.100.7/32"]}}},
+            {"id": "t3", "name": "live", "condition": {"request_ip": {"in": ["203.0.113.9/32"]}}},
+        ])
+        dead = ["--only-ip", "198.51.100.7/32", "--only-ip", "2001:db8::7/128"]
+        with self.assertRaises(SystemExit):
+            self.run_cli(["revoke", "old-a", "live", *dead])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "deleted.log")))
+        out = json.loads(self.run_cli(["revoke", "old-a", "old-b", *dead]))
+        self.assertEqual(out["deleted"], {"old-a": ["t1"], "old-b": ["t2"]})
 
     def test_revoke_deletes_token_and_env_file(self):
         env = os.path.join(self.secrets, "apply.env")
         open(env, "w").close()
         self.existing([{"id": "t1", "name": "platform-bootstrap-apply"}, {"id": "t2", "name": "other"}])
         dry = self.run_cli(["revoke", "platform-bootstrap-apply", "--env-file", env, "--dry-run"])
-        self.assertEqual(json.loads(dry)["would_delete"], ["t1"])
+        self.assertEqual(json.loads(dry)["would_delete"], {"platform-bootstrap-apply": ["t1"]})
         self.assertTrue(os.path.exists(env))
         out = json.loads(self.run_cli(["revoke", "platform-bootstrap-apply", "--env-file", env]))
-        self.assertEqual(out["deleted"], ["t1"])
+        self.assertEqual(out["deleted"], {"platform-bootstrap-apply": ["t1"]})
         self.assertFalse(os.path.exists(env))
         self.assertEqual(read(os.path.join(self.state, "deleted.log")), "t1\n")
         self.assert_no_secret_leak(json.dumps(out))
+
+
+class OpenBaoClientTest(unittest.TestCase):
+    def test_master_comes_from_openbao_by_default(self):
+        # Since 3 Nov 2026 the master lives only in OpenBao (Deploy #621).
+        self.assertEqual(mt.parser().parse_args(["list"]).master, "openbao")
+
+    def test_bao_from_the_role_tools_dir_under_sudo_path(self):
+        # On prod-forge-gateway bao is only in /opt/platform-tools/bin, which
+        # sudo's secure_path leaves out (Deploy #621).
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        fake = os.path.join(d, "bao")
+        with open(fake, "w") as f:
+            f.write('#!/bin/sh\necho "tools-bao $BAO_TOKEN $*"\n')
+        os.chmod(fake, 0o700)
+        old_path, old_tools = os.environ.get("PATH", ""), getattr(mt, "TOOLS_BAO", None)
+        os.environ["PATH"] = "/usr/bin:/bin"
+        mt.TOOLS_BAO = fake
+        try:
+            run = mt.bao(["status"], "t1")
+        finally:
+            os.environ["PATH"] = old_path
+            mt.TOOLS_BAO = old_tools
+        self.assertEqual(run.stdout.decode().strip(), "tools-bao t1 status")
 
 
 if __name__ == "__main__":

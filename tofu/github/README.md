@@ -2,7 +2,8 @@
 
 GitHub settings as code. It holds the ruleset on this repo's `main` branch,
 which was made by hand on 8 October 2026 (id `24701994`) and is brought in by
-the `import` block in `main.tf`. Later steps add organisation settings and
+the `import` block in `main.tf`, and this repo's labels from
+`.github/labels.json` (platform#250). Later steps add organisation settings and
 runner groups (GitOps Plan, Repo).
 
 ## The ruleset on `main`
@@ -10,7 +11,7 @@ runner groups (GitOps Plan, Repo).
 | Rule | Setting |
 |---|---|
 | Pull request | Required. One approval, code owner review (`CODEOWNERS`: Samuel, named again for `.github/workflows/`, `CODEOWNERS` and `tofu/github/`), stale approvals dismissed on push. Squash merge only. |
-| Required checks | `context`, `static`, `plan`, `role-test`, from the GitHub Actions app only, and the branch must be up to date with `main`. |
+| Required checks | `context`, `static`, `plan`, `role-test`, `box-policy`, `secret-scan`, from the GitHub Actions app only, and the branch must be up to date with `main`. |
 | History | No deletion, no force push, linear history, signed commits (a squash merge on github.com is signed by GitHub). |
 | Bypass | Organisation admins and repository admins, **in a pull request only** (`bypass_mode = "pull_request"`). Nobody can push to `main` directly. |
 
@@ -25,8 +26,8 @@ GitHub App token for each run from the runner's App (`ansible/roles/gateway-runn
 
 | File | Contents |
 |---|---|
-| `plan/github.env` | `GITHUB_APP_PERMISSIONS=administration=read`; `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` from a Workers R2 Storage Bucket Item Read token for `arcforge-platform-tfstate-github` only |
-| `apply/github.env` | `GITHUB_APP_PERMISSIONS=administration=write`; the same S3 names from an Item Write token for that bucket only |
+| `plan/github.env` | `GITHUB_APP_PERMISSIONS=administration=read,issues=read`; `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` from a Workers R2 Storage Bucket Item Read token for `arcforge-platform-tfstate-github` only |
+| `apply/github.env` | `GITHUB_APP_PERMISSIONS=administration=write,issues=write`; the same S3 names from an Item Write token for that bucket only |
 
 State: bucket `arcforge-platform-tfstate-github` (from `state_stacks` in
 `tofu/bootstrap`), encrypted with this stack's own passphrase,
@@ -52,8 +53,21 @@ blocked.
 3. From a root shell on the gateway, in a copy of merged main:
    `platform-tofu apply tofu/github`. Read the plan: one import and one
    in-place update of `github_repository_ruleset.main`, nothing else.
-4. Open any pull request and check that it shows `context`, `static`, `plan`
-   and `role-test` as required.
+4. Open any pull request and check that it shows `context`, `static`, `plan`,
+   `role-test`, `box-policy` and `secret-scan` as required.
+
+## Labels
+
+`.github/labels.json` is the one list of labels; `.github/labeler.yml` maps
+paths to them in upstream openclaw's shape. Change a label there, in a pull
+request, never in the web page. The 20 labels made outside code before 27 October
+2026 (17 by hand, 3 by Dependabot) are brought in by the `import` block
+(`labels_made_by_hand`). Removing a
+label from the file deletes it from GitHub on the next apply, so the plan
+shows it as a destroy: read it before you type `yes`.
+
+Labels need the runner App's **Issues** permission (read for a plan, write
+for an apply), on top of Administration.
 
 ## Known limit: the plan never shows "No changes"
 

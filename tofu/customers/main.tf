@@ -1,4 +1,4 @@
-# customers: one customer OpenClaw Gateway for each customers/<name>.yaml
+# customers: one customer OpenClaw Gateway for each customers/<client id>.yaml
 # (platform#117). Adding a file adds a Gateway; this file never changes for a
 # new customer. The reference build is prod-golden, made by hand on
 # 18 October 2026 (New Customer Gateway page, Test build tab).
@@ -27,22 +27,21 @@ data "cloudflare_zero_trust_access_identity_providers" "all" {
   account_id = var.account_id
 }
 
-data "cloudflare_account_api_token_permission_groups_list" "r2_write" {
-  account_id = var.account_id
-  name       = "Workers R2 Storage Bucket Item Write"
-}
-
 locals {
   idp_by_login = {
     email_code = one([for p in data.cloudflare_zero_trust_access_identity_providers.all.result : p.id if p.type == "onetimepin"])
+    # Made by tofu/keycloak. Null until that stack is applied.
+    arcforge = one([for p in data.cloudflare_zero_trust_access_identity_providers.all.result : p.id if p.type == "oidc" && p.name == "Arc Forge sign-in"])
   }
 }
 
 # Shared by every Gateway: only Arc Forge support addresses.
 resource "cloudflare_zero_trust_access_group" "support" {
   account_id = var.account_id
-  name       = "Arc Forge support"
-  include    = [for e in local.support_emails : { email = { email = e } }]
+  # Not "Arc Forge support": a hand-built group outside any stack holds that
+  # name, and Cloudflare group names are unique (Deploy #615).
+  name    = "Arc Forge support (customers)"
+  include = [for e in local.support_emails : { email = { email = e } }]
 
   lifecycle {
     precondition {
@@ -56,26 +55,31 @@ module "gateway" {
   source   = "../modules/customer-gateway"
   for_each = local.customers
 
-  name               = each.key
+  client_id          = each.key
+  instance           = try(each.value.instance, "01")
   login              = each.value.login
   staff_email_domain = try(each.value.staff.email_domain, "")
   staff_emails       = try(each.value.staff.emails, [])
   agent_name         = each.value.agent_name
 
-  support_group_id             = cloudflare_zero_trust_access_group.support.id
-  account_id                   = var.account_id
-  zone_id                      = data.cloudflare_zone.space.zone_id
-  zone_name                    = var.zone_name
-  team_name                    = var.team_name
-  identity_provider_id         = local.idp_by_login[each.value.login]
-  r2_write_permission_group_id = one(data.cloudflare_account_api_token_permission_groups_list.r2_write.result).id
-  operator_ssh_public_key      = var.operator_ssh_public_key
+  support_group_id       = cloudflare_zero_trust_access_group.support.id
+  account_id             = var.account_id
+  zone_id                = data.cloudflare_zone.space.zone_id
+  zone_name              = var.zone_name
+  team_name              = var.team_name
+  identity_provider_id   = local.idp_by_login[each.value.login]
+  gateway_ssh_public_key = var.gateway_ssh_public_key
 }
 
-# The file name is the short name, so they can never disagree.
+# The file name is the client ID, so they can never disagree. The display
+# name is the only place the client's real name is written (platform#514).
 check "file_names" {
   assert {
-    condition     = alltrue([for k, c in local.customers : try(c.name, k) == k])
-    error_message = "A customer file's name field differs from its file name."
+    condition     = alltrue([for k, c in local.customers : try(c.id, k) == k])
+    error_message = "A customer file's id field differs from its file name."
+  }
+  assert {
+    condition     = alltrue([for c in local.customers : trimspace(try(c.display_name, "")) != ""]) && length(distinct([for c in local.customers : lower(trimspace(try(c.display_name, "")))])) == length(local.customers)
+    error_message = "Each customer file needs its own display_name."
   }
 }

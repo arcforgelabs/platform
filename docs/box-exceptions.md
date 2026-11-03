@@ -1,0 +1,34 @@
+# Box exceptions
+
+Every server in code is built safe, or it is an exception in the table below
+(platform#254). `scripts/policy/box-policy.py` reads the OpenTofu code on
+every pull request (the `box-policy` job in `.github/workflows/box-gates.yml`)
+and fails when a server:
+
+- has no cloud firewall from its own stack, or a firewall that lets inbound
+  traffic in (`BOX-FW-1` to `BOX-FW-5`),
+- is not on the latest Ubuntu LTS, 26.04 (`BOX-OS-1`),
+- has a first-boot template that leaves SSH passwords on or lets root in with
+  a password (`BOX-SSH-1`),
+- has a first-boot host firewall that does not drop by default, or accepts a
+  TCP port from outside the tailnet (`BOX-SSH-2`),
+- is of a type the gate has no rules for (`BOX-NEW-1`), or
+- when a file under `secrets/` is not SOPS-encrypted, or an age private key is
+  in the repo (`BOX-SEC-1`).
+
+Tailscale SSH and the one-tag rule stay in `tofu/tailscale/test-policy.py`
+(`docs/ssh-exceptions.md`, `docs/tag-exceptions.md`).
+
+An exception needs a rule, a stack, a reason, a fix, an end date and a record.
+A row whose end date has passed fails the gate, and so does a row that no
+problem needs any more. Remove the row in the pull request that ends it.
+
+## Exceptions
+
+| Rule | Where | Why it is an exception | Fix | Ends | Record |
+|---|---|---|---|---|---|
+| `BOX-OS-1` | `tofu/wazuh-host` | Wazuh 4.14 supports Ubuntu up to 24.04 (vendor need, Samuel's Ubuntu rule). | Move wazuh-1 to 26.04 when Wazuh supports it. | 2027-04-30 | #185 |
+| `BOX-FW-1` | `tofu/retire` | Its servers are hand builds imported only to be destroyed (rule 2). `ignore_changes = all`, so the stack never builds or changes a box. | Destroy each one; the rows go when tofu/retire holds no server. | 2026-11-30 | #199 |
+| `BOX-OS-1` | `tofu/retire` | The same: import-only servers, never built from this code. | The same. | 2026-11-30 | #199 |
+| `BOX-SSH-1` | `tofu/retire` | The same: no first boot runs from this code. | The same. | 2026-11-30 | #199 |
+| `BOX-OS-1` | `tofu/staff-keycloak-host` | The restore drill machine boots a disk made from a snapshot of the live 26.04 host, so its image is not in code. | Teach `box-policy.py` to follow a disk made from this stack's own instance snapshot. | 2027-05-01 | #599 |

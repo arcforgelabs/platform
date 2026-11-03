@@ -1,0 +1,147 @@
+<!--
+  {{ ansible_managed }}
+  Wazuh agent configuration for every Arc Forge server (platform#185),
+  role security-agent. Role fragments from files/ossec-roles/ follow.
+  No secret is in this file: the agent key is /var/ossec/etc/client.keys.
+-->
+<ossec_config>
+  <client>
+    <server>
+      <address>{{ security_agent_manager_fqdn }}</address>
+      <port>1514</port>
+      <protocol>tcp</protocol>
+    </server>
+    <config-profile>ubuntu, ubuntu24</config-profile>
+    <notify_time>20</notify_time>
+    <time-reconnect>60</time-reconnect>
+    <auto_restart>yes</auto_restart>
+    <crypto_method>aes</crypto_method>
+    <!-- No password enrolment: the key is made on wazuh-1 and placed here. -->
+    <enrollment>
+      <enabled>no</enabled>
+    </enrollment>
+  </client>
+
+  <client_buffer>
+    <disabled>no</disabled>
+    <queue_size>5000</queue_size>
+    <events_per_second>500</events_per_second>
+  </client_buffer>
+
+  <!-- A compromised manager must not run commands here (hard rule 5). -->
+  <active-response>
+    <disabled>yes</disabled>
+  </active-response>
+
+  <!--
+    No remote upgrade either: the manager must not push packages to this
+    host. Ansible upgrades the agent from the pinned apt source instead.
+  -->
+  <agent-upgrade>
+    <enabled>no</enabled>
+  </agent-upgrade>
+
+  <rootcheck>
+    <disabled>no</disabled>
+    <check_files>yes</check_files>
+    <check_trojans>yes</check_trojans>
+    <check_dev>yes</check_dev>
+    <check_sys>yes</check_sys>
+    <check_pids>yes</check_pids>
+    <check_ports>yes</check_ports>
+    <check_if>yes</check_if>
+    <frequency>43200</frequency>
+    <skip_nfs>yes</skip_nfs>
+  </rootcheck>
+
+  <!-- CIS benchmark for this operating system (Security Configuration Assessment). -->
+  <sca>
+    <enabled>yes</enabled>
+    <scan_on_start>yes</scan_on_start>
+    <interval>12h</interval>
+    <skip_nfs>yes</skip_nfs>
+  </sca>
+
+  <!-- Package and operating system inventory for vulnerability detection on the manager. -->
+  <wodle name="syscollector">
+    <disabled>no</disabled>
+    <interval>1h</interval>
+    <scan_on_start>yes</scan_on_start>
+    <hardware>yes</hardware>
+    <os>yes</os>
+    <network>yes</network>
+    <packages>yes</packages>
+    <ports all="no">yes</ports>
+    <processes>yes</processes>
+  </wodle>
+
+  <!--
+    File integrity. Realtime, no who-data, and report_changes off everywhere,
+    so no file content reaches Wazuh. Secret paths: attributes only.
+  -->
+  <syscheck>
+    <disabled>no</disabled>
+    <frequency>43200</frequency>
+    <scan_on_start>yes</scan_on_start>
+    <alert_new_files>yes</alert_new_files>
+    <directories realtime="yes" report_changes="no">/etc/ssh,/root/.ssh</directories>
+    <directories realtime="yes" report_changes="no">/home/*/.ssh</directories>
+    <directories realtime="yes" report_changes="no">/etc/sudoers,/etc/sudoers.d</directories>
+    <directories realtime="yes" report_changes="no">/etc/passwd,/etc/shadow,/etc/group,/etc/gshadow</directories>
+    <directories realtime="yes" report_changes="no">/etc/systemd/system</directories>
+    <directories realtime="yes" report_changes="no">/etc/cron.d,/etc/cron.daily,/etc/cron.hourly,/etc/cron.weekly,/etc/cron.monthly,/etc/crontab</directories>
+    <directories realtime="yes" report_changes="no">/etc/tailscale</directories>
+    <directories realtime="yes" report_changes="no" check_md5sum="no" check_sha1sum="no" check_sha256sum="no">/var/lib/tailscale/tailscaled.state</directories>
+    <directories realtime="yes" report_changes="no" check_md5sum="no" check_sha1sum="no" check_sha256sum="no">/etc/arcforge/secrets</directories>
+    <directories realtime="yes" report_changes="no">/etc/alloy,/var/ossec/etc/ossec.conf,/var/ossec/etc/local_internal_options.conf</directories>
+    <ignore>/etc/mtab</ignore>
+    <ignore type="sregex">.swp$</ignore>
+    <skip_nfs>yes</skip_nfs>
+    <process_priority>10</process_priority>
+    <synchronization>
+      <enabled>yes</enabled>
+      <interval>5m</interval>
+    </synchronization>
+  </syscheck>
+
+  <!-- System logs. -->
+  <localfile>
+    <log_format>syslog</log_format>
+    <location>/var/log/auth.log</location>
+  </localfile>
+  <localfile>
+    <log_format>journald</log_format>
+    <location>journald</location>
+    <filter field="_SYSTEMD_UNIT" ignore_if_missing="yes">^(ssh|sshd|sudo|systemd-logind|tailscaled|docker|containerd|cron)\.service$</filter>
+  </localfile>
+  <localfile>
+    <log_format>journald</log_format>
+    <location>journald</location>
+    <filter field="SYSLOG_IDENTIFIER">^(sudo|su|useradd|usermod|groupadd|userdel|passwd|chpasswd)$</filter>
+  </localfile>
+  <localfile>
+    <log_format>syslog</log_format>
+    <location>/var/log/dpkg.log</location>
+  </localfile>
+
+  <!-- New listening port: the agent's own command, on its own schedule. -->
+  <localfile>
+    <log_format>full_command</log_format>
+    <command>ss -Htlnp | awk '{print $4, $6}' | sort</command>
+    <alias>listening ports</alias>
+    <frequency>360</frequency>
+  </localfile>
+  <localfile>
+    <log_format>command</log_format>
+    <command>df -P</command>
+    <frequency>360</frequency>
+  </localfile>
+  <localfile>
+    <log_format>full_command</log_format>
+    <command>last -n 20</command>
+    <frequency>360</frequency>
+  </localfile>
+</ossec_config>
+{% for r in security_agent_roles if r in ['docker', 'openbao', 'keycloak'] %}
+{{ lookup('ansible.builtin.file', 'ossec-roles/' ~ r ~ '.xml') }}
+{% endfor %}

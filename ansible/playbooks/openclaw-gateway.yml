@@ -1,12 +1,12 @@
 ---
-# Customer OpenClaw Gateways, one per customers/<name>.yaml (platform#117).
+# Customer OpenClaw Gateways, one per customers/<client id>.yaml (platform#117).
 # Run on prod-forge-gateway from a copy of a merged commit, after
 # tofu/customers has built the host. It reaches each host over the tailnet
-# as arcforge on port 2222.
+# as arcforge on port 2222, with the gateway's root-only customers-deploy key.
 #   cd ansible
 #   ansible-playbook playbooks/openclaw-gateway.yml --check --diff
 #   ansible-playbook playbooks/openclaw-gateway.yml --diff
-#   ansible-playbook playbooks/openclaw-gateway.yml -e customer=acme --tags restore-check
+#   ansible-playbook playbooks/openclaw-gateway.yml -e customer=c7k2mq --tags restore-check
 - name: Read the customer files
   hosts: localhost
   connection: local
@@ -15,21 +15,22 @@
     - name: Load every customer file
       ansible.builtin.set_fact:
         customer_files: >-
-          {{ query('ansible.builtin.fileglob', playbook_dir ~ '/../../customers/*.yaml')
-             | map('ansible.builtin.file') | map('from_yaml') | list }}
+          {{ query('ansible.builtin.file', *query('ansible.builtin.fileglob', playbook_dir ~ '/../../customers/*.yaml'))
+             | map('from_yaml') | list }}
 
-    # -e customer=<name> limits the run to one customer.
+    # -e customer=<client id> limits the run to one customer.
     - name: Add one host for each customer file
       ansible.builtin.add_host:
-        name: "prod-{{ item.name }}"
+        name: "prod-gw-{{ item.id }}-{{ item.instance | default('01') }}"
         groups: [customer_gateways]
         ansible_user: arcforge
         ansible_port: 2222
+        ansible_ssh_private_key_file: /root/.ssh/customers-deploy
         ansible_become: true
         openclaw_gateway_customer: "{{ item }}"
-      loop: "{{ customer_files if customer is not defined else customer_files | selectattr('name', 'equalto', customer) | list }}"
+      loop: "{{ customer_files if customer is not defined else customer_files | selectattr('id', 'equalto', customer) | list }}"
       loop_control:
-        label: "{{ item.name }}"
+        label: "{{ item.id }}"
 
 - name: OpenClaw Gateway for each customer
   hosts: customer_gateways
@@ -45,7 +46,7 @@
     # login, never the Gateway.
     - name: The address returns 302 to the Access login
       ansible.builtin.uri:
-        url: "https://{{ openclaw_gateway_customer.name }}.arcforge.space/"
+        url: "https://{{ openclaw_gateway_customer.id }}.arcforge.space/"
         follow_redirects: none
         status_code: 302
       register: openclaw_gateway_front

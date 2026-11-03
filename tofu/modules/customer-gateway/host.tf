@@ -10,31 +10,38 @@ resource "tailscale_tailnet_key" "join" {
   preauthorized       = true
   expiry              = 3600
   tags                = ["tag:customer"]
-  description         = "prod-${var.name} first boot"
+  description         = "${local.host} first boot"
   recreate_if_invalid = "never"
+}
+
+# Facts that are not in the name (platform#514). The region stays the
+# instance's own region field, so the name stays short.
+locals {
+  tags = ["customer", "env:prod", "role:gw", "client:${var.client_id}"]
 }
 
 # Inbound: drop everything. cloudflared and Tailscale both dial out.
 resource "linode_firewall" "gateway" {
-  label           = "prod-${var.name}-fw"
-  tags            = ["customer"]
+  label           = "${local.host}-fw"
+  tags            = local.tags
   inbound_policy  = "DROP"
   outbound_policy = "ACCEPT"
   # Attached through linode_instance.gateway.firewall_id, at create time.
 }
 
 resource "linode_instance" "gateway" {
-  label  = "prod-${var.name}"
+  label  = local.host
   region = var.region
   type   = var.instance_type
   image  = var.image
-  tags   = ["customer"]
+  tags   = local.tags
 
-  # The operator key only. Root login is off (cloud-init), so the key is for
-  # the arcforge user. root_pass is not set: Linode makes a random one that
-  # is never stored. The break-glass path is the Linode console (Lish) with a
+  # The gateway's customers-deploy key only (gateway-runner role, deploy
+  # keys), so only the gateway's root runs Ansible here. Root login is off
+  # (cloud-init), so the key is for the arcforge user. root_pass is not set:
+  # Linode makes a random one that is never stored. The break-glass path is the Linode console (Lish) with a
   # password reset.
-  authorized_keys = [trimspace(var.operator_ssh_public_key)]
+  authorized_keys = [trimspace(var.gateway_ssh_public_key)]
 
   backups_enabled = true
 
@@ -43,11 +50,11 @@ resource "linode_instance" "gateway" {
 
   metadata {
     user_data = base64encode(templatefile("${path.module}/cloud-init.yaml.tftpl", {
-      hostname                = "prod-${var.name}"
-      operator_ssh_public_key = trimspace(var.operator_ssh_public_key)
-      tailscale_version       = var.tailscale_version
+      hostname               = local.host
+      gateway_ssh_public_key = trimspace(var.gateway_ssh_public_key)
+      tailscale_version      = var.tailscale_version
       # Package signing keys, checked with gpg --show-keys before each repo
-      # is trusted. Read on 2026-10-18 from pkgs.tailscale.com (ubuntu/noble)
+      # is trusted. Re-read on 2026-10-26 from pkgs.tailscale.com (ubuntu/resolute)
       # and pkg.cloudflare.com (cloudflare-public-v2.gpg).
       tailscale_apt_key_fpr  = "2596A99EAAB33821893C0A79458CA832957F5868" # gitleaks:allow (public key fingerprint)
       cloudflare_apt_key_fpr = "CC94B39C77AE7342A68B89628A682D308D4E5E73" # gitleaks:allow (public key fingerprint)

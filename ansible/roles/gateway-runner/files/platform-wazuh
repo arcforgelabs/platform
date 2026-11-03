@@ -1,0 +1,298 @@
+#!/usr/bin/python3 -I
+"""Run one wazuh-1 step from this host. Root only.
+
+    sudo platform-wazuh status
+    sudo platform-wazuh report
+    sudo platform-wazuh seal <40-character commit on main>
+    sudo platform-wazuh shred
+    sudo platform-wazuh manager <40-character commit on main> [--no-alloy-token]
+    sudo platform-wazuh agents <host> <40-character commit on main> [--no-alloy-token]
+
+Steps (ansible/roles/wazuh-manager/README.md, rows 7 and 9, platform#185):
+
+    status      first-boot state on wazuh-1, no secrets: cloud-init status,
+                services, the install folder's file names, the end of the
+                cloud-init, install, indexer and manager logs (no line that
+                names a password), memory and disk
+    report      the first-boot password tool's output with every password
+                hidden: which users got a new password, and the tool's
+                errors (first boot stops when the tool fails, Deploy #399)
+    seal        SOPS-encrypt the admin and wazuh-wui passwords from wazuh-1's
+                first-boot file to the three YubiKeys (the commit's
+                .sops.yaml), into /var/lib/platform-wazuh/out/<commit>-seal/
+                at their repo path, for a pull request
+    shred       shred that first-boot file on wazuh-1, once a sealed copy is
+                in the out folder
+    manager     ansible-playbook playbooks/security-monitoring.yml
+                --limit wazuh-1, from the commit
+    agents      the same playbook --limit <host>: the Wazuh agent and Alloy
+                on one server of the inventory (customer hosts still need
+                security_agent_customer_approved). --no-alloy-token skips
+                the Grafana push token (Alloy stays off) while tofu/grafana
+                is not applied; manager takes it too
+
+An operator on prod-forge-gateway has no root shell, and only root holds the
+wazuh-1 deploy key. Each step runs one fixed command over that key. "seal"
+"manager" and "agents" fetch the commit the way platform-openbao does (on main, the
+tarball's top directory names this repo and that commit). The passwords stay
+in this process's memory and go to sops on stdin; nothing prints them, and
+the gateway cannot decrypt the sealed file. No other argument, option or path
+reaches SSH, SOPS or Ansible.
+
+A rebuilt wazuh-1 has new SSH host keys, and root's known_hosts still holds
+the old ones. Before each step on wazuh-1, the tailnet device named wazuh-1
+(exactly one, tagged tag:wazuh) is compared with the device recorded at the
+last step. When it is a new device, the old host keys are dropped and the
+new box's keys are trusted on first contact, over the tailnet only. The same
+device with a changed key still fails.
+"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+ROLE_SELF = "/usr/local/sbin/platform-role-self"
+WORK = "/var/lib/platform-wazuh"
+SOPS_KEY = "/etc/arcforge/secrets/sops/platform.agekey"
+SHA = re.compile(r"[0-9a-f]{40}")
+HOST = re.compile(r"[a-z][a-z0-9-]{0,62}")
+FILE = "/root/wazuh-install/wazuh-passwords.txt"
+SEALED = "secrets/wazuh/break-glass/dashboard.sops.yaml"
+# wazuh-passwords-tool.sh -a names API users "Wazuh API user <name>".
+LINE = re.compile(r"The password for (?:Wazuh API )?user (admin|wazuh-wui) is (\S+)\s*$")
+TAILNET_NAME = "wazuh-1.tail652898.ts.net"
+KNOWN_HOSTS = "/root/.ssh/known_hosts"
+SSH = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "root@wazuh-1"]
+REMOTE = {
+    # cloud-init-output.log never holds a password: the first-boot script
+    # sends the installer's output to install.log. From that log and the
+    # indexer's logs, every line that names a password is dropped.
+    "status": "cloud-init status --long; echo; "
+              "for u in tailscaled wazuh-indexer wazuh-manager wazuh-dashboard; do "
+              "echo \"$u: $(systemctl is-active $u)\"; done; echo; "
+              "ls -l /root/wazuh-install; echo; "
+              "tail -n 25 /var/log/cloud-init-output.log; echo; "
+              "echo '--- install.log (lines naming a password dropped)'; "
+              "grep -vi pass /root/wazuh-install/install.log 2>/dev/null | tail -n 40; echo; "
+              "echo '--- wazuh-install.log (lines naming a password dropped)'; "
+              "grep -vi pass /var/log/wazuh-install.log 2>/dev/null | tail -n 30; echo; "
+              "echo '--- wazuh-indexer journal'; "
+              "journalctl -u wazuh-indexer -n 30 --no-pager -o cat 2>/dev/null | grep -vi pass; echo; "
+              "echo '--- wazuh-indexer log'; "
+              "tail -n 30 /var/log/wazuh-indexer/wazuh-cluster.log 2>/dev/null | grep -vi pass; echo; "
+              "echo '--- wazuh-manager journal'; "
+              "journalctl -u wazuh-manager -n 40 --no-pager -o cat 2>/dev/null | grep -vi pass; echo; "
+              "echo '--- ossec.log'; "
+              "tail -n 40 /var/ossec/logs/ossec.log 2>/dev/null | grep -vi pass; echo; "
+              "echo '--- api.log'; "
+              "tail -n 20 /var/ossec/logs/api.log 2>/dev/null | grep -vi pass; echo; "
+              "echo '--- api.yaml host lines'; grep -n '^host' /var/ossec/api/configuration/api.yaml; echo; "
+              "free -m; df -h /",
+    "read": f"cat {FILE}",
+    "shred": f"if test -f {FILE}; then shred -u {FILE} && echo shredded; else echo 'already gone'; fi",
+}
+
+
+class Refused(Exception):
+    pass
+
+
+def load_role_self(path: str = ROLE_SELF):
+    loader = importlib.machinery.SourceFileLoader("platform_role_self", path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("platform_role_self", loader))
+    loader.exec_module(module)
+    return module
+
+
+def parse(argv: list[str]) -> tuple[str, str | None]:
+    if argv in (["status"], ["report"], ["shred"]):
+        return argv[0], None
+    if len(argv) == 2 and argv[0] == "seal" and SHA.fullmatch(argv[1]):
+        return argv[0], argv[1]
+    if argv[:1] == ["manager"] and len(argv) in (2, 3) and SHA.fullmatch(argv[1]) \
+            and argv[2:] in ([], ["--no-alloy-token"]):
+        return "manager", argv[1]
+    if (len(argv) in (3, 4) and argv[0] == "agents" and HOST.fullmatch(argv[1])
+            and argv[1] != "wazuh-1" and SHA.fullmatch(argv[2]) and argv[3:] in ([], ["--no-alloy-token"])):
+        return "agents", argv[2]
+    raise SystemExit(__doc__.split("\n\n")[1])
+
+
+def playbook(argv: list[str]) -> list[str]:
+    """The one ansible-playbook command for manager or agents."""
+    cmd = ["ansible-playbook", "playbooks/security-monitoring.yml", "--limit"]
+    cmd.append("wazuh-1" if argv[0] == "manager" else argv[1])
+    if argv[-1] == "--no-alloy-token":
+        cmd += ["-e", "security_agent_grafana_token_from_tofu=false"]
+    return cmd
+
+
+def fetch(rs, sha: str) -> str:
+    """The commit's tree in a fresh root-only folder; returns its path."""
+    with open(rs.CONFIG) as f:
+        repo = json.load(f)["repo"]
+    token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
+    plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
+    token = token_tool.installation_token({"contents": "read"})
+    rs.on_main(token_tool.github, repo, token, sha)
+    os.makedirs(WORK, mode=0o700, exist_ok=True)
+    dest = os.path.join(WORK, sha)
+    shutil.rmtree(dest, ignore_errors=True)
+    os.makedirs(dest, 0o700)
+    with plan_source.tarball(repo, token, sha) as stream:
+        base = repo.replace("/", "-")
+        rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+    return dest
+
+
+def tailnet_device() -> dict:
+    """The one tailnet device named wazuh-1, tagged tag:wazuh."""
+    got = subprocess.run(["tailscale", "status", "--json"], capture_output=True, text=True)
+    if got.returncode != 0:
+        raise Refused("tailscale status failed")
+    peers = [p for p in (json.loads(got.stdout).get("Peer") or {}).values()
+             if p.get("DNSName", "").rstrip(".") == TAILNET_NAME]
+    if len(peers) != 1 or "tag:wazuh" not in (peers[0].get("Tags") or []) or not peers[0].get("ID"):
+        raise Refused(f"want one tailnet device {TAILNET_NAME} tagged tag:wazuh; found {len(peers)}")
+    return peers[0]
+
+
+def trust_rebuilt_host() -> None:
+    """Drop wazuh-1's old host keys once, when the tailnet device is new."""
+    device = tailnet_device()
+    try:
+        with open(os.path.join(WORK, "wazuh-1.node")) as f:
+            known = f.read().strip()
+    except FileNotFoundError:
+        known = None
+    if known == device["ID"]:
+        return
+    for name in [TAILNET_NAME] + list(device.get("TailscaleIPs") or []):
+        subprocess.run(["ssh-keygen", "-R", name, "-f", KNOWN_HOSTS], capture_output=True)
+    os.makedirs(WORK, mode=0o700, exist_ok=True)
+    with open(os.path.join(WORK, "wazuh-1.node"), "w") as f:
+        f.write(device["ID"] + "\n")
+    print(f"platform-wazuh: wazuh-1 is a new tailnet device ({device['ID']}); its old host keys "
+          "are dropped and the new keys are trusted on first contact", file=sys.stderr)
+
+
+def pick(text: str) -> dict[str, str]:
+    """admin and wazuh-wui from the first-boot file, each exactly once."""
+    found: dict[str, list[str]] = {}
+    for line in text.splitlines():
+        m = LINE.search(line)
+        if m:
+            found.setdefault(m.group(1), []).append(m.group(2))
+    if sorted(found) != ["admin", "wazuh-wui"] or any(len(v) != 1 for v in found.values()):
+        raise Refused("the first-boot file does not hold one admin and one wazuh-wui line")
+    return {name: values[0] for name, values in found.items()}
+
+
+def hide(text: str) -> str:
+    """The tool's output with each password replaced; a line that still holds one is dropped."""
+    shown, values = [], set()
+    for line in text.splitlines():
+        m = re.search(r"(The password for (?:Wazuh API )?user \S+ is )(\S+)", line)
+        if m:
+            values.add(m.group(2))
+            line = line[:m.start(2)] + "<hidden>" + line[m.end(2):]
+        shown.append(line)
+    return "".join(l + "\n" for l in shown if not any(v in l for v in values))
+
+
+def report() -> int:
+    got = subprocess.run(SSH + [REMOTE["read"]], capture_output=True, text=True)
+    if got.returncode != 0:
+        print("platform-wazuh: no first-boot password file on wazuh-1", file=sys.stderr)
+        return 1
+    print(hide(got.stdout), end="")
+    return 0
+
+
+def seal(rs, sha: str) -> int:
+    dest = fetch(rs, sha)
+    got = subprocess.run(SSH + [REMOTE["read"]], capture_output=True, text=True)
+    if got.returncode != 0:
+        raise Refused("no first-boot password file on wazuh-1 (run status)")
+    values = pick(got.stdout)
+    del got
+    # JSON strings are YAML strings, so any character in a password is safe.
+    plain = "".join(f"{json.dumps(k.replace('-', '_'))}: {json.dumps(v)}\n" for k, v in sorted(values.items()))
+    out = os.path.join(WORK, "out", f"{sha}-seal")
+    shutil.rmtree(out, ignore_errors=True)
+    target = os.path.join(out, SEALED)
+    os.makedirs(os.path.dirname(target), 0o755)
+    os.chmod(os.path.join(WORK, "out"), 0o755)
+    os.chmod(WORK, 0o711)
+    env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
+    enc = subprocess.run(["sops", "--encrypt", "--input-type", "yaml", "--output-type", "yaml",
+                          "--filename-override", SEALED, "/dev/stdin"],
+                         input=plain, capture_output=True, text=True, cwd=dest, env=env)
+    if enc.returncode != 0 or "\nsops:" not in enc.stdout or any(v in enc.stdout for v in values.values()):
+        raise Refused(f"sops did not encrypt (exit {enc.returncode}); nothing written")
+    with open(target, "w") as f:
+        f.write(enc.stdout)
+    os.chmod(target, 0o644)
+    print(f"platform-wazuh: sealed admin and wazuh-wui for a pull request: {target}", file=sys.stderr)
+    return 0
+
+
+def shred() -> int:
+    outs = os.path.join(WORK, "out")
+    sealed = [d for d in (os.listdir(outs) if os.path.isdir(outs) else [])
+              if os.path.isfile(os.path.join(outs, d, SEALED))]
+    if not sealed:
+        print("platform-wazuh: refused: seal first; no sealed copy in the out folder", file=sys.stderr)
+        return 1
+    return subprocess.run(SSH + [REMOTE["shred"]]).returncode
+
+
+def main(argv: list[str]) -> int:
+    step, sha = parse(argv)
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    if step not in ("status", "report"):
+        # A role run alone; one wazuh step at a time (platform#527).
+        rs = load_role_self()
+        try:
+            rs.host_lock(rs.ROLE_LOCK, shared=True)
+            rs.host_lock("wazuh")
+        except rs.Refused as reason:
+            print(f"platform-wazuh: refused: {reason}", file=sys.stderr)
+            return 1
+    if step != "agents":
+        try:
+            trust_rebuilt_host()
+        except (Refused, ValueError, OSError) as reason:
+            print(f"platform-wazuh: refused: {reason}", file=sys.stderr)
+            return 1
+    if step == "status":
+        return subprocess.run(SSH + [REMOTE["status"]]).returncode
+    if step == "report":
+        return report()
+    if step == "shred":
+        return shred()
+    rs = load_role_self()
+    try:
+        if step == "seal":
+            return seal(rs, sha)
+        dest = fetch(rs, sha)
+    except (Refused, rs.Refused) as reason:
+        print(f"platform-wazuh: refused: {reason}", file=sys.stderr)
+        return 1
+    except (ValueError, KeyError, OSError) as error:
+        print(f"platform-wazuh: refused: {type(error).__name__}: {error}", file=sys.stderr)
+        return 1
+    cmd = playbook(argv)
+    print(f"platform-wazuh: {' '.join(cmd[2:])} from main's code at {sha[:12]}", file=sys.stderr)
+    env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1",
+           "SOPS_AGE_KEY_FILE": SOPS_KEY}
+    return subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=env).returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Encrypt the Wazuh cloud audit's Tailscale OAuth client into
+# secrets/wazuh/cloud-audit-tailscale.sops.yaml, with no paste (platform#185).
+# Run it on the workstation, in a checkout of main:
+#
+#   scripts/wazuh/encrypt-tailscale-audit-client [--copied]
+#
+#   --copied    the secret is on the clipboard already: do not wait for Enter
+#
+# Make the client in the Tailscale console with one scope,
+# logs:configuration:read, and click Copy next to its secret. The script
+# reads the secret from the clipboard and proves it with one OAuth token
+# request: Tailscale must grant exactly that scope. Then `sops encrypt` (public
+# recipients from .sops.yaml only, so no YubiKey tap) writes the file, and the
+# clipboard is cleared. Commit the file in a pull request; the wazuh-manager
+# role reads it with the gateway's key. The secret is never printed, never in
+# argv and never in a plain file.
+set -euo pipefail
+umask 077
+
+TAILSCALE_TOKEN_URL="${TAILSCALE_TOKEN_URL:-https://api.tailscale.com/api/v2/oauth/token}"
+SCOPE="logs:configuration:read"
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+FILE="secrets/wazuh/cloud-audit-tailscale.sops.yaml"
+die() { printf 'encrypt-tailscale-audit-client: %s\n' "$*" >&2; exit 1; }
+
+copied=false
+case "${1:-}" in
+  --copied) copied=true; shift ;;
+  "") ;;
+  *) die "usage: encrypt-tailscale-audit-client [--copied]" ;;
+esac
+[ $# -eq 0 ] || die "usage: encrypt-tailscale-audit-client [--copied]"
+command -v sops >/dev/null || die "sops is not installed"
+
+clip_read() {
+  if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wl-paste >/dev/null; then wl-paste --no-newline
+  elif command -v xclip >/dev/null; then xclip -o -selection clipboard
+  else die "no clipboard tool (wl-paste or xclip)"; fi
+}
+clip_clear() {
+  if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wl-copy >/dev/null; then wl-copy --clear
+  else printf '' | xclip -selection clipboard; fi
+}
+
+if ! $copied; then
+  read -r -p "Click Copy next to the cloud audit client's secret in the Tailscale console, then press Enter. " _ </dev/tty
+fi
+secret="$(clip_read)"
+# A client secret is tskey-client-<client id>-<secret part>.
+[[ "$secret" =~ ^tskey-client-([A-Za-z0-9]+)-[A-Za-z0-9-]+$ ]] ||
+  { secret=""; die "the clipboard does not hold a Tailscale OAuth client secret"; }
+client_id="${BASH_REMATCH[1]}"
+
+granted="$(printf 'client_id=%s&client_secret=%s' "$client_id" "$secret" |
+  curl -q -fsS --proto '=https' --max-redir 0 --max-time 30 --data @- "$TAILSCALE_TOKEN_URL" |
+  python3 -I -c 'import json, sys; print(" ".join(sorted(json.load(sys.stdin).get("scope", "").split())))')" ||
+  { secret=""; die "Tailscale refused the client"; }
+echo "client $client_id has scopes: $granted" >&2
+[ "$granted" = "$SCOPE" ] || { secret=""; die "the client must hold $SCOPE only"; }
+
+tmp="$(mktemp "$REPO/secrets/wazuh/.cloud-audit-tailscale.XXXXXX")"
+trap 'rm -f "$tmp"' EXIT
+if ! printf 'tailscale_enabled: true\ntailscale_client_id: %s\ntailscale_client_secret: %s\n' "$client_id" "$secret" |
+  (cd "$REPO" && sops --encrypt --filename-override "$FILE" --input-type yaml --output-type yaml /dev/stdin) >"$tmp"; then
+  secret=""; die "sops could not encrypt the file"
+fi
+secret=""
+# The bootstrap rule: a gateway key and the three YubiKeys. No plain value.
+for field in tailscale_enabled tailscale_client_id tailscale_client_secret; do
+  grep -qE "^$field: ENC\\[AES256_GCM," "$tmp" || die "$field is not encrypted; nothing written"
+done
+! grep -q 'tskey-' "$tmp" || die "the encrypted file holds a plain value; nothing written"
+# SOPS writes each age entry as "- enc: |" then "recipient: age1...".
+got="$(grep -E '^[[:space:]]+(- )?recipient:' "$tmp" | awk '{print $NF}' | sort -u)"
+yubikeys="$(grep -hE '^age1yubikey1[0-9a-z]+$' "$REPO"/secrets/age-recipients/yubikey-*.txt | sort -u)"
+[ "$(grep -c . <<<"$yubikeys")" -eq 3 ] && [ -z "$(comm -13 <(echo "$got") <(echo "$yubikeys"))" ] ||
+  die "the file is not encrypted to all three YubiKeys; check .sops.yaml"
+grep -qv '^age1yubikey1' <<<"$got" || die "the file has no gateway recipient, so the gateway cannot apply it; check .sops.yaml"
+while read -r r; do
+  grep -qF "$r" "$REPO/.sops.yaml" || die "recipient $r is not in .sops.yaml; nothing written"
+done <<<"$got"
+mv "$tmp" "$REPO/$FILE"
+trap - EXIT
+clip_clear
+echo "wrote $FILE for client $client_id. Commit it in a pull request."

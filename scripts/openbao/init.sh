@@ -5,15 +5,17 @@
 #   sudo scripts/openbao/init.sh
 #
 # Before: the stack is applied, the Ansible role has run, and
-# secrets/age-recipients/ holds all four recipients (three YubiKeys from
-# scripts/yubikey-setup.sh, the paper key from Security 11).
+# secrets/age-recipients/ holds the three YubiKey recipients (from
+# scripts/yubikey-setup.sh), and paper.txt once the offsite place for the
+# printed paper key is planned (self-hosted only, platform#193).
 #
 #  1. Test-encrypts to the recovery-kit recipients, so a broken toolchain
 #     fails before init, not after.
 #  2. bao operator init. The output (the recovery key and the first root
 #     token) stays in this process's memory and is written only as
-#     secrets/recovery/openbao-init-<UTC>.sops.json, encrypted to the four
-#     recipients in secrets/age-recipients/ and nothing else. The gateway
+#     secrets/recovery/openbao-init-<UTC>.sops.json, encrypted to the
+#     recipients in secrets/age-recipients/ (three YubiKeys, and paper.txt
+#     once made) and nothing else. The gateway
 #     cannot decrypt that file.
 #  3. With the root token: the policies in policies/, cert auth, the kv-v2
 #     engine at secret/, and two cert roles: prod-forge-gateway (this host's
@@ -24,19 +26,20 @@
 #  6. Opens a pull request with the recovery-kit file.
 #
 # If it stops, it says which state OpenBao is in and who can finish: after
-# init and before the root token is revoked, only a holder of a YubiKey or
-# the paper key can (the root token is then only in the kit file).
+# init and before the root token is revoked, only a holder of a YubiKey (or
+# the paper key, once made) can (the root token is then only in the kit file).
 #
-# One recovery share: the file is already encrypted to each hardware key and
-# the paper key, and any one of them opens it. Splitting the key inside one
+# One recovery share: the file is already encrypted to each YubiKey (and
+# the paper key, once made), and any one of them opens it. Splitting the key inside one
 # file adds no protection. A root token later comes only from
-# `bao operator generate-root` with that recovery key.
+# the recovery key (scripts/openbao/staff-setup.sh shows how).
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
 need_root
-need_tools bao sops jq tailscale age-plugin-yubikey openssl ssh git
+need_tools bao sops jq tailscale age-plugin-yubikey openssl ssh
 KIT_RECIPIENTS="$(kit_recipients)"
+KIT_COUNT="$(printf '%s\n' "$KIT_RECIPIENTS" | tr ',' '\n' | grep -c .)"
 [ -f "$GATEWAY_CERT" ] || die "no gateway client certificate; run gateway-bootstrap.sh"
 
 # BAO_ADDR from the environment wins (used by the local failure-path test).
@@ -68,7 +71,7 @@ on_exit() {
     configure | revoke)
       say "OpenBao is initialised but setup did NOT finish. The root token is STILL VALID, and only the" >&2
       say "recovery kit file $kit holds it (copy in $RECOVERY_COPY_DIR/)." >&2
-      say "Only a YubiKey or paper-key holder can open that file: this agent cannot finish alone." >&2
+      say "Only a YubiKey (or paper-key) holder can open that file: this agent cannot finish alone." >&2
       say "Either (a) a key holder decrypts $kit, finishes steps 3 to 5 with that root token and" >&2
       say "revokes it, or (b) stop openbao on $OPENBAO_HOST, empty /var/lib/openbao/raft, delete" >&2
       say "$kit and its copy, and run init.sh again (nothing is stored in OpenBao yet)." >&2 ;;
@@ -89,7 +92,7 @@ stage=init
 init="$(bao operator init -recovery-shares=1 -recovery-threshold=1 -format=json)"
 printf '%s' "$init" | sops_encrypt_to "$kit" json "$KIT_RECIPIENTS"
 stanzas="$(jq '.sops.age | length' "$REPO/$kit")"
-[ "$stanzas" = 4 ] || die "kit file has $stanzas age recipients, expected 4"
+[ "$stanzas" = "$KIT_COUNT" ] || die "kit file has $stanzas age recipients, expected $KIT_COUNT"
 install -d -m 0700 "$RECOVERY_COPY_DIR"
 install -m 0600 "$REPO/$kit" "$RECOVERY_COPY_DIR/"
 stage=configure
@@ -105,6 +108,9 @@ for p in "$REPO"/scripts/openbao/policies/*.hcl; do
 done
 bao auth enable -path=cert cert >/dev/null
 bao secrets enable -path=secret -version=2 kv >/dev/null
+# The canary: a random value that nothing uses. Wazuh pages on any request
+# under secret/break-glass/ (platform#185); the gateway policy denies it.
+openssl rand -hex 32 | bao kv put -mount=secret "break-glass/$(openssl rand -hex 4)" value=- >/dev/null
 bao write auth/cert/certs/prod-forge-gateway \
   display_name=prod-forge-gateway certificate=@"$GATEWAY_CERT" \
   token_policies=platform-gateway token_ttl=1h token_max_ttl=8h >/dev/null
@@ -142,6 +148,6 @@ say "root token revoked"
 # 6. Put the kit file in git.
 open_pr "chore/openbao-recovery-kit-$ts" \
   "chore: add the OpenBao recovery kit file (SOPS)" \
-  "Refs #25. Made by scripts/openbao/init.sh. Encrypted to the three YubiKeys and the paper key only; the gateway cannot decrypt it. A second copy is on the gateway in /var/lib/arcforge/recovery-kit/. Check it opens with a YubiKey: sops --decrypt $kit >/dev/null" \
+  "Refs #25. Made by scripts/openbao/init.sh. Encrypted to the YubiKeys (and the paper key, once made) only; the gateway cannot decrypt it. A second copy is on the gateway in /var/lib/arcforge/recovery-kit/. Check it opens with a YubiKey: sops --decrypt $kit >/dev/null" \
   "$kit"
 stage=finished

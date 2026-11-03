@@ -1,7 +1,7 @@
 ---
 - name: Install the base packages
   ansible.builtin.apt:
-    name: [acl, ca-certificates, curl, gnupg, jq, docker.io, unattended-upgrades]
+    name: [acl, ca-certificates, curl, gnupg, jq, docker.io, python3-debian, unattended-upgrades]
     state: present
     update_cache: true
     cache_valid_time: 3600
@@ -48,12 +48,15 @@
     cmd: "loginctl enable-linger {{ openclaw_gateway_user }}"
     creates: "/var/lib/systemd/linger/{{ openclaw_gateway_user }}"
 
+# A check on a new host only predicts the user, so it has no uid yet.
 - name: Set the service user's environment
+  vars:
+    uid: "{{ openclaw_gateway_account.uid | default('check-mode') }}"
   ansible.builtin.set_fact:
     openclaw_gateway_env:
       HOME: "{{ openclaw_gateway_home }}"
-      XDG_RUNTIME_DIR: "/run/user/{{ openclaw_gateway_account.uid }}"
-      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ openclaw_gateway_account.uid }}/bus"
+      XDG_RUNTIME_DIR: "/run/user/{{ uid }}"
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ uid }}/bus"
 
 - name: Make the swap file
   ansible.builtin.command:
@@ -97,7 +100,7 @@
     validate: /usr/sbin/sshd -t -f %s
   notify: Restart ssh.socket
 
-# Ubuntu 24.04 starts sshd from ssh.socket, which owns the port. A change
+# Ubuntu 26.04 starts sshd from ssh.socket, which owns the port. A change
 # needs daemon-reload and a socket restart (the handler).
 - name: Make ssh.socket listen on 2222 only
   ansible.builtin.copy:

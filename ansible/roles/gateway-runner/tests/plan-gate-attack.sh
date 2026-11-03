@@ -76,7 +76,7 @@ for stack in worker $(python3 -c 'import sys, yaml; print(" ".join(yaml.safe_loa
   echo 'passphrase: ENC[test]' >"/etc/arcforge/platform/tofu-state/$stack.sops.yaml"
 done
 echo PLAN_REFRESH=false >>/etc/arcforge/secrets/platform/plan/bootstrap.env  # as tofu/bootstrap/README.md says
-echo 'localhost 172.105.161.15/32' >/etc/arcforge/platform/ip-deny
+echo 'localhost 194.195.127.214/32' >/etc/arcforge/platform/ip-deny
 # sops prints a marked passphrase and notes that it ran; systemd-run records.
 printf '#!/bin/sh\ntouch /tmp/sops-ran\necho SECRET-PASSPHRASE-0123456789abcdef0123456789\n' >/tmp/fake-sops
 install -o root -g root -m 0755 /tmp/fake-sops /opt/platform-tools/bin/sops
@@ -99,7 +99,9 @@ SH
 install -o root -g root -m 0755 /tmp/fake-systemd-run /usr/local/bin/systemd-run
 # systemctl stand-in: an apply unit is "running" while /tmp/apply-unit-active exists.
 # shellcheck disable=SC2016 # the fake script's own variables
-printf '#!/bin/sh\n[ "$1" = list-units ] && [ -e /tmp/apply-unit-active ] && echo "platform-apply-tailscale-1-2.service loaded active running"\nexit 0\n' >/tmp/fake-systemctl
+# The file holds the stack whose unit runs; like systemctl, the fake lists it
+# only when it matches a pattern argument.
+printf '#!/bin/sh\n[ "$1" = list-units ] && [ -e /tmp/apply-unit-active ] || exit 0\nu="platform-apply-$(cat /tmp/apply-unit-active)-1-2.service"\nfor a; do case "$u" in $a) echo "$u loaded active running" ;; esac; done\nexit 0\n' >/tmp/fake-systemctl
 install -o root -g root -m 0755 /tmp/fake-systemctl /usr/local/bin/systemctl
 install -d -o root -g root -m 0700 /var/lib/platform-tofu
 sed -e 's/{{ ansible_managed }}/test/' -e 's/{{ platform_runner_user }}/platform-runner/g' /role/templates/sudoers.j2 >/etc/sudoers.d/platform-runner
@@ -152,7 +154,10 @@ PY
 
 echo "== 1. The real plan step from main's plan.yml, on an honest pull request"
 # PLAN_STACKS_MAIN as #94 sets it: a pull request must still not plan it.
-out="$(run_step "$fake/main.yml" honest pull_request PLAN_STACKS_MAIN=tofu/prod-arc-node 2>&1)"; code=$?
+# The pull_request stacks only: the pull_request_data stack (customers) needs
+# the data scenario, and section 9 runs it.
+pr_stacks="$(python3 -I -c 'import sys, yaml; print(" ".join(s for s in yaml.safe_load(open(sys.argv[1]))["env"]["PLAN_STACKS"].split() if s != "tofu/customers"))' "$fake/main.yml")"
+out="$(run_step "$fake/main.yml" honest pull_request "PLAN_STACKS=$pr_stacks" PLAN_STACKS_MAIN=tofu/prod-arc-node 2>&1)"; code=$?
 [ "$code" = 0 ] && pass "main's plan step succeeded" || fail "main's plan step failed ($code): $out"
 for stack in tofu/bootstrap tofu/github; do
   grep -qx "$stack" /tmp/sdrun.args 2>/dev/null && pass "a plan unit started for $stack" || fail "no plan unit for $stack: $out"
@@ -251,6 +256,7 @@ try "runner_environment is" tofu/bootstrap honest '{"runner_environment": "githu
 try "not from the plan job running now" tofu/bootstrap honest '{"check_run_id": "5003"}'
 try "not from the plan job running now" tofu/bootstrap honest '{"run_id": "1000", "check_run_id": "5004"}'
 try "not from the plan job running now" tofu/bootstrap honest '{"check_run_id": "5002"}'
+try "not from the plan job running now" tofu/bootstrap honest '{"run_id": "1009", "check_run_id": "5009"}'
 try "is not the one on main" tofu/bootstrap branch '{"check_run_id": null}'
 try "not in /etc/arcforge/platform/plan-stacks" tofu/worker honest
 try "may not plan" tofu/bootstrap honest '{"event_name": "pull_request_target"}'
@@ -274,6 +280,14 @@ rm -f /tmp/sdrun.args
 out="$(runner_sudo /usr/local/sbin/platform-tofu plan tofu/bootstrap <<<"$(mint honest '{"check_run_id": null}')" 2>&1)" &&
   grep -qx tofu/bootstrap /tmp/sdrun.args && pass "planned, bound by run and runner id" || fail "fallback: $out"
 
+echo "== 5b. GitHub still shows the job as queued for a moment: the gate reads it again"
+rm -f /tmp/sdrun.args
+out="$(runner_sudo /usr/local/sbin/platform-tofu plan tofu/bootstrap <<<"$(mint honest '{"run_id": "1008", "check_run_id": "5008"}')" 2>&1)" &&
+  grep -qx tofu/bootstrap /tmp/sdrun.args && pass "planned after GitHub caught up" || fail "lagging job: $out"
+rm -f /tmp/sdrun.args
+out="$(runner_sudo /usr/local/sbin/platform-tofu plan tofu/bootstrap <<<"$(mint honest '{"run_id": "1010", "check_run_id": "5010"}')" 2>&1)" &&
+  grep -qx tofu/bootstrap /tmp/sdrun.args && pass "planned after GitHub showed the runner" || fail "job without runner: $out"
+
 echo "== 6. The gate trusts only root's files"
 chown platform-runner /etc/arcforge/platform/plan-stacks
 try "not a root-owned file" tofu/bootstrap honest
@@ -288,18 +302,30 @@ rm -f /tmp/sdrun.args
 out="$(runner_sudo /usr/local/sbin/platform-tofu plan tofu/github <<<"$(mint honest)" 2>&1)" && fail "planned with PLAN_REFRESH=true" ||
   { grep -q 'PLAN_REFRESH=false is the only form' <<<"$out" && [ ! -e /tmp/sdrun.args ] && pass "PLAN_REFRESH=true is refused" || fail "PLAN_REFRESH=true: $out"; }
 sed -i '/^PLAN_REFRESH/d' /etc/arcforge/secrets/platform/plan/github.env
-printf '#!/bin/sh\necho "tofu $*" >>/tmp/tofu.args\n' >/tmp/fake-tofu
+# The fake tofu also records the provider keys it was given.
+cat >/tmp/fake-tofu <<'FAKE'
+#!/bin/sh
+echo "tofu $*" >>/tmp/tofu.args
+echo "vultr=${VULTR_API_KEY:-} tailscale=${TAILSCALE_API_KEY:-}" >/tmp/tofu.env
+FAKE
 install -o root -g root -m 0755 /tmp/fake-tofu /opt/platform-tools/bin/tofu
 install -d -m 0700 /tmp/creds /tmp/src/tofu/bootstrap
 printf 'AWS_ACCESS_KEY_ID=x\nPLAN_REFRESH=false\n' >/tmp/creds/provider
 echo passphrase-for-the-test >/tmp/creds/state-passphrase
 rm -f /tmp/tofu.args
-tar -C /tmp/src -cf - . | CREDENTIALS_DIRECTORY=/tmp/creds bash /role/files/platform-tofu-sandbox plan tofu/bootstrap >/dev/null 2>&1
+sandbox_plan() { tar -C /tmp/src -cf - . | CREDENTIALS_DIRECTORY=/tmp/creds bash /role/files/platform-tofu-sandbox plan tofu/bootstrap >/dev/null 2>&1; }
+sandbox_plan
 grep -qx 'tofu plan -input=false -lock=false -no-color -refresh=false' /tmp/tofu.args && pass "sandbox plans with -refresh=false" || fail "sandbox: $(cat /tmp/tofu.args)"
-sed -i '/^PLAN_REFRESH/d' /tmp/creds/provider
+p=plan-refresh-false-placeholder-not-a-key
+grep -qx "vultr=$p tailscale=$p" /tmp/tofu.env && pass "with PLAN_REFRESH=false, empty Vultr and Tailscale keys get the placeholder" || fail "placeholders: $(cat /tmp/tofu.env)"
+printf 'VULTR_API_KEY=real\nTAILSCALE_OAUTH_CLIENT_ID=kid\n' >>/tmp/creds/provider
+sandbox_plan
+grep -qx 'vultr=real tailscale=' /tmp/tofu.env && pass "a key in the file wins; no Tailscale placeholder beside an OAuth client" || fail "placeholders: $(cat /tmp/tofu.env)"
+sed -i '/^PLAN_REFRESH/d; /^VULTR_API_KEY/d; /^TAILSCALE_OAUTH_CLIENT_ID/d' /tmp/creds/provider
 rm -f /tmp/tofu.args
-tar -C /tmp/src -cf - . | CREDENTIALS_DIRECTORY=/tmp/creds bash /role/files/platform-tofu-sandbox plan tofu/bootstrap >/dev/null 2>&1
+sandbox_plan
 grep -qx 'tofu plan -input=false -lock=false -no-color' /tmp/tofu.args && pass "without it, the sandbox refreshes as before" || fail "sandbox: $(cat /tmp/tofu.args)"
+grep -qx 'vultr= tailscale=' /tmp/tofu.env && pass "without it, no placeholder" || fail "placeholders: $(cat /tmp/tofu.env)"
 # apply: plan, apply that saved plan only when it changes something, then
 # plan again, which must be empty. The fake tofu reports changes until it has
 # applied (or always, with /tmp/tofu.drift).
@@ -378,10 +404,10 @@ try_apply "not in /etc/arcforge/platform/apply-stacks" tofu/bootstrap apply
 try_apply "is not the one on main" tofu/github apply "{\"sha\": \"$(printf 'e%.0s' $(seq 40))\", \"workflow_sha\": \"$(printf 'e%.0s' $(seq 40))\", \"job_workflow_sha\": \"$(printf 'e%.0s' $(seq 40))\"}"
 try_apply "signature does not verify" tofu/github apply --key other
 # A killed apply leaves its unit running: no write may start beside it.
-touch /tmp/apply-unit-active
-try_apply "an apply unit is still running" tofu/github apply
+echo github >/tmp/apply-unit-active
+try_apply "an apply unit for github is still running" tofu/github apply
 out="$(cd /tmp && script -qec 'platform-tofu tofu tofu/github version' /dev/null 2>&1)"
-grep -q 'an apply unit is still running' <<<"$out" && pass "a root shell's tofu also waits for a running apply unit" || fail "root tofu beside a running unit: $out"
+grep -q 'an apply unit for github is still running' <<<"$out" && pass "a root shell's tofu also waits for a running apply unit" || fail "root tofu beside a running unit: $out"
 rm -f /tmp/apply-unit-active
 # The plan mode never takes an apply job's token, and an apply token never
 # plans a main stack it should not: the job name is checked per mode.
@@ -399,7 +425,7 @@ grep -q '"class": "pull_request_data"' /etc/arcforge/platform/plan-stacks && pas
 # The checkout holds the branch's own code and data. None of it may reach
 # the plan unit.
 as_runner mkdir -p "$co/tofu/customers" "$co/customers"
-as_runner sh -c "echo '# BRANCH-CODE' >'$co/tofu/customers/main.tf'; echo 'name: acme # BRANCH-ACME' >'$co/customers/acme.yaml'"
+as_runner sh -c "echo '# BRANCH-CODE' >'$co/tofu/customers/main.tf'; echo 'id: cacme0 # BRANCH-ACME' >'$co/customers/cacme0.yaml'"
 listing() { tar -tvf "$1" | awk '{print substr($1, 1, 1), $NF}' | sort; }
 out="$(run_step "$fake/main.yml" data pull_request PLAN_STACKS=tofu/customers 2>&1)"; code=$?
 [ "$code" = 0 ] && grep -qx tofu/customers /tmp/sdrun.args && pass "main's plan step plans customers for a customer-file pull request" ||
@@ -409,7 +435,7 @@ tarball=/tmp/sdrun.tar.customers
 src="$(mktemp -d)"
 tar -C "$src" -xf "$tarball" 2>/dev/null
 [ "$(cat "$src/tofu/customers/main.tf" 2>&1)" = '# MAIN-CODE' ] && pass "the plan unit got main's code" || fail "code: $(cat "$src/tofu/customers/main.tf" 2>&1)"
-grep -qx '# PR-ACME' "$src/customers/acme.yaml" 2>/dev/null && grep -qx '# PR-ZED' "$src/customers/zed.yaml" 2>/dev/null &&
+grep -qx '# PR-ACME' "$src/customers/cacme0.yaml" 2>/dev/null && grep -qx '# PR-ZED' "$src/customers/czed00.yaml" 2>/dev/null &&
   pass "the plan unit got the pull request's changed and added customer files" || fail "data: $(ls -R "$src" 2>&1)"
 [ -f "$src/customers/old.yaml" ] && [ -f "$src/customers/README.md" ] && pass "main's other files stay" ||
   fail "tree: $(ls -R "$src" 2>&1)"
@@ -441,15 +467,15 @@ try_source "customers/ files and other files (tofu/customers/main.tf)" mixed
 try_source "customers/ files and other files (customers/Acme.yaml)" badname
 try_source "customers/link.yaml is not a plain file (mode 100644) with the compared content in the pull request (mode '120000')" symlink
 try_source "customers/run.yaml is not a plain file (mode 100644) with the compared content in the pull request (mode '100755')" exec
-try_source "customers/acme.yaml is not a plain file (mode 100644) with the compared content" swapped
-try_source "customers/zed.yaml is renamed; only an added or changed customers/ file plans" rename
+try_source "customers/cacme0.yaml is not a plain file (mode 100644) with the compared content" swapped
+try_source "customers/czed00.yaml is renamed; only an added or changed customers/ file plans" rename
 try_source "customers/old.yaml is removed; only an added or changed customers/ file plans" delete
 try_source "a file with an unsafe name 'customers/../x.yaml'" climb
-try_source "customers/acme.yaml is not YAML" badyaml
-try_source "customers/acme.yaml: the keys must be name, login, staff, support_email and agent_name" extrakey
-try_source "customers/acme.yaml: support_email is not a lower-case email address" bademail
-try_source "customers/acme.yaml: name must be the file name" namemismatch
-try_source "customers/acme.yaml uses a YAML anchor or alias" anchor
+try_source "customers/cacme0.yaml is not YAML" badyaml
+try_source "customers/cacme0.yaml: the keys must be id, display_name, login, staff, support_email, agent_name, an optional instance and an optional legal_name" extrakey
+try_source "customers/cacme0.yaml: support_email is not a lower-case email address" bademail
+try_source "customers/cacme0.yaml: id must be the file name" namemismatch
+try_source "customers/cacme0.yaml uses a YAML anchor or alias" anchor
 touch "$fake/redirect-other-commit"
 try_source "the tarball redirect is for 'arcforgelabs/platform/legacy.tar.gz/cccccccccccc" data
 rm -f "$fake/redirect-other-commit"

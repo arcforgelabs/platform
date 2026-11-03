@@ -1,0 +1,83 @@
+# Golden workstation fields per device (platform#201, workstations/golden.yaml).
+# The tailnet name, tags and pushed jobs stay in tofu/tailscale/devices.yaml;
+# this file holds only what the golden standard and the rebuild need.
+#
+#   apply:              push  the forge server applies the role (playbooks/workstation.yml)
+#                       local Samuel applies it on the device (playbooks/workstation-local.yml)
+#   jobs:               local devices only; pushed devices' jobs are in the tailnet file.
+#   operator:           the person's login account.
+#   hardware:           what the device is, as evidence. Not a dependency.
+#   install:            make-autoinstall: the root disk match, and the NVIDIA driver.
+#   allowed_listeners:  ports that may listen on a non-tailnet address.
+#   dotfiles:           device-only files, [{path, content}], path from home.
+#   exceptions:         a golden control this device does not meet yet. Each has a
+#                       reason, an owner and an end date; the check fails after it.
+workstations:
+  workstation-01-x-forge:
+    os: linux
+    apply: push
+    operator: samuelrodda
+    hardware:
+      board: ASUS ProArt X670E-CREATOR WIFI
+      cpu: AMD Ryzen 9 7950X, 16 cores
+      memory_gib: 64
+      gpu: NVIDIA RTX 4090 (vfio-pci for win11-gpu, or host CUDA); AMD iGPU for the desktop
+      tpm: firmware TPM 2.0 (AMD fTPM)
+      disks: [Samsung 990 PRO 2 TB (root), 3x Seagate FireCuda 530 4 TB, Samsung 860 QVO 2 TB SATA]
+      notes: Dual boot with xforge-windows. Hosts the libvirt VMs win11-gpu and the CI runners.
+    # Read 26 Oct 2026: also tcp/8765 (a leftover web server), 53, 67 and 111
+    # (libvirt on the LAN side) and udp/5353. Each needs a reason or goes.
+    allowed_listeners: [tcp/22, udp/41641]
+    install:
+      disk: {model: "Samsung SSD 990 PRO*"}
+      drivers: true
+    exceptions:
+      - control: disk-encryption
+        reason: 0 of 5 drives encrypted (read 26 Oct 2026). Needs a wipe and reinstall in a planned window, after the laptop pilot.
+        owner: samuel
+        until: 2026-12-18
+      - control: disk-unlock
+        reason: Comes with the reinstall.
+        owner: samuel
+        until: 2026-12-18
+      - control: os-latest
+        reason: Ubuntu 24.04.5; 26.04 comes with the reinstall.
+        owner: samuel
+        until: 2026-12-18
+      - control: secure-boot
+        reason: Off in firmware. Turned on at the reinstall, after the NVIDIA and vfio modules are checked as signed.
+        owner: samuel
+        until: 2026-12-18
+  # workstation-02-framework. No tailnet tag: it acts as Samuel and nothing
+  # deploys to it (platform#194 tag plan, #256), so Samuel applies the role here.
+  samuel-laptop:
+    os: linux
+    apply: local
+    jobs: [baseline, toolchain, dotfiles, backup]
+    # Not read yet: the laptop was offline at the 26 Oct audit. Check before the first run.
+    operator: samuelrodda
+    hardware:
+      model: Framework Laptop (Intel, Iris Xe graphics)
+      tpm: firmware TPM 2.0 (Intel PTT)
+      notes: Ubuntu 26.04 on 11 Aug 2026. Pilot for the first wipe and rebuild. Leaves the desk, so its disk must never unlock without a PIN or a YubiKey.
+    install:
+      disk: {size: largest}
+      drivers: false
+    # sshd stays, keys only, and ufw closes it outside the tailnet.
+    allowed_listeners: [tcp/22, udp/41641]
+    dotfiles:
+      # Internal display goes black after resume on i915 (infrastructure
+      # docs/install/workstation-02-framework.md). Keep until Mutter fixes it.
+      - path: .config/environment.d/90-mutter-kms.conf
+        content: "MUTTER_DEBUG_FORCE_KMS_MODE=simple\n"
+  xforge-windows:
+    os: windows
+    apply: push
+    hardware:
+      notes: The same machine as workstation-01-x-forge, booted into Windows. Shares the NTFS drives D, G and H with win11-gpu.
+    allowed_listeners: []
+    exceptions:
+      - control: disk-encryption
+        reason: D, G and H are read by two Windows installs; a protector in one locks out the other (infrastructure docs/install/x-forge-gpu-modes.md). Plan in docs/workstation-rebuild.md, X Forge.
+        owner: samuel
+        until: 2026-12-18

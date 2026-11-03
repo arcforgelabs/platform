@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Put one console-made key from the clipboard into a stack's env file on the
+# gateway, with no paste. Run it on the workstation:
+#
+#   scripts/gateway/place-copied [--copied] [--replace] [--scopes '<scope> ...'] <plan|apply>/<stack>.env <NAME>
+#
+#   <NAME>      a name that place-key takes (scripts/gateway/place-key):
+#               GRAFANA_AUTH, GRAFANA_CLOUD_ACCESS_POLICY_TOKEN,
+#               TAILSCALE_OAUTH_CLIENT_SECRET (also places
+#               TAILSCALE_OAUTH_CLIENT_ID, read from the secret),
+#               TF_VAR_samuel_email (an address, not secret),
+#               TF_VAR_tailscale_oauth_client (the secret only),
+#               TF_VAR_operator_ssh_public_key (not secret), and others
+#   --copied    the key is on the clipboard already: do not wait for Enter
+#               (for a run with no terminal)
+#   --replace   replace a line that is there already
+#   --scopes    Tailscale clients only: the exact scopes the client must hold, for
+#               example 'auth_keys'. Checked before anything is sent
+#
+# Before it sends the key, the script proves it with one read call:
+#   GRAFANA_AUTH                       GET /api/folders on the arcforgelabs stack
+#   GRAFANA_CLOUD_ACCESS_POLICY_TOKEN  GET https://grafana.com/api/instances
+#   TAILSCALE_OAUTH_CLIENT_SECRET      an OAuth token request; with --scopes,
+#                                      the granted scopes must be those
+# The key goes to curl and to SSH on stdin only. On the gateway,
+# `sudo -n place-key` (allowed for operators without a password) checks its
+# form again and writes it. The key is never printed and never in argv. The
+# clipboard is cleared after success and kept on failure.
+set -euo pipefail
+umask 077
+
+GATEWAY_HOST="${GATEWAY_HOST:-prod-forge-gateway}"
+GRAFANA_URL="${GRAFANA_URL:-https://arcforgelabs.grafana.net}"
+GRAFANA_COM_URL="${GRAFANA_COM_URL:-https://grafana.com}"
+TAILSCALE_TOKEN_URL="${TAILSCALE_TOKEN_URL:-https://api.tailscale.com/api/v2/oauth/token}"
+die() { printf 'place-copied: %s\n' "$*" >&2; exit 1; }
+usage() { die "usage: place-copied [--copied] [--replace] [--scopes '<scope> ...'] <plan|apply>/<stack>.env <NAME>"; }
+
+copied=false
+replace=""
+scopes=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --copied) copied=true; shift ;;
+    --replace) replace=" --replace"; shift ;;
+    --scopes) [ $# -ge 2 ] || usage; scopes="$2"; shift 2 ;;
+    -*) usage ;;
+    *) break ;;
+  esac
+done
+[ $# -eq 2 ] || usage
+target="$1"
+name="$2"
+[[ "$target" =~ ^(plan|apply)/[a-z0-9][a-z0-9-]*\.env$ ]] || die "the target must be plan/<stack>.env or apply/<stack>.env"
+[[ "$name" =~ ^[A-Z][A-Za-z0-9_]*$ ]] || usage
+[ -z "$scopes" ] || [ "$name" = TAILSCALE_OAUTH_CLIENT_SECRET ] || [ "$name" = TF_VAR_tailscale_oauth_client ] ||
+  die "--scopes is for TAILSCALE_OAUTH_CLIENT_SECRET or TF_VAR_tailscale_oauth_client only"
+
+clip_read() {
+  if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wl-paste >/dev/null; then wl-paste --no-newline
+  elif command -v xclip >/dev/null; then xclip -o -selection clipboard
+  else die "no clipboard tool (wl-paste or xclip)"; fi
+}
+clip_clear() {
+  if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wl-copy >/dev/null; then wl-copy --clear
+  else printf '' | xclip -selection clipboard; fi
+}
+# One GET with the key as a bearer token, read from stdin; it must answer 200.
+bearer_get() { # <url>
+  printf 'header = "Authorization: Bearer %s"\n' "$key" |
+    curl -q -fsS --proto '=https' --max-redir 0 --max-time 30 -K - -o /dev/null "$1"
+}
+# The Tailscale OAuth token request, body on stdin. Prints the granted scopes.
+tailscale_scopes() { # <client id>
+  printf 'client_id=%s&client_secret=%s' "$1" "$key" |
+    curl -q -fsS --proto '=https' --max-redir 0 --max-time 30 --data @- "$TAILSCALE_TOKEN_URL" |
+    python3 -I -c 'import json, sys; print(" ".join(sorted(json.load(sys.stdin).get("scope", "").split())))'
+}
+place() { # <name> <value>
+  printf '%s\n' "$2" | ssh -o BatchMode=yes "$GATEWAY_HOST" "sudo -n /usr/local/sbin/place-key $target $1$replace"
+}
+
+if ! $copied; then
+  read -r -p "Click Copy next to the $name value in the console, then press Enter. " _ </dev/tty
+fi
+key="$(clip_read)"
+client_id=""
+case "$name" in
+  GRAFANA_AUTH)
+    [[ "$key" =~ ^glsa_[A-Za-z0-9_]{20,120}$ ]] || { key=""; die "the clipboard does not hold a Grafana service account token"; }
+    bearer_get "$GRAFANA_URL/api/folders" || { key=""; die "Grafana refused the token"; } ;;
+  GRAFANA_CLOUD_ACCESS_POLICY_TOKEN)
+    [[ "$key" =~ ^glc_[A-Za-z0-9+/=_-]{20,600}$ ]] || { key=""; die "the clipboard does not hold a Grafana Cloud access policy token"; }
+    bearer_get "$GRAFANA_COM_URL/api/instances" || { key=""; die "Grafana Cloud refused the token"; } ;;
+  TAILSCALE_OAUTH_CLIENT_SECRET | TF_VAR_tailscale_oauth_client)
+    # A client secret is tskey-client-<client id>-<secret part>. A stack that
+    # takes TF_VAR_tailscale_oauth_client reads the id from the secret, so
+    # only the secret line is placed for it.
+    [[ "$key" =~ ^tskey-client-([A-Za-z0-9]+)-[A-Za-z0-9-]+$ ]] || { key=""; die "the clipboard does not hold a Tailscale OAuth client secret"; }
+    secret_client_id="${BASH_REMATCH[1]}"
+    [ "$name" = TF_VAR_tailscale_oauth_client ] || client_id="$secret_client_id"
+    granted="$(tailscale_scopes "$secret_client_id")" || { key=""; die "Tailscale refused the client"; }
+    echo "client $secret_client_id has scopes: $granted" >&2
+    if [ -n "$scopes" ]; then
+      want="$(tr ' ' '\n' <<<"$scopes" | grep . | sort | tr '\n' ' ' | sed 's/ $//')"
+      [ "$granted" = "$want" ] || { key=""; die "the client must hold exactly: $want"; }
+    fi ;;
+  TF_VAR_operator_ssh_public_key)
+    [[ "$key" =~ ^ssh-ed25519\ AAAAC3NzaC1lZDI1NTE5[A-Za-z0-9+/]{48,52}={0,2}(\ [A-Za-z0-9@._-]{1,64})?$ ]] || { key=""; die "the clipboard does not hold one ssh-ed25519 public key line"; } ;;
+  TF_VAR_samuel_email)
+    [[ "$key" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}$ ]] || { key=""; die "the clipboard does not hold an email address"; } ;;
+  *) [[ "$key" =~ ^[A-Za-z0-9._-]{8,200}$ ]] || { key=""; die "the clipboard does not hold one key"; } ;;
+esac
+
+place "$name" "$key" || { key=""; die "place-key on $GATEWAY_HOST refused $name; the clipboard still holds it"; }
+key=""
+if [ -n "$client_id" ]; then
+  place TAILSCALE_OAUTH_CLIENT_ID "$client_id" ||
+    die "the secret is placed but TAILSCALE_OAUTH_CLIENT_ID is not; run again with --replace"
+fi
+clip_clear
+echo "place-copied: $name is in $GATEWAY_HOST:$target; clipboard cleared"

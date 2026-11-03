@@ -15,9 +15,6 @@ mock_provider "cloudflare" {
       ]
     }
   }
-  mock_data "cloudflare_account_api_token_permission_groups_list" {
-    defaults = { result = [{ id = "pg-r2-write", name = "Workers R2 Storage Bucket Item Write", category = "R2", is_selectable = true, scopes = ["com.cloudflare.edge.r2.bucket"] }] }
-  }
   mock_resource "cloudflare_zero_trust_tunnel_cloudflared" {
     defaults = { id = "11111111-2222-3333-4444-555555555555" }
   }
@@ -34,35 +31,35 @@ mock_provider "linode" {
 mock_provider "tailscale" {}
 
 variables {
-  state_passphrase        = "test-passphrase-that-is-long-enough-000"
-  linode_token            = "test"
-  tailscale_oauth_client  = "tskey-client-kTEST-notreal"
-  operator_ssh_public_key = "ssh-ed25519 AAAATEST operator"
-  customers_dir           = "tests/fixtures/one"
+  state_passphrase       = "test-passphrase-that-is-long-enough-000"
+  linode_token           = "test"
+  tailscale_oauth_client = "tskey-client-kTEST-notreal"
+  gateway_ssh_public_key = "ssh-ed25519 AAAATEST gateway"
+  customers_dir          = "tests/fixtures/one"
 }
 
 run "two_customers" {
   command = plan
 
   assert {
-    condition     = toset(keys(module.gateway)) == toset(["acme", "zed"])
+    condition     = toset(keys(module.gateway)) == toset(["cacme0", "czed00"])
     error_message = "One Gateway per customer file."
   }
 
   # Access
   assert {
-    condition     = module.gateway["acme"].hostname == "acme.arcforge.space" && module.gateway["acme"].widget_hostname == "acme-widgets.arcforge.space"
+    condition     = module.gateway["cacme0"].hostname == "cacme0.arcforge.space" && module.gateway["cacme0"].widget_hostname == "cacme0-widgets.arcforge.space"
     error_message = "Host names."
   }
   assert {
-    condition     = cloudflare_zero_trust_access_group.support.name == "Arc Forge support" && length(cloudflare_zero_trust_access_group.support.include) == 1
+    condition     = cloudflare_zero_trust_access_group.support.name == "Arc Forge support (customers)" && length(cloudflare_zero_trust_access_group.support.include) == 1
     error_message = "One shared support group, with the support address once."
   }
 
   # Host
   assert {
-    condition     = module.gateway["zed"].host == "prod-zed"
-    error_message = "Host label."
+    condition     = module.gateway["czed00"].host == "prod-gw-czed00-01" && module.gateway["cacme0"].host == "prod-gw-cacme0-02"
+    error_message = "Host label <env>-<role>-<client id>-<instance> (platform#514)."
   }
 }
 
@@ -74,17 +71,16 @@ run "access_app_and_tunnel" {
   }
 
   variables {
-    name                         = "acme"
-    login                        = "email_code"
-    staff_emails                 = ["ann@acme.example"]
-    agent_name                   = "Acme"
-    support_group_id             = "grp-support"
-    account_id                   = "acct0000000000000000000000000000"
-    zone_id                      = "zone0000000000000000000000000000"
-    zone_name                    = "arcforge.space"
-    team_name                    = "steep-queen-0096"
-    identity_provider_id         = "idp-otp"
-    r2_write_permission_group_id = "pg-r2-write"
+    client_id            = "cacme0"
+    login                = "email_code"
+    staff_emails         = ["ann@acme.example"]
+    agent_name           = "Acme"
+    support_group_id     = "grp-support"
+    account_id           = "acct0000000000000000000000000000"
+    zone_id              = "zone0000000000000000000000000000"
+    zone_name            = "arcforge.space"
+    team_name            = "steep-queen-0096"
+    identity_provider_id = "idp-otp"
   }
 
   assert {
@@ -102,8 +98,8 @@ run "access_app_and_tunnel" {
     error_message = "Staff 24 h, support 8 h."
   }
   assert {
-    condition     = cloudflare_zero_trust_tunnel_cloudflared.gateway.name == "acme-openclaw" && cloudflare_zero_trust_tunnel_cloudflared.gateway.config_src == "cloudflare"
-    error_message = "Remotely managed tunnel <name>-openclaw."
+    condition     = cloudflare_zero_trust_tunnel_cloudflared.gateway.name == "cacme0-gw" && cloudflare_zero_trust_tunnel_cloudflared.gateway.config_src == "cloudflare"
+    error_message = "Remotely managed tunnel <client id>-gw."
   }
   assert {
     condition = (
@@ -122,7 +118,7 @@ run "access_app_and_tunnel" {
     error_message = "Two proxied CNAMEs."
   }
   assert {
-    condition     = cloudflare_r2_bucket.backups.name == "acme-openclaw-backups" && cloudflare_r2_bucket.backups.location == "oc"
+    condition     = cloudflare_r2_bucket.backups.name == "cacme0-gw-backups" && cloudflare_r2_bucket.backups.location == "oc"
     error_message = "Private bucket in Oceania."
   }
   assert {
@@ -137,13 +133,13 @@ run "access_app_and_tunnel" {
     condition = (
       linode_instance.gateway.type == "g6-standard-2" &&
       linode_instance.gateway.region == "ap-southeast" &&
-      linode_instance.gateway.image == "linode/ubuntu24.04" &&
+      linode_instance.gateway.image == "linode/ubuntu26.04" &&
       linode_instance.gateway.backups_enabled == true &&
-      linode_instance.gateway.tags == toset(["customer"]) &&
+      linode_instance.gateway.tags == toset(["customer", "env:prod", "role:gw", "client:cacme0"]) &&
       linode_instance.gateway.root_pass == null &&
       length(linode_instance.gateway.authorized_keys) == 1
     )
-    error_message = "Linode: size, region, image, backups, tag, operator key only, no stored root password."
+    error_message = "Linode: size, region, image, backups, tag, gateway key only, no stored root password."
   }
   assert {
     condition     = linode_firewall.gateway.inbound_policy == "DROP" && linode_firewall.gateway.outbound_policy == "ACCEPT"
@@ -159,16 +155,15 @@ run "empty_staff_is_refused" {
   }
 
   variables {
-    name                         = "acme"
-    login                        = "email_code"
-    agent_name                   = "Acme"
-    support_group_id             = "grp-support"
-    account_id                   = "acct0000000000000000000000000000"
-    zone_id                      = "zone0000000000000000000000000000"
-    zone_name                    = "arcforge.space"
-    team_name                    = "steep-queen-0096"
-    identity_provider_id         = "idp-otp"
-    r2_write_permission_group_id = "pg-r2-write"
+    client_id            = "cacme0"
+    login                = "email_code"
+    agent_name           = "Acme"
+    support_group_id     = "grp-support"
+    account_id           = "acct0000000000000000000000000000"
+    zone_id              = "zone0000000000000000000000000000"
+    zone_name            = "arcforge.space"
+    team_name            = "steep-queen-0096"
+    identity_provider_id = "idp-otp"
   }
 
   expect_failures = [cloudflare_zero_trust_access_group.staff]
@@ -182,17 +177,16 @@ run "login_not_built_yet_is_refused" {
   }
 
   variables {
-    name                         = "acme"
-    login                        = "google"
-    staff_emails                 = ["ann@acme.example"]
-    agent_name                   = "Acme"
-    support_group_id             = "grp-support"
-    account_id                   = "acct0000000000000000000000000000"
-    zone_id                      = "zone0000000000000000000000000000"
-    zone_name                    = "arcforge.space"
-    team_name                    = "steep-queen-0096"
-    identity_provider_id         = "idp-google"
-    r2_write_permission_group_id = "pg-r2-write"
+    client_id            = "cacme0"
+    login                = "google"
+    staff_emails         = ["ann@acme.example"]
+    agent_name           = "Acme"
+    support_group_id     = "grp-support"
+    account_id           = "acct0000000000000000000000000000"
+    zone_id              = "zone0000000000000000000000000000"
+    zone_name            = "arcforge.space"
+    team_name            = "steep-queen-0096"
+    identity_provider_id = "idp-google"
   }
 
   expect_failures = [var.login]
@@ -203,6 +197,65 @@ run "file_name_must_match" {
 
   variables {
     customers_dir = "tests/fixtures/bad-name"
+  }
+
+  expect_failures = [check.file_names]
+}
+
+run "arcforge_login_is_accepted" {
+  command = plan
+
+  module {
+    source = "../modules/customer-gateway"
+  }
+
+  variables {
+    client_id            = "cacme0"
+    login                = "arcforge"
+    staff_emails         = ["ann@acme.example"]
+    agent_name           = "Acme"
+    support_group_id     = "grp-support"
+    account_id           = "acct0000000000000000000000000000"
+    zone_id              = "zone0000000000000000000000000000"
+    zone_name            = "arcforge.space"
+    team_name            = "steep-queen-0096"
+    identity_provider_id = "idp-arcforge"
+  }
+
+  assert {
+    condition     = cloudflare_zero_trust_access_application.gateway.allowed_idps == toset(["idp-arcforge"])
+    error_message = "An arcforge customer signs in only through the Arc Forge sign-in."
+  }
+}
+
+run "client_name_as_id_is_refused" {
+  command = plan
+
+  module {
+    source = "../modules/customer-gateway"
+  }
+
+  variables {
+    client_id            = "horizon"
+    login                = "email_code"
+    staff_emails         = ["ann@acme.example"]
+    agent_name           = "Acme"
+    support_group_id     = "grp-support"
+    account_id           = "acct0000000000000000000000000000"
+    zone_id              = "zone0000000000000000000000000000"
+    zone_name            = "arcforge.space"
+    team_name            = "steep-queen-0096"
+    identity_provider_id = "idp-otp"
+  }
+
+  expect_failures = [var.client_id]
+}
+
+run "display_name_is_required" {
+  command = plan
+
+  variables {
+    customers_dir = "tests/fixtures/no-display-name"
   }
 
   expect_failures = [check.file_names]

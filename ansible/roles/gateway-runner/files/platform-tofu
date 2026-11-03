@@ -9,7 +9,16 @@
 #   platform-tofu plan  tofu/<stack>          root, from any checkout
 #   platform-tofu apply tofu/<stack>          root, from a copy of merged main
 #   platform-tofu tofu  tofu/<stack> <args>   root: any tofu command, write keys
-#   platform-tofu new-state-key [--allow-missing-paper] tofu/<stack>
+#   platform-tofu output tofu/<stack>         root, from a script too: init, then
+#                                             `tofu output -json` (mint scripts)
+#   platform-tofu list-outputs tofu/<stack>   root or an operator: init, then
+#                                             plain `tofu output`; a sensitive
+#                                             value shows as <sensitive>
+#   platform-tofu destroy-target tofu/<stack> <address>
+#                                             root, interactive: destroy one
+#                                             resource only, from a copy of
+#                                             merged main (the operators' delete)
+#   platform-tofu new-state-key tofu/<stack>
 #                                             root: print a new encrypted
 #                                             secrets/tofu-state/<stack>.sops.yaml
 #
@@ -80,10 +89,10 @@ LOCK_DIR=/run/platform-tofu
 # (<stack>.applied), root:root 0700, made by the role. The deploy record lists
 # every pull request merged since. Kept across reboots.
 APPLIED_DIR=/var/lib/platform-tofu
-ALLOWED='^(CLOUDFLARE_API_TOKEN|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|GITHUB_OWNER|TAILSCALE_OAUTH_CLIENT_ID|TAILSCALE_OAUTH_CLIENT_SECRET|B2_APPLICATION_KEY_ID|B2_APPLICATION_KEY|TF_VAR_[a-z0-9_]+)$'
+ALLOWED='^(CLOUDFLARE_API_TOKEN|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|GITHUB_OWNER|TAILSCALE_OAUTH_CLIENT_ID|TAILSCALE_OAUTH_CLIENT_SECRET|B2_APPLICATION_KEY_ID|B2_APPLICATION_KEY|VULTR_API_KEY|KEYCLOAK_CLIENT_ID|KEYCLOAK_CLIENT_SECRET|KEYCLOAK_ACCESS_TOKEN|GRAFANA_AUTH|GRAFANA_CLOUD_ACCESS_POLICY_TOKEN|TF_VAR_[a-z0-9_]+)$'
 
 die() { echo "platform-tofu: $*" >&2; exit 1; }
-usage() { sed -n '2,14p' "$0" >&2; exit 2; }
+usage() { sed -n '2,23p' "$0" >&2; exit 2; }
 
 [ "$(id -u)" = 0 ] || die "run as root"
 
@@ -261,6 +270,7 @@ plan() {
       esac
     fi
   fi
+  role_shared # plans share a stack, but never overlap a role run
   state_passphrase "$name" "$tmp/state-passphrase"
   credentials plan "$name" "$tmp/provider.env"
   sandbox plan "$stack" "$name" "$src"
@@ -296,12 +306,12 @@ root_only() {
   case "$(pwd -P)/" in /var/lib/platform-runner/*) die "never $mode from the runner's checkout" ;; esac
 }
 
-load_write_env() { # <stack name>
+load_env() { # <plan|apply> <stack name>
   local key value
-  state_passphrase "$1" "$tmp/state-passphrase"
+  state_passphrase "$2" "$tmp/state-passphrase"
   TF_VAR_state_passphrase="$(<"$tmp/state-passphrase")"
   export TF_VAR_state_passphrase
-  credentials apply "$1" "$tmp/provider.env"
+  credentials "$1" "$2" "$tmp/provider.env"
   while IFS='=' read -r key value; do export "$key=$value"; done <"$tmp/provider.env"
   export TF_IN_AUTOMATION=1
 }
@@ -321,21 +331,32 @@ root_dir() { # <dir>: a real directory, root:root 0700
 # runner crash): systemd-run --wait does not take its unit down with it, and
 # the EXIT trap does not run on SIGKILL. The host lock goes with the killed
 # process, so without this check the next run could write a stack while the
-# old unit still does. Any running apply unit, for any stack, stops every
-# write path. Fail closed when systemd cannot be asked.
-no_apply_running() {
+# old unit still does. A running apply unit for this stack stops every write
+# path to it; units of other stacks do not, so stacks run side by side
+# (#527). Unit names are platform-apply-<stack>-<seconds>-<pid>, so the exact
+# pattern keeps xforge from matching xforge-b2. Fail closed when systemd
+# cannot be asked.
+no_apply_running() { # <stack name>
   local units
   units="$(systemctl list-units --plain --no-legend --type=service \
-    --state=active,activating,deactivating,reloading 'platform-apply-*')" ||
+    --state=active,activating,deactivating,reloading "platform-apply-$1-*")" ||
     die "cannot list platform-apply units; refusing to start"
+  units="$(grep -E "^platform-apply-$1-[0-9]+-[0-9]+\.service" <<<"$units")" || true
   if [ -n "$units" ]; then
-    die "an apply unit is still running (${units%% *}); wait for it, or stop it and plan before anything else"
+    die "an apply unit for $1 is still running (${units%% *}); wait for it, or stop it and plan before anything else"
   fi
+}
+
+role_shared() { # a gateway role run (platform-role-self) holds it alone (#527)
+  root_dir "$LOCK_DIR"
+  exec 8>"$LOCK_DIR/gateway-role.lock"
+  flock -s -n 8 || die "a gateway role run holds $LOCK_DIR/gateway-role.lock; run again when it ends"
 }
 
 lock() { # one OpenTofu run per stack on this host
   root_dir "$LOCK_DIR"
-  no_apply_running
+  no_apply_running "$1"
+  role_shared
   exec 9>"$LOCK_DIR/$1.lock"
   flock -n 9 || die "another run on this stack holds $LOCK_DIR/$1.lock"
 }
@@ -360,12 +381,41 @@ apply() {
   name="$(stack_name "$stack")"
   root_only
   lock "$name"
-  load_write_env "$name"
+  load_env apply "$name"
   cd "$stack"
   tofu init -input=false -lockfile=readonly
   tofu plan -input=false -out="$tmp/tfplan"
   read -r -p "Apply this plan to $stack? Type yes: " answer
   [ "$answer" = yes ] || die "not applied"
+  tofu apply -input=false "$tmp/tfplan"
+}
+
+# One resource, by address, and nothing else. The plan must hold exactly one
+# change, a delete of that address; anything more (a dependent resource, a
+# replacement, an import) stops it before the prompt. Operators may run this
+# (sudoers-operators.j2); "tofu" stays root-shell only.
+destroy_target() {
+  [ $# -eq 2 ] || usage
+  local stack="$1" address="$2" name answer
+  name="$(stack_name "$stack")"
+  [[ "$address" =~ ^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*(\[\"[A-Za-z0-9._-]+\"\])?$ ]] ||
+    die "the address must look like type.name or type.name[\"key\"], not '$address'"
+  root_only
+  lock "$name"
+  load_env apply "$name"
+  cd "$stack"
+  tofu init -input=false -lockfile=readonly
+  tofu plan -input=false -destroy -target="$address" -out="$tmp/tfplan"
+  tofu show -json "$tmp/tfplan" | python3 -I -c '
+import json, sys
+plan = json.load(sys.stdin)
+changes = [(c["address"], c["change"]["actions"]) for c in plan.get("resource_changes", [])
+           if c["change"]["actions"] != ["no-op"]]
+if changes != [(sys.argv[1], ["delete"])]:
+    sys.exit(f"platform-tofu: the plan is not exactly one delete of {sys.argv[1]}: {changes}; nothing destroyed")
+' "$address" || exit 1
+  read -r -p "Destroy $address in $stack? Type yes: " answer
+  [ "$answer" = yes ] || die "not destroyed"
   tofu apply -input=false "$tmp/tfplan"
 }
 
@@ -376,59 +426,70 @@ raw() {
   shift
   root_only
   lock "$name"
-  load_write_env "$name"
+  load_env apply "$name"
   cd "$stack"
   tofu "$@"
+}
+
+# The stack's outputs as JSON, for the root scripts that copy minted keys to
+# their one destination (put-arc-keys.sh, place-keys, platform-workstation).
+# Those run with no terminal, so this mode does not ask for one. It runs only
+# init and output; nothing else reaches tofu (platform#592).
+output() {
+  [ $# -eq 1 ] || usage
+  local stack="$1" name
+  name="$(stack_name "$stack")"
+  $from_runner && die "the runner may only plan"
+  case "$(pwd -P)/" in /var/lib/platform-runner/*) die "never output from the runner's checkout" ;; esac
+  lock "$name"
+  load_env apply "$name"
+  cd "$stack"
+  tofu init -input=false -lockfile=readonly -no-color >&2
+  tofu output -json
+}
+
+# The stack's outputs as plain text, for operators (platform#634): addresses
+# and other facts that are not secret. Plain `tofu output` with no name prints
+# each sensitive output as <sensitive>, and OpenTofu refuses to apply an output
+# that holds a sensitive value without the sensitive mark. So this mode takes
+# no other argument: -json, -raw or an output name would print the value. It
+# reads with the plan keys, never the write keys, and takes no stack lock, so
+# it runs beside a plan or an apply. It runs only init and output, and
+# writes nothing in the checkout.
+list_outputs() {
+  [ $# -eq 1 ] || usage
+  local stack="$1" name
+  name="$(stack_name "$stack")"
+  $from_runner && die "the runner may only plan"
+  case "$(pwd -P)/" in /var/lib/platform-runner/*) die "never list-outputs from the runner's checkout" ;; esac
+  role_shared
+  load_env plan "$name"
+  cd "$stack"
+  # Root must not leave a root-owned .terraform in the operator's checkout
+  # (Deploy #640): the data folder is in $tmp, which the EXIT trap removes.
+  export TF_DATA_DIR="$tmp/tf-data"
+  tofu init -input=false -lockfile=readonly -no-color >&2
+  tofu output -no-color
 }
 
 # A new random state passphrase, encrypted to the recipients in the
 # checkout's .sops.yaml. The plain value exists only in a 0600 file on /run
 # for the second it takes to encrypt it.
 #
-# Every recipient must be real. --allow-missing-paper tolerates one gap: the
-# paper key's placeholder, REPLACE_ME_paper, while the paper key does not
-# exist yet. The file is then encrypted without it, and Security 11
-# (platform#12) adds it later with `sops updatekeys`. Any other placeholder
-# still stops this. The OpenBao scripts keep their own check for all four
-# people recipients (scripts/openbao/lib.sh).
+# Every recipient must be real: any REPLACE_ME_ placeholder stops this.
+# The bootstrap rule never has a paper recipient (platform#193).
 new_state_key() {
-  local name config placeholders allow_missing_paper=false
-  if [ "${1:-}" = --allow-missing-paper ]; then
-    allow_missing_paper=true
-    shift
-  fi
+  local name config placeholders
   [ $# -eq 1 ] || usage
   name="$(stack_name "$1")"
   $from_runner && die "the runner may only plan"
+  role_shared
   config="$(pwd -P)/.sops.yaml"
   [ -f "$config" ] || die "run from the root of a platform checkout"
   trusted "$config"
   # Placeholders in the rules only; comment lines may name them.
   placeholders="$(grep -v '^[[:space:]]*#' "$config" | grep -o 'REPLACE_ME_[A-Za-z0-9_]*' | sort -u | tr '\n' ' ')" || true
-  if [ -n "$placeholders" ]; then
-    if ! $allow_missing_paper || [ "$placeholders" != "REPLACE_ME_paper " ]; then
-      die ".sops.yaml still has placeholder recipients: ${placeholders% }"
-    fi
-    cat >&2 <<'WARN'
-platform-tofu: ************************************************************
-platform-tofu: WARNING: --allow-missing-paper. .sops.yaml has no paper
-platform-tofu: recipient yet (REPLACE_ME_paper). This state key is encrypted
-platform-tofu: WITHOUT the paper key. Add it in Security 11 (platform#12):
-platform-tofu: replace the placeholder, then run `sops updatekeys` on every
-platform-tofu: file in secrets/tofu-state/.
-platform-tofu: ************************************************************
-WARN
-    # The same rules without the paper placeholder, and without the comma
-    # before it when it ends a list.
-    awk '
-      /^[[:space:]]*REPLACE_ME_paper,?[[:space:]]*$/ { if (prev != "" && $0 !~ /,[[:space:]]*$/) sub(/,[[:space:]]*$/, "", prev); next }
-      { if (have) print prev; prev = $0; have = 1 }
-      END { if (have) print prev }
-    ' "$config" >"$tmp/sops.yaml"
-    ! grep -v '^[[:space:]]*#' "$tmp/sops.yaml" | grep -q 'REPLACE_ME_' ||
-      die "could not remove the paper placeholder from .sops.yaml"
-    config="$tmp/sops.yaml"
-  fi
+  [ -z "$placeholders" ] || die ".sops.yaml still has placeholder recipients: ${placeholders% }"
   printf 'passphrase: %s\n' "$(openssl rand -hex 32)" >"$tmp/state.yaml"
   (cd / && sops --config "$config" encrypt \
     --filename-override "secrets/tofu-state/$name.sops.yaml" "$tmp/state.yaml")
@@ -440,6 +501,9 @@ case "$mode" in
   apply-merged) apply_merged "$@" ;;
   apply) apply "$@" ;;
   tofu) raw "$@" ;;
+  output) output "$@" ;;
+  list-outputs) list_outputs "$@" ;;
+  destroy-target) destroy_target "$@" ;;
   new-state-key) new_state_key "$@" ;;
   *) usage ;;
 esac

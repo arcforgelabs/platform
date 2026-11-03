@@ -5,24 +5,71 @@ The gateway has no `cf` command, and privileged provider writes run only
 here (infrastructure SECURITY.md). This script does the part of `cf token`
 that the platform stacks need, with plain `curl`.
 
-    <master token on stdin> | mint-token mint <name> --perm '<group>' ...
-        [--bucket <name>] [--zone <zone id>] [--ttl 1d] --allow-ip <cidr> ...
-        --env-file <path> [--fields cf,s3] [--set KEY=VALUE ...] [--dry-run]
-    <master token on stdin> | mint-token revoke <name> [--env-file <path>] [--dry-run]
-    <master token on stdin> | mint-token list [--prefix <name prefix>]
+    sudo mint-token mint <name> --perm '<group>' ...
+        [--bucket <name>] [--zone <zone id>] [--account-perm '<group>'] [--ttl 1d] (--allow-ip <cidr> ... | --any-ip)
+        (--env-file <path> [--append] | --openbao-path <path>) [--fields cf,s3] [--s3-names ID,SECRET] [--set KEY=VALUE ...] [--dry-run]
+    sudo mint-token revoke <name> ... [--only-ip <cidr> ...] [--env-file <path>] [--dry-run]
+    sudo mint-token list [--prefix <name prefix>] [--perm <text> ...]
+    sudo mint-token rotate --plan <file or -> [--due-days 30] [--ttl 90d] [--dry-run]
 
-The master token comes on stdin, one line. It is never in argv, never in a
+The master token comes from OpenBao kv-admin/cloudflare/master (field
+token, platform#221), its only home since 3 Nov 2026. That read
+waits for a person in staff-approve to approve it with a YubiKey
+(scripts/openbao/staff-approve.sh <accessor>; the accessor is printed on
+stderr), for at most 5 minutes. The job unwraps the value once and then
+revokes the wrapping token, so it cannot read the key again; its own gateway
+token is revoked on exit. --master stdin takes one line on stdin
+instead, for break glass only: a new master made in the dashboard while
+OpenBao is down. The master token It is never in argv, never in a
 file on disk and never printed: curl gets it from a config file (`-K`) in a
 root-only folder on /run (memory), deleted on exit.
 
 A minted token's value is written only into --env-file (root:root 0600, in a
-root-only folder, never over an existing file) and never printed. With
+root-only folder, never over an existing file), or with --openbao-path only
+into OpenBao secret/<path> (a new path only: cas=0), and never printed. The
+OpenBao write uses its own gateway sign-in, revoked right after. If the write
+fails, the new token is deleted. With
+--append the file must already exist (root-owned 0600, not a link) and hold
+none of the new names; the lines are added and the file is replaced whole.
+For a stack that needs two tokens in one file (tofu/docs-site: its own
+token, then the upload key under --s3-names). With
 --fields s3 the file also gets the token's R2 S3 keys: AWS_ACCESS_KEY_ID is
 the token id and AWS_SECRET_ACCESS_KEY is the SHA-256 of its value
-(Cloudflare R2 tokens). Output is names, ids, expiry and policies only.
+(Cloudflare R2 tokens). --s3-names gives those two lines other names, for a
+key that a stack takes as input (TF_VAR_...). Output is names, ids, expiry and
+policies only.
+
+--any-ip leaves out the IP condition. It is allowed only for a token whose
+every permission is object access to named R2 buckets: a key for a CI job on
+GitHub's hosted runners, which have no fixed address (tofu/docs-site).
+
+Cloudflare never lets a token minted by another token hold Account API Tokens
+Write, so a stack cannot make tokens with a key from this script. Mint such a
+token here and pass it to the stack instead.
 
 A zone permission (DNS Write, for example) needs --zone, and applies to the
 named zones only: this script never grants a zone permission on every zone.
+A group with both an account and a zone scope (Logs Write) goes on the zone;
+--account-perm '<group>' grants it on the account as well (account-level
+Logpush jobs need that).
+
+list --perm 'DNS' --perm 'Zone' finds every account token that can change
+DNS or zone settings, with its policies (#203). It lists account-owned tokens
+only: tokens on a person's profile are checked in the dashboard.
+
+rotate re-mints every due platform- token after ONE master read, so a whole
+batch costs one staff-approve approval (platform#629). It finds each token's
+home in the env files under the plan's env_dir: a CLOUDFLARE_API_TOKEN line
+by Cloudflare's verify call, an R2 key pair by its id line. A token is due
+when it has no expiry or expires within --due-days. For each due token it
+copies the live token's policies and address condition, mints
+<stem>-<YYYYMMDD> with --ttl, proves the new token with the verify call,
+swaps only its lines in every env file that holds it, and then deletes the
+old token. The plan (docs/secrets/cloudflare-rotation.toml) names env_dir and
+the stems to skip. A dry run lists every problem; a real run with any
+problem changes nothing. A token that fails after that loses only its new
+token, and the run goes on and exits 1. Live platform- tokens with no home
+and no skip entry are listed as unmapped.
 
 --dry-run makes no change: mint resolves the permission groups and prints the
 request body; revoke prints the token ids it would delete. Both still read
@@ -38,6 +85,8 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
+import tomllib
 from datetime import datetime, timedelta, timezone
 
 API = "https://api.cloudflare.com/client/v4"
@@ -47,8 +96,16 @@ R2_BUCKET_SCOPE = "com.cloudflare.edge.r2.bucket"
 ZONE_SCOPE = "com.cloudflare.api.account.zone"
 ZONE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 CURL = "/usr/bin/curl"
+# The gateway-runner role installs the pinned bao here (versions.yaml); sudo's
+# secure_path does not hold it. Elsewhere (tests), bao comes from PATH.
+TOOLS_BAO = "/opt/platform-tools/bin/bao"
+OPENBAO_HOST = "prod-forge-openbao"
+MASTER_PATH = "kv-admin/data/cloudflare/master"
+APPROVAL_WAIT = 300  # seconds: the control group's ttl (policies/platform-gateway.hcl)
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,200}$")
 ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
+S3_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+OPENBAO_PATH_RE = re.compile(r"[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)+")
 
 
 def die(message: str) -> "NoReturn":
@@ -108,6 +165,87 @@ class Api:
             page += 1
 
 
+def bao(args: list[str], token: str, stdin: bytes | None = None) -> subprocess.CompletedProcess:
+    """Run bao with this token. A token goes only into the child's environment, a value only into stdin."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("BAO_", "VAULT_"))
+           or k in ("BAO_ADDR", "BAO_CACERT")}
+    env["BAO_TOKEN"] = token
+    exe = TOOLS_BAO if os.access(TOOLS_BAO, os.X_OK) else "bao"
+    return subprocess.run([exe, *args], env=env, input=stdin, capture_output=True, check=False)
+
+
+def bao_json(args: list[str], token: str, what: str, stdin: bytes | None = None) -> dict:
+    run = bao([*args[:1], "-format=json", *args[1:]], token, stdin)
+    if run.returncode != 0:
+        # bao's error text names paths and reasons, never a value.
+        die(f"OpenBao {what}: {run.stderr.decode(errors='replace').strip()[:300]}")
+    return json.loads(run.stdout or b"{}")
+
+
+def openbao_addr() -> str:
+    run = subprocess.run(["tailscale", "status", "--json"], capture_output=True, check=False)
+    suffix = json.loads(run.stdout or b"{}").get("MagicDNSSuffix") if run.returncode == 0 else None
+    if not suffix:
+        die("no MagicDNS suffix; is tailscale up?")
+    return f"https://{OPENBAO_HOST}.{suffix}:8200"
+
+
+def gateway_login() -> str:
+    """A short-lived OpenBao token for this gateway, from its certificate. The caller revokes it."""
+    if not os.environ.get("BAO_ADDR"):
+        os.environ["BAO_ADDR"] = openbao_addr()
+    cert = os.environ.get("GATEWAY_CERT", "/etc/arcforge/secrets/openbao/gateway-client.crt")
+    key = os.environ.get("GATEWAY_KEY", "/etc/arcforge/secrets/openbao/gateway-client.key")
+    login = bao(["login", "-method=cert", "-token-only", f"-client-cert={cert}", f"-client-key={key}",
+                 "name=prod-forge-gateway"], "")
+    if login.returncode != 0:
+        die("gateway sign-in to OpenBao failed")
+    return login.stdout.decode().strip()
+
+
+def put_openbao(path: str, data: dict) -> None:
+    """Write data as a new secret at secret/<path>. cas=0: refuse when the path already holds one."""
+    gateway = gateway_login()
+    try:
+        body = json.dumps({"options": {"cas": 0}, "data": data}).encode()
+        bao_json(["write", f"secret/data/{path}", "-"], gateway, f"write secret/{path}", stdin=body)
+    finally:
+        bao(["token", "revoke", "-self"], gateway)
+
+
+def master_from_openbao(show=None, wait: int = APPROVAL_WAIT, poll: float = 3, path: str = MASTER_PATH) -> str:
+    """A parent key's field token from kv-admin, after one staff-approve approval. Never printed.
+
+    The Cloudflare master by default; scripts/linode/mint-token reads the Linode parent with it."""
+    gateway = gateway_login()
+    try:
+        wrap = bao_json(["read", path], gateway, f"read {path}").get("wrap_info") or {}
+        if not wrap.get("token") or not wrap.get("accessor"):
+            die(f"{path} did not ask for approval; check policies/platform-gateway.hcl")
+        (show or (lambda a: print(f"mint-token: waiting up to {wait // 60} minutes for approval. On a "
+                                  f"workstation: scripts/openbao/staff-approve.sh {a}", file=sys.stderr)))(wrap["accessor"])
+        # Until the approval, unwrap fails and leaves the token as it was.
+        # The gateway policy has no sys/control-group/request, so this is the
+        # status check. OpenBao 2.7.1 keeps an approved wrapping token usable
+        # until its ttl: revoke it, and the job's own token (its parent),
+        # right after, so this job reads the key once (test-staff.py).
+        deadline = time.monotonic() + wait
+        try:
+            while (got := bao(["unwrap", "-format=json"], wrap["token"])).returncode != 0:
+                if time.monotonic() >= deadline:
+                    die("no approval within the time limit; nothing read")
+                time.sleep(poll)
+        finally:
+            bao(["token", "revoke", "-self"], wrap["token"])
+        got = json.loads(got.stdout)
+        value = ((got.get("data") or {}).get("data") or {}).get("token")
+        if not value:
+            die(f"{path} has no field token")
+        return value
+    finally:
+        bao(["token", "revoke", "-self"], gateway)
+
+
 def parse_ttl(ttl: str, now: datetime) -> str:
     match = re.fullmatch(r"(\d+)([hd])", ttl)
     if not match:
@@ -119,7 +257,7 @@ def parse_ttl(ttl: str, now: datetime) -> str:
 
 def token_body(name: str, groups: list[dict], perms: list[str], buckets: list[str],
                allow_ips: list[str], expires_on: str | None, account: str = ACCOUNT_ID,
-               zones: list[str] = ()) -> dict:
+               zones: list[str] = (), any_ip: bool = False, account_perms: list[str] = ()) -> dict:
     """The POST body for a new account-owned token. groups: the account's permission groups."""
     by_name = {g["name"]: g for g in groups}
     selected = []
@@ -131,6 +269,12 @@ def token_body(name: str, groups: list[dict], perms: list[str], buckets: list[st
     bucket_groups = [g for g in selected if R2_BUCKET_SCOPE in g.get("scopes", [])]
     zone_groups = [g for g in selected if ZONE_SCOPE in g.get("scopes", [])]
     account_groups = [g for g in selected if g not in bucket_groups and g not in zone_groups]
+    for perm in account_perms:
+        group = by_name.get(perm) or next((g for g in groups if g["id"] == perm), None)
+        if group is None or ACCOUNT_SCOPE not in group.get("scopes", []):
+            die(f"--account-perm takes a group with an account scope, not {perm!r}")
+        if group not in account_groups:
+            account_groups.append(group)
     for zone in zones:
         if not ZONE_ID_RE.fullmatch(zone):
             die(f"--zone takes a 32-character zone id, not {zone!r}")
@@ -154,9 +298,16 @@ def token_body(name: str, groups: list[dict], perms: list[str], buckets: list[st
         policies.append({"effect": "allow",
                          "resources": {f"{ZONE_SCOPE}.{z}": "*" for z in zones},
                          "permission_groups": [{"id": g["id"]} for g in zone_groups]})
-    if not allow_ips:
+    if any_ip:
+        if allow_ips:
+            die("--any-ip and --allow-ip do not go together")
+        if account_groups or zone_groups:
+            die("--any-ip is only for a token whose every permission is R2 bucket-item access")
+        body = {"name": name, "policies": policies}
+    elif not allow_ips:
         die("--allow-ip is required: every token works only from the gateway's egress")
-    body = {"name": name, "policies": policies, "condition": {"request_ip": {"in": allow_ips}}}
+    else:
+        body = {"name": name, "policies": policies, "condition": {"request_ip": {"in": allow_ips}}}
     if expires_on:
         body["expires_on"] = expires_on
     return body
@@ -167,36 +318,66 @@ def summary(body: dict, groups: list[dict]) -> dict:
     return {
         "name": body["name"],
         "expires_on": body.get("expires_on"),
-        "allow_ip": body["condition"]["request_ip"]["in"],
+        "allow_ip": body["condition"]["request_ip"]["in"] if "condition" in body else "any",
         "policies": [{"resources": sorted(p["resources"]),
                       "permission_groups": [names.get(g["id"], g["id"]) for g in p["permission_groups"]]}
                      for p in body["policies"]],
     }
 
 
-def env_lines(token_id: str, value: str, fields: list[str], extra: list[str]) -> str:
+def env_lines(token_id: str, value: str, fields: list[str], extra: list[str],
+              s3_names: tuple[str, str] = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")) -> str:
     lines = []
     if "cf" in fields:
         lines.append(f"CLOUDFLARE_API_TOKEN={value}")
     if "s3" in fields:
-        lines.append(f"AWS_ACCESS_KEY_ID={token_id}")
-        lines.append(f"AWS_SECRET_ACCESS_KEY={hashlib.sha256(value.encode()).hexdigest()}")
+        lines.append(f"{s3_names[0]}={token_id}")
+        lines.append(f"{s3_names[1]}={hashlib.sha256(value.encode()).hexdigest()}")
     lines += extra
     return "".join(f"{line}\n" for line in lines)
 
 
-def check_env_target(path: str, must_be_root: bool) -> None:
+def check_env_target(path: str, must_be_root: bool, append: bool = False, names: tuple = ()) -> None:
     folder = os.path.dirname(os.path.abspath(path))
     st = os.lstat(folder)
     if not stat.S_ISDIR(st.st_mode) or stat.S_IMODE(st.st_mode) & 0o077:
         die(f"{folder} must be a folder closed to group and others")
     if must_be_root and st.st_uid != 0:
         die(f"{folder} must be owned by root")
-    if os.path.lexists(path):
-        die(f"{path} exists; revoke the old token and delete it first")
+    if not append:
+        if os.path.lexists(path):
+            die(f"{path} exists; revoke the old token and delete it first")
+        return
+    try:
+        fst = os.lstat(path)
+    except FileNotFoundError:
+        die(f"--append needs {path} to exist")
+    if not stat.S_ISREG(fst.st_mode) or stat.S_IMODE(fst.st_mode) != 0o600 or (must_be_root and fst.st_uid != 0):
+        die(f"{path} must be a regular 0600 file" + (" owned by root" if must_be_root else ""))
+    with open(path) as f:
+        have = {line.partition("=")[0] for line in f.read().splitlines()}
+    clash = sorted(set(names) & have)
+    if clash:
+        die(f"{path} already holds {', '.join(clash)}")
 
 
-def write_env(path: str, content: str, owner_root: bool) -> None:
+def write_env(path: str, content: str, owner_root: bool, append: bool = False, replace: bool = False) -> None:
+    if append or replace:
+        if append:
+            with open(path) as f:
+                content = f.read() + content
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), prefix=".mint-token.")
+        try:
+            with os.fdopen(fd, "w") as f:
+                f.write(content)
+            os.chmod(tmp, 0o600)
+            if owner_root:
+                os.chown(tmp, 0, 0, follow_symlinks=False)
+            os.replace(tmp, path)
+        except BaseException:
+            os.unlink(tmp)
+            raise
+        return
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w") as f:
         f.write(content)
@@ -208,19 +389,34 @@ def cmd_mint(api: Api, a: argparse.Namespace, now: datetime) -> None:
     fields = [f for f in a.fields.split(",") if f]
     if not set(fields) <= {"cf", "s3"} or not fields:
         die("--fields takes cf, s3 or cf,s3")
+    s3_names = tuple(a.s3_names.split(","))
+    if len(s3_names) != 2 or not all(S3_NAME_RE.match(n) for n in s3_names):
+        die(f"--s3-names takes two names, ID,SECRET, not {a.s3_names!r}")
     for item in a.set:
         key = item.partition("=")[0]
         if not ENV_NAME_RE.match(key) or "=" not in item:
             die(f"--set needs KEY=VALUE, not {item!r}")
     is_root = os.geteuid() == 0
-    check_env_target(a.env_file, must_be_root=is_root)
+    names = (["CLOUDFLARE_API_TOKEN"] if "cf" in fields else []) + (list(s3_names) if "s3" in fields else [])
+    names += [item.partition("=")[0] for item in a.set]
+    if bool(a.env_file) == bool(a.openbao_path):
+        die("give one of --env-file or --openbao-path")
+    if a.openbao_path:
+        if a.append:
+            die("--append goes with --env-file only")
+        if not OPENBAO_PATH_RE.fullmatch(a.openbao_path) or a.openbao_path.startswith("break-glass/"):
+            die(f"--openbao-path takes a path under secret/, such as keycloak-customer/r2-backup, not {a.openbao_path!r}")
+    else:
+        check_env_target(a.env_file, must_be_root=is_root, append=a.append, names=tuple(names))
     groups = api.request("GET", f"accounts/{api.account}/tokens/permission_groups")["result"]
     body = token_body(a.name, groups, a.perm, a.bucket, a.allow_ip,
-                      parse_ttl(a.ttl, now) if a.ttl else None, api.account, a.zone)
+                      parse_ttl(a.ttl, now) if a.ttl else None, api.account, a.zone, a.any_ip,
+                      a.account_perm)
     existing = [t["id"] for t in api.tokens() if t.get("name") == a.name]
     if existing:
         die(f"a token named {a.name!r} exists ({', '.join(existing)}); revoke it first")
-    plan = {"dry_run": a.dry_run, "env_file": a.env_file, "fields": fields,
+    target = {"openbao_path": f"secret/{a.openbao_path}"} if a.openbao_path else {"env_file": a.env_file}
+    plan = {"dry_run": a.dry_run, **target, "fields": fields,
             "set": [s.partition("=")[0] for s in a.set], **summary(body, groups)}
     if a.dry_run:
         print(json.dumps(plan, indent=2))
@@ -229,69 +425,267 @@ def cmd_mint(api: Api, a: argparse.Namespace, now: datetime) -> None:
     value = created.get("value")
     if not value:
         die(f"token {created.get('id')} was made but no value came back; revoke it")
+    content = env_lines(created["id"], value, fields, a.set, s3_names)
     try:
-        write_env(a.env_file, env_lines(created["id"], value, fields, a.set), owner_root=is_root)
-    except OSError as error:
+        if a.openbao_path:
+            put_openbao(a.openbao_path, dict(line.split("=", 1) for line in content.splitlines()))
+        else:
+            write_env(a.env_file, content, owner_root=is_root, append=a.append)
+    except (OSError, SystemExit) as error:
         api.request("DELETE", f"accounts/{api.account}/tokens/{created['id']}")
-        die(f"could not write {a.env_file} ({error.strerror}); the new token was deleted")
+        where = f"secret/{a.openbao_path}" if a.openbao_path else a.env_file
+        die(f"could not write {where} ({getattr(error, 'strerror', None) or 'see above'}); the new token was deleted")
     print(json.dumps({**plan, "id": created["id"], "status": created.get("status")}, indent=2))
 
 
 def cmd_revoke(api: Api, a: argparse.Namespace) -> None:
-    ids = [t["id"] for t in api.tokens() if t.get("name") == a.name]
-    if not ids:
-        die(f"no token named {a.name!r}")
+    """Delete every token with one of these names: all checked first, then all deleted."""
+    if a.env_file and len(a.name) != 1:
+        die("--env-file goes with one name only")
+    tokens = api.tokens()
+    found = {}
+    for name in a.name:
+        hits = [t for t in tokens if t.get("name") == name]
+        if not hits:
+            die(f"no token named {name!r}; nothing deleted")
+        for t in hits:
+            ips = ((t.get("condition") or {}).get("request_ip") or {}).get("in")
+            if a.only_ip and not (ips and set(ips) <= set(a.only_ip)):
+                die(f"{name!r} ({t['id']}) allows {ips}, not only {a.only_ip}; nothing deleted")
+        found[name] = [t["id"] for t in hits]
     if a.dry_run:
-        print(json.dumps({"dry_run": True, "name": a.name, "would_delete": ids, "env_file": a.env_file}))
+        print(json.dumps({"dry_run": True, "would_delete": found, "env_file": a.env_file}))
         return
-    for token_id in ids:
-        api.request("DELETE", f"accounts/{api.account}/tokens/{token_id}")
+    for ids in found.values():
+        for token_id in ids:
+            api.request("DELETE", f"accounts/{api.account}/tokens/{token_id}")
     removed = False
     if a.env_file and os.path.lexists(a.env_file):
         os.unlink(a.env_file)
         removed = True
-    print(json.dumps({"name": a.name, "deleted": ids, "env_file_removed": removed}))
+    print(json.dumps({"deleted": found, "env_file_removed": removed}))
+
+
+def load_rotation_plan(path: str, stdin) -> dict:
+    try:
+        if path == "-":
+            plan = tomllib.loads(stdin.read())
+        else:
+            with open(path) as f:
+                plan = tomllib.loads(f.read())
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        die(f"could not read the rotation plan: {error}")
+    if not os.path.isabs(plan.get("env_dir", "")):
+        die("the rotation plan needs an absolute env_dir")
+    for stem in plan.setdefault("skip", []):
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*[a-z]", stem):
+            die(f"bad skip name {stem!r}: lowercase stem, no date")
+    return plan
+
+
+def stem_of(name: str) -> str:
+    return re.sub(r"-\d{8}$", "", name)
+
+
+def find_homes(api: Api, tokens: list[dict], env_dir: str, is_root: bool) -> tuple[dict, list]:
+    """Where each live token sits in the env files: {token id: {path: {line name: kind}}}.
+
+    The env files are the one record of which token each stack uses. A
+    CLOUDFLARE_API_TOKEN line is matched by Cloudflare's verify call (it
+    answers with the token id); an R2 key id line by its value, which is the
+    token id, with the secret on the next line (mint-token writes them so)."""
+    ids = {t["id"] for t in tokens}
+    homes, problems = {}, []
+    for folder, _, files in sorted(os.walk(env_dir)):
+        for file in sorted(f for f in files if f.endswith(".env")):
+            path = os.path.join(folder, file)
+            try:
+                check_env_target(path, must_be_root=is_root, append=True)
+            except SystemExit:
+                problems.append({"env_file": path, "problem": "failed the env-file check (see stderr)"})
+                continue
+            with open(path) as f:
+                lines = f.read().splitlines()
+            for i, line in enumerate(lines):
+                key, _, value = line.partition("=")
+                if key == "CLOUDFLARE_API_TOKEN":
+                    check = Api(value, curl=api.curl, account=api.account)
+                    try:
+                        found = check.request("GET", f"accounts/{api.account}/tokens/verify")["result"]
+                    except SystemExit:
+                        found = {}
+                    finally:
+                        check.close()
+                    if found.get("id") in ids and found.get("status") == "active":
+                        homes.setdefault(found["id"], {}).setdefault(path, {})[key] = "cf"
+                    else:
+                        problems.append({"env_file": path, "problem": f"{key} did not verify as a live token"})
+                elif value in ids and i + 1 < len(lines):
+                    homes.setdefault(value, {}).setdefault(path, {})[key] = "s3-id"
+                    homes[value][path][lines[i + 1].partition("=")[0]] = "s3-secret"
+    return homes, problems
+
+
+def is_due(token: dict, now: datetime, due_days: int) -> bool:
+    expires = token.get("expires_on")
+    if not expires:
+        return True
+    when = datetime.strptime(expires[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+    return when <= now + timedelta(days=due_days)
+
+
+def copy_body(old: dict, name: str, expires_on: str) -> dict:
+    """The POST body for the new token: the live token's policies and condition, a new name and expiry."""
+    body = {"name": name, "expires_on": expires_on,
+            "policies": [{"effect": p.get("effect", "allow"), "resources": p["resources"],
+                          "permission_groups": [{"id": g["id"]} for g in p["permission_groups"]]}
+                         for p in old.get("policies") or []]}
+    if not body["policies"]:
+        die(f"{old.get('name')}: the live token has no policies to copy")
+    if old.get("condition"):
+        body["condition"] = old["condition"]
+    return body
+
+
+def swap_lines(lines: list[str], new: dict[str, str]) -> str:
+    out = [f"{k}={new[k]}" if (k := line.partition("=")[0]) in new else line for line in lines]
+    return "".join(f"{line}\n" for line in out)
+
+
+def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
+    plan = load_rotation_plan(a.plan, stdin)
+    is_root = os.geteuid() == 0
+    tokens = [t for t in api.tokens() if t.get("name", "").startswith("platform-")]
+    homes, problems = find_homes(api, tokens, plan["env_dir"], is_root)
+    stamp = now.strftime("%Y%m%d")
+    expires_on = parse_ttl(a.ttl, now)
+    jobs = []
+    report = {"dry_run": a.dry_run, "rotated": [], "not_due": [], "failed": [], "skipped": [],
+              "unmapped": [], "problems": problems}
+    for t in sorted(tokens, key=lambda t: t["name"]):
+        stem = stem_of(t["name"])
+        if stem in plan["skip"]:
+            report["skipped"].append(t["name"])
+        elif t["id"] not in homes:
+            report["unmapped"].append(t["name"])
+        elif not is_due(t, now, a.due_days):
+            report["not_due"].append({"name": t["name"], "expires_on": t.get("expires_on")})
+        elif f"{stem}-{stamp}" == t["name"]:
+            problems.append({"name": t["name"], "problem": "was made today"})
+        else:
+            jobs.append((t, f"{stem}-{stamp}", homes[t["id"]]))
+    if a.dry_run:
+        report["rotated"] = [{"old": t["name"], "new": n, "env_files": {p: sorted(k) for p, k in h.items()},
+                              "expires_on": expires_on} for t, n, h in jobs]
+        print(json.dumps(report, indent=2))
+        return
+    if problems:
+        die("; ".join(f"{p.get('name') or p.get('env_file')}: {p['problem']}" for p in problems) + "; nothing changed")
+    for old, new_name, where in jobs:
+        created = api.request("POST", f"accounts/{api.account}/tokens", copy_body(old, new_name, expires_on))["result"]
+        value = created.get("value")
+        try:
+            if not value:
+                raise RuntimeError("no value came back")
+            check = Api(value, curl=api.curl, account=api.account)
+            try:
+                status = check.request("GET", f"accounts/{api.account}/tokens/verify")["result"].get("status")
+            finally:
+                check.close()
+            if status != "active":
+                raise RuntimeError(f"verify says {status}")
+            new_values = {"cf": value, "s3-id": created["id"], "s3-secret": hashlib.sha256(value.encode()).hexdigest()}
+            for path, keys in where.items():
+                with open(path) as f:
+                    lines = f.read().splitlines()
+                write_env(path, swap_lines(lines, {k: new_values[kind] for k, kind in keys.items()}),
+                          owner_root=is_root, replace=True)
+        except (RuntimeError, OSError, SystemExit) as error:
+            api.request("DELETE", f"accounts/{api.account}/tokens/{created['id']}")
+            report["failed"].append({"name": old["name"], "reason": str(error) or "verify failed", "kept": old["name"]})
+            continue
+        api.request("DELETE", f"accounts/{api.account}/tokens/{old['id']}")
+        report["rotated"].append({"old": old["name"], "new": new_name, "id": created["id"],
+                                  "env_files": sorted(where), "expires_on": expires_on})
+    print(json.dumps(report, indent=2))
+    if report["failed"]:
+        sys.exit(1)
+
+
+def token_groups(t: dict) -> list[str]:
+    return [g.get("name") or g.get("id", "") for p in t.get("policies") or [] for g in p.get("permission_groups") or []]
 
 
 def cmd_list(api: Api, a: argparse.Namespace) -> None:
-    rows = [{"name": t.get("name"), "id": t.get("id"), "status": t.get("status"),
-             "expires_on": t.get("expires_on"),
-             "allow_ip": ((t.get("condition") or {}).get("request_ip") or {}).get("in")}
-            for t in api.tokens() if t.get("name", "").startswith(a.prefix)]
+    rows = []
+    for t in api.tokens():
+        if not t.get("name", "").startswith(a.prefix):
+            continue
+        groups = token_groups(t)
+        if a.perm and not any(m.lower() in g.lower() for m in a.perm for g in groups):
+            continue
+        row = {"name": t.get("name"), "id": t.get("id"), "status": t.get("status"),
+               "expires_on": t.get("expires_on"),
+               "allow_ip": ((t.get("condition") or {}).get("request_ip") or {}).get("in")}
+        if a.perm:
+            row["policies"] = [{"resources": sorted(p.get("resources") or {}),
+                                "permission_groups": [g.get("name") or g.get("id") for g in p.get("permission_groups") or []]}
+                               for p in t.get("policies") or []]
+        rows.append(row)
     print(json.dumps(rows, indent=2))
 
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="mint-token", description=__doc__.split("\n\n")[0])
+    p.add_argument("--master", choices=["openbao", "stdin"], default="openbao",
+                   help="where the master token comes from (default openbao, after a staff-approve approval; stdin: break glass)")
     sub = p.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("mint")
     m.add_argument("name")
     m.add_argument("--perm", action="append", required=True)
     m.add_argument("--bucket", action="append", default=[])
     m.add_argument("--zone", action="append", default=[])
+    m.add_argument("--account-perm", action="append", default=[],
+                   help="also grant this group on the account (a group with both scopes, such as Logs Write)")
     m.add_argument("--ttl")
     m.add_argument("--allow-ip", action="append", default=[])
-    m.add_argument("--env-file", required=True)
+    m.add_argument("--any-ip", action="store_true")
+    m.add_argument("--env-file")
+    m.add_argument("--openbao-path", help="write the fields to OpenBao secret/<path> instead (a new path only)")
+    m.add_argument("--append", action="store_true")
     m.add_argument("--fields", default="cf,s3")
+    m.add_argument("--s3-names", default="AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY")
     m.add_argument("--set", action="append", default=[])
     m.add_argument("--dry-run", action="store_true")
     r = sub.add_parser("revoke")
-    r.add_argument("name")
+    r.add_argument("name", nargs="+")
+    r.add_argument("--only-ip", action="append", default=[],
+                   help="refuse unless every named token allows only these addresses (a dead host's)")
     r.add_argument("--env-file")
     r.add_argument("--dry-run", action="store_true")
+    rot = sub.add_parser("rotate")
+    rot.add_argument("--plan", required=True, help="rotation plan TOML file, or - for stdin")
+    rot.add_argument("--due-days", type=int, default=30)
+    rot.add_argument("--ttl", default="90d")
+    rot.add_argument("--dry-run", action="store_true")
     ls = sub.add_parser("list")
     ls.add_argument("--prefix", default="")
+    ls.add_argument("--perm", action="append", default=[],
+                    help="only tokens with a permission group whose name contains this text (case ignored); shows their policies")
     return p
 
 
 def main(argv: list[str], stdin=sys.stdin, curl: str = CURL, now: datetime | None = None) -> None:
     a = parser().parse_args(argv)
-    api = Api(stdin.readline().strip(), curl=curl)
+    master = master_from_openbao() if a.master == "openbao" else stdin.readline().strip()
+    api = Api(master, curl=curl)
     try:
         if a.cmd == "mint":
             cmd_mint(api, a, now or datetime.now(timezone.utc))
         elif a.cmd == "revoke":
             cmd_revoke(api, a)
+        elif a.cmd == "rotate":
+            cmd_rotate(api, a, now or datetime.now(timezone.utc), stdin)
         else:
             cmd_list(api, a)
     finally:

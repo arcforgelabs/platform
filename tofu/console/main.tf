@@ -1,0 +1,155 @@
+# console: the customer console at console.arcforge.au (platform#170). The
+# console code is public, in arcforgelabs/console; this stack holds the parts
+# that need our keys or customer data:
+#
+#   person -> Cloudflare Access (Arc Forge sign-in, tofu/keycloak)
+#          -> Worker arcforge-console (checks Cf-Access-Jwt-Assertion)
+#          -> KV CLAWS, key "claws": the claws each person may open
+#
+# The Worker filters claws per person, so the Access app lets in anyone who
+# signed in through Arc Forge sign-in. Nobody can register in the Keycloak
+# realm: Arc Forge makes every account.
+
+locals {
+  files = fileset(var.customers_dir, "*.yaml")
+
+  customers = {
+    for f in local.files :
+    trimsuffix(f, ".yaml") => yamldecode(file("${var.customers_dir}/${f}"))
+  }
+
+  # The console's claw list. Names and staff addresses only: no secret.
+  claws = [
+    for name, c in local.customers : {
+      name          = name
+      label         = try(c.agent_name, name)
+      hostname      = "${name}.${var.claw_zone_name}"
+      emails        = try(c.staff.emails, [])
+      email_domains = try(c.staff.email_domain, "") == "" ? [] : [c.staff.email_domain]
+      groups        = ["claw:${name}"]
+    }
+  ]
+}
+
+# Made by tofu/keycloak. The plan fails here until that stack is applied.
+data "cloudflare_zero_trust_access_identity_providers" "all" {
+  account_id = var.account_id
+}
+
+locals {
+  sign_in = one([for p in data.cloudflare_zero_trust_access_identity_providers.all.result : p.id if p.type == "oidc" && p.name == "Arc Forge sign-in"])
+}
+
+resource "cloudflare_zero_trust_access_policy" "signed_in" {
+  account_id       = var.account_id
+  name             = "Customer console: signed in with Arc Forge sign-in"
+  decision         = "allow"
+  session_duration = "8h"
+  include          = [{ login_method = { id = local.sign_in } }]
+
+  lifecycle {
+    precondition {
+      condition     = local.sign_in != null
+      error_message = "No Access login method named \"Arc Forge sign-in\": apply tofu/keycloak first."
+    }
+  }
+}
+
+# The app exists before the address does, so the console is never open.
+resource "cloudflare_zero_trust_access_application" "console" {
+  account_id = var.account_id
+  type       = "self_hosted"
+  name       = "Customer console"
+  domain     = var.hostname
+  destinations = [{
+    type = "public"
+    uri  = var.hostname
+  }]
+
+  allowed_idps              = [local.sign_in]
+  auto_redirect_to_identity = true
+
+  app_launcher_visible       = false
+  http_only_cookie_attribute = true
+  session_duration           = "8h"
+
+  policies = [
+    { id = cloudflare_zero_trust_access_policy.signed_in.id, precedence = 1 },
+  ]
+}
+
+resource "cloudflare_workers_kv_namespace" "claws" {
+  account_id = var.account_id
+  title      = "arcforge-console-claws"
+}
+
+resource "cloudflare_workers_kv" "claws" {
+  account_id   = var.account_id
+  namespace_id = cloudflare_workers_kv_namespace.claws.id
+  key_name     = "claws"
+  value        = jsonencode(local.claws)
+}
+
+# The console Worker, from a reviewed build of arcforgelabs/console. The build
+# runs in that repo on a GitHub-hosted runner, never on the gateway (no npm
+# with our keys). The apply takes the unpacked bundle in bundle/, which CI
+# checks against the tag and SHA-256 in bundle/RELEASE (README, Deploy the
+# Worker). Unset: no Worker.
+locals {
+  bundle = var.console_bundle_dir == "" ? {} : { console = var.console_bundle_dir }
+}
+
+resource "cloudflare_workers_script" "console" {
+  for_each = local.bundle
+
+  account_id         = var.account_id
+  script_name        = "arcforge-console"
+  content_file       = "${each.value}/dist-worker/index.js"
+  content_sha256     = filesha256("${each.value}/dist-worker/index.js")
+  main_module        = "index.js"
+  compatibility_date = "2026-10-01"
+
+  assets = {
+    directory = "${each.value}/dist"
+    config = {
+      run_worker_first   = ["/api/*"]
+      not_found_handling = "single-page-application"
+    }
+  }
+
+  # ASSETS: the Worker hands every path it does not own back to the static
+  # assets.
+  bindings = [
+    { type = "assets", name = "ASSETS" },
+    { type = "kv_namespace", name = "CLAWS", namespace_id = cloudflare_workers_kv_namespace.claws.id },
+    { type = "plain_text", name = "ACCESS_TEAM_DOMAIN", text = "https://${var.team_name}.cloudflareaccess.com" },
+    { type = "plain_text", name = "ACCESS_AUD", text = cloudflare_zero_trust_access_application.console.aud },
+  ]
+}
+
+data "cloudflare_zone" "site" {
+  filter = {
+    name = var.zone_name
+  }
+}
+
+# The address, only after the Access app is in place (it is made first) and
+# the Worker exists. Cloudflare makes the proxied DNS record and certificate.
+resource "cloudflare_workers_custom_domain" "console" {
+  for_each = var.serve_hostname ? local.bundle : {}
+
+  account_id = var.account_id
+  zone_id    = data.cloudflare_zone.site.zone_id
+  hostname   = var.hostname
+  service    = cloudflare_workers_script.console["console"].script_name
+
+  depends_on = [cloudflare_zero_trust_access_application.console]
+}
+
+# The file name is the client ID, so they can never disagree (platform#514).
+check "file_names" {
+  assert {
+    condition     = alltrue([for k, c in local.customers : try(c.id, k) == k])
+    error_message = "A customer file's id field differs from its file name."
+  }
+}

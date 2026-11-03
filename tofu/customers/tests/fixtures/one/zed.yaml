@@ -1,6 +1,0 @@
-name: zed
-login: email_code
-staff:
-  email_domain: zed.example
-support_email: support@arcforge.example
-agent_name: Zed

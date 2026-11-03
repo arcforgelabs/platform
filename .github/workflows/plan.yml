@@ -43,14 +43,17 @@ env:
   # (ansible/roles/gateway-runner/defaults/main.yml) must match the list.
   # The OCE canary stacks still run through scripts/tofu-azure-gateway.sh.
   # `pull_request` stacks: planned for each pull request.
-  PLAN_STACKS: tofu/bootstrap tofu/github tofu/tailscale
+  PLAN_STACKS: tofu/bootstrap tofu/customers tofu/github tofu/tailscale
   # `main` stacks: planned only on a push to main. tofu/prod-arc-node (#94)
   # goes here.
-  PLAN_STACKS_MAIN: tofu/xforge-b2 tofu/xforge-p4-backup
+  # tofu/customers (pull_request_data) comes back here when
+  # plan/customers.env has all its keys (platform#122): a failed main plan
+  # stops every apply below.
+  PLAN_STACKS_MAIN: tofu/docs-site tofu/xforge-b2
   # Stacks applied on each push to main. Each must be in
   # platform_apply_stacks (the role's defaults) and have apply/<stack>.env
   # on the gateway. bootstrap and github are applied from a root shell only.
-  APPLY_STACKS: tofu/tailscale tofu/xforge-b2 tofu/xforge-p4-backup
+  APPLY_STACKS: tofu/docs-site tofu/tailscale tofu/xforge-b2
 
 jobs:
   static:
@@ -191,12 +194,20 @@ jobs:
           status=0
           applied=""
           failed=""
+          superseded=""
           since=""
           : > "$RUNNER_TEMP/apply-summary.md"
           for stack in $APPLY_STACKS; do
             echo "::group::$stack"
             if oidc_token | sudo -n /usr/local/sbin/platform-tofu apply-merged "$stack" > "$RUNNER_TEMP/apply.txt" 2>&1; then
               result=passed
+            elif grep -qx "platform-plan-gate: refused: commit ${GITHUB_SHA:0:12} is not main's head [0-9a-f]\{12\}; the newer merge's run applies it" "$RUNNER_TEMP/apply.txt" &&
+              ! grep -q '^Apply complete!' "$RUNNER_TEMP/apply.txt"; then
+              # A newer merge reached main while this run waited. The gate
+              # refused before tofu ran, and the newer run applies this
+              # commit too (#333). Not a failure, so no "Deploy failed".
+              result=superseded
+              superseded="$superseded $stack"
             else
               result=failed
               status=1

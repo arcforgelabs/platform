@@ -1,20 +1,31 @@
-variable "name" {
+variable "client_id" {
   type        = string
-  description = "The customer's short name. It names the address, the Access app, the tunnel, the bucket and the host."
+  description = "The client ID: c and five Crockford base 32 characters, made once by scripts/customers/client-id new (platform#514). It names the address, the Access app, the tunnel, the bucket and the host, and carries nothing about the client."
 
   validation {
-    condition     = can(regex("^[a-z][a-z0-9]{1,20}$", var.name))
-    error_message = "Lower-case letters and digits only, 2 to 21 characters, starting with a letter. The name goes into a hostname and a bucket name."
+    condition     = can(regex("^c[0-9abcdefghjkmnpqrstvwxyz]{5}$", var.client_id))
+    error_message = "A client ID is c and five characters from 0-9 and a-z without i, l, o and u, for example c7k2mq. Make one with scripts/customers/client-id new."
+  }
+}
+
+variable "instance" {
+  type        = string
+  description = "Two digits. A replacement Gateway is built as the next instance beside the old one, which is deleted after its restore test (platform#486)."
+  default     = "01"
+
+  validation {
+    condition     = can(regex("^[0-9]{2}$", var.instance))
+    error_message = "Two digits, for example 01."
   }
 }
 
 variable "login" {
   type        = string
-  description = "How staff sign in. email_code is Cloudflare's one-time PIN. Google and Microsoft come later, when the customer's admin makes the login."
+  description = "How staff sign in. email_code is Cloudflare's one-time PIN. arcforge is the Arc Forge sign-in (Keycloak, tofu/keycloak): one sign-in for every claw and the console. Google and Microsoft come later, through Keycloak, when the customer's admin makes the login."
 
   validation {
-    condition     = var.login == "email_code"
-    error_message = "Only email_code is built today. Google and Microsoft need the customer's own identity provider first."
+    condition     = contains(["email_code", "arcforge"], var.login)
+    error_message = "Only email_code and arcforge are built today. Google and Microsoft need the customer's own identity provider first."
   }
 }
 
@@ -65,14 +76,9 @@ variable "identity_provider_id" {
   description = "The Access login method for this customer. The only one on the app, so Access skips the chooser."
 }
 
-variable "r2_write_permission_group_id" {
+variable "gateway_ssh_public_key" {
   type        = string
-  description = "Id of the 'Workers R2 Storage Bucket Item Write' permission group."
-}
-
-variable "operator_ssh_public_key" {
-  type        = string
-  description = "The operator public key, the only SSH key on the host. Not secret."
+  description = "The public half of the gateway's customers-deploy key, the only SSH key on the host. Not secret."
 }
 
 variable "region" {
@@ -89,12 +95,12 @@ variable "instance_type" {
 
 variable "image" {
   type        = string
-  description = "Ubuntu 24.04 LTS, with cloud-init for the Metadata service."
-  default     = "linode/ubuntu24.04"
+  description = "Ubuntu 26.04 LTS, with cloud-init for the Metadata service."
+  default     = "linode/ubuntu26.04"
 }
 
 variable "tailscale_version" {
   type        = string
   description = "Tailscale package installed at first boot."
-  default     = "1.104.1"
+  default     = "1.104.4"
 }

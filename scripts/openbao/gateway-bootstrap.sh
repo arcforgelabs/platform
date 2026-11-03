@@ -9,31 +9,44 @@
 #      made once by hand (ansible/roles/gateway-runner/README.md). It prints
 #      the public key; the private key stays there.
 # It makes:
-#   2. /etc/arcforge/secrets/tofu/state-passphrase  OpenTofu state encryption,
-#      with a SOPS copy at secrets/tofu/state-passphrase.sops.yaml
-#   3. secrets/openbao/seal-key.sops.yaml            the 32-byte static seal key,
+#   2. secrets/openbao/seal-key.sops.yaml            the 32-byte static seal key,
 #      made inside a pipe and written only encrypted. Its id goes to the
 #      root-only marker /etc/arcforge/secrets/openbao/seal-key-id, and a
 #      second key is never made while the marker or an open bootstrap pull
 #      request exists
-#   4. /etc/arcforge/secrets/openbao/gateway-client.{key,crt}
+#   3. /etc/arcforge/secrets/openbao/gateway-client.{key,crt}
 #      the gateway's OpenBao identity (cert auth); the key never leaves
-#   5. secrets/openbao/r2-writer.sops.yaml           from the R2 writer token
-#      file that GitOps 2 leaves at /etc/arcforge/secrets/openbao/r2-writer.env
+#   4. secrets/openbao/r2-writer.sops.yaml           from the snapshot key
+#      at /etc/arcforge/secrets/openbao/r2-writer.env
+#   5. secrets/openbao/audit-writer.sops.yaml        from the audit key
+#      at /etc/arcforge/secrets/openbao/audit-writer.env (platform#219).
+#      Mint this separate key on the gateway after Samuel types go.
+#   6. secrets/openbao/unseal-r2-writer.sops.yaml    from the unseal box's own
+#      key at /etc/arcforge/secrets/openbao/unseal-r2-writer.env (platform#675):
+#      one key for its snapshots and its audit logs, from its addresses only.
+# Both R2 env files hold R2_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.
+# See ansible/roles/openbao/README.md and docs/secrets/register.toml for scope.
 # Then it opens one pull request with the SOPS files. Merge it before the
-# Ansible apply.
+# Ansible apply. The host stack's state passphrase is not made here: it is
+# secrets/tofu-state/prod-forge-openbao.sops.yaml, from
+# `platform-tofu new-state-key` like every stack (tofu/bootstrap/README.md).
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
 need_root
-need_tools age-keygen sops openssl git
+need_tools age-keygen sops openssl
 
 SEAL_SOPS=secrets/openbao/seal-key.sops.yaml
 SEAL_MARKER=/etc/arcforge/secrets/openbao/seal-key-id
 
 # Stop while an earlier run's pull request is still open: its files are not
 # on main yet, and running again could make a second seal key.
-open_branches="$(git -C "$REPO" ls-remote --heads origin 'chore/openbao-bootstrap-*' | awk '{print $2}')"
+# Under platform-openbao there is no checkout: the seal marker check below
+# still stops a second seal key.
+open_branches=""
+if git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1; then
+  open_branches="$(git -C "$REPO" ls-remote --heads origin 'chore/openbao-bootstrap-*' | awk '{print $2}')"
+fi
 [ -z "$open_branches" ] || die "a bootstrap branch exists: ${open_branches//$'\n'/ }; merge or close its pull request, delete the branch, then run again"
 if gh auth status >/dev/null 2>&1; then
   open_prs="$(gh pr list -R arcforgelabs/platform --state open --search 'head:chore/openbao-bootstrap-' --json number --jq '.[].number')"
@@ -56,21 +69,7 @@ need_tools age-plugin-yubikey # sops needs it to encrypt to age1yubikey1 recipie
 
 changed=()
 
-# 2. The OpenTofu state passphrase.
-pass=/etc/arcforge/secrets/tofu/state-passphrase
-if [ ! -f "$pass" ]; then
-  install -d -m 0700 "$(dirname "$pass")"
-  openssl rand -base64 48 >"$pass"
-  chmod 0600 "$pass"
-  say "made $pass"
-fi
-if [ ! -f "$REPO/secrets/tofu/state-passphrase.sops.yaml" ]; then
-  printf 'state_passphrase: %s\n' "$(cat "$pass")" |
-    sops_encrypt_to secrets/tofu/state-passphrase.sops.yaml yaml
-  changed+=(secrets/tofu/state-passphrase.sops.yaml)
-fi
-
-# 3. The static seal key. It exists only inside this pipe and, encrypted, in
+# 2. The static seal key. It exists only inside this pipe and, encrypted, in
 # the SOPS file. A new key id means a rotation, which is a separate change.
 if [ ! -f "$REPO/$SEAL_SOPS" ]; then
   id="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -83,7 +82,7 @@ if [ ! -f "$REPO/$SEAL_SOPS" ]; then
   say "made seal key $id (encrypted only; id in $SEAL_MARKER)"
 fi
 
-# 4. The gateway's OpenBao client identity.
+# 3. The gateway's OpenBao client identity.
 if [ ! -f "$GATEWAY_CERT" ]; then
   install -d -m 0700 "$(dirname "$GATEWAY_CERT")"
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
@@ -94,11 +93,11 @@ if [ ! -f "$GATEWAY_CERT" ]; then
 fi
 say "gateway client certificate: $(openssl x509 -in "$GATEWAY_CERT" -noout -fingerprint -sha256)"
 
-# 5. The R2 writer token for snapshots and audit logs.
+# 4. The R2 writer key for snapshots only.
 r2=/etc/arcforge/secrets/openbao/r2-writer.env
 if [ ! -f "$REPO/secrets/openbao/r2-writer.sops.yaml" ]; then
   if [ -f "$r2" ]; then
-    # shellcheck disable=SC1090,SC1091
+    # shellcheck source=/dev/null
     (. "$r2"
       printf 'r2_account_id: %s\nr2_access_key_id: %s\nr2_secret_access_key: %s\n' \
         "$R2_ACCOUNT_ID" "$R2_ACCESS_KEY_ID" "$R2_SECRET_ACCESS_KEY") |
@@ -109,10 +108,40 @@ if [ ! -f "$REPO/secrets/openbao/r2-writer.sops.yaml" ]; then
   fi
 fi
 
+# 5. The separate R2 writer key for audit logs only (platform#219).
+audit_r2=/etc/arcforge/secrets/openbao/audit-writer.env
+if [ ! -f "$REPO/secrets/openbao/audit-writer.sops.yaml" ]; then
+  if [ -f "$audit_r2" ]; then
+    # shellcheck source=/dev/null
+    (. "$audit_r2"
+      printf 'r2_account_id: %s\nr2_access_key_id: %s\nr2_secret_access_key: %s\n' \
+        "$R2_ACCOUNT_ID" "$R2_ACCESS_KEY_ID" "$R2_SECRET_ACCESS_KEY") |
+      sops_encrypt_to secrets/openbao/audit-writer.sops.yaml yaml
+    changed+=(secrets/openbao/audit-writer.sops.yaml)
+  else
+    say "waiting: $audit_r2 is missing; mint openbao-audit-writer on the gateway after Samuel types go (#219)"
+  fi
+fi
+
+# 6. The transit unseal box's own R2 writer key (platform#675).
+unseal_r2=/etc/arcforge/secrets/openbao/unseal-r2-writer.env
+if [ ! -f "$REPO/secrets/openbao/unseal-r2-writer.sops.yaml" ]; then
+  if [ -f "$unseal_r2" ]; then
+    # shellcheck source=/dev/null
+    (. "$unseal_r2"
+      printf 'r2_account_id: %s\nr2_access_key_id: %s\nr2_secret_access_key: %s\n' \
+        "$R2_ACCOUNT_ID" "$R2_ACCESS_KEY_ID" "$R2_SECRET_ACCESS_KEY") |
+      sops_encrypt_to secrets/openbao/unseal-r2-writer.sops.yaml yaml
+    changed+=(secrets/openbao/unseal-r2-writer.sops.yaml)
+  else
+    say "waiting: $unseal_r2 is missing; mint openbao-unseal-r2-writer on the gateway after Samuel types go (#675)"
+  fi
+fi
+
 if [ ${#changed[@]} -gt 0 ]; then
   open_pr "chore/openbao-bootstrap-$(date -u +%Y%m%d%H%M)" \
     "chore: add the OpenBao bootstrap secrets (SOPS)" \
-    "Refs #25. Made by scripts/openbao/gateway-bootstrap.sh on prod-forge-gateway. SOPS-encrypted to .sops.yaml; no value in this body." \
+    "Related: #25. Related: #219. Made by scripts/openbao/gateway-bootstrap.sh on prod-forge-gateway. SOPS-encrypted to .sops.yaml; no value in this body." \
     "${changed[@]}"
 else
   say "nothing new to commit"

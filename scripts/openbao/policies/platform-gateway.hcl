@@ -6,10 +6,49 @@
 # storage. So the gateway cannot give itself more than this, and it cannot
 # make the audit log record secrets in clear text (a mount's
 # audit_non_hmac_* settings are set by tuning it). A change to sign-in needs a
-# person: a root token from the recovery key (bao operator generate-root),
+# person: a root token from the recovery key (scripts/openbao/staff-setup.sh),
 # revoked after use. scripts/openbao/test-local.sh checks these rules.
 path "secret/*" {
   capabilities = ["create", "read", "update", "patch", "delete", "list"]
+}
+
+# Vendor parent keys (platform#244, #220): a mint job reads one only after a
+# person in staff-approve approves it with a YubiKey sign-in. The approval
+# lasts 5 minutes. OpenBao 2.7.1 does not spend the wrapping token of an
+# approved request, so the mint job revokes it and its own token right after
+# its one unwrap (scripts/cloudflare/mint-token --master openbao,
+# platform#221). No other identity can read with it.
+path "kv-admin/data/*" {
+  capabilities = ["read"]
+  control_group = {
+    ttl = "5m"
+    factor "staff-approval" {
+      controlled_capabilities = ["read"]
+      identity {
+        group_names = ["staff-approve"]
+        approvals   = 1
+      }
+    }
+  }
+}
+
+# Machine certificates (platform#220): the gateway issues a machine's first
+# certificate from pki-machines/ (ansible/roles/openbao-agent). Each pki role
+# issues one name only. The CA and the roles are root-only
+# (configure-staff.sh), so the gateway cannot add a name or a new way in.
+path "pki-machines/issue/*" {
+  capabilities = ["update"]
+}
+
+# The canary (platform#185, #193): scripts/openbao/init.sh puts one secret
+# under secret/break-glass/. No job reads it. Wazuh pages on any request to
+# that path, and this deny makes a gateway that tries fail as well.
+path "secret/data/break-glass/*" {
+  capabilities = ["deny"]
+}
+
+path "secret/metadata/break-glass/*" {
+  capabilities = ["deny"]
 }
 
 path "sys/mounts" {

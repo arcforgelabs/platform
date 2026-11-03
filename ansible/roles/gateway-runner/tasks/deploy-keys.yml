@@ -1,0 +1,93 @@
+---
+# Deploy keys: one SSH key per host that the gateway builds and then
+# configures with Ansible (platform_deploy_keys, defaults/main.yml). The key
+# is made here, once, and never leaves the gateway. Its public half goes into
+# the stack's plan and apply files as TF_VAR_gateway_ssh_public_key, so the
+# stack puts it on the new host. No hand root step (no-hand-builds rule).
+
+- name: Make root's SSH directory
+  ansible.builtin.file:
+    path: "{{ platform_deploy_key_dir }}"
+    state: directory
+    owner: "{{ platform_deploy_key_owner }}"
+    group: "{{ platform_deploy_key_group }}"
+    mode: "0700"
+
+- name: Make each deploy key once
+  ansible.builtin.command:
+    cmd: >-
+      ssh-keygen -q -t ed25519 -N ''
+      -C '{{ item.name }}@{{ inventory_hostname }}'
+      -f '{{ platform_deploy_key_dir }}/{{ item.name }}'
+    creates: "{{ platform_deploy_key_dir }}/{{ item.name }}"
+  loop: "{{ platform_deploy_keys }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Keep each private key root-only
+  ansible.builtin.file:
+    path: "{{ platform_deploy_key_dir }}/{{ item.name }}"
+    owner: "{{ platform_deploy_key_owner }}"
+    group: "{{ platform_deploy_key_group }}"
+    mode: "0600"
+  loop: "{{ platform_deploy_keys }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Read each public half
+  ansible.builtin.slurp:
+    src: "{{ platform_deploy_key_dir }}/{{ item.name }}.pub"
+  loop: "{{ platform_deploy_keys }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: platform_deploy_key_pubs
+
+# Public halves only, so an operator can copy one into a pull request.
+- name: Print each public half
+  ansible.builtin.debug:
+    msg: "{{ item.item.name }}: {{ item.content | b64decode | trim }}"
+  loop: "{{ platform_deploy_key_pubs.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
+- name: SSH to each host with its own key only
+  ansible.builtin.blockinfile:
+    path: "{{ platform_deploy_key_dir }}/config"
+    create: true
+    owner: "{{ platform_deploy_key_owner }}"
+    group: "{{ platform_deploy_key_group }}"
+    mode: "0600"
+    marker: "# {mark} {{ item.name }} (gateway-runner role)"
+    block: |
+      Host {{ item.host }}
+        HostName {{ item.hostname }}
+        IdentityFile {{ platform_deploy_key_dir }}/{{ item.name }}
+        IdentitiesOnly yes
+  loop: "{{ platform_deploy_keys | selectattr('hostname', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# Only into files that exist: an env file starts with its R2 keys
+# (mint-token), and this role never makes one.
+- name: Look for each stack's plan and apply files
+  ansible.builtin.stat:
+    path: "{{ platform_secrets_dir }}/{{ item.1 }}/{{ item.0.stack }}.env"
+  loop: "{{ platform_deploy_keys | selectattr('stack', 'defined') | product(['plan', 'apply']) | list }}"
+  loop_control:
+    label: "{{ item.1 }}/{{ item.0.stack }}.env"
+  register: platform_deploy_key_envs
+
+- name: Give each stack the public half
+  ansible.builtin.lineinfile:
+    path: "{{ item.stat.path }}"
+    regexp: "^TF_VAR_gateway_ssh_public_key="
+    line: >-
+      TF_VAR_gateway_ssh_public_key={{ (platform_deploy_key_pubs.results
+      | selectattr('item.name', 'equalto', item.item.0.name) | first).content
+      | b64decode | trim }}
+    owner: "{{ platform_deploy_key_owner }}"
+    group: "{{ platform_deploy_key_group }}"
+    mode: "0600"
+  loop: "{{ platform_deploy_key_envs.results | selectattr('stat.exists') | list }}"
+  loop_control:
+    label: "{{ item.item.1 }}/{{ item.item.0.stack }}.env"

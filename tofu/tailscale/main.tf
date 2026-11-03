@@ -23,19 +23,34 @@ resource "tailscale_dns_configuration" "tailnet" {
 }
 
 # Only the settings recorded here are managed. Unset attributes keep whatever
-# the tailnet has, so the Premium-only ones (regional routing, network flow
-# logs) are left alone.
+# the tailnet has, so regional routing is left alone.
 resource "tailscale_tailnet_settings" "tailnet" {
-  devices_approval_on                         = false
+  # A new device waits for an admin's approval. Keys that OpenTofu makes for
+  # boxes are pre-authorised (`preauthorized = true`), so boxes still join with
+  # no hand step (platform#194).
+  devices_approval_on = true
+  # The admin console cannot edit the policy file. Merge is the only way in.
+  acls_externally_managed_on = true
+  acls_external_link         = "https://github.com/arcforgelabs/platform/blob/main/tofu/tailscale/policy.hujson"
+  # Network flow logs (Premium) are NOT managed here (platform#194, 26 Oct
+  # 2026). The API refuses `networkFlowLoggingOn` for the OAuth client
+  # ("calling actor does not have enough permissions"), like `httpsEnabled`
+  # below. So an Owner turns them on in the admin console: Logs, Network flow
+  # logs. Log streaming to the write-once R2 bucket is a separate stack
+  # (platform#194, step 4).
   devices_auto_updates_on                     = true
   devices_key_duration_days                   = 180
   users_approval_on                           = true
   users_role_allowed_to_join_external_tailnet = "admin"
   posture_identity_collection_on              = false
-  # Off on the live tailnet (25 Oct 2026). A *.ts.net certificate puts the
-  # device name in public Certificate Transparency logs, and nothing needs one:
-  # Haven's Serve is raw TCP. Turn on only with a pull request that says why.
-  https_enabled = false
+  # HTTPS certificates are NOT managed here (platform#182, 26 Oct 2026). The
+  # API refuses `httpsEnabled` for the OAuth client ("calling actor does not
+  # have enough permissions"), and it still read false after an Owner turned
+  # HTTPS on in the admin console. So an Owner sets it there: DNS, HTTPS
+  # Certificates. It is on, for the staff Keycloak (WebAuthn needs a real
+  # certificate on its tailnet name). Only a device that runs `tailscale cert`
+  # gets one, and its name goes into the public Certificate Transparency
+  # logs. Today that is prod-staff-keycloak alone. Ask before another does it.
 }
 
 # Adopt the live tailnet instead of creating over it. With the state moved

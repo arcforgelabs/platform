@@ -1,0 +1,77 @@
+# Edge rules for the zone. A zone has one entry-point ruleset per phase, so
+# this stack owns every custom rule and every rate-limit rule in arcforge.au.
+# Add a rule for another host here, never in a second stack or by hand
+# (README.md, One owner per phase).
+
+data "cloudflare_zone" "site" {
+  filter = {
+    name = var.zone_name
+  }
+}
+
+locals {
+  accounts = "http.host eq \"${var.accounts_hostname}\""
+
+  # Keycloak's browser sign-in form posts to login-actions; apps and agents
+  # get tokens from the token endpoint. Both are the targets of password
+  # guessing. The Free plan allows only the path in a rate-limit expression,
+  # and no other host in the zone serves /realms/.
+  login_paths = join(" or ", [
+    "http.request.uri.path wildcard r\"/realms/*/login-actions/*\"",
+    "http.request.uri.path wildcard r\"/realms/*/protocol/openid-connect/token\"",
+  ])
+}
+
+resource "cloudflare_ruleset" "custom" {
+  zone_id     = data.cloudflare_zone.site.zone_id
+  name        = "Arc Forge edge rules"
+  description = "Custom rules for ${var.zone_name}, from tofu/edge-rules."
+  kind        = "zone"
+  phase       = "http_request_firewall_custom"
+
+  rules = [
+    {
+      # The master realm signs in Keycloak administrators. Its sign-in uses the
+      # admin host on the tailnet (tailscale serve), so it never needs the
+      # public address. The tunnel already drops /admin/.
+      ref         = "accounts_block_master_realm"
+      description = "accounts: block the master (admin) realm in public"
+      expression  = "${local.accounts} and starts_with(http.request.uri.path, \"/realms/master\")"
+      action      = "block"
+      enabled     = true
+    },
+    {
+      # Keycloak's public pages and OpenID endpoints need only these methods.
+      ref         = "accounts_block_odd_methods"
+      description = "accounts: allow only GET, HEAD, POST and OPTIONS"
+      expression  = "${local.accounts} and not http.request.method in {\"GET\" \"HEAD\" \"POST\" \"OPTIONS\"}"
+      action      = "block"
+      enabled     = true
+    },
+  ]
+}
+
+resource "cloudflare_ruleset" "rate_limit" {
+  zone_id     = data.cloudflare_zone.site.zone_id
+  name        = "Arc Forge rate limits"
+  description = "Rate-limit rules for ${var.zone_name}, from tofu/edge-rules."
+  kind        = "zone"
+  phase       = "http_ratelimit"
+
+  rules = [
+    {
+      ref         = "accounts_login_rate"
+      description = "accounts: limit sign-in and token requests per IP"
+      expression  = "(${local.login_paths}) and http.request.method eq \"POST\""
+      action      = "block"
+      enabled     = true
+      ratelimit = {
+        # The Free plan counts by IP within each Cloudflare data centre.
+        characteristics     = ["cf.colo.id", "ip.src"]
+        period              = var.login_rate_limit.period
+        requests_per_period = var.login_rate_limit.requests_per_period
+        mitigation_timeout  = var.login_rate_limit.mitigation_timeout
+      }
+    },
+  ]
+}

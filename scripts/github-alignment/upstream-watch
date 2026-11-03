@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""Upstream watch (platform#250). Keeps our GitHub setup in step with the
+public upstream OpenClaw setup.
+
+Each week this reads the public openclaw/openclaw .github folder and the
+ClawSweeper label list, compares them with the saved snapshot in
+docs/github-alignment/snapshot.json, and opens one drift issue per changed
+set. It also checks docs/github-alignment/register.toml: every row must have
+every field, and a recorded gap whose re-check date has passed gets a
+"Re-check due" issue.
+
+    scripts/github-alignment/upstream-watch [--repo-root .] [--dry-run]
+    scripts/github-alignment/upstream-watch --check-register
+    scripts/github-alignment/upstream-watch --write-snapshot
+
+Reads upstream with a shallow, sparse git clone (no key, no API). Writes
+issues with the gh command line tool and GH_TOKEN (the workflow's own token,
+issues: write). It never changes a setting. Standard library only.
+"""
+import argparse
+import datetime
+import hashlib
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+import tomllib
+
+UPSTREAM = "https://github.com/openclaw/openclaw.git"
+SWEEPER = "https://github.com/openclaw/clawsweeper.git"
+REGISTER = "docs/github-alignment/register.toml"
+SNAPSHOT = "docs/github-alignment/snapshot.json"
+
+STATUSES = {"match", "partial", "gap", "recorded-gap", "not-for-us"}
+REASONS = {"none", "budget", "tokens", "scale", "order"}
+FIELDS = ("id", "title", "upstream", "ours", "status", "score", "phase",
+          "reason", "decided", "recheck_trigger", "watch")
+
+# Each set is one thing upstream publishes. The register's `watch` field
+# names the sets an area follows, so a drift issue can name the area.
+SET_TITLES = {
+    "workflows": "workflow files",
+    "labeler_rules": "path label rules",
+    "issue_forms": "issue forms",
+    "pr_sections": "pull request sections",
+    "agents_sections": "root AGENTS.md sections",
+    "codeowner_teams": "code owner teams",
+    "bot_app_keys": "bot GitHub App keys",
+    "bot_names": "bot names",
+    "sweeper_labels": "ClawSweeper advisory labels",
+}
+
+
+def extract_sets(oc, sweeper=None):
+    """Names upstream publishes, from a checkout. Pure: reads files only."""
+    gh = pathlib.Path(oc) / ".github"
+    text = lambda p: p.read_text(encoding="utf-8", errors="replace") if p.is_file() else ""
+    wf_dir = gh / "workflows"
+    wf_text = "\n".join(text(p) for p in sorted(wf_dir.glob("*.y*ml"))) + "\n".join(
+        text(p) for p in sorted((gh / "actions").rglob("*.y*ml")))
+    sets = {
+        "workflows": sorted(p.name for p in wf_dir.glob("*.y*ml")),
+        "labeler_rules": sorted({q or b for q, b in re.findall(r'^(?:"([^"]+)"|([A-Za-z][\w .-]*)):\s*$', text(gh / "labeler.yml"), re.M)}),
+        "issue_forms": sorted(p.name for p in (gh / "ISSUE_TEMPLATE").glob("*.y*ml")),
+        "pr_sections": re.findall(r"^##\s+(.+?)\s*$", text(gh / "pull_request_template.md"), re.M),
+        "agents_sections": re.findall(r"^##\s+(.+?)\s*$", text(pathlib.Path(oc) / "AGENTS.md"), re.M),
+        "codeowner_teams": sorted(set(re.findall(r"@([\w.-]+/[\w.-]+)", text(gh / "CODEOWNERS")))),
+        "bot_app_keys": sorted(set(re.findall(r"secrets\.([A-Z0-9_]*APP_PRIVATE_KEY[A-Z0-9_]*)", wf_text))),
+        "bot_names": sorted(set(re.findall(r"\b([a-z0-9-]+\[bot\])", wf_text)) - {"github-actions[bot]", "dependabot[bot]"}),
+    }
+    if sweeper:
+        sets["sweeper_labels"] = sorted(set(re.findall(r"^\|\s*`(clawsweeper:[a-z:-]+)`", text(pathlib.Path(sweeper) / "docs" / "work-lane.md"), re.M)))
+    return sets
+
+
+def diff_sets(old, new):
+    """{set: {"added": [...], "removed": [...]}} for sets that changed."""
+    out = {}
+    for key in sorted(set(old) | set(new)):
+        a, b = old.get(key, []), new.get(key, [])
+        added = [x for x in b if x not in a]
+        removed = [x for x in a if x not in b]
+        if key in ("pr_sections", "agents_sections") and not added and not removed and a != b:
+            added, removed = ["(order changed) " + " / ".join(b)], []
+        if added or removed:
+            out[key] = {"added": added, "removed": removed}
+    return out
+
+
+def validate_register(reg):
+    """A list of problems. Empty means the register is complete."""
+    problems, seen = [], set()
+    areas = reg.get("area", [])
+    if not areas:
+        return ["register has no [[area]] rows"]
+    for i, a in enumerate(areas):
+        name = a.get("id", f"row {i + 1}")
+        for f in FIELDS:
+            if f not in a or a[f] in ("", []) and f != "watch":
+                problems.append(f"{name}: missing {f}")
+        if a.get("id") in seen:
+            problems.append(f"{name}: duplicate id")
+        seen.add(a.get("id"))
+        if a.get("status") not in STATUSES:
+            problems.append(f"{name}: status must be one of {sorted(STATUSES)}")
+        if a.get("reason") not in REASONS:
+            problems.append(f"{name}: reason must be one of {sorted(REASONS)}")
+        score = a.get("score", [])
+        if not (isinstance(score, list) and len(score) == 3 and all(isinstance(s, int) and 0 <= s <= 3 for s in score)):
+            problems.append(f"{name}: score must be three whole numbers 0 to 3 (today, after phases 0-1, after phases 2-4)")
+        for d in ("decided", "recheck_by"):
+            if d in a and not isinstance(a[d], datetime.date):
+                problems.append(f"{name}: {d} must be a date, for example 2026-10-27")
+        if a.get("status") == "recorded-gap" and a.get("reason") == "none":
+            problems.append(f"{name}: a recorded gap needs a reason")
+        for w in a.get("watch", []):
+            if w not in SET_TITLES:
+                problems.append(f"{name}: unknown watch set {w!r}")
+    return problems
+
+
+def plan_issues(changes, reg, today):
+    """Issues to open or update. Pure, so the test needs no network."""
+    items = []
+    areas = reg.get("area", [])
+    for key, ch in changes.items():
+        followers = [a for a in areas if key in a.get("watch", [])]
+        lines = [f"Upstream openclaw changed its **{SET_TITLES.get(key, key)}** since the last snapshot.", ""]
+        lines += [f"- added: `{x}`" for x in ch["added"]] + [f"- removed: `{x}`" for x in ch["removed"]]
+        lines += ["", "Register areas that follow this set:" if followers else "No register area follows this set yet. Add one, or mark it not for us."]
+        lines += [f"- `{a['id']}` {a['title']}: {a['status']}, phase {a['phase']}" for a in followers]
+        lines += ["", "Next: match it in a pull request that also updates the register row and the snapshot,",
+                  "or keep the gap and write the reason and re-check trigger in the register. Money or goal changes go to Samuel on a decision card.",
+                  "", "Opened by `.github/workflows/upstream-watch.yml` (platform#250)."]
+        items.append({"title": f"Upstream drift: {SET_TITLES.get(key, key)}", "body": "\n".join(lines)})
+    for a in areas:
+        due = a.get("recheck_by")
+        if isinstance(due, datetime.date) and due <= today and a.get("status") in ("recorded-gap", "gap", "partial"):
+            items.append({"title": f"Re-check due: {a['title']}", "body": "\n".join([
+                f"The register row `{a['id']}` asked for a re-check by {due.isoformat()}.", "",
+                f"- Status: {a['status']}, reason: {a['reason']}",
+                f"- Upstream: {a['upstream']}", f"- Ours: {a['ours']}", f"- Trigger: {a['recheck_trigger']}", "",
+                "Decide again: match now, keep the gap with a new date, or mark it not for us.",
+                "", "Opened by `.github/workflows/upstream-watch.yml` (platform#250)."])})
+    for it in items:
+        it["digest"] = hashlib.sha256(it["body"].encode()).hexdigest()[:12]
+        it["body"] += f"\n\n<!-- upstream-watch digest {it['digest']} -->"
+    return items
+
+
+def clone(url, dest, paths):
+    subprocess.run(["git", "clone", "-q", "--depth", "1", "--filter=blob:none", "--sparse", url, dest], check=True)
+    subprocess.run(["git", "-C", dest, "sparse-checkout", "set", "--no-cone", *paths], check=True)
+    return subprocess.run(["git", "-C", dest, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def read_upstream():
+    with tempfile.TemporaryDirectory() as d:
+        oc, sw = os.path.join(d, "oc"), os.path.join(d, "sw")
+        commit = clone(UPSTREAM, oc, ["/.github/", "/AGENTS.md"])
+        sw_commit = clone(SWEEPER, sw, ["/docs/work-lane.md"])
+        return {"source": {"openclaw/openclaw": commit, "openclaw/clawsweeper": sw_commit},
+                "sets": extract_sets(oc, sw)}
+
+
+def gh(*args):
+    return subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
+
+
+def file_issue(repo, item):
+    found = json.loads(gh("issue", "list", "--repo", repo, "--state", "open", "--search",
+                          f'"{item["title"]}" in:title', "--json", "number,title,body"))
+    same = [i for i in found if i["title"] == item["title"]]
+    if not same:
+        print(gh("issue", "create", "--repo", repo, "--title", item["title"], "--body", item["body"]).strip())
+        return
+    number = str(same[0]["number"])
+    seen = same[0]["body"] + gh("issue", "view", number, "--repo", repo, "--comments", "--json", "comments", "--jq", ".comments[].body")
+    if item["digest"] in seen:
+        print(f"#{number} already shows this change")
+        return
+    print(gh("issue", "comment", number, "--repo", repo, "--body", item["body"]).strip())
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--repo-root", default=".")
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--check-register", action="store_true")
+    p.add_argument("--write-snapshot", action="store_true")
+    a = p.parse_args()
+    root = pathlib.Path(a.repo_root).resolve()
+    reg = tomllib.loads((root / REGISTER).read_text(encoding="utf-8"))
+    problems = validate_register(reg)
+    if problems or a.check_register:
+        print("\n".join(problems) or f"register ok: {len(reg['area'])} areas")
+        return 1 if problems else 0
+    now = read_upstream()
+    if a.write_snapshot:
+        now["read"] = datetime.date.today().isoformat()
+        (root / SNAPSHOT).write_text(json.dumps(now, indent=2) + "\n", encoding="utf-8")
+        print(f"snapshot written from {now['source']}")
+        return 0
+    old = json.loads((root / SNAPSHOT).read_text(encoding="utf-8"))
+    items = plan_issues(diff_sets(old["sets"], now["sets"]), reg, datetime.date.today())
+    if not items:
+        print("upstream matches the snapshot; no re-check is due")
+        return 0
+    for it in items:
+        print(it["title"])
+        if a.dry_run:
+            print(it["body"], "\n")
+        else:
+            file_issue(os.environ["GITHUB_REPOSITORY"], it)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

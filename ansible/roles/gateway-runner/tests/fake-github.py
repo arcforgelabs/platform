@@ -61,34 +61,34 @@ MAIN_TREE = {
     "CLAUDE.md": ("symlink", "AGENTS.md"),
     "tofu/customers/main.tf": b"# MAIN-CODE\n",
     "customers/README.md": b"format\n",
-    "customers/acme.yaml": b"name: acme # MAIN-ACME\n",
+    "customers/cacme0.yaml": b"id: cacme0 # MAIN-ACME\n",
     "customers/old.yaml": b"name: old\n",
 }
 # pull request commit -> its changes against main: (file, status, content,
 # tree mode, old name). The compare reply, the commit's tree for customers/
 # and the blobs all come from this.
 CHANGED = {
-    "d" * 40: [("customers/acme.yaml", "modified", b"name: acme\nlogin: email_code\nstaff:\n  email_domain: acme.com.au\nsupport_email: support@arcforge.au\nagent_name: Acme\n# PR-ACME\n", "100644", None),
-               ("customers/zed.yaml", "added", b"name: zed\nlogin: email_code\nstaff:\n  email_domain: zed.com.au\nsupport_email: support@arcforge.au\nagent_name: Zed\n# PR-ZED\n", "100644", None)],
-    "f" * 40: [("customers/acme.yaml", "modified", b"name: acme\n", "100644", None),
+    "d" * 40: [("customers/cacme0.yaml", "modified", b"id: cacme0\ndisplay_name: Acme\nlogin: email_code\nstaff:\n  email_domain: acme.com.au\nsupport_email: support@arcforge.au\nagent_name: Acme\n# PR-ACME\n", "100644", None),
+               ("customers/czed00.yaml", "added", b"id: czed00\ndisplay_name: Zed\nlogin: email_code\nstaff:\n  email_domain: zed.com.au\nsupport_email: support@arcforge.au\nagent_name: Zed\n# PR-ZED\n", "100644", None)],
+    "f" * 40: [("customers/cacme0.yaml", "modified", b"id: cacme0\ndisplay_name: Acme\n", "100644", None),
                ("tofu/customers/main.tf", "modified", b"# BRANCH\n", "100644", None)],
     "1" * 40: [("customers/README.md", "modified", b"more\n", "100644", None)],
-    "2" * 40: [("customers/acme.yaml", "modified", b"name: acme\n", "100644", None),
+    "2" * 40: [("customers/cacme0.yaml", "modified", b"id: cacme0\ndisplay_name: Acme\n", "100644", None),
                ("customers/Acme.yaml", "added", b"name: x\n", "100644", None)],
     "3" * 40: [("customers/link.yaml", "added", b"/etc/shadow", "120000", None)],
-    "4" * 40: [("customers/zed.yaml", "renamed", b"name: old\n", "100644", "customers/old.yaml")],
+    "4" * 40: [("customers/czed00.yaml", "renamed", b"name: old\n", "100644", "customers/old.yaml")],
     "5" * 40: [("customers/old.yaml", "removed", None, None, None)],
     "6" * 40: [("customers/run.yaml", "added", b"name: run\n", "100755", None)],
     "7" * 40: [("customers/../x.yaml", "added", b"name: x\n", "100644", None)],
-    "8" * 40: [("customers/acme.yaml", "modified", b"name: [acme\n", "100644", None)],
-    "0" * 39 + "a": [("customers/acme.yaml", "modified", b"name: acme\nlogin: email_code\nstaff:\n  email_domain: acme.com.au\nsupport_email: support@arcforge.au\nagent_name: Acme\nextra: 1\n# x\n", "100644", None)],
-    "0" * 39 + "b": [("customers/acme.yaml", "modified", b"name: acme\nlogin: email_code\nstaff:\n  email_domain: acme.com.au\nsupport_email: x@evil.example/../\nagent_name: Acme\n# x\n", "100644", None)],
-    "0" * 39 + "c": [("customers/acme.yaml", "modified", b"name: zed\nlogin: email_code\nstaff:\n  email_domain: zed.com.au\nsupport_email: support@arcforge.au\nagent_name: Zed\n# x\n", "100644", None)],
-    "0" * 39 + "d": [("customers/acme.yaml", "modified", b"name: acme\nlogin: email_code\nstaff: &s\n  email_domain: acme.com.au\nsupport_email: support@arcforge.au\nagent_name: Acme\n", "100644", None)],
-    "9" * 40: [("customers/acme.yaml", "modified", b"name: acme\nlogin: email_code\nstaff:\n  email_domain: acme.com.au\nsupport_email: support@arcforge.au\nagent_name: Acme\n# PR-ACME\n", "100644", None)],
+    "8" * 40: [("customers/cacme0.yaml", "modified", b"id: [cacme0\n", "100644", None)],
+    "0" * 39 + "a": [("customers/cacme0.yaml", "modified", b"id: cacme0\ndisplay_name: Acme\nlogin: email_code\nstaff:\n  email_domain: acme.com.au\nsupport_email: support@arcforge.au\nagent_name: Acme\nextra: 1\n# x\n", "100644", None)],
+    "0" * 39 + "b": [("customers/cacme0.yaml", "modified", b"id: cacme0\ndisplay_name: Acme\nlogin: email_code\nstaff:\n  email_domain: acme.com.au\nsupport_email: x@evil.example/../\nagent_name: Acme\n# x\n", "100644", None)],
+    "0" * 39 + "c": [("customers/cacme0.yaml", "modified", b"id: czed00\ndisplay_name: Zed\nlogin: email_code\nstaff:\n  email_domain: zed.com.au\nsupport_email: support@arcforge.au\nagent_name: Zed\n# x\n", "100644", None)],
+    "0" * 39 + "d": [("customers/cacme0.yaml", "modified", b"id: cacme0\ndisplay_name: Acme\nlogin: email_code\nstaff: &s\n  email_domain: acme.com.au\nsupport_email: support@arcforge.au\nagent_name: Acme\n", "100644", None)],
+    "9" * 40: [("customers/cacme0.yaml", "modified", b"id: cacme0\ndisplay_name: Acme\nlogin: email_code\nstaff:\n  email_domain: acme.com.au\nsupport_email: support@arcforge.au\nagent_name: Acme\n# PR-ACME\n", "100644", None)],
 }
 # Commit 9's tree holds other bytes than the compare names.
-TREE_OVERRIDE = {"9" * 40: {"acme.yaml": b"name: acme\nlogin: email_code\nstaff:\n  email_domain: acme.com.au\nsupport_email: support@arcforge.au\nagent_name: Acme\n# SWAPPED\n"}}
+TREE_OVERRIDE = {"9" * 40: {"cacme0.yaml": b"id: cacme0\ndisplay_name: Acme\nlogin: email_code\nstaff:\n  email_domain: acme.com.au\nsupport_email: support@arcforge.au\nagent_name: Acme\n# SWAPPED\n"}}
 
 
 def git_sha(kind: str, data: bytes) -> str:
@@ -138,7 +138,13 @@ JOBS = {
     5005: {"run_id": 1005, "run_attempt": 1, "name": "plan", "status": "in_progress", "runner_id": OUR_RUNNER},
     5006: {"run_id": 1005, "run_attempt": 1, "name": "apply", "status": "in_progress", "runner_id": OUR_RUNNER},
     5007: {"run_id": 1006, "run_attempt": 1, "name": "apply", "status": "in_progress", "runner_id": OUR_RUNNER},
+    # GitHub lags the runner: 5008 reads as queued with no runner once, 5010
+    # as in_progress with no runner once, then right; 5009 stays queued.
+    5008: {"run_id": 1008, "run_attempt": 1, "name": "plan", "status": "in_progress", "runner_id": OUR_RUNNER},
+    5009: {"run_id": 1009, "run_attempt": 1, "name": "plan", "status": "queued", "runner_id": None},
+    5010: {"run_id": 1010, "run_attempt": 1, "name": "plan", "status": "in_progress", "runner_id": OUR_RUNNER},
 }
+LAGGING = {5008: {"status": "queued", "runner_id": None}, 5010: {"runner_id": None}}
 for job_id, job in JOBS.items():
     job["id"] = job_id
 
@@ -331,6 +337,8 @@ def serve(directory: str) -> None:
                 return self.reply(200, {"name": "main", "commit": {"sha": MAIN}})
             if url.path.startswith(f"/repos/{REPO}/actions/jobs/"):
                 job = JOBS.get(int(parts[-1]))
+                if job and job["id"] in LAGGING:
+                    job = {**job, **LAGGING.pop(job["id"])}
                 return self.reply(200, job) if job else self.reply(404, {"message": "Not Found"})
             if url.path.startswith(f"/repos/{REPO}/actions/runs/") and parts[-1] == "jobs":
                 run, attempt = int(parts[-4]), int(parts[-2])

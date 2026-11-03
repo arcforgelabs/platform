@@ -47,20 +47,32 @@ need_gateway_key() {
   say "platform recipient (public): $(age-keygen -y "$key")"
 }
 
-# The four people recipients: three YubiKeys and the paper key, one public
-# age recipient per file in secrets/age-recipients/ (see its README.md).
-RECIPIENT_FILES=(yubikey-keychain yubikey-safe yubikey-offsite paper)
+# The people recipients, one public age recipient per file in
+# secrets/age-recipients/ (see its README.md). The three YubiKeys are
+# required. OpenBao is self-hosted, so a paper key is allowed for its
+# recovery kit only (Samuel, 26 Oct 2026, platform#193): paper.txt, added
+# once the offsite place for the printed copy is planned. Until then the
+# kit goes to the YubiKeys alone.
+RECIPIENT_FILES=(yubikey-keychain yubikey-safe yubikey-offsite)
+PAPER_FILE=paper
 
-# Print the four recipients, comma-separated. Stop if a file is missing or
-# does not hold exactly one recipient line.
+# Print the recipients, comma-separated. Stop if a YubiKey file is missing,
+# or any file does not hold exactly one recipient line of the right kind.
 kit_recipients() {
   local name file line out=()
-  for name in "${RECIPIENT_FILES[@]}"; do
+  for name in "${RECIPIENT_FILES[@]}" "$PAPER_FILE"; do
     file="$REPO/secrets/age-recipients/$name.txt"
-    [ -f "$file" ] || die "missing recipient $file"
+    if [ ! -f "$file" ]; then
+      [ "$name" = "$PAPER_FILE" ] && continue
+      die "missing recipient $file"
+    fi
     line="$(grep -Ev '^[[:space:]]*(#|$)' "$file" || true)"
     [ "$(printf '%s\n' "$line" | grep -c .)" = 1 ] || die "$file must hold one recipient line"
-    [[ "$line" =~ ^age1[0-9a-z]+$ ]] || die "$file does not hold an age recipient"
+    if [ "$name" = "$PAPER_FILE" ]; then
+      [[ "$line" =~ ^age1[0-9a-z]+$ && ! "$line" =~ ^age1yubikey1 ]] || die "$file does not hold a plain age recipient"
+    else
+      [[ "$line" =~ ^age1yubikey1[0-9a-z]+$ ]] || die "$file does not hold a YubiKey age recipient"
+    fi
     out+=("$line")
   done
   local IFS=,
@@ -150,9 +162,21 @@ sops_encrypt_to() {
 
 # Commit the named repo paths on a new branch and open a pull request when
 # this host can push. Otherwise leave them in the checkout and say so.
+# Under platform-openbao (no root shell, no git checkout) the files go to
+# $PLATFORM_OPENBAO_OUT instead, at their repo paths, for the operator's
+# pull request. They are SOPS-encrypted: never pass a plain file here.
 open_pr() {
-  local branch="$1" title="$2" body="$3"
+  local branch="$1" title="$2" body="$3" p
   shift 3
+  if [ -n "${PLATFORM_OPENBAO_OUT:-}" ]; then
+    for p in "$@"; do
+      grep -q '"\?sops"\?:\|^sops:' "$REPO/$p" || die "$p is not a SOPS file; not copied"
+      # umask 022: lib.sh's 077 would make the new folders root-only.
+      (umask 022 && install -D -m 0644 "$REPO/$p" "$PLATFORM_OPENBAO_OUT/$p")
+    done
+    say "for a pull request ($branch, \"$title\"): $*"
+    return 0
+  fi
   if ! gh auth status >/dev/null 2>&1; then
     say "not pushed: gh is not signed in here. Files to commit: $*"
     return 0
@@ -162,4 +186,39 @@ open_pr() {
   git -C "$REPO" commit -q -m "$title" -m "$body"
   git -C "$REPO" push -q -u origin "$branch"
   gh pr create -R arcforgelabs/platform --head "$branch" --title "$title" --body "$body"
+}
+
+# The transit unseal box (platform#675).
+UNSEAL_HOST="${UNSEAL_HOST:-prod-forge-openbao-unseal}"
+UNSEAL_KEY_NAME=openbao-autounseal
+
+# Root SSH to the unseal box with the OpenBao deploy key. Only the main host
+# has an SSH config block on the gateway (gateway-runner defaults).
+unseal_ssh() {
+  ssh -i /root/.ssh/openbao-deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new \
+    "root@$UNSEAL_HOST" "$@"
+}
+
+# Unseal $BAO_ADDR with the one Shamir share read on stdin. The share goes
+# through a pipe to the HTTP API, never in argv. Prints the sealed flag.
+unseal_from_stdin() {
+  local cacert=()
+  [ -n "${BAO_CACERT:-}" ] && cacert=(--cacert "$BAO_CACERT")
+  jq -Rc '{key: .}' | curl -sS --fail "${cacert[@]}" -X PUT --data-binary @- \
+    "$BAO_ADDR/v1/sys/unseal" | jq -r .sealed
+}
+
+# With a root token on the unseal box: the transit engine, the one key, its
+# policy and the main OpenBao's token. Prints the token on stdout, for
+# capture into a variable only. Periodic and orphan: the transit seal renews
+# it, and no parent token's revoke can take it away.
+unseal_configure() {
+  bao secrets enable -path=transit transit >/dev/null
+  bao write -f "transit/keys/$UNSEAL_KEY_NAME" type=aes256-gcm96 >/dev/null
+  bao read -format=json "transit/keys/$UNSEAL_KEY_NAME" |
+    jq -e '.data.exportable == false and .data.deletion_allowed == false' >/dev/null ||
+    die "transit key $UNSEAL_KEY_NAME is exportable or deletable"
+  bao policy write "$UNSEAL_KEY_NAME" "$REPO/scripts/openbao/unseal-policies/$UNSEAL_KEY_NAME.hcl" >/dev/null
+  bao token create -orphan -no-default-policy -policy="$UNSEAL_KEY_NAME" \
+    -period=24h -display-name="$UNSEAL_KEY_NAME" -field=token
 }

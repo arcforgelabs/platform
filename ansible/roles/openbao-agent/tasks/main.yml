@@ -1,0 +1,162 @@
+---
+# One owner of the OpenBao version: the openbao role.
+- name: Read the OpenBao version from the openbao role
+  ansible.builtin.include_vars:
+    file: "{{ role_path }}/../openbao/defaults/main.yml"
+
+- name: Make the package cache directory
+  ansible.builtin.file:
+    path: /var/cache/openbao
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Download the OpenBao package (checked by sha256)
+  ansible.builtin.get_url:
+    url: "{{ openbao_deb_url }}"
+    dest: "/var/cache/openbao/openbao_{{ openbao_version }}_linux_amd64.deb"
+    checksum: "sha256:{{ openbao_deb_sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the OpenBao package
+  ansible.builtin.apt:
+    deb: "/var/cache/openbao/openbao_{{ openbao_version }}_linux_amd64.deb"
+
+- name: Hold the OpenBao package at this version
+  ansible.builtin.dpkg_selections:
+    name: openbao
+    selection: hold
+
+# The package also installs an openbao server unit. This host runs only the
+# Agent.
+- name: Keep the OpenBao server off
+  ansible.builtin.systemd_service:
+    name: openbao.service
+    state: stopped
+    enabled: false
+  failed_when: false
+
+- name: Make group openbao-token (readers of the token file)
+  ansible.builtin.group:
+    name: openbao-token
+    system: true
+
+- name: Make the openbao-agent system user
+  ansible.builtin.user:
+    name: openbao-agent
+    group: openbao-token
+    system: true
+    shell: /usr/sbin/nologin
+    home: "{{ openbao_agent_dir }}"
+    create_home: false
+
+- name: Let the token readers read the token file
+  ansible.builtin.user:
+    name: "{{ item }}"
+    groups: [openbao-token]
+    append: true
+  loop: "{{ openbao_agent_token_readers }}"
+
+# Only the Agent reads the certificate key.
+- name: Make the Agent directory
+  ansible.builtin.file:
+    path: "{{ openbao_agent_dir }}"
+    state: directory
+    owner: openbao-agent
+    group: openbao-token
+    mode: "0700"
+
+# The certificate and its key are one file (machine.pem): pkiCert reads the
+# pair back from its destination (templates/agent.hcl.j2).
+- name: Check for a certificate that is valid for one more day, with its key
+  ansible.builtin.shell: >-
+    set -o pipefail;
+    openssl x509 -checkend 86400 -noout -in {{ openbao_agent_dir }}/machine.pem &&
+    openssl x509 -noout -pubkey -in {{ openbao_agent_dir }}/machine.pem |
+    cmp -s - <(openssl pkey -pubout -in {{ openbao_agent_dir }}/machine.pem)
+  args:
+    executable: /bin/bash
+  register: openbao_agent_cert_ok
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# The first certificate, or a new one after the Agent was off past the end
+# date or lost its key: the gateway issues it with its own OpenBao sign-in.
+# The key goes to the host in this task's memory only.
+- name: Issue a certificate on the gateway
+  ansible.builtin.command:
+    argv: ["{{ playbook_dir }}/../../scripts/openbao/issue-machine-cert.sh", "{{ openbao_agent_name }}"]
+  register: openbao_agent_issued
+  delegate_to: localhost
+  become: false
+  changed_when: true
+  no_log: true
+  when: openbao_agent_cert_ok.rc != 0 and not ansible_check_mode
+
+- name: Write the certificate and its key
+  ansible.builtin.copy:
+    content: "{{ (openbao_agent_issued.stdout | from_json).certificate }}\n{{ (openbao_agent_issued.stdout | from_json).private_key }}\n"
+    dest: "{{ openbao_agent_dir }}/machine.pem"
+    owner: openbao-agent
+    group: openbao-token
+    mode: "0600"
+  no_log: true
+  notify: Restart the OpenBao Agent
+  when: openbao_agent_issued is not skipped
+
+# The two files of the first version (#581): machine.pem replaces them.
+- name: Remove the old certificate and key files
+  ansible.builtin.file:
+    path: "{{ openbao_agent_dir }}/{{ item }}"
+    state: absent
+  loop: [machine.crt, machine.key]
+
+- name: Write the Agent settings
+  ansible.builtin.template:
+    src: agent.hcl.j2
+    dest: "{{ openbao_agent_dir }}/agent.hcl"
+    owner: root
+    group: openbao-token
+    mode: "0640"
+  notify: Restart the OpenBao Agent
+
+- name: Write the Agent unit
+  ansible.builtin.template:
+    src: openbao-agent.service.j2
+    dest: /etc/systemd/system/openbao-agent.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the OpenBao Agent
+
+- name: Start the OpenBao Agent
+  ansible.builtin.systemd_service:
+    name: openbao-agent.service
+    state: started
+    enabled: true
+    daemon_reload: true
+
+- name: Apply a pending restart before the check
+  ansible.builtin.meta: flush_handlers
+
+- name: Wait for the token file
+  ansible.builtin.wait_for:
+    path: "{{ openbao_agent_token_file }}"
+    timeout: 60
+  when: not ansible_check_mode
+
+- name: Check that the token works and holds only this machine's policy
+  ansible.builtin.shell: >-
+    set -o pipefail;
+    BAO_ADDR={{ openbao_agent_addr | quote }} BAO_TOKEN="$(cat {{ openbao_agent_token_file | quote }})"
+    bao token lookup -format=json | jq -c .data.policies
+  args:
+    executable: /bin/bash
+  register: openbao_agent_policies
+  changed_when: false
+  failed_when: openbao_agent_policies.rc != 0 or 'root' in openbao_agent_policies.stdout
+  when: not ansible_check_mode

@@ -6,71 +6,167 @@ US$12 a month.
 
 | Resource | What it is |
 |---|---|
-| `linode_instance.openbao` | Ubuntu 24.04, no swap, no public SSH key, no Linode backups (Raft snapshots go to R2 every hour) |
+| `linode_instance.openbao` | Ubuntu 26.04, no swap (Linode adds a swap disk anyway; the openbao role turns it off, #543), no public SSH key, no Linode backups (Raft snapshots go to R2 every hour) |
 | `linode_firewall.openbao` | Inbound: drop everything. Outbound: open (apt, Tailscale, the OpenBao release, R2). Attached through the instance's `firewall_id`, so it is in place at first boot |
 | `tailscale_tailnet_key.join` | A single-use, pre-approved key tagged `tag:openbao` that expires after one hour. The host uses it at first boot |
+| `linode_instance.unseal`, `linode_firewall.unseal`, `tailscale_tailnet_key.unseal` | The transit unseal box `prod-forge-openbao-unseal` (#675): Nanode 1GB (`g6-nanode-1`), US$5 a month, the same shape as the main host, tag `tag:openbao-unseal`. Default workspace only (`unseal_box`, default `true`); the drill workspace never makes one |
 
 The stack builds the host and nothing inside it. At first boot, cloud-init
-installs Tailscale and joins the tailnet as `tag:openbao` with Tailscale SSH.
+installs Tailscale and joins the tailnet as `tag:openbao` without Tailscale SSH
+(security#11). sshd accepts only the gateway's deploy key (`/root/.ssh/openbao-deploy.pub`),
+and only over the tailnet.
 It first checks that the apt key's fingerprint is Tailscale's
 (`2596A99EAAB33821893C0A79458CA832957F5868`); on a mismatch it installs
 nothing.
 Ansible does the rest over the tailnet:
 [`ansible/roles/openbao`](../../ansible/roles/openbao/README.md).
 
-## State: local and encrypted, for now
+## State: R2, encrypted
 
-GitOps 2 (platform#17) is not done: there is no R2 state bucket and no gateway
-runner. So this stack runs on prod-forge-gateway with **local** state at
-`/var/lib/arcforge/tofu-state/prod-forge-openbao/`, outside every checkout.
-OpenTofu encrypts the state and every saved plan (`pbkdf2` and `aes_gcm`,
-`enforced = true`). The passphrase is `/etc/arcforge/secrets/tofu/state-passphrase`
-on the gateway, with a SOPS copy in `secrets/tofu/state-passphrase.sops.yaml`.
-When the R2 state bucket exists, change the `backend` block and run
-`init -migrate-state`.
+The state is in its own R2 bucket, `arcforge-platform-tfstate-prod-forge-openbao`
+(made by `tofu/bootstrap`, #216). OpenTofu encrypts the state and every saved
+plan (`pbkdf2` and `aes_gcm`, `enforced = true`) with this stack's own
+passphrase, `secrets/tofu-state/prod-forge-openbao.sops.yaml`. The state holds
+the one-off tailnet join key, so the stack is class `main` in
+`platform_plan_stacks`: no pull request's code is ever planned with its keys.
+It is not in `platform_apply_stacks`: it is applied from a root shell only.
 
 ## Running it
 
-From a copy of a merged commit, on the gateway, as root:
+On the gateway (the new prod-forge-gateway, platform#215 step 4.1), as root,
+from a copy of merged main:
 
 ```bash
-scripts/tofu-openbao-gateway.sh init -input=false
-scripts/tofu-openbao-gateway.sh plan -out=tfplan
-scripts/tofu-openbao-gateway.sh apply tfplan
+platform-tofu plan  tofu/prod-forge-openbao
+platform-tofu apply tofu/prod-forge-openbao
 ```
 
-The wrapper mounts three root-only files read-only into a pinned OpenTofu
-1.12.6 container: the state passphrase, the Linode provisioner token and the
-Tailscale `gateway-authkeys` OAuth client. No secret goes in argv or the
-environment. Every live apply gets a deploy record (docs/tracking.md).
+`platform-tofu` reads the write keys from
+`/etc/arcforge/secrets/platform/apply/prod-forge-openbao.env`, root:root 0600:
+
+| Name | What |
+|---|---|
+| `TF_VAR_linode_token` | A Linode token that may write Linodes and firewalls |
+| `TAILSCALE_OAUTH_CLIENT_ID`, `TAILSCALE_OAUTH_CLIENT_SECRET` | An OAuth client with scope `auth_keys` for `tag:openbao` |
+| `TF_VAR_gateway_ssh_public_key` | The public half of `/root/.ssh/openbao-deploy` |
+
+`plan/prod-forge-openbao.env` holds a read-only Linode token, the same
+public key, and its own Tailscale OAuth client with scope `auth_keys:read`
+only. The Tailscale provider needs a client even to plan; a plan never gets
+the apply client. Place it from the console with
+`scripts/gateway/place-copied --scopes 'auth_keys:read' plan/prod-forge-openbao.env TAILSCALE_OAUTH_CLIENT_SECRET`,
+which checks the granted scopes before it sends anything. No secret goes in argv. Every live apply gets a deploy record
+(docs/tracking.md).
 
 ## Install day
 
-Agents run every command on the gateway. Samuel merges two pull requests
-and touches a YubiKey once. He never sees or types a secret.
+Agents run every step on prod-forge-gateway as an operator. The
+operator has no root shell, so each root step runs through
+`sudo platform-openbao <step> <commit on main>` (gateway-runner role,
+platform#219). It fetches that commit and runs one fixed script. A step
+that makes repo files leaves them SOPS-encrypted in
+`/var/lib/platform-openbao/out/<commit>-<step>/`, and the agent puts them in a
+pull request. Samuel touches a YubiKey and types his go. He never sees or
+types a secret.
 
-Before: all four files in [`secrets/age-recipients/`](../../secrets/age-recipients/README.md)
-exist (three from `scripts/yubikey-setup.sh`, the paper key from Security 11),
-and `.sops.yaml` holds the same recipients in place of its placeholders.
+Before: the three YubiKey files in [`secrets/age-recipients/`](../../secrets/age-recipients/README.md)
+exist (from `scripts/yubikey-setup.sh`; `paper.txt` is optional and comes later),
+and `.sops.yaml` holds the same recipients in place of its placeholders. The
+env files above hold the Linode token (minted by `linode-mint-token` from the
+parent in OpenBao) and the Tailscale join client (`place-copied`).
 
 | # | Who | What |
 |---|---|---|
-| 1 | Agent | `scripts/openbao/gateway-bootstrap.sh`: reuses the gateway's SOPS key (made once by hand, gateway-runner README), makes the state passphrase, the seal key (encrypted only), the gateway's client certificate and the R2 SOPS file, then opens a pull request with the SOPS files |
-| 2 | **Samuel** | Merge that pull request |
-| 3 | Agent | This stack: `init`, `plan`, `apply` (above) |
-| 4 | Agent | `cd ansible && ansible-playbook playbooks/openbao.yml` |
-| 5 | Agent | `scripts/openbao/init.sh`: init, recovery kit file, policies, cert auth, checks, root token revoked, then a pull request with the kit file |
-| 6 | **Samuel** | Touch a YubiKey for `sops --decrypt secrets/recovery/openbao-init-<UTC>.sops.json >/dev/null` (proves the kit opens; prints nothing), then merge the kit pull request |
-| 7 | Agent | The gate: `scripts/openbao/gate-audit.sh`, then the restore drill |
+| 0 | Agent | `sudo platform-role-self <commit>`: the role makes `/root/.ssh/openbao-deploy` once, its SSH config block, and puts its public half in the plan and apply env files (`platform_deploy_keys`) |
+| 1 | Agent | `sudo platform-openbao bootstrap <commit>` reuses the gateway's SOPS key (gateway-runner README). It makes the seal key (encrypted only) and the gateway's client certificate. It encrypts two R2 files: `secrets/openbao/r2-writer.sops.yaml` for snapshots and `secrets/openbao/audit-writer.sops.yaml` for audit logs. Mint the audit key on the gateway after Samuel types go (#219). The agent then opens a pull request with the SOPS files from the output folder. `sudo platform-openbao publish <commit>` makes an earlier step's output readable again without a re-run. The state passphrase is already on main (`secrets/tofu-state/prod-forge-openbao.sops.yaml`, re-keyed to the gateway in #237), so `new-state-key` is not run |
+| 2 | Agent | Merge that pull request when CI is green |
+| 3 | Agent | `sudo platform-tofu apply tofu/prod-forge-openbao` (Deploy record, Samuel's typed go) |
+| 4 | Agent | `sudo platform-openbao playbook <commit>` |
+| 5 | Agent | `sudo platform-openbao init <commit>`: init, recovery kit file, policies, cert auth, checks, root token revoked. The agent opens a pull request with the kit file |
+| 6 | **Samuel** | One PIN and touch for `sops --decrypt secrets/recovery/openbao-init-<UTC>.sops.json >/dev/null` on the workstation (proves the kit opens; prints nothing). The agent then merges the kit pull request |
+| 7 | Agent | The gate: `sudo platform-openbao gate <commit>`, then `sudo platform-openbao drill <commit>` |
 
 If `init.sh` stops, it says which state OpenBao is in. After the kit file is
 written and before the root token is revoked, the root token is only in the
-kit file: a YubiKey or paper-key holder must finish, or OpenBao is wiped
+kit file: a YubiKey (or paper-key) holder must finish, or OpenBao is wiped
 (nothing is stored yet) and step 5 runs again. An agent cannot finish alone.
 
 Before a change to the policies, run `scripts/openbao/test-local.sh` on any
 machine with `bao`: it starts a throwaway OpenBao on loopback and checks what
 the gateway may and may not do.
+
+## Staff and machine sign-in (4.2, #220)
+
+People sign in with the staff Keycloak; machines sign in with certificates
+(Samuel, 2 Nov 2026). No machine uses Keycloak.
+
+`scripts/openbao/configure-staff.sh` owns both:
+
+- `auth/jwt-staff`: the pinned staff Keycloak public keys
+  (`scripts/openbao/staff-jwt.json`) and role `staff` (client `openbao-cli`;
+  groups `staff-write`: put keys, never read them, and `staff-approve`:
+  approve a parent-key read). Tokens live 15 minutes. OpenBao never calls
+  Keycloak.
+- `pki-machines/`: a CA whose key never leaves OpenBao, and for each machine
+  in its `machines=` list a pki role that issues only that name and a cert
+  role that maps it to one policy. Today: `prod-arc-haven`, policy `arc-read`
+  (read `secret/arc/*`, renew its own certificate).
+
+A machine runs the stock OpenBao Agent (`ansible/roles/openbao-agent`,
+`sudo platform-openbao agent <commit>`). The gateway issues its first
+certificate (`scripts/openbao/issue-machine-cert.sh`). After that the Agent
+signs in, keeps the token in `/run/openbao-agent/token` for the app (OpenClaw's
+stock vault plugin reads it with `token_file`) and renews the 30-day
+certificate itself. A new Arc Forge machine is one more `machines=` entry, one
+more staff-setup run and one Agent run.
+
+Customer boxes never sign in to OpenBao. OpenBao holds our own machine
+identities and the secrets of boxes outside the cluster (#215 scope rule, 27
+October 2026). An open-source customer Gateway's provider keys are written
+write-only to `secret/customers/<name>/provider`, and the gateway places them
+on the box at deploy (#193 fit check, step 5.2). OpenClaw Enterprise uses its
+built-in Kubernetes secret driver. The customer Keycloak box never calls
+OpenBao (#193 item 8).
+
+Arc's keys (#508 lane A, #221): `sudo platform-openbao arc-keys <commit>`
+(`scripts/openbao/put-arc-keys.sh`) reads the stacks that make them and
+writes `secret/arc/a2a` and, once #558 gives Haven its own Crabbox caller,
+`secret/arc/crabbox`. Each path carries its register id. The same run writes
+the Claude side of the A2A link to `secret/handoff/claude-link`, which only
+`staff-approve` reads and which is unreadable after 1 hour. Samuel pastes it
+into Claude's settings with `scripts/openbao/handoff-paste.sh` (YubiKey sign-in,
+each value on the clipboard for one paste, nothing printed). Then
+`sudo platform-openbao handoff-clear <commit>` removes it.
+
+Vendor parent keys (#244) go in `kv-admin/`. The gateway reads one only after
+a person in `staff-approve` approves (`bao write sys/control-group/authorize
+accessor=…`), and the approval lasts 5 minutes. OpenBao 2.7.1 does not spend
+the wrapping token of an approved request, so the mint job revokes it right
+after its one read.
+
+The Cloudflare master (#221) lives at `kv-admin/cloudflare/master`, field
+`token`. Samuel makes a new one in the dashboard, copies it and runs
+`scripts/openbao/put-parent.sh cloudflare/master` on workstation-01 (YubiKey,
+staff-write, from the clipboard, nothing shown). A mint run on the gateway is
+`sudo mint-token --master openbao mint …`: it prints an accessor and waits;
+`scripts/openbao/staff-approve.sh <accessor>` shows the path and approves after
+a typed yes.
+
+Only a root token can change sign-in, and none is kept. To set up, after a
+key rotation, or for a new machine, run on a workstation with a YubiKey:
+
+    scripts/openbao/staff-ceremony.sh <commit on main>
+
+It opens the recovery kit (PIN and touch) and pipes the recovery key to
+`sudo platform-openbao staff <commit>` on the gateway. `staff-setup.sh` makes
+a root token with it, runs `configure-staff.sh`, revokes the token and checks
+it is dead. OpenBao 2.5.3 and later turn the unauthenticated generate-root API
+off by default, and no token has the policy for the authenticated one, so the
+openbao role keeps it on one loopback listener (`openbao_recovery_port`,
+plain HTTP) that the gateway reaches over its root SSH to the host.
+
+Staff sign in with `scripts/openbao/staff-login.py` (device sign-in and the
+YubiKey).
 
 ## Gate
 
@@ -79,17 +175,55 @@ the gateway may and may not do.
    `/var/log/openbao/audit.log` and ships the log to the locked bucket.
 2. **A snapshot restores on a throwaway host.** In the `drill` workspace:
    ```bash
-   scripts/tofu-openbao-gateway.sh workspace select -or-create drill
-   scripts/tofu-openbao-gateway.sh apply -var label=prod-forge-openbao-drill
-   (cd ansible && ansible-playbook -i inventory/drill.yml playbooks/openbao.yml)
-   scripts/openbao/restore-drill.sh        # latest snapshot from R2
-   scripts/tofu-openbao-gateway.sh destroy -var label=prod-forge-openbao-drill
-   scripts/tofu-openbao-gateway.sh workspace select default
+   sudo platform-openbao drill-host-up <commit>    # workspace "drill" only
+   sudo platform-openbao drill-playbook <commit>   # inventory/drill.yml
+   sudo platform-openbao drill <commit>            # latest snapshot from R2
+   sudo platform-openbao drill-host-down <commit>  # deletes the drill host
    ```
-   The drill passes when the drill host unseals with the shared seal key and
+   The drill reads the snapshot with the read-only key `openbao-r2-reader`
+   (`/etc/arcforge/secrets/openbao/r2-reader.env`, from `mint-token`). The
+   drill passes when the drill host unseals with the shared seal key and
    the gateway signs in and reads the gate secret back.
+
+## Transit unseal box (#675, #193 point 3)
+
+The main OpenBao's static key sits in SOPS for the gateway, so anyone with
+the gateway's SOPS key and a Raft snapshot can open everything. The unseal
+box removes that: it holds one transit key, `openbao-autounseal`, and the
+main OpenBao (and later nodes 2 and 3) unseal by asking it to decrypt.
+The unseal box itself has a Shamir seal whose one share only a YubiKey opens.
+
+| # | Who | What |
+|---|---|---|
+| 1 | Agent | The tailnet grants: gateway to `tag:openbao-unseal` on 22 and 8200, `tag:openbao` to it on 8200 (`tofu/tailscale`, live on merge, Samuel's go) |
+| 2 | Agent | `sudo platform-tofu apply tofu/prod-forge-openbao` makes the box (Deploy record, Samuel's typed go) |
+| 3 | Agent | Mint the box's own R2 key `openbao-unseal-r2-writer` into `/etc/arcforge/secrets/openbao/unseal-r2-writer.env` (`mint-token`, Item Write on `arcforge-openbao-snapshots` and `arcforge-platform-deploy-log`, the box's public addresses only, 90 days, one staff-approve YubiKey approval). Then `sudo platform-openbao bootstrap <commit>` makes `secrets/openbao/unseal-r2-writer.sops.yaml`, and the agent opens and merges its pull request. The main host's keys stay as they are |
+| 4 | Agent | `sudo platform-openbao unseal-playbook <commit>` |
+| 5 | Agent | `sudo platform-openbao unseal-init <commit>`: init with one share, the kit file (YubiKeys only), unseal, snapshot role, the transit key, its policy, one orphan periodic token in `secrets/openbao/transit-token.sops.yaml`, checks, root token revoked. The agent opens a pull request with both files |
+| 6 | **Samuel** | One PIN and touch for `sops --decrypt secrets/recovery/openbao-unseal-init-<UTC>.sops.json >/dev/null` (proves the kit opens; prints nothing) |
+| 7 | Agent | Seal migration of the main host, then nodes 2 and 3 (a later pull request on #675) |
+
+After the unseal box restarts it stays sealed, and the main OpenBao does
+not start again until it is open (OpenBao 2.7.1 exits with `Error
+configuring seal "transit"`; systemd restarts it every 5 seconds). Samuel
+runs `scripts/openbao/unseal-ceremony.sh <commit>` on a YubiKey
+workstation: it pipes the share to `sudo platform-openbao unseal-open
+<commit>`. A running main OpenBao stays unsealed while the unseal box is
+down; only its restart waits.
+
+`scripts/openbao/test-unseal-local.sh` proves the flow on two throwaway
+loopback servers: the token can only encrypt and decrypt with the one key,
+the main server unseals through the box, does not start while the box is
+sealed, and unseals again once the share opens the box.
 
 ## Way back
 
-Nothing reads OpenBao yet. `destroy` in the default workspace removes the
+Nothing reads OpenBao yet. `platform-tofu tofu tofu/prod-forge-openbao destroy` in the default workspace removes the
 host, the firewall and the join key. The snapshots and audit logs stay in R2.
+
+The unseal box alone, before the seal migration (nothing depends on it yet):
+`sudo platform-tofu destroy-target tofu/prod-forge-openbao <address>` for
+`linode_instance.unseal["prod-forge-openbao-unseal"]`, then its firewall and
+join key, with a Deploy record and Samuel's go for each. After the migration, the way back is a migration to the static seal
+(`seal "transit"` marked `disabled = "true"` and `bao operator unseal
+-migrate`), never a delete.

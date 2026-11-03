@@ -1,0 +1,111 @@
+#!/usr/bin/python3 -I
+"""Run the staff Keycloak playbook on prod-staff-keycloak, from a commit on main. Root only.
+
+    sudo platform-staff-keycloak check|apply <40-character commit on main>
+
+check   ansible-playbook playbooks/staff-keycloak.yml --check --diff
+apply   the same without --check
+
+The door must be open (tofu/staff-keycloak-host/door.tf): only root holds the
+staff-keycloak-deploy key, and the host accepts it only until door_until. An
+operator on prod-forge-gateway has no root shell (platform#599). This fetches
+the commit the way platform-customer-gateway does and runs one fixed command.
+No other argument, option or path reaches Ansible.
+
+The backup writer key comes from its owner, /etc/arcforge/secrets/
+staff-keycloak/backup.env, which mint-token wrote (tofu/staff-keycloak-host
+README, Off-box copy). It reaches Ansible in a 0600 file that is deleted
+after the run. A secret is never in argv and never printed.
+"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+ROLE_SELF = "/usr/local/sbin/platform-role-self"
+WORK = "/var/lib/platform-staff-keycloak"
+BACKUP_ENV = "/etc/arcforge/secrets/staff-keycloak/backup.env"
+SHA = re.compile(r"[0-9a-f]{40}")
+VALUE = re.compile(r"[\x21-\x7e]{1,4096}")
+BACKUP_NAMES = ("r2_access_key_id", "r2_secret_access_key")
+
+
+def load_role_self(path: str = ROLE_SELF):
+    loader = importlib.machinery.SourceFileLoader("platform_role_self", path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("platform_role_self", loader))
+    loader.exec_module(module)
+    return module
+
+
+def parse(argv: list[str]) -> tuple[str, str]:
+    if len(argv) == 2 and argv[0] in ("check", "apply") and SHA.fullmatch(argv[1]):
+        return argv[0], argv[1]
+    raise SystemExit(__doc__.split("\n\n")[1])
+
+
+def backup_keys() -> dict:
+    path = BACKUP_ENV
+    keys = {}
+    try:
+        with open(path) as f:
+            for line in f.read().splitlines():
+                name, _, value = line.partition("=")
+                if name in BACKUP_NAMES and VALUE.fullmatch(value):
+                    keys[name] = value
+    except FileNotFoundError:
+        raise ValueError(f"{path} is missing; mint the backup key first (tofu/staff-keycloak-host README, Off-box copy)")
+    if set(keys) != set(BACKUP_NAMES):
+        raise ValueError(f"{path} lacks {' or '.join(BACKUP_NAMES)}")
+    return keys
+
+
+def main(argv: list[str]) -> int:
+    mode, sha = parse(argv)
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    rs = load_role_self()
+    env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1"}
+    try:
+        rs.host_lock(rs.ROLE_LOCK, shared=True)
+        rs.host_lock("staff-keycloak")
+        with open(rs.CONFIG) as f:
+            repo = json.load(f)["repo"]
+        token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
+        plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
+        token = token_tool.installation_token({"contents": "read"})
+        rs.on_main(token_tool.github, repo, token, sha)
+        os.makedirs(WORK, mode=0o700, exist_ok=True)
+        dest = os.path.join(WORK, sha)
+        shutil.rmtree(dest, ignore_errors=True)
+        os.makedirs(dest, 0o700)
+        with plan_source.tarball(repo, token, sha) as stream:
+            base = repo.replace("/", "-")
+            rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+        secrets = backup_keys()
+    except rs.Refused as reason:
+        print(f"platform-staff-keycloak: refused: {reason}", file=sys.stderr)
+        return 1
+    except (ValueError, KeyError, OSError) as error:
+        print(f"platform-staff-keycloak: refused: {type(error).__name__}: {error}", file=sys.stderr)
+        return 1
+    print(f"platform-staff-keycloak: {mode} from main's code at {sha[:12]}", file=sys.stderr)
+    secrets_file = os.path.join(dest, "secrets.json")
+    fd = os.open(secrets_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(secrets, f)
+    cmd = ["ansible-playbook", "playbooks/staff-keycloak.yml", "--extra-vars",
+           json.dumps({"staff_keycloak_controller_secrets": secrets_file})]
+    if mode == "check":
+        cmd += ["--check", "--diff"]
+    try:
+        return subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=env).returncode
+    finally:
+        os.unlink(secrets_file)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -38,6 +38,10 @@ A passing test is evidence about this source. Production activation, customer cu
 
 If the proof could not be run, say exactly what is missing and why. The closest real command still goes in Evidence.
 
+## Changelog
+
+A pull request never edits `CHANGELOG.md` or `CHANGELOG/`. The release cut writes the file. Put release-note text in the PR title and User Impact.
+
 ## Before merge
 
 Read the diff, the linked issue, and the check named `PR context`. Do not merge a bug fix on the pull request text alone. A green `PR context` check means the four sections have text. It does not judge whether the fix is right.

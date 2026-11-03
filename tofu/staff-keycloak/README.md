@@ -1,0 +1,115 @@
+# staff-keycloak
+
+Realm `staff` on the staff Keycloak (platform#182), as code: the YubiKey-only
+sign-in for Linode Cloud Manager. Runbook: arcforgelabs/security
+`runbooks/linode-sso-keycloak.md`. The host is `tofu/staff-keycloak-host`.
+
+```text
+Linode login (email) ──redirect──> Keycloak realm staff, flow linode-browser
+  └─ YubiKey 5 passkey: PIN + touch, every time (no Cookie step)
+Keycloak ──signed SAML assertion (Name ID = email), through the browser──> login.linode.com/saml/sp/login/acs
+```
+
+| File | What it holds |
+|---|---|
+| `realm.tf` | Realm `staff`: no registration, no "forgot password", sessions 15 min idle / 1 h max, login and admin events (90 days, to the journal), required actions (passkey registration on; password, time code, recovery codes off), the `saml-2026` RSA signing key, the people |
+| `webauthn.tf` | The WebAuthn Passwordless Policy, flows `linode-browser` and `staff-browser` (one step: WebAuthn Passwordless, REQUIRED) |
+| `linode.tf` | SAML client `https://login.linode.com/saml/sp`, from Linode's SP metadata |
+| `master.tf` | Master realm (admin console): the same YubiKey policy and a passkey-only browser flow, events |
+| `admin.tf` | Master admins (passkey only) and the public device sign-in client `tofu-admin` (15-minute tokens) |
+| `yubikey5-aaguids.json` | Every FIDO-certified YubiKey 5 AAGUID, from the FIDO Alliance Metadata Service |
+| `staff.auto.tfvars` | People, and master admins. Email = Linode user email, exactly |
+
+## Policy
+
+| Setting | Value |
+|---|---|
+| Relying party ID | `prod-staff-keycloak.tail652898.ts.net` (never change it) |
+| Signature algorithms | ES256, Ed25519 (Keycloak's name for EdDSA) |
+| Attestation conveyance | direct; the host's trust store holds Yubico's attestation certificates |
+| Authenticator attachment | cross-platform |
+| Discoverable credential | required |
+| User verification | required (PIN) |
+| Acceptable AAGUIDs | the 42 YubiKey 5 AAGUIDs |
+
+Proven on Keycloak 26.8.1 (platform#182 PR, Evidence): a key with
+attestation `none` is refused when AAGUIDs are set, and a key whose
+attestation chain is not Yubico's is refused ("invalid cert path").
+
+## Apply
+
+prod-forge-gateway holds nothing that opens this Keycloak between applies
+(Samuel, 26 Oct 2026). Class `main`.
+
+**First apply**, on the gateway, from a copy of a merged commit, inside the
+host's SSH window (2 hours after the host plan):
+
+1. `sudo staff-keycloak-fetch-client` puts `KEYCLOAK_CLIENT_ID`
+   and `KEYCLOAK_CLIENT_SECRET` (the bootstrap admin client) into
+   `apply/staff-keycloak.env`. After a rebuild (a new tailnet device), it
+   first drops the old box's host keys and its old bootstrap client, so the
+   new box is trusted on first contact (#385).
+2. `platform-tofu` plan and apply this stack. Then plan again: the first
+   apply reads the signing keys before the new key exists, so the
+   `saml_signing_certificates` output is complete only after the second run.
+3. `sudo staff-keycloak-admin --realm master enrol samuel`, twice (YubiKey 1 and the
+   spare). Samuel signs in once at `https://<fqdn>:8443/admin/master/console/`
+   to prove it.
+4. `sudo staff-keycloak-lock-down`: deletes the bootstrap client
+   (only if a master admin has a passkey), removes it from both env files,
+   and shreds the gateway's SSH key.
+5. A Deploy record.
+
+**Every later apply or `kc_admin.py` job:**
+
+1. `sudo staff-keycloak-admin-token`. A master admin opens the link,
+   checks the code and signs in with the YubiKey. The token works 15
+   minutes.
+2. `platform-tofu` plan and apply.
+3. `sudo staff-keycloak-admin-token --clear`, and a Deploy record.
+
+## Enrol a person
+
+1. Add them to `staff.auto.tfvars` and apply. The user gets the required
+   action "register passkey".
+2. `scripts/staff-keycloak/kc_admin.py enrol <username>` sends a 15-minute
+   link to their email. They open it in a browser on the tailnet, insert
+   YubiKey 1, enter the PIN and touch it.
+3. Run it again for YubiKey 2 (the spare). `kc_admin.py keys <username>`
+   must list two passkeys.
+
+Mail goes through the Google Workspace SMTP relay, for both realms. The
+relay must accept the host's external address (identity@, Workspace admin
+console, once).
+
+## Rotate the signing key
+
+1. Add a new `keycloak_realm_keystore_rsa_generated` with `active = false`
+   and a higher priority. Apply.
+2. `linode_sso.py add-cert` with the new certificate (Samuel's go).
+3. Set the new key `active = true`. Apply. Prove a Linode sign-in.
+4. Remove the old key here, and its certificate at Linode.
+
+## Lost YubiKey
+
+Sign in with the spare. `kc_admin.py keys <username>`, then
+`kc_admin.py delete-key <username> <id>`. Enrol a new spare.
+
+## OpenBao sign-in
+
+`openbao.tf` (platform#193, build #220). OpenBao never calls this box: its JWT
+mount `auth/jwt-staff` pins `bound_issuer`, `bound_audiences` and the ES256
+public keys from the `openbao_jwt` output. No OIDC role, no discovery.
+
+- Client `openbao-cli`: public, device sign-in only, 5-minute access token,
+  flow `openbao-browser` (a copy of `linode-browser`: YubiKey, every time).
+- Its tokens carry `sub`, `aud = openbao` and `groups` only. The groups in
+  `openbao_groups` map to OpenBao groups and policies of the same name (#220):
+  `staff-write` puts keys and never reads them back; `staff-approve` approves
+  a gateway read of a vendor parent key (5-minute control group).
+- Key `openbao-2026` (ES256) signs only these tokens, so it rotates apart from
+  the Linode key. To rotate: add a new ES256 key with `active = false` and a
+  higher priority, apply, pin both public keys in OpenBao (reviewed pull
+  request to `scripts/openbao/staff-jwt.json`, then the OpenBao `staff` step), set the new key active, prove a sign-in, then remove the old key
+  here and in OpenBao.
+- None of this changes `keycloak_saml_client.linode` or `linode-browser`.

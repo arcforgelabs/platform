@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Wazuh evidence archive
+
+[Timer]
+OnCalendar=*-*-* 01:15:00 UTC
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

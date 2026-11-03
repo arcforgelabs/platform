@@ -8,11 +8,11 @@
 #   sudo scripts/openbao/restore-drill.sh --live     # a fresh snapshot instead
 #
 # Before: the drill host exists and is configured, with the same seal key:
-#   scripts/tofu-openbao-gateway.sh workspace select -or-create drill
-#   scripts/tofu-openbao-gateway.sh apply -var label=prod-forge-openbao-drill
-#   cd ansible && ansible-playbook -i inventory/drill.yml playbooks/openbao.yml
-# After: destroy it with `destroy -var label=prod-forge-openbao-drill` in the
-# drill workspace.
+#   platform-openbao drill-host-up <commit>    (tofu workspace "drill")
+#   platform-openbao drill-playbook <commit>   (inventory/drill.yml)
+# and the read-only key openbao-r2-reader is in $R2_ENV, as mint-token wrote
+# it (R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY).
+# After: platform-openbao drill-host-down <commit>.
 #
 # The drill host is initialised with a throwaway init whose output is never
 # kept: the restore replaces its keyring with production's, which the shared
@@ -24,11 +24,12 @@
 need_root
 need_tools bao jq tailscale curl
 DRILL=prod-forge-openbao-drill
-READER=/etc/arcforge/secrets/openbao/r2-reader.curlrc
 R2_ENV=/etc/arcforge/secrets/openbao/r2-reader.env
+OPENBAO_SNAPSHOT_BUCKET=arcforge-openbao-snapshots
 
 work="$(mktemp -d /run/openbao-drill.XXXXXX)"
 trap 'rm -rf "$work"' EXIT
+READER="$work/r2-reader.curlrc"
 
 # Newest snapshot key under one day's prefix (one day is at most 24 keys,
 # far below ListObjectsV2's 1000-key page; a truncated page stops the drill).
@@ -57,9 +58,14 @@ if [ "${1:-}" = --live ]; then
   unset BAO_TOKEN
   say "took a live snapshot from $OPENBAO_HOST"
 else
-  if [ ! -f "$READER" ] || [ ! -f "$R2_ENV" ]; then die "no R2 reader at $READER (GitOps 2); use --live"; fi
+  [ -f "$R2_ENV" ] || die "no R2 reader key at $R2_ENV: mint openbao-r2-reader (#219), or use --live"
   # shellcheck disable=SC1090
-  . "$R2_ENV" # R2_ENDPOINT, OPENBAO_SNAPSHOT_BUCKET
+  . "$R2_ENV" # R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY
+  R2_ENDPOINT="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+  # A curl config in the drill's memory folder, so the key is never in argv.
+  printf 'user = "%s:%s"\naws-sigv4 = "aws:amz:auto:s3"\nsilent\nshow-error\nretry = 3\n' \
+    "$R2_ACCESS_KEY_ID" "$R2_SECRET_ACCESS_KEY" >"$READER"
+  unset R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY
   latest="$(newest_on "$(date -u +%Y/%m/%d)")"
   [ -n "$latest" ] || latest="$(newest_on "$(date -u -d yesterday +%Y/%m/%d)")"
   [ -n "$latest" ] || die "no snapshot in R2 under $OPENBAO_HOST/ for today or yesterday (UTC)"
@@ -92,4 +98,4 @@ gate="$(bao kv list -mount=secret -format=json gate/ | jq -r '.[]' | sort | tail
 [ "$(bao kv get -mount=secret -field=result "gate/$gate")" = ok ] || die "gate/$gate did not read back"
 bao token revoke -self >/dev/null
 say "gate: snapshot restored on $DRILL; gateway signed in and read secret/gate/$gate"
-say "next: destroy $DRILL in the tofu workspace drill"
+say "next: platform-openbao drill-host-down <commit> deletes $DRILL"

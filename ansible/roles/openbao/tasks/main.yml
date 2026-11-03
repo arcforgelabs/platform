@@ -1,20 +1,14 @@
 ---
-- name: Check that this is an OpenBao host on Ubuntu 24.04
+- name: Check that this is an OpenBao host on Ubuntu 26.04
   ansible.builtin.assert:
     that:
-      - inventory_hostname is match('^prod-forge-openbao(-drill)?$')
+      - inventory_hostname is match('^prod-forge-openbao(-drill|-unseal)?$')
+      - openbao_seal in ['static', 'shamir']
+      - (openbao_seal == 'shamir') == (inventory_hostname == 'prod-forge-openbao-unseal')
       - ansible_distribution == 'Ubuntu'
-      - ansible_distribution_release == 'noble'
+      - ansible_distribution_release == 'resolute'
       - ansible_architecture == 'x86_64'
     quiet: true
-
-- name: Read the seal key id from SOPS (the id is not secret)
-  ansible.builtin.set_fact:
-    openbao_seal_key_id: >-
-      {{ lookup('ansible.builtin.pipe',
-         'sops --decrypt --extract ' ~ ('["seal_key_id_unencrypted"]' | quote) ~ ' ' ~ (openbao_seal_sops_file | quote)) }}
-  delegate_to: localhost
-  run_once: true
 
 - name: Read this host's tailnet name
   ansible.builtin.command: tailscale status --json
@@ -32,6 +26,40 @@
     update_cache: true
     cache_valid_time: 3600
 
+# No swap: OpenBao does not lock memory, so secrets must never be paged to
+# disk. Linode makes a 512 MB swap disk at create even with swap_size = 0
+# (tofu/prod-forge-openbao), so the host turns it off itself (platform#543).
+- name: Read the active swap areas
+  ansible.builtin.command: swapon --show=NAME --noheadings
+  register: openbao_swap
+  changed_when: false
+
+- name: Turn swap off now
+  ansible.builtin.command: swapoff -a
+  when: openbao_swap.stdout | length > 0
+  changed_when: true
+
+- name: Take swap out of /etc/fstab
+  ansible.builtin.replace:
+    path: /etc/fstab
+    regexp: '^(?!#)(\S+\s+\S+\s+swap\s.*)$'
+    replace: '# \1  # off: OpenBao never pages to disk (platform#543)'
+
+- name: Never start swap at boot
+  ansible.builtin.systemd_service:
+    name: swap.target
+    masked: true
+
+- name: Read the active swap again
+  ansible.builtin.command: swapon --show=NAME --noheadings
+  register: openbao_swap_after
+  changed_when: false
+
+- name: Stop if any swap is still active
+  ansible.builtin.assert:
+    that: openbao_swap_after.stdout | length == 0
+    fail_msg: "swap is still active: {{ openbao_swap_after.stdout_lines }}"
+
 - name: Turn on unattended security updates
   ansible.builtin.copy:
     dest: /etc/apt/apt.conf.d/20auto-upgrades
@@ -42,14 +70,29 @@
     group: root
     mode: "0644"
 
-- name: Stop and mask sshd (Tailscale SSH only)
-  ansible.builtin.systemd_service:
-    name: "{{ item }}"
-    enabled: false
-    state: stopped
-    masked: true
-  loop: [ssh.socket, ssh.service]
-  when: openbao_disable_sshd | bool
+- name: Keep sshd key-only, root by key, for the gateway's deploy key
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/10-openbao.conf
+    content: |
+      # Key only, from prod-forge-gateway over the tailnet. The Linode Cloud
+      # Firewall drops all inbound traffic, and the openbao_guard table drops
+      # port 22 on every interface except tailscale0. No Tailscale SSH
+      # (security#11).
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin prohibit-password
+      AllowUsers root
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Reload sshd
+
+- name: Check that Tailscale SSH is off
+  ansible.builtin.command: tailscale debug prefs
+  register: openbao_tailscale_prefs
+  changed_when: false
+  failed_when: (openbao_tailscale_prefs.stdout | from_json).RunSSH | default(false)
 
 - name: Guard the OpenBao ports on every interface except the tailnet
   ansible.builtin.copy:
@@ -116,6 +159,11 @@
     home: /var/lib/openbao
     create_home: false
 
+- name: Make the audit-log reader group (Grafana Alloy joins it, never group openbao)
+  ansible.builtin.group:
+    name: "{{ openbao_audit_group }}"
+    system: true
+
 - name: Make the OpenBao directories
   ansible.builtin.file:
     path: "{{ item.path }}"
@@ -131,62 +179,15 @@
     - { path: /etc/openbao/backup, owner: root, group: root, mode: "0700" }
     - { path: /var/lib/openbao, owner: openbao, group: openbao, mode: "0750" }
     - { path: "{{ openbao_data_dir }}", owner: openbao, group: openbao, mode: "0700" }
-    - { path: "{{ openbao_audit_dir }}", owner: openbao, group: openbao, mode: "0700" }
+    # setgid: new audit files get group {{ openbao_audit_group }}.
+    - { path: "{{ openbao_audit_dir }}", owner: openbao, group: "{{ openbao_audit_group }}", mode: "2750" }
+    # Node-exporter style text files that Grafana Alloy reads.
+    - { path: /var/lib/arcforge/metrics, owner: root, group: root, mode: "0755" }
     - { path: /var/lib/openbao-backup, owner: root, group: root, mode: "0700" }
 
-# The host must hold exactly the seal key that is in SOPS: same id, same
-# bytes. A different key would leave OpenBao sealed, or sealed to a key that
-# git does not hold. Rotation (previous_key) is a separate change.
-- name: List the seal keys on the host
-  ansible.builtin.find:
-    paths: /etc/openbao/seal
-    patterns: "*.key"
-  register: openbao_seal_files
-
-- name: Stop if the host has a seal key with another id
-  ansible.builtin.assert:
-    that:
-      - openbao_seal_files.files | map(attribute='path') | map('basename') | reject('equalto', openbao_seal_key_id ~ '.key') | list | length == 0
-    fail_msg: >-
-      The host has seal key(s) {{ openbao_seal_files.files | map(attribute='path') | map('basename') | list }},
-      but SOPS holds id {{ openbao_seal_key_id }}. Nothing was changed. Find out which key encrypts the Raft data first.
-    quiet: true
-
-# The key goes from SOPS on the gateway, through Ansible's stdin, to the file.
-# It is never in argv, a log or the diff. An existing key file is never
-# rewritten; it is compared instead (next task).
-- name: Write the static seal key
-  ansible.builtin.shell:
-    cmd: >-
-      set -o pipefail &&
-      base64 -d | install -o root -g openbao -m 0440 /dev/stdin
-      /etc/openbao/seal/{{ openbao_seal_key_id }}.key
-    executable: /bin/bash
-    stdin: >-
-      {{ lookup('ansible.builtin.pipe',
-         'sops --decrypt --extract ' ~ ('["seal_key_b64"]' | quote) ~ ' ' ~ (openbao_seal_sops_file | quote)) }}
-    creates: "/etc/openbao/seal/{{ openbao_seal_key_id }}.key"
-  no_log: true
-
-- name: Read the seal key file on the host
-  ansible.builtin.stat:
-    path: "/etc/openbao/seal/{{ openbao_seal_key_id }}.key"
-    checksum_algorithm: sha256
-  register: openbao_seal_stat
-
-- name: Stop if the host's seal key differs from the one in SOPS
-  ansible.builtin.assert:
-    that:
-      - openbao_seal_stat.stat.exists
-      - openbao_seal_stat.stat.size == 32
-      - openbao_seal_stat.stat.checksum ==
-        lookup('ansible.builtin.pipe',
-          'sops --decrypt --extract ' ~ ('["seal_key_b64"]' | quote) ~ ' ' ~ (openbao_seal_sops_file | quote) ~
-          ' | base64 -d | sha256sum | cut -d " " -f 1')
-    fail_msg: >-
-      /etc/openbao/seal/{{ openbao_seal_key_id }}.key is not the 32-byte key in SOPS.
-      Nothing was changed. Do not start OpenBao until the right key is found.
-    quiet: true
+- name: Check and place the static seal key (main OpenBao host only)
+  ansible.builtin.include_tasks: static-seal.yml
+  when: openbao_seal == 'static'
 
 - name: Install the TLS renewal script and timer
   ansible.builtin.template:
@@ -217,7 +218,7 @@
       -keyout /etc/openbao/client/snapshot.key -out /etc/openbao/client/snapshot.crt
     creates: /etc/openbao/client/snapshot.crt
 
-- name: Write the R2 endpoint
+- name: Write the snapshot R2 endpoint
   ansible.builtin.copy:
     dest: /etc/openbao/backup/r2.env
     content: |
@@ -228,10 +229,30 @@
   no_log: true
 
 # A curl config file, so the R2 key is never in argv.
-- name: Write the R2 writer credentials
+- name: Write the snapshot R2 credentials
   ansible.builtin.template:
     src: r2.curlrc.j2
     dest: /etc/openbao/backup/r2.curlrc
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  diff: false
+
+- name: Write the audit R2 endpoint
+  ansible.builtin.copy:
+    dest: /etc/openbao/backup/r2-audit.env
+    content: |
+      R2_ENDPOINT=https://{{ lookup('ansible.builtin.pipe', 'sops --decrypt --extract ' ~ ('["r2_account_id"]' | quote) ~ ' ' ~ (openbao_audit_r2_sops_file | quote)) }}.r2.cloudflarestorage.com
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Write the audit R2 credentials
+  ansible.builtin.template:
+    src: r2-audit.curlrc.j2
+    dest: /etc/openbao/backup/r2-audit.curlrc
     owner: root
     group: root
     mode: "0600"

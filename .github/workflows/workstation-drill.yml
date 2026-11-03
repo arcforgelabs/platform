@@ -1,0 +1,62 @@
+name: Workstation rebuild drill
+
+# platform#201: the wipe-to-golden runbook for the laptop, run in a KVM
+# virtual machine with Secure Boot and a software trusted platform chip, and
+# timed. scripts/workstation/vm-drill says what it covers and what it cannot.
+
+# The drill takes 40 to 90 minutes, so a pull request runs it only when the
+# install, first boot or disk keys change. Workstation test (two minutes)
+# applies the golden jobs to the runner twice on every role change. The weekly
+# run on main catches anything that only shows on a real installed desktop.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 16 * * 6"
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - workstations/autoinstall/**
+      - scripts/workstation/make-autoinstall
+      - scripts/workstation/enrol-disk-keys
+      - scripts/workstation/vm-drill
+      - workstations/devices.yaml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workstation-drill-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  drill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      # Full commit SHA. This org rejects a floating tag such as @v4.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # The desktop image is 6.5 GB and the installed disk about 12 GB.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: KVM, OVMF, swtpm
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules >/dev/null
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 qemu-utils ovmf swtpm swtpm-tools xorriso genisoimage python3-pexpect python3-yaml >/dev/null
+
+      - name: Drill
+        run: /usr/bin/python3 -I scripts/workstation/vm-drill "$RUNNER_TEMP/drill"
+
+      - name: Console logs on failure
+        if: failure()
+        run: |
+          for f in "$RUNNER_TEMP"/drill/serial-*.log; do
+            echo "::group::$f"; tail -n 150 "$f" | tr -d '\r'; echo "::endgroup::"
+          done

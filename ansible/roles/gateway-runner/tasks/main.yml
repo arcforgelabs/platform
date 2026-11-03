@@ -6,6 +6,9 @@
 - name: Check the host before changing it
   ansible.builtin.include_tasks: preflight.yml
 
+- name: Name the host and its tailnet device
+  ansible.builtin.include_tasks: host-name.yml
+
 - name: Make the runner account
   ansible.builtin.include_tasks: user.yml
 
@@ -16,6 +19,26 @@
   ansible.builtin.apt:
     name: [unzip, libpcsclite1, python3-yaml]
     state: present
+
+# Ubuntu 26.04 makes sudo-rs the sudo. It refuses this role's rules: it has
+# no requiretty setting and allows no wildcard in a command's arguments, so
+# the runner and operator rules could only widen to "any arguments". Classic
+# sudo (sudo.ws, installed beside it) keeps them as narrow as they are. On a
+# host with no alternatives for sudo (Ubuntu 24.04), nothing changes.
+- name: Look for classic sudo and the sudo alternative
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: [/usr/bin/sudo.ws, /etc/alternatives/sudo]
+  register: platform_sudo_paths
+
+- name: Use classic sudo, so the narrow rules below are valid
+  ansible.builtin.command:
+    cmd: update-alternatives --set sudo /usr/bin/sudo.ws
+  when:
+    - platform_sudo_paths.results[0].stat.exists
+    - platform_sudo_paths.results[1].stat.exists
+    - platform_sudo_paths.results[1].stat.lnk_source | default('') != '/usr/bin/sudo.ws'
+  changed_when: true
 
 # Root-owned all the way down: platform-tofu runs these tools as root and
 # refuses to start if any directory on its PATH is writable by another user.
@@ -39,3 +62,12 @@
 
 - name: Install the runner, its scripts and its credentials layout
   ansible.builtin.include_tasks: runner.yml
+
+- name: Make the operator accounts and their sudo rule
+  ansible.builtin.include_tasks: operators.yml
+
+- name: Make the deploy keys for the hosts the gateway builds
+  ansible.builtin.include_tasks: deploy-keys.yml
+
+- name: Close SSH login as root
+  ansible.builtin.include_tasks: root-login.yml

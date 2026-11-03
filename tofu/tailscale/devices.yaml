@@ -1,0 +1,37 @@
+# Operator workstations (platform#173). The one owner of each device's
+# tailnet name, OS, tags and jobs. devices.tf sets the tags on merge;
+# ansible/playbooks/workstation.yml reads the OS and jobs from here.
+# ansible/inventory/hosts.yml lists the joined devices by OS, and
+# tofu/tailscale/test-devices.py checks that the two agree.
+#
+# Add a device: it joins the tailnet once by Samuel's sign-in
+# (docs/workstations.md, Add a device), then a pull request sets
+# `joined: true` here and adds it to the inventory.
+
+# On: the apply OAuth client holds tag:tailscale-apply (placed 27 Oct 2026,
+# console sitting 2). A client with no tag may not set tags (Deploy #267).
+manage_tags: true
+
+# One role tag per device: tag:workstation. tag:remote-desktop is the only
+# add-on (docs/tag-exceptions.md). samuel-laptop (workstation-02-framework) is
+# not here: it has no tag and acts as Samuel (platform#194 tag plan), so it is
+# a controlling device only and nothing deploys to it.
+devices:
+  workstation-01-x-forge:
+    os: linux
+    joined: true
+    jobs: [baseline, toolchain, dotfiles, backup, remote-desktop, crabbox, crabbox-serve]
+    tags:
+      - tag:workstation
+      - tag:remote-desktop
+  # X Forge booted into bare-metal Windows. User-owned today; the first tag
+  # makes it a tagged device.
+  xforge-windows:
+    os: windows
+    joined: true
+    jobs: [remote-desktop]
+    tags:
+      - tag:workstation
+      - tag:remote-desktop
+  # win11-gpu (the Windows VM on X Forge) is not on the tailnet, so it is not
+  # supported: future work in docs/remote-desktop.md (Samuel, 27 Oct 2026).

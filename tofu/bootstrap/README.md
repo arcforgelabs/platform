@@ -6,7 +6,12 @@ Cloudflare account `fdc03af65091401927c0557d895df743`, location hint `oc`.
 | Bucket | Holds | Protection |
 |---|---|---|
 | `arcforge-platform-tfstate-<stack>`, one per entry in `state_stacks` | That stack's OpenTofu state, key `terraform.tfstate` | OpenTofu encrypts each state and plan file (AES-GCM, key from that stack's own PBKDF2 passphrase) before upload. Each plan token reads one bucket only. `prevent_destroy`. |
+| `arcforge-docs` | The docs site's build output (`tofu/docs-site`). Here because making a bucket needs an account-wide R2 right, which no key that stays on the gateway may hold. | None: any docs push fills it again. |
 | `arcforge-platform-deploy-log` | One record for each plan, apply, reconcile and bypass, keyed by commit | R2 bucket lock: no record can be deleted or overwritten for 400 days while the rule stands. `prevent_destroy` on the bucket and on the lock. |
+| `arcforge-edge-logs` | Cloudflare edge logs that Logpush writes for Wazuh (`tofu/edge-logs`, #191). Here for the same reason as `arcforge-docs`. | None. A lifecycle rule deletes each object after 30 days; Wazuh keeps its own copy. |
+| `arcforge-openbao-snapshots` | OpenBao Raft snapshots, hourly, `<host>/YYYY/MM/DD/` (`ansible/roles/openbao`, #193) | R2 bucket lock: 35 days. `prevent_destroy` on the bucket and on the lock. Written by the OpenBao host's R2 writer key (object write on this bucket only) |
+| `arcforge-tailnet-logs` | Tailscale network flow logs, streamed (#194) | R2 bucket lock: 365 days. `prevent_destroy` on the bucket and on the lock. Written by a stream token with object write on this bucket only |
+| `arcforge-keycloak-backups` | Customer Keycloak nightly encrypted `pg_dump` (prod-keycloak, #171) | R2 bucket lock: 35 days. `prevent_destroy` on the bucket and on the lock. Written by a key with object write on this bucket only, kept in OpenBao at `secret/keycloak-customer/r2-backup` (kv-v2 mount `secret/`) |
 
 This stack keeps its own state in `arcforge-platform-tfstate-bootstrap`.
 
@@ -70,16 +75,18 @@ without encryption.
 Names only. Each file is `root:root 0600` on prod-forge-gateway in
 `/etc/arcforge/secrets/platform/`. `platform-tofu` reads them
 (`ansible/roles/gateway-runner`). Mint every token at the gateway egress,
-limited to both of the gateway's addresses, and write it straight into its
+limited to the gateway's public address, and write it straight into its
 file; no value passes through a workstation or a chat. The S3 keys are the
 token's id and the SHA-256 of its value (Cloudflare R2 tokens).
 
-Allow both addresses: `--allow-ip 172.105.161.15/32 --allow-ip
-2400:8907::2000:ffff:fe6b:2d67/128`. The gateway has a public IPv6 address,
-and it reaches `api.cloudflare.com` and R2 over IPv6 first (checked on
-2026-10-15 with `/cdn-cgi/trace`). A token limited to the IPv4 address alone
-fails every call from the gateway. If the gateway's addresses change, mint
-the tokens again.
+Allow the rebuilt gateway's public IPv4 as code defines it
+(`tofu/oce-canary` `operator_ip_ranges`): `--allow-ip 194.195.127.214/32`.
+The destroyed Linode 95292482 address must not appear (platform#445). This
+repo does not pin a public IPv6 for the rebuilt host. Linode still assigns
+one by default, and outbound is open (`tofu/prod-forge-gateway`), so if the
+gateway reaches Cloudflare over IPv6, also pass `--allow-ip <host
+IPv6>/128` from an address read on that host (or force and verify IPv4
+egress first). If the gateway's addresses change, mint the tokens again.
 
 | File | Holds | Token |
 |---|---|---|
@@ -104,9 +111,10 @@ Order matters. Every live step gets a deploy record issue (docs/tracking.md).
 Steps 1 to 3 make no Cloudflare change.
 
 1. The gateway's SOPS key and the real recipients in `.sops.yaml`: the
-   OpenBao bootstrap (platform#25) and the YubiKey setup do this. Nothing
-   here waits on the paper key, but `new-state-key` stops while any
-   `REPLACE_ME_` is left, so the paper recipient must be in place too.
+   OpenBao bootstrap (platform#25) and the YubiKey setup do this.
+   `new-state-key` stops while any `REPLACE_ME_` is left. State keys never
+   go to the paper key: it is for the OpenBao recovery kit only
+   (platform#193).
 2. Install the runner: `ansible/roles/gateway-runner/README.md`.
 3. Make the bootstrap stack's state passphrase on the gateway, from a copy of
    merged main. The plain value never leaves the host; only the encrypted

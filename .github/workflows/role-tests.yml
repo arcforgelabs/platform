@@ -22,6 +22,58 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: platform-role-self takes one commit on main and runs a fixed command
+        run: python3 -I ansible/roles/gateway-runner/tests/test-role-self.py
+
+      - name: platform-openbao takes one known step and one commit on main
+        run: python3 -I ansible/roles/gateway-runner/tests/test-platform-openbao.py
+
+      - name: OpenBao audit upload uses its own R2 credentials
+        run: python3 -I ansible/roles/openbao/tests/test-r2-audit.py
+
+      - name: OpenBao policies, staff sign-in and machine sign-in (Agent), on a throwaway loopback server
+        run: |
+          read -r url sha < <(awk '/^  bao:/{f=1;next} f&&/url:/{u=$2} f&&/sha256:/{print u, $2; exit}' versions.yaml)
+          curl -fsSLo "$RUNNER_TEMP/bao.tgz" "$url"
+          echo "$sha  $RUNNER_TEMP/bao.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/bao.tgz" -C "$RUNNER_TEMP" bao
+          # The Agent test renders the role's template with Jinja.
+          python3 -m venv "$RUNNER_TEMP/agent-venv"
+          "$RUNNER_TEMP/agent-venv/bin/pip" install -q jinja2==3.1.6 pyyaml==6.0.2
+          PATH="$RUNNER_TEMP:$RUNNER_TEMP/agent-venv/bin:$PATH" scripts/openbao/test-local.sh
+          # The transit unseal box seals a second throwaway server (#675).
+          PATH="$RUNNER_TEMP:$PATH" scripts/openbao/test-unseal-local.sh
+
+      - name: platform-wazuh takes only its fixed steps
+        run: python3 -I ansible/roles/gateway-runner/tests/test-platform-wazuh.py
+
+      - name: staff-keycloak-fetch-client trusts a rebuilt host once
+        run: bash scripts/staff-keycloak/test-fetch-admin-client
+
+      - name: platform-workstation runs one joined device's own jobs from a commit on main
+        run: python3 -I ansible/roles/gateway-runner/tests/test-platform-workstation.py
+
+      - name: platform-customer-gateway runs one customer's playbook from a commit on main
+        run: python3 -I ansible/roles/gateway-runner/tests/test-platform-customer-gateway.py
+
+      - name: platform-staff-keycloak runs the staff Keycloak playbook from a commit on main
+        run: python3 -I ansible/roles/gateway-runner/tests/test-platform-staff-keycloak.py
+
+      - name: platform-keycloak takes one known step and one commit on main
+        run: python3 -I ansible/roles/gateway-runner/tests/test-platform-keycloak.py
+
+      - name: The Keycloak deploy steps read keys from OpenBao and never print or pass them in argv
+        run: bash scripts/keycloak/test-gateway-deploy.sh
+
+      - name: Deploy keys are made once, and only their public half reaches the stacks
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q ansible-core==2.17.7
+          PATH="$RUNNER_TEMP/venv/bin:$PATH" bash ansible/roles/gateway-runner/tests/deploy-keys-test.sh
+
+      - name: OpenBao audit uploads use a separate R2 key and endpoint
+        run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/openbao/tests/test-r2-audit.py'
+
       - name: Attacks on platform-runner-prepare, platform-tofu and the sudo rule
         run: |
           docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" \

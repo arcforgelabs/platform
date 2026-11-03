@@ -1,0 +1,110 @@
+name: Workstation test
+
+# Offline checks of the workstation code (platform#173) on a GitHub-hosted
+# runner: the device list agrees with the inventory and the policy, the
+# scripts parse, and the RustDesk options script works against a stub.
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - tofu/tailscale/devices.*
+      - tofu/tailscale/policy.hujson
+      - tofu/tailscale/test-devices.py
+      - ansible/inventory/hosts.yml
+      - ansible/playbooks/workstation.yml
+      - ansible/roles/workstation/**
+      - ansible/playbooks/workstation-audit.yml
+      - scripts/workstation/**
+      - workstations/**
+      - .github/workflows/workstation-test.yml
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Full commit SHA. This org rejects a floating tag such as @v4.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Device list, inventory and policy agree
+        run: python3 -I tofu/tailscale/test-devices.py
+
+      # platform#201. The schema is the installer's own, at a pinned commit.
+      - name: Golden standard, check and autoinstall files
+        env:
+          SUBIQUITY_SCHEMA: ${{ runner.temp }}/autoinstall-schema.json
+        run: |
+          curl -fsSL -o "$SUBIQUITY_SCHEMA" \
+            https://raw.githubusercontent.com/canonical/subiquity/5aad030a6727ebf173093ef2af4132e8dd074b4c/autoinstall-schema.json
+          sudo apt-get install -y -qq python3-jsonschema >/dev/null
+          python3 -I scripts/workstation/test-golden.py
+
+      - name: Disk key script against a LUKS2 image file
+        run: |
+          sudo apt-get install -y -qq cryptsetup-bin >/dev/null
+          img="$RUNNER_TEMP/disk.img"; truncate -s 40M "$img"
+          printf 'install-pass' | sudo cryptsetup luksFormat --type luks2 --batch-mode --pbkdf pbkdf2 --pbkdf-force-iterations 1000 "$img" -
+          e=scripts/workstation/enrol-disk-keys
+          # No recovery codes (Samuel's rule): enrol refuses one, status shows one.
+          if sudo PASSWORD=install-pass "$e" enrol "$img" --only recovery; then exit 1; fi
+          sudo PASSWORD=install-pass systemd-cryptenroll --recovery-key "$img" > /dev/null 2>&1
+          sudo "$e" status "$img" | grep -qx 'recovery codes:   1 (golden: 0)'
+          # finish must refuse while the chip and YubiKeys are missing.
+          if sudo PASSWORD=install-pass "$e" finish "$img"; then exit 1; fi
+          sudo "$e" status "$img" | grep -qx 'passphrase slots: 1 (golden: 0 after finish)'
+
+      # The runner is a throwaway machine, so the golden jobs run for real here.
+      - name: Golden Linux jobs applied to the runner, twice, then audited
+        run: |
+          # Ubuntu 24.04's ansible-core is 2.16, the forge server's version.
+          sudo apt-get install -y -qq ansible-core >/dev/null
+          sudo GOLDEN_TEST_THROWAWAY=yes ansible/roles/workstation/tests/test-local.sh
+
+      - name: Playbooks parse
+        working-directory: ansible
+        # ansible-core comes from the step above.
+        run: |
+          ansible-playbook playbooks/workstation.yml --syntax-check
+          ansible-playbook playbooks/workstation-audit.yml --syntax-check
+          # --syntax-check does not load include_tasks files; a YAML error
+          # there shows only on a live run (#517, 2 Nov 2026).
+          python3 -I -c 'import sys, yaml; [yaml.safe_load(open(f)) for f in sys.argv[1:]]' roles/*/tasks/*.yml roles/*/handlers/*.yml
+
+      - name: Scripts parse
+        run: |
+          bash -n scripts/workstation/bootstrap-linux
+          bash -n ansible/roles/workstation/files/rustdesk-options.sh
+          shellcheck scripts/workstation/bootstrap-linux scripts/workstation/enrol-disk-keys \
+            ansible/roles/workstation/files/rustdesk-options.sh ansible/roles/workstation/tests/test-local.sh
+          python3 -I -m py_compile scripts/workstation/audit-linux scripts/workstation/make-autoinstall
+          pwsh -NoProfile -Command '
+            foreach ($f in "scripts/workstation/bootstrap-windows.ps1", "scripts/workstation/audit-windows.ps1", "ansible/roles/workstation/files/rustdesk-options.ps1") {
+              $e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($f, [ref]$null, [ref]$e)
+              if ($e) { $e; exit 1 }
+            }'
+
+      - name: RustDesk options script against a stub
+        run: |
+          stub="$RUNNER_TEMP/stub"; mkdir -p "$stub"
+          cat > "$stub/rustdesk" <<'STUB'
+          #!/usr/bin/env bash
+          f="$(dirname "$0")/opts"; touch "$f"
+          if [ $# -eq 2 ]; then grep "^$2=" "$f" | cut -d= -f2-; fi
+          if [ $# -eq 3 ]; then grep -v "^$2=" "$f" > "$f.n" || true; echo "$2=$3" >> "$f.n"; mv "$f.n" "$f"; fi
+          STUB
+          printf '#!/bin/sh\necho "$@" >> "%s/restarts"\n' "$stub" > "$stub/systemctl"
+          chmod +x "$stub/rustdesk" "$stub/systemctl"
+          s=ansible/roles/workstation/files/rustdesk-options.sh
+          run() { sudo env PATH="$stub:$PATH" bash "$s" "$@"; }
+          run --check a=1 b=2 | grep -qx 'CHANGED a'
+          [ ! -s "$stub/opts" ]
+          [ "$(run --apply a=1 b=2 | wc -l)" -eq 2 ]
+          [ "$(wc -l < "$stub/restarts")" -eq 1 ]
+          [ -z "$(run --apply a=1 b=2)" ]
+          [ "$(wc -l < "$stub/restarts")" -eq 1 ]
