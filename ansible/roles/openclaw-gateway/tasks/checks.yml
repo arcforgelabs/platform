@@ -27,8 +27,12 @@
   vars:
     findings: "{{ (openclaw_gateway_audit.stdout | from_json).findings | default([]) }}"
   ansible.builtin.assert:
+    # OpenClaw rates trusted-proxy auth itself as critical. Trusted-proxy
+    # behind Cloudflare Access is the golden design (option B, platform#594),
+    # so that one finding is allowed by its id; any other critical fails.
     that:
-      - findings | selectattr('severity', 'equalto', 'critical') | list | length == 0
+      - findings | selectattr('severity', 'equalto', 'critical')
+          | rejectattr('checkId', 'equalto', 'gateway.trusted_proxy_auth') | list | length == 0
       - findings | selectattr('severity', 'equalto', 'warn') | list | length <= openclaw_gateway_audit_max_warnings
     fail_msg: "Audit: {{ findings | map(attribute='checkId') | list }}"
     quiet: true
