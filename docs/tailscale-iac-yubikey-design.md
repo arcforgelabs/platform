@@ -104,7 +104,7 @@ Cloud agents and CI **must not** run live plan/apply. The read-only client is **
 Before the first guarded apply, Samuel inventories every API access token and OAuth / trust credential with `policy_file`, `policy_file:read`, legacy `acl` / `acl:read`, or `all` / `all:read` scopes (Trust credentials + Keys pages). Revoke extras (infrastructure `terraform-oauth`, any Bitwarden-held write clients, unused personal API keys). Keep only:
 
 - one **write** OAuth client (secret on workstation, SOPS to YubiKeys)
-- one **read** OAuth client (BWS machine account — §3.4)
+- one **read** OAuth client (OpenBao — §3.4)
 
 ### 3.3 SOPS recipients locked to YubiKeys
 
@@ -127,7 +127,7 @@ Because the stack also manages DNS and tailnet settings (`tailscale_dns_configur
 
 **Minimal read client:** `policy_file:read` + `devices:core:read` + `devices:posture_attributes:read` + `dns:read` + `feature_settings:read`. Never `policy_file` (write), `all`, or `all:read`.
 
-**Placement (Ark §8 item 4 + R3):** BWS machine account **`tailscale-policy-read`**, scoped to that one secret. The gateway may hold it in a file mode **0600** owned by a **dedicated drift user**, not root. Accepted risk: device map exposure.
+**Placement (Ark §8 item 4 + R3):** OpenBao, made new when the export tool goes live. The old Bitwarden Secrets Manager item `tailscale-policy-read` was deleted on 3 Nov 2026, unused (#659). The gateway may hold it in a file mode **0600** owned by a **dedicated drift user**, not root. Accepted risk: device map exposure.
 
 **R3 — never in CI:** the read client must **not** appear in GitHub Actions secrets, repository secrets, or on any `pull_request` runner. **Plans and drift run only on prod-forge-gateway.** §8 item 9 is **decided: no pull-request plans** with this client (stack is not `pull_request` class for Tailscale).
 
@@ -301,7 +301,7 @@ Do **not** merge write path until R1 is live. **Ark §8 item 7:** rebase #100 an
 ### Ark decided (25 Oct)
 
 3. **Alert channel:** Samuel by name via a **Grafana Cloud contact point** (same as R1). Samuel picks email or phone push.
-4. **Read client:** BWS machine account **`tailscale-policy-read`**, one secret. Gateway may hold it, **0600**, dedicated **drift user** (not root). Device-map exposure accepted. **R3:** never in CI / GHA / PR runners.
+4. **Read client:** none live (#659); a new one goes in OpenBao. Gateway may hold it, **0600**, dedicated **drift user** (not root). Device-map exposure accepted. **R3:** never in CI / GHA / PR runners.
 5. **Tailnet Lock:** enable **later**, after step D and once Haven / WireGuard migration is stable. Second signing node = Samuel-controlled device chosen at enable time. **No** disablement secret to Tailscale support; ≥2 offline copies (home safe + offsite with third YubiKey). Accepted risk: losing everything means rebuilding the tailnet.
 6. **Enrolment:** sign each node key; **never** pre-signed auth keys. Revisit at volume.
 7. **#100 / #130:** rebase under this design. #100’s gateway-resident write client must not merge.
