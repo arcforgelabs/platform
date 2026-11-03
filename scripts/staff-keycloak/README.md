@@ -11,7 +11,7 @@ name in brackets below. It never runs a file an operator can change.
 |---|---|
 | `fetch-admin-client.sh` (`staff-keycloak-fetch-client`) | Once, inside the host's SSH window: copies the bootstrap admin client from the host (SSH on the tailnet) into `apply/staff-keycloak.env` |
 | `status.sh` (`staff-keycloak-status`) | Read only, inside the host's SSH window: units, the end of the keycloak journal and PostgreSQL log, memory and disk; drops any line that sets a password or secret |
-| `kc_admin.py` (`staff-keycloak-admin`) | `enrol` (15-minute passkey link by email), `keys`, `delete-key` (lost YubiKey; refuses the last key); `--realm master` for admins; `lock-down` |
+| `kc_admin.py` (`staff-keycloak-admin`) | `enrol` (15-minute passkey link by email), `keys`, `delete-key` (lost YubiKey; refuses the last key); `test-email` (Keycloak's themed test email to the signed-in admin); `--realm master` for admins; `lock-down` |
 | `lock-down.sh` (`staff-keycloak-lock-down`) | Once, after the first realm apply: deletes the bootstrap client, removes it from both env files, shreds the gateway's SSH key |
 | `admin-token.py` (`staff-keycloak-admin-token`) | Before each later apply or `kc_admin.py` job: a 15-minute admin token from a YubiKey device sign-in. `--clear` removes it |
 | `linode_sso.py` (`staff-keycloak-linode-sso`) | Linode step D. `status` is read only. Each write needs `--go <decision card>` |

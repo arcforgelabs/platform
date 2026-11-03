@@ -120,3 +120,7 @@
     name: staff-keycloak-upload.service
     state: started
   when: not ansible_check_mode
+
+# Last: it needs the upload above.
+- name: Keycloak version
+  ansible.builtin.import_tasks: version.yml
