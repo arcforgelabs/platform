@@ -101,7 +101,7 @@ class MintTokenTest(unittest.TestCase):
     def run_cli(self, argv):
         out = io.StringIO()
         with redirect_stdout(out):
-            mt.main(argv, stdin=io.StringIO(MASTER + "\n"), curl=self.curl,
+            mt.main(["--master", "stdin", *argv], stdin=io.StringIO(MASTER + "\n"), curl=self.curl,
                     now=datetime(2026, 10, 15, 3, 0, tzinfo=timezone.utc))
         return out.getvalue()
 
@@ -294,23 +294,41 @@ class MintTokenTest(unittest.TestCase):
 
     def test_bad_stdin_is_refused(self):
         with self.assertRaises(SystemExit):
-            mt.main(["list"], stdin=io.StringIO("\n"), curl=self.curl)
+            mt.main(["--master", "stdin", "list"], stdin=io.StringIO("\n"), curl=self.curl)
+
+    def test_revoke_many_names_only_from_a_dead_host(self):
+        # 3 Nov 2026: tokens still locked to the deleted old gateway (Deploy #621).
+        self.existing([
+            {"id": "t1", "name": "old-a", "condition": {"request_ip": {"in": ["198.51.100.7/32", "2001:db8::7/128"]}}},
+            {"id": "t2", "name": "old-b", "condition": {"request_ip": {"in": ["198.51.100.7/32"]}}},
+            {"id": "t3", "name": "live", "condition": {"request_ip": {"in": ["203.0.113.9/32"]}}},
+        ])
+        dead = ["--only-ip", "198.51.100.7/32", "--only-ip", "2001:db8::7/128"]
+        with self.assertRaises(SystemExit):
+            self.run_cli(["revoke", "old-a", "live", *dead])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "deleted.log")))
+        out = json.loads(self.run_cli(["revoke", "old-a", "old-b", *dead]))
+        self.assertEqual(out["deleted"], {"old-a": ["t1"], "old-b": ["t2"]})
 
     def test_revoke_deletes_token_and_env_file(self):
         env = os.path.join(self.secrets, "apply.env")
         open(env, "w").close()
         self.existing([{"id": "t1", "name": "platform-bootstrap-apply"}, {"id": "t2", "name": "other"}])
         dry = self.run_cli(["revoke", "platform-bootstrap-apply", "--env-file", env, "--dry-run"])
-        self.assertEqual(json.loads(dry)["would_delete"], ["t1"])
+        self.assertEqual(json.loads(dry)["would_delete"], {"platform-bootstrap-apply": ["t1"]})
         self.assertTrue(os.path.exists(env))
         out = json.loads(self.run_cli(["revoke", "platform-bootstrap-apply", "--env-file", env]))
-        self.assertEqual(out["deleted"], ["t1"])
+        self.assertEqual(out["deleted"], {"platform-bootstrap-apply": ["t1"]})
         self.assertFalse(os.path.exists(env))
         self.assertEqual(read(os.path.join(self.state, "deleted.log")), "t1\n")
         self.assert_no_secret_leak(json.dumps(out))
 
 
 class OpenBaoClientTest(unittest.TestCase):
+    def test_master_comes_from_openbao_by_default(self):
+        # Since 3 Nov 2026 the master lives only in OpenBao (Deploy #621).
+        self.assertEqual(mt.parser().parse_args(["list"]).master, "openbao")
+
     def test_bao_from_the_role_tools_dir_under_sudo_path(self):
         # On prod-forge-gateway bao is only in /opt/platform-tools/bin, which
         # sudo's secure_path leaves out (Deploy #621).

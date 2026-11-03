@@ -5,20 +5,21 @@ The gateway has no `cf` command, and privileged provider writes run only
 here (infrastructure SECURITY.md). This script does the part of `cf token`
 that the platform stacks need, with plain `curl`.
 
-    <master token on stdin> | mint-token mint <name> --perm '<group>' ...
+    sudo mint-token mint <name> --perm '<group>' ...
         [--bucket <name>] [--zone <zone id>] [--account-perm '<group>'] [--ttl 1d] (--allow-ip <cidr> ... | --any-ip)
         --env-file <path> [--append] [--fields cf,s3] [--s3-names ID,SECRET] [--set KEY=VALUE ...] [--dry-run]
-    <master token on stdin> | mint-token revoke <name> [--env-file <path>] [--dry-run]
-    <master token on stdin> | mint-token list [--prefix <name prefix>] [--perm <text> ...]
-    mint-token --master openbao <mint|revoke|list> ...
+    sudo mint-token revoke <name> ... [--only-ip <cidr> ...] [--env-file <path>] [--dry-run]
+    sudo mint-token list [--prefix <name prefix>] [--perm <text> ...]
 
-The master token comes on stdin, one line, or with --master openbao from
-OpenBao kv-admin/cloudflare/master (field token, platform#221). That read
+The master token comes from OpenBao kv-admin/cloudflare/master (field
+token, platform#221), its only home since 3 Nov 2026. That read
 waits for a person in staff-approve to approve it with a YubiKey
 (scripts/openbao/staff-approve.sh <accessor>; the accessor is printed on
 stderr), for at most 5 minutes. The job unwraps the value once and then
 revokes the wrapping token, so it cannot read the key again; its own gateway
-token is revoked on exit. The master token It is never in argv, never in a
+token is revoked on exit. --master stdin takes one line on stdin
+instead, for break glass only: a new master made in the dashboard while
+OpenBao is down. The master token It is never in argv, never in a
 file on disk and never printed: curl gets it from a config file (`-K`) in a
 root-only folder on /run (memory), deleted on exit.
 
@@ -386,19 +387,31 @@ def cmd_mint(api: Api, a: argparse.Namespace, now: datetime) -> None:
 
 
 def cmd_revoke(api: Api, a: argparse.Namespace) -> None:
-    ids = [t["id"] for t in api.tokens() if t.get("name") == a.name]
-    if not ids:
-        die(f"no token named {a.name!r}")
+    """Delete every token with one of these names: all checked first, then all deleted."""
+    if a.env_file and len(a.name) != 1:
+        die("--env-file goes with one name only")
+    tokens = api.tokens()
+    found = {}
+    for name in a.name:
+        hits = [t for t in tokens if t.get("name") == name]
+        if not hits:
+            die(f"no token named {name!r}; nothing deleted")
+        for t in hits:
+            ips = ((t.get("condition") or {}).get("request_ip") or {}).get("in")
+            if a.only_ip and not (ips and set(ips) <= set(a.only_ip)):
+                die(f"{name!r} ({t['id']}) allows {ips}, not only {a.only_ip}; nothing deleted")
+        found[name] = [t["id"] for t in hits]
     if a.dry_run:
-        print(json.dumps({"dry_run": True, "name": a.name, "would_delete": ids, "env_file": a.env_file}))
+        print(json.dumps({"dry_run": True, "would_delete": found, "env_file": a.env_file}))
         return
-    for token_id in ids:
-        api.request("DELETE", f"accounts/{api.account}/tokens/{token_id}")
+    for ids in found.values():
+        for token_id in ids:
+            api.request("DELETE", f"accounts/{api.account}/tokens/{token_id}")
     removed = False
     if a.env_file and os.path.lexists(a.env_file):
         os.unlink(a.env_file)
         removed = True
-    print(json.dumps({"name": a.name, "deleted": ids, "env_file_removed": removed}))
+    print(json.dumps({"deleted": found, "env_file_removed": removed}))
 
 
 def token_groups(t: dict) -> list[str]:
@@ -426,8 +439,8 @@ def cmd_list(api: Api, a: argparse.Namespace) -> None:
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="mint-token", description=__doc__.split("\n\n")[0])
-    p.add_argument("--master", choices=["stdin", "openbao"], default="stdin",
-                   help="where the master token comes from (openbao: after a staff-approve approval)")
+    p.add_argument("--master", choices=["openbao", "stdin"], default="openbao",
+                   help="where the master token comes from (default openbao, after a staff-approve approval; stdin: break glass)")
     sub = p.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("mint")
     m.add_argument("name")
@@ -446,7 +459,9 @@ def parser() -> argparse.ArgumentParser:
     m.add_argument("--set", action="append", default=[])
     m.add_argument("--dry-run", action="store_true")
     r = sub.add_parser("revoke")
-    r.add_argument("name")
+    r.add_argument("name", nargs="+")
+    r.add_argument("--only-ip", action="append", default=[],
+                   help="refuse unless every named token allows only these addresses (a dead host's)")
     r.add_argument("--env-file")
     r.add_argument("--dry-run", action="store_true")
     ls = sub.add_parser("list")

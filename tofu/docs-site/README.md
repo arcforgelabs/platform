@@ -37,7 +37,7 @@ token. So `mint-token` makes it on the gateway, with `--any-ip` (allowed only
 for bucket-item permissions), and the stack takes its S3 key pair as input:
 
 ```bash
-<master token on stdin> | mint-token mint arcforge-docs-upload \
+sudo mint-token mint arcforge-docs-upload \
   --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-docs --any-ip \
   --fields s3 --s3-names TF_VAR_upload_access_key_id,TF_VAR_upload_secret_access_key \
   --env-file /etc/arcforge/secrets/platform/apply/docs-site-upload.new
