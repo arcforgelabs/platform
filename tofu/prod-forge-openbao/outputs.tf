@@ -17,6 +17,11 @@ output "tailnet_key_id" {
 }
 
 output "unseal" {
-  description = "The transit unseal box, by label: Linode id and firewall id (no key)."
-  value       = { for k, v in linode_instance.unseal : k => { linode_id = v.id, firewall_id = linode_firewall.unseal[k].id } }
+  description = "The transit unseal box, by label: Linode id, firewall id and public addresses (no key). The addresses are the IP lock of its R2 key (openbao-unseal-r2-writer)."
+  value = { for k, v in linode_instance.unseal : k => {
+    linode_id   = v.id
+    firewall_id = linode_firewall.unseal[k].id
+    ipv4        = v.ipv4
+    ipv6        = v.ipv6
+  } }
 }
