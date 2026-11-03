@@ -7,7 +7,7 @@ that the platform stacks need, with plain `curl`.
 
     sudo mint-token mint <name> --perm '<group>' ...
         [--bucket <name>] [--zone <zone id>] [--account-perm '<group>'] [--ttl 1d] (--allow-ip <cidr> ... | --any-ip)
-        --env-file <path> [--append] [--fields cf,s3] [--s3-names ID,SECRET] [--set KEY=VALUE ...] [--dry-run]
+        (--env-file <path> [--append] | --openbao-path <path>) [--fields cf,s3] [--s3-names ID,SECRET] [--set KEY=VALUE ...] [--dry-run]
     sudo mint-token revoke <name> ... [--only-ip <cidr> ...] [--env-file <path>] [--dry-run]
     sudo mint-token list [--prefix <name prefix>] [--perm <text> ...]
     sudo mint-token rotate --plan <file or -> [--due-days 30] [--ttl 90d] [--dry-run]
@@ -25,7 +25,10 @@ file on disk and never printed: curl gets it from a config file (`-K`) in a
 root-only folder on /run (memory), deleted on exit.
 
 A minted token's value is written only into --env-file (root:root 0600, in a
-root-only folder, never over an existing file) and never printed. With
+root-only folder, never over an existing file), or with --openbao-path only
+into OpenBao secret/<path> (a new path only: cas=0), and never printed. The
+OpenBao write uses its own gateway sign-in, revoked right after. If the write
+fails, the new token is deleted. With
 --append the file must already exist (root-owned 0600, not a link) and hold
 none of the new names; the lines are added and the file is replaced whole.
 For a stack that needs two tokens in one file (tofu/docs-site: its own
@@ -100,6 +103,7 @@ APPROVAL_WAIT = 300  # seconds: the control group's ttl (policies/platform-gatew
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,200}$")
 ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 S3_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+OPENBAO_PATH_RE = re.compile(r"[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)+")
 
 
 def die(message: str) -> "NoReturn":
@@ -159,17 +163,17 @@ class Api:
             page += 1
 
 
-def bao(args: list[str], token: str) -> subprocess.CompletedProcess:
-    """Run bao with this token. A token goes only into the child's environment."""
+def bao(args: list[str], token: str, stdin: bytes | None = None) -> subprocess.CompletedProcess:
+    """Run bao with this token. A token goes only into the child's environment, a value only into stdin."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("BAO_", "VAULT_"))
            or k in ("BAO_ADDR", "BAO_CACERT")}
     env["BAO_TOKEN"] = token
     exe = TOOLS_BAO if os.access(TOOLS_BAO, os.X_OK) else "bao"
-    return subprocess.run([exe, *args], env=env, capture_output=True, check=False)
+    return subprocess.run([exe, *args], env=env, input=stdin, capture_output=True, check=False)
 
 
-def bao_json(args: list[str], token: str, what: str) -> dict:
-    run = bao([*args[:1], "-format=json", *args[1:]], token)
+def bao_json(args: list[str], token: str, what: str, stdin: bytes | None = None) -> dict:
+    run = bao([*args[:1], "-format=json", *args[1:]], token, stdin)
     if run.returncode != 0:
         # bao's error text names paths and reasons, never a value.
         die(f"OpenBao {what}: {run.stderr.decode(errors='replace').strip()[:300]}")
@@ -184,8 +188,8 @@ def openbao_addr() -> str:
     return f"https://{OPENBAO_HOST}.{suffix}:8200"
 
 
-def master_from_openbao(show=None, wait: int = APPROVAL_WAIT, poll: float = 3) -> str:
-    """The master token from OpenBao, after one staff-approve approval. Never printed."""
+def gateway_login() -> str:
+    """A short-lived OpenBao token for this gateway, from its certificate. The caller revokes it."""
     if not os.environ.get("BAO_ADDR"):
         os.environ["BAO_ADDR"] = openbao_addr()
     cert = os.environ.get("GATEWAY_CERT", "/etc/arcforge/secrets/openbao/gateway-client.crt")
@@ -194,7 +198,22 @@ def master_from_openbao(show=None, wait: int = APPROVAL_WAIT, poll: float = 3) -
                  "name=prod-forge-gateway"], "")
     if login.returncode != 0:
         die("gateway sign-in to OpenBao failed")
-    gateway = login.stdout.decode().strip()
+    return login.stdout.decode().strip()
+
+
+def put_openbao(path: str, data: dict) -> None:
+    """Write data as a new secret at secret/<path>. cas=0: refuse when the path already holds one."""
+    gateway = gateway_login()
+    try:
+        body = json.dumps({"options": {"cas": 0}, "data": data}).encode()
+        bao_json(["write", f"secret/data/{path}", "-"], gateway, f"write secret/{path}", stdin=body)
+    finally:
+        bao(["token", "revoke", "-self"], gateway)
+
+
+def master_from_openbao(show=None, wait: int = APPROVAL_WAIT, poll: float = 3) -> str:
+    """The master token from OpenBao, after one staff-approve approval. Never printed."""
+    gateway = gateway_login()
     try:
         wrap = bao_json(["read", MASTER_PATH], gateway, f"read {MASTER_PATH}").get("wrap_info") or {}
         if not wrap.get("token") or not wrap.get("accessor"):
@@ -376,7 +395,15 @@ def cmd_mint(api: Api, a: argparse.Namespace, now: datetime) -> None:
     is_root = os.geteuid() == 0
     names = (["CLOUDFLARE_API_TOKEN"] if "cf" in fields else []) + (list(s3_names) if "s3" in fields else [])
     names += [item.partition("=")[0] for item in a.set]
-    check_env_target(a.env_file, must_be_root=is_root, append=a.append, names=tuple(names))
+    if bool(a.env_file) == bool(a.openbao_path):
+        die("give one of --env-file or --openbao-path")
+    if a.openbao_path:
+        if a.append:
+            die("--append goes with --env-file only")
+        if not OPENBAO_PATH_RE.fullmatch(a.openbao_path) or a.openbao_path.startswith("break-glass/"):
+            die(f"--openbao-path takes a path under secret/, such as keycloak-customer/r2-backup, not {a.openbao_path!r}")
+    else:
+        check_env_target(a.env_file, must_be_root=is_root, append=a.append, names=tuple(names))
     groups = api.request("GET", f"accounts/{api.account}/tokens/permission_groups")["result"]
     body = token_body(a.name, groups, a.perm, a.bucket, a.allow_ip,
                       parse_ttl(a.ttl, now) if a.ttl else None, api.account, a.zone, a.any_ip,
@@ -384,7 +411,8 @@ def cmd_mint(api: Api, a: argparse.Namespace, now: datetime) -> None:
     existing = [t["id"] for t in api.tokens() if t.get("name") == a.name]
     if existing:
         die(f"a token named {a.name!r} exists ({', '.join(existing)}); revoke it first")
-    plan = {"dry_run": a.dry_run, "env_file": a.env_file, "fields": fields,
+    target = {"openbao_path": f"secret/{a.openbao_path}"} if a.openbao_path else {"env_file": a.env_file}
+    plan = {"dry_run": a.dry_run, **target, "fields": fields,
             "set": [s.partition("=")[0] for s in a.set], **summary(body, groups)}
     if a.dry_run:
         print(json.dumps(plan, indent=2))
@@ -393,11 +421,16 @@ def cmd_mint(api: Api, a: argparse.Namespace, now: datetime) -> None:
     value = created.get("value")
     if not value:
         die(f"token {created.get('id')} was made but no value came back; revoke it")
+    content = env_lines(created["id"], value, fields, a.set, s3_names)
     try:
-        write_env(a.env_file, env_lines(created["id"], value, fields, a.set, s3_names), owner_root=is_root, append=a.append)
-    except OSError as error:
+        if a.openbao_path:
+            put_openbao(a.openbao_path, dict(line.split("=", 1) for line in content.splitlines()))
+        else:
+            write_env(a.env_file, content, owner_root=is_root, append=a.append)
+    except (OSError, SystemExit) as error:
         api.request("DELETE", f"accounts/{api.account}/tokens/{created['id']}")
-        die(f"could not write {a.env_file} ({error.strerror}); the new token was deleted")
+        where = f"secret/{a.openbao_path}" if a.openbao_path else a.env_file
+        die(f"could not write {where} ({getattr(error, 'strerror', None) or 'see above'}); the new token was deleted")
     print(json.dumps({**plan, "id": created["id"], "status": created.get("status")}, indent=2))
 
 
@@ -609,7 +642,8 @@ def parser() -> argparse.ArgumentParser:
     m.add_argument("--ttl")
     m.add_argument("--allow-ip", action="append", default=[])
     m.add_argument("--any-ip", action="store_true")
-    m.add_argument("--env-file", required=True)
+    m.add_argument("--env-file")
+    m.add_argument("--openbao-path", help="write the fields to OpenBao secret/<path> instead (a new path only)")
     m.add_argument("--append", action="store_true")
     m.add_argument("--fields", default="cf,s3")
     m.add_argument("--s3-names", default="AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY")
