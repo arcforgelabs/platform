@@ -167,20 +167,25 @@ as root on every Linode, and it needs the same YubiKey:
 ## Restore drill
 
 `drill.tf` (platform#599, step 1) proves the database comes back from a disk
-snapshot, with no door into the live host. With Samuel's go and a Deploy record,
-after `scripts/gcp/place-token apply` (identity@, YubiKey):
+snapshot, with no door into the live host. Operators have no root shell on the
+gateway, so the switch is `restore_drill` in `drill.auto.tfvars`, changed by
+pull request. With Samuel's go and a Deploy record:
 
-1. `platform-tofu tofu tofu/staff-keycloak-host apply -var restore_drill=true`:
-   a fresh snapshot of the live disk, a disk from it, and a scratch machine with
-   no public address. The network has no NAT, so the copy reaches nothing. Its
-   first boot stops Tailscale and Keycloak, then prints counts only (people and
-   credentials per realm, key providers, newest nightly dump) to serial port 1.
-2. About five minutes later: `platform-tofu tofu tofu/staff-keycloak-host apply -refresh-only -var restore_drill=true`,
-   then `platform-tofu output tofu/staff-keycloak-host` and read
-   `restore_drill_report`. Pass: `result PASS: <n> staff passkeys restored`.
-3. `platform-tofu tofu tofu/staff-keycloak-host apply -var restore_drill=false`
-   removes the machine, its disk and the drill snapshot the same hour. The copy
-   holds the realm's private signing keys.
+1. Merge a pull request that sets `restore_drill = true`.
+2. On workstation-01, `scripts/gcp/place-token apply` (identity@, YubiKey).
+3. On the gateway, from `~/platform` at that merge commit:
+   `sudo platform-tofu apply tofu/staff-keycloak-host`. The plan must add only
+   the drill snapshot, disk and machine. It makes a fresh snapshot of the live
+   disk, a disk from it, and a scratch machine with no public address. The
+   network has no NAT, so the copy reaches nothing. Its first boot stops
+   Tailscale and Keycloak, then prints counts only (people and credentials per
+   realm, key providers, newest nightly dump) to serial port 1.
+4. About five minutes later, on workstation-01: `scripts/gcp/drill-report`
+   (read-only, as `staff-keycloak-plan`). Pass:
+   `result PASS: <n> staff passkeys restored`.
+5. Merge a pull request that sets `restore_drill = false`, then run the same
+   apply. The plan must destroy only the three drill resources. It removes them
+   the same hour: the copy holds the realm's private signing keys.
 
 ## Way back
 

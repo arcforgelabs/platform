@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Print the restore drill report of tofu/staff-keycloak-host: the lines
+# between DRILL-BEGIN and DRILL-END on serial port 1 of the scratch machine.
+# Run on workstation-01, signed in as identity@ (see scripts/gcp/place-token):
+#
+#   CLOUDSDK_CONFIG=... scripts/gcp/drill-report
+#
+# It reads as staff-keycloak-plan (Compute Viewer), so it changes nothing.
+# Only the report lines are printed: counts, no secret and no name.
+set -euo pipefail
+
+PROJECT="${PROJECT:-arcforge-staff-keycloak}"
+ZONE="${ZONE:-australia-southeast1-b}"
+INSTANCE="${INSTANCE:-prod-staff-keycloak-drill}"
+die() { printf 'drill-report: %s\n' "$*" >&2; exit 1; }
+
+[ -n "${CLOUDSDK_CONFIG:-}" ] || die "set CLOUDSDK_CONFIG to identity@'s own gcloud folder"
+
+log="$(gcloud compute instances get-serial-port-output "$INSTANCE" \
+  --project="$PROJECT" --zone="$ZONE" --port=1 --verbosity=error \
+  --impersonate-service-account="staff-keycloak-plan@$PROJECT.iam.gserviceaccount.com" 2>/dev/null)" ||
+  die "cannot read serial port 1 of $INSTANCE: is the drill on?"
+report="$(sed -n '/DRILL-BEGIN/,/DRILL-END/p' <<<"$log")"
+grep -q DRILL-END <<<"$report" || die "not finished: wait a few minutes and run again"
+printf '%s\n' "$report"

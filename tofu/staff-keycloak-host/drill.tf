@@ -1,15 +1,15 @@
 # Restore drill (platform#599, step 1): prove the staff database comes back
 # from a disk snapshot, with no door into the live host. Off by default.
 #
-#   platform-tofu tofu tofu/staff-keycloak-host apply -var restore_drill=true
+# Operators have no root shell, so the switch is drill.auto.tfvars (#603):
+#   a merged pull request sets restore_drill = true, then
+#   sudo platform-tofu apply tofu/staff-keycloak-host
 #     a fresh snapshot of the live disk, a disk from it and a scratch machine
 #     with no public address (the network has no NAT, so it reaches nothing).
 #     First boot of the copy runs only drill-check.sh, which prints counts
 #     (no secret, no name) between DRILL-BEGIN and DRILL-END on serial port 1.
-#   wait about five minutes, then
-#   platform-tofu tofu tofu/staff-keycloak-host apply -refresh-only -var restore_drill=true
-#   platform-tofu output tofu/staff-keycloak-host     # restore_drill_report
-#   platform-tofu tofu tofu/staff-keycloak-host apply -var restore_drill=false
+#   wait about five minutes, then on workstation-01 scripts/gcp/drill-report
+#   a second pull request sets restore_drill = false, then the same apply
 #     removes the scratch machine, its disk and the drill snapshot.
 #
 # The copy holds the realm's private signing keys, so it lives only in this
@@ -92,7 +92,7 @@ output "restore_drill_report" {
   description = "Counts from the restored copy, or a note that the drill is off or not finished."
   value = (
     var.restore_drill
-    ? try(regex("DRILL-BEGIN\\s*([\\s\\S]*?)\\s*DRILL-END", data.google_compute_instance_serial_port.drill[0].contents)[0], "not finished: wait, then apply -refresh-only")
+    ? try(regex("DRILL-BEGIN\\s*([\\s\\S]*?)\\s*DRILL-END", data.google_compute_instance_serial_port.drill[0].contents)[0], "not finished: wait, then run scripts/gcp/drill-report")
     : "drill off"
   )
 }
