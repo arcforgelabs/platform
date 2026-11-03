@@ -1,0 +1,28 @@
+---
+# prod-staff-keycloak, after first boot (platform#599 step 3). The host's
+# first boot is cloud-init (tofu/staff-keycloak-host); this role changes it in
+# place, over the door (door.tf), from the gateway: `sudo -n
+# platform-staff-keycloak check|apply <commit on main>`.
+
+# The controller-side secrets file (written for one run by
+# platform-staff-keycloak): r2_access_key_id and r2_secret_access_key, the
+# bucket-only writer key that mint-token made.
+staff_keycloak_controller_secrets: ""
+
+staff_keycloak_r2_account_id: fdc03af65091401927c0557d895df743
+staff_keycloak_backup_bucket: arcforge-staff-keycloak-backups
+# Samuel's three YubiKeys only (decision card, 3 Nov 2026). Neither the
+# gateway nor an agent can open a copy; each restore needs a tap.
+staff_keycloak_age_recipients_dir: "{{ playbook_dir }}/../../secrets/age-recipients"
+staff_keycloak_age_recipient_files:
+  - yubikey-keychain.txt
+  - yubikey-safe.txt
+  - yubikey-offsite.txt
+
+# age-plugin-yubikey: needed even to encrypt to a YubiKey recipient. Same
+# pinned binary as scripts/yubikey-setup.sh and the wazuh-manager role.
+staff_keycloak_age_plugin_version: "0.5.0"
+staff_keycloak_age_plugin_sha256: 019b35a13fc81be56d73d0723db0a2082fbd04c936c2c6836381111f7f51b2c3
+staff_keycloak_age_plugin_url: >-
+  https://github.com/str4d/age-plugin-yubikey/releases/download/v{{ staff_keycloak_age_plugin_version
+  }}/age-plugin-yubikey-v{{ staff_keycloak_age_plugin_version }}-x86_64-linux.tar.gz

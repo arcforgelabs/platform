@@ -1,0 +1,110 @@
+---
+- name: Read the controller secrets
+  ansible.builtin.set_fact:
+    staff_keycloak_secrets: "{{ lookup('ansible.builtin.file', staff_keycloak_controller_secrets) | from_json }}"
+  no_log: true
+
+- name: Upload packages
+  ansible.builtin.apt:
+    name: [age, curl]
+    state: present
+
+- name: Check age-plugin-yubikey
+  ansible.builtin.command: /usr/local/bin/age-plugin-yubikey --version
+  register: staff_keycloak_age_plugin
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Install age-plugin-yubikey (pinned by SHA-256)
+  when: staff_keycloak_age_plugin.rc != 0 or staff_keycloak_age_plugin_version not in staff_keycloak_age_plugin.stdout
+  block:
+    - name: Download age-plugin-yubikey
+      ansible.builtin.get_url:
+        url: "{{ staff_keycloak_age_plugin_url }}"
+        checksum: "sha256:{{ staff_keycloak_age_plugin_sha256 }}"
+        dest: /root/age-plugin-yubikey.tar.gz
+        mode: "0600"
+
+    - name: Unpack age-plugin-yubikey
+      ansible.builtin.unarchive:
+        src: /root/age-plugin-yubikey.tar.gz
+        dest: /root/
+        remote_src: true
+
+    - name: Install the age-plugin-yubikey binary
+      ansible.builtin.copy:
+        src: /root/age-plugin-yubikey/age-plugin-yubikey
+        dest: /usr/local/bin/age-plugin-yubikey
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0755"
+
+- name: Backup recipients (the three YubiKeys)
+  ansible.builtin.copy:
+    dest: /etc/staff-keycloak/backup-recipients.txt
+    content: |
+      {% for f in staff_keycloak_age_recipient_files %}
+      {{ lookup('ansible.builtin.file', staff_keycloak_age_recipients_dir ~ '/' ~ f) | trim }}
+      {% endfor %}
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: R2 writer key
+  ansible.builtin.copy:
+    dest: /etc/staff-keycloak/r2.env
+    content: |
+      R2_ACCESS_KEY_ID={{ staff_keycloak_secrets.r2_access_key_id }}
+      R2_SECRET_ACCESS_KEY={{ staff_keycloak_secrets.r2_secret_access_key }}
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Install the upload script
+  ansible.builtin.template:
+    src: staff-keycloak-upload.sh.j2
+    dest: /usr/local/sbin/staff-keycloak-upload
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Install the upload service and its nightly timer
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}"
+    content: "{{ item.content }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - name: staff-keycloak-upload.service
+      content: |
+        [Unit]
+        Description=Sealed staff Keycloak dump to R2
+        After=staff-keycloak-dump.service
+
+        [Service]
+        Type=oneshot
+        ExecStart=/usr/local/sbin/staff-keycloak-upload
+    - name: staff-keycloak-upload.timer
+      content: |
+        [Unit]
+        Description=Upload the nightly staff Keycloak dump
+
+        [Timer]
+        OnCalendar=*-*-* 16:45:00 UTC
+        Persistent=true
+
+        [Install]
+        WantedBy=timers.target
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Enable the upload timer
+  ansible.builtin.systemd_service:
+    name: staff-keycloak-upload.timer
+    enabled: true
+    state: started
+    daemon_reload: true
