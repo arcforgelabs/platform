@@ -247,7 +247,7 @@ visudo -cf /etc/sudoers.d/platform-operators >/dev/null && pass "operator sudo r
 # The fake prints what plain `tofu output` prints, and records its arguments
 # and which key it got.
 # shellcheck disable=SC2016 # the fake script's own variables
-printf '#!/bin/sh\necho "$* key=$AWS_ACCESS_KEY_ID" >>/tmp/tofu.args\n[ "$1" = output ] && printf "ipv4 = \\"203.0.113.5\\"\\nkey = <sensitive>\\n"\nexit 0\n' >/tmp/fake-tofu
+printf '#!/bin/sh\nmkdir -p "${TF_DATA_DIR:-.terraform}"\necho "$* key=$AWS_ACCESS_KEY_ID" >>/tmp/tofu.args\n[ "$1" = output ] && printf "ipv4 = \\"203.0.113.5\\"\\nkey = <sensitive>\\n"\nexit 0\n' >/tmp/fake-tofu
 install -o root -g root -m 0755 /tmp/fake-tofu /usr/local/bin/tofu
 setpriv --reuid=1991 --regid=1991 --clear-groups -- mkdir -p /home/op/co/tofu/bootstrap
 op_sudo() { (cd /home/op/co && setpriv --reuid=1991 --regid=1991 --init-groups -- env HOME=/home/op sudo -n "$@" </dev/null); }
@@ -256,6 +256,7 @@ out="$(op_sudo platform-tofu list-outputs tofu/bootstrap 2>/dev/null)"
 [ "$out" = $'ipv4 = "203.0.113.5"\nkey = <sensitive>' ] && pass "an operator gets the plain list" || fail "operator list-outputs: $out"
 [ "$(cat /tmp/tofu.args 2>/dev/null)" = $'init -input=false -lockfile=readonly -no-color key=plan-id\noutput -no-color key=plan-id' ] &&
   pass "list-outputs runs only init and plain output, with the plan key" || fail "list-outputs ran: $(cat /tmp/tofu.args 2>/dev/null)"
+[ -z "$(find /home/op/co -user 0 -print -quit)" ] && pass "list-outputs leaves nothing root-owned in the operator's checkout" || fail "root-owned files left: $(find /home/op/co -user 0)"
 rm -f /tmp/tofu.args
 for extra in key -json -raw "-json key"; do
   # Word splitting is the point: "-json key" is two arguments.
