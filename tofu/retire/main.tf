@@ -44,18 +44,21 @@ variable "old_gateway_linode_id" {
   default     = ""
 }
 
-variable "work_vultr_id" {
-  type        = string
-  description = "Vultr instance id of prod-forge-work, the idle hand-built work Gateway (#511). Empty: nothing to import."
-  default     = ""
-}
-
 # Not secret, so the id is a default here: an operator cannot edit
 # apply/retire.env (docs/gateway-access.md, route 1).
 variable "monitoring_linode_id" {
   type        = string
   description = "Linode id of prod-monitoring (#155). Empty: nothing to import."
   default     = "93464052"
+}
+
+# The 100 GB volume of prod-monitoring. Empty until its id is known: the
+# Linode parent has no Volumes scope (docs/secrets/register.toml,
+# linode-parent), so no child token can read or delete a volume yet.
+variable "monitoring_volume_id" {
+  type        = string
+  description = "Linode volume id of prod-monitoring's 100 GB volume (#155). Empty: nothing to import."
+  default     = ""
 }
 
 variable "hub_bucket_id" {
@@ -70,11 +73,11 @@ variable "hub_bucket_name" {
 }
 
 locals {
-  golden   = var.golden_linode_id == "" ? toset([]) : toset([var.golden_linode_id])
-  postgres = var.postgres_linode_id == "" ? toset([]) : toset([var.postgres_linode_id])
-  work     = var.work_vultr_id == "" ? toset([]) : toset([var.work_vultr_id])
-  monitor  = var.monitoring_linode_id == "" ? toset([]) : toset([var.monitoring_linode_id])
-  hub      = var.hub_bucket_id == "" ? {} : { (var.hub_bucket_id) = var.hub_bucket_name }
+  golden         = var.golden_linode_id == "" ? toset([]) : toset([var.golden_linode_id])
+  postgres       = var.postgres_linode_id == "" ? toset([]) : toset([var.postgres_linode_id])
+  monitor        = var.monitoring_linode_id == "" ? toset([]) : toset([var.monitoring_linode_id])
+  monitor_volume = var.monitoring_volume_id == "" ? toset([]) : toset([var.monitoring_volume_id])
+  hub            = var.hub_bucket_id == "" ? {} : { (var.hub_bucket_id) = var.hub_bucket_name }
 
   # Samuel chose "Delete both" for these two on 27 Oct 2026 05:15.
   unknown = merge(
@@ -133,30 +136,11 @@ resource "linode_instance" "unknown" {
   }
 }
 
-# Samuel, 1 Nov 2026 (#511): "delete the box for now", no backup, because a
-# later work Gateway is rebuilt from tofu/work-gateway anyway.
-import {
-  for_each = local.work
-  to       = vultr_instance.work[each.key]
-  id       = each.key
-}
-
-resource "vultr_instance" "work" {
-  for_each = local.work
-  label    = "prod-forge-work"
-  region   = "syd"
-  plan     = "vx1-g-4c-16g-240s"
-
-  lifecycle {
-    ignore_changes = all
-  }
-}
-
 # prod-monitoring (#155): Grafana Cloud carries its alerts and checks (Deploy
 # #436), and RustDesk runs direct over the tailnet (#173). Samuel chose to
 # finish this clean-up on 3 Nov 2026. No data is kept. Linode keeps a volume
-# when its instance is deleted, so the 100 GB volume is found by the Linode it
-# is attached to and deleted on its own.
+# when its instance is deleted, so the volume is its own item. It stays
+# after the box is gone, detached, until a token with Volumes scope exists.
 import {
   for_each = local.monitor
   to       = linode_instance.monitoring[each.key]
@@ -173,29 +157,14 @@ resource "linode_instance" "monitoring" {
   }
 }
 
-data "linode_volumes" "monitoring" {
-  for_each = local.monitor
-
-  filter {
-    name   = "linode_id"
-    values = [each.key]
-  }
-}
-
-locals {
-  monitoring_volumes = toset(flatten([
-    for d in values(data.linode_volumes.monitoring) : [for v in d.volumes : tostring(v.id)]
-  ]))
-}
-
 import {
-  for_each = local.monitoring_volumes
+  for_each = local.monitor_volume
   to       = linode_volume.monitoring[each.key]
   id       = each.key
 }
 
 resource "linode_volume" "monitoring" {
-  for_each = local.monitoring_volumes
+  for_each = local.monitor_volume
   label    = "prod-monitoring"
   region   = "ap-southeast"
 
@@ -241,7 +210,6 @@ output "retiring" {
     golden   = [for i in values(linode_instance.golden) : { id = i.id, label = i.label }]
     postgres = [for i in values(linode_instance.postgres) : { id = i.id, label = i.label }]
     unknown  = [for i in values(linode_instance.unknown) : { id = i.id, label = i.label }]
-    work     = [for i in values(vultr_instance.work) : { id = i.id, label = i.label }]
     monitor  = [for i in values(linode_instance.monitoring) : { id = i.id, label = i.label }]
     volumes  = [for v in values(linode_volume.monitoring) : { id = v.id, label = v.label, size = v.size }]
     hub      = [for b in values(b2_bucket.hub) : { id = b.bucket_id, name = b.bucket_name }]
