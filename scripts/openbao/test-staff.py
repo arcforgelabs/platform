@@ -195,6 +195,58 @@ def linode_read(approve_with, wait=30):
 check(linode_read(None, wait=2) is None, "linode-mint-token: no approval, no parent")
 check(linode_read(approver) == "synthetic-linode", "linode-mint-token: reads the Linode parent once after a staff-approve approval")
 
+# staff-approve.sh batch (platform#690): one staff sign-in approves a listed
+# batch of waiting reads, refuses the whole batch on one bad entry, and
+# revokes its token. A python3 shim stands in for the YubiKey sign-in only.
+shim = WORK / "shim"
+shim.mkdir(exist_ok=True)
+(shim / "python3").write_text(f"""#!/bin/sh
+case "$1" in */staff-login.py) exit 0 ;; esac
+exec {sys.executable} "$@"
+""")
+(shim / "python3").chmod(0o700)
+approve_sh = str(Path(__file__).with_name("staff-approve.sh"))
+
+
+def waiting(path):
+    wrap = json.loads(bao(["read", "-format=json", path], GATEWAY).stdout)["wrap_info"]
+    return wrap["accessor"], wrap["token"]
+
+
+def approve_batch(args, answers):
+    token = login("staff", jwt("person-3", "openbao-cli", ["staff-approve"]))
+    env = {**os.environ, "BAO_TOKEN": token, "PATH": f"{shim}:{os.environ['PATH']}"}
+    run = subprocess.run([approve_sh, *args], input=answers.encode(), env=env, capture_output=True)
+    return run, token
+
+
+def unwraps(wrap):
+    return bao(["unwrap", "-format=json"], wrap).returncode == 0
+
+
+(cf_acc, cf_wrap), (li_acc, li_wrap) = waiting("kv-admin/data/cloudflare/master"), waiting("kv-admin/data/linode/parent")
+run, token = approve_batch([cf_acc, li_acc], "yes\n")
+check(run.returncode == 0 and b"Approved 2 of 2" in run.stdout and unwraps(cf_wrap) and unwraps(li_wrap),
+      "staff-approve.sh: one sign-in approves a batch of two reads (Cloudflare and Linode)")
+check(b"1. kv-admin/data/cloudflare/master" in run.stdout and b"2. kv-admin/data/linode/parent" in run.stdout,
+      "staff-approve.sh: shows the path of each read before the yes")
+check(bao(["token", "lookup"], token).returncode != 0, "staff-approve.sh: its staff token is revoked at the end")
+(a_acc, a_wrap), (b_acc, b_wrap) = waiting("kv-admin/data/cloudflare/master"), waiting("kv-admin/data/linode/parent")
+run, _ = approve_batch(["--count", "2"], f"{a_acc}\n{b_acc}\nyes\n")
+check(run.returncode == 0 and unwraps(a_wrap) and unwraps(b_wrap),
+      "staff-approve.sh --count: signs in first, then takes the accessors, then approves")
+old_acc, _ = a_acc, a_wrap
+fresh_acc, fresh_wrap = waiting("kv-admin/data/cloudflare/master")
+run, _ = approve_batch([old_acc, fresh_acc], "yes\n")
+check(run.returncode != 0 and b"approved already" in run.stderr and not unwraps(fresh_wrap),
+      "staff-approve.sh: one read approved already, so no read in the batch is approved")
+run, _ = approve_batch([fresh_acc, fresh_acc], "yes\n")
+check(run.returncode != 0 and not unwraps(fresh_wrap), "staff-approve.sh: an accessor listed twice, so nothing is approved")
+run, _ = approve_batch([fresh_acc], "no\n")
+check(run.returncode != 0 and not unwraps(fresh_wrap), "staff-approve.sh: no typed yes, no approval")
+run, _ = approve_batch([str(i) * 8 for i in range(1, 10)], "")
+check(run.returncode == 2, "staff-approve.sh: refuses a batch of more than 8 reads")
+
 # The Claude link hand-off (platform#221): the gateway writes it, staff-approve
 # reads it once, nobody else reads it, and staff-approve reads no other key.
 check(bao(["kv", "put", "-mount=secret", "handoff/claude-link", "authorization=synthetic"], GATEWAY).returncode == 0,

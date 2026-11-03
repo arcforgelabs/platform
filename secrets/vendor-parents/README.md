@@ -12,7 +12,7 @@ case a future vendor parent cannot go to OpenBao.
 
 | Parent | Where | Made by | Used by |
 |---|---|---|---|
-| Linode `platform-parent-20261103` (6 months) | OpenBao `kv-admin/linode/parent`, field `token` | Samuel in the Linode console: Account, Linodes, Firewalls and Volumes read/write, Events read only. Put with `scripts/openbao/put-parent.sh linode/parent` | `linode-mint-token` on the gateway, one staff-approve approval per run |
+| Linode `platform-parent-20261103` (6 months) | OpenBao `kv-admin/linode/parent`, field `token` | Samuel in the Linode console: Account, Linodes, Firewalls and Volumes read/write, Events read only. Put with `scripts/openbao/put-parent.sh linode/parent` | `linode-mint-token` on the gateway, one staff-approve approval per run (one sign-in can approve a batch, #690) |
 
 ## Linode parent path into OpenBao
 

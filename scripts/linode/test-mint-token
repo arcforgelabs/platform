@@ -233,6 +233,32 @@ class LinodeMintTokenTest(unittest.TestCase):
                           "--env-file", os.path.join(open_folder, "w.env")])
         self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
 
+    def test_bad_input_stops_before_the_parent_read(self):
+        # Deploy #677 step 3: bad inputs used up YubiKey approvals (platform#690).
+        reads = []
+
+        def parent():
+            reads.append(1)
+            return PARENT
+
+        held = self.env_with_r2_keys("held.env")
+        with open(held, "a") as f:
+            f.write("TF_VAR_linode_token=old\n")
+        for argv in (["mint", "y", "--scope", "rockets:read_only", "--expiry", "6m",
+                      "--env-file", os.path.join(self.secrets, "y.env")],
+                     ["mint", "y", "--scope", "linodes:read_only", "--expiry", "6m", "--env-file", held]):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit):
+                mt.main(argv, parent=parent, curl=self.curl, now=NOW)
+        env = self.env_with_r2_keys()
+        out = io.StringIO()
+        with redirect_stdout(out):
+            mt.main(["mint", "y", "--scope", "linodes:read_only", "--expiry", "6m", "--env-file", env,
+                     "--preflight"], parent=parent, curl=self.curl, now=NOW)
+        self.assertEqual(json.loads(out.getvalue()), {"preflight": "ok", "label": "y"})
+        self.assertEqual(reads, [])
+        self.assertEqual(read(env), "AWS_ACCESS_KEY_ID=r2-id\nAWS_SECRET_ACCESS_KEY=r2-secret\n")
+        self.assertEqual(self.argv_log(), "")
+
     def test_account_write_token_file(self):
         path = os.path.join(self.tmp, "linode-sso.token")
         out = self.run_cli(["mint", "platform-linode-sso-20261027", "--account-write", "--expiry", "12h",
