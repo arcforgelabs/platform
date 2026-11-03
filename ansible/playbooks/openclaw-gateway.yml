@@ -15,8 +15,8 @@
     - name: Load every customer file
       ansible.builtin.set_fact:
         customer_files: >-
-          {{ query('ansible.builtin.fileglob', playbook_dir ~ '/../../customers/*.yaml')
-             | map('ansible.builtin.file') | map('from_yaml') | list }}
+          {{ query('ansible.builtin.file', *query('ansible.builtin.fileglob', playbook_dir ~ '/../../customers/*.yaml'))
+             | map('from_yaml') | list }}
 
     # -e customer=<client id> limits the run to one customer.
     - name: Add one host for each customer file
