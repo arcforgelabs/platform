@@ -54,7 +54,7 @@ agent_name: Acme
 | `instance` | The host name. Optional, two digits, default `01` |
 | `login` | The only login method on the Access app |
 | `staff.email_domain` or `staff.emails` | The `<client id> staff` Access group. `staff.emails` is also OpenClaw's `allowUsers` |
-| `support_email` | The shared `Arc Forge support` Access group, and OpenClaw's `identityScopes` (admin) |
+| `support_email` | The shared `Arc Forge support (customers)` Access group, and OpenClaw's `identityScopes` (admin) |
 | `agent_name` | `openclaw onboard --agent-name` |
 
 No secret goes in this folder. Staff addresses are personal information:

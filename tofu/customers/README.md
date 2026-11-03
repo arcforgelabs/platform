@@ -5,7 +5,7 @@ One customer OpenClaw Gateway for each `customers/<client id>.yaml`
 A new customer is one new file; this stack does not change.
 
 The stack also makes the one Access group that every Gateway shares,
-`Arc Forge support`, from every file's `support_email`.
+`Arc Forge support (customers)`, from every file's `support_email`.
 
 ## State and class
 
