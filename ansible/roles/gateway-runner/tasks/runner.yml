@@ -78,6 +78,9 @@
     # Each customer Gateway's backup key (tofu/customers README, Backup key)
     # and secrets file (openclaw-gateway role README, Inputs).
     - "{{ platform_secrets_dir | dirname }}/customers"
+    # The staff Keycloak backup writer key (tofu/staff-keycloak-host README,
+    # Off-box copy); platform-staff-keycloak reads it.
+    - "{{ platform_secrets_dir | dirname }}/staff-keycloak"
 
 - name: Install the root scripts
   ansible.builtin.copy:

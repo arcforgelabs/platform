@@ -204,16 +204,18 @@ gateway and agents cannot open a copy; each restore needs a YubiKey tap. The
 door. With Samuel's go and a Deploy record:
 
 1. `platform-tofu apply tofu/bootstrap` makes the bucket and its lock.
-2. The writer key, for that bucket only:
+2. After the role run (step 3 makes its root-only folder), the writer key,
+   for that bucket only. The master comes from OpenBao after one
+   staff-approve YubiKey approval (scripts/openbao/staff-approve.sh):
    ```bash
-   <master token on stdin> | mint-token mint staff-keycloak-backup \
+   sudo -n mint-token mint staff-keycloak-backup \
      --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-staff-keycloak-backups \
-     --fields s3 --s3-names r2_access_key_id,r2_secret_access_key \
+     --any-ip --fields s3 --s3-names r2_access_key_id,r2_secret_access_key \
      --env-file /etc/arcforge/secrets/staff-keycloak/backup.env
    ```
-   No `--allow-ip`: the host's outbound address is ephemeral. Sealed copies
+   `--any-ip`: the host's outbound address is ephemeral. Sealed copies
    and the bucket lock mean the key can add objects, not read or delete them.
-3. A role run (`platform-role-self`) installs `platform-staff-keycloak` and,
+3. A role run (`platform-role-self`, before step 2) installs `platform-staff-keycloak` and,
    when `staff-keycloak-lock-down` shredded it, makes a new
    `staff-keycloak-deploy` key and its `TF_VAR_gateway_ssh_public_key`.
 4. Open the door (above).
