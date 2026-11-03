@@ -3,12 +3,12 @@
 # sets openclaw_gateway_customer from it; nothing here names a customer.
 openclaw_gateway_repo_root: "{{ playbook_dir }}/../.."
 
-# Where the runner keeps this customer's provider secrets on the gateway
-# (the controller): a root-only JSON file with tunnel_token,
-# r2_access_key_id and r2_secret_access_key. Written from the customers
-# stack's sensitive host_secrets output (platform#117, open). Read with
-# no_log; no value goes in argv or a log.
-openclaw_gateway_controller_secrets: "/etc/arcforge/secrets/customers/{{ openclaw_gateway_customer.id }}.json"
+# This customer's provider secrets on the gateway (the controller): a
+# root-only JSON file with tunnel_token, r2_access_key_id and
+# r2_secret_access_key. platform-customer-gateway (gateway-runner role)
+# writes it for one run and passes its path here. Read with no_log; no value
+# goes in argv or a log.
+openclaw_gateway_controller_secrets: ""
 
 # Upstream's installer and version (New Customer Gateway, phase 3).
 openclaw_gateway_version: 2026.10.9
