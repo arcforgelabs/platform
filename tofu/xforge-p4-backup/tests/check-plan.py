@@ -3,8 +3,10 @@
 import json
 import sys
 
-plans = [event["test_plan"] for line in sys.stdin
-         if (event := json.loads(line)).get("type") == "test_plan"]
+events = [json.loads(line) for line in sys.stdin]
+if not any(event.get("test_summary", {}).get("status") == "pass" for event in events):
+    sys.exit("Expected a complete passing OpenTofu test run.")
+plans = [event["test_plan"] for event in events if event.get("type") == "test_plan"]
 if len(plans) != 1:
     sys.exit("Expected one complete mock plan.")
 plan = plans[0]
