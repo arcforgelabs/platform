@@ -232,6 +232,43 @@ out="$(cd /root/copy && platform-tofu tofu tofu/bootstrap output -json </dev/nul
 runner_sudo platform-tofu output tofu/bootstrap >/dev/null 2>&1 && fail "sudo allowed output" || pass "sudo refuses output to the runner"
 rm -f /usr/local/bin/tofu /tmp/tofu.args
 
+echo "== 8c. list-outputs: an operator reads outputs with each sensitive one hidden, and nothing more (#634)"
+command -v python3 >/dev/null && python3 -c 'import jinja2' 2>/dev/null ||
+  apt-get install -y -qq python3-jinja2 >/dev/null 2>&1 || { apt-get update -qq >/dev/null && apt-get install -y -qq python3-jinja2 >/dev/null; }
+groupadd -g 1991 op && useradd -u 1991 -g 1991 -m -s /bin/bash op
+python3 -I - <<'PY2' >/etc/sudoers.d/platform-operators
+import jinja2
+t = jinja2.Template(open("/role/templates/sudoers-operators.j2").read())
+print(t.render(ansible_managed="test", platform_operators=[{"name": "op"}],
+               platform_mint_scripts=[{"dest": "mint-token"}]))
+PY2
+chmod 0440 /etc/sudoers.d/platform-operators
+visudo -cf /etc/sudoers.d/platform-operators >/dev/null && pass "operator sudo rule parses" || fail "operator sudo rule does not parse"
+# The fake prints what plain `tofu output` prints, and records its arguments
+# and which key it got.
+# shellcheck disable=SC2016 # the fake script's own variables
+printf '#!/bin/sh\necho "$* key=$AWS_ACCESS_KEY_ID" >>/tmp/tofu.args\n[ "$1" = output ] && printf "ipv4 = \\"203.0.113.5\\"\\nkey = <sensitive>\\n"\nexit 0\n' >/tmp/fake-tofu
+install -o root -g root -m 0755 /tmp/fake-tofu /usr/local/bin/tofu
+setpriv --reuid=1991 --regid=1991 --clear-groups -- mkdir -p /home/op/co/tofu/bootstrap
+op_sudo() { (cd /home/op/co && setpriv --reuid=1991 --regid=1991 --init-groups -- env HOME=/home/op sudo -n "$@" </dev/null); }
+rm -f /tmp/tofu.args
+out="$(op_sudo platform-tofu list-outputs tofu/bootstrap 2>/dev/null)"
+[ "$out" = $'ipv4 = "203.0.113.5"\nkey = <sensitive>' ] && pass "an operator gets the plain list" || fail "operator list-outputs: $out"
+[ "$(cat /tmp/tofu.args 2>/dev/null)" = $'init -input=false -lockfile=readonly -no-color key=plan-id\noutput -no-color key=plan-id' ] &&
+  pass "list-outputs runs only init and plain output, with the plan key" || fail "list-outputs ran: $(cat /tmp/tofu.args 2>/dev/null)"
+rm -f /tmp/tofu.args
+for extra in key -json -raw "-json key"; do
+  # Word splitting is the point: "-json key" is two arguments.
+  # shellcheck disable=SC2086
+  op_sudo platform-tofu list-outputs tofu/bootstrap $extra >/dev/null 2>&1 && fail "list-outputs ran with '$extra'" || pass "list-outputs refuses '$extra'"
+done
+[ ! -e /tmp/tofu.args ] && pass "tofu never ran for an extra argument" || fail "tofu ran: $(cat /tmp/tofu.args)"
+op_sudo platform-tofu output tofu/bootstrap >/dev/null 2>&1 && fail "sudo allowed output (-json) to an operator" || pass "sudo refuses output to an operator"
+op_sudo platform-tofu tofu tofu/bootstrap output key >/dev/null 2>&1 && fail "sudo allowed tofu to an operator" || pass "sudo refuses tofu to an operator"
+op_sudo platform-tofu list-outputs /etc >/dev/null 2>&1 && fail "sudo allowed list-outputs outside tofu/" || pass "sudo refuses list-outputs outside tofu/"
+runner_sudo platform-tofu list-outputs tofu/bootstrap >/dev/null 2>&1 && fail "sudo allowed list-outputs to the runner" || pass "sudo refuses list-outputs to the runner"
+rm -f /usr/local/bin/tofu /tmp/tofu.args
+
 echo "== 7. new-state-key: any placeholder refuses; there is no paper key or flag"
 # shellcheck disable=SC2016 # the fake script's own variables
 printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = --config ] && cp "$2" /tmp/sops-config-used; shift; done\necho "passphrase: ENC[test]"\n' >/tmp/fake-sops-enc

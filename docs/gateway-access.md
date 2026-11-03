@@ -33,11 +33,13 @@ At the time of writing (check the owner files above):
 | `sudo -n platform-tofu apply tofu/<stack>` | Apply a copy of merged `main`. It shows the plan and asks yes or no |
 | `sudo -n platform-tofu destroy-target tofu/<stack> <address>` | Delete one resource; it stops unless the plan is exactly that one delete |
 | `sudo -n platform-tofu new-state-key tofu/<stack>` | Print a new encrypted state passphrase file |
+| `sudo -n platform-tofu list-outputs tofu/<stack>` | Read the stack's outputs (addresses, IDs). Each sensitive output shows as `<sensitive>` |
 | `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `b2-mint-key`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`), staff Keycloak jobs |
 
 These forms are root only, and **no operator can run them**:
 `platform-tofu tofu ...` (any tofu command, for example `-var`, `-replace`,
-`-refresh-only`, `state rm`, `init -migrate-state`), `platform-tofu output`, a
+`-refresh-only`, `state rm`, `init -migrate-state`), `platform-tofu output`
+(`-json`, every value), a
 shell (`sh -c`, `bash -c`), and a script by its path in a checkout.
 
 ## When a step needs something off the list
@@ -52,9 +54,9 @@ Put the change in code. Do not ask for a password.
    `platform-tofu` form in the gateway-runner role, merged, then installed with
    `sudo -n platform-role-self <main commit>` (a live change: Deploy record and
    Samuel's go).
-3. **An output value:** read the Outputs at the end of a plain apply, or
-   have a mint script read it (`platform-tofu output` is for scripts that run
-   as root).
+3. **An output value:** `sudo -n platform-tofu list-outputs tofu/<stack>`
+   for a value that is not sensitive. A sensitive value (a key) never comes to
+   an operator: a mint script reads it with `platform-tofu output` as root.
 
 If a README or script tells you to run a root-only form or to send a sudo
 password, it is stale. Do not run it; follow the routes above and fix the
