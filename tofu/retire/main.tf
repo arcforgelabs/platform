@@ -44,12 +44,6 @@ variable "old_gateway_linode_id" {
   default     = ""
 }
 
-variable "work_vultr_id" {
-  type        = string
-  description = "Vultr instance id of prod-forge-work, the idle hand-built work Gateway (#511). Empty: nothing to import."
-  default     = ""
-}
-
 # Not secret, so the id is a default here: an operator cannot edit
 # apply/retire.env (docs/gateway-access.md, route 1).
 variable "monitoring_linode_id" {
@@ -72,7 +66,6 @@ variable "hub_bucket_name" {
 locals {
   golden   = var.golden_linode_id == "" ? toset([]) : toset([var.golden_linode_id])
   postgres = var.postgres_linode_id == "" ? toset([]) : toset([var.postgres_linode_id])
-  work     = var.work_vultr_id == "" ? toset([]) : toset([var.work_vultr_id])
   monitor  = var.monitoring_linode_id == "" ? toset([]) : toset([var.monitoring_linode_id])
   hub      = var.hub_bucket_id == "" ? {} : { (var.hub_bucket_id) = var.hub_bucket_name }
 
@@ -133,30 +126,12 @@ resource "linode_instance" "unknown" {
   }
 }
 
-# Samuel, 1 Nov 2026 (#511): "delete the box for now", no backup, because a
-# later work Gateway is rebuilt from tofu/work-gateway anyway.
-import {
-  for_each = local.work
-  to       = vultr_instance.work[each.key]
-  id       = each.key
-}
-
-resource "vultr_instance" "work" {
-  for_each = local.work
-  label    = "prod-forge-work"
-  region   = "syd"
-  plan     = "vx1-g-4c-16g-240s"
-
-  lifecycle {
-    ignore_changes = all
-  }
-}
-
 # prod-monitoring (#155): Grafana Cloud carries its alerts and checks (Deploy
 # #436), and RustDesk runs direct over the tailnet (#173). Samuel chose to
 # finish this clean-up on 3 Nov 2026. No data is kept. Linode keeps a volume
-# when its instance is deleted, so the 100 GB volume is found by the Linode it
-# is attached to and deleted on its own.
+# when its instance is deleted, so the 100 GB volume is its own item, found
+# by the Linode it is attached to. Delete the volume first (the provider
+# detaches it), then the box: a detached volume has no linode_id to find.
 import {
   for_each = local.monitor
   to       = linode_instance.monitoring[each.key]
@@ -241,7 +216,6 @@ output "retiring" {
     golden   = [for i in values(linode_instance.golden) : { id = i.id, label = i.label }]
     postgres = [for i in values(linode_instance.postgres) : { id = i.id, label = i.label }]
     unknown  = [for i in values(linode_instance.unknown) : { id = i.id, label = i.label }]
-    work     = [for i in values(vultr_instance.work) : { id = i.id, label = i.label }]
     monitor  = [for i in values(linode_instance.monitoring) : { id = i.id, label = i.label }]
     volumes  = [for v in values(linode_volume.monitoring) : { id = v.id, label = v.label, size = v.size }]
     hub      = [for b in values(b2_bucket.hub) : { id = b.bucket_id, name = b.bucket_name }]
