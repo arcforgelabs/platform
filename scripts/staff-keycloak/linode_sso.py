@@ -78,6 +78,10 @@ class Linode:
                 return out
             page += 1
 
+    def usernames(self, cfg_id, which):
+        # GET answers {"data": [{"id": "<username>", ...}]}; PUT takes {"usernames": [...]}.
+        return [u["id"] for u in self.pages(f"/iam/idp-configs/{cfg_id}/{which}")]
+
     def config(self):
         cfgs = self.pages("/iam/idp-configs")
         if len(cfgs) > 1:
@@ -136,8 +140,8 @@ def main() -> None:
         print("idp config", i, "label", cfg["label"], "enabled", cfg["enabled"], "enforce", cfg["enforce"])
         print("  entity_id", cfg["saml"]["entity_id"], "idp_url", cfg["saml"]["idp_url"],
               "identity_element", cfg["saml"]["identity_element"])
-        print("  included", [u for u in ln.call("GET", f"/iam/idp-configs/{i}/users-included").get("usernames", [])])
-        print("  excluded", [u for u in ln.call("GET", f"/iam/idp-configs/{i}/users-excluded").get("usernames", [])])
+        print("  included", ln.usernames(i, "users-included"))
+        print("  excluded", ln.usernames(i, "users-excluded"))
         print("  certificates", len(ln.pages(f"/iam/idp-configs/{i}/certificates")))
         return
 
@@ -172,7 +176,7 @@ def main() -> None:
         say(f"{which} = {a.usernames}", a.go)
         ln.call("PUT", f"/iam/idp-configs/{i}/{which}", {"usernames": a.usernames})
     elif a.cmd == "enforce":
-        excluded = set(ln.call("GET", f"/iam/idp-configs/{i}/users-excluded").get("usernames", []))
+        excluded = set(ln.usernames(i, "users-excluded"))
         missing = [u for u in a.emergency_proven if u not in excluded]
         if missing or not excluded:
             sys.exit(f"refused: emergency users {missing or '(none)'} are not SSO exceptions")
