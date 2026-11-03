@@ -362,6 +362,16 @@ class MintTokenTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
         self.assertEqual(self.deleted(), [])
 
+    def test_rotate_dry_run_lists_every_problem_and_the_good_rows(self):
+        self.rotation_setup()
+        with open(self.plan, "a") as f:
+            f.write('[[token]]\nname = "platform-missing-plan"\nenv_file = "plan/missing.env"\nfields = "s3"\n')
+        report = json.loads(self.run_cli(["rotate", "--plan", self.plan, "--dry-run"]))
+        self.assertEqual(report["problems"], [{"name": "platform-missing-plan",
+                                               "problem": "0 live tokens match, need exactly 1"}])
+        self.assertEqual([r["new"] for r in report["rotated"]], ["platform-tailscale-plan-20261015"])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
+
     def test_revoke_many_names_only_from_a_dead_host(self):
         # 3 Nov 2026: tokens still locked to the deleted old gateway (Deploy #621).
         self.existing([
