@@ -35,3 +35,10 @@ staff_keycloak_theme_sha256: c6fccfe491a3127dc8dac357593d8d57f05d3339bc4ecdce472
 staff_keycloak_theme_url: >-
   https://github.com/arcforgelabs/console/releases/download/{{ staff_keycloak_theme_release
   }}/arcforge-keycloak-theme-{{ staff_keycloak_theme_release }}.jar
+
+# The Keycloak image, pinned by digest. A change here updates the running host
+# in place (tasks/version.yml): a fresh dump is sealed and uploaded first,
+# then Keycloak restarts on the new image and migrates its database itself.
+# Passkeys and keys stay: they live in the database, which is kept. Keep it
+# the same as keycloak_image in tofu/staff-keycloak-host (first boot).
+staff_keycloak_image: quay.io/keycloak/keycloak@sha256:79c623a22abacf3fe6c00a5fb30f5b7843d717b234033b80995891c06116d244

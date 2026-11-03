@@ -226,6 +226,30 @@ Not yet: the 26-hour "no upload" alarm (needs the monitoring rebuild,
 platform#155; the host writes `/var/lib/staff-keycloak-upload.last`), and a
 restore drill from R2 (download, YubiKey tap, `pg_restore --list`).
 
+## Version update
+
+A new Keycloak version goes onto the running host in place; it never needs a
+rebuild. The database stays on the disk, and with it every passkey and
+signing key. Keycloak migrates the database itself at the first start.
+
+1. A pull request changes `staff_keycloak_image` in
+   `ansible/roles/staff-keycloak/defaults/main.yml` (and `keycloak_image`
+   here, for a later first boot) to the new digest. Read the Keycloak upgrade
+   notes for every version in between. For a major version, run the restore
+   drill on the new image first.
+2. With Samuel's go and a Deploy record: open the door, then
+   `sudo -n platform-staff-keycloak apply <commit>`. The role pulls the
+   image, makes a fresh dump, seals and uploads it, then restarts Keycloak on
+   the new image (about a minute without staff sign-in). Close the door.
+3. Check: a staff sign-in with a YubiKey, and
+   `staff-keycloak-admin --realm staff test-email` (after
+   `staff-keycloak-admin-token`): the test email arrives in the Arc Forge
+   design.
+
+If the new version does not start: a pull request sets the old digest back,
+and the same run restores the old image. If its migration broke the data,
+restore the dump from before the update (sealed copy in R2, YubiKey tap).
+
 ## Restore drill
 
 `drill.tf` (platform#599, step 1) proves the database comes back from a disk

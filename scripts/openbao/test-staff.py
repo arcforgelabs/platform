@@ -116,8 +116,8 @@ loader.exec_module(mt)
 used, real_bao = {}, mt.bao
 
 
-def spy(args, token):
-    run = real_bao(args, token)
+def spy(args, token, stdin=None):
+    run = real_bao(args, token, stdin)
     if args[0] == "login":
         used["gateway"] = run.stdout.decode().strip()
     if args[0] == "read" and run.returncode == 0:
@@ -151,6 +151,49 @@ check(used.get("wrap") and bao(["unwrap"], used["wrap"]).returncode != 0
       "mint-token: its wrapping token is dead after the read (no second unwrap by any token)")
 check(bao(["token", "lookup"], used.get("gateway", "x")).returncode != 0, "mint-token: its gateway token is revoked")
 mt.bao = real_bao
+
+# mint-token mint --openbao-path (platform#221, #390): the gateway writes a new
+# key once with cas=0, a second write to the same path is refused, and the
+# job's gateway token is revoked after the write.
+mt.bao = spy
+mt.put_openbao("keycloak-customer/r2-backup", {"r2_access_key_id": "synthetic-id"})
+got = bao(["kv", "get", "-format=json", "-mount=secret", "keycloak-customer/r2-backup"], GATEWAY)
+check(got.returncode == 0 and json.loads(got.stdout)["data"]["data"] == {"r2_access_key_id": "synthetic-id"},
+      "mint-token: puts a new key at secret/keycloak-customer/r2-backup")
+check(bao(["token", "lookup"], used.get("gateway", "x")).returncode != 0, "mint-token: its write token is revoked")
+try:
+    mt.put_openbao("keycloak-customer/r2-backup", {"r2_access_key_id": "other"})
+    again = True
+except SystemExit:
+    again = False
+got = bao(["kv", "get", "-format=json", "-mount=secret", "keycloak-customer/r2-backup"], GATEWAY)
+check(not again and json.loads(got.stdout)["data"]["data"] == {"r2_access_key_id": "synthetic-id"},
+      "mint-token: refuses to write over a key that is there (cas=0)")
+mt.bao = real_bao
+
+# linode-mint-token --parent openbao (platform#244): the Linode parent from
+# kv-admin/linode/parent, read through the Cloudflare mint's approved read.
+put = subprocess.run(["bao", "kv", "put", "-mount=kv-admin", "linode/parent", "token=-"], input=b"synthetic-linode",
+                     env={**os.environ, "BAO_TOKEN": staff}, capture_output=True)
+check(put.returncode == 0, "staff: put the Linode parent from stdin, as put-parent.sh does")
+lloader = importlib.machinery.SourceFileLoader("linode_mint", str(Path(__file__).parents[1] / "linode/mint-token"))
+lm = importlib.util.module_from_spec(importlib.util.spec_from_loader(lloader.name, lloader))
+lloader.exec_module(lm)
+
+
+def linode_read(approve_with, wait=30):
+    def show(accessor):
+        if approve_with:
+            threading.Timer(1, bao, (["write", "sys/control-group/authorize", f"accessor={accessor}"],
+                                     approve_with)).start()
+    try:
+        return lm.parent_from_openbao(show=show, wait=wait, poll=0.5)
+    except SystemExit:
+        return None
+
+
+check(linode_read(None, wait=2) is None, "linode-mint-token: no approval, no parent")
+check(linode_read(approver) == "synthetic-linode", "linode-mint-token: reads the Linode parent once after a staff-approve approval")
 
 # The Claude link hand-off (platform#221): the gateway writes it, staff-approve
 # reads it once, nobody else reads it, and staff-approve reads no other key.

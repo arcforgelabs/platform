@@ -276,9 +276,9 @@ window.EX = {
     "A plan client (read only) and an apply client live on the forge server.",
     "Device tags and the https setting are set by the owner in the console.",
     SRC.stg]},
-  "bwsm": {"t": "Bitwarden Secrets Manager", "l": "Tier 1 · to retire (approved)", "d": "Bitwarden Secrets Manager is the store that deploy scripts pulled machine secrets from.", "x": [
-    "One item is left: tailscale-policy-read.",
-    "Approved 26 October 2026: move that item into OpenBao, then retire Secrets Manager (platform issue 221).",
+  "bwsm": {"t": "Bitwarden Secrets Manager", "l": "Tier 1 · retired", "d": "Bitwarden Secrets Manager is the store that deploy scripts pulled machine secrets from.", "x": [
+    "It was emptied on 3 November 2026: every project, secret and machine account deleted (platform issue 30).",
+    "Its last item, tailscale-policy-read, was unused (platform issue 659).",
     "No service reads it at runtime.",
     SRC.s193]},
   "bwpm": {"t": "Bitwarden Password Manager", "l": "Tier 1", "d": "Bitwarden Password Manager holds people's passwords and the break-glass set.", "x": [

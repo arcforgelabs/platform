@@ -38,6 +38,41 @@
     quiet: true
   tags: [checks]
 
+- name: Explain the main chat's sandbox
+  ansible.builtin.command:
+    argv: "{{ openclaw_gateway_cli + ['sandbox', 'explain', '--json'] }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  register: openclaw_gateway_sandbox
+  changed_when: false
+  check_mode: false
+  tags: [checks]
+
+# The golden sandbox (option B, platform#569): even the main chat runs its
+# shell in a Docker sandbox, one per session, with the agent folder mounted,
+# no elevated escape, and the also-allow list's Gateway-side tools, but not
+# the gateway tool, which changes and restarts the Gateway itself.
+- name: The main chat is sandboxed as the golden config says
+  vars:
+    explain: "{{ openclaw_gateway_sandbox.stdout | from_json }}"
+    box: "{{ explain.sandbox }}"
+  ansible.builtin.assert:
+    that:
+      - box.sessionIsSandboxed
+      - box.mode == 'all'
+      - box.scope == 'session'
+      - box.backend == 'docker'
+      - box.workspaceAccess == 'rw'
+      - not explain.elevated.enabled
+      - "'exec' in box.tools.allow"
+      - "['web_search', 'memory_search', 'automations', 'message', 'skill_workshop'] | difference(box.tools.allow) | length == 0"
+      - "'gateway' not in box.tools.allow"
+      - "'browser' in box.tools.deny"
+    fail_msg: "Sandbox: mode {{ box.mode }}, scope {{ box.scope }}, sandboxed {{ box.sessionIsSandboxed }}, allow {{ box.tools.allow }}"
+    quiet: true
+  tags: [checks]
+
 - name: Nothing listens outside loopback except sshd on 2222 and tailscaled
   ansible.builtin.shell:
     cmd: >-
