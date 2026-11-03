@@ -7,6 +7,7 @@ output "gateways" {
       widget_hostname = g.widget_hostname
       host            = g.host
       linode_id       = g.linode_id
+      public_ips      = g.public_ips
       tunnel_id       = g.tunnel_id
       access_app_id   = g.access_app_id
       access_aud      = g.access_aud

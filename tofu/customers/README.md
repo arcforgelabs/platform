@@ -72,10 +72,11 @@ The stack makes each Gateway's bucket, `<client id>-gw-backups`, but not its
 key. Cloudflare never lets a token minted by another token hold Account API
 Tokens Write, and the apply token is minted from the master (the same reason
 as tofu/docs-site's upload key). So after the apply, `mint-token` makes the
-key on the gateway, for that bucket only and from the host's own addresses:
+key on the gateway, for that bucket only and from the host's own addresses
+(`public_ips` in the `gateways` output, which every plan and apply prints):
 
 ```bash
-<master token on stdin> | mint-token mint <client id>-gw-backups \
+sudo mint-token mint <client id>-gw-backups \
   --perm 'Workers R2 Storage Bucket Item Write' --bucket <client id>-gw-backups \
   --allow-ip <host IPv4>/32 --allow-ip <host IPv6>/128 \
   --fields s3 --s3-names r2_access_key_id,r2_secret_access_key \

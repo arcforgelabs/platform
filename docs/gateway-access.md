@@ -34,7 +34,7 @@ At the time of writing (check the owner files above):
 | `sudo -n platform-tofu destroy-target tofu/<stack> <address>` | Delete one resource; it stops unless the plan is exactly that one delete |
 | `sudo -n platform-tofu new-state-key tofu/<stack>` | Print a new encrypted state passphrase file |
 | `sudo -n platform-tofu list-outputs tofu/<stack>` | Read the stack's outputs (addresses, IDs). Each sensitive output shows as `<sensitive>` |
-| `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `b2-mint-key`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`), staff Keycloak jobs |
+| `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `b2-mint-key`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`), staff Keycloak jobs |
 
 These forms are root only, and **no operator can run them**:
 `platform-tofu tofu ...` (any tofu command, for example `-var`, `-replace`,
@@ -72,5 +72,6 @@ link and the click steps:
 | A typed go line that names the step (and the commit) | Every live change, with its Deploy record (`docs/tracking.md`) |
 | identity@ Google sign-in with his YubiKey on workstation-01 | A one-hour Google token for a GCP stack (`scripts/gcp/place-token`) |
 | YubiKey PIN at the window that `yubikey-pin-window` opens | The Linode parent key (`scripts/linode/with-parent`) |
-| Bitwarden unlock on workstation-01 | A master key read by `bitwarden-guard` (for example the Cloudflare master for `mint-token`) |
+| Bitwarden unlock on workstation-01 | A key read by `bitwarden-guard` that is not in OpenBao yet |
+| YubiKey sign-in and a typed `yes` in the window that `scripts/openbao/staff-approve.sh` opens | Each `mint-token` run: it reads the Cloudflare master from OpenBao once (platform#221) |
 | A provider console click (for example **Copy** on a new Tailscale OAuth client) | Only where the provider has no API; `scripts/gateway/place-copied` then moves it with no paste |

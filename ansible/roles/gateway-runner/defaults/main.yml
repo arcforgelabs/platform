@@ -140,10 +140,10 @@ platform_deploy_keys:
     host: wazuh-1
     hostname: wazuh-1.tail652898.ts.net
     stack: wazuh-host
-  # The staff Keycloak (#182). Its host accepts this key for
-  # gateway_ssh_window_hours after the plan only; staff-keycloak-lock-down
-  # shreds it. Remove this entry after the build, so a role run never makes
-  # a new one (#215 step 3.3).
+  # The staff Keycloak (#182). Its host accepts this key during the build
+  # window and while its door is open (tofu/staff-keycloak-host/door.tf,
+  # platform#599). staff-keycloak-lock-down shreds it after the build; the
+  # next role run makes a new one for the door.
   - name: staff-keycloak-deploy
     host: prod-staff-keycloak
     hostname: prod-staff-keycloak.tail652898.ts.net
@@ -245,3 +245,8 @@ platform_mint_scripts:
   # from their owners (platform#117).
   - src: ansible/roles/gateway-runner/files/platform-customer-gateway
     dest: platform-customer-gateway
+  # Runs playbooks/staff-keycloak.yml on prod-staff-keycloak from a commit on
+  # main, over the root-only staff-keycloak-deploy key, while its door is open
+  # (platform#599 step 3).
+  - src: ansible/roles/gateway-runner/files/platform-staff-keycloak
+    dest: platform-staff-keycloak

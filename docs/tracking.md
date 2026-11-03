@@ -39,15 +39,14 @@ Comment on the step issue when something real changes: started, a PR opened, a g
 
 [Platform Build](https://claude.ai/artifact/Ga4Uv5TaerEHsNmi2JsCLE) shows every step, its state and what waits on Samuel. It is a snapshot of these issues, not a second source of truth: closed is done, and the `in-progress` and `blocked` labels set the rest.
 
-Each step shows a short why line, its "Why this matters" design link, and what it waits on. Details opens in place: the goal, the gate, who moves next, the latest comment, the pull requests and deploy records the issue names, and the design links. The Platform manager's open cards from the [decisions inbox](https://claude.ai/artifact/R5vZZ9uGeg3uLNEnYHEVxM) show on their step (card id `plat-<issue>-...`) as answer pills that open the card. The Needs you box lists every card that waits on Samuel.
+Each step shows a short why line, its "Why this matters" design link, and what it waits on. Details opens in place: the goal, the gate, who moves next, the latest comment, the pull requests and deploy records the issue names, and the design links. The Needs you box lists the live steps (started, or next in their track) that have the `needs-samuel` label.
 
 "Blocked by" comes only from what is written: "Blocked by #N", "Depends on #N", "After #N" or "Waits for #N" (or a step name, such as "After Secrets 0") in the issue body, a `### Depends on` or `### Blocked by` section, GitHub's own Blocked by link, or, for a `blocked` step, the comment that says what blocks it. Write it there when a step waits on another.
 
-After you change a step (label, comment with a result, close), or a Platform manager card, refresh it:
+After you change a step (label, comment with a result, close), refresh it:
 
-1. Export the inbox cards with the ArtifactData tool: action `list`, url `https://claude.ai/artifact/R5vZZ9uGeg3uLNEnYHEVxM`, collection `items`, query limit 300, `out_dir` a scratch folder. Only read; never write to the inbox from here.
-2. Run `python3 scripts/status-board.py --inbox <that folder> <file>.html` from this repo. It reads the issues and pull requests with `gh`. Without `--inbox`, the Needs you box lists the issues that need Samuel instead.
-3. Publish that file to the board's URL above with your Artifact tool, as an update to the existing artifact.
+1. Run `python3 scripts/status-board.py <file>.html` from this repo. It reads the issues and pull requests with `gh`.
+2. Publish that file to the board's URL above with your Artifact tool, as an update to the existing artifact.
 
 If you cannot publish, say so in the step issue. The board catches up at the next refresh.
 

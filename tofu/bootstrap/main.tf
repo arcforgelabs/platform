@@ -228,6 +228,44 @@ resource "cloudflare_r2_bucket_lock" "keycloak_backups" {
   }
 }
 
+# Staff Keycloak backups (prod-staff-keycloak, platform#599 step 3): the
+# nightly pg_dump, sealed on the host to Samuel's three YubiKeys only (his
+# choice, 3 Nov 2026), so neither the gateway nor this account can read it.
+# Its own bucket and lock: the staff copy holds the keys that guard Linode
+# and OpenBao. The writer key (object write on this bucket only) is minted by
+# mint-token into /etc/arcforge/secrets/staff-keycloak/backup.env.
+resource "cloudflare_r2_bucket" "staff_keycloak_backups" {
+  account_id    = var.account_id
+  name          = "arcforge-staff-keycloak-backups"
+  location      = "oc"
+  storage_class = "Standard"
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "cloudflare_r2_bucket_lock" "staff_keycloak_backups" {
+  account_id  = var.account_id
+  bucket_name = cloudflare_r2_bucket.staff_keycloak_backups.name
+
+  rules = [
+    {
+      id      = "retain-${local.keycloak_backup_retention_days}-days"
+      enabled = true
+      prefix  = ""
+      condition = {
+        type            = "Age"
+        max_age_seconds = local.keycloak_backup_retention_days * 24 * 60 * 60
+      }
+    },
+  ]
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
 # One record for each plan, apply, reconcile and bypass, keyed by commit.
 resource "cloudflare_r2_bucket" "deploy_log" {
   account_id    = var.account_id

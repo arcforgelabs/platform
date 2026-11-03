@@ -61,6 +61,8 @@ existing = json.load(open(os.path.join(state, "existing.json")))
 if method == "GET" and url.endswith("/permission_groups"):
     result = json.load(open(os.path.join(state, "groups.json")))
     print(json.dumps({"success": True, "result": result}))
+elif method == "GET" and url.endswith("/tokens/verify"):
+    print(json.dumps({"success": True, "result": {"status": os.environ.get("FAKE_VERIFY", "active")}}))
 elif method == "GET" and "/tokens?" in url:
     print(json.dumps({"success": True, "result": existing, "result_info": {"total_pages": 1}}))
 elif method == "POST":
@@ -101,7 +103,7 @@ class MintTokenTest(unittest.TestCase):
     def run_cli(self, argv):
         out = io.StringIO()
         with redirect_stdout(out):
-            mt.main(argv, stdin=io.StringIO(MASTER + "\n"), curl=self.curl,
+            mt.main(["--master", "stdin", *argv], stdin=io.StringIO(MASTER + "\n"), curl=self.curl,
                     now=datetime(2026, 10, 15, 3, 0, tzinfo=timezone.utc))
         return out.getvalue()
 
@@ -294,23 +296,105 @@ class MintTokenTest(unittest.TestCase):
 
     def test_bad_stdin_is_refused(self):
         with self.assertRaises(SystemExit):
-            mt.main(["list"], stdin=io.StringIO("\n"), curl=self.curl)
+            mt.main(["--master", "stdin", "list"], stdin=io.StringIO("\n"), curl=self.curl)
+
+    def rotation_setup(self, verify="active"):
+        os.environ["FAKE_VERIFY"] = verify
+        self.addCleanup(os.environ.pop, "FAKE_VERIFY", None)
+        policy = {"id": "p1", "effect": "allow", "resources": {"com.cloudflare.edge.r2.bucket.x_default_b": "*"},
+                  "permission_groups": [{"id": "g-item-read", "name": "Workers R2 Storage Bucket Item Read"}]}
+        cond = {"request_ip": {"in": ["194.195.127.214/32"]}}
+        self.existing([
+            {"id": "tok-old", "name": "platform-tailscale-plan", "policies": [policy], "condition": cond},
+            {"id": "tok-fresh", "name": "platform-xforge-b2-plan-20261001", "expires_on": "2026-12-30T00:00:00Z",
+             "policies": [policy], "condition": cond},
+            {"id": "tok-stray", "name": "platform-stray-plan", "policies": [policy], "condition": cond},
+        ])
+        os.mkdir(os.path.join(self.secrets, "plan"), 0o700)
+        self.env = os.path.join(self.secrets, "plan", "tailscale.env")
+        with open(os.open(self.env, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
+            f.write("AWS_ACCESS_KEY_ID=tok-old\nAWS_SECRET_ACCESS_KEY=oldhash\nTAILSCALE_OAUTH_CLIENT_ID=keep\n")
+        b2 = os.path.join(self.secrets, "plan", "xforge-b2.env")
+        with open(os.open(b2, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
+            f.write("AWS_ACCESS_KEY_ID=tok-fresh\nAWS_SECRET_ACCESS_KEY=h\n")
+        self.plan = os.path.join(self.tmp, "plan.toml")
+        with open(self.plan, "w") as f:
+            f.write(f'env_dir = "{self.secrets}"\n'
+                    '[[token]]\nname = "platform-tailscale-plan"\nenv_file = "plan/tailscale.env"\nfields = "s3"\n'
+                    '[[token]]\nname = "platform-xforge-b2-plan"\nenv_file = "plan/xforge-b2.env"\nfields = "s3"\n')
+
+    def deleted(self):
+        path = os.path.join(self.state, "deleted.log")
+        return read(path).split() if os.path.exists(path) else []
+
+    def test_rotate_copies_the_live_token_swaps_lines_then_deletes_the_old(self):
+        self.rotation_setup()
+        out = self.run_cli(["rotate", "--plan", self.plan])
+        self.assert_no_secret_leak(out)
+        report = json.loads(out)
+        self.assertEqual([r["new"] for r in report["rotated"]], ["platform-tailscale-plan-20261015"])
+        self.assertEqual([r["name"] for r in report["not_due"]], ["platform-xforge-b2-plan-20261001"])
+        self.assertEqual(report["unmapped"], ["platform-stray-plan"])
+        body = json.loads(read(os.path.join(self.state, "post.json")))
+        self.assertEqual(body["condition"], {"request_ip": {"in": ["194.195.127.214/32"]}})
+        self.assertEqual(body["policies"][0]["permission_groups"], [{"id": "g-item-read"}])
+        self.assertEqual(body["expires_on"], "2027-01-13T03:00:00Z")
+        self.assertEqual(read(self.env).splitlines(), [
+            "AWS_ACCESS_KEY_ID=tok-new", f"AWS_SECRET_ACCESS_KEY={hashlib.sha256(MINTED.encode()).hexdigest()}",
+            "TAILSCALE_OAUTH_CLIENT_ID=keep"])
+        self.assertEqual(stat.S_IMODE(os.stat(self.env).st_mode), 0o600)
+        self.assertEqual(self.deleted(), ["tok-old"])
+
+    def test_rotate_keeps_the_old_token_when_the_new_one_fails_verify(self):
+        self.rotation_setup(verify="disabled")
+        before = read(self.env)
+        with self.assertRaises(SystemExit):
+            self.run_cli(["rotate", "--plan", self.plan])
+        self.assertEqual(read(self.env), before)
+        self.assertEqual(self.deleted(), ["tok-new"])
+
+    def test_rotate_checks_every_row_before_any_change(self):
+        self.rotation_setup()
+        with open(self.plan, "a") as f:
+            f.write('[[token]]\nname = "platform-missing-plan"\nenv_file = "plan/missing.env"\nfields = "s3"\n')
+        with self.assertRaises(SystemExit):
+            self.run_cli(["rotate", "--plan", self.plan])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
+        self.assertEqual(self.deleted(), [])
+
+    def test_revoke_many_names_only_from_a_dead_host(self):
+        # 3 Nov 2026: tokens still locked to the deleted old gateway (Deploy #621).
+        self.existing([
+            {"id": "t1", "name": "old-a", "condition": {"request_ip": {"in": ["198.51.100.7/32", "2001:db8::7/128"]}}},
+            {"id": "t2", "name": "old-b", "condition": {"request_ip": {"in": ["198.51.100.7/32"]}}},
+            {"id": "t3", "name": "live", "condition": {"request_ip": {"in": ["203.0.113.9/32"]}}},
+        ])
+        dead = ["--only-ip", "198.51.100.7/32", "--only-ip", "2001:db8::7/128"]
+        with self.assertRaises(SystemExit):
+            self.run_cli(["revoke", "old-a", "live", *dead])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "deleted.log")))
+        out = json.loads(self.run_cli(["revoke", "old-a", "old-b", *dead]))
+        self.assertEqual(out["deleted"], {"old-a": ["t1"], "old-b": ["t2"]})
 
     def test_revoke_deletes_token_and_env_file(self):
         env = os.path.join(self.secrets, "apply.env")
         open(env, "w").close()
         self.existing([{"id": "t1", "name": "platform-bootstrap-apply"}, {"id": "t2", "name": "other"}])
         dry = self.run_cli(["revoke", "platform-bootstrap-apply", "--env-file", env, "--dry-run"])
-        self.assertEqual(json.loads(dry)["would_delete"], ["t1"])
+        self.assertEqual(json.loads(dry)["would_delete"], {"platform-bootstrap-apply": ["t1"]})
         self.assertTrue(os.path.exists(env))
         out = json.loads(self.run_cli(["revoke", "platform-bootstrap-apply", "--env-file", env]))
-        self.assertEqual(out["deleted"], ["t1"])
+        self.assertEqual(out["deleted"], {"platform-bootstrap-apply": ["t1"]})
         self.assertFalse(os.path.exists(env))
         self.assertEqual(read(os.path.join(self.state, "deleted.log")), "t1\n")
         self.assert_no_secret_leak(json.dumps(out))
 
 
 class OpenBaoClientTest(unittest.TestCase):
+    def test_master_comes_from_openbao_by_default(self):
+        # Since 3 Nov 2026 the master lives only in OpenBao (Deploy #621).
+        self.assertEqual(mt.parser().parse_args(["list"]).master, "openbao")
+
     def test_bao_from_the_role_tools_dir_under_sudo_path(self):
         # On prod-forge-gateway bao is only in /opt/platform-tools/bin, which
         # sudo's secure_path leaves out (Deploy #621).
