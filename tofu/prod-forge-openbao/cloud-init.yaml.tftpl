@@ -1,6 +1,7 @@
 #cloud-config
 # First boot only: set the host name, let the gateway's deploy key in over
-# the tailnet, install Tailscale and join the tailnet as tag:openbao. No
+# the tailnet, install Tailscale and join the tailnet with its one tag
+# (tag:openbao, or tag:openbao-unseal for the transit unseal box). No
 # Tailscale SSH (security#11). Everything else is Ansible.
 hostname: ${hostname}
 preserve_hostname: false
@@ -54,7 +55,7 @@ write_files:
       apt-mark hold tailscale
       # No --ssh: Tailscale SSH stays off (security#11).
       tailscale up --auth-key=file:/run/tailscale-join.key --hostname=${hostname} \
-        --advertise-tags=tag:openbao
+        --advertise-tags=${tag}
       rm -f /run/tailscale-join.key
 runcmd:
   - [bash, /run/tailscale-firstboot.sh]

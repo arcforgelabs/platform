@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# Local test of the transit unseal box (platform#675). Runs on any machine
+# with bao, openssl, jq and curl; loopback only, nothing is kept.
+#
+#   scripts/openbao/test-unseal-local.sh
+#
+# It starts two throwaway OpenBao servers:
+#   unseal  Shamir seal, as prod-forge-openbao-unseal. Initialised with one
+#           share, unsealed through unseal_from_stdin, then set up by
+#           unseal_configure (lib.sh), the same code unseal-init.sh runs.
+#   main    seal "transit" with the token unseal_configure printed, as the
+#           main OpenBao after the seal migration.
+# Then it checks that the token can only encrypt and decrypt with the one
+# key, that main unseals by itself after a restart, that main does not start
+# while the unseal box is sealed, and that it starts and unseals again once
+# the unseal box is unsealed with its share. Every key, token and file is deleted on exit.
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+. "$(dirname "$0")/lib.sh"
+
+need_tools bao openssl jq curl
+
+work="$(mktemp -d)"
+upid="" mpid=""
+stop() { [ -n "$1" ] && kill -INT "$1" 2>/dev/null && wait "$1" 2>/dev/null; return 0; }
+cleanup() { stop "$mpid"; stop "$upid"; [ -n "${KEEP_LOG:-}" ] && cp "$work"/*.log "$KEEP_LOG"/; rm -rf "$work"; }
+trap cleanup EXIT
+pass=0
+ok() { pass=$((pass + 1)); say "ok: $*"; }
+
+uport=$((20000 + RANDOM % 10000)) mport=$((30000 + RANDOM % 10000))
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+  -subj /CN=localhost -addext "subjectAltName=IP:127.0.0.1" \
+  -keyout "$work/tls.key" -out "$work/tls.crt" 2>/dev/null
+export BAO_CACERT="$work/tls.crt"
+
+conf() { # name port [seal stanza]
+  mkdir -p "$work/$1"
+  cat >"$work/$1.hcl" <<HCL
+api_addr     = "https://127.0.0.1:$2"
+cluster_addr = "https://127.0.0.1:$(($2 + 1))"
+storage "raft" {
+  path    = "$work/$1"
+  node_id = "$1"
+}
+listener "tcp" {
+  address         = "127.0.0.1:$2"
+  cluster_address = "127.0.0.1:$(($2 + 1))"
+  tls_cert_file   = "$work/tls.crt"
+  tls_key_file    = "$work/tls.key"
+}
+${3:-}
+HCL
+}
+wait_up() {
+  local _
+  for _ in $(seq 40); do
+    curl -s --cacert "$BAO_CACERT" "$BAO_ADDR/v1/sys/seal-status" >/dev/null && return 0
+    sleep 0.25
+  done
+  die "server at $BAO_ADDR did not start"
+}
+sealed() { [ "$(bao_state)" = sealed ]; }
+
+# The unseal box.
+conf unseal "$uport"
+start_unseal() { bao server -config="$work/unseal.hcl" >>"$work/unseal.log" 2>&1 & upid=$!; }
+start_unseal
+UADDR="https://127.0.0.1:$uport"
+export BAO_ADDR="$UADDR"
+wait_up
+[ "$(bao_state)" = uninitialised ] || die "unseal box did not start uninitialised"
+init="$(bao operator init -key-shares=1 -key-threshold=1 -format=json)"
+share() { jq -r '.unseal_keys_b64[0]' <<<"$init"; }
+root="$(jq -r .root_token <<<"$init")"
+[ "$(share | unseal_from_stdin)" = false ] || die "the share did not unseal the unseal box"
+ok "one Shamir share, from stdin, unseals the unseal box"
+token="$(BAO_TOKEN="$root" unseal_configure)"
+[ -n "$token" ] || die "unseal_configure printed no token"
+ok "transit key $UNSEAL_KEY_NAME made, not exportable, not deletable"
+
+# What the token may do.
+t() { BAO_TOKEN="$token" bao "$@" >/dev/null 2>&1; }
+ct="$(BAO_TOKEN="$token" bao write -field=ciphertext "transit/encrypt/$UNSEAL_KEY_NAME" plaintext=dGVzdA==)"
+[ "$(BAO_TOKEN="$token" bao write -field=plaintext "transit/decrypt/$UNSEAL_KEY_NAME" ciphertext="$ct")" = dGVzdA== ] ||
+  die "token cannot decrypt"
+ok "token encrypts and decrypts with $UNSEAL_KEY_NAME"
+for denied in "read transit/keys/$UNSEAL_KEY_NAME" "write -f transit/keys/other" \
+  "write -f transit/keys/$UNSEAL_KEY_NAME/rotate" "read transit/export/encryption-key/$UNSEAL_KEY_NAME" \
+  "read sys/mounts" "write -f auth/token/create" "read sys/storage/raft/snapshot"; do
+  # shellcheck disable=SC2086
+  if t $denied; then die "token may: $denied"; fi
+done
+ok "token may not read, rotate, export or add keys, list mounts, make tokens or snapshot"
+BAO_TOKEN="$token" bao token lookup -format=json |
+  jq -e '.data.orphan == true and .data.period == 86400 and .data.policies == ["openbao-autounseal"]' >/dev/null ||
+  die "token is not an orphan 24-hour periodic token with one policy"
+t token renew || die "token cannot renew itself"
+ok "token is orphan, periodic (24h), one policy, renews itself"
+
+# The main OpenBao, sealed by the unseal box.
+conf main "$mport" "seal \"transit\" {
+  address     = \"$UADDR\"
+  key_name    = \"$UNSEAL_KEY_NAME\"
+  mount_path  = \"transit/\"
+  tls_ca_cert = \"$BAO_CACERT\"
+}"
+start_main() { BAO_TOKEN="$token" bao server -config="$work/main.hcl" >>"$work/main.log" 2>&1 & mpid=$!; }
+start_main
+export BAO_ADDR="https://127.0.0.1:$mport"
+wait_up
+mroot="$(bao operator init -recovery-shares=1 -recovery-threshold=1 -format=json | jq -r .root_token)"
+wait_unsealed || die "main did not unseal through transit"
+BAO_TOKEN="$mroot" bao status -format=json | jq -e '.type == "transit"' >/dev/null || die "main seal type is not transit"
+ok "main initialises and unseals through the unseal box"
+stop "$mpid"; start_main; wait_up
+wait_unsealed || die "main did not unseal by itself after a restart"
+ok "main unseals by itself after a restart"
+
+# The unseal box restarts: it is sealed until a person gives the share.
+stop "$upid"; start_unseal
+BAO_ADDR="$UADDR" wait_up
+BAO_ADDR="$UADDR" sealed || die "unseal box came back unsealed without its share"
+# OpenBao 2.7.1 will not start at all while its transit seal cannot
+# encrypt: it exits with 'Error configuring seal "transit"'. systemd's
+# Restart= brings it back once the unseal box is open.
+stop "$mpid"; start_main
+for _ in $(seq 40); do kill -0 "$mpid" 2>/dev/null || break; sleep 0.25; done
+if kill -0 "$mpid" 2>/dev/null; then die "main is still running while the unseal box is sealed"; fi
+wait "$mpid" 2>/dev/null || true
+mpid=""
+grep -q 'Error configuring seal "transit"' "$work/main.log" || die "main stopped for another reason; see main.log"
+ok "main does not start while the unseal box is sealed"
+[ "$(share | BAO_ADDR="$UADDR" unseal_from_stdin)" = false ] || die "the share did not unseal the unseal box again"
+start_main; wait_up
+wait_unsealed || die "main did not unseal after the unseal box was unsealed"
+ok "after the share unseals the unseal box, main unseals again"
+unset init root token mroot
+say "passed: $pass"

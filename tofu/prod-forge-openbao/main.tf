@@ -4,6 +4,16 @@
 # (ansible/playbooks/openbao.yml) configures it over the tailnet afterwards;
 # OpenTofu does not configure the inside of the host.
 
+locals {
+  # Tailscale's package signing key, checked with gpg --show-keys before the
+  # repo is trusted. Read from pkgs.tailscale.com on 2026-10-14.
+  tailscale_apt_key_fpr = "2596A99EAAB33821893C0A79458CA832957F5868" # gitleaks:allow (public key fingerprint)
+
+  # The transit unseal box exists once, for the live cluster only. The
+  # restore-drill workspace (label prod-forge-openbao-drill) never makes one.
+  unseal = var.label == "prod-forge-openbao" && var.unseal_box ? toset(["prod-forge-openbao-unseal"]) : toset([])
+}
+
 # A one-off key to join the tailnet, tagged tag:openbao. It is single use,
 # pre-approved and expires after an hour. It is in the encrypted state and in
 # the instance's Metadata user data; after first boot it is spent.
@@ -47,13 +57,12 @@ resource "linode_instance" "openbao" {
 
   metadata {
     user_data = base64encode(templatefile("${path.module}/cloud-init.yaml.tftpl", {
-      hostname          = var.label
-      tailscale_version = var.tailscale_version
-      # Tailscale's package signing key, checked with gpg --show-keys before
-      # the repo is trusted. Read from pkgs.tailscale.com on 2026-10-14.
-      tailscale_apt_key_fpr  = "2596A99EAAB33821893C0A79458CA832957F5868" # gitleaks:allow (public key fingerprint)
+      hostname               = var.label
+      tailscale_version      = var.tailscale_version
+      tailscale_apt_key_fpr  = local.tailscale_apt_key_fpr
       authkey                = tailscale_tailnet_key.join.key
       gateway_ssh_public_key = var.gateway_ssh_public_key
+      tag                    = "tag:openbao"
     }))
   }
 
@@ -75,4 +84,63 @@ resource "linode_firewall" "openbao" {
   inbound_policy  = "DROP"
   outbound_policy = "ACCEPT"
   # Attached through linode_instance.openbao.firewall_id, at create time.
+}
+
+# The transit unseal box (platform#675, #193 point 3): its own OpenBao with a
+# Shamir seal whose one share is encrypted to the three YubiKeys. It holds one
+# transit key that seals the main OpenBao, and nothing else. Same shape as the
+# main host: its own firewall that drops all inbound, a single-use join key,
+# the gateway's deploy key, no swap, no Linode backups (its Raft snapshot goes
+# to R2 every hour, like the main host's).
+resource "tailscale_tailnet_key" "unseal" {
+  for_each = local.unseal
+
+  reusable            = false
+  ephemeral           = false
+  preauthorized       = true
+  expiry              = 3600
+  tags                = ["tag:openbao-unseal"]
+  description         = "${each.key} first boot"
+  recreate_if_invalid = "never"
+}
+
+resource "linode_instance" "unseal" {
+  for_each = local.unseal
+
+  label  = each.key
+  region = var.region
+  type   = var.unseal_instance_type
+  image  = var.image
+  tags   = ["prod", "openbao", "platform"]
+
+  swap_size       = 0
+  authorized_keys = [trimspace(var.gateway_ssh_public_key)]
+  backups_enabled = false
+  firewall_id     = linode_firewall.unseal[each.key].id
+
+  metadata {
+    user_data = base64encode(templatefile("${path.module}/cloud-init.yaml.tftpl", {
+      hostname               = each.key
+      tailscale_version      = var.tailscale_version
+      tailscale_apt_key_fpr  = local.tailscale_apt_key_fpr
+      authkey                = tailscale_tailnet_key.unseal[each.key].key
+      gateway_ssh_public_key = var.gateway_ssh_public_key
+      tag                    = "tag:openbao-unseal"
+    }))
+  }
+
+  lifecycle {
+    # Same reasons as the main host: a spent join key or a new deploy key
+    # must never replace the box and its transit key.
+    ignore_changes = [metadata, authorized_keys, swap_size]
+  }
+}
+
+resource "linode_firewall" "unseal" {
+  for_each = local.unseal
+
+  label           = "${each.key}-fw"
+  tags            = ["prod", "openbao", "platform"]
+  inbound_policy  = "DROP"
+  outbound_policy = "ACCEPT"
 }

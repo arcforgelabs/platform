@@ -59,3 +59,15 @@ variable "tailscale_version" {
   description = "Tailscale package installed at first boot. Ansible holds it after that."
   default     = "1.104.4"
 }
+
+variable "unseal_box" {
+  type        = bool
+  description = "Make the transit unseal box prod-forge-openbao-unseal (platform#675). Live cluster only; the drill workspace never makes one."
+  default     = true
+}
+
+variable "unseal_instance_type" {
+  type        = string
+  description = "Nanode 1GB, US$5 a month: the unseal box holds one transit key."
+  default     = "g6-nanode-1"
+}
