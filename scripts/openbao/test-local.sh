@@ -161,7 +161,8 @@ result "staff setup with the recovery key" right_key
 result "staff setup a second time (key rotation run)" right_key
 grep -qx 'root token revoked; staff and machine sign-in set up' "$work/setup.log" || { fail=$((fail + 1)); say "FAIL  setup log"; }
 unset recovery
-if GATEWAY_TOKEN="$gateway_token" python3 "$REPO/scripts/openbao/test-staff.py" "$work"; then
+if GATEWAY_TOKEN="$gateway_token" GATEWAY_CERT="$GATEWAY_CERT" GATEWAY_KEY="$GATEWAY_KEY" \
+  python3 "$REPO/scripts/openbao/test-staff.py" "$work"; then
   pass=$((pass + 1))
 else
   fail=$((fail + 1))

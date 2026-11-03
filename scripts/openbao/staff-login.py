@@ -2,9 +2,10 @@
 """Sign in to OpenBao with a staff YubiKey (platform#220). Standard library only.
 
 Set BAO_ADDR, then run scripts/openbao/staff-login.py on your workstation.
-Open the link, check the code, and use your YubiKey. Never approve another
-person's code. The OpenBao token goes to the configured bao token helper.
-No access token goes to the terminal or a command argument.
+Open the link and use your YubiKey. The link carries the code, so you do not
+type it. Use only a link that this script printed for you. The OpenBao token
+goes to the configured bao token helper. No access token goes to the
+terminal or a command argument.
 """
 import json
 import os
@@ -63,7 +64,7 @@ def main():
         sys.exit(f"Device sign-in refused (HTTP {code}). Check the staff client; then try again.")
     print("Open this link on the tailnet and sign in with your YubiKey:")
     print(dev["verification_uri_complete"])
-    print("Check this code: " + dev["user_code"])
+    print("The link carries the code (" + dev["user_code"] + "). You do not type it.")
     deadline = time.monotonic() + int(dev["expires_in"])
     interval = int(dev.get("interval", 5))
     while time.monotonic() < deadline:

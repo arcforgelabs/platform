@@ -6,11 +6,14 @@ OpenBao: python3 test-staff.py <work dir with staff.key>. BAO_ADDR,
 BAO_CACERT and GATEWAY_TOKEN come from the environment. Loopback only.
 """
 import base64
+import importlib.machinery
+import importlib.util
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
 import time
 
 WORK = Path(sys.argv[1])
@@ -85,7 +88,7 @@ for what, token_jwt in [
     check(login("staff", token_jwt) is None, f"staff sign-in refused: {what}")
 
 # A vendor parent key: staff put it, the gateway reads it only after approval.
-check(bao(["kv", "put", "-mount=kv-admin", "cloudflare/master", "value=synthetic"], staff).returncode == 0,
+check(bao(["kv", "put", "-mount=kv-admin", "cloudflare/master", "token=synthetic"], staff).returncode == 0,
       "staff: put a vendor parent key")
 check(denied(bao(["read", "kv-admin/data/cloudflare/master"], staff)), "staff: cannot read a parent key")
 held = bao(["read", "-format=json", "kv-admin/data/cloudflare/master"], GATEWAY)
@@ -101,9 +104,53 @@ check(approver is not None and bao(["write", "sys/control-group/authorize",
                                     f"accessor={wrap.get('accessor', 'x')}"], approver).returncode == 0,
       "a person in staff-approve approves the read")
 got = bao(unwrap, GATEWAY, {"token": wrap.get("token", "x")})
-check(got.returncode == 0 and json.loads(got.stdout)["data"]["data"]["value"] == "synthetic",
+check(got.returncode == 0 and json.loads(got.stdout)["data"]["data"]["token"] == "synthetic",
       "gateway: reads the parent key after approval")
 check(denied(bao(["read", "kv-admin/data/cloudflare/master"], approver)), "staff-approve: cannot read a parent key")
+
+# mint-token --master openbao (platform#221): the real gateway sign-in, one
+# approved read, then neither the wrapping token nor the job's token works.
+loader = importlib.machinery.SourceFileLoader("mint_token", str(Path(__file__).parents[1] / "cloudflare/mint-token"))
+mt = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+loader.exec_module(mt)
+used, real_bao = {}, mt.bao
+
+
+def spy(args, token):
+    run = real_bao(args, token)
+    if args[0] == "login":
+        used["gateway"] = run.stdout.decode().strip()
+    if args[0] == "read" and run.returncode == 0:
+        used["wrap"] = json.loads(run.stdout).get("wrap_info", {}).get("token")
+    return run
+
+
+def mint_read(approve_with, wait=30):
+    def show(accessor):
+        seen = bao(["write", "-format=json", "sys/control-group/request", f"accessor={accessor}"], approver)
+        used["path"] = json.loads(seen.stdout)["data"]["request_path"] if seen.returncode == 0 else None
+        if approve_with:
+            threading.Timer(1, bao, (["write", "sys/control-group/authorize", f"accessor={accessor}"],
+                                     approve_with)).start()
+    try:
+        return mt.master_from_openbao(show=show, wait=wait, poll=0.5)
+    except SystemExit:
+        return None
+
+
+mt.bao = spy
+put = subprocess.run(["bao", "kv", "put", "-mount=kv-admin", "cloudflare/master", "token=-"], input=b"synthetic-master",
+                     env={**os.environ, "BAO_TOKEN": staff}, capture_output=True)
+check(put.returncode == 0, "staff: put the Cloudflare master from stdin, as put-parent.sh does")
+check(mint_read(None, wait=2) is None, "mint-token: no approval, no value (stops at the time limit)")
+check(mint_read(staff) is None, "mint-token: an approval by staff-write alone does not count")
+check(mint_read(approver) == "synthetic-master", "mint-token: reads the master once after a staff-approve approval")
+check(used.get("path") == "kv-admin/data/cloudflare/master", "staff-approve: sees which path waits, as staff-approve.sh shows")
+check(used.get("wrap") and bao(["unwrap"], used["wrap"]).returncode != 0
+      and bao(unwrap, GATEWAY, {"token": used.get("wrap", "x")}).returncode != 0,
+      "mint-token: its wrapping token is dead after the read (no second unwrap by any token)")
+check(bao(["token", "lookup"], used.get("gateway", "x")).returncode != 0, "mint-token: its gateway token is revoked")
+mt.bao = real_bao
 
 # The Claude link hand-off (platform#221): the gateway writes it, staff-approve
 # reads it once, nobody else reads it, and staff-approve reads no other key.

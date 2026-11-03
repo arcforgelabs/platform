@@ -139,9 +139,17 @@ each value on the clipboard for one paste, nothing printed). Then
 
 Vendor parent keys (#244) go in `kv-admin/`. The gateway reads one only after
 a person in `staff-approve` approves (`bao write sys/control-group/authorize
-accessor=…`), and the approval lasts 5 minutes. Accepted risk (Samuel, 2 Nov
-2026): OpenBao 2.7.1 does not spend the wrapping token of an approved request,
-so the job that holds it can read again within those 5 minutes.
+accessor=…`), and the approval lasts 5 minutes. OpenBao 2.7.1 does not spend
+the wrapping token of an approved request, so the mint job revokes it right
+after its one read.
+
+The Cloudflare master (#221) lives at `kv-admin/cloudflare/master`, field
+`token`. Samuel makes a new one in the dashboard, copies it and runs
+`scripts/openbao/put-parent.sh cloudflare/master` on workstation-01 (YubiKey,
+staff-write, from the clipboard, nothing shown). A mint run on the gateway is
+`sudo mint-token --master openbao mint …`: it prints an accessor and waits;
+`scripts/openbao/staff-approve.sh <accessor>` shows the path and approves after
+a typed yes.
 
 Only a root token can change sign-in, and none is kept. To set up, after a
 key rotation, or for a new machine, run on a workstation with a YubiKey:
