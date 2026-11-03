@@ -32,3 +32,4 @@ problem needs any more. Remove the row in the pull request that ends it.
 | `BOX-FW-4` | `tofu/retire` | prod-forge-work is a Vultr hand build imported only to be destroyed (#511). `ignore_changes = all`; a firewall group would be a new live object for a box that is about to go. | Destroy it; the row goes when tofu/retire holds no Vultr server. | 2026-11-30 | #511 |
 | `BOX-OS-1` | `tofu/retire` | The same: import-only servers, never built from this code. | The same. | 2026-11-30 | #199 |
 | `BOX-SSH-1` | `tofu/retire` | The same: no first boot runs from this code. | The same. | 2026-11-30 | #199 |
+| `BOX-OS-1` | `tofu/staff-keycloak-host` | The restore drill machine boots a disk made from a snapshot of the live 26.04 host, so its image is not in code. | Teach `box-policy.py` to follow a disk made from this stack's own instance snapshot. | 2027-05-01 | #599 |
