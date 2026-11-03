@@ -52,7 +52,7 @@ run "two_customers" {
     error_message = "Host names."
   }
   assert {
-    condition     = cloudflare_zero_trust_access_group.support.name == "Arc Forge support" && length(cloudflare_zero_trust_access_group.support.include) == 1
+    condition     = cloudflare_zero_trust_access_group.support.name == "Arc Forge support (customers)" && length(cloudflare_zero_trust_access_group.support.include) == 1
     error_message = "One shared support group, with the support address once."
   }
 
