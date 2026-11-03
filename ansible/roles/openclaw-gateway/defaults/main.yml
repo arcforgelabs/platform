@@ -45,3 +45,7 @@ openclaw_gateway_backup_args: [--to, offsite, --every, 6h, --keep-daily, "7", --
 # The audit warnings upstream expects behind Cloudflare Access. Any more,
 # or any critical finding, fails the role.
 openclaw_gateway_audit_max_warnings: 3
+
+# true runs the real chat turns in checks.yml (platform-customer-gateway
+# sandbox-test). They need the model sign-in and spend model tokens.
+openclaw_gateway_sandbox_test: false

@@ -60,6 +60,7 @@ agent_name: Acme
 No secret goes in this folder. Staff addresses are personal information:
 list only the people the customer named.
 
-What stays manual after merge: the model OAuth sign-in, the customer's
+What stays manual after merge: approving the model OAuth sign-in
+(`platform-customer-gateway model-login`), the customer's
 OpenAI embeddings key, copying the backup passphrase to Bitwarden, and each
 person's first sign-in and role (`users.setRole`).
