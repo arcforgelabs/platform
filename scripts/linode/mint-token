@@ -15,7 +15,10 @@ console visit.
     <parent token on stdin> | linode-mint-token list [--prefix <label prefix>]
     linode-mint-token check --env-file <path> [--name TF_VAR_linode_token]
 
-The parent token comes on stdin, one line. It is never in argv, never in a
+The parent token comes on stdin, one line. With --parent openbao it comes
+from OpenBao kv-admin/linode/parent (field token) instead, after one
+staff-approve approval, read once the same way as the Cloudflare master
+(scripts/cloudflare/mint-token, platform#221, #244). It is never in argv, never in a
 file on disk and never printed: curl reads it from a config on a pipe
 (`-K /dev/fd/N`), so even a killed run leaves no copy behind (#375). Linode
 lets a token mint only when it holds account:read_write, and a child never
@@ -58,6 +61,8 @@ import argparse
 import calendar
 import fcntl
 import hashlib
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
@@ -72,6 +77,10 @@ SECRETS = "/etc/arcforge/secrets/platform"
 ENV_FILE_RE = re.compile(r"^(plan|apply)/[a-z0-9][a-z0-9-]*\.env$")
 TOKEN_FILE_RE = re.compile(r"^linode-sso[a-z0-9-]*\.token$")
 CURL = "/usr/bin/curl"
+PARENT_PATH = "kv-admin/data/linode/parent"
+# The installed Cloudflare mint (gateway-runner role), then this repo's copy (tests).
+CLOUDFLARE_MINT = ("/usr/local/sbin/mint-token",
+                   os.path.join(os.path.dirname(os.path.abspath(__file__)), "../cloudflare/mint-token"))
 TOKEN_RE = re.compile(r"^[A-Za-z0-9]{32,128}$")
 LABEL_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,99}$")
 ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -457,6 +466,9 @@ def cmd_list(api: Api, a: argparse.Namespace) -> None:
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="linode-mint-token", description=__doc__.split("\n\n")[0])
+    p.add_argument("--parent", choices=["stdin", "openbao"], default="stdin",
+                   help="where the parent comes from: stdin (SOPS, scripts/linode/with-parent run) "
+                        "or openbao (kv-admin/linode/parent, after a staff-approve approval)")
     sub = p.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("mint")
     m.add_argument("label")
@@ -481,12 +493,26 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
+def parent_from_openbao(**wait) -> str:
+    """The parent from OpenBao kv-admin/linode/parent, after one staff-approve approval.
+
+    The read, the approval wait and the revokes are the Cloudflare mint's
+    (one owner: scripts/cloudflare/mint-token, installed as mint-token)."""
+    path = next((p for p in CLOUDFLARE_MINT if os.path.isfile(p)), None)
+    if path is None:
+        die("mint-token is not installed; run the gateway-runner role")
+    loader = importlib.machinery.SourceFileLoader("cloudflare_mint", path)
+    lib = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(lib)
+    return lib.master_from_openbao(path=PARENT_PATH, **wait)
+
+
 def main(argv: list[str], stdin=sys.stdin, curl: str = CURL, now: datetime | None = None) -> None:
     a = parser().parse_args(argv)
     if a.cmd == "check":  # uses the stored token, so no parent on stdin
         cmd_check(a, curl)
         return
-    api = Api(stdin.readline().strip(), curl=curl)
+    api = Api(parent_from_openbao() if a.parent == "openbao" else stdin.readline().strip(), curl=curl)
     try:
         if a.cmd == "mint":
             cmd_mint(api, a, now or datetime.now(timezone.utc))
