@@ -21,6 +21,9 @@
 #   5. secrets/openbao/audit-writer.sops.yaml        from the audit key
 #      at /etc/arcforge/secrets/openbao/audit-writer.env (platform#219).
 #      Mint this separate key on the gateway after Samuel types go.
+#   6. secrets/openbao/unseal-r2-writer.sops.yaml    from the unseal box's own
+#      key at /etc/arcforge/secrets/openbao/unseal-r2-writer.env (platform#675):
+#      one key for its snapshots and its audit logs, from its addresses only.
 # Both R2 env files hold R2_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.
 # See ansible/roles/openbao/README.md and docs/secrets/register.toml for scope.
 # Then it opens one pull request with the SOPS files. Merge it before the
@@ -117,6 +120,21 @@ if [ ! -f "$REPO/secrets/openbao/audit-writer.sops.yaml" ]; then
     changed+=(secrets/openbao/audit-writer.sops.yaml)
   else
     say "waiting: $audit_r2 is missing; mint openbao-audit-writer on the gateway after Samuel types go (#219)"
+  fi
+fi
+
+# 6. The transit unseal box's own R2 writer key (platform#675).
+unseal_r2=/etc/arcforge/secrets/openbao/unseal-r2-writer.env
+if [ ! -f "$REPO/secrets/openbao/unseal-r2-writer.sops.yaml" ]; then
+  if [ -f "$unseal_r2" ]; then
+    # shellcheck source=/dev/null
+    (. "$unseal_r2"
+      printf 'r2_account_id: %s\nr2_access_key_id: %s\nr2_secret_access_key: %s\n' \
+        "$R2_ACCOUNT_ID" "$R2_ACCESS_KEY_ID" "$R2_SECRET_ACCESS_KEY") |
+      sops_encrypt_to secrets/openbao/unseal-r2-writer.sops.yaml yaml
+    changed+=(secrets/openbao/unseal-r2-writer.sops.yaml)
+  else
+    say "waiting: $unseal_r2 is missing; mint openbao-unseal-r2-writer on the gateway after Samuel types go (#675)"
   fi
 fi
 

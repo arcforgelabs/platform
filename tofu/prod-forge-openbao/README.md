@@ -197,7 +197,7 @@ The unseal box itself has a Shamir seal whose one share only a YubiKey opens.
 |---|---|---|
 | 1 | Agent | The tailnet grants: gateway to `tag:openbao-unseal` on 22 and 8200, `tag:openbao` to it on 8200 (`tofu/tailscale`, live on merge, Samuel's go) |
 | 2 | Agent | `sudo platform-tofu apply tofu/prod-forge-openbao` makes the box (Deploy record, Samuel's typed go) |
-| 3 | Agent | Mint `openbao-r2-writer` and `openbao-audit-writer` again with the box's public addresses added (`mint-token`, a staff-approve YubiKey approval), then the SOPS pull request and `sudo platform-openbao playbook <commit>` for the main host |
+| 3 | Agent | Mint the box's own R2 key `openbao-unseal-r2-writer` into `/etc/arcforge/secrets/openbao/unseal-r2-writer.env` (`mint-token`, Item Write on `arcforge-openbao-snapshots` and `arcforge-platform-deploy-log`, the box's public addresses only, 90 days, one staff-approve YubiKey approval). Then `sudo platform-openbao bootstrap <commit>` makes `secrets/openbao/unseal-r2-writer.sops.yaml`, and the agent opens and merges its pull request. The main host's keys stay as they are |
 | 4 | Agent | `sudo platform-openbao unseal-playbook <commit>` |
 | 5 | Agent | `sudo platform-openbao unseal-init <commit>`: init with one share, the kit file (YubiKeys only), unseal, snapshot role, the transit key, its policy, one orphan periodic token in `secrets/openbao/transit-token.sops.yaml`, checks, root token revoked. The agent opens a pull request with both files |
 | 6 | **Samuel** | One PIN and touch for `sops --decrypt secrets/recovery/openbao-unseal-init-<UTC>.sops.json >/dev/null` (proves the kit opens; prints nothing) |

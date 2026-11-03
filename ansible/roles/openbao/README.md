@@ -31,6 +31,7 @@ writes them on the gateway; no person handles a value.
 | `secrets/openbao/audit-writer.sops.yaml` | `r2_account_id`, `r2_access_key_id`, `r2_secret_access_key` |
 | `secrets/recovery/openbao-init-<UTC>.sops.json` | the init output; the YubiKeys, plus the paper key once made |
 | `secrets/recovery/openbao-unseal-init-<UTC>.sops.json` | the unseal box's init output (one Shamir share, the revoked root token); the YubiKeys only |
+| `secrets/openbao/unseal-r2-writer.sops.yaml` | the unseal box's own R2 key (`r2_account_id`, `r2_access_key_id`, `r2_secret_access_key`): its snapshots and its audit logs |
 | `secrets/openbao/transit-token.sops.yaml` | `token`: the main OpenBao's transit seal token on the unseal box; the gateway and the YubiKeys |
 
 The recipients are in [`.sops.yaml`](../../../.sops.yaml).
@@ -38,8 +39,8 @@ The recipients are in [`.sops.yaml`](../../../.sops.yaml).
 The snapshot key writes to `arcforge-openbao-snapshots` only.
 The role writes its endpoint to `/etc/openbao/backup/r2.env` and its credentials to `/etc/openbao/backup/r2.curlrc`.
 The audit job uses a separate key, `openbao-audit-writer` ([platform#219](https://github.com/arcforgelabs/platform/issues/219)).
-It writes only under `arcforge-platform-deploy-log/openbao-audit/`, from the public addresses of the OpenBao hosts only.
-Both writer keys serve every OpenBao host, each under its own `<host>/` prefix, so a key is minted with every host's public addresses (`--allow-ip`). A new host (the unseal box, #675) needs both keys minted again with its addresses added.
+It writes only under `arcforge-platform-deploy-log/openbao-audit/`, from the public addresses of `prod-forge-openbao` only.
+The unseal box has its own key, `openbao-unseal-r2-writer` (#675): object write on both buckets, from the unseal box's addresses only. The inventory points both of its R2 files at `unseal-r2-writer.sops.yaml`. Each host's key works only from that host, so one stolen key cannot write from another place.
 The role writes its endpoint to `/etc/openbao/backup/r2-audit.env` and its credentials to `/etc/openbao/backup/r2-audit.curlrc`.
 Only root can read these files.
 
