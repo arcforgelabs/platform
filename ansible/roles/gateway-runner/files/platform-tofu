@@ -454,7 +454,8 @@ output() {
 # that holds a sensitive value without the sensitive mark. So this mode takes
 # no other argument: -json, -raw or an output name would print the value. It
 # reads with the plan keys, never the write keys, and takes no stack lock, so
-# it runs beside a plan or an apply. It runs only init and output.
+# it runs beside a plan or an apply. It runs only init and output, and
+# writes nothing in the checkout.
 list_outputs() {
   [ $# -eq 1 ] || usage
   local stack="$1" name
@@ -464,6 +465,9 @@ list_outputs() {
   role_shared
   load_env plan "$name"
   cd "$stack"
+  # Root must not leave a root-owned .terraform in the operator's checkout
+  # (Deploy #640): the data folder is in $tmp, which the EXIT trap removes.
+  export TF_DATA_DIR="$tmp/tf-data"
   tofu init -input=false -lockfile=readonly -no-color >&2
   tofu output -no-color
 }
