@@ -42,7 +42,7 @@ resource "linode_instance" "keycloak" {
   # The operator key only, for the arcforge user; root login is off. Linode
   # makes a random root password that is never stored. The break-glass path
   # is the Linode console (Lish) with a password reset.
-  authorized_keys = [trimspace(var.operator_ssh_public_key)]
+  authorized_keys = [trimspace(var.gateway_ssh_public_key)]
 
   # The nightly database dump to R2 is the backup (ansible/roles/keycloak), and it
   # counts only once a restore drill has proved it.
@@ -53,9 +53,9 @@ resource "linode_instance" "keycloak" {
 
   metadata {
     user_data = base64encode(templatefile("${path.module}/cloud-init.yaml.tftpl", {
-      hostname                = var.label
-      operator_ssh_public_key = trimspace(var.operator_ssh_public_key)
-      tailscale_version       = var.tailscale_version
+      hostname               = var.label
+      gateway_ssh_public_key = trimspace(var.gateway_ssh_public_key)
+      tailscale_version      = var.tailscale_version
       # The same package signing keys as tofu/modules/customer-gateway.
       # Ubuntu 26.04 (resolute): Tailscale has a resolute suite; Cloudflare
       # serves cloudflared from its release-independent "any" suite.

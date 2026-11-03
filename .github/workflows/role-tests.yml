@@ -59,6 +59,12 @@ jobs:
       - name: platform-staff-keycloak runs the staff Keycloak playbook from a commit on main
         run: python3 -I ansible/roles/gateway-runner/tests/test-platform-staff-keycloak.py
 
+      - name: platform-keycloak takes one known step and one commit on main
+        run: python3 -I ansible/roles/gateway-runner/tests/test-platform-keycloak.py
+
+      - name: The Keycloak deploy steps read keys from OpenBao and never print or pass them in argv
+        run: bash scripts/keycloak/test-gateway-deploy.sh
+
       - name: Deploy keys are made once, and only their public half reaches the stacks
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"

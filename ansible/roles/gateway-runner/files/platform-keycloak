@@ -1,0 +1,89 @@
+#!/usr/bin/python3 -I
+"""Run one customer Keycloak deploy step on this host, from a commit on main. Root only.
+
+    sudo platform-keycloak <step> <40-character commit on main>
+
+Steps (tofu/keycloak-host/README.md, "Apply", platform#170, #215 step 5.1):
+
+    keys        put the tunnel token and a new admin client secret in
+                OpenBao, each once; check that the R2 backup key is there
+    playbook    ansible-playbook playbooks/keycloak.yml, with the three keys
+                read from OpenBao into one root-only file for the run
+    realm       platform-tofu apply tofu/keycloak, with the admin client
+                secret from OpenBao in the environment
+
+Each step is scripts/keycloak/gateway-deploy.sh <step>. An operator on
+prod-forge-gateway has no root shell, and only root signs in to OpenBao
+with the gateway's certificate. This fetches the commit the way
+platform-openbao does (on main, the tarball's top directory names this repo
+and that commit) into a fresh root-owned directory, and runs one fixed
+command there. No other argument, option or path reaches the step, and no
+step prints a secret.
+"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+ROLE_SELF = "/usr/local/sbin/platform-role-self"
+WORK = "/var/lib/platform-keycloak"
+SHA = re.compile(r"[0-9a-f]{40}")
+STEPS = ("keys", "playbook", "realm")
+SCRIPT = "scripts/keycloak/gateway-deploy.sh"
+
+
+def load_role_self(path: str = ROLE_SELF):
+    loader = importlib.machinery.SourceFileLoader("platform_role_self", path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("platform_role_self", loader))
+    loader.exec_module(module)
+    return module
+
+
+def parse(argv: list[str]) -> tuple[str, str]:
+    if len(argv) != 2 or argv[0] not in STEPS or not SHA.fullmatch(argv[1]):
+        raise SystemExit(__doc__.split("\n\n")[1])
+    return argv[0], argv[1]
+
+
+def fetch(rs, sha: str) -> str:
+    """The commit's tree in a fresh root-only folder; returns its path."""
+    with open(rs.CONFIG) as f:
+        repo = json.load(f)["repo"]
+    token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
+    plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
+    token = token_tool.installation_token({"contents": "read"})
+    rs.on_main(token_tool.github, repo, token, sha)
+    os.makedirs(WORK, mode=0o700, exist_ok=True)
+    dest = os.path.join(WORK, sha)
+    shutil.rmtree(dest, ignore_errors=True)
+    os.makedirs(dest, 0o700)
+    with plan_source.tarball(repo, token, sha) as stream:
+        base = repo.replace("/", "-")
+        rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+    return dest
+
+
+def main(argv: list[str]) -> int:
+    step, sha = parse(argv)
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    rs = load_role_self()
+    try:
+        dest = fetch(rs, sha)
+    except rs.Refused as reason:
+        print(f"platform-keycloak: refused: {reason}", file=sys.stderr)
+        return 1
+    except (ValueError, KeyError, OSError) as error:
+        print(f"platform-keycloak: refused: {type(error).__name__}: {error}", file=sys.stderr)
+        return 1
+    print(f"platform-keycloak: {step} from main's code at {sha[:12]}", file=sys.stderr)
+    env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1"}
+    return subprocess.run([SCRIPT, step], cwd=dest, env=env).returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

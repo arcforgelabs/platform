@@ -24,10 +24,10 @@ mock_provider "linode" {
 mock_provider "tailscale" {}
 
 variables {
-  state_passphrase        = "test-passphrase-that-is-long-enough-000"
-  linode_token            = "test"
-  tailscale_oauth_client  = "tskey-client-kTEST-notreal"
-  operator_ssh_public_key = "ssh-ed25519 AAAATEST operator"
+  state_passphrase       = "test-passphrase-that-is-long-enough-000"
+  linode_token           = "test"
+  tailscale_oauth_client = "tskey-client-kTEST-notreal"
+  gateway_ssh_public_key = "ssh-ed25519 AAAATEST operator"
 }
 
 run "one_small_box_in_sydney_closed_to_the_internet" {

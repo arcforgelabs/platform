@@ -21,9 +21,9 @@ variable "tailscale_oauth_client" {
   description = "Tailscale OAuth client secret (tskey-client-...) with auth_keys for tag:keycloak. platform-tofu sets it from plan/ or apply/keycloak-host.env."
 }
 
-variable "operator_ssh_public_key" {
+variable "gateway_ssh_public_key" {
   type        = string
-  description = "The operator public key, the only SSH key on the host. Not secret; TF_VAR_operator_ssh_public_key in the stack's env files."
+  description = "The public half of the gateway's keycloak-deploy key, the only SSH key on the host. Not secret; the gateway-runner role writes TF_VAR_gateway_ssh_public_key into the stack's env files."
 }
 
 variable "account_id" {

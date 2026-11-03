@@ -1,11 +1,10 @@
 ---
 # The Arc Forge sign-in box (platform#170). Run on prod-forge-gateway from a
-# copy of a merged commit, after tofu/keycloak-host has built the host and
-# the runner has written /etc/arcforge/secrets/keycloak/host.json. It
-# reaches the host over the tailnet as arcforge on port 2222.
-#   cd ansible
-#   ansible-playbook playbooks/keycloak.yml --check --diff
-#   ansible-playbook playbooks/keycloak.yml --diff
+# commit on main, after tofu/keycloak-host has built the host:
+#   sudo platform-keycloak playbook <commit on main>
+# That reads the host's keys from OpenBao into a root-only file for the run
+# (scripts/keycloak/gateway-deploy.sh). It reaches the host over the tailnet
+# as arcforge on port 2222 with the keycloak-deploy key.
 - name: Arc Forge sign-in
   hosts: keycloak
   gather_facts: true
