@@ -112,6 +112,26 @@ hours). A job then runs at any main until the window ends, with no files
 check. Deletes are still named, and a plan may not destroy more than its job
 names. Samuel picks the mode; an agent never changes it after his go.
 
+### Locks and merges
+
+The lock is in code. `platform-role-self` holds
+`/run/platform-tofu/gateway-role.lock` alone, because a role run changes the
+tools every other job uses. Every other job (`platform-tofu`,
+`platform-openbao`, `platform-wazuh`, `platform-workstation`) holds it shared,
+plus a lock for its own stack or target (platform#527). A taken lock refuses
+the run at once; nothing waits.
+
+The process rule is wider. The coordinator gives the slot to one gateway job at
+a time. A short API-only read that takes no lock and installs nothing may run
+beside it.
+
+While a queue is open, merge to platform `main` only what the queue owner
+allows. A merge that changes a path in a job's `files` makes
+`queue-check job` stop that job (exit 3), and then Samuel must give a new go.
+A merge that touches a stack in `APPLY_STACKS` starts an apply on the gateway
+runner, which is a gateway job. Other merges are safe. Open pull requests at
+any time; ask the queue owner before a merge, and merge in queue order.
+
 ### One sign-in for a batch of mints
 
 Plan every mint of a step together, so that Samuel signs in once (platform#690):

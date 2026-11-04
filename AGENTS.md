@@ -88,6 +88,7 @@ The org default procedure is `.github/org-consistency/skill/SKILL.md`. A stricte
 
 ## Read when relevant
 
+- **New to platform work:** [agent handover](docs/handover/README.md) (draft) and its [dated state](docs/handover/state.md).
 - **Recording work and deploys:** [tracking](docs/tracking.md).
 - **Gateway steps and Samuel's hand steps:** [gateway access](docs/gateway-access.md).
 - **Tests and proof:** [proof standard](docs/proof-standard.md) (platform#262); the `arcforge-proof` skill in `.agents/skills/` says which skill proves each rule.
