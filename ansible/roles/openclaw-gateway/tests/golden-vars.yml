@@ -5,6 +5,7 @@ openclaw_gateway_customer:
   support_email: support@example.com
   staff:
     emails: [staff@example.com]
+openclaw_gateway_agent_id: test
 openclaw_gateway_hostname: c0test.arcforge.space
 openclaw_gateway_widget_hostname: c0test-widgets.arcforge.space
 openclaw_gateway_dreaming_timezone: Australia/Adelaide

@@ -14,6 +14,11 @@
     openclaw_gateway_hostname: "{{ openclaw_gateway_customer.id }}.{{ openclaw_gateway_zone }}"
     openclaw_gateway_widget_hostname: "{{ openclaw_gateway_customer.id }}-widgets.{{ openclaw_gateway_zone }}"
     openclaw_gateway_bucket: "{{ openclaw_gateway_customer.id }}-gw-backups"
+    # OpenClaw's agent id rule (normalizeAgentIdStrict): lower case, each run
+    # of other characters a dash, no dash at either end.
+    openclaw_gateway_agent_id: >-
+      {{ openclaw_gateway_customer.agent_id | default((openclaw_gateway_customer.agent_name | trim | lower
+         | regex_replace('[^a-z0-9_-]+', '-') | regex_replace('^-+|-+$', ''))[:64]) }}
     # Runs the stock CLI from the service user's login shell, wherever the
     # installer put it. Arguments go after the script, never into it.
     openclaw_gateway_cli: [bash, -lc, 'exec openclaw "$@"', openclaw]

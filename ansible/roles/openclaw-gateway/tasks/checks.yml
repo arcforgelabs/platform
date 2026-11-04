@@ -81,7 +81,9 @@
   become: true
   become_user: "{{ openclaw_gateway_user }}"
   environment: "{{ openclaw_gateway_env }}"
-  loop: [agent:main:dashboard:sandbox-check, agent:main:cron:sandbox-check:run:1]
+  loop:
+    - "agent:{{ openclaw_gateway_agent_id }}:dashboard:sandbox-check"
+    - "agent:{{ openclaw_gateway_agent_id }}:cron:sandbox-check:run:1"
   register: openclaw_gateway_sandbox_sessions
   changed_when: false
   check_mode: false
@@ -111,7 +113,7 @@
 - name: A new chat's shell cannot read the secrets file or reach the network
   ansible.builtin.command:
     argv: >-
-      {{ openclaw_gateway_cli + ['agent', '--agent', 'main', '--session-key', 'agent:main:sandbox-test:' ~ ansible_date_time.epoch,
+      {{ openclaw_gateway_cli + ['agent', '--agent', openclaw_gateway_agent_id, '--session-key', 'agent:' ~ openclaw_gateway_agent_id ~ ':sandbox-test:' ~ ansible_date_time.epoch,
          '--timeout', '300', '--message', openclaw_gateway_sandbox_probe] }}
   vars:
     openclaw_gateway_sandbox_probe: >-
@@ -138,7 +140,7 @@
 - name: A signed-in chat turn can use the Skill Workshop
   ansible.builtin.command:
     argv: >-
-      {{ openclaw_gateway_cli + ['agent', '--agent', 'main', '--session-key', 'agent:main:sandbox-test:ws-' ~ ansible_date_time.epoch,
+      {{ openclaw_gateway_cli + ['agent', '--agent', openclaw_gateway_agent_id, '--session-key', 'agent:' ~ openclaw_gateway_agent_id ~ ':sandbox-test:ws-' ~ ansible_date_time.epoch,
          '--timeout', '300', '--message', 'Call the skill_workshop tool once to list the skills. Then reply with only WS= followed by the number of skills it listed. If you have no skill_workshop tool, reply with only WS=none.'] }}
   become: true
   become_user: "{{ openclaw_gateway_user }}"
