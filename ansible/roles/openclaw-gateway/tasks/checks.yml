@@ -2,12 +2,18 @@
 # The acceptance checks that run on the host. Reading only. The others
 # (302 to Access, the tunnel health, a restore) run from the gateway in
 # playbooks/openclaw-gateway.yml.
+# Without --require-rpc, status exits 0 even when the Gateway is down. A
+# Gateway that golden.yml just started needs some seconds to answer.
 - name: Gateway status
   ansible.builtin.command:
-    argv: "{{ openclaw_gateway_cli + ['gateway', 'status', '--deep'] }}"
+    argv: "{{ openclaw_gateway_cli + ['gateway', 'status', '--deep', '--require-rpc'] }}"
   become: true
   become_user: "{{ openclaw_gateway_user }}"
   environment: "{{ openclaw_gateway_env }}"
+  register: openclaw_gateway_status
+  until: openclaw_gateway_status.rc == 0
+  retries: 12
+  delay: 5
   changed_when: false
   check_mode: false
   tags: [checks]
@@ -110,6 +116,36 @@
 # and spend model tokens, so they run only when asked:
 # platform-customer-gateway sandbox-test. Each reply holds a value the
 # question does not, so an echo of the question cannot pass.
+# Upstream (docs/cli/models.md): when model-login cannot confirm that the
+# running Gateway applied the saved sign-in, run `openclaw gateway restart`.
+# On c0test the login ended with EACCES before that step, and the next chat
+# turn failed with "Session reader validation is no longer current" (#615).
+- name: Restart the Gateway so it applies the saved model sign-in
+  ansible.builtin.command:
+    argv: "{{ openclaw_gateway_cli + ['gateway', 'restart'] }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  changed_when: true
+  check_mode: false
+  when: openclaw_gateway_sandbox_test | bool
+  tags: [checks]
+
+- name: Wait until the restarted Gateway is ready
+  ansible.builtin.command:
+    argv: "{{ openclaw_gateway_cli + ['gateway', 'status', '--deep', '--require-rpc'] }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  register: openclaw_gateway_ready
+  until: openclaw_gateway_ready.rc == 0
+  retries: 12
+  delay: 5
+  changed_when: false
+  check_mode: false
+  when: openclaw_gateway_sandbox_test | bool
+  tags: [checks]
+
 - name: A new chat's shell cannot read the secrets file or reach the network
   ansible.builtin.command:
     argv: >-
