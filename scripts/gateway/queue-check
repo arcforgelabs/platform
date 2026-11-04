@@ -4,6 +4,7 @@
     queue-check preflight <record>
     queue-check go <record> "<typed line>" --main <40-character main commit>
     queue-check job <record> <job id> --approval <go output> --head <newest main> [--plan ADD,CHANGE,DESTROY]
+    queue-check reads <record> <job id> [<job id> ...] --approval <go output>
 
 <record> is a TOML file, or the body of a "Deploy queue" issue with one ```toml block
 (.github/ISSUE_TEMPLATE/deploy_queue.yml). It runs on a workstation or in a session,
@@ -23,6 +24,9 @@ preflight lists each job's hand steps and the sign-ins, and refuses a job whose 
 scopes miss a scope that its resources need (SCOPE_NEEDS). Run it before the ask.
 go prints the approval as JSON: post it on the queue issue and keep it for `job`.
 job exits 0 to run, 3 to pause (ask a new go for this job), 4 to stop (nothing runs).
+reads prints the `key_reads` of the listed jobs (OpenBao paths, one per line) for
+scripts/openbao/staff-approve.sh --expect, so the queue go stands for the window's
+typed yes. It refuses a job that changed on the record after the go.
 """
 import datetime
 import hashlib
@@ -175,6 +179,20 @@ def job(rec: dict, jid: str, approval: dict, head: str, plan, now: datetime.date
     return RUN, f"job {jid} may run at {head if rec['mode'] == 'queue' else 'this main'}"
 
 
+def reads(rec: dict, ids: list, approval: dict) -> list:
+    if approval.get("queue") != rec["queue"]:
+        raise Refused("the approval is for another queue")
+    out = []
+    for jid in ids:
+        j = next((x for x in rec["job"] if x["id"] == jid), None)
+        if j is None or approval["jobs"].get(jid) != fingerprint(j):
+            raise Refused(f"job {jid} is not on the approved record as it was at the go")
+        out += j.get("key_reads", [])
+    if not out:
+        raise Refused("the listed jobs have no key_reads")
+    return out
+
+
 def main(argv: list, now=None) -> int:
     now = now or datetime.datetime.now(datetime.timezone.utc)
     try:
@@ -183,6 +201,10 @@ def main(argv: list, now=None) -> int:
             return 0
         if len(argv) == 5 and argv[0] == "go" and argv[3] == "--main":
             print(json.dumps(go(load(argv[1]), argv[2], argv[4], now), indent=2))
+            return 0
+        if len(argv) >= 5 and argv[0] == "reads" and argv[-2] == "--approval":
+            with open(argv[-1], encoding="utf-8") as f:
+                print("\n".join(reads(load(argv[1]), argv[2:-2], json.load(f))))
             return 0
         if len(argv) in (7, 9) and argv[0] == "job" and argv[3] == "--approval" and argv[5] == "--head":
             plan = None

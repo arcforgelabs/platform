@@ -99,6 +99,12 @@ go names no commit; each job checks itself at its slot. Steps:
    with `--plan ADD,CHANGE,DESTROY` for a plan job. Exit 0: run the job at
    that main. Exit 3: the job's files or its table changed; ask a new go for
    that job only. Exit 4: stop; nothing runs.
+6. For a job's key reads, give `staff-approve.sh` the reads from the record:
+   `queue-check reads <record> <id> ... --approval <json> > reads.txt`, then
+   `scripts/openbao/staff-approve.sh --expect reads.txt --count <N>`. Samuel
+   signs in with his YubiKey; his queue go stands for the typed `yes`. The
+   script approves only when the waiting reads are exactly those reads.
+   List each job's OpenBao paths as `key_reads` on the record.
 
 **Window mode** is the switch for a faster queue: `mode = "window"` on the
 record, and the line `go window <n> for <hours>h with deletes ...` (1 to 12
@@ -123,7 +129,7 @@ Plan every mint of a step together, so that Samuel signs in once (platform#690):
 
 Never approve a read outside this script, and never more reads than the list holds.
 
-Ask for the `yes`, or relay a device code, only when the window shows it: the
+Without `--expect`, ask for the `yes`, or relay a device code, only when the window shows it: the
 script has printed every path and waits at `Approve these N reads? Type yes:`,
 or the job has printed its code. A `yes` typed before that goes to the wrong
 prompt and does not count, and a device code expires while it waits. Post such

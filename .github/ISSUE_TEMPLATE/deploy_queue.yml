@@ -16,7 +16,7 @@ body:
         `queue` is this issue's number. `mode` is "queue" (a files check at each job) or "window" (any main until the window ends).
         For each job: `id`, `record` (its Deploy record), `commands`, `files` (the paths it runs; queue mode),
         `plan` ([add, change, destroy], for a plan job), `deletes` (one word each, such as box-name-id),
-        `resources` and `key_scopes` (for the scope check), `sign_ins` and `hand_steps`.
+        `resources` and `key_scopes` (for the scope check), `key_reads` (OpenBao paths, for `staff-approve.sh --expect`), `sign_ins` and `hand_steps`.
       render: toml
       value: |
         queue = 0

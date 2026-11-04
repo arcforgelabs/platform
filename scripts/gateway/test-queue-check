@@ -31,6 +31,7 @@ deletes = ["prod-monitoring-93464052"]
 resources = ["linode_instance"]
 key_scopes = ["linodes:read_write", "events:read_only"]
 sign_ins = 1
+key_reads = ["kv-admin/data/linode/parent"]
 hand_steps = ["YubiKey sign-in"]
 
 [[job]]
@@ -83,6 +84,14 @@ class QueueCheckTests(unittest.TestCase):
         self.assertEqual(qc.job(rec, "delete-monitoring", approval, NEW, [0, 0, 2], NOW, own)[0], qc.STOP)
         late = NOW + datetime.timedelta(hours=3)
         self.assertEqual(qc.job(rec, "unseal-playbook", approval, NEW, None, late, own)[0], qc.STOP)
+
+    def test_reads_lists_the_approved_key_reads_for_staff_approve(self):
+        rec = record()
+        approval = qc.go(rec, "go queue 700 with deletes prod-monitoring-93464052", MAIN, NOW)
+        self.assertEqual(qc.reads(rec, ["delete-monitoring"], approval), ["kv-admin/data/linode/parent"])
+        rec["job"][0]["key_reads"].append("kv-admin/data/cloudflare/master")
+        with self.assertRaisesRegex(qc.Refused, "as it was at the go"):
+            qc.reads(rec, ["delete-monitoring"], approval)
 
 
 if __name__ == "__main__":
