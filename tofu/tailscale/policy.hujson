@@ -210,6 +210,12 @@
       "ip": ["tcp:22", "tcp:8200"],
     },
     {
+      // Raft join API and cluster traffic: voters only, never SSH.
+      "src": ["tag:openbao"],
+      "dst": ["tag:openbao"],
+      "ip": ["tcp:8200", "tcp:8201"],
+    },
+    {
       // The OpenBao nodes' transit seal: encrypt and decrypt only.
       "src": ["tag:openbao"],
       "dst": ["tag:openbao-unseal"],
@@ -413,13 +419,14 @@
       "deny": ["tag:openbao:8201"],
     },
     {
-      // Nothing else reaches OpenBao. It reaches only wazuh-1's agent port.
+      // Voters reach each other, but never other hosts' SSH.
       "src": "tag:openbao",
-      "deny": ["tag:gateway:22", "tag:gateway:2222", "tag:customer:2222", "tag:staff-keycloak:22", "tag:staff-keycloak:8443", "tag:workstation:22"],
+      "accept": ["tag:openbao:8200", "tag:openbao:8201"],
+      "deny": ["tag:openbao:22", "tag:gateway:22", "tag:gateway:2222", "tag:customer:2222", "tag:staff-keycloak:22", "tag:staff-keycloak:8443", "tag:workstation:22"],
     },
     {
       "src": "tag:customer",
-      "deny": ["tag:openbao:8200", "tag:openbao:22"],
+      "deny": ["tag:openbao:8200", "tag:openbao:8201", "tag:openbao:22"],
     },
     {
       "src": "tag:gateway",

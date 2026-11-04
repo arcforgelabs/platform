@@ -9,6 +9,7 @@ US$12 a month.
 | `linode_instance.openbao` | Ubuntu 26.04, no swap (Linode adds a swap disk anyway; the openbao role turns it off, #543), no public SSH key, no Linode backups (Raft snapshots go to R2 every hour) |
 | `linode_firewall.openbao` | Inbound: drop everything. Outbound: open (apt, Tailscale, the OpenBao release, R2). Attached through the instance's `firewall_id`, so it is in place at first boot |
 | `tailscale_tailnet_key.join` | A single-use, pre-approved key tagged `tag:openbao` that expires after one hour. The host uses it at first boot |
+| `linode_instance.raft_node`, `linode_firewall.raft_node`, `tailscale_tailnet_key.raft_node` | Nodes prod-forge-openbao-2 and -3 (#742): same 2GB Sydney shape, one single-use join key each, inbound DROP, gateway deploy key only. Default workspace and production label only; never in the drill |
 | `linode_instance.unseal`, `linode_firewall.unseal`, `tailscale_tailnet_key.unseal` | The transit unseal box `prod-forge-openbao-unseal` (#675): Nanode 1GB (`g6-nanode-1`), US$5 a month, the same shape as the main host, tag `tag:openbao-unseal`. Default workspace only (`unseal_box`, default `true`); the drill workspace never makes one |
 
 The stack builds the host and nothing inside it. At first boot, cloud-init
@@ -241,3 +242,19 @@ The unseal box alone, before the seal migration (nothing depends on it yet):
 join key, with a Deploy record and Samuel's go for each. After the migration, the way back is a migration to the static seal
 (`seal "transit"` marked `disabled = "true"` and `bao operator unseal
 -migrate`), never a delete.
+
+## Additional Raft boxes (#742)
+
+The raft_nodes output lists the two inventory hostnames, Linode/firewall IDs and
+public addresses (R2 IP locks only). Sibling #743 owns inventory, transit-only
+startup and TLS retry_join; never initialise these boxes separately or run a
+static-seal play against them. This stack never distributes a seal key.
+
+This is additive source, not approval for boxes or spend. Build on #734 and merge
+only in coordinator queue order. Existing main/unseal resource addresses remain
+unchanged. Before apply, this stack's provider plan MUST show only six additions
+(two instances, firewalls and join keys), zero changes/replacements/deletes. Stop
+for any other result. Provider plan/apply: NOT RUN by this source-only task.
+The separate tailnet policy is an in-place change applied on merge; it allows
+only OpenBao-tagged peers on TCP 8200/8201. Customer, gateway and operator access
+to 8201 stays denied.

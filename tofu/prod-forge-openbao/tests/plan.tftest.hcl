@@ -72,7 +72,7 @@ run "drill_label" {
     error_message = "The restore drill builds its own host."
   }
   assert {
-    condition     = length(linode_instance.unseal) == 0 && length(tailscale_tailnet_key.unseal) == 0
+    condition     = length(linode_instance.unseal) == 0 && length(tailscale_tailnet_key.unseal) == 0 && length(linode_instance.raft_node) == 0 && length(tailscale_tailnet_key.raft_node) == 0 && length(linode_firewall.raft_node) == 0
     error_message = "The drill workspace never makes an unseal box."
   }
 }
@@ -123,4 +123,33 @@ run "wrong_label_refused" {
   }
 
   expect_failures = [var.label]
+}
+
+run "additional_voters" {
+  command = plan
+  assert {
+    condition     = toset(keys(linode_instance.raft_node)) == toset(["prod-forge-openbao-2", "prod-forge-openbao-3"])
+    error_message = "Exactly two additional voters; do not rename the existing main host."
+  }
+  assert {
+    condition = alltrue([for k, v in linode_instance.raft_node :
+      v.type == "g6-standard-1" && v.region == "ap-southeast" && v.image == "linode/ubuntu26.04" &&
+      v.swap_size == 0 && !v.backups_enabled && tostring(v.firewall_id) == "1000002" &&
+      tolist(v.authorized_keys) == tolist(["ssh-ed25519 AAAATESTKEY gateway"])
+    ])
+    error_message = "Voters use the main host's shape and only the gateway deploy key behind a create-time firewall."
+  }
+  assert {
+    condition = alltrue([for v in linode_firewall.raft_node :
+      v.inbound_policy == "DROP" && v.outbound_policy == "ACCEPT" && length(v.inbound) == 0
+    ])
+    error_message = "No internet ingress, including API, Raft and SSH."
+  }
+  assert {
+    condition = alltrue([for v in tailscale_tailnet_key.raft_node :
+      !v.reusable && !v.ephemeral && v.preauthorized && v.expiry == 3600 &&
+      tolist(v.tags) == tolist(["tag:openbao"]) && v.recreate_if_invalid == "never"
+    ])
+    error_message = "Each voter gets its own single-use, pre-approved tag:openbao key."
+  }
 }

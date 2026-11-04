@@ -35,6 +35,16 @@ def policy() -> dict:
 
 
 class PolicyTests(unittest.TestCase):
+    def test_raft_is_only_between_openbao_nodes(self) -> None:
+        # The provider runs native policy tests only at apply. Guard the
+        # cluster-port grant before that boundary too.
+        grants = [g for g in policy()["grants"] if "tag:openbao" in g["dst"]]
+        raft = [g for g in grants if any(p in ("*", "tcp:*", "tcp:8201") for p in g["ip"])]
+        self.assertEqual(len(raft), 1)
+        self.assertEqual(raft[0]["src"], ["tag:openbao"])
+        self.assertEqual(raft[0]["dst"], ["tag:openbao"])
+        self.assertEqual(set(raft[0]["ip"]), {"tcp:8200", "tcp:8201"})
+
     def test_no_agent_tag_joins_the_tailnet(self) -> None:
         # Agents work through pull requests and the support jump host; they
         # do not join the tailnet (platform#194). operator-agent-1 was removed
