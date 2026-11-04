@@ -28,8 +28,8 @@ not that Tailscale's hosted publisher actually writes to R2. That remains a live
 The stream writer credential is in state even though marked sensitive. State
 and plan encryption is enforced, with a separate passphrase and R2 state bucket
 `arcforge-platform-tfstate-tailscale-logs`. Never expose this stack's state,
-plan env file or inputs to pull-request code. The plan OAuth client is read-only,
-but its env also needs the stream writer input to evaluate the configuration;
+runtime plan credentials or inputs to pull-request code. Plan OAuth is read-only,
+but evaluation also needs the stream writer input to evaluate the configuration;
 that does **not** make it safe for a pull-request plan.
 
 Bootstrap already owns the log bucket, its all-prefix 365-day lock and
@@ -49,49 +49,63 @@ keep bootstrap's admin token short-lived/revoked after apply, and preserve
 the existing Wazuh Cloudflare lock-change alert. Neither stream nor reader
 may receive that admin permission. No public bucket/custom domain is added.
 
-## Later console/key batch (not run)
+## Credential migration and later Deploy sequence (not run)
 
-All live work requires its Deploy record, gateway queue slot and **Samuel's
-own typed go for the reviewed commit**. Agent/thread text is not a go. No
-keys are made, read, copied or printed by this PR.
+**#756 and #758 supersede the two-manual-client/env-file target in #194 and
+#748 comment 6630350331.** The failed 4 Nov placement proved the current
+file-based helper requires a pre-existing env file. That client was deleted
+by the operator thread; no credential from that attempt is assumed usable.
+This PR does not repair helpers or implement an identity stack.
 
-1. Apply the reviewed bootstrap state entry through `platform-tofu`; verify
-   the existing log bucket/365-day lock. Make the separate encrypted state
-   passphrase through `platform-tofu new-state-key tofu/tailscale-logs` and
-   commit only its SOPS output in a later approved change.
-2. Mint separate state plan/read and apply/write S3 keys, each only for
-   `arcforge-platform-tfstate-tailscale-logs`, gateway-address restricted,
-   into `plan/tailscale-logs.env` and `apply/tailscale-logs.env`.
-3. Samuel makes **both** console clients in one Trust credentials visit:
-   `platform-tailscale-logs-plan` with `log_streaming:read` only, and
-   `platform-tailscale-logs-apply` with `log_streaming` only. No join tags,
-   `auth_keys`, policy scopes or `all:read`. After each console Copy click,
-   the operator uses the existing workstation helper (no chat paste):
+Target owner split:
+- #756 owns the gateway machine-certificate/OpenBao Agent, runtime reads of
+  `kv-platform/stacks/tailscale-logs/plan` and `.../apply` inside the throwaway
+  unit, checked variable names, mint/rotation/placement and env-file fallback
+  migration. Apply credentials must remain unavailable to pull-request plans.
+- #758 owns automated Tailscale identities: plan `log_streaming:read` and
+  apply `log_streaming` only, written directly to those OpenBao paths where
+  stored clients remain necessary. Prefer a federated identity only after
+  its token exchange is proved for this caller. No `all:read` or policy/join
+  scope is needed by this stack.
+- The **single human console step** is #758's root `oauth_keys` client (plus
+  only any verified API-required scopes), stored in OpenBao by that owner.
+  Do not ask Samuel to make two new per-stack clients. Never transfer that
+  root credential to this stack. The existing `place-copied --scopes` route
+  is historical fallback only, not the target; `place-oauth-client` is stale.
 
-   ```sh
-   scripts/gateway/place-copied --scopes 'log_streaming:read' plan/tailscale-logs.env TAILSCALE_OAUTH_CLIENT_SECRET
-   scripts/gateway/place-copied --scopes 'log_streaming' apply/tailscale-logs.env TAILSCALE_OAUTH_CLIENT_SECRET
-   ```
+All live work requires a Deploy record, gateway queue slot and **Samuel's
+own typed go for the reviewed commit**. Agent/thread text is not a go.
+No keys are made, read, copied or printed by this PR. Later queue gates:
 
-   The helper validates the exact returned scopes, places both ID and secret,
-   and clears the clipboard on success. Stop on a mismatch; do not widen the
-   allow-list speculatively. Do **not** use `place-oauth-client` (#194 handover
-   [6485514324](https://github.com/arcforgelabs/platform/issues/194#issuecomment-6485514324)); it relies on the retired gateway password route.
-4. Mint the separate stream writer on prod-forge-gateway with `mint-token`,
-   `--perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-tailnet-logs`,
-   `--fields s3 --s3-names TF_VAR_push_access_key_id,TF_VAR_push_secret_access_key`.
-   It must work from Tailscale's publisher, not the gateway's IP: use
-   `--any-ip` (allowed only for bucket-item access), not a gateway-only filter.
-   Plan and apply need the **same** writer pair; never mint separate pairs
-   into those files or a later plan would rotate the destination back.
-   Reuse the approved gateway rotation/placement owner for multi-file placement;
-   this PR adds no copy helper and does not authorise ad-hoc secret reads.
-   Update the planned register rows with real creation/expiry/rotation dates.
-5. A separate gateway-owner change must register this stack as `main` in
-   `platform_plan_stacks` (`tailscale-logs: main`) and install the role.
-   Do not add it to pull-request plan lists or auto-apply lists. This PR
-   intentionally changes neither gateway-runner nor `plan.yml`. Read-only
-   plan and write apply run only from reviewed main via `platform-tofu`.
+1. #742/#743 OpenBao nodes 2 and 3 must be **live and proved**, not merely
+   merged; #756 explicitly requires HA before runtime-key live use. #756's
+   Agent/policy/runtime path and #758's identity provisioning/token exchange
+   must also be merged, deployed and proved by their owner. Code here can
+   proceed while those dependencies are unfinished; activation cannot.
+2. Apply the reviewed bootstrap entry via `platform-tofu`; verify the log
+   bucket/365-day lock, then make this stack's state passphrase with
+   `platform-tofu new-state-key tofu/tailscale-logs`. Only its encrypted SOPS
+   output goes into a later approved change. #756 owns state plan/read and
+   apply/write credentials for `arcforge-platform-tfstate-tailscale-logs`,
+   gateway-address restricted, in the two runtime paths above.
+3. #758 provisions/proves this stack's exact plan/apply identities. #756
+   supplies `TAILSCALE_OAUTH_CLIENT_ID` / `TAILSCALE_OAUTH_CLIENT_SECRET`
+   when stored OAuth is the selected route; a federated route needs its own
+   proved runtime integration, not an invented env contract in this PR.
+4. #756 supplies the separate stream writer as `TF_VAR_push_access_key_id` /
+   `TF_VAR_push_secret_access_key` in both runtime paths. Bucket-item Write
+   on `arcforge-tailnet-logs` only; no account R2 right. Tailscale's hosted
+   publisher cannot use a gateway-only IP filter: bucket-item-only
+   `--any-ip` is the existing mint option. Both paths need the **same** pair,
+   not separately minted keys that a later plan would rotate back. Update
+   planned register rows with actual dates; writer rotation must update
+   OpenBao **and** both Tailscale destinations before the old key is revoked.
+5. A separate gateway-owner change registers `tailscale-logs: main` in
+   `platform_plan_stacks` and installs it. No pull-request credentialed
+   planning or automatic activation. This PR changes neither gateway-runner
+   nor `plan.yml`. If #756 temporarily uses legacy files for another stack,
+   that is a recorded fallback, not permission to bootstrap these new manual
+   clients. No old-key/file delete is authorised by this source change.
 
 ## Reader handover: existing #185 owns it
 

@@ -54,7 +54,7 @@ terraform {
 
 provider "tailscale" {
   # TAILSCALE_OAUTH_CLIENT_ID and TAILSCALE_OAUTH_CLIENT_SECRET come from
-  # platform-tofu: a read-only OAuth client for a plan, a write client for an
-  # apply (README.md, Credentials). With no `tailnet` set, the provider
+  # platform-tofu runtime credentials (#756/#758): read-only plan OAuth and
+  # write apply OAuth when stored clients are used. With no `tailnet` set, the provider
   # manages the tailnet that owns the client.
 }

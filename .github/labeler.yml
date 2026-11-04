@@ -109,6 +109,10 @@
   - changed-files:
       - any-glob-to-any-file:
           - "tofu/tailscale/**"
+"stack: tailscale-logs":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/tailscale-logs/**"
 "stack: vultr-identities":
   - changed-files:
       - any-glob-to-any-file:

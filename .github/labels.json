@@ -242,6 +242,11 @@
       "description": "OpenTofu stack tofu/tailscale"
     },
     {
+      "name": "stack: tailscale-logs",
+      "color": "c2e0c6",
+      "description": "OpenTofu stack tofu/tailscale-logs"
+    },
+    {
       "name": "stack: vultr-identities",
       "color": "c2e0c6",
       "description": "OpenTofu stack tofu/vultr-identities"

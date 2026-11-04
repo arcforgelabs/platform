@@ -12,7 +12,7 @@ variable "state_passphrase" {
 variable "push_access_key_id" {
   type        = string
   sensitive   = true
-  description = "R2 S3 writer access key id, limited to arcforge-tailnet-logs only. Set by the gateway env file."
+  description = "R2 S3 writer access key id, limited to arcforge-tailnet-logs only. Supplied by the gateway runtime credential owner (#756)."
 
   validation {
     condition     = can(regex("^[0-9a-f]{32}$", var.push_access_key_id))
@@ -23,7 +23,7 @@ variable "push_access_key_id" {
 variable "push_secret_access_key" {
   type        = string
   sensitive   = true
-  description = "R2 S3 writer secret for arcforge-tailnet-logs only. Set by the gateway env file; never type or print it."
+  description = "R2 S3 writer secret for arcforge-tailnet-logs only. Supplied by gateway runtime credentials (#756); never type or print it."
 
   validation {
     condition     = can(regex("^[0-9a-f]{64}$", var.push_secret_access_key))
