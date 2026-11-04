@@ -28,9 +28,15 @@ not that Tailscale's hosted publisher actually writes to R2. That remains a live
 The stream writer credential is in state even though marked sensitive. State
 and plan encryption is enforced, with a separate passphrase and R2 state bucket
 `arcforge-platform-tfstate-tailscale-logs`. Never expose this stack's state,
-runtime plan credentials or inputs to pull-request code. Plan OAuth is read-only,
-but evaluation also needs the stream writer input to evaluate the configuration;
-that does **not** make it safe for a pull-request plan.
+runtime plan credentials or inputs to pull-request code. Although plan OAuth
+is read-only, this provider configuration needs the **same R2 writer pair in
+both plan and apply**. A holder of the plan credentials can therefore write
+objects to the log bucket. Class `main` keeps those credentials off
+pull-request plans; it does not remove the write capability. This is a known
+current edge, **not Samuel-approved runtime-risk acceptance**. #756 owns any
+later credential-delivery mitigation; apply-only loading must be proved
+against the provider requirements, not assumed to work. The live gate on
+#748 remains open.
 
 Bootstrap already owns the log bucket, its all-prefix 365-day lock and
 `prevent_destroy` on bucket and lock. This change only adds the stack's state
