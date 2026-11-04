@@ -108,9 +108,21 @@ class RoleSelfTests(unittest.TestCase):
 
     def test_argv_takes_one_commit_only(self):
         with mock.patch.object(rs.os, "geteuid", return_value=0):
-            for argv in ([], ["main"], [SHA[:39]], [SHA, "-e"], [SHA + "0"], ["--check"]):
+            for argv in ([], ["Main"], [SHA[:39]], [SHA, "-e"], [SHA + "0"], ["--check"]):
                 with self.assertRaises(SystemExit):
                     rs.main(argv)
+
+    def test_resolve_reads_main_once_and_checks_a_commit(self):
+        calls = []
+        def github(method, path, token):
+            calls.append(path)
+            return {"sha": SHA} if path.endswith("/commits/main") else {"status": "behind"}
+        self.assertEqual(rs.resolve(github, "o/r", "t", "main"), SHA)
+        self.assertEqual(calls, ["/repos/o/r/commits/main"])
+        with self.assertRaises(rs.Refused):
+            rs.resolve(github, "o/r", "t", "b" * 40)
+        with self.assertRaises(rs.Refused):
+            rs.resolve(lambda *a: {"sha": "main"}, "o/r", "t", "main")
 
     def test_root_only(self):
         with mock.patch.object(rs.os, "geteuid", return_value=1000):

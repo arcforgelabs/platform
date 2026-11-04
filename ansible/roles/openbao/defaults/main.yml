@@ -6,10 +6,17 @@ openbao_deb_url: "https://github.com/openbao/openbao/releases/download/v{{ openb
 openbao_deb_sha256: "aa5dd78f590a89256dffae7c7f8664b11e4380478da86454d8030020f6af0add"
 
 # static: the main host, sealed by the 32-byte key in SOPS (platform#25).
+# migrate: the main host during the seal move (platform#675): the static seal
+#   marked disabled plus the transit seal; `platform-openbao seal-migrate`
+#   finishes it with the recovery key.
+# transit: the main host after the move, unsealed by the unseal box.
 # shamir: the transit unseal box prod-forge-openbao-unseal (platform#675),
 # OpenBao's default seal; its one share is encrypted to the YubiKeys only, so
-# a restart waits for Samuel (scripts/openbao/unseal-unseal.sh).
+# a restart waits for Samuel (scripts/openbao/unseal-ceremony.sh).
 openbao_seal: static
+# The unseal box and its one key (scripts/openbao/unseal-init.sh).
+openbao_unseal_host: prod-forge-openbao-unseal
+openbao_transit_key: openbao-autounseal
 
 openbao_port: 8200
 openbao_cluster_port: 8201
@@ -27,6 +34,7 @@ openbao_secrets_dir: "{{ playbook_dir }}/../../secrets/openbao"
 openbao_seal_sops_file: "{{ openbao_secrets_dir }}/seal-key.sops.yaml"
 openbao_r2_sops_file: "{{ openbao_secrets_dir }}/r2-writer.sops.yaml"
 openbao_audit_r2_sops_file: "{{ openbao_secrets_dir }}/audit-writer.sops.yaml"
+openbao_transit_sops_file: "{{ openbao_secrets_dir }}/transit-token.sops.yaml"
 
 # R2 targets. The buckets come from GitOps 2 (platform#17); change the names
 # here if that stack names them differently.

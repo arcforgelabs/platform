@@ -10,6 +10,10 @@ ConditionFileNotEmpty=/etc/openbao/openbao.hcl
 [Service]
 User=openbao
 Group=openbao
+{% if openbao_seal in ['migrate', 'transit'] %}
+# BAO_TOKEN for the transit seal (tasks/transit-seal.yml).
+EnvironmentFile=/etc/openbao/seal/transit.env
+{% endif %}
 ExecStart=/usr/bin/bao server -config=/etc/openbao/openbao.hcl
 ExecReload=/bin/kill --signal HUP $MAINPID
 KillMode=process

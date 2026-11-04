@@ -1,12 +1,14 @@
 #!/usr/bin/python3 -I
 """Run the gateway-runner role on this host, from a commit on main. Root only.
 
-    sudo platform-role-self <40-character commit on main>
+    sudo platform-role-self main|<40-character commit on main>
 
 For an operator on prod-forge-gateway (platform#150): since swap step 7
 no other host holds a root key to this one, so the role runs here, locally.
-The one argument is a commit. GitHub's compare API must show it on main
-(main is the same or ahead of it). The code is that commit's tarball, fetched
+The one argument is "main" or a commit. "main" is main's newest commit, read
+once from GitHub's API, so an operator's saved permission rule for the
+command stays the same when main moves. A commit must be on main: GitHub's
+compare API must show main the same or ahead of it. The code is that commit's tarball, fetched
 the way platform-plan-source fetches main: the API's redirect must name this
 repo and that commit, and the tar's top directory must be
 <owner>-<repo>-<commit> (GitHub writes the full commit; the 7-character
@@ -42,6 +44,7 @@ CONFIG = "/etc/arcforge/platform/runner.json"
 TARGET = "/etc/arcforge/platform/role-target"
 WORK = "/var/lib/platform-role"
 SHA = re.compile(r"[0-9a-f]{40}")
+REF = re.compile(r"main|[0-9a-f]{40}")
 HOST = re.compile(r"[a-z][a-z0-9-]{0,62}")
 LOCK_DIR = "/run/platform-tofu"
 ROLE_LOCK = "gateway-role"
@@ -66,6 +69,19 @@ def on_main(github, repo: str, token: str, sha: str) -> None:
     result = github("GET", f"/repos/{repo}/compare/{sha}...main?per_page=1", token)
     if result.get("status") not in ("identical", "ahead"):
         raise Refused(f"{sha[:12]} is not on main (compare status {result.get('status')!r})")
+
+
+def resolve(github, repo: str, token: str, ref: str) -> str:
+    """The commit to run: main's newest commit for "main", read once, or the
+    given commit when it is on main. Every later step uses the commit, so one
+    run never mixes two commits."""
+    if ref != "main":
+        on_main(github, repo, token, ref)
+        return ref
+    sha = str(github("GET", f"/repos/{repo}/commits/main", token).get("sha", ""))
+    if not SHA.fullmatch(sha):
+        raise Refused("GitHub did not give main's commit")
+    return sha
 
 
 def host_lock(name: str, shared: bool = False, lock_dir: str = LOCK_DIR) -> int:
@@ -119,7 +135,7 @@ def command(target: str) -> list[str]:
 def main(argv: list[str]) -> int:
     if os.geteuid() != 0:
         raise SystemExit("run as root")
-    if len(argv) != 1 or not SHA.fullmatch(argv[0]):
+    if len(argv) != 1 or not REF.fullmatch(argv[0]):
         raise SystemExit(__doc__.split("\n\n")[1])
     sha = argv[0]
     try:
@@ -133,7 +149,7 @@ def main(argv: list[str]) -> int:
         token_tool = load("platform_github_token", f"{LIBEXEC}/platform-github-token")
         plan_source = load("platform_plan_source", f"{LIBEXEC}/platform-plan-source")
         token = token_tool.installation_token({"contents": "read"})
-        on_main(token_tool.github, repo, token, sha)
+        sha = resolve(token_tool.github, repo, token, sha)
         dest = os.path.join(WORK, sha)
         os.makedirs(WORK, mode=0o700, exist_ok=True)
         shutil.rmtree(dest, ignore_errors=True)
