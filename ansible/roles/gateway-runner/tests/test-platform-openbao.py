@@ -41,7 +41,7 @@ pwd > ran-in
 class PlatformOpenbaoTests(unittest.TestCase):
     def test_step_table_is_fixed(self):
         self.assertEqual(sorted(po.STEPS), ["agent", "arc-keys", "bootstrap", "drill", "drill-playbook", "gate", "handoff-clear", "init", "playbook", "staff",
-                          "unseal-init", "unseal-open", "unseal-playbook"])
+                          "unseal-init", "unseal-open", "unseal-playbook", "unseal-reset"])
         self.assertEqual(po.STEPS["drill-playbook"],
                          ("ansible", ["ansible-playbook", "-i", "inventory/drill.yml", "playbooks/openbao.yml"]))
         self.assertNotIn("publish", po.STEPS)
@@ -54,6 +54,7 @@ class PlatformOpenbaoTests(unittest.TestCase):
         self.assertEqual(po.STEPS["unseal-playbook"], ("ansible", ["ansible-playbook", "playbooks/openbao-unseal.yml"]))
         self.assertEqual(po.STEPS["unseal-init"], ("", ["scripts/openbao/unseal-init.sh"]))
         self.assertEqual(po.STEPS["unseal-open"], ("", ["scripts/openbao/unseal-open.sh"]))
+        self.assertEqual(po.STEPS["unseal-reset"], ("", ["scripts/openbao/unseal-reset.sh"]))
 
     def test_argv_takes_one_known_step_and_one_commit(self):
         with mock.patch.object(po.os, "geteuid", return_value=0):

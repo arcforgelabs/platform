@@ -23,10 +23,11 @@
 #     only as secrets/openbao/transit-token.sops.yaml, to the .sops.yaml rule
 #     (the gateway and the YubiKeys): the seal migration (#675 step 3) places
 #     it on the main OpenBao.
-#  5. Checks the audit device, that the token encrypts, and that the snapshot
-#     job signs in and uploads to R2.
+#  5. Checks the audit device and that the token encrypts.
 #  6. Revokes the root token and checks that it no longer works.
 #  7. Leaves both files for the operator's pull request.
+#  8. Runs the snapshot job once (the box's own certificate) and checks that
+#     it signs in and uploads to R2. On a failure it prints the job's journal.
 #
 # If it stops, it says which state the box is in and who can finish.
 # shellcheck source-path=SCRIPTDIR source=lib.sh
@@ -70,6 +71,10 @@ on_exit() {
     publish)
       say "The unseal box is set up and the root token is revoked. Only the hand-over of $kit and" >&2
       say "$token_file failed; run platform-openbao publish for this commit." >&2 ;;
+    snapshot)
+      say "The unseal box is set up, the root token is revoked and both files are handed over." >&2
+      say "Only the snapshot job failed; the journal lines above name the cause. Fix it (for" >&2
+      say "example the openbao-unseal-r2-writer key) and run unseal-playbook again: nothing to undo." >&2 ;;
   esac
 }
 trap on_exit EXIT
@@ -120,15 +125,6 @@ BAO_TOKEN="$transit_token" bao write -field=ciphertext "transit/encrypt/$UNSEAL_
   die "the transit token cannot encrypt"
 unset transit_token
 say "transit token: encrypts"
-unseal_ssh systemctl start openbao-snapshot.service ||
-  say "warning: first snapshot failed; see journalctl -u openbao-snapshot on $UNSEAL_HOST"
-journal="$(unseal_ssh journalctl -u openbao-snapshot.service -n 20 --no-pager)"
-grep -q 'login ok' <<<"$journal" || die "snapshot job could not sign in"
-# The box's own R2 key accepts only its addresses (openbao-unseal-r2-writer).
-grep -q '^uploaded ' <<<"$journal" || die "snapshot job signed in but did not upload; is openbao-unseal-r2-writer minted for $UNSEAL_HOST's addresses?"
-unset journal
-say "snapshot sign-in and upload: ok"
-
 # 6. Revoke the root token.
 stage=revoke
 bao token revoke -self >/dev/null
@@ -142,4 +138,10 @@ open_pr "chore/openbao-unseal-kit-$ts" \
   "chore: add the unseal box recovery kit and the transit token (SOPS)" \
   "Refs #675. Made by scripts/openbao/unseal-init.sh. The kit is encrypted to the YubiKeys only; the token to the gateway and the YubiKeys." \
   "$kit" "$token_file"
+
+# 8. The snapshot job, last: it signs in with the box's own certificate, not
+# the root token, so a failure here leaves nothing to undo (4 Nov 2026: a
+# failed upload before the revoke left a valid root token, Deploy #680).
+stage=snapshot
+unseal_snapshot_check
 stage=finished
