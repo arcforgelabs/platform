@@ -280,4 +280,3 @@ platform_mint_scripts:
 platform_stack_keys_address: https://prod-forge-openbao.tail652898.ts.net:8200
 platform_stack_key_sources: {}
 platform_stack_keys_agent_enabled: false
-
