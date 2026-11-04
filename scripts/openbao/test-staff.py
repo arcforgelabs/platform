@@ -164,9 +164,7 @@ check(bao(["token", "lookup"], used.get("gateway", "x")).returncode != 0, "mint-
 try:
     mt.put_openbao("keycloak-customer/r2-backup", {"r2_access_key_id": "other"})
     again = True
-except (SystemExit, mt.OpenBaoWriteUncertain):
-    # The CAS owner now classifies a failed/ambiguous write explicitly;
-    # retain the same independent assertion that the existing value survives.
+except SystemExit:
     again = False
 got = bao(["kv", "get", "-format=json", "-mount=secret", "keycloak-customer/r2-backup"], GATEWAY)
 check(not again and json.loads(got.stdout)["data"]["data"] == {"r2_access_key_id": "synthetic-id"},

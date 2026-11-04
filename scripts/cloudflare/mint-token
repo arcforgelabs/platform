@@ -189,6 +189,16 @@ def bao(args: list[str], token: str, stdin: bytes | None = None) -> subprocess.C
     env = {k: v for k, v in os.environ.items() if not k.startswith(("BAO_", "VAULT_"))
            or k in ("BAO_ADDR", "BAO_CACERT")}
     env["BAO_TOKEN"] = token
+    if (len(args) == 4 and args[:2] == ["write", "-format=json"] and args[-1] == "-"
+            and args[2].startswith(("kv-platform/data/stacks/", "secret/data/"))):
+        # These CAS writes must be one HTTP attempt. Otherwise a committed
+        # request retried after lost acknowledgment can end in a CAS refusal.
+        # Pinned OpenBao api/client.go documents 0 as no retries (default 2).
+        env["BAO_MAX_RETRIES"] = "0"
+        env["VAULT_MAX_RETRIES"] = "0"
+        # HA forwarding errors may redirect after an unknown upstream effect.
+        env["BAO_DISABLE_REDIRECTS"] = "true"
+        env["VAULT_DISABLE_REDIRECTS"] = "true"
     exe = TOOLS_BAO if os.access(TOOLS_BAO, os.X_OK) else "bao"
     return subprocess.run([exe, *args], env=env, input=stdin, capture_output=True, check=False)
 
@@ -257,7 +267,9 @@ def put_openbao(path: str, data: dict) -> None:
     old version is NOT proof of noncommit: an earlier request may be in flight.
     """
     api_path = openbao_api_path(path)
-    old, version = read_openbao_stack(path) if path.startswith("kv-platform/") else ({}, 0)
+    old, version = read_openbao_stack(path)
+    if not path.startswith("kv-platform/") and version:
+        die("create-only OpenBao destination already exists; no write attempted")
     gateway = gateway_login()
     try:
         body = json.dumps({"options": {"cas": version}, "data": {**old, **data}}).encode()
@@ -266,11 +278,17 @@ def put_openbao(path: str, data: dict) -> None:
         except OSError:
             result = None
         if result is not None and result.returncode == 0:
-            return
-        # Even an explicit CAS/permission error is only the latest request's
-        # result: the CLI/HTTP client may have retried an earlier committed
-        # request after losing its response. Reconcile every attempted write;
-        # never infer noncommit from its final exception/status alone.
+            # With redirects disabled the CLI can exit zero on HTTP 307 with
+            # no KV acknowledgment. Require the v2 version receipt or reconcile.
+            try:
+                receipt = json.loads(result.stdout)["data"]["version"]
+                if type(receipt) is int and receipt > version:
+                    return
+            except (ValueError, KeyError, TypeError):
+                pass
+        # One-attempt transport is enforced in bao(). Still reconcile first:
+        # commit evidence wins even over an anomalous refusal response. A
+        # transport error or old readback ALONE never permits revocation.
         try:
             current, found_version = read_openbao_stack(path)
         except (OSError, SystemExit, ValueError, KeyError, TypeError):
@@ -278,6 +296,13 @@ def put_openbao(path: str, data: dict) -> None:
         if found_version > version and all(current.get(k) == v for k, v in data.items()):
             print("mint-token: lost write acknowledgment reconciled by exact-field readback", file=sys.stderr)
             return
+        errors = result.stderr.decode(errors="replace") if result is not None else ""
+        refused = (
+            re.search(r"(?m)^Code: 400\. Errors:$", errors) and
+            "* check-and-set parameter did not match the current version" in errors
+        ) or (re.search(r"(?m)^Code: 403\. Errors:$", errors) and "* permission denied" in errors)
+        if refused and found_version == version and current == old:
+            die("single-attempt KV write explicitly refused; pre-write object unchanged")
         raise OpenBaoWriteUncertain("OpenBao write outcome requires reconciliation")
     finally:
         try:

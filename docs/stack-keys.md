@@ -30,12 +30,36 @@ wrapping does not make secret-holding state PR-safe. The unit gets network
 access to configured Bao host addresses, in addition to its existing egress
 policy. Real systemd proof remains a live gate, not a synthetic-test claim.
 
+### Residual risks requiring review before activation
+
+The Agent reader is intentionally all-stack: its policy can read BOTH plan
+and apply objects for every stack. Empty token-reader membership, 0640 mode,
+Agent-only file ownership, inaccessible unit paths and exact wrapping keep
+that broad capability away from PR code; they do not attenuate the Agent
+itself. Root/Agent compromise exposes the full stack credential set for the
+machine token lifetime. This is a documented limit, not Samuel's acceptance.
+
+In Bao mode the unit's IP allow exception reaches the Bao host, not only the
+unwrap API/port. After the helper spends the wrapping capability, PR code
+still has network reachability to unauthenticated Bao endpoints and any
+other reachable service on those addresses. It does not receive the Agent
+credential, but server/proxy vulnerabilities and anonymous API abuse remain
+residual attack surface. Filesystem isolation and a one-use capability do
+not equal network isolation. Actual unit/network proof and an explicit
+review/deployment risk decision remain outstanding; no risk go is invented.
+
 ## Placement, minting and migration
 
 place-key --openbao plan/<stack>.env NAME reads stdin, requests one existing
 staff-approve control-group approval on
 kv-admin/data/platform/stack-write, then CAS-merges the field into Bao.
 The sentinel is a nonsecret authorization marker, not a provider credential.
+**The approval is enforced by the installed script, not by a server control
+group on the KV write paths.** The privileged gateway certificate already has
+create/read/update on those paths. A compromised root process/certificate can
+bypass the sentinel and write directly; OpenBao does not cryptographically
+bind that sentinel approval to a later write. Changing this trust model needs
+separate design/review, not an implicit claim that it is server-enforced here.
 No envfile need exist. --replace explicitly replaces an existing field.
 A TAILSCALE_OAUTH_CLIENT_SECRET places ID and secret atomically under one
 approval. place-copied --openbao --scopes '<exact scopes>' uses this route,
@@ -50,13 +74,23 @@ become the owner and preserved envfiles for those stacks are not scanned or
 updated. Update that list in the same reviewed cutover as
 platform_stack_key_sources. No scheduler is added.
 
-Write acknowledgment is not effect proof: a failure before any KV write can
-clean up an unused new token. Once a write was attempted, every failed result
-(including CAS/permission errors after an internal client retry) requires
-exact-field readback. Only a higher version containing the intended fields
-confirms commit. An old version, missing path or failed readback is unresolved,
-not proof of noncommit: keep the new token, fail closed and reconcile using
-reported destination/token ID. Never roll KV back blindly or use stale files.
+Write acknowledgment is not effect proof. The KV CAS adapter explicitly sets
+BAO_MAX_RETRIES=0 (and its legacy alias), and disables HTTP redirects, for
+a single client HTTP attempt;
+the pinned CLI defaults to two retries otherwise. A zero-exit response without
+a KV version receipt is reconciled too (the CLI can exit zero for a disabled
+307 redirect). Pinned 2.7.1 HA forwarding invokes the active handler once;
+forwarding errors fall back to redirects, which this writer does not replay.
+This relies on the reviewed Bao endpoint, not an arbitrary replaying proxy;
+HA/proxy behavior still requires deployment proof. A pre-existing legacy
+create-only path is refused before any write. After an attempted write,
+exact-field readback at a higher version confirms commit and keeps the key.
+A canonical authenticated CAS/permission refusal plus a successful readback
+identical to the pre-write object AND version proves this single attempt
+was rejected, permitting cleanup of the unused new token. This is not an
+old-readback-only rule. Transport failures, failed readbacks, changed versions
+or mismatched objects remain unresolved: retain the new key, fail closed and
+reconcile the reported destination/token ID. No blind KV rollback/stale fallback.
 
 Rotation matches only the explicit AWS state and TF_VAR_push_* log-writer
 pairs; other custom names remain refused until separately modelled. A log writer is an external consumer:
