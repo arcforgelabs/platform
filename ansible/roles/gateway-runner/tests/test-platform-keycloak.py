@@ -29,7 +29,7 @@ class PlatformKeycloakTests(unittest.TestCase):
     def test_argv_takes_only_the_fixed_steps(self):
         with mock.patch.object(pk.os, "geteuid", return_value=0), \
                 mock.patch.object(pk.subprocess, "run") as run:
-            for argv in ([], ["keys"], [SHA], ["keys", SHA[:39]], ["keys", "main"], ["shell", SHA],
+            for argv in ([], ["keys"], [SHA], ["keys", SHA[:39]], ["shell", SHA],
                          ["playbook", SHA, "--limit", "all"], ["realm", SHA, "-e", "x=1"],
                          ["../keys", SHA], ["keys", SHA.upper()]):
                 with self.assertRaises(SystemExit, msg=argv):
@@ -92,7 +92,8 @@ class PlatformKeycloakTests(unittest.TestCase):
         )
         rs = types.SimpleNamespace(
             CONFIG=config, LIBEXEC="/nonexistent", PATH=os.environ["PATH"], Refused=Refused,
-            load=lambda name, path: tools, on_main=on_main, unpack=lambda stream, dest, tops: None,
+            load=lambda name, path: tools, on_main=on_main,
+            resolve=lambda github, repo, token, ref: on_main(github, repo, token, ref) or ref, unpack=lambda stream, dest, tops: None,
         )
         return rs, work
 

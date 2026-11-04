@@ -29,7 +29,7 @@ KEYS = "r2_access_key_id=id-1\nr2_secret_access_key=sec-1\n"
 class PlatformStaffKeycloakTests(unittest.TestCase):
     def test_argv_takes_only_a_mode_and_a_commit(self):
         with mock.patch.object(psk.os, "geteuid", return_value=0):
-            for argv in ([], ["check"], ["run", SHA], ["apply", "main"], ["apply", SHA, "--tags=x"], ["-e", SHA]):
+            for argv in ([], ["check"], ["run", SHA], ["apply", SHA, "--tags=x"], ["-e", SHA]):
                 with self.assertRaises(SystemExit, msg=argv):
                     psk.main(argv)
 
@@ -88,6 +88,7 @@ class PlatformStaffKeycloakTests(unittest.TestCase):
         rs = types.SimpleNamespace(
             CONFIG=config, LIBEXEC="/nonexistent", PATH=os.environ["PATH"], Refused=Refused,
             load=lambda name, path: tools, on_main=on_main,
+            resolve=lambda github, repo, token, ref: on_main(github, repo, token, ref) or ref,
             unpack=lambda stream, dest, tops: os.makedirs(os.path.join(dest, "ansible"), exist_ok=True),
             ROLE_LOCK="gateway-role", locks=[],
         )
