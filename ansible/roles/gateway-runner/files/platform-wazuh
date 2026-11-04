@@ -5,6 +5,7 @@
     sudo platform-wazuh report
     sudo platform-wazuh seal <40-character commit on main>
     sudo platform-wazuh shred
+    sudo platform-wazuh finish <40-character commit on main>
     sudo platform-wazuh manager <40-character commit on main> [--no-alloy-token]
     sudo platform-wazuh agents <host> <40-character commit on main> [--no-alloy-token]
 
@@ -23,6 +24,10 @@ Steps (ansible/roles/wazuh-manager/README.md, rows 7 and 9, platform#185):
                 at their repo path, for a pull request
     shred       shred that first-boot file on wazuh-1, once a sealed copy is
                 in the out folder
+    finish      run the commit's tofu/wazuh-host/wazuh-finish.sh on wazuh-1:
+                the end of first boot (password change, dashboard
+                certificate, package holds, update timers), for a box where
+                first boot stopped there (Deploy #399)
     manager     ansible-playbook playbooks/security-monitoring.yml
                 --limit wazuh-1, from the commit
     agents      the same playbook --limit <host>: the Wazuh agent and Alloy
@@ -62,6 +67,7 @@ SHA = re.compile(r"[0-9a-f]{40}")
 HOST = re.compile(r"[a-z][a-z0-9-]{0,62}")
 FILE = "/root/wazuh-install/wazuh-passwords.txt"
 SEALED = "secrets/wazuh/break-glass/dashboard.sops.yaml"
+FINISH = "tofu/wazuh-host/wazuh-finish.sh"
 # wazuh-passwords-tool.sh -a names API users "Wazuh API user <name>".
 LINE = re.compile(r"The password for (?:Wazuh API )?user (admin|wazuh-wui) is (\S+)\s*$")
 TAILNET_NAME = "wazuh-1.tail652898.ts.net"
@@ -111,7 +117,7 @@ def load_role_self(path: str = ROLE_SELF):
 def parse(argv: list[str]) -> tuple[str, str | None]:
     if argv in (["status"], ["report"], ["shred"]):
         return argv[0], None
-    if len(argv) == 2 and argv[0] == "seal" and SHA.fullmatch(argv[1]):
+    if len(argv) == 2 and argv[0] in ("seal", "finish") and SHA.fullmatch(argv[1]):
         return argv[0], argv[1]
     if argv[:1] == ["manager"] and len(argv) in (2, 3) and SHA.fullmatch(argv[1]) \
             and argv[2:] in ([], ["--no-alloy-token"]):
@@ -281,6 +287,10 @@ def main(argv: list[str]) -> int:
         if step == "seal":
             return seal(rs, sha)
         dest = fetch(rs, sha)
+        if step == "finish":
+            with open(os.path.join(dest, FINISH)) as f:
+                script = f.read()
+            return subprocess.run(SSH + ["bash -s"], input=script, text=True).returncode
     except (Refused, rs.Refused) as reason:
         print(f"platform-wazuh: refused: {reason}", file=sys.stderr)
         return 1

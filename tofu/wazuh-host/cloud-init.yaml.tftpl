@@ -99,6 +99,10 @@ write_files:
       Persistent=true
       [Install]
       WantedBy=timers.target
+  - path: /usr/local/sbin/wazuh-finish
+    permissions: "0700"
+    content: |
+      ${indent(6, finish)}
   - path: /run/wazuh-firstboot.sh
     permissions: "0700"
     content: |
@@ -190,33 +194,7 @@ write_files:
       grep -q '<logall_json>yes</logall_json>' "$conf"
       systemctl restart wazuh-manager
 
-      # Change every default password (indexer users and API users). The
-      # new set is in /root/wazuh-install/wazuh-passwords.txt (root 0600)
-      # until Samuel copies admin and wazuh-wui into Bitwarden and paper;
-      # then an agent shreds it (README.md, After first boot).
-      tar -xOf wazuh-install-files.tar wazuh-install-files/wazuh-passwords.txt >old-passwords.txt
-      api_pw="$(awk '/api_username: .wazuh.$/ {getline; print $2; exit}' old-passwords.txt | tr -d "'")"
-      tool=/usr/share/wazuh-indexer/plugins/opensearch-security/tools/wazuh-passwords-tool.sh
-      # -nl lines (the passwords) go to stdout only, never to the tool's log.
-      # The old API password is on the command line for a moment, on a box
-      # where only root runs at this point.
-      bash "$tool" -a -au wazuh -ap "$api_pw" >wazuh-passwords.txt 2>&1
-      unset api_pw
-      shred -u old-passwords.txt
-      grep -c 'The password for' wazuh-passwords.txt
-
-      # Dashboard TLS: the tailnet certificate, renewed daily.
-      dash=/etc/wazuh-dashboard/opensearch_dashboards.yml
-      /usr/local/sbin/wazuh-dashboard-cert
-      sed -i 's#^server.ssl.certificate: .*#server.ssl.certificate: /etc/wazuh-dashboard/certs/tailnet.pem#' "$dash"
-      sed -i 's#^server.ssl.key: .*#server.ssl.key: /etc/wazuh-dashboard/certs/tailnet-key.pem#' "$dash"
-      systemctl restart wazuh-dashboard
-
-      # Wazuh moves only by pull request.
-      apt-mark hold wazuh-manager wazuh-indexer wazuh-dashboard filebeat
-      # Security updates again, now that Wazuh is held.
-      systemctl start apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service
-      systemctl daemon-reload
-      systemctl enable --now wazuh-dashboard-cert.timer
+      # The rest is one file, so platform-wazuh finish can run it again.
+      /usr/local/sbin/wazuh-finish
 runcmd:
   - [bash, /run/wazuh-firstboot.sh]

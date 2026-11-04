@@ -65,6 +65,7 @@ resource "vultr_instance" "wazuh" {
     gateway_ssh_public_key = var.gateway_ssh_public_key
     wazuh_version          = var.wazuh_version
     wazuh_install_sha256   = var.wazuh_install_sha256
+    finish                 = file("${path.module}/wazuh-finish.sh")
   })
 
   lifecycle {

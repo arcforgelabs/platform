@@ -43,7 +43,7 @@ class PlatformWazuhTests(unittest.TestCase):
         with mock.patch.object(pw.os, "geteuid", return_value=0):
             for argv in ([], ["passwords"], ["seal"], ["shred", "-f"], ["status", "-v"], ["manager"],
                          ["manager", SHA[:39]], ["manager", SHA, "--limit", "all"], ["manager", SHA, "--check"], ["shell"],
-                         ["seal", "main"], ["shred", SHA], ["agents", SHA], ["agents", "wazuh-1", SHA],
+                         ["seal", "main"], ["finish"], ["finish", "main"], ["shred", SHA], ["agents", SHA], ["agents", "wazuh-1", SHA],
                          ["agents", "Bad_Host", SHA], ["agents", "prod-staff-keycloak", SHA, "-e", "x=y"],
                          ["agents", "prod-staff-keycloak", SHA, "--check"], ["agents", "all", "main"]):
                 with self.assertRaises(SystemExit, msg=argv):
@@ -117,6 +117,28 @@ class PlatformWazuhTests(unittest.TestCase):
             run.return_value.returncode = 0
             self.assertEqual(pw.main(["shred"]), 0)
         self.assertEqual(run.call_args.args[0], pw.SSH + [pw.REMOTE["shred"]])
+
+    def test_finish_runs_the_commits_script_on_wazuh_1(self):
+        rs, work = self.fake_role_self()
+        real_unpack = rs.unpack
+
+        def unpack(stream, dest, tops):
+            real_unpack(stream, dest, tops)
+            os.makedirs(os.path.join(dest, "tofu", "wazuh-host"))
+            with open(os.path.join(dest, pw.FINISH), "w") as f:
+                f.write("echo finish\n")
+
+        rs.unpack = unpack
+        with self.patched(rs, work), mock.patch.object(pw.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            self.assertEqual(pw.main(["finish", SHA]), 0)
+        self.assertEqual(rs.locks, [("gateway-role", True), ("wazuh", False)])
+        self.assertEqual(run.call_args.args[0], pw.SSH + ["bash -s"])
+        self.assertEqual(run.call_args.kwargs["input"], "echo finish\n")
+        rs, work = self.fake_role_self(on_main_status="behind")
+        with self.patched(rs, work), mock.patch.object(pw.subprocess, "run") as run:
+            self.assertEqual(pw.main(["finish", SHA]), 1)
+        run.assert_not_called()
 
     def test_manager_refused_when_the_commit_is_not_on_main(self):
         rs, work = self.fake_role_self(on_main_status="behind")
