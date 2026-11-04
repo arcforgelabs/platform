@@ -69,11 +69,48 @@ link and the click steps:
 
 | Step | When |
 |---|---|
-| A typed go line that names the step (and the commit) | Every live change, with its Deploy record (`docs/tracking.md`) |
+| A typed go line: `go queue <n>` (or `go window <n> for <h>h` when the queue record says `mode = "window"`), naming each delete | Every live change, with its Deploy record (`docs/tracking.md`), listed on a Deploy queue issue (platform#696). One job alone may still take a go that names its step and commit |
 | identity@ Google sign-in with his YubiKey on workstation-01 | A one-hour Google token for a GCP stack (`scripts/gcp/place-token`) |
 | Bitwarden unlock on workstation-01 | A key read by `bitwarden-guard` that is not in OpenBao yet |
 | YubiKey sign-in and a typed `yes` in the window that `scripts/openbao/staff-approve.sh` opens | One batch of `mint-token` and `linode-mint-token` runs, at most 8: each run reads the Cloudflare master or the Linode parent from OpenBao once (platform#221, #690) |
 | A provider console click (for example **Copy** on a new Tailscale OAuth client) | Only where the provider has no API; `scripts/gateway/place-copied` then moves it with no paste |
+
+### One go for a queue
+
+One typed go approves every job on a Deploy queue issue (platform#696). The
+go names no commit; each job checks itself at its slot. Steps:
+
+1. Open a **Deploy queue** issue (`.github/ISSUE_TEMPLATE/deploy_queue.yml`).
+   Its TOML lists each job: Deploy record, commands, own files, expected
+   plan counts, deletes (one word each), resources, key scopes, sign-ins and
+   hand steps.
+2. Run `scripts/gateway/queue-check preflight <record>` and each job's own
+   preflight (`--preflight` on a mint, a plan, a check run). Fix every
+   failure first. Paste the output in the issue. The preflight refuses a key
+   that misses a scope its resources need, for example `events:read_only`
+   for a Linode box delete.
+3. Ask Samuel for one line, with the sign-in total from the preflight:
+   `go queue <n> with deletes <name> ...`. The line must name every delete on
+   the record, and no other.
+4. Run `queue-check go <record> "<his line>" --main <main now>` and post its
+   JSON on the issue. It holds the base commit and a fingerprint of each job.
+5. At each job's slot (the coordinator still gives the slot, one job at a
+   time), run `queue-check job <record> <id> --approval <json> --head <newest main>`,
+   with `--plan ADD,CHANGE,DESTROY` for a plan job. Exit 0: run the job at
+   that main. Exit 3: the job's files or its table changed; ask a new go for
+   that job only. Exit 4: stop; nothing runs.
+6. For a job's key reads, give `staff-approve.sh` the reads from the record:
+   `queue-check reads <record> <id> ... --approval <json> > reads.txt`, then
+   `scripts/openbao/staff-approve.sh --expect reads.txt --count <N>`. Samuel
+   signs in with his YubiKey; his queue go stands for the typed `yes`. The
+   script approves only when the waiting reads are exactly those reads.
+   List each job's OpenBao paths as `key_reads` on the record.
+
+**Window mode** is the switch for a faster queue: `mode = "window"` on the
+record, and the line `go window <n> for <hours>h with deletes ...` (1 to 12
+hours). A job then runs at any main until the window ends, with no files
+check. Deletes are still named, and a plan may not destroy more than its job
+names. Samuel picks the mode; an agent never changes it after his go.
 
 ### One sign-in for a batch of mints
 
@@ -91,3 +128,9 @@ Plan every mint of a step together, so that Samuel signs in once (platform#690):
    once; the staff token is revoked.
 
 Never approve a read outside this script, and never more reads than the list holds.
+
+Without `--expect`, ask for the `yes`, or relay a device code, only when the window shows it: the
+script has printed every path and waits at `Approve these N reads? Type yes:`,
+or the job has printed its code. A `yes` typed before that goes to the wrong
+prompt and does not count, and a device code expires while it waits. Post such
+an ask at once, as a live-timer ask, with the time it expires.

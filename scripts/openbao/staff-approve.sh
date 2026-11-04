@@ -15,11 +15,23 @@
 # them. One typed yes approves the listed reads only. It sees no value. Each
 # mint job reads once and then revokes its wrapping token. The staff token is
 # revoked on exit, and lives at most 15 minutes in any case.
+#
+# --expect <file> replaces the typed yes with Samuel's queue go (platform#696):
+# the file is `scripts/gateway/queue-check reads` for the approved queue
+# record, one path per line. The batch is approved only when the waiting
+# paths are exactly those paths; else nothing is approved. The YubiKey
+# sign-in is still his.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 max=8
-usage="usage: staff-approve.sh <accessor> [<accessor> ...] | staff-approve.sh --count <N> (N at most $max)"
+usage="usage: staff-approve.sh [--expect <file>] <accessor> [<accessor> ...] | staff-approve.sh [--expect <file>] --count <N> (N at most $max)"
 fail() { echo "error: $*; nothing approved" >&2; exit 1; }
+expect=""
+if [ "${1:-}" = --expect ]; then
+  [ -f "${2:-}" ] || { echo "$usage" >&2; exit 2; }
+  expect="$2"
+  shift 2
+fi
 if [ "${1:-}" = --count ]; then
   [ "$#" = 2 ] && [[ "$2" =~ ^[1-9]$ ]] || { echo "$usage" >&2; exit 2; }
   count="$2"
@@ -48,10 +60,12 @@ done
 [ "$(printf '%s\n' "${accessors[@]}" | sort -u | wc -l)" -eq "$count" ] || fail "an accessor is listed twice"
 
 n=0
+paths=()
 for accessor in "${accessors[@]}"; do
   n=$((n + 1))
   request="$(bao write -format=json sys/control-group/request accessor="$accessor")" || fail "read $n is not waiting"
   path="$(jq -r .data.request_path <<<"$request")"
+  paths+=("$path")
   echo "$n. $path"
   case "$path" in
     kv-admin/data/*) ;;
@@ -59,7 +73,14 @@ for accessor in "${accessors[@]}"; do
   esac
   [ "$(jq -r .data.approved <<<"$request")" = false ] || fail "read $n is approved already"
 done
-read -r -p "Approve these $count reads? Type yes: " answer || answer=""
+if [ -n "$expect" ]; then
+  [ "$(printf '%s\n' "${paths[@]}" | sort)" = "$(grep -v '^$' "$expect" | sort)" ] \
+    || fail "the waiting reads are not the reads on the approved queue record ($expect)"
+  answer=yes
+  echo "Approved by the queue go: the waiting reads are the reads on its record."
+else
+  read -r -p "Approve these $count reads? Type yes: " answer || answer=""
+fi
 [ "$answer" = yes ] || { echo "Not approved."; exit 1; }
 n=0
 for accessor in "${accessors[@]}"; do

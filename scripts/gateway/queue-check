@@ -1,0 +1,228 @@
+#!/usr/bin/python3 -I
+"""Check a queue record of gateway jobs: one typed go for the whole queue (platform#696).
+
+    queue-check preflight <record>
+    queue-check go <record> "<typed line>" --main <40-character main commit>
+    queue-check job <record> <job id> --approval <go output> --head <newest main> [--plan ADD,CHANGE,DESTROY]
+    queue-check reads <record> <job id> [<job id> ...] --approval <go output>
+
+<record> is a TOML file, or the body of a "Deploy queue" issue with one ```toml block
+(.github/ISSUE_TEMPLATE/deploy_queue.yml). It runs on a workstation or in a session,
+in a checkout of this repo; it reads no key and changes nothing.
+
+The record's `mode` is the switch:
+  queue   (default) go line `go queue <n> [with deletes <name> ...]`. At its slot a job
+          runs at the newest main only when `git diff` from the go's base commit to that
+          main touches none of the job's `files`, and its plan counts equal `plan`.
+  window  go line `go window <n> for <hours>h [with deletes <name> ...]`. A job runs at
+          any main until the window ends, with no files check. A plan may not destroy
+          more than the deletes the job names.
+In both modes every delete on the record must be named in the line, and a job whose
+table changed after the go needs a new go.
+
+preflight lists each job's hand steps and the sign-ins, and refuses a job whose key
+scopes miss a scope that its resources need (SCOPE_NEEDS). Run it before the ask.
+go prints the approval as JSON: post it on the queue issue and keep it for `job`.
+job exits 0 to run, 3 to pause (ask a new go for this job), 4 to stop (nothing runs).
+reads prints the `key_reads` of the listed jobs (OpenBao paths, one per line) for
+scripts/openbao/staff-approve.sh --expect, so the queue go stands for the window's
+typed yes. It refuses a job that changed on the record after the go.
+"""
+import datetime
+import hashlib
+import json
+import re
+import subprocess
+import sys
+import tomllib
+
+SHA = re.compile(r"[0-9a-f]{40}")
+NAME = re.compile(r"[A-Za-z0-9._:/-]+")
+MAX_WINDOW_HOURS = 12
+RUN, PAUSE, STOP = 0, 3, 4
+# The scopes a Linode resource needs, as runs have shown. read_write covers read_only.
+SCOPE_NEEDS = {
+    # 3.2 delete, 3 Nov 2026: a box delete waits on its events, so a key without events stops halfway.
+    "linode_instance": {"linodes:read_write", "events:read_only"},
+    "linode_volume": {"volumes:read_write", "events:read_only"},
+    "linode_firewall": {"firewall:read_write"},
+}
+
+
+class Refused(Exception):
+    pass
+
+
+def load(path: str) -> dict:
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    block = re.search(r"```toml\n(.*?)```", text, re.S)
+    try:
+        rec = tomllib.loads(block.group(1) if block else text)
+    except tomllib.TOMLDecodeError as e:
+        raise Refused(f"the record is not valid TOML: {e}")
+    if not isinstance(rec.get("queue"), int):
+        raise Refused("the record needs queue = <issue number>")
+    if rec.setdefault("mode", "queue") not in ("queue", "window"):
+        raise Refused('mode is "queue" or "window"')
+    jobs = rec.get("job") or []
+    if not jobs:
+        raise Refused("the record lists no [[job]]")
+    seen = set()
+    for j in jobs:
+        jid = j.get("id")
+        if not isinstance(jid, str) or jid in seen:
+            raise Refused(f"each job needs a unique id (got {jid!r})")
+        seen.add(jid)
+        if not isinstance(j.get("record"), int) or not j.get("commands"):
+            raise Refused(f"job {jid}: needs record = <Deploy record> and commands")
+        if rec["mode"] == "queue" and not j.get("files"):
+            raise Refused(f"job {jid}: queue mode needs files (the paths the job runs)")
+        for d in j.get("deletes", []):
+            if not NAME.fullmatch(d):
+                raise Refused(f"job {jid}: delete name {d!r} must be one word (box-name-id)")
+        if "plan" in j and (len(j["plan"]) != 3 or not all(isinstance(n, int) for n in j["plan"])):
+            raise Refused(f"job {jid}: plan is [add, change, destroy]")
+    return rec
+
+
+def fingerprint(job: dict) -> str:
+    return hashlib.sha256(json.dumps(job, sort_keys=True).encode()).hexdigest()
+
+
+def deletes(rec: dict) -> list:
+    return sorted(d for j in rec["job"] for d in j.get("deletes", []))
+
+
+def missing_scopes(job: dict) -> list:
+    have = set(job.get("key_scopes", []))
+    have |= {s.replace(":read_write", ":read_only") for s in have}
+    need = set().union(*(SCOPE_NEEDS.get(r, set()) for r in job.get("resources", [])))
+    return sorted(need - have)
+
+
+def preflight(rec: dict) -> list:
+    lines, gaps = [f"queue {rec['queue']}, mode {rec['mode']}, {len(rec['job'])} jobs"], []
+    for j in rec["job"]:
+        steps = ", ".join(j.get("hand_steps", [])) or "none"
+        lines.append(f"  {j['id']} (#{j['record']}): {j.get('sign_ins', 0)} sign-ins; hand steps: {steps}")
+        if missing_scopes(j):
+            gaps.append(f"job {j['id']}: key scopes miss {', '.join(missing_scopes(j))} for {', '.join(j['resources'])}")
+    lines.append(f"total sign-ins: {sum(j.get('sign_ins', 0) for j in rec['job'])}")
+    if d := deletes(rec):
+        lines.append(f"deletes the go line must name: {' '.join(d)}")
+    if gaps:
+        raise Refused("; ".join(gaps))
+    return lines
+
+
+def go(rec: dict, line: str, main: str, now: datetime.datetime) -> dict:
+    if not SHA.fullmatch(main):
+        raise Refused("--main is the 40-character main commit now")
+    words = line.split()
+    named = []
+    if "with" in words:
+        i = words.index("with")
+        if words[i + 1:i + 2] != ["deletes"] or len(words) < i + 3:
+            raise Refused("write `with deletes <name> ...` at the end of the line")
+        words, named = words[:i], words[i + 2:]
+    q = str(rec["queue"])
+    if rec["mode"] == "queue":
+        if words != ["go", "queue", q]:
+            raise Refused(f"this record is in queue mode: the line is `go queue {q} ...`")
+        until = None
+    else:
+        m = re.fullmatch(r"(\d{1,2})h", words[4]) if len(words) == 5 else None
+        if words[:4] != ["go", "window", q, "for"] or not m:
+            raise Refused(f"this record is in window mode: the line is `go window {q} for <hours>h ...`")
+        hours = int(m.group(1))
+        if not 1 <= hours <= MAX_WINDOW_HOURS:
+            raise Refused(f"a window is 1 to {MAX_WINDOW_HOURS} hours")
+        until = (now + datetime.timedelta(hours=hours)).isoformat()
+    if sorted(named) != deletes(rec):
+        raise Refused(f"the line must name every delete on the record, and no other: {' '.join(deletes(rec)) or 'none'}")
+    return {"queue": rec["queue"], "mode": rec["mode"], "line": line, "base": main, "at": now.isoformat(),
+            "until": until, "jobs": {j["id"]: fingerprint(j) for j in rec["job"]}}
+
+
+def changed_files(base: str, head: str, paths: list) -> list:
+    out = subprocess.run(["git", "diff", "--name-only", f"{base}..{head}", "--", *paths],
+                         capture_output=True, text=True)
+    if out.returncode:
+        raise Refused(f"git diff failed: {out.stderr.strip()}")
+    return out.stdout.split()
+
+
+def job(rec: dict, jid: str, approval: dict, head: str, plan, now: datetime.datetime, diff=changed_files):
+    """(exit code, reason) for one job at its slot."""
+    j = next((x for x in rec["job"] if x["id"] == jid), None)
+    if j is None:
+        return STOP, f"job {jid} is not on queue {rec['queue']}"
+    if approval.get("queue") != rec["queue"] or approval.get("mode") != rec["mode"]:
+        return STOP, "the approval is for another queue or mode"
+    if approval["jobs"].get(jid) != fingerprint(j):
+        return PAUSE, f"job {jid} changed on the record after the go: ask a new go for it"
+    if rec["mode"] == "window":
+        if now > datetime.datetime.fromisoformat(approval["until"]):
+            return STOP, f"the window ended at {approval['until']}"
+    else:
+        if not SHA.fullmatch(head):
+            return STOP, "--head is the 40-character newest main"
+        files = diff(approval["base"], head, j["files"])
+        if files:
+            return PAUSE, f"job {jid}'s files changed since the go: {' '.join(files)}"
+    if plan is not None:
+        if rec["mode"] == "queue" and "plan" in j and list(plan) != j["plan"]:
+            return STOP, f"plan is {plan}, the record says {j['plan']}"
+        if plan[2] > len(j.get("deletes", [])):
+            return STOP, f"plan destroys {plan[2]}, the go names {len(j.get('deletes', []))} deletes"
+    return RUN, f"job {jid} may run at {head if rec['mode'] == 'queue' else 'this main'}"
+
+
+def reads(rec: dict, ids: list, approval: dict) -> list:
+    if approval.get("queue") != rec["queue"]:
+        raise Refused("the approval is for another queue")
+    out = []
+    for jid in ids:
+        j = next((x for x in rec["job"] if x["id"] == jid), None)
+        if j is None or approval["jobs"].get(jid) != fingerprint(j):
+            raise Refused(f"job {jid} is not on the approved record as it was at the go")
+        out += j.get("key_reads", [])
+    if not out:
+        raise Refused("the listed jobs have no key_reads")
+    return out
+
+
+def main(argv: list, now=None) -> int:
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    try:
+        if len(argv) == 2 and argv[0] == "preflight":
+            print("\n".join(preflight(load(argv[1]))))
+            return 0
+        if len(argv) == 5 and argv[0] == "go" and argv[3] == "--main":
+            print(json.dumps(go(load(argv[1]), argv[2], argv[4], now), indent=2))
+            return 0
+        if len(argv) >= 5 and argv[0] == "reads" and argv[-2] == "--approval":
+            with open(argv[-1], encoding="utf-8") as f:
+                print("\n".join(reads(load(argv[1]), argv[2:-2], json.load(f))))
+            return 0
+        if len(argv) in (7, 9) and argv[0] == "job" and argv[3] == "--approval" and argv[5] == "--head":
+            plan = None
+            if len(argv) == 9:
+                if argv[7] != "--plan" or not re.fullmatch(r"\d+,\d+,\d+", argv[8]):
+                    raise Refused("--plan is ADD,CHANGE,DESTROY")
+                plan = [int(n) for n in argv[8].split(",")]
+            with open(argv[4], encoding="utf-8") as f:
+                approval = json.load(f)
+            code, reason = job(load(argv[1]), argv[2], approval, argv[6], plan, now)
+            print(reason)
+            return code
+    except (Refused, OSError, ValueError, KeyError) as e:
+        print(f"queue-check: {e}", file=sys.stderr)
+        return STOP if argv[:1] == ["job"] else 1
+    print(__doc__.split("\n\n")[1], file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

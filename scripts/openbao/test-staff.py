@@ -235,6 +235,17 @@ check(bao(["token", "lookup"], token).returncode != 0, "staff-approve.sh: its st
 run, _ = approve_batch(["--count", "2"], f"{a_acc}\n{b_acc}\nyes\n")
 check(run.returncode == 0 and unwraps(a_wrap) and unwraps(b_wrap),
       "staff-approve.sh --count: signs in first, then takes the accessors, then approves")
+expect = WORK / "expect"
+expect.write_text("kv-admin/data/linode/parent\nkv-admin/data/cloudflare/master\n")
+(e_acc, e_wrap), (f_acc, f_wrap) = waiting("kv-admin/data/cloudflare/master"), waiting("kv-admin/data/linode/parent")
+run, _ = approve_batch(["--expect", str(expect), e_acc, f_acc], "")
+check(run.returncode == 0 and unwraps(e_wrap) and unwraps(f_wrap) and b"Approved by the queue go" in run.stdout,
+      "staff-approve.sh --expect: the queue go stands for the yes when the waiting reads match its record")
+expect.write_text("kv-admin/data/linode/parent\n")
+(g_acc, g_wrap), (h_acc, _) = waiting("kv-admin/data/cloudflare/master"), waiting("kv-admin/data/linode/parent")
+run, _ = approve_batch(["--expect", str(expect), g_acc, h_acc], "yes\n")
+check(run.returncode != 0 and not unwraps(g_wrap),
+      "staff-approve.sh --expect: a read that is not on the record approves nothing, even with a yes")
 old_acc, _ = a_acc, a_wrap
 fresh_acc, fresh_wrap = waiting("kv-admin/data/cloudflare/master")
 run, _ = approve_batch([old_acc, fresh_acc], "yes\n")

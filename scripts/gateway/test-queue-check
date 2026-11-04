@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Offline tests for queue-check: python3 scripts/gateway/test-queue-check"""
+import datetime
+import importlib.machinery
+import importlib.util
+import os
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+loader = importlib.machinery.SourceFileLoader("queue_check", os.path.join(HERE, "queue-check"))
+spec = importlib.util.spec_from_loader("queue_check", loader)
+qc = importlib.util.module_from_spec(spec)
+loader.exec_module(qc)
+
+MAIN, NEW = "a" * 40, "b" * 40
+NOW = datetime.datetime(2026, 11, 4, 1, 0, tzinfo=datetime.timezone.utc)
+RECORD = """Queue body text from the issue form.
+
+```toml
+queue = 700
+mode = "%s"
+
+[[job]]
+id = "delete-monitoring"
+record = 654
+commands = ["sudo -n platform-tofu destroy-target tofu/retire linode_instance.monitoring"]
+files = ["tofu/retire/"]
+plan = [0, 0, 1]
+deletes = ["prod-monitoring-93464052"]
+resources = ["linode_instance"]
+key_scopes = ["linodes:read_write", "events:read_only"]
+sign_ins = 1
+key_reads = ["kv-admin/data/linode/parent"]
+hand_steps = ["YubiKey sign-in"]
+
+[[job]]
+id = "unseal-playbook"
+record = 680
+commands = ["sudo -n platform-openbao unseal-playbook <main>"]
+files = ["ansible/playbooks/openbao-unseal.yml", "ansible/roles/openbao-unseal/"]
+```
+"""
+
+
+def record(mode="queue"):
+    text = RECORD % mode
+    f = tempfile.NamedTemporaryFile("w", suffix=".md", delete=False)
+    f.write(text)
+    f.close()
+    return qc.load(f.name)
+
+
+class QueueCheckTests(unittest.TestCase):
+    def test_preflight_refuses_a_box_delete_key_without_events(self):
+        # The 3.2 delete (3 Nov 2026) stopped halfway: its Linode key had no events scope.
+        rec = record()
+        rec["job"][0]["key_scopes"] = ["linodes:read_write"]
+        with self.assertRaisesRegex(qc.Refused, "events:read_only"):
+            qc.preflight(rec)
+        rec["job"][0]["key_scopes"] = ["linodes:read_write", "events:read_write"]
+        self.assertIn("total sign-ins: 1", qc.preflight(rec))
+
+    def test_queue_go_runs_at_newer_main_unless_the_job_files_changed(self):
+        rec = record()
+        with self.assertRaisesRegex(qc.Refused, "every delete"):
+            qc.go(rec, "go queue 700", MAIN, NOW)
+        approval = qc.go(rec, "go queue 700 with deletes prod-monitoring-93464052", MAIN, NOW)
+        other = lambda base, head, paths: []  # main moved, but only in other files
+        own = lambda base, head, paths: ["ansible/roles/openbao-unseal/tasks/main.yml"]
+        self.assertEqual(qc.job(rec, "unseal-playbook", approval, NEW, None, NOW, other)[0], qc.RUN)
+        self.assertEqual(qc.job(rec, "unseal-playbook", approval, NEW, None, NOW, own)[0], qc.PAUSE)
+        self.assertEqual(qc.job(rec, "delete-monitoring", approval, NEW, [0, 0, 2], NOW, other)[0], qc.STOP)
+        rec["job"][1]["commands"].append("sudo -n platform-openbao unseal-init <main>")
+        self.assertEqual(qc.job(rec, "unseal-playbook", approval, NEW, None, NOW, other)[0], qc.PAUSE)
+
+    def test_window_go_skips_the_files_check_and_ends_on_time(self):
+        rec = record("window")
+        with self.assertRaisesRegex(qc.Refused, "window mode"):
+            qc.go(rec, "go queue 700 with deletes prod-monitoring-93464052", MAIN, NOW)
+        approval = qc.go(rec, "go window 700 for 2h with deletes prod-monitoring-93464052", MAIN, NOW)
+        own = lambda base, head, paths: ["ansible/roles/openbao-unseal/tasks/main.yml"]
+        self.assertEqual(qc.job(rec, "unseal-playbook", approval, NEW, None, NOW, own)[0], qc.RUN)
+        self.assertEqual(qc.job(rec, "delete-monitoring", approval, NEW, [0, 0, 2], NOW, own)[0], qc.STOP)
+        late = NOW + datetime.timedelta(hours=3)
+        self.assertEqual(qc.job(rec, "unseal-playbook", approval, NEW, None, late, own)[0], qc.STOP)
+
+    def test_reads_lists_the_approved_key_reads_for_staff_approve(self):
+        rec = record()
+        approval = qc.go(rec, "go queue 700 with deletes prod-monitoring-93464052", MAIN, NOW)
+        self.assertEqual(qc.reads(rec, ["delete-monitoring"], approval), ["kv-admin/data/linode/parent"])
+        rec["job"][0]["key_reads"].append("kv-admin/data/cloudflare/master")
+        with self.assertRaisesRegex(qc.Refused, "as it was at the go"):
+            qc.reads(rec, ["delete-monitoring"], approval)
+
+
+if __name__ == "__main__":
+    unittest.main()
