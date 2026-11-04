@@ -215,12 +215,14 @@ unseal_snapshot_check() {
   say "snapshot sign-in and upload: ok"
 }
 
-# Unseal $BAO_ADDR with the one Shamir share read on stdin. The share goes
-# through a pipe to the HTTP API, never in argv. Prints the sealed flag.
+# Unseal $BAO_ADDR with the one key read on stdin (a Shamir share, or with
+# "migrate" a recovery key for a seal move). The key goes through a pipe to
+# the HTTP API, never in argv. Prints the sealed flag.
 unseal_from_stdin() {
-  local cacert=()
+  local cacert=() migrate=false
+  [ "${1:-}" = migrate ] && migrate=true
   [ -n "${BAO_CACERT:-}" ] && cacert=(--cacert "$BAO_CACERT")
-  jq -Rc '{key: .}' | curl -sS --fail "${cacert[@]}" -X PUT --data-binary @- \
+  jq -Rc --argjson m "$migrate" '{key: ., migrate: $m}' | curl -sS --fail "${cacert[@]}" -X PUT --data-binary @- \
     "$BAO_ADDR/v1/sys/unseal" | jq -r .sealed
 }
 

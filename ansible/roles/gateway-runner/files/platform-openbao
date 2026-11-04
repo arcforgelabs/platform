@@ -41,6 +41,10 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day", platform#219):
                 scripts/openbao/unseal-reset.sh: after an unseal-init that
                 stopped part way, move the box's Raft data aside (no delete)
                 so unseal-init can run again. Refuses once anything uses it
+    seal-migrate
+                scripts/openbao/seal-migrate.sh: finish the main OpenBao's
+                seal move to the unseal box. Reads the recovery key on
+                stdin, from scripts/openbao/seal-migrate-ceremony.sh
     publish     no script: makes the SOPS files that an earlier step left in
                 out/<commit>-*/ readable to the operator (folders 0755,
                 SOPS files 0644). Every step does this at its end too.
@@ -90,6 +94,7 @@ STEPS = {
     "unseal-init": ("", ["scripts/openbao/unseal-init.sh"]),
     "unseal-open": ("", ["scripts/openbao/unseal-open.sh"]),
     "unseal-reset": ("", ["scripts/openbao/unseal-reset.sh"]),
+    "seal-migrate": ("", ["scripts/openbao/seal-migrate.sh"]),
 }
 
 TOFU = ["platform-tofu", "tofu", "tofu/prod-forge-openbao"]
