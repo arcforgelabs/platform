@@ -12,7 +12,8 @@ locals {
   # Additional voters exist only in the production default workspace.
   raft_nodes = terraform.workspace == "default" && var.label == "prod-forge-openbao" ? toset(["prod-forge-openbao-2", "prod-forge-openbao-3"]) : toset([])
 
-  # Preserve the existing unseal address and drill behavior.
+  # The transit unseal box exists once, for the live cluster only. The
+  # restore-drill workspace (label prod-forge-openbao-drill) never makes one.
   unseal = var.label == "prod-forge-openbao" && var.unseal_box ? toset(["prod-forge-openbao-unseal"]) : toset([])
 }
 
@@ -24,7 +25,7 @@ resource "tailscale_tailnet_key" "join" {
   ephemeral           = false
   preauthorized       = true
   expiry              = 3600
-  tags                = ["tag:openbao"]
+  tags                = [var.label == "prod-forge-openbao-drill" ? "tag:openbao-drill" : "tag:openbao"]
   description         = "${var.label} first boot"
   recreate_if_invalid = "never"
 }
@@ -64,7 +65,7 @@ resource "linode_instance" "openbao" {
       tailscale_apt_key_fpr  = local.tailscale_apt_key_fpr
       authkey                = tailscale_tailnet_key.join.key
       gateway_ssh_public_key = var.gateway_ssh_public_key
-      tag                    = "tag:openbao"
+      tag                    = var.label == "prod-forge-openbao-drill" ? "tag:openbao-drill" : "tag:openbao"
     }))
   }
 

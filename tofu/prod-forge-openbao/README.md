@@ -250,11 +250,7 @@ public addresses (R2 IP locks only). Sibling #743 owns inventory, transit-only
 startup and TLS retry_join; never initialise these boxes separately or run a
 static-seal play against them. This stack never distributes a seal key.
 
-This is additive source, not approval for boxes or spend. Build on #734 and merge
-only in coordinator queue order. Existing main/unseal resource addresses remain
-unchanged. Before apply, this stack's provider plan MUST show only six additions
-(two instances, firewalls and join keys), zero changes/replacements/deletes. Stop
-for any other result. Provider plan/apply: NOT RUN by this source-only task.
-The separate tailnet policy is an in-place change applied on merge; it allows
-only OpenBao-tagged peers on TCP 8200/8201. Customer, gateway and operator access
-to 8201 stays denied.
+The restore drill joins as tag:openbao-drill, separate from production voters.
+Only the gateway reaches its SSH/API; neither drill nor production voters can
+reach each other's API/cluster ports, and the drill cannot reach the unseal box.
+The original production/unseal resource addresses remain unchanged.

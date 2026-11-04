@@ -47,6 +47,8 @@
     // (tofu/keycloak-host, #215 step 5.1). Both send Wazuh agent events
     // from first boot; their own grants are below.
     "tag:openbao": ["autogroup:owner"],
+    // Drill is isolated; production join client may mint only its initial tag.
+    "tag:openbao-drill": ["autogroup:owner", "tag:openbao"],
     // The transit unseal box prod-forge-openbao-unseal (platform#675). It
     // holds the one key that unseals the OpenBao nodes. Only the gateway
     // (SSH and API) and the OpenBao nodes (API) reach it; it reaches nothing.
@@ -210,7 +212,13 @@
       "ip": ["tcp:22", "tcp:8200"],
     },
     {
-      // Raft join API and cluster traffic: voters only, never SSH.
+      // Static restore drill: only the gateway can install/check it.
+      "src": ["tag:gateway"],
+      "dst": ["tag:openbao-drill"],
+      "ip": ["tcp:22", "tcp:8200"],
+    },
+    {
+      // Raft join API and cluster traffic: production voters only, never SSH.
       "src": ["tag:openbao"],
       "dst": ["tag:openbao"],
       "ip": ["tcp:8200", "tcp:8201"],
@@ -284,6 +292,19 @@
   "ssh": [],
 
   "tests": [
+    {
+      "src": "tag:openbao-drill",
+      "deny": ["tag:openbao:22", "tag:openbao:8200", "tag:openbao:8201", "tag:openbao-unseal:8200"],
+    },
+    {
+      "src": "tag:openbao",
+      "deny": ["tag:openbao-drill:22", "tag:openbao-drill:8200", "tag:openbao-drill:8201"],
+    },
+    {
+      "src": "tag:gateway",
+      "accept": ["tag:openbao-drill:22", "tag:openbao-drill:8200"],
+      "deny": ["tag:openbao-drill:8201"],
+    },
     {
       // Customer Keycloak: operators reach the admin console only; the
       // gateway reaches the admin API and SSH 2222; customers reach nothing.

@@ -72,6 +72,10 @@ run "drill_label" {
     error_message = "The restore drill builds its own host."
   }
   assert {
+    condition     = tolist(tailscale_tailnet_key.join.tags) == tolist(["tag:openbao-drill"])
+    error_message = "The drill never gets a production-voter tag or access to its cluster ports."
+  }
+  assert {
     condition     = length(linode_instance.unseal) == 0 && length(tailscale_tailnet_key.unseal) == 0 && length(linode_instance.raft_node) == 0 && length(tailscale_tailnet_key.raft_node) == 0 && length(linode_firewall.raft_node) == 0
     error_message = "The drill workspace never makes an unseal box."
   }

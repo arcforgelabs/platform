@@ -44,6 +44,11 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(raft[0]["src"], ["tag:openbao"])
         self.assertEqual(raft[0]["dst"], ["tag:openbao"])
         self.assertEqual(set(raft[0]["ip"]), {"tcp:8200", "tcp:8201"})
+        drill = [g for g in policy()["grants"] if "tag:openbao-drill" in g["dst"] or "tag:openbao-drill" in g["src"]]
+        self.assertEqual(len(drill), 1)
+        self.assertEqual(drill[0]["src"], ["tag:gateway"])
+        self.assertEqual(drill[0]["dst"], ["tag:openbao-drill"])
+        self.assertEqual(set(drill[0]["ip"]), {"tcp:22", "tcp:8200"})
 
     def test_no_agent_tag_joins_the_tailnet(self) -> None:
         # Agents work through pull requests and the support jump host; they
