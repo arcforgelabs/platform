@@ -89,10 +89,19 @@ and use a stable prod-forge-openbao R2 prefix. A leadership change during a runn
 snapshot may visibly duplicate a snapshot once; no distributed scheduler is added.
 Audit uploads remain per-node with separate credentials. New-node R2 SOPS inputs
 are host-specific and MUST exist before the role; main's IP-locked keys are never
-shared. Standbys' snapshot freshness alerts must be interpreted alongside the
-cluster leader, not as evidence each standby should upload.
+shared. The snapshot freshness alert in tofu/grafana/security.tf aggregates the three
+production voters into one backup domain, independently from unseal/drill.
 
 Deploy/queue source and explicit unrun/bootstrap/restore gates:
 [docs/deploy-drafts/openbao-raft](../../../docs/deploy-drafts/openbao-raft/record.md).
-The transit restore follow-up remains a live gate, not a claim that the old
+The platform#675 follow-up **Transit-sealed isolated restore drill** remains a live gate, not a claim that the old
 static-only drill works. No resources or credentials were created by this source.
+
+
+The drill role rejects production transit/migrate seals before SOPS lookups.
+The separate tag:openbao-drill grants no production/unseal route. The system CA
+bundle remains deliberate: Tailscale renews public HTTPS certificate chains; pinning
+one issuing intermediate would introduce another rotation owner and could strand
+joins. DNS servername verification and tailnet peer restrictions remain mandatory.
+Before raft-staff, raft-playbook must have pinned both new hosts using the existing
+Ansible accept-new policy; strict verification in staff setup must never be relaxed.

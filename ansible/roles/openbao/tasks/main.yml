@@ -6,6 +6,7 @@
       - openbao_seal in ['static', 'migrate', 'transit', 'shamir']
       - (openbao_seal == 'shamir') == (inventory_hostname == 'prod-forge-openbao-unseal')
       # Migration is main-only; new voters can never receive a static seal.
+      - openbao_seal not in ['migrate', 'transit'] or inventory_hostname in ['prod-forge-openbao', 'prod-forge-openbao-2', 'prod-forge-openbao-3']
       - openbao_seal != 'migrate' or inventory_hostname == 'prod-forge-openbao'
       - inventory_hostname not in ['prod-forge-openbao-2', 'prod-forge-openbao-3'] or openbao_seal == 'transit'
       - openbao_raft_peers | difference(['prod-forge-openbao', 'prod-forge-openbao-2', 'prod-forge-openbao-3']) | length == 0

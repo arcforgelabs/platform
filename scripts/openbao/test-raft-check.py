@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import shutil
 import tempfile
 import unittest
 
@@ -41,6 +42,35 @@ esac
                 self.assertNotIn("synthetic-sensitive-token", result.stdout + result.stderr)
                 if success:
                     self.assertEqual(len(result.stdout.splitlines()), 4)
+
+
+class CeremonyTest(unittest.TestCase):
+    def test_fixed_main_forwarding_and_rejected_refs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root / "scripts/openbao/staff-ceremony.sh"
+            script.parent.mkdir(parents=True)
+            shutil.copyfile(HERE / "staff-ceremony.sh", script)
+            kit = root / "secrets/recovery/openbao-init-synthetic.sops.json"
+            kit.parent.mkdir(parents=True)
+            kit.write_text("{}")
+            tools = root / "bin"
+            tools.mkdir()
+            (tools / "sops").write_text("#!/bin/sh\necho synthetic-recovery-input\n")
+            (tools / "ssh").write_text("#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' \"$@\"\n")
+            for tool in tools.iterdir():
+                tool.chmod(0o755)
+            for argv, step, ref in ((["--raft", "main"], "raft-staff", "main"),
+                                    (["main"], "staff", "main"),
+                                    (["--raft", "a" * 40], "raft-staff", "a" * 40)):
+                result = subprocess.run(["bash", str(script), *argv], text=True, capture_output=True,
+                                        env={**os.environ, "PATH": str(tools) + ":" + os.environ["PATH"]})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.splitlines(), ["-T", "prod-forge-gateway", "sudo", "-n", "platform-openbao", step, ref])
+                self.assertNotIn("synthetic-recovery-input", result.stdout + result.stderr)
+            for argv in (["--raft", "branch"], ["--raft", "main", "extra"], ["--bad", "main"], ["--raft", "-e"]):
+                result = subprocess.run(["bash", str(script), *argv], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
 
 
 if __name__ == "__main__":

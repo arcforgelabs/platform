@@ -165,13 +165,13 @@ an ask at once, as a live-timer ask, with the time it expires.
 ### OpenBao Raft commands (#743)
 
 OpenBao-only additions to the existing fixed platform-openbao dispatcher:
-- sudo -n platform-openbao raft-playbook MAIN_SHA: preflight main's unsealed
+- sudo -n platform-openbao raft-playbook main: preflight main's unsealed
   transit seal, then serial role on the three production voters, never drill/unseal.
-- scripts/openbao/staff-ceremony.sh --raft MAIN_SHA: workstation recovery-kit
+- scripts/openbao/staff-ceremony.sh --raft main: workstation recovery-kit
   PIN/touch; pipes only the recovery key to fixed raft-staff on the gateway.
   Applies reviewed policies and registers host-local snapshot public certificates,
   then revokes ephemeral root. No arbitrary flags/hosts/files reach the dispatcher.
-- sudo -n platform-openbao raft-check MAIN_SHA: read-only Raft peer table; succeeds
+- sudo -n platform-openbao raft-check main: read-only Raft peer table; succeeds
   only for exactly the three named voters with one leader. No token output.
 
 These are source interfaces, not installed commands or live approval. Each needs

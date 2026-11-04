@@ -5,7 +5,7 @@ mode = "queue"
 [[job]]
 id = "gateway-openbao-tools"
 record = 0
-commands = ["sudo -n platform-role-self MAIN_SHA"]
+commands = ["sudo -n platform-role-self main"]
 files = ["ansible/roles/gateway-runner", "versions.yaml"]
 deletes = []
 sign_ins = 0
@@ -27,10 +27,10 @@ hand_steps = []
 id = "openbao-voter-writers"
 record = 0
 commands = [
-  "sudo -n mint-token --master openbao mint openbao-2-r2-writer --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-openbao-snapshots --allow-ip NODE2_IPV4/32 --allow-ip NODE2_IPV6/128 --fields s3 --env-file /etc/arcforge/secrets/openbao/prod-forge-openbao-2-r2-writer.env",
-  "sudo -n mint-token --master openbao mint openbao-2-audit-writer --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-platform-deploy-log --allow-ip NODE2_IPV4/32 --allow-ip NODE2_IPV6/128 --fields s3 --env-file /etc/arcforge/secrets/openbao/prod-forge-openbao-2-audit-writer.env",
-  "sudo -n mint-token --master openbao mint openbao-3-r2-writer --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-openbao-snapshots --allow-ip NODE3_IPV4/32 --allow-ip NODE3_IPV6/128 --fields s3 --env-file /etc/arcforge/secrets/openbao/prod-forge-openbao-3-r2-writer.env",
-  "sudo -n mint-token --master openbao mint openbao-3-audit-writer --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-platform-deploy-log --allow-ip NODE3_IPV4/32 --allow-ip NODE3_IPV6/128 --fields s3 --env-file /etc/arcforge/secrets/openbao/prod-forge-openbao-3-audit-writer.env",
+  "sudo -n mint-token --master openbao mint openbao-2-r2-writer --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-openbao-snapshots --allow-ip NODE2_IPV4/32 --allow-ip NODE2_IPV6/128 --ttl 90d --fields s3 --env-file /etc/arcforge/secrets/openbao/prod-forge-openbao-2-r2-writer.env",
+  "sudo -n mint-token --master openbao mint openbao-2-audit-writer --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-platform-deploy-log --allow-ip NODE2_IPV4/32 --allow-ip NODE2_IPV6/128 --ttl 90d --fields s3 --env-file /etc/arcforge/secrets/openbao/prod-forge-openbao-2-audit-writer.env",
+  "sudo -n mint-token --master openbao mint openbao-3-r2-writer --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-openbao-snapshots --allow-ip NODE3_IPV4/32 --allow-ip NODE3_IPV6/128 --ttl 90d --fields s3 --env-file /etc/arcforge/secrets/openbao/prod-forge-openbao-3-r2-writer.env",
+  "sudo -n mint-token --master openbao mint openbao-3-audit-writer --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-platform-deploy-log --allow-ip NODE3_IPV4/32 --allow-ip NODE3_IPV6/128 --ttl 90d --fields s3 --env-file /etc/arcforge/secrets/openbao/prod-forge-openbao-3-audit-writer.env",
 ]
 files = ["scripts/cloudflare/mint-token", "scripts/openbao/staff-approve.sh", "docs/deploy-drafts/openbao-raft/queue.toml"]
 key_reads = ["kv-admin/cloudflare/master", "kv-admin/cloudflare/master", "kv-admin/cloudflare/master", "kv-admin/cloudflare/master"]
@@ -41,7 +41,7 @@ hand_steps = ["one staff-approve --expect reads.txt --count 4 YubiKey sign-in"]
 [[job]]
 id = "openbao-raft-role"
 record = 0
-commands = ["sudo -n platform-openbao raft-playbook MAIN_SHA"]
+commands = ["sudo -n platform-openbao raft-playbook main"]
 files = ["ansible/inventory/hosts.yml", "ansible/playbooks/openbao-raft.yml", "ansible/roles/openbao", "secrets/openbao", "scripts/openbao", "docs/deploy-drafts/openbao-raft"]
 deletes = []
 sign_ins = 0
@@ -50,7 +50,7 @@ hand_steps = ["BLOCKED until four new encrypted writers and bootstrap/register f
 [[job]]
 id = "openbao-raft-identities-and-check"
 record = 0
-commands = ["scripts/openbao/staff-ceremony.sh --raft MAIN_SHA", "sudo -n platform-openbao raft-check MAIN_SHA"]
+commands = ["scripts/openbao/staff-ceremony.sh --raft main", "sudo -n platform-openbao raft-check main"]
 files = ["scripts/openbao", "ansible/roles/gateway-runner/files/platform-openbao"]
 deletes = []
 sign_ins = 0

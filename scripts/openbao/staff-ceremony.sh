@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run on a staff workstation with one YubiKey plugged in (platform#220):
 #
-#   scripts/openbao/staff-ceremony.sh [--raft] <40-character commit on main>
+#   scripts/openbao/staff-ceremony.sh [--raft] <main|40-character commit on main>
 #
 # Opens the recovery kit with the YubiKey (PIN and touch) and pipes only the
 # recovery key to `sudo platform-openbao staff <commit>` on prod-forge-gateway
@@ -11,7 +11,7 @@ cd "$(dirname "$0")/../.."
 
 step=staff
 if [ "${1:-}" = --raft ]; then step=raft-staff; shift; fi
-[ "$#" = 1 ] && [[ "$1" =~ ^[0-9a-f]{40}$ ]] || { echo "use: $0 [--raft] <40-character commit on main>" >&2; exit 2; }
+[ "$#" = 1 ] && [[ "$1" = main || "$1" =~ ^[0-9a-f]{40}$ ]] || { echo "use: $0 [--raft] <main|40-character commit on main>" >&2; exit 2; }
 kits=(secrets/recovery/openbao-init-*.sops.json)
 [ "${#kits[@]}" = 1 ] && [ -f "${kits[0]}" ] || { echo "error: expected one recovery kit in secrets/recovery/" >&2; exit 1; }
 # age-plugin-yubikey gives the identity of the key that is plugged in.

@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -36,10 +37,35 @@ class RaftTest(unittest.TestCase):
             self.assertEqual(text.count('leader_ca_cert_file   = "/etc/ssl/certs/ca-certificates.crt"'), 2)
             self.assertIn('seal "transit"', text)
             self.assertNotIn('seal "static"', text)
-        for host, seal in (("prod-forge-openbao-drill", "transit"), ("prod-forge-openbao-unseal", "shamir")):
+        for host, seal in (("prod-forge-openbao-drill", "static"), ("prod-forge-openbao-unseal", "shamir")):
             values = self.values(host)
             values["openbao_seal"] = seal
+            values["openbao_seal_key_id"] = "synthetic"
             self.assertNotIn("retry_join {", template.render(values))
+
+
+    def test_production_transit_guard_before_secret_lookup(self):
+        # Execute the real first role task only: no SOPS, SSH, facts or keys.
+        task = yaml.safe_load((ROLE / "tasks/main.yml").read_text())[0]
+        task.update(register="seal_guard", ignore_errors=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inventory = {"all": {"hosts": {
+                "prod-forge-openbao-drill": {"openbao_seal": "transit", "expected_failure": True},
+                "prod-forge-openbao-2": {"openbao_seal": "static", "expected_failure": True},
+                "prod-forge-openbao-3": {"openbao_seal": "transit", "expected_failure": False},
+            }, "vars": {"ansible_connection": "local", "openbao_raft_peers": [],
+                        "ansible_distribution": "Ubuntu", "ansible_distribution_release": "resolute",
+                        "ansible_architecture": "x86_64"}}}
+            play = [{"name": "Synthetic seal contract", "hosts": "all", "gather_facts": False,
+                     "tasks": [task, {"name": "Check guard result", "ansible.builtin.assert": {
+                         "that": ["seal_guard.failed == expected_failure"], "quiet": True}}]}]
+            (root / "inventory.yml").write_text(yaml.safe_dump(inventory))
+            (root / "play.yml").write_text(yaml.safe_dump(play))
+            result = subprocess.run([str(Path(sys.executable).parent / "ansible-playbook"), "-i",
+                                     str(root / "inventory.yml"), str(root / "play.yml")],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_snapshot_only_leader_uploads_and_unknown_state_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
