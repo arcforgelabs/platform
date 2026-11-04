@@ -80,6 +80,13 @@ jobs:
       - name: OpenBao Raft TLS and leader-only snapshot jobs (offline)
         run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/openbao/tests/test-raft.py'
 
+      - name: OpenBao snapshot freshness after leader failover (native PromQL)
+        run: |
+          # Extract only the test tool: no package install or daemon start.
+          promtool_dir="$(mktemp -d "$RUNNER_TEMP/promtool.XXXXXX")"
+          (cd "$promtool_dir" && apt-get download prometheus && dpkg-deb -x ./*.deb .)
+          PATH="$promtool_dir/usr/bin:$PATH" python3 -I scripts/openbao/test-snapshot-alert.py
+
       - name: Attacks on platform-runner-prepare, platform-tofu and the sudo rule
         run: |
           docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
