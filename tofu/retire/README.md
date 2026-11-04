@@ -14,7 +14,7 @@ Samuel chose "Delete both now" on 26 Oct 2026 14:33:
 | login-test, operator-agent | Linode | No known purpose (first seen in the estate plan, 27 Oct 2026). Samuel chose "Delete both" on 27 Oct 2026 05:15. `tofu destroy -target='linode_instance.unknown["<id>"]'` for each, after its Deploy record |
 | prod-forge-gateway (old) | Linode | Swap step 7 (#150): replaced by prod-forge-gateway-next. `destroy-target` on `linode_instance.unknown["<id>"]` after Deploy record #292 and Samuel's go |
 | prod-forge-work | Vultr | Deleted 2 Nov 2026 (#511, Deploy #513). Its Vultr code is removed from this stack |
-| prod-monitoring and its 100 GB volume | Linode | Old Prometheus, Alertmanager, Grafana and RustDesk relay (#155). Grafana Cloud carries its alerts and checks (Deploy #436). Samuel chose to finish the clean-up on 3 Nov 2026. The box id is a default in `main.tf`; the volume is found by the Linode it is attached to. After its Deploy record (#654) and Samuel's go: `destroy-target` on `linode_volume.monitoring["<id>"]` first (the provider detaches it), then on `linode_instance.monitoring["93464052"]`. No data is kept |
+| prod-monitoring and its 100 GB volume | Linode | Deleted 4 Nov 2026 (#155, Deploy #654). Its code is removed from this stack |
 | Old hub backups bucket | Backblaze B2 | A lifecycle rule makes B2 hide and then delete every file (about two days), then `tofu destroy` deletes the empty bucket |
 
 Not here: prod-golden's DNS records and Access app (Cloudflare, thread "Plan
