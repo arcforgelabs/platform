@@ -108,6 +108,23 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         self.assertEqual(len(seen["cmd"]), 4, "sandbox-test must not be a --check run")
         self.assertIs(json.loads(seen["cmd"][3])["openclaw_gateway_sandbox_test"], True)
 
+    def test_restore_test_is_an_apply_with_the_restore_gate_on(self):
+        rs, work, secrets = self.fake()
+        seen = {}
+
+        def run(cmd, **kw):
+            if cmd[0] == pcg.PLATFORM_TOFU:
+                return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS).encode())
+            seen["cmd"] = cmd
+            return types.SimpleNamespace(returncode=0)
+
+        with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
+            self.assertEqual(pcg.main(["restore-test", "c0test", SHA]), 0)
+        self.assertEqual(len(seen["cmd"]), 4, "restore-test must not be a --check run")
+        extra = json.loads(seen["cmd"][3])
+        self.assertIs(extra["openclaw_gateway_restore_test"], True)
+        self.assertNotIn("openclaw_gateway_sandbox_test", extra)
+
     def test_model_login_runs_one_fixed_command_on_the_host_with_no_secrets(self):
         rs, work, secrets = self.fake(backup=None)
         calls = []

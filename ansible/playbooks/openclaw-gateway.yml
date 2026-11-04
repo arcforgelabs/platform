@@ -6,7 +6,7 @@
 #   cd ansible
 #   ansible-playbook playbooks/openclaw-gateway.yml --check --diff
 #   ansible-playbook playbooks/openclaw-gateway.yml --diff
-#   ansible-playbook playbooks/openclaw-gateway.yml -e customer=c7k2mq --tags restore-check
+#   (the restore gate: sudo -n platform-customer-gateway restore-test <client id> <commit>)
 - name: Read the customer files
   hosts: localhost
   connection: local

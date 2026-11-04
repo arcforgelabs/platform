@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Offline tests for the restore gate: python3 -I ansible/roles/openclaw-gateway/tests/test-restore-test.py
+
+A fake `openclaw` stands in for the stock CLI: `backup restore` writes an archive layout as
+upstream does (<root>/manifest.json, <root>/payload/posix/<path>), and `gateway` records
+what it was started with, then waits until it is stopped.
+"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import shutil
+import sys
+import tempfile
+import textwrap
+import time
+import unittest
+
+real_sleep = time.sleep
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+loader = importlib.machinery.SourceFileLoader("restore_test", os.path.join(HERE, "..", "files", "restore-test.py"))
+rt = importlib.util.module_from_spec(importlib.util.spec_from_loader("restore_test", loader))
+loader.exec_module(rt)
+
+FAKE = textwrap.dedent("""\
+    import json, os, sys, time
+    home, seen = os.environ["FAKE_HOME"], os.environ["FAKE_SEEN"]
+    a = sys.argv[1:]
+    def log(*x):
+        with open(seen + "/calls", "a") as f: f.write(" ".join(x) + "\\n")
+    if a[:2] == ["backup", "create"]:
+        log(*a); sys.exit(0)
+    if a[:2] == ["backup", "restore"]:
+        log(*a[:7]); target = a[a.index("--target") + 1]
+        root = "2026-11-04T12-00-00.000Z-openclaw-backup"
+        state = os.path.join(root, "payload", "posix", home.lstrip("/"), ".openclaw")
+        os.makedirs(os.path.join(target, state, "workspace"))
+        agents = json.loads(os.environ.get("FAKE_AGENTS", '{"acme": {}}'))
+        cfg = {"agents": {"entries": agents, "defaults": {"workspace": home + "/.openclaw/workspace"}},
+               "secrets": {"providers": {"main": {"path": "~/.openclaw/secrets.json"}}},
+               "other": "~/.openclaw-other"}
+        open(os.path.join(target, state, "openclaw.json"), "w").write(json.dumps(cfg))
+        open(os.path.join(target, state, "secrets.json"), "w").write("{}")
+        json.dump({"archiveRoot": root, "assets": [{"kind": "state", "archivePath": state},
+                   {"kind": "workspace", "archivePath": state + "/workspace"}]},
+                  open(os.path.join(target, root, "manifest.json"), "w"))
+        sys.exit(0)
+    if a[:2] == ["gateway", "--port"]:
+        cfg = json.load(open(os.environ["OPENCLAW_CONFIG_PATH"]))
+        json.dump({"env": {k: v for k, v in os.environ.items() if k.startswith("OPENCLAW_")}, "config": cfg,
+                   "port": a[2], "pid": os.getpid()}, open(seen + "/gateway.json", "w"))
+        while True: time.sleep(1)
+    if a[:2] == ["gateway", "status"]:
+        sys.exit(0 if os.path.exists(seen + "/gateway.json") else 1)
+    sys.exit(9)
+""")
+
+
+class RestoreGateTests(unittest.TestCase):
+    def setUp(self):
+        self.home = tempfile.mkdtemp()
+        self.seen = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.home, ".openclaw"))
+        with open(os.path.join(self.home, ".openclaw", "openclaw.json"), "w") as f:
+            json.dump({"agents": {"entries": {"acme": {}}}}, f)
+        fake = os.path.join(self.seen, "openclaw.py")
+        with open(fake, "w") as f:
+            f.write(FAKE)
+        self.env = {"FAKE_HOME": self.home, "FAKE_SEEN": self.seen}
+        self.patches = [mock.patch.object(rt, "HOME", self.home),
+                        mock.patch.object(rt, "LIVE", os.path.join(self.home, ".openclaw")),
+                        mock.patch.object(rt, "CLI", [sys.executable, fake]),
+                        mock.patch.object(rt.time, "sleep", lambda s: real_sleep(0.2)),
+                        mock.patch.dict(os.environ, self.env)]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        shutil.rmtree(self.home)
+        shutil.rmtree(self.seen)
+
+    def gate(self):
+        out = []
+        with mock.patch("builtins.print", lambda line: out.append(json.loads(line))):
+            rc = rt.main(["--namespace", "prod-gw-c0test-01", "--port", "19789"])
+        return rc, out[-1]
+
+    def leftovers(self):
+        return [d for d in os.listdir(self.home) if d.startswith(".openclaw-restore-")]
+
+    def test_a_fresh_backup_restores_and_answers_as_a_quiet_throwaway_gateway_then_is_removed(self):
+        rc, result = self.gate()
+        self.assertEqual((rc, result["result"]), (0, "ok"), result)
+        self.assertEqual((result["assets"], result["agents"]), (2, 1))
+        with open(os.path.join(self.seen, "calls")) as f:
+            calls = f.read().splitlines()
+        self.assertEqual(calls[0], "backup create --verify --to offsite --namespace prod-gw-c0test-01")
+        self.assertEqual(calls[1], "backup restore --from offsite --namespace prod-gw-c0test-01 latest")
+        with open(os.path.join(self.seen, "gateway.json")) as f:
+            gw = json.load(f)
+        state = gw["env"]["OPENCLAW_STATE_DIR"]
+        self.assertIn(".openclaw-restore-", state)
+        self.assertEqual(gw["env"]["OPENCLAW_CONFIG_PATH"], state + "/openclaw.json")
+        for switch in ("OPENCLAW_SKIP_CHANNELS", "OPENCLAW_SKIP_CRON", "OPENCLAW_ALLOW_MULTI_GATEWAY"):
+            self.assertEqual(gw["env"][switch], "1")
+        self.assertEqual(gw["port"], "19789")
+        # No path of the throwaway points into the live state folder.
+        self.assertEqual(gw["config"]["agents"]["defaults"]["workspace"], state + "/workspace")
+        self.assertEqual(gw["config"]["secrets"]["providers"]["main"]["path"], state + "/secrets.json")
+        self.assertEqual(gw["config"]["other"], "~/.openclaw-other")
+        with self.assertRaises(ProcessLookupError):
+            os.kill(gw["pid"], 0)
+        self.assertEqual(self.leftovers(), [], "the restored folder outlived the gate")
+
+    def test_a_restore_with_other_agents_fails_and_still_cleans_up(self):
+        os.environ["FAKE_AGENTS"] = '{"other": {}}'
+        rc, result = self.gate()
+        self.assertEqual((rc, result["result"]), (1, "failed"))
+        self.assertIn("agents", result["reason"])
+        self.assertFalse(os.path.exists(os.path.join(self.seen, "gateway.json")), "a throwaway started anyway")
+        self.assertEqual(self.leftovers(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

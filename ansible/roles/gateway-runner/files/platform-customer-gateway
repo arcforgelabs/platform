@@ -1,11 +1,14 @@
 #!/usr/bin/python3 -I
 """Run the OpenClaw Gateway playbook on one customer host, from a commit on main. Root only.
 
-    sudo platform-customer-gateway check|apply|sandbox-test|model-login <client id> <40-character commit on main>
+    sudo platform-customer-gateway check|apply|sandbox-test|restore-test|model-login <client id> <40-character commit on main>
 
 check         ansible-playbook playbooks/openclaw-gateway.yml -e customer=<client id> --check --diff
 apply         the same without --check
 sandbox-test  apply, plus the real chat turns of the sandbox checks (platform#569)
+restore-test  apply, plus the restore gate (platform#486): a fresh offsite
+              backup restores and answers as a throwaway Gateway on the host,
+              which is then removed. It must pass before a customer goes live.
 model-login   stock `openclaw models auth login --provider openai --method
               device-code --set-default` on the host, as the OpenClaw user. It
               shows OpenAI's link and a one-time code; the sign-in stays in
@@ -40,7 +43,7 @@ PLATFORM_TOFU = "/usr/local/sbin/platform-tofu"
 SHA = re.compile(r"[0-9a-f]{40}")
 CLIENT_ID = re.compile(r"c[a-z0-9]{5}")
 INSTANCE = re.compile(r'^instance:\s*"?([0-9]{2})"?\s*$', re.M)
-MODES = ("check", "apply", "sandbox-test", "model-login")
+MODES = ("check", "apply", "sandbox-test", "restore-test", "model-login")
 DEPLOY_KEY = "/root/.ssh/customers-deploy"
 # Fixed: no argument of the operator reaches the host's shell.
 MODEL_LOGIN = ("sudo -n -u openclaw -H bash -lc 'export XDG_RUNTIME_DIR=/run/user/$(id -u);"
@@ -141,6 +144,8 @@ def main(argv: list[str]) -> int:
     extra = {"customer": client, "openclaw_gateway_controller_secrets": secrets_file}
     if mode == "sandbox-test":
         extra["openclaw_gateway_sandbox_test"] = True
+    if mode == "restore-test":
+        extra["openclaw_gateway_restore_test"] = True
     cmd = ["ansible-playbook", "playbooks/openclaw-gateway.yml", "--extra-vars", json.dumps(extra)]
     if mode == "check":
         cmd += ["--check", "--diff"]
