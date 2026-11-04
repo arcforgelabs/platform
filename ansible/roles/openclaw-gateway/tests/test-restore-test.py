@@ -124,6 +124,21 @@ class RestoreGateTests(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.seen, "gateway.json")), "a throwaway started anyway")
         self.assertEqual(self.leftovers(), [])
 
+    def test_a_folder_left_by_a_killed_run_is_removed_first(self):
+        stale = os.path.join(self.home, ".openclaw-restore-old")
+        os.makedirs(os.path.join(stale, "payload"))
+        rc, _ = self.gate()
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_the_folder_goes_even_when_the_gateway_exits_before_it_is_stopped(self):
+        with mock.patch.object(rt.os, "killpg", side_effect=ProcessLookupError):
+            rc, _ = self.gate()
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.leftovers(), [])
+        with open(os.path.join(self.seen, "gateway.json")) as f:
+            os.kill(json.load(f)["pid"], 9)
+
 
 if __name__ == "__main__":
     unittest.main()

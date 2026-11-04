@@ -12,7 +12,8 @@
    "Restore a full archive": map the manifest's paths to their new place).
 4. `gateway status --require-rpc` on its port must pass, and the restored agent ids must equal
    the live ones.
-5. The throwaway Gateway stops and the folder is removed, also on a failure.
+5. The throwaway Gateway stops and the folder is removed, also on a failure or a stop signal.
+   A folder left by a killed run is removed at the start of the next run.
 
 The restored data never leaves the customer's own host. It prints counts only, as one JSON
 line; no file content, key or log line.
@@ -29,6 +30,7 @@ import time
 
 HOME = os.path.expanduser("~")
 LIVE = os.path.join(HOME, ".openclaw")
+PREFIX = ".openclaw-restore-"
 CLI = ["bash", "-lc", 'exec openclaw "$@"', "openclaw"]
 # Upstream switches for a Gateway that only answers RPC (docs/gateway/embedding.md, heartbeat.md).
 QUIET = {
@@ -113,12 +115,19 @@ def wait_ready(env: dict, port: int, gateway: subprocess.Popen, tries: int = 24)
 def stop(gateway) -> None:
     if gateway is None or gateway.poll() is not None:
         return
-    os.killpg(gateway.pid, signal.SIGTERM)
     try:
-        gateway.wait(timeout=60)
-    except subprocess.TimeoutExpired:
-        os.killpg(gateway.pid, signal.SIGKILL)
-        gateway.wait()
+        os.killpg(gateway.pid, signal.SIGTERM)
+        try:
+            gateway.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            os.killpg(gateway.pid, signal.SIGKILL)
+            gateway.wait()
+    except ProcessLookupError:  # it exited between poll() and killpg()
+        pass
+
+
+def on_signal(signum, frame):
+    raise SystemExit(f"stopped by signal {signum}")
 
 
 def main(argv: list) -> int:
@@ -126,7 +135,13 @@ def main(argv: list) -> int:
     p.add_argument("--namespace", required=True)
     p.add_argument("--port", type=int, required=True)
     a = p.parse_args(argv)
-    target = tempfile.mkdtemp(prefix=".openclaw-restore-", dir=HOME)
+    # A stopped run still cleans up (the finally below); a killed one is cleaned by the next run.
+    for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(signum, on_signal)
+    for old in os.listdir(HOME):
+        if old.startswith(PREFIX):
+            shutil.rmtree(os.path.join(HOME, old), ignore_errors=True)
+    target = tempfile.mkdtemp(prefix=PREFIX, dir=HOME)
     gateway = None
     try:
         run(["backup", "create", "--verify", "--to", "offsite", "--namespace", a.namespace])
@@ -156,8 +171,10 @@ def main(argv: list) -> int:
         print(json.dumps({"result": "failed", "reason": str(e)}))
         return 1
     finally:
-        stop(gateway)
-        shutil.rmtree(target, ignore_errors=True)
+        try:
+            stop(gateway)
+        finally:
+            shutil.rmtree(target, ignore_errors=True)
 
 
 if __name__ == "__main__":
