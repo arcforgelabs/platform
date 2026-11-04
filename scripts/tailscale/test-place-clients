@@ -1,0 +1,92 @@
+#!/usr/bin/python3 -I
+"""Owner boundary: metadata/path admission, no partial-pair publication, no
+revoke on uncertain writes, grant mismatch refusal and fixed CLI authority.
+No live identities, tokens, network or Bao reads.
+"""
+import copy
+import importlib.machinery
+import importlib.util
+import io
+import json
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+loader = importlib.machinery.SourceFileLoader('clients', str(Path(__file__).with_name('place-clients')))
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+loader.exec_module(m)
+CONTRACTS = json.loads((Path(__file__).resolve().parents[2] / m.CONTRACT).read_text())
+
+
+def fixture():
+    return {'publication': {'sensitive': True, 'value': {
+        f'tailscale-logs/{mode}': {
+            'client_id': 'kSynthetic', 'secret': 'tskey' + '-client-kSynthetic-not-a-live-key',
+            'scopes': scopes, 'tags': [], 'secret_env': 'TAILSCALE_OAUTH_CLIENT_SECRET', 'generation': 'initial',
+        } for mode, scopes in [('plan', ['log_streaming:read']), ('apply', ['log_streaming'])]
+    }}}
+
+
+class Publication(unittest.TestCase):
+    def test_paths_scopes_tags_and_sensitive_output_are_admitted_atomically(self):
+        f = fixture()
+        batch = m.writes(f, CONTRACTS)
+        self.assertEqual(set(batch), {'kv-platform/stacks/tailscale-logs/plan', 'kv-platform/stacks/tailscale-logs/apply'})
+        self.assertEqual(set(batch['kv-platform/stacks/tailscale-logs/plan']), {'TAILSCALE_OAUTH_CLIENT_ID', 'TAILSCALE_OAUTH_CLIENT_SECRET'})
+        for mutate in [
+            lambda x: x['publication'].update(sensitive=False),
+            lambda x: x['publication']['value'].pop('tailscale-logs/apply'),
+            lambda x: x['publication']['value']['tailscale-logs/plan'].update(scopes=['all:read']),
+            lambda x: x['publication']['value']['tailscale-logs/apply'].update(tags=['tag:gateway']),
+            lambda x: x['publication']['value']['tailscale-logs/plan'].update(secret_env='PATH'),
+            lambda x: x['publication']['value'].update({'../root/apply': x['publication']['value']['tailscale-logs/apply']}),
+            lambda x: x['publication']['value']['tailscale-logs/plan'].update(client_id='wrong'),
+            lambda x: x['publication']['value']['tailscale-logs/plan'].update(secret='malformed'),
+        ]:
+            bad = copy.deepcopy(f)
+            mutate(bad)
+            with self.assertRaises(m.Refused) as error:
+                m.writes(bad, CONTRACTS)
+            self.assertNotIn('not-a-live-key', str(error.exception))
+
+    def test_batch_failure_never_revokes_or_claims_rollback(self):
+        stored = {}
+        approval = []
+        def put(path, data):
+            stored[path] = data
+            if path.endswith('/apply'):
+                raise OSError('uncertain response')
+        mint = SimpleNamespace(master_from_openbao=lambda **kw: approval.append(kw), put_openbao=put)
+        with self.assertRaises(m.Refused):
+            m.publish(m.writes(fixture(), CONTRACTS), mint)
+        self.assertEqual(len(approval), 1)
+        self.assertEqual(len(stored), 2)  # uncertain committed write is not undone/revoked
+
+    def test_granted_scope_mismatch_or_transport_denial_stops_before_publication(self):
+        f = fixture()
+        def reply(req, timeout):
+            self.assertEqual(req.full_url, 'https://api.tailscale.com/api/v2/oauth/token')
+            self.assertNotIn('not-a-live-key', req.full_url)
+            return io.BytesIO(json.dumps({'scope': 'all:read', 'access_token': 'synthetic-not-live'}).encode())
+        with patch.object(m.urllib.request, 'build_opener') as opener:
+            opener.return_value.open.side_effect = reply
+            with self.assertRaises(m.Refused):
+                m.verify_scopes(f)
+            opener.return_value.open.side_effect = OSError('server body must not leak')
+            with self.assertRaises(m.Refused) as error:
+                m.verify_scopes(f)
+            self.assertNotIn('server body', str(error.exception))
+
+    def test_cli_cannot_choose_checkout_secret_or_destination(self):
+        self.assertFalse(m.parse(['main']))
+        self.assertTrue(m.parse(['--preflight', 'main']))
+        for args in [[], ['deadbeef'], ['main', '--to', '/tmp/x'], ['--root-secret', 'value', 'main']]:
+            with self.assertRaises(m.Refused):
+                m.parse(args)
+        with patch.object(m.os, 'geteuid', return_value=0), patch.object(m, 'load', side_effect=AssertionError('preflight read state or credentials')):
+            self.assertEqual(m.main(['--preflight', 'main']), 0)
+
+
+if __name__ == '__main__':
+    unittest.main()

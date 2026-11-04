@@ -117,6 +117,8 @@ platform_plan_stacks:
   # The customer console (platform#170): Access app, KV claw list and
   # Worker. Its plan key can read the account's Access apps.
   console: main
+  # #758: OAuth client secrets live in encrypted state; never PR code.
+  tailscale-identities: main
   # tofu/vultr-identities is not listed on purpose: it has no plan key, its
   # state holds every Vultr service user's key, and it is planned and
   # applied only from a root shell with Samuel's one-time owner key.
@@ -210,6 +212,9 @@ platform_operators: []
 platform_mint_scripts:
   - src: scripts/cloudflare/mint-token
     dest: mint-token
+  # #758: fixed-stack, pinned-main publication; no arbitrary envfile/key path.
+  - src: scripts/tailscale/place-clients
+    dest: tailscale-place-clients
   - src: scripts/b2/mint-key
     dest: b2-mint-key
   # Per-stack Linode tokens from the YubiKey-held parent (platform#244).
@@ -275,3 +280,4 @@ platform_mint_scripts:
 platform_stack_keys_address: https://prod-forge-openbao.tail652898.ts.net:8200
 platform_stack_key_sources: {}
 platform_stack_keys_agent_enabled: false
+

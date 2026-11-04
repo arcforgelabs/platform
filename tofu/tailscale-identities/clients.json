@@ -1,0 +1,101 @@
+{
+  "tailscale-logs": {
+    "plan": [
+      "log_streaming:read"
+    ],
+    "apply": [
+      "log_streaming"
+    ],
+    "tags": [],
+    "secret_env": "TAILSCALE_OAUTH_CLIENT_SECRET",
+    "box": false
+  },
+  "tailscale-identities": {
+    "plan": [
+      "oauth_keys:read",
+      "federated_keys:read"
+    ],
+    "tags": [],
+    "secret_env": "TAILSCALE_OAUTH_CLIENT_SECRET",
+    "box": false
+  },
+  "customers": {
+    "plan": [
+      "auth_keys:read"
+    ],
+    "apply": [
+      "auth_keys"
+    ],
+    "tags": [
+      "tag:customer"
+    ],
+    "secret_env": "TF_VAR_tailscale_oauth_client",
+    "box": true
+  },
+  "keycloak-host": {
+    "plan": [
+      "auth_keys:read"
+    ],
+    "apply": [
+      "auth_keys"
+    ],
+    "tags": [
+      "tag:keycloak"
+    ],
+    "secret_env": "TF_VAR_tailscale_oauth_client",
+    "box": true
+  },
+  "prod-forge-gateway": {
+    "plan": [
+      "auth_keys:read"
+    ],
+    "apply": [
+      "auth_keys"
+    ],
+    "tags": [
+      "tag:gateway"
+    ],
+    "secret_env": "TAILSCALE_OAUTH_CLIENT_SECRET",
+    "box": true
+  },
+  "prod-forge-openbao": {
+    "plan": [
+      "auth_keys:read"
+    ],
+    "apply": [
+      "auth_keys"
+    ],
+    "tags": [
+      "tag:openbao",
+      "tag:openbao-unseal"
+    ],
+    "secret_env": "TAILSCALE_OAUTH_CLIENT_SECRET",
+    "box": true
+  },
+  "staff-keycloak-host": {
+    "plan": [
+      "auth_keys:read"
+    ],
+    "apply": [
+      "auth_keys"
+    ],
+    "tags": [
+      "tag:staff-keycloak"
+    ],
+    "secret_env": "TAILSCALE_OAUTH_CLIENT_SECRET",
+    "box": true
+  },
+  "wazuh-host": {
+    "plan": [
+      "auth_keys:read"
+    ],
+    "apply": [
+      "auth_keys"
+    ],
+    "tags": [
+      "tag:wazuh"
+    ],
+    "secret_env": "TAILSCALE_OAUTH_CLIENT_SECRET",
+    "box": true
+  }
+}

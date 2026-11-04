@@ -1,0 +1,171 @@
+#!/usr/bin/python3 -I
+"""Publish code-created OAuth credentials directly from encrypted state to Bao.
+
+    sudo -n tailscale-place-clients main
+    sudo -n tailscale-place-clients --preflight main
+
+No envfile, secret argument, revocation or arbitrary source/destination. The
+installed wrapper fetches main once using the existing gateway trust owner;
+only its fixed stack output is streamed in memory. One existing staff approval
+covers the CAS publication batch. Logs contain destination names only.
+"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import urllib.parse
+import urllib.request
+
+ROLE_SELF = '/usr/local/sbin/platform-role-self'
+STACK = 'tofu/tailscale-identities'
+CONTRACT = 'tofu/tailscale-identities/clients.json'
+MAX_OUTPUT = 131072
+
+
+class Refused(Exception):
+    pass
+
+
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+
+
+def parse(argv):
+    if argv == ['main']:
+        return False
+    if argv == ['--preflight', 'main']:
+        return True
+    raise Refused('use tailscale-place-clients [--preflight] main')
+
+
+def writes(outputs, contracts):
+    """Validate the whole batch before any approval/write; never echo values."""
+    publication = outputs.get('publication', {})
+    values = publication.get('value')
+    if publication.get('sensitive') is not True or not isinstance(values, dict) or not values:
+        raise Refused('missing sensitive publication output')
+    admitted = {}
+    for destination, value in values.items():
+        if not re.fullmatch(r'[a-z0-9][a-z0-9-]*/(plan|apply)', destination):
+            raise Refused('invalid publication destination')
+        stack, mode = destination.split('/')
+        contract = contracts.get(stack, {})
+        if mode not in contract or set(value) != {'client_id', 'secret', 'scopes', 'tags', 'secret_env', 'generation'}:
+            raise Refused('unknown consumer or malformed credential contract')
+        tags = contract['tags'] if mode == 'apply' else []
+        if value['scopes'] != sorted(contract[mode]) or value['tags'] != sorted(tags) or value['secret_env'] != contract['secret_env']:
+            raise Refused('scope, tag or environment contract mismatch')
+        if not re.fullmatch(r'[a-z][a-z0-9-]{0,11}', value['generation']):
+            raise Refused('invalid credential generation')
+        pair = re.fullmatch(r'tskey-client-([A-Za-z0-9]+)-[A-Za-z0-9-]+', value['secret'])
+        if not pair or pair[1] != value['client_id']:
+            raise Refused('malformed OAuth pair')
+        data = {'TAILSCALE_OAUTH_CLIENT_ID': value['client_id'], 'TAILSCALE_OAUTH_CLIENT_SECRET': value['secret']}
+        if contract['secret_env'] == 'TF_VAR_tailscale_oauth_client':
+            data[contract['secret_env']] = value['secret']
+        admitted[f'kv-platform/stacks/{destination}'] = data
+    # First consumer always includes both modes; never silently publish half.
+    for stack in {d.split('/')[0] for d in values}:
+        required = {f'{stack}/{m}' for m in ('plan', 'apply') if m in contracts[stack]}
+        if not required.issubset(values):
+            raise Refused('incomplete consumer credential pair')
+    return admitted
+
+
+def verify_scopes(outputs):
+    """Live-only: inspect each child's own granted scopes before any KV write.
+
+    Tags are checked against refreshed provider state by writes(); actual
+    tag acceptance/negative controls remain a recorded provider live gate.
+    """
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    for value in outputs['publication']['value'].values():
+        body = urllib.parse.urlencode({'client_id': value['client_id'], 'client_secret': value['secret'],
+                                       'grant_type': 'client_credentials'}).encode()
+        request = urllib.request.Request('https://api.tailscale.com/api/v2/oauth/token', data=body)
+        try:
+            with opener.open(request, timeout=30) as response:
+                raw = response.read(65537)
+            if len(raw) > 65536:
+                raise Refused('oversized OAuth reply')
+            scopes = json.loads(raw)['scope'].split()
+        except (OSError, ValueError, KeyError, TypeError):
+            raise Refused('child OAuth grant verification refused; nothing published') from None
+        if sorted(scopes) != value['scopes']:
+            raise Refused('child has unexpected granted scopes; nothing published')
+
+
+def publish(batch, mint):
+    mint.master_from_openbao(path='kv-admin/data/platform/stack-write')
+    completed = []
+    for path, data in batch.items():
+        try:
+            mint.put_openbao(path, data)
+        except (OSError, SystemExit, ValueError):
+            # Do not revoke either old/new client or claim rollback. A lost
+            # response may already have committed the current CAS write.
+            raise Refused('publication stopped; reconcile named destinations; both client generations retained') from None
+        completed.append(path)
+    return completed
+
+
+def main(argv):
+    preflight = parse(argv)
+    if os.geteuid() != 0:
+        raise Refused('run only through the installed gateway wrapper')
+    if preflight:
+        print('tailscale-place-clients: input preflight passed; no key/state/API read')
+        return 0
+    rs = load('platform_role_self', ROLE_SELF)
+    try:
+        rs.host_lock(rs.ROLE_LOCK, shared=True)
+        rs.host_lock('tailscale-client-placement')
+        with open(rs.CONFIG) as f:
+            repo = json.load(f)['repo']
+        if repo != 'arcforgelabs/platform':
+            raise Refused('unexpected gateway repository')
+        github = rs.load('platform_github_token', f'{rs.LIBEXEC}/platform-github-token')
+        source = rs.load('platform_plan_source', f'{rs.LIBEXEC}/platform-plan-source')
+        token = github.installation_token({'contents': 'read'})
+        sha = rs.resolve(github.github, repo, token, 'main')
+        # Source only, never a credential/state file; private tmpfs workspace.
+        with tempfile.TemporaryDirectory(prefix='tailscale-clients-', dir='/run/platform-tofu') as tree:
+            with source.tarball(repo, token, sha) as stream:
+                base = repo.replace('/', '-')
+                rs.unpack(stream, tree, (f'{base}-{sha}', f'{base}-{sha[:7]}'))
+            with open(Path(tree) / CONTRACT) as f:
+                contracts = json.load(f)
+            env = {'PATH': rs.PATH, 'HOME': '/root', 'LANG': 'C.UTF-8'}
+            result = subprocess.run(['platform-tofu', 'output', STACK], cwd=tree, env=env,
+                                    capture_output=True, check=False)
+            if result.returncode or len(result.stdout) > MAX_OUTPUT:
+                raise Refused('fixed identity stack output refused; no publication')
+            outputs = json.loads(result.stdout)
+            batch = writes(outputs, contracts)
+            verify_scopes(outputs)
+            mint = load('mint_token', '/usr/local/sbin/mint-token')
+            completed = publish(batch, mint)
+        print(f'tailscale-place-clients: main {sha[:12]}; published {len(completed)} destinations')
+        for path in completed:
+            print(path)
+        return 0
+    except rs.Refused:
+        raise Refused('main source or gateway lock refused') from None
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (Refused, OSError, ValueError, KeyError, TypeError):
+        sys.exit('tailscale-place-clients: refused; no credential values logged')
