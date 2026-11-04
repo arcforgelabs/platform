@@ -179,8 +179,9 @@ class MintTokenTest(unittest.TestCase):
         import subprocess
         cases = [('committed-lost-ack', True, False, False, 0, False),
                  ('committed-cas-error-after-retry', True, True, False, 0, False),
-                 ('cas-rejected', False, True, False, 1, False),
-                 ('write-forbidden', False, True, False, 1, False),
+                 ('cas-rejected', False, True, False, 1, True),
+                 ('cas-refusal-changed-version', False, True, False, 1, False),
+                 ('write-forbidden', False, True, False, 1, True),
                  ('read-before-write-forbidden', False, True, False, 1, True),
                  ('committed-readback-unavailable', True, False, True, 1, False),
                  ('no-commit-old-readback', False, False, False, 1, False)]
@@ -203,6 +204,8 @@ class MintTokenTest(unittest.TestCase):
                         if rejected:
                             if name == 'committed-cas-error-after-retry':
                                 store.update(data=body['data'], version=5)
+                            elif name == 'cas-refusal-changed-version':
+                                store['version'] = 5
                             reason = 'check-and-set parameter did not match the current version' if 'cas-' in name else 'permission denied'
                             code = 400 if 'cas-' in name else 403
                             return subprocess.CompletedProcess(args, 2, b"", f"Code: {code}. Errors:\n\n* {reason}\n".encode())
@@ -581,7 +584,7 @@ class OpenBaoClientTest(unittest.TestCase):
                 return subprocess.CompletedProcess(args, 0, json.dumps(saved).encode(), b"")
             if args[0] == "write":
                 writes.append((args[-2], json.loads(stdin)))
-                return subprocess.CompletedProcess(args, 0, b"{}", b"")
+                return subprocess.CompletedProcess(args, 0, b'{"data":{"version":8}}', b"")
             return subprocess.CompletedProcess(args, 0, b"{}", b"")
         with patch.object(mt, "gateway_login", return_value="synthetic"), patch.object(mt, "bao", side_effect=bao):
             mt.put_openbao(path, {"AWS_ACCESS_KEY_ID": "new"})
