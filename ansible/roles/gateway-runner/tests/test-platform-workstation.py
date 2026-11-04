@@ -41,7 +41,7 @@ class PlatformWorkstationTests(unittest.TestCase):
     def test_argv_takes_only_a_mode_a_name_a_commit_and_job_names(self):
         with mock.patch.object(pws.os, "geteuid", return_value=0):
             for argv in ([], ["check", "ws-1"], ["run", "ws-1", SHA], ["apply", "all,ws-1", SHA],
-                         ["apply", "ws-1", "main"], ["apply", "ws-1", SHA, "--become-user=x"],
+                         ["apply", "ws-1", SHA, "--become-user=x"],
                          ["check", "-e", SHA], ["apply", "ws-1", SHA, "x;y"]):
                 with self.assertRaises(SystemExit, msg=argv):
                     pws.main(argv)
@@ -142,7 +142,8 @@ class PlatformWorkstationTests(unittest.TestCase):
         )
         rs = types.SimpleNamespace(
             CONFIG=config, LIBEXEC="/nonexistent", PATH=os.environ["PATH"], Refused=Refused,
-            load=lambda name, path: tools, on_main=on_main, unpack=unpack,
+            load=lambda name, path: tools, on_main=on_main,
+            resolve=lambda github, repo, token, ref: on_main(github, repo, token, ref) or ref, unpack=unpack,
             ROLE_LOCK="gateway-role", locks=[],
         )
         rs.host_lock = lambda name, shared=False: rs.locks.append((name, shared))

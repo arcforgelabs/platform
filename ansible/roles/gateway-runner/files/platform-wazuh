@@ -3,11 +3,11 @@
 
     sudo platform-wazuh status
     sudo platform-wazuh report
-    sudo platform-wazuh seal <40-character commit on main>
+    sudo platform-wazuh seal main|<40-character commit on main>
     sudo platform-wazuh shred
-    sudo platform-wazuh finish <40-character commit on main>
-    sudo platform-wazuh manager <40-character commit on main> [--no-alloy-token]
-    sudo platform-wazuh agents <host> <40-character commit on main> [--no-alloy-token]
+    sudo platform-wazuh finish main|<40-character commit on main>
+    sudo platform-wazuh manager main|<40-character commit on main> [--no-alloy-token]
+    sudo platform-wazuh agents <host> main|<40-character commit on main> [--no-alloy-token]
 
 Steps (ansible/roles/wazuh-manager/README.md, rows 7 and 9, platform#185):
 
@@ -63,7 +63,7 @@ import sys
 ROLE_SELF = "/usr/local/sbin/platform-role-self"
 WORK = "/var/lib/platform-wazuh"
 SOPS_KEY = "/etc/arcforge/secrets/sops/platform.agekey"
-SHA = re.compile(r"[0-9a-f]{40}")
+REF = re.compile(r"main|[0-9a-f]{40}")
 HOST = re.compile(r"[a-z][a-z0-9-]{0,62}")
 FILE = "/root/wazuh-install/wazuh-passwords.txt"
 SEALED = "secrets/wazuh/break-glass/dashboard.sops.yaml"
@@ -117,13 +117,13 @@ def load_role_self(path: str = ROLE_SELF):
 def parse(argv: list[str]) -> tuple[str, str | None]:
     if argv in (["status"], ["report"], ["shred"]):
         return argv[0], None
-    if len(argv) == 2 and argv[0] in ("seal", "finish") and SHA.fullmatch(argv[1]):
+    if len(argv) == 2 and argv[0] in ("seal", "finish") and REF.fullmatch(argv[1]):
         return argv[0], argv[1]
-    if argv[:1] == ["manager"] and len(argv) in (2, 3) and SHA.fullmatch(argv[1]) \
+    if argv[:1] == ["manager"] and len(argv) in (2, 3) and REF.fullmatch(argv[1]) \
             and argv[2:] in ([], ["--no-alloy-token"]):
         return "manager", argv[1]
     if (len(argv) in (3, 4) and argv[0] == "agents" and HOST.fullmatch(argv[1])
-            and argv[1] != "wazuh-1" and SHA.fullmatch(argv[2]) and argv[3:] in ([], ["--no-alloy-token"])):
+            and argv[1] != "wazuh-1" and REF.fullmatch(argv[2]) and argv[3:] in ([], ["--no-alloy-token"])):
         return "agents", argv[2]
     raise SystemExit(__doc__.split("\n\n")[1])
 
@@ -137,14 +137,15 @@ def playbook(argv: list[str]) -> list[str]:
     return cmd
 
 
-def fetch(rs, sha: str) -> str:
-    """The commit's tree in a fresh root-only folder; returns its path."""
+def fetch(rs, ref: str) -> tuple[str, str]:
+    """The commit's tree in a fresh root-only folder; returns its path and the
+    commit ("main" read once)."""
     with open(rs.CONFIG) as f:
         repo = json.load(f)["repo"]
     token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
     plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
     token = token_tool.installation_token({"contents": "read"})
-    rs.on_main(token_tool.github, repo, token, sha)
+    sha = rs.resolve(token_tool.github, repo, token, ref)
     os.makedirs(WORK, mode=0o700, exist_ok=True)
     dest = os.path.join(WORK, sha)
     shutil.rmtree(dest, ignore_errors=True)
@@ -152,7 +153,7 @@ def fetch(rs, sha: str) -> str:
     with plan_source.tarball(repo, token, sha) as stream:
         base = repo.replace("/", "-")
         rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
-    return dest
+    return dest, sha
 
 
 def tailnet_device() -> dict:
@@ -220,7 +221,7 @@ def report() -> int:
 
 
 def seal(rs, sha: str) -> int:
-    dest = fetch(rs, sha)
+    dest, sha = fetch(rs, sha)
     got = subprocess.run(SSH + [REMOTE["read"]], capture_output=True, text=True)
     if got.returncode != 0:
         raise Refused("no first-boot password file on wazuh-1 (run status)")
@@ -286,7 +287,7 @@ def main(argv: list[str]) -> int:
     try:
         if step == "seal":
             return seal(rs, sha)
-        dest = fetch(rs, sha)
+        dest, sha = fetch(rs, sha)
         if step == "finish":
             with open(os.path.join(dest, FINISH)) as f:
                 script = f.read()

@@ -47,10 +47,25 @@ telemetry {
   disable_hostname          = true
 }
 
-{% if openbao_seal == 'static' %}
+{% if openbao_seal in ['static', 'migrate'] %}
 seal "static" {
   current_key_id = "{{ openbao_seal_key_id }}"
   current_key    = "file:///etc/openbao/seal/{{ openbao_seal_key_id }}.key"
+{% if openbao_seal == 'migrate' %}
+  # The seal move (platform#675): this seal opens the data once more, then
+  # `bao operator unseal -migrate` rewraps it with the transit seal below.
+  disabled = "true"
+{% endif %}
+}
+{% endif %}
+{% if openbao_seal in ['migrate', 'transit'] %}
+# The transit unseal box (platform#675). The token comes from BAO_TOKEN
+# (/etc/openbao/seal/transit.env, root only). Tailscale HTTPS: a public
+# certificate, so no CA file. OpenBao does not start while the box is sealed.
+seal "transit" {
+  address    = "https://{{ openbao_unseal_host }}.{{ openbao_fqdn.split('.', 1)[1] }}:{{ openbao_port }}"
+  key_name   = "{{ openbao_transit_key }}"
+  mount_path = "transit/"
 }
 {% endif %}
 

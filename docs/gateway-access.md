@@ -67,11 +67,14 @@ existing modes are `model-login` (attended device sign-in) and `sandbox-test`
 (real model turns, not check mode). #747 alone owns the new `restore-test`
 mode and acceptance gate; do not replace it with manual restore steps.
 
-Use a full merged commit with the current wrapper. #737 adds the shared
-`main` resolver; after that is merged and installed, the customer command
-also takes `main`. Reconcile its customer wrapper/test hunks with #744 in
-queue order; there is still one command owner. Installing either change via
-`platform-role-self` is itself a separately authorised live job.
+The shared resolver from #737 takes `main` or a full merged commit and
+pins it once before reading any secret. #744 preserves that resolver and
+adds no second owner. Install the merged command through `platform-role-self`
+only as a separately authorised live job. Platform stack plan/apply keys are
+owned by #756 (OpenBao, read by `platform-tofu` at runtime); per-stack
+Tailscale clients/federation are owned by #758. The customer host-only backup
+file and stack-generated tunnel token above are distinct from those stack
+keys and are not migrated or manually provisioned by this command.
 
 ## When a step needs something off the list
 
@@ -83,7 +86,7 @@ Put the change in code. Do not ask for a password.
    second plain apply, so `main` always says what is live.
 2. **A new kind of root job:** a new `platform_mint_scripts` entry or a new
    `platform-tofu` form in the gateway-runner role, merged, then installed with
-   `sudo -n platform-role-self <main commit>` (a live change: Deploy record and
+   `sudo -n platform-role-self main` (a live change: Deploy record and
    Samuel's go).
 3. **An output value:** `sudo -n platform-tofu list-outputs tofu/<stack>`
    for a value that is not sensitive. A sensitive value (a key) never comes to
@@ -130,6 +133,13 @@ go names no commit; each job checks itself at its slot. Steps:
    with `--plan ADD,CHANGE,DESTROY` for a plan job. Exit 0: run the job at
    that main. Exit 3: the job's files or its table changed; ask a new go for
    that job only. Exit 4: stop; nothing runs.
+   Give each gateway script `main`, not the commit (`sudo -n platform-wazuh
+   manager main`). The script reads main's newest commit once, runs only that
+   commit, and prints its first 12 characters; check that they match the
+   `--head` you checked. So the workstation's saved allow rule for a command
+   stays the same when main moves. Accepted edge case: a merge between the
+   check and the run makes the script run the newer commit. Merges wait for
+   the queue to end, and the printed commit shows any such run.
 6. For a job's key reads, give `staff-approve.sh` the reads from the record:
    `queue-check reads <record> <id> ... --approval <json> > reads.txt`, then
    `scripts/openbao/staff-approve.sh --expect reads.txt --count <N>`. Samuel

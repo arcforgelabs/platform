@@ -20,9 +20,9 @@
 need_tools bao openssl jq curl
 
 work="$(mktemp -d)"
-upid="" mpid=""
+upid="" mpid="" opid=""
 stop() { [ -n "$1" ] && kill -INT "$1" 2>/dev/null && wait "$1" 2>/dev/null; return 0; }
-cleanup() { stop "$mpid"; stop "$upid"; [ -n "${KEEP_LOG:-}" ] && cp "$work"/*.log "$KEEP_LOG"/; rm -rf "$work"; }
+cleanup() { stop "$opid"; stop "$mpid"; stop "$upid"; [ -n "${KEEP_LOG:-}" ] && cp "$work"/*.log "$KEEP_LOG"/; rm -rf "$work"; }
 trap cleanup EXIT
 pass=0
 ok() { pass=$((pass + 1)); say "ok: $*"; }
@@ -134,6 +134,46 @@ ok "main does not start while the unseal box is sealed"
 start_main; wait_up
 wait_unsealed || die "main did not unseal after the unseal box was unsealed"
 ok "after the share unseals the unseal box, main unseals again"
+
+# The seal move (platform#675): a server on the static seal, as the main
+# OpenBao today, moves to the transit seal with the role's two stanzas
+# (static disabled, then transit) and the recovery key from stdin.
+moport=$((mport + 100))
+head -c 32 /dev/urandom >"$work/k1.key"
+static_stanza="seal \"static\" {
+  current_key_id = \"k1\"
+  current_key    = \"file://$work/k1.key\"
+  DISABLED
+}"
+transit_stanza="seal \"transit\" {
+  address     = \"$UADDR\"
+  key_name    = \"$UNSEAL_KEY_NAME\"
+  mount_path  = \"transit/\"
+  tls_ca_cert = \"$BAO_CACERT\"
+}"
+conf moved "$moport" "${static_stanza/DISABLED/}"
+start_moved() { BAO_TOKEN="$token" bao server -config="$work/moved.hcl" >>"$work/moved.log" 2>&1 & opid=$!; }
+start_moved
+export BAO_ADDR="https://127.0.0.1:$moport"
+wait_up
+recovery="$(bao operator init -recovery-shares=1 -recovery-threshold=1 -format=json | jq -r '.recovery_keys_b64[0]')"
+wait_unsealed || die "moved did not unseal with the static seal"
+stop "$opid"
+conf moved "$moport" "${static_stanza/DISABLED/disabled = \"true\"}
+$transit_stanza"
+start_moved; wait_up
+curl -sS --cacert "$BAO_CACERT" "$BAO_ADDR/v1/sys/seal-status" | jq -e '.sealed and .migration' >/dev/null ||
+  die "moved is not sealed in migration mode"
+[ "$(printf '%s\n' "$recovery" | unseal_from_stdin migrate)" = false ] || die "the recovery key did not finish the seal move"
+wait_unsealed || die "moved did not unseal after the seal move"
+[ "$(curl -sS --cacert "$BAO_CACERT" "$BAO_ADDR/v1/sys/seal-status" | jq -r .type)" = transit ] || die "moved seal type is not transit"
+stop "$opid"
+conf moved "$moport" "$transit_stanza"
+start_moved; wait_up
+wait_unsealed || die "moved did not unseal by itself on the transit seal alone"
+stop "$opid"; opid=""
+ok "static seal moves to transit with the recovery key, then unseals by itself"
+unset recovery
 unset init root token mroot
 
 # unseal_snapshot_check reads the job's own lines. 4 Nov 2026: in

@@ -3,8 +3,10 @@
   ansible.builtin.assert:
     that:
       - inventory_hostname is match('^prod-forge-openbao(-drill|-unseal)?$')
-      - openbao_seal in ['static', 'shamir']
+      - openbao_seal in ['static', 'migrate', 'transit', 'shamir']
       - (openbao_seal == 'shamir') == (inventory_hostname == 'prod-forge-openbao-unseal')
+      # The seal move is for the main host only; the drill host keeps its seal.
+      - openbao_seal not in ['migrate', 'transit'] or inventory_hostname == 'prod-forge-openbao'
       - ansible_distribution == 'Ubuntu'
       - ansible_distribution_release == 'resolute'
       - ansible_architecture == 'x86_64'
@@ -187,7 +189,11 @@
 
 - name: Check and place the static seal key (main OpenBao host only)
   ansible.builtin.include_tasks: static-seal.yml
-  when: openbao_seal == 'static'
+  when: openbao_seal in ['static', 'migrate']
+
+- name: Place the transit seal token (main OpenBao host, during and after the seal move)
+  ansible.builtin.include_tasks: transit-seal.yml
+  when: openbao_seal in ['migrate', 'transit']
 
 - name: Install the TLS renewal script and timer
   ansible.builtin.template:
@@ -258,6 +264,25 @@
     mode: "0600"
   no_log: true
   diff: false
+
+# The seal move restarts OpenBao sealed. Take a fresh snapshot first, while it
+# is still unsealed by the static key; a failed snapshot stops the play here,
+# before any change to the seal.
+- name: Check whether the seal move changes the configuration
+  ansible.builtin.template:
+    src: openbao.hcl.j2
+    dest: /etc/openbao/openbao.hcl
+    owner: root
+    group: openbao
+    mode: "0640"
+  check_mode: true
+  register: openbao_migrate_config
+  when: openbao_seal == 'migrate'
+
+- name: Take a snapshot before the seal move
+  ansible.builtin.command: systemctl start openbao-snapshot.service
+  when: openbao_seal == 'migrate' and openbao_migrate_config.changed
+  changed_when: true
 
 - name: Write the OpenBao configuration
   ansible.builtin.template:

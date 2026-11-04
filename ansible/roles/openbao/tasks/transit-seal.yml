@@ -1,0 +1,16 @@
+---
+# The main OpenBao's token on the unseal box (scripts/openbao/unseal-init.sh):
+# encrypt and decrypt with one key, renew itself. It goes from SOPS on the
+# gateway to a root-only systemd EnvironmentFile as BAO_TOKEN, which the
+# transit seal reads. It is never in argv, the HCL, a log or a diff.
+- name: Write the transit seal token
+  ansible.builtin.copy:
+    dest: /etc/openbao/seal/transit.env
+    content: |
+      BAO_TOKEN={{ lookup('ansible.builtin.pipe', 'sops --decrypt --extract ' ~ ('["token"]' | quote) ~ ' ' ~ (openbao_transit_sops_file | quote)) }}
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  diff: false
+  notify: Restart OpenBao

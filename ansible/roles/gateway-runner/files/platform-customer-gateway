@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Run the OpenClaw Gateway playbook on one customer host, from a commit on main. Root only.
 
-    sudo platform-customer-gateway check|apply|sandbox-test|model-login <client id> <40-character commit on main>
+    sudo platform-customer-gateway check|apply|sandbox-test|model-login <client id> main|<40-character commit on main>
 
 check         ansible-playbook playbooks/openclaw-gateway.yml -e customer=<client id> --check --diff
 apply         the same without --check
@@ -38,7 +38,7 @@ ROLE_SELF = "/usr/local/sbin/platform-role-self"
 WORK = "/var/lib/platform-customer-gateway"
 SECRETS = "/etc/arcforge/secrets/customers"
 PLATFORM_TOFU = "/usr/local/sbin/platform-tofu"
-SHA = re.compile(r"[0-9a-f]{40}")
+REF = re.compile(r"main|[0-9a-f]{40}")
 CLIENT_ID = re.compile(r"c[0-9abcdefghjkmnpqrstvwxyz]{5}")
 INSTANCE = re.compile(r'^instance:\s*"?([0-9]{2})"?\s*$', re.M)
 MODES = ("check", "apply", "sandbox-test", "model-login")
@@ -58,7 +58,7 @@ def load_role_self(path: str = ROLE_SELF):
 
 
 def parse(argv: list[str]) -> tuple[str, str, str]:
-    if len(argv) == 3 and argv[0] in MODES and CLIENT_ID.fullmatch(argv[1]) and SHA.fullmatch(argv[2]):
+    if len(argv) == 3 and argv[0] in MODES and CLIENT_ID.fullmatch(argv[1]) and REF.fullmatch(argv[2]):
         return argv[0], argv[1], argv[2]
     raise SystemExit(__doc__.split("\n\n")[1])
 
@@ -118,7 +118,7 @@ def main(argv: list[str]) -> int:
         token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
         plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
         token = token_tool.installation_token({"contents": "read"})
-        rs.on_main(token_tool.github, repo, token, sha)
+        sha = rs.resolve(token_tool.github, repo, token, sha)
         os.makedirs(WORK, mode=0o700, exist_ok=True)
         dest = os.path.join(WORK, client, sha)
         shutil.rmtree(dest, ignore_errors=True)

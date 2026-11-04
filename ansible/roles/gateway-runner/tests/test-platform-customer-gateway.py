@@ -31,7 +31,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
     def test_argv_takes_only_a_mode_a_client_id_and_a_commit(self):
         with mock.patch.object(pcg.os, "geteuid", return_value=0):
             for argv in ([], ["check", "c0test"], ["run", "c0test", SHA], ["model-login", "c0test"], ["apply", "acme", SHA],
-                         ["apply", "c0test", "main"], ["apply", "c0test", SHA, "--tags=x"],
+                         ["apply", "c0test", "HEAD"], ["apply", "c0test", SHA, "--tags=x"],
                          ["check", "-e", SHA], ["apply", "../c0te", SHA], ["apply", "cother", SHA]):
                 with self.assertRaises(SystemExit, msg=argv):
                     pcg.main(argv)
@@ -198,7 +198,8 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         )
         rs = types.SimpleNamespace(
             CONFIG=config, LIBEXEC="/nonexistent", PATH=os.environ["PATH"], Refused=Refused,
-            load=lambda name, path: tools, on_main=on_main, unpack=unpack,
+            load=lambda name, path: tools, on_main=on_main,
+            resolve=lambda github, repo, token, ref: on_main(github, repo, token, ref) or ref, unpack=unpack,
             ROLE_LOCK="gateway-role", locks=[],
         )
         rs.host_lock = lambda name, shared=False: rs.locks.append((name, shared))
