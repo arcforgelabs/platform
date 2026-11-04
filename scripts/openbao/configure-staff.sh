@@ -102,3 +102,14 @@ for entry in "${machines[@]}"; do
     token_ttl: "1h", token_max_ttl: "24h"}' | bao write "auth/cert/certs/$name" - >/dev/null
 done
 say "auth/jwt-staff roles: $(bao list -format=json auth/jwt-staff/role | jq -r 'join(" ")'); machines: ${machines[*]%%:*}; policies: $(bao policy list | tr '\n' ' ')"
+
+# Explicit mode: normal staff setup must not require undeployed voters.
+# Public certificates cross SSH; snapshot private keys stay on their hosts.
+if [ "${OPENBAO_REGISTER_RAFT_CERTS:-0}" = 1 ]; then
+  for host in prod-forge-openbao-2 prod-forge-openbao-3; do
+    cert="$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -i /root/.ssh/openbao-deploy "root@$host" cat /etc/openbao/client/snapshot.crt)"
+    printf '%s\n' "$cert" | openssl x509 -noout >/dev/null || die "invalid snapshot certificate from $host"
+    printf '%s\n' "$cert" | jq -Rs --arg name "openbao-snapshot-$host" '{display_name: $name, certificate: ., token_policies: ["raft-snapshot"], token_ttl: "10m", token_max_ttl: "30m"}' | bao write "auth/cert/certs/openbao-snapshot-$host" \
+      - >/dev/null
+  done
+fi

@@ -46,3 +46,6 @@ openbao_audit_prefix: "openbao-audit/{{ inventory_hostname }}"
 # Nothing else runs on this host. Ansible reaches it with normal SSH and the
 # gateway's deploy key, over the tailnet only; Tailscale SSH stays off
 # (security#11). The Linode console (Lish) is the break-glass path.
+
+# Empty for the standalone unseal box and isolated restore drill.
+openbao_raft_peers: []

@@ -9,6 +9,17 @@
 set -euo pipefail
 umask 077
 export BAO_ADDR="https://{{ openbao_fqdn }}:{{ openbao_port }}"
+# Query the local HA state before login: standbys must not forward a snapshot
+# to the leader and then upload a duplicate. Malformed/unreachable state fails.
+leader="$(curl --fail --silent --show-error "$BAO_ADDR/v1/sys/leader")"
+if ! jq -e '.ha_enabled == true and (.is_self | type == "boolean")' <<<"$leader" >/dev/null; then
+  echo "cannot determine local Raft leadership" >&2
+  exit 1
+fi
+if [ "$(jq -r .is_self <<<"$leader")" != true ]; then
+  echo "standby: no snapshot upload"
+  exit 0
+fi
 # shellcheck disable=SC1091
 . /etc/openbao/backup/r2.env
 
@@ -17,7 +28,7 @@ trap 'rm -rf "$work"' EXIT
 
 BAO_TOKEN="$(bao login -method=cert -token-only \
   -client-cert=/etc/openbao/client/snapshot.crt \
-  -client-key=/etc/openbao/client/snapshot.key name=openbao-snapshot)"
+  -client-key=/etc/openbao/client/snapshot.key name={{ 'openbao-snapshot-' ~ inventory_hostname if inventory_hostname in ['prod-forge-openbao-2', 'prod-forge-openbao-3'] else 'openbao-snapshot' }})"
 export BAO_TOKEN
 trap 'bao token revoke -self >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
 echo "login ok"

@@ -2,11 +2,14 @@
 - name: Check that this is an OpenBao host on Ubuntu 26.04
   ansible.builtin.assert:
     that:
-      - inventory_hostname is match('^prod-forge-openbao(-drill|-unseal)?$')
+      - inventory_hostname is match('^prod-forge-openbao(-drill|-unseal|-2|-3)?$')
       - openbao_seal in ['static', 'migrate', 'transit', 'shamir']
       - (openbao_seal == 'shamir') == (inventory_hostname == 'prod-forge-openbao-unseal')
-      # The seal move is for the main host only; the drill host keeps its seal.
-      - openbao_seal not in ['migrate', 'transit'] or inventory_hostname == 'prod-forge-openbao'
+      # Migration is main-only; new voters can never receive a static seal.
+      - openbao_seal != 'migrate' or inventory_hostname == 'prod-forge-openbao'
+      - inventory_hostname not in ['prod-forge-openbao-2', 'prod-forge-openbao-3'] or openbao_seal == 'transit'
+      - openbao_raft_peers | difference(['prod-forge-openbao', 'prod-forge-openbao-2', 'prod-forge-openbao-3']) | length == 0
+      - openbao_raft_peers | length == 0 or inventory_hostname in openbao_raft_peers
       - ansible_distribution == 'Ubuntu'
       - ansible_distribution_release == 'resolute'
       - ansible_architecture == 'x86_64'
@@ -23,7 +26,7 @@
 
 - name: Install base packages
   ansible.builtin.apt:
-    name: [curl, jq, nftables, openssl, unattended-upgrades]
+    name: [ca-certificates, curl, jq, nftables, openssl, unattended-upgrades]
     state: present
     update_cache: true
     cache_valid_time: 3600
@@ -191,7 +194,7 @@
   ansible.builtin.include_tasks: static-seal.yml
   when: openbao_seal in ['static', 'migrate']
 
-- name: Place the transit seal token (main OpenBao host, during and after the seal move)
+- name: Place the transit seal token (Raft voters, during and after the seal move)
   ansible.builtin.include_tasks: transit-seal.yml
   when: openbao_seal in ['migrate', 'transit']
 
@@ -227,8 +230,9 @@
 - name: Write the snapshot R2 endpoint
   ansible.builtin.copy:
     dest: /etc/openbao/backup/r2.env
-    content: |
-      R2_ENDPOINT=https://{{ lookup('ansible.builtin.pipe', 'sops --decrypt --extract ' ~ ('["r2_account_id"]' | quote) ~ ' ' ~ (openbao_r2_sops_file | quote)) }}.r2.cloudflarestorage.com
+    content: >-
+      R2_ENDPOINT=https://{{ lookup('ansible.builtin.pipe', 'sops --decrypt --extract '
+      ~ ('["r2_account_id"]' | quote) ~ ' ' ~ (openbao_r2_sops_file | quote)) }}.r2.cloudflarestorage.com
     owner: root
     group: root
     mode: "0600"
@@ -248,8 +252,9 @@
 - name: Write the audit R2 endpoint
   ansible.builtin.copy:
     dest: /etc/openbao/backup/r2-audit.env
-    content: |
-      R2_ENDPOINT=https://{{ lookup('ansible.builtin.pipe', 'sops --decrypt --extract ' ~ ('["r2_account_id"]' | quote) ~ ' ' ~ (openbao_audit_r2_sops_file | quote)) }}.r2.cloudflarestorage.com
+    content: >-
+      R2_ENDPOINT=https://{{ lookup('ansible.builtin.pipe', 'sops --decrypt --extract '
+      ~ ('["r2_account_id"]' | quote) ~ ' ' ~ (openbao_audit_r2_sops_file | quote)) }}.r2.cloudflarestorage.com
     owner: root
     group: root
     mode: "0600"
@@ -280,7 +285,9 @@
   when: openbao_seal == 'migrate'
 
 - name: Take a snapshot before the seal move
-  ansible.builtin.command: systemctl start openbao-snapshot.service
+  ansible.builtin.systemd_service:
+    name: openbao-snapshot.service
+    state: started
   when: openbao_seal == 'migrate' and openbao_migrate_config.changed
   changed_when: true
 
