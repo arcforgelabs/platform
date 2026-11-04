@@ -15,7 +15,7 @@ variable "state_stacks" {
   default = [
     "arc-a2a", "bootstrap", "console", "crabbox-coordinator", "customers", "docs-site", "edge-logs", "edge-rules", "estate", "github", "grafana",
     "keycloak", "keycloak-host", "prod-arc-node", "prod-forge-gateway", "prod-forge-openbao", "retire",
-    "staff-keycloak", "staff-keycloak-host", "tailscale", "vultr-identities", "wazuh-host", "work-gateway", "xforge-b2",
+    "staff-keycloak", "staff-keycloak-host", "tailscale", "tailscale-logs", "vultr-identities", "wazuh-host", "work-gateway", "xforge-b2",
     "xforge-p4-backup", "zone-security",
   ]
 }
@@ -44,8 +44,8 @@ locals {
   # back a bad change.
   openbao_snapshot_retention_days = 35
 
-  # Tailnet network flow logs (platform#194): evidence, kept like the Wazuh
-  # archive. The streaming writer gets a token for this bucket only.
+  # Tailnet configuration and network flow logs (platform#194, #748): kept
+  # like the Wazuh archive. The writer gets a token for this bucket only.
   tailnet_log_retention_days = 365
 
   # Customer Keycloak nightly encrypted pg_dump (platform#170, PR #171):
@@ -156,9 +156,9 @@ resource "cloudflare_r2_bucket_lock" "openbao_snapshots" {
   }
 }
 
-# Tailscale network flow log stream (platform#194). Same guard as the Wazuh
-# archive: the lock keeps each object for a year, and the stream writer gets
-# object write on this bucket only, no bucket admin.
+# Tailscale configuration and network flow log streams (platform#194, #748).
+# Like the Wazuh archive: each object is locked for a year. The writer gets
+# bucket-item write on this bucket only (includes read/list), no bucket admin.
 resource "cloudflare_r2_bucket" "tailnet_logs" {
   account_id    = var.account_id
   name          = "arcforge-tailnet-logs"
