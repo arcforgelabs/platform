@@ -1,0 +1,9 @@
+# #745. Start from zero; no old state or credential is imported.
+# Only the collected primary contact is listed; no whole-domain grant.
+id: cw81sz
+display_name: Horizon Pro Dental
+login: email_code
+staff:
+  emails: [caleb@horizonprodental.com.au]
+support_email: samuel@arcforge.au
+agent_name: Gandalf
