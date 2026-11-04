@@ -49,8 +49,18 @@
   become: true
   become_user: "{{ openclaw_gateway_user }}"
   environment: "{{ openclaw_gateway_env }}"
+  register: openclaw_gateway_validation
   changed_when: false
+  failed_when: false
   check_mode: false
+
+- name: Report config validation failure without exposing values
+  ansible.builtin.fail:
+    msg: >-
+      OpenClaw config validation failed at {{ openclaw_gateway_home }}/.openclaw/openclaw.json.
+      Check the pinned release schema against ansible/roles/openclaw-gateway/templates/golden.json.j2
+      and that host config through an approved diagnostic step. Validator output is withheld because it may contain secrets.
+  when: openclaw_gateway_validation.rc | default(1) != 0
 
 # Not a handler: the Gateway must be up before the checks later in this run.
 - name: Start the Gateway # noqa: no-handler

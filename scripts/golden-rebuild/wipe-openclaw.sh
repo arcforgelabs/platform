@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Held #122 source: rebuild.sh does not call this; no installed approved root wipe route exists.
 # Remove the OpenClaw layer from the golden TEST host, so the openclaw-gateway
 # role can install it again from scratch (platform#122). It runs ON the test
 # host as root; rebuild.sh pipes it over SSH.

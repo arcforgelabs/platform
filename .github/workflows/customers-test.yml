@@ -13,6 +13,7 @@ on:
       - tofu/customers/**
       - tofu/modules/customer-gateway/**
       - scripts/customers/**
+      - scripts/golden-rebuild/**
       - ansible/roles/openclaw-gateway/**
       - .github/workflows/customers-test.yml
 
@@ -68,5 +69,6 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -q ansible-core==2.17.7
+          python3 -I scripts/golden-rebuild/test-rebuild.py
           PATH="$RUNNER_TEMP/venv/bin:$PATH" python3 ansible/roles/openclaw-gateway/tests/test-config-redaction.py
           PATH="$RUNNER_TEMP/venv/bin:$PATH" bash ansible/roles/openclaw-gateway/tests/test-golden-config.sh

@@ -51,8 +51,12 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
             run.assert_not_called()
 
     def test_refused_without_the_backup_key_or_the_tunnel_token(self):
-        for backup, outputs in ((None, OUTPUTS), ("r2_access_key_id=id-1\n", OUTPUTS),
-                                ("r2_access_key_id=id-1\nr2_secret_access_key=sec-1\n", {"host_secrets": {"value": {}}})):
+        for backup, outputs, next_step in (
+                (None, OUTPUTS, "mint the backup key first"),
+                ("r2_access_key_id=id-1\n", OUTPUTS, "r2_secret_access_key"),
+                ("r2_access_key_id=id-1\nr2_secret_access_key=sec-1\n", {"host_secrets": {"value": {}}},
+                 "apply tofu/customers first")):
+            output = io.StringIO()
             rs, work, secrets = self.fake(backup=backup)
 
             def run(cmd, **kw):
@@ -60,8 +64,10 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                     raise AssertionError("Ansible ran without every secret")
                 return types.SimpleNamespace(returncode=0, stdout=json.dumps(outputs).encode())
 
-            with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
+            with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run), contextlib.redirect_stderr(output):
                 self.assertEqual(pcg.main(["apply", "c0test", SHA]), 1, backup)
+            self.assertIn(next_step, output.getvalue())
+            self.assertNotIn("sec-1", output.getvalue())
 
     def test_runs_the_fixed_playbook_for_one_customer_with_secrets_in_a_file_never_in_argv(self):
         rs, work, secrets = self.fake()
@@ -164,6 +170,8 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         self.assertEqual(len(paths), 1)
         self.assertFalse(os.path.exists(paths[0]))
         self.assertNotIn("DO-NOT-PRINT", output.getvalue())
+        self.assertIn("start ansible-playbook", output.getvalue())
+        self.assertNotIn("disk space", output.getvalue())
 
     # Helpers
 

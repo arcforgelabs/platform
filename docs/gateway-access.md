@@ -67,15 +67,6 @@ existing modes are `model-login` (attended device sign-in) and `sandbox-test`
 (real model turns, not check mode). #747 alone owns the new `restore-test`
 mode and acceptance gate; do not replace it with manual restore steps.
 
-The shared resolver from #737 takes `main` or a full merged commit and
-pins it once before reading any secret. #744 preserves that resolver and
-adds no second owner. Install the merged command through `platform-role-self`
-only as a separately authorised live job. Platform stack plan/apply keys are
-owned by #756 (OpenBao, read by `platform-tofu` at runtime); per-stack
-Tailscale clients/federation are owned by #758. The customer host-only backup
-file and stack-generated tunnel token above are distinct from those stack
-keys and are not migrated or manually provisioned by this command.
-
 ## When a step needs something off the list
 
 Put the change in code. Do not ask for a password.

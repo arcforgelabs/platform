@@ -1,125 +1,62 @@
 #!/usr/bin/env bash
-# Time one golden rebuild on the warm test host (platform#122): wipe the
-# OpenClaw layer, run the openclaw-gateway playbook, and wait for the address
-# to answer 302 to Cloudflare Access. Run it on prod-forge-gateway from a copy
-# of a merged commit, as the user that runs the openclaw-gateway playbook:
+# Time the approved customer root command for c0test (platform#122, #744).
+# Run on prod-forge-gateway, from merged source, with a Deploy record,
+# Samuel's go and a queue slot. No direct host access or secret assembly.
 #
-#   scripts/golden-rebuild/rebuild.sh [--no-wipe] [--out DIR]
+#   scripts/golden-rebuild/rebuild.sh --no-wipe [--out DIR]
 #
-# The test host is client ID c0test, which scripts/customers/client-id never
-# hands out (platform#514): host prod-gw-c0test-01, file customers/c0test.yaml.
-#
-# No Linode is made or deleted, so a rebuild adds no Linode hour. It writes
-# DIR/<UTC time>.json (phase times, the ten slowest tasks, peak memory, peak
-# load, disk use) and DIR/<UTC time>.log (the playbook output). No secret is
-# read or printed here; the playbook reads the customer's secrets file.
+# Wipe and SSH telemetry are held: no installed root job owns those actions.
 set -euo pipefail
+umask 077
 
-customer=c0test
 wipe=1
-out="${HOME}/golden-rebuild-results"
+out="$HOME/golden-rebuild-results"
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-wipe) wipe=0; shift ;;
-    --out) out="$2"; shift 2 ;;
-    *) sed -n '2,16p' "$0" >&2; exit 2 ;;
+    --out) [ $# -ge 2 ] || { echo '--out requires a directory' >&2; exit 2; }; out="$2"; shift 2 ;;
+    *) sed -n '2,8p' "$0" >&2; exit 2 ;;
   esac
 done
-host="prod-gw-${customer}-01"
+
+# Stop before any wipe, sampler, network request or customer command.
+if [ "$wipe" = 1 ]; then
+  echo 'wipe rebuild held: no approved installed root wipe/sampler owner; use --no-wipe only for an authorised customer-command timing run' >&2
+  exit 2
+fi
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
-[ -f "$repo/customers/${customer}.yaml" ] || { echo "missing customers/${customer}.yaml" >&2; exit 1; }
+[ -f "$repo/customers/c0test.yaml" ] || { echo 'missing customers/c0test.yaml' >&2; exit 1; }
 mkdir -p "$out"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 log="$out/$stamp.log"
-samples="$(mktemp)"
-ssh_cmd=(ssh -p 2222 -o BatchMode=yes -o StrictHostKeyChecking=accept-new "arcforge@${host}")
-now() { date +%s.%N; }
-since() { awk -v a="$1" -v b="$(now)" 'BEGIN{printf "%.1f", b-a}'; }
-
-# Host sampler: every 5 s, time, load1, memory used, memory total, disk used.
-"${ssh_cmd[@]}" 'while :; do
-  printf "%s %s %s %s\n" "$(date +%s)" "$(cut -d" " -f1 /proc/loadavg)" \
-    "$(awk "/^MemTotal/{t=\$2}/^MemAvailable/{a=\$2}END{print (t-a)*1024, t*1024}" /proc/meminfo)" \
-    "$(df -PB1 / | awk "NR==2{print \$3}")"
-  sleep 5; done' >"$samples" 2>/dev/null &
-sampler=$!
-trap 'kill "$sampler" 2>/dev/null || true; rm -f "$samples"' EXIT
-
-t0="$(now)"
-wipe_s=0
-if [ "$wipe" = 1 ]; then
-  "${ssh_cmd[@]}" "sudo bash -s -- $host" <"$here/wipe-openclaw.sh" >>"$log" 2>&1
-  wipe_s="$(since "$t0")"
-fi
-
-t1="$(now)"
+t0="$(date +%s.%N)"
 set +e
-( cd "$repo/ansible" &&
-  ANSIBLE_CALLBACKS_ENABLED=ansible.posix.profile_tasks PROFILE_TASKS_SORT_ORDER=descending \
-  PROFILE_TASKS_TASK_OUTPUT_LIMIT=all \
-  ansible-playbook playbooks/openclaw-gateway.yml -e "customer=${customer}" --diff ) >>"$log" 2>&1
+sudo -n platform-customer-gateway apply c0test main >"$log" 2>&1
 rc=$?
 set -e
-t2="$(now)"
-playbook_s="$(since "$t1")"
+t1="$(date +%s.%N)"
 
-# The playbook already checks the 302; this times the first answer from
-# outside the run, so a slow tunnel shows on its own.
-tunnel_s=-1
-for _ in $(seq 1 60); do
-  loc="$(curl -sS -o /dev/null -m 10 -w '%{http_code} %{redirect_url}' "https://${customer}.arcforge.space/" || true)"
-  case "$loc" in 302\ *cloudflareaccess.com*) tunnel_s="$(since "$t2")"; break ;; esac
-  sleep 2
-done
-total_s="$(since "$t0")"
-kill "$sampler" 2>/dev/null || true
-wait "$sampler" 2>/dev/null || true
+python3 -I - "$stamp" "$rc" "$t0" "$t1" >"$out/$stamp.json" <<'PY'
+import json
+import sys
 
-version="$("${ssh_cmd[@]}" "sudo -iu openclaw bash -lc 'openclaw --version'" 2>/dev/null || echo unknown)"
-
-python3 -I - "$log" "$samples" "$host" "$stamp" "$wipe" "$rc" "$version" \
-  "$wipe_s" "$playbook_s" "$tunnel_s" "$total_s" >"$out/$stamp.json" <<'PY'
-import json, re, sys
-log, samples, host_name, stamp, wipe, rc, version = sys.argv[1:8]
-wipe_s, playbook_s, tunnel_s, total_s = map(float, sys.argv[8:12])
-tasks = []
-for line in open(log, errors="replace"):
-    m = re.match(r"^(.+?) -{3,} (\d+\.\d+)s\s*$", line.rstrip())
-    if m:
-        tasks.append({"task": m.group(1).strip(), "seconds": float(m.group(2))})
-rows = []
-for line in open(samples):
-    p = line.split()
-    if len(p) == 5:
-        rows.append([float(x) for x in p])
-host = {}
-if rows:
-    host = {
-        "samples": len(rows),
-        "peak_load1": max(r[1] for r in rows),
-        "peak_mem_used_bytes": int(max(r[2] for r in rows)),
-        "mem_total_bytes": int(rows[0][3]),
-        "disk_used_start_bytes": int(rows[0][4]),
-        "disk_used_end_bytes": int(rows[-1][4]),
-    }
+stamp, rc, start, end = sys.argv[1:]
+elapsed = round(float(end) - float(start), 1)
 print(json.dumps({
-    "host": host_name,
-    "started_utc": stamp,
-    "wipe": wipe == "1",
-    "playbook_exit": int(rc),
-    "openclaw_version": version.strip(),
-    "seconds": {"wipe": wipe_s, "playbook": playbook_s,
-                "tunnel_after_playbook": tunnel_s, "total": total_s},
-    "slowest_tasks": sorted(tasks, key=lambda t: -t["seconds"])[:10],
-    "host_metrics": host,
+    "host": "prod-gw-c0test-01", "started_utc": stamp, "wipe": False,
+    "playbook_exit": int(rc), "openclaw_version": "not collected",
+    "seconds": {"wipe": 0, "playbook": elapsed, "tunnel_after_playbook": None, "total": elapsed},
+    "slowest_tasks": [], "host_metrics": {},
+    "notes": [
+        "playbook timing includes the entire root command; its playbook owns the 302 acceptance check",
+        "SSH metrics, version probing and wipe remain held pending an approved installed root owner",
+        "operator callback environment is not forwarded through the constrained root command",
+    ],
 }, indent=2))
 PY
 
-# The same read-only snapshot a legacy Gateway gets, for comparison.
-[ "$rc" = 0 ] && "$here/measure.sh" "$host" --out "$out" >/dev/null || true
-
 echo "result: $out/$stamp.json"
 cat "$out/$stamp.json"
-[ "$rc" = 0 ] && [ "$tunnel_s" != -1 ]
+exit "$rc"
