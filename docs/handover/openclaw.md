@@ -36,6 +36,7 @@ The projected finish is about 10 November 2026 (range 7 to 13 November). The gat
 
 | Issue | Item |
 |---|---|
+| [#787](https://github.com/arcforgelabs/platform/issues/787) | Fast gateway work: a dry run before each live job, lanes per target box, one ansible-core version, cached local tests. Do this first; improve on it where you can |
 | [#781](https://github.com/arcforgelabs/platform/issues/781) | Gateway queue role: queue 775, merge order, the operator route |
 | [#778](https://github.com/arcforgelabs/platform/issues/778) | OpenBao after the transit seal move |
 | [#779](https://github.com/arcforgelabs/platform/issues/779) | Wazuh after queue 775 |
@@ -74,10 +75,10 @@ Platform problems found in the work:
 
 | Problem | Effect | Record |
 |---|---|---|
-| Three Ansible versions: 2.17.7, 2.21.5, and the unpinned apt package on the gateway | `ansible_managed` is undefined in `copy` content on the newer version; queue 741 failed on it | #741, #755 |
+| Three Ansible versions: 2.17.7, 2.21.5, and the unpinned apt package on the gateway | `ansible_managed` is undefined in `copy` content on the newer version; queue 741 failed on it | #741, #755, #787 |
 | `platform-tofu ... output -json alloy_env` failed in queue 765 | Alloy on wazuh-1 has no token. Fix #774 merged (6371da4), not run yet | #765, #774 |
-| No dry run before a live job | Each live failure cost about 30 minutes and a new run. Ansible check mode would have found both Wazuh errors | plan page in the "Remove the gateway queue bottleneck" thread |
-| One process slot for the whole gateway, but the code already has a lock for each stack | Jobs on different boxes wait in one line | `docs/gateway-access.md` |
+| No dry run before a live job | Each live failure cost about 30 minutes and a new run. Ansible check mode would have found both Wazuh errors | #787 |
+| One process slot for the whole gateway, but the code already has a lock for each stack | Jobs on different boxes wait in one line | #787 |
 | `devices.yaml` out of step with the tailnet | A device removed by hand fails the tailscale plan | #770 |
 | `plan.yml` re-runs keep the old merge commit | A branch must merge main to pick up a fix on main | review thread |
 | Transit seal token (orphan periodic, 24 hours) renewal not checked | The main host cannot unseal after a restart one day later if it does not renew | #778 |
