@@ -19,6 +19,10 @@ run "work_host_plan" {
     error_message = "The default server must match the approved Sydney bare metal plan and Ubuntu 26.04 (platform#792)."
   }
   assert {
+    condition     = vultr_bare_metal_server.work.mdisk_mode == "raid1"
+    error_message = "Mirror the two disks (RAID 1), so one disk fault does not lose Arc's state."
+  }
+  assert {
     condition     = tailscale_tailnet_key.join.tags == toset(["tag:openclaw-gateway"]) && !tailscale_tailnet_key.join.reusable && !tailscale_tailnet_key.join.ephemeral && tailscale_tailnet_key.join.preauthorized && tailscale_tailnet_key.join.expiry == 3600 && tailscale_tailnet_key.join.recreate_if_invalid == "never"
     error_message = "Join once with Haven's tag. Do not rotate a spent key on routine plans."
   }

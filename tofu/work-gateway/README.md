@@ -83,6 +83,23 @@ A future approved rebuild needs a reviewed change to that guard.
 The join key is single-use, pre-approved, and valid for one hour.
 The template removes its temporary key file on success or failure.
 
+## Run and maintain the server
+
+Facts from the Vultr docs, read 4 November 2026. Bare metal is a whole
+physical server, so some VPS habits do not apply.
+
+| Topic | What to do |
+|---|---|
+| Disks | `mdisk_mode = "raid1"` mirrors the two 960 GB SSDs (Linux software RAID). The provider default is `none`. Check the mirror with `cat /proc/mdstat` and `mdadm --detail /dev/md*`; a degraded array goes to Vultr support for a disk swap. |
+| Backups | Vultr has [no snapshots or provider backups for bare metal](https://docs.vultr.com/support/products/orchestration/does-vultr-support-snapshots-for-bare-metal-instances). The only copy off the server is the OpenClaw backup to R2 that the role sets up. Prove a restore before the cut-over. |
+| Firewall | The Vultr console [can attach a firewall group](https://docs.vultr.com/products/compute/instances/bare-metal/provisioning), but the Terraform resource has no `firewall_group_id` (2.33.2 and master). The first-boot nftables policy (drop) is the guard. Do not attach a group by hand. |
+| First boot | [Cloud-init user data](https://docs.vultr.com/products/compute/instances/bare-metal/features/cloud-init) is set only at create time in Terraform, so a first-boot change needs a rebuild. `ignore_changes = [user_data]` keeps a template edit from replacing the server. |
+| Root password | The resource exports `default_password`. It stays in the encrypted state only; first boot locks root. |
+| Updates | Ubuntu security updates come from unattended upgrades (the role). A new kernel needs a reboot: plan it, because Arc and Cato stop while the server restarts (slower than a VPS, it runs the hardware checks). |
+| Plan and size | Vultr cannot change a bare metal plan in place. A new size is a new server and a state move. |
+| Billing | Monthly (`invoice_type: monthly`), US$185 before tax. A delete in the month still costs the month. |
+| Break glass | The Vultr console's server page has a web console, but root and `arcforge` have no password, so it cannot sign in. If the tailnet path is lost, rebuild from this stack and restore from R2. |
+
 ## Offline proof
 
 ```bash

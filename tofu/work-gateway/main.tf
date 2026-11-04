@@ -15,11 +15,14 @@ resource "tailscale_tailnet_key" "join" {
   recreate_if_invalid = "never"
 }
 
-# Vultr firewall groups do not attach to bare metal. The host firewall
+# The Vultr provider cannot attach a firewall group to bare metal (no
+# firewall_group_id in 2.33.2 or on master). The host firewall
 # (nftables in first boot, policy drop) is the only inbound guard. Accepted
 # edge case: the public address is open from first power-on until cloud-init
 # loads nftables (seconds, before any service but stock sshd on port 22 with
 # key-only sign-in is up).
+# mdisk_mode mirrors the two SSDs (RAID 1). The provider default is "none":
+# one disk fault would then lose Arc's state (README, Run and maintain).
 resource "vultr_bare_metal_server" "work" {
   label            = var.label
   hostname         = var.label
@@ -29,6 +32,7 @@ resource "vultr_bare_metal_server" "work" {
   tags             = ["prod", "work-gateway", "platform"]
   enable_ipv6      = false
   activation_email = false
+  mdisk_mode       = "raid1"
 
   user_data = templatefile("${path.module}/cloud-init.yaml.tftpl", {
     hostname               = var.label
