@@ -50,4 +50,9 @@ Not automated yet: Linode children (wait for the Linode parent in OpenBao, #244)
 
 ## Later
 
+Step 4.3 has an [offline remint playbook](remint-playbook.md) and one
+[proposed path list](remint-paths.toml) (arcforgelabs/platform#221).
+The path list also holds proposed register rows. Move them here after the
+arcforgelabs/platform#219 change merges, or in a follow-up. They are not active rows.
+
 After step 4.3, a read-only job on the gateway lists the live keys at each vendor (`mint-token list`, `linode-mint-token list`). A live key with no row is a finding, sent to Grafana Cloud, which opens a GitHub issue. That job keeps this file complete. It is not built yet.
