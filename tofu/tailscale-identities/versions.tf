@@ -54,4 +54,6 @@ terraform {
 
 # Root client from #756 OpenBao apply path; the code-created management reader
 # supplies plan. Never put the root client into a PR/main plan credential path.
-provider "tailscale" {}
+provider "tailscale" {
+  scopes = var.identity_plan ? ["oauth_keys:read", "federated_keys:read"] : ["oauth_keys", "federated_keys"]
+}

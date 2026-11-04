@@ -67,6 +67,7 @@ run "federation_candidate_is_bound_not_acceptance" {
       tailscale_federated_identity.logs_plan[0].subject == "repo:arcforgelabs/platform:ref:refs/heads/main" &&
       tailscale_federated_identity.logs_plan[0].custom_claim_rules["workflow_ref"] == "arcforgelabs/platform/.github/workflows/plan.yml@refs/heads/main" &&
       tailscale_federated_identity.logs_plan[0].scopes == toset(["log_streaming:read"]) &&
+      tailscale_federated_identity.logs_plan[0].custom_claim_rules["event_name"] == "push" &&
       length(tailscale_oauth_client.stack) == 3
     )
     error_message = "Candidate must be GitHub main/workflow bound, read-only, and retain OAuth until real exchange proof."

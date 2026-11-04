@@ -48,7 +48,11 @@ def parse(argv):
 
 def writes(outputs, contracts):
     """Validate the whole batch before any approval/write; never echo values."""
+    if not isinstance(outputs, dict) or not isinstance(contracts, dict):
+        raise Refused('malformed publication source')
     publication = outputs.get('publication', {})
+    if not isinstance(publication, dict):
+        raise Refused('malformed publication output')
     values = publication.get('value')
     if publication.get('sensitive') is not True or not isinstance(values, dict) or not values:
         raise Refused('missing sensitive publication output')
@@ -58,7 +62,7 @@ def writes(outputs, contracts):
             raise Refused('invalid publication destination')
         stack, mode = destination.split('/')
         contract = contracts.get(stack, {})
-        if mode not in contract or set(value) != {'client_id', 'secret', 'scopes', 'tags', 'secret_env', 'generation'}:
+        if not isinstance(value, dict) or mode not in contract or set(value) != {'client_id', 'secret', 'scopes', 'tags', 'secret_env', 'generation'}:
             raise Refused('unknown consumer or malformed credential contract')
         tags = contract['tags'] if mode == 'apply' else []
         if value['scopes'] != sorted(contract[mode]) or value['tags'] != sorted(tags) or value['secret_env'] != contract['secret_env']:
@@ -71,6 +75,8 @@ def writes(outputs, contracts):
         data = {'TAILSCALE_OAUTH_CLIENT_ID': value['client_id'], 'TAILSCALE_OAUTH_CLIENT_SECRET': value['secret']}
         if contract['secret_env'] == 'TF_VAR_tailscale_oauth_client':
             data[contract['secret_env']] = value['secret']
+        if destination == 'tailscale-identities/plan':
+            data['TF_VAR_identity_plan'] = 'true'
         admitted[f'kv-platform/stacks/{destination}'] = data
     # First consumer always includes both modes; never silently publish half.
     for stack in {d.split('/')[0] for d in values}:
@@ -99,7 +105,10 @@ def verify_scopes(outputs):
                 raw = response.read(65537)
             if len(raw) > 65536:
                 raise Refused('oversized OAuth reply')
-            scopes = json.loads(raw)['scope'].split()
+            granted = json.loads(raw)['scope']
+            if not isinstance(granted, str):
+                raise Refused('malformed OAuth grant reply')
+            scopes = granted.split()
         except (OSError, ValueError, KeyError, TypeError):
             raise Refused('child OAuth grant verification refused; nothing published') from None
         if sorted(scopes) != value['scopes']:
@@ -112,10 +121,10 @@ def publish(batch, mint):
     for path, data in batch.items():
         try:
             mint.put_openbao(path, data)
-        except (OSError, SystemExit, ValueError):
+        except (RuntimeError, OSError, SystemExit, ValueError):
             # Do not revoke either old/new client or claim rollback. A lost
             # response may already have committed the current CAS write.
-            raise Refused('publication stopped; reconcile named destinations; both client generations retained') from None
+            raise Refused(f'publication stopped at {path}; earlier destinations: {completed}; no client revoked; reconcile before retry') from None
         completed.append(path)
     return completed
 
@@ -167,5 +176,7 @@ def main(argv):
 if __name__ == '__main__':
     try:
         sys.exit(main(sys.argv[1:]))
-    except (Refused, OSError, ValueError, KeyError, TypeError):
+    except Refused as reason:
+        sys.exit(f'tailscale-place-clients: {reason}')
+    except (OSError, ValueError, KeyError, TypeError):
         sys.exit('tailscale-place-clients: refused; no credential values logged')

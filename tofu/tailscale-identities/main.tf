@@ -45,7 +45,7 @@ resource "tailscale_federated_identity" "logs_plan" {
     repository         = "arcforgelabs/platform"
     ref                = "refs/heads/main"
     workflow_ref       = "arcforgelabs/platform/.github/workflows/plan.yml@refs/heads/main"
-    job_workflow_ref   = "arcforgelabs/platform/.github/workflows/plan.yml@refs/heads/main"
+    event_name         = "push"
     runner_environment = "self-hosted"
   }
 

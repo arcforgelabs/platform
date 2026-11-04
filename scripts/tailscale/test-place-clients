@@ -22,7 +22,7 @@ CONTRACTS = json.loads((Path(__file__).resolve().parents[2] / m.CONTRACT).read_t
 def fixture():
     return {'publication': {'sensitive': True, 'value': {
         f'tailscale-logs/{mode}': {
-            'client_id': 'kSynthetic', 'secret': 'tskey' + '-client-kSynthetic-not-a-live-key',
+            'client_id': f'k{mode}Synthetic', 'secret': 'tskey' + f'-client-k{mode}Synthetic-not-a-live-key',
             'scopes': scopes, 'tags': [], 'secret_env': 'TAILSCALE_OAUTH_CLIENT_SECRET', 'generation': 'initial',
         } for mode, scopes in [('plan', ['log_streaming:read']), ('apply', ['log_streaming'])]
     }}}
@@ -34,6 +34,15 @@ class Publication(unittest.TestCase):
         batch = m.writes(f, CONTRACTS)
         self.assertEqual(set(batch), {'kv-platform/stacks/tailscale-logs/plan', 'kv-platform/stacks/tailscale-logs/apply'})
         self.assertEqual(set(batch['kv-platform/stacks/tailscale-logs/plan']), {'TAILSCALE_OAUTH_CLIENT_ID', 'TAILSCALE_OAUTH_CLIENT_SECRET'})
+        management = copy.deepcopy(f)
+        management['publication']['value']['tailscale-identities/plan'] = {
+            'client_id': 'kManagement', 'secret': 'tskey' + '-client-kManagement-not-live',
+            'scopes': ['federated_keys:read', 'oauth_keys:read'], 'tags': [],
+            'secret_env': 'TAILSCALE_OAUTH_CLIENT_SECRET', 'generation': 'initial',
+        }
+        configured = m.writes(management, CONTRACTS)
+        self.assertEqual(configured['kv-platform/stacks/tailscale-identities/plan']['TF_VAR_identity_plan'], 'true')
+        self.assertNotIn('kv-platform/stacks/tailscale-identities/apply', configured)
         for mutate in [
             lambda x: x['publication'].update(sensitive=False),
             lambda x: x['publication']['value'].pop('tailscale-logs/apply'),
@@ -70,6 +79,12 @@ class Publication(unittest.TestCase):
             self.assertNotIn('not-a-live-key', req.full_url)
             return io.BytesIO(json.dumps({'scope': 'all:read', 'access_token': 'synthetic-not-live'}).encode())
         with patch.object(m.urllib.request, 'build_opener') as opener:
+            def valid(req, timeout):
+                client = m.urllib.parse.parse_qs(req.data.decode())['client_id'][0]
+                scope = {'kplanSynthetic': 'log_streaming:read', 'kapplySynthetic': 'log_streaming'}[client]
+                return io.BytesIO(json.dumps({'scope': scope, 'access_token': 'synthetic-not-live'}).encode())
+            opener.return_value.open.side_effect = valid
+            m.verify_scopes(f)  # Both exact independent server grants must pass.
             opener.return_value.open.side_effect = reply
             with self.assertRaises(m.Refused):
                 m.verify_scopes(f)

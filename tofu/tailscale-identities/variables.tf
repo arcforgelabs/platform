@@ -41,3 +41,11 @@ variable "enable_github_plan_federation" {
   default     = false
   description = "Source-only candidate. Hold off until trusted OIDC forwarding/exchange integration is separately reviewed; does not remove OAuth."
 }
+
+# Published only into this stack's plan object. Missing flag cannot turn the
+# read client into a write client: requesting management scopes then fails.
+variable "identity_plan" {
+  type        = bool
+  default     = false
+  description = "The code-created management reader uses read-only access-token scopes."
+}

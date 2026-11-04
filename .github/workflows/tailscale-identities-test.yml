@@ -1,0 +1,46 @@
+name: Tailscale identities test
+
+# Offline tests of the identity stack, on a
+# GitHub-hosted runner. Fake providers only: no credential,
+# no network to a provider. The live plan runs on the gateway (plan.yml) once
+# the stack is listed there.
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - tofu/tailscale-identities/**
+      - scripts/tailscale/place-clients
+      - scripts/tailscale/test-place-clients
+      - .github/workflows/tailscale-identities-test.yml
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # Full commit SHA. This org rejects a floating tag such as @v4.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install OpenTofu from versions.yaml, by checksum
+        run: |
+          url="$(yq -r '.tools.tofu.url' versions.yaml)"
+          sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+          curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+          echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Validate and test
+        run: |
+          tofu -chdir=tofu/tailscale-identities init -backend=false -input=false -lockfile=readonly
+          tofu -chdir=tofu/tailscale-identities validate
+          tofu -chdir=tofu/tailscale-identities test
+          tofu -chdir=tofu/tailscale-identities fmt -check -recursive
+          python3 -I scripts/tailscale/test-place-clients

@@ -170,3 +170,12 @@ cutover. [Draft Deploy/queue](deploy-drafts/stack-keys-756.md) is not approval.
 File fallback remains until recorded cutover; Bao failure then fails closed.
 No envfile/client removal is authorized. Commands still take main; saved
 allow rules do not change.
+
+### Code-created Tailscale clients (#758; source-only)
+
+The [identity stack](../tofu/tailscale-identities/README.md) owns encrypted
+main-class state, the one eventual root-client bootstrap, and the fixed
+sudo -n tailscale-place-clients main publication entry. No envfile is needed;
+no client is created/revoked or scheduler added by publishing this source.
+The [draft deployment contract](deploy-drafts/tailscale-identities-758.md)
+is not go. Federation integration/acceptance and all live cutover remain gated.
