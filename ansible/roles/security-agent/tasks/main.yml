@@ -312,13 +312,15 @@
   notify: Restart alloy
 
 # The token comes from tofu/grafana's sensitive output, on the controller,
-# into memory only.
+# into memory only. `platform-tofu output` runs init and `tofu output -json`
+# with no terminal; the raw `tofu` mode needs a terminal and an initialised
+# folder, so it failed here (queue platform#765).
 - name: Read this host's Grafana push token from tofu/grafana
   ansible.builtin.set_fact:
     security_agent_grafana_env: >-
       {{ (lookup('ansible.builtin.pipe',
           'cd ' ~ (security_agent_platform_repo | quote) ~
-          ' && platform-tofu tofu tofu/grafana output -json alloy_env') | from_json)[inventory_hostname] | default('') }}
+          ' && platform-tofu output tofu/grafana') | from_json).alloy_env.value[inventory_hostname] | default('') }}
   when: security_agent_grafana_token_from_tofu | bool
   no_log: true
 
