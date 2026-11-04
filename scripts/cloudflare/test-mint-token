@@ -174,6 +174,57 @@ class MintTokenTest(unittest.TestCase):
         mt.put_openbao = fake
         self.addCleanup(setattr, mt, "put_openbao", real)
 
+    def test_mint_stack_real_cas_writer_lost_ack_and_reconciliation(self):
+        from unittest.mock import patch
+        import subprocess
+        cases = [('committed-lost-ack', True, False, False, 0, False),
+                 ('committed-cas-error-after-retry', True, True, False, 0, False),
+                 ('cas-rejected', False, True, False, 1, False),
+                 ('write-forbidden', False, True, False, 1, False),
+                 ('read-before-write-forbidden', False, True, False, 1, True),
+                 ('committed-readback-unavailable', True, False, True, 1, False),
+                 ('no-commit-old-readback', False, False, False, 1, False)]
+        for name, commit, rejected, readback_fails, expected_code, expected_deleted in cases:
+            with self.subTest(outcome=name):
+                deleted = os.path.join(self.state, "deleted.log")
+                if os.path.exists(deleted):
+                    os.unlink(deleted)
+                store = {"data": {"TF_VAR_existing": "keep", "AWS_ACCESS_KEY_ID": "old-id", "AWS_SECRET_ACCESS_KEY": "old-secret"}, "version": 4}
+                attempts = []
+                def bao(args, token, stdin=None):
+                    if args[0] == "read":
+                        if name == 'read-before-write-forbidden' or (attempts and readback_fails):
+                            return subprocess.CompletedProcess(args, 2, b"", b"permission denied")
+                        return subprocess.CompletedProcess(args, 0, json.dumps({"data": {"data": store['data'], "metadata": {"version": store['version']}}}).encode(), b"")
+                    if args[0] == "write":
+                        body = json.loads(stdin)
+                        self.assertEqual(body["options"]["cas"], 4)
+                        attempts.append(body)
+                        if rejected:
+                            if name == 'committed-cas-error-after-retry':
+                                store.update(data=body['data'], version=5)
+                            reason = 'check-and-set parameter did not match the current version' if 'cas-' in name else 'permission denied'
+                            code = 400 if 'cas-' in name else 403
+                            return subprocess.CompletedProcess(args, 2, b"", f"Code: {code}. Errors:\n\n* {reason}\n".encode())
+                        if commit:
+                            store.update(data=body['data'], version=5)
+                        return subprocess.CompletedProcess(args, 1, b"", b"transport lost after request")
+                    return subprocess.CompletedProcess(args, 0, b"{}", b"")
+                out = io.StringIO()
+                with patch.object(mt, "gateway_login", return_value="synthetic"), patch.object(mt, "bao", side_effect=bao), redirect_stdout(out):
+                    try:
+                        output = self.run_cli(["mint", "platform-stack-plan", "--perm", "Workers R2 Storage Read", "--allow-ip", "192.0.2.10/32", "--openbao-path", "kv-platform/stacks/logging/plan"])
+                        code = 0
+                    except SystemExit:
+                        code, output = 1, out.getvalue()
+                self.assertEqual(code, expected_code)
+                removed = read(deleted).split() if os.path.exists(deleted) else []
+                self.assertEqual('tok-new' in removed, expected_deleted)
+                self.assertEqual(store['data']['TF_VAR_existing'], 'keep')
+                self.assertEqual(store['data']['AWS_ACCESS_KEY_ID'], 'tok-new' if commit else 'old-id')
+                self.assert_no_secret_leak(output)
+                self.assertLessEqual(len(attempts), 1)  # never blindly repeat a write
+
     def test_bucket_scope_ttl_and_extra_lines(self):
         env = os.path.join(self.secrets, "github.env")
         self.run_cli(["mint", "platform-github-plan", "--perm", "Workers R2 Storage Bucket Item Read",
@@ -415,6 +466,36 @@ class MintTokenTest(unittest.TestCase):
             f"CLOUDFLARE_API_TOKEN={MINTED}", "AWS_ACCESS_KEY_ID=tok-new", f"AWS_SECRET_ACCESS_KEY={new_hash}"])
         self.assertEqual(stat.S_IMODE(os.stat(self.env).st_mode), 0o600)
         self.assertEqual(self.deleted(), ["tok-cf", "tok-old"])
+
+    def test_logging_push_pair_uses_exact_consumer_names_not_key_guessing(self):
+        from unittest.mock import patch
+        writer = {'id': 'writer-old', 'name': 'platform-tailnet-writer-20260901', 'expires_on': '2026-10-16T00:00:00Z',
+                  'policies': [{'resources': {'bucket': '*'}, 'permission_groups': [{'id': 'g-item-read'}]}]}
+        self.existing([writer])
+        values = {'TF_VAR_push_secret_access_key': 'old-secret', 'TF_VAR_push_access_key_id': 'writer-old'}
+        with patch.object(mt, 'read_openbao_stack', return_value=(values, 1)):
+            api = mt.Api(MASTER, curl=self.curl)
+            try:
+                homes, problems = mt.find_homes(api, [writer], self.secrets, False, ['tailscale-logs'])
+            finally:
+                api.close()
+        self.assertEqual(problems, [])
+        self.assertEqual(homes['writer-old'], {
+            'kv-platform/stacks/tailscale-logs/plan': {'TF_VAR_push_access_key_id': 's3-id', 'TF_VAR_push_secret_access_key': 's3-secret'},
+            'kv-platform/stacks/tailscale-logs/apply': {'TF_VAR_push_access_key_id': 's3-id', 'TF_VAR_push_secret_access_key': 's3-secret'},
+        })
+
+        plan = os.path.join(self.tmp, 'rotation.toml')
+        with open(plan, 'w') as f:
+            f.write(f'env_dir = "{self.secrets}"\nopenbao_stacks = ["tailscale-logs"]\n')
+        with patch.object(mt, 'read_openbao_stack', return_value=(values, 1)):
+            for dry in (['--dry-run'], []):
+                out = io.StringIO()
+                with redirect_stdout(out), self.assertRaises(SystemExit) as error:
+                    self.run_cli(['rotate', '--plan', plan, *dry])
+                self.assertEqual(error.exception.code, 3)
+        self.assertFalse(os.path.exists(os.path.join(self.state, 'post.json')))
+        self.assertEqual(self.deleted(), [])  # KV-only rotation must not revoke a still-consumed log writer
 
     def test_rotate_openbao_is_owner_not_preserved_file_and_ignores_kv_order(self):
         from unittest.mock import patch

@@ -119,6 +119,11 @@ ACCESSOR_DIR = "/run/arcforge-mint"
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,200}$")
 ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 S3_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# Exact runtime consumer contracts, not case-based provider-key guesses.
+OPENBAO_S3_PAIRS = {
+    "AWS_ACCESS_KEY_ID": "AWS_SECRET_ACCESS_KEY",
+    "TF_VAR_push_access_key_id": "TF_VAR_push_secret_access_key",
+}
 OPENBAO_PATH_RE = re.compile(r"[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)+")
 
 
@@ -241,16 +246,46 @@ def read_openbao_stack(path: str) -> tuple[dict, int]:
         bao(["token", "revoke", "-self"], token)
 
 
+class OpenBaoWriteUncertain(RuntimeError):
+    """Write may be installed. Never revoke the credential as cleanup."""
+
+
 def put_openbao(path: str, data: dict) -> None:
-    """Existing secret/ paths remain create-only; stack paths CAS-merge fields."""
+    """CAS owner: distinguish pre-write failure, confirmed commit and uncertainty.
+
+    Legacy secret/ destinations remain CAS=0/create-only. A readback of the
+    old version is NOT proof of noncommit: an earlier request may be in flight.
+    """
     api_path = openbao_api_path(path)
     old, version = read_openbao_stack(path) if path.startswith("kv-platform/") else ({}, 0)
     gateway = gateway_login()
     try:
         body = json.dumps({"options": {"cas": version}, "data": {**old, **data}}).encode()
-        bao_json(["write", api_path, "-"], gateway, "write credential destination", stdin=body)
+        try:
+            result = bao(["write", "-format=json", api_path, "-"], gateway, stdin=body)
+        except OSError:
+            result = None
+        if result is not None and result.returncode == 0:
+            return
+        # Even an explicit CAS/permission error is only the latest request's
+        # result: the CLI/HTTP client may have retried an earlier committed
+        # request after losing its response. Reconcile every attempted write;
+        # never infer noncommit from its final exception/status alone.
+        try:
+            current, found_version = read_openbao_stack(path)
+        except (OSError, SystemExit, ValueError, KeyError, TypeError):
+            raise OpenBaoWriteUncertain("OpenBao write outcome requires reconciliation") from None
+        if found_version > version and all(current.get(k) == v for k, v in data.items()):
+            print("mint-token: lost write acknowledgment reconciled by exact-field readback", file=sys.stderr)
+            return
+        raise OpenBaoWriteUncertain("OpenBao write outcome requires reconciliation")
     finally:
-        bao(["token", "revoke", "-self"], gateway)
+        try:
+            bao(["token", "revoke", "-self"], gateway)
+        except OSError:
+            # Token cleanup failure must not masquerade as an uncommitted KV
+            # write and cause the caller to delete a newly installed key.
+            print("mint-token: gateway sign-in cleanup failed; reconcile its short-lived lease", file=sys.stderr)
 
 
 def master_from_openbao(show=None, wait: int = APPROVAL_WAIT, poll: float = 3, path: str = MASTER_PATH) -> str:
@@ -489,6 +524,10 @@ def cmd_mint(api: Api, a: argparse.Namespace, checked: dict) -> None:
             put_openbao(a.openbao_path, dict(line.split("=", 1) for line in content.splitlines()))
         else:
             write_env(a.env_file, content, owner_root=is_root, append=a.append)
+    except OpenBaoWriteUncertain:
+        print(json.dumps({"reconciliation_required": True, "id": created["id"], **target,
+                          "new_token_retained": True, "rollback_claimed": False}))
+        die("OpenBao write outcome unresolved; new token retained; reconcile the named destination before proceeding")
     except (OSError, SystemExit) as error:
         api.request("DELETE", f"accounts/{api.account}/tokens/{created['id']}")
         where = (a.openbao_path if a.openbao_path.startswith("kv-platform/") else f"secret/{a.openbao_path}") if a.openbao_path else a.env_file
@@ -594,10 +633,10 @@ def find_homes(api: Api, tokens: list[dict], env_dir: str, is_root: bool, openba
                     problems.append({"env_file": path, "problem": f"{key} did not verify as a live token"})
             elif value in ids and (path.startswith("kv-platform/") or i + 1 < len(lines)):
                 if path.startswith("kv-platform/"):
-                    # KV objects have no line order. Derive only a known
-                    # S3 pair; custom names must be explicitly supported.
-                    secret_name = key.replace("ACCESS_KEY_ID", "SECRET_ACCESS_KEY")
-                    if secret_name == key or secret_name not in dict(line.split("=", 1) for line in lines):
+                    # KV objects have no line order. Match the exact approved
+                    # state and log-push consumer names.
+                    secret_name = OPENBAO_S3_PAIRS.get(key)
+                    if not secret_name or secret_name not in dict(line.split("=", 1) for line in lines):
                         problems.append({"env_file": path, "problem": "unknown OpenBao S3 key pair; nothing rotated"})
                         continue
                 else:
@@ -642,7 +681,7 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
     expires_on = parse_ttl(a.ttl, now)
     jobs = []
     report = {"dry_run": a.dry_run, "rotated": [], "not_due": [], "failed": [], "skipped": [],
-              "unmapped": [], "problems": problems}
+              "unmapped": [], "problems": problems, "consumer_delivery_required": []}
     for t in sorted(tokens, key=lambda t: t["name"]):
         stem = stem_of(t["name"])
         if stem in plan["skip"]:
@@ -651,6 +690,14 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
             report["unmapped"].append(t["name"])
         elif not is_due(t, now, a.due_days):
             report["not_due"].append({"name": t["name"], "expires_on": t.get("expires_on")})
+        elif any("TF_VAR_push_access_key_id" in fields for fields in homes[t["id"]].values()):
+            # Updating KV is not delivery to Logpush/Tailscale. A dedicated
+            # consumer apply must replace BOTH streaming destinations and
+            # prove consumption before a separately named old-key revoke.
+            report["consumer_delivery_required"].append({
+                "name": t["name"], "id": t["id"], "destinations": sorted(homes[t["id"]]),
+                "reason": "external log writer needs dedicated consumer delivery and named revoke",
+            })
         elif f"{stem}-{stamp}" == t["name"]:
             problems.append({"name": t["name"], "problem": "was made today"})
         else:
@@ -659,6 +706,8 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
         report["rotated"] = [{"old": t["name"], "new": n, "env_files": {p: sorted(k) for p, k in h.items()},
                               "expires_on": expires_on} for t, n, h in jobs]
         print(json.dumps(report, indent=2))
+        if report["consumer_delivery_required"]:
+            sys.exit(3)
         return
     if problems:
         die("; ".join(f"{p.get('name') or p.get('env_file')}: {p['problem']}" for p in problems) + "; nothing changed")
@@ -703,6 +752,8 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
     print(json.dumps(report, indent=2))
     if report["failed"]:
         sys.exit(1)
+    if report["consumer_delivery_required"]:
+        sys.exit(3)
 
 
 def token_groups(t: dict) -> list[str]:

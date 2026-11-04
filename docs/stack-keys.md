@@ -50,6 +50,24 @@ become the owner and preserved envfiles for those stacks are not scanned or
 updated. Update that list in the same reviewed cutover as
 platform_stack_key_sources. No scheduler is added.
 
+Write acknowledgment is not effect proof: a failure before any KV write can
+clean up an unused new token. Once a write was attempted, every failed result
+(including CAS/permission errors after an internal client retry) requires
+exact-field readback. Only a higher version containing the intended fields
+confirms commit. An old version, missing path or failed readback is unresolved,
+not proof of noncommit: keep the new token, fail closed and reconcile using
+reported destination/token ID. Never roll KV back blindly or use stale files.
+
+Rotation matches only the explicit AWS state and TF_VAR_push_* log-writer
+pairs; other custom names remain refused until separately modelled. A log writer is an external consumer:
+regular rotate reports consumer_delivery_required and exit 3, without minting,
+swapping or revoking that writer. Other approved state-key jobs may complete;
+read the complete report. The dedicated follow-up must apply both Tailscale
+stream destinations (or the owning Logpush consumer), prove replacement
+consumption/delivery, then request a separately named old-writer revoke.
+Mapping the pair is not end-to-end rotation acceptance. Do not mark the log
+writer rotation cutover ready from KV readback alone.
+
 sudo -n place-key --migrate-openbao plan/<stack>.env copies one existing
 regular root-owned 0600 file, under the existing folder lock, into a new
 Bao path with CAS=0. The --preflight option checks only names and source
