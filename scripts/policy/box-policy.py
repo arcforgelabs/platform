@@ -19,6 +19,8 @@ Rules (docs/box-exceptions.md lists the dated exceptions):
   BOX-FW-6   A Google Cloud server not on a subnetwork from the same stack
              (the project's "default" network allows SSH from the internet).
   BOX-FW-7   A Google Cloud firewall rule that allows ingress.
+  BOX-FW-8   A Vultr bare metal server whose first boot has no host firewall
+             that drops inbound traffic (bare metal takes no firewall group).
   BOX-OS-1   A server that is not on the latest Ubuntu LTS (26.04).
   BOX-SSH-1  A first-boot template that does not turn off SSH passwords, or
              that lets root sign in with a password.
@@ -50,7 +52,7 @@ BOX_TYPES = {
     "google_compute_instance",
     "hcloud_server",
 }
-RULED = {"linode_instance", "vultr_instance", "google_compute_instance"}
+RULED = {"linode_instance", "vultr_instance", "vultr_bare_metal_server", "google_compute_instance"}
 LINODE_UBUNTU = "linode/ubuntu26.04"
 # Canonical's Ubuntu 26.04 LTS image families on Compute Engine.
 GOOGLE_UBUNTU = {"ubuntu-os-cloud/ubuntu-2604-lts-amd64", "ubuntu-os-cloud/ubuntu-2604-lts-arm64"}
@@ -253,6 +255,20 @@ def check_stack(root: Path, stack: Stack, problems: list) -> None:
             problems.append(("BOX-SSH-1", where, f"vultr_instance.{name} has no first-boot template to check"))
         else:
             check_template(where, tpl, problems)
+    # Bare metal: Vultr firewall groups do not attach, so the first-boot host
+    # firewall is the only inbound guard and must be there (platform#792).
+    for name, body in stack.of_type("vultr_bare_metal_server").items():
+        os_id = stack.value(attr(body, "os_id"))
+        if os_id != str(VULTR_LATEST):
+            seen = VULTR_UBUNTU.get(int(os_id), "an unknown OS") if (os_id or "").isdigit() else "not set"
+            problems.append(("BOX-OS-1", where, f"vultr_bare_metal_server.{name} os_id {os_id} is {seen}, not Ubuntu 26.04 ({VULTR_LATEST})"))
+        tpl = template_of(stack, body)
+        if tpl is None or not tpl.exists():
+            problems.append(("BOX-SSH-1", where, f"vultr_bare_metal_server.{name} has no first-boot template to check"))
+            continue
+        check_template(where, tpl, problems)
+        if not re.search(r"hook input[^;]*;\s*policy drop;", tpl.read_text(errors="replace")):
+            problems.append(("BOX-FW-8", where, f"vultr_bare_metal_server.{name}: {tpl.name} has no host firewall input chain with policy drop"))
     for name in stack.of_type("vultr_firewall_rule"):
         problems.append(("BOX-FW-5", where, f"vultr_firewall_rule.{name} opens a port"))
 
