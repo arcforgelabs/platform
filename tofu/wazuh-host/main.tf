@@ -73,9 +73,8 @@ resource "vultr_instance" "wazuh" {
     # replaces the host and its evidence. Only a new key (local.build) does.
     ignore_changes       = [user_data]
     replace_triggered_by = [tailscale_tailnet_key.join]
-    # false for the one rebuild after the failed first boot of 27 Oct 2026
-    # (no evidence on the host yet; platform#185). Set back to true in the
-    # pull request that records the rebuild.
-    prevent_destroy = false
+    # wazuh-1 holds security evidence from now on. A rebuild needs a pull
+    # request that sets this to false, with its reason (Deploy #399).
+    prevent_destroy = true
   }
 }
