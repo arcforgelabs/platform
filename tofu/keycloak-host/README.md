@@ -59,15 +59,16 @@ live apply has a Deploy record and Samuel's typed go.
    `apply/keycloak-host.env`: `TF_VAR_linode_token` (`linode-mint-token`),
    `TF_VAR_tailscale_oauth_client` (auth_keys, `tag:keycloak`),
    `CLOUDFLARE_API_TOKEN` (`mint-token`: Tunnel Write and DNS Write for
-   arcforge.au) and the state bucket's `AWS_*`. For `tofu/keycloak`, the
-   plan and apply env files also get `TF_VAR_mail_token` (`mint-token`:
-   Email Sending Edit, platform#549).
+   arcforge.au) and the state bucket's `AWS_*`. The `tofu/keycloak` mail
+   token goes to OpenBao, not to its env files: `mint-token --fields cf
+   --openbao-path keycloak-customer/mail` (Email Sending Edit, platform#549).
 5. `sudo platform-tofu apply tofu/keycloak-host`.
 6. `sudo platform-keycloak keys <sha>`: the tunnel token to OpenBao, a new
    admin client secret (32 random bytes) to OpenBao, each once
    (check-and-set 0), and a check that the R2 writer key is there
-   (`mint-token mint ... --openbao-path keycloak-customer/r2-backup`,
-   platform#658).
+   (`mint-token mint ... --openbao-path keycloak-customer/r2-backup
+   --allow-ip <ip>`, platform#658; the addresses are the `public_ips` output,
+   `sudo -n platform-tofu list-outputs tofu/keycloak-host`).
 7. `sudo platform-keycloak playbook <sha>`.
 8. `sudo platform-keycloak realm <sha>`: `tofu/keycloak` with the admin
    client from OpenBao.

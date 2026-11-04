@@ -23,14 +23,6 @@
 
 servers:
   # ----- Linode (main account) -----
-  prod-monitoring:
-    vendor: linode
-    state: retire
-    risk: 2
-    job: Old Prometheus, Alertmanager, Grafana and RustDesk relay. Its SSH port is open to the internet (infrastructure#306).
-    path: Delete when Grafana Cloud carries its alerts and the RustDesk relay has its own box in code or is retired. No data is kept.
-    issue: 155
-
   # Live label (estate plan, 27 Oct 2026). It already differs from the
   # customer file label prod-<name>, so no rename is needed first.
   horizon-pro-dental-prod:

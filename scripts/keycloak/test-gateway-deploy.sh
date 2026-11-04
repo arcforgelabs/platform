@@ -50,6 +50,7 @@ if [ "$*" = "tofu tofu/keycloak-host output -json host_secrets" ]; then
   echo '{"tunnel_token":"tunnel-SECRET-1"}'
 fi
 [ "$1" = apply ] && [ -n "${KEYCLOAK_CLIENT_SECRET:-}" ] && echo "$KEYCLOAK_CLIENT_SECRET" >"$LOG/realm-secret"
+[ "$1" = apply ] && [ -n "${TF_VAR_mail_token:-}" ] && echo "$TF_VAR_mail_token" >"$LOG/realm-mail"
 exit 0
 T
 cat >"$work/bin/ansible-playbook" <<'A'
@@ -92,18 +93,23 @@ out="$(run playbook)" && ok "playbook step runs" || bad "playbook failed: $out"
 want='{"admin_client_secret":"'"$adm"'","r2_access_key_id":"AKID-SECRET","r2_secret_access_key":"SAK-SECRET","tunnel_token":"tunnel-SECRET-1"}'
 [ "$(jq -cS . "$work/log/hostjson.copy")" = "$want" ] && ok "host.json holds the four fields, no stray newline" || bad "host.json: $(jq -cS . "$work/log/hostjson.copy")"
 
-# 5. realm: the client secret goes in the environment, not argv.
+# 5. realm: stops without the mail token; then the client secret and the
+# mail token go in the environment, not argv.
+if out="$(run realm)"; then bad "realm ran with no mail token: $out"; else ok "realm stops when the mail token is missing"; fi
+[ -f "$work/log/realm-secret" ] && bad "platform-tofu ran with no mail token" || ok "no apply without the mail token"
+echo '{"CLOUDFLARE_API_TOKEN":"MAIL-SECRET"}' >"$work/kv/keycloak-customer_mail"
 out="$(run realm)" && ok "realm step runs" || bad "realm failed: $out"
 [ "$(cat "$work/log/realm-secret")" = "$adm" ] && ok "platform-tofu apply gets the admin secret in its environment" || bad "secret not passed"
+[ "$(cat "$work/log/realm-mail" 2>/dev/null)" = MAIL-SECRET ] && ok "platform-tofu apply gets TF_VAR_mail_token from OpenBao" || bad "mail token not passed"
 
 # 6. No value ever in argv or output; the token is revoked on every run.
-if grep -qE "tunnel-SECRET|AKID-SECRET|SAK-SECRET|$adm" "$work/log/bao.argv" "$work/log/tofu.argv" "$work/log/ansible.argv"; then
+if grep -qE "tunnel-SECRET|AKID-SECRET|SAK-SECRET|MAIL-SECRET|$adm" "$work/log/bao.argv" "$work/log/tofu.argv" "$work/log/ansible.argv"; then
   bad "a secret value reached argv"
 else
   ok "no secret value in any argv"
 fi
-grep -qE "tunnel-SECRET|AKID-SECRET|SAK-SECRET|$adm" <<<"$out" && bad "a secret value was printed" || ok "nothing secret printed"
-[ "$(wc -l <"$work/log/revoked")" -ge 4 ] && ok "the OpenBao token is revoked on every run, failures too" || bad "revokes: $(wc -l <"$work/log/revoked")"
+grep -qE "tunnel-SECRET|AKID-SECRET|SAK-SECRET|MAIL-SECRET|$adm" <<<"$out" && bad "a secret value was printed" || ok "nothing secret printed"
+[ "$(wc -l <"$work/log/revoked")" -ge 5 ] && ok "the OpenBao token is revoked on every run, failures too" || bad "revokes: $(wc -l <"$work/log/revoked")"
 
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]

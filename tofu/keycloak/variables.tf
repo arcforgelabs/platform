@@ -58,7 +58,7 @@ variable "mail_from" {
 variable "mail_token" {
   type        = string
   sensitive   = true
-  description = "Cloudflare API token with Email Sending Edit on this account only: the SMTP password for smtp.mx.cloudflare.net (the user name is the literal api_token). Minted on prod-forge-gateway with mint-token; set as TF_VAR_mail_token in the plan and apply env files. Keycloak keeps it in its realm, and it sits in this stack's encrypted state."
+  description = "Cloudflare API token with Email Sending Edit on this account only: the SMTP password for smtp.mx.cloudflare.net (the user name is the literal api_token). Minted on prod-forge-gateway with mint-token into OpenBao secret/keycloak-customer/mail; `platform-keycloak realm` sets it as TF_VAR_mail_token. Keycloak keeps it in its realm, and it sits in this stack's encrypted state."
 
   validation {
     condition     = length(var.mail_token) > 0

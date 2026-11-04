@@ -21,7 +21,7 @@ ends it.
 
 | Item | Why it is an exception | Fix | Ends | Record |
 |---|---|---|---|---|
-| `tag:monitoring` | prod-monitoring is hand-built. No box in code. | Delete prod-monitoring; Grafana Cloud replaces it. | 2026-11-30 | #155, #215 |
+| `tag:monitoring` | prod-monitoring is deleted (Deploy #654), but the tag and its grants are still in the tailnet policy. No box holds it. | Remove `tag:monitoring` and its grants from `tofu/tailscale/policy.hujson` (its own pull request: that stack applies on merge). | 2026-11-30 | #155, #215 |
 | `tag:database-client` | prod-arc-haven (hand-built) still holds it. It has no grant since prod-forge-postgres was deleted (Deploy record #327). | Remove the tag from prod-arc-haven, then its tag owner. | 2026-11-30 | #194, #215 |
 | `tag:openclaw-gateway` | prod-arc-haven is hand-built. The Cloud claws project owns it. | Move Haven to a customer file with `tag:customer`. | 2026-12-31 | #117, #194 |
 | `tag:keycloak` | The customer Keycloak box code is in pull request #171, not merged. | Merge #171. | 2026-11-30 | #171 |
