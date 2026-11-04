@@ -111,8 +111,11 @@
     label: "{{ item.item }}"
   tags: [checks]
 
-# Real chat turns through the signed-in model (platform#569 checks 4 and
-# 5). They need the model sign-in (platform-customer-gateway model-login)
+# A real chat turn through the signed-in model (platform#569 check 4).
+# Check 5 (Skill Workshop) is not here: a sandboxed turn gets skill_workshop
+# only from a person's authenticated user profile (OpenClaw 2026.10.9
+# prepareGatewaySkillAuthoring), and a CLI turn has none. It waits for a
+# person's sign-in. They need the model sign-in (platform-customer-gateway model-login)
 # and spend model tokens, so they run only when asked:
 # platform-customer-gateway sandbox-test. Each reply holds a value the
 # question does not, so an echo of the question cannot pass.
@@ -169,28 +172,6 @@
   ansible.builtin.assert:
     that: openclaw_gateway_probe.stdout is search('S=0 N=0')
     fail_msg: "Reply: {{ openclaw_gateway_probe.stdout | truncate(400) }}"
-    quiet: true
-  when: openclaw_gateway_sandbox_test | bool
-  tags: [checks]
-
-- name: A signed-in chat turn can use the Skill Workshop
-  ansible.builtin.command:
-    argv: >-
-      {{ openclaw_gateway_cli + ['agent', '--agent', openclaw_gateway_agent_id, '--session-key', 'agent:' ~ openclaw_gateway_agent_id ~ ':sandbox-test:ws-' ~ ansible_date_time.epoch,
-         '--timeout', '300', '--message', 'Call the skill_workshop tool once to list the skills. Then reply with only WS= followed by the number of skills it listed. If you have no skill_workshop tool, reply with only WS=none.'] }}
-  become: true
-  become_user: "{{ openclaw_gateway_user }}"
-  environment: "{{ openclaw_gateway_env }}"
-  register: openclaw_gateway_workshop
-  changed_when: false
-  check_mode: false
-  when: openclaw_gateway_sandbox_test | bool
-  tags: [checks]
-
-- name: The Skill Workshop answered
-  ansible.builtin.assert:
-    that: openclaw_gateway_workshop.stdout is search('WS=[0-9]+')
-    fail_msg: "Reply: {{ openclaw_gateway_workshop.stdout | truncate(400) }}"
     quiet: true
   when: openclaw_gateway_sandbox_test | bool
   tags: [checks]
