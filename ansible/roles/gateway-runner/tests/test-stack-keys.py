@@ -48,6 +48,11 @@ class Keys(unittest.TestCase):
             self.assertEqual(seen, [('kv-platform/data/stacks/logging/plan', {'wrap': True})])
             with self.assertRaises(k.Refused):
                 k.broker('plan', '../logging/apply')
+        for sources in ([], None, {'logging': 'unknown'}):
+            malformed = json.dumps({'address': 'https://bao.example', 'stacks': sources})
+            with patch.object(k.os, 'geteuid', return_value=0), patch.object(k, 'root_file', return_value=malformed):
+                with self.assertRaises(k.Refused):
+                    k.broker('plan', 'logging')
         with patch.object(k.pwd, 'getpwnam'), patch.object(k.os, 'geteuid', return_value=0), patch.object(k, 'root_file', side_effect=read), patch.object(k, 'request', side_effect=k.Refused('sealed')):
             with self.assertRaises(k.Refused):
                 k.broker('plan', 'logging')

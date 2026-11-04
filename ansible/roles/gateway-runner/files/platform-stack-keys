@@ -83,6 +83,10 @@ def broker(mode, stack):
         raise Refused('invalid stack credential path')
     config = json.loads(root_file(CONFIG))
     sources = config['stacks']
+    if not isinstance(sources, dict) or any(
+            not re.fullmatch('[a-z0-9][a-z0-9-]*', name) or value != 'openbao'
+            for name, value in sources.items()):
+        raise Refused('malformed stack cutover map')
     if stack not in sources:
         return None
     if sources[stack] != 'openbao':
