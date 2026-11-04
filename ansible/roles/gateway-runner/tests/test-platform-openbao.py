@@ -59,7 +59,7 @@ class PlatformOpenbaoTests(unittest.TestCase):
     def test_argv_takes_one_known_step_and_one_commit(self):
         with mock.patch.object(po.os, "geteuid", return_value=0):
             for argv in ([], ["init"], [SHA], ["shell", SHA], ["init", SHA[:39]], ["init", SHA, "-e"],
-                         ["init", "main"], ["../init", SHA], ["init", SHA.upper()]):
+                         ["publish", "main"], ["../init", SHA], ["init", SHA.upper()]):
                 with self.assertRaises(SystemExit, msg=argv):
                     po.main(argv)
 
@@ -196,7 +196,8 @@ class PlatformOpenbaoTests(unittest.TestCase):
         )
         rs = types.SimpleNamespace(
             CONFIG=config, LIBEXEC="/nonexistent", PATH=os.environ["PATH"], Refused=Refused,
-            load=lambda name, path: tools, on_main=on_main, unpack=unpack,
+            load=lambda name, path: tools, on_main=on_main,
+            resolve=lambda github, repo, token, ref: on_main(github, repo, token, ref) or ref, unpack=unpack,
             ROLE_LOCK="gateway-role", locks=[],
         )
         rs.host_lock = lambda name, shared=False: rs.locks.append((name, shared))

@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Run one OpenBao install step on this host, from a commit on main. Root only.
 
-    sudo platform-openbao <step> <40-character commit on main>
+    sudo platform-openbao <step> main|<40-character commit on main>
 
 Steps (tofu/prod-forge-openbao/README.md, "Install day", platform#219):
 
@@ -73,7 +73,7 @@ import sys
 ROLE_SELF = "/usr/local/sbin/platform-role-self"
 WORK = "/var/lib/platform-openbao"
 SOPS_KEY = "/etc/arcforge/secrets/sops/platform.agekey"
-SHA = re.compile(r"[0-9a-f]{40}")
+REF = re.compile(r"main|[0-9a-f]{40}")
 SOPS = re.compile(rb'^sops:|"sops":', re.M)
 STEPS = {
     "bootstrap": ("", ["scripts/openbao/gateway-bootstrap.sh"]),
@@ -124,7 +124,8 @@ def load_role_self(path: str = ROLE_SELF):
 
 
 def parse(argv: list[str]) -> tuple[str, str]:
-    if len(argv) != 2 or argv[0] not in (*STEPS, *DRILL_HOST, "publish") or not SHA.fullmatch(argv[1]):
+    if len(argv) != 2 or argv[0] not in (*STEPS, *DRILL_HOST, "publish") or not REF.fullmatch(argv[1]) \
+            or (argv[0] == "publish" and argv[1] == "main"):
         raise SystemExit(__doc__.split("\n\n")[1])
     return argv[0], argv[1]
 
@@ -182,7 +183,7 @@ def main(argv: list[str]) -> int:
         token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
         plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
         token = token_tool.installation_token({"contents": "read"})
-        rs.on_main(token_tool.github, repo, token, sha)
+        sha = rs.resolve(token_tool.github, repo, token, sha)
         os.makedirs(WORK, mode=0o700, exist_ok=True)
         dest = os.path.join(WORK, "src", sha)
         shutil.rmtree(dest, ignore_errors=True)
