@@ -4,11 +4,13 @@
     openclaw_gateway_golden: "{{ lookup('ansible.builtin.template', 'golden.json.j2') | from_json }}"
 
 - name: Read the current config
+  no_log: true
   ansible.builtin.slurp:
     src: "{{ openclaw_gateway_home }}/.openclaw/openclaw.json"
   register: openclaw_gateway_config_raw
 
 - name: Merge the golden settings into it
+  no_log: true
   ansible.builtin.set_fact:
     openclaw_gateway_config_now: "{{ openclaw_gateway_config_raw.content | b64decode | from_json }}"
     # gateway.auth is replaced whole, not merged: onboarding writes a token,
@@ -30,6 +32,8 @@
   changed_when: true
 
 - name: Write the golden config in one write (mode 0600)
+  no_log: true
+  diff: false
   ansible.builtin.copy:
     dest: "{{ openclaw_gateway_home }}/.openclaw/openclaw.json"
     content: "{{ openclaw_gateway_config_want | to_nice_json(indent=2) }}\n"
@@ -39,6 +43,7 @@
   register: openclaw_gateway_config_write
 
 - name: Validate the config
+  no_log: true
   ansible.builtin.command:
     argv: "{{ openclaw_gateway_cli + ['config', 'validate', '--json'] }}"
   become: true

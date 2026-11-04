@@ -30,6 +30,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 
@@ -38,7 +39,7 @@ WORK = "/var/lib/platform-customer-gateway"
 SECRETS = "/etc/arcforge/secrets/customers"
 PLATFORM_TOFU = "/usr/local/sbin/platform-tofu"
 SHA = re.compile(r"[0-9a-f]{40}")
-CLIENT_ID = re.compile(r"c[a-z0-9]{5}")
+CLIENT_ID = re.compile(r"c[0-9abcdefghjkmnpqrstvwxyz]{5}")
 INSTANCE = re.compile(r'^instance:\s*"?([0-9]{2})"?\s*$', re.M)
 MODES = ("check", "apply", "sandbox-test", "model-login")
 DEPLOY_KEY = "/root/.ssh/customers-deploy"
@@ -63,7 +64,7 @@ def parse(argv: list[str]) -> tuple[str, str, str]:
 
 
 def tunnel_token(dest: str, client: str, env: dict) -> str:
-    out = subprocess.run([PLATFORM_TOFU, "output", "tofu/customers"], cwd=dest, env=env, stdout=subprocess.PIPE)
+    out = subprocess.run([PLATFORM_TOFU, "output", "tofu/customers"], cwd=dest, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if out.returncode:
         raise ValueError("platform-tofu could not read tofu/customers' outputs")
     hosts = (json.loads(out.stdout).get("host_secrets") or {}).get("value") or {}
@@ -77,7 +78,11 @@ def backup_keys(client: str) -> dict:
     path = os.path.join(SECRETS, f"{client}-backup.env")
     keys = {}
     try:
-        with open(path) as f:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd) as f:
+            info = os.fstat(f.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise ValueError("backup env must be a private regular file (0600)")
             for line in f.read().splitlines():
                 name, _, value = line.partition("=")
                 if name in BACKUP_NAMES and VALUE.fullmatch(value):
@@ -115,7 +120,7 @@ def main(argv: list[str]) -> int:
         token = token_tool.installation_token({"contents": "read"})
         rs.on_main(token_tool.github, repo, token, sha)
         os.makedirs(WORK, mode=0o700, exist_ok=True)
-        dest = os.path.join(WORK, sha)
+        dest = os.path.join(WORK, client, sha)
         shutil.rmtree(dest, ignore_errors=True)
         os.makedirs(dest, 0o700)
         with plan_source.tarball(repo, token, sha) as stream:
@@ -131,23 +136,27 @@ def main(argv: list[str]) -> int:
         print(f"platform-customer-gateway: refused: {reason}", file=sys.stderr)
         return 1
     except (ValueError, KeyError, OSError) as error:
-        print(f"platform-customer-gateway: refused: {type(error).__name__}: {error}", file=sys.stderr)
+        print(f"platform-customer-gateway: refused ({type(error).__name__}); check the merged customer file, stack outputs and private backup env; no secret diagnostics emitted", file=sys.stderr)
         return 1
     print(f"platform-customer-gateway: {mode} {client} from main's code at {sha[:12]}", file=sys.stderr)
-    secrets_file = os.path.join(dest, "secrets.json")
-    fd = os.open(secrets_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as f:
-        json.dump(secrets, f)
-    extra = {"customer": client, "openclaw_gateway_controller_secrets": secrets_file}
-    if mode == "sandbox-test":
-        extra["openclaw_gateway_sandbox_test"] = True
-    cmd = ["ansible-playbook", "playbooks/openclaw-gateway.yml", "--extra-vars", json.dumps(extra)]
-    if mode == "check":
-        cmd += ["--check", "--diff"]
+    secrets_file = os.path.join(dest, f"{client}.json")
     try:
-        return subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=env).returncode
-    finally:
-        os.unlink(secrets_file)
+        fd = os.open(secrets_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "w") as f:
+                json.dump(secrets, f)
+            extra = {"customer": client, "openclaw_gateway_controller_secrets": secrets_file}
+            if mode == "sandbox-test":
+                extra["openclaw_gateway_sandbox_test"] = True
+            cmd = ["ansible-playbook", "playbooks/openclaw-gateway.yml", "--extra-vars", json.dumps(extra)]
+            if mode == "check":
+                cmd += ["--check", "--diff"]
+            return subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=env).returncode
+        finally:
+            os.unlink(secrets_file)
+    except (ValueError, OSError) as error:
+        print(f"platform-customer-gateway: failed ({type(error).__name__}); check the approved playbook and available disk space; no secret diagnostics emitted", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

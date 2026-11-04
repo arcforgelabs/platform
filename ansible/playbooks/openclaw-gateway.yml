@@ -3,10 +3,10 @@
 # Run on prod-forge-gateway from a copy of a merged commit, after
 # tofu/customers has built the host. It reaches each host over the tailnet
 # as arcforge on port 2222, with the gateway's root-only customers-deploy key.
-#   cd ansible
-#   ansible-playbook playbooks/openclaw-gateway.yml --check --diff
-#   ansible-playbook playbooks/openclaw-gateway.yml --diff
-#   ansible-playbook playbooks/openclaw-gateway.yml -e customer=c7k2mq --tags restore-check
+# Operator entry point (Deploy record and Samuel's go, even for check):
+#   sudo -n platform-customer-gateway check|apply <client id> <merged commit>
+# Restore proof: the restore-test mode owned by platform#747, once merged.
+# Do not assemble secrets or invoke Ansible by hand.
 - name: Read the customer files
   hosts: localhost
   connection: local

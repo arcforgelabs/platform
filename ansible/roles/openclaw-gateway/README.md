@@ -11,11 +11,19 @@ host over the tailnet as `arcforge`, port 2222 (tailnet grant `tag:gateway`
 to `tag:customer` tcp:2222):
 
 ```bash
-cd ansible
-ansible-playbook playbooks/openclaw-gateway.yml --check --diff
-ansible-playbook playbooks/openclaw-gateway.yml --diff
-ansible-playbook playbooks/openclaw-gateway.yml -e customer=acme --tags restore-check
+sudo -n platform-customer-gateway check <client id> <merged commit>
+sudo -n platform-customer-gateway apply <client id> <merged commit>
 ```
+
+This is the existing root owner, not a new wrapper (platform#744, #623).
+It joins the stack's sensitive `host_secrets` with the host-only
+`/etc/arcforge/secrets/customers/<client id>-backup.env` into a root-only
+`<client id>.json` in its private per-customer work folder. The file is mode
+0600 and removed on success and failure. Never assemble it by hand or invoke
+Ansible from an operator checkout. The playbook uses the existing
+`/root/.ssh/customers-deploy` key (#620). Restore proof is owned by #747:
+`platform-customer-gateway restore-test <client id> <merged commit>` after
+that interface lands; do not substitute an apply or a manual restore.
 
 | Tasks | What |
 |---|---|
@@ -45,9 +53,13 @@ the Access login.
 
 ## Check mode
 
-Every command that changes the host is skipped in check mode; the config
-write shows its diff. A clean nightly `--check` means the host matches the
-code. The nightly job itself is open in platform#117 (#21).
+`check` passes `--check --diff`, but is not an offline or automatically
+read-only operation: the role gathers host facts and runs selected commands
+with `check_mode: false`, including validation and the front-door request.
+It reads live secrets and needs the same Deploy/queue authority and host-access
+approval as other live jobs. Secret-bearing config reads, writes, validation
+and provider-token tasks suppress logs; config values never appear in a diff.
+The nightly job itself is open in platform#117 (#21).
 
 ## Not proven yet
 

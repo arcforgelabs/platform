@@ -3,6 +3,7 @@
 import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import tempfile
@@ -31,7 +32,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         with mock.patch.object(pcg.os, "geteuid", return_value=0):
             for argv in ([], ["check", "c0test"], ["run", "c0test", SHA], ["model-login", "c0test"], ["apply", "acme", SHA],
                          ["apply", "c0test", "main"], ["apply", "c0test", SHA, "--tags=x"],
-                         ["check", "-e", SHA], ["apply", "../c0te", SHA]):
+                         ["check", "-e", SHA], ["apply", "../c0te", SHA], ["apply", "cother", SHA]):
                 with self.assertRaises(SystemExit, msg=argv):
                     pcg.main(argv)
 
@@ -43,7 +44,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         run.assert_not_called()
 
     def test_refused_off_main_or_for_a_customer_without_a_file(self):
-        for argv, on_main in ((["apply", "c0test", SHA], "behind"), (["apply", "cother", SHA], "identical")):
+        for argv, on_main in ((["apply", "c0test", SHA], "behind"), (["apply", "czzzzz", SHA], "identical")):
             rs, work, secrets = self.fake(on_main)
             with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run") as run:
                 self.assertEqual(pcg.main(argv), 1, argv)
@@ -69,7 +70,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         def run(cmd, **kw):
             if cmd[0] == pcg.PLATFORM_TOFU:
                 self.assertEqual(cmd[1:], ["output", "tofu/customers"])
-                self.assertEqual(kw["cwd"], os.path.join(work, SHA))
+                self.assertEqual(kw["cwd"], os.path.join(work, "c0test", SHA))
                 return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS).encode())
             extra = json.loads(cmd[3])
             path = extra["openclaw_gateway_controller_secrets"]
@@ -83,7 +84,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         self.assertEqual(seen["cmd"][:3], ["ansible-playbook", "playbooks/openclaw-gateway.yml", "--extra-vars"])
         self.assertEqual(seen["cmd"][4:], ["--check", "--diff"])
         self.assertEqual(seen["extra"]["customer"], "c0test")
-        self.assertEqual(seen["cwd"], os.path.join(work, SHA, "ansible"))
+        self.assertEqual(seen["cwd"], os.path.join(work, "c0test", SHA, "ansible"))
         self.assertEqual(seen["mode"], 0o600)
         self.assertEqual(seen["secrets"], {"tunnel_token": "tun-1", "r2_access_key_id": "id-1",
                                            "r2_secret_access_key": "sec-1"})
@@ -125,6 +126,45 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         self.assertEqual(cmd[-1], pcg.MODEL_LOGIN)
         self.assertIn(("customer-c0test", False), rs.locks)
 
+    def test_secret_input_errors_are_redacted_and_never_start_ansible(self):
+        # Invalid Unicode must never reach a diagnostic; a readable key file
+        # must be refused before Ansible starts.
+        for payload in (b"r2_access_key_id=id-1\n\xffDO-NOT-PRINT\n", b"r2_access_key_id=id-1\nr2_secret_access_key=sec-1\n"):
+            rs, work, secrets = self.fake()
+            path = os.path.join(secrets, "c0test-backup.env")
+            with open(path, "wb") as f:
+                f.write(payload)
+            if b"\xff" not in payload:
+                os.chmod(path, 0o644)
+            output = io.StringIO()
+
+            def run(cmd, **kw):
+                self.assertEqual(cmd[0], pcg.PLATFORM_TOFU, "Ansible ran with unsafe secret inputs")
+                return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS).encode())
+
+            with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run), contextlib.redirect_stderr(output):
+                self.assertEqual(pcg.main(["apply", "c0test", SHA]), 1)
+            self.assertNotIn("DO-NOT-PRINT", output.getvalue())
+            self.assertNotIn("\\xff", output.getvalue())
+            self.assertFalse(os.path.exists(os.path.join(work, "c0test", SHA, "c0test.json")))
+
+    def test_failed_playbook_removes_the_secret_file(self):
+        rs, work, secrets = self.fake()
+        paths = []
+
+        def run(cmd, **kw):
+            if cmd[0] == pcg.PLATFORM_TOFU:
+                return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS).encode())
+            paths.append(json.loads(cmd[3])["openclaw_gateway_controller_secrets"])
+            raise OSError("DO-NOT-PRINT")
+
+        output = io.StringIO()
+        with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run), contextlib.redirect_stderr(output):
+            self.assertEqual(pcg.main(["apply", "c0test", SHA]), 1)
+        self.assertEqual(len(paths), 1)
+        self.assertFalse(os.path.exists(paths[0]))
+        self.assertNotIn("DO-NOT-PRINT", output.getvalue())
+
     # Helpers
 
     def fake(self, on_main_status="identical", backup="r2_access_key_id=id-1\nr2_secret_access_key=sec-1\n"):
@@ -133,6 +173,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         if backup is not None:
             with open(os.path.join(secrets, "c0test-backup.env"), "w") as f:
                 f.write(backup)
+            os.chmod(os.path.join(secrets, "c0test-backup.env"), 0o600)
         config = os.path.join(work, "runner.json")
         with open(config, "w") as f:
             json.dump({"repo": "arcforgelabs/platform"}, f)

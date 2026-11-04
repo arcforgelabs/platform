@@ -42,6 +42,37 @@ These forms are root only, and **no operator can run them**:
 (`-json`, every value), a
 shell (`sh -c`, `bash -c`), and a script by its path in a checkout.
 
+## Customer Gateway root command
+
+`sudo -n platform-customer-gateway check|apply <client id> <merged commit>`
+is the one customer orchestration command (platform#744). The existing
+`platform_mint_scripts` entry installs it root-owned and grants it through
+`sudoers-operators.j2`; no new sudo entry, deploy key or parallel wrapper is
+needed. `customers/<client id>.yaml` must exist at that merged commit.
+
+It reads the tunnel token from `tofu/customers` `host_secrets` as root and
+the R2 key pair from the host-only
+`/etc/arcforge/secrets/customers/<client id>-backup.env` (#620). It writes
+`<client id>.json` (0600) under its private per-customer checkout, invokes
+`ansible/playbooks/openclaw-gateway.yml` for that customer with the existing
+`customers-deploy` key, and removes the JSON after success or failure. No
+secret enters argv, an operator-readable file, logs or diffs. A failed input
+read emits only a redacted diagnostic; check file presence/permissions and
+the approved mint result, never print a value to debug it.
+
+`check` uses `--check --diff` but still reads secrets and contacts the live
+host/front door; it needs a Deploy record, Samuel's typed go and the gateway
+queue slot. Offline unit/synthetic checks are not that live proof. The other
+existing modes are `model-login` (attended device sign-in) and `sandbox-test`
+(real model turns, not check mode). #747 alone owns the new `restore-test`
+mode and acceptance gate; do not replace it with manual restore steps.
+
+Use a full merged commit with the current wrapper. #737 adds the shared
+`main` resolver; after that is merged and installed, the customer command
+also takes `main`. Reconcile its customer wrapper/test hunks with #744 in
+queue order; there is still one command owner. Installing either change via
+`platform-role-self` is itself a separately authorised live job.
+
 ## When a step needs something off the list
 
 Put the change in code. Do not ask for a password.
