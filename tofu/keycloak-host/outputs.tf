@@ -25,3 +25,11 @@ output "host_secrets" {
     tunnel_token = data.cloudflare_zero_trust_tunnel_cloudflared_token.keycloak.token
   }
 }
+
+output "public_ips" {
+  description = "Public addresses (no key). They are the IP lock of the r2-backup key (mint-token --only-ip, Deploy #677 step 5); the state is root-only."
+  value = {
+    ipv4 = linode_instance.keycloak.ipv4
+    ipv6 = linode_instance.keycloak.ipv6
+  }
+}
