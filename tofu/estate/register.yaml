@@ -55,8 +55,8 @@ servers:
     state: code
     stack: tofu/work-gateway
     risk: 2
-    job: The internal work Gateway. Code exists but is not applied; the live host is still hand-built (arcforgelabs/platform#176).
-    path: Rebuild from this stack with svc-work-gateway, then delete the hand build. Both steps need Samuel's go and a Deploy record.
+    job: The internal work Gateway. The hand build was deleted on 2 Nov 2026 (Deploy arcforgelabs/platform#513); this stack is not applied yet.
+    path: Build from this stack with svc-work-gateway at step 5.2, or delete the row and its leftovers (DNS, Access app, tunnel, tailnet node) if #511 decides to drop it. Either needs Samuel's go and a Deploy record.
     issue: 176
 
   wazuh-1:

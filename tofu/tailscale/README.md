@@ -114,7 +114,7 @@ replaced the untagged step 2.1 client `knDFzur7Dw11CNTRL`, deleted that day).
 Tailscale also grants `devices:core:read` with `devices:core`, so the
 granted list that `place-copied --scopes` compares has six scopes. The
 25 October 2026 clients `koxMeJ1bFc11CNTRL` (plan) and `khWs2NoQUq11CNTRL`
-(apply) serve the old gateway and go at the clean-up sitting (#215). The
+(apply) were revoked on 29 October 2026 (#231). The
 clients before them were revoked on 25 October: `Tailscale | terraform-oauth`
 (used by infrastructure `tf.sh`), and two other clients that are not replaced.
 
