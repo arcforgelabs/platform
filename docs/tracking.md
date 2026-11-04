@@ -8,13 +8,9 @@ Each piece of agent work also has a card in [Work Card v1](work-cards.md) format
 
 ## Tracks
 
-Each track is a milestone. Each step in a track is one issue, made from the **Build step** form.
+The order of all build work is the [master build order, platform#215](https://github.com/arcforgelabs/platform/issues/215): phases 0 to 5, one owner per step, and one clean-up list. Each step is one issue, made from the **Build step** form, and is named in #215. A thread claims a step with a comment there.
 
-| Milestone | What it covers | Design |
-|---|---|---|
-| Security rollout | Operator agent environment, workstation cleanup, rotation, lock-down, enrolment drill (Keys and Trust steps 0 to 14) | [Keys and Trust](https://claude.ai/artifact/DLT5rsvJokyxqxnMkGzpmS#cleanup) (the end design is one of its views) |
-| GitOps framework | This repo, the gateway runner, OpenTofu stacks, Flux, Ansible, drift jobs (GitOps Plan steps 1 to 9) | [GitOps Plan](https://claude.ai/artifact/TbXFgVhPSxYBDCHC6LiuRS#order) |
-| Secrets | OpenBao on its own host, Secret drop, moving every secret in once, retiring Bitwarden SM | [Keys and Trust](https://claude.ai/artifact/DLT5rsvJokyxqxnMkGzpmS) (end design view), [GitOps Plan](https://claude.ai/artifact/TbXFgVhPSxYBDCHC6LiuRS#openbao) |
+The first tracks (milestones Security rollout, GitOps framework and Secrets, issues #3 to #28) closed on 4 Nov 2026, most as not planned: #215 replaced them. Their designs stay in [Keys and Trust](https://claude.ai/artifact/DLT5rsvJokyxqxnMkGzpmS) and the [GitOps Plan](https://claude.ai/artifact/TbXFgVhPSxYBDCHC6LiuRS).
 
 A step is done when its gate passes and the evidence is in the issue. Close it then, not before.
 
