@@ -1,0 +1,38 @@
+name: Deploy queue
+description: A list of gateway jobs that one typed go approves (platform#696). Names and ids only, never a secret value.
+title: "Deploy queue: <jobs>"
+labels: ["deploy"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        `scripts/gateway/queue-check` reads the TOML below. Steps: `docs/gateway-access.md`, "One go for a queue".
+        Run `queue-check preflight` before you ask Samuel. Each job also has its own Deploy record.
+  - type: textarea
+    id: queue
+    attributes:
+      label: Queue
+      description: |
+        `queue` is this issue's number. `mode` is "queue" (a files check at each job) or "window" (any main until the window ends).
+        For each job: `id`, `record` (its Deploy record), `commands`, `files` (the paths it runs; queue mode),
+        `plan` ([add, change, destroy], for a plan job), `deletes` (one word each, such as box-name-id),
+        `resources` and `key_scopes` (for the scope check), `sign_ins` and `hand_steps`.
+      render: toml
+      value: |
+        queue = 0
+        mode = "queue"
+
+        [[job]]
+        id = ""
+        record = 0
+        commands = [""]
+        files = [""]
+    validations:
+      required: true
+  - type: textarea
+    id: preflight
+    attributes:
+      label: Preflight
+      description: The output of `queue-check preflight`, and of each job's own preflight or plan.
+    validations:
+      required: true
