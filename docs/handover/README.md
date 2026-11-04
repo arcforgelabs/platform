@@ -4,6 +4,8 @@ Status: **draft** (4 Nov 2026). Read this before you take platform work. It is f
 
 This page tells you how the work moves. It does not hold state. State is in GitHub issues; the dated snapshot is [state.md](state.md).
 
+From 4 November 2026 OpenClaw does the remaining build work. Its handover index is [openclaw.md](openclaw.md).
+
 ## 1. Read first
 
 1. [VISION.md](../../VISION.md) and [README.md](../../README.md).
