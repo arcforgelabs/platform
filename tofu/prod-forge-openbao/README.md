@@ -200,7 +200,7 @@ The unseal box itself has a Shamir seal whose one share only a YubiKey opens.
 | 2 | Agent | `sudo platform-tofu apply tofu/prod-forge-openbao` makes the box (Deploy record, Samuel's typed go) |
 | 3 | Agent | Mint the box's own R2 key `openbao-unseal-r2-writer` into `/etc/arcforge/secrets/openbao/unseal-r2-writer.env` (`mint-token`, Item Write on `arcforge-openbao-snapshots` and `arcforge-platform-deploy-log`, the box's public addresses only, 90 days, one staff-approve YubiKey approval). Then `sudo platform-openbao bootstrap <commit>` makes `secrets/openbao/unseal-r2-writer.sops.yaml`, and the agent opens and merges its pull request. The main host's keys stay as they are |
 | 4 | Agent | `sudo platform-openbao unseal-playbook <commit>` |
-| 5 | Agent | `sudo platform-openbao unseal-init <commit>`: init with one share, the kit file (YubiKeys only), unseal, snapshot role, the transit key, its policy, one orphan periodic token in `secrets/openbao/transit-token.sops.yaml`, checks, root token revoked. The agent opens a pull request with both files |
+| 5 | Agent | `sudo platform-openbao unseal-init <commit>`: init with one share, the kit file (YubiKeys only), unseal, snapshot role, the transit key, its policy, one orphan periodic token in `secrets/openbao/transit-token.sops.yaml`, checks, root token revoked, both files handed over, then the snapshot job's first upload. The agent opens a pull request with both files. If it stops before the revoke, `sudo platform-openbao unseal-reset <commit>` moves the box's Raft data aside (no delete; it refuses once anything uses the box), and step 5 runs again |
 | 6 | **Samuel** | One PIN and touch for `sops --decrypt secrets/recovery/openbao-unseal-init-<UTC>.sops.json >/dev/null` (proves the kit opens; prints nothing) |
 | 7 | Agent | Seal migration of the main host, then nodes 2 and 3 (a later pull request on #675) |
 
@@ -216,6 +216,8 @@ down; only its restart waits.
 loopback servers: the token can only encrypt and decrypt with the one key,
 the main server unseals through the box, does not start while the box is
 sealed, and unseals again once the share opens the box.
+It also checks `unseal_snapshot_check` (lib.sh) against a fake journal in
+journalctl's default and `-o cat` formats.
 
 ## Way back
 

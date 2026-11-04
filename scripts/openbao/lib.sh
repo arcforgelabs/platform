@@ -199,6 +199,22 @@ unseal_ssh() {
     "root@$UNSEAL_HOST" "$@"
 }
 
+# Run the unseal box's snapshot job once and check that it signed in and
+# uploaded. On a failure, print the job's last journal lines: the job prints
+# names and sizes only, and bao and curl errors hold no key.
+unseal_snapshot_check() {
+  local journal line
+  unseal_ssh systemctl start openbao-snapshot.service || true
+  journal="$(unseal_ssh journalctl -u openbao-snapshot.service -n 20 --no-pager -o cat)"
+  if ! grep -q '^login ok' <<<"$journal" || ! grep -q '^uploaded ' <<<"$journal"; then
+    say "snapshot job journal on $UNSEAL_HOST:" >&2
+    while IFS= read -r line; do say "  $line"; done <<<"$journal" >&2
+    grep -q '^login ok' <<<"$journal" || die "snapshot job could not sign in"
+    die "snapshot job signed in but did not upload"
+  fi
+  say "snapshot sign-in and upload: ok"
+}
+
 # Unseal $BAO_ADDR with the one Shamir share read on stdin. The share goes
 # through a pipe to the HTTP API, never in argv. Prints the sealed flag.
 unseal_from_stdin() {

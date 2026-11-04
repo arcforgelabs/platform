@@ -135,4 +135,22 @@ start_main; wait_up
 wait_unsealed || die "main did not unseal after the unseal box was unsealed"
 ok "after the share unseals the unseal box, main unseals again"
 unset init root token mroot
+
+# unseal_snapshot_check reads the job's own lines. 4 Nov 2026: in
+# journalctl's default format every line starts with a date and the unit, so
+# '^uploaded ' never matched and unseal-init stopped after a good upload.
+fake_journal="$work/journal"
+unseal_ssh() {
+  case "$*" in
+    "systemctl start openbao-snapshot.service") return 0 ;;
+    *"-o cat"*) cat "$fake_journal" ;;
+    *) sed 's/^/Nov 04 08:48:59 box openbao-snapshot[1]: /' "$fake_journal" ;;
+  esac
+}
+printf 'login ok\nuploaded arcforge-openbao-snapshots/box/x.snap (100 bytes)\n' >"$fake_journal"
+(unseal_snapshot_check >/dev/null) || die "a good snapshot run failed the check"
+printf 'login ok\ncurl: (22) The requested URL returned error: 403\n' >"$fake_journal"
+if out="$(unseal_snapshot_check 2>&1)"; then die "a failed upload passed the check"; fi
+grep -q 'returned error: 403' <<<"$out" || die "the check did not print the job's error"
+ok "snapshot check passes a good upload, and stops on a failed one with the job's error"
 say "passed: $pass"
