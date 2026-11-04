@@ -34,7 +34,7 @@ From the progress page (v18, 4 Nov 09:30 UTC): 22 of 28 steps done.
 
 | Step | What | State |
 |---|---|---|
-| 3.1 | wazuh-1, agents, Grafana security alerts | Building (seal and shred left) |
+| 3.1 | wazuh-1, agents, Grafana security alerts | Building (seal PR and shred left) |
 | 3.7 | Staff Keycloak update path ([#599](https://github.com/arcforgelabs/platform/issues/599)) | Building |
 | 4.2 | Staff sign-in link and control groups ([#220](https://github.com/arcforgelabs/platform/issues/220)) | Building |
 | 5.2 | Customer Gateways from customer files ([#117](https://github.com/arcforgelabs/platform/issues/117)) | Building (c0test is the golden test host) |
