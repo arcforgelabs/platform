@@ -225,7 +225,7 @@ def blob_sha(path: str) -> str:
 
 
 def main_tarball(directory: str) -> bytes:
-    top = f"arcforgelabs-platform-{MAIN[:7]}"
+    top = f"arcforgelabs-platform-{MAIN}"  # GitHub names the top directory by the full commit
     out = io.BytesIO()
     with tarfile.open(fileobj=out, mode="w:gz", format=tarfile.PAX_FORMAT) as tar:
         tar.pax_headers = {"comment": MAIN}
