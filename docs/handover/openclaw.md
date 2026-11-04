@@ -123,10 +123,10 @@ Each Claude thread below has stopped build work. Its committed work is in the na
 
 | Thread | Worked on | Where the work is | Left (issue) |
 |---|---|---|---|
-| Design batch go-line approval for gateway queue | Gateway queue, batch go, queue-check | #696, #697, queues 703 to 775 | #781 |
+| Design batch go-line approval for gateway queue | Gateway queue, batch go, queue-check | #696, PRs #693, #697, #737; finished queue records 716, 729, 740, 741, 754, 765 (results in their comments) | #781 |
 | Remove the gateway queue bottleneck | Dry run, lanes, one Ansible version, local tests (design only, no code) | #787 | #787 |
-| Build OpenBao unseal box and three-node cluster | Unseal box, transit seal move | #675, #680, #739, PRs #734, #753, #766, #769, #773 | #778, #742, #743 |
-| Finish Wazuh manager and first agents | wazuh-1 manager and wave 1 agents | #185, #728, PRs #755, #774 | #779 |
+| Build OpenBao unseal box and three-node cluster | Unseal box, transit seal move | #675 (final state: comment 6632004725), #680, #739, PRs #734, #753, #766, #769; open PR #773 (branch `claude/project-thread-2ypinn`, merge before queue 775's role run) | #778, #742, #743 |
+| Finish Wazuh manager and first agents | wazuh-1 manager and wave 1 agents | #185, #728, PRs #733, #755, #774; final state on #779 (comment 6632007778) | #779 |
 | Rebuild wazuh-1 for step 3.1 | wazuh-1 box (step 3.1 box done) | #185, #728 | #779 |
 | Script customer gateway restore gate | Restore gate script | #747, PR #752 | #780 |
 | Map golden box sandbox defaults | c0test build and sandbox checks | #615, #569, PRs #643, #647, #661, #663, #685, #706, #712, #715 | #784 |
