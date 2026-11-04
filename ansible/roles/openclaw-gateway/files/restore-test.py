@@ -113,8 +113,9 @@ def wait_ready(env: dict, port: int, gateway: subprocess.Popen, tries: int = 24)
 
 
 def stop(gateway) -> None:
-    if gateway is None or gateway.poll() is not None:
+    if gateway is None:
         return
+    # The whole group, also when the Gateway itself has exited: its children may not have.
     try:
         os.killpg(gateway.pid, signal.SIGTERM)
         try:
