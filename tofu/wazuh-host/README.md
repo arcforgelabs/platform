@@ -4,10 +4,10 @@ Related: [arcforgelabs/platform#185](https://github.com/arcforgelabs/platform/is
 [arcforgelabs/platform#399](https://github.com/arcforgelabs/platform/issues/399),
 [arcforgelabs/platform#215](https://github.com/arcforgelabs/platform/issues/215).
 
-Build `2026-10-28a` includes the Wazuh interface host list fix from
-[arcforgelabs/platform#433](https://github.com/arcforgelabs/platform/pull/433).
-The task handover says the rebuild waits for Samuel's typed yes.
-This change does not change the build or apply the stack.
+Build `2026-10-28a` is live since 3 Nov 2026 (Deploy #399). First boot
+stopped at the password step; `platform-wazuh finish` completed it on
+4 Nov (#709, queue #713). `prevent_destroy` is `true`: a rebuild needs a
+pull request that sets it to `false`, with its reason.
 
 ## Address for outbound allowlists
 
