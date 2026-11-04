@@ -66,8 +66,9 @@ live apply has a Deploy record and Samuel's typed go.
 6. `sudo platform-keycloak keys <sha>`: the tunnel token to OpenBao, a new
    admin client secret (32 random bytes) to OpenBao, each once
    (check-and-set 0), and a check that the R2 writer key is there
-   (`mint-token mint ... --openbao-path keycloak-customer/r2-backup`,
-   platform#658).
+   (`mint-token mint ... --openbao-path keycloak-customer/r2-backup
+   --only-ip <ip>`, platform#658; the addresses are the `public_ips` output,
+   `sudo -n platform-tofu list-outputs tofu/keycloak-host`).
 7. `sudo platform-keycloak playbook <sha>`.
 8. `sudo platform-keycloak realm <sha>`: `tofu/keycloak` with the admin
    client from OpenBao.
