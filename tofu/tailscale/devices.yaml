@@ -24,11 +24,11 @@ devices:
     tags:
       - tag:workstation
       - tag:remote-desktop
-  # X Forge booted into bare-metal Windows. User-owned today; the first tag
-  # makes it a tagged device.
+  # X Forge booted into bare-metal Windows. Removed from the tailnet on
+  # 4 Nov 2026 for the X Forge rebuild (#754), so no tags are set on it.
   xforge-windows:
     os: windows
-    joined: true
+    joined: false
     jobs: [remote-desktop]
     tags:
       - tag:workstation

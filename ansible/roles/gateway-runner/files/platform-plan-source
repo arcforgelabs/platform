@@ -256,18 +256,18 @@ def clean(name: str, top: str) -> str:
     return path
 
 
-def compose(stream, out, data: dict, put: dict, want_top: str) -> None:
+def compose(stream, out, data: dict, put: dict, want_tops: tuple) -> None:
     """main's tree, without the changed data files, then the new ones.
-    want_top is the top directory GitHub gives main's tarball:
-    <owner>-<repo>-<main commit, 7 characters>."""
+    want_tops are the top directories GitHub may give main's tarball:
+    <owner>-<repo>-<main commit>, in full or 7 characters."""
     total = 0
     top = None
     with tarfile.open(fileobj=stream, mode="r|gz") as source, tarfile.open(fileobj=out, mode="w|", format=tarfile.PAX_FORMAT) as tar:
         for member in source:
             if top is None:
                 top = member.name.rstrip("/").split("/", 1)[0]
-                if top != want_top:
-                    raise Refused(f"the tarball's top directory is {top!r}, not {want_top!r}")
+                if top not in want_tops:
+                    raise Refused(f"the tarball's top directory is {top!r}, not one of {want_tops!r}")
             path = clean(member.name, top)
             if not path or path in data:
                 continue
@@ -316,7 +316,8 @@ def main() -> None:
         put = {path: content(repo, token, path, sha, entries.get(path.rsplit("/", 1)[1])) for path, sha in data.items()}
         fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "wb") as out, tarball(repo, token, main_sha) as stream:
-            compose(stream, out, data, put, f"{repo.replace('/', '-')}-{main_sha[:7]}")
+            base = repo.replace("/", "-")
+            compose(stream, out, data, put, (f"{base}-{main_sha}", f"{base}-{main_sha[:7]}"))
     except Refused as reason:
         print(f"platform-plan-source: refused: {reason}", file=sys.stderr)
         sys.exit(1)
