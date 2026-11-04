@@ -7,7 +7,7 @@ that the platform stacks need, with plain `curl`.
 
     sudo mint-token mint <name> --perm '<group>' ...
         [--bucket <name>] [--zone <zone id>] [--account-perm '<group>'] [--ttl 1d] (--allow-ip <cidr> ... | --any-ip)
-        (--env-file <path> [--append] | --openbao-path <path>) [--fields cf,s3] [--s3-names ID,SECRET] [--set KEY=VALUE ...] [--dry-run]
+        (--env-file <path> [--append] | --openbao-path <path>) [--fields cf,s3] [--s3-names ID,SECRET] [--set KEY=VALUE ...] [--dry-run | --preflight]
     sudo mint-token revoke <name> ... [--only-ip <cidr> ...] [--env-file <path>] [--dry-run]
     sudo mint-token list [--prefix <name prefix>] [--perm <text> ...]
     sudo mint-token rotate --plan <file or -> [--due-days 30] [--ttl 90d] [--dry-run]
@@ -70,6 +70,14 @@ the stems to skip. A dry run lists every problem; a real run with any
 problem changes nothing. A token that fails after that loses only its new
 token, and the run goes on and exits 1. Live platform- tokens with no home
 and no skip entry are listed as unmapped.
+
+mint checks every input that needs no API call (the target file or path,
+--fields, --s3-names, --set, --ttl, --zone ids, the address rule) before it
+asks for the master, so a bad input never uses up an approval. --preflight
+stops after those checks: no master read and no change. Run it for every
+step of a batch before the staff sign-in (scripts/openbao/staff-approve.sh,
+platform#690). The permission group names and a clash with an existing token
+name need the API, so only the real run checks them.
 
 --dry-run makes no change: mint resolves the permission groups and prints the
 request body; revoke prints the token ids it would delete. Both still read
@@ -291,9 +299,6 @@ def token_body(name: str, groups: list[dict], perms: list[str], buckets: list[st
             die(f"--account-perm takes a group with an account scope, not {perm!r}")
         if group not in account_groups:
             account_groups.append(group)
-    for zone in zones:
-        if not ZONE_ID_RE.fullmatch(zone):
-            die(f"--zone takes a 32-character zone id, not {zone!r}")
     if zones and not zone_groups:
         die("--zone needs a zone permission")
     if zone_groups and not zones:
@@ -314,14 +319,10 @@ def token_body(name: str, groups: list[dict], perms: list[str], buckets: list[st
         policies.append({"effect": "allow",
                          "resources": {f"{ZONE_SCOPE}.{z}": "*" for z in zones},
                          "permission_groups": [{"id": g["id"]} for g in zone_groups]})
-    if any_ip:
-        if allow_ips:
-            die("--any-ip and --allow-ip do not go together")
+    if any_ip:  # check_mint refuses --any-ip with --allow-ip, and neither of them
         if account_groups or zone_groups:
             die("--any-ip is only for a token whose every permission is R2 bucket-item access")
         body = {"name": name, "policies": policies}
-    elif not allow_ips:
-        die("--allow-ip is required: every token works only from the gateway's egress")
     else:
         body = {"name": name, "policies": policies, "condition": {"request_ip": {"in": allow_ips}}}
     if expires_on:
@@ -401,7 +402,9 @@ def write_env(path: str, content: str, owner_root: bool, append: bool = False, r
         os.chown(path, 0, 0, follow_symlinks=False)
 
 
-def cmd_mint(api: Api, a: argparse.Namespace, now: datetime) -> None:
+def check_mint(a: argparse.Namespace, now: datetime) -> dict:
+    """Every check that needs no API call. main runs it before the master read,
+    so a bad input never uses up a staff approval (platform#690)."""
     fields = [f for f in a.fields.split(",") if f]
     if not set(fields) <= {"cf", "s3"} or not fields:
         die("--fields takes cf, s3 or cf,s3")
@@ -424,10 +427,22 @@ def cmd_mint(api: Api, a: argparse.Namespace, now: datetime) -> None:
             die(f"--openbao-path takes a path under secret/, such as keycloak-customer/r2-backup, not {a.openbao_path!r}")
     else:
         check_env_target(a.env_file, must_be_root=is_root, append=a.append, names=tuple(names))
+    for zone in a.zone:
+        if not ZONE_ID_RE.fullmatch(zone):
+            die(f"--zone takes a 32-character zone id, not {zone!r}")
+    if a.any_ip and a.allow_ip:
+        die("--any-ip and --allow-ip do not go together")
+    if not a.any_ip and not a.allow_ip:
+        die("--allow-ip is required: every token works only from the gateway's egress")
+    return {"fields": fields, "s3_names": s3_names, "is_root": is_root,
+            "expires_on": parse_ttl(a.ttl, now) if a.ttl else None}
+
+
+def cmd_mint(api: Api, a: argparse.Namespace, checked: dict) -> None:
+    fields, s3_names, is_root = checked["fields"], checked["s3_names"], checked["is_root"]
     groups = api.request("GET", f"accounts/{api.account}/tokens/permission_groups")["result"]
-    body = token_body(a.name, groups, a.perm, a.bucket, a.allow_ip,
-                      parse_ttl(a.ttl, now) if a.ttl else None, api.account, a.zone, a.any_ip,
-                      a.account_perm)
+    body = token_body(a.name, groups, a.perm, a.bucket, a.allow_ip, checked["expires_on"],
+                      api.account, a.zone, a.any_ip, a.account_perm)
     existing = [t["id"] for t in api.tokens() if t.get("name") == a.name]
     if existing:
         die(f"a token named {a.name!r} exists ({', '.join(existing)}); revoke it first")
@@ -673,6 +688,8 @@ def parser() -> argparse.ArgumentParser:
     m.add_argument("--s3-names", default="AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY")
     m.add_argument("--set", action="append", default=[])
     m.add_argument("--dry-run", action="store_true")
+    m.add_argument("--preflight", action="store_true",
+                   help="check the inputs only: no master read, no approval, no change")
     r = sub.add_parser("revoke")
     r.add_argument("name", nargs="+")
     r.add_argument("--only-ip", action="append", default=[],
@@ -693,15 +710,20 @@ def parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str], stdin=sys.stdin, curl: str = CURL, now: datetime | None = None) -> None:
     a = parser().parse_args(argv)
+    now = now or datetime.now(timezone.utc)
+    checked = check_mint(a, now) if a.cmd == "mint" else None
+    if checked and a.preflight:
+        print(json.dumps({"preflight": "ok", "name": a.name}))
+        return
     master = master_from_openbao() if a.master == "openbao" else stdin.readline().strip()
     api = Api(master, curl=curl)
     try:
         if a.cmd == "mint":
-            cmd_mint(api, a, now or datetime.now(timezone.utc))
+            cmd_mint(api, a, checked)
         elif a.cmd == "revoke":
             cmd_revoke(api, a)
         elif a.cmd == "rotate":
-            cmd_rotate(api, a, now or datetime.now(timezone.utc), stdin)
+            cmd_rotate(api, a, now, stdin)
         else:
             cmd_list(api, a)
     finally:

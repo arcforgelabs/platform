@@ -1,17 +1,37 @@
 #!/usr/bin/env bash
-# Approve one waiting read of a vendor parent key (platform#221, #244). Run on
-# workstation-01 when a mint job on prod-forge-gateway prints its accessor:
+# Approve waiting reads of vendor parent keys (platform#221, #244, #690). Run
+# on workstation-01 when mint jobs on prod-forge-gateway print their accessors:
 #
-#   BAO_ADDR=https://prod-forge-openbao.tail652898.ts.net:8200 scripts/openbao/staff-approve.sh <accessor>
+#   scripts/openbao/staff-approve.sh <accessor> [<accessor> ...]
+#   scripts/openbao/staff-approve.sh --count <N>
 #
-# It signs in with staff-login.py (your YubiKey; group staff-approve), shows
-# which path the request reads and when it was made, and approves only after
-# you type yes. It sees no value. The approval lasts 5 minutes; the mint job
-# reads once and then revokes its wrapping token.
+# One sign-in with staff-login.py (your YubiKey; group staff-approve) approves
+# the whole batch, at most 8 reads. With --count, sign in first, then start the
+# mint jobs and paste each accessor they print, one per line: a slow sign-in
+# then cannot use up the jobs' 5-minute windows.
+#
+# The script shows the path of each read. If any read is not a vendor parent
+# key read, was approved already, or is listed twice, it approves none of
+# them. One typed yes approves the listed reads only. It sees no value. Each
+# mint job reads once and then revokes its wrapping token. The staff token is
+# revoked on exit, and lives at most 15 minutes in any case.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-accessor="${1:-}"
-[[ "$accessor" =~ ^[A-Za-z0-9.]{8,64}$ ]] || { echo "usage: staff-approve.sh <accessor from the mint job>" >&2; exit 2; }
+max=8
+usage="usage: staff-approve.sh <accessor> [<accessor> ...] | staff-approve.sh --count <N> (N at most $max)"
+fail() { echo "error: $*; nothing approved" >&2; exit 1; }
+if [ "${1:-}" = --count ]; then
+  [ "$#" = 2 ] && [[ "$2" =~ ^[1-9]$ ]] || { echo "$usage" >&2; exit 2; }
+  count="$2"
+  set --
+else
+  count="$#"
+fi
+[ "$count" -ge 1 ] && [ "$count" -le "$max" ] || { echo "$usage" >&2; exit 2; }
+is_accessor() { [[ "$1" =~ ^[A-Za-z0-9.]{8,64}$ ]]; }
+for accessor in "$@"; do
+  is_accessor "$accessor" || { echo "$usage" >&2; exit 2; }
+done
 [ -n "${BAO_ADDR:-}" ] || { echo "error: set BAO_ADDR" >&2; exit 1; }
 for t in bao jq python3; do
   command -v "$t" >/dev/null || { echo "error: missing tool: $t" >&2; exit 1; }
@@ -19,13 +39,32 @@ done
 
 python3 scripts/openbao/staff-login.py
 trap 'bao token revoke -self >/dev/null 2>&1 || true' EXIT
-request="$(bao write -format=json sys/control-group/request accessor="$accessor")"
-jq -r '.data | "Path:     \(.request_path)\nApproved: \(.approved)"' <<<"$request"
-case "$(jq -r .data.request_path <<<"$request")" in
-  kv-admin/data/*) ;;
-  *) echo "error: this request is not a vendor parent key read; not approved" >&2; exit 1 ;;
-esac
-read -r -p "Approve this read? Type yes: " answer
+accessors=("$@")
+while [ "${#accessors[@]}" -lt "$count" ]; do
+  read -r -p "Accessor $((${#accessors[@]} + 1)) of $count: " accessor || fail "input ended"
+  is_accessor "$accessor" || fail "not an accessor: $accessor"
+  accessors+=("$accessor")
+done
+[ "$(printf '%s\n' "${accessors[@]}" | sort -u | wc -l)" -eq "$count" ] || fail "an accessor is listed twice"
+
+n=0
+for accessor in "${accessors[@]}"; do
+  n=$((n + 1))
+  request="$(bao write -format=json sys/control-group/request accessor="$accessor")" || fail "read $n is not waiting"
+  path="$(jq -r .data.request_path <<<"$request")"
+  echo "$n. $path"
+  case "$path" in
+    kv-admin/data/*) ;;
+    *) fail "read $n is not a vendor parent key read" ;;
+  esac
+  [ "$(jq -r .data.approved <<<"$request")" = false ] || fail "read $n is approved already"
+done
+read -r -p "Approve these $count reads? Type yes: " answer || answer=""
 [ "$answer" = yes ] || { echo "Not approved."; exit 1; }
-bao write sys/control-group/authorize accessor="$accessor" >/dev/null
-echo "Approved. The mint job reads the key once, within 5 minutes."
+n=0
+for accessor in "${accessors[@]}"; do
+  n=$((n + 1))
+  bao write sys/control-group/authorize accessor="$accessor" >/dev/null
+  echo "Approved $n of $count at $(date -u +%H:%M:%SZ)."
+done
+echo "Each mint job reads its key once, within 5 minutes of its request."
