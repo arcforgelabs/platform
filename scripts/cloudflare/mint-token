@@ -217,12 +217,38 @@ def gateway_login() -> str:
     return login.stdout.decode().strip()
 
 
+def openbao_api_path(path: str) -> str:
+    if path.startswith("kv-platform/"):
+        if not re.fullmatch(r"kv-platform/stacks/[a-z0-9][a-z0-9-]*/(plan|apply)", path):
+            die("stack key path must be kv-platform/stacks/<stack>/plan|apply")
+        return path.replace("kv-platform/", "kv-platform/data/", 1)
+    return f"secret/data/{path}"
+
+
+def read_openbao_stack(path: str) -> tuple[dict, int]:
+    token = gateway_login()
+    try:
+        result = bao(["read", "-format=json", openbao_api_path(path)], token)
+        if result.returncode:
+            # bao uses exit 2 for BOTH missing data and HTTP/auth failures.
+            # Only the pinned CLI's explicit missing-value result is CAS=0.
+            if result.stderr.decode(errors="replace").strip() == f"No value found at {openbao_api_path(path)}":
+                return {}, 0
+            die("OpenBao stack read refused; no create/overwrite attempted")
+        got = json.loads(result.stdout)["data"]
+        return got["data"], got["metadata"]["version"]
+    finally:
+        bao(["token", "revoke", "-self"], token)
+
+
 def put_openbao(path: str, data: dict) -> None:
-    """Write data as a new secret at secret/<path>. cas=0: refuse when the path already holds one."""
+    """Existing secret/ paths remain create-only; stack paths CAS-merge fields."""
+    api_path = openbao_api_path(path)
+    old, version = read_openbao_stack(path) if path.startswith("kv-platform/") else ({}, 0)
     gateway = gateway_login()
     try:
-        body = json.dumps({"options": {"cas": 0}, "data": data}).encode()
-        bao_json(["write", f"secret/data/{path}", "-"], gateway, f"write secret/{path}", stdin=body)
+        body = json.dumps({"options": {"cas": version}, "data": {**old, **data}}).encode()
+        bao_json(["write", api_path, "-"], gateway, "write credential destination", stdin=body)
     finally:
         bao(["token", "revoke", "-self"], gateway)
 
@@ -423,6 +449,7 @@ def check_mint(a: argparse.Namespace, now: datetime) -> dict:
     if a.openbao_path:
         if a.append:
             die("--append goes with --env-file only")
+        openbao_api_path(a.openbao_path)
         if not OPENBAO_PATH_RE.fullmatch(a.openbao_path) or a.openbao_path.startswith("break-glass/"):
             die(f"--openbao-path takes a path under secret/, such as keycloak-customer/r2-backup, not {a.openbao_path!r}")
     else:
@@ -446,7 +473,7 @@ def cmd_mint(api: Api, a: argparse.Namespace, checked: dict) -> None:
     existing = [t["id"] for t in api.tokens() if t.get("name") == a.name]
     if existing:
         die(f"a token named {a.name!r} exists ({', '.join(existing)}); revoke it first")
-    target = {"openbao_path": f"secret/{a.openbao_path}"} if a.openbao_path else {"env_file": a.env_file}
+    target = {"openbao_path": (a.openbao_path if a.openbao_path.startswith("kv-platform/") else f"secret/{a.openbao_path}")} if a.openbao_path else {"env_file": a.env_file}
     plan = {"dry_run": a.dry_run, **target, "fields": fields,
             "set": [s.partition("=")[0] for s in a.set], **summary(body, groups)}
     if a.dry_run:
@@ -464,7 +491,7 @@ def cmd_mint(api: Api, a: argparse.Namespace, checked: dict) -> None:
             write_env(a.env_file, content, owner_root=is_root, append=a.append)
     except (OSError, SystemExit) as error:
         api.request("DELETE", f"accounts/{api.account}/tokens/{created['id']}")
-        where = f"secret/{a.openbao_path}" if a.openbao_path else a.env_file
+        where = (a.openbao_path if a.openbao_path.startswith("kv-platform/") else f"secret/{a.openbao_path}") if a.openbao_path else a.env_file
         die(f"could not write {where} ({getattr(error, 'strerror', None) or 'see above'}); the new token was deleted")
     print(json.dumps({**plan, "id": created["id"], "status": created.get("status")}, indent=2))
 
@@ -508,6 +535,9 @@ def load_rotation_plan(path: str, stdin) -> dict:
         die(f"could not read the rotation plan: {error}")
     if not os.path.isabs(plan.get("env_dir", "")):
         die("the rotation plan needs an absolute env_dir")
+    for stack in plan.setdefault("openbao_stacks", []):
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", stack):
+            die("invalid OpenBao rotation stack")
     for stem in plan.setdefault("skip", []):
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]*[a-z]", stem):
             die(f"bad skip name {stem!r}: lowercase stem, no date")
@@ -518,7 +548,7 @@ def stem_of(name: str) -> str:
     return re.sub(r"-\d{8}$", "", name)
 
 
-def find_homes(api: Api, tokens: list[dict], env_dir: str, is_root: bool) -> tuple[dict, list]:
+def find_homes(api: Api, tokens: list[dict], env_dir: str, is_root: bool, openbao_stacks: list = ()) -> tuple[dict, list]:
     """Where each live token sits in the env files: {token id: {path: {line name: kind}}}.
 
     The env files are the one record of which token each stack uses. A
@@ -527,8 +557,11 @@ def find_homes(api: Api, tokens: list[dict], env_dir: str, is_root: bool) -> tup
     token id, with the secret on the next line (mint-token writes them so)."""
     ids = {t["id"] for t in tokens}
     homes, problems = {}, []
+    inputs = {}
     for folder, _, files in sorted(os.walk(env_dir)):
         for file in sorted(f for f in files if f.endswith(".env")):
+            if file.removesuffix(".env") in openbao_stacks:
+                continue  # Preserved migration fallback is no longer the owner.
             path = os.path.join(folder, file)
             try:
                 check_env_target(path, must_be_root=is_root, append=True)
@@ -536,24 +569,41 @@ def find_homes(api: Api, tokens: list[dict], env_dir: str, is_root: bool) -> tup
                 problems.append({"env_file": path, "problem": "failed the env-file check (see stderr)"})
                 continue
             with open(path) as f:
-                lines = f.read().splitlines()
-            for i, line in enumerate(lines):
-                key, _, value = line.partition("=")
-                if key == "CLOUDFLARE_API_TOKEN":
-                    check = Api(value, curl=api.curl, account=api.account)
-                    try:
-                        found = check.request("GET", f"accounts/{api.account}/tokens/verify")["result"]
-                    except SystemExit:
-                        found = {}
-                    finally:
-                        check.close()
-                    if found.get("id") in ids and found.get("status") == "active":
-                        homes.setdefault(found["id"], {}).setdefault(path, {})[key] = "cf"
-                    else:
-                        problems.append({"env_file": path, "problem": f"{key} did not verify as a live token"})
-                elif value in ids and i + 1 < len(lines):
-                    homes.setdefault(value, {}).setdefault(path, {})[key] = "s3-id"
-                    homes[value][path][lines[i + 1].partition("=")[0]] = "s3-secret"
+                inputs[path] = f.read().splitlines()
+    for stack in openbao_stacks:
+        for mode in ("plan", "apply"):
+            path = f"kv-platform/stacks/{stack}/{mode}"
+            values, version = read_openbao_stack(path)
+            if not version:
+                die("OpenBao rotation path missing; nothing rotated")
+            inputs[path] = [f"{k}={v}" for k, v in values.items()]
+    for path, lines in inputs.items():
+        for i, line in enumerate(lines):
+            key, _, value = line.partition("=")
+            if key == "CLOUDFLARE_API_TOKEN":
+                check = Api(value, curl=api.curl, account=api.account)
+                try:
+                    found = check.request("GET", f"accounts/{api.account}/tokens/verify")["result"]
+                except SystemExit:
+                    found = {}
+                finally:
+                    check.close()
+                if found.get("id") in ids and found.get("status") == "active":
+                    homes.setdefault(found["id"], {}).setdefault(path, {})[key] = "cf"
+                else:
+                    problems.append({"env_file": path, "problem": f"{key} did not verify as a live token"})
+            elif value in ids and (path.startswith("kv-platform/") or i + 1 < len(lines)):
+                if path.startswith("kv-platform/"):
+                    # KV objects have no line order. Derive only a known
+                    # S3 pair; custom names must be explicitly supported.
+                    secret_name = key.replace("ACCESS_KEY_ID", "SECRET_ACCESS_KEY")
+                    if secret_name == key or secret_name not in dict(line.split("=", 1) for line in lines):
+                        problems.append({"env_file": path, "problem": "unknown OpenBao S3 key pair; nothing rotated"})
+                        continue
+                else:
+                    secret_name = lines[i + 1].partition("=")[0]
+                homes.setdefault(value, {}).setdefault(path, {})[key] = "s3-id"
+                homes[value][path][secret_name] = "s3-secret"
     return homes, problems
 
 
@@ -587,7 +637,7 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
     plan = load_rotation_plan(a.plan, stdin)
     is_root = os.geteuid() == 0
     tokens = [t for t in api.tokens() if t.get("name", "").startswith("platform-")]
-    homes, problems = find_homes(api, tokens, plan["env_dir"], is_root)
+    homes, problems = find_homes(api, tokens, plan["env_dir"], is_root, plan["openbao_stacks"])
     stamp = now.strftime("%Y%m%d")
     expires_on = parse_ttl(a.ttl, now)
     jobs = []
@@ -615,6 +665,8 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
     for old, new_name, where in jobs:
         created = api.request("POST", f"accounts/{api.account}/tokens", copy_body(old, new_name, expires_on))["result"]
         value = created.get("value")
+        installed = []
+        attempted = False
         try:
             if not value:
                 raise RuntimeError("no value came back")
@@ -627,13 +679,23 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
                 raise RuntimeError(f"verify says {status}")
             new_values = {"cf": value, "s3-id": created["id"], "s3-secret": hashlib.sha256(value.encode()).hexdigest()}
             for path, keys in where.items():
-                with open(path) as f:
-                    lines = f.read().splitlines()
-                write_env(path, swap_lines(lines, {k: new_values[kind] for k, kind in keys.items()}),
-                          owner_root=is_root, replace=True)
+                attempted = True
+                if path.startswith("kv-platform/"):
+                    put_openbao(path, {k: new_values[kind] for k, kind in keys.items()})
+                else:
+                    with open(path) as f:
+                        lines = f.read().splitlines()
+                    write_env(path, swap_lines(lines, {k: new_values[kind] for k, kind in keys.items()}),
+                              owner_root=is_root, replace=True)
+                installed.append(path)
         except (RuntimeError, OSError, SystemExit) as error:
-            api.request("DELETE", f"accounts/{api.account}/tokens/{created['id']}")
-            report["failed"].append({"name": old["name"], "reason": str(error) or "verify failed", "kept": old["name"]})
+            # A partial multi-home swap is not rollback. Keep both tokens
+            # valid for a named reconciliation; revoking new would break the
+            # homes already written. No old token is deleted on this path.
+            if not attempted:
+                api.request("DELETE", f"accounts/{api.account}/tokens/{created['id']}")
+            report["failed"].append({"name": old["name"], "reason": "verify or destination swap failed", "kept": old["name"],
+                                     "partial_destinations": installed, "new": new_name, "new_id": created["id"] if attempted else None})
             continue
         api.request("DELETE", f"accounts/{api.account}/tokens/{old['id']}")
         report["rotated"].append({"old": old["name"], "new": new_name, "id": created["id"],

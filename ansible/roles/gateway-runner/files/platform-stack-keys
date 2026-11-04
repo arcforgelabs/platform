@@ -1,0 +1,126 @@
+#!/usr/bin/python3 -I
+"""Exact-response OpenBao capability broker; never print a stack value.
+
+Root brokers one response-wrapped KV read after platform-plan-gate. The unit
+unwraps it once, validates names and execs the installed sandbox with an
+ephemeral environment. It never receives the Agent token or certificate.
+"""
+import json
+import os
+import pwd
+import re
+import stat
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+CONFIG = '/etc/arcforge/platform/stack-key-sources.json'
+TOKEN = '/run/openbao-agent/token'
+LIMIT = 131072
+
+
+class Refused(Exception):
+    pass
+
+
+def root_file(path, owner=0):
+    for item in (os.path.dirname(path), path):
+        s = os.lstat(item)
+        if s.st_uid != owner or s.st_mode & 0o022 or stat.S_ISLNK(s.st_mode):
+            raise Refused('untrusted credential configuration')
+    s = os.lstat(path)
+    if not stat.S_ISREG(s.st_mode):
+        raise Refused('credential input is not a regular file')
+    if path == TOKEN and stat.S_IMODE(s.st_mode) != 0o640:
+        raise Refused('Agent token must have the role-owned 0640 mode')
+    with open(path) as f:
+        return f.read(LIMIT + 1)
+
+
+def request(addr, token, path, body=None, wrap=False):
+    url = urllib.parse.urlsplit(addr)
+    if url.scheme != 'https' or not url.hostname or url.username or url.password or url.query or url.fragment or url.path not in ('', '/'):
+        raise Refused('OpenBao address must be an HTTPS origin')
+    headers = {'X-Vault-Token': token, 'Content-Type': 'application/json'}
+    if wrap:
+        headers['X-Vault-Wrap-TTL'] = '60s'
+    req = urllib.request.Request(addr.rstrip('/') + '/v1/' + path,
+                                 data=None if body is None else json.dumps(body).encode(), headers=headers)
+    # No proxy environment and no redirects: credentials stay at this origin.
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect()).open(req, timeout=30) as response:
+            raw = response.read(LIMIT + 1)
+        if len(raw) > LIMIT:
+            raise Refused('OpenBao response exceeds size limit')
+        return json.loads(raw)
+    except (OSError, ValueError):
+        # HTTP bodies, exception text and URLs must never echo values.
+        raise Refused('OpenBao request refused; no file fallback after cutover') from None
+
+
+def validate(data, mode, allowed):
+    if not isinstance(data, dict) or not data:
+        raise Refused('stack credential object is empty or malformed')
+    for key, value in data.items():
+        if key == 'PLAN_REFRESH':
+            if mode != 'plan' or value != 'false':
+                raise Refused('PLAN_REFRESH=false is plan-only')
+        elif not re.fullmatch(allowed, key):
+            raise Refused('stack credential name is not allowed')
+        if not isinstance(value, str) or not value or any(c in value for c in '\n\r\0'):
+            raise Refused('stack credential value is not one nonempty line')
+    return data
+
+
+def broker(mode, stack):
+    if os.geteuid() != 0:
+        raise Refused('broker is root-only')
+    if mode not in ('plan', 'apply') or not re.fullmatch('[a-z0-9][a-z0-9-]*', stack):
+        raise Refused('invalid stack credential path')
+    config = json.loads(root_file(CONFIG))
+    sources = config['stacks']
+    if stack not in sources:
+        return None
+    if sources[stack] != 'openbao':
+        raise Refused('unknown credential source')
+    addr = config['address']
+    wrapped = request(addr, root_file(TOKEN, pwd.getpwnam('openbao-agent').pw_uid).strip(), f'kv-platform/data/stacks/{stack}/{mode}', wrap=True)
+    info = wrapped.get('wrap_info') or {}
+    if not isinstance(info.get('token'), str) or info.get('creation_path') != f'kv-platform/data/stacks/{stack}/{mode}':
+        raise Refused('OpenBao did not wrap the exact requested path')
+    return {'address': addr, 'token': info['token']}
+
+
+def run(mode, allowed, command):
+    with open(os.environ['CREDENTIALS_DIRECTORY'] + '/openbao') as f:
+        capability = json.load(f)
+    got = request(capability['address'], capability['token'], 'sys/wrapping/unwrap', {})
+    data = validate(got['data']['data'], mode, allowed)
+    env = dict(os.environ)
+    env.update(data)
+    os.execve(command[0], command, env)
+
+
+def main():
+    args = sys.argv[1:]
+    if len(args) == 3 and args[0] == 'broker':
+        got = broker(*args[1:])
+        if got is None:
+            return 3
+        print(json.dumps(got))  # wrapping capability, never a stack value
+    elif len(args) >= 5 and args[0] == 'run' and args[1] in ('plan', 'apply'):
+        run(args[1], args[2], args[3:])
+    else:
+        raise Refused('invalid credential helper invocation')
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except (Refused, KeyError, TypeError, ValueError, OSError):
+        sys.exit('platform-stack-keys: credential operation refused; no values logged')

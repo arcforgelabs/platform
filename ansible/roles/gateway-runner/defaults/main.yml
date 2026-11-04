@@ -270,3 +270,8 @@ platform_mint_scripts:
   # (platform#170, #215 step 5.1).
   - src: ansible/roles/gateway-runner/files/platform-keycloak
     dest: platform-keycloak
+
+# #756 reserved section: no stack is migrated by this source PR.
+platform_stack_keys_address: https://prod-forge-openbao.tail652898.ts.net:8200
+platform_stack_key_sources: {}
+platform_stack_keys_agent_enabled: false

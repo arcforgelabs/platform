@@ -53,6 +53,17 @@ if ! bao secrets list -format=json | jq -e 'has("kv-admin/")' >/dev/null; then
   bao secrets enable -path=kv-admin -version=2 kv >/dev/null
 fi
 
+# Stack credentials have their own KV v2 mount, never secret/ or kv-admin/.
+if ! bao secrets list -format=json | jq -e 'has("kv-platform/")' >/dev/null; then
+  bao secrets enable -path=kv-platform -version=2 kv >/dev/null
+fi
+
+# A control-group read gates each direct console placement/migration batch.
+# Nonsecret sentinel; it is never a credential supplied to a provider.
+if ! bao kv get kv-admin/platform/stack-write >/dev/null 2>&1; then
+  bao kv put kv-admin/platform/stack-write token=approved-stack-write >/dev/null
+fi
+
 # Tokens live 15 minutes and cannot be renewed past that.
 ttl='{"token_ttl": "15m", "token_max_ttl": "15m", "token_explicit_max_ttl": "15m"}'
 # A person in Keycloak group staff-write or staff-approve, signed in through
@@ -82,7 +93,7 @@ done
 # first certificate (platform-gateway.hcl); the stock OpenBao Agent on the
 # machine renews it with its own token (ansible/roles/openbao-agent).
 # <machine name>:<policy>. A new machine is one more entry and one more run.
-machines=(prod-arc-haven:arc-read)
+machines=(prod-arc-haven:arc-read prod-forge-gateway-stacks:stack-key-reader)
 if ! bao secrets list -format=json | jq -e 'has("pki-machines/")' >/dev/null; then
   bao secrets enable -path=pki-machines -max-lease-ttl=87600h pki >/dev/null
 fi

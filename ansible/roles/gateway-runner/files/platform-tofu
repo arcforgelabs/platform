@@ -141,7 +141,16 @@ state_passphrase() { # <stack name> <out file>
 
 # The stack's credentials, as an env file with allowlisted names only.
 credentials() { # <plan|apply> <stack name> <out file>
-  local file="$SECRETS/$1/$2.env" key value
+  local file="$SECRETS/$1/$2.env" key value rc=0
+  openbao=false
+  if [ -f "$CONFIG/stack-key-sources.json" ]; then
+    "$LIBEXEC/platform-stack-keys" broker "$1" "$2" >"$tmp/openbao" || rc=$?
+    case "$rc" in
+      0) openbao=true; : >"$3"; return ;;
+      3) ;; # Only an explicitly unmigrated stack may use the old file.
+      *) die "OpenBao credentials refused; no file fallback after cutover" ;;
+    esac
+  fi
   [ -f "$file" ] || die "no $file; the stack has no $1 keys on this host"
   : >"$3"
   while IFS='=' read -r key value; do
@@ -203,6 +212,7 @@ deny_prefixes() {
 
 # Global, so the EXIT trap can still read it after plan() returns.
 unit=""
+openbao=false
 # A tar file that platform-plan-source built, used in place of the checkout.
 source_tar=""
 
@@ -214,18 +224,31 @@ source_stream() { # <checkout>
 # $tmp. <what> is plan or apply; the sandbox does the rest.
 sandbox() { # <plan|apply> <stack> <stack name> <checkout>
   local what="$1" stack="$2" name="$3" src="$4" deny
+  local keymode=apply
+  case "$what" in plan | list-outputs) keymode=plan ;; esac
+  local extra=() command=("$LIBEXEC/platform-tofu-sandbox" "$what" "$stack" "${@:5}")
+  if $openbao; then
+    extra+=(-p "LoadCredential=openbao:$tmp/openbao")
+    # Only this exact wrapped response enters the unit, never the Agent
+    # token/socket/certificate. Its one-use capability cannot read apply.
+    while IFS= read -r ip; do extra+=(-p "IPAddressAllow=$ip"); done < <(
+      python3 -I -c 'import json,socket,sys,urllib.parse; u=urllib.parse.urlsplit(json.load(open(sys.argv[1]))["address"]); print("\n".join(sorted({a[4][0] for a in socket.getaddrinfo(u.hostname,u.port or 443,type=socket.SOCK_STREAM)})))' "$tmp/openbao")
+    command=("$LIBEXEC/platform-stack-keys" run "$keymode" "$ALLOWED" "${command[@]}")
+  fi
   deny="$(deny_prefixes)"
-  unit="platform-$what-$name-$(date +%s)-$$"
+  local unitmode="$what"
+  case "$what" in raw | apply-interactive | destroy-target) unitmode=apply ;; esac
+  unit="platform-$unitmode-$name-$(date +%s)-$$"
   trap 'if [ -n "$unit" ]; then systemctl stop "$unit" 2>/dev/null || true; fi; rm -rf "$tmp"' EXIT
-  # No path goes to systemd, so nothing can change between a check and a
-  # bind. From the runner, tar runs as the runner user and reads only what
-  # that user can read; root never opens a file in the checkout.
-  source_stream "$src" | systemd-run --quiet --wait --pipe --collect --service-type=exec \
+  # Runner source stays a tar stream: root never opens its checkout files.
+  # Only trusted operator interactive modes bind a root-created archive.
+  local launch=(systemd-run --quiet --wait --collect --service-type=exec \
     --unit="$unit" \
     -p DynamicUser=yes \
     -p LoadCredential="provider:$tmp/provider.env" \
     -p LoadCredential="state-passphrase:$tmp/state-passphrase" \
     -p InaccessiblePaths=/etc/arcforge \
+    -p InaccessiblePaths=-/etc/openbao-agent \
     -p TemporaryFileSystem=/run:ro \
     -p BindReadOnlyPaths=/run/systemd/resolve/stub-resolv.conf \
     -p InaccessiblePaths=-/var/lib/tailscale \
@@ -239,7 +262,18 @@ sandbox() { # <plan|apply> <stack> <stack name> <checkout>
     -p IPAddressAllow=127.0.0.53/32 \
     -p IPAddressDeny="$deny" \
     -p MemoryMax=1G -p CPUWeight=50 -p TasksMax=256 -p RuntimeMaxSec=1200 \
-    "$LIBEXEC/platform-tofu-sandbox" "$what" "$stack"
+    )
+  case "$what" in
+    apply-interactive | destroy-target)
+      # A pty preserves the existing plan-then-confirm contract. Source is
+      # a root-created, nonsecret archive on /run; only this unit sees it.
+      source_stream "$src" >"$tmp/source.tar"
+      chmod 0644 "$tmp/source.tar"
+      "${launch[@]}" --pty -p "BindReadOnlyPaths=$tmp/source.tar:/run/platform-source.tar" \
+        "${extra[@]}" "${command[@]}"
+      ;;
+    *) source_stream "$src" | "${launch[@]}" --pipe "${extra[@]}" "${command[@]}" ;;
+  esac
 }
 
 plan() {
@@ -312,8 +346,23 @@ load_env() { # <plan|apply> <stack name>
   TF_VAR_state_passphrase="$(<"$tmp/state-passphrase")"
   export TF_VAR_state_passphrase
   credentials "$1" "$2" "$tmp/provider.env"
+  $openbao && die "credential source changed during run; restart using isolated execution"
   while IFS='=' read -r key value; do export "$key=$value"; done <"$tmp/provider.env"
   export TF_IN_AUTOMATION=1
+}
+
+# Source cutover is root-owned main configuration, never checkout content.
+is_openbao() {
+  [ -f "$CONFIG/stack-key-sources.json" ] || return 1
+  python3 -I -c 'import json,sys; c=json.load(open(sys.argv[1])); sys.exit(0 if c["stacks"].get(sys.argv[2]) == "openbao" else 1)' "$CONFIG/stack-key-sources.json" "$1"
+}
+
+isolated_root() { # <credential mode> <sandbox action> <stack> <name> [args]
+  state_passphrase "$4" "$tmp/state-passphrase"
+  credentials "$1" "$4" "$tmp/provider.env"
+  local action="$2" stack="$3" name="$4"
+  shift 4
+  sandbox "$action" "$stack" "$name" "$(pwd -P)" "$@"
 }
 
 root_dir() { # <dir>: a real directory, root:root 0700
@@ -381,6 +430,10 @@ apply() {
   name="$(stack_name "$stack")"
   root_only
   lock "$name"
+  if is_openbao "$name"; then
+    isolated_root apply apply-interactive "$stack" "$name"
+    return
+  fi
   load_env apply "$name"
   cd "$stack"
   tofu init -input=false -lockfile=readonly
@@ -402,6 +455,10 @@ destroy_target() {
     die "the address must look like type.name or type.name[\"key\"], not '$address'"
   root_only
   lock "$name"
+  if is_openbao "$name"; then
+    isolated_root apply destroy-target "$stack" "$name" "$address"
+    return
+  fi
   load_env apply "$name"
   cd "$stack"
   tofu init -input=false -lockfile=readonly
@@ -426,6 +483,10 @@ raw() {
   shift
   root_only
   lock "$name"
+  if is_openbao "$name"; then
+    isolated_root apply raw "$stack" "$name" "$@"
+    return
+  fi
   load_env apply "$name"
   cd "$stack"
   tofu "$@"
@@ -442,6 +503,10 @@ output() {
   $from_runner && die "the runner may only plan"
   case "$(pwd -P)/" in /var/lib/platform-runner/*) die "never output from the runner's checkout" ;; esac
   lock "$name"
+  if is_openbao "$name"; then
+    isolated_root apply output "$stack" "$name"
+    return
+  fi
   load_env apply "$name"
   cd "$stack"
   tofu init -input=false -lockfile=readonly -no-color >&2
@@ -463,6 +528,10 @@ list_outputs() {
   $from_runner && die "the runner may only plan"
   case "$(pwd -P)/" in /var/lib/platform-runner/*) die "never list-outputs from the runner's checkout" ;; esac
   role_shared
+  if is_openbao "$name"; then
+    isolated_root plan list-outputs "$stack" "$name"
+    return
+  fi
   load_env plan "$name"
   cd "$stack"
   # Root must not leave a root-owned .terraform in the operator's checkout

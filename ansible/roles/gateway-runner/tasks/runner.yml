@@ -94,6 +94,7 @@
     - {src: platform-github-token, dest: "{{ platform_libexec_dir }}/platform-github-token", mode: "0700"}
     - {src: platform-plan-gate, dest: "{{ platform_libexec_dir }}/platform-plan-gate", mode: "0700"}
     - {src: platform-plan-source, dest: "{{ platform_libexec_dir }}/platform-plan-source", mode: "0700"}
+    - {src: platform-stack-keys, dest: "{{ platform_libexec_dir }}/platform-stack-keys", mode: "0755"}
     - {src: platform-tofu-sandbox, dest: "{{ platform_libexec_dir }}/platform-tofu-sandbox", mode: "0755"}
     - {src: platform-tofu, dest: /usr/local/sbin/platform-tofu, mode: "0755"}
 
@@ -235,3 +236,12 @@
       and github-app.json are missing. Put them there (role README), then run
       this playbook again.
   when: not platform_app_key.stat.exists
+
+# Explicit per-stack cutover only; an unavailable Bao never selects stale files.
+- name: Write stack credential cutovers (no values)
+  ansible.builtin.copy:
+    content: "{{ {'address': platform_stack_keys_address, 'stacks': platform_stack_key_sources} | to_nice_json }}\n"
+    dest: "{{ platform_config_dir }}/stack-key-sources.json"
+    owner: root
+    group: root
+    mode: "0600"

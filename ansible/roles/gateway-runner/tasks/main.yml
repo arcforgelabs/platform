@@ -71,3 +71,14 @@
 
 - name: Close SSH login as root
   ansible.builtin.include_tasks: root-login.yml
+
+# #756 reserved section. Off until the recorded HA and access proof gates.
+- name: Install the stack-key OpenBao Agent locally
+  ansible.builtin.include_role:
+    name: openbao-agent
+  vars:
+    openbao_agent_name: prod-forge-gateway-stacks
+    openbao_agent_addr: "{{ platform_stack_keys_address }}"
+    openbao_agent_token_readers: []
+    openbao_agent_env_files: []
+  when: platform_stack_keys_agent_enabled | bool

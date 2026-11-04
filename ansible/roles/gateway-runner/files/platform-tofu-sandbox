@@ -14,7 +14,7 @@ export PATH=/opt/platform-tools/bin:/usr/bin:/bin
 
 mode="${1:-}"
 stack="${2:-}"
-case "$mode" in plan | apply) ;; *)
+case "$mode" in plan | apply | apply-interactive | destroy-target | output | list-outputs | raw) ;; *)
   echo "usage: platform-tofu-sandbox plan|apply tofu/<stack>" >&2
   exit 2
   ;;
@@ -29,8 +29,14 @@ mkdir "$work"
 # leave the tree, devices, and setuid or setgid bits.
 python3 -I -c '
 import sys, tarfile
-with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as t:
-    t.extractall(sys.argv[1], filter="data")
+from pathlib import Path
+source = Path("/run/platform-source.tar")
+if source.exists():
+    with tarfile.open(source) as t:
+        t.extractall(sys.argv[1], filter="data")
+else:
+    with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as t:
+        t.extractall(sys.argv[1], filter="data")
 ' "$work"
 
 HOME="$(mktemp -d /tmp/home.XXXXXX)"
@@ -54,7 +60,26 @@ if [ "$mode" = plan ] && [ "${PLAN_REFRESH:-}" = false ]; then
 fi
 
 cd "$work/$stack"
-tofu init -input=false -lockfile=readonly -no-color
+# Output consumers receive only the requested JSON/plain output, not init.
+tofu init -input=false -lockfile=readonly -no-color >&2
+case "$mode" in
+  output) exec tofu output -json ;;
+  list-outputs) exec tofu output -no-color ;;
+  raw) shift 2; exec tofu "$@" ;;
+  destroy-target)
+    address="$3"
+    tofu plan -input=false -destroy -target="$address" -out="$top/tfplan"
+    tofu show -json "$top/tfplan" | python3 -I -c '
+import json,sys
+p=json.load(sys.stdin)
+c=[(r["address"],r["change"]["actions"]) for r in p.get("resource_changes",[]) if r["change"]["actions"] != ["no-op"]]
+if c != [(sys.argv[1],["delete"])]: sys.exit("platform-tofu: not exactly the named delete; refused")
+' "$address"
+    read -r -p "Destroy $address in $stack? Type yes: " answer
+    [ "$answer" = yes ] || exit 1
+    exec tofu apply -input=false "$top/tfplan"
+    ;;
+esac
 
 if [ "$mode" = plan ]; then
   # -lock=false: a plan writes no state, and the plan keys cannot write the
@@ -82,6 +107,10 @@ case "$code" in
   2) ;;
   *) exit "$code" ;;
 esac
+if [ "$mode" = apply-interactive ]; then
+  read -r -p "Apply this plan to $stack? Type yes: " answer
+  [ "$answer" = yes ] || exit 1
+fi
 tofu apply -input=false -no-color "$top/tfplan"
 echo "platform-tofu: the plan after the apply:"
 set +e

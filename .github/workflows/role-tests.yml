@@ -22,6 +22,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Stack credential isolation and direct placement (synthetic only)
+        run: |
+          python3 -I ansible/roles/gateway-runner/tests/test-stack-keys.py
+          python3 -I scripts/gateway/test-place-key
+          bash scripts/gateway/test-place-copied
+          python3 -I scripts/cloudflare/test-mint-token
+
       - name: platform-role-self takes one commit on main and runs a fixed command
         run: python3 -I ansible/roles/gateway-runner/tests/test-role-self.py
 

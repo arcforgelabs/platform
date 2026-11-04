@@ -161,3 +161,12 @@ script has printed every path and waits at `Approve these N reads? Type yes:`,
 or the job has printed its code. A `yes` typed before that goes to the wrong
 prompt and does not count, and a device code expires while it waits. Post such
 an ask at once, as a live-timer ask, with the time it expires.
+
+### Stack-key OpenBao mode (#756; source-only)
+
+[Stack credential contract](stack-keys.md) owns exact wrapped-response
+isolation, direct place-copied/place-key OpenBao mode, migration and per-stack
+cutover. [Draft Deploy/queue](deploy-drafts/stack-keys-756.md) is not approval.
+File fallback remains until recorded cutover; Bao failure then fails closed.
+No envfile/client removal is authorized. Commands still take main; saved
+allow rules do not change.

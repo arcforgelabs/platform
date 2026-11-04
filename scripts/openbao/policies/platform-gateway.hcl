@@ -97,3 +97,8 @@ path "sys/raw/*" {
 path "sys/storage/raft/snapshot-force" {
   capabilities = ["deny"]
 }
+
+# #756 reserved section. Only installed, approved placement/mint scripts use
+# this writer. The runtime Agent uses stack-key-reader, never this policy.
+path "kv-platform/data/stacks/+/plan" { capabilities = ["create", "read", "update"] }
+path "kv-platform/data/stacks/+/apply" { capabilities = ["create", "read", "update"] }
