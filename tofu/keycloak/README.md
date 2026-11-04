@@ -81,7 +81,7 @@ Names only, root 0600 on prod-forge-gateway in
 | File | Contents |
 |---|---|
 | `plan/` and `apply/keycloak.env` | `KEYCLOAK_CLIENT_ID=platform-tofu`, `KEYCLOAK_CLIENT_SECRET` (the `admin_client_secret` the role gives Keycloak at first start), `CLOUDFLARE_API_TOKEN` (Access Identity Providers Read, Zone Read and Email Sending Read for arcforge.au; Write for apply), the state bucket's `AWS_*`. `platform-keycloak realm` adds the client secret and `TF_VAR_mail_token` from OpenBao. |
-| `TF_VAR_mail_token` | A separate Cloudflare token with Email Sending Edit only, minted with `mint-token --ttl 90d --fields cf --openbao-path keycloak-customer/mail` (field `CLOUDFLARE_API_TOKEN`). It is Keycloak's SMTP password (the user name is the literal `api_token`), so it sits in the realm and in this stack's encrypted state. Rotate: the mint writes a new OpenBao path only, so remove `secret/keycloak-customer/mail` first (the old token keeps working in the realm), mint, run the realm step, then revoke the old token. Register row `keycloak-mail-token`. |
+| `TF_VAR_mail_token` | A separate Cloudflare token with Email Sending Write only, minted with `mint-token --ttl 90d --fields cf --openbao-path keycloak-customer/mail` (field `CLOUDFLARE_API_TOKEN`). It is Keycloak's SMTP password (the user name is the literal `api_token`), so it sits in the realm and in this stack's encrypted state. Rotate: the mint writes a new OpenBao path only, so remove `secret/keycloak-customer/mail` first (the old token keeps working in the realm), mint, run the realm step, then revoke the old token. Register row `keycloak-mail-token`. |
 
 The first-start admin client is a temporary bootstrap client in the master
 realm. Before the first customer, replace it with a permanent service client

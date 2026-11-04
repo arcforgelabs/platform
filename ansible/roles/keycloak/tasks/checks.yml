@@ -35,11 +35,13 @@
 
 # From the gateway: the public address hides the master (admin) realm and
 # the admin console. The arcforge realm answers there once tofu/keycloak
-# has made it (its README, Apply).
-- name: The master realm is a 404 on the public address
+# has made it (its README, Apply). The edge blocks /realms/master* first
+# (tofu/edge-rules, accounts_block_master_realm: 403); the tunnel's 404 is
+# the second layer.
+- name: The master realm is blocked on the public address
   ansible.builtin.uri:
     url: "https://{{ keycloak_hostname }}/realms/master/.well-known/openid-configuration"
-    status_code: 404
+    status_code: [403, 404]
   delegate_to: localhost
   become: false
   check_mode: false
