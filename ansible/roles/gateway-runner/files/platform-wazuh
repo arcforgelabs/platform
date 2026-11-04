@@ -14,7 +14,7 @@ Steps (ansible/roles/wazuh-manager/README.md, rows 7 and 9, platform#185):
     status      first-boot state on wazuh-1, no secrets: cloud-init status,
                 services, the install folder's file names, the end of the
                 cloud-init, install, indexer and manager logs (no line that
-                names a password), memory and disk
+                names a password), the public IPv4 address, memory and disk
     report      the first-boot password tool's output with every password
                 hidden: which users got a new password, and the tool's
                 errors (first boot stops when the tool fails, Deploy #399)
@@ -97,6 +97,8 @@ REMOTE = {
               "echo '--- api.log'; "
               "tail -n 20 /var/ossec/logs/api.log 2>/dev/null | grep -vi pass; echo; "
               "echo '--- api.yaml host lines'; grep -n '^host' /var/ossec/api/configuration/api.yaml; echo; "
+              "echo '--- public IPv4 (the tofu/wazuh-host main_ip, for IP-limited keys)'; "
+              "ip -4 -o addr show scope global | awk '$2 != \"tailscale0\" {print $2, $4}'; echo; "
               "free -m; df -h /",
     "read": f"cat {FILE}",
     "shred": f"if test -f {FILE}; then shred -u {FILE} && echo shredded; else echo 'already gone'; fi",
