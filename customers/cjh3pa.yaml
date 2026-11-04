@@ -1,0 +1,9 @@
+# #746. Start from zero; no old state or credential is imported.
+# Only the collected primary contact is listed; no whole-domain grant.
+id: cjh3pa
+display_name: Embark Earthworks
+login: email_code
+staff:
+  emails: [eli@embarkearthworks.au]
+support_email: samuel@arcforge.au
+agent_name: Wit
