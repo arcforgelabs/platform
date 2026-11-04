@@ -53,12 +53,12 @@ terraform {
 }
 
 # VULTR_API_KEY comes from platform-tofu (apply/work-gateway.env). The
-# key belongs to a Vultr sub-user that may manage servers and firewalls only,
+# key belongs to a Vultr sub-user that may manage servers only,
 # with its API access limited to the gateway's addresses.
 provider "vultr" {}
 
 # TAILSCALE_OAUTH_CLIENT_ID and TAILSCALE_OAUTH_CLIENT_SECRET come from
-# platform-tofu: an OAuth client with scope auth_keys for tag:customer.
+# platform-tofu: an OAuth client with scope auth_keys for tag:openclaw-gateway.
 provider "tailscale" {
   tailnet = "-"
 }
