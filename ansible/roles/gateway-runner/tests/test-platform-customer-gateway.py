@@ -30,7 +30,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
     def test_argv_takes_only_a_mode_a_client_id_and_a_commit(self):
         with mock.patch.object(pcg.os, "geteuid", return_value=0):
             for argv in ([], ["check", "c0test"], ["run", "c0test", SHA], ["model-login", "c0test"], ["apply", "acme", SHA],
-                         ["apply", "c0test", "main"], ["apply", "c0test", SHA, "--tags=x"],
+                         ["apply", "c0test", SHA, "--tags=x"],
                          ["check", "-e", SHA], ["apply", "../c0te", SHA]):
                 with self.assertRaises(SystemExit, msg=argv):
                     pcg.main(argv)
@@ -115,12 +115,14 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         def run(cmd, **kw):
             if cmd[0] == pcg.PLATFORM_TOFU:
                 return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS).encode())
-            seen["cmd"] = cmd
+            seen.update(cmd=cmd, cwd=kw["cwd"])
             return types.SimpleNamespace(returncode=0)
 
         with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
-            self.assertEqual(pcg.main(["restore-test", "c0test", SHA]), 0)
+            # The queue command takes "main", as every gateway script does since #737.
+            self.assertEqual(pcg.main(["restore-test", "c0test", "main"]), 0)
         self.assertEqual(len(seen["cmd"]), 4, "restore-test must not be a --check run")
+        self.assertEqual(seen["cwd"], os.path.join(work, SHA, "ansible"), "main did not resolve to its commit")
         extra = json.loads(seen["cmd"][3])
         self.assertIs(extra["openclaw_gateway_restore_test"], True)
         self.assertNotIn("openclaw_gateway_sandbox_test", extra)
@@ -174,7 +176,8 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         )
         rs = types.SimpleNamespace(
             CONFIG=config, LIBEXEC="/nonexistent", PATH=os.environ["PATH"], Refused=Refused,
-            load=lambda name, path: tools, on_main=on_main, unpack=unpack,
+            load=lambda name, path: tools, on_main=on_main,
+            resolve=lambda github, repo, token, ref: SHA if ref == "main" else (on_main(github, repo, token, ref) or ref), unpack=unpack,
             ROLE_LOCK="gateway-role", locks=[],
         )
         rs.host_lock = lambda name, shared=False: rs.locks.append((name, shared))

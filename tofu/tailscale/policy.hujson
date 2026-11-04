@@ -169,8 +169,23 @@
       "dst": ["tag:remote-desktop"],
       "ip": ["tcp:21118"],
     },
-    // Gate 3 stop test (platform#220): for this test, no device reaches the
-    // staff Keycloak. The next pull request puts the two grants back.
+    {
+      // Staff sign-in page (Linode SAML, later OpenBao OIDC). The signing-in
+      // browser must be on the tailnet: Linode never calls Keycloak.
+      // tag:workstation: workstation-01 is tagged, so it has no user identity
+      // and group:operators does not reach it (platform#385, 2 Nov 2026).
+      "src": ["group:operators", "tag:workstation"],
+      "dst": ["tag:staff-keycloak"],
+      "ip": ["tcp:8443"],
+    },
+    {
+      // prod-forge-gateway: OpenTofu applies the realm (8443, admin API with
+      // the bootstrap service account) and reads the boot client secret over
+      // normal SSH (not Tailscale SSH).
+      "src": ["tag:gateway"],
+      "dst": ["tag:staff-keycloak"],
+      "ip": ["tcp:22", "tcp:8443"],
+    },
     {
       // OpenBao API and web page for operators (sign-in through the staff
       // Keycloak later, platform#193). No SSH for people: Lish is break-glass.
@@ -304,9 +319,9 @@
         "tag:gateway:2222",
         "tag:gateway:8443",
         "tag:openclaw-gateway:2222",
+        "tag:staff-keycloak:8443",
       ],
       "deny": [
-        "tag:staff-keycloak:8443",
         "tag:staff-keycloak:22",
         "tag:workstation:22",
         "tag:workstation:3000",
@@ -379,11 +394,13 @@
     },
     {
       "src": "group:operators",
-      "deny": ["tag:staff-keycloak:8443", "tag:staff-keycloak:22", "tag:staff-keycloak:9000", "tag:staff-keycloak:5432"],
+      "accept": ["tag:staff-keycloak:8443"],
+      "deny": ["tag:staff-keycloak:22", "tag:staff-keycloak:9000", "tag:staff-keycloak:5432"],
     },
     {
       "src": "tag:gateway",
-      "deny": ["tag:staff-keycloak:22", "tag:staff-keycloak:8443", "tag:staff-keycloak:9000", "tag:staff-keycloak:5432"],
+      "accept": ["tag:staff-keycloak:22", "tag:staff-keycloak:8443"],
+      "deny": ["tag:staff-keycloak:9000", "tag:staff-keycloak:5432"],
     },
     {
       "src": "group:operators",

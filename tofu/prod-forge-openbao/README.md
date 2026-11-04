@@ -202,7 +202,18 @@ The unseal box itself has a Shamir seal whose one share only a YubiKey opens.
 | 4 | Agent | `sudo platform-openbao unseal-playbook <commit>` |
 | 5 | Agent | `sudo platform-openbao unseal-init <commit>`: init with one share, the kit file (YubiKeys only), unseal, snapshot role, the transit key, its policy, one orphan periodic token in `secrets/openbao/transit-token.sops.yaml`, checks, root token revoked, both files handed over, then the snapshot job's first upload. The agent opens a pull request with both files. If it stops before the revoke, `sudo platform-openbao unseal-reset <commit>` moves the box's Raft data aside (no delete; it refuses once anything uses the box), and step 5 runs again |
 | 6 | **Samuel** | One PIN and touch: the agent opens a window on the YubiKey workstation that runs `sops --decrypt secrets/recovery/openbao-unseal-init-<UTC>.sops.json >/dev/null` with `sops` on PATH and `SOPS_AGE_KEY_CMD` set as in `scripts/openbao/unseal-ceremony.sh` (proves the kit opens; prints nothing). Without that setting sops never asks for the YubiKey (4 Nov 2026) |
-| 7 | Agent | Seal migration of the main host, then nodes 2 and 3 (a later pull request on #675) |
+| 7 | Agent | Seal move of the main host (below), then nodes 2 and 3 (a later pull request on #675) |
+
+### Seal move of the main host (#675)
+
+One queue job, with Samuel's queue go and one PIN and touch:
+
+1. A pull request sets `openbao_seal: migrate` for `prod-forge-openbao` in `ansible/inventory/hosts.yml`; merge it at the job's slot.
+2. `sudo -n platform-openbao playbook <commit>`: a fresh snapshot, the token file, the two seal stanzas, a restart. OpenBao is now sealed in migration mode: mints and key reads wait until step 3.
+3. The agent opens a window on Samuel's YubiKey workstation that runs `scripts/openbao/seal-migrate-ceremony.sh main` (sops on PATH). PIN and touch open the main recovery kit; only the recovery key goes to `sudo -n platform-openbao seal-migrate main`, which unseals with `migrate` and checks the seal type is `transit`.
+4. A pull request sets `openbao_seal: transit`; `platform-openbao playbook` again removes the static stanza and restarts: OpenBao unseals by itself through the unseal box.
+
+The old seal key file stays on the host and in `secrets/openbao/seal-key.sops.yaml` until a named delete. Snapshots made after step 3 open only with the transit seal, so the restore drill needs the transit seal too before its next run.
 
 After the unseal box restarts it stays sealed, and the main OpenBao does
 not start again until it is open (OpenBao 2.7.1 exits with `Error

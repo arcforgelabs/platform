@@ -40,7 +40,7 @@ pwd > ran-in
 
 class PlatformOpenbaoTests(unittest.TestCase):
     def test_step_table_is_fixed(self):
-        self.assertEqual(sorted(po.STEPS), ["agent", "arc-keys", "bootstrap", "drill", "drill-playbook", "gate", "handoff-clear", "init", "playbook", "staff",
+        self.assertEqual(sorted(po.STEPS), ["agent", "arc-keys", "bootstrap", "drill", "drill-playbook", "gate", "handoff-clear", "init", "playbook", "seal-migrate", "staff",
                           "unseal-init", "unseal-open", "unseal-playbook", "unseal-reset"])
         self.assertEqual(po.STEPS["drill-playbook"],
                          ("ansible", ["ansible-playbook", "-i", "inventory/drill.yml", "playbooks/openbao.yml"]))
@@ -55,11 +55,12 @@ class PlatformOpenbaoTests(unittest.TestCase):
         self.assertEqual(po.STEPS["unseal-init"], ("", ["scripts/openbao/unseal-init.sh"]))
         self.assertEqual(po.STEPS["unseal-open"], ("", ["scripts/openbao/unseal-open.sh"]))
         self.assertEqual(po.STEPS["unseal-reset"], ("", ["scripts/openbao/unseal-reset.sh"]))
+        self.assertEqual(po.STEPS["seal-migrate"], ("", ["scripts/openbao/seal-migrate.sh"]))
 
     def test_argv_takes_one_known_step_and_one_commit(self):
         with mock.patch.object(po.os, "geteuid", return_value=0):
             for argv in ([], ["init"], [SHA], ["shell", SHA], ["init", SHA[:39]], ["init", SHA, "-e"],
-                         ["init", "main"], ["../init", SHA], ["init", SHA.upper()]):
+                         ["publish", "main"], ["../init", SHA], ["init", SHA.upper()]):
                 with self.assertRaises(SystemExit, msg=argv):
                     po.main(argv)
 
@@ -196,7 +197,8 @@ class PlatformOpenbaoTests(unittest.TestCase):
         )
         rs = types.SimpleNamespace(
             CONFIG=config, LIBEXEC="/nonexistent", PATH=os.environ["PATH"], Refused=Refused,
-            load=lambda name, path: tools, on_main=on_main, unpack=unpack,
+            load=lambda name, path: tools, on_main=on_main,
+            resolve=lambda github, repo, token, ref: on_main(github, repo, token, ref) or ref, unpack=unpack,
             ROLE_LOCK="gateway-role", locks=[],
         )
         rs.host_lock = lambda name, shared=False: rs.locks.append((name, shared))

@@ -6,12 +6,15 @@
 #   cd ansible && SOPS_AGE_KEY_FILE=/etc/arcforge/secrets/sops/platform.agekey \
 #     ansible-playbook playbooks/security-monitoring.yml [--limit <host>]
 # wazuh-1 itself is built by tofu/wazuh-host. Customer hosts need Samuel's yes.
+# security-agent runs first on wazuh-1: it installs Alloy, and the manager
+# role's cloud audit poller joins the alloy group to write its heartbeat
+# (queue platform#729 stopped at "Group alloy does not exist").
 - name: Wazuh manager
   hosts: wazuh_manager
   gather_facts: true
   roles:
-    - wazuh-manager
     - security-agent
+    - wazuh-manager
 
 - name: Wazuh agent and Alloy on each server
   hosts: security_agents:security_agents_customers

@@ -27,7 +27,7 @@ holds the client's real names (`display_name` and `legal_name`):
 The instance starts at `01`. A replacement is built as the next instance
 beside the old one; the old one is deleted after the new one passes its
 restore test (platform#486):
-`sudo -n platform-customer-gateway restore-test <client id> <commit>`.
+`sudo -n platform-customer-gateway restore-test <client id> main`.
 
 Find a client from an ID, or an ID from a name, with
 `scripts/customers/client-id whois <client id or part of a name>`. It searches

@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Run the staff Keycloak playbook on prod-staff-keycloak, from a commit on main. Root only.
 
-    sudo platform-staff-keycloak check|apply <40-character commit on main>
+    sudo platform-staff-keycloak check|apply main|<40-character commit on main>
 
 check   ansible-playbook playbooks/staff-keycloak.yml --check --diff
 apply   the same without --check
@@ -29,7 +29,7 @@ import sys
 ROLE_SELF = "/usr/local/sbin/platform-role-self"
 WORK = "/var/lib/platform-staff-keycloak"
 BACKUP_ENV = "/etc/arcforge/secrets/staff-keycloak/backup.env"
-SHA = re.compile(r"[0-9a-f]{40}")
+REF = re.compile(r"main|[0-9a-f]{40}")
 VALUE = re.compile(r"[\x21-\x7e]{1,4096}")
 BACKUP_NAMES = ("r2_access_key_id", "r2_secret_access_key")
 
@@ -42,7 +42,7 @@ def load_role_self(path: str = ROLE_SELF):
 
 
 def parse(argv: list[str]) -> tuple[str, str]:
-    if len(argv) == 2 and argv[0] in ("check", "apply") and SHA.fullmatch(argv[1]):
+    if len(argv) == 2 and argv[0] in ("check", "apply") and REF.fullmatch(argv[1]):
         return argv[0], argv[1]
     raise SystemExit(__doc__.split("\n\n")[1])
 
@@ -77,7 +77,7 @@ def main(argv: list[str]) -> int:
         token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
         plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
         token = token_tool.installation_token({"contents": "read"})
-        rs.on_main(token_tool.github, repo, token, sha)
+        sha = rs.resolve(token_tool.github, repo, token, sha)
         os.makedirs(WORK, mode=0o700, exist_ok=True)
         dest = os.path.join(WORK, sha)
         shutil.rmtree(dest, ignore_errors=True)

@@ -43,9 +43,9 @@ class PlatformWazuhTests(unittest.TestCase):
         with mock.patch.object(pw.os, "geteuid", return_value=0):
             for argv in ([], ["passwords"], ["seal"], ["shred", "-f"], ["status", "-v"], ["manager"],
                          ["manager", SHA[:39]], ["manager", SHA, "--limit", "all"], ["manager", SHA, "--check"], ["shell"],
-                         ["seal", "main"], ["finish"], ["finish", "main"], ["shred", SHA], ["agents", SHA], ["agents", "wazuh-1", SHA],
+                         ["finish"], ["finish", "main", SHA], ["shred", SHA], ["agents", SHA], ["agents", "wazuh-1", SHA],
                          ["agents", "Bad_Host", SHA], ["agents", "prod-staff-keycloak", SHA, "-e", "x=y"],
-                         ["agents", "prod-staff-keycloak", SHA, "--check"], ["agents", "all", "main"]):
+                         ["agents", "prod-staff-keycloak", SHA, "--check"], ["agents", "all", "Main"]):
                 with self.assertRaises(SystemExit, msg=argv):
                     pw.main(argv)
 
@@ -229,7 +229,8 @@ class PlatformWazuhTests(unittest.TestCase):
         )
         rs = types.SimpleNamespace(
             CONFIG=config, LIBEXEC="/nonexistent", PATH=os.environ["PATH"], Refused=Refused,
-            load=lambda name, path: tools, on_main=on_main, unpack=unpack,
+            load=lambda name, path: tools, on_main=on_main,
+            resolve=lambda github, repo, token, ref: on_main(github, repo, token, ref) or ref, unpack=unpack,
             ROLE_LOCK="gateway-role", locks=[],
         )
         rs.host_lock = lambda name, shared=False: rs.locks.append((name, shared))
