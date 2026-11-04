@@ -47,7 +47,10 @@ done
 say "$moved recovery-kit copy moved to $RECOVERY_COPY_DIR/void/"
 
 for _ in $(seq 30); do
-  state="$(bao_state 2>/dev/null || true)"
+  # bao_state dies while OpenBao starts. Its exit ends only the command
+  # substitution, so catch it here (4 Nov 2026: "|| true" inside the
+  # substitution never ran, and set -e stopped the script on the first try).
+  state="$(bao_state 2>/dev/null)" || state=""
   [ "$state" = uninitialised ] && { say "the unseal box is uninitialised; run unseal-init"; exit 0; }
   sleep 2
 done
