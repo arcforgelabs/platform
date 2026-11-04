@@ -89,7 +89,7 @@
       ansible.builtin.copy:
         dest: /etc/systemd/system/wazuh-agent.service.d/10-arcforge.conf
         content: |
-          # {{ ansible_managed }}
+          # Managed by Ansible (arcforgelabs/platform ansible/roles/security-agent); do not edit.
           [Unit]
           ConditionFileNotEmpty=/var/ossec/etc/client.keys
         owner: root
@@ -215,7 +215,7 @@
   ansible.builtin.copy:
     dest: /etc/default/alloy
     content: |
-      ## {{ ansible_managed }}
+      ## Managed by Ansible (arcforgelabs/platform ansible/roles/security-agent); do not edit.
       CONFIG_FILE="/etc/alloy"
       CUSTOM_ARGS="--server.http.listen-addr=127.0.0.1:12345 --disable-reporting"
       RESTART_ON_UPGRADE=true
@@ -242,7 +242,7 @@
         dest: /usr/local/sbin/arcforge-backup-age
         content: |
           #!/bin/sh
-          # {{ ansible_managed }}
+          # Managed by Ansible (arcforgelabs/platform ansible/roles/security-agent); do not edit.
           set -eu
           newest="$(find {{ security_agent_backup_glob | dirname | quote }} -maxdepth 1 -type f \
             -name {{ security_agent_backup_glob | basename | quote }} -printf '%T@\n' | sort -n | tail -n 1 | cut -d. -f1)"
@@ -301,7 +301,7 @@
   ansible.builtin.copy:
     dest: /etc/systemd/system/alloy.service.d/10-arcforge.conf
     content: |
-      # {{ ansible_managed }}
+      # Managed by Ansible (arcforgelabs/platform ansible/roles/security-agent); do not edit.
       [Unit]
       ConditionFileNotEmpty=/etc/alloy/grafana.env
       [Service]
@@ -312,13 +312,15 @@
   notify: Restart alloy
 
 # The token comes from tofu/grafana's sensitive output, on the controller,
-# into memory only.
+# into memory only. `platform-tofu output` runs init and `tofu output -json`
+# with no terminal; the raw `tofu` mode needs a terminal and an initialised
+# folder, so it failed here (queue platform#765).
 - name: Read this host's Grafana push token from tofu/grafana
   ansible.builtin.set_fact:
     security_agent_grafana_env: >-
       {{ (lookup('ansible.builtin.pipe',
           'cd ' ~ (security_agent_platform_repo | quote) ~
-          ' && platform-tofu tofu tofu/grafana output -json alloy_env') | from_json)[inventory_hostname] | default('') }}
+          ' && platform-tofu output tofu/grafana') | from_json).alloy_env.value[inventory_hostname] | default('') }}
   when: security_agent_grafana_token_from_tofu | bool
   no_log: true
 
