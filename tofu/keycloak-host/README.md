@@ -61,7 +61,7 @@ live apply has a Deploy record and Samuel's typed go.
    `CLOUDFLARE_API_TOKEN` (`mint-token`: Tunnel Write and DNS Write for
    arcforge.au) and the state bucket's `AWS_*`. The `tofu/keycloak` mail
    token goes to OpenBao, not to its env files: `mint-token --fields cf
-   --openbao-path keycloak-customer/mail` (Email Sending Edit, platform#549).
+   --openbao-path keycloak-customer/mail` (Email Sending Write, platform#549).
 5. `sudo platform-tofu apply tofu/keycloak-host`.
 6. `sudo platform-keycloak keys <sha>`: the tunnel token to OpenBao, a new
    admin client secret (32 random bytes) to OpenBao, each once
