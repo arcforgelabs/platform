@@ -26,7 +26,7 @@ Build order: [platform#215](https://github.com/arcforgelabs/platform/issues/215)
 | [#703](https://github.com/arcforgelabs/platform/issues/703) | Ended. Role run, c0test checks, wazuh-1 report. |
 | [#708](https://github.com/arcforgelabs/platform/issues/708) | Ended 09:35 UTC. Cloudflare rotation passed; unseal reset and c0test rerun stopped (fixed since). |
 | [#713](https://github.com/arcforgelabs/platform/issues/713) | Ended about 10:40 UTC. Role run and wazuh finish OK; unseal retry skipped; c0test 53 of 54. |
-| [#716](https://github.com/arcforgelabs/platform/issues/716) | **Active** at main `6535670`: unseal first start, wazuh-1 password seal. No merges to main until it ends. |
+| [#716](https://github.com/arcforgelabs/platform/issues/716) | **Ready, held** until Samuel is at workstation-01: unseal first start, wazuh-1 password seal. Merges are fine if they avoid `ansible/roles/gateway-runner/`, `ansible/roles/openbao/`, `scripts/openbao/` and `.sops.yaml`. |
 
 ## Build order steps still open
 

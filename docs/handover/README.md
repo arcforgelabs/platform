@@ -70,11 +70,11 @@ Details and exact commands: [gateway-access.md, "One go for a queue"](../gateway
 - The host lock is in code. A role run (`platform-role-self`) holds `/run/platform-tofu/gateway-role.lock` alone. Every other job holds it shared, plus a lock for its own stack or target. A taken lock refuses at once; nothing waits ([gateway-access.md, "Locks and merges"](../gateway-access.md#locks-and-merges)).
 - The process rule is wider: the coordinator gives the slot to one gateway job at a time. A short API-only read that takes no lock and installs nothing may run beside it.
 
-### No merges to platform main during a queue
+### Merges to platform main during a queue
 
-- A merge moves main. The next `queue-check job` then sees new files and may stop the job (exit 3), and Samuel must give a new go.
+- A merge moves main. When it changes a path in a job's `files`, the next `queue-check job` stops that job (exit 3), and Samuel must give a new go.
 - A merge that touches a stack in `APPLY_STACKS` (`.github/workflows/plan.yml`) also starts an apply on the gateway runner. That is a gateway job.
-- So: open PRs at any time, but merge only when the coordinator says the queue has ended, in queue order.
+- So: open PRs at any time. Before a merge, ask the queue owner which paths are held, and merge in queue order.
 
 ## 5. Samuel's hand steps
 

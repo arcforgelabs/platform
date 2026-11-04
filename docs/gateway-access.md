@@ -125,11 +125,12 @@ The process rule is wider. The coordinator gives the slot to one gateway job at
 a time. A short API-only read that takes no lock and installs nothing may run
 beside it.
 
-Do not merge to platform `main` while a queue runs. A new main can make
-`queue-check job` stop a job (exit 3), and then Samuel must give a new go. A
-merge that touches a stack in `APPLY_STACKS` also starts an apply on the
-gateway runner, which is a gateway job. Open pull requests at any time; merge
-when the queue has ended, in queue order.
+While a queue is open, merge to platform `main` only what the queue owner
+allows. A merge that changes a path in a job's `files` makes
+`queue-check job` stop that job (exit 3), and then Samuel must give a new go.
+A merge that touches a stack in `APPLY_STACKS` starts an apply on the gateway
+runner, which is a gateway job. Other merges are safe. Open pull requests at
+any time; ask the queue owner before a merge, and merge in queue order.
 
 ### One sign-in for a batch of mints
 
