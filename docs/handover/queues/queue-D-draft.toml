@@ -1,0 +1,53 @@
+# DRAFT queue D: Horizon and Embark customer gateways (plan: sitting 2/3, phone go).
+# Missing before it can be a Deploy queue issue:
+#  - customers/<horizon id>.yaml and customers/<embark id>.yaml merged (client-id new; owner thread?)
+#  - Deploy record for each customer build
+#  - restore gate #486 script merged ("Script customer gateway restore gate" thread): its gateway command
+#  - Horizon's 13 keys re-minted at providers (#117) before horizon apply
+# <H> = horizon client id, <E> = embark client id. All commands use "main" (#737).
+queue = 0
+mode = "window"   # customer files + tofu apply between jobs change files; window avoids pauses
+
+[[job]]
+id = "customers-apply"
+record = 0
+title = "tofu/customers: build both hosts (Linode, tunnel, Access, R2 bucket, tailnet key)"
+commands = ["sudo -n platform-tofu plan tofu/customers", "sudo -n platform-tofu apply tofu/customers"]
+files = ["tofu/customers/", "customers/"]
+sign_ins = 0
+
+[[job]]
+id = "backup-keys"
+record = 0
+title = "R2 backup key per customer (mint-token, one sign-in for both)"
+commands = ["sudo mint-token mint <H>-gw-backups ...", "sudo mint-token mint <E>-gw-backups ..."]
+files = ["scripts/cloudflare/mint-token", "tofu/customers/README.md"]
+sign_ins = 1
+hand_steps = ["YubiKey sign-in (staff-approve.sh --expect --count 2)"]
+
+[[job]]
+id = "horizon-gateway"
+record = 0
+title = "Horizon: OpenClaw Gateway check, apply, sandbox test"
+commands = ["sudo -n platform-customer-gateway check <H> main", "sudo -n platform-customer-gateway apply <H> main", "sudo -n platform-customer-gateway sandbox-test <H> main"]
+files = ["ansible/playbooks/openclaw-gateway.yml", "ansible/roles/openclaw-gateway/", "customers/<H>.yaml"]
+sign_ins = 0
+
+[[job]]
+id = "embark-gateway"
+record = 0
+title = "Embark: OpenClaw Gateway check, apply, sandbox test"
+commands = ["sudo -n platform-customer-gateway check <E> main", "sudo -n platform-customer-gateway apply <E> main", "sudo -n platform-customer-gateway sandbox-test <E> main"]
+files = ["ansible/playbooks/openclaw-gateway.yml", "ansible/roles/openclaw-gateway/", "customers/<E>.yaml"]
+sign_ins = 0
+
+[[job]]
+id = "restore-c0test"
+record = 615
+title = "Customer Gateway c0test: restore gate proof run (#486, PR #752)"
+commands = ["sudo -n platform-customer-gateway restore-test c0test main"]
+files = ["ansible/roles/gateway-runner/files/platform-customer-gateway", "ansible/roles/openclaw-gateway/", "ansible/playbooks/openclaw-gateway.yml", "customers/c0test.yaml"]
+sign_ins = 0
+
+# then restore-<H> and restore-<E> the same way, each after its own apply; pass = last line JSON result ok.
+# Old Horizon/Embark box deletes (queue E) only after that customer's restore gate passes.

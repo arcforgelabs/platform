@@ -1,0 +1,34 @@
+queue = 775
+mode = "queue"
+
+[[job]]
+id = "role-run"
+record = 728
+title = "Gateway role run at newest main: installs #770 (plan-source fix) and #773 if merged"
+commands = ["sudo -n platform-role-self main"]
+files = ["ansible/roles/gateway-runner/"]
+sign_ins = 0
+
+[[job]]
+id = "wazuh-manager"
+record = 728
+title = "Security monitor wazuh-1: security-agent then wazuh-manager (rules, cloud audit poller, archive timer); third run after queue #765 (Alloy token read fix, #774)"
+commands = ["sudo -n platform-wazuh manager main", "sudo -n platform-wazuh status"]
+files = ["ansible/roles/gateway-runner/files/platform-wazuh", "ansible/playbooks/security-monitoring.yml", "ansible/roles/wazuh-manager/", "ansible/roles/security-agent/", "ansible/inventory/hosts.yml", "secrets/wazuh/", "secrets/age-recipients/"]
+sign_ins = 0
+
+[[job]]
+id = "wazuh-agent-gateway"
+record = 728
+title = "Security monitor: Wazuh agent and Alloy on prod-forge-gateway (wave 1)"
+commands = ["sudo -n platform-wazuh agents prod-forge-gateway main"]
+files = ["ansible/roles/gateway-runner/files/platform-wazuh", "ansible/playbooks/security-monitoring.yml", "ansible/roles/security-agent/", "ansible/inventory/hosts.yml"]
+sign_ins = 0
+
+[[job]]
+id = "wazuh-agent-keycloak"
+record = 728
+title = "Security monitor: Wazuh agent and Alloy on prod-keycloak (wave 1)"
+commands = ["sudo -n platform-wazuh agents prod-keycloak main"]
+files = ["ansible/roles/gateway-runner/files/platform-wazuh", "ansible/playbooks/security-monitoring.yml", "ansible/roles/security-agent/", "ansible/inventory/hosts.yml"]
+sign_ins = 0

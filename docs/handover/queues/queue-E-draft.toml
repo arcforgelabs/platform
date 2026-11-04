@@ -1,0 +1,23 @@
+# DRAFT queue E: go-live audit deletes (plan: sitting 3, Sat 7 Nov). Each delete is named in the go.
+# Missing: the go-live audit result (13 clean-up lines) after 3.7, 4.2, 5.2, 5.3; one job per
+# delete kind, with its Deploy record. Old Horizon/Embark boxes join only after queue D's restore gate passes.
+queue = 0
+mode = "queue"
+
+[[job]]
+id = "revoke-old-keys"
+record = 0
+title = "Revoke the old keys the audit lists"
+commands = ["sudo -n mint-token rotate --plan - < docs/secrets/<audit-revoke>.toml"]
+files = ["docs/secrets/register.toml", "scripts/cloudflare/mint-token"]
+deletes = ["<each key name from the audit>"]
+sign_ins = 1
+
+[[job]]
+id = "retire-old-boxes"
+record = 0
+title = "Delete old Horizon and Embark boxes (after queue D restore gate)"
+commands = ["sudo -n platform-tofu destroy-target tofu/<stack> <address>"]
+files = ["tofu/<stack>/"]
+deletes = ["<old horizon box>", "<old embark box>"]
+sign_ins = 0

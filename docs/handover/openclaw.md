@@ -116,3 +116,26 @@ Platform problems found in the work:
 - Use stock upstream OpenClaw settings. Record any difference from upstream in `docs/github-alignment/register.toml`.
 - A new long-lived key adds its row to `docs/secrets/register.toml` in the same change.
 - Keep `docs/handover/state.md` current. When the file and an issue differ, the issue wins.
+
+## 8. Claude threads and where their work is
+
+Each Claude thread below has stopped build work. Its committed work is in the named pull requests and issues. Queue drafts that lived outside the repo are now in [queues/](queues/): `queue-775.toml` (not run), `queue-D-draft.toml` (5.2) and `queue-E-draft.toml` (audit deletes). The review findings index is [review-findings.md](review-findings.md).
+
+| Thread | Worked on | Where the work is | Left (issue) |
+|---|---|---|---|
+| Design batch go-line approval for gateway queue | Gateway queue, batch go, queue-check | #696, #697, queues 703 to 775 | #781 |
+| Remove the gateway queue bottleneck | Dry run, lanes, one Ansible version, local tests (design only, no code) | #787 | #787 |
+| Build OpenBao unseal box and three-node cluster | Unseal box, transit seal move | #675, #680, #739, PRs #734, #753, #766, #769, #773 | #778, #742, #743 |
+| Finish Wazuh manager and first agents | wazuh-1 manager and wave 1 agents | #185, #728, PRs #755, #774 | #779 |
+| Rebuild wazuh-1 for step 3.1 | wazuh-1 box (step 3.1 box done) | #185, #728 | #779 |
+| Script customer gateway restore gate | Restore gate script | #747, PR #752 | #780 |
+| Map golden box sandbox defaults | c0test build and sandbox checks | #615, #569, PRs #643, #647, #661, #663, #685, #706, #712, #715 | #784 |
+| Deploy final customer sign-in | Step 5.1 customer Keycloak | #677, PRs #700, #702, #704 | #783 |
+| Fix staff sign-in email stacking and design | Staff Keycloak restore drill, door, R2 copy, email theme | #599, Deploys #603, #619, #635, #656 | #783, #721 |
+| Plan staff Keycloak sign-in page and OIDC | Branded staff sign-in page, staff OIDC (plan only) | #727 | #727 |
+| Update platform docs and agent handover | Handover docs | PR #717, PR #777 | #785 docs list |
+| Clean up the platform (delete list) | Delete list, tag:monitoring removal | PR #749, #751, #754, #776 | #231 |
+| Review OpenClaw pull requests | Reviews of the OpenClaw pull requests | [review-findings.md](review-findings.md) | keeps reviewing |
+| Hand more build work to OpenClaw (this file) | Handover | #785, this file | — |
+
+Pages for Samuel (outside the repo): build progress https://claude.ai/artifact/6SYW9TY3qsWQAgiC4tGkd6, queue lanes plan https://claude.ai/artifact/QNpy5BdMxyvJeqGzhPZsYf, platform handover https://claude.ai/artifact/QnRPE7tUrtpCMzkMyLDeBT, staff sign-in plan https://claude.ai/artifact/BqBDswmpRFVfzu56yYd6nz.
