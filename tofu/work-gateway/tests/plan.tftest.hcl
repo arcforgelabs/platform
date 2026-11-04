@@ -15,7 +15,7 @@ run "work_host_plan" {
   command = plan
 
   assert {
-    condition     = vultr_bare_metal_server.work.label == "prod-arc-haven-02" && vultr_bare_metal_server.work.region == "syd" && vultr_bare_metal_server.work.plan == "vbm-6c-32gb" && vultr_bare_metal_server.work.os_id == 2760
+    condition     = vultr_bare_metal_server.work.label == "prod-arc-haven-02" && vultr_bare_metal_server.work.region == "syd" && vultr_bare_metal_server.work.plan == "vbm-6c-32gb-amd" && vultr_bare_metal_server.work.os_id == 2760
     error_message = "The default server must match the approved Sydney bare metal plan and Ubuntu 26.04 (platform#792)."
   }
   assert {

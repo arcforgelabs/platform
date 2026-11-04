@@ -7,8 +7,8 @@ Sydney (platform#792). Samuel chose the plan on 4 November 2026, after Haven's
 
 | Field | Value (Vultr public API, 4 November 2026) |
 |---|---|
-| Plan | `vbm-6c-32gb`: Intel Xeon E-2286G, 6 cores, 12 threads, 32 GB, 2 x 960 GB SSD |
-| Price | US$185 a month, billed monthly (`invoice_type: monthly`) |
+| Plan | `vbm-6c-32gb-amd`: AMD EPYC 4245P, 6 cores, 12 threads, 32 GB, 2 x 960 GB NVMe, 10 TB traffic |
+| Price | US$295 a month, billed monthly (`invoice_type: monthly`) |
 | Region, OS | `syd`, Ubuntu 26.04 LTS (`os_id` 2760) |
 | Tailnet | `prod-arc-haven-02`, `tag:openclaw-gateway` (Haven's tag and grants) |
 
@@ -90,7 +90,7 @@ physical server, so some VPS habits do not apply.
 
 | Topic | What to do |
 |---|---|
-| Disks | `mdisk_mode = "raid1"` mirrors the two 960 GB SSDs (Linux software RAID). The provider default is `none`, and the field forces a new server, so it must be right at the first build. Check the mirror with `cat /proc/mdstat` and `mdadm --detail /dev/md*`; a degraded array goes to Vultr support for a disk swap. **Gap:** Vultr monitoring is [usage graphs and bandwidth only](https://docs.vultr.com/products/compute/instances/bare-metal/management/monitor-instance), so nothing alerts on a failed disk yet. An alert on a degraded md array (Alloy or Wazuh) is follow-up work on #792. |
+| Disks | `mdisk_mode = "raid1"` mirrors the two 960 GB NVMe disks. The OS is on the mirror; check with `lsblk` at first boot (Linux software RAID). The provider default is `none`, and the field forces a new server, so it must be right at the first build. Check the mirror with `cat /proc/mdstat` and `mdadm --detail /dev/md*`; a degraded array goes to Vultr support for a disk swap. **Gap:** Vultr monitoring is [usage graphs and bandwidth only](https://docs.vultr.com/products/compute/instances/bare-metal/management/monitor-instance), so nothing alerts on a failed disk yet. An alert on a degraded md array (Alloy or Wazuh) is follow-up work on #792. |
 | Backups | Vultr has [no snapshots or provider backups for bare metal](https://docs.vultr.com/support/products/orchestration/does-vultr-support-snapshots-for-bare-metal-instances). The only copy off the server is the OpenClaw backup to R2 that the role sets up. Prove a restore before the cut-over. |
 | Firewall | The Vultr console [can attach a firewall group](https://docs.vultr.com/products/compute/instances/bare-metal/provisioning), but the Terraform resource has no `firewall_group_id` (2.33.2 and master). The first-boot nftables policy (drop) is the guard. Do not attach a group by hand. |
 | OS change | An `os_id` change is an in-place update that [wipes the disks](https://docs.vultr.com/products/compute/instances/bare-metal/management/change-os); `prevent_destroy` does not stop it. `ignore_changes` holds `os_id`, so a new Ubuntu LTS is a new server and a state move. The console's **Server Reinstall** and **Change OS** buttons [also wipe the disks](https://docs.vultr.com/products/compute/instances/bare-metal/management/reinstall-instance); only the owner sign-in (YubiKey) guards them. |
@@ -98,7 +98,7 @@ physical server, so some VPS habits do not apply.
 | Root password | The resource exports `default_password`. It stays in the encrypted state only; first boot locks root. |
 | Updates | Ubuntu security updates come from unattended upgrades (the role). A new kernel needs a reboot: plan it, because Arc and Cato stop while the server restarts (slower than a VPS, it runs the hardware checks). |
 | Plan and size | Vultr cannot change a bare metal plan in place. A new size is a new server and a state move. |
-| Billing | Vultr [bills every server hourly, with bare metal capped at 672 hours a month](https://docs.vultr.com/support/platform/billing/how-am-i-billed-for-my-servers): US$0.253 an hour, at most US$185 a month before tax. The plan list also says `invoice_type: monthly`; whether a delete inside the month costs the whole month is **not confirmed** (ask Vultr support before timing a rebuild). |
+| Billing | Vultr [bills every server hourly, with bare metal capped at 672 hours a month](https://docs.vultr.com/support/platform/billing/how-am-i-billed-for-my-servers): US$0.41 an hour in the plan list, and US$295 a month (672 hours at US$0.41 is only US$275.52, so the two prices do not agree: ask Vultr support which one the invoice uses). The plan list also says `invoice_type: monthly`; whether a delete inside the month costs the whole month is **not confirmed** (ask Vultr support before timing a rebuild). |
 | Break glass | Vultr documents only the noVNC [web console](https://docs.vultr.com/products/compute/instances/bare-metal/connection/vultr-console) for bare metal. Customer IPMI, BIOS and firmware updates are **not documented by Vultr**: firmware is Vultr's job, and we cannot see or schedule it. Root and `arcforge` have no password, so the web console cannot sign in. If the tailnet path is lost, rebuild from this stack and restore from R2. |
 | Join key | The key lasts 4 hours, because a bare metal build is slow. If first boot still misses it, the server stays off the tailnet: delete the spent key from state with a reviewed change and rebuild. |
 

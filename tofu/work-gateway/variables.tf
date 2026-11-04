@@ -50,8 +50,8 @@ variable "region" {
 
 variable "plan" {
   type        = string
-  description = "Bare metal: Intel Xeon E-2286G, 6 cores and 12 threads, 32 GB, 2 x 960 GB SSD, US$185 a month (Vultr /v2/plans-metal, 4 November 2026). Samuel chose it on 4 November 2026 (platform#792)."
-  default     = "vbm-6c-32gb"
+  description = "Bare metal: AMD EPYC 4245P, 6 cores and 12 threads, 32 GB, 2 x 960 GB NVMe, US$295 a month (Vultr /v2/plans-metal, 4 November 2026). NVMe in place of the SATA SSD plan vbm-6c-32gb, for SQLite write waits (platform#792)."
+  default     = "vbm-6c-32gb-amd"
 }
 
 variable "os_id" {

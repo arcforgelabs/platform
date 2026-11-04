@@ -24,7 +24,7 @@ resource "tailscale_tailnet_key" "join" {
 # edge case: the public address is open from first power-on until cloud-init
 # loads nftables (seconds, before any service but stock sshd on port 22 with
 # key-only sign-in is up).
-# mdisk_mode mirrors the two SSDs (RAID 1). The provider default is "none":
+# mdisk_mode mirrors the two NVMe disks (RAID 1). The provider default is "none":
 # one disk fault would then lose Arc's state (README, Run and maintain).
 resource "vultr_bare_metal_server" "work" {
   label            = var.label
