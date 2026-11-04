@@ -210,7 +210,7 @@ One queue job, with Samuel's queue go and one PIN and touch:
 
 1. A pull request sets `openbao_seal: migrate` for `prod-forge-openbao` in `ansible/inventory/hosts.yml`; merge it at the job's slot.
 2. `sudo -n platform-openbao playbook <commit>`: a fresh snapshot, the token file, the two seal stanzas, a restart. OpenBao is now sealed in migration mode: mints and key reads wait until step 3.
-3. The agent opens a window on Samuel's YubiKey workstation that runs `scripts/openbao/seal-migrate-ceremony.sh <commit>` (sops on PATH). PIN and touch open the main recovery kit; only the recovery key goes to `sudo -n platform-openbao seal-migrate <commit>`, which unseals with `migrate` and checks the seal type is `transit`.
+3. The agent opens a window on Samuel's YubiKey workstation that runs `scripts/openbao/seal-migrate-ceremony.sh main` (sops on PATH). PIN and touch open the main recovery kit; only the recovery key goes to `sudo -n platform-openbao seal-migrate main`, which unseals with `migrate` and checks the seal type is `transit`.
 4. A pull request sets `openbao_seal: transit`; `platform-openbao playbook` again removes the static stanza and restarts: OpenBao unseals by itself through the unseal box.
 
 The old seal key file stays on the host and in `secrets/openbao/seal-key.sops.yaml` until a named delete. Snapshots made after step 3 open only with the transit seal, so the restore drill needs the transit seal too before its next run.

@@ -2,7 +2,7 @@
 # Run on a staff workstation with one YubiKey plugged in, for the main
 # OpenBao's seal move to the transit unseal box (platform#675):
 #
-#   scripts/openbao/seal-migrate-ceremony.sh <40-character commit on main>
+#   scripts/openbao/seal-migrate-ceremony.sh main|<40-character commit on main>
 #
 # Opens the main recovery kit with the YubiKey (PIN and touch) and pipes only
 # the recovery key to `sudo platform-openbao seal-migrate <commit>` on
@@ -10,7 +10,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-[ "$#" = 1 ] && [[ "$1" =~ ^[0-9a-f]{40}$ ]] || { echo "use: $0 <40-character commit on main>" >&2; exit 2; }
+[ "$#" = 1 ] && [[ "$1" =~ ^(main|[0-9a-f]{40})$ ]] || { echo "use: $0 main|<40-character commit on main>" >&2; exit 2; }
 kits=(secrets/recovery/openbao-init-*.sops.json)
 [ "${#kits[@]}" = 1 ] && [ -f "${kits[0]}" ] || { echo "error: expected one recovery kit in secrets/recovery/" >&2; exit 1; }
 # age-plugin-yubikey gives the identity of the key that is plugged in.
