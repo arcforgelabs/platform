@@ -96,7 +96,11 @@ realm() {
   has admin-client || die "no secret/$KV/admin-client; run the keys step first"
   KEYCLOAK_CLIENT_ID=platform-tofu
   KEYCLOAK_CLIENT_SECRET="$(field admin-client secret)"
-  export KEYCLOAK_CLIENT_ID KEYCLOAK_CLIENT_SECRET
+  # The SMTP password lives in OpenBao only, not in the plan and apply env
+  # files (one copy, platform#549).
+  has mail || die "no secret/$KV/mail: mint it first with mint-token --fields cf --openbao-path keycloak-customer/mail"
+  TF_VAR_mail_token="$(field mail CLOUDFLARE_API_TOKEN)"
+  export KEYCLOAK_CLIENT_ID KEYCLOAK_CLIENT_SECRET TF_VAR_mail_token
   "$PLATFORM_TOFU" apply tofu/keycloak
 }
 
