@@ -47,6 +47,9 @@ The projected finish is about 10 November 2026 (range 7 to 13 November). The gat
 | [#231](https://github.com/arcforgelabs/platform/issues/231) | Go-live audit and clean-up (handover comment 6631908467) |
 | #721, #722, #727, #742 to #748, #756, #758 | Already with OpenClaw |
 | #723, #725, #531, #201, #699, #511, #608 | Take as they stand |
+| #785 comment "Coverage check" | Every other open platform issue: on the build path, or backlog |
+
+[#215](https://github.com/arcforgelabs/platform/issues/215) is superseded by #785; its top maps each open step to its new issue. The #215 gate still holds before go-live: `tofu/estate` output `gate = true` and a clean nightly drift run.
 
 ## 4. In flight
 
@@ -55,6 +58,7 @@ The projected finish is about 10 November 2026 (range 7 to 13 November). The gat
 | Queue [#775](https://github.com/arcforgelabs/platform/issues/775) (Deploy #728) | NOT run. Nothing changed on the gateway. |
 | Queue #754 / Deploy #751 | PR #749 merged (e33a340). The tailscale apply failed (#776); fix #770 merged (9d86a84). A green apply closes #751, #754, #776. |
 | Open pull requests | See section 5. |
+| Spent or stale Deploy queue records | #703, #708, #713, #716, #729, #740, #741, #765, #772: close each with its result. |
 
 ## 5. Known problems
 
