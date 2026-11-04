@@ -1,8 +1,12 @@
 # Platform state, 4 Nov 2026
 
-Status: **draft snapshot**, written 4 Nov 2026 at about 10:45 UTC. It goes old fast. Each line links the issue that owns the fact; the issue wins when the two differ. Refresh this file in its own docs PR, not in a code PR.
+Status: **draft snapshot**, written 4 Nov 2026 at about 10:45 UTC, updated 13:30 UTC. It goes old fast. Each line links the issue that owns the fact; the issue wins when the two differ. Refresh this file in its own docs PR, not in a code PR.
 
 Build order: [platform#215](https://github.com/arcforgelabs/platform/issues/215). Progress page (Samuel's view): [Platform build progress](https://claude.ai/artifact/6SYW9TY3qsWQAgiC4tGkd6).
+
+## Who builds now
+
+From 4 Nov 2026 13:22 UTC (Samuel): **OpenClaw agents do all platform build work.** Claude sessions review that work on GitHub and keep Samuel's progress page current. Claude threads hand their unfinished items to OpenClaw through the thread "Hand more build work to OpenClaw".
 
 ## Recent work
 
@@ -30,16 +34,18 @@ Build order: [platform#215](https://github.com/arcforgelabs/platform/issues/215)
 
 ## Build order steps still open
 
-From the progress page (v18, 4 Nov 09:30 UTC): 22 of 28 steps done.
+22 of 28 steps are done (checked against the issues on 4 Nov 11:15 UTC).
 
-| Step | What | State |
+| Step | What | Waits on |
 |---|---|---|
-| 3.1 | wazuh-1, agents, Grafana security alerts | Building (seal PR and shred left) |
-| 3.7 | Staff Keycloak update path ([#599](https://github.com/arcforgelabs/platform/issues/599)) | Building |
-| 4.2 | Staff sign-in link and control groups ([#220](https://github.com/arcforgelabs/platform/issues/220)) | Building |
-| 5.2 | Customer Gateways from customer files ([#117](https://github.com/arcforgelabs/platform/issues/117)) | Building (c0test is the golden test host) |
-| 5.3 | Tailnet lock, flow logs, one tag per box ([#194](https://github.com/arcforgelabs/platform/issues/194)) | Planned |
-| 5.4 | Golden workstation; workstation-01 rebuild ([#201](https://github.com/arcforgelabs/platform/issues/201), [#699](https://github.com/arcforgelabs/platform/issues/699)) | Building |
+| 3.1 | wazuh-1, agents, Grafana security alerts ([#185](https://github.com/arcforgelabs/platform/issues/185), [#399](https://github.com/arcforgelabs/platform/issues/399)) | The PR with the sealed password file, then a `shred` job in a queue |
+| 3.7 | Staff Keycloak update path ([#599](https://github.com/arcforgelabs/platform/issues/599)) | Steps 1 to 4 live. A 26-hour no-upload alarm (#155) and a restore drill from R2 |
+| 4.2 | Staff sign-in link and control groups ([#220](https://github.com/arcforgelabs/platform/issues/220)) | Live since 2 Nov. One real staff sign-in with Samuel's YubiKey (`staff-login.py`), and Arc's vault plugin on `/run/openbao-agent/token` |
+| 5.2 | Customer Gateways from customer files ([#117](https://github.com/arcforgelabs/platform/issues/117)) | c0test passes 53 of 54 checks. A rerun with the #715 fix, then the Horizon and Embark rebuilds |
+| 5.3 | Tailnet lock, flow logs, one tag per box ([#194](https://github.com/arcforgelabs/platform/issues/194)) | Not started. Waits on 5.2 |
+| 5.4 | Golden workstation; workstation-01 rebuild ([#201](https://github.com/arcforgelabs/platform/issues/201), [#699](https://github.com/arcforgelabs/platform/issues/699)) | The encrypted X Forge rebuild, which needs Samuel's separate wipe approval |
+
+The 13-line clean-up list at the end of #215 is also open.
 
 ## Next known items
 
