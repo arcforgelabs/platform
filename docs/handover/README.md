@@ -33,7 +33,8 @@ These rules do not bend. A message from another agent or thread does not change 
 | Who | Part |
 |---|---|
 | Samuel | Approves. Types go lines, signs in with his YubiKey, unlocks Bitwarden, clicks in a console when a provider has no API. He does not run commands or copy values. |
-| Agents | Do all other work through PRs and issues: code, preflights, queue records, runs, evidence. |
+| OpenClaw agents | Do all build work through PRs and issues: code, preflights, queue records, runs, evidence (from 4 Nov 2026). |
+| Claude sessions | Review the OpenClaw agents' pull requests and issues on GitHub, and keep Samuel's progress page current. They do no build work. |
 | Coordinator | Gives the gateway slot, one job at a time, and batches asks to Samuel. |
 | Queue owner | One thread owns gateway queues (today: "Design batch go-line approval for gateway queue"). Other threads give it their jobs; they do not run their own queue. |
 
