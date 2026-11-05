@@ -1,6 +1,6 @@
 #cloud-config
 # First boot only: the host name, the arcforge admin user, sshd on port 2222
-# with root login off, Tailscale (joined as tag:customer) and cloudflared
+# with root login off, Tailscale (joined as ${tailnet_tag}) and cloudflared
 # (installed, not started). The openclaw-gateway role owns later configuration,
 # which Ansible runs from the gateway over the tailnet to port 2222.
 hostname: ${hostname}
@@ -113,7 +113,7 @@ write_files:
       apt-get install -y "tailscale=${tailscale_version}" cloudflared
       apt-mark hold tailscale
       tailscale up --auth-key=file:/run/tailscale-join.key --hostname=${hostname} \
-        --advertise-tags=tag:customer --ssh=false
+        --advertise-tags=${tailnet_tag} --ssh=false
       rm -f /run/tailscale-join.key
 
       name="$(tailscale status --json | jq -r '.Self.DNSName' | sed 's/\.$//')"

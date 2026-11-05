@@ -1,0 +1,45 @@
+#!/usr/bin/python3 -I
+"""Certificate-only forced command for arc-operator. No shell or arbitrary sudo."""
+import os
+import re
+import subprocess
+import sys
+
+
+def commands(original):
+    match = re.fullmatch(r"775 (role-run|wazuh-manager|wazuh-agent-gateway|wazuh-agent-keycloak) ([0-9a-f]{40})", original)
+    if not match:
+        raise ValueError("expected an admitted queue/job and full reviewed main SHA")
+    job, sha = match.groups()
+    root = "/usr/local/sbin/"
+    rows = {
+        "role-run": [(root + "platform-role-self", sha)],
+        "wazuh-manager": [(root + "platform-wazuh", "manager", sha), (root + "platform-wazuh", "status")],
+        "wazuh-agent-gateway": [(root + "platform-wazuh", "agents", "prod-forge-gateway", sha)],
+        "wazuh-agent-keycloak": [(root + "platform-wazuh", "agents", "prod-keycloak", sha)],
+    }
+    return rows[job]
+
+
+def main():
+    if len(sys.argv) != 1:
+        return 2
+    try:
+        rows = commands(os.environ.get("SSH_ORIGINAL_COMMAND", ""))
+    except ValueError:
+        print("operator command refused", file=sys.stderr)
+        return 2
+    env = {"PATH": "/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}
+    for row in rows:
+        try:
+            result = subprocess.run(["/usr/bin/sudo", "-n", *row], env=env, stdin=subprocess.DEVNULL)
+        except OSError:
+            print("operator outcome unknown; reconcile before retry", file=sys.stderr)
+            return 124
+        if result.returncode:
+            return result.returncode if result.returncode > 0 else 125
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

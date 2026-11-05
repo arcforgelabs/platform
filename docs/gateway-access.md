@@ -34,6 +34,7 @@ At the time of writing (check the owner files above):
 | `sudo -n platform-tofu destroy-target tofu/<stack> <address>` | Delete one resource; it stops unless the plan is exactly that one delete |
 | `sudo -n platform-tofu new-state-key tofu/<stack>` | Print a new encrypted state passphrase file |
 | `sudo -n platform-tofu list-outputs tofu/<stack>` | Read the stack's outputs (addresses, IDs). Each sensitive output shows as `<sensitive>` |
+| `sudo -n platform-testbox plan main` / `sweep <deploy record> main [<plan id> ...]` | Internal test boxes (platform#804): `plan` shows the plans, cost and Crabbox commands and calls no provider; `sweep` makes, tests and deletes one cloud box per enabled plan from main's code |
 | `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `b2-mint-key`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`), staff Keycloak jobs |
 
 These forms are root only, and **no operator can run them**:
@@ -52,8 +53,7 @@ Put the change in code. Do not ask for a password.
    second plain apply, so `main` always says what is live.
 2. **A new kind of root job:** a new `platform_mint_scripts` entry or a new
    `platform-tofu` form in the gateway-runner role, merged, then installed with
-   `sudo -n platform-role-self main` (a live change: Deploy record and
-   Samuel's go).
+   `sudo -n platform-role-self main` (a live change, with a Deploy record).
 3. **An output value:** `sudo -n platform-tofu list-outputs tofu/<stack>`
    for a value that is not sensitive. A sensitive value (a key) never comes to
    an operator: a mint script reads it with `platform-tofu output` as root.
@@ -64,21 +64,24 @@ README in your pull request. Open work: platform#608.
 
 ## What Samuel does by hand
 
-Samuel only approves. Ask for these steps, all in one message, with a direct
-link and the click steps:
+Samuel's hand steps are the tool gates below. Ask for them all in one
+message, with a direct link and the click steps. Do not ask for a go line or a
+typed yes when the task authority already covers the step: the
+[decision framework](decision-framework.md) (draft) says when to ask.
 
 | Step | When |
 |---|---|
-| A typed go line: `go queue <n>` (or `go window <n> for <h>h` when the queue record says `mode = "window"`), naming each delete | Every live change, with its Deploy record (`docs/tracking.md`), listed on a Deploy queue issue (platform#696). One job alone may still take a go that names its step and commit |
 | identity@ Google sign-in with his YubiKey on workstation-01 | A one-hour Google token for a GCP stack (`scripts/gcp/place-token`) |
 | Bitwarden unlock on workstation-01 | A key read by `bitwarden-guard` that is not in OpenBao yet |
-| YubiKey sign-in and a typed `yes` in the window that `scripts/openbao/staff-approve.sh` opens | One batch of `mint-token` and `linode-mint-token` runs, at most 8: each run reads the Cloudflare master or the Linode parent from OpenBao once (platform#221, #690) |
+| YubiKey sign-in in the window that `scripts/openbao/staff-approve.sh` opens (with `--expect`, no typed `yes`) | One batch of `mint-token` and `linode-mint-token` runs, at most 8: each run reads the Cloudflare master or the Linode parent from OpenBao once (platform#221, #690) |
 | A provider console click (for example **Copy** on a new Tailscale OAuth client) | Only where the provider has no API; `scripts/gateway/place-copied` then moves it with no paste |
 
 ### One go for a queue
 
-One typed go approves every job on a Deploy queue issue (platform#696). The
-go names no commit; each job checks itself at its slot. Steps:
+Use a queue go only where the [decision framework](decision-framework.md)
+asks for one, for example a production change outside the approved scope
+(case D). Then one go covers every job on a Deploy queue issue (platform#696).
+The go names no commit; each job checks itself at its slot. Steps:
 
 1. Open a **Deploy queue** issue (`.github/ISSUE_TEMPLATE/deploy_queue.yml`).
    Its TOML lists each job: Deploy record, commands, own files, expected
@@ -97,8 +100,8 @@ go names no commit; each job checks itself at its slot. Steps:
 5. At each job's slot (the coordinator still gives the slot, one job at a
    time), run `queue-check job <record> <id> --approval <json> --head <newest main>`,
    with `--plan ADD,CHANGE,DESTROY` for a plan job. Exit 0: run the job at
-   that main. Exit 3: the job's files or its table changed; ask a new go for
-   that job only. Exit 4: stop; nothing runs.
+   that main. Exit 3: the job's files or its table changed; check the change
+   against the approved scope, and ask again only if it goes outside it. Exit 4: stop; nothing runs.
    Give each gateway script `main`, not the commit (`sudo -n platform-wazuh
    manager main`). The script reads main's newest commit once, runs only that
    commit, and prints its first 12 characters; check that they match the
@@ -134,7 +137,8 @@ beside it.
 
 While a queue is open, merge to platform `main` only what the queue owner
 allows. A merge that changes a path in a job's `files` makes
-`queue-check job` stop that job (exit 3), and then Samuel must give a new go.
+`queue-check job` stop that job (exit 3). Check the change against the approved
+scope; ask Samuel again only if it goes outside it.
 A merge that touches a stack in `APPLY_STACKS` starts an apply on the gateway
 runner, which is a gateway job. Other merges are safe. Open pull requests at
 any time; ask the queue owner before a merge, and merge in queue order.
@@ -143,7 +147,7 @@ any time; ask the queue owner before a merge, and merge in queue order.
 
 Plan every mint of a step together, so that Samuel signs in once (platform#690):
 
-1. List each mint command in the Deploy record. One typed go names the list and the commit.
+1. List each mint command in the Deploy record.
 2. Run each command with `--preflight` on the gateway. It checks every input
    that needs no API call and reads no key. Fix every failure before step 3.
 3. On workstation-01, start `scripts/openbao/staff-approve.sh --count <N>`.
@@ -151,7 +155,8 @@ Plan every mint of a step together, so that Samuel signs in once (platform#690):
 4. Start the N mint commands on the gateway together. Paste each waiting
    accessor into the waiting script: `cat /run/arcforge-mint/*.accessor` on
    the gateway lists them (one file per job, #694).
-5. The script shows each path. Samuel types `yes` once. Each job reads its key
+5. The script shows each path. With `--expect`, it approves only the listed
+   reads, with no typed `yes`; without it, Samuel types `yes` once. Each job reads its key
    once; the staff token is revoked.
 
 Never approve a read outside this script, and never more reads than the list holds.

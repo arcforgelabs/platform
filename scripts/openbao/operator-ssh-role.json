@@ -1,0 +1,14 @@
+{
+  "key_type": "ca",
+  "allow_user_certificates": true,
+  "allow_host_certificates": false,
+  "allowed_users": "arc-platform-operator",
+  "default_user": "arc-platform-operator",
+  "allow_empty_principals": false,
+  "allowed_extensions": "",
+  "default_extensions": {},
+  "allowed_critical_options": "",
+  "default_critical_options": {},
+  "ttl": "5m",
+  "max_ttl": "5m"
+}

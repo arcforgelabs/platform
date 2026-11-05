@@ -1,67 +1,51 @@
-# Operator route acceptance contract
+# Certificate operator acceptance (#781)
 
-Related: #781. Companion to [the proposal](gateway-operator-route.md).
-**Specification, not an implemented test suite or transport. No node, SSH, account or socket was used.**
+Companion: [implementation and remaining goal](gateway-operator-route.md).
 
-## Future implementation gate
+## Local source proof
 
-Exercise the real installed entrypoint's parser/decision flow with only its SSH and existing queue/source
-adapter boundaries replaced by recorders. Never test a second policy implementation or an executable
-which always refuses and call it working transport. Use synthetic node IDs, public host keys, agent socket
-metadata and queue approval artifacts. Do not enumerate a real agent, call system.run, spawn real ssh,
-read a private key, or connect to a provider. All unmocked network attempts must fail the offline test.
-The test environment supplies trusted source/slot/activation observations; caller argv cannot supply them.
-These observations are acceptance inputs, not a new runtime database, receipt format or authentication API.
+Run python3 -B scripts/openbao/test-operator-ssh.py. Its throwaway OpenBao listens only on loopback,
+uses synthetic tokens and generated test keys, disables dev token-helper storage, and terminates on exit.
+It calls the real setup script and actual OpenBao SSH engine; no provider or production request occurs.
+The negative cases reject wrong/extra principals, host certificates, extra extensions, TTL over five
+minutes, CA/role administration, another signing role and direct vendor-parent reads. Repeated setup
+preserves the same CA. A signed user certificate is decoded by real ssh-keygen.
 
-The synthetic happy fixture has queue 775, a full 40-character lowercase SHA made of a's, canonical
-record/mapping equality, queue-check exit 0, verified activation/provenance and a coordinator slot.
-The fixture is not a valid live approval and contains no provider key or real account session.
+The forced-command tests exercise its actual parser and main, mocking only the privileged subprocess
+boundary. Invalid commands never reach sudo; a manager failure prevents status; no ambient token enters
+the subprocess. Actual sshd -T checks user-specific restrictions with a generated fixture host key;
+actual visudo validates the dedicated sudoers. These are not an installed SSH authentication test.
+Existing scripts/gateway/test-queue-check remains the queue-policy owner; no copied approval algorithm.
 
-| Case | Observable result required before implementation can be accepted |
-|---|---|
-| Each of four admitted jobs, all gates true | Only its exact table command(s), fixed destination/port, full literal SHA and closed stdin reach SSH recorder; no other commands. |
-| Missing/extra argv; queue 0/other; unknown job; SHA main/prefix/uppercase | Refuse before SSH or local agent use. |
-| Semicolon, newline, option, shell substitution, path or whitespace in any argument | Refuse; no shell/path/env/SSH option can be injected. |
-| Caller offers a host, account, env, socket, known_hosts or approval path | Extra input refused; no endpoint/identity override exists. |
-| Missing activation/account-use go; unknown UID/socket; missing public selector | Refuse without SSH/signing, even if paired node is connected. |
-| Missing/forged/unverified human approval provenance | Refuse; JSON fields and queue-check eligibility alone are not authority. |
-| Queue adapter returns 3, 4 or errors | Preserve pause/stop; zero SSH invocations. |
-| Record command differs from fixed map; changed files; changed fingerprint; expired window | Existing queue-check plus mapping comparison refuses; no copied fingerprint/expiry logic. |
-| Request SHA != canonical main or trusted source; dirty/wrong origin; read fails | Refuse; no fetch-and-auto-advance, alternate repo or credential fallback. |
-| No slot, predecessor incomplete, prior attempt unresolved/completed | Do not run/repeat it; return to coordinator using existing queue evidence. |
-| Main/slot changes between eligibility and launch, or between manager/status | Stop before the next SSH invocation; never switch to a newer head. |
-| Inspect recorded SSH arguments/environment | Strict host checking, fixed public trust store, no config alias, forwarding, multiplexing, PTY, password or private-file fallback; no caller env/provider tokens. |
-| Unknown/changed host-key failure; agent locked/unavailable; wrapper lock refusal | Stop; do not keyscan, accept-new, unlock, chmod, change grants, or retry. |
-| Manager nonzero/timeout/disconnect | No status follow-up; no subsequent job; nonzero/UNKNOWN as appropriate. |
-| Two concurrent dispatcher requests | At most one local dispatch attempt; coordinator and existing gateway locks still own fleet-wide exclusion. |
-| Timeout, cancellation or output over 1 MiB | Bound local work/capture, omit raw output; remote state UNKNOWN, never auto-retry or assume remote termination. |
-| SSH exit 0 without task-specific acceptance | Transport completed only, not a verified successful Deploy. |
-| Diagnostics contain synthetic credential/escape/control text | Return fixed reason/exit metadata only, not raw stdout/stderr/env/socket/key data. |
+The first source run's issuer/negative tests passed, but sshd refused the fixture's absent host key.
+That is a test-setup failure, not a product result; the corrected fixture generates its own host key.
+Record final check output and independent precommit review separately. No baseline red claim for a new
+missing executable: that would prove setup only. A future regression should weaken a real role/parser
+restriction and make these negative cases fail at the intended boundary.
 
-Window expiry, delete counts, key scopes and changed-path fingerprints already have an owner suite:
-[existing queue-check tests](../scripts/gateway/test-queue-check). Reuse that suite and its decision owner;
-do not introduce duplicate persistent tests for the same queue rules in the dispatcher layer.
-A changed SHA command table must obtain a fresh go before use; this suite cannot authorize that change.
+## Runtime gates, not run by this source change
 
-## What can be proved in this design-only change
+1. Existing root-token ceremony configures the new CA/role and narrow signing policy; record its public
+   fingerprint and planned-to-live registry dates. Never replace an existing CA as routine repair.
+2. Reviewed role activation supplies that verified public CA. Validate effective sshd restrictions in
+   the full deployed configuration and independently prove ordinary users/root access is unchanged.
+3. Haven integration holds its ephemeral private key locally and signs only its public key. Verify
+   strict gateway host trust, exact principal/account, certificate expiry, plain/wrong/expired/host-cert
+   denial, no shell/PTY/forwarding, and the narrowly allowed direct network path.
+4. Queue/go/source/slot checks precede execution. A successful login/zero exit is not a verified Deploy;
+   reconcile role/Wazuh task-specific receipts and any UNKNOWN interrupted result before retrying.
+5. The integrated device flow still needs real phone Keycloak reachability plus NFC WebAuthn/YubiKey
+   acceptance. Private link delivery, pending/slow-down/denial/expiry/cancellation and token cleanup must
+   also have synthetic tests. Terminal PIN ceremonies remain computer-bound; no Environment substitute.
 
-- Resolve local Markdown links and inspect the complete two-file diff.
-- Run the unchanged queue-check suite with its synthetic fixtures and mocked changed-path adapter.
-  That is proof of the dependency's existing decisions, not of a new dispatcher or live authentication.
-- No runnable dispatcher, launcher, unit, inventory, workflow or test hook is added. The acceptance matrix
-  above is intentionally NOT reported as executed. Its future implementation needs source and behavior review.
+Review and activation are distinct. Independent Claude Code/Codex review must precede the implementation
+commit; its verdict does not grant publication, installation, minting, live queue work or customer activation.
 
-## Separate runtime acceptance, currently prohibited
+## Job-owned device-flow source proof
 
-After human identity/account-use choice and separately authorized installation, an approved owner must
-verify the selected paired node's actual OS identity, socket ownership/lifetime, exact public selector,
-canonical gateway hostname/host key and fixed command availability. Use no credential-copying probes.
-A source test cannot establish these facts. Each runtime probe needs its own explicit scope; successful
-login or an allowed tool call does not approve a role run, queue #775, merge, provider plan or apply.
-
-After fresh queue go and coordinator slot, record actual printed source SHA, per-command result and the
-Wazuh/role acceptance on existing Deploy #728 and queue #775 through the existing owner. Reconcile
-interrupted outcomes before any retry. Do not change the one-slot rule or take over #790/#723/#699.
-
-Claude Code design review and publication are BLOCKED as described in the proposal. Parent receives
-an exact-commit local review packet; no substitute reviewer, PR wakeup or approval claim is implied.
+Run python3 -B scripts/openbao/test-device-approval.py for synthetic pending/slow-down, denial, expiry,
+foreign verification origin, memory-only token return, exact read refusal and revocation boundaries.
+The existing test-local.sh/test-staff.py loopback suite adds same-job control-group authorization and
+staff-token revocation against real OpenBao. Actual private delivery and phone NFC are NOT proved.
+The root-only pickup cannot be reached through the four-job forced-command protocol yet; a reviewed
+bounded pickup/client integration remains required before declaring this route operational.

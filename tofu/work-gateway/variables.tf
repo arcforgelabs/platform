@@ -11,12 +11,23 @@ variable "state_passphrase" {
 
 variable "label" {
   type        = string
-  description = "The internal work Gateway's Vultr label and tailnet host name."
-  default     = "prod-forge-work"
+  description = "The Haven successor's Vultr label and tailnet host name (platform#792). It runs beside prod-arc-haven until the cut-over."
+  default     = "prod-arc-haven-02"
 
   validation {
-    condition     = var.label == "prod-forge-work"
-    error_message = "This stack owns prod-forge-work only."
+    condition     = var.label == "prod-arc-haven-02"
+    error_message = "This stack owns prod-arc-haven-02 only."
+  }
+}
+
+variable "tailnet_tag" {
+  type        = string
+  description = "Haven's tailnet tag. The join key and first boot use it."
+  default     = "tag:openclaw-gateway"
+
+  validation {
+    condition     = var.tailnet_tag == "tag:openclaw-gateway"
+    error_message = "The Haven successor joins with Haven's tag only."
   }
 }
 
@@ -33,19 +44,19 @@ variable "tailnet_domain" {
 
 variable "region" {
   type        = string
-  description = "Vultr Sydney, from the host manifest in arcforgelabs/infrastructure#439."
+  description = "Vultr Sydney."
   default     = "syd"
 }
 
 variable "plan" {
   type        = string
-  description = "The live VX1 plan: 4 virtual processors, 16 GB memory, 240 GB disk. Samuel keeps this plan (arcforgelabs/business#160)."
-  default     = "vx1-g-4c-16g-240s"
+  description = "Bare metal: Intel Xeon E-2286G, 6 cores and 12 threads, 32 GB, 2 x 960 GB SSD, US$185 a month (Vultr /v2/plans-metal, 4 November 2026). Samuel chose it on 4 November 2026 (platform#792)."
+  default     = "vbm-6c-32gb"
 }
 
 variable "os_id" {
   type        = number
-  description = "Ubuntu 26.04 LTS x64. Vultr public /v2/os lists id 2760 (29 October 2026)."
+  description = "Ubuntu 26.04 LTS x64. Vultr public /v2/os lists id 2760 (29 October and 4 November 2026)."
   default     = 2760
 }
 

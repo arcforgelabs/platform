@@ -101,4 +101,5 @@ for entry in "${machines[@]}"; do
     display_name: $name, certificate: ., allowed_common_names: [$name], token_policies: [$policy],
     token_ttl: "1h", token_max_ttl: "24h"}' | bao write "auth/cert/certs/$name" - >/dev/null
 done
+bash "$REPO/scripts/openbao/configure-operator-ssh.sh"
 say "auth/jwt-staff roles: $(bao list -format=json auth/jwt-staff/role | jq -r 'join(" ")'); machines: ${machines[*]%%:*}; policies: $(bao policy list | tr '\n' ' ')"

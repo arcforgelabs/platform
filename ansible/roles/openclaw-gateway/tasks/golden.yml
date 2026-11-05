@@ -18,6 +18,11 @@
          | combine(openclaw_gateway_golden, recursive=True, list_merge='replace') -%}
       {{ merged | combine({'gateway': merged.gateway | combine({'auth': openclaw_gateway_golden.gateway.auth})}) }}
 
+- name: Check merged memory scope before stopping or writing the Gateway
+  ansible.builtin.import_tasks: memory-scope.yml
+  vars:
+    openclaw_gateway_memory_scope_config: "{{ openclaw_gateway_config_want }}"
+
 # Upstream: a config write can restart the Gateway, so the whole change is
 # one write with the Gateway stopped.
 - name: Stop the Gateway for the one config write
