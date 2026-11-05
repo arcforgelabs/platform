@@ -17,7 +17,8 @@
 # python3-yaml.
 - name: Install the packages the tools need
   ansible.builtin.apt:
-    name: [unzip, libpcsclite1, python3-yaml]
+    # rsync and ssh-keygen: Crabbox syncs and signs in to test boxes with them (platform#804).
+    name: [unzip, libpcsclite1, python3-yaml, rsync, openssh-client]
     state: present
 
 # Ubuntu 26.04 makes sudo-rs the sudo. It refuses this role's rules: it has

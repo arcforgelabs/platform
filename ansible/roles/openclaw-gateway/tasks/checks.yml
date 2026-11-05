@@ -1,4 +1,19 @@
 ---
+- name: Read the saved config for memory scope acceptance
+  ansible.builtin.slurp:
+    src: "{{ openclaw_gateway_home }}/.openclaw/openclaw.json"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  register: openclaw_gateway_memory_scope_raw
+  no_log: true
+  tags: [checks, memory-scope]
+
+- name: Check saved memory scope before other acceptance probes
+  ansible.builtin.import_tasks: memory-scope.yml
+  vars:
+    openclaw_gateway_memory_scope_config: "{{ openclaw_gateway_memory_scope_raw.content | b64decode | from_json }}"
+  tags: [checks, memory-scope]
+
 # The acceptance checks that run on the host. Reading only. The others
 # (302 to Access, the tunnel health, a restore) run from the gateway in
 # playbooks/openclaw-gateway.yml.
@@ -152,7 +167,8 @@
 - name: A new chat's shell cannot read the secrets file or reach the network
   ansible.builtin.command:
     argv: >-
-      {{ openclaw_gateway_cli + ['agent', '--agent', openclaw_gateway_agent_id, '--session-key', 'agent:' ~ openclaw_gateway_agent_id ~ ':sandbox-test:' ~ ansible_date_time.epoch,
+      {{ openclaw_gateway_cli + ['agent', '--agent', openclaw_gateway_agent_id,
+         '--session-key', 'agent:' ~ openclaw_gateway_agent_id ~ ':sandbox-test:' ~ ansible_date_time.epoch,
          '--timeout', '300', '--message', openclaw_gateway_sandbox_probe] }}
   vars:
     openclaw_gateway_sandbox_probe: >-

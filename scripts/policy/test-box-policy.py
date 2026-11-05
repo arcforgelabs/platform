@@ -185,6 +185,15 @@ resource "linode_instance" "box" {"""
     def test_vultr_box_without_firewall_group(self):
         self.assertStops("BOX-FW-4", vultr=VULTR.replace("firewall_group_id = vultr_firewall_group.box.id", ""))
 
+    def test_vultr_bare_metal_with_host_firewall_passes(self):
+        metal = VULTR.replace('resource "vultr_instance" "box"', 'resource "vultr_bare_metal_server" "box"').replace("  firewall_group_id = vultr_firewall_group.box.id\n", "")
+        self.assertEqual(self.rules(self.repo(vultr=metal)), (set(), []))
+
+    def test_vultr_bare_metal_without_host_firewall(self):
+        metal = VULTR.replace('resource "vultr_instance" "box"', 'resource "vultr_bare_metal_server" "box"').replace("  firewall_group_id = vultr_firewall_group.box.id\n", "")
+        no_fw = CLOUD_INIT.split("  - path: /etc/nftables.conf")[0]
+        self.assertStops("BOX-FW-8", vultr=metal, cloud_init=no_fw)
+
     def test_vultr_firewall_rule(self):
         rule = """
 resource "vultr_firewall_rule" "ssh" {

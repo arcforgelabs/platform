@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Offline tests for the Internal test-box sweep (platform#804): python3 -I scripts/testbox/test-testbox
+
+No provider is called: Crabbox, Ansible and root are faked. Each test is a
+refusal or a promise that the sweep makes before it spends money.
+"""
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
+import json
+import pathlib
+import shutil
+import tempfile
+import types
+import unittest
+from unittest import mock
+
+HERE = pathlib.Path(__file__).resolve().parent
+
+
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+
+
+tb = load("testbox", HERE / "testbox")
+manifest = load("manifest", HERE / "suite" / "manifest.py")
+KEY = "fake-key-do-not-print"
+
+
+def plan_text(**over):
+    p = {"id": "vultr-vhp-4c-8gb-amd", "group": "internal", "type": "test", "provider": "vultr",
+         "plan": "vhp-4c-8gb-amd", "region": "syd", "route": "crabbox", "cpus": "4",
+         "ram_gb": "8", "hourly_usd": "0.071", "monthly_usd": "52", "billed_hours": "1",
+         "baseline": "true", "enabled": "true"}
+    p.update(over)
+    return "".join(f"{k}: {v}\n" for k, v in p.items() if v is not None)
+
+
+class PlanFiles(unittest.TestCase):
+    def test_the_repo_plans_pass_and_bare_metal_is_off(self):
+        plans = tb.load()
+        metal = [p for p in plans if p["plan"].startswith("vbm-")]
+        self.assertTrue(metal)
+        self.assertTrue(all(not p["enabled"] and p["route"] == "opentofu" for p in metal))
+        self.assertEqual(sum(p["baseline"] for p in plans), 1)
+
+    def test_refusals(self):
+        cases = {
+            "group": plan_text(group="work"),
+            "Crabbox's Vultr provider makes instances only": plan_text(id="vultr-vbm-6c-32gb", plan="vbm-6c-32gb"),
+            "disabled_reason": plan_text(enabled="false"),
+            "more than the monthly price": plan_text(billed_hours="800"),
+            "unknown field": plan_text(extra="1"),
+        }
+        for want, text in cases.items():
+            d = pathlib.Path(tempfile.mkdtemp())
+            name = "vultr-vbm-6c-32gb" if "vbm" in text else "vultr-vhp-4c-8gb-amd"
+            (d / f"{name}.yaml").write_text(text)
+            with self.assertRaises(tb.Bad, msg=want) as e:
+                tb.load(d)
+            self.assertIn(want, str(e.exception))
+
+    def test_two_baselines_are_refused(self):
+        d = pathlib.Path(tempfile.mkdtemp())
+        (d / "vultr-vhp-4c-8gb-amd.yaml").write_text(plan_text())
+        (d / "vultr-vhp-2c-4gb-amd.yaml").write_text(plan_text(id="vultr-vhp-2c-4gb-amd"))
+        with self.assertRaises(tb.Bad):
+            tb.load(d)
+
+    def test_an_off_plan_cannot_be_picked(self):
+        with self.assertRaises(tb.Bad):
+            tb.pick(tb.load(), ["vultr-vbm-6c-32gb"])
+
+
+class Sweep(unittest.TestCase):
+    def test_a_paid_sweep_needs_a_deploy_record(self):
+        with mock.patch.object(tb.subprocess, "run") as run:
+            self.assertEqual(tb.main(["sweep"]), 2)
+        run.assert_not_called()
+
+    def test_the_key_is_only_in_the_environment_and_each_box_is_deleted(self):
+        results = pathlib.Path(tempfile.mkdtemp())
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append((cmd, kw))
+            if cmd[:2] == ["crabbox", "run"]:
+                body = {"status": "pass"}
+                kw["stdout"].write(f"noise\n{tb.BEGIN}\n{json.dumps(body)}\n{tb.END}\n")
+                kw["stdout"].flush()
+            return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with mock.patch.object(tb, "RESULTS", results), \
+                mock.patch.object(tb, "read_env", return_value={"VULTR_API_KEY": KEY, "LINODE_TOKEN": KEY}), \
+                mock.patch.object(tb, "render_golden", lambda dest: dest.write_text("{}")), \
+                mock.patch.object(tb.os, "geteuid", return_value=0), \
+                mock.patch.object(tb.subprocess, "run", side_effect=run), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(tb.main(["sweep", "--deploy", "900", "--only", "linode-g6-standard-4"]), 0)
+        boxes = [c for c in calls if c[0][:2] == ["crabbox", "run"]]
+        self.assertEqual(len(boxes), 1)
+        cmd, kw = boxes[0]
+        self.assertNotIn(KEY, " ".join(cmd))
+        self.assertEqual(kw["env"]["LINODE_TOKEN"], KEY)
+        self.assertNotIn("VULTR_API_KEY", kw["env"], "a box got the other provider's key")
+        self.assertEqual(cmd[cmd.index("--stop-after") + 1], "always")
+        self.assertEqual(cmd[cmd.index("--type") + 1], "g6-standard-4")
+        self.assertLessEqual(len(cmd[cmd.index("--slug") + 1]), 41, "Crabbox 0.80.0 refuses a longer slug")
+        self.assertNotEqual(cmd[cmd.index("--download") + 1], cmd[cmd.index("--download-on-failure") + 1],
+                            "Crabbox 0.80.0 refuses the same path for both downloads")
+        self.assertTrue(any(c[0][:2] == ["crabbox", "list"] for c in calls), "no left-over check")
+        run_dir = next(results.iterdir())
+        self.assertEqual(json.loads((run_dir / "linode-g6-standard-4.json").read_text()), {"status": "pass"})
+        self.assertEqual(json.loads((run_dir / "suite" / "context.json").read_text())["openclaw_pin"], tb.openclaw_pin())
+        for f in run_dir.rglob("*"):
+            if f.is_file():
+                self.assertNotIn(KEY, f.read_text(errors="replace"), f)
+
+
+class Manifest(unittest.TestCase):
+    def test_a_layer_that_did_not_finish_fails_the_box(self):
+        here = pathlib.Path(tempfile.mkdtemp())
+        out = here / "out"
+        (out / "machine").mkdir(parents=True)
+        for name, rc in (("setup", 0), ("machine", 0), ("golden", 0)):
+            (out / f"{name}.status.json").write_text(json.dumps({"exit": rc, "seconds": 1, "limit": 600}))
+        (out / "machine" / "sysbench-cpu-1.txt").write_text("    events per second:  1234.56\n")
+        (out / "machine" / "box.json").write_text(json.dumps({"gate": "pass", "cpus": 4}))
+        m = manifest.build(here, out, "start")
+        self.assertEqual(m["status"], "fail")
+        self.assertEqual(m["machine"]["sysbench_cpu_eps_1"], 1234.56)
+        self.assertIsNone(m["machine"]["fio_randread"])
+        (out / "openclaw.status.json").write_text(json.dumps({"exit": 0, "seconds": 1, "limit": 1800}))
+        self.assertEqual(manifest.build(here, out, "start")["status"], "fail", "no Kova record must not pass")
+        (out / "openclaw" / "kova").mkdir(parents=True)
+        (out / "openclaw" / "kova" / "fresh-install.fresh.2026.10.9.json").write_text("{}")
+        (out / "machine.log").write_text("line 1\nlast line\n")
+        m = manifest.build(here, out, "start")
+        self.assertEqual(m["status"], "pass")
+        self.assertEqual(m["layers"]["machine"]["log_tail"], ["line 1", "last line"])
+        shutil.rmtree(here)
+
+
+if __name__ == "__main__":
+    unittest.main()
