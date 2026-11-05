@@ -93,6 +93,7 @@ def build(here, out, started):
         "openclaw": {
             "versions": read_json(o_dir / "versions.json"),
             "kova": kova,
+            "kova_log_tail": tail(o_dir / "kova.log", 30),
             "sqlite_smoke": read_json(o_dir / "sqlite-smoke.json"),
         },
     }
