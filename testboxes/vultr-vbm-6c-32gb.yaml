@@ -1,0 +1,16 @@
+# Internal test box (platform#804). One plan, synthetic data only.
+id: vultr-vbm-6c-32gb
+group: internal
+type: test
+provider: vultr
+plan: vbm-6c-32gb
+region: syd
+route: opentofu
+cpus: 12
+ram_gb: 32
+hourly_usd: 0.253
+monthly_usd: 185
+billed_hours: 2
+baseline: false
+enabled: false
+disabled_reason: bare metal billing not confirmed hourly (platform#804)
