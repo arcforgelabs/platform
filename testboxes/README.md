@@ -66,6 +66,6 @@ OpenTofu makes the box and Crabbox's `static` provider runs the suite on it.
 
 `apply/testbox.env` holds `VULTR_API_KEY` (service user `svc-testbox` in
 `tofu/vultr-identities`) and `LINODE_TOKEN` (a `linode-mint-token` child with
-`linodes:read_write`). The sweep gives each Crabbox run only its own
+`linodes:read_write` and `account:read_only`; Crabbox reads `GET /account`). The sweep gives each Crabbox run only its own
 provider's key, in its environment. Row `testbox-provider-keys` in
 `docs/secrets/register.toml`.
