@@ -108,6 +108,25 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         self.assertEqual(len(seen["cmd"]), 4, "sandbox-test must not be a --check run")
         self.assertIs(json.loads(seen["cmd"][3])["openclaw_gateway_sandbox_test"], True)
 
+    def test_restore_test_is_an_apply_with_the_restore_gate_on(self):
+        rs, work, secrets = self.fake()
+        seen = {}
+
+        def run(cmd, **kw):
+            if cmd[0] == pcg.PLATFORM_TOFU:
+                return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS).encode())
+            seen.update(cmd=cmd, cwd=kw["cwd"])
+            return types.SimpleNamespace(returncode=0)
+
+        with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
+            # The queue command takes "main", as every gateway script does since #737.
+            self.assertEqual(pcg.main(["restore-test", "c0test", "main"]), 0)
+        self.assertEqual(len(seen["cmd"]), 4, "restore-test must not be a --check run")
+        self.assertEqual(seen["cwd"], os.path.join(work, SHA, "ansible"), "main did not resolve to its commit")
+        extra = json.loads(seen["cmd"][3])
+        self.assertIs(extra["openclaw_gateway_restore_test"], True)
+        self.assertNotIn("openclaw_gateway_sandbox_test", extra)
+
     def test_model_login_runs_one_fixed_command_on_the_host_with_no_secrets(self):
         rs, work, secrets = self.fake(backup=None)
         calls = []
@@ -158,7 +177,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         rs = types.SimpleNamespace(
             CONFIG=config, LIBEXEC="/nonexistent", PATH=os.environ["PATH"], Refused=Refused,
             load=lambda name, path: tools, on_main=on_main,
-            resolve=lambda github, repo, token, ref: on_main(github, repo, token, ref) or ref, unpack=unpack,
+            resolve=lambda github, repo, token, ref: SHA if ref == "main" else (on_main(github, repo, token, ref) or ref), unpack=unpack,
             ROLE_LOCK="gateway-role", locks=[],
         )
         rs.host_lock = lambda name, shared=False: rs.locks.append((name, shared))

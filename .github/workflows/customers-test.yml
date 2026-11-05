@@ -43,6 +43,9 @@ jobs:
       - name: Client IDs (platform#514)
         run: python3 -I scripts/customers/test-client-id
 
+      - name: Restore gate cleans up and points the throwaway Gateway only at restored data (platform#747)
+        run: python3 -I ansible/roles/openclaw-gateway/tests/test-restore-test.py
+
       - name: Validate and test
         run: |
           tofu -chdir=tofu/customers init -backend=false -input=false -lockfile=readonly

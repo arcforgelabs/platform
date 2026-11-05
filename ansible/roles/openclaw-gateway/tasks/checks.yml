@@ -213,33 +213,39 @@
     quiet: true
   tags: [checks]
 
-# A real backup and a restore into a spare folder. It writes to R2, so it
-# runs only when asked: --tags restore-check.
-- name: Create and verify a backup
+# The restore gate (platform#486, #747): a fresh offsite backup restores and
+# runs as a throwaway Gateway on this host, then is removed. It writes to R2,
+# so it runs only when asked: platform-customer-gateway restore-test.
+- name: Install the restore gate script
+  ansible.builtin.copy:
+    src: restore-test.py
+    dest: /usr/local/bin/openclaw-restore-test
+    owner: root
+    group: root
+    mode: "0755"
+  when: openclaw_gateway_restore_test | bool
+  tags: [checks]
+
+- name: Restore the newest backup into a throwaway Gateway and check it
   ansible.builtin.command:
-    argv: "{{ openclaw_gateway_cli + ['backup', 'create', '--verify'] }}"
+    argv: [/usr/local/bin/openclaw-restore-test, --namespace, "{{ inventory_hostname }}",
+           --port, "{{ openclaw_gateway_restore_test_port }}"]
+    chdir: "{{ openclaw_gateway_home }}"
   become: true
   become_user: "{{ openclaw_gateway_user }}"
   environment: "{{ openclaw_gateway_env }}"
+  register: openclaw_gateway_restore
   changed_when: true
-  tags: [never, restore-check]
+  failed_when: false
+  when: openclaw_gateway_restore_test | bool
+  tags: [checks]
 
-- name: Make a spare folder for the restore
-  ansible.builtin.tempfile:
-    state: directory
-    prefix: openclaw-restore-
-  become: true
-  become_user: "{{ openclaw_gateway_user }}"
-  register: openclaw_gateway_restore_dir
-  tags: [never, restore-check]
-
-- name: Restore the latest offsite backup into it
-  ansible.builtin.command:
-    argv: >-
-      {{ openclaw_gateway_cli + ['backup', 'restore', '--from', 'offsite', '--namespace', inventory_hostname,
-         'latest', '--target', openclaw_gateway_restore_dir.path] }}
-  become: true
-  become_user: "{{ openclaw_gateway_user }}"
-  environment: "{{ openclaw_gateway_env }}"
-  changed_when: true
-  tags: [never, restore-check]
+- name: The restore gate passed
+  vars:
+    gate: "{{ openclaw_gateway_restore.stdout_lines | last | default('{}') | from_json }}"
+  ansible.builtin.assert:
+    that: openclaw_gateway_restore.rc == 0 and gate.result == 'ok'
+    fail_msg: "Restore gate: {{ gate.reason | default('no result line') }}"
+    success_msg: "Restore gate: {{ gate }}"
+  when: openclaw_gateway_restore_test | bool
+  tags: [checks]
