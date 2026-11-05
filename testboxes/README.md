@@ -9,7 +9,7 @@ and is deleted.
 testboxes/<provider>-<plan>.yaml ──> scripts/testbox/testbox ──> sudo -n platform-testbox sweep <record> main
                                                                    │  on prod-forge-gateway, as root
                                                                    v
-                                     stock Crabbox (--provider vultr|linode, key from apply/testbox.env)
+                                     Crabbox, our fork build (--provider vultr|linode, key from apply/testbox.env)
                                                                    │  makes the box, syncs scripts/testbox/suite
                                                                    v
                          run.sh: setup ─> machine ─> golden ─> openclaw (Kova, mock auth) ─> manifest
