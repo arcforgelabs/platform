@@ -72,6 +72,27 @@ class PlatformTestboxTests(unittest.TestCase):
             self.assertIn(("testbox", False), rs.locks)
             self.assertIn(("gateway-role", True), rs.locks)
 
+    def test_show_prints_one_runs_manifests_and_machine_lists_only(self):
+        results = tempfile.mkdtemp()
+        run = os.path.join(results, "20261105T125803Z")
+        os.makedirs(os.path.join(run, "suite"))
+        for name, body in (("linode-g6-standard-4.json", '{"status": "pass"}'),
+                           ("linode-g6-standard-4.after.txt", "no machines"),
+                           ("linode-g6-standard-4.crabbox.yaml", "provider: linode")):
+            with open(os.path.join(run, name), "w") as f:
+                f.write(body)
+        out = io.StringIO()
+        with mock.patch.object(ptb, "RESULTS", results), mock.patch.object(ptb.os, "geteuid", return_value=0), \
+                mock.patch.object(ptb.subprocess, "run") as sub, contextlib.redirect_stdout(out):
+            self.assertEqual(ptb.main(["show", "20261105T125803Z"]), 0)
+        sub.assert_not_called()
+        self.assertIn('{"status": "pass"}', out.getvalue())
+        self.assertIn("no machines", out.getvalue())
+        self.assertNotIn("provider: linode", out.getvalue())
+        with mock.patch.object(ptb.os, "geteuid", return_value=0), self.assertRaises(SystemExit), \
+                contextlib.redirect_stderr(io.StringIO()):
+            ptb.main(["show", "../../etc"])
+
     # Helpers
 
     def fake(self, on_main=True):
