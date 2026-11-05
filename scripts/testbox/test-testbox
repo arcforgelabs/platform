@@ -135,7 +135,13 @@ class Manifest(unittest.TestCase):
         self.assertEqual(m["machine"]["sysbench_cpu_eps_1"], 1234.56)
         self.assertIsNone(m["machine"]["fio_randread"])
         (out / "openclaw.status.json").write_text(json.dumps({"exit": 0, "seconds": 1, "limit": 1800}))
-        self.assertEqual(manifest.build(here, out, "start")["status"], "pass")
+        self.assertEqual(manifest.build(here, out, "start")["status"], "fail", "no Kova record must not pass")
+        (out / "openclaw" / "kova").mkdir(parents=True)
+        (out / "openclaw" / "kova" / "fresh-install.fresh.2026.10.9.json").write_text("{}")
+        (out / "machine.log").write_text("line 1\nlast line\n")
+        m = manifest.build(here, out, "start")
+        self.assertEqual(m["status"], "pass")
+        self.assertEqual(m["layers"]["machine"]["log_tail"], ["line 1", "last line"])
         shutil.rmtree(here)
 
 
