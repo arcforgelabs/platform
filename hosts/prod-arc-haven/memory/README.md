@@ -15,10 +15,13 @@ not a platform wrapper. The [release-matched reference](https://github.com/openc
 places these settings under top-level memory.search. It does not replace the whole memory
 configuration or touch the embedding provider/model/key, cold-storage policy,
 agent roster, authentication, history, transcript files or database rows.
-Saved memory notes remain searchable; chat transcript text is excluded from
-memory indexing/search. Explicit chat history reads remain available and may
-legitimately restore an old chat. No reindex, deletion or index cleanup is part
-of this change.
+Saved notes are the only target for memory search; transcript text is excluded.
+Changing indexed sources can pause vector search until a source-matched rebuild
+is separately authorised and completed. Explicit chat history reads remain
+available and may legitimately restore an old chat. No rebuild, deletion or index
+cleanup is performed by this source change.
+The activation acceptance below must not claim notes retrieval is restored merely
+because the configuration reload succeeded.
 
 There was no machine-readable Haven memory deployment owner before this patch:
 infrastructure's environments/prod-arc-haven/manifest.yaml records historical
@@ -51,8 +54,18 @@ is separate). This patch does not install a second deployment system.
    not force a restart, change auth/models, or run a rebuild as a workaround.
 5. Fresh-read the applied revision and effective sources for all configured
    agents (resolved indexed sources as well as search sources). Confirm unchanged
-   coldStorage and history settings and record the
-   transition UTC. Home owns the following 24-hour validation/completion path.
+   coldStorage/history and record transition UTC. This source change can invalidate
+   the vector index identity (stock memory-config reference lines121-127); no
+   automatic rebuild is assumed. Inspect identity through a supported read-only
+   status surface, not an indexing flag disguised as a status check.
+6. If identity is mismatched or notes recall unavailable, STOP at a separate
+   rebuild authority/budget gate. This task does not authorise a rebuild. Only
+   after explicit approval may the operator run the maintained stock notes-only
+   rebuild for each intended agent, one writer at a time, then verify source-
+   matched identity and one bounded successful notes search. Do not rebuild a
+   sessions-inclusive index or infer success from a config/reload receipt.
+   Until that gate is cleared, label notes retrieval unavailable rather than
+   restored. Home owns this gate and the following 24-hour validation path.
 
 The existing customer Ansible role is NOT a Haven apply route. Its golden.yml
 stops/writes/starts a Gateway and sets unrelated customer sandbox/auth settings.
