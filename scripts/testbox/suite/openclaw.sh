@@ -11,6 +11,10 @@ pin="$(jq -r .openclaw_pin "$here/context.json")"
 newest="$(npm view openclaw version 2>/dev/null || echo "$pin")"
 echo "{\"pin\": \"$pin\", \"newest\": \"$newest\", \"kova\": \"$KOVA_COMMIT\"}" >"$out/versions.json"
 fail=0
+# Everything up to the SQLite bench also goes to kova.log, so the manifest
+# can show why Kova ran or did not run (the layer log tail is SQLite output).
+exec 3>&1 4>&2
+exec > >(tee "$out/kova.log") 2>&1
 
 git clone -q https://github.com/openclaw/Kova.git /opt/kova
 git -C /opt/kova checkout -q "$KOVA_COMMIT"
@@ -42,6 +46,7 @@ if ! compgen -G "$out/kova/*.json" >/dev/null; then
   echo "FAIL kova: no scenario ran (cases: $(wc -l <"$here/kova/cases.txt" 2>&1))"
   fail=1
 fi
+exec 1>&3 2>&4 3>&- 4>&-
 
 # Upstream's SQLite state bench, smoke profile, from the pinned tag's source.
 git clone -q --depth 1 --branch "v$pin" https://github.com/openclaw/openclaw.git /opt/oc-src
