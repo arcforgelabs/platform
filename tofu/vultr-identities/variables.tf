@@ -51,6 +51,14 @@ variable "identities" {
       env_file = "apply/wazuh-host.env"
       env_name = "VULTR_API_KEY"
     }
+    # scripts/testbox (platform#804): stock Crabbox makes and deletes one
+    # Internal test box per plan. No firewall: Crabbox makes none.
+    testbox = {
+      purpose  = "scripts/testbox sweep: Crabbox makes and deletes Internal test boxes"
+      acl      = ["provisioning", "subscriptions"]
+      env_file = "apply/testbox.env"
+      env_name = "VULTR_API_KEY"
+    }
   }
 
   validation {

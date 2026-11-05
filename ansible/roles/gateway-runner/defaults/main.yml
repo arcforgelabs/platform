@@ -270,3 +270,8 @@ platform_mint_scripts:
   # (platform#170, #215 step 5.1).
   - src: ansible/roles/gateway-runner/files/platform-keycloak
     dest: platform-keycloak
+  # Runs one Internal test-box sweep (scripts/testbox) from a commit on
+  # main: stock Crabbox makes each cloud box with the key in
+  # apply/testbox.env, runs the suite and deletes the box (platform#804).
+  - src: ansible/roles/gateway-runner/files/platform-testbox
+    dest: platform-testbox

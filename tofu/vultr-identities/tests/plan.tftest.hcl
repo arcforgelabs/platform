@@ -19,8 +19,8 @@ run "three_service_users" {
   command = apply
 
   assert {
-    condition     = length(vultr_user.service) == 3
-    error_message = "estate-read, work-gateway and wazuh-host each get a user."
+    condition     = length(vultr_user.service) == 4
+    error_message = "estate-read, work-gateway, wazuh-host and testbox each get a user."
   }
 
   assert {
