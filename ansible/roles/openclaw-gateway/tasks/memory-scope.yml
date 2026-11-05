@@ -1,0 +1,20 @@
+---
+# Stock 2026.10.10 memory catch-up fully restores cold transcripts (#791).
+# Use the same guard before a golden write and on the saved config.
+- name: Reject session memory with transcript cold storage
+  vars:
+    cold_enabled: "{{ openclaw_gateway_memory_scope_config.get('session', {}).get('maintenance', {}).get('coldStorage', {}).get('enabled', false) | bool }}"
+    source_owners: >-
+      {{ [openclaw_gateway_memory_scope_config]
+         + (openclaw_gateway_memory_scope_config.get('agents', {}).get('entries', {})
+            | dict2items | map(attribute='value') | list) }}
+  ansible.builtin.assert:
+    that:
+      - not (cold_enabled and 'sessions' in item.get('memory', {}).get('search', {}).get('sources', ['memory']))
+    fail_msg: "Session memory with cold storage causes full transcript restores; use saved notes only or leave cold storage off (platform#791)."
+    quiet: true
+  loop: "{{ source_owners }}"
+  loop_control:
+    label: memory source policy
+  # Owners can contain unrelated SecretRefs or credentials. Never print them.
+  no_log: true

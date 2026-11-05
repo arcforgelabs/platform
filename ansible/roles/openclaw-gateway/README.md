@@ -30,6 +30,14 @@ ansible-playbook playbooks/openclaw-gateway.yml -e customer=acme --tags restore-
 The playbook also checks from the gateway that the address answers 302 to
 the Access login.
 
+The role rejects session-memory sources combined with enabled cold storage
+(platform#791), including per-agent overrides. It checks the merged target before
+any golden stop/write, then reads the saved config in checks.yml. The focused
+memory-scope tag is read-only and makes no Gateway call. Session-memory defaults
+remain unchanged when cold storage is off. Haven's separate notes-only patch is
+owned by [hosts/prod-arc-haven/memory](../../../hosts/prod-arc-haven/memory/README.md);
+this customer role must not be applied to Haven.
+
 ## Inputs
 
 - `customers/<client id>.yaml` (the playbook loads every file, or one with
