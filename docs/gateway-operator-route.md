@@ -67,7 +67,10 @@ ephemeral Ed25519 key/cert on /dev/shm, five-minute OpenBao signing with the exi
 token file, strict pinned known_hosts, no SSH agent/config/forwarding/multiplexing/password fallback,
 and bounded private capture. It is a library, not a raw-output CLI. Owner-installed config supplies
 gateway_host, openbao_addr, openbao_ca (if private trust), known_hosts, machine_token_file, staff_issuer
-and samuel_private_audience. These are trusted deployment settings, never chat overrides. No actual
+and samuel_private_audience. These are trusted deployment settings, never chat overrides.
+The stock token sink is /run/openbao-agent/token, owned by openbao-agent:openbao-token mode 0640;
+the client accepts only that exact service owner/group/mode or a root/current-user owner-only file.
+Do not chmod, copy or re-own the Agent credential to accommodate the client. No actual
 machine token, trust file, host login or network route was read/tested in this source work.
 
 The shared Cloudflare/Linode parent-read owner now starts the existing Keycloak device flow INSIDE
@@ -89,10 +92,12 @@ never the URI/code. Missing or uncertain receipt is not success and must be reco
 retry/new flow. No CLI/curl/RPC sender fallback exists. Synthetic tests execute the real root pickup
 and client adapter with a recorded native-message boundary; this is not a real delivery receipt.
 
-**Current concrete runtime blocker:** this child session has no native message-send tool. The owning
-OpenClaw runtime must bind its available authorized native sender and verified Samuel-private target
-to the adapter; no destination is guessed or persisted here. The Python library alone is not that
-runtime binding. Do not activate unattended use until native delivery is bound and live-proved.
+The owning OpenClaw runtime has a native sender in the current direct WebChat. Its recorded-transcript
+result is not established to be the adapter fixture's {accepted, id} contract: do not fabricate a
+receipt or treat child tool absence as a project blocker. The owner must use the native tool's actual
+success/error semantics, preserve the current direct audience, and retain its real delivery evidence.
+No external destination has been verified. Native binding remains unproved, not impossible. Do not
+activate unattended use until native delivery is bound and live-proved.
 
 Phone Keycloak reachability and NFC success remain real acceptance tests; terminal PIN ceremonies
 remain computer-bound. Preserve exact expected-path matching, one unwrap, staff-token revocation and
@@ -100,7 +105,10 @@ the vendor-parent control group. Never substitute a GitHub Environment click or 
 to public CI logs. All remaining transport/delivery work stays within the approved full goal.
 
 [Offline acceptance](gateway-operator-route-acceptance.md) separates real source checks from live proof.
-Publication is still held: an ordinary PR triggers credentialed gateway plans. No push, PR, merge,
-installation, signing on production, vendor read, queue job, Haven update or restart follows from this source.
+An ordinary PR triggers credentialed gateway plans. The maintenance freeze was released for the
+approved goal's normal delivery stages; an older coordinator-derived source-only statement is not
+an independent human publication hold. A distinct hold requires its actual human source. Publication
+still requires working supported publisher binding, required checks, and coordination with the active
+gateway slot. Source/review alone does not constitute installation or live acceptance.
 One Platform owner continues sequentially after this checkpoint; #804 and customer refreshes retain their
 existing owners/order. Do not fan out or repeat the superseded Bitwarden-account approval question.

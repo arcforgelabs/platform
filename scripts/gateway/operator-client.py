@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Haven transport library. No CLI/raw-output path; caller supplies native private messaging."""
 import json
+import grp
+import pwd
 import os
 from pathlib import Path
 import re
@@ -26,7 +28,16 @@ def trusted_file(path, private=False):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     stream = os.fdopen(fd, "rb")
     info = os.fstat(fd)
-    if not stat.S_ISREG(info.st_mode) or info.st_uid not in (0, os.getuid()) or info.st_mode & (0o077 if private else 0o022) or info.st_size > 65536:
+    owner_ok = info.st_uid in (0, os.getuid()) and not info.st_mode & (0o077 if private else 0o022)
+    if private and not owner_ok:
+        # Stock Agent owns its 0640 sink, shared only with authorized token readers.
+        try:
+            owner_ok = (info.st_uid == pwd.getpwnam("openbao-agent").pw_uid
+                        and info.st_gid == grp.getgrnam("openbao-token").gr_gid
+                        and stat.S_IMODE(info.st_mode) == 0o640)
+        except KeyError:
+            owner_ok = False
+    if not stat.S_ISREG(info.st_mode) or not owner_ok or info.st_size > 65536:
         stream.close()
         raise Refused("unsafe local trust/credential file")
     with stream:

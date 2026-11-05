@@ -104,6 +104,26 @@ class IntegrationTests(unittest.TestCase):
                     with self.assertRaises((OSError, ValueError)):
                         pickup.read_link(str(os.getpid()))
 
+    def test_stock_agent_0640_sink_is_accepted_only_for_its_exact_owner_group(self):
+        import types
+        original = os.fstat
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "token"
+            path.write_text("synthetic-machine-token")
+            path.chmod(0o640)
+            def owned(fd):
+                values = list(original(fd)); values[4], values[5] = 12345, 23456
+                return os.stat_result(values)
+            with patch.object(os, "fstat", side_effect=owned), patch.object(client.pwd, "getpwnam", return_value=types.SimpleNamespace(pw_uid=12345)), patch.object(client.grp, "getgrnam", return_value=types.SimpleNamespace(gr_gid=23456)):
+                self.assertEqual(client.trusted_file(path, private=True), b"synthetic-machine-token")
+                path.chmod(0o644)
+                with self.assertRaises(client.Refused):
+                    client.trusted_file(path, private=True)
+                path.chmod(0o640)
+                with patch.object(client.grp, "getgrnam", return_value=types.SimpleNamespace(gr_gid=99999)):
+                    with self.assertRaises(client.Refused):
+                        client.trusted_file(path, private=True)
+
     def test_ephemeral_key_signing_strict_ssh_and_cleanup(self):
         with tempfile.TemporaryDirectory() as directory:
             known, token = Path(directory) / "known", Path(directory) / "token"
