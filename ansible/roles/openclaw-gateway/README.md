@@ -44,7 +44,7 @@ this customer role must not be applied to Haven.
   `-e customer=<client id>`).
 - `openclaw_gateway_controller_secrets`: a JSON file on the gateway, root
   only, with `tunnel_token`, `r2_access_key_id`, `r2_secret_access_key`.
-  `sudo -n platform-customer-gateway check|apply|sandbox-test|model-login <client id> <commit>`
+  `sudo -n platform-customer-gateway check|apply|sandbox-test|restore-test|model-login <client id> <commit>`
   (gateway-runner role) writes it for one run and deletes it after: the
   tunnel token from the customers stack's sensitive `host_secrets` output,
   the R2 key pair from `/etc/arcforge/secrets/customers/<client id>-backup.env`
