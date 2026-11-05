@@ -29,9 +29,10 @@ is separate). This patch does not install a second deployment system.
    linked from #791; docs/tracking.md applies. A selection is not an application
    receipt and no production effect follows merely from merging this directory.
 2. The Home operator uses the supported OpenClaw control tool on Haven:
-   config.get for a fresh complete snapshot/baseHash, then config.patch with
-   exactly this JSON fragment and that hash. Explicitly replace only the array
-   path memory.search.sources; do not append/deduplicate it with the old array.
+   config.schema.lookup for memory.search, then config.get for a fresh complete
+   snapshot/hash. Send config.patch with this JSON fragment as raw, that hash as
+   baseHash, and replacePaths: ["memory.search.sources"]. This explicitly confirms
+   removal of the old array entry; do not append/deduplicate it with the old array.
    Use the actual control tool's current schema, not a shell/CLI approximation.
 3. Before patching, inspect the fresh effective global and per-agent sources.
    This candidate assumes no agent source override. If an override now includes
