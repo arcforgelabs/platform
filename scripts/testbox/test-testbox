@@ -71,6 +71,11 @@ class PlanFiles(unittest.TestCase):
         with self.assertRaises(tb.Bad):
             tb.load(d)
 
+    def test_the_suite_is_one_flat_folder(self):
+        # Crabbox's directory sync brought no file from a suite subfolder to the box.
+        dirs = [d.name for d in (HERE / "suite").iterdir() if d.is_dir() and d.name != "__pycache__"]
+        self.assertEqual(dirs, [])
+
     def test_an_off_plan_cannot_be_picked(self):
         with self.assertRaises(tb.Bad):
             tb.pick(tb.load(), ["vultr-vbm-6c-32gb"])

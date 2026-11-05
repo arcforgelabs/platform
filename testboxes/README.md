@@ -49,7 +49,7 @@ Flat `key: value` lines. `testbox check` refuses a file that breaks a rule.
 |---|---|---|
 | machine | vCPU and RAM against the plan; sysbench CPU (1 thread, all threads) and memory; fio 4k fsync writes and random reads; `7zz b` | Fixed settings, so two runs of one plan compare |
 | golden | `openclaw config validate` and `sandbox explain` on the rendered Golden Config; the Golden sandbox image build, and 20 container starts with `--network none` | `ansible/roles/openclaw-gateway` |
-| openclaw | Kova v0.2.2 scenarios in `scripts/testbox/suite/kova/cases.txt`, mock auth, 3 repeats on the pinned release and 1 on the newest; upstream's `pnpm test:sqlite:perf:smoke` from the pinned tag | Upstream OpenClaw and Kova (what upstream's nightly `openclaw-performance.yml` runs) |
+| openclaw | Kova v0.2.2 scenarios in `scripts/testbox/suite/kova-cases.txt`, mock auth, 3 repeats on the pinned release and 1 on the newest; upstream's `pnpm test:sqlite:perf:smoke` from the pinned tag | Upstream OpenClaw and Kova (what upstream's nightly `openclaw-performance.yml` runs) |
 
 The Kova state `arcforge-golden` adds the Golden runtime settings (sandbox,
 tools, session, Skill Workshop, memory-core) to a fresh OpenClaw home. It
