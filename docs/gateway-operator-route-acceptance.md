@@ -47,5 +47,8 @@ Run python3 -B scripts/openbao/test-device-approval.py for synthetic pending/slo
 foreign verification origin, memory-only token return, exact read refusal and revocation boundaries.
 The existing test-local.sh/test-staff.py loopback suite adds same-job control-group authorization and
 staff-token revocation against real OpenBao. Actual private delivery and phone NFC are NOT proved.
-The root-only pickup cannot be reached through the four-job forced-command protocol yet; a reviewed
-bounded pickup/client integration remains required before declaring this route operational.
+Run python3 -B scripts/gateway/test-operator-client.py for real bounded pickup through the private
+sender adapter, exact audience/PID/issuer checks, no link in logs/receipt, stale-process/mode/symlink
+refusal, strict SSH flags, public-key-only signing and tmpfs key cleanup. HTTP/SSH and native delivery
+are replaced only at external boundaries. No actual message was sent; adapter binding and a real
+native delivery receipt remain runtime acceptance gates.

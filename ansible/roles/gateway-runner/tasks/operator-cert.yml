@@ -35,6 +35,14 @@
         group: root
         mode: "0755"
 
+    - name: Install the bounded root-owned private approval pickup
+      ansible.builtin.copy:
+        src: platform-device-pickup
+        dest: /usr/local/sbin/platform-device-pickup
+        owner: root
+        group: root
+        mode: "0755"
+
     - name: Install only the public CA with the one certificate principal
       ansible.builtin.copy:
         content: 'cert-authority,restrict,principals="arc-platform-operator" {{ platform_openclaw_operator_ca }}'

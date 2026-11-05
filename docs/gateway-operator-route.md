@@ -38,8 +38,8 @@ the existing role/Wazuh owners. Existing operator accounts and root-login denial
 ## Fixed command protocol
 
 [platform-operator-command](../ansible/roles/gateway-runner/files/platform-operator-command) accepts
-only SSH_ORIGINAL_COMMAND matching exactly three space-separated identifiers. The first is literal
-775, the second one job below, the third a full lowercase 40-character main SHA. No main alias,
+queue execution only when SSH_ORIGINAL_COMMAND matches exactly three space-separated identifiers.
+The first is literal 775, the second one job below, the third a full lowercase 40-character main SHA. No main alias,
 options, shell syntax, extra whitespace, paths, env or SSH arguments are admitted.
 
 | Job | Installed owner invoked with the validated literal SHA |
@@ -62,9 +62,13 @@ requires a fresh fingerprinted record/go before use. Do not infer queue go from 
 
 ## Remaining approved work, not new permission questions
 
-The separate Haven owner must integrate ephemeral local key generation/signing/use and cleanup, strict
-server-host verification, no forwarding, and the direct network path. No client transport is claimed by
-this Platform server slice; no actual machine token, cert, account or network path was inspected/tested.
+[operator-client.py](../scripts/gateway/operator-client.py) now provides the Haven-side transport:
+ephemeral Ed25519 key/cert on /dev/shm, five-minute OpenBao signing with the existing explicit machine
+token file, strict pinned known_hosts, no SSH agent/config/forwarding/multiplexing/password fallback,
+and bounded private capture. It is a library, not a raw-output CLI. Owner-installed config supplies
+gateway_host, openbao_addr, openbao_ca (if private trust), known_hosts, machine_token_file, staff_issuer
+and samuel_private_audience. These are trusted deployment settings, never chat overrides. No actual
+machine token, trust file, host login or network route was read/tested in this source work.
 
 The shared Cloudflare/Linode parent-read owner now starts the existing Keycloak device flow INSIDE
 the mint job, before creating its guarded read. The staff token stays in memory: no token-helper write.
@@ -73,12 +77,22 @@ under /run/arcforge-mint; only its pickup directory, never the link/code, appear
 read is checked before staff authorization; wrapping, gateway and staff tokens are revoked. Existing
 attended/test show adapters remain supported without weakening the OpenBao control group.
 
-**Private delivery integration is still an activation gate, not implemented messaging:** the owning
-operator must privately relay that ephemeral link to Samuel through the approved messaging tool.
-The current forced queue protocol does not expose arbitrary file reads or this root-only pickup; a
-narrow reviewed pickup/transport integration is needed with the Haven client before unattended use.
-Do not relax permissions, expose root shell or add CLI/curl messaging to bridge it. A file pickup is
-not proof a message was delivered. No sign-in link was created or sent in these offline tests.
+The fixed protocol now also admits only 781 device-pickup PID. Its root-owned helper reads only one
+live mint PID's root-owned 0600 signin.json under its 0700 device directory, with no symlink following,
+size/capacity limits, process-start binding (PID-reuse protection), ten-minute age bound and pinned
+issuer. No other file/path or shell is accepted. Only this helper's encrypted SSH response contains the
+link; normal job stderr still carries non-secret PID/pickup metadata only.
+
+The client deliver_approval adapter takes a caller-supplied NATIVE private messaging function and
+verified exact private audience, checks PID/issuer, sends only there and returns receipt metadata,
+never the URI/code. Missing or uncertain receipt is not success and must be reconciled without blind
+retry/new flow. No CLI/curl/RPC sender fallback exists. Synthetic tests execute the real root pickup
+and client adapter with a recorded native-message boundary; this is not a real delivery receipt.
+
+**Current concrete runtime blocker:** this child session has no native message-send tool. The owning
+OpenClaw runtime must bind its available authorized native sender and verified Samuel-private target
+to the adapter; no destination is guessed or persisted here. The Python library alone is not that
+runtime binding. Do not activate unattended use until native delivery is bound and live-proved.
 
 Phone Keycloak reachability and NFC success remain real acceptance tests; terminal PIN ceremonies
 remain computer-bound. Preserve exact expected-path matching, one unwrap, staff-token revocation and

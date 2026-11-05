@@ -120,12 +120,14 @@ class CommandTests(unittest.TestCase):
         for value in ["", "id", "775 role-run main", "775 role-run " + "a" * 39,
                       "775 role-run " + "A" * 40, "775 role-run " + "a" * 40 + ";id",
                       "775 role-run " + "a" * 40 + "\n", "776 role-run " + "a" * 40,
-                      "775 wazuh-agent-other " + "a" * 40]:
+                      "775 wazuh-agent-other " + "a" * 40, "781 device-pickup 0",
+                      "781 device-pickup 4194305", "781 device-pickup ../1", "781 device-pickup 123;id"]:
             with self.subTest(value=value), patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": value}),                     patch.object(command.sys, "argv", ["platform-operator-command"]),                     patch.object(command.subprocess, "run") as run:
                 self.assertEqual(command.main(), 2)
                 run.assert_not_called()
 
     def test_admitted_jobs_and_failure_stop_followup(self):
+        self.assertEqual(command.commands("781 device-pickup 123"), [("/usr/local/sbin/platform-device-pickup", "123")])
         expected = {
             "role-run": [["/usr/local/sbin/platform-role-self", "a" * 40]],
             "wazuh-manager": [["/usr/local/sbin/platform-wazuh", "manager", "a" * 40], ["/usr/local/sbin/platform-wazuh", "status"]],

@@ -2,3 +2,4 @@
 Defaults:arc-operator env_reset, !requiretty
 # Forced entrypoint validates full SHA and fixed queue/job before these owners run.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-self *, /usr/local/sbin/platform-wazuh manager *, /usr/local/sbin/platform-wazuh agents prod-forge-gateway *, /usr/local/sbin/platform-wazuh agents prod-keycloak *, /usr/local/sbin/platform-wazuh status
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-device-pickup *

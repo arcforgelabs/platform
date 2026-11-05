@@ -6,7 +6,7 @@
     sudo -n platform-testbox sweep --deploy <issue> [--only <id>] [--dry-run]
 
 `sweep` runs on prod-forge-gateway, as root, from a commit on main. For each
-enabled plan it runs stock Crabbox (`crabbox run --provider <vultr|linode>`)
+enabled plan it runs Crabbox (versions.yaml pins our fork build) (`crabbox run --provider <vultr|linode>`)
 with the provider key from /etc/arcforge/secrets/platform/apply/testbox.env.
 Crabbox makes the box, syncs only scripts/testbox/suite, runs the suite,
 and deletes the box (`--stop-after always`). The suite prints one result
@@ -112,6 +112,8 @@ def check_plan(p: dict, name: str) -> None:
         raise Bad("a plan that is off names its disabled_reason")
     if p["billed_hours"] < 1 or p["hourly_usd"] <= 0 or p["monthly_usd"] <= 0:
         raise Bad("prices and billed hours must be above zero")
+    if len(f"tb-00000000-{p['id']}") > 41:
+        raise Bad("id is too long for a Crabbox slug (tb-<MMDDHHMM>-<id>, 41 characters at most)")
     if p["hourly_usd"] * p["billed_hours"] > p["monthly_usd"]:
         raise Bad("one run costs more than the monthly price: check the price")
 
@@ -160,13 +162,20 @@ def crabbox_config(p: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def slug(p: dict, run_id: str) -> str:
+    """tb-<MMDDHHMM>-<plan id>: Crabbox 0.80.0 refuses a slug over 41 characters."""
+    return f"tb-{run_id[4:8]}{run_id[9:13]}-{p['id']}"
+
+
 def crabbox_argv(p: dict, run_id: str, out_dir: pathlib.Path) -> list:
     """One box: made, synced, run and deleted (--stop-after always) by stock Crabbox.
     The TTL is the cost cap: a box that hangs is gone after 90 minutes."""
+    # Crabbox 0.80.0 wants a different local path for each of the two downloads.
     back = f"results.tgz={out_dir / (p['id'] + '.tgz')}"
+    failed = f"results.tgz={out_dir / (p['id'] + '.failed.tgz')}"
     return ["crabbox", "run", "--provider", p["provider"], "--type", p["plan"],
-            "--slug", f"testbox-{run_id}-{p['id']}"[:60], "--ttl", "90m", "--idle-timeout", "30m",
-            "--stop-after", "always", "--download", back, "--download-on-failure", back,
+            "--slug", slug(p, run_id), "--ttl", "90m", "--idle-timeout", "30m",
+            "--stop-after", "always", "--download", back, "--download-on-failure", failed,
             "--", "bash", "run.sh"]
 
 
@@ -264,6 +273,10 @@ def sweep(args) -> int:
         except (Bad, ValueError) as e:
             status = f"no manifest ({e})"
         print(f"testbox: {p['id']}: crabbox exit {rc}, suite {status}, log {log}")
+        if rc != 0:
+            # The log is root's; the operator who reads this output has no root shell.
+            for line in log.read_text(errors="replace").splitlines()[-20:]:
+                print(f"  | {line}")
         failed += rc != 0 or status != "pass"
         left = subprocess.run(["crabbox", "list", "--provider", p["provider"]], env=env, capture_output=True, text=True)
         (out_dir / f"{p['id']}.after.txt").write_text(left.stdout + left.stderr)

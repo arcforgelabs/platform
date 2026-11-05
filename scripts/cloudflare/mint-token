@@ -253,8 +253,9 @@ def job_staff_login():
             file = os.path.join(directory, "signin.json")
             fd = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w") as output:
-                json.dump({"verification_uri_complete": link, "pid": os.getpid()}, output)
-            print("mint-token: waiting for private staff YubiKey approval; root-owned pickup " + directory,
+                json.dump({"verification_uri_complete": link, "pid": os.getpid(),
+                           "start_ticks": pathlib.Path("/proc/self/stat").read_text().rsplit(")", 1)[1].split()[19]}, output)
+            print("mint-token: waiting for private staff YubiKey approval; job " + str(os.getpid()) + "; root-owned pickup " + directory,
                   file=sys.stderr, flush=True)
         return module.login(deliver)
 
