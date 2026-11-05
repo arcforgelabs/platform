@@ -237,7 +237,8 @@ def sweep(args) -> int:
         raise Bad("run as root on prod-forge-gateway: sudo -n platform-testbox sweep ...")
     keys = read_env(ENV_FILE)
     out_dir = RESULTS / run_id
-    out_dir.mkdir(parents=True, mode=0o750)
+    # Readable by operators: results hold no key, and an operator has no root shell to read them.
+    out_dir.mkdir(parents=True, mode=0o755)
     stage = out_dir / "suite"
     shutil.copytree(SUITE, stage)
     render_golden(stage / "golden.json")
