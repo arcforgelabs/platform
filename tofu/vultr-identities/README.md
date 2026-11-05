@@ -27,7 +27,7 @@ Samuel (console): each user's API access = the gateway's two addresses; owner ke
 | `estate-read` | `subscriptions_view` | `plan/estate.env` as `TF_VAR_vultr_api_key` | `tofu/estate`, the plan that fails on unknown servers |
 | `work-gateway` | `provisioning`, `subscriptions`, `firewall` | `apply/work-gateway.env` as `VULTR_API_KEY` | [`tofu/work-gateway`](../work-gateway/README.md) (scaffold; not applied, arcforgelabs/platform#176) |
 | `wazuh-host` | `provisioning`, `subscriptions`, `firewall` | `apply/wazuh-host.env` as `VULTR_API_KEY` | `tofu/wazuh-host` (PR #189) |
-| `testbox` | `provisioning`, `subscriptions` | `apply/testbox.env` as `VULTR_API_KEY` | [`scripts/testbox`](../../testboxes/README.md), the Internal test-box sweep (platform#804) |
+| `testbox` | `provisioning`, `subscriptions` | `apply/testbox.env` as `VULTR_API_KEY` | The Internal test-box sweep (platform#804; OpenClaw builds the sweep) |
 
 ## What the code refuses
 

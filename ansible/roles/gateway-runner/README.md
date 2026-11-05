@@ -82,10 +82,9 @@ The role stops if another account holds 1990.
 7. `platform-role-self` holds `/run/platform-tofu/gateway-role.lock` alone,
    because a role run replaces the tools every job uses. `platform-tofu`,
    `platform-openbao`, `platform-wazuh`, `platform-workstation`,
-   `platform-customer-gateway`, `platform-staff-keycloak` and
-   `platform-testbox` hold it shared, plus a lock for their own target
-   (stack, `openbao`, `wazuh`, `workstation-<device>`, `customer-<client id>`,
-   `staff-keycloak`, `testbox`). Jobs on different targets run side by side; no
+   `platform-customer-gateway` and `platform-staff-keycloak` hold it shared,
+   plus a lock for their own target (stack, `openbao`, `wazuh`,
+   `workstation-<device>`, `customer-<client id>`, `staff-keycloak`). Jobs on different targets run side by side; no
    job overlaps a role run. A taken lock refuses at once, so no job waits
    (platform#527).
 

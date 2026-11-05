@@ -56,14 +56,6 @@ jobs:
       - name: platform-customer-gateway runs one customer's playbook from a commit on main
         run: python3 -I ansible/roles/gateway-runner/tests/test-platform-customer-gateway.py
 
-      - name: platform-testbox runs one test-box sweep from a commit on main
-        run: python3 -I ansible/roles/gateway-runner/tests/test-platform-testbox.py
-
-      - name: The test-box sweep refuses a bad plan, a paid run with no record, and a key in argv
-        run: |
-          python3 -I scripts/testbox/testbox check
-          python3 -I scripts/testbox/test-testbox
-
       - name: platform-staff-keycloak runs the staff Keycloak playbook from a commit on main
         run: python3 -I ansible/roles/gateway-runner/tests/test-platform-staff-keycloak.py
 
