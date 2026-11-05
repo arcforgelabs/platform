@@ -76,7 +76,8 @@
 {#- Skill Workshop: 2026.10.9 has no 'propose' mode; 'off' leaves skill
     changes to a person. Dreaming settings belong to the memory-core plugin. -#}
 {#- Memory search needs the customer's OpenAI key, which a person adds.
-    Never combine sources: sessions with session.maintenance.coldStorage.enabled.
+    Never combine cold storage with sessions or cross-conversation recall,
+    which adds sessions to indexed sources even with a notes-only array.
     Stock 2026.10.10 memory catch-up fully restores cold chats (platform#791).
     golden.yml rejects the merged combination before any stop/write. -#}
 {%- if openclaw_gateway_has_openai_key | bool -%}

@@ -5,10 +5,14 @@ Related: [platform#791](https://github.com/arcforgelabs/platform/issues/791).
 **Source prepared; not applied.** Samuel selected native decision
 haven_memory_scope = Saved notes only (Recommended), 5 November 2026.
 
-## One owner and one changed field
+## One owner and two notes-only policy fields
 
-config.patch.json is the machine-readable target for Haven. It replaces only
-memory.search.sources with ["memory"]. It does not replace the whole memory
+config.patch.json is the machine-readable target for Haven. It sets
+memory.search.sources to ["memory"] and rememberAcrossConversations to false.
+The second field is required: Haven has it true, which adds sessions back to
+indexed sources even with a notes-only array. This is stock 2026.10.10 behaviour,
+not a platform wrapper. The [release-matched reference](https://github.com/openclaw/openclaw/blob/v2026.10.10/docs/reference/memory-config.md)
+places these settings under top-level memory.search. It does not replace the whole memory
 configuration or touch the embedding provider/model/key, cold-storage policy,
 agent roster, authentication, history, transcript files or database rows.
 Saved memory notes remain searchable; chat transcript text is excluded from
@@ -34,9 +38,10 @@ is separate). This patch does not install a second deployment system.
    baseHash, and replacePaths: ["memory.search.sources"]. This explicitly confirms
    removal of the old array entry; do not append/deduplicate it with the old array.
    Use the actual control tool's current schema, not a shell/CLI approximation.
-3. Before patching, inspect the fresh effective global and per-agent sources.
-   This candidate assumes no agent source override. If an override now includes
-   sessions, STOP and rebase the scoped source/approval; do not silently widen
+3. Before patching, inspect fresh global and per-agent sources and
+   rememberAcrossConversations. This candidate assumes no agent policy override.
+   If an override includes sessions or enables cross-conversation recall, STOP
+   and rebase the scoped source/approval; do not silently widen
    this patch. Preserve unrelated settings and SecretRefs. Validate the merged
    candidate with the control tool before saving.
 4. Check the reload plan/receipt. Stock 2026.10.10 registers memory.search as a
@@ -45,7 +50,8 @@ is separate). This patch does not install a second deployment system.
    If it asks for restart or application fails, STOP and return that gate; do
    not force a restart, change auth/models, or run a rebuild as a workaround.
 5. Fresh-read the applied revision and effective sources for all configured
-   agents. Confirm unchanged coldStorage and history settings and record the
+   agents (resolved indexed sources as well as search sources). Confirm unchanged
+   coldStorage and history settings and record the
    transition UTC. Home owns the following 24-hour validation/completion path.
 
 The existing customer Ansible role is NOT a Haven apply route. Its golden.yml
@@ -58,7 +64,10 @@ platform apply, restart, or break-glass authority.
 
 The customer role keeps session-memory defaults when cold storage is off.
 A shared assertion rejects cold storage with global or per-agent session
-sources, both before a golden write and in read-only checks.yml acceptance.
+sources, including those implied by rememberAcrossConversations and its personal
+DM-scope default. It runs before a golden write and in read-only checks.yml;
+legacy agents.list configurations fail closed for migration rather than bypassing
+per-agent checks.
 Its memory-scope tag reads only the saved config, without calling OpenClaw.
 No config content or secret values are logged. Existing customer deployments
 are not changed by this source preparation.
@@ -69,11 +78,14 @@ Run the focused synthetic guard test from the repo root (Ansible required):
 python3 ansible/roles/openclaw-gateway/tests/test-memory-scope.py
 ~~~
 
-It checks the patch boundary plus accepted notes/cold and sessions/no-cold
-configurations, rejects both global and agent-override combinations, and
+It checks the two-field patch boundary, explicit and implied sources, DM/binding
+defaults, per-agent overrides and refusal of retired rosters. It also
 checks that the source file is unchanged and secret fixture text is not logged.
-The original checks.yml accepted the two unsafe configurations; this test must
-fail there for that reason. The shared guard has no test-only production hooks.
+The earlier guard accepted implicit sessions; the expanded regression fails
+there for that reason. experimental.sessionMemory is deliberately preserved:
+on 2026.10.10 it permits sessions in the configured array but does not itself
+add sessions to a ["memory"] array when rememberAcrossConversations is false.
+The shared guard has no test-only production hooks.
 
 ## Acceptance and way back
 
@@ -85,6 +97,6 @@ forcing a restart/reindex/cold read. Keep SQLite timing, event-loop and reply
 publication evidence together if reply failures recur; restore load is not a
 proved explanation for every earlier failure. No corruption was established.
 
-Rollback, only if authorised, changes memory.search.sources back through a fresh
-control-tool patch and hash. It reintroduces transcript-memory indexing and its
+Rollback, only if authorised, restores the two prior memory policy values through
+a fresh control-tool patch and hash. It reintroduces transcript indexing and its
 cold-restore risk. It never restores a database snapshot or changes cold storage.

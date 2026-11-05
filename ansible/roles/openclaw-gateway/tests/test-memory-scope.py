@@ -19,15 +19,24 @@ ROOT = ROLE.parents[2]
 class MemoryScope(unittest.TestCase):
     def test_notes_only_patch_and_cold_storage_guard(self):
         patch = json.loads((ROOT / 'hosts/prod-arc-haven/memory/config.patch.json').read_text())
-        self.assertEqual(patch, {'memory': {'search': {'sources': ['memory']}}},
-                         'Haven patch may only replace memory.search.sources')
+        self.assertEqual(patch, {'memory': {'search': {
+            'sources': ['memory'], 'rememberAcrossConversations': False}}},
+                         'Haven patch may only change the two notes-only policy fields')
+        # name, cold, sources, agents, remember, DM scope, legacy roster, accepted
         cases = [
-            ('notes with cold storage', True, ['memory'], {}, True),
-            ('session memory without cold storage', False, ['memory', 'sessions'], {}, True),
-            ('stock sources with cold storage', True, None, {}, True),
-            ('session memory with cold storage', True, ['memory', 'sessions'], {}, False),
-            ('agent override with cold storage', True, ['memory'],
-             {'arc': {'memory': {'search': {'sources': ['sessions']}}}}, False),
+            ('notes with cold storage', True, ['memory'], {}, None, 'per-channel-peer', False, True),
+            ('sessions without cold storage', False, ['memory', 'sessions'], {}, None, 'per-channel-peer', False, True),
+            ('stock sources with isolation', True, None, {}, None, 'per-channel-peer', False, True),
+            ('sessions with cold storage', True, ['memory', 'sessions'], {}, None, 'per-channel-peer', False, False),
+            ('agent source override', True, ['memory'],
+             {'arc': {'memory': {'search': {'sources': ['sessions']}}}}, None, 'per-channel-peer', False, False),
+            ('implicit global session source', True, ['memory'], {}, True, 'per-channel-peer', False, False),
+            ('implicit agent session source', True, ['memory'],
+             {'arc': {'memory': {'search': {'rememberAcrossConversations': True}}}}, False, 'per-channel-peer', False, False),
+            ('personal default implies sessions', True, ['memory'], {}, None, 'main', False, False),
+            ('explicit false defeats personal default', True, ['memory'], {}, False, 'main', False, True),
+            ('binding isolation defeats personal default', True, ['memory'], {}, None, 'main-with-binding', False, True),
+            ('retired roster requires migration', True, ['memory'], {}, False, 'per-channel-peer', True, False),
         ]
         ansible = shutil.which('ansible-playbook')
         self.assertIsNotNone(ansible, 'ansible-playbook is required')
@@ -41,13 +50,22 @@ class MemoryScope(unittest.TestCase):
                          'openclaw_gateway_user': 'synthetic', 'ansible_become': False},
                 'tasks': [{'ansible.builtin.import_tasks': str(ROLE / 'tasks/checks.yml')}],
             }]))
-            for name, cold, sources, agents, accepted in cases:
+            for name, cold, sources, agents, remember, scope, legacy, accepted in cases:
                 with self.subTest(name=name):
-                    config = {'session': {'maintenance': {'coldStorage': {'enabled': cold}}},
+                    config = {'session': {'dmScope': scope, 'maintenance': {'coldStorage': {'enabled': cold}}},
                               'agents': {'entries': agents},
                               'gateway': {'auth': {'token': 'SYNTHETIC-MUST-NOT-APPEAR'}}}
+                    search = {'experimental': {'sessionMemory': True}}
                     if sources is not None:
-                        config['memory'] = {'search': {'sources': sources}}
+                        search['sources'] = sources
+                    if remember is not None:
+                        search['rememberAcrossConversations'] = remember
+                    config['memory'] = {'search': search}
+                    if scope == 'main-with-binding':
+                        config['session']['dmScope'] = 'main'
+                        config['bindings'] = [{'session': {'dmScope': 'per-channel-peer'}}]
+                    if legacy:
+                        config['agents']['list'] = [{'id': 'arc', 'memory': {'search': {'sources': ['sessions']}}}]
                     saved = json.dumps(config)
                     config_file = home / '.openclaw/openclaw.json'
                     config_file.write_text(saved)

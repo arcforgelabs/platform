@@ -3,7 +3,8 @@
     "search": {
       "sources": [
         "memory"
-      ]
+      ],
+      "rememberAcrossConversations": false
     }
   }
 }
