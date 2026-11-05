@@ -26,6 +26,7 @@ testboxes/<provider>-<plan>.yaml ──> scripts/testbox/testbox ──> sudo -n
 | Any checkout | `python3 -I scripts/testbox/testbox plan` | Lists the enabled plans and the cost of one sweep |
 | Gateway | `sudo -n platform-testbox plan main` | The same from main's code, with the Crabbox commands. Calls no provider |
 | Gateway | `sudo -n platform-testbox sweep <deploy record> main [<plan id> ...]` | Makes, tests and deletes one box per plan. Costs money: it needs a Deploy record |
+| Gateway | `sudo -n platform-testbox show <run id>` | Prints that run's manifests and the Crabbox machines left after each plan (empty means none left over). The results folder is root's |
 
 ## A plan file
 
