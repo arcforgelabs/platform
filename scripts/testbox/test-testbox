@@ -109,6 +109,9 @@ class Sweep(unittest.TestCase):
         self.assertNotIn("VULTR_API_KEY", kw["env"], "a box got the other provider's key")
         self.assertEqual(cmd[cmd.index("--stop-after") + 1], "always")
         self.assertEqual(cmd[cmd.index("--type") + 1], "g6-standard-4")
+        self.assertLessEqual(len(cmd[cmd.index("--slug") + 1]), 41, "Crabbox 0.80.0 refuses a longer slug")
+        self.assertNotEqual(cmd[cmd.index("--download") + 1], cmd[cmd.index("--download-on-failure") + 1],
+                            "Crabbox 0.80.0 refuses the same path for both downloads")
         self.assertTrue(any(c[0][:2] == ["crabbox", "list"] for c in calls), "no left-over check")
         run_dir = next(results.iterdir())
         self.assertEqual(json.loads((run_dir / "linode-g6-standard-4.json").read_text()), {"status": "pass"})
