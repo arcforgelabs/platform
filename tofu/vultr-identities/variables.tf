@@ -29,6 +29,8 @@ variable "identities" {
   }))
   description = "Each service user: what it is for, its Vultr ACLs, and the gateway env file and name its key goes into (scripts/vultr/place-keys)."
 
+  # Vultr adds subscriptions_view to a user that gets subscriptions, so the
+  # code lists it too; without it every plan wants to take it away again.
   default = {
     # tofu/estate (platform#199): lists servers, changes nothing.
     estate-read = {
@@ -40,14 +42,14 @@ variable "identities" {
     # tofu/work-gateway (platform#176, #199): the GPU work gateway.
     work-gateway = {
       purpose  = "tofu/work-gateway apply: the Vultr work gateway and its firewall"
-      acl      = ["provisioning", "subscriptions", "firewall"]
+      acl      = ["provisioning", "subscriptions", "subscriptions_view", "firewall"]
       env_file = "apply/work-gateway.env"
       env_name = "VULTR_API_KEY"
     }
     # tofu/wazuh-host (platform#185, PR #189): wazuh-1 and its firewall.
     wazuh-host = {
       purpose  = "tofu/wazuh-host apply: wazuh-1 and its firewall"
-      acl      = ["provisioning", "subscriptions", "firewall"]
+      acl      = ["provisioning", "subscriptions", "subscriptions_view", "firewall"]
       env_file = "apply/wazuh-host.env"
       env_name = "VULTR_API_KEY"
     }
@@ -55,7 +57,7 @@ variable "identities" {
     # Internal test box per plan. No firewall: Crabbox makes none.
     testbox = {
       purpose  = "scripts/testbox sweep: Crabbox makes and deletes Internal test boxes"
-      acl      = ["provisioning", "subscriptions"]
+      acl      = ["provisioning", "subscriptions", "subscriptions_view"]
       env_file = "apply/testbox.env"
       env_name = "VULTR_API_KEY"
     }

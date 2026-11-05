@@ -29,14 +29,19 @@ while read -r scenario state repeat; do
     [ "$target" = "$pin" ] || n=1  # the newest release gets one pass, for drift
     name="$scenario.$state.$target"
     if "${kova[@]}" run --scenario "$scenario" --state "$state" --target "npm:$target" \
-      --auth mock --repeat "$n" --execute --json --report-dir "$out/kova/$name" >"$out/kova/$name.json" 2>"$out/kova/$name.err"; then
+      --auth mock --repeat "$n" --execute --json --report-dir "$out/kova/$name" >"$out/kova/$name.json" 2>"$out/kova/$name.err" </dev/null; then
       echo "PASS kova $name"
     else
       echo "FAIL kova $name"
+      tail -n 5 "$out/kova/$name.err"
       fail=1
     fi
   done
 done <"$here/kova/cases.txt"
+if ! compgen -G "$out/kova/*.json" >/dev/null; then
+  echo "FAIL kova: no scenario ran (cases: $(wc -l <"$here/kova/cases.txt" 2>&1))"
+  fail=1
+fi
 
 # Upstream's SQLite state bench, smoke profile, from the pinned tag's source.
 git clone -q --depth 1 --branch "v$pin" https://github.com/openclaw/openclaw.git /opt/oc-src
