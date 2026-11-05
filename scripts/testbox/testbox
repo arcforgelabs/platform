@@ -6,7 +6,7 @@
     sudo -n platform-testbox sweep --deploy <issue> [--only <id>] [--dry-run]
 
 `sweep` runs on prod-forge-gateway, as root, from a commit on main. For each
-enabled plan it runs stock Crabbox (`crabbox run --provider <vultr|linode>`)
+enabled plan it runs Crabbox (versions.yaml pins our fork build) (`crabbox run --provider <vultr|linode>`)
 with the provider key from /etc/arcforge/secrets/platform/apply/testbox.env.
 Crabbox makes the box, syncs only scripts/testbox/suite, runs the suite,
 and deletes the box (`--stop-after always`). The suite prints one result
