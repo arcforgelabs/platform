@@ -36,6 +36,10 @@ ENV_FILE = pathlib.Path("/etc/arcforge/secrets/platform/apply/testbox.env")
 RESULTS = pathlib.Path("/var/lib/arcforge/testbox")
 BEGIN, END = "=== TESTBOX-MANIFEST BEGIN ===", "=== TESTBOX-MANIFEST END ==="
 KEY_NAMES = {"vultr": "VULTR_API_KEY", "linode": "LINODE_TOKEN"}
+# svc-testbox may not read Vultr's /account (that is the billing right), so our
+# Crabbox fork takes the account label for its cleanup records from here. One
+# fixed label is enough: the key reaches one account only.
+VULTR_ACCOUNT_LABEL = "arcforge-labs"
 
 FIELDS = {
     "id": str, "group": str, "type": str, "provider": str, "plan": str, "region": str,
@@ -263,6 +267,8 @@ def sweep(args) -> int:
         cfg.write_text(crabbox_config(p))
         (stage / "plan.json").write_text(json.dumps(p))
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(out_dir), "CRABBOX_CONFIG": str(cfg), name: keys[name]}
+        if p["provider"] == "vultr":
+            env["CRABBOX_VULTR_ACCOUNT_ID"] = VULTR_ACCOUNT_LABEL
         log = out_dir / f"{p['id']}.log"
         with log.open("w") as fh:
             rc = subprocess.run(crabbox_argv(p, run_id, out_dir), cwd=stage, env=env, stdout=fh, stderr=subprocess.STDOUT).returncode
