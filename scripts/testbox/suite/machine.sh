@@ -30,5 +30,6 @@ fio --name=fsync --rw=write --bs=4k --size=256m --fsync=1 --runtime=60 --time_ba
 fio --name=randread --rw=randread --bs=4k --size=1g --direct=1 --iodepth=32 --runtime=60 --time_based \
   --ioengine=libaio --output-format=json --output="$out/fio-randread.json"
 rm -f /var/tmp/fsync.* /var/tmp/randread.*
-7zz b -mmt="$cpus" >"$out/7z.txt"
+# Ubuntu 26.04's 7zip package names the command 7z; older ones name it 7zz.
+"$(command -v 7zz || command -v 7z)" b -mmt="$cpus" >"$out/7z.txt"
 [ "$gate" = pass ]

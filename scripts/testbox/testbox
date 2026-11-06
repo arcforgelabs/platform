@@ -36,6 +36,10 @@ ENV_FILE = pathlib.Path("/etc/arcforge/secrets/platform/apply/testbox.env")
 RESULTS = pathlib.Path("/var/lib/arcforge/testbox")
 BEGIN, END = "=== TESTBOX-MANIFEST BEGIN ===", "=== TESTBOX-MANIFEST END ==="
 KEY_NAMES = {"vultr": "VULTR_API_KEY", "linode": "LINODE_TOKEN"}
+# svc-testbox may not read Vultr's /account (that is the billing right), so our
+# Crabbox fork takes the account label for its cleanup records from here. One
+# fixed label is enough: the key reaches one account only.
+VULTR_ACCOUNT_LABEL = "arcforge-labs"
 
 FIELDS = {
     "id": str, "group": str, "type": str, "provider": str, "plan": str, "region": str,
@@ -159,6 +163,9 @@ def crabbox_config(p: dict) -> str:
     if p["provider"] == "linode":
         # Crabbox 0.80.0 defaults Linode to 24.04; our boxes are 26.04.
         lines.append("  image: linode/ubuntu26.04")
+    if p["provider"] == "vultr":
+        # Crabbox 0.80.0 picks Vultr's 24.04; 2760 is "Ubuntu 26.04 LTS x64" (GET /v2/os).
+        lines.append("  os: '2760'")
     return "\n".join(lines) + "\n"
 
 
@@ -169,12 +176,12 @@ def slug(p: dict, run_id: str) -> str:
 
 def crabbox_argv(p: dict, run_id: str, out_dir: pathlib.Path) -> list:
     """One box: made, synced, run and deleted (--stop-after always) by stock Crabbox.
-    The TTL is the cost cap: a box that hangs is gone after 90 minutes."""
+    The TTL is the cost cap: a box that hangs is gone after 2 hours."""
     # Crabbox 0.80.0 wants a different local path for each of the two downloads.
     back = f"results.tgz={out_dir / (p['id'] + '.tgz')}"
     failed = f"results.tgz={out_dir / (p['id'] + '.failed.tgz')}"
     return ["crabbox", "run", "--provider", p["provider"], "--type", p["plan"],
-            "--slug", slug(p, run_id), "--ttl", "90m", "--idle-timeout", "30m",
+            "--slug", slug(p, run_id), "--ttl", "120m", "--idle-timeout", "30m",
             "--stop-after", "always", "--download", back, "--download-on-failure", failed,
             "--", "bash", "run.sh"]
 
@@ -263,6 +270,8 @@ def sweep(args) -> int:
         cfg.write_text(crabbox_config(p))
         (stage / "plan.json").write_text(json.dumps(p))
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(out_dir), "CRABBOX_CONFIG": str(cfg), name: keys[name]}
+        if p["provider"] == "vultr":
+            env["CRABBOX_VULTR_ACCOUNT_ID"] = VULTR_ACCOUNT_LABEL
         log = out_dir / f"{p['id']}.log"
         with log.open("w") as fh:
             rc = subprocess.run(crabbox_argv(p, run_id, out_dir), cwd=stage, env=env, stdout=fh, stderr=subprocess.STDOUT).returncode

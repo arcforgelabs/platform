@@ -38,6 +38,14 @@ def fio(path, op):
     return {"iops": round(job["iops"]), "p99_us": round(job["clat_ns"]["percentile"]["99.000000"] / 1000)}
 
 
+def tail(path, n=15):
+    """The end of a layer's log, so a reader without root on the gateway sees why."""
+    try:
+        return path.read_text(errors="replace").splitlines()[-n:]
+    except OSError:
+        return None
+
+
 def median(xs):
     xs = sorted(xs)
     return xs[len(xs) // 2] if xs else None
@@ -45,6 +53,9 @@ def median(xs):
 
 def build(here, out, started):
     status = {n: read_json(out / f"{n}.status.json") for n in LAYERS}
+    for n, st in status.items():
+        if st is not None:
+            st["log_tail"] = tail(out / f"{n}.log")
     m_dir, g_dir, o_dir = out / "machine", out / "golden", out / "openclaw"
     box = read_json(m_dir / "box.json") or {}
     cpus = box.get("cpus")
@@ -55,7 +66,8 @@ def build(here, out, started):
         log = ""
     kova = {f.stem: {"report": read_json(f) is not None, "pass": f"PASS kova {f.stem}" in log}
             for f in sorted((o_dir / "kova").glob("*.json"))}
-    ok = all(s and s["exit"] == 0 for s in status.values())
+    # No Kova record means upstream's tests did not run: the box has not passed.
+    ok = all(s and s["exit"] == 0 for s in status.values()) and bool(kova)
     return {
         "schema": "arcforge.testbox.manifest.v1",
         "status": "pass" if ok else "fail",
@@ -81,6 +93,7 @@ def build(here, out, started):
         "openclaw": {
             "versions": read_json(o_dir / "versions.json"),
             "kova": kova,
+            "kova_log_tail": tail(o_dir / "kova.log", 30),
             "sqlite_smoke": read_json(o_dir / "sqlite-smoke.json"),
         },
     }

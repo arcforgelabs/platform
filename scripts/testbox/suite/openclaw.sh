@@ -11,13 +11,19 @@ pin="$(jq -r .openclaw_pin "$here/context.json")"
 newest="$(npm view openclaw version 2>/dev/null || echo "$pin")"
 echo "{\"pin\": \"$pin\", \"newest\": \"$newest\", \"kova\": \"$KOVA_COMMIT\"}" >"$out/versions.json"
 fail=0
+# Everything up to the SQLite bench also goes to kova.log, so the manifest
+# can show why Kova ran or did not run (the layer log tail is SQLite output).
+exec 3>&1 4>&2
+exec > >(tee "$out/kova.log") 2>&1
 
 git clone -q https://github.com/openclaw/Kova.git /opt/kova
 git -C /opt/kova checkout -q "$KOVA_COMMIT"
 (cd /opt/kova && npm ci --no-audit --no-fund --silent) || exit 1
 # Our state: the Golden runtime subset on top of a fresh OpenClaw home.
-sed "s|@GOLDEN@|$here/golden.json|; s|@APPLY@|$here/kova/arcforge-apply-golden.mjs|" \
-  "$here/kova/arcforge-golden.json" >/opt/kova/states/arcforge-golden.json
+# The kova-* files sit at the suite's top level: Crabbox's directory sync
+# brought no file from a subfolder to the box (Linode run 20261105T230527Z).
+sed "s|@GOLDEN@|$here/golden.json|; s|@APPLY@|$here/kova-arcforge-apply-golden.mjs|" \
+  "$here/kova-arcforge-golden.json" >/opt/kova/states/arcforge-golden.json
 kova=(node /opt/kova/bin/kova.mjs)
 
 while read -r scenario state repeat; do
@@ -29,14 +35,20 @@ while read -r scenario state repeat; do
     [ "$target" = "$pin" ] || n=1  # the newest release gets one pass, for drift
     name="$scenario.$state.$target"
     if "${kova[@]}" run --scenario "$scenario" --state "$state" --target "npm:$target" \
-      --auth mock --repeat "$n" --execute --json --report-dir "$out/kova/$name" >"$out/kova/$name.json" 2>"$out/kova/$name.err"; then
+      --auth mock --repeat "$n" --execute --json --report-dir "$out/kova/$name" >"$out/kova/$name.json" 2>"$out/kova/$name.err" </dev/null; then
       echo "PASS kova $name"
     else
       echo "FAIL kova $name"
+      tail -n 5 "$out/kova/$name.err"
       fail=1
     fi
   done
-done <"$here/kova/cases.txt"
+done <"$here/kova-cases.txt"
+if ! compgen -G "$out/kova/*.json" >/dev/null; then
+  echo "FAIL kova: no scenario ran (cases: $(wc -l <"$here/kova-cases.txt" 2>&1))"
+  fail=1
+fi
+exec 1>&3 2>&4 3>&- 4>&-
 
 # Upstream's SQLite state bench, smoke profile, from the pinned tag's source.
 git clone -q --depth 1 --branch "v$pin" https://github.com/openclaw/openclaw.git /opt/oc-src

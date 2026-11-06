@@ -71,6 +71,11 @@ class PlanFiles(unittest.TestCase):
         with self.assertRaises(tb.Bad):
             tb.load(d)
 
+    def test_the_suite_is_one_flat_folder(self):
+        # Crabbox's directory sync brought no file from a suite subfolder to the box.
+        dirs = [d.name for d in (HERE / "suite").iterdir() if d.is_dir() and d.name != "__pycache__"]
+        self.assertEqual(dirs, [])
+
     def test_an_off_plan_cannot_be_picked(self):
         with self.assertRaises(tb.Bad):
             tb.pick(tb.load(), ["vultr-vbm-6c-32gb"])
@@ -107,6 +112,7 @@ class Sweep(unittest.TestCase):
         self.assertNotIn(KEY, " ".join(cmd))
         self.assertEqual(kw["env"]["LINODE_TOKEN"], KEY)
         self.assertNotIn("VULTR_API_KEY", kw["env"], "a box got the other provider's key")
+        self.assertNotIn("CRABBOX_VULTR_ACCOUNT_ID", kw["env"])
         self.assertEqual(cmd[cmd.index("--stop-after") + 1], "always")
         self.assertEqual(cmd[cmd.index("--type") + 1], "g6-standard-4")
         self.assertLessEqual(len(cmd[cmd.index("--slug") + 1]), 41, "Crabbox 0.80.0 refuses a longer slug")
@@ -119,6 +125,35 @@ class Sweep(unittest.TestCase):
         for f in run_dir.rglob("*"):
             if f.is_file():
                 self.assertNotIn(KEY, f.read_text(errors="replace"), f)
+
+
+class VultrSweep(unittest.TestCase):
+    def test_a_vultr_box_gets_the_account_label_and_only_its_key(self):
+        results = pathlib.Path(tempfile.mkdtemp())
+        boxes = []
+
+        def run(cmd, **kw):
+            if cmd[:2] == ["crabbox", "run"]:
+                boxes.append(kw["env"])
+                kw["stdout"].write(f"{tb.BEGIN}\n{{}}\n{tb.END}\n")
+                kw["stdout"].flush()
+            return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with mock.patch.object(tb, "RESULTS", results), \
+                mock.patch.object(tb, "read_env", return_value={"VULTR_API_KEY": KEY, "LINODE_TOKEN": KEY}), \
+                mock.patch.object(tb, "render_golden", lambda dest: dest.write_text("{}")), \
+                mock.patch.object(tb.os, "geteuid", return_value=0), \
+                mock.patch.object(tb.subprocess, "run", side_effect=run), \
+                contextlib.redirect_stdout(io.StringIO()):
+            tb.main(["sweep", "--deploy", "900", "--only", "vultr-vhp-4c-8gb-amd"])
+        self.assertEqual(len(boxes), 1)
+        self.assertEqual(boxes[0]["CRABBOX_VULTR_ACCOUNT_ID"], tb.VULTR_ACCOUNT_LABEL)
+        self.assertNotIn("LINODE_TOKEN", boxes[0])
+
+    def test_a_vultr_box_asks_for_ubuntu_26_04(self):
+        # Run 20261105T234532Z: with no os line every Vultr box got 24.04.
+        plan = {"provider": "vultr", "region": "syd"}
+        self.assertIn("vultr:\n  region: syd\n  os: '2760'\n", tb.crabbox_config(plan))
 
 
 class Manifest(unittest.TestCase):
@@ -135,7 +170,13 @@ class Manifest(unittest.TestCase):
         self.assertEqual(m["machine"]["sysbench_cpu_eps_1"], 1234.56)
         self.assertIsNone(m["machine"]["fio_randread"])
         (out / "openclaw.status.json").write_text(json.dumps({"exit": 0, "seconds": 1, "limit": 1800}))
-        self.assertEqual(manifest.build(here, out, "start")["status"], "pass")
+        self.assertEqual(manifest.build(here, out, "start")["status"], "fail", "no Kova record must not pass")
+        (out / "openclaw" / "kova").mkdir(parents=True)
+        (out / "openclaw" / "kova" / "fresh-install.fresh.2026.10.9.json").write_text("{}")
+        (out / "machine.log").write_text("line 1\nlast line\n")
+        m = manifest.build(here, out, "start")
+        self.assertEqual(m["status"], "pass")
+        self.assertEqual(m["layers"]["machine"]["log_tail"], ["line 1", "last line"])
         shutil.rmtree(here)
 
 

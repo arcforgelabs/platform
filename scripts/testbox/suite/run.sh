@@ -5,7 +5,7 @@
 # Synthetic data only: no customer, no secret, no model key (Kova uses mock auth).
 #
 # Layers run in order, each with its own time limit, so one box costs one
-# billed hour. A layer that fails does not stop the next one. The last thing
+# or two billed hours. A layer that fails does not stop the next one. The last thing
 # printed is one JSON manifest between the two marker lines; the gateway saves it.
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -27,7 +27,8 @@ layer() {  # layer <name> <seconds>: run <name>.sh, record its exit and time
 layer setup 600
 layer machine 600
 layer golden 600
-layer openclaw 1800
+# A 4 CPU Vultr box took 1795 s here (run 20261105T234532Z); 1 and 2 CPU boxes need more.
+layer openclaw 3600
 
 python3 "$here/manifest.py" "$here" "$out" "$started" | tee "$out/manifest.txt"
 # Every layer's files come back to the gateway as one archive (--download).

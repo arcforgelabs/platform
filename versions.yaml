@@ -85,13 +85,16 @@ tools:
   # Crabbox for the Internal test-box sweep (platform#804, scripts/testbox):
   # its direct vultr and linode providers run on the gateway so their keys
   # never leave it. Our fork's CI build (arcforgelabs/crabbox, branch
-  # arcforge/linode-gzip-user-data): stock v0.80.0 plus gzip Linode user data,
-  # because Linode refuses stock's 25 KB cloud-init (limit 16 KB). Back to the
-  # stock release once upstream compresses it. The workstation keeps stock.
+  # arcforge/vultr-account-403): stock v0.80.0 plus 2 fixes. (1) Gzip Linode
+  # user data, because Linode refuses stock's 25 KB cloud-init (limit 16 KB).
+  # (2) When Vultr refuses GET /account (403: that right is billing, which our
+  # service users never get), take the account label from CRABBOX_VULTR_ACCOUNT_ID
+  # (scripts/testbox sets it) and make no /account or /organizations call.
+  # Back to the stock release once upstream has both. The workstation keeps stock.
   crabbox:
-    version: 0.80.0-arcforge-5c1a3ea
-    url: https://github.com/arcforgelabs/crabbox/releases/download/arcforge-5c1a3ea/crabbox_arcforge-5c1a3ea_linux_amd64.tar.gz
-    sha256: c0aa27a0e560750049664527249d6eed674e7bd43c30f727e58c484c24fb6328
+    version: 0.80.0-arcforge-22f70b8
+    url: https://github.com/arcforgelabs/crabbox/releases/download/arcforge-22f70b8/crabbox_arcforge-22f70b8_linux_amd64.tar.gz
+    sha256: 7b4cf2b56ec822203a60bed60624f030b08aa61e9e4eb344932011f9fb6af738
     files: [crabbox]
 
 runner:

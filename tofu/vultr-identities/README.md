@@ -13,9 +13,9 @@ Samuel (YubiKey, console)                         prod-forge-gateway (root)
                                               │ platform-tofu apply tofu/vultr-identities
                                               v
                               Vultr service users  svc-estate-read   subscriptions_view
-                                                   svc-work-gateway  provisioning, subscriptions, firewall
-                                                   svc-wazuh-host    provisioning, subscriptions, firewall
-                                                   svc-testbox       provisioning, subscriptions
+                                                   svc-work-gateway  provisioning, subscriptions(+_view), firewall
+                                                   svc-wazuh-host    provisioning, subscriptions(+_view), firewall
+                                                   svc-testbox       provisioning, subscriptions(+_view)
                                               │ keys in the encrypted state
                                               v sudo vultr-place-keys
                  plan/estate.env  apply/work-gateway.env  apply/wazuh-host.env  apply/testbox.env
@@ -25,9 +25,9 @@ Samuel (console): each user's API access = the gateway's two addresses; owner ke
 | Identity | Vultr ACLs | Key goes to | Used by |
 |---|---|---|---|
 | `estate-read` | `subscriptions_view` | `plan/estate.env` as `TF_VAR_vultr_api_key` | `tofu/estate`, the plan that fails on unknown servers |
-| `work-gateway` | `provisioning`, `subscriptions`, `firewall` | `apply/work-gateway.env` as `VULTR_API_KEY` | [`tofu/work-gateway`](../work-gateway/README.md) (scaffold; not applied, arcforgelabs/platform#176) |
-| `wazuh-host` | `provisioning`, `subscriptions`, `firewall` | `apply/wazuh-host.env` as `VULTR_API_KEY` | `tofu/wazuh-host` (PR #189) |
-| `testbox` | `provisioning`, `subscriptions` | `apply/testbox.env` as `VULTR_API_KEY` | [`scripts/testbox`](../../testboxes/README.md), the Internal test-box sweep (platform#804) |
+| `work-gateway` | `provisioning`, `subscriptions`, `subscriptions_view`, `firewall` | `apply/work-gateway.env` as `VULTR_API_KEY` | [`tofu/work-gateway`](../work-gateway/README.md) (scaffold; not applied, arcforgelabs/platform#176) |
+| `wazuh-host` | `provisioning`, `subscriptions`, `subscriptions_view`, `firewall` | `apply/wazuh-host.env` as `VULTR_API_KEY` | `tofu/wazuh-host` (PR #189) |
+| `testbox` | `provisioning`, `subscriptions`, `subscriptions_view` | `apply/testbox.env` as `VULTR_API_KEY` | [`scripts/testbox`](../../testboxes/README.md), the Internal test-box sweep (platform#804) |
 
 ## What the code refuses
 
