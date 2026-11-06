@@ -70,18 +70,29 @@ Checked 6 November 2026 against current upstream docs:
 - [Dashboard architecture](https://docs.openclaw.ai/web/dashboard-architecture):
   separate public empty widget renderer shell, not a public UI/API bypass.
 
-Optional cloudflareAccessOidc GitHub-credit mapping is not required for email
-sign-in. Do not add unverified GitHub claims or auto-link accounts. Before
-activation, resolve the latest beta, verify its actual supported schema and OIDC
-identity behavior, and record the installed version. Current main documentation
-does not prove a previously published beta has the same support.
+The published beta was 2026.11.5-beta.1 at the source check. Its strict schema
+has no general Gateway OIDC mode. Use the existing trusted-proxy route.
+Optional cloudflareAccessOidc serves personal GitHub identity mapping, not staff
+admission. Leave it unset for ordinary staff email sign-in.
+Pinned evidence: [Cloudflare identity](https://github.com/openclaw/openclaw/blob/v2026.11.5-beta.1/docs/gateway/cloudflare-access.md)
+and [trusted proxy](https://github.com/openclaw/openclaw/blob/v2026.11.5-beta.1/docs/gateway/trusted-proxy-auth.md).
+Resolve the beta again before installation. Record the installed version.
+
+Device enrollment limits do not limit all HTTP access. In this beta, ordinary
+trusted-proxy HTTP APIs default to scopes that include administrator access when
+x-openclaw-scopes is absent. Do not claim non-admin HTTP separation from device
+scopes or identityScopes. Verify this boundary before admitting a non-admin user.
+Client-supplied scope headers must not increase access.
+Browser sign-in also does not prove native Linux sign-in through Access.
+Test the native client separately. Do not open an Access bypass to make it work.
 
 ## Rollout and acceptance gates
 
 1. Independent exact-head review, focused proof and required CI; protected merge.
    Arc owns publication/deployment through the existing protected route.
-2. Through the authorized prod-forge-gateway route, install/decrypt the maintenance
-   state key, mint/place scoped credentials and record a Deploy. Confirm the
+2. Deploy #855 already installed the encrypted maintenance state key. Do not
+   generate or install it again. Prove decryption through the authorized
+   prod-forge-gateway route. Mint/place scoped credentials with a Deploy record. Confirm the
    existing connection ID and non-secret config against the endpoints above.
    Never print its secret. Verify intended staff already have verified application
    identities; a customer organization does not grant staff access.
