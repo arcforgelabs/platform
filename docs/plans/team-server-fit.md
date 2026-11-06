@@ -145,11 +145,17 @@ My view:
 
 - **Plus at A$500** on Vultr `vhp-2c-4gb-amd` (US$24) gives about 88.8% (#815). That meets the 80%
   floor and is close to 90%. Plus is not a coding tier, so it needs `noatime` but no worktree volume.
-- **Power at A$1,000** on Vultr `vx1-g-2c-8g` (US$43.80, fast AMD Turin cores, block storage) plus a
-  50 GB Btrfs worktree volume (estimate US$5) costs about A$108 a month all in. That is about **89%**,
-  next to the 90% target. At A$750 the same box gives about 86%: over the floor, under the target.
+- **Power at A$1,000** on Vultr `vx1-g-2c-8g` (US$43.80, fast AMD Turin cores, no disk of its own)
+  plus a 50 GB block system disk and a 50 GB Btrfs worktree volume (estimate US$10 for both) costs
+  about A$118 a month all in. That is about **88.2%**, close to the 90% target. At A$750 the same box
+  gives about 85.4%: over the floor, under the target.
   A box with 16 GB (Vultr `vx1-g-4c-16g`, US$87.60) needs about A$1,940 for 90%. The #832 sweep decides
   whether 2 cores are enough for 1 to 3 users with a few sandboxed agents.
+- **One user, no coding** on Vultr `vhp-2c-4gb-amd` (US$24, local NVMe, no worktree volume): about
+  A$46 a month all in, so about A$260 at 80% and about A$605 at 90%.
+- **A company assistant box** (no coding) on Vultr `vx1-g-4c-16g-240s` (about A$160): about A$1,000 at
+  80%. Samuel's all-inclusive company price of A$1,200 adds about A$200 of model use that holds its own
+  80% margin.
 - Power must use the customer's own coding plan. With about A$150 of included coding use, no box
   reaches 80%, even at A$1,000 (#815).
 - **A team server for a customer team** on option A (A$423) plus fees and about A$20 of R2 and
