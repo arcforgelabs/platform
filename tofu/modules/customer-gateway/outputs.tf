@@ -8,16 +8,16 @@ output "widget_hostname" {
 
 output "host" {
   description = "Linode label, OS host name and tailnet machine name. Ansible reaches it as this name over MagicDNS, port 2222."
-  value       = linode_instance.gateway.label
+  value       = module.host.hostname
 }
 
 output "linode_id" {
-  value = linode_instance.gateway.id
+  value = module.host.linode_id
 }
 
 output "public_ips" {
   description = "The host's public IPv4 and SLAAC IPv6 (no prefix). Its backup key works only from these (tofu/customers README, Backup key)."
-  value       = [one(linode_instance.gateway.ipv4), split("/", linode_instance.gateway.ipv6)[0]]
+  value       = module.host.public_ips
 }
 
 output "tunnel_id" {

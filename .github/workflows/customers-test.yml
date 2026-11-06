@@ -12,6 +12,8 @@ on:
       - customers/**
       - tofu/customers/**
       - tofu/modules/customer-gateway/**
+      - tofu/modules/gateway-host/**
+      - tofu/maintenance-gateway/**
       - scripts/customers/**
       - ansible/roles/openclaw-gateway/**
       - hosts/prod-arc-haven/memory/**
@@ -48,9 +50,11 @@ jobs:
 
       - name: Validate and test
         run: |
-          tofu -chdir=tofu/customers init -backend=false -input=false -lockfile=readonly
-          tofu -chdir=tofu/customers validate
-          tofu -chdir=tofu/customers test
+          for stack in tofu/modules/gateway-host tofu/maintenance-gateway tofu/customers; do
+            tofu -chdir="$stack" init -backend=false -input=false -lockfile=readonly
+            tofu -chdir="$stack" validate
+            tofu -chdir="$stack" test
+          done
 
   golden-config:
     # The golden config must pass `openclaw config validate` on the pinned

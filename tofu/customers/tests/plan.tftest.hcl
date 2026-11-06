@@ -121,30 +121,7 @@ run "access_app_and_tunnel" {
     condition     = cloudflare_r2_bucket.backups.name == "cacme0-gw-backups" && cloudflare_r2_bucket.backups.location == "oc"
     error_message = "Private bucket in Oceania."
   }
-  assert {
-    condition = (
-      tailscale_tailnet_key.join.reusable == false &&
-      tailscale_tailnet_key.join.preauthorized == true &&
-      tailscale_tailnet_key.join.tags == toset(["tag:customer"])
-    )
-    error_message = "Single-use, pre-approved tag:customer key."
-  }
-  assert {
-    condition = (
-      linode_instance.gateway.type == "g6-standard-2" &&
-      linode_instance.gateway.region == "ap-southeast" &&
-      linode_instance.gateway.image == "linode/ubuntu26.04" &&
-      linode_instance.gateway.backups_enabled == true &&
-      linode_instance.gateway.tags == toset(["customer", "env:prod", "role:gw", "client:cacme0"]) &&
-      linode_instance.gateway.root_pass == null &&
-      length(linode_instance.gateway.authorized_keys) == 1
-    )
-    error_message = "Linode: size, region, image, backups, tag, gateway key only, no stored root password."
-  }
-  assert {
-    condition     = linode_firewall.gateway.inbound_policy == "DROP" && linode_firewall.gateway.outbound_policy == "ACCEPT"
-    error_message = "Firewall drops all inbound."
-  }
+
 }
 
 run "empty_staff_is_refused" {
