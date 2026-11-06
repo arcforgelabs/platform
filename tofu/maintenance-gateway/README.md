@@ -15,17 +15,20 @@ No provider key belongs on this host.
 Only prod-forge-gateway may run provider writes through the reviewed platform route.
 Never run a local apply or supply real credentials to these tests.
 
-This source slice does not register a bucket, state passphrase, provider keys or automatic apply.
-The stack cannot deploy through the installed runner yet.
+Source registration is complete for the separate state bucket, main-only runner stack and maintenance tailnet tag.
+The fixed deployment entry point and shared edge also exist in this PR.
+None of this source is deployed yet.
+State passphrase, provider keys and scoped backup credentials remain unissued.
+The maintenance stack stays outside automatic apply.
 Before activation, complete these prerequisites:
 
-1. Add the stack to the bootstrap state owner and gateway runner through reviewed code.
+1. Land the reviewed source through the repository controls.
 2. Create its scoped keys through the existing approved mint route.
-3. Define tag:maint-gateway and only its required grants in the tailnet policy.
-4. Review and apply the shared edge and internal runtime profile; complete the bounded command adapter.
+3. Plan and apply the registered state, network and edge through the authorized gateway.
+4. Apply the internal runtime profile through the fixed deployment entry point.
 5. Enroll its separate machine identity and short-lived certificate principal.
 6. Prove rejection of wrong targets, commands, source revisions and expired certificates.
-7. Create a Deploy record under the existing Linode spend approval.
+7. Record each live change under the existing Linode spend approval.
 
 Bootstrap must use the existing authorized operator. The new host cannot bootstrap its own access.
 Samuel manages Daybreak. It must not block ordinary approved model access or capacity.
@@ -53,7 +56,7 @@ An existing incompatible release makes the role stop; it does not silently upgra
 The controller must supply the reviewed staff IdP ID, staff allowlist and secrets file.
 Missing inputs fail before host mutation.
 This source does not grant Aegis host execution or repair privileges.
-The bounded adapter, certificate identity and real acceptance remain separate prerequisites.
+The fixed deployment adapter exists in source. Its installation, certificate identity and live acceptance remain prerequisites.
 
 ## Shared protected edge
 
