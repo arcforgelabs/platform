@@ -128,6 +128,13 @@ replaces the Intel plan in #792, and #792 gets the storage layout from the issue
 
 ## 6. Pricing: what is possible at what cost
 
+**Update, 6 November 2026 (Samuel, 01:54 UTC):** price higher, not lower: aim for 90% margin on the
+advertised price. The proposed 90% prices and the 20 heavy user team server model (A$61.60 for each
+user: model use, Cloudflare Access, support, embeddings, backup growth) are in
+[team-server-handover.md](team-server-handover.md) section 4. The text below is the first review at
+the earlier prices.
+
+
 Rules (Samuel, 5 November 2026): business and mid tiers target 90% gross margin, all costs in;
 budget tiers keep at least 80%. Costs per box come from #815: card fees 1.7% + A$0.30 plus Stripe
 Billing 0.7%, support and R2 share about A$9 to A$14 a month.
@@ -170,6 +177,8 @@ My view:
 - #835 Golden Config: a separate Btrfs worktree filesystem and `worktreeRoot` for coding gateways (Power,
   internal), with the guide's 4 GiB reserve and temporary-space checks.
 - Test suite (#804): add Gateway start time, `fsync` latency, and a checkout on Btrfs against ext4.
+- #840 Research: per-box and per-user vendor costs at scale (Grafana Cloud, Wazuh, Cloudflare Access).
+- #841 Load test: one team server box with 15 to 20 heavy users against the targets.
 
 ## Sources
 
