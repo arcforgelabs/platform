@@ -23,12 +23,23 @@ def resources(module):
 rows = {r["address"]: r["values"] for r in resources(plan["planned_values"]["root_module"])}
 app = rows["module.edge.cloudflare_zero_trust_access_application.gateway"]
 assert app["domain"] == "aegis.arcforge.au"
-assert app["allowed_idps"] == ["idp-staff-keycloak"], "The maintenance call must pass the staff IdP, not customer OTP"
+assert app["allowed_idps"] == ["idp-arcforge"], "The maintenance call must pass only the reviewed application IdP, not OTP"
 assert [(d["type"], d["uri"]) for d in app["destinations"]] == [("public", "aegis.arcforge.au")]
 staff = rows["module.edge.cloudflare_zero_trust_access_group.staff"]
-assert [i["email"]["email"] for i in staff["include"]] == ["operator@staff.example"]
+assert [i["email"]["email"] for i in staff["include"]] == ["operator@staff.example", "member@staff.example"]
 assert all(i["email_domain"] is None for i in staff["include"]), "No domain-wide staff admission"
-assert rows["cloudflare_zero_trust_access_group.support"]["include"][0]["email"]["email"] == "operator@staff.example"
+support = rows["cloudflare_zero_trust_access_group.support"]
+assert [i["email"]["email"] for i in support["include"]] == ["operator@staff.example"]
+assert all(i["email_domain"] is None for i in support["include"]), "No support domain bypass"
+# The allow policies must resolve only to these email groups, never directly to
+# a login method that would admit every application-realm user.
+for kind, group in [("staff", staff), ("support", support)]:
+    policy = rows[f"module.edge.cloudflare_zero_trust_access_policy.{kind}"]
+    assert policy["decision"] == "allow"
+    assert len(policy["include"]) == 1
+    rule = policy["include"][0]
+    assert rule["group"]["id"] == group["id"]
+    assert all(v is None for k, v in rule.items() if k != "group"), "Only the email group grants admission"
 assert rows["module.edge.cloudflare_zero_trust_tunnel_cloudflared.gateway"]["name"] == "aegis-gw"
 ingress = rows["module.edge.cloudflare_zero_trust_tunnel_cloudflared_config.gateway"]["config"]["ingress"]
 assert [i["hostname"] for i in ingress[:2]] == ["aegis.arcforge.au", "aegis-widgets.arcforge.au"]

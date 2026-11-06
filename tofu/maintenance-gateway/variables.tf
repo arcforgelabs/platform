@@ -47,11 +47,11 @@ variable "team_name" {
 }
 variable "staff_identity_provider_id" {
   type        = string
-  description = "Existing Access integration for staff Keycloak, verified by the operator; not the public customer realm or OTP. This stack does not create the IdP."
+  description = "Operator-reviewed existing Arc Forge application OIDC integration ID. Verified against the public application issuer/client contract; never private infrastructure Keycloak or OTP. This stack creates no IdP."
   nullable    = false
   validation {
     condition     = trimspace(var.staff_identity_provider_id) != ""
-    error_message = "Supply the reviewed staff Keycloak integration ID."
+    error_message = "Supply the reviewed Arc Forge application OIDC integration ID."
   }
 }
 variable "staff" {

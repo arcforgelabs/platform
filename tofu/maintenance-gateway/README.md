@@ -67,14 +67,22 @@ The tunnel is aegis-gw and the separate protected backup bucket is
 arcforge-aegis-backups. It is not the encrypted root-state bucket.
 
 Required inputs are staff = { emails = [...] }, support_email (already in
-staff.emails), and staff_identity_provider_id. The operator must verify that
-this ID belongs to the existing staff Keycloak integration, not the customer
-realm. The blocking provider-type check rejects missing IDs, one-time PIN,
-Google and other non-OIDC/SAML providers; it does not attest a realm or issuer.
-No staff integration is created here. If none exists, its reviewed enrollment
-is an activation prerequisite, not a reason to use the public customer OTP route.
-The maintenance staff policy is an explicit email allowlist, never a domain.
-Customer staff authentication is unchanged.
+staff.emails), and staff_identity_provider_id. Supply the operator-reviewed ID
+of the **existing Arc Forge application sign-in** connection. The blocking
+precondition verifies OIDC, the exact accounts.arcforge.au/realms/arcforge
+authorization/token/certs URLs, cloudflare-access client, PKCE, and the email
+claim and scopes. A matching display name alone is not trusted. Missing IDs,
+private infrastructure issuers, unrelated OIDC/SAML and one-time PIN fail closed.
+No IdP, client or person is created here. The public application realm already
+serves staff and customer organizations; registration is disabled and email
+verification is required by tofu/keycloak. The powerful infrastructure-admin
+realm stays tailnet-only and is not an application sign-in dependency.
+
+The maintenance policy admits only explicit staff emails, never a domain or a
+login-method-only rule. The support operator is a subset, not extra admission.
+Customer authentication and its nine retained state moves are unchanged.
+See [staff application sign-in](../../docs/plans/staff-application-sign-in.md)
+for ownership, RoboForge reuse and rollout/rollback/acceptance gates.
 
 The UI requires valid Access JWTs at cloudflared for this app and team.
 The separate widget origin serves only the upstream empty sandbox renderer;
@@ -106,7 +114,8 @@ boundary cases moved to the shared owner's suite, which also rejects a shared
 UI/widget origin. Synthetic render comparison is not a live migration rehearsal.
 
 Activation still requires reviewed controller registration and credentials,
-verified staff Keycloak enrollment, a scoped Cloudflare plan from
+reviewed application OIDC selection and explicit staff enrollment, a scoped
+Cloudflare plan from
 prod-forge-gateway, host/runtime installation, bounded dispatch and certificate
 acceptance, and a Deploy record. Require an authenticated no-change customer
 plan before applying the extraction to existing customers. No Haven, Arc, Cato
