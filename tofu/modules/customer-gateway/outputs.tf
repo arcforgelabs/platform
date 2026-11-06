@@ -21,20 +21,20 @@ output "public_ips" {
 }
 
 output "tunnel_id" {
-  value = cloudflare_zero_trust_tunnel_cloudflared.gateway.id
+  value = module.edge.tunnel_id
 }
 
 output "access_app_id" {
-  value = cloudflare_zero_trust_access_application.gateway.id
+  value = module.edge.access_app_id
 }
 
 output "access_aud" {
   description = "The app's audience tag. Not secret: cloudflared and OpenClaw both see it."
-  value       = cloudflare_zero_trust_access_application.gateway.aud
+  value       = module.edge.access_aud
 }
 
 output "backup_bucket" {
-  value = cloudflare_r2_bucket.backups.name
+  value = module.edge.backup_bucket
 }
 
 # The only way a secret leaves the state. OpenTofu never prints a sensitive
@@ -44,6 +44,6 @@ output "backup_bucket" {
 output "host_secrets" {
   sensitive = true
   value = {
-    tunnel_token = data.cloudflare_zero_trust_tunnel_cloudflared_token.gateway.token
+    tunnel_token = module.edge.host_secrets.tunnel_token
   }
 }

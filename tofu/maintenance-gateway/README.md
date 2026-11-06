@@ -1,4 +1,4 @@
-# Maintenance gateway bootstrap
+# Maintenance gateway: Aegis
 
 Related: platform#848. This stack owns only prod-arc-maint-01.
 It does not import, resize, delete or otherwise change Haven.
@@ -22,7 +22,7 @@ Before activation, complete these prerequisites:
 1. Add the stack to the bootstrap state owner and gateway runner through reviewed code.
 2. Create its scoped keys through the existing approved mint route.
 3. Define tag:maint-gateway and only its required grants in the tailnet policy.
-4. Install the internal-host profile, edge access and bounded command adapter.
+4. Review and apply the shared edge and internal runtime profile; complete the bounded command adapter.
 5. Enroll its separate machine identity and short-lived certificate principal.
 6. Prove rejection of wrong targets, commands, source revisions and expired certificates.
 7. Create a Deploy record under the existing Linode spend approval.
@@ -50,11 +50,67 @@ It records the beta release and configures the supported beta channel.
 Resolve the latest published beta before activation and update the recorded version if it differs.
 An existing incompatible release makes the role stop; it does not silently upgrade a running service.
 
-The controller must supply reviewed edge hostnames, the staff allowlist and the secrets file.
+The controller must supply the reviewed staff IdP ID, staff allowlist and secrets file.
 Missing inputs fail before host mutation.
 This source does not grant Aegis host execution or repair privileges.
 The bounded adapter, certificate identity and real acceptance remain separate prerequisites.
 
+## Shared protected edge
+
+This stack also owns the Aegis edge through ../modules/gateway-edge. Proposed
+configuration defaults are aegis.arcforge.au and aegis-widgets.arcforge.au;
+source and fake-provider tests do not create DNS, a tunnel or an Access app.
+The tunnel is aegis-gw and the separate protected backup bucket is
+arcforge-aegis-backups. It is not the encrypted root-state bucket.
+
+Required inputs are staff = { emails = [...] }, support_email (already in
+staff.emails), and staff_identity_provider_id. The operator must verify that
+this ID belongs to the existing staff Keycloak integration, not the customer
+realm. The blocking provider-type check rejects missing IDs, one-time PIN,
+Google and other non-OIDC/SAML providers; it does not attest a realm or issuer.
+No staff integration is created here. If none exists, its reviewed enrollment
+is an activation prerequisite, not a reason to use the public customer OTP route.
+The maintenance staff policy is an explicit email allowlist, never a domain.
+Customer staff authentication is unchanged.
+
+The UI requires valid Access JWTs at cloudflared for this app and team.
+The separate widget origin serves only the upstream empty sandbox renderer;
+it remains outside the UI Access app. Both host listeners stay loopback-only.
+There is no public join, worker or API bypass and no new inbound firewall grant.
+
+The controller consumes only these new stack outputs:
+
+- gateway_config = { hostname, widget_hostname, staff = { emails }, support_email }
+- host_secrets = { tunnel_token }, marked sensitive
+
+Existing hostname still names the Linode/tailnet host, prod-arc-maint-01;
+gateway_config.hostname is the HTTPS UI hostname. The internal profile owns
+Aegis identity and backup-bucket selection. The controller combines the connector
+token with separately minted, bucket-scoped backup credentials through the
+existing protected secret handoff. No plaintext local secret copy or provider
+key belongs in Git or on Aegis.
+
+For the assembly and retained customer state-address proof, run from this stack:
+
+- tofu test -json -verbose > /tmp/maintenance-mock-plan.jsonl
+- tofu -chdir=../customers test -json -verbose > /tmp/customer-mock-plan.jsonl
+- python3 tests/edge-contract.py /tmp/maintenance-mock-plan.jsonl /tmp/customer-mock-plan.jsonl
+
+The JSON is synthetic mock output only. Never use verbose renders with real
+credentials or write real secrets to a log. Run the shared edge and customer
+module suites too. The customer suite retains six caller cases; its two edge
+boundary cases moved to the shared owner's suite, which also rejects a shared
+UI/widget origin. Synthetic render comparison is not a live migration rehearsal.
+
+Activation still requires reviewed controller registration and credentials,
+verified staff Keycloak enrollment, a scoped Cloudflare plan from
+prod-forge-gateway, host/runtime installation, bounded dispatch and certificate
+acceptance, and a Deploy record. Require an authenticated no-change customer
+plan before applying the extraction to existing customers. No Haven, Arc, Cato
+or customer ingress migration, new bare-metal stack, destroy, or provider action
+is authorized by this source slice. Parent Arc owns actual approved deployment
+through the gateway after review and checks; local source completion does not
+complete the team-server delivery goal.
 
 ## Required memory setup
 

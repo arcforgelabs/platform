@@ -1,4 +1,4 @@
-# Bootstrap only. Edge, runtime and bounded certificate access follow in #848.
+# Aegis host and protected edge; bounded certificate access follows in #848.
 # This stack is not registered for automatic apply.
 module "host" {
   source                 = "../modules/gateway-host"
