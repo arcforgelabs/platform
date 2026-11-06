@@ -1,6 +1,6 @@
 # Team server on bare metal, the Haven move, and a maintenance gateway
 
-Status: plan, 6 November 2026. OpenClaw builds; Claude reviews on GitHub. Issues: #846 (the box),
+Status: plan, 6 November 2026. OpenClaw builds; Arc is the main agent. A Claude review is optional: ask for one on the pull request when unsure. Issues: #846 (the box),
 #792 (the move), #848 (the maintenance gateway).
 
 Samuel, 6 November 2026:
@@ -143,8 +143,8 @@ The hold from 5 November is lifted: "memory work is done. proceed" (Samuel, 04:4
 
 Order:
 
-1. Build and test the maintenance gateway beside Haven (it is a new box; nothing is deleted). Claude's
-   sessions are not used for this build: OpenClaw (Cato) builds it from code, as today.
+1. Build and test the maintenance gateway beside Haven (it is a new box; nothing is deleted). OpenClaw
+   (Arc) builds it from code.
 2. Its acceptance test: it deploys the team box (Part 1, gates G1 to G5).
 3. When Part 2 is done, delete Haven with a Deploy record through `tofu/retire` and Samuel's named go.
    Haven's last R2 archive stays as a restore point. Haven is a hand build, so it is not rebuilt in
@@ -152,7 +152,8 @@ Order:
 
 ## Rules
 
-- OpenClaw builds; Claude reviews. Start lines: `Take platform#848` first. Cato can write the offline
+- OpenClaw builds, with Arc as the main agent. A Claude review is optional, asked for on the pull
+  request when unsure. Start lines: `Take platform#848` first. Arc can write the offline
   code for #846 (G0, with #797) at the same time. G1 to G5 of #846 run from the maintenance gateway.
   Then `Take platform#792` for the cut-over.
 - Provider writes only from prod-forge-gateway, with a Deploy record. No hand builds.
