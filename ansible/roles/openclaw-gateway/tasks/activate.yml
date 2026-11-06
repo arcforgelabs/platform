@@ -49,4 +49,3 @@
   become_user: "{{ openclaw_gateway_user }}"
   when: openclaw_gateway_sandbox_found.rc != 0
   changed_when: true
-

@@ -8,9 +8,20 @@ version="$(awk '$1 == "openclaw_gateway_version:" {print $2}' "$root/hosts/prod-
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 npm install --prefix "$work/oc" --no-audit --no-fund --ignore-scripts --silent "openclaw@$version"
+# Install through the pinned runtime in a synthetic HOME, not the active Gateway.
+# Knowledge is bundled. Only Lossless needs a package install.
+plugin_home="$work/plugin-home"
+mkdir -p "$plugin_home/.openclaw"
+printf '{}\n' > "$plugin_home/.openclaw/openclaw.json"
+lossless_version="$(awk '$1 == "openclaw_gateway_lossless_version:" {gsub(/"/, "", $2); print $2}' "$role/defaults/main.yml")"
+HOME="$plugin_home" OPENCLAW_STATE_DIR="$plugin_home/.openclaw" OPENCLAW_CONFIG_PATH="$plugin_home/.openclaw/openclaw.json" \
+  node "$work/oc/node_modules/openclaw/openclaw.mjs" plugins install \
+  "@martian-engineering/lossless-claw@$lossless_version" --pin --no-enable --accept-capabilities
 for key in false true; do
   home="$work/home-$key"
   mkdir -p "$home/.openclaw"
+  # Each config fixture discovers only this test's installed plugin.
+  ln -s "$plugin_home/.openclaw/extensions" "$home/.openclaw/extensions"
   ANSIBLE_LOCALHOST_WARNING=false ansible localhost -c local -i localhost, \
     -m ansible.builtin.copy \
     -a "dest=$home/.openclaw/openclaw.json mode=0600 content={{ lookup('ansible.builtin.template', '$role/templates/golden.json.j2') }}" \

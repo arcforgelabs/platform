@@ -42,11 +42,17 @@ class InternalProfile(unittest.TestCase):
                 self.assertFalse(config['tools']['elevated']['enabled'])
                 if profile == 'maintenance':
                     self.assertEqual(config['update']['channel'], 'beta')
+                    self.assertEqual(config['plugins']['slots'], {'contextEngine': 'lossless-claw', 'memory': 'knowledge'})
+                    self.assertTrue(config['plugins']['entries']['lossless-claw']['hooks']['allowConversationAccess'])
+                    self.assertTrue(config['plugins']['entries']['knowledge']['enabled'])
+                    self.assertFalse(config['plugins']['entries']['memory-core']['enabled'])
+                    self.assertNotIn('remote', config['memory']['search'])
                     self.assertEqual(config['memory']['search']['sources'], ['memory'])
                     self.assertFalse(config['memory']['search']['rememberAcrossConversations'])
                     self.assertEqual(config['gateway']['roles']['definitions']['member']['agents'], ['aegis'])
                 else:
                     self.assertNotIn('update', config)
+                    self.assertNotIn('slots', config['plugins'])
                     if key:
                         self.assertEqual(config['memory']['search']['sources'], ['memory', 'sessions'])
                     else:

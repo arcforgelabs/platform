@@ -92,7 +92,17 @@
 }}}) -%}
 {%- endif -%}
 {%- if openclaw_gateway_profile | default('customer') != 'customer' -%}
+{# Internal hosts use Knowledge, not the embedding-based memory-core provider.
+   Lossless owns conversational context. Both stores start empty on a fresh host. #}
+{%- set _ = golden.update({'plugins': {
+  'slots': {'contextEngine': 'lossless-claw', 'memory': 'knowledge'},
+  'entries': {
+    'lossless-claw': {'enabled': true, 'hooks': {'allowConversationAccess': true}},
+    'knowledge': {'enabled': true},
+    'memory-core': {'enabled': false},
+  },
+}}) -%}
 {%- set notes_policy = {'sources': ['memory'], 'rememberAcrossConversations': false} -%}
-{%- set _ = golden.update({'memory': {'search': golden.get('memory', {}).get('search', {}) | combine(notes_policy)}}) -%}
+{%- set _ = golden.update({'memory': {'search': notes_policy}}) -%}
 {%- endif -%}
 {{ golden | to_json }}

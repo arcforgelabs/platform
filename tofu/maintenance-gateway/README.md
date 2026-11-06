@@ -54,3 +54,22 @@ The controller must supply reviewed edge hostnames, the staff allowlist and the 
 Missing inputs fail before host mutation.
 This source does not grant Aegis host execution or repair privileges.
 The bounded adapter, certificate identity and real acceptance remain separate prerequisites.
+
+
+## Required memory setup
+
+The internal golden setup selects Lossless for context and Knowledge for memory.
+The role installs the reviewed Lossless package through OpenClaw before the golden write.
+Knowledge ships with the pinned OpenClaw release.
+The template enables both plugins and grants the Lossless conversation hook.
+It disables memory-core for these internal hosts.
+Customer defaults do not change in this slice.
+
+Acceptance needs more than a package inventory.
+Verify active plugin registrations, the two slots and the Lossless recall hook.
+Use a synthetic conversation to test Lossless recall.
+Save and retrieve a synthetic Knowledge claim through the deployed agent.
+Back up the Lossless database and the complete Knowledge store with consistent state.
+Restore both to an isolated target before acceptance.
+Do not copy Haven history, credentials or private vaults into the fresh hosts.
+Model sign-in and these live checks remain open until deployment.

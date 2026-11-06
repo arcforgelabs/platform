@@ -9,6 +9,10 @@
 - name: Node and stock OpenClaw
   ansible.builtin.import_tasks: openclaw.yml
 
+- name: Internal memory plugins
+  ansible.builtin.import_tasks: plugins.yml
+  when: openclaw_gateway_profile != 'customer'
+
 - name: Secrets file
   ansible.builtin.import_tasks: secrets.yml
 
