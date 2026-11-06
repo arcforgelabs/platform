@@ -2,6 +2,7 @@
 """Synthetic protocol/lifecycle proof; no Keycloak, OpenBao or provider connection."""
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -56,8 +57,9 @@ class DeviceTests(unittest.TestCase):
                 return subprocess.CompletedProcess([], 0)
             with patch.object(mint, "ACCESSOR_DIR", directory), patch.object(mint, "job_staff_login", side_effect=AssertionError("plain mint must not start device login")), \
                     patch.object(mint, "gateway_login", return_value="synthetic-gateway"), patch.object(mint, "bao_json", return_value={"wrap_info": {"token": "synthetic-wrap", "accessor": "accessor123"}}), \
-                    patch.object(mint, "bao", side_effect=bao), patch.object(mint.time, "sleep"):
+                    patch.object(mint, "bao", side_effect=bao), patch.object(mint.time, "sleep"), patch("sys.stderr", new_callable=io.StringIO) as err:
                 self.assertEqual(mint.master_from_openbao(wait=1, poll=0), "synthetic-parent")
+                self.assertIn("staff-approve.sh accessor123", err.getvalue())
                 self.assertEqual(calls, ["waiting", "waiting"])
             self.assertEqual(list(Path(directory).iterdir()), [])
 
@@ -104,6 +106,20 @@ class DeviceTests(unittest.TestCase):
             self.assertIn("synthetic-staff", revoked)
             self.assertIn("synthetic-gateway", revoked)
 
+    def test_job_loader_rejects_unsafe_source_before_execution(self):
+        original = os.lstat
+        for mode, owner in [(stat.S_IFREG | 0o775, 0), (stat.S_IFREG | 0o644, 99999), (stat.S_IFLNK | 0o644, 0)]:
+            def metadata(path, *args, **kwargs):
+                if str(path).endswith("staff-login.py"):
+                    return os.stat_result((mode, 0, 0, 1, owner, 0, 0, 0, 0, 0))
+                return original(path, *args, **kwargs)
+            with self.subTest(mode=mode, owner=owner), patch.dict(os.environ, {"BAO_ADDR": "https://synthetic.example"}), \
+                    patch.object(mint.os, "geteuid", return_value=1000), patch.object(mint.os, "lstat", side_effect=metadata), \
+                    patch.object(importlib.machinery.SourceFileLoader, "exec_module") as execute:
+                with self.assertRaises(SystemExit):
+                    mint.job_staff_login("kv-admin/data/cloudflare/master")
+                execute.assert_not_called()
+
     def test_real_job_pickup_is_private_and_removed_on_success_or_cancellation(self):
         import importlib.machinery
         real_lstat = os.lstat
@@ -111,7 +127,8 @@ class DeviceTests(unittest.TestCase):
             with self.subTest(cancel=cancel), tempfile.TemporaryDirectory() as directory:
                 def root_owned(path, *args, **kwargs):
                     values = list(real_lstat(path, *args, **kwargs))
-                    values[4] = 0  # Synthetic owner observation; no production ownership bypass.
+                    values[4] = 0  # Synthetic trusted metadata; no production ownership/mode bypass.
+                    values[0] &= ~0o022
                     return os.stat_result(values)
 
                 def login(deliver, *, mint=False):

@@ -37,6 +37,7 @@ At the time of writing (check the owner files above):
 | `sudo -n platform-testbox plan main` / `sweep <deploy record> main [<plan id> ...]` / `show <run id>` | Internal test boxes (platform#804): `plan` shows the plans, cost and Crabbox commands and calls no provider; `sweep` makes, tests and deletes one cloud box per enabled plan from main's code; `show` prints one run's manifests and the Crabbox machine lists taken after each plan |
 | `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `b2-mint-key`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`), staff Keycloak jobs |
 
+
 These forms are root only, and **no operator can run them**:
 `platform-tofu tofu ...` (any tofu command, for example `-var`, `-replace`,
 `-refresh-only`, `state rm`, `init -migrate-state`), `platform-tofu output`
@@ -200,6 +201,10 @@ Plan every mint of a step together, so that Samuel signs in once (platform#690):
 5. The script shows each path. With `--expect`, it approves only the listed
    reads, with no typed `yes`; without it, Samuel types `yes` once. Each job reads its key
    once; the staff token is revoked.
+
+This batch route is the default. Only explicit `--job-approval` (#781), on either
+`mint-token` or `linode-mint-token`, starts sign-in inside one job instead;
+it then needs one sign-in per mint.
 
 Never approve a read outside this script, and never more reads than the list holds.
 
