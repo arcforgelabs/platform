@@ -15,22 +15,34 @@ Samuel, 6 November 2026:
   purpose is 'monitor the main team gateway, watch for security events, breakage, and fix things that
   the box cannot fix it self when the user requests'."
 
-Reading: "the current Linode team box" is Haven (`prod-arc-haven`, the hand-built Linode that runs
-Arc, Cato and the RoboForge lanes). So the new bare metal box is Haven's successor, and the existing
-Haven-move code (`tofu/work-gateway`, #792) is its owner. No second bare metal stack.
+## Current scope (Samuel, 19:58 Adelaide, 6 November 2026)
 
-Read with: `docs/plans/team-server-fit.md` and `docs/plans/team-server-handover.md` (PR #836), and
-`testboxes/results-2026-11.md` (PR #845).
+This instruction replaces the initial combined migration for the first deployment.
 
-```text
-                 today                         after
- Linode  prod-arc-haven (hand build) ──move──▶ Vultr bare metal team box (code, #846)
-         Arc, Cato, lanes, 8 GB                 Arc, Cato, lanes, team sessions, 32 GB
-                     │
-                     └── deleted after the move is stable (named go)
- Linode  (new, from code, #848)  ── watches and repairs over the tailnet ──▶ team box
-         maintenance gateway, 1 agent, smallest plan, resizes in place
-```
+- Linode spend is approved for the small maintenance host.
+- Aegis is the agent on that Linode.
+- RoboForge initially runs alone on the new bare-metal server.
+- Install the latest published beta. Keep both new hosts on the beta channel.
+- Samuel reports Daybreak approval. He manages that detail; it is not a build dependency.
+- Haven, Arc and Cato stay where they are for this first deployment.
+- Do not copy Haven's private state or switch its ingress for this stage.
+- Later migration and Haven deletion remain separate stages.
+
+The registry beta tag was 2026.11.5-beta.1 at the 6 November source check.
+Resolve the beta tag again before installation. Record the exact installed version in the Deploy record.
+Use the supported beta update channel after installation, not a fixed stable release or a custom updater.
+Channel selection does not itself enable unattended installation or restart.
+
+The existing tofu/work-gateway stack remains the single bare-metal owner.
+No second bare-metal stack is needed for RoboForge's initial placement.
+
+Read with: docs/plans/team-server-fit.md and docs/plans/team-server-handover.md (PR #836),
+and testboxes/results-2026-11.md (PR #845).
+
+The immediate delivery is:
+
+    Aegis on small Linode -> deploys and repairs -> RoboForge alone on bare metal
+    Haven: Arc and Cato stay in place until a later migration stage.
 
 ## Order (Samuel, 04:44 UTC 6 November 2026)
 
@@ -45,8 +57,9 @@ maintenance server to deploy the new workstation" ... "why? proof it works".
    Do not require that host to create its own access. Do not change Haven.
 2. **The maintenance gateway deploys the team box (#846).** It runs gates G1 to G5 itself, through
    prod-forge-gateway's operator commands. This proves the build route. The stopped-Gateway recovery drill separately proves repair.
-3. **The move (#792).** Haven moves to the team box. The maintenance gateway watches the 7 days.
-4. **Haven's delete (#848).** With Samuel's named go.
+3. **Initial acceptance.** RoboForge alone uses the team box. Aegis monitors the seven-day checks.
+   Haven migration (#792) follows only as a later stage, not this first deployment.
+4. **Later retirement.** Haven remains unchanged now. Its later deletion requires named authority.
 
 The rule "provider writes only from prod-forge-gateway" stays: the maintenance gateway holds no
 provider key. It signs in to prod-forge-gateway as its own operator account and runs only
@@ -99,7 +112,8 @@ An NVMe label does not prove power-loss protection. G1 picks a route:
 - Alerts off the box (Grafana Cloud): md array degraded, Btrfs device errors, disk and metadata use,
   Gateway readiness, real turn failures. Vultr has no disk alert for bare metal.
 - Pin the approved release in the host profile. Verify the serving process version.
-  The initial target is 2026.11.5-beta.1. Do not inherit the customer default 2026.10.9.
+  Resolve the latest published beta at deployment; the source check found 2026.11.5-beta.1.
+  Keep the supported update channel set to beta. Do not inherit customer release 2026.10.9.
   Keep the lifecycle owner and installation separate from development checkouts.
   Apply service TMPDIR, memory and restore-space budgets to the actual service.
   Fail closed when the worktree mount is absent. Prove mount persistence after reboot.
@@ -119,10 +133,12 @@ An NVMe label does not prove power-loss protection. G1 picks a route:
 
 G5 runs before Haven's data moves in, so the drill loses nothing. It proves we can recreate the box.
 
-## Part 2: move Haven to the box and make it stable (#792)
+## Part 2: later Haven migration (#792) — not the first deployment
 
-The hold from 5 November is lifted: "memory work is done. proceed" (Samuel, 04:40 UTC 6 November
-2026). The cut-over follows Part 1's gates G0 to G5.
+The earlier migration direction remains historical context.
+Samuel's 19:58 instruction places RoboForge alone on the new server initially.
+Do not execute the following migration or retirement steps in the initial deployment.
+Before any later cutover, verify its current authority and gates G0 to G5.
 
 1. **Before:** G0 to G5 pass. Agree the interruption and data-loss limits.
    Build a migration manifest before the freeze.
@@ -163,10 +179,10 @@ The hold from 5 November is lifted: "memory work is done. proceed" (Samuel, 04:4
 | Item | Value |
 |---|---|
 | Job | "Monitor the main team gateway, watch for security events, breakage, and fix things that the box cannot fix itself when the user requests." One job. No heavy coding. |
-| Box | A new Linode from code. Linode resizes a plan in place. Start with g6-standard-2 (4 GB, US$24 base plus US$5 enabled Backups per month). Confirm spend before build. No comparative sweep blocks capacity |
+| Box | A new Linode from code. Linode resizes a plan in place. Start with g6-standard-2 (4 GB, US$24 base plus US$5 enabled Backups per month). Spend approved by Samuel at 19:58 Adelaide. No comparative sweep blocks capacity |
 | Code | The Linode host part of `tofu/modules/customer-gateway` (shared, not copied); tag `tag:maint-gateway` in `tofu/tailscale` |
-| OpenClaw | One agent, stock plugins only, version pinned, automatic OpenClaw updates off. Ubuntu security updates stay on |
-| Model | Separate authorized OpenAI sign-in. Daybreak is optional, not a capacity gate. Prove entitlement through the supported surface before claiming it. |
+| OpenClaw | Aegis only; latest published beta at installation; beta update channel. Record the serving version. Ubuntu security updates stay on |
+| Model | Separate authorized model sign-in. Samuel manages Daybreak; its setup does not block this build. |
 | Reach | Tailnet SSH to the team box as a limited user with a fixed command list: restart the Gateway, read logs, `openclaw doctor`, make a backup, stage a restore. Reads alerts from Grafana Cloud and events from Wazuh |
 | Deploys | Tailnet SSH to prod-forge-gateway with its own machine identity, short-lived SSH certificate and restricted principal, through the reviewed fixed dispatcher. Builds and rebuilds of the team box go this way, each with a Deploy record |
 | Not | No infrastructure-control key on the box. Scoped encrypted-backup storage access is separate. A hard reboot of the bare metal is a provider write: it goes through prod-forge-gateway or the Vultr console |
@@ -195,7 +211,10 @@ Order:
 - Provider writes only from prod-forge-gateway, with a Deploy record. No hand builds.
 - A new long-lived key, including the OpenAI sign-in, adds its row to `docs/secrets/register.toml` in
   the same pull request.
-- Samuel's go before a paid box (G1, G2, the maintenance Linode) and before each delete (G5, Haven).
+- The maintenance Linode spend is approved. Do not ask for it again.
+- Preserve existing Vultr spend limits and named deletion gates.
+- Initial placement is Aegis on Linode and RoboForge alone on bare metal.
+- Do not migrate Haven or retire it as part of the initial deployment.
 
 ## Current implementation boundary
 

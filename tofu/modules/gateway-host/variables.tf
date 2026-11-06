@@ -46,4 +46,3 @@ variable "tailscale_version" {
   description = "Tailscale package installed at first boot."
   default     = "1.104.4"
 }
-

@@ -5,7 +5,8 @@ It does not import, resize, delete or otherwise change Haven.
 
 The shared gateway-host module creates a 4 GB Linode, its inbound firewall and a one-use join key.
 The base price is US$24 per month. Enabled Linode Backups add US$5 per month.
-Obtain approval for that paid effect before applying.
+Samuel approved this Linode spend at 19:58 Adelaide on 6 November 2026.
+The host runs Aegis. Install the latest beta and keep the beta update channel.
 
 ## State and credentials
 
@@ -24,10 +25,10 @@ Before activation, complete these prerequisites:
 4. Install the internal-host profile, edge access and bounded command adapter.
 5. Enroll its separate machine identity and short-lived certificate principal.
 6. Prove rejection of wrong targets, commands, source revisions and expired certificates.
-7. Obtain the paid approval and create a Deploy record.
+7. Create a Deploy record under the existing Linode spend approval.
 
 Bootstrap must use the existing authorized operator. The new host cannot bootstrap its own access.
-Daybreak proof is optional. It must not block ordinary approved model access or capacity.
+Samuel manages Daybreak. It must not block ordinary approved model access or capacity.
 
 ## Offline proof
 
