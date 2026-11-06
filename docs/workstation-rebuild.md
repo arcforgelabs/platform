@@ -4,6 +4,12 @@ Asked by Samuel, 26 Oct 2026 (platform#201): if a workstation crashes, its hardw
 
 Status: **plan and code, not run on a real machine.** Every live step below needs Samuel's go.
 
+**X Forge update, 6 November 2026:** Preserve the current installed setup during the proposed upgrade and encryption.
+Disaster recovery is a separate capability, not approval for a clean install.
+Use the [hardware recovery profiles](workstation-recovery.md) for Linux-only recovery beside protected Windows.
+Start [offsite backups](workstation-backups.md) with selected configurations; Windows snapshots are not a priority.
+The full Windows-and-Linux rebuild profile remains unsupported.
+
 ## Parts
 
 | Part | File |
@@ -25,9 +31,9 @@ Status: **plan and code, not run on a real machine.** Every live step below need
 | Trusted platform chip + PIN | Every boot | Bound to the Secure Boot state (PCR 7). Boot order changes for the Windows dual boot do not break it. |
 | YubiKey (FIDO2, PIN + touch), two keys | After a firmware or Secure Boot change, or a lost PIN | Each key is enrolled. One lost key does not lose the disk. |
 
-There is **no recovery key, paper code or stored passphrase** (Samuel's rule, 26 Oct 2026: nothing may bypass the YubiKeys). `enrol-disk-keys finish` removes the typed install passphrase and any recovery code; the `disk-no-recovery-code` control fails if one comes back. A data disk (workstation-01 has four) gets a random key file on the encrypted root and the same two YubiKeys.
+There is **no recovery key, paper code or stored passphrase** (Samuel's rule, 26 Oct 2026: nothing may bypass the YubiKeys). `enrol-disk-keys finish` removes the typed install passphrase and any recovery code; the `disk-no-recovery-code` control fails if one comes back. Only a separately approved private Linux data disk gets a key file on encrypted root and the same two YubiKeys. Existing Windows and shared disks are not formatting targets.
 
-**The trade-off, accepted by Samuel:** if the chip and both YubiKeys are lost (one key goes offsite), the disk cannot be opened. The machine is then wiped and rebuilt from code (below), and the home folder comes back from the R2 backup. What is lost: files changed since the last nightly backup, and the content of data disks, which is not backed up (media, samples, virtual machine images). Put anything on a data disk that must survive into git or the backup.
+**The key trade-off, accepted by Samuel:** If the chip and both YubiKeys are lost, the disk cannot be opened. One key stays offsite. Recovery then needs approved rebuild code, independent backup keys and tested file backups. The initial configuration scope does not cover the full home folder, guest disks or every data disk. Do not claim those files can be restored until their own backup and restore checks pass.
 
 ## Rebuild (wipe to golden)
 
@@ -49,13 +55,18 @@ Time it. The laptop is the pilot.
 | Device | Disk today | Target | Machine-only limits |
 |---|---|---|---|
 | samuel-laptop (Framework) | Not read yet (offline) | Full golden standard. Pilot. | Leaves the desk: never an unlock without PIN or YubiKey. i915 display fix in its dotfiles. |
-| workstation-01-x-forge | 0 of 5 drives encrypted, Secure Boot off, Ubuntu 24.04.5 | Full golden standard after a planned reinstall. Exceptions until 18 Dec 2026. | RTX 4090 by vfio: check the NVIDIA and vfio modules load with Secure Boot on. 4 data disks get key files. A reboot needs a PIN at the desk. |
+| workstation-01-x-forge | Plain Linux root, Secure Boot off, Ubuntu 24.04.5 | Preserve the setup during a reviewed upgrade/encryption; prepare separate disaster recovery. Exceptions until 18 Dec 2026. | Bind Linux root to its serial. Preserve Windows, shared disks and all remaining guests. Prove drivers, physical keys and restores before live changes. |
 | xforge-windows | D, G, H not encrypted on purpose (shared) | BitLocker on its own C: (chip + PIN). D, G, H: see X Forge below. | Same machine as workstation-01. |
-| win11-gpu | Image on the host disk | Covered by the host's LUKS2 when workstation-01 is rebuilt. | A libvirt guest; OVMF Secure Boot and swtpm already. |
+| win11-gpu | Retired on 4 November 2026 | No new installation. | Its original disk is gone. Retained emergency exports do not prove a complete restore. |
 
 ## X Forge: the shared Windows drives
 
-D, G and H are read by two Windows installs: the win11-gpu guest and bare-metal Windows. A chip protector in one locks the other out (infrastructure `docs/install/x-forge-gpu-modes.md`). Proposal, to test on a spare drive first: BitLocker with a **smart card protector** on each shared drive, using a certificate on each YubiKey (PIV), so a YubiKey opens it in either install, and auto-unlock turned on in each install (its key is kept on that install's encrypted C:). No password protector and no recovery password, by the same rule. The test also checks that Windows lets the drive be encrypted without a recovery password. Until the test passes, the exception in `devices.yaml` stays.
+D, G and H previously served both the Windows GPU guest and bare-metal Windows.
+The GPU guest is retired.
+The physical Windows install and shared data remain protected.
+Linux recovery does not approve BitLocker, key or formatting changes on those volumes.
+The older two-install smart-card proposal is not the active recovery path.
+Keep the dated Windows exception until a separate reviewed data-encryption plan passes.
 
 ## Backups
 

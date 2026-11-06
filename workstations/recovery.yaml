@@ -1,0 +1,30 @@
+# Hardware-bound disaster recovery scopes (platform#699), not live approval.
+# Root selector is owned by devices.yaml install.disk; never by a devnode.
+workstations:
+  workstation-01-x-forge:
+    default_profile: linux-beside-windows
+    protected_disks:
+      7VS011NT: [WIN-METAL, METAL-ESP]
+      7VS00YNT: [GWIN-MEDIA]
+      7VS0106S: [DSAMPLES]
+      S4CYNF0M415057W: [NEXTCLOUD]
+    scope:
+      preserve_all_other_disks: true
+      windows_efi_writes: false
+      shared_data_writes: false
+      restore_paths: [/home/samuelrodda]
+      # Enforced by the generated installer early-command. USB boot media is
+      # allowed; no other internal disk may be visible during installation.
+      installation_requires_other_writable_storage_absent: true
+    profiles:
+      linux-beside-windows:
+        status: linux-installer-source-only
+        baremetal_windows_required: true
+        operations: [install-linux-root, apply-golden-software, restore-linux-home]
+      linux-only:
+        status: linux-installer-source-only
+        baremetal_windows_required: false
+        operations: [install-linux-root, apply-golden-software, restore-linux-home]
+      full-windows-linux:
+        status: unsupported
+        reason: Windows unattended provisioning is not implemented; full-machine rebuild needs separate reviewed physical approval.

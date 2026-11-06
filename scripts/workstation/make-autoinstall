@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Write the Ubuntu autoinstall files for one golden workstation (platform#201).
 
-    python3 -I scripts/workstation/make-autoinstall DEVICE OUT_DIR
+    python3 -I scripts/workstation/make-autoinstall DEVICE OUT_DIR [--profile PROFILE]
+    python3 -I scripts/workstation/make-autoinstall DEVICE --profile PROFILE --plan
 
 Fills workstations/autoinstall/user-data.template.yaml from the device's entry
 in workstations/devices.yaml, asks for the login password and a one-time
@@ -9,12 +10,15 @@ disk passphrase (each twice, never echoed), and writes OUT_DIR/user-data and
 OUT_DIR/meta-data. Copy both to the root of a USB drive labelled CIDATA and
 boot the Ubuntu 26.04 Desktop installer with it in. OUT_DIR must be outside
 the repository: the file holds the passphrase until the first boot.
+X Forge recovery profiles require physical storage review and read-only boot
+media; see docs/workstation-recovery.md. --plan is secret-free and writes nothing.
 """
+import argparse
 import getpass
 import json
 import os
+import re
 import subprocess
-import sys
 from pathlib import Path
 
 import yaml
@@ -22,6 +26,38 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE = ROOT / "workstations/autoinstall/user-data.template.yaml"
 DEVICES = ROOT / "workstations/devices.yaml"
+RECOVERY = ROOT / "workstations/recovery.yaml"
+DISK_GUARD = ROOT / "workstations/autoinstall/recovery-disk-guard.py"
+
+
+def recovery_plan(device, d, profile):
+    machine = yaml.safe_load(RECOVERY.read_text())["workstations"].get(device)
+    if machine is None:
+        if profile:
+            raise SystemExit(f"make-autoinstall: no recovery profiles for {device}")
+        return None
+    profile = profile or machine["default_profile"]
+    selected = machine["profiles"].get(profile)
+    if selected is None:
+        raise SystemExit(f"make-autoinstall: unknown recovery profile {profile}")
+    if selected["status"] == "unsupported":
+        raise SystemExit(f"make-autoinstall: unsupported {profile}: {selected['reason']}")
+    disk = (d.get("install") or {}).get("disk") or {}
+    serial = disk.get("serial")
+    if (set(disk) != {"serial"} or not isinstance(serial, str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]+", serial)
+            or serial in machine["protected_disks"]):
+        raise SystemExit("make-autoinstall: recovery requires an exact unprotected disk serial; "
+                         "model, size, globs and devnodes are forbidden")
+    return {
+        "device": device, "profile": profile,
+        "status": selected["status"],
+        "approval": "reviewed-physical-approval-required",
+        "baremetal_windows_required": selected["baremetal_windows_required"],
+        "operations": selected["operations"],
+        "scope": {**machine["scope"], "write_disks": [disk],
+                  "protected_disks": machine["protected_disks"]},
+    }
 
 
 def ask_twice(prompt):
@@ -38,7 +74,7 @@ def sha512_crypt(password):
     return r.stdout.strip()
 
 
-def render(device, d, password_hash, disk_passphrase, commit):
+def render(device, d, password_hash, disk_passphrase, commit, plan=None):
     install = d.get("install") or {}
     values = {
         "HOSTNAME": device,
@@ -55,19 +91,41 @@ def render(device, d, password_hash, disk_passphrase, commit):
         text = text.replace(f"@@{k}@@", v.replace('"', '\\"') if k in ("PASSWORD_HASH", "DISK_PASSPHRASE", "REALNAME") else v)
     if "@@" in text:
         raise SystemExit("make-autoinstall: a value is missing in the template")
-    yaml.safe_load(text)  # must still parse
+    doc = yaml.safe_load(text)  # must still parse
+    if plan:
+        # Subiquity owns installation. Keep a physical storage-review stop,
+        # and fail before storage if any other writable device is visible.
+        # This prevents reuse of the preserved Windows ESP on another disk.
+        ai = doc["autoinstall"]
+        ai["interactive-sections"] = ["storage"]
+        ai["early-commands"] = [["python3", "-c", DISK_GUARD.read_text(),
+                                  plan["scope"]["write_disks"][0]["serial"], "/autoinstall.yaml"]]
+        return "#cloud-config\n" + yaml.safe_dump(doc, sort_keys=False)
     return text
 
 
 def main():
-    if len(sys.argv) != 3:
-        raise SystemExit(__doc__)
-    device, out = sys.argv[1], Path(sys.argv[2]).resolve()
-    if ROOT in out.parents or out == ROOT:
-        raise SystemExit("make-autoinstall: OUT_DIR must be outside the repository")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("device")
+    parser.add_argument("out", nargs="?")
+    parser.add_argument("--profile", help="hardware-bound recovery profile (default preserves Windows)")
+    parser.add_argument("--plan", action="store_true", help="print a secret-free scope; write nothing")
+    args = parser.parse_args()
+    device = args.device
     d = yaml.safe_load(DEVICES.read_text())["workstations"].get(device)
     if not d or d["os"] != "linux":
         raise SystemExit(f"make-autoinstall: {device} is not a Linux device in workstations/devices.yaml")
+    plan = recovery_plan(device, d, args.profile)
+    if args.plan:
+        if args.out or plan is None:
+            parser.error("--plan requires a hardware recovery profile and no OUT_DIR")
+        print(json.dumps(plan, indent=2))
+        return
+    if not args.out:
+        parser.error("OUT_DIR is required unless --plan is used")
+    out = Path(args.out).resolve()
+    if ROOT in out.parents or out == ROOT:
+        raise SystemExit("make-autoinstall: OUT_DIR must be outside the repository")
     commit = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip() or "unknown"
 
     if os.environ.get("MAKE_AUTOINSTALL_TEST") == "1":  # tests only: fixed, fake values
@@ -78,12 +136,15 @@ def main():
 
     out.mkdir(parents=True, exist_ok=True)
     os.chmod(out, 0o700)
-    for name, text in (("user-data", render(device, d, password_hash, disk_passphrase, commit)), ("meta-data", f"instance-id: {device}\n")):
+    for name, text in (("user-data", render(device, d, password_hash, disk_passphrase, commit, plan)), ("meta-data", f"instance-id: {device}\n")):
         path = out / name
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as f:
             f.write(text)
     print(f"Wrote {out}/user-data and meta-data for {device}. Copy them to a USB drive labelled CIDATA.")
+    if plan:
+        print("NOT INSTALL APPROVAL: review --plan and obtain physical approval before booting. "
+              "All other writable disks must be disconnected; installer/CIDATA media must be read-only.")
 
 
 if __name__ == "__main__":

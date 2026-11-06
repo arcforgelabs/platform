@@ -28,7 +28,7 @@ schema: arc-forge-golden-workstation/v1
 latest_ubuntu: "26.04"
 
 controls:
-  # ---- Install time: only a wipe and reinstall changes these. -------------
+  # ---- Storage and boot: use an approved install or migration plan. ------
   - id: os-latest
     title: Latest Ubuntu release
     level: must

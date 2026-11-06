@@ -44,6 +44,7 @@ jobs:
             https://raw.githubusercontent.com/canonical/subiquity/5aad030a6727ebf173093ef2af4132e8dd074b4c/autoinstall-schema.json
           sudo apt-get install -y -qq python3-jsonschema >/dev/null
           python3 -I scripts/workstation/test-golden.py
+          python3 -I scripts/workstation/test-recovery-profiles.py
 
       - name: Disk key script against a LUKS2 image file
         run: |

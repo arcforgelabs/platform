@@ -21,31 +21,35 @@ workstations:
       board: ASUS ProArt X670E-CREATOR WIFI
       cpu: AMD Ryzen 9 7950X, 16 cores
       memory_gib: 64
-      gpu: NVIDIA RTX 4090 (vfio-pci for win11-gpu, or host CUDA); AMD iGPU for the desktop
+      gpu: NVIDIA RTX 4090 (vfio-pci remains; native CUDA is the target); AMD iGPU for the desktop
       tpm: firmware TPM 2.0 (AMD fTPM)
       disks: [Samsung 990 PRO 2 TB (root), 3x Seagate FireCuda 530 4 TB, Samsung 860 QVO 2 TB SATA]
-      notes: Dual boot with xforge-windows. Hosts the libvirt VMs win11-gpu and the CI runners.
+      notes: Dual boot with preserved bare-metal Windows. The Windows GPU VM was retired on 4 Nov 2026. Three Linux guests remain.
     # Read 26 Oct 2026: also tcp/8765 (a leftover web server), 53, 67 and 111
     # (libvirt on the LAN side) and udp/5353. Each needs a reason or goes.
     allowed_listeners: [tcp/22, udp/41641]
     install:
-      disk: {model: "Samsung SSD 990 PRO*"}
+      # Read 5 Nov 2026: devnode moved between nvme2n1 and nvme1n1.
+      # Exact physical serial only; recovery scopes are in recovery.yaml.
+      disk: {serial: S6Z2NJ0TA15355W}
       drivers: true
+    # No upload or timer activation until storage and recovery are approved.
+    backup: {enabled: false, scope: configs}
     exceptions:
       - control: disk-encryption
-        reason: 0 of 5 drives encrypted (read 26 Oct 2026). Needs a wipe and reinstall in a planned window, after the laptop pilot.
+        reason: Linux root, home and swap are plain. An approved migration and restore proof are pending. Windows and shared disks stay protected.
         owner: samuel
         until: 2026-12-18
       - control: disk-unlock
-        reason: Comes with the reinstall.
+        reason: Approved Linux encryption and physical key tests are pending.
         owner: samuel
         until: 2026-12-18
       - control: os-latest
-        reason: Ubuntu 24.04.5; 26.04 comes with the reinstall.
+        reason: Ubuntu 24.04.5. The supported 26.04.1 upgrade needs a reviewed maintenance plan.
         owner: samuel
         until: 2026-12-18
       - control: secure-boot
-        reason: Off in firmware. Turned on at the reinstall, after the NVIDIA and vfio modules are checked as signed.
+        reason: Off in firmware. Boot integrity, signed drivers and key recovery need proof before an approved firmware change.
         owner: samuel
         until: 2026-12-18
   # workstation-02-framework. No tailnet tag: it acts as Samuel and nothing
@@ -78,6 +82,6 @@ workstations:
     allowed_listeners: []
     exceptions:
       - control: disk-encryption
-        reason: D, G and H are read by two Windows installs; a protector in one locks out the other (infrastructure docs/install/x-forge-gpu-modes.md). Plan in docs/workstation-rebuild.md, X Forge.
+        reason: Preserve Windows and its retained data volumes. Linux recovery grants no BitLocker, key or formatting change. A separate Windows plan is pending.
         owner: samuel
         until: 2026-12-18
