@@ -82,6 +82,7 @@ jobs:
           tofu -chdir=tofu/work-gateway validate
           tofu -chdir=tofu/work-gateway test
           tofu fmt -check -recursive tofu/work-gateway
+          python3 -I tofu/work-gateway/tests/test-collect-layout.py
 
       - name: Test the Vultr identities stack and place-keys
         run: |

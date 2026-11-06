@@ -1,0 +1,120 @@
+{
+  "lsblk": {
+    "blockdevices": [
+      {
+        "name": "/dev/nvme0n1",
+        "type": "disk",
+        "size": 960197124096,
+        "log-sec": 512,
+        "phy-sec": 4096,
+        "pttype": "gpt",
+        "wwn": "synthetic-eui-0",
+        "serial": "SYNTHETIC-0",
+        "children": [
+          {
+            "name": "/dev/nvme0n1p1",
+            "type": "part",
+            "start": 2048,
+            "size": 536870912,
+            "parttype": "c12a7328-f81f-11d2-ba4b-00a0c93ec93b",
+            "partuuid": "synthetic-efi-0",
+            "fstype": "vfat",
+            "mountpoints": [
+              "/boot/efi"
+            ]
+          },
+          {
+            "name": "/dev/nvme0n1p2",
+            "type": "part",
+            "start": 1050624,
+            "size": 644379312128,
+            "partuuid": "synthetic-md-0",
+            "fstype": "linux_raid_member",
+            "children": [
+              {
+                "name": "/dev/md0",
+                "type": "raid1",
+                "size": 644245094400,
+                "fstype": "ext4",
+                "uuid": "synthetic-root",
+                "mountpoints": [
+                  "/"
+                ],
+                "fssize": 630000000000,
+                "fsavail": 400000000000
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "/dev/nvme1n1",
+        "type": "disk",
+        "size": 960197124096,
+        "log-sec": 512,
+        "phy-sec": 4096,
+        "pttype": "gpt",
+        "wwn": "synthetic-eui-1",
+        "serial": "SYNTHETIC-1",
+        "children": [
+          {
+            "name": "/dev/nvme1n1p1",
+            "type": "part",
+            "start": 2048,
+            "size": 536870912,
+            "parttype": "c12a7328-f81f-11d2-ba4b-00a0c93ec93b",
+            "partuuid": "synthetic-efi-1",
+            "fstype": "vfat",
+            "mountpoints": []
+          },
+          {
+            "name": "/dev/nvme1n1p2",
+            "type": "part",
+            "start": 1050624,
+            "size": 644379312128,
+            "partuuid": "synthetic-md-1",
+            "fstype": "linux_raid_member",
+            "children": [
+              {
+                "name": "/dev/md0",
+                "type": "raid1",
+                "size": 644245094400,
+                "fstype": "ext4",
+                "uuid": "synthetic-root",
+                "mountpoints": [
+                  "/"
+                ],
+                "fssize": 630000000000,
+                "fsavail": 400000000000
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "findmnt": {
+    "filesystems": [
+      {
+        "target": "/",
+        "source": "/dev/md0",
+        "fstype": "ext4",
+        "size": 630000000000,
+        "used": 230000000000,
+        "avail": 400000000000
+      },
+      {
+        "target": "/boot/efi",
+        "source": "/dev/nvme0n1p1",
+        "fstype": "vfat",
+        "size": 536870912
+      }
+    ]
+  },
+  "parted": {
+    "/dev/nvme0n1": "BYT;\n/dev/nvme0n1:960197124096B:nvme:512:4096:gpt:Synthetic:;\n1:1048576B:537919487B:536870912B:fat32::boot, esp;\n2:537919488B:644917231615B:644379312128B:::raid;\n1:644917231616B:960197107199B:315279875584B:free;\n",
+    "/dev/nvme1n1": "BYT;\n/dev/nvme1n1:960197124096B:nvme:512:4096:gpt:Synthetic:;\n1:1048576B:537919487B:536870912B:fat32::boot, esp;\n2:537919488B:644917231615B:644379312128B:::raid;\n1:644917231616B:960197107199B:315279875584B:free;\n",
+    "/dev/md0": "BYT;\n/dev/md0:644245094400B:md:512:4096:loop:Linux Software RAID Array:;\n1:0B:644245094399B:644245094400B:ext4::;\n"
+  },
+  "mdadm": "MD_LEVEL=raid1\nMD_DEVICES=2\nMD_DEVICE_nvme0n1p2_DEV=/dev/nvme0n1p2\nMD_DEVICE_nvme1n1p2_DEV=/dev/nvme1n1p2\n"
+}

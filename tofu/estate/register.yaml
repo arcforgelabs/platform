@@ -55,9 +55,9 @@ servers:
     state: code
     stack: tofu/work-gateway
     risk: 6
-    job: Haven's successor, Arc Forge's own OpenClaw Gateway, on Vultr bare metal vbm-6c-32gb-amd, NVMe (platform#792). Not applied yet.
-    path: Build from this stack with svc-work-gateway, move Arc's state from prod-arc-haven, then delete the Linode Haven with its own named go.
-    issue: 792
+    job: Team OpenClaw Gateway, initially RoboForge alone, on approved Vultr vbm-6c-32gb-amd NVMe (platform#846). Not applied yet.
+    path: Aegis deploys through prod-forge-gateway using this stack and svc-work-gateway. Haven migration and deletion are separate later stages.
+    issue: 846
 
   wazuh-1:
     vendor: vultr

@@ -1,6 +1,6 @@
-# The successor to Haven (prod-arc-haven): Arc Forge's own OpenClaw Gateway
-# on one Vultr bare metal server (platform#792). The old Linode Haven is not
-# imported or changed here; it is deleted later with its own named go.
+# Team Gateway: initially RoboForge alone, deployed by Aegis through
+# prod-forge-gateway on approved Vultr bare metal (platform#846).
+# Haven migration and deletion are separate later stages; no change here.
 # Related: arcforgelabs/platform#176, #127, #791.
 
 # Haven's tailnet tag: the grants to OpenBao (tcp:8200), Crabbox lease SSH and
