@@ -74,3 +74,21 @@ The model OAuth sign-in: a person approves OpenAI's one-time code that
 The customer's OpenAI embeddings key, copying the
 backup passphrase to Bitwarden, and each person's first sign-in and role
 (`users.setRole`).
+
+
+## Internal team profile (source only)
+
+The fixed team-gateway playbook admits only prod-arc-haven-02 / RoboForge.
+It reuses the internal staff-role, beta, Knowledge/Lossless and sandbox owners;
+customers and Aegis keep their existing identities. Preflight refuses runtime
+mutation until root is ext4 and a separate noatime Btrfs worktree mount exists
+with at least 4 GiB free. The root-owned user-service drop-in refuses startup
+without that mount, and stock worktreeRoot points only there. No layout or
+fallback directory is created by the gate. G1 still owns mirror/persistence
+proof; TMPDIR/memory budgets and live reboot/restore remain unproved.
+
+Offline team proof uses Ansible core 2.17.7:
+python3 -I ansible/roles/openclaw-gateway/tests/test-team-profile.py
+The eight actual preflight cases take about 13 seconds locally: they exercise
+the real Ansible assertions and command failure path, not copied predicates.
+No package, daemon, HTTP/WS service or live host is started by that proof.

@@ -1,0 +1,29 @@
+#!/usr/bin/python3 -I
+"""Fixed team bootstrap contract: check|apply|layout main|<main SHA>.
+
+Not installed in the operator/certificate dispatcher by this source slice.
+No public application sign-in or Aegis login conveys private effect authority.
+Parent owns reviewed private-certificate approval at every point of effect.
+"""
+import importlib.machinery
+import importlib.util
+import os
+import re
+import sys
+
+OWNER = "/usr/local/sbin/platform-customer-gateway"
+
+
+def main(argv):
+    if len(argv) != 2 or argv[0] not in ("check", "apply", "layout") or not re.fullmatch(r"main|[0-9a-f]{40}", argv[1]):
+        raise SystemExit(__doc__)
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    loader = importlib.machinery.SourceFileLoader("platform_gateway_deployment", OWNER)
+    owner = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(owner)
+    return owner.run_gateway(argv[0], owner.TEAM_HOST, argv[1], team=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

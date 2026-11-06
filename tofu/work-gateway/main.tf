@@ -38,6 +38,8 @@ resource "vultr_bare_metal_server" "work" {
   mdisk_mode       = "raid1"
 
   user_data = templatefile("${path.module}/cloud-init.yaml.tftpl", {
+    layout_collector       = file("${path.module}/collect-layout.py")
+    layout_sha256          = filesha256("${path.module}/collect-layout.py")
     hostname               = var.label
     fqdn                   = "${var.label}.${var.tailnet_domain}"
     tailscale_version      = var.tailscale_version

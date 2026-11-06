@@ -120,34 +120,52 @@ labelling missing tools `unavailable`, command failures `failed`, timeouts and
 malformed block JSON separately. Unpartitioned arrays or unsupported columns
 can produce partial evidence; resolve the gap instead of inventing extents.
 
-Execution is **not yet admitted by the installed operator route**. Parent must
-add one fixed team layout operation in the existing gateway-runner owner: pin
-host/source, root-owned reviewed collector, trusted system PATH, private output.
-Test rejection of caller host/path/shell arguments. Do not run a checkout script
-through arbitrary sudo or widen the dispatcher to a shell. No live run claimed.
+The next runtime slice now has source in the existing owners: fixed
+team host/playbook, shared role admission and notes-only Knowledge/Lossless
+policy, top-level stock worktreeRoot, a pre-mutation storage gate and a
+root-owned user-service startup guard. The gate requires ext4 root and a
+separate noatime Btrfs mount at /srv/openclaw-worktrees with at least 4 GiB free.
+It does not create, mount or select a volume. G1 still must prove the selected
+mirror layout and persistence. The service never substitutes a home directory.
 
-## Next runtime slice — parent owner, not implemented here
+First boot installs the exact collector bytes and digest root-only, plus the
+maintained Parted/mdadm packages. The existing merged-source controller's fixed
+team layout mode checks the remote bytes against the selected main revision,
+uses strict pretrusted SSH host keys, executes only the root-owned fixed path,
+and retains stdout in a mode-0600 file under its root-private target checkout.
+It sends no Python, host, path or shell fragment from the caller. Collector
+changes do not bypass ignore_changes: an existing host with another digest is
+refused until a separately reviewed bootstrap reconciliation or rebuild.
 
-Current main has Aegis's internal profile/entry point, not a RoboForge target.
-The smallest next source slice is:
+## Activation remains parent-owned
 
-- Add `hosts/prod-arc-haven-02/gateway.yml` and a fixed playbook alongside
-  `ansible/playbooks/maintenance-gateway.yml`. The existing
-  `ansible/roles/openclaw-gateway` must admit RoboForge's internal profile;
-  `openclaw-gateway.yml` remains the customer entry point.
-- In `ansible/roles/gateway-runner/defaults/main.yml`, register main-only stack
-  and separate team deploy key. Extend the existing
-  `files/platform-maintenance-gateway` pattern/dispatcher with fixed team
-  check/apply/layout operations, not caller-supplied Ansible or SSH.
-- After G1, this stack owns selected layout and consumes the shared
-  `tofu/modules/gateway-edge`. Runtime consumes its exact hostnames/staff
-  grants and OpenBao secret handoff; identity remains the parent's PR #856.
-- Resolve latest published beta at deployment, record serving version and keep
-  beta updates. Preserve Knowledge + Lossless, networkless sandboxes, service
-  TMPDIR/memory/restore budgets and fail-closed worktree mount checks.
+- The source-only platform-team-gateway check|apply|layout main|SHA wrapper is
+  **not registered for installation or operator/certificate sudo dispatch**.
+  It is not permission for Aegis or a public application user to act. Parent
+  must review private-certificate approval at each point of effect. Aegis
+  remains non-dispatching until that handoff; public identity conveys no
+  private infrastructure authority.
+- work-gateway is main-only in the runner, never automatic apply. The protected
+  plan.yml is unchanged, so main planning remains attended/manual until its
+  workflow owner authorizes admission. PR code gets no state or plan keys.
+- Team check/apply requires sensitive host_secrets.tunnel_token and exact
+  gateway_config {hostname, widget_hostname, staff: {emails}, support_email}
+  outputs from the reviewed shared-edge assembly in this stack. Those outputs
+  **do not yet exist**. The controller refuses before Ansible; no synthetic
+  hostname, copied customer or identity-only workaround is accepted.
+- The planned team-deploy key has a register row but has not been minted. Its
+  public half belongs only in this stack. The private key and team-backup.env
+  remain root-only on prod-forge-gateway; install the reviewed SSH host pin.
+- Layout selection/creation, mount persistence, full service TMPDIR and memory
+  budgets, sandbox/restore acceptance and stopped-Gateway recovery remain
+  G1–G5 work. The startup guard is source proof, not reboot acceptance.
+- Resolve the current published beta and record its exact serving version at
+  activation; the reviewed host pin/role then refuses release drift. Refresh
+  a stale pin through source review, not a silent provider/runtime substitute.
 
-These role/runner/identity owners are intentionally not edited by #797.
-The approved plan remains the gate owner; no second deployment lane is created.
+This is local stacked implementation source, not activation. Identity source
+and protected merges remain parent-owned. No Haven migration, deletion,
+provider write, paid probe or live principal admission is performed here.
 
 ## Offline proof
 

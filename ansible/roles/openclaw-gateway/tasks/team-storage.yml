@@ -1,0 +1,31 @@
+---
+- name: Read the team root mount
+  ansible.builtin.command:
+    argv: [findmnt, --json, --bytes, --mountpoint, /, --output, 'TARGET,SOURCE,FSTYPE,OPTIONS,MAJ:MIN,AVAIL']
+  register: team_root_mount
+  changed_when: false
+  check_mode: false
+
+- name: Read the separate team worktree mount
+  ansible.builtin.command:
+    argv: [findmnt, --json, --bytes, --mountpoint, /srv/openclaw-worktrees, --output, 'TARGET,SOURCE,FSTYPE,OPTIONS,MAJ:MIN,AVAIL']
+  register: team_worktree_mount
+  changed_when: false
+  check_mode: false
+
+- name: Require the approved separate team filesystems
+  vars:
+    root_fs: "{{ (team_root_mount.stdout | from_json).filesystems | first }}"
+    work_fs: "{{ (team_worktree_mount.stdout | from_json).filesystems | first }}"
+  ansible.builtin.assert:
+    that:
+      - root_fs.target == '/'
+      - root_fs.fstype == 'ext4'
+      - work_fs.target == '/srv/openclaw-worktrees'
+      - work_fs.fstype == 'btrfs'
+      - root_fs['maj:min'] != work_fs['maj:min']
+      - "'noatime' in root_fs.options.split(',')"
+      - "'noatime' in work_fs.options.split(',')"
+      - work_fs.avail | int >= 4294967296
+    fail_msg: Team storage is not ready; no runtime mutation is allowed. Complete reviewed G1 layout first, never fall back to the home filesystem.
+    quiet: true

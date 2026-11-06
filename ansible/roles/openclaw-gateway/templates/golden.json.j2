@@ -129,4 +129,7 @@
 {%- set notes_policy = {'sources': ['memory'], 'rememberAcrossConversations': false} -%}
 {%- set _ = golden.update({'memory': {'search': notes_policy}}) -%}
 {%- endif -%}
+{%- if openclaw_gateway_profile | default('customer') == 'team' -%}
+{%- set _ = golden.update({'worktreeRoot': '/srv/openclaw-worktrees'}) -%}
+{%- endif -%}
 {{ golden | to_json }}

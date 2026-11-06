@@ -1,0 +1,9 @@
+---
+# Runtime identity only. Edge hostnames and staff grants come from verified stack outputs.
+openclaw_gateway_profile: team
+openclaw_gateway_version: 2026.11.5-beta.1
+openclaw_gateway_update_channel: beta
+openclaw_gateway_internal:
+  agent_id: roboforge
+  agent_name: RoboForge
+  backup_bucket: arcforge-team-backups

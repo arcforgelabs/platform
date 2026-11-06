@@ -1,0 +1,38 @@
+---
+- name: Give the service user ownership of the already mounted worktree root
+  ansible.builtin.file:
+    path: /srv/openclaw-worktrees
+    owner: "{{ openclaw_gateway_user }}"
+    group: "{{ openclaw_gateway_user }}"
+    mode: "0700"
+
+- name: Make the root-owned team service drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/user/openclaw-gateway.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Refuse service starts without the real Btrfs worktree mount
+  ansible.builtin.copy:
+    dest: /etc/systemd/user/openclaw-gateway.service.d/20-team-storage.conf
+    content: |
+      # Managed by the team profile; never create a fallback directory here.
+      [Unit]
+      ConditionPathIsMountPoint=/srv/openclaw-worktrees
+      [Service]
+      ExecStartPre=/usr/bin/findmnt --noheadings --mountpoint /srv/openclaw-worktrees --types btrfs
+    owner: root
+    group: root
+    mode: "0644"
+  register: team_storage_unit
+
+- name: Reload the service user's manager for the storage guard
+  ansible.builtin.systemd_service:
+    scope: user
+    daemon_reload: true
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  when: team_storage_unit is changed

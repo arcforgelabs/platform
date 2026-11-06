@@ -205,6 +205,90 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
             self.assertEqual(result, 0 if mutation is None else 1)
             if seen: self.assertFalse(os.path.exists(seen['path']))
 
+
+    def test_team_contract_rejects_wrong_host_ref_mode_and_shell_without_effects(self):
+        entry = load('platform_team_gateway', os.path.join(FILES, 'platform-team-gateway'))
+        for argv in [[], ['apply'], ['apply', '../main'], ['apply', 'main;id'],
+                     ['layout', SHA, '/tmp/probe'], ['sh', SHA], ['apply', SHA, 'prod-arc-haven']]:
+            with mock.patch.object(entry.os, 'geteuid', return_value=0), mock.patch.object(entry.importlib.machinery, 'SourceFileLoader') as loader:
+                with self.assertRaises(SystemExit): entry.main(argv)
+                loader.assert_not_called()
+        for host, ref, mode in [('prod-arc-haven', SHA, 'apply'), (pcg.TEAM_HOST, '../main', 'apply'),
+                                (pcg.TEAM_HOST, SHA, 'model-login')]:
+            with mock.patch.object(pcg, 'load_role_self') as owner:
+                with self.assertRaises(SystemExit): pcg.run_gateway(mode, host, ref, team=True)
+                owner.assert_not_called()
+
+    def test_team_requires_verified_edge_outputs_and_keeps_credentials_private(self):
+        for valid in [False, True]:
+            rs, work, secrets_dir = self.fake()
+            unpack = rs.unpack
+            def team_unpack(stream, dest, tops):
+                unpack(stream, dest, tops)
+                folder = os.path.join(dest, 'hosts', pcg.TEAM_HOST)
+                os.makedirs(folder)
+                with open(os.path.join(folder, 'gateway.yml'), 'w') as f: f.write('openclaw_gateway_profile: team')
+            rs.unpack = team_unpack
+            config = {'hostname': 'synthetic-team.arcforge.au', 'widget_hostname': 'synthetic-team-widgets.arcforge.au',
+                      'staff': {'emails': ['admin@arcforge.au']}, 'support_email': 'admin@arcforge.au'}
+            outputs = {'host_secrets': {'value': {'tunnel_token': 'SYNTHETIC-TEAM-TUNNEL'}}, 'gateway_config': {'value': config}} if valid else {}
+            backup = os.path.join(secrets_dir, 'team-backup.env')
+            with open(backup, 'w') as f: f.write('r2_access_key_id=SYNTHETIC-ID\nr2_secret_access_key=SYNTHETIC-SECRET\n')
+            seen = {}
+            def run(cmd, **kw):
+                if cmd[0] == pcg.PLATFORM_TOFU:
+                    self.assertEqual(cmd[1:], ['output', 'tofu/work-gateway'])
+                    return types.SimpleNamespace(returncode=0, stdout=json.dumps(outputs).encode())
+                self.assertTrue(valid, 'No Ansible before shared-edge outputs exist')
+                self.assertEqual(cmd[:3], ['ansible-playbook', 'playbooks/team-gateway.yml', '--extra-vars'])
+                extra = json.loads(cmd[3]); path = extra['openclaw_gateway_controller_secrets']
+                self.assertEqual(extra['openclaw_gateway_internal']['agent_id'], 'roboforge')
+                self.assertEqual(extra['openclaw_gateway_internal']['backup_bucket'], 'arcforge-team-backups')
+                self.assertNotIn('customer', extra)
+                self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+                with open(path) as f: credentials = json.load(f)
+                self.assertEqual(credentials['tunnel_token'], 'SYNTHETIC-TEAM-TUNNEL')
+                for value in credentials.values(): self.assertNotIn(value, ' '.join(cmd))
+                seen['path'] = path
+                return types.SimpleNamespace(returncode=0)
+            with self.patched(rs, work, secrets_dir), mock.patch.object(pcg, 'TEAM_BACKUP', backup), mock.patch.object(pcg.subprocess, 'run', side_effect=run):
+                self.assertEqual(pcg.run_gateway('check', pcg.TEAM_HOST, 'main', team=True), 0 if valid else 1)
+            if seen: self.assertFalse(os.path.exists(seen['path']))
+
+    def test_team_layout_checks_pinned_bytes_and_retains_only_private_evidence(self):
+        import hashlib
+        for same_bytes in [False, True]:
+            rs, work, secrets_dir = self.fake()
+            unpack = rs.unpack
+            source = b'print("synthetic-layout")\n'
+            def team_unpack(stream, dest, tops):
+                unpack(stream, dest, tops)
+                os.makedirs(os.path.join(dest, 'hosts', pcg.TEAM_HOST))
+                with open(os.path.join(dest, 'hosts', pcg.TEAM_HOST, 'gateway.yml'), 'w') as f: f.write('openclaw_gateway_profile: team')
+                folder = os.path.join(dest, 'tofu', 'work-gateway'); os.makedirs(folder)
+                with open(os.path.join(folder, 'collect-layout.py'), 'wb') as f: f.write(source)
+            rs.unpack = team_unpack
+            calls = []
+            def run(cmd, **kw):
+                self.assertEqual(cmd[0], 'ssh')
+                self.assertIn('arcforge@prod-arc-haven-02', cmd)
+                self.assertIn('StrictHostKeyChecking=yes', cmd)
+                calls.append(cmd)
+                if len(calls) == 1:
+                    digest = hashlib.sha256(source).hexdigest() if same_bytes else '0' * 64
+                    return types.SimpleNamespace(returncode=0, stdout=digest + '  ' + pcg.TEAM_LAYOUT + '\n')
+                self.assertTrue(same_bytes, 'Changed collector must never execute')
+                self.assertEqual(cmd[-1], 'sudo -n /usr/bin/sha256sum --check /etc/arcforge/team-layout.sha256 >/dev/null && sudo -n /usr/local/libexec/platform-team-layout')
+                kw['stdout'].write(b'{"synthetic": true}\n')
+                return types.SimpleNamespace(returncode=0)
+            with self.patched(rs, work, secrets_dir), mock.patch.object(pcg.subprocess, 'run', side_effect=run):
+                self.assertEqual(pcg.run_gateway('layout', pcg.TEAM_HOST, 'main', team=True), 0 if same_bytes else 1)
+            evidence = os.path.join(work, pcg.TEAM_HOST, SHA, 'team-layout.json')
+            self.assertEqual(os.path.exists(evidence), same_bytes)
+            if same_bytes:
+                self.assertEqual(os.stat(evidence).st_mode & 0o777, 0o600)
+                with open(evidence) as f: self.assertEqual(json.load(f), {'synthetic': True})
+
     # Helpers
 
     def fake(self, on_main_status="identical", backup="r2_access_key_id=id-1\nr2_secret_access_key=sec-1\n"):

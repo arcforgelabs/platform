@@ -74,6 +74,25 @@ run "first_boot_access" {
   }
 }
 
+run "root_owned_layout_observer" {
+  command = plan
+
+  assert {
+    condition = one([
+      for f in yamldecode(vultr_bare_metal_server.work.user_data).write_files :
+      f.owner == "root:root" && f.permissions == "0700" && f.content == file("${path.module}/collect-layout.py") if f.path == "/usr/local/libexec/platform-team-layout"
+    ])
+    error_message = "First boot must install the exact reviewed collector as a root-owned fixed command."
+  }
+  assert {
+    condition = one([
+      for f in yamldecode(vultr_bare_metal_server.work.user_data).write_files :
+      f.owner == "root:root" && f.permissions == "0600" && f.content == "${filesha256("${path.module}/collect-layout.py")}  /usr/local/libexec/platform-team-layout\n" if f.path == "/etc/arcforge/team-layout.sha256"
+    ])
+    error_message = "The root-owned collector digest must bind the provisioned bytes."
+  }
+}
+
 run "reject_other_host" {
   command = plan
   variables { label = "prod-other-host" }

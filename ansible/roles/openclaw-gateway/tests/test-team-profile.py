@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Actual Ansible 2.17 admission and mount refusal; no host mutation or service."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import yaml
+from ansible.parsing.dataloader import DataLoader
+from ansible.template import Templar
+
+ROLE = Path(__file__).resolve().parents[1]
+IDENTITY = {'agent_id': 'roboforge', 'agent_name': 'RoboForge',
+            'hostname': 'synthetic-team.arcforge.au', 'widget_hostname': 'synthetic-team-widgets.arcforge.au',
+            'backup_bucket': 'arcforge-team-backups', 'staff': {'emails': ['admin@arcforge.au']},
+            'support_email': 'admin@arcforge.au'}
+
+
+class TeamProfile(unittest.TestCase):
+    def test_team_render_uses_stock_worktree_root_and_notes_only_internal_policy(self):
+        values = yaml.safe_load((ROLE / 'defaults/main.yml').read_text()) | yaml.safe_load((ROLE / 'tests/golden-vars.yml').read_text()) | {
+            'openclaw_gateway_profile': 'team', 'openclaw_gateway_identity': IDENTITY,
+            'openclaw_gateway_agent_id': 'roboforge', 'openclaw_gateway_update_channel': 'beta',
+            'openclaw_gateway_has_openai_key': True,
+        }
+        config = json.loads(Templar(loader=DataLoader(), variables=values).template((ROLE / 'templates/golden.json.j2').read_text()))
+        self.assertEqual(config['worktreeRoot'], '/srv/openclaw-worktrees')
+        self.assertEqual(config['update']['channel'], 'beta')
+        self.assertEqual(config['plugins']['slots'], {'contextEngine': 'lossless-claw', 'memory': 'knowledge'})
+        self.assertEqual(config['memory']['search'], {'sources': ['memory'], 'rememberAcrossConversations': False})
+        self.assertEqual(config['gateway']['roles']['default'], 'unassigned')
+        self.assertEqual(config['gateway']['roles']['definitions']['member']['agents'], ['roboforge'])
+        self.assertNotIn('assignments', config['gateway']['roles'])
+        self.assertEqual(config['agents']['defaults']['sandbox']['docker']['network'], 'none')
+
+    def test_startup_guard_is_root_owned_and_has_no_home_fallback(self):
+        import configparser
+        tasks = yaml.safe_load((ROLE/'tasks/team-service.yml').read_text())
+        copy = next(task['ansible.builtin.copy'] for task in tasks if 'ansible.builtin.copy' in task)
+        unit = configparser.ConfigParser();unit.read_string(copy['content'])
+        self.assertEqual(copy['owner'], 'root')
+        self.assertEqual(copy['mode'], '0644')
+        self.assertEqual(unit['Unit']['ConditionPathIsMountPoint'], '/srv/openclaw-worktrees')
+        self.assertEqual(unit['Service']['ExecStartPre'], '/usr/bin/findmnt --noheadings --mountpoint /srv/openclaw-worktrees --types btrfs')
+
+    def test_actual_preflight_refuses_wrong_identity_and_missing_or_wrong_mount_before_mutation(self):
+        cases = [('valid', True), ('wrong-host', False), ('wrong-agent', False), ('missing', False),
+                 ('same-device', False), ('wrong-fs', False), ('atime', False), ('low-space', False)]
+        with tempfile.TemporaryDirectory(prefix='team-preflight-') as tmp:
+            root = Path(tmp);bin_dir = root/'bin';bin_dir.mkdir()
+            secret = root/'secret.json';secret.write_text(json.dumps(dict(tunnel_token='SYNTHETIC', r2_access_key_id='SYNTHETIC', r2_secret_access_key='SYNTHETIC')))
+            fixture = bin_dir/'findmnt'
+            fixture.write_text('#!' + sys.executable + '\n' + '''import json, os, sys
+mode = os.environ['TEAM_FIXTURE']
+target = sys.argv[sys.argv.index('--mountpoint') + 1]
+is_root = target == '/'
+if not is_root and mode == 'missing': sys.exit(1)
+fs = {'target': target, 'source': '/dev/md0' if is_root else '/dev/md1',
+      'fstype': 'ext4' if is_root or mode == 'wrong-fs' else 'btrfs',
+      'options': 'rw' if mode == 'atime' else 'rw,noatime',
+      'maj:min': '9:0' if is_root or mode == 'same-device' else '9:1',
+      'avail': 1 if mode == 'low-space' else 20000000000}
+print(json.dumps({'filesystems': [fs]}))
+''')
+            fixture.chmod(0o700)
+            plays = []
+            defaults = yaml.safe_load((ROLE/'defaults/main.yml').read_text())
+            for mode, accepted in cases:
+                identity = IDENTITY | ({'agent_id': 'aegis'} if mode == 'wrong-agent' else {})
+                values = defaults | {'ansible_distribution': 'Ubuntu', 'ansible_distribution_release': 'resolute',
+                    'inventory_hostname': 'prod-arc-haven' if mode == 'wrong-host' else 'prod-arc-haven-02',
+                    'openclaw_gateway_profile': 'team', 'openclaw_gateway_internal': identity,
+                    'openclaw_gateway_version': '2026.11.5-beta.1', 'openclaw_gateway_update_channel': 'beta',
+                    'openclaw_gateway_controller_secrets': str(secret)}
+                plays.append({'hosts': 'localhost', 'connection': 'local', 'gather_facts': False, 'vars': values,
+                    'environment': {'PATH': str(bin_dir) + ':' + os.environ['PATH'], 'TEAM_FIXTURE': mode},
+                    'tasks': [
+                        {'ansible.builtin.set_fact': {'refused': False, 'mutation_reached': False}},
+                        {'block': [{'ansible.builtin.include_tasks': str(ROLE/'tasks/preflight.yml')},
+                                   {'ansible.builtin.set_fact': {'mutation_reached': True}}],
+                         'rescue': [{'ansible.builtin.set_fact': {'refused': True}}]},
+                        {'ansible.builtin.assert': {'that': ['refused == ' + ('false' if accepted else 'true'),
+                                                            'mutation_reached == ' + ('true' if accepted else 'false')]}}
+                    ]})
+            play = root/'plays.json';play.write_text(json.dumps(plays))
+            result = subprocess.run([shutil.which('ansible-playbook'), '-i', 'localhost,', str(play)],
+                capture_output=True, text=True, timeout=60, env=dict(os.environ, ANSIBLE_NOCOLOR='1'))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertNotIn('SYNTHETIC', result.stdout + result.stderr)
+
+
+if __name__ == '__main__':
+    unittest.main()
