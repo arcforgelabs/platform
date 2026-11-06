@@ -1,5 +1,5 @@
 # {{ ansible_managed }}
 Defaults:arc-operator env_reset, !requiretty
 # Forced entrypoint validates full SHA and fixed queue/job before these owners run.
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-self *, /usr/local/sbin/platform-wazuh manager *, /usr/local/sbin/platform-wazuh agents prod-forge-gateway *, /usr/local/sbin/platform-wazuh agents prod-keycloak *, /usr/local/sbin/platform-wazuh status
-arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-device-pickup *
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-self [0-9a-f]*, /usr/local/sbin/platform-wazuh manager [0-9a-f]*, /usr/local/sbin/platform-wazuh agents prod-forge-gateway [0-9a-f]*, /usr/local/sbin/platform-wazuh agents prod-keycloak [0-9a-f]*, /usr/local/sbin/platform-wazuh status
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-device-pickup [1-9]*

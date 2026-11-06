@@ -236,7 +236,13 @@ def job_staff_login():
                   str(pathlib.Path(__file__).resolve().parents[1] / "openbao/staff-login.py")]
     if not os.environ.get("BAO_ADDR"):
         os.environ["BAO_ADDR"] = openbao_addr()
-    source = next((p for p in candidates if os.path.isfile(p)), None)
+    def trusted(p):  # root runs this: load only a file it owns that nobody else can write
+        try:
+            st = os.stat(p)
+        except OSError:
+            return False
+        return stat.S_ISREG(st.st_mode) and st.st_uid == os.geteuid() and not st.st_mode & 0o022
+    source = next((p for p in candidates if trusted(p)), None)
     if source is None:
         die("staff device flow is not installed; run the reviewed gateway role")
     loader = importlib.machinery.SourceFileLoader("mint_staff_login", source)
@@ -268,13 +274,16 @@ def approve_job_read(staff, accessor, expected):
     bao_json(["write", "sys/control-group/authorize", "accessor=" + accessor], staff, "approve waiting read")
 
 
-def master_from_openbao(show=None, wait: int = APPROVAL_WAIT, poll: float = 3, path: str = MASTER_PATH) -> str:
+def master_from_openbao(show=None, wait: int = APPROVAL_WAIT, poll: float = 3, path: str = MASTER_PATH,
+                        job_approval: bool = False) -> str:
     """A parent key's field token from kv-admin, after one staff-approve approval. Never printed.
 
     The Cloudflare master by default; scripts/linode/mint-token reads the Linode parent with it."""
-    # Authenticate before creating the five-minute guarded read. show is the existing
-    # attended/test adapter; unattended production default owns the whole ceremony.
-    staff = job_staff_login() if show is None else None
+    # Default: the read waits for an outside approval (staff-approve.sh, including the
+    # batch --count N --expect sign-in, #690/#693). job_approval (--master openbao-job)
+    # opts in to the job-owned device sign-in (#781); it authenticates before the
+    # five-minute guarded read is created.
+    staff = job_staff_login() if job_approval else None
     gateway = ""
     accessor_file = None
     try:
@@ -292,8 +301,10 @@ def master_from_openbao(show=None, wait: int = APPROVAL_WAIT, poll: float = 3, p
             print(f"mint-token: could not write {accessor_file}: {e.strerror}", file=sys.stderr, flush=True)
         if staff:
             approve_job_read(staff, wrap["accessor"], path)
-        elif show:
-            show(wrap["accessor"])
+        else:
+            (show or (lambda a: print(f"mint-token: waiting up to {wait // 60} minutes for approval (accessor also in "
+                                      f"{accessor_file}). On a workstation: scripts/openbao/staff-approve.sh {a}",
+                                      file=sys.stderr, flush=True)))(wrap["accessor"])
         # Until the approval, unwrap fails and leaves the token as it was.
         # The gateway policy has no sys/control-group/request, so this is the
         # status check. OpenBao 2.7.1 keeps an approved wrapping token usable
@@ -720,8 +731,9 @@ def cmd_list(api: Api, a: argparse.Namespace) -> None:
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="mint-token", description=__doc__.split("\n\n")[0])
-    p.add_argument("--master", choices=["openbao", "stdin"], default="openbao",
-                   help="where the master token comes from (default openbao, after a staff-approve approval; stdin: break glass)")
+    p.add_argument("--master", choices=["openbao", "openbao-job", "stdin"], default="openbao",
+                   help="where the master token comes from (default openbao, after a staff-approve approval; "
+                        "openbao-job: this job starts its own staff device sign-in, #781; stdin: break glass)")
     sub = p.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("mint")
     m.add_argument("name")
@@ -767,7 +779,8 @@ def main(argv: list[str], stdin=sys.stdin, curl: str = CURL, now: datetime | Non
     if checked and a.preflight:
         print(json.dumps({"preflight": "ok", "name": a.name}))
         return
-    master = master_from_openbao() if a.master == "openbao" else stdin.readline().strip()
+    master = (stdin.readline().strip() if a.master == "stdin"
+              else master_from_openbao(job_approval=a.master == "openbao-job"))
     api = Api(master, curl=curl)
     try:
         if a.cmd == "mint":

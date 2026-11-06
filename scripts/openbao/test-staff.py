@@ -155,7 +155,7 @@ original_login = mt.job_staff_login
 job_approver = login("staff", jwt("person-3", "openbao-cli", ["staff-approve"]))
 mt.job_staff_login = lambda: job_approver
 try:
-    check(mt.master_from_openbao(wait=3, poll=0.1) == "synthetic-master",
+    check(mt.master_from_openbao(wait=3, poll=0.1, job_approval=True) == "synthetic-master",
           "mint-token: job-owned device approval authorizes only its exact read")
     check(bao(["token", "lookup"], job_approver).returncode != 0,
           "mint-token: job-owned staff token is revoked after the one read")

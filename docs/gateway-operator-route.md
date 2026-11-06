@@ -73,8 +73,10 @@ the client accepts only that exact service owner/group/mode or a root/current-us
 Do not chmod, copy or re-own the Agent credential to accommodate the client. No actual
 machine token, trust file, host login or network route was read/tested in this source work.
 
-The shared Cloudflare/Linode parent-read owner now starts the existing Keycloak device flow INSIDE
-the mint job, before creating its guarded read. The staff token stays in memory: no token-helper write.
+With `mint-token --master openbao-job`, the parent read starts the existing Keycloak device flow
+INSIDE the mint job, before creating its guarded read. Without that flag (the default, and every
+`linode-mint-token` run) the read waits for an outside `staff-approve.sh` approval as before, so the
+batch sign-in (#690/#693) keeps working. The staff token stays in memory: no token-helper write.
 The verification link is in a root-owned 0600 signin.json inside a temporary 0700 device-* directory
 under /run/arcforge-mint; only its pickup directory, never the link/code, appears in stderr. Its exact
 read is checked before staff authorization; wrapping, gateway and staff tokens are revoked. Existing
