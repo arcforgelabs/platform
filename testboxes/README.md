@@ -13,7 +13,7 @@ testboxes/<provider>-<plan>.yaml ──> scripts/testbox/testbox ──> sudo -n
                                                                    │  makes the box, syncs scripts/testbox/suite
                                                                    v
                          run.sh: setup ─> machine ─> golden ─> openclaw (Kova, mock auth) ─> manifest
-                                                                   │  box deleted (--stop-after always, --ttl 90m)
+                                                                   │  box deleted (--stop-after always, --ttl 120m)
                                                                    v
                          /var/lib/arcforge/testbox/<run>/<plan>.json, .tgz, .log, .after.txt
 ```

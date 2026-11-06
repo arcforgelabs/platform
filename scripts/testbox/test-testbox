@@ -150,6 +150,11 @@ class VultrSweep(unittest.TestCase):
         self.assertEqual(boxes[0]["CRABBOX_VULTR_ACCOUNT_ID"], tb.VULTR_ACCOUNT_LABEL)
         self.assertNotIn("LINODE_TOKEN", boxes[0])
 
+    def test_a_vultr_box_asks_for_ubuntu_26_04(self):
+        # Run 20261105T234532Z: with no os line every Vultr box got 24.04.
+        plan = {"provider": "vultr", "region": "syd"}
+        self.assertIn("vultr:\n  region: syd\n  os: '2760'\n", tb.crabbox_config(plan))
+
 
 class Manifest(unittest.TestCase):
     def test_a_layer_that_did_not_finish_fails_the_box(self):
