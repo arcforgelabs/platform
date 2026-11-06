@@ -79,33 +79,37 @@ A$1.433 to US$1. Prices are before GST.
 | Plus | A$43.71 | A$579 | A$590 | 90.1% | A$500 |
 | Power | A$91.39 | A$1,206 | A$1,250 | 90.3% | A$1,000 |
 | Company assistant, all in | A$216.34 | A$2,851 | A$2,900 | 90.1% | A$1,200 |
-| Team server, 20 users, team budget | A$1,071.03 | A$14,096 | A$17,000 (A$850 a seat) | 91.3% | A$5,933 (17 x A$349) |
+| Team server, 20 users, seats only | A$911.03 | A$11,991 | A$17,000 (A$850 a seat) | 92.2% | A$5,933 (17 x A$349) |
 
 The proposed prices are Claude's rounding up from the 90% price. Samuel sets the final prices. The
 Company assistant plan still counts one heavy plan at our A$40 cost for the whole company.
 
-### Team server: team budget and pay as you go
+### Team server: team budget and credits
 
-Samuel (03:01 to 03:05 UTC 6 November 2026): put one model budget for the team in the plan, A$200 to
-start, then pay as you go, with a budget the team sets, like ad spend. Use is billed at 90% margin;
-a team that wants cheaper use brings its own API keys. This replaces the earlier plan with A$200 of
-model use for each user (A$3,300 a seat). Build: #842.
+Samuel (03:01 to 03:52 UTC 6 November 2026): the plan includes A$200 of model credits for the whole
+team, then pay as you go, with a budget the team sets, like ad spend. The team buys credits from us;
+we pay the supplier for every token. A heavy user buys about A$220 of credits a month (DeepSeek,
+80% gross margin, the A$210 to A$220 heavy plan on the API Planning page); our supplier cost is 20% of
+that, A$44. A team that wants its own keys pays only the seats. Build: #842.
 
-| Cost | A month | Source |
-|---|---|---|
-| Box, R2 and support base | A$439.03 for the box | Section 2 |
-| Team model budget | A$200 for the team | Counted in full as our cost |
-| Cloudflare Access seat | A$10.03 for each user | US$7 a person past the free 50 (check in #840) |
-| Support time | A$10.00 for each user | Estimate: 10 minutes a month at A$60 an hour |
-| Embeddings | A$0.57 for each user | Estimate: 20 million tokens on `text-embedding-3-small` |
-| Backup storage growth | A$1.00 for each user | Estimate: 2 GB state in the R2 restore copies |
+| Cost a month | For each heavy user | Team of 15 | Team of 20 |
+|---|---|---|---|
+| Box, R2 and support base | shared | A$439.03 | A$439.03 |
+| Supplier tokens (20% of A$220) | A$44.00 | A$660.00 | A$880.00 |
+| Cloudflare Access seat (US$7 past the free 50; check in #840) | A$10.03 | A$150.45 | A$200.60 |
+| Support time (estimate: 10 minutes at A$60 an hour) | A$10.00 | A$150.00 | A$200.00 |
+| Embeddings (estimate: 20 million tokens) | A$0.57 | A$8.55 | A$11.40 |
+| Backup storage growth (estimate: 2 GB) | A$1.00 | A$15.00 | A$20.00 |
+| **Our cost** | **A$65.60** | **A$1,423** | **A$1,751** |
+| Seats at A$850 | A$850 | A$12,750 | A$17,000 |
+| Credits past the A$200 budget | A$220 | A$3,100 | A$4,200 |
+| **Team pays** | | **A$15,850** | **A$21,200** |
+| Margin after card fees | | 88.6% | 89.3% |
 
-Seat price at 90%: A$845 at 15 users and A$705 at 20 users. The proposed seat price is **A$850**:
-90.0% at 15 users and 91.3% at 20 users.
-
-Pay as you go past the budget: **A$13.16 for each A$1 of model cost to us** (90% after card fees).
-The team sets a monthly cap. We alert at 80% of the cap; at 100% model calls stop until an
-administrator raises the cap. A team with its own API keys pays no use charge.
+The seat alone keeps 90%: the lowest seat price at 90% is about A$705 at 15 users and A$600 at 20
+users (with the A$200 credit budget at A$40 cost). The blended margin is just under 90% because credits
+carry 80%. Credits are an 80% margin line on purpose: at 90% a heavy user would pay about A$580 of
+credits, far above the API price.
 
 Not in the cost yet: monitoring for each box (Grafana Cloud, Wazuh). #840 finds it.
 
