@@ -123,8 +123,9 @@ Access is free up to 50 people. Tailscale has no added cost.
 item of the guide: local NVMe, a mirror, about 3x the single-core speed of Haven (estimate) and room
 for many agents. Option B saves A$158 a month but uses SATA drives and only just meets the 2x bar.
 
-The Haven move (#792) is on hold. This file does not start it. When the hold is lifted, option A
-replaces the Intel plan in #792, and #792 gets the storage layout from the issue below.
+The hold on the Haven move (#792) was lifted at 04:40 UTC 6 November 2026. Option A
+(`vbm-6c-32gb-amd`) is the box chosen for the team box in #846, and #792 moves Haven to it after the
+#846 gates. This file does not start that work.
 
 ## 6. Pricing: what is possible at what cost
 

@@ -1,7 +1,7 @@
 # Handover to OpenClaw: team server specs, research and prices
 
-Status: handover, 6 November 2026. From Claude (research and review) to the OpenClaw agent team (build
-and research). Samuel's decisions are marked with his name and the time.
+Status: handover, 6 November 2026. From Claude (research and review) to the OpenClaw agents, led by Arc
+(build and research). Samuel's decisions are marked with his name and the time.
 
 Read first: [team-server-fit.md](team-server-fit.md) (the full review, test findings and sources).
 Charts: [price points page](https://claude.ai/artifact/T38wiuJf2dhdZsPHrC14mk) and
@@ -18,8 +18,10 @@ Charts: [price points page](https://claude.ai/artifact/T38wiuJf2dhdZsPHrC14mk) a
 | 5 | #842 | Team model budget, pay as you go use and a spend cap set by the team | Build |
 | 6 | #804, #832 | Finish the Vultr and Linode sweeps; add Gateway start time, `fsync` and Btrfs checkout time | Test |
 
-Start each with `Take platform#<issue>`. Claude reviews every pull request on GitHub. The Haven move
-(#792) is on hold (Samuel, 5 November 2026): do not build on Haven or start the move.
+Start each with `Take platform#<issue>`; Arc is the main agent (Samuel, 04:51 UTC 6 November 2026).
+A Claude review is optional: ask for one when you are unsure, and Claude fixes what it finds (Samuel,
+05:00 to 05:02 UTC 6 November 2026). The Haven move (#792) is no longer on hold (Samuel, 04:40 UTC 6
+November 2026); it follows the team box build in #846 and #848, not this list.
 
 ## 2. The box spec
 
@@ -134,7 +136,7 @@ Questions from Samuel (6 November 2026):
 
 ## 7. Rules that apply
 
-- OpenClaw builds; Claude reviews on GitHub.
+- OpenClaw builds. A Claude review is optional; when Claude reviews, it fixes what it finds.
 - No hand builds: every change comes from code, with a Deploy record for each live change.
 - Ask Samuel before a new supplier, a paid plan or add-on, or added spend. Research does not buy.
 - A bare metal test box bills by the hour: build, test and delete it the same day.
