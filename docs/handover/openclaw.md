@@ -1,6 +1,6 @@
 # OpenClaw handover: the remaining platform build
 
-Status: 4 November 2026, 13:40 UTC. From this date OpenClaw does all remaining platform build work: code, queues, runs and merges. Cato gives the items to the Arc and RoboForge lanes. Claude reviews the pull requests on GitHub and keeps the schedule and the diagrams.
+Status: 4 November 2026, 13:40 UTC. From this date OpenClaw does all remaining platform build work: code, queues, runs and merges. Arc is the main agent (Samuel, 6 November 2026): it takes the items and gives work to the other lanes. Claude keeps the schedule and the diagrams. A Claude review is optional: ask for one on a pull request when you are not sure about a change. No step waits for a Claude review.
 
 This file is the index. The full detail of each item is in its GitHub issue. The umbrella issue is [#785](https://github.com/arcforgelabs/platform/issues/785). OpenClaw picks its own way of working; this file gives the plan, what is done, the known problems, the technical limits and the design notes.
 
@@ -104,7 +104,7 @@ Platform problems found in the work:
 - Mints need Samuel's YubiKey sign-in. One sign-in covers up to 8 mints (`staff-approve.sh --count N`, #693). The staff Keycloak admin token needs his admin passkey, usually the second "samuel" entry.
 - The staff Keycloak host is reachable only while its door is open (#599).
 - Queue tool: `scripts/gateway/queue-check` (`preflight`; `go`; `job`, exit 0 run, 3 pause, 4 stop). Design: #696.
-- A review request or a comment on a pull request wakes the reviewing Claude thread. An issue comment does not.
+- If you want an optional Claude review, request it on the pull request: a review request or a pull request comment wakes the reviewing Claude thread. An issue comment does not.
 
 ## 7. Design notes
 
@@ -135,7 +135,7 @@ Each Claude thread below has stopped build work. Its committed work is in the na
 | Plan staff Keycloak sign-in page and OIDC | Branded staff sign-in page, staff OIDC (plan only) | #727 | #727 |
 | Update platform docs and agent handover | Handover docs | PR #717, PR #777 | #785 docs list |
 | Clean up the platform (delete list) | Delete list, tag:monitoring removal | PR #749, #751, #754, #776 | #231 |
-| Review OpenClaw pull requests | Reviews of the OpenClaw pull requests | [review-findings.md](review-findings.md) | keeps reviewing |
+| Review OpenClaw pull requests | Reviews of the OpenClaw pull requests | [review-findings.md](review-findings.md) | reviews only when asked |
 | Hand more build work to OpenClaw (this file) | Handover | #785, this file | — |
 
 Pages for Samuel (outside the repo): build progress https://claude.ai/artifact/6SYW9TY3qsWQAgiC4tGkd6, queue lanes plan https://claude.ai/artifact/QNpy5BdMxyvJeqGzhPZsYf, platform handover https://claude.ai/artifact/QnRPE7tUrtpCMzkMyLDeBT, staff sign-in plan https://claude.ai/artifact/BqBDswmpRFVfzu56yYd6nz.
