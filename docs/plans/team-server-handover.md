@@ -79,29 +79,29 @@ A$1.433 to US$1. Prices are before GST.
 | Plus | A$43.71 | A$579 | A$590 | 90.1% | A$500 |
 | Power | A$91.39 | A$1,206 | A$1,250 | 90.3% | A$1,000 |
 | Company assistant, all in | A$216.34 | A$2,851 | A$2,900 | 90.1% | A$1,200 |
-| Team server, 20 users, without credits | A$911.03 | A$11,991 | A$12,010 (A$6,310 for the team + A$285 for each user) | 90.0% | A$5,933 (17 x A$349) |
+| Team server, 20 users, without credits | A$911.03 | A$11,991 | A$12,010 (base fee A$6,595 with 1 user + 19 x A$285) | 90.0% | A$5,933 (17 x A$349) |
 
 The proposed prices are Claude's rounding up from the 90% price. Samuel sets the final prices. The
 Company assistant plan still counts one heavy plan at our A$40 cost for the whole company.
 
-### Team server: team fee, user fee and credits
+### Team server: base fee, added users and credits
 
-Samuel (03:01 to 03:56 UTC 6 November 2026): one box priced at 90%, fixed for each team; the costs for
-each user priced at 90%; the box is not repeated in the user fee. The plan includes A$200 of model
-credits for the team, then pay as you go, with a cap the team sets, like ad spend. The team buys
-credits from us; we pay the supplier for every token. A heavy user buys about A$220 of credits a month
-(DeepSeek, 80% gross margin); our supplier cost is A$44. A team with its own keys buys no credits.
-Build: #842.
+Samuel (03:01 to 04:07 UTC 6 November 2026): one box priced at 90%, fixed for each team, as a base fee
+that includes 1 user; each added user priced at 90% on the costs for each user; the box is not
+repeated in the user fee. The base fee includes A$200 of model credits, then pay as you go, with a cap
+the team sets, like ad spend. The team buys credits from us; we pay the supplier for every token. A
+heavy user buys about A$220 of credits a month (DeepSeek, 80% gross margin); our supplier cost is A$44.
+A team with its own keys buys no credits. Build: #842.
 
 | Part | Our cost | Price at 90% | Proposed price |
 |---|---|---|---|
-| Team fee: box, R2 and support base (A$439.03) and A$200 of credits (A$40 cost) | A$479.03 | A$6,307 | **A$6,310 a month, fixed for each team** |
-| User fee: Access seat A$10.03, support A$10 (estimate), embeddings A$0.57, backup A$1 | A$21.60 | A$284 | **A$285 a month for each user** |
+| Base fee: box, R2 and support base (A$439.03), the first user (A$21.60) and A$200 of credits (A$40 cost) | A$500.63 | A$6,591 | **A$6,595 a month, fixed for each team** |
+| Each added user: Access seat A$10.03, support A$10 (estimate), embeddings A$0.57, backup A$1 | A$21.60 | A$284 | **A$285 a month** |
 | Credits past the A$200 | A$44 for each heavy user | | **about A$220 for each heavy user (80%)** |
 
 | A month, every user heavy | 15 users | 20 users |
 |---|---|---|
-| Team fee and user fees | A$10,585 | A$12,010 |
+| Base fee and added users | A$10,585 | A$12,010 |
 | Credits past the A$200 | A$3,100 | A$4,200 |
 | **Team pays** | **A$13,685** | **A$16,210** |
 | Our cost | A$1,423 | A$1,751 |
