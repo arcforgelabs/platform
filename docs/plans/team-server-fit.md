@@ -147,7 +147,7 @@ My view:
   floor and is close to 90%. Plus is not a coding tier, so it needs `noatime` but no worktree volume.
 - **Power at A$1,000** on Vultr `vx1-g-2c-8g` (US$43.80, fast AMD Turin cores, no disk of its own)
   plus a 50 GB block system disk and a 50 GB Btrfs worktree volume (estimate US$10 for both) costs
-  about A$118 a month all in. That is about **88.2%**, close to the 90% target. At A$750 the same box
+  about A$116 a month all in. That is about **88.4%**, close to the 90% target. At A$750 the same box
   gives about 85.4%: over the floor, under the target.
   A box with 16 GB (Vultr `vx1-g-4c-16g`, US$87.60) needs about A$1,940 for 90%. The #832 sweep decides
   whether 2 cores are enough for 1 to 3 users with a few sandboxed agents.
