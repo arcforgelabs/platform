@@ -37,7 +37,7 @@ Read with: `docs/plans/team-server-fit.md` and `docs/plans/team-server-handover.
 |---|---|
 | Owner | `tofu/work-gateway` (state bucket, Vultr service user `svc-work-gateway` and tag `tag:openclaw-gateway` already exist) |
 | Name | `prod-arc-haven-02` (already in the stack, no clash with Haven) |
-| Plan | Recommended: `vbm-6c-32gb-amd`, AMD EPYC 4245P, 6 cores, 12 threads, 32 GB, 2 x 960 GB NVMe, US$295 a month. The stack default today is the Intel `vbm-6c-32gb` (US$185, SATA, single core only at the 2x bar). Samuel picks. |
+| Plan | `vbm-6c-32gb-amd`, AMD EPYC 4245P, 6 cores, 12 threads, 32 GB, 2 x 960 GB NVMe, US$295 a month (Samuel, 04:39 UTC 6 November 2026). Draft PR #797 already changes the stack default from the Intel `vbm-6c-32gb`. |
 | Place, OS | Sydney, Ubuntu 26.04 LTS (`os_id` 2760, as #838 pins) |
 | Billing | By the hour, bare metal too (Vultr ticket RGW-56LJV) |
 | Sign-in | Cloudflare Access with staff Keycloak, trusted-proxy, roles observer, member, administrator |
@@ -89,12 +89,14 @@ G5 runs before Haven's data moves in, so the drill loses nothing. It proves we c
 
 ## Part 2: move Haven to the box and make it stable (#792)
 
-The Haven move was on hold (Samuel, 03:25 UTC 5 November 2026, for memory upgrades and
-investigations). Samuel's 04:22 message asks for the move; the cut-over waits for his choice on the
-hold. Part 1 does not wait.
+The hold from 5 November is lifted: "memory work is done. proceed" (Samuel, 04:40 UTC 6 November
+2026). The cut-over follows Part 1's gates G0 to G5.
 
-1. **Before:** G0 to G5 pass. Haven's memory work is finished or paused. A quiet time is picked (Arc
-   and Cato stop for the cut-over).
+1. **Before:** G0 to G5 pass. A quiet time is picked (Arc and Cato stop for the cut-over). The new
+   box's config, from code, has Samuel's decisions for the move: no `session.maintenance.maxDiskBytes`
+   or `highWaterBytes` override (stock 10gb; "5 is stupidly small", 5 Nov), and
+   `memory.search.sources = ["memory"]` (the restore loop fix, #791). A config copied from Haven must
+   not bring back the 5gb budget or the `sessions` source.
 2. **Freeze and copy:** stop new work on Haven, `openclaw backup create --verify`, copy to R2.
 3. **Restore:** stage the backup on the new box, then activate it offline (the guide's restore rule).
    Cato's set-up (#556) and Arc's keys come from code and OpenBao, not from Haven's disk.
@@ -130,8 +132,8 @@ Order:
 
 ## Rules
 
-- OpenClaw builds; Claude reviews. Start lines: `Take platform#846`, then `Take platform#848`; #792
-  after Samuel's choice on the hold.
+- OpenClaw builds; Claude reviews. Start lines: `Take platform#846` (with #797), then
+  `Take platform#848`, then `Take platform#792` for the cut-over after G5.
 - Provider writes only from prod-forge-gateway, with a Deploy record. No hand builds.
 - A new long-lived key, including the OpenAI sign-in, adds its row to `docs/secrets/register.toml` in
   the same pull request.
