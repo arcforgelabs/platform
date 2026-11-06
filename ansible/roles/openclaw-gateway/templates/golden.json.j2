@@ -92,6 +92,30 @@
 }}}) -%}
 {%- endif -%}
 {%- if openclaw_gateway_profile | default('customer') != 'customer' -%}
+{# Stock v2026.11.5-beta.1 has no email-to-role config assignment: only
+   assignments.byGithubLogin and durable users.setRole(profileId, role).
+   identityScopes grants WS scopes, NOT roles, and is ignored by HTTP.
+   Staff therefore remain denied until their verified durable profile receives
+   member/administrator through users.setRole. Never broaden the default to
+   make first sign-in work. Guests are not an input to this maintenance profile. #}
+{%- set staff_scopes = ['operator.read', 'operator.write', 'operator.approvals', 'operator.questions'] -%}
+{%- set identity_scopes = {} -%}
+{%- for email in c.staff.emails -%}
+{%- set _ = identity_scopes.update({email: ['operator.admin'] if email == c.support_email else staff_scopes}) -%}
+{%- endfor -%}
+{%- set _ = golden.gateway.auth.update({'identityScopes': identity_scopes}) -%}
+{# Golden settings are recursively merged: explicitly retire the old observer
+   grant too, so a saved observer assignment cannot retain cross-session read. #}
+{%- set denied_role = {'sessions': {'others': 'none'}, 'agents': [], 'scopes': []} -%}
+{%- set _ = golden.gateway.update({'roles': {
+  'default': 'unassigned',
+  'definitions': {
+    'unassigned': denied_role,
+    'observer': denied_role,
+    'member': {'sessions': {'others': 'none'}, 'agents': [agent_id], 'scopes': staff_scopes},
+    'administrator': {'sessions': {'others': 'write'}, 'agents': '*', 'scopes': ['operator.admin']},
+  },
+}}) -%}
 {# Internal hosts use Knowledge, not the embedding-based memory-core provider.
    Lossless owns conversational context. Both stores start empty on a fresh host. #}
 {%- set _ = golden.update({'plugins': {

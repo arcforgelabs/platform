@@ -95,4 +95,5 @@ jobs:
         run: |
           export PATH="$RUNNER_TEMP/venv/bin:$PATH"
           python3 -I ansible/roles/openclaw-gateway/tests/test-internal-profile.py
+          python3 -I ansible/roles/openclaw-gateway/tests/test-staff-role-provisioning.py
           bash ansible/roles/openclaw-gateway/tests/test-beta-config.sh

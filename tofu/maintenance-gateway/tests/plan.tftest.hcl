@@ -37,8 +37,8 @@ mock_provider "linode" {
 mock_provider "tailscale" {}
 variables {
   staff_identity_provider_id = "idp-arcforge"
-  staff                      = { emails = ["operator@staff.example", "member@staff.example"] }
-  support_email              = "operator@staff.example"
+  staff                      = { emails = ["operator@arcforge.au", "member@arcforge.au"] }
+  support_email              = "operator@arcforge.au"
   state_passphrase           = "synthetic-maintenance-passphrase-000000"
   linode_token               = "synthetic"
   gateway_ssh_public_key     = "ssh-ed25519 AAAATEST gateway"
@@ -157,4 +157,27 @@ run "shared_widget_origin_is_refused" {
     widget_hostname = "aegis.arcforge.au"
   }
   expect_failures = [var.widget_hostname]
+}
+
+run "guests_are_disabled_on_maintenance" {
+  command = plan
+  variables {
+    staff = { emails = ["operator@arcforge.au", "guest@example.com"] }
+  }
+  expect_failures = [var.staff]
+}
+run "tier_zero_cannot_enter_daily_maintenance_app" {
+  command = plan
+  variables {
+    staff = { emails = ["operator@arcforge.au", "identity@arcforge.au"] }
+  }
+  expect_failures = [var.staff]
+}
+
+run "wildcard_is_not_an_individual_staff_identity" {
+  command = plan
+  variables {
+    staff = { emails = ["operator@arcforge.au", "*@arcforge.au"] }
+  }
+  expect_failures = [var.staff]
 }

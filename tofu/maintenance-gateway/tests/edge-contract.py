@@ -26,10 +26,10 @@ assert app["domain"] == "aegis.arcforge.au"
 assert app["allowed_idps"] == ["idp-arcforge"], "The maintenance call must pass only the reviewed application IdP, not OTP"
 assert [(d["type"], d["uri"]) for d in app["destinations"]] == [("public", "aegis.arcforge.au")]
 staff = rows["module.edge.cloudflare_zero_trust_access_group.staff"]
-assert [i["email"]["email"] for i in staff["include"]] == ["operator@staff.example", "member@staff.example"]
+assert [i["email"]["email"] for i in staff["include"]] == ["operator@arcforge.au", "member@arcforge.au"]
 assert all(i["email_domain"] is None for i in staff["include"]), "No domain-wide staff admission"
 support = rows["cloudflare_zero_trust_access_group.support"]
-assert [i["email"]["email"] for i in support["include"]] == ["operator@staff.example"]
+assert [i["email"]["email"] for i in support["include"]] == ["operator@arcforge.au"]
 assert all(i["email_domain"] is None for i in support["include"]), "No support domain bypass"
 # The allow policies must resolve only to these email groups, never directly to
 # a login method that would admit every application-realm user.

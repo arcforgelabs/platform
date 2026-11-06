@@ -5,6 +5,10 @@
 
 No host, path, Ansible option or shell command is accepted from the caller.
 The shared deployment owner enforces main ancestry, locks and transient secrets.
+This is an operator bootstrap route, not authority delegated to an Aegis login.
+Never admit effectful dispatch from the public realm here: any future dispatch
+must obtain private staff/OpenBao approval at each point of effect. Public
+realm and Tier-0 recovery must remain usable without public application login.
 """
 import importlib.machinery
 import importlib.util

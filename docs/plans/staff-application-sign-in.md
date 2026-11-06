@@ -1,20 +1,22 @@
 # Staff application sign-in
 
-Related: #727, #848, #846. Source design, 6 November 2026; not live acceptance.
-Samuel approved completion work at 22:56 Adelaide on 6 November.
-The identity choice remains open after his clarification at 23:48 Adelaide.
-Astra reviewed head 8712f7e and found that this plan treated that choice as settled.
-Keep merge and deployment held until Samuel selects the application identity route.
-The earlier bootstrap audit did not approve this exact issuer choice.
+Related: #727, #848, #846. Source implementation of the approved identity design, 7 November 2026; not live acceptance.
+Samuel selected this design and authorized implementation with all accepted fixes
+at 00:50 Adelaide on 7 November ("impliment now with all the fixes").
+This supersedes the earlier issuer-choice hold, not independent review, CI or
+operator activation gates. Arc owns production delivery; this source records no
+completed production mutation.
 
 ## Authentication is not authorization
 
-Proposed route: reuse the existing Arc Forge sign-in connection.
-This proposal uses Linode application identity, not Google staff identity.
+Selected route: reuse the existing Arc Forge sign-in connection.
+This uses Linode application identity, not Google privileged infrastructure identity.
 Google staff Keycloak protects infrastructure and stays private.
 Do not expose its endpoints to make Cloudflare OIDC work.
-If Samuel requires Google staff identity for Gateway login, review that different design first.
-The source below implements only the proposed application route.
+Keep existing samuel@ private staff/master accounts and breakglass/machine routes.
+identity@ is not added to private Keycloak or the public staff roster. His NETWORK
+login proposal does not identify a provider, enrollment scope or network grant;
+leave network mappings/policies untouched until that bounded decision is made.
 Its owner is tofu/keycloak: the public application realm serves both staff and
 customer organizations, disables registration and requires verified email. The
 confidential cloudflare-access client uses authorization code and PKCE S256.
@@ -29,10 +31,12 @@ The selected connection must have these exact endpoints:
 The operator passes the reviewed connection ID. A mutable display name is not
 identity. tofu/maintenance-gateway/edge.tf blocks a plan unless that ID matches
 this contract, including rejection of the private infrastructure issuer.
-No staff accounts or privileges are invented by this change. Enrollment uses the
-existing application-realm owner and verified email process. **The separate
+Public staff lifecycle is now owned by tofu/keycloak/staff.tf, through the existing
+platform-keycloak realm operator route (see its README). The roster defaults empty;
+source support is not completed enrollment. Access/origin grants remain separate.
+The user profile makes email/username administrator-editable only. **The separate
 Tier-0 infrastructure-admin realm remains private**, with no Cloudflare connection,
-new public route, client duplication or Linode/OpenBao access change.
+new public route, duplicated application-login client or Linode/OpenBao access change.
 
 Aegis authorization is a non-empty list of individual staff email addresses.
 The support email must already be in that list. Both Access policies refer to
@@ -61,7 +65,7 @@ Access JWT for the configured team and application audience. Header presence
 alone is not cryptographic JWT validation. This role has no Caddy validator;
 do not treat a validator installed elsewhere as proof for a fresh Aegis host.
 The widget origin remains the separate public empty renderer shell. No runtime
-code changes in this slice.
+auth-server adapter is added; the internal runtime configuration is hardened below.
 
 ## Supported upstream route
 
@@ -90,8 +94,10 @@ Resolve the beta again before installation. Record the installed version.
 Device enrollment limits and identityScopes do not govern all HTTP access.
 The beta starts with trusted-client scopes when x-openclaw-scopes is absent.
 It then applies applyHttpOperatorRoleScopeCeiling to those scopes.
-The internal golden profile configures observer as the default role.
-Thus the missing header alone does not establish observer-to-administrator access.
+The internal golden profile now configures an unassigned zero-scope default;
+customer profiles retain their existing observer contract deliberately. Staff get
+explicit WS identityScopes but require durable profile roles for HTTP and WS.
+Thus neither a missing scope header nor an email allowlist establishes a role.
 Verify the profile assignment, role ceiling and each enabled HTTP route before activation.
 Missing role rules, owner authority and shared-secret access need separate checks.
 Client-supplied scope headers must not increase access.
@@ -120,8 +126,9 @@ Test the native client separately. Do not open an Access bypass to make it work.
 5. In fresh sessions prove intended staff can sign in through OIDC; an authenticated
    non-allowlisted application account is denied; OTP/other providers cannot enter.
    Unknown/wrong issuer/client/no-PKCE IDs fail planning. Confirm the intended
-   existing profile, observer/member non-admin status and only reviewed support
-   administrator scope. Verify WebSocket reconnect and the widget origin without
+   existing profile and its explicitly provisioned member role (no other-session
+   visibility), and only the reviewed support administrator profile. Verify
+   WebSocket reconnect and the widget origin without
    opening UI or worker bypasses.
 6. Prove no public host listener, forged/missing/expired/wrong-audience Access JWT
    rejection at the validating boundary, backup/restore and required memory plugin
@@ -132,35 +139,18 @@ Test the native client separately. Do not open an Access bypass to make it work.
 
 ## Source evidence
 
-At base 760fd27193a6d0294e19b3e1de1e705b7ae29f81, the original six
-maintenance mock plans passed while admitting arbitrary OIDC/SAML configurations.
-The new owner regression with unchanged base production source fails at
-wrong_issuer_is_refused: Missing expected failure. This is a guard failure,
-not setup failure. The repaired owner passes all 15 plan runs (9.72 seconds).
-The complete mock plan is needed to exercise the actual provider-schema root
-precondition; this is security configuration proof, not a test-only surrogate.
+The original issuer-guard red/green and unchanged-customer assembly evidence is
+retained in PR856 history at d85df2b. This repair adds the focused owner tests
+and release-only real Keycloak regression below. PR856 Evidence records the
+exact repaired commit, commands, timings, failures and skipped live checks.
 
-With OpenTofu 1.13.1, run init -backend=false -input=false -lockfile=readonly,
-validate and test -json -verbose in tofu/maintenance-gateway,
-tofu/modules/gateway-edge and tofu/customers. The latter suites pass 3 and 6
-runs (1.52 and 4.58 seconds). Then run:
-
-    python3 -I tofu/maintenance-gateway/tests/edge-contract.py MAINTENANCE_JSONL CUSTOMER_JSONL
-
-Assembly proof passes: exactly the chosen IdP, two explicit staff emails, the
-support subset, group-only allow policies, narrow sensitive handoff and nine
-retained customer state moves. Injecting a login-method grant into the synthetic
-plan makes the assembly assertion fail at Only the email group grants admission.
-Shared module/customer source was not changed.
-Format and diff checks pass; box-policy reads 32 directories with zero problems.
-All 33 policy tests and two retired-gateway-IP tests pass. pr-simplify retained
-one decision owner: no new module, service, client, provider resource or runtime
-adapter. Required growth is the exact root guard, denial cases and rollout gates.
-
-No authenticated provider plan/apply, live sign-in, host build, JWT runtime test,
-full-build/Crabbox test or production acceptance was run. Required CI, independent
-review, credentials and live acceptance remain separate delivery work. The tests
-contain synthetic identity/provider data only, never customer details or secrets.
+Run OpenTofu 1.13.1 init -backend=false -input=false -lockfile=readonly, validate
+and test -json -verbose in tofu/keycloak and tofu/maintenance-gateway. Reuse the
+unchanged shared-edge/customer proof only when its inputs match. Run the existing
+maintenance assembly checker against the synthetic maintenance/customer JSONL.
+Run the existing internal-profile and stock-beta schema checks, role-provisioning
+regression, fixed-controller/wrapper tests, secret register, format and diff checks.
+No production/Crabbox/full-build acceptance is implied.
 
 ## Rollback
 
@@ -171,3 +161,123 @@ back to private-realm integration, OTP, broad-domain or IdP-only admission. Pres
 customer sign-in and private Tier-0 access. A revert is reviewed code, not a console
 workaround. No state, credential or database rewind; no implicit destroy. New staff
 writes require current-generation backup/restore, not an old database snapshot.
+
+## Accepted review findings and fail-closed boundaries
+
+The fresh Claude source review at d85df2b was input, not a proof of a product
+bypass. Each finding has this disposition in the repaired source:
+
+1. **Email ownership — fixed at the existing owner.** profile.tf installs stock
+   Keycloak user-profile permissions: users can read but cannot edit email or
+   username. Names remain user-editable. Registration/uniqueness/verification are
+   retained, not substituted for ownership. All administrator email changes must
+   re-establish ownership; never mark an outside address verified by assertion.
+   A real isolated Keycloak 26.8.1 + provider 5.10.0 test reproduced the default
+   account-API edit to an unused pre-allowlisted address, then applied unchanged
+   production profile.tf and proved the edit could not change the verified email
+   or a fresh token. This does NOT claim the old unverified address passed Access.
+2. **Staff lifecycle — code-owned, enrollment still an operator stage.** staff.tf
+   creates only reviewed individual application staff identities, with no initial
+   password, emailVerified override or infrastructure grant. The immutable email
+   is the map key/username; prevent_destroy rejects rename/removal. Revoke by
+   retaining the entry with enabled=false. Keycloak owns completed verification
+   and required actions, so apply does not reset them. Never recreate an existing
+   person to resolve a conflict; reconcile its original UUID with the owner.
+3. **Origin role — hardened for internal hosts only.** Unknown profiles get no
+   scopes, no agents and no other-session visibility. Members cannot see other
+   sessions. Reviewed staff receive explicit identityScopes, not an invented
+   email-to-role map. Stock users.setRole provisions the verified durable profile;
+   the role installs a private loopback reconciler through the existing operator
+   deployment. It maps exact unique email aliases from users.list to durable IDs,
+   refuses missing/merged/shared/system profiles, grants roles via users.setRole
+   and revokes stale roles before grants. No password is sent in argv. First
+   sign-in establishes profiles; rerun the fixed apply, never broaden the default
+   to bootstrap. Live acceptance remains required. Customer
+   defaults/roles are intentionally unchanged. See the pinned schema/source proof.
+4. **Guest expiry/revocation — safely disabled, NOT implemented guest passes.**
+   No reliable existing absolute-expiry owner with active Access, Keycloak and
+   origin WebSocket revocation was established. No timer/daemon was introduced.
+   Aegis accepts only explicit individual Arc Forge staff addresses, excluding
+   identity@; neither that suffix nor authentication itself admits anyone. No
+   guest roster/grant/role is enabled. A future named collaboration surface must
+   first demonstrate an absolute deadline that cannot renew, removal at Access
+   AND origin, Access token/session revocation, Keycloak logout, live WS closure
+   and denied reconnect. Repeating a plan, inert expires metadata, an 8h/24h
+   session, or a manual reminder is not this mechanism. Until a reliable owner
+   and those negative proofs exist, guest activation remains blocked.
+5. **Group namespace — safe companion, legacy compatibility bounded.** group_paths
+   carries full paths in ID/access/userinfo tokens and is available to Access.
+   New consumers must compare the complete path, never a suffix/display name.
+   The legacy flat groups claim remains solely to avoid an unapproved customer
+   contract break. Source searches found no group-based admission in current
+   gateway-edge/customers; console main c04ea6a uses explicit email/domain listing
+   and merely declares an unused groups field. No group-grant caller was silently
+   switched. Authenticated deployed policy inventory is still an operator gate;
+   any live legacy group gate needs a separately reviewed full caller migration.
+6. **Domain admission — internal denial, customer compatibility preserved.** The
+   shared customer module/console still support their approved email-domain
+   behavior; this is not removed or claimed globally safe. Maintenance has no
+   domain input/grant and its assembly proof requires email-only rules. Customer
+   status, tenant membership, flat groups or another account at the same domain
+   never grants Aegis access. Prove denial with a non-allowlisted account.
+7. **Bootstrap management — reviewed migration source, not live retirement.**
+   Follow tofu/keycloak README through the fixed platform-keycloak operations.
+   The durable client is realm-scoped; preserve private recovery before retiring
+   the temporary master bootstrap. No live secret/client was removed in this PR.
+8. **Aegis effects/recovery — closed boundary retained.** The existing operator
+   wrapper refuses dispatch, repair-public-identity and approve operations. It
+   grants no new Aegis principal or dispatcher rights. Before admitting any
+   effectful operation, its existing dispatcher/mint owner must obtain private
+   staff/OpenBao approval at the point of each effect, not merely at app sign-in.
+   Private Tier-0 AND public-realm recovery must permanently work without an
+   arcforge login. No general dispatch framework or recovery dependency is added.
+9. **Ownership/state — this plan, owner READMEs and PR856 are the source record.**
+   Private staff/master and public application subjects sharing an email remain
+   distinct. No rename/identity merge, identity@ enrollment, network mapping,
+   customer self-service invitation product or third identity service is implied.
+
+### New focused proof
+
+Use the pinned OpenTofu init/validate/test commands above in tofu/keycloak too.
+The existing deployment-controller test covers the closed maintenance command
+boundary. The separate real-runtime regression is release-only, not a broad CI
+build: initialize tofu/keycloak with the locked providers, then run
+KEYCLOAK_HOME=<existing Keycloak 26.8.1 distribution> JAVA_HOME=<existing Java 21>
+TOFU=<OpenTofu 1.13.1> python3 -I scripts/keycloak/test-profile-local.py.
+It copies the runtime into temporary isolated storage, binds loopback, uses only
+synthetic users and cleans up the process/state. Its startup cost is justified
+by exercising the actual account API and production user-profile provider, not
+a mock permission implementation. No production/Crabbox test is implied.
+
+Local repaired-source results (synthetic data only): Keycloak mock owner 13 pass
+(9.05s); maintenance 18 pass (13.42s with GOMAXPROCS=2, GOMEMLIMIT=128MiB);
+customers 6 pass (8.38s); maintenance assembly and nine retained state moves pass.
+The new guest-denial test against unchanged d85df2b variables fails specifically
+with Missing expected failure (15 prior runs pass), not a setup error.
+Internal profile 5 pass (21.78s, actual Ansible tasks/merge); private role mapping
+and credential-containment 3 pass (0.21s). Two rendered variants pass the existing
+stock beta core schema; invented email-role assignment is rejected (3.50s).
+Fixed Keycloak wrapper tests: 30 shell checks (1.47s), 5 controller tests (0.04s).
+Maintenance controller: 10 pass (0.035s). Secret register: 54 rows; 12 expiry tests;
+box policy: 32 directories, zero problems; 33 policy and 2 retired-IP tests pass.
+
+The real Keycloak regression passes in 97.21s, including enrollment/repeat apply,
+UUID-preserving disable, prevent_destroy denial, durable realm-client audit writes
+and denial of master access/realm creation. It exposed a real missing manage-events
+grant in the first management candidate; that candidate fails at the actual audit
+API, and the four-role candidate passes. An earlier isolated Keycloak setup timed
+out at 90s; retaining the same deadline while using a fresh private H2 file and
+bounding JVM CPU threads resolved that setup cost. No test assertion was weakened.
+
+A separate attempted isolated stock Gateway HTTP/WS proof was stopped by the
+host memory bound (1636 MiB observed); all its processes were confirmed gone and
+the existing host Gateway was untouched. It is NOT a passing RPC, login or role
+revocation proof. One later unconstrained provider test also hit the host memory
+bound; the final Go-memory-bounded owner run above passes unchanged assertions.
+Production mail/enrollment, live role RPC/HTTP/WS and recovery remain explicit
+activation gates. The new head still needs independent review and required CI.
+
+Simplification: this is the smallest coherent staff-security stage across the
+accepted ownership/lifecycle/role/management findings. It reuses the two identity
+services, one stack and existing operator/runtime owners. No guest-pass engine,
+expiry daemon, new realm, customer invitation product or broad dispatcher is added.

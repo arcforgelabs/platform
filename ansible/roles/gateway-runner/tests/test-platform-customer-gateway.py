@@ -152,7 +152,8 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                     pcg.run_gateway(mode, host, ref, maintenance=True)
                 run.assert_not_called()
         entry = load('platform_maintenance_gateway', os.path.join(FILES, 'platform-maintenance-gateway'))
-        for argv in [[], ['apply'], ['apply', 'main', '--tags=all'], ['sh', 'main']]:
+        for argv in [[], ['apply'], ['apply', 'main', '--tags=all'], ['sh', 'main'],
+                     ['dispatch', 'main'], ['repair-public-identity', 'main'], ['approve', 'main']]:
             with self.assertRaises(SystemExit):
                 entry.main(argv)
         with mock.patch.object(entry.os, 'geteuid', return_value=1000):

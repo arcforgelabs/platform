@@ -79,9 +79,24 @@ serves staff and customer organizations; registration is disabled and email
 verification is required by tofu/keycloak. The powerful infrastructure-admin
 realm stays tailnet-only and is not an application sign-in dependency.
 
-The maintenance policy admits only explicit staff emails, never a domain or a
-login-method-only rule. The support operator is a subset, not extra admission.
+The maintenance policy admits only explicit individual lowercase Arc Forge staff
+emails, never a domain, wildcard, identity@, guest or login-method-only rule. The support operator is a subset, not extra admission.
 Customer authentication and its nine retained state moves are unchanged.
+
+Internal origin roles default to unassigned (zero scopes/agents and no visibility
+of other sessions); customer role defaults are not changed. The existing runtime
+role installs a private loopback users.setRole reconciler. After each allowlisted
+staff member first attempts sign-in, rerun the fixed operator apply to map exact
+unique email aliases to durable profile IDs. Missing/ambiguous/merged/system
+profiles fail closed, never gain a default role. Only the reviewed support
+profile receives administrator; staff receive member, and stale roles are revoked.
+The private local owner credential is not sent in argv or exposed publicly.
+Real HTTP/WS acceptance still gates activation; no role/bootstrap bypass is added.
+
+Guests remain disabled: there is no reliable absolute-expiry/active-session
+revocation owner in this slice. A date or short session is not a guest pass.
+Aegis stays permanently guest-free; a future named collaboration surface needs
+the complete expiry and active-session negative proof in the sign-in plan.
 See [staff application sign-in](../../docs/plans/staff-application-sign-in.md)
 for ownership, RoboForge reuse and rollout/rollback/acceptance gates.
 
