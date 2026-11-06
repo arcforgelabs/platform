@@ -45,8 +45,8 @@ November 2026); it follows the team box build in #846 and #848, not this list.
 | Plan | Box | Cost to us a month |
 |---|---|---|
 | Personal, light | A pod on our Kubernetes OpenClaw Enterprise server, 1 claw in 3 awake | A$5.30 (waits for OpenClaw Enterprise) |
-| Plus, one user, no coding | Vultr `vhp-2c-4gb-amd`, local NVMe | A$43.71 |
-| Power, one coder | Vultr `vx1-g-2c-8g` + 50 GB system block disk + 50 GB Btrfs block disk | A$91.39 |
+| Plus, one user, no coding | Vultr `voc-c-2c-4gb`: 2 dedicated CPUs, local NVMe (#832 best Plus box) | A$66.64 |
+| Power, one coder | Vultr `voc-g-2c-8gb`: 2 dedicated CPUs, local NVMe, + 50 GB Btrfs block disk (estimate US$5) | A$107.44 |
 | Company assistant, no coding | Vultr `vx1-g-4c-16g-240s`, one heavy model plan | A$216.34 |
 
 ## 3. Performance we promise on the team server
@@ -78,10 +78,14 @@ A$1.433 to US$1. Prices are before GST.
 | Plan | Cost to us | Price at 90% | Proposed price | Margin | Earlier price |
 |---|---|---|---|---|---|
 | Personal, light | A$5.30 | A$74 | A$79 | 90.5% | A$39 |
-| Plus | A$43.71 | A$579 | A$590 | 90.1% | A$500 |
-| Power | A$91.39 | A$1,206 | A$1,250 | 90.3% | A$1,000 |
+| Plus | A$66.64 | A$881 | A$890 | 90.1% | A$500 |
+| Power | A$107.44 | A$1,418 | A$1,450 | 90.2% | A$1,000 |
 | Company assistant, all in | A$216.34 | A$2,851 | A$2,900 | 90.1% | A$1,200 |
 | Team server, 20 users, without credits | A$911.03 | A$11,991 | A$12,010 (base fee A$6,595 with 1 user + 19 x A$285) | 90.0% | A$5,933 (17 x A$349) |
+
+Plus and Power boxes come from the #832 sweep (PR #845, one run for each plan, single user, 6 November
+2026). The shared `vhp-2c-4gb-amd` was the weakest Plus box, and `vx1-g-2c-8g` made no box in the
+sweep. Two dedicated CPUs for Plus is a reading, not a result: no test ran several agents at once.
 
 The proposed prices are Claude's rounding up from the 90% price. Samuel sets the final prices. The
 Company assistant plan still counts one heavy plan at our A$40 cost for the whole company.
