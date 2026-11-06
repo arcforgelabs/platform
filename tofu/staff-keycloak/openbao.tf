@@ -136,7 +136,7 @@ resource "keycloak_openid_client" "openbao_mint" {
   consent_required                          = true
   # Request consent, not an every-job guarantee: Keycloak can reuse grants.
   # Activation must prove a displayed scope and same-user repeat sign-in.
-  full_scope_allowed                        = false
+  full_scope_allowed = false
 
   # A fresh YubiKey touch for each sign-in, as for Linode.
   authentication_flow_binding_overrides {
