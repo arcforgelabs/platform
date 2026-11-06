@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""Internal test boxes (platform#804): check the plan files, show a sweep, run one.
+
+    testbox check                      check every file in testboxes/
+    testbox plan [--only <id>]         list the enabled plans and the cost of one sweep
+    sudo -n platform-testbox sweep --deploy <issue> [--only <id>] [--dry-run]
+
+`sweep` runs on prod-forge-gateway, as root, from a commit on main. For each
+enabled plan it runs Crabbox (versions.yaml pins our fork build) (`crabbox run --provider <vultr|linode>`)
+with the provider key from /etc/arcforge/secrets/platform/apply/testbox.env.
+Crabbox makes the box, syncs only scripts/testbox/suite, runs the suite,
+and deletes the box (`--stop-after always`). The suite prints one result
+manifest between two marker lines; this script saves it under
+/var/lib/arcforge/testbox/<run>/<plan>.json. After every plan it lists the
+provider's Crabbox machines, so a box that is left over shows in the log.
+
+A key is never printed and never in argv: Crabbox reads it from its
+environment. Bare metal plans (route opentofu) are refused here: OpenTofu
+makes them, and they stay off until Vultr confirms hourly billing.
+"""
+import argparse
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+PLANS = REPO / "testboxes"
+SUITE = REPO / "scripts" / "testbox" / "suite"
+GOLDEN_ROLE = REPO / "ansible" / "roles" / "openclaw-gateway"
+ENV_FILE = pathlib.Path("/etc/arcforge/secrets/platform/apply/testbox.env")
+RESULTS = pathlib.Path("/var/lib/arcforge/testbox")
+BEGIN, END = "=== TESTBOX-MANIFEST BEGIN ===", "=== TESTBOX-MANIFEST END ==="
+KEY_NAMES = {"vultr": "VULTR_API_KEY", "linode": "LINODE_TOKEN"}
+# svc-testbox may not read Vultr's /account (that is the billing right), so our
+# Crabbox fork takes the account label for its cleanup records from here. One
+# fixed label is enough: the key reaches one account only.
+VULTR_ACCOUNT_LABEL = "arcforge-labs"
+
+FIELDS = {
+    "id": str, "group": str, "type": str, "provider": str, "plan": str, "region": str,
+    "route": str, "cpus": int, "ram_gb": int, "hourly_usd": float,
+    "monthly_usd": float, "billed_hours": int, "baseline": bool, "enabled": bool,
+}
+OPTIONAL = {"disabled_reason": str}
+ID_RE = re.compile(r"^(vultr|linode)-[a-z0-9][a-z0-9-]{2,40}$")
+
+
+class Bad(Exception):
+    pass
+
+
+def parse(text: str) -> dict:
+    """The plan files are flat `key: value` lines; no YAML library is needed."""
+    out = {}
+    for n, raw in enumerate(text.splitlines(), 1):
+        line = raw.split(" #", 1)[0].rstrip()
+        if not line or line.lstrip().startswith("#"):
+            continue
+        if ":" not in line or line.startswith(" "):
+            raise Bad(f"line {n}: not a flat 'key: value' line")
+        key, value = (s.strip() for s in line.split(":", 1))
+        if key in out:
+            raise Bad(f"line {n}: {key} twice")
+        out[key] = value
+    return out
+
+
+def typed(raw: dict) -> dict:
+    out = {}
+    for key, kind in {**FIELDS, **OPTIONAL}.items():
+        if key not in raw:
+            if key in FIELDS:
+                raise Bad(f"{key} is missing")
+            continue
+        v = raw[key]
+        if kind is bool:
+            if v not in ("true", "false"):
+                raise Bad(f"{key} must be true or false")
+            out[key] = v == "true"
+        elif kind is int:
+            if not v.isdigit():
+                raise Bad(f"{key} must be a whole number")
+            out[key] = int(v)
+        elif kind is float:
+            try:
+                out[key] = float(v)
+            except ValueError:
+                raise Bad(f"{key} must be a number")
+        else:
+            out[key] = v
+    extra = set(raw) - set(FIELDS) - set(OPTIONAL)
+    if extra:
+        raise Bad(f"unknown field(s): {', '.join(sorted(extra))}")
+    return out
+
+
+def check_plan(p: dict, name: str) -> None:
+    if p["id"] != name:
+        raise Bad(f"id {p['id']} is not the file name {name}")
+    if not ID_RE.match(p["id"]) or not p["id"].startswith(p["provider"] + "-"):
+        raise Bad("id must be <provider>-<plan>")
+    if p["group"] != "internal" or p["type"] != "test":
+        raise Bad("a test box is group internal, type test")
+    if p["provider"] not in KEY_NAMES:
+        raise Bad("provider must be vultr or linode")
+    if p["route"] not in ("crabbox", "opentofu"):
+        raise Bad("route must be crabbox or opentofu")
+    if p["plan"].startswith("vbm-") and p["route"] != "opentofu":
+        raise Bad("Crabbox's Vultr provider makes instances only: a bare metal plan takes route opentofu")
+    if not p["enabled"] and not p.get("disabled_reason"):
+        raise Bad("a plan that is off names its disabled_reason")
+    if p["billed_hours"] < 1 or p["hourly_usd"] <= 0 or p["monthly_usd"] <= 0:
+        raise Bad("prices and billed hours must be above zero")
+    if len(f"tb-00000000-{p['id']}") > 41:
+        raise Bad("id is too long for a Crabbox slug (tb-<MMDDHHMM>-<id>, 41 characters at most)")
+    if p["hourly_usd"] * p["billed_hours"] > p["monthly_usd"]:
+        raise Bad("one run costs more than the monthly price: check the price")
+
+
+def load(directory: pathlib.Path = PLANS) -> list:
+    plans, errors = [], []
+    for f in sorted(directory.glob("*.yaml")):
+        try:
+            p = typed(parse(f.read_text()))
+            check_plan(p, f.stem)
+            plans.append(p)
+        except Bad as e:
+            errors.append(f"{f.name}: {e}")
+    baselines = [p["id"] for p in plans if p["baseline"]]
+    if plans and len(baselines) != 1:
+        errors.append(f"exactly one plan is the baseline, found {len(baselines)}")
+    if errors:
+        raise Bad("\n".join(errors))
+    return plans
+
+
+def run_cost(p: dict) -> float:
+    return round(p["hourly_usd"] * p["billed_hours"], 3)
+
+
+def pick(plans: list, only) -> list:
+    chosen = [p for p in plans if p["enabled"] and (not only or p["id"] in only)]
+    if only:
+        missing = set(only) - {p["id"] for p in plans}
+        if missing:
+            raise Bad(f"no such plan: {', '.join(sorted(missing))}")
+        off = [p["id"] for p in plans if p["id"] in only and not p["enabled"]]
+        if off:
+            raise Bad(f"plan is off: {', '.join(off)}")
+    return chosen
+
+
+def crabbox_config(p: dict) -> str:
+    """Stock Crabbox settings for one plan. Only the suite folder is synced."""
+    lines = [f"provider: {p['provider']}", "target: linux",
+             "sync:", "  source: directory", "  include:", "    - '**'",
+             f"{p['provider']}:", f"  region: {p['region']}"]
+    if p["provider"] == "linode":
+        # Crabbox 0.80.0 defaults Linode to 24.04; our boxes are 26.04.
+        lines.append("  image: linode/ubuntu26.04")
+    if p["provider"] == "vultr":
+        # Crabbox 0.80.0 picks Vultr's 24.04; 2760 is "Ubuntu 26.04 LTS x64" (GET /v2/os).
+        lines.append("  os: '2760'")
+    return "\n".join(lines) + "\n"
+
+
+def slug(p: dict, run_id: str) -> str:
+    """tb-<MMDDHHMM>-<plan id>: Crabbox 0.80.0 refuses a slug over 41 characters."""
+    return f"tb-{run_id[4:8]}{run_id[9:13]}-{p['id']}"
+
+
+def crabbox_argv(p: dict, run_id: str, out_dir: pathlib.Path) -> list:
+    """One box: made, synced, run and deleted (--stop-after always) by stock Crabbox.
+    The TTL is the cost cap: a box that hangs is gone after 2 hours."""
+    # Crabbox 0.80.0 wants a different local path for each of the two downloads.
+    back = f"results.tgz={out_dir / (p['id'] + '.tgz')}"
+    failed = f"results.tgz={out_dir / (p['id'] + '.failed.tgz')}"
+    return ["crabbox", "run", "--provider", p["provider"], "--type", p["plan"],
+            "--slug", slug(p, run_id), "--ttl", "120m", "--idle-timeout", "30m",
+            "--stop-after", "always", "--download", back, "--download-on-failure", failed,
+            "--", "bash", "run.sh"]
+
+
+def manifest_from(output: str) -> dict:
+    if BEGIN not in output or END not in output:
+        raise Bad("the suite printed no manifest")
+    body = output.split(BEGIN, 1)[1].split(END, 1)[0].strip()
+    return json.loads(body)
+
+
+def read_env(path: pathlib.Path) -> dict:
+    st = path.stat()
+    if st.st_uid != 0 or st.st_mode & 0o077:
+        raise Bad(f"{path} must be a root-owned 0600 file")
+    env = {}
+    for line in path.read_text().splitlines():
+        if "=" in line and not line.lstrip().startswith("#"):
+            k, v = line.split("=", 1)
+            env[k.strip()] = v.strip()
+    return env
+
+
+def render_golden(dest: pathlib.Path) -> None:
+    """The Golden Config with the role's synthetic test values, no OpenAI key."""
+    tmpl = GOLDEN_ROLE / "templates" / "golden.json.j2"
+    subprocess.run(
+        ["ansible", "localhost", "-c", "local", "-i", "localhost,", "-m", "ansible.builtin.copy",
+         "-a", f"dest={dest} content={{{{ lookup('ansible.builtin.template', '{tmpl}') }}}}",
+         "-e", f"@{GOLDEN_ROLE / 'tests' / 'golden-vars.yml'}", "-e", "openclaw_gateway_has_openai_key=false",
+         "-e", "ansible_python_interpreter=auto_silent"],
+        check=True, stdout=subprocess.DEVNULL, env={**os.environ, "ANSIBLE_LOCALHOST_WARNING": "false"})
+
+
+def openclaw_pin() -> str:
+    """The OpenClaw release the Golden Config pins (the role's defaults own it)."""
+    m = re.search(r"^openclaw_gateway_version:\s*\"?([0-9.]+)", (GOLDEN_ROLE / "defaults" / "main.yml").read_text(), re.M)
+    if not m:
+        raise Bad("no openclaw_gateway_version in the openclaw-gateway role")
+    return m.group(1)
+
+
+def commit() -> str:
+    """platform-testbox writes COMMIT next to the unpacked tarball; a checkout asks git."""
+    f = REPO / "COMMIT"
+    if f.is_file():
+        return f.read_text().strip()
+    out = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"], capture_output=True, text=True)
+    return out.stdout.strip() or "unknown"
+
+
+def sweep(args) -> int:
+    plans = pick(load(), args.only)
+    run_id = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    total = sum(run_cost(p) for p in plans)
+    if not args.dry_run and not args.deploy:
+        raise Bad("a sweep makes paid boxes: name its Deploy record with --deploy <issue>")
+    print(f"testbox: run {run_id}, deploy record #{args.deploy or '-'}, commit {commit()[:12]}")
+    for p in plans:
+        print(f"  {p['id']}: {p['plan']} in {p['region']}, about US${run_cost(p):.2f}")
+    print(f"testbox: about US${total:.2f} for this sweep")
+    if any(p["route"] != "crabbox" for p in plans):
+        raise Bad("a bare metal plan needs OpenTofu, not this script")
+    if args.dry_run:
+        for p in plans:
+            print("  would run: " + " ".join(crabbox_argv(p, run_id, RESULTS / run_id)))
+        return 0
+    if os.geteuid() != 0:
+        raise Bad("run as root on prod-forge-gateway: sudo -n platform-testbox sweep ...")
+    keys = read_env(ENV_FILE)
+    out_dir = RESULTS / run_id
+    # Readable by operators: results hold no key, and an operator has no root shell to read them.
+    out_dir.mkdir(parents=True, mode=0o755)
+    stage = out_dir / "suite"
+    shutil.copytree(SUITE, stage)
+    render_golden(stage / "golden.json")
+    (stage / "sandbox.Dockerfile").write_bytes((GOLDEN_ROLE / "files" / "sandbox.Dockerfile").read_bytes())
+    (stage / "context.json").write_text(json.dumps({
+        "run": run_id, "deploy": args.deploy, "platform_commit": commit(), "openclaw_pin": openclaw_pin()}))
+    failed = 0
+    for p in plans:
+        name = KEY_NAMES[p["provider"]]
+        if not keys.get(name):
+            raise Bad(f"{ENV_FILE} has no {name}")
+        cfg = out_dir / f"{p['id']}.crabbox.yaml"
+        cfg.write_text(crabbox_config(p))
+        (stage / "plan.json").write_text(json.dumps(p))
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(out_dir), "CRABBOX_CONFIG": str(cfg), name: keys[name]}
+        if p["provider"] == "vultr":
+            env["CRABBOX_VULTR_ACCOUNT_ID"] = VULTR_ACCOUNT_LABEL
+        log = out_dir / f"{p['id']}.log"
+        with log.open("w") as fh:
+            rc = subprocess.run(crabbox_argv(p, run_id, out_dir), cwd=stage, env=env, stdout=fh, stderr=subprocess.STDOUT).returncode
+        try:
+            m = manifest_from(log.read_text())
+            (out_dir / f"{p['id']}.json").write_text(json.dumps(m, indent=2))
+            status = m.get("status", "unknown")
+        except (Bad, ValueError) as e:
+            status = f"no manifest ({e})"
+        print(f"testbox: {p['id']}: crabbox exit {rc}, suite {status}, log {log}")
+        if rc != 0:
+            # The log is root's; the operator who reads this output has no root shell.
+            for line in log.read_text(errors="replace").splitlines()[-20:]:
+                print(f"  | {line}")
+        failed += rc != 0 or status != "pass"
+        left = subprocess.run(["crabbox", "list", "--provider", p["provider"]], env=env, capture_output=True, text=True)
+        (out_dir / f"{p['id']}.after.txt").write_text(left.stdout + left.stderr)
+    print(f"testbox: results in {out_dir}; {failed} plan(s) did not pass")
+    return 1 if failed else 0
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="testbox", description=__doc__.split("\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("check")
+    pl = sub.add_parser("plan")
+    pl.add_argument("--only", action="append")
+    sw = sub.add_parser("sweep")
+    sw.add_argument("--deploy", type=int, default=0, help="the Deploy record issue number (needed unless --dry-run)")
+    sw.add_argument("--only", action="append")
+    sw.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args(argv)
+    try:
+        if args.cmd == "check":
+            plans = load()
+            print(f"testbox: {len(plans)} plan(s) OK, {sum(p['enabled'] for p in plans)} on")
+            return 0
+        if args.cmd == "plan":
+            plans = pick(load(), args.only)
+            for p in plans:
+                print(f"{p['id']:28} {p['plan']:24} US${run_cost(p):.2f}")
+            print(f"{'one sweep':28} {'':24} US${sum(run_cost(p) for p in plans):.2f}")
+            return 0
+        return sweep(args)
+    except Bad as e:
+        print(f"testbox: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

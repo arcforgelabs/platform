@@ -1,0 +1,10 @@
+{
+  "memory": {
+    "search": {
+      "sources": [
+        "memory"
+      ],
+      "rememberAcrossConversations": false
+    }
+  }
+}

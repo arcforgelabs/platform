@@ -50,14 +50,14 @@ servers:
     issue: 127
 
   # ----- Vultr (main account) -----
-  prod-forge-work:
+  prod-arc-haven-02:
     vendor: vultr
     state: code
     stack: tofu/work-gateway
-    risk: 2
-    job: The internal work Gateway. The hand build was deleted on 2 Nov 2026 (Deploy arcforgelabs/platform#513); this stack is not applied yet.
-    path: Build from this stack with svc-work-gateway at step 5.2, or delete the row and its leftovers (DNS, Access app, tunnel, tailnet node) if #511 decides to drop it. Either needs Samuel's go and a Deploy record.
-    issue: 176
+    risk: 6
+    job: Haven's successor, Arc Forge's own OpenClaw Gateway, on Vultr bare metal vbm-6c-32gb (platform#792). Not applied yet.
+    path: Build from this stack with svc-work-gateway, move Arc's state from prod-arc-haven, then delete the Linode Haven with its own named go.
+    issue: 792
 
   wazuh-1:
     vendor: vultr

@@ -6,6 +6,7 @@
 set -euo pipefail
 
 role="$(cd "$(dirname "$0")/.." && pwd)"
+python3 "$role/tests/test-memory-scope.py"
 version="$(awk '$1 == "openclaw_gateway_version:" {print $2}' "$role/defaults/main.yml")"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT

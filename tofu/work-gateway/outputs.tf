@@ -1,15 +1,16 @@
-output "instance_id" {
-  description = "The Vultr instance id after an approved build."
-  value       = vultr_instance.work.id
+output "server_id" {
+  description = "The Vultr bare metal server id after an approved build."
+  value       = vultr_bare_metal_server.work.id
+}
+
+output "main_ip" {
+  description = "The public IPv4 address. Inbound traffic to it is dropped by the host firewall."
+  value       = vultr_bare_metal_server.work.main_ip
 }
 
 output "fqdn" {
   description = "The tailnet host name. OpenSSH uses port 2222 as arcforge."
   value       = "${var.label}.${var.tailnet_domain}"
-}
-
-output "firewall_group_id" {
-  value = vultr_firewall_group.work.id
 }
 
 output "tailnet_key_id" {

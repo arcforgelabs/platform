@@ -14,7 +14,6 @@ to `tag:customer` tcp:2222):
 cd ansible
 ansible-playbook playbooks/openclaw-gateway.yml --check --diff
 ansible-playbook playbooks/openclaw-gateway.yml --diff
-ansible-playbook playbooks/openclaw-gateway.yml -e customer=acme --tags restore-check
 ```
 
 | Tasks | What |
@@ -25,10 +24,19 @@ ansible-playbook playbooks/openclaw-gateway.yml -e customer=acme --tags restore-
 | `golden.yml` | The golden settings (`templates/golden.json.j2`) merged into the config in one write with the Gateway stopped, then `config validate` and mode 600. Every chat runs its shell in its own Docker sandbox with the agent folder writable and no network; the Gateway-side tools that sandboxed chats may call are in `tools.sandbox.tools.alsoAllow` (platform#569). Memory search is added once a person has put the OpenAI key in the secrets file |
 | `backups.yml` | `storage init offsite`, `storage test offsite`, then once `backup enable --to offsite --every 6h --keep-daily 7 --keep-weekly 4 --keep-monthly 12` |
 | `cloudflared.yml` | `/etc/cloudflared/token` (root only), `cloudflared.service` with `tunnel run --token-file` |
-| `checks.yml` | `gateway status --deep --require-rpc`; `security audit --json` with no critical finding and at most three warnings; `sandbox explain` for the main chat, a new chat and a scheduled job's run (platform#569); no listener outside loopback except sshd and tailscaled. With `openclaw_gateway_sandbox_test` (`platform-customer-gateway sandbox-test`): a Gateway restart so it applies the saved model sign-in, then a real chat turn through the signed-in model: a shell probe that must see no secrets file and no network. With `--tags restore-check`: `backup create --verify`, then `backup restore --from offsite --namespace <host> latest --target <spare folder>` |
+| `checks.yml` | `gateway status --deep --require-rpc`; `security audit --json` with no critical finding and at most three warnings; `sandbox explain` for the main chat, a new chat and a scheduled job's run (platform#569); no listener outside loopback except sshd and tailscaled. With `openclaw_gateway_sandbox_test` (`platform-customer-gateway sandbox-test`): a Gateway restart so it applies the saved model sign-in, then a real chat turn through the signed-in model: a shell probe that must see no secrets file and no network. With `openclaw_gateway_restore_test` (`platform-customer-gateway restore-test`), the restore gate (platform#486): `files/restore-test.py` (installed as `/usr/local/bin/openclaw-restore-test`) makes a verified offsite backup, restores the newest one into a fresh folder, starts it as a throwaway Gateway on loopback port 19789 with channels and automations off, needs `gateway status --require-rpc` and the same agent ids as the live config, then stops it and removes the folder. It prints counts only |
 
 The playbook also checks from the gateway that the address answers 302 to
 the Access login.
+
+The role rejects explicit or cross-conversation-implied session sources with cold
+storage (platform#791), including per-agent/default recall and binding isolation.
+Retired agents.list rosters fail closed for migration. It checks the merged target before
+any golden stop/write, then reads the saved config in checks.yml. The focused
+memory-scope tag is read-only and makes no Gateway call. Session-memory defaults
+remain unchanged when cold storage is off. Haven's separate notes-only patch is
+owned by [hosts/prod-arc-haven/memory](../../../hosts/prod-arc-haven/memory/README.md);
+this customer role must not be applied to Haven.
 
 ## Inputs
 
@@ -36,7 +44,7 @@ the Access login.
   `-e customer=<client id>`).
 - `openclaw_gateway_controller_secrets`: a JSON file on the gateway, root
   only, with `tunnel_token`, `r2_access_key_id`, `r2_secret_access_key`.
-  `sudo -n platform-customer-gateway check|apply|sandbox-test|model-login <client id> <commit>`
+  `sudo -n platform-customer-gateway check|apply|sandbox-test|restore-test|model-login <client id> <commit>`
   (gateway-runner role) writes it for one run and deletes it after: the
   tunnel token from the customers stack's sensitive `host_secrets` output,
   the R2 key pair from `/etc/arcforge/secrets/customers/<client id>-backup.env`

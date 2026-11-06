@@ -1,0 +1,16 @@
+# Internal test box (platform#804). One plan, synthetic data only.
+# Samuel 6 Nov: compare 2 vs 4 CPU at 8 GB, dedicated vs shared, for the coding box.
+id: vultr-vx1-g-2c-8g
+group: internal
+type: test
+provider: vultr
+plan: vx1-g-2c-8g
+region: syd
+route: crabbox
+cpus: 2
+ram_gb: 8
+hourly_usd: 0.06
+monthly_usd: 43.8
+billed_hours: 1
+baseline: false
+enabled: true

@@ -1,0 +1,24 @@
+{
+  "id": "arcforge-golden",
+  "title": "Arc Forge Golden Config",
+  "objective": "A fresh OpenClaw home with the runtime part of the Arc Forge Golden Config: every chat in a Docker sandbox with no network, the Gateway-side tool list, per-channel-peer sessions, Skill Workshop off and memory-core dreaming. Gateway auth, bind, secrets and storage stay Kova's, so its checks still reach the Gateway.",
+  "tags": ["arcforge", "golden-config", "sandbox"],
+  "setup": [
+    {
+      "id": "apply-arcforge-golden",
+      "title": "Apply The Golden Runtime Settings",
+      "intent": "Merge the sandbox, tools, session, skills and memory-core settings from the rendered golden.json into the env's openclaw.json before the Gateway starts.",
+      "afterPhases": ["env-create", "provision", "baseline", "gateway", "start", "clone"],
+      "commands": [
+        "ocm env exec {env} -- node @APPLY@ --golden @GOLDEN@"
+      ],
+      "evidence": ["openclaw.json holds the Golden runtime settings"],
+      "collectionIntent": "service-only"
+    }
+  ],
+  "traits": ["config-state", "onboarded-user"],
+  "riskArea": "golden-config",
+  "ownerArea": "runtime-startup",
+  "setupEvidence": ["openclaw.json holds the Golden runtime settings"],
+  "cleanupGuarantees": ["disposable env cleanup removes state fixture files"]
+}
