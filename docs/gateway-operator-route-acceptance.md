@@ -52,3 +52,47 @@ sender adapter, exact audience/PID/issuer checks, no link in logs/receipt, stale
 refusal, strict SSH flags, public-key-only signing and tmpfs key cleanup. HTTP/SSH and native delivery
 are replaced only at external boundaries. No actual message was sent; adapter binding and a real
 native delivery receipt remain runtime acceptance gates.
+
+## Ordered activation and explicit off-switch (review5795415512)
+
+No live step was performed by this source repair. Each stage uses reviewed main,
+gateway slot/locks and worker-owned Deploy. The approved827goal covers normal
+delivery; do not replace technical gates with another generic go ask.
+
+1. Land repaired source only after current-head independent/GitHub review and
+   checks. A role run installs mint owners, but batch approval remains default;
+   it must not break an existing attended batch.
+2. Apply reviewed tofu/staff-keycloak through installed platform-tofu to create
+   public device-only openbao-mint with the existing passkey flow/pinned ES256
+   key. No new secret/client credential is introduced.
+3. Existing recovery/YubiKey root-token ceremony runs configure-staff, installing
+   jwt-mint restricted policy/role/group and reusing/configuring SSH CA. The new
+   account cannot bootstrap itself. Never regenerate trust to fix a403.
+4. Retrieve public CA through verified TLS, record independent fingerprint,
+   commit inventory enabled=true, revoke=false and verified PUBLIC CA.
+5. Installed main-only platform-role-self installs the certificate operator.
+   The role checks sshd -t full main config and sshd -T effective restrictions
+   before reload. Confirm ordinary operators/root access unchanged; plain/wrong/
+   expired/host certs, PTY, shell/forwarding denied. Record actual results;
+   source tests are not this proof.
+6. Bind Haven gateway hostname/port to existing authoritative host-key record.
+   No keyscan/accept-new-as-authority. Bind actual native private delivery. Compare
+   expected parent path and user code on Keycloak vendor-parent client page;
+   never approve a general staff sign-in from a relayed job link.
+7. Refresh queue/source/go fingerprint and slot for a real job, retaining exact
+   path, one unwrap, revocation and UNKNOWN reconciliation. Phone/NFC/YubiKey
+   acceptance and real private receipt remain live proof, not fixture inference.
+
+**Off-switch:** reconcile active jobs, commit inventory enabled=false/revoke=true,
+run installed platform-role-self from reviewed main in its Deploy/slot. This
+replaces the operator drop-in with DenyUsers arc-operator and removes its CA
+trust, sudoers, selector and root pickup helper. Full sshd syntax is checked
+before reload. Account/CA retained: no data deletion, rotation or rewind;
+certificate expiry does not stop a running job. Real operator login must fail
+while ordinary operators still work. Re-enable is a reviewed enabled=true/
+revoke=false+verified-CA role run, not hand work.
+
+Source proof runs actual sshd/visudo on enable/revoke fixtures; real loopback
+OpenBao proves restricted mint JWTs cannot write secrets/read handoff or parent
+values/approve unrelated parents, even for a person also in staff-write. General
+staff/batch tests remain intact. No live revocation/install/provider change.

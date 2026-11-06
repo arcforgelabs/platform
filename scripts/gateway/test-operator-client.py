@@ -34,6 +34,7 @@ class IntegrationTests(unittest.TestCase):
         work.chmod(0o700)
         uri = "https://staff.example/realms/staff/device?user_code=SYNTHETIC"
         data = {"pid": os.getpid(), "verification_uri_complete": uri,
+                "request_path": "kv-admin/data/cloudflare/master", "user_code": "SYNTHETIC",
                 "start_ticks": Path("/proc/self/stat").read_text().rsplit(")", 1)[1].split()[19]}
         file = work / "signin.json"
         file.write_text(json.dumps(data))
@@ -75,23 +76,27 @@ class IntegrationTests(unittest.TestCase):
             cfg = {"samuel_private_audience": "private:samuel-fixture", "staff_issuer": "https://staff.example/realms/staff"}
             output = io.StringIO()
             with a, b, patch.object(pickup, "BASE", base), patch.object(pickup, "PINS", pins), patch.object(client, "request", side_effect=transport), contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-                receipt = client.deliver_approval(os.getpid(), cfg, native, audience=cfg["samuel_private_audience"])
+                receipt = client.deliver_approval(os.getpid(), cfg, native, audience=cfg["samuel_private_audience"], expected_path="kv-admin/data/cloudflare/master")
             self.assertTrue(receipt["delivered"])
             self.assertEqual(sent[0]["audience"], "private:samuel-fixture")
             self.assertIn(uri, sent[0]["message"])
+            self.assertIn("kv-admin/data/cloudflare/master", sent[0]["message"])
+            self.assertIn("Compare code SYNTHETIC", sent[0]["message"])
+
             self.assertNotIn("SYNTHETIC", output.getvalue() + json.dumps(receipt))
             with patch.object(client, "request") as request:
                 with self.assertRaises(client.Refused):
-                    client.deliver_approval(os.getpid(), cfg, native, audience="public:ci")
+                    client.deliver_approval(os.getpid(), cfg, native, audience="public:ci", expected_path="kv-admin/data/cloudflare/master")
                 request.assert_not_called()
 
     def test_stale_process_wrong_origin_modes_and_symlink_refuse(self):
-        for change in ["start", "origin", "mode", "symlink"]:
+        for change in ["start", "origin", "mode", "symlink", "path", "code"]:
             with self.subTest(change=change), tempfile.TemporaryDirectory() as directory:
                 base, file, pins, uri = self.fixture(directory)
-                if change in ("start", "origin"):
+                if change in ("start", "origin", "path", "code"):
                     data = json.loads(file.read_text())
-                    data["start_ticks" if change == "start" else "verification_uri_complete"] = "wrong"
+                    field = {"start": "start_ticks", "origin": "verification_uri_complete", "path": "request_path", "code": "user_code"}[change]
+                    data[field] = "wrong"
                     file.write_text(json.dumps(data))
                 elif change == "mode":
                     file.chmod(0o644)
@@ -160,11 +165,11 @@ class IntegrationTests(unittest.TestCase):
             self.assertFalse(keydirs[0].exists())
 
     def test_unknown_delivery_is_not_success_and_never_echoes_link(self):
-        uri = "https://staff.example/device?user_code=SYNTHETIC"
+        uri = "https://staff.example/realms/staff/device?user_code=SYNTHETIC"
         cfg = {"samuel_private_audience": "private:samuel-fixture", "staff_issuer": "https://staff.example/realms/staff"}
-        with patch.object(client, "request", return_value=json.dumps({"pid": 123, "verification_uri_complete": uri}).encode()):
+        with patch.object(client, "request", return_value=json.dumps({"pid": 123, "verification_uri_complete": uri, "request_path": "kv-admin/data/cloudflare/master", "user_code": "SYNTHETIC"}).encode()):
             with self.assertRaises(client.Refused) as error:
-                client.deliver_approval(123, cfg, lambda **_: {"accepted": False}, audience=cfg["samuel_private_audience"])
+                client.deliver_approval(123, cfg, lambda **_: {"accepted": False}, audience=cfg["samuel_private_audience"], expected_path="kv-admin/data/cloudflare/master")
             self.assertNotIn(uri, str(error.exception))
 
 

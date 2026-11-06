@@ -159,6 +159,12 @@ class CommandTests(unittest.TestCase):
             sudoers.write_text((ROLE / "templates/openclaw-operator-sudoers.j2").read_text().replace("{{ ansible_managed }}", "synthetic"))
             checked = subprocess.run(["/usr/sbin/visudo", "-cf", str(sudoers)], capture_output=True, text=True)
             self.assertEqual(checked.returncode, 0, checked.stderr)
+            config.write_text((ROLE / "templates/openclaw-operator-revoked-sshd.j2").read_text().replace("{{ ansible_managed }}", "synthetic"))
+            revoked = subprocess.run(["/usr/sbin/sshd", "-T", "-h", hostkey, "-f", str(config), "-C", "user=arc-operator,host=check,addr=127.0.0.1"], capture_output=True, text=True)
+            self.assertEqual(revoked.returncode, 0, revoked.stderr)
+            self.assertIn("denyusers arc-operator", revoked.stdout.splitlines())
+            self.assertNotIn("denyusers samuel", revoked.stdout.splitlines())
+
 
 
 if __name__ == "__main__":

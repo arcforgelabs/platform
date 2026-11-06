@@ -25,8 +25,9 @@ short-lived leaf certificates need no long-lived-secret row.
 [operator-cert.yml](../ansible/roles/gateway-runner/tasks/operator-cert.yml) installs a locked,
 dedicated arc-operator account when platform_openclaw_operator_enabled is explicitly true and the
 verified PUBLIC CA is supplied as platform_openclaw_operator_ca. Both default off/empty: this source
-does not activate trust at an unrelated role run. False does not revoke an already installed account;
-revocation needs an explicit approved change, not an accidental empty default.
+does not activate trust at an unrelated role run. False alone does not revoke an installed account. Explicit source-coded
+platform_openclaw_operator_revoke=true with enabled=false denies new sessions
+and removes trust, sudo and dispatch; see the acceptance runbook.
 
 The public CA is trusted only in that account's root-owned authorized-keys file with cert-authority,
 restrict and the sole principal. No global TrustedUserCAKeys broadens other accounts. User-specific
@@ -73,8 +74,12 @@ the client accepts only that exact service owner/group/mode or a root/current-us
 Do not chmod, copy or re-own the Agent credential to accommodate the client. No actual
 machine token, trust file, host login or network route was read/tested in this source work.
 
-The shared Cloudflare/Linode parent-read owner now starts the existing Keycloak device flow INSIDE
-the mint job, before creating its guarded read. The staff token stays in memory: no token-helper write.
+The shared Cloudflare/Linode parent-read owner retains outside staff-approve.sh batch approval by
+default. Explicit --job-approval alone starts dedicated Keycloak openbao-mint device flow INSIDE
+a single mint job, before creating its guarded read. The restricted jwt-mint/mint-parent token stays in memory: no token-helper write. Its separate
+identity mount/group grants no general staff/handoff/secret-write access and can satisfy only the
+two exact vendor-parent control groups. The private message names expected read and user code
+to compare on the named Keycloak client page; a PID alone is not approval context.
 The verification link is in a root-owned 0600 signin.json inside a temporary 0700 device-* directory
 under /run/arcforge-mint; only its pickup directory, never the link/code, appears in stderr. Its exact
 read is checked before staff authorization; wrapping, gateway and staff tokens are revoked. Existing
@@ -112,3 +117,17 @@ still requires working supported publisher binding, required checks, and coordin
 gateway slot. Source/review alone does not constitute installation or live acceptance.
 One Platform owner continues sequentially after this checkpoint; #804 and customer refreshes retain their
 existing owners/order. Do not fan out or repeat the superseded Bitwarden-account approval question.
+
+## Review repair and publication identity (6 November2026)
+
+Exact-head Claude review5795415512 on be20ae75 requires changes despite COMMENTED.
+Default-batch, privilege documentation, isolated mint approval, explicit
+revocation, sudo argument and full-config repairs must pass independent review,
+checks and revised-head Claude GitHub review before ready/merge. No stale verdict.
+
+Samuel's direct WebChat correction relayed by Cato at15:19Adelaide was
+"why cant you just use my github account?". For this existing approved827goal
+only, use existing managed IAMSamuelRodda. This supersedes bot-App-only hold,
+not separate custody, grants, credential handling or runtime gates. Managed
+publisher only; preserve completed request92ff6f7e and837, no raw push/extraction.
+Separate812/813/S6/S4 contributions need their own supported source binding.

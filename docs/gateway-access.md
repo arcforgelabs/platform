@@ -7,7 +7,7 @@ Samuel for anything there.
 
 There is no sudo password on the gateway, and there is no root shell.
 
-- Each operator account (today only `samuel`, `ansible/inventory/hosts.yml`)
+- Each ordinary key-based operator account (today only `samuel`, `ansible/inventory/hosts.yml`)
   has a locked password (`password: "!"`, `tasks/operators.yml`) and one SSH
   key.
 - sudo lets an operator run a fixed list of commands, with `NOPASSWD`, and
@@ -42,6 +42,48 @@ These forms are root only, and **no operator can run them**:
 `-refresh-only`, `state rm`, `init -migrate-state`), `platform-tofu output`
 (`-json`, every value), a
 shell (`sh -c`, `bash -c`), and a script by its path in a checkout.
+
+## Dedicated OpenClaw certificate operator (#781)
+
+This is a separate, disabled-by-default arc-operator account, not a shared
+samuel login and not an entry in platform_operators. Its own owner files are
+operator-cert.yml and openclaw-operator-{sudoers,sshd}.j2 under gateway-runner.
+Its root routes are additions that must be reviewed with this PR:
+
+- Exact queue775 job plus full40-character lowercase main SHA: only
+  platform-role-self, Wazuh manager/status, and agents on prod-forge-gateway or
+  prod-keycloak. Sudo argument regex independently excludes main aliases and
+  optional flags. The forced command admits no shell, PTY or forwarding.
+- Exact781 device-pickup PID: root-owned platform-device-pickup returns only
+  that live process/start-bound, short-lived root0600 approval record. Numeric
+  PID only; no caller-supplied file/path. This deliberately gives the certificate
+  operator a private sign-in link and comparable code, not a staff token.
+  Never send stdout to job/CI logs. Native delivery requires the verified private
+  audience and expected parent path; compare the code on the Keycloak page and
+  check the vendor-parent client name before signing.
+
+Ordinary mint-token and linode-mint-token retain the existing outside
+staff-approve.sh batch by default, including the accessor file and one sign-in
+for up to8reads. Only explicit --job-approval (before the subcommand) opts a
+single job into its own ceremony. It uses PUBLIC Keycloak client openbao-mint
+and separate OpenBao jwt-mint/mint-parent role, never openbao-cli/staff.
+The token has no default/general staff, secret-write or Claude-handoff policy.
+Its distinct group may approve only the Cloudflare master and Linode parent
+control groups; other kv-admin paths retain staff-approve only. Neither flow
+exports a parent value or bypasses the existing guarded read.
+
+Activation needs reviewed Keycloak client, root-token policy/CA ceremony,
+verified public CA, inventory enable+CA, role run and authoritative Haven host
+pin, in that order; a role run alone is not activation. Explicit inventory
+platform_openclaw_operator_revoke=true with enabled=false denies new SSH
+sessions and removes this account's trust, sudo and dispatch. Default false is
+not revocation. Reconcile active jobs first; revocation does not kill an
+established privileged job or rotate/delete the CA. The tracked acceptance
+runbook gateway-operator-route-acceptance.md gives the ordered gates and source
+proof; real login/ordinary-user checks remain a live Deploy requirement.
+These are reviewed main-only stages of the approved827goal, not extra typed-go
+requests. Preserve coordinator slot, locks, required review/checks and each
+worker-owned Deploy; actual YubiKey/PIN ceremonies remain necessary.
 
 ## When a step needs something off the list
 

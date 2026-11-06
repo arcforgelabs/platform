@@ -12,7 +12,7 @@ import stat
 import subprocess
 import tempfile
 import urllib.request
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 
 
 class Refused(Exception):
@@ -109,7 +109,7 @@ def request(command, config):
         return capture(ssh + ["arc-operator@" + host, command], env)
 
 
-def deliver_approval(pid, config, send_private, *, audience):
+def deliver_approval(pid, config, send_private, *, audience, expected_path):
     """Native-tool adapter supplied by owning OpenClaw turn; no CLI/HTTP messaging fallback.
 
     The owner must have verified this exact audience as Samuel's private destination.
@@ -117,6 +117,8 @@ def deliver_approval(pid, config, send_private, *, audience):
     """
     if not audience or audience != config.get("samuel_private_audience"):
         raise Refused("unverified private audience")
+    if expected_path not in ("kv-admin/data/cloudflare/master", "kv-admin/data/linode/parent"):
+        raise Refused("unverified parent request")
     raw = request("781 device-pickup " + str(pid), config)
     if len(raw) > 8192:
         raise Refused("pickup too large")
@@ -125,8 +127,15 @@ def deliver_approval(pid, config, send_private, *, audience):
     target, issuer = urlsplit(uri), urlsplit(config["staff_issuer"])
     if data.get("pid") != int(pid) or target.scheme != "https" or target.netloc != issuer.netloc or target.username or target.password or len(uri) > 4096 or any(ord(c) < 32 for c in uri):
         raise Refused("pickup did not match live job and issuer")
+    code = data.get("user_code", "")
+    if data.get("request_path") != expected_path or not re.fullmatch(r"[A-Za-z0-9-]{4,64}", code) \
+            or parse_qs(target.query).get("user_code") != [code] \
+            or target.path != issuer.path.rstrip("/") + "/device" or target.fragment:
+        raise Refused("pickup does not match expected parent and comparable code")
     try:
-        receipt = send_private(audience=audience, message="Approve gateway job " + str(pid) + " with your YubiKey: " + uri)
+        receipt = send_private(audience=audience, message="Approve gateway job " + str(pid) +
+                               " read " + expected_path + ". Compare code " + code +
+                               " on the Keycloak page; client must say vendor-parent approval. " + uri)
     except Exception:
         raise Refused("private delivery failed; outcome unconfirmed, reconcile") from None
     if not isinstance(receipt, dict) or receipt.get("accepted") is not True or not isinstance(receipt.get("id"), str) or not re.fullmatch(r"[A-Za-z0-9:_-]{1,256}", receipt["id"]):

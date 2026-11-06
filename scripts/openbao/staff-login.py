@@ -48,7 +48,7 @@ def bao(args, payload, env):
     return result.stdout
 
 
-def login(deliver):
+def login(deliver, *, mint=False):
     """Return a short-lived staff token in memory; deliver link only via caller custody."""
     pins = Path(os.environ.get("OPENBAO_STAFF_JWT_FILE", Path(__file__).with_name("staff-jwt.json")))
     issuer = json.loads(pins.read_text())["bound_issuer"]
@@ -58,7 +58,8 @@ def login(deliver):
     op = urllib.request.build_opener(
         urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx), NoRedirect(),
     )
-    code, dev = post(op, issuer, "auth/device", {"client_id": "openbao-cli"})
+    client = "openbao-mint" if mint else "openbao-cli"
+    code, dev = post(op, issuer, "auth/device", {"client_id": client})
     if code != 200:
         sys.exit(f"Device sign-in refused (HTTP {code}). Check the staff client; then try again.")
     link = dev["verification_uri_complete"]
@@ -78,15 +79,15 @@ def login(deliver):
             break
         code, token = post(op, issuer, "token", {
             "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-            "client_id": "openbao-cli", "device_code": dev["device_code"],
+            "client_id": client, "device_code": dev["device_code"],
         })
         if code == 200:
             env = os.environ.copy()
             # An old token or a wrapping setting must not change this login.
             for name in ("BAO_TOKEN", "VAULT_TOKEN", "BAO_WRAP_TTL", "VAULT_WRAP_TTL"):
                 env.pop(name, None)
-            reply = bao(["write", "-format=json", "auth/jwt-staff/login", "-"],
-                        json.dumps({"role": "staff", "jwt": token["access_token"]}).encode(), env)
+            reply = bao(["write", "-format=json", "auth/jwt-mint/login" if mint else "auth/jwt-staff/login", "-"],
+                        json.dumps({"role": "mint-parent" if mint else "staff", "jwt": token["access_token"]}).encode(), env)
             auth = json.loads(reply)["auth"]
             return auth["client_token"]
         if token.get("error") == "slow_down":

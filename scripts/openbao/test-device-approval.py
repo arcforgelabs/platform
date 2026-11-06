@@ -21,9 +21,46 @@ def load(name, path):
 
 staff = load("device_staff", ROOT / "scripts/openbao/staff-login.py")
 mint = load("device_mint", ROOT / "scripts/cloudflare/mint-token")
+linode = load("device_linode", ROOT / "scripts/linode/mint-token")
 
 
 class DeviceTests(unittest.TestCase):
+    def test_linode_cli_forwards_explicit_job_mode_through_real_parent_loader(self):
+        execute = importlib.machinery.SourceFileLoader.exec_module
+        for enabled in (False, True):
+            observed = []
+            def execute_parent(loader, module):
+                execute(loader, module)  # Real reviewed minter source, not a fake loader.
+                def parent_boundary(**options):
+                    observed.append(options)
+                    return "synthetic-linode-parent"
+                module.master_from_openbao = parent_boundary  # Only external OpenBao boundary.
+            with patch.object(linode, "CLOUDFLARE_MINT", [str(ROOT / "scripts/cloudflare/mint-token")]), \
+                    patch.object(importlib.machinery.SourceFileLoader, "exec_module", autospec=True, side_effect=execute_parent), \
+                    patch.object(linode, "Api") as api, patch.object(linode, "cmd_list"):
+                linode.main((["--job-approval"] if enabled else []) + ["list"])
+                self.assertEqual(observed, [{"path": "kv-admin/data/linode/parent", "job_approval": enabled}])
+                self.assertEqual(api.call_args.args[0], "synthetic-linode-parent")
+                api.return_value.close.assert_called_once()
+
+    def test_plain_read_preserves_external_batch_approval_and_accessor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            calls = []
+            def bao(args, token, stdin=None):
+                if args[0] == "unwrap":
+                    self.assertEqual((Path(directory) / (str(os.getpid()) + ".accessor")).read_text(), "accessor123\n")
+                    calls.append("waiting")
+                    if len(calls) == 1:
+                        return subprocess.CompletedProcess([], 1, b"", b"pending outside approval")
+                    return subprocess.CompletedProcess([], 0, json.dumps({"data": {"data": {"token": "synthetic-parent"}}}).encode())
+                return subprocess.CompletedProcess([], 0)
+            with patch.object(mint, "ACCESSOR_DIR", directory), patch.object(mint, "job_staff_login", side_effect=AssertionError("plain mint must not start device login")), \
+                    patch.object(mint, "gateway_login", return_value="synthetic-gateway"), patch.object(mint, "bao_json", return_value={"wrap_info": {"token": "synthetic-wrap", "accessor": "accessor123"}}), \
+                    patch.object(mint, "bao", side_effect=bao), patch.object(mint.time, "sleep"):
+                self.assertEqual(mint.master_from_openbao(wait=1, poll=0), "synthetic-parent")
+                self.assertEqual(calls, ["waiting", "waiting"])
+            self.assertEqual(list(Path(directory).iterdir()), [])
+
     def test_pending_slowdown_and_memory_only_return(self):
         issuer = json.loads((ROOT / "scripts/openbao/staff-jwt.json").read_text())["bound_issuer"]
         link = issuer + "/device?user_code=SYNTHETIC"
@@ -37,6 +74,15 @@ class DeviceTests(unittest.TestCase):
             self.assertEqual([c.args[0] for c in sleep.call_args_list], [1, 1, 6])
             self.assertEqual(bao.call_count, 1)
             self.assertEqual(bao.call_args.args[0][0], "write")  # never bao login/token helper
+
+    def test_job_device_uses_dedicated_client_and_mount(self):
+        issuer = json.loads((ROOT / "scripts/openbao/staff-jwt.json").read_text())["bound_issuer"]
+        replies = [(200, {"verification_uri_complete": issuer + "/device?user_code=SYNTHETIC", "device_code": "private", "expires_in": 60, "interval": 1}), (200, {"access_token": "synthetic-jwt"})]
+        with patch.dict(os.environ, {"BAO_ADDR": "https://synthetic.example"}), patch.object(staff, "post", side_effect=replies) as post, patch.object(staff.time, "sleep"), patch.object(staff, "bao", return_value=b'{"auth":{"client_token":"synthetic-staff"}}') as bao:
+            self.assertEqual(staff.login(lambda _: None, mint=True), "synthetic-staff")
+            self.assertTrue(all(call.args[3]["client_id"] == "openbao-mint" for call in post.call_args_list))
+            self.assertEqual(bao.call_args.args[0][2], "auth/jwt-mint/login")
+            self.assertEqual(json.loads(bao.call_args.args[1])["role"], "mint-parent")
 
     def test_denial_expiry_and_foreign_link_never_login(self):
         issuer = json.loads((ROOT / "scripts/openbao/staff-jwt.json").read_text())["bound_issuer"]
@@ -52,7 +98,7 @@ class DeviceTests(unittest.TestCase):
         with patch.object(mint, "job_staff_login", return_value="synthetic-staff"),                 patch.object(mint, "gateway_login", return_value="synthetic-gateway"),                 patch.object(mint, "bao_json", side_effect=[{"wrap_info": {"token": "synthetic-wrap", "accessor": "accessor123"}},
                                                           {"data": {"request_path": "kv-admin/data/wrong", "approved": False}}]) as api,                 patch.object(mint, "bao", return_value=subprocess.CompletedProcess([], 0)),                 patch.object(mint.os, "makedirs"), patch("builtins.open", side_effect=OSError("synthetic no disk")):
             with self.assertRaises(SystemExit):
-                mint.master_from_openbao()
+                mint.master_from_openbao(job_approval=True)
             self.assertEqual(api.call_count, 2)  # wrong read is never authorized/unwrapped
             revoked = [call.args[1] for call in mint.bao.call_args_list if call.args[0] == ["token", "revoke", "-self"]]
             self.assertIn("synthetic-staff", revoked)
@@ -68,7 +114,7 @@ class DeviceTests(unittest.TestCase):
                     values[4] = 0  # Synthetic owner observation; no production ownership bypass.
                     return os.stat_result(values)
 
-                def login(deliver):
+                def login(deliver, *, mint=False):
                     deliver("https://synthetic.example/device?user_code=SYNTHETIC")
                     files = list(Path(directory).glob("device-*/signin.json"))
                     self.assertEqual(len(files), 1)
@@ -85,15 +131,15 @@ class DeviceTests(unittest.TestCase):
                 with patch.object(mint, "ACCESSOR_DIR", directory), patch.object(mint.os, "lstat", side_effect=root_owned), patch.dict(os.environ, {"BAO_ADDR": "https://synthetic.example"}), patch.object(importlib.machinery.SourceFileLoader, "exec_module", side_effect=module_setup):
                     if cancel:
                         with self.assertRaises(SystemExit):
-                            mint.job_staff_login()
+                            mint.job_staff_login("kv-admin/data/cloudflare/master")
                     else:
-                        self.assertEqual(mint.job_staff_login(), "synthetic-memory-only-staff")
+                        self.assertEqual(mint.job_staff_login("kv-admin/data/cloudflare/master"), "synthetic-memory-only-staff")
                 self.assertEqual(list(Path(directory).iterdir()), [])
 
     def test_auth_denial_precedes_parent_read(self):
         with patch.object(mint, "job_staff_login", side_effect=SystemExit("denied")),                 patch.object(mint, "gateway_login") as gateway, patch.object(mint, "bao_json") as api:
             with self.assertRaises(SystemExit):
-                mint.master_from_openbao()
+                mint.master_from_openbao(job_approval=True)
             gateway.assert_not_called()
             api.assert_not_called()
 

@@ -75,6 +75,30 @@ for group in staff-write staff-approve; do
   bao write "identity/group-alias${alias_id:+/id/$alias_id}" \
     name="$group" mount_accessor="$accessor" canonical_id="$id" >/dev/null
 done
+# A separate mount prevents a mint JWT inheriting jwt-staff external groups
+# (including staff-write and the Claude handoff exception). Reuse the pinned
+# ES256 public key; azp/aud/group must match this dedicated client.
+if ! bao auth list -format=json | jq -e 'has("jwt-mint/")' >/dev/null; then
+  bao auth enable -path=jwt-mint jwt >/dev/null
+fi
+printf '%s' "$config" | bao write auth/jwt-mint/config - >/dev/null
+jq -n '{role_type: "jwt", bound_audiences: ["openbao-mint"], user_claim: "sub", groups_claim: "groups",
+  bound_claims: {azp: "openbao-mint", groups: ["staff-approve"]},
+  token_ttl: "5m", token_max_ttl: "5m", token_explicit_max_ttl: "5m", token_no_default_policy: true
+}' | bao write auth/jwt-mint/role/mint-parent - >/dev/null
+mint_accessor="$(bao auth list -format=json | jq -r '."jwt-mint/".accessor')"
+if existing="$(bao read -format=json identity/group/name/mint-parent-approve 2>/dev/null)"; then
+  mint_id="$(jq -r .data.id <<<"$existing")"
+  mint_alias="$(jq -r '.data.alias.id // empty' <<<"$existing")"
+  bao write "identity/group/id/$mint_id" type=external policies=mint-parent-approve >/dev/null
+else
+  mint_id="$(bao write -field=id identity/group name=mint-parent-approve type=external policies=mint-parent-approve)"
+  mint_alias=""
+fi
+alias_path=identity/group-alias
+if [ -n "$mint_alias" ]; then alias_path="$alias_path/id/$mint_alias"; fi
+bao write "$alias_path" name=staff-approve mount_accessor="$mint_accessor" canonical_id="$mint_id" >/dev/null
+
 # Machine sign-in (platform#220, Samuel 2 Nov 2026: people sign in with
 # Keycloak, machines with certificates). pki-machines/ is a CA that never
 # leaves OpenBao. Each machine gets a pki role that issues only its own name,

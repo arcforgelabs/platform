@@ -113,3 +113,16 @@ public keys from the `openbao_jwt` output. No OIDC role, no discovery.
   request to `scripts/openbao/staff-jwt.json`, then the OpenBao `staff` step), set the new key active, prove a sign-in, then remove the old key
   here and in OpenBao.
 - None of this changes `keycloak_saml_client.linode` or `linode-browser`.
+
+### Isolated vendor-parent approval client (#781)
+
+Reviewed source also defines public device-only openbao-mint, reusing the same
+passkey flow and pinned ES256 key but a distinct openbao-mint audience. The
+client display names the vendor-parent approval and asks for code comparison.
+It is not general staff sign-in: OpenBao configure-staff creates separate
+jwt-mint/mint-parent auth/identity binding. A person in staff-approve gets only
+mint-parent-approve there, not the general jwt-staff group/handoff/write grants.
+This group satisfies only exact Cloudflare-master/Linode-parent control groups.
+Ordinary minters retain outside batch approval; --job-approval is explicit.
+No client secret/new signing key or live Keycloak change is introduced by source.
+Activation follows docs/gateway-operator-route-acceptance.md in a reviewed Deploy.

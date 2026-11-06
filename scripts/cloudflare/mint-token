@@ -227,18 +227,27 @@ def put_openbao(path: str, data: dict) -> None:
         bao(["token", "revoke", "-self"], gateway)
 
 
-def job_staff_login():
+def job_staff_login(expected):
     """Private local link pickup, no chat/log delivery or token-helper persistence."""
     import importlib.machinery
     import importlib.util
     import tempfile
-    candidates = ["/usr/local/libexec/platform-runner/staff-login.py",
-                  str(pathlib.Path(__file__).resolve().parents[1] / "openbao/staff-login.py")]
+    if expected not in (MASTER_PATH, "kv-admin/data/linode/parent"):
+        die("job approval admits only the two vendor parent paths")
+    candidates = ["/usr/local/libexec/platform-runner/staff-login.py"]
+    # A privileged production process never imports a checkout fallback.
+    if os.geteuid() != 0:
+        candidates.append(str(pathlib.Path(__file__).resolve().parents[1] / "openbao/staff-login.py"))
     if not os.environ.get("BAO_ADDR"):
         os.environ["BAO_ADDR"] = openbao_addr()
     source = next((p for p in candidates if os.path.isfile(p)), None)
     if source is None:
         die("staff device flow is not installed; run the reviewed gateway role")
+    if os.geteuid() == 0:
+        for path in [pathlib.Path(source), *pathlib.Path(source).parents]:
+            info = path.lstat()
+            if info.st_uid != 0 or info.st_mode & 0o022 or stat.S_ISLNK(info.st_mode):
+                die("unsafe installed staff device flow")
     loader = importlib.machinery.SourceFileLoader("mint_staff_login", source)
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(module)
@@ -253,11 +262,16 @@ def job_staff_login():
             file = os.path.join(directory, "signin.json")
             fd = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w") as output:
-                json.dump({"verification_uri_complete": link, "pid": os.getpid(),
+                from urllib.parse import urlsplit, parse_qs
+                code = parse_qs(urlsplit(link).query).get("user_code", [])
+                if len(code) != 1 or not re.fullmatch(r"[A-Za-z0-9-]{4,64}", code[0]):
+                    die("device link lacks one comparable user code")
+                json.dump({"verification_uri_complete": link, "request_path": expected,
+                           "user_code": code[0], "pid": os.getpid(),
                            "start_ticks": pathlib.Path("/proc/self/stat").read_text().rsplit(")", 1)[1].split()[19]}, output)
             print("mint-token: waiting for private staff YubiKey approval; job " + str(os.getpid()) + "; root-owned pickup " + directory,
                   file=sys.stderr, flush=True)
-        return module.login(deliver)
+        return module.login(deliver, mint=True)
 
 
 def approve_job_read(staff, accessor, expected):
@@ -268,13 +282,15 @@ def approve_job_read(staff, accessor, expected):
     bao_json(["write", "sys/control-group/authorize", "accessor=" + accessor], staff, "approve waiting read")
 
 
-def master_from_openbao(show=None, wait: int = APPROVAL_WAIT, poll: float = 3, path: str = MASTER_PATH) -> str:
+def master_from_openbao(show=None, wait: int = APPROVAL_WAIT, poll: float = 3, path: str = MASTER_PATH, *, job_approval=False) -> str:
     """A parent key's field token from kv-admin, after one staff-approve approval. Never printed.
 
     The Cloudflare master by default; scripts/linode/mint-token reads the Linode parent with it."""
-    # Authenticate before creating the five-minute guarded read. show is the existing
-    # attended/test adapter; unattended production default owns the whole ceremony.
-    staff = job_staff_login() if show is None else None
+    # Preserve one-sign-in batch/external approval by default (#690/#693).
+    # Only an explicit job opts into the isolated, restricted device client.
+    if job_approval and (show is not None or path not in (MASTER_PATH, "kv-admin/data/linode/parent")):
+        die("job approval requires one admitted parent and no outside adapter")
+    staff = job_staff_login(path) if job_approval else None
     gateway = ""
     accessor_file = None
     try:
@@ -722,6 +738,8 @@ def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="mint-token", description=__doc__.split("\n\n")[0])
     p.add_argument("--master", choices=["openbao", "stdin"], default="openbao",
                    help="where the master token comes from (default openbao, after a staff-approve approval; stdin: break glass)")
+    p.add_argument("--job-approval", action="store_true",
+                   help="explicit single-job restricted device approval; default retains staff-approve batch")
     sub = p.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("mint")
     m.add_argument("name")
@@ -767,7 +785,10 @@ def main(argv: list[str], stdin=sys.stdin, curl: str = CURL, now: datetime | Non
     if checked and a.preflight:
         print(json.dumps({"preflight": "ok", "name": a.name}))
         return
-    master = master_from_openbao() if a.master == "openbao" else stdin.readline().strip()
+    if a.job_approval and a.master != "openbao":
+        die("job approval cannot be combined with stdin master")
+    master = (master_from_openbao(job_approval=True) if a.job_approval else master_from_openbao()) \
+        if a.master == "openbao" else stdin.readline().strip()
     api = Api(master, curl=curl)
     try:
         if a.cmd == "mint":

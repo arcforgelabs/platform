@@ -206,8 +206,9 @@ platform_repo_root: "{{ playbook_dir }}/../.."
 platform_operators: []
 
 # #781: dedicated certificate-only account; activation needs the verified PUBLIC CA.
-# False leaves existing trust untouched; revocation/disable is a separately approved step.
+# False leaves existing trust untouched. Explicit revoke denies new logins and removes trust/sudo.
 platform_openclaw_operator_enabled: false
+platform_openclaw_operator_revoke: false
 platform_openclaw_operator_ca: ""
 
 # The key mint scripts, installed root-owned in /usr/local/sbin so sudo never

@@ -7,7 +7,7 @@ import re
 import stat
 import sys
 import time
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 
 BASE = Path("/run/arcforge-mint")
 PINS = Path("/usr/local/libexec/platform-runner/staff-jwt.json")
@@ -51,7 +51,15 @@ def read_link(pid):
             target = urlsplit(uri)
             if len(uri) > 4096 or target.scheme != "https" or target.netloc != issuer.netloc or target.username or target.password or any(ord(c) < 32 for c in uri):
                 raise ValueError("invalid verification origin")
-            found.append({"pid": int(pid), "verification_uri_complete": uri})
+            expected = data.get("request_path")
+            code = data.get("user_code", "")
+            if expected not in ("kv-admin/data/cloudflare/master", "kv-admin/data/linode/parent") \
+                    or not re.fullmatch(r"[A-Za-z0-9-]{4,64}", code) \
+                    or parse_qs(target.query).get("user_code") != [code] \
+                    or target.path != issuer.path.rstrip("/") + "/device" or target.fragment:
+                raise ValueError("invalid job approval binding")
+            found.append({"pid": int(pid), "verification_uri_complete": uri,
+                          "request_path": expected, "user_code": code})
         finally:
             os.close(fd)
     if len(found) != 1:
