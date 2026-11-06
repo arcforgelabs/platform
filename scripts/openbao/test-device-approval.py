@@ -145,7 +145,7 @@ class DeviceTests(unittest.TestCase):
                 def module_setup(module):
                     module.login = login  # Replace only external device sign-in, execute pickup owner.
 
-                with patch.object(mint, "ACCESSOR_DIR", directory), patch.object(mint.os, "lstat", side_effect=root_owned), patch.dict(os.environ, {"BAO_ADDR": "https://synthetic.example"}), patch.object(importlib.machinery.SourceFileLoader, "exec_module", side_effect=module_setup):
+                with patch.object(mint.os, "geteuid", return_value=1000), patch.object(mint, "ACCESSOR_DIR", directory), patch.object(mint.os, "lstat", side_effect=root_owned), patch.dict(os.environ, {"BAO_ADDR": "https://synthetic.example"}), patch.object(importlib.machinery.SourceFileLoader, "exec_module", side_effect=module_setup):
                     if cancel:
                         with self.assertRaises(SystemExit):
                             mint.job_staff_login("kv-admin/data/cloudflare/master")

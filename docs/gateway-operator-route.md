@@ -79,7 +79,19 @@ default. Explicit --job-approval alone starts dedicated Keycloak openbao-mint de
 a single mint job, before creating its guarded read. The restricted jwt-mint/mint-parent token stays in memory: no token-helper write. Its separate
 identity mount/group grants no general staff/handoff/secret-write access and can satisfy only the
 two exact vendor-parent control groups. The private message names expected read and user code
-to compare on the named Keycloak client page; a PID alone is not approval context.
+to compare on the Keycloak page; a PID alone is not approval context.
+The code comparison detects stale links and typing errors, not job origin: the
+agent controls both displayed values. The isolated client requests consent,
+not an every-job guarantee: Keycloak can reuse a persisted grant or skip
+consent when no attached scope is displayed. Synthetic end-to-end proof must
+show the named client, Grant/Deny behavior before token release, an attached
+consent-displayed scope, and a second sign-in by the same user. One first-grant
+screenshot is insufficient. General openbao-cli link substitution is outside
+the isolated-client guarantee and is not prevented by comparing the code. A false link can obtain an approve-only token
+able to authorize a waiting Cloudflare/Linode parent read, but cannot read a
+key or start that read. Origin binding needs a trusted display outside the
+agent-writable channel. Samuel must explicitly decide this residual risk on
+#781 before enabling the job route; this source does not accept it.
 The verification link is in a root-owned 0600 signin.json inside a temporary 0700 device-* directory
 under /run/arcforge-mint; only its pickup directory, never the link/code, appears in stderr. Its exact
 read is checked before staff authorization; wrapping, gateway and staff tokens are revoked. Existing

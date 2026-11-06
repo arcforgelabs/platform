@@ -77,7 +77,14 @@ delivery; do not replace technical gates with another generic go ask.
    source tests are not this proof.
 6. Bind Haven gateway hostname/port to existing authoritative host-key record.
    No keyscan/accept-new-as-authority. Bind actual native private delivery. Compare
-   expected parent path and user code on Keycloak vendor-parent client page;
+   expected parent path and user code on the Keycloak page. Capture the
+   synthetic consent screen naming the vendor-parent client after YubiKey
+   authentication and before token release; prove Deny releases no token.
+   Confirm an attached scope is displayed and repeat sign-in as the same user:
+   Keycloak may persist consent or skip undisplayed scopes, so one first-grant
+   screenshot is insufficient. Do not infer an every-job consent guarantee.
+   A matching agent-displayed code is not origin binding. Record Samuel's
+   explicit decision on the false-link residual risk on #781 before enabling;
    never approve a general staff sign-in from a relayed job link.
 7. Refresh queue/source/go fingerprint and slot for a real job, retaining exact
    path, one unwrap, revocation and UNKNOWN reconciliation. Phone/NFC/YubiKey

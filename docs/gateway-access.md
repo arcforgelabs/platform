@@ -51,27 +51,44 @@ samuel login and not an entry in platform_operators. Its own owner files are
 operator-cert.yml and openclaw-operator-{sudoers,sshd}.j2 under gateway-runner.
 Its root routes are additions that must be reviewed with this PR:
 
-- Exact queue775 job plus full40-character lowercase main SHA: only
+- Exact queue 775 job plus full 40-character lowercase main SHA: only
   platform-role-self, Wazuh manager/status, and agents on prod-forge-gateway or
   prod-keycloak. Sudo argument regex independently excludes main aliases and
   optional flags. The forced command admits no shell, PTY or forwarding.
-- Exact781 device-pickup PID: root-owned platform-device-pickup returns only
-  that live process/start-bound, short-lived root0600 approval record. Numeric
+- Exact 781 device-pickup PID: root-owned platform-device-pickup returns only
+  that live process/start-bound, short-lived root-owned 0600 approval record. Numeric
   PID only; no caller-supplied file/path. This deliberately gives the certificate
   operator a private sign-in link and comparable code, not a staff token.
   Never send stdout to job/CI logs. Native delivery requires the verified private
-  audience and expected parent path; compare the code on the Keycloak page and
-  check the vendor-parent client name before signing.
+  audience and expected parent path. Compare the code on the Keycloak page.
+  Where a consent screen is shown, check the vendor-parent client name
+  before granting access; deny any other client. Do not treat consent_required
+  as a guarantee: Keycloak may reuse a prior grant or skip undisplayed scopes.
+  The matching code detects stale links or typing errors, not their origin.
 
 Ordinary mint-token and linode-mint-token retain the existing outside
 staff-approve.sh batch by default, including the accessor file and one sign-in
-for up to8reads. Only explicit --job-approval (before the subcommand) opts a
+for up to 8 reads. Only explicit --job-approval (before the subcommand) opts a
 single job into its own ceremony. It uses PUBLIC Keycloak client openbao-mint
 and separate OpenBao jwt-mint/mint-parent role, never openbao-cli/staff.
 The token has no default/general staff, secret-write or Claude-handoff policy.
 Its distinct group may approve only the Cloudflare master and Linode parent
 control groups; other kv-admin paths retain staff-approve only. Neither flow
 exports a parent value or bypasses the existing guarded read.
+
+The agent supplies both the link and the displayed code, so a matching code is
+not independent proof that the link belongs to this gateway job. A false link
+can still yield an approve-only token able to approve a waiting Cloudflare
+master or Linode parent read. It cannot itself read a key or create that read.
+A trusted code display outside the agent's writable channel would be needed
+for origin binding. This residual risk is recorded on #781 for Samuel's
+explicit decision; it is **not accepted by this source change**. Keep the job
+route disabled until that decision and real consent-screen proof exist,
+including a second sign-in by the same user. Verify that an attached scope
+is displayed and that Deny releases no token. A one-off screenshot can pass
+while repeat jobs show no consent; that is not acceptance. If the agent
+substitutes a general openbao-cli flow, the isolated-client restrictions do
+not apply; the matching code does not protect against that substitution.
 
 Activation needs reviewed Keycloak client, root-token policy/CA ceremony,
 verified public CA, inventory enable+CA, role run and authoritative Haven host

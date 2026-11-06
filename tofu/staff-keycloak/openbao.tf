@@ -133,7 +133,9 @@ resource "keycloak_openid_client" "openbao_mint" {
   oauth2_device_code_lifespan               = "300"
   oauth2_device_polling_interval            = "5"
   access_token_lifespan                     = "300"
-  consent_required                          = false
+  consent_required                          = true
+  # Request consent, not an every-job guarantee: Keycloak can reuse grants.
+  # Activation must prove a displayed scope and same-user repeat sign-in.
   full_scope_allowed                        = false
 
   # A fresh YubiKey touch for each sign-in, as for Linode.
