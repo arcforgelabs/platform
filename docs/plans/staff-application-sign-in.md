@@ -1,11 +1,20 @@
 # Staff application sign-in
 
 Related: #727, #848, #846. Source design, 6 November 2026; not live acceptance.
-Samuel approved finishing staff app SSO at 22:56 Adelaide on 6 November.
+Samuel approved completion work at 22:56 Adelaide on 6 November.
+The identity choice remains open after his clarification at 23:48 Adelaide.
+Astra reviewed head 8712f7e and found that this plan treated that choice as settled.
+Keep merge and deployment held until Samuel selects the application identity route.
+The earlier bootstrap audit did not approve this exact issuer choice.
 
 ## Authentication is not authorization
 
-Reuse the existing Arc Forge sign-in connection, not a second IdP or OIDC client.
+Proposed route: reuse the existing Arc Forge sign-in connection.
+This proposal uses Linode application identity, not Google staff identity.
+Google staff Keycloak protects infrastructure and stays private.
+Do not expose its endpoints to make Cloudflare OIDC work.
+If Samuel requires Google staff identity for Gateway login, review that different design first.
+The source below implements only the proposed application route.
 Its owner is tofu/keycloak: the public application realm serves both staff and
 customer organizations, disables registration and requires verified email. The
 confidential cloudflare-access client uses authorization code and PKCE S256.
@@ -78,11 +87,15 @@ Pinned evidence: [Cloudflare identity](https://github.com/openclaw/openclaw/blob
 and [trusted proxy](https://github.com/openclaw/openclaw/blob/v2026.11.5-beta.1/docs/gateway/trusted-proxy-auth.md).
 Resolve the beta again before installation. Record the installed version.
 
-Device enrollment limits do not limit all HTTP access. In this beta, ordinary
-trusted-proxy HTTP APIs default to scopes that include administrator access when
-x-openclaw-scopes is absent. Do not claim non-admin HTTP separation from device
-scopes or identityScopes. Verify this boundary before admitting a non-admin user.
+Device enrollment limits and identityScopes do not govern all HTTP access.
+The beta starts with trusted-client scopes when x-openclaw-scopes is absent.
+It then applies applyHttpOperatorRoleScopeCeiling to those scopes.
+The internal golden profile configures observer as the default role.
+Thus the missing header alone does not establish observer-to-administrator access.
+Verify the profile assignment, role ceiling and each enabled HTTP route before activation.
+Missing role rules, owner authority and shared-secret access need separate checks.
 Client-supplied scope headers must not increase access.
+Pinned source: [HTTP role ceiling](https://github.com/openclaw/openclaw/blob/v2026.11.5-beta.1/src/gateway/http-auth-utils.ts#L682-L718).
 Browser sign-in also does not prove native Linux sign-in through Access.
 Test the native client separately. Do not open an Access bypass to make it work.
 
