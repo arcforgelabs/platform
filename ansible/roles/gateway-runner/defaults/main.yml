@@ -120,6 +120,9 @@ platform_plan_stacks:
   # tofu/vultr-identities is not listed on purpose: it has no plan key, its
   # state holds every Vultr service user's key, and it is planned and
   # applied only from a root shell with Samuel's one-time owner key.
+  # Internal maintenance host: encrypted state contains join and tunnel keys.
+  # No PR code receives its secrets; activation stays an attended job.
+  maintenance-gateway: main
   # Customer Gateways (#117): its state holds tailnet join keys, tunnel
   # tokens and R2 keys. A pull request adds or changes customers/<name>.yaml.
   customers:
@@ -172,6 +175,10 @@ platform_deploy_keys:
   # signs in with it. Many hosts, so no SSH config block.
   - name: customers-deploy
     stack: customers
+  - name: maintenance-deploy
+    host: prod-arc-maint-01
+    hostname: prod-arc-maint-01.tail652898.ts.net
+    stack: maintenance-gateway
   # Arc's hand-built Gateway (platform#127, #220): no stack puts the key on
   # the host, so its public half is added to deploy's authorized_keys by hand
   # with a Deploy record.
@@ -260,6 +267,8 @@ platform_mint_scripts:
   # from their owners (platform#117).
   - src: ansible/roles/gateway-runner/files/platform-customer-gateway
     dest: platform-customer-gateway
+  - src: ansible/roles/gateway-runner/files/platform-maintenance-gateway
+    dest: platform-maintenance-gateway
   # Runs playbooks/staff-keycloak.yml on prod-staff-keycloak from a commit on
   # main, over the root-only staff-keycloak-deploy key, while its door is open
   # (platform#599 step 3).
@@ -270,3 +279,8 @@ platform_mint_scripts:
   # (platform#170, #215 step 5.1).
   - src: ansible/roles/gateway-runner/files/platform-keycloak
     dest: platform-keycloak
+  # Runs one Internal test-box sweep (scripts/testbox) from a commit on
+  # main: stock Crabbox makes each cloud box with the key in
+  # apply/testbox.env, runs the suite and deletes the box (platform#804).
+  - src: ansible/roles/gateway-runner/files/platform-testbox
+    dest: platform-testbox

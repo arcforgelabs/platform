@@ -18,6 +18,18 @@
          | combine(openclaw_gateway_golden, recursive=True, list_merge='replace') -%}
       {{ merged | combine({'gateway': merged.gateway | combine({'auth': openclaw_gateway_golden.gateway.auth})}) }}
 
+# Recursive merge must not retain an old embedding key or session index when
+# Knowledge owns memory. Other plugin entries and unrelated config stay intact.
+- name: Replace legacy search settings for internal Knowledge memory
+  ansible.builtin.set_fact:
+    openclaw_gateway_config_want: "{{ openclaw_gateway_config_want | combine({'memory': openclaw_gateway_golden.memory}) }}"
+  when: openclaw_gateway_profile != 'customer'
+
+- name: Check merged memory scope before stopping or writing the Gateway
+  ansible.builtin.import_tasks: memory-scope.yml
+  vars:
+    openclaw_gateway_memory_scope_config: "{{ openclaw_gateway_config_want }}"
+
 # Upstream: a config write can restart the Gateway, so the whole change is
 # one write with the Gateway stopped.
 - name: Stop the Gateway for the one config write

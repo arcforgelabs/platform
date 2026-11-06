@@ -3,7 +3,7 @@
 # Bitwarden.
 resource "cloudflare_r2_bucket" "backups" {
   account_id    = var.account_id
-  name          = "${var.client_id}-gw-backups"
+  name          = var.backup_bucket
   location      = "oc"
   storage_class = "Standard"
 

@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Verify only the new internal profile against its recorded beta release.
+# No Gateway start, sign-in, provider call or real secret is used.
+set -euo pipefail
+role="$(cd "$(dirname "$0")/.." && pwd)"
+root="$(cd "$role/../../.." && pwd)"
+version="$(awk '$1 == "openclaw_gateway_version:" {print $2}' "$root/hosts/prod-arc-maint-01/gateway.yml")"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+npm install --prefix "$work/oc" --no-audit --no-fund --ignore-scripts --silent "openclaw@$version"
+# Install through the pinned runtime in a synthetic HOME, not the active Gateway.
+# Knowledge is bundled. Only Lossless needs a package install.
+plugin_home="$work/plugin-home"
+mkdir -p "$plugin_home/.openclaw"
+printf '{}\n' > "$plugin_home/.openclaw/openclaw.json"
+lossless_version="$(awk '$1 == "openclaw_gateway_lossless_version:" {gsub(/"/, "", $2); print $2}' "$role/defaults/main.yml")"
+HOME="$plugin_home" OPENCLAW_STATE_DIR="$plugin_home/.openclaw" OPENCLAW_CONFIG_PATH="$plugin_home/.openclaw/openclaw.json" \
+  node "$work/oc/node_modules/openclaw/openclaw.mjs" plugins install \
+  "npm:@martian-engineering/lossless-claw@$lossless_version" --force --pin --no-enable --accept-capabilities
+for key in false true; do
+  home="$plugin_home"
+  ANSIBLE_LOCALHOST_WARNING=false ansible localhost -c local -i localhost, \
+    -m ansible.builtin.copy \
+    -a "dest=$home/.openclaw/golden.json mode=0600 content={{ lookup('ansible.builtin.template', '$role/templates/golden.json.j2') }}" \
+    -e "@$role/tests/golden-vars.yml" -e "@$root/hosts/prod-arc-maint-01/gateway.yml" \
+    -e "openclaw_gateway_has_openai_key=$key" -e openclaw_gateway_agent_id=aegis -e ansible_python_interpreter=auto_silent >/dev/null
+  # Retain the installer's source records, as the real golden merge does.
+  python3 - "$home/.openclaw" <<'PYTHON'
+import json,sys
+from pathlib import Path
+root=Path(sys.argv[1]);config=root/'openclaw.json'
+installed=json.loads(config.read_text());golden=json.loads((root/'golden.json').read_text())
+plugins=installed.get('plugins', {})
+plugins['entries']=dict(plugins.get('entries', {}), **golden['plugins']['entries'])
+plugins['slots']=golden['plugins']['slots']
+installed.update(golden);installed['plugins']=plugins
+config.write_text(json.dumps(installed))
+PYTHON
+  HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" \
+    node "$work/oc/node_modules/openclaw/openclaw.mjs" config validate --json > "$work/validate-$key.json"
+  python3 - "$work/validate-$key.json" <<'PYTHON'
+import json,sys
+result=json.load(open(sys.argv[1]))
+assert result['valid'], result
+assert not result.get('warnings'), result
+print('PASS: complete plugin config validates without warnings')
+PYTHON
+  HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" \
+    node "$work/oc/node_modules/openclaw/openclaw.mjs" plugins list --json > "$work/plugins-$key.json"
+  python3 - "$work/plugins-$key.json" "$lossless_version" <<'PYTHON'
+import json,sys
+plugins={p['id']:p for p in json.load(open(sys.argv[1]))['plugins']}
+assert plugins['lossless-claw']['version']==sys.argv[2], plugins.get('lossless-claw')
+for name in ['lossless-claw','knowledge']:
+    assert plugins[name]['enabled'], plugins[name]
+print('PASS: Lossless package and bundled Knowledge are enabled in inventory')
+PYTHON
+ done

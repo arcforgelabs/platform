@@ -1,0 +1,15 @@
+# Internal test box (platform#804). One plan, synthetic data only.
+id: vultr-vhp-4c-8gb-amd
+group: internal
+type: test
+provider: vultr
+plan: vhp-4c-8gb-amd
+region: syd
+route: crabbox
+cpus: 4
+ram_gb: 8
+hourly_usd: 0.066
+monthly_usd: 48
+billed_hours: 1
+baseline: false
+enabled: true

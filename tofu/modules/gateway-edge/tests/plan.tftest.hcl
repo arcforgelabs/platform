@@ -1,0 +1,90 @@
+# Shared security boundary. Fake providers only: no credentials or paid resources.
+mock_provider "cloudflare" {
+  mock_resource "cloudflare_zero_trust_tunnel_cloudflared" {
+    defaults = { id = "11111111-2222-3333-4444-555555555555" }
+  }
+  mock_resource "cloudflare_zero_trust_access_application" {
+    defaults = { aud = "aud-tag-for-test" }
+  }
+}
+variables {
+  name                 = "cacme0"
+  hostname             = "cacme0.arcforge.space"
+  widget_hostname      = "cacme0-widgets.arcforge.space"
+  tunnel_name          = "cacme0-gw"
+  backup_bucket        = "cacme0-gw-backups"
+  dns_comment          = "cacme0 OpenClaw, tofu/customers"
+  staff_emails         = ["ann@acme.example"]
+  support_group_id     = "grp-support"
+  account_id           = "acct0000000000000000000000000000"
+  zone_id              = "zone0000000000000000000000000000"
+  team_name            = "steep-queen-0096"
+  identity_provider_id = "idp-otp"
+}
+
+run "access_app_and_tunnel" {
+  command = plan
+
+
+
+  assert {
+    condition = (
+      cloudflare_zero_trust_access_application.gateway.type == "self_hosted" &&
+      cloudflare_zero_trust_access_application.gateway.allowed_idps == toset(["idp-otp"]) &&
+      cloudflare_zero_trust_access_application.gateway.auto_redirect_to_identity == true &&
+      cloudflare_zero_trust_access_application.gateway.app_launcher_visible == false &&
+      cloudflare_zero_trust_access_application.gateway.http_only_cookie_attribute == true
+    )
+    error_message = "Access app: one login method, instant authentication, launcher hidden, HttpOnly cookies."
+  }
+  assert {
+    condition     = cloudflare_zero_trust_access_policy.staff.session_duration == "24h" && cloudflare_zero_trust_access_policy.support.session_duration == "8h"
+    error_message = "Staff 24 h, support 8 h."
+  }
+  assert {
+    condition     = cloudflare_zero_trust_tunnel_cloudflared.gateway.name == "cacme0-gw" && cloudflare_zero_trust_tunnel_cloudflared.gateway.config_src == "cloudflare"
+    error_message = "Remotely managed tunnel <client id>-gw."
+  }
+  assert {
+    condition = (
+      length(cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress) == 3 &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[0].service == "http://localhost:18789" &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[0].origin_request.access.required == true &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[0].origin_request.access.team_name == "steep-queen-0096" &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[0].origin_request.access.aud_tag == tolist(["aud-tag-for-test"]) &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[0].hostname == "cacme0.arcforge.space" &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[1].hostname == "cacme0-widgets.arcforge.space" &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[1].service == "http://localhost:18790" &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[1].origin_request == null &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[2].service == "http_status:404"
+    )
+    error_message = "Ingress: Access-checked Gateway, widgets with no Access, 404 catch-all."
+  }
+  assert {
+    condition     = alltrue([for r in cloudflare_dns_record.gateway : r.proxied && r.type == "CNAME"])
+    error_message = "Two proxied CNAMEs."
+  }
+  assert {
+    condition     = cloudflare_r2_bucket.backups.name == "cacme0-gw-backups" && cloudflare_r2_bucket.backups.location == "oc"
+    error_message = "Private bucket in Oceania."
+  }
+
+}
+
+run "empty_staff_is_refused" {
+  command = plan
+
+  variables {
+    staff_emails = []
+  }
+
+  expect_failures = [cloudflare_zero_trust_access_group.staff]
+}
+
+run "shared_origin_is_refused" {
+  command = plan
+  variables {
+    widget_hostname = "cacme0.arcforge.space"
+  }
+  expect_failures = [var.widget_hostname]
+}

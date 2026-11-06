@@ -6,6 +6,7 @@
 set -euo pipefail
 
 role="$(cd "$(dirname "$0")/.." && pwd)"
+python3 "$role/tests/test-memory-scope.py"
 version="$(awk '$1 == "openclaw_gateway_version:" {print $2}' "$role/defaults/main.yml")"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -22,7 +23,7 @@ for openai in false true; do
     -m ansible.builtin.copy \
     -a "dest=$home/.openclaw/openclaw.json content={{ lookup('ansible.builtin.template', '$role/templates/golden.json.j2') }}" \
     -e "@$role/tests/golden-vars.yml" -e "openclaw_gateway_has_openai_key=$openai" -e ansible_python_interpreter=auto_silent >/dev/null
-  if HOME="$home" "${openclaw[@]}" config validate >"$work/out" 2>&1; then
+  if HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" "${openclaw[@]}" config validate >"$work/out" 2>&1; then
     echo "PASS openai_key=$openai"
   else
     echo "FAIL openai_key=$openai"
@@ -32,7 +33,7 @@ for openai in false true; do
   fi
   # The main chat is sandboxed, with a writable agent folder and the
   # Gateway-side tools (platform#569).
-  if HOME="$home" "${openclaw[@]}" sandbox explain --json >"$work/explain" 2>"$work/out" &&
+  if HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" "${openclaw[@]}" sandbox explain --json >"$work/explain" 2>"$work/out" &&
     node -e '
       const p = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).sandbox;
       const need = ["memory_search", "web_search", "automations", "skill_workshop"];
