@@ -9,6 +9,7 @@ Steps (tofu/keycloak-host/README.md, "Apply", platform#170, #215 step 5.1):
                 OpenBao, each once; check that the R2 backup key is there
     playbook    ansible-playbook playbooks/keycloak.yml, with the three keys
                 read from OpenBao into one root-only file for the run
+    profile-schema  fixed application profile GET; private artifact + hash only
     realm       apply with the durable arcforge-only management client
     migrate-management  bootstrap apply, custody handoff, durable validation
     check-management    validate durable credential and read-only full plan
@@ -35,7 +36,7 @@ import sys
 ROLE_SELF = "/usr/local/sbin/platform-role-self"
 WORK = "/var/lib/platform-keycloak"
 REF = re.compile(r"main|[0-9a-f]{40}")
-STEPS = ("keys", "playbook", "realm", "migrate-management", "check-management", "retire-bootstrap", "master-events")
+STEPS = ("keys", "playbook", "realm", "migrate-management", "check-management", "retire-bootstrap", "master-events", "profile-schema")
 SCRIPT = "scripts/keycloak/gateway-deploy.sh"
 
 

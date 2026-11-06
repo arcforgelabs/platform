@@ -122,6 +122,14 @@ out="$(run realm)" && ok "realm step runs" || bad "realm failed: $out"
 [ "$(cat "$work/log/realm-mail" 2>/dev/null)" = MAIL-SECRET ] && ok "platform-tofu apply gets TF_VAR_mail_token from OpenBao" || bad "mail token not passed"
 
 [ "$(cat "$work/log/realm-identity")" = 'platform-management arcforge' ] && ok "normal realm uses only arcforge durable principal" || bad "wrong normal principal"
+# Read-only capture must stop at transport failure, never enter apply or GET
+# user records. The real filesystem publisher has its own focused regression.
+before_tofu="$(wc -l <"$work/log/tofu.argv")"
+if out="$(run profile-schema)"; then bad "capture accepted transport failure"; else ok "capture refuses failed authentication"; fi
+[ "$(wc -l <"$work/log/tofu.argv")" = "$before_tofu" ] && ok "capture never runs provider apply or plan" || bad "capture ran platform-tofu"
+grep -q '/realms/arcforge/protocol/openid-connect/token' "$work/log/curl.argv" && ok "capture selects existing durable application principal" || bad "capture used wrong principal"
+[ -z "$(ls -A "$work/run")" ] && ok "failed capture removes private token files" || bad "failed capture left transient files"
+
 # 6. No value ever in argv or output; the token is revoked on every run.
 if grep -qE "tunnel-SECRET|AKID-SECRET|SAK-SECRET|MAIL-SECRET|management-SECRET|$adm" "$work/log/bao.argv" "$work/log/tofu.argv" "$work/log/ansible.argv" "$work/log/curl.argv"; then
   bad "a secret value reached argv"

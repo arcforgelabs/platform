@@ -230,8 +230,23 @@ GET /admin/realms/arcforge/users/profile. No supplied value means a hard input
 validation failure, not an empty/default PUT. This activation input has NOT been
 acquired from production here. Before migration/ordinary realm apply:
 
-1. Through the existing authorized private identity owner, capture the complete
-   live profile (schema only, not user records or tokens), retain its hash and
+1. After installing the reviewed merged wrapper with platform-role-self, use
+   `sudo -n platform-keycloak profile-schema main`.
+   It accepts no URL/path/realm or extra argument, performs only the fixed
+   private application profile GET using an already-held credential, and captures
+   the complete raw response privately. A present durable client is used without
+   bootstrap fallback on error; before migration the existing bootstrap client is
+   explicitly used for this one read, without new grants or credential minting.
+   The only output is the fixed private artifact path and SHA-256:
+   /var/lib/platform-keycloak-profile/<raw-sha256>.json, root-owned 0600 under
+   root-owned 0700. Symlink/untrusted ancestors and unsafe existing artifacts
+   are refused; publication is atomic and no-replacement. Identical capture is
+   idempotent. Unknown extension fields remain in the raw artifact; capture is
+   not approval that the provider can manage them. Invalid JSON/non-profile
+   responses and transport failures publish nothing. No user records, schema
+   contents, token or credential is printed. No input delivery is changed.
+   This is a SOURCE route, not an installed/live capture receipt.
+   Through the authorized private identity owner, review that artifact, retain its hash and
    compare it with the pinned stock schema and deployed extension inventory.
    Do not strip unfamiliar fields or use the synthetic test fixture as live input.
 2. Review that exact schema as the adopted declarative baseline. Supply its JSON
