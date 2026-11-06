@@ -10,13 +10,14 @@ runner groups (GitOps Plan, Repo).
 
 | Rule | Setting |
 |---|---|
-| Pull request | Required. One approval, code owner review (`CODEOWNERS`: Samuel, named again for `.github/workflows/`, `CODEOWNERS` and `tofu/github/`), stale approvals dismissed on push. Squash merge only. |
+| Pull request | Required. Zero required approvals; no mandatory code-owner approval. CODEOWNERS still routes review to Samuel. Stale approvals are dismissed on push. Squash merge only. |
 | Required checks | `context`, `static`, `plan`, `role-test`, `box-policy`, `secret-scan`, from the GitHub Actions app only, and the branch must be up to date with `main`. |
 | History | No deletion, no force push, linear history, signed commits (a squash merge on github.com is signed by GitHub). |
 | Bypass | Organisation admins and repository admins, **in a pull request only** (`bypass_mode = "pull_request"`). Nobody can push to `main` directly. |
 
-Today the hand-made ruleset lets organisation admins bypass **always**, needs
-no approval and requires only `context`. The first apply changes those three.
+Samuel removed mandatory GitHub approvals on 7 November 2026, for public and
+private repositories. This stack owns only platform's ruleset. Independent
+review and required CI remain part of delivery; CODEOWNERS is routing only.
 
 ## Credentials
 
@@ -36,25 +37,26 @@ State: bucket `arcforge-platform-tfstate-github` (from `state_stacks` in
 A pull request can still change `.github/workflows/plan.yml`. It then gets no
 plan on the gateway and no stack's passphrase: `platform-tofu` plans only for
 the workflow file on `main` (platform#56). The branch's own workflow could
-still skip that step and report `plan` as passed, so code owner review is
-what stops it weakening the check: such a change needs Samuel's approval, or
-his own bypass on his own pull request.
+still skip that step and report the job as passed. With mandatory code-owner
+approval removed, this is a known limit: review workflow changes independently
+and do not treat a green job alone as proof of a real gateway plan. The gateway
+continues to refuse an untrusted workflow; this change does not relax that gate.
 
 ## Apply
 
-Apply this stack last in GitOps 2. The `plan` check becomes required here, so
-the runner and the bootstrap stack must work first, or every pull request is
-blocked.
+The GitHub stack is not in APPLY_STACKS; merging does not deploy it automatically.
+After the PR checks and independent review pass, merge the source repair and
+open a Deploy record under docs/tracking.md. On prod-forge-gateway, from a copy
+of merged main, run:
 
-1. Apply `tofu/bootstrap` again for the `github` state bucket (fresh apply
-   token, revoked after). Make the stack's passphrase and mint its two R2
-   tokens. Write the two files above on the gateway.
-2. Merge this pull request.
-3. From a root shell on the gateway, in a copy of merged main:
-   `platform-tofu apply tofu/github`. Read the plan: one import and one
-   in-place update of `github_repository_ruleset.main`, nothing else.
-4. Open any pull request and check that it shows `context`, `static`, `plan`,
-   `role-test`, `box-policy` and `secret-scan` as required.
+    sudo -n platform-tofu apply tofu/github
+
+Inspect the plan before answering its confirmation. This repair should update
+only the ruleset approval settings in place; stop for unrelated changes or any
+delete. After apply, read ruleset 24701994 through the GitHub API: approval count
+must be 0 and require_code_owner_review false. Compare every other rule and the
+bypass actors with the pre-change readback. Close the Deploy record only after
+verification. Never apply from a workstation or request a root shell.
 
 ## Labels
 
@@ -74,13 +76,13 @@ for an apply), on top of Administration.
 The plan token is an App token with `administration: read`. GitHub returns a
 ruleset's bypass list only to a caller that can administer the repo, so a
 plan reads `bypass_actors` as empty and always shows both entries as added:
-`Plan: 0 to add, 1 to change`. The ruleset itself matches this stack: a plan
+`Plan: 0 to add, 1 to change`. At the 2026-10-15 observation, the ruleset matched that source: a plan
 with the apply keys (`platform-tofu tofu tofu/github plan`, administration
 write) shows `No changes.` (2026-10-15, deploy record #81). Read the plan's
 diff, not its summary line, until this is resolved.
 
 ## Way back
 
-`platform-tofu tofu tofu/github state rm github_repository_ruleset.main`
-leaves the ruleset in place and stops managing it. To restore the old rules,
-set them back in the repo's settings (a `break-glass` issue first).
+Revert the policy change through a reviewed pull request, then run the same
+plain gateway apply with a Deploy record. Do not edit settings by hand or
+remove the ruleset from state as a routine rollback.

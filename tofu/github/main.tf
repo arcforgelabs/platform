@@ -53,13 +53,10 @@ resource "github_repository_ruleset" "main" {
     required_signatures = true
 
     pull_request {
-      required_approving_review_count = 1
-      # Every path has a code owner (.github/CODEOWNERS), so every pull
-      # request needs Samuel's review or his bypass. That includes
-      # .github/workflows/, where a pull request could otherwise weaken its
-      # own required checks, and tofu/github/, where it could weaken these
-      # rules.
-      require_code_owner_review         = true
+      # Samuel removed mandatory GitHub approvals on 7 November 2026.
+      # CODEOWNERS remains review routing, not an approval gate.
+      required_approving_review_count   = 0
+      require_code_owner_review         = false
       dismiss_stale_reviews_on_push     = true
       require_last_push_approval        = false
       required_review_thread_resolution = false
@@ -80,10 +77,8 @@ resource "github_repository_ruleset" "main" {
     }
   }
 
-  # Admins may bypass only inside a pull request: GitHub does not let Samuel
-  # approve his own pull request, so he merges his own with the bypass. Nobody
-  # can push to main directly or force-push, and the bypass is in the audit
-  # log.
+  # Keep the existing admin bypass limited to pull requests and audited.
+  # Ordinary merges still require the checks above, not an approval bypass.
   bypass_actors {
     actor_type  = "OrganizationAdmin"
     bypass_mode = "pull_request"
