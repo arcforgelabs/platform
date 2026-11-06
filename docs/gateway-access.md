@@ -43,6 +43,16 @@ These forms are root only, and **no operator can run them**:
 (`-json`, every value), a
 shell (`sh -c`, `bash -c`), and a script by its path in a checkout.
 
+## Maintenance host source
+
+PR #849 adds platform-maintenance-gateway with a fixed Aegis target.
+Its modes are check, apply, sandbox-test, restore-test and model-login.
+It uses the existing deployment owner for main ancestry, locks and transient secrets.
+No caller supplies a host, file path, Ansible option or shell command.
+The root-only deployment key stays on prod-forge-gateway.
+The certificate dispatcher must explicitly admit its reviewed operations before Aegis can use them.
+Installing this wrapper does not grant that dispatcher access or enroll a new principal.
+
 ## When a step needs something off the list
 
 Put the change in code. Do not ask for a password.

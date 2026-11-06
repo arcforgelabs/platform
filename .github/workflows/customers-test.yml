@@ -11,6 +11,7 @@ on:
     paths:
       - customers/**
       - tofu/customers/**
+      - tofu/bootstrap/**
       - tofu/modules/customer-gateway/**
       - tofu/modules/gateway-host/**
       - tofu/maintenance-gateway/**
@@ -52,7 +53,7 @@ jobs:
 
       - name: Validate and test
         run: |
-          for stack in tofu/modules/gateway-host tofu/maintenance-gateway tofu/customers; do
+          for stack in tofu/bootstrap tofu/modules/gateway-host tofu/maintenance-gateway tofu/customers; do
             tofu -chdir="$stack" init -backend=false -input=false -lockfile=readonly
             tofu -chdir="$stack" validate
             tofu -chdir="$stack" test
