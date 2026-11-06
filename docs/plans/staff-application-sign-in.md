@@ -176,6 +176,14 @@ bypass. Each finding has this disposition in the repaired source:
    account-API edit to an unused pre-allowlisted address, then applied unchanged
    production profile.tf and proved the edit could not change the verified email
    or a fresh token. This does NOT claim the old unverified address passed Access.
+   Exact-head review then found that the initial full-profile PUT dropped stock
+   validation/required/group fields and unknown extensions. The repaired owner
+   requires a complete reviewed live schema as application_user_profile_json; no
+   stock or empty fallback exists. It retains adopted stock rules, extensions and
+   supported annotations, changing only email/username edit permissions. Missing
+   adoption or unsupported JSON fails closed. See the Keycloak README for native
+   provider representation limits and fresh-baseline/drift review gates. No live
+   baseline was acquired here, so production realm plans/applies remain blocked.
 2. **Staff lifecycle — code-owned, enrollment still an operator stage.** staff.tf
    creates only reviewed individual application staff identities, with no initial
    password, emailVerified override or infrastructure grant. The immutable email
@@ -249,8 +257,8 @@ synthetic users and cleans up the process/state. Its startup cost is justified
 by exercising the actual account API and production user-profile provider, not
 a mock permission implementation. No production/Crabbox test is implied.
 
-Local repaired-source results (synthetic data only): Keycloak mock owner 13 pass
-(9.05s); maintenance 18 pass (13.42s with GOMAXPROCS=2, GOMEMLIMIT=128MiB);
+Local repaired-source results (synthetic data only): Keycloak mock owner 17 pass
+(9.53s, including missing-adoption/unknown-extension/unsupported-shape guards); maintenance 18 pass (13.42s with GOMAXPROCS=2, GOMEMLIMIT=128MiB);
 customers 6 pass (8.38s); maintenance assembly and nine retained state moves pass.
 The new guest-denial test against unchanged d85df2b variables fails specifically
 with Missing expected failure (15 prior runs pass), not a setup error.
@@ -261,9 +269,16 @@ Fixed Keycloak wrapper tests: 30 shell checks (1.47s), 5 controller tests (0.04s
 Maintenance controller: 10 pass (0.035s). Secret register: 54 rows; 12 expiry tests;
 box policy: 32 directories, zero problems; 33 policy and 2 retired-IP tests pass.
 
-The real Keycloak regression passes in 97.21s, including enrollment/repeat apply,
+The final real Keycloak regression passes in 65.10s, including enrollment/repeat apply,
 UUID-preserving disable, prevent_destroy denial, durable realm-client audit writes
-and denial of master access/realm creation. It exposed a real missing manage-events
+and denial of master access/realm creation. Its additional preservation check
+compares the complete actual stock+synthetic-extension profile before/after PUT
+and after repeated applies: only the two identity edit permissions change
+(validator scalar string normalization and group set ordering are canonicalized).
+Username length/IDN-homograph validators, first/last required rules, metadata
+group, extra attribute/group, nested annotations and unmanaged policy survive.
+That check fails against 013b23a at the intended preservation assertion (60.42s),
+not setup. The initial management proof exposed a real missing manage-events
 grant in the first management candidate; that candidate fails at the actual audit
 API, and the four-role candidate passes. An earlier isolated Keycloak setup timed
 out at 90s; retaining the same deadline while using a fresh private H2 file and

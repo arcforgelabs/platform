@@ -14,9 +14,12 @@ mock_provider "keycloak" {
   }
 }
 
+# Verbatim keycloak-default-user-profile.json from pinned Keycloak 26.8.1
+# services JAR; synthetic offline test baseline only, never a live adoption.
 variables {
-  state_passphrase = "test-passphrase-that-is-long-enough-000"
-  mail_token       = "fake-email-sending-token"
+  application_user_profile_json = file("tests/fixtures/keycloak-26.8.1-user-profile.json")
+  state_passphrase              = "test-passphrase-that-is-long-enough-000"
+  mail_token                    = "fake-email-sending-token"
 }
 
 run "one_realm_with_organizations_and_no_self_sign_up" {

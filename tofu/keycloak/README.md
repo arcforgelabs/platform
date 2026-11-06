@@ -211,14 +211,56 @@ revocation complete. Disabling a Keycloak login alone does not revoke existing
 Access tokens or live Gateway connections. This PR does not enable guests; no
 absolute-expiry mechanism or active guest-session revocation is claimed.
 
-profile.tf owns email and username as admin-editable only; the public account
-console cannot claim a pre-allowlisted unused email. First/last names remain
-self-editable. Before production apply inspect the existing user-profile schema
-for extra attributes and preserve legitimate managed customer attributes in this
-owner; do not replace unknown live profile extensions blindly. An administrator
-changing any email must reset its verification and re-prove ownership before any
-app admission. The Terraform roster cannot change its email without refusing
-subject destruction.
+### Adopt the complete existing user profile before any realm apply
+
+profile.tf changes only email/username edit permissions to admin-only. It does
+not supply a replacement stock profile or change unmanaged-attribute policy.
+All adopted validators, required rules, display names, selectors, other
+permissions, managed attributes, groups and supported annotations are retained.
+First/last-name behavior remains as adopted, including stock required rules.
+
+Pinned provider 5.10.0 **PUTs the entire profile** on create/update, rather than
+merging with a fresh GET. Its read flattens the whole profile; it has no importer.
+Its delete resets the profile to near-empty; prevent_destroy blocks that path.
+See the pinned [provider owner](https://github.com/keycloak/terraform-provider-keycloak/blob/v5.10.0/provider/resource_keycloak_realm_user_profile.go).
+
+Consequently every plan/apply now requires application_user_profile_json: the
+complete, reviewed JSON from the existing private admin endpoint
+GET /admin/realms/arcforge/users/profile. No supplied value means a hard input
+validation failure, not an empty/default PUT. This activation input has NOT been
+acquired from production here. Before migration/ordinary realm apply:
+
+1. Through the existing authorized private identity owner, capture the complete
+   live profile (schema only, not user records or tokens), retain its hash and
+   compare it with the pinned stock schema and deployed extension inventory.
+   Do not strip unfamiliar fields or use the synthetic test fixture as live input.
+2. Review that exact schema as the adopted declarative baseline. Supply its JSON
+   string through the existing plan AND apply input deliveries as
+   TF_VAR_application_user_profile_json; preserve all unrelated provider values.
+   The existing delivery parser accepts one KEY=value line, without shell
+   evaluation: use compact single-line JSON as the value, not shell-quoted JSON.
+   No shell access, runtime profile PATCH, automatic adoption, new credential or
+   new provisioning service is introduced by this source change.
+3. Require the plan to retain every known stock validator (including username
+   length and IDN-homograph), first/last-name required rules and metadata group,
+   plus all legitimate extensions. Only the two edit permissions may change.
+   Freshly compare the live capture before apply; serialize profile changes under
+   this declarative owner after adoption. A stale/incomplete supplied baseline
+   cannot detect an unknown out-of-band addition by itself: review refreshed
+   profile drift before every apply; do not approve unexplained deletions.
+
+The native provider can preserve scalar validator configurations and JSON-array
+validator values, and string/object annotations (including nested objects).
+Numbers/booleans in validator configs use its string-map normalization; groups
+are a set. Annotation arrays/numbers/booleans, ambiguous object-prefixed string
+annotations, unknown fields and unsupported nested validator objects fail closed.
+Profiles with any such extension require a separately reviewed compatible owner
+or provider change; never delete/coerce extensions to pass this gate. This is
+bounded adoption, not a claim that arbitrary future JSON can round-trip.
+
+An administrator changing any email must reset its verification and re-prove
+ownership before app admission. The Terraform roster cannot change its email
+without refusing subject destruction.
 
 New authorization integrations use the complete group_paths claim. Flat groups
 remains a compatibility claim, not a safe grant name: do not grant by basename,

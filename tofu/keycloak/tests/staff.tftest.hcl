@@ -3,8 +3,9 @@ mock_provider "keycloak" {
   mock_resource "keycloak_realm" { defaults = { id = "arcforge" } }
 }
 variables {
-  state_passphrase = "synthetic-state-passphrase-0000000000000000"
-  mail_token       = "synthetic-mail-token"
+  application_user_profile_json = file("tests/fixtures/keycloak-26.8.1-user-profile.json")
+  state_passphrase              = "synthetic-state-passphrase-0000000000000000"
+  mail_token                    = "synthetic-mail-token"
   application_staff = {
     "staff@arcforge.au"   = { first_name = "Synthetic", last_name = "Staff", enabled = true }
     "revoked@arcforge.au" = { first_name = "Synthetic", last_name = "Revoked", enabled = false }
@@ -55,4 +56,37 @@ run "customers_are_not_staff" {
     }
   }
   expect_failures = [var.application_staff]
+}
+
+run "missing_profile_adoption_fails_closed" {
+  command = plan
+  variables { application_user_profile_json = null }
+  expect_failures = [var.application_user_profile_json]
+}
+run "unknown_attribute_fields_are_not_discarded" {
+  command = plan
+  variables {
+    application_user_profile_json = jsonencode(merge(jsondecode(file("tests/fixtures/keycloak-26.8.1-user-profile.json")), {
+      attributes = [for a in jsondecode(file("tests/fixtures/keycloak-26.8.1-user-profile.json")).attributes : merge(a, { futureSetting = true })]
+    }))
+  }
+  expect_failures = [var.application_user_profile_json]
+}
+run "unknown_group_fields_are_not_discarded" {
+  command = plan
+  variables {
+    application_user_profile_json = jsonencode(merge(jsondecode(file("tests/fixtures/keycloak-26.8.1-user-profile.json")), {
+      groups = [{ name = "user-metadata", futureSetting = true }]
+    }))
+  }
+  expect_failures = [var.application_user_profile_json]
+}
+run "unsupported_annotation_shapes_are_not_stringified" {
+  command = plan
+  variables {
+    application_user_profile_json = jsonencode(merge(jsondecode(file("tests/fixtures/keycloak-26.8.1-user-profile.json")), {
+      attributes = [for a in jsondecode(file("tests/fixtures/keycloak-26.8.1-user-profile.json")).attributes : merge(a, { annotations = { options = ["one", "two"] } })]
+    }))
+  }
+  expect_failures = [var.application_user_profile_json]
 }

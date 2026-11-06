@@ -6,6 +6,7 @@ Copies the distribution into an isolated temporary directory; never starts or
 changes a host service. No production credential, browser or provider is used.
 """
 import base64
+import copy
 import json
 import os
 from pathlib import Path
@@ -80,6 +81,25 @@ def main():
                     "verifyEmail": True, "resetPasswordAllowed": True}, admin)[0] == 201
                 assert request(api + "/clients", "POST", {"clientId": "profile-proof", "publicClient": True,
                     "directAccessGrantsEnabled": True, "standardFlowEnabled": False}, admin)[0] == 201
+                # Capture actual stock rules and existing synthetic extensions.
+                status, baseline = request(api + "/users/profile", token=admin)
+                assert status == 200
+                baseline["attributes"].append({
+                    "name": "syntheticDepartment", "displayName": "Department",
+                    "group": "synthetic-metadata", "multivalued": True,
+                    "permissions": {"view": ["admin", "user"], "edit": ["admin"]},
+                    "validations": {"length": {"max": 90}},
+                    "annotations": {"inputType": "textarea", "inputTypePlaceholder": "Synthetic"},
+                })
+                baseline["groups"].append({
+                    "name": "synthetic-metadata", "displayHeader": "Synthetic metadata",
+                    "displayDescription": "Existing extension, not a new identity grant",
+                    "annotations": {"synthetic": {"nested": "retained"}},
+                })
+                baseline["attributes"][0]["annotations"] = {"synthetic": {"nested": "retained"}}
+                baseline["unmanagedAttributePolicy"] = "ADMIN_EDIT"
+                assert request(api + "/users/profile", "PUT", baseline, admin)[0] == 200
+                _, baseline = request(api + "/users/profile", token=admin)
                 original = "synthetic@example.com"
                 target = "preallowed@example.com"
                 user = {"username": "synthetic", "email": original, "emailVerified": True,
@@ -123,10 +143,32 @@ resource "keycloak_realm" "arcforge" {
                 (harness / ".terraform").symlink_to(ROOT / "tofu/keycloak/.terraform", target_is_directory=True)
                 tenv = dict(env, KEYCLOAK_URL=url, KEYCLOAK_REALM="master", KEYCLOAK_CLIENT_ID="admin-cli",
                             KEYCLOAK_USER="synthetic-admin", KEYCLOAK_PASSWORD=password)
+                tenv["TF_VAR_application_user_profile_json"] = json.dumps(baseline)
                 for args in [["import", "keycloak_realm.arcforge", "arcforge"], ["apply", "-auto-approve", "-input=false"]]:
                     result = subprocess.run([tofu, "-chdir=" + str(harness), *args], env=tenv,
                                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=45)
                     assert result.returncode == 0, "Local OpenTofu profile application failed: " + result.stdout.decode()[-2000:]
+                def preserved_profile():
+                    _, actual = request(api + "/users/profile", token=admin)
+                    expected = copy.deepcopy(baseline)
+                    for attribute in expected["attributes"]:
+                        if attribute["name"] in ("email", "username"):
+                            attribute["permissions"]["edit"] = ["admin"]
+                    # The provider normalizes validator numbers to strings
+                    # and groups to a set; neither changes their meaning.
+                    def canonical(profile):
+                        profile = copy.deepcopy(profile)
+                        profile["groups"] = sorted(profile.get("groups", []), key=lambda g: g["name"])
+                        for attribute in profile["attributes"]:
+                            for config in attribute.get("validations", {}).values():
+                                for key, value in config.items():
+                                    if isinstance(value, (int, float, bool)):
+                                        config[key] = str(value).lower()
+                        return profile
+                    assert canonical(actual) == canonical(expected), "Provider PUT lost adopted profile defaults or extensions"
+
+                preserved_profile()
+                print("GREEN: stock rules, metadata group, extra attribute/group and nested annotations preserved; only identity edit permissions changed")
                 token = login()
                 status, _ = request(url + "/realms/arcforge/account", "POST", payload, token)
                 _, observed = request(api + "/users/" + uid, token=admin)
@@ -189,6 +231,7 @@ resource "keycloak_realm" "arcforge" {
                 assert request(api + "/events/config", "PUT", event_config, mt)[0] == 204, "Durable management cannot write its owned audit configuration"
                 assert request(url + "/admin/realms/master", token=mt)[0] == 403, "Durable client crossed into master"
                 assert request(url + "/admin/realms", "POST", {"realm": "forbidden"}, mt)[0] == 403, "Durable client created another realm"
+                preserved_profile()
                 print("GREEN: durable realm client authenticates and manages owned audit policy; master access and realm creation denied")
             finally:
                 server.terminate()
