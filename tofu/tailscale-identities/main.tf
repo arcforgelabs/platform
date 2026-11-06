@@ -27,6 +27,15 @@ resource "tailscale_oauth_client" "stack" {
 
   lifecycle {
     prevent_destroy = true
+
+    # Same rule as scripts/tailscale/place-clients check_contracts().
+    precondition {
+      condition = length(setintersection(toset(each.value.scopes), toset(["all", "all:read", "oauth_keys", "federated_keys", "policy_file"]))) == 0 && (
+        "${each.value.stack}/${each.value.mode}" == "tailscale-identities/plan" ||
+        length(setintersection(toset(each.value.scopes), toset(["oauth_keys:read", "federated_keys:read"]))) == 0
+      )
+      error_message = "clients.json gives a child a management scope; only the identities plan reader may read OAuth and federated keys."
+    }
   }
 }
 

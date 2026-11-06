@@ -59,6 +59,17 @@ class Publication(unittest.TestCase):
                 m.writes(bad, CONTRACTS)
             self.assertNotIn('not-a-live-key', str(error.exception))
 
+    def test_contract_with_a_management_scope_is_refused(self):
+        for stack, mode, scopes in [('tailscale-logs', 'apply', ['log_streaming', 'oauth_keys']),
+                                    ('customers', 'apply', ['policy_file']),
+                                    ('tailscale-logs', 'plan', ['oauth_keys:read']),
+                                    ('wazuh-host', 'apply', ['all'])]:
+            with self.subTest(stack=stack, scopes=scopes):
+                bad = copy.deepcopy(CONTRACTS)
+                bad[stack][mode] = scopes
+                with self.assertRaises(m.Refused):
+                    m.writes(fixture(), bad)
+
     def test_batch_failure_never_revokes_or_claims_rollback(self):
         stored = {}
         approval = []

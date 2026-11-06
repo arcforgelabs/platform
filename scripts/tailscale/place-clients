@@ -31,6 +31,21 @@ class Refused(Exception):
     pass
 
 
+# A child may never get these: they could mint keys, change policy or do anything.
+# Only the identities plan reader may hold the read forms of the first two.
+FORBIDDEN_CHILD_SCOPES = {'all', 'all:read', 'oauth_keys', 'federated_keys', 'policy_file'}
+READER_ONLY_SCOPES = {'oauth_keys:read', 'federated_keys:read'}
+
+
+def check_contracts(contracts):
+    for stack, contract in contracts.items():
+        for mode in ('plan', 'apply'):
+            scopes = set(contract.get(mode, []))
+            if scopes & FORBIDDEN_CHILD_SCOPES or (
+                    scopes & READER_ONLY_SCOPES and (stack, mode) != ('tailscale-identities', 'plan')):
+                raise Refused('a child contract asks for a management scope')
+
+
 def load(name, path):
     loader = importlib.machinery.SourceFileLoader(name, str(path))
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
@@ -50,6 +65,7 @@ def writes(outputs, contracts):
     """Validate the whole batch before any approval/write; never echo values."""
     if not isinstance(outputs, dict) or not isinstance(contracts, dict):
         raise Refused('malformed publication source')
+    check_contracts(contracts)
     publication = outputs.get('publication', {})
     if not isinstance(publication, dict):
         raise Refused('malformed publication output')
