@@ -130,7 +130,7 @@ replaces the Intel plan in #792, and #792 gets the storage layout from the issue
 
 **Update, 6 November 2026 (Samuel, 01:54 UTC):** price higher, not lower: aim for 90% margin on the
 advertised price. The proposed 90% prices and the 20 heavy user team server model (one A$200 team model
-budget, credits past it at about A$220 for each heavy user, A$850 a seat; #842) are in
+budget, credits past it at about A$220 for each heavy user, A$6,310 team fee + A$285 for each user; #842) are in
 [team-server-handover.md](team-server-handover.md) section 4. The text below is the first review at
 the earlier prices.
 
