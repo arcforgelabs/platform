@@ -163,6 +163,9 @@ def crabbox_config(p: dict) -> str:
     if p["provider"] == "linode":
         # Crabbox 0.80.0 defaults Linode to 24.04; our boxes are 26.04.
         lines.append("  image: linode/ubuntu26.04")
+    if p["provider"] == "vultr":
+        # Crabbox 0.80.0 picks Vultr's 24.04; 2760 is "Ubuntu 26.04 LTS x64" (GET /v2/os).
+        lines.append("  os: '2760'")
     return "\n".join(lines) + "\n"
 
 
@@ -173,12 +176,12 @@ def slug(p: dict, run_id: str) -> str:
 
 def crabbox_argv(p: dict, run_id: str, out_dir: pathlib.Path) -> list:
     """One box: made, synced, run and deleted (--stop-after always) by stock Crabbox.
-    The TTL is the cost cap: a box that hangs is gone after 90 minutes."""
+    The TTL is the cost cap: a box that hangs is gone after 2 hours."""
     # Crabbox 0.80.0 wants a different local path for each of the two downloads.
     back = f"results.tgz={out_dir / (p['id'] + '.tgz')}"
     failed = f"results.tgz={out_dir / (p['id'] + '.failed.tgz')}"
     return ["crabbox", "run", "--provider", p["provider"], "--type", p["plan"],
-            "--slug", slug(p, run_id), "--ttl", "90m", "--idle-timeout", "30m",
+            "--slug", slug(p, run_id), "--ttl", "120m", "--idle-timeout", "30m",
             "--stop-after", "always", "--download", back, "--download-on-failure", failed,
             "--", "bash", "run.sh"]
 
