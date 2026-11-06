@@ -1,6 +1,6 @@
 # OpenClaw handover: the remaining platform build
 
-Status: 4 November 2026, 13:40 UTC. From this date OpenClaw does all remaining platform build work: code, queues, runs and merges. Arc is the main agent (Samuel, 6 November 2026): it takes the items and gives work to the other lanes. Claude keeps the schedule and the diagrams. A Claude review is optional: ask for one on a pull request when you are not sure about a change. No step waits for a Claude review.
+Status: 4 November 2026, 13:40 UTC. From this date OpenClaw does all remaining platform build work: code, queues, runs and merges. Arc is the main agent (Samuel, 6 November 2026): it takes the items and gives work to the other lanes. Claude keeps the schedule and the diagrams. A Claude review is optional: ask for one on a pull request when you are not sure about a change. No step waits for a Claude review. When Claude reviews, it also fixes what it finds, and asks OpenClaw to review a fix it is not sure of.
 
 This file is the index. The full detail of each item is in its GitHub issue. The umbrella issue is [#785](https://github.com/arcforgelabs/platform/issues/785). OpenClaw picks its own way of working; this file gives the plan, what is done, the known problems, the technical limits and the design notes.
 
@@ -47,6 +47,8 @@ The projected finish is about 10 November 2026 (range 7 to 13 November). The gat
 | [#231](https://github.com/arcforgelabs/platform/issues/231) | Go-live audit and clean-up (handover comment 6631908467) |
 | #721, #722, #727, #742 to #748, #756, #758 | Already with OpenClaw |
 | #723, #725, #531, #201, #699, #511, #608 | Take as they stand |
+| [#848](https://github.com/arcforgelabs/platform/issues/848), [#846](https://github.com/arcforgelabs/platform/issues/846), [#792](https://github.com/arcforgelabs/platform/issues/792) | Team box (added 6 November 2026). Order: build the #848 maintenance gateway first; it then deploys the #846 bare metal team box (G1 to G5) as its proof. Only #846 G0 offline code runs in parallel. Then the #792 Haven cut-over. Plan: `docs/plans/team-gateway.md` (PR #847) |
+| #804, #812, #813, #814 | Test boxes, hands-free customer builds, mint scope check, purchase to Gateway (added 5 November 2026) |
 | #785 comment "Coverage check" | Every other open platform issue: on the build path, or backlog |
 
 [#215](https://github.com/arcforgelabs/platform/issues/215) is superseded by #785; its top maps each open step to its new issue. The #215 gate still holds before go-live: `tofu/estate` output `gate = true` and a clean nightly drift run.
