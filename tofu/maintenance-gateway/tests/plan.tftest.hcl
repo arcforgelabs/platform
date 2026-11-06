@@ -26,11 +26,11 @@ mock_provider "linode" {
 mock_provider "tailscale" {}
 variables {
   staff_identity_provider_id = "idp-staff-keycloak"
-  staff = { emails = ["operator@staff.example"] }
-  support_email = "operator@staff.example"
-  state_passphrase       = "synthetic-maintenance-passphrase-000000"
-  linode_token           = "synthetic"
-  gateway_ssh_public_key = "ssh-ed25519 AAAATEST gateway"
+  staff                      = { emails = ["operator@staff.example"] }
+  support_email              = "operator@staff.example"
+  state_passphrase           = "synthetic-maintenance-passphrase-000000"
+  linode_token               = "synthetic"
+  gateway_ssh_public_key     = "ssh-ed25519 AAAATEST gateway"
 }
 run "separate_internal_host" {
   command = plan

@@ -8,19 +8,19 @@ mock_provider "cloudflare" {
   }
 }
 variables {
-    name                 = "cacme0"
-    hostname             = "cacme0.arcforge.space"
-    widget_hostname      = "cacme0-widgets.arcforge.space"
-    tunnel_name          = "cacme0-gw"
-    backup_bucket        = "cacme0-gw-backups"
-    dns_comment          = "cacme0 OpenClaw, tofu/customers"
-    staff_emails         = ["ann@acme.example"]
-    support_group_id     = "grp-support"
-    account_id           = "acct0000000000000000000000000000"
-    zone_id              = "zone0000000000000000000000000000"
-    team_name            = "steep-queen-0096"
-    identity_provider_id = "idp-otp"
-  }
+  name                 = "cacme0"
+  hostname             = "cacme0.arcforge.space"
+  widget_hostname      = "cacme0-widgets.arcforge.space"
+  tunnel_name          = "cacme0-gw"
+  backup_bucket        = "cacme0-gw-backups"
+  dns_comment          = "cacme0 OpenClaw, tofu/customers"
+  staff_emails         = ["ann@acme.example"]
+  support_group_id     = "grp-support"
+  account_id           = "acct0000000000000000000000000000"
+  zone_id              = "zone0000000000000000000000000000"
+  team_name            = "steep-queen-0096"
+  identity_provider_id = "idp-otp"
+}
 
 run "access_app_and_tunnel" {
   command = plan

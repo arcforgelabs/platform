@@ -14,6 +14,7 @@ on:
       - tofu/bootstrap/**
       - tofu/modules/customer-gateway/**
       - tofu/modules/gateway-host/**
+      - tofu/modules/gateway-edge/**
       - tofu/maintenance-gateway/**
       - scripts/customers/**
       - ansible/roles/openclaw-gateway/**
@@ -53,11 +54,20 @@ jobs:
 
       - name: Validate and test
         run: |
-          for stack in tofu/bootstrap tofu/modules/gateway-host tofu/maintenance-gateway tofu/customers; do
+          for stack in tofu/bootstrap tofu/modules/gateway-host tofu/modules/gateway-edge tofu/maintenance-gateway tofu/customers; do
             tofu -chdir="$stack" init -backend=false -input=false -lockfile=readonly
             tofu -chdir="$stack" validate
-            tofu -chdir="$stack" test
+            if ! tofu -chdir="$stack" test -json -verbose > "$RUNNER_TEMP/$(basename "$stack")-mock-plan.jsonl"; then
+              cat "$RUNNER_TEMP/$(basename "$stack")-mock-plan.jsonl"
+              exit 1
+            fi
           done
+
+      - name: Internal edge assembly and retained customer state moves
+        run: |
+          python3 -I tofu/maintenance-gateway/tests/edge-contract.py \
+            "$RUNNER_TEMP/maintenance-gateway-mock-plan.jsonl" \
+            "$RUNNER_TEMP/customers-mock-plan.jsonl"
 
   golden-config:
     # The golden config must pass `openclaw config validate` on the pinned
