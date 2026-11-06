@@ -15,7 +15,8 @@ Charts: [price points page](https://claude.ai/artifact/T38wiuJf2dhdZsPHrC14mk) a
 | 2 | #835 | Coding gateways put managed worktrees on a separate Btrfs filesystem (`worktreeRoot`) | Build |
 | 3 | #840 | Per-box and per-user vendor costs at scale: Grafana Cloud, Wazuh, Cloudflare Access and others | Research |
 | 4 | #841 | Load test one team server box with 15 to 20 heavy users against the targets | Test |
-| 5 | #804, #832 | Finish the Vultr and Linode sweeps; add Gateway start time, `fsync` and Btrfs checkout time | Test |
+| 5 | #842 | Team model budget, pay as you go use and a spend cap set by the team | Build |
+| 6 | #804, #832 | Finish the Vultr and Linode sweeps; add Gateway start time, `fsync` and Btrfs checkout time | Test |
 
 Start each with `Take platform#<issue>`. Claude reviews every pull request on GitHub. The Haven move
 (#792) is on hold (Samuel, 5 November 2026): do not build on Haven or start the move.
@@ -78,27 +79,33 @@ A$1.433 to US$1. Prices are before GST.
 | Plus | A$43.71 | A$579 | A$590 | 90.1% | A$500 |
 | Power | A$91.39 | A$1,206 | A$1,250 | 90.3% | A$1,000 |
 | Company assistant, all in | A$216.34 | A$2,851 | A$2,900 | 90.1% | A$1,200 |
-| Team server, 20 heavy users | A$4,871.03 | A$64,096 | A$66,000 (A$3,300 a seat) | 90.2% | A$5,933 (17 x A$349) |
+| Team server, 20 users, team budget | A$1,071.03 | A$14,096 | A$17,000 (A$850 a seat) | 91.3% | A$5,933 (17 x A$349) |
 
 The proposed prices are Claude's rounding up from the 90% price. Samuel sets the final prices. The
 Company assistant plan still counts one heavy plan at our A$40 cost for the whole company.
 
-### Team server: costs for each user
+### Team server: team budget and pay as you go
 
-Every user is a heavy AI user (Samuel, 6 November 2026). Past the free tiers on every vendor.
+Samuel (03:01 to 03:05 UTC 6 November 2026): put one model budget for the team in the plan, A$200 to
+start, then pay as you go, with a budget the team sets, like ad spend. Use is billed at 90% margin;
+a team that wants cheaper use brings its own API keys. This replaces the earlier plan with A$200 of
+model use for each user (A$3,300 a seat). Build: #842.
 
-| Cost | For each user a month | Source |
+| Cost | A month | Source |
 |---|---|---|
-| Model use | A$200 | The full heavy plan price, counted as our cost (Samuel chose this cautious basis, 02:25 UTC 6 November 2026). Our real cost in the API usage scenarios is about A$40 |
-| Cloudflare Access seat | A$10.03 | US$7 a person past the free 50 (check in #840) |
-| Support time | A$10.00 | Estimate: 10 minutes a month at A$60 an hour |
-| Embeddings | A$0.57 | Estimate: 20 million tokens on `text-embedding-3-small` |
-| Backup storage growth | A$1.00 | Estimate: 2 GB state in the R2 restore copies |
-| **Total for each user** | **A$221.60** | |
+| Box, R2 and support base | A$439.03 for the box | Section 2 |
+| Team model budget | A$200 for the team | Counted in full as our cost |
+| Cloudflare Access seat | A$10.03 for each user | US$7 a person past the free 50 (check in #840) |
+| Support time | A$10.00 for each user | Estimate: 10 minutes a month at A$60 an hour |
+| Embeddings | A$0.57 for each user | Estimate: 20 million tokens on `text-embedding-3-small` |
+| Backup storage growth | A$1.00 for each user | Estimate: 2 GB state in the R2 restore copies |
 
-Seat price at 90%: A$3,301 at 15 users and A$3,205 at 20 users. The proposed seat price is A$3,300:
-90.0% at 15 users and 90.2% at 20 users. On the A$40 basis the seat price would be about A$1,100 to
-A$1,200; we do not price on it.
+Seat price at 90%: A$845 at 15 users and A$705 at 20 users. The proposed seat price is **A$850**:
+90.0% at 15 users and 91.3% at 20 users.
+
+Pay as you go past the budget: **A$13.16 for each A$1 of model cost to us** (90% after card fees).
+The team sets a monthly cap. We alert at 80% of the cap; at 100% model calls stop until an
+administrator raises the cap. A team with its own API keys pays no use charge.
 
 Not in the cost yet: monitoring for each box (Grafana Cloud, Wazuh). #840 finds it.
 
