@@ -52,7 +52,7 @@ class InternalProfile(unittest.TestCase):
                     else:
                         self.assertNotIn('memory', config)
 
-    def test_identity_guard_before_mutation(self):
+    def test_preflight_before_mutation(self):
         ansible = shutil.which('ansible-playbook')
         self.assertIsNotNone(ansible)
         defaults = yaml.safe_load((ROLE / 'defaults/main.yml').read_text())
@@ -64,27 +64,40 @@ class InternalProfile(unittest.TestCase):
             'staff': {'emails': ['staff@example.com']}, 'support_email': 'staff@example.com',
         }
         cases = [
-            ('maintenance', 'prod-arc-maint-01', 'beta', True),
-            ('maintenance', 'prod-arc-haven', 'beta', False),
-            ('maintenance', 'prod-arc-maint-01', 'stable', False),
-            ('unrecognized', 'prod-arc-maint-01', 'beta', False),
+            ('maintenance', 'prod-arc-maint-01', 'beta', 'valid', True),
+            ('maintenance', 'prod-arc-maint-01', 'beta', '', False),
+            ('maintenance', 'prod-arc-maint-01', 'beta', 'absent', False),
+            ('maintenance', 'prod-arc-maint-01', 'beta', 'malformed', False),
+            ('maintenance', 'prod-arc-maint-01', 'beta', 'missing-field', False),
+            ('maintenance', 'prod-arc-haven', 'beta', 'valid', False),
+            ('maintenance', 'prod-arc-maint-01', 'stable', 'valid', False),
+            ('unrecognized', 'prod-arc-maint-01', 'beta', 'valid', False),
         ]
+        with tempfile.TemporaryDirectory(prefix='provider-inputs-') as tmp:
+            root = Path(tmp)
+            secret = 'SYNTHETIC-MUST-NOT-APPEAR'
+            (root / 'valid').write_text(json.dumps(dict(tunnel_token=secret, r2_access_key_id=secret, r2_secret_access_key=secret)))
+            (root / 'malformed').write_text('{broken ' + secret)
+            (root / 'missing-field').write_text(json.dumps(dict(tunnel_token=secret)))
+            self.run_preflight_cases(ansible, defaults, identity, cases, root, secret)
+
+    def run_preflight_cases(self, ansible, defaults, identity, cases, root, secret):
         plays = []
-        for profile, host, channel, accepted in cases:
+        for profile, host, channel, inputs, accepted in cases:
             values = defaults | {
                 'ansible_distribution': 'Ubuntu', 'ansible_distribution_release': 'resolute',
                 'inventory_hostname': host, 'openclaw_gateway_profile': profile,
                 'openclaw_gateway_internal': identity, 'openclaw_gateway_version': '2026.11.5-beta.1',
                 'openclaw_gateway_update_channel': channel,
                 'profile_refused': False,
+                'openclaw_gateway_controller_secrets': str(root / inputs) if inputs else '',
             }
             plays.append({'hosts': 'localhost', 'gather_facts': False, 'connection': 'local',
                           'vars': values, 'tasks': [
-                              {'block': [{'ansible.builtin.include_tasks': str(ROLE / 'tasks/identity.yml')}],
+                              {'block': [{'ansible.builtin.include_tasks': str(ROLE / 'tasks/preflight.yml')}],
                                'rescue': [
                                    {'ansible.builtin.assert': {'that': [
-                                       "ansible_failed_task.name in ['Check the operating system and profile', 'Check the maintenance identity']",
-                                       "'Assertion failed' in ansible_failed_result.msg",
+                                       "ansible_failed_task.name in ['Check the operating system and profile', 'Check the maintenance identity', 'Check the controller secrets path', 'Read the provider secrets on the controller', 'Check the provider secrets have every field']",
                                    ]}},
                                    {'ansible.builtin.set_fact': {'profile_refused': True}},
                                ]},
@@ -96,8 +109,36 @@ class InternalProfile(unittest.TestCase):
             result = subprocess.run([ansible, '-i', 'localhost,', str(playbook)],
                                     env=dict(os.environ, ANSIBLE_NOCOLOR='1'),
                                     text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
+            self.assertNotIn(secret, result.stdout)
             self.assertEqual(result.returncode, 0, result.stdout)
             self.assertIn('Check the maintenance identity', result.stdout)
+
+    def test_wrong_release_cannot_onboard(self):
+        with tempfile.TemporaryDirectory(prefix='release-preflight-') as tmp:
+            root = Path(tmp)
+            fixture = root / 'runtime.py'
+            fixture.write_text("import os,sys\nfrom pathlib import Path\nif '--version' in sys.argv: print('OpenClaw '+os.environ['FIXTURE_RELEASE']);sys.exit(0)\nPath(os.environ['ONBOARD_MARKER']).touch()\nsys.exit(1)\n")
+            for version, reached in [('2026.10.9', False), ('2026.11.5-beta.10', False), ('2026.11.5-beta.1', True)]:
+                with self.subTest(version=version):
+                    marker = root / version
+                    playbook = root / 'activate.json'
+                    playbook.write_text(json.dumps([{
+                        'hosts': 'localhost', 'gather_facts': False, 'connection': 'local',
+                        'vars': {
+                            'openclaw_gateway_profile': 'maintenance', 'openclaw_gateway_version': '2026.11.5-beta.1',
+                            'openclaw_gateway_user': os.environ.get('USER', 'deploy'), 'ansible_become': False,
+                            'openclaw_gateway_home': str(root), 'openclaw_gateway_identity': {'agent_name': 'Aegis'},
+                            'openclaw_gateway_cli': [shutil.which('python3'), str(fixture)],
+                            'openclaw_gateway_env': {'FIXTURE_RELEASE': version, 'ONBOARD_MARKER': str(marker)},
+                        },
+                        'tasks': [{'ansible.builtin.import_tasks': str(ROLE / 'tasks/activate.yml')}],
+                    }]))
+                    result = subprocess.run([shutil.which('ansible-playbook'), '-i', 'localhost,', str(playbook)],
+                                            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=15)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(marker.exists(), reached, result.stdout)
+                    if not reached:
+                        self.assertIn('The installed release differs from this deployment', result.stdout)
 
 
 if __name__ == '__main__':

@@ -1,7 +1,7 @@
 ---
-- name: Resolve and check the host profile
-  ansible.builtin.import_tasks: identity.yml
-  tags: [identity]
+- name: Check deployment inputs before host changes
+  ansible.builtin.import_tasks: preflight.yml
+  tags: [preflight]
 
 - name: Base setup
   ansible.builtin.import_tasks: base.yml
