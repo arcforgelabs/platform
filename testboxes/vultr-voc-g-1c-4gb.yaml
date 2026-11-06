@@ -1,0 +1,16 @@
+# Internal test box (platform#804). One plan, synthetic data only.
+# Samuel 6 Nov: Plus tier, 4 GB with 1 or 2 fast or dedicated CPUs.
+id: vultr-voc-g-1c-4gb
+group: internal
+type: test
+provider: vultr
+plan: voc-g-1c-4gb-30s-amd
+region: syd
+route: crabbox
+cpus: 1
+ram_gb: 4
+hourly_usd: 0.041
+monthly_usd: 30
+billed_hours: 1
+baseline: false
+enabled: true
