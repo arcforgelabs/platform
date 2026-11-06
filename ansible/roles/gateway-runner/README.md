@@ -413,8 +413,9 @@ or certificate permission follows from this change, and no Aegis/public login
 conveys private effect authority. The parent owns private approval handoff.
 
 The layout operation checks the root-owned bootstrap collector hash against
-main's bytes and retains output under the controller's root-private target
-checkout as team-layout.json, mode 0600. No caller path or host is accepted.
+main's bytes and retains each observation under the controller's root-private
+target evidence/SHA directory as a unique team-layout-*.json, mode 0600. Later
+check/apply and repeated layout runs preserve prior observations. No caller path or host is accepted.
 check/apply refuses missing shared-edge outputs in tofu/work-gateway; the
 assembly is a later source gate. team-deploy is a distinct planned registered
 key, not an Aegis credential. work-gateway is main-only and not auto-applied;

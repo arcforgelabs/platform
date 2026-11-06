@@ -132,7 +132,8 @@ First boot installs the exact collector bytes and digest root-only, plus the
 maintained Parted/mdadm packages. The existing merged-source controller's fixed
 team layout mode checks the remote bytes against the selected main revision,
 uses strict pretrusted SSH host keys, executes only the root-owned fixed path,
-and retains stdout in a mode-0600 file under its root-private target checkout.
+and retains each stdout observation in a unique mode-0600 file under its root-private
+target evidence/SHA directory, outside disposable source checkouts.
 It sends no Python, host, path or shell fragment from the caller. Collector
 changes do not bypass ignore_changes: an existing host with another digest is
 refused until a separately reviewed bootstrap reconciliation or rebuild.

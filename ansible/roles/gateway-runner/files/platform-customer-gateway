@@ -156,7 +156,7 @@ def team_layout(dest: str, env: dict) -> int:
     """A separately reviewed bootstrap installs root-owned collector + its digest.
 
     The command is constant. Caller-selected code never reaches target sudo.
-    Store output only in the controller's root-private source directory.
+    Retain observations outside disposable source checkouts, under the fixed target owner.
     """
     import hashlib
     collector = os.path.join(dest, "tofu/work-gateway/collect-layout.py")
@@ -172,8 +172,10 @@ def team_layout(dest: str, env: dict) -> int:
         env=env, capture_output=True, text=True, timeout=60)
     if digest.returncode or digest.stdout.split() != [expected, TEAM_LAYOUT]:
         raise ValueError("team layout collector is absent or not the requested reviewed source")
-    evidence = os.path.join(dest, "team-layout.json")
-    fd = os.open(evidence, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    import tempfile
+    evidence_dir = os.path.join(WORK, TEAM_HOST, "evidence", os.path.basename(dest))
+    os.makedirs(evidence_dir, mode=0o700, exist_ok=True)
+    fd, evidence = tempfile.mkstemp(prefix="team-layout-", suffix=".json", dir=evidence_dir)
     with os.fdopen(fd, "wb") as output:
         result = subprocess.run(["ssh", "-i", TEAM_DEPLOY_KEY, "-p", "2222",
             "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",

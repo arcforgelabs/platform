@@ -283,11 +283,28 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                 return types.SimpleNamespace(returncode=0)
             with self.patched(rs, work, secrets_dir), mock.patch.object(pcg.subprocess, 'run', side_effect=run):
                 self.assertEqual(pcg.run_gateway('layout', pcg.TEAM_HOST, 'main', team=True), 0 if same_bytes else 1)
-            evidence = os.path.join(work, pcg.TEAM_HOST, SHA, 'team-layout.json')
-            self.assertEqual(os.path.exists(evidence), same_bytes)
+            from pathlib import Path
+            evidence_dir = Path(work) / pcg.TEAM_HOST / 'evidence' / SHA
+            observations = list(evidence_dir.glob('team-layout-*.json'))
+            self.assertEqual(len(observations), 1 if same_bytes else 0)
             if same_bytes:
+                evidence = observations[0]
+                self.assertEqual(evidence_dir.stat().st_mode & 0o777, 0o700)
                 self.assertEqual(os.stat(evidence).st_mode & 0o777, 0o600)
                 with open(evidence) as f: self.assertEqual(json.load(f), {'synthetic': True})
+                original = evidence.read_bytes()
+                def missing_edge(cmd, **kw):
+                    self.assertEqual(cmd, [pcg.PLATFORM_TOFU, 'output', 'tofu/work-gateway'])
+                    return types.SimpleNamespace(returncode=0, stdout=b'{}')
+                with self.patched(rs, work, secrets_dir), mock.patch.object(pcg.subprocess, 'run', side_effect=missing_edge):
+                    self.assertEqual(pcg.run_gateway('check', pcg.TEAM_HOST, 'main', team=True), 1)
+                self.assertTrue(os.path.exists(evidence), 'A refused check must preserve the original G1 evidence')
+                with open(evidence, 'rb') as f: self.assertEqual(f.read(), original)
+                calls.clear()
+                with self.patched(rs, work, secrets_dir), mock.patch.object(pcg.subprocess, 'run', side_effect=run):
+                    self.assertEqual(pcg.run_gateway('layout', pcg.TEAM_HOST, 'main', team=True), 0)
+                self.assertEqual(len(list(evidence_dir.glob('team-layout-*.json'))), 2)
+                self.assertEqual(evidence.read_bytes(), original, 'Another observation must not overwrite the original')
 
     # Helpers
 
