@@ -40,7 +40,7 @@ Time it. The laptop is the pilot.
 5. **Tailscale (Samuel's hands).** `sudo tailscale up --hostname=<device>`. A pushed device gets its tags from `tofu/tailscale/devices.yaml` on the next apply. The laptop has no tag: it acts as Samuel (platform#194).
 6. **Bootstrap (Samuel's hands, once).** `sudo scripts/workstation/bootstrap-linux` makes the `platform-deploy` login for the forge server (docs/workstations.md).
 7. **Apply.** A pushed device (agent, forge server): `ansible-playbook playbooks/workstation.yml --check --diff --limit <device>`, then without `--check`. The laptop (`apply: local`, Samuel's hands, as nothing deploys to it): `sudo ansible-playbook playbooks/workstation-local.yml -e device=samuel-laptop`. Step 6 is for pushed devices only.
-8. **Restore (agent).** Place the backup key, then `restic restore latest --target /` for the home folder only. Never restore system folders or sign-in state.
+8. **Restore (agent).** Use an explicit snapshot ID and restore selected files into separate staging first. Compare files before application. Do not run an unrestricted restore to `/`. Never restore old sign-in state as configuration.
 9. **Sign in (Samuel's hands).** Claude, Codex, GitHub, browser. Pair Remote Control again. Never copy tokens from the old disk.
 10. **Prove (agent).** Run the audit playbook. Every "must" control is PASS. Record the time per step on platform#201.
 
@@ -59,7 +59,12 @@ D, G and H are read by two Windows installs: the win11-gpu guest and bare-metal 
 
 ## Backups
 
-The role's `backup` job runs restic to Cloudflare R2 each night: the home folder only, without caches, build output and virtual machine images. It stays off until `/etc/arc-forge/backup.env` and `/etc/arc-forge/backup.pass` exist. Still to build: a `tofu/` stack for the bucket `arcforge-workstation-backups` with one prefix per device, and a key placed from the forge server (OpenBao, platform#193, when it is live).
+The role's `backup` job now starts with selected configurations and package records, not the whole home tree.
+It remains disabled until explicit activation and both private secret files pass the ownership checks.
+The source supports reviewed data roots later.
+No workstation bucket, cloud upload or timer was deployed by this patch.
+Bucket provisioning and independent key custody remain activation prerequisites.
+See [workstation backups](workstation-backups.md) for coverage, costs, restore proof and Ubuntu snapshot options.
 
 ## Drill
 

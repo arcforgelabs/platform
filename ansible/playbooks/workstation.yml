@@ -22,6 +22,8 @@
     workstation_jobs: "{{ devices[inventory_hostname].jobs }}"
     workstation_operator: "{{ workstations[inventory_hostname].operator }}"
     workstation_dotfiles_extra: "{{ workstations[inventory_hostname].dotfiles | default([]) }}"
+    workstation_backup_enabled: "{{ workstations[inventory_hostname].get('backup', {}).get('enabled', false) }}"
+    workstation_backup_scope: "{{ workstations[inventory_hostname].get('backup', {}).get('scope', 'configs') }}"
   roles:
     - workstation
 

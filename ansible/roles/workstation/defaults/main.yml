@@ -58,7 +58,25 @@ workstation_dotfiles_version: 1
 # Device-only dotfiles from workstations/devices.yaml: [{path, content}], path from home.
 workstation_dotfiles_extra: []
 
-# Not backed up: rebuilt from code or the network, or too big to matter.
+# Backups remain off until deployment, storage cost and key custody are approved.
+# Configurations come first. Data roots need a separate explicit selection.
+workstation_backup_enabled: false
+workstation_backup_scope: configs
+workstation_backup_roots:
+  configs:
+    - /etc/fstab
+    - /etc/crypttab
+    - /etc/apt/sources.list.d
+    - /etc/systemd/system
+    - "{{ workstation_home }}/.gitconfig"
+    - "{{ workstation_home }}/.bashrc"
+    - "{{ workstation_home }}/.profile"
+    - "{{ workstation_home }}/.zshrc"
+    - "{{ workstation_home }}/.config/environment.d"
+    - "{{ workstation_home }}/.config/systemd/user"
+  data: []
+
+# Rebuilt caches and downloads stay out of selected data roots.
 workstation_backup_excludes:
   - .cache
   - .local/share/Trash

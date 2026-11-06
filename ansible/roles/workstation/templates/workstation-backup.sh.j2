@@ -1,20 +1,55 @@
 #!/usr/bin/env bash
-# Managed by arcforgelabs/platform ansible/roles/workstation (platform#201).
-# Backs up {{ workstation_home }} to the restic repository in
-# /etc/arc-forge/backup.env, then marks success for the golden check.
+# Managed by arcforgelabs/platform (platform#699).
+# This scope is not a full-system image or a restore acceptance result.
 set -euo pipefail
+{% if not workstation_backup_enabled %}
+echo 'Backups are disabled. Review scope, storage cost and key custody before activation.' >&2
+exit 1
+{% endif %}
 set -a; . /etc/arc-forge/backup.env; set +a
 export RESTIC_PASSWORD_FILE=/etc/arc-forge/backup.pass
 
-restic snapshots --latest 1 >/dev/null 2>&1 || restic init
-restic backup --one-file-system --exclude-caches --tag {{ inventory_hostname }} \
+# A missing repository, wrong key or network error must not create a new one.
+# Repository creation is a separate approved bootstrap operation.
+restic snapshots --latest 1 >/dev/null
+
+state=/var/lib/arc-forge/backup
+install -d -m 0700 "$state"
+paths=()
+{% for p in workstation_backup_roots[workstation_backup_scope] %}
+if [ -e {{ p | quote }} ]; then
+  paths+=({{ p | quote }})
+else
+{% if workstation_backup_scope == 'data' %}
+  printf 'Required data path absent: %s\n' {{ p | quote }} >&2
+  exit 1
+{% else %}
+  printf 'Optional backup path absent: %s\n' {{ p | quote }} >&2
+{% endif %}
+fi
+{% endfor %}
+if [ -z "${paths[*]-}" ]; then
+  echo 'No selected backup path exists; no successful backup recorded.' >&2
+  exit 1
+fi
+{% if workstation_backup_scope == 'configs' %}
+# Package records support review and rebuild. They do not restore sign-in state.
+dpkg-query -W > "$state/packages.tsv"
+apt-mark showmanual > "$state/manual-packages.txt"
+paths+=("$state/packages.tsv" "$state/manual-packages.txt")
+{% endif %}
+restic backup --one-file-system --exclude-caches \
+  --host {{ inventory_hostname | quote }} --tag {{ ('scope:' ~ workstation_backup_scope) | quote }} \
 {% for e in workstation_backup_excludes %}
   --exclude {{ (workstation_home ~ '/' ~ e) | quote }} \
 {% endfor %}
-  {{ workstation_home | quote }}
-restic forget --tag {{ inventory_hostname }} --keep-daily 7 --keep-weekly 5 --keep-monthly 12
-# Prune once a week: it reads the whole repository.
+  -- "${paths[@]}"
+restic forget --host {{ inventory_hostname | quote }} \
+  --tag {{ ('scope:' ~ workstation_backup_scope) | quote }} \
+  --keep-daily 7 --keep-weekly 5 --keep-monthly 12
+# Prune once a week. No bucket lock change is part of this job.
 if [ "$(date +%u)" = 7 ]; then restic prune; fi
 
-install -d -m 0755 /var/lib/arc-forge/backup
-touch /var/lib/arc-forge/backup/last-success
+# Scope remains visible so a configuration backup cannot imply full coverage.
+printf '%s\n' {{ workstation_backup_scope | quote }} > "$state/scope"
+touch "$state/last-success"

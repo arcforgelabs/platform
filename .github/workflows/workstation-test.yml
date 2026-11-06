@@ -66,6 +66,9 @@ jobs:
           sudo apt-get install -y -qq ansible-core >/dev/null
           sudo GOLDEN_TEST_THROWAWAY=yes ansible/roles/workstation/tests/test-local.sh
 
+      - name: Configuration backup versions restore with restic
+        run: python3 -I ansible/roles/workstation/tests/test-backup.py
+
       - name: Playbooks parse
         working-directory: ansible
         # ansible-core comes from the step above.

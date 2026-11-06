@@ -19,6 +19,8 @@
     workstation_jobs: "{{ workstations[device].jobs }}"
     workstation_operator: "{{ workstations[device].operator }}"
     workstation_dotfiles_extra: "{{ workstations[device].dotfiles | default([]) }}"
+    workstation_backup_enabled: "{{ workstations[device].get('backup', {}).get('enabled', false) }}"
+    workstation_backup_scope: "{{ workstations[device].get('backup', {}).get('scope', 'configs') }}"
   pre_tasks:
     - name: Only for a local device
       ansible.builtin.assert:
