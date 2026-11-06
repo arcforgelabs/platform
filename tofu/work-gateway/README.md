@@ -27,8 +27,9 @@ one-hour minimum and a 672-hour monthly cap for bare metal. Stopped servers
 continue billing until destroyed. Thus `invoice_type: monthly` does not prove
 whole-month forfeiture. However, 672 × US$0.41 = US$275.52, not the API’s US$295
 monthly field: do not assert a precise probe charge from those fields alone.
-Attach applicable support terms and maximum paid exposure to the reviewed Deploy record before spend. Ambiguity is a gate,
-not authority to raise the approved budget.
+Attach applicable support terms and maximum paid exposure to the reviewed
+Deploy record before spend. Ambiguity is a gate, not authority to raise the
+approved budget.
 
 [Deploy #794](https://github.com/arcforgelabs/platform/issues/794) still names
 Intel `vbm-6c-32gb`, US$185/month and monthly forfeiture. It is **stale, not an
@@ -78,8 +79,9 @@ This stack is not in automatic apply; merge does not itself build the server.
 1. Preserve maintenance-first order. Aegis must invoke bounded team operations
    through prod-forge-gateway before G1–G5; it holds no provider credential.
 2. Verify bucket, encrypted state key, scoped R2/Vultr/Tailscale credentials and
-   deploy key through existing owners. Missing state-key source is
-   `secrets/tofu-state/work-gateway.sops.yaml`. New long-lived credentials need
+   deploy key through existing owners. Encrypted state-key source already exists
+   at `secrets/tofu-state/work-gateway.sops.yaml`; presence does not prove live
+   installation or recoverability. New long-lived credentials need
    `docs/secrets/register.toml` rows. Never print values or copy Haven secrets.
 3. Register `work-gateway: main` in the runner: state holds the join key.
    Never hand state or provider write keys to PR code. Prove a real main plan.
@@ -157,6 +159,8 @@ tofu fmt -check -recursive tofu/work-gateway
 python3 -I tofu/work-gateway/tests/test-collect-layout.py
 ```
 
-Tests use synthetic fixtures/mock providers and no credentials. Initialization
+Command responses use synthetic fixtures/mock providers and no credentials.
+The collector test still observes the Linux runner’s firmware, mdstat and by-id
+links (no disk opens); it is not a hermetic filesystem test. Initialization
 downloads pinned providers. G0 proves source, not a paid build, cloud-init boot,
 real operator plan, runtime deployment or restore.
