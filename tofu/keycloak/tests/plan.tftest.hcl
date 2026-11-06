@@ -122,13 +122,13 @@ run "events_are_logged_for_monitoring" {
   command = plan
 
   assert {
-    condition     = alltrue([for e in keycloak_realm_events.realm : e.events_enabled && e.admin_events_enabled && e.admin_events_details_enabled && e.events_listeners == toset(["jboss-logging"]) && e.events_expiration == 7776000])
+    condition     = alltrue([for e in keycloak_realm_events.application : e.events_enabled && e.admin_events_enabled && e.admin_events_details_enabled && e.events_listeners == toset(["jboss-logging"]) && e.events_expiration == 7776000])
     error_message = "Sign-in and admin events, with details, go to jboss-logging for 90 days (platform#185)."
   }
 
   assert {
-    condition     = length(keycloak_realm_events.realm) == 2 && contains(keys(keycloak_realm_events.realm), "master")
-    error_message = "The master realm logs events too: an admin console sign-in must page."
+    condition     = length(keycloak_realm_events.application) == 1 && contains(keys(keycloak_realm_events.application), "arcforge")
+    error_message = "The application stack must not require master access; the private master-events step owns retained audit settings."
   }
 
   assert {

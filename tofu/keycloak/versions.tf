@@ -62,8 +62,13 @@ provider "cloudflare" {}
 # The admin API, over the tailnet only (tailscale serve on the box; the
 # public tunnel does not carry /admin/). KEYCLOAK_CLIENT_ID and
 # KEYCLOAK_CLIENT_SECRET come from platform-tofu: a service client in the
-# master realm (README, Apply).
+# arcforge realm (README, Credentials). The existing deployment owner alone
+# selects master authentication for the explicit bootstrap migration.
 provider "keycloak" {
-  url   = var.admin_url
-  realm = "master"
+  url           = var.admin_url
+  realm         = var.management_auth_realm
+  client_id     = var.management_client_id
+  client_secret = var.management_client_secret
+  # Do not let a stale env-file access token bypass the selected client.
+  access_token = ""
 }
