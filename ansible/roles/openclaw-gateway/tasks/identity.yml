@@ -1,0 +1,57 @@
+---
+- name: Check the operating system and profile
+  ansible.builtin.assert:
+    that:
+      - ansible_distribution == 'Ubuntu'
+      - ansible_distribution_release == 'resolute'
+      - openclaw_gateway_profile in ['customer', 'maintenance']
+    quiet: true
+
+- name: Check the customer identity
+  ansible.builtin.assert:
+    that:
+      - openclaw_gateway_customer.id is match('^c[0-9abcdefghjkmnpqrstvwxyz]{5}$')
+      - inventory_hostname == 'prod-gw-' ~ openclaw_gateway_customer.id ~ '-' ~ (openclaw_gateway_customer.instance | default('01'))
+      - openclaw_gateway_customer.login == 'email_code'
+    quiet: true
+  when: openclaw_gateway_profile == 'customer'
+
+- name: Check the maintenance identity
+  ansible.builtin.assert:
+    that:
+      - inventory_hostname == 'prod-arc-maint-01'
+      - openclaw_gateway_internal.agent_id == 'aegis'
+      - openclaw_gateway_internal.agent_name == 'Aegis'
+      - openclaw_gateway_internal.hostname is match('^[a-z0-9-]+[.]arcforge[.]au$')
+      - openclaw_gateway_internal.widget_hostname is match('^[a-z0-9-]+[.]arcforge[.]au$')
+      - openclaw_gateway_internal.hostname != openclaw_gateway_internal.widget_hostname
+      - openclaw_gateway_internal.backup_bucket == 'arcforge-aegis-backups'
+      - openclaw_gateway_internal.staff.emails | length > 0
+      - openclaw_gateway_internal.support_email in openclaw_gateway_internal.staff.emails
+      - openclaw_gateway_update_channel == 'beta'
+      - openclaw_gateway_version is match('^[0-9]{4}[.][0-9]+[.][0-9]+-beta[.][0-9]+$')
+    quiet: true
+  when: openclaw_gateway_profile == 'maintenance'
+
+- name: Set customer host settings
+  ansible.builtin.set_fact:
+    openclaw_gateway_identity: "{{ openclaw_gateway_customer }}"
+    openclaw_gateway_hostname: "{{ openclaw_gateway_customer.id }}.{{ openclaw_gateway_zone }}"
+    openclaw_gateway_widget_hostname: "{{ openclaw_gateway_customer.id }}-widgets.{{ openclaw_gateway_zone }}"
+    openclaw_gateway_bucket: "{{ openclaw_gateway_customer.id }}-gw-backups"
+  when: openclaw_gateway_profile == 'customer'
+
+- name: Set maintenance host settings
+  ansible.builtin.set_fact:
+    openclaw_gateway_identity: "{{ openclaw_gateway_internal }}"
+    openclaw_gateway_hostname: "{{ openclaw_gateway_internal.hostname }}"
+    openclaw_gateway_widget_hostname: "{{ openclaw_gateway_internal.widget_hostname }}"
+    openclaw_gateway_bucket: "{{ openclaw_gateway_internal.backup_bucket }}"
+  when: openclaw_gateway_profile == 'maintenance'
+
+- name: Set the agent and CLI
+  ansible.builtin.set_fact:
+    openclaw_gateway_agent_id: >-
+      {{ openclaw_gateway_identity.agent_id | default((openclaw_gateway_identity.agent_name | trim | lower
+         | regex_replace('[^a-z0-9_-]+', '-') | regex_replace('^-+|-+$', ''))[:64]) }}
+    openclaw_gateway_cli: [bash, -lc, 'exec openclaw "$@"', openclaw]

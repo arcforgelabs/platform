@@ -55,3 +55,9 @@ openclaw_gateway_sandbox_test: false
 # Gateway on this loopback port (1000 above the stock 18789), then removed.
 openclaw_gateway_restore_test: false
 openclaw_gateway_restore_test_port: 19789
+
+# Internal hosts use their own profile, not customers/<id>.yaml.
+# Existing customer calls keep their current version and identity.
+openclaw_gateway_profile: customer
+openclaw_gateway_internal: {}
+openclaw_gateway_update_channel: ""

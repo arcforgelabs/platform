@@ -17,6 +17,8 @@ on:
       - scripts/customers/**
       - ansible/roles/openclaw-gateway/**
       - hosts/prod-arc-haven/memory/**
+      - hosts/prod-arc-maint-01/**
+      - ansible/playbooks/maintenance-gateway.yml
       - .github/workflows/customers-test.yml
 
 permissions:
@@ -77,3 +79,9 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -q ansible-core==2.17.7
           PATH="$RUNNER_TEMP/venv/bin:$PATH" bash ansible/roles/openclaw-gateway/tests/test-golden-config.sh
+
+      - name: Internal profile guards and beta schema
+        run: |
+          export PATH="$RUNNER_TEMP/venv/bin:$PATH"
+          python3 -I ansible/roles/openclaw-gateway/tests/test-internal-profile.py
+          bash ansible/roles/openclaw-gateway/tests/test-beta-config.sh

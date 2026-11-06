@@ -1,6 +1,6 @@
 {#- The golden standard (New Customer Gateway, phase 5). Only stock settings;
     every secret is a file SecretRef into ~/.openclaw/secrets.json. -#}
-{%- set c = openclaw_gateway_customer -%}
+{%- set c = openclaw_gateway_identity -%}
 {%- set agent_id = openclaw_gateway_agent_id -%}
 {%- set main_ref = {'source': 'file', 'provider': 'main'} -%}
 {%- set trusted_proxy = {
@@ -80,6 +80,9 @@
     which adds sessions to indexed sources even with a notes-only array.
     Stock 2026.10.10 memory catch-up fully restores cold chats (platform#791).
     golden.yml rejects the merged combination before any stop/write. -#}
+{%- if openclaw_gateway_update_channel | default('') | length > 0 -%}
+{%- set _ = golden.update({'update': {'channel': openclaw_gateway_update_channel}}) -%}
+{%- endif -%}
 {%- if openclaw_gateway_has_openai_key | bool -%}
 {%- set _ = golden.update({'memory': {'search': {
   'provider': 'openai-compatible',
@@ -87,5 +90,9 @@
   'sources': ['memory', 'sessions'],
   'remote': {'baseUrl': 'https://api.openai.com/v1/', 'apiKey': main_ref | combine({'id': '/memory/openaiKey'})},
 }}}) -%}
+{%- endif -%}
+{%- if openclaw_gateway_profile | default('customer') != 'customer' -%}
+{%- set notes_policy = {'sources': ['memory'], 'rememberAcrossConversations': false} -%}
+{%- set _ = golden.update({'memory': {'search': golden.get('memory', {}).get('search', {}) | combine(notes_policy)}}) -%}
 {%- endif -%}
 {{ golden | to_json }}

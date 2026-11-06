@@ -223,8 +223,9 @@ tofu/maintenance-gateway bootstrap stack. Explicit moved blocks preserve custome
 Customer names, resource settings and rendered first-boot behavior stay unchanged.
 This stack is not in automatic apply.
 
+The internal Aegis profile and entry point exist in source.
 No tailnet grant, model sign-in, edge, runtime deployment, dispatcher extension or certificate enrollment
-is complete in this slice. Source checks create no provider resource.
+is active. Source checks create no provider resource.
 The remaining work stays open on #848 and #846.
 
 Before a paid build, complete stack registration, scoped credentials, tailnet policy, the internal-host

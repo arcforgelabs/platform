@@ -40,3 +40,17 @@ Run OpenTofu 1.13.1:
 
 These tests use fake providers. They create no paid resource.
 Production acceptance remains open on #848 and #846.
+
+## Runtime source
+
+The internal entry point is ansible/playbooks/maintenance-gateway.yml.
+The host settings are hosts/prod-arc-maint-01/gateway.yml.
+The profile creates Aegis rather than a customer identity.
+It records the beta release and configures the supported beta channel.
+Resolve the latest published beta before activation and update the recorded version if it differs.
+An existing incompatible release makes the role stop; it does not silently upgrade a running service.
+
+The controller must supply reviewed edge hostnames, the staff allowlist and the secrets file.
+Missing inputs fail before host mutation.
+This source does not grant Aegis host execution or repair privileges.
+The bounded adapter, certificate identity and real acceptance remain separate prerequisites.

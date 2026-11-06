@@ -1,5 +1,5 @@
 # Synthetic customer for test-golden-config.sh. No real names or keys.
-openclaw_gateway_customer:
+openclaw_gateway_identity:
   id: c0test
   agent_name: Test
   support_email: support@example.com

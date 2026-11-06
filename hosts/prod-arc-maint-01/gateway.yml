@@ -1,0 +1,9 @@
+---
+# Internal host settings. Edge names and staff identities come from the reviewed edge owner.
+openclaw_gateway_profile: maintenance
+openclaw_gateway_version: 2026.11.5-beta.1
+openclaw_gateway_update_channel: beta
+openclaw_gateway_internal:
+  agent_id: aegis
+  agent_name: Aegis
+  backup_bucket: arcforge-aegis-backups
