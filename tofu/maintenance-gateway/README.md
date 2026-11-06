@@ -16,9 +16,10 @@ Only prod-forge-gateway may run provider writes through the reviewed platform ro
 Never run a local apply or supply real credentials to these tests.
 
 Source registration is complete for the separate state bucket, main-only runner stack and maintenance tailnet tag.
-The fixed deployment entry point and shared edge also exist in this PR.
-None of this source is deployed yet.
-State passphrase, provider keys and scoped backup credentials remain unissued.
+The fixed deployment controller is installed through Deploy #850.
+Deploy #855 installed the encrypted state key after its one-time generation.
+Do not repeat key generation or installation. Decryption and recovery remain unproved.
+No Aegis host exists yet. Provider keys and scoped backup credentials remain unissued.
 The maintenance stack stays outside automatic apply.
 Before activation, complete these prerequisites:
 
@@ -56,7 +57,7 @@ An existing incompatible release makes the role stop; it does not silently upgra
 The controller must supply the reviewed staff IdP ID, staff allowlist and secrets file.
 Missing inputs fail before host mutation.
 This source does not grant Aegis host execution or repair privileges.
-The fixed deployment adapter exists in source. Its installation, certificate identity and live acceptance remain prerequisites.
+The fixed deployment adapter is installed. Scoped credentials, certificate identity and live acceptance remain prerequisites.
 
 ## Shared protected edge
 
@@ -113,8 +114,8 @@ module suites too. The customer suite retains six caller cases; its two edge
 boundary cases moved to the shared owner's suite, which also rejects a shared
 UI/widget origin. Synthetic render comparison is not a live migration rehearsal.
 
-Activation still requires reviewed controller registration and credentials,
-reviewed application OIDC selection and explicit staff enrollment, a scoped
+Activation still requires scoped credentials, reviewed application OIDC
+selection and explicit staff enrollment, a scoped
 Cloudflare plan from
 prod-forge-gateway, host/runtime installation, bounded dispatch and certificate
 acceptance, and a Deploy record. Require an authenticated no-change customer
