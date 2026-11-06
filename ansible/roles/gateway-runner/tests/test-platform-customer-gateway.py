@@ -69,7 +69,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         def run(cmd, **kw):
             if cmd[0] == pcg.PLATFORM_TOFU:
                 self.assertEqual(cmd[1:], ["output", "tofu/customers"])
-                self.assertEqual(kw["cwd"], os.path.join(work, SHA))
+                self.assertEqual(kw["cwd"], os.path.join(work, "c0test", SHA))
                 return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS).encode())
             extra = json.loads(cmd[3])
             path = extra["openclaw_gateway_controller_secrets"]
@@ -83,7 +83,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         self.assertEqual(seen["cmd"][:3], ["ansible-playbook", "playbooks/openclaw-gateway.yml", "--extra-vars"])
         self.assertEqual(seen["cmd"][4:], ["--check", "--diff"])
         self.assertEqual(seen["extra"]["customer"], "c0test")
-        self.assertEqual(seen["cwd"], os.path.join(work, SHA, "ansible"))
+        self.assertEqual(seen["cwd"], os.path.join(work, "c0test", SHA, "ansible"))
         self.assertEqual(seen["mode"], 0o600)
         self.assertEqual(seen["secrets"], {"tunnel_token": "tun-1", "r2_access_key_id": "id-1",
                                            "r2_secret_access_key": "sec-1"})
@@ -122,7 +122,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
             # The queue command takes "main", as every gateway script does since #737.
             self.assertEqual(pcg.main(["restore-test", "c0test", "main"]), 0)
         self.assertEqual(len(seen["cmd"]), 4, "restore-test must not be a --check run")
-        self.assertEqual(seen["cwd"], os.path.join(work, SHA, "ansible"), "main did not resolve to its commit")
+        self.assertEqual(seen["cwd"], os.path.join(work, "c0test", SHA, "ansible"), "main did not resolve to its commit")
         extra = json.loads(seen["cmd"][3])
         self.assertIs(extra["openclaw_gateway_restore_test"], True)
         self.assertNotIn("openclaw_gateway_sandbox_test", extra)
@@ -143,6 +143,66 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         self.assertIn("arcforge@prod-gw-c0test-01", cmd)
         self.assertEqual(cmd[-1], pcg.MODEL_LOGIN)
         self.assertIn(("customer-c0test", False), rs.locks)
+
+    def test_maintenance_rejects_host_ref_and_argument_injection(self):
+        for mode, host, ref in [('apply', 'prod-arc-haven', SHA), ('run', pcg.MAINTENANCE_HOST, SHA),
+                                 ('apply', pcg.MAINTENANCE_HOST, '../main'), ('apply', pcg.MAINTENANCE_HOST, 'main --diff')]:
+            with mock.patch.object(pcg.subprocess, 'run') as run:
+                with self.assertRaises(SystemExit):
+                    pcg.run_gateway(mode, host, ref, maintenance=True)
+                run.assert_not_called()
+        entry = load('platform_maintenance_gateway', os.path.join(FILES, 'platform-maintenance-gateway'))
+        for argv in [[], ['apply'], ['apply', 'main', '--tags=all'], ['sh', 'main']]:
+            with self.assertRaises(SystemExit):
+                entry.main(argv)
+        with mock.patch.object(entry.os, 'geteuid', return_value=1000):
+            with self.assertRaises(SystemExit):
+                entry.main(['apply', 'main'])
+
+    def test_maintenance_runs_only_its_playbook_with_transient_secrets(self):
+        config = {'hostname': 'synthetic-maint.arcforge.au', 'widget_hostname': 'synthetic-maint-widgets.arcforge.au',
+                  'staff': {'emails': ['staff@example.com']}, 'support_email': 'staff@example.com'}
+        for mutation in [None, 'foreign-option', 'public-origin', 'missing-staff', 'missing-secret']:
+            rs, work, secrets_dir = self.fake()
+            unpack = rs.unpack
+            def internal_unpack(stream, dest, tops):
+                unpack(stream, dest, tops)
+                folder = os.path.join(dest, 'hosts', pcg.MAINTENANCE_HOST)
+                os.makedirs(folder)
+                with open(os.path.join(folder, 'gateway.yml'), 'w') as f:
+                    f.write('openclaw_gateway_profile: maintenance\n')
+            rs.unpack = internal_unpack
+            backup = os.path.join(secrets_dir, 'maintenance-backup.env')
+            with open(backup, 'w') as f:
+                f.write('r2_access_key_id=SYNTHETIC-ID\nr2_secret_access_key=SYNTHETIC-SECRET\n')
+            edge = json.loads(json.dumps(config))
+            outputs = {'host_secrets': {'value': {'tunnel_token': 'SYNTHETIC-TUNNEL'}}, 'gateway_config': {'value': edge}}
+            if mutation == 'foreign-option': edge['ansible_connection'] = 'local'
+            if mutation == 'public-origin': edge['hostname'] = 'https://example.com'
+            if mutation == 'missing-staff': edge['staff']['emails'] = []
+            if mutation == 'missing-secret': outputs['host_secrets']['value'] = {}
+            seen = {}
+            def run(cmd, **kw):
+                if cmd[0] == pcg.PLATFORM_TOFU:
+                    self.assertEqual(cmd[1:], ['output', 'tofu/maintenance-gateway'])
+                    return types.SimpleNamespace(returncode=0, stdout=json.dumps(outputs).encode())
+                self.assertIsNone(mutation, 'Ansible must not run for invalid edge inputs')
+                self.assertEqual(cmd[:3], ['ansible-playbook', 'playbooks/maintenance-gateway.yml', '--extra-vars'])
+                extra = json.loads(cmd[3]);path = extra['openclaw_gateway_controller_secrets']
+                self.assertNotIn('customer', extra)
+                self.assertEqual(extra['openclaw_gateway_internal']['agent_id'], 'aegis')
+                self.assertEqual(extra['openclaw_gateway_internal']['backup_bucket'], 'arcforge-aegis-backups')
+                self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+                with open(path) as f: secret = json.load(f)
+                self.assertEqual(secret['tunnel_token'], 'SYNTHETIC-TUNNEL')
+                for value in secret.values(): self.assertNotIn(value, ' '.join(cmd))
+                seen['path'] = path
+                return types.SimpleNamespace(returncode=0)
+            with self.patched(rs, work, secrets_dir), mock.patch.object(pcg, 'MAINTENANCE_BACKUP', backup), \
+                    mock.patch.object(pcg.subprocess, 'run', side_effect=run):
+                result = pcg.run_gateway('check', pcg.MAINTENANCE_HOST, 'main', maintenance=True)
+            self.assertEqual(result, 0 if mutation is None else 1)
+            if seen: self.assertFalse(os.path.exists(seen['path']))
 
     # Helpers
 

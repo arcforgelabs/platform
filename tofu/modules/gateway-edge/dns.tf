@@ -1,7 +1,7 @@
 # Both records wait for the tunnel's ingress rules, which wait for the Access
 # app: no address resolves before it is protected.
 resource "cloudflare_dns_record" "gateway" {
-  for_each = toset([local.hostname, local.widget_hostname])
+  for_each = toset([var.hostname, var.widget_hostname])
 
   zone_id = var.zone_id
   name    = each.key
@@ -9,7 +9,7 @@ resource "cloudflare_dns_record" "gateway" {
   content = "${cloudflare_zero_trust_tunnel_cloudflared.gateway.id}.cfargotunnel.com"
   proxied = true
   ttl     = 1
-  comment = "${var.client_id} OpenClaw, tofu/customers"
+  comment = var.dns_comment
 
   depends_on = [cloudflare_zero_trust_tunnel_cloudflared_config.gateway]
 }

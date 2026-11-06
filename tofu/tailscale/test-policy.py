@@ -101,6 +101,8 @@ def tags_in_code() -> set:
             continue
         for m in re.finditer(r"tags\s*=\s*\[([^\]]*)\]", path.read_text(errors="replace")):
             tags |= set(re.findall(r'"(tag:[a-z0-9-]+)"', m.group(1)))
+        # Shared host modules accept one scalar join tag from each caller.
+        tags |= set(re.findall(r'\btailnet_tag\s*=\s*"(tag:[a-z0-9-]+)"', path.read_text(errors="replace")))
     for d in devices().values():
         tags |= set(d)
     return tags

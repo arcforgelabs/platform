@@ -1,0 +1,6 @@
+---
+- name: Resolve and check the host profile
+  ansible.builtin.import_tasks: identity.yml
+
+- name: Read and check controller secrets before host changes
+  ansible.builtin.import_tasks: provider-secrets.yml

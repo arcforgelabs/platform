@@ -11,10 +11,16 @@ on:
     paths:
       - customers/**
       - tofu/customers/**
+      - tofu/bootstrap/**
       - tofu/modules/customer-gateway/**
+      - tofu/modules/gateway-host/**
+      - tofu/modules/gateway-edge/**
+      - tofu/maintenance-gateway/**
       - scripts/customers/**
       - ansible/roles/openclaw-gateway/**
       - hosts/prod-arc-haven/memory/**
+      - hosts/prod-arc-maint-01/**
+      - ansible/playbooks/maintenance-gateway.yml
       - .github/workflows/customers-test.yml
 
 permissions:
@@ -48,9 +54,20 @@ jobs:
 
       - name: Validate and test
         run: |
-          tofu -chdir=tofu/customers init -backend=false -input=false -lockfile=readonly
-          tofu -chdir=tofu/customers validate
-          tofu -chdir=tofu/customers test
+          for stack in tofu/bootstrap tofu/modules/gateway-host tofu/modules/gateway-edge tofu/maintenance-gateway tofu/customers; do
+            tofu -chdir="$stack" init -backend=false -input=false -lockfile=readonly
+            tofu -chdir="$stack" validate
+            if ! tofu -chdir="$stack" test -json -verbose > "$RUNNER_TEMP/$(basename "$stack")-mock-plan.jsonl"; then
+              cat "$RUNNER_TEMP/$(basename "$stack")-mock-plan.jsonl"
+              exit 1
+            fi
+          done
+
+      - name: Internal edge assembly and retained customer state moves
+        run: |
+          python3 -I tofu/maintenance-gateway/tests/edge-contract.py \
+            "$RUNNER_TEMP/maintenance-gateway-mock-plan.jsonl" \
+            "$RUNNER_TEMP/customers-mock-plan.jsonl"
 
   golden-config:
     # The golden config must pass `openclaw config validate` on the pinned
@@ -73,3 +90,9 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -q ansible-core==2.17.7
           PATH="$RUNNER_TEMP/venv/bin:$PATH" bash ansible/roles/openclaw-gateway/tests/test-golden-config.sh
+
+      - name: Internal profile guards and beta schema
+        run: |
+          export PATH="$RUNNER_TEMP/venv/bin:$PATH"
+          python3 -I ansible/roles/openclaw-gateway/tests/test-internal-profile.py
+          bash ansible/roles/openclaw-gateway/tests/test-beta-config.sh

@@ -10,7 +10,7 @@ master build order, platform#215.
 - a cloud-init template under `tofu/` joins a box with more than one tag,
 - a device in `tofu/tailscale/devices.yaml` has more than one role tag,
 - a tag in `tagOwners` has no box in code (a `tags = [...]` list in a `.tf`
-  file, an `--advertise-tags` line, or `devices.yaml`), or
+  file, a scalar module join tag, an `--advertise-tags` line, or `devices.yaml`), or
 - an exception below has passed its end date.
 
 A tag or a device in the table below is an exception. Each exception has a

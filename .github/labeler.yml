@@ -133,3 +133,8 @@
   - changed-files:
       - any-glob-to-any-file:
           - "tofu/zone-security/**"
+
+"stack: maintenance-gateway":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/maintenance-gateway/**"

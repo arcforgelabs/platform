@@ -1,0 +1,29 @@
+#!/usr/bin/python3 -I
+"""Deploy only Aegis, from merged platform source.
+
+    sudo -n platform-maintenance-gateway check|apply|sandbox-test|restore-test|model-login main|<main commit>
+
+No host, path, Ansible option or shell command is accepted from the caller.
+The shared deployment owner enforces main ancestry, locks and transient secrets.
+"""
+import importlib.machinery
+import importlib.util
+import os
+import sys
+
+OWNER = "/usr/local/sbin/platform-customer-gateway"
+
+
+def main(argv):
+    if len(argv) != 2 or argv[0] not in ("check", "apply", "sandbox-test", "restore-test", "model-login"):
+        raise SystemExit(__doc__)
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    loader = importlib.machinery.SourceFileLoader("platform_gateway_deployment", OWNER)
+    owner = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(owner)
+    return owner.run_gateway(argv[0], owner.MAINTENANCE_HOST, argv[1], maintenance=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
