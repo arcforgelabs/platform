@@ -28,7 +28,8 @@
     mode: "0644"
   register: team_storage_unit
 
-- name: Reload the service user's manager for the storage guard
+# Immediate, not a handler: the guard must apply before first onboarding starts a service.
+- name: Reload the service user's manager for the storage guard # noqa: no-handler
   ansible.builtin.systemd_service:
     scope: user
     daemon_reload: true
