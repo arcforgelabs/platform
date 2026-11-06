@@ -13,17 +13,31 @@
   changed_when: false
   check_mode: false
 
+# /home exists before user creation. Reject separate home/tmp storage rather
+# than claiming the root budget applies to another filesystem.
+- name: Read the backing mount for team temporary data
+  ansible.builtin.command:
+    argv: [findmnt, --json, --bytes, --target, /home, --output, 'TARGET,SOURCE,FSTYPE,OPTIONS,MAJ:MIN,AVAIL']
+  register: team_tmp_mount
+  changed_when: false
+  check_mode: false
+
 - name: Require the approved separate team filesystems
   vars:
+    tmp_fs: "{{ (team_tmp_mount.stdout | from_json).filesystems | first }}"
     root_fs: "{{ (team_root_mount.stdout | from_json).filesystems | first }}"
     work_fs: "{{ (team_worktree_mount.stdout | from_json).filesystems | first }}"
   ansible.builtin.assert:
     that:
       - root_fs.target == '/'
       - root_fs.fstype == 'ext4'
+      # Initial free budget: 8 GiB temporary, 16 GiB restore, 8 GiB OS/state.
+      # G1/G4 must revalidate actual archive sizes; this is not a disk quota.
+      - root_fs.avail | int >= 34359738368
       - work_fs.target == '/srv/openclaw-worktrees'
       - work_fs.fstype == 'btrfs'
       - root_fs['maj:min'] != work_fs['maj:min']
+      - root_fs['maj:min'] == tmp_fs['maj:min']
       - "'noatime' in root_fs.options.split(',')"
       - "'noatime' in work_fs.options.split(',')"
       - work_fs.avail | int >= 4294967296

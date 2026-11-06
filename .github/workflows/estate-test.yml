@@ -80,7 +80,11 @@ jobs:
         run: |
           tofu -chdir=tofu/work-gateway init -backend=false -input=false -lockfile=readonly
           tofu -chdir=tofu/work-gateway validate
-          tofu -chdir=tofu/work-gateway test
+          if ! tofu -chdir=tofu/work-gateway test -json -verbose > "$RUNNER_TEMP/work-gateway-mock-plan.jsonl"; then
+            cat "$RUNNER_TEMP/work-gateway-mock-plan.jsonl"
+            exit 1
+          fi
+          python3 -I tofu/work-gateway/tests/edge-contract.py "$RUNNER_TEMP/work-gateway-mock-plan.jsonl"
           tofu fmt -check -recursive tofu/work-gateway
           python3 -I tofu/work-gateway/tests/test-collect-layout.py
 

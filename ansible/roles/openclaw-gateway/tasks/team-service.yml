@@ -6,6 +6,15 @@
     group: "{{ openclaw_gateway_user }}"
     mode: "0700"
 
+# Temporary data belongs on ext4 root, never /tmp tmpfs or worktrees.
+- name: Make the private team temporary directory on root storage
+  ansible.builtin.file:
+    path: "{{ openclaw_gateway_home }}/tmp"
+    state: directory
+    owner: "{{ openclaw_gateway_user }}"
+    group: "{{ openclaw_gateway_user }}"
+    mode: "0700"
+
 - name: Make the root-owned team service drop-in directory
   ansible.builtin.file:
     path: /etc/systemd/user/openclaw-gateway.service.d
@@ -22,6 +31,11 @@
       [Unit]
       ConditionPathIsMountPoint=/srv/openclaw-worktrees
       [Service]
+      # 32 GiB host: leave at least 8 GiB outside this service for OS/Docker.
+      MemoryHigh=20G
+      MemoryMax=24G
+      MemorySwapMax=1G
+      Environment="TMPDIR={{ openclaw_gateway_home }}/tmp"
       ExecStartPre=/usr/bin/findmnt --noheadings --mountpoint /srv/openclaw-worktrees --types btrfs
     owner: root
     group: root

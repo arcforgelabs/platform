@@ -1,3 +1,25 @@
+mock_provider "cloudflare" {
+  mock_data "cloudflare_zone" {
+    defaults = { zone_id = "zone0000000000000000000000000000" }
+  }
+  # Same-name connections exercise the actual root fail-closed guard.
+  # Full nullable objects prevent randomized mock values in nested config.
+  mock_data "cloudflare_zero_trust_access_identity_providers" {
+    defaults = {
+      result = [
+        { id = "idp-arcforge", type = "oidc", name = "Arc Forge sign-in", config = { apps_domain = null, attributes = null, auth_url = "https://accounts.arcforge.au/realms/arcforge/protocol/openid-connect/auth", authorization_server_id = null, centrify_account = null, centrify_app_id = null, certs_url = "https://accounts.arcforge.au/realms/arcforge/protocol/openid-connect/certs", claims = null, client_id = "cloudflare-access", client_secret = null, conditional_access_enabled = null, directory_id = null, email_attribute_name = null, email_claim_name = "email", enable_encryption = null, force_authn = null, header_attributes = null, idp_public_certs = null, issuer_url = null, max_sso_url_length = null, okta_account = null, onelogin_account = null, ping_env_id = null, pkce_enabled = true, prompt = null, redirect_url = null, restrict_to_account_members = null, scopes = ["openid", "email", "profile"], sign_request = null, sso_target_url = null, support_groups = null, token_url = "https://accounts.arcforge.au/realms/arcforge/protocol/openid-connect/token", use_login_hint = null }, read_only = false, saml_certificate_set = null, saml_certificate_set_id = null, scim_config = { enabled = null, identity_update_behavior = null, scim_base_url = null, seat_deprovision = null, secret = null, user_deprovision = null } },
+        { id = "idp-private-issuer", type = "oidc", name = "Arc Forge sign-in", config = { apps_domain = null, attributes = null, auth_url = "https://staff.tailnet.example/realms/staff/protocol/openid-connect/auth", authorization_server_id = null, centrify_account = null, centrify_app_id = null, certs_url = "https://staff.tailnet.example/realms/staff/protocol/openid-connect/certs", claims = null, client_id = "cloudflare-access", client_secret = null, conditional_access_enabled = null, directory_id = null, email_attribute_name = null, email_claim_name = "email", enable_encryption = null, force_authn = null, header_attributes = null, idp_public_certs = null, issuer_url = null, max_sso_url_length = null, okta_account = null, onelogin_account = null, ping_env_id = null, pkce_enabled = true, prompt = null, redirect_url = null, restrict_to_account_members = null, scopes = ["openid", "email", "profile"], sign_request = null, sso_target_url = null, support_groups = null, token_url = "https://staff.tailnet.example/realms/staff/protocol/openid-connect/token", use_login_hint = null }, read_only = false, saml_certificate_set = null, saml_certificate_set_id = null, scim_config = { enabled = null, identity_update_behavior = null, scim_base_url = null, seat_deprovision = null, secret = null, user_deprovision = null } },
+      ]
+    }
+  }
+  mock_resource "cloudflare_zero_trust_tunnel_cloudflared" {
+    defaults = { id = "11111111-2222-3333-4444-555555555555" }
+  }
+  mock_resource "cloudflare_zero_trust_access_application" {
+    defaults = { aud = "aud-tag-for-test" }
+  }
+}
+
 # Plan-only contract tests. No provider calls or live credentials.
 mock_provider "vultr" {}
 mock_provider "tailscale" {
@@ -6,9 +28,15 @@ mock_provider "tailscale" {
   }
 }
 
+
 variables {
-  state_passphrase       = "synthetic-state-passphrase-32-characters"
-  gateway_ssh_public_key = "ssh-ed25519 AAAATESTKEY gateway-test"
+  hostname                   = "synthetic-team.arcforge.au"
+  widget_hostname            = "synthetic-team-widgets.arcforge.au"
+  staff_identity_provider_id = "idp-arcforge"
+  staff                      = { emails = ["operator@arcforge.au", "member@arcforge.au"] }
+  support_email              = "operator@arcforge.au"
+  state_passphrase           = "synthetic-state-passphrase-32-characters"
+  gateway_ssh_public_key     = "ssh-ed25519 AAAATESTKEY gateway-test"
 }
 
 run "work_host_plan" {
@@ -109,4 +137,40 @@ run "reject_other_tag" {
   command = plan
   variables { tailnet_tag = "tag:customer" }
   expect_failures = [var.tailnet_tag]
+}
+
+run "private_issuer_is_refused" {
+  command = plan
+  variables { staff_identity_provider_id = "idp-private-issuer" }
+  expect_failures = [cloudflare_zero_trust_access_group.support]
+}
+
+run "guests_are_disabled" {
+  command = plan
+  variables { staff = { emails = ["operator@arcforge.au", "guest@example.com"] } }
+  expect_failures = [var.staff]
+}
+
+run "wildcard_is_not_staff" {
+  command = plan
+  variables { staff = { emails = ["operator@arcforge.au", "*@arcforge.au"] } }
+  expect_failures = [var.staff]
+}
+
+run "support_cannot_bypass_staff" {
+  command = plan
+  variables { support_email = "outsider@arcforge.au" }
+  expect_failures = [var.support_email]
+}
+
+run "shared_widget_origin_is_refused" {
+  command = plan
+  variables { widget_hostname = "synthetic-team.arcforge.au" }
+  expect_failures = [var.widget_hostname]
+}
+
+run "tier_zero_is_not_staff" {
+  command = plan
+  variables { staff = { emails = ["operator@arcforge.au", "identity@arcforge.au"] } }
+  expect_failures = [var.staff]
 }

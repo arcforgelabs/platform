@@ -149,17 +149,26 @@ refused until a separately reviewed bootstrap reconciliation or rebuild.
 - work-gateway is main-only in the runner, never automatic apply. The protected
   plan.yml is unchanged, so main planning remains attended/manual until its
   workflow owner authorizes admission. PR code gets no state or plan keys.
-- Team check/apply requires sensitive host_secrets.tunnel_token and exact
-  gateway_config {hostname, widget_hostname, staff: {emails}, support_email}
-  outputs from the reviewed shared-edge assembly in this stack. Those outputs
-  **do not yet exist**. The controller refuses before Ansible; no synthetic
-  hostname, copied customer or identity-only workaround is accepted.
+- The existing shared gateway-edge module is now assembled in this stack, with
+  the maintenance owner's exact public application-issuer guard and individual
+  staff-only admission. It supplies sensitive host_secrets.tunnel_token and exact
+  gateway_config {hostname, widget_hostname, staff: {emails}, support_email}.
+  No new bare-metal owner, resource address change or customer move is added.
+  Existing deployments without those outputs still refuse before Ansible.
+- The reviewed plan and available source establish no approved team UI/widget
+  DNS names, staff roster or support selection. hostname, widget_hostname,
+  staff, support_email and staff_identity_provider_id therefore have **no
+  defaults**. Obtain operator-approved values before a main-only plan/apply;
+  synthetic test inputs are never activation inputs. The IdP must be the existing
+  accounts.arcforge.au application realm, not private staff infrastructure.
+- Cloudflare provider 5.27.0 matches maintenance. Its scoped provider credential
+  must be admitted through the existing main-only controller secret route; this
+  source neither reads nor mints one. No new long-lived key is introduced.
 - The planned team-deploy key has a register row but has not been minted. Its
   public half belongs only in this stack. The private key and team-backup.env
   remain root-only on prod-forge-gateway; install the reviewed SSH host pin.
-- Layout selection/creation, mount persistence, full service TMPDIR and memory
-  budgets, sandbox/restore acceptance and stopped-Gateway recovery remain
-  G1–G5 work. The startup guard is source proof, not reboot acceptance.
+- Layout selection/creation, mount persistence, measured budget acceptance,
+  sandbox/restore acceptance and stopped-Gateway recovery remain G1–G5 work. The startup guard is source proof, not reboot acceptance.
 - Resolve the current published beta and record its exact serving version at
   activation; the reviewed host pin/role then refuses release drift. Refresh
   a stale pin through source review, not a silent provider/runtime substitute.
@@ -167,6 +176,30 @@ refused until a separately reviewed bootstrap reconciliation or rebuild.
 This is local stacked implementation source, not activation. Identity source
 and protected merges remain parent-owned. No Haven migration, deletion,
 provider write, paid probe or live principal admission is performed here.
+
+## Team service budgets (source, not load/restore acceptance)
+
+The owning team plan requires budgets but gives no numeric memory/TMPDIR values;
+its linked team-server-fit/handover documents are absent from this checkout.
+Conservative initial values for the approved 32 GiB host are therefore explicit:
+
+- Root-owned stock systemd user-service drop-in: MemoryHigh=20G,
+  MemoryMax=24G and MemorySwapMax=1G. This leaves at least 8 GiB of physical
+  RAM outside the Gateway cgroup for the OS and separately owned Docker work.
+  It does not impose a host-wide Docker cap or prove concurrency performance.
+- TMPDIR points to the service user's private /home/openclaw/tmp, on ext4 root.
+  Preflight verifies /home's backing device is root's, not worktrees or tmpfs.
+  The role installs/reloads the same drop-in before first onboarding.
+- Preflight requires 32 GiB root free: initial allocation 8 GiB temporary data,
+  16 GiB restore staging, 8 GiB OS/state headroom, alongside the independent
+  4 GiB worktree reserve. This is an **admission budget, not an aggregate TMPDIR
+  quota** or continuous space guarantee. No loop filesystem, project quota,
+  custom watcher or root partition selection is introduced.
+- G1 records actual root capacity and G3 measures peaks/space usage; reject a
+  workload whose TMPDIR exceeds the 8 GiB allocation. G4 must size against the
+  actual encrypted archive, unpacked store and simultaneous restore workspace;
+  16 GiB is not a claim that every future archive fits or that a restore passed.
+  Re-plan source budgets before increasing load or state beyond those bounds.
 
 ## Offline proof
 

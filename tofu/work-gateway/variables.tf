@@ -80,3 +80,60 @@ variable "gateway_ssh_public_key" {
     error_message = "Use one Ed25519 public key on one line."
   }
 }
+
+# No approved team DNS/support selection found; these inputs are required.
+variable "account_id" {
+  type    = string
+  default = "fdc03af65091401927c0557d895df743"
+}
+variable "zone_name" {
+  type    = string
+  default = "arcforge.au"
+}
+variable "hostname" {
+  type        = string
+  description = "Required operator-approved team UI hostname; source selects no DNS name."
+  validation {
+    condition     = var.zone_name == "arcforge.au" && can(regex("^[a-z0-9-]+[.]arcforge[.]au$", var.hostname))
+    error_message = "The Gateway hostname must belong to the reviewed zone."
+  }
+}
+variable "widget_hostname" {
+  type        = string
+  description = "Required operator-approved separate team widget hostname."
+  validation {
+    condition     = var.zone_name == "arcforge.au" && can(regex("^[a-z0-9-]+[.]arcforge[.]au$", var.widget_hostname)) && var.widget_hostname != var.hostname
+    error_message = "Widgets need a separate hostname in the reviewed zone."
+  }
+}
+variable "team_name" {
+  type    = string
+  default = "steep-queen-0096"
+}
+variable "staff_identity_provider_id" {
+  type        = string
+  description = "Operator-reviewed existing Arc Forge application OIDC integration ID. Verified against the public application issuer/client contract; never private infrastructure Keycloak or OTP. This stack creates no IdP."
+  nullable    = false
+  validation {
+    condition     = trimspace(var.staff_identity_provider_id) != ""
+    error_message = "Supply the reviewed Arc Forge application OIDC integration ID."
+  }
+}
+variable "staff" {
+  type        = object({ emails = list(string) })
+  description = "Explicit individual Arc Forge staff allowlist, also supplied to the runtime. RoboForge is staff-only; no domain-wide admission or Tier-0 identity."
+  validation {
+    condition = length(var.staff.emails) > 0 && length(distinct(var.staff.emails)) == length(var.staff.emails) && alltrue([for e in var.staff.emails :
+      can(regex("^[a-z0-9][a-z0-9._+-]*@arcforge[.]au$", e)) && e != "identity@arcforge.au"
+    ])
+    error_message = "Supply individual lowercase Arc Forge staff emails only. Guests and identity@ cannot enter this team app; the domain itself grants nothing."
+  }
+}
+variable "support_email" {
+  type        = string
+  description = "Support operator already present in the staff allowlist; no additional admission."
+  validation {
+    condition     = contains(var.staff.emails, var.support_email)
+    error_message = "The team support operator must already be in staff.emails."
+  }
+}

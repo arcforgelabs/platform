@@ -40,7 +40,11 @@ class TeamProfile(unittest.TestCase):
         import configparser
         tasks = yaml.safe_load((ROLE/'tasks/team-service.yml').read_text())
         copy = next(task['ansible.builtin.copy'] for task in tasks if 'ansible.builtin.copy' in task)
-        unit = configparser.ConfigParser();unit.read_string(copy['content'])
+        unit = configparser.ConfigParser();unit.read_string(Templar(loader=DataLoader(), variables={'openclaw_gateway_home': '/home/openclaw'}).template(copy['content']))
+        self.assertEqual(unit['Service']['MemoryHigh'], '20G')
+        self.assertEqual(unit['Service']['MemoryMax'], '24G')
+        self.assertEqual(unit['Service']['MemorySwapMax'], '1G')
+        self.assertEqual(unit['Service']['Environment'], '"TMPDIR=/home/openclaw/tmp"')
         self.assertEqual(copy['owner'], 'root')
         self.assertEqual(copy['mode'], '0644')
         self.assertEqual(unit['Unit']['ConditionPathIsMountPoint'], '/srv/openclaw-worktrees')
@@ -48,21 +52,21 @@ class TeamProfile(unittest.TestCase):
 
     def test_actual_preflight_refuses_wrong_identity_and_missing_or_wrong_mount_before_mutation(self):
         cases = [('valid', True), ('wrong-host', False), ('wrong-agent', False), ('missing', False),
-                 ('same-device', False), ('wrong-fs', False), ('atime', False), ('low-space', False)]
+                 ('same-device', False), ('wrong-fs', False), ('atime', False), ('low-space', False), ('root-low-space', False), ('tmp-other-fs', False)]
         with tempfile.TemporaryDirectory(prefix='team-preflight-') as tmp:
             root = Path(tmp);bin_dir = root/'bin';bin_dir.mkdir()
             secret = root/'secret.json';secret.write_text(json.dumps(dict(tunnel_token='SYNTHETIC', r2_access_key_id='SYNTHETIC', r2_secret_access_key='SYNTHETIC')))
             fixture = bin_dir/'findmnt'
             fixture.write_text('#!' + sys.executable + '\n' + '''import json, os, sys
 mode = os.environ['TEAM_FIXTURE']
-target = sys.argv[sys.argv.index('--mountpoint') + 1]
-is_root = target == '/'
+target = sys.argv[sys.argv.index('--mountpoint' if '--mountpoint' in sys.argv else '--target') + 1]
+is_root = target in ['/', '/home']
 if not is_root and mode == 'missing': sys.exit(1)
 fs = {'target': target, 'source': '/dev/md0' if is_root else '/dev/md1',
       'fstype': 'ext4' if is_root or mode == 'wrong-fs' else 'btrfs',
       'options': 'rw' if mode == 'atime' else 'rw,noatime',
-      'maj:min': '9:0' if is_root or mode == 'same-device' else '9:1',
-      'avail': 1 if mode == 'low-space' else 20000000000}
+      'maj:min': '9:2' if target == '/home' and mode == 'tmp-other-fs' else '9:0' if is_root or mode == 'same-device' else '9:1',
+      'avail': 1 if mode == 'low-space' or (is_root and mode == 'root-low-space') else 68719476736}
 print(json.dumps({'filesystems': [fs]}))
 ''')
             fixture.chmod(0o700)

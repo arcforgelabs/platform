@@ -85,10 +85,15 @@ mutation until root is ext4 and a separate noatime Btrfs worktree mount exists
 with at least 4 GiB free. The root-owned user-service drop-in refuses startup
 without that mount, and stock worktreeRoot points only there. No layout or
 fallback directory is created by the gate. G1 still owns mirror/persistence
-proof; TMPDIR/memory budgets and live reboot/restore remain unproved.
+proof. The team-only stock service drop-in now sets MemoryHigh=20G,
+MemoryMax=24G, MemorySwapMax=1G and root-backed private TMPDIR. Preflight
+requires 32 GiB root free (8 GiB temporary, 16 GiB initial restore staging,
+8 GiB OS/state). This admission budget is not an aggregate disk quota;
+measured capacity and live reboot/restore remain unproved. Customer and Aegis
+service defaults are unchanged.
 
 Offline team proof uses Ansible core 2.17.7:
 python3 -I ansible/roles/openclaw-gateway/tests/test-team-profile.py
-The eight actual preflight cases take about 13 seconds locally: they exercise
+The ten actual preflight cases take about 20 seconds locally: they exercise
 the real Ansible assertions and command failure path, not copied predicates.
 No package, daemon, HTTP/WS service or live host is started by that proof.
