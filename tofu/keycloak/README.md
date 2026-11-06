@@ -234,9 +234,12 @@ acquired from production here. Before migration/ordinary realm apply:
    `sudo -n platform-keycloak profile-schema main`.
    It accepts no URL/path/realm or extra argument, performs only the fixed
    private application profile GET using an already-held credential, and captures
-   the complete raw response privately. A present durable client is used without
-   bootstrap fallback on error; before migration the existing bootstrap client is
-   explicitly used for this one read, without new grants or credential minting.
+   the complete raw response privately. This route requires the existing durable
+   client; any lookup/authentication failure stops, never falls back. Before
+   migration ONLY, the separately explicit fixed command
+   `sudo -n platform-keycloak profile-schema-bootstrap main` reads the same
+   application schema with the already-held bootstrap client. No inference of
+   missing custody from a failed lookup, new grants or credential minting.
    The only output is the fixed private artifact path and SHA-256:
    /var/lib/platform-keycloak-profile/<raw-sha256>.json, root-owned 0600 under
    root-owned 0700. Symlink/untrusted ancestors and unsafe existing artifacts

@@ -31,7 +31,7 @@ case "$1" in
     path="$1"; shift; f="$kv/${path//\//_}"
     [ "$mount" = secret ] || { echo "wrong mount" >&2; exit 2; }
     case "$op" in
-      get) [ -f "$f" ] || exit 2; if [ -n "$fieldname" ]; then jq -r --arg k "$fieldname" '.[$k]' "$f"; else cat "$f"; fi ;;
+      get) if [ "$path" = keycloak-customer/management-client ] && [ -f "$LOG/fail-management-lookup" ]; then exit 2; fi; [ -f "$f" ] || exit 2; if [ -n "$fieldname" ]; then jq -r --arg k "$fieldname" '.[$k]' "$f"; else cat "$f"; fi ;;
       put)
         if [ "$cas" = 0 ] && [ -f "$f" ]; then echo "check-and-set failed" >&2; exit 2; fi
         obj='{}'
@@ -125,10 +125,20 @@ out="$(run realm)" && ok "realm step runs" || bad "realm failed: $out"
 # Read-only capture must stop at transport failure, never enter apply or GET
 # user records. The real filesystem publisher has its own focused regression.
 before_tofu="$(wc -l <"$work/log/tofu.argv")"
+cp "$work/log/curl.argv" "$work/log/curl.before-capture"
+: >"$work/log/curl.argv"
 if out="$(run profile-schema)"; then bad "capture accepted transport failure"; else ok "capture refuses failed authentication"; fi
 [ "$(wc -l <"$work/log/tofu.argv")" = "$before_tofu" ] && ok "capture never runs provider apply or plan" || bad "capture ran platform-tofu"
 grep -q '/realms/arcforge/protocol/openid-connect/token' "$work/log/curl.argv" && ok "capture selects existing durable application principal" || bad "capture used wrong principal"
 [ -z "$(ls -A "$work/run")" ] && ok "failed capture removes private token files" || bad "failed capture left transient files"
+: >"$work/log/curl.argv"
+touch "$work/log/fail-management-lookup"
+if out="$(run profile-schema)"; then bad "capture accepted ambiguous custody failure"; else ok "capture fails closed on ambiguous custody lookup"; fi
+[ ! -s "$work/log/curl.argv" ] && ok "no bootstrap or remote request after custody lookup failure" || bad "lookup error selected authentication"
+rm "$work/log/fail-management-lookup"
+if out="$(run profile-schema-bootstrap)"; then bad "bootstrap capture accepted transport failure"; else ok "explicit bootstrap capture refuses failed authentication"; fi
+grep -q '/realms/master/protocol/openid-connect/token' "$work/log/curl.argv" && ok "only explicit bootstrap operation selects existing master client" || bad "explicit bootstrap route missing"
+cat "$work/log/curl.before-capture" >>"$work/log/curl.argv"
 
 # 6. No value ever in argv or output; the token is revoked on every run.
 if grep -qE "tunnel-SECRET|AKID-SECRET|SAK-SECRET|MAIL-SECRET|management-SECRET|$adm" "$work/log/bao.argv" "$work/log/tofu.argv" "$work/log/ansible.argv" "$work/log/curl.argv"; then

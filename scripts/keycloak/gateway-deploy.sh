@@ -26,10 +26,10 @@ KV="${KEYCLOAK_KV:-keycloak-customer}"
 PLATFORM_TOFU="${PLATFORM_TOFU:-/usr/local/sbin/platform-tofu}"
 RUN_DIR="${KEYCLOAK_RUN_DIR:-/run}"
 
-usage() { die "usage: gateway-deploy.sh keys|playbook|realm|migrate-management|check-management|retire-bootstrap|master-events|profile-schema"; }
+usage() { die "usage: gateway-deploy.sh keys|playbook|realm|migrate-management|check-management|retire-bootstrap|master-events|profile-schema|profile-schema-bootstrap"; }
 [ $# -eq 1 ] || usage
 step="$1"
-case "$step" in keys | playbook | realm | migrate-management | check-management | retire-bootstrap | master-events | profile-schema) ;; *) usage ;; esac
+case "$step" in keys | playbook | realm | migrate-management | check-management | retire-bootstrap | master-events | profile-schema | profile-schema-bootstrap) ;; *) usage ;; esac
 
 need_root
 need_tools bao jq openssl
@@ -147,9 +147,9 @@ admin_get() {
 
 profile_schema() {
   need_tools python3
-  # Existing durable principal when present; explicit bootstrap read before
-  # migration only. A broken durable credential never falls back to bootstrap.
-  if has management-client; then management_env; else bootstrap_env; fi
+  # Authentication choice is an explicit fixed operation, never inferred from
+  # a failed lookup (which may mean transport/ACL failure, not absent custody).
+  if [ "$step" = profile-schema-bootstrap ]; then bootstrap_env; else management_env; fi
   admin_session
   admin_get arcforge/users/profile >"$run/profile.json"
   python3 "$REPO/scripts/keycloak/store-profile-schema.py" <"$run/profile.json"
@@ -285,6 +285,6 @@ case "$step" in
   check-management) check_management ;;
   retire-bootstrap) retire_bootstrap ;;
   master-events) master_events ;;
-  profile-schema) profile_schema ;;
+  profile-schema | profile-schema-bootstrap) profile_schema ;;
   *) "$step" ;;
 esac
