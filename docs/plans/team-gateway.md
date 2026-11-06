@@ -31,6 +31,23 @@ Read with: `docs/plans/team-server-fit.md` and `docs/plans/team-server-handover.
          maintenance gateway, 1 agent, smallest plan, resizes in place
 ```
 
+## Order (Samuel, 04:44 UTC 6 November 2026)
+
+"the instructions should have us set up the new maintenance server first. then we should get that new
+maintenance server to deploy the new workstation" ... "why? proof it works".
+
+1. **Maintenance gateway first (#848).** OpenClaw builds it on a new Linode, beside Haven. Haven is
+   not touched.
+2. **The maintenance gateway deploys the team box (#846).** It runs gates G1 to G5 itself, through
+   prod-forge-gateway's operator commands. This is its acceptance test: if it can build, check, delete
+   and rebuild the team box from code, it can repair it later.
+3. **The move (#792).** Haven moves to the team box. The maintenance gateway watches the 7 days.
+4. **Haven's delete (#848).** With Samuel's named go.
+
+The rule "provider writes only from prod-forge-gateway" stays: the maintenance gateway holds no
+provider key. It signs in to prod-forge-gateway as its own operator account and runs only the fixed
+`sudo -n platform-tofu plan|apply|destroy-target` and role-job commands, the same as any operator.
+
 ## Part 1: the box (#846)
 
 | Item | Value |
@@ -78,11 +95,11 @@ does with the partitions, so gate G1 reads it from a short build and picks a rou
 | Gate | Proof | Spend | Needs Samuel |
 |---|---|---|---|
 | G0 | `tofu validate`, `tofu test` with fake providers, role checks | None | No |
-| G1 | Short build, read `lsblk -f`, `/proc/mdstat`, free space; delete; pick route A, B or C | About US$0.41 an hour, 2 to 3 hours | Go + Deploy record |
-| G2 | Apply from prod-forge-gateway, then the role; `findmnt`, `mdadm --detail`, `btrfs device stats`, `openclaw config validate` | US$295 a month from here | Go + Deploy record |
+| G1 | Run by the maintenance gateway. Short build, read `lsblk -f`, `/proc/mdstat`, free space; delete; pick route A, B or C | About US$0.41 an hour, 2 to 3 hours | Go + Deploy record |
+| G2 | Run by the maintenance gateway: apply from prod-forge-gateway, then the role; `findmnt`, `mdadm --detail`, `btrfs device stats`, `openclaw config validate` | US$295 a month from here | Go + Deploy record |
 | G3 | #804 suite on the box (Crabbox `static`), `fsync` p99, Gateway start time, one worktree on Btrfs against ext4 | None more | No |
 | G4 | Backup to R2 and restore to a fresh folder | None more | No |
-| G5 | Rebuild drill: delete the box, build again from main with no hand step, restore from R2, record the time | A few hours | Go for this named delete |
+| G5 | Run by the maintenance gateway. Rebuild drill: delete the box, build again from main with no hand step, restore from R2, record the time | A few hours | Go for this named delete |
 | G6 | #841 load test with the targets in `team-server-handover.md` section 3 | None more | No |
 
 G5 runs before Haven's data moves in, so the drill loses nothing. It proves we can recreate the box.
@@ -121,19 +138,23 @@ The hold from 5 November is lifted: "memory work is done. proceed" (Samuel, 04:4
 | OpenClaw | One agent, stock plugins only, version pinned, automatic OpenClaw updates off. Ubuntu security updates stay on |
 | Model | Samuel's OpenAI account sign-in with Daybreak turned on, for sensitive repairs. Daybreak is OpenAI's Trusted Access for Cyber programme: a workspace owner turns it on, and OpenAI may ask for a check first |
 | Reach | Tailnet SSH to the team box as a limited user with a fixed command list: restart the Gateway, read logs, `openclaw doctor`, make a backup, stage a restore. Reads alerts from Grafana Cloud and events from Wazuh |
-| Not | No Vultr or Cloudflare key. A hard reboot of the bare metal is a provider write: it stays on prod-forge-gateway (an operator command) or the Vultr console |
+| Deploys | Tailnet SSH to prod-forge-gateway as its own operator account (`platform_operators` in the gateway-runner role, its own SSH key), with the same fixed `sudo -n` list as every operator. Builds and rebuilds of the team box go this way, each with a Deploy record |
+| Not | No Vultr or Cloudflare key on the box. A hard reboot of the bare metal is a provider write: it goes through prod-forge-gateway or the Vultr console |
 
 Order:
 
-1. Build and test the maintenance gateway beside Haven (it is a new box; nothing is deleted).
-2. When Part 2 is done, delete Haven with a Deploy record through `tofu/retire` and Samuel's named go.
+1. Build and test the maintenance gateway beside Haven (it is a new box; nothing is deleted). Claude's
+   sessions are not used for this build: OpenClaw (Cato) builds it from code, as today.
+2. Its acceptance test: it deploys the team box (Part 1, gates G1 to G5).
+3. When Part 2 is done, delete Haven with a Deploy record through `tofu/retire` and Samuel's named go.
    Haven's last R2 archive stays as a restore point. Haven is a hand build, so it is not rebuilt in
    place or imported.
 
 ## Rules
 
-- OpenClaw builds; Claude reviews. Start lines: `Take platform#846` (with #797), then
-  `Take platform#848`, then `Take platform#792` for the cut-over after G5.
+- OpenClaw builds; Claude reviews. Start lines: `Take platform#848` first. Cato can write the offline
+  code for #846 (G0, with #797) at the same time. G1 to G5 of #846 run from the maintenance gateway.
+  Then `Take platform#792` for the cut-over.
 - Provider writes only from prod-forge-gateway, with a Deploy record. No hand builds.
 - A new long-lived key, including the OpenAI sign-in, adds its row to `docs/secrets/register.toml` in
   the same pull request.
