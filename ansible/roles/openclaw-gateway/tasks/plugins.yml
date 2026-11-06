@@ -1,6 +1,7 @@
 ---
 # Use the supported installer as the service account. Do not copy another host's
-# plugin files, credentials, databases or vaults. No force or policy bypass.
+# plugin files, credentials, databases or vaults. The reviewed npm source needs
+# --force for noninteractive trust consent, not an install-policy bypass.
 - name: Read installed plugin versions
   ansible.builtin.command:
     argv: "{{ openclaw_gateway_cli + ['plugins', 'list', '--json'] }}"
@@ -27,7 +28,7 @@
 
 - name: Install the reviewed Lossless package when absent
   ansible.builtin.command:
-    argv: "{{ openclaw_gateway_cli + ['plugins', 'install', '@martian-engineering/lossless-claw@' ~ openclaw_gateway_lossless_version, '--pin', '--no-enable', '--accept-capabilities'] }}"
+    argv: "{{ openclaw_gateway_cli + ['plugins', 'install', 'npm:@martian-engineering/lossless-claw@' ~ openclaw_gateway_lossless_version, '--force', '--pin', '--no-enable', '--accept-capabilities'] }}"
   become: true
   become_user: "{{ openclaw_gateway_user }}"
   environment: "{{ openclaw_gateway_env }}"

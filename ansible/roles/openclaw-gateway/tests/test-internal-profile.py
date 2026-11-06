@@ -58,6 +58,41 @@ class InternalProfile(unittest.TestCase):
                     else:
                         self.assertNotIn('memory', config)
 
+    def test_internal_write_removes_legacy_embedding_key_and_keeps_other_plugins(self):
+        defaults = yaml.safe_load((ROLE / 'defaults/main.yml').read_text())
+        customer = yaml.safe_load((ROLE / 'tests/golden-vars.yml').read_text())
+        with tempfile.TemporaryDirectory(prefix='knowledge-golden-') as tmp:
+            root = Path(tmp);state = root / '.openclaw';state.mkdir()
+            config = state / 'openclaw.json'
+            config.write_text(json.dumps({
+                'memory': {'search': {'sources': ['sessions'], 'remote': {'apiKey': 'SYNTHETIC-OLD-KEY'}}},
+                'plugins': {'entries': {'unrelated-test-plugin': {'enabled': True}}},
+            }))
+            cli = root / 'synthetic-cli.py'
+            cli.write_text('import sys\nsys.exit(0)\n')
+            values = defaults | customer | {
+                'openclaw_gateway_profile': 'maintenance', 'openclaw_gateway_update_channel': 'beta',
+                'openclaw_gateway_has_openai_key': True, 'openclaw_gateway_agent_id': 'aegis',
+                'openclaw_gateway_user': os.environ['USER'], 'openclaw_gateway_home': str(root),
+                'openclaw_gateway_env': {}, 'ansible_become': False,
+                'openclaw_gateway_cli': [shutil.which('python3'), str(cli)],
+                'openclaw_gateway_identity': {'agent_id': 'aegis', 'agent_name': 'Aegis',
+                    'staff': {'emails': ['staff@example.com']}, 'support_email': 'staff@example.com'},
+            }
+            play = root / 'golden.json'
+            play.write_text(json.dumps([{'hosts': 'localhost', 'connection': 'local', 'gather_facts': False,
+                'vars': values, 'tasks': [{'ansible.builtin.include_role': {'name': str(ROLE), 'tasks_from': 'golden'}}]}]))
+            result = subprocess.run([shutil.which('ansible-playbook'), '-i', 'localhost,', str(play)],
+                text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30,
+                env=dict(os.environ, ANSIBLE_ROLES_PATH=str(ROLE.parent)))
+            self.assertEqual(result.returncode, 0, result.stdout)
+            written = json.loads(config.read_text())
+            self.assertEqual(written['memory']['search'], {'sources': ['memory'], 'rememberAcrossConversations': False})
+            self.assertNotIn('SYNTHETIC-OLD-KEY', config.read_text())
+            self.assertTrue(written['plugins']['entries']['unrelated-test-plugin']['enabled'])
+            self.assertFalse(written['plugins']['entries']['memory-core']['enabled'])
+            self.assertEqual(written['plugins']['slots']['memory'], 'knowledge')
+
     def test_preflight_before_mutation(self):
         ansible = shutil.which('ansible-playbook')
         self.assertIsNotNone(ansible)
