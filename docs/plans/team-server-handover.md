@@ -78,9 +78,10 @@ A$1.433 to US$1. Prices are before GST.
 | Plus | A$43.71 | A$579 | A$590 | 90.1% | A$500 |
 | Power | A$91.39 | A$1,206 | A$1,250 | 90.3% | A$1,000 |
 | Company assistant, all in | A$216.34 | A$2,851 | A$2,900 | 90.1% | A$1,200 |
-| Team server, 20 heavy users | A$1,671.03 | A$21,991 | A$24,000 (A$1,200 a seat) | 90.6% | A$5,933 (17 x A$349) |
+| Team server, 20 heavy users | A$4,871.03 | A$64,096 | A$66,000 (A$3,300 a seat) | 90.2% | A$5,933 (17 x A$349) |
 
-The proposed prices are Claude's rounding up from the 90% price. Samuel sets the final prices.
+The proposed prices are Claude's rounding up from the 90% price. Samuel sets the final prices. The
+Company assistant plan still counts one heavy plan at our A$40 cost for the whole company.
 
 ### Team server: costs for each user
 
@@ -88,15 +89,16 @@ Every user is a heavy AI user (Samuel, 6 November 2026). Past the free tiers on 
 
 | Cost | For each user a month | Source |
 |---|---|---|
-| Model use | A$40 | Our cost for the heavy A$200 plan (API usage scenarios). Cautious case: A$200 |
+| Model use | A$200 | The full heavy plan price, counted as our cost (Samuel chose this cautious basis, 02:25 UTC 6 November 2026). Our real cost in the API usage scenarios is about A$40 |
 | Cloudflare Access seat | A$10.03 | US$7 a person past the free 50 (check in #840) |
 | Support time | A$10.00 | Estimate: 10 minutes a month at A$60 an hour |
 | Embeddings | A$0.57 | Estimate: 20 million tokens on `text-embedding-3-small` |
 | Backup storage growth | A$1.00 | Estimate: 2 GB state in the R2 restore copies |
-| **Total for each user** | **A$61.60** | |
+| **Total for each user** | **A$221.60** | |
 
-Seat price at 90%: A$1,196 at 15 users, A$1,100 at 20 users. In the cautious case (model use A$200
-for each user) the seat price is A$3,301 at 15 users and A$3,205 at 20 users.
+Seat price at 90%: A$3,301 at 15 users and A$3,205 at 20 users. The proposed seat price is A$3,300:
+90.0% at 15 users and 90.2% at 20 users. On the A$40 basis the seat price would be about A$1,100 to
+A$1,200; we do not price on it.
 
 Not in the cost yet: monitoring for each box (Grafana Cloud, Wazuh). #840 finds it.
 
