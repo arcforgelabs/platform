@@ -1,6 +1,6 @@
 # Faster gateway work — bounded source plan (#787)
 
-Status: design only, based on main 35242f3 (5 November 2026). Related: #785,
+Status: design only, based on main 35242f3 (4 November 2026, UTC). Related: #785,
 #781 and the #786 handover. This does not enable lanes, install tools, run
 workstation code, or change an approval, merge or queue rule. The current
 one-slot process rule remains in force until a separately reviewed cutover.
@@ -21,10 +21,12 @@ All are under ansible/roles/gateway-runner/tests, currently invoked as
 python3 -I <path>. This is deliberately a subset, not a local replacement for
 required CI or credentialed gateway plans. Do not duplicate their test logic.
 
-No execution entrypoint is shipped in this design. Two shared-owner decisions
-precede it: coordinate the role-tests workflow extraction with the active
-OpenBao/#771 changes, and name the approved disposable execution/image owner
-for the rebuilt workstation. A script that merely trusts an --isolated flag,
+No execution entrypoint is shipped in this design. Two decisions precede it,
+both recorded on #787: (a) Samuel reviews the role-tests.yml extraction
+(CODEOWNERS gives `/.github/workflows/` to him, and role-test is a required
+check), merged on its own and not together with the #771 workflow edit; and
+(b) Samuel names the approved disposable execution/image owner for the rebuilt
+workstation. A script that merely trusts an --isolated flag,
 checks /.dockerenv, or runs arbitrary workflow run strings is not isolation.
 Adding it now would claim a safety boundary we have not established.
 
@@ -38,7 +40,7 @@ socket to candidate code as part of this source task.
 
 ### 1. Share the native test owner, then add isolated local invocation
 
-Coordinate a focused change with the workflow owners:
+A focused change that Samuel reviews as code owner of `.github/workflows/`:
 
 - Move those five native commands into one small repo-owned suite entrypoint;
   role-tests.yml calls it, so local and CI consume the same owner. Preserve
@@ -125,12 +127,12 @@ Design queue-check and root dispatchers together before any parallel use:
   nonblocking. On partial acquisition failure release the acquired target
   set; never start effects or wait while holding only part of a multi-box set.
   The role run retains its exclusive global barrier.
-- Queue state checks and locks must share one atomic admission owner, including
-  multiple coordinator processes. Keep existing file-fingerprint/head-change
+- One admission check does the queue state check and takes the locks in one
+  step, even when several coordinator processes run. Keep existing file-fingerprint/head-change
   refusal semantics; do not infer a safe merge from a different target alone.
 - Tofu retains its per-stack lock; enumerate real affected hosts and shared
   provider resources where a stack and a host job can overlap. Unknown targets
-  or collisions fail closed. Parent owns this mapping decision.
+  or collisions fail closed. The coordinator owns this mapping decision.
 - Keep one staff-approve batch at a time. Multi-queue go must bind the complete
   queue/job identities, fingerprints, scopes, sign-ins and named deletes; it
   cannot silently expand an existing approval.
@@ -146,15 +148,26 @@ by a design diagram or tests.
 ## Write boundaries and handoff
 
 This design owns only docs/fast-gateway-work.md. The subsequent first executable
-PR should own scripts/ci-local, its focused tests and the coordinated small
-role-tests.yml extraction. Its disposable image/launcher location is an explicit
-owner decision, not a new secret store or background service.
+PR should own scripts/ci-local, its focused tests and the small role-tests.yml
+extraction (Samuel's code-owner review). Its disposable image/launcher location
+is decision (b) above, not a new secret store or background service.
 
 Do not edit platform-openbao while its OpenBao owner is active, #771/#788
-source, protected plan.yml, CODEOWNERS, tofu/github, approval records, host
+source, `.github/workflows/` other than that reviewed extraction (Samuel's
+review; plan.yml also gets no gateway plan, platform#56), CODEOWNERS,
+tofu/github, approval records, host
 configuration or schedulers in this first slice. Do not copy the #786 handover
 or #759 register rows. The issue remains open under Related #787.
 
 No workstation/daemon/account/provider/credential calls or test performance
 measurement was made for this design. A draft/source review is not approval
 to build an image on a real workstation, install, merge, apply, spend or delete.
+
+## Gateway order for the later slices
+
+- A new check mode in platform-wazuh or platform-openbao reaches the gateway
+  only through `platform-role-self`. That run holds the role lock alone and
+  stops every other job, so queue it as its own job.
+- Pinning Ansible on the gateway changes the tool that platform-role-self itself
+  runs on. Do it as its own checked run before any lane work, and record
+  `ansible --version` and its path in the Deploy record.
