@@ -12,12 +12,19 @@ runner groups (GitOps Plan, Repo).
 |---|---|
 | Pull request | Required. Zero required approvals; no mandatory code-owner approval. CODEOWNERS still routes review to Samuel. Stale approvals are dismissed on push. Squash merge only. |
 | Required checks | `context`, `static`, `plan`, `role-test`, `box-policy`, `secret-scan`, from the GitHub Actions app only, and the branch must be up to date with `main`. |
-| History | No deletion, no force push, linear history, signed commits (a squash merge on github.com is signed by GitHub). |
+| History | No deletion, no force push, linear history. No mandatory signatures on PR commits. Normal GitHub squash merges sign the final integration. |
 | Bypass | Organisation admins and repository admins, **in a pull request only** (`bypass_mode = "pull_request"`). Nobody can push to `main` directly. |
 
 Samuel removed mandatory GitHub approvals on 7 November 2026, for public and
 private repositories. This stack owns only platform's ruleset. Independent
 review and required CI remain part of delivery; CODEOWNERS is routing only.
+
+Samuel adopted the assessed signature policy on 7 November 2026 (platform#97).
+Individual PR commits no longer need verified signatures. GitHub signs normal
+squash integrations; this does not prove individual authorship or deployed bytes.
+Existing admin bypass paths remain unchanged. The deployment source-byte gap
+is separate; mandatory PR signatures did not prevent it. This change adds no
+artifact provenance verifier or deployment signature gate.
 
 ## Credentials
 
@@ -52,9 +59,10 @@ of merged main, run:
     sudo -n platform-tofu apply tofu/github
 
 Inspect the plan before answering its confirmation. This repair should update
-only the ruleset approval settings in place; stop for unrelated changes or any
-delete. After apply, read ruleset 24701994 through the GitHub API: approval count
-must be 0 and require_code_owner_review false. Compare every other rule and the
+only the approval and signature settings in place; stop for unrelated changes
+or any delete. After apply, read ruleset 24701994 through the GitHub API:
+approval count must be 0, require_code_owner_review false, and required_signatures
+absent. Compare every other rule and the
 bypass actors with the pre-change readback. Close the Deploy record only after
 verification. Never apply from a workstation or request a root shell.
 
