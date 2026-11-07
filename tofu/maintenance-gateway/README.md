@@ -114,8 +114,53 @@ Existing hostname still names the Linode/tailnet host, prod-arc-maint-01;
 gateway_config.hostname is the HTTPS UI hostname. The internal profile owns
 Aegis identity and backup-bucket selection. The controller combines the connector
 token with separately minted, bucket-scoped backup credentials through the
-existing protected secret handoff. No plaintext local secret copy or provider
-key belongs in Git or on Aegis.
+existing protected secret handoff. No secret belongs in Git; only the scoped
+backup writer and recovery passphrase reach the target, never provider parents.
+
+### Independent internal backup custody (#848 / #846)
+
+The shared platform-customer-gateway owner retains main ancestry and per-target
+locks. It uses the existing root gateway certificate identity, not a target or
+Haven identity. No new wrapper/service or auth policy is introduced. The existing
+mint-token --openbao-path owner writes each independently bucket-scoped S3 pair
+(fields r2_access_key_id and r2_secret_access_key) directly to KV-v2:
+
+- Aegis: secret/platform/maintenance/host-backup, arcforge-aegis-backups only.
+- Team: secret/platform/team/host-backup, arcforge-team-backups only.
+
+Before first runtime deployment, platform-maintenance-gateway keys main or
+platform-team-gateway keys main reads that writer and initializes the matching
+secret/platform/maintenance/backup-recovery or secret/platform/team/backup-recovery
+field passphrase, only if absent, using KV-v2 CAS=0. It never overwrites existing
+custody, including deleted versions. This operation does not mint provider keys,
+run Ansible, or contact the target. Check/apply refuse absent custody; check does
+not create or update it. Denied, unreachable, malformed and failed-token-revoke
+responses refuse delivery. Temporary certificate-login tokens are revoked.
+
+Internal runtime inputs are carried in a root-owned 0600 temporary file on /run,
+removed after success, Ansible failure, launch failure or serialization failure.
+The old maintenance-backup.env and team-backup.env paths are no longer read;
+remove any legacy copies through a separately reviewed activation cleanup.
+Customer env-file and target-generated passphrase behavior are unchanged.
+merge-secrets.py receives the authoritative backup_passphrase and refuses an
+existing different target passphrase before writing anything: never replace
+custody to force a deploy. If a target already has backups without this custody,
+stop and arrange an approved recovery-secret adoption; keys must not be used as
+an implicit migration or recovery-key rotation.
+
+Source proof does not establish independent recovery. A same-host restore-test
+only proves the existing runtime gate. Activation still needs an isolated restore
+using the OpenBao-held passphrase and scoped writer after loss/unavailability of
+the original host, with protected OpenBao recovery itself available. Keep the
+register planned until the actual custody, credentials and Deploy receipts exist.
+
+Offline source proof: run gateway-runner/tests/test-platform-customer-gateway.py
+and test-internal-backup-custody.py under ansible/roles/, then
+ansible/roles/openclaw-gateway/tests/test-merge-secrets.py. The filesystem recovery
+regression fails on the pre-repair merge owner because it ignores authoritative
+custody; the customer continuity case passes there. Internal/team profile suites
+retain the real Ansible preflight boundary. These synthetic checks do not read
+credentials or establish operational restore acceptance.
 
 For the assembly and retained customer state-address proof, run from this stack:
 

@@ -23,6 +23,7 @@ def load(name, path):
 
 pcg = load("platform_customer_gateway", os.path.join(FILES, "platform-customer-gateway"))
 SHA = "a" * 40
+INTERNAL_SECRETS = {"r2_access_key_id": "SYNTHETIC-ID", "r2_secret_access_key": "SYNTHETIC-SECRET", "backup_passphrase": "SYNTHETIC-RECOVERY"}
 OUTPUTS = {"host_secrets": {"value": {"c0test": {"tunnel_token": "tun-1"}}}}
 
 
@@ -173,9 +174,6 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                 with open(os.path.join(folder, 'gateway.yml'), 'w') as f:
                     f.write('openclaw_gateway_profile: maintenance\n')
             rs.unpack = internal_unpack
-            backup = os.path.join(secrets_dir, 'maintenance-backup.env')
-            with open(backup, 'w') as f:
-                f.write('r2_access_key_id=SYNTHETIC-ID\nr2_secret_access_key=SYNTHETIC-SECRET\n')
             edge = json.loads(json.dumps(config))
             outputs = {'host_secrets': {'value': {'tunnel_token': 'SYNTHETIC-TUNNEL'}}, 'gateway_config': {'value': edge}}
             if mutation == 'foreign-option': edge['ansible_connection'] = 'local'
@@ -199,7 +197,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                 for value in secret.values(): self.assertNotIn(value, ' '.join(cmd))
                 seen['path'] = path
                 return types.SimpleNamespace(returncode=0)
-            with self.patched(rs, work, secrets_dir), mock.patch.object(pcg, 'MAINTENANCE_BACKUP', backup), \
+            with self.patched(rs, work, secrets_dir), mock.patch.object(pcg, 'internal_backup', return_value=INTERNAL_SECRETS), \
                     mock.patch.object(pcg.subprocess, 'run', side_effect=run):
                 result = pcg.run_gateway('check', pcg.MAINTENANCE_HOST, 'main', maintenance=True)
             self.assertEqual(result, 0 if mutation is None else 1)
@@ -232,8 +230,6 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
             config = {'hostname': 'synthetic-team.arcforge.au', 'widget_hostname': 'synthetic-team-widgets.arcforge.au',
                       'staff': {'emails': ['admin@arcforge.au']}, 'support_email': 'admin@arcforge.au'}
             outputs = {'host_secrets': {'value': {'tunnel_token': 'SYNTHETIC-TEAM-TUNNEL'}}, 'gateway_config': {'value': config}} if valid else {}
-            backup = os.path.join(secrets_dir, 'team-backup.env')
-            with open(backup, 'w') as f: f.write('r2_access_key_id=SYNTHETIC-ID\nr2_secret_access_key=SYNTHETIC-SECRET\n')
             seen = {}
             def run(cmd, **kw):
                 if cmd[0] == pcg.PLATFORM_TOFU:
@@ -251,7 +247,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                 for value in credentials.values(): self.assertNotIn(value, ' '.join(cmd))
                 seen['path'] = path
                 return types.SimpleNamespace(returncode=0)
-            with self.patched(rs, work, secrets_dir), mock.patch.object(pcg, 'TEAM_BACKUP', backup), mock.patch.object(pcg.subprocess, 'run', side_effect=run):
+            with self.patched(rs, work, secrets_dir), mock.patch.object(pcg, 'internal_backup', return_value=INTERNAL_SECRETS), mock.patch.object(pcg.subprocess, 'run', side_effect=run):
                 self.assertEqual(pcg.run_gateway('check', pcg.TEAM_HOST, 'main', team=True), 0 if valid else 1)
             if seen: self.assertFalse(os.path.exists(seen['path']))
 
@@ -306,6 +302,66 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                 self.assertEqual(len(list(evidence_dir.glob('team-layout-*.json'))), 2)
                 self.assertEqual(evidence.read_bytes(), original, 'Another observation must not overwrite the original')
 
+    def test_internal_delivery_cleans_up_on_failed_process_and_launch(self):
+        for outcome in (1, OSError("synthetic launch failure"), "serialization"):
+            rs, work, secrets_dir = self.fake()
+            unpack = rs.unpack
+            def internal_unpack(stream, dest, tops):
+                unpack(stream, dest, tops)
+                folder = os.path.join(dest, 'hosts', pcg.MAINTENANCE_HOST)
+                os.makedirs(folder)
+                with open(os.path.join(folder, 'gateway.yml'), 'w') as f: f.write('profile')
+            rs.unpack = internal_unpack
+            seen = []
+            def run(cmd, **kw):
+                if cmd[0] == pcg.PLATFORM_TOFU:
+                    return types.SimpleNamespace(returncode=0, stdout=json.dumps({
+                        'host_secrets': {'value': {'tunnel_token': 'SYNTHETIC-TUNNEL'}},
+                        'gateway_config': {'value': {'hostname': 'maint.arcforge.au',
+                        'widget_hostname': 'widgets.arcforge.au', 'staff': {'emails': ['a@example.com']},
+                        'support_email': 'a@example.com'}}}).encode())
+                path = json.loads(cmd[3])['openclaw_gateway_controller_secrets']
+                seen.append(path)
+                self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+                self.assertEqual(os.stat(path).st_uid, os.getuid())
+                with open(path) as f: self.assertEqual(json.load(f)['backup_passphrase'], 'SYNTHETIC-RECOVERY')
+                if isinstance(outcome, Exception): raise outcome
+                return types.SimpleNamespace(returncode=outcome)
+            with self.patched(rs, work, secrets_dir), mock.patch.object(pcg, 'internal_backup', return_value={**INTERNAL_SECRETS, **({'backup_passphrase': object()} if outcome == 'serialization' else {})}), \
+                    mock.patch.object(pcg.subprocess, 'run', side_effect=run):
+                if outcome == 'serialization':
+                    with self.assertRaises(TypeError): pcg.run_gateway('apply', pcg.MAINTENANCE_HOST, SHA, maintenance=True)
+                elif isinstance(outcome, Exception):
+                    with self.assertRaises(OSError): pcg.run_gateway('apply', pcg.MAINTENANCE_HOST, SHA, maintenance=True)
+                else:
+                    self.assertEqual(pcg.run_gateway('apply', pcg.MAINTENANCE_HOST, SHA, maintenance=True), 1)
+            self.assertEqual(len(seen), 0 if outcome == 'serialization' else 1)
+            if seen: self.assertFalse(os.path.exists(seen[0]))
+            from pathlib import Path
+            self.assertEqual(list(Path(work).glob('platform-gateway-*.json')), [])
+            self.assertFalse(os.path.exists(os.path.join(work, pcg.MAINTENANCE_HOST, SHA, 'secrets.json')))
+
+    def test_internal_keys_uses_main_and_target_locks_without_target_or_tofu_calls(self):
+        for host, team in ((pcg.MAINTENANCE_HOST, False), (pcg.TEAM_HOST, True)):
+            for on_main in ('identical', 'behind'):
+                rs, work, secrets_dir = self.fake(on_main)
+                unpack = rs.unpack
+                def internal_unpack(stream, dest, tops):
+                    unpack(stream, dest, tops)
+                    folder = os.path.join(dest, 'hosts', host)
+                    os.makedirs(folder)
+                    with open(os.path.join(folder, 'gateway.yml'), 'w') as f: f.write('profile')
+                rs.unpack = internal_unpack
+                with self.patched(rs, work, secrets_dir), mock.patch.object(pcg, 'internal_backup', return_value=INTERNAL_SECRETS) as custody, \
+                        mock.patch.object(pcg.subprocess, 'run') as run:
+                    self.assertEqual(pcg.run_gateway('keys', host, SHA, maintenance=not team, team=team),
+                                     0 if on_main == 'identical' else 1)
+                run.assert_not_called()
+                if on_main == 'identical': custody.assert_called_once_with(host, initialize=True)
+                else: custody.assert_not_called()
+                self.assertIn(('gateway-role', True), rs.locks)
+                self.assertIn((('team-' if team else 'maintenance-') + host, False), rs.locks)
+
     # Helpers
 
     def fake(self, on_main_status="identical", backup="r2_access_key_id=id-1\nr2_secret_access_key=sec-1\n"):
@@ -347,7 +403,9 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
 
     @contextlib.contextmanager
     def patched(self, rs, work, secrets):
-        with mock.patch.object(pcg, "load_role_self", return_value=rs), \
+        mkstemp = tempfile.mkstemp
+        with mock.patch.object(pcg.tempfile, "mkstemp", side_effect=lambda **kw: mkstemp(prefix=kw["prefix"], suffix=kw["suffix"], dir=work if kw["dir"] == "/run" else kw["dir"])), \
+                mock.patch.object(pcg, "load_role_self", return_value=rs), \
                 mock.patch.object(pcg, "WORK", work), \
                 mock.patch.object(pcg, "SECRETS", secrets), \
                 mock.patch.object(pcg.os, "geteuid", return_value=0):
