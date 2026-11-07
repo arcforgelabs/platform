@@ -1,0 +1,25 @@
+[Unit]
+Description=Workspace-wide Claude Code Remote Control server
+Documentation=https://code.claude.com/docs/en/remote-control
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=simple
+WorkingDirectory=%h/repos
+Environment=NO_COLOR=1
+# Optional per-host override. Set CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX there
+# when the static hostname does not match the documented host identity. Without
+# the file, Claude defaults the prefix to the hostname.
+EnvironmentFile=-%h/.config/arc-forge/remote-control.env
+ExecStartPre=/usr/bin/test -x %h/.local/bin/claude
+ExecStart=%h/.local/bin/claude remote-control --capacity 32 --remote-control-session-name-prefix %H
+Restart=always
+RestartSec=15
+KillSignal=SIGINT
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target

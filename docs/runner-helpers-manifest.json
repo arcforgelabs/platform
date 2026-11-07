@@ -1,0 +1,37 @@
+{
+  "source": "arcforgelabs/infrastructure",
+  "commit": "f482c7a76c2096ced9c491773a547d4e217314d0",
+  "files": [
+    {
+      "sourcePath": "scripts/workstation/local-vm-lab/scripts/gh-actions-runner-cleanup.sh",
+      "sourceBlob": "6a4aa308f7462ebe452c046bc14c0a516532b525",
+      "installedSha256": "68a2c9306438a28c2c803ba2c5244e92876e4f48e8ea445ea47f6f1583cc57b0"
+    },
+    {
+      "sourcePath": "scripts/workstation/local-vm-lab/scripts/gh-actions-runner-diag-cleanup.sh",
+      "sourceBlob": "50c8cedb9792bfea3aae715814659f6130d24220",
+      "installedSha256": "8706f096985f65c491a7af2f6da676957f84bf3723a70254275eefd092a232b7"
+    },
+    {
+      "sourcePath": "scripts/workstation/local-vm-lab/scripts/gh-actions-runner-install.sh",
+      "sourceBlob": "9f615ea41e7287197883bf3f417b181617736f39",
+      "installedSha256": "f1a290ac58030c80af61fc29fb54551caf82f5d311704dd14b74a1605647a969"
+    },
+    {
+      "sourcePath": "scripts/workstation/local-vm-lab/scripts/gh-actions-runner-memory-reclaim.sh",
+      "sourceBlob": "56b2636da1d2bed2e1196acd8f0d5aa13b8019a7",
+      "installedSha256": "b855e4ebb93f8cfa559ac9a2b5e44bba6b7aebf16813baa5698cd6a65d31c7d1"
+    },
+    {
+      "sourcePath": "scripts/workstation/local-vm-lab/scripts/gh-actions-runner-network-gate.sh",
+      "sourceBlob": "de45d24b5e0b24dd40efe1f201a74df4763ed9c3",
+      "installedSha256": "5015d613688af70565dd72f30395bb80d8b308b8b53a2a323544611ca31bf0b9"
+    },
+    {
+      "sourcePath": "scripts/workstation/local-vm-lab/scripts/gh-actions-runner-status.sh",
+      "sourceBlob": "e6142e73fdcfb7ff4d16a09403c8af319afa6878",
+      "installedSha256": "24bf6cdcb92590b1cc41712f57213098e4ea7b8ce5ec5c35304c346171917ad5"
+    }
+  ],
+  "disposition": "Reference only: independent review found active-job interruption, disabled-runner restart and incorrect cleanup ordering; no executable adopted or installed."
+}

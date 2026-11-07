@@ -1,0 +1,15 @@
+# Hide PCM-less ALSA cards (MIDI-only USB devices such as the KOMPLETE KONTROL
+# S49 MK2) from PipeWire's ALSA udev monitor.
+#
+# PipeWire < 88cbe242 ("alsa-udev: Allow ACTION_REMOVE on ignored cards",
+# not in Ubuntu's 1.0.5) marks a PCM-less card "ignored" and then skips its
+# remove event, so the stale entry keeps the card number. The next real audio
+# card that reuses that number (e.g. the Antlion after xforge-usb-switch
+# to-linux) is silently dropped until WirePlumber restarts. With ACP_IGNORE the
+# card never enters that list. MIDI is unaffected (it goes through ALSA seq).
+#
+# PipeWire only acts on the card's "change" event (SOUND_INITIALIZED); by then
+# every PCM device of the card is registered.
+SUBSYSTEM=="sound", KERNEL=="card*", ACTION=="change", \
+  PROGRAM="/bin/sh -c 'for d in /sys%p/pcmC* /sys%p/comprC*; do test -e $$d && exit 1; done; exit 0'", \
+  ENV{ACP_IGNORE}="1"
