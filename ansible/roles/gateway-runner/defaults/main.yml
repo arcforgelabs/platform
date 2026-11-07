@@ -282,6 +282,9 @@ platform_mint_scripts:
     dest: platform-customer-gateway
   - src: ansible/roles/gateway-runner/files/platform-maintenance-gateway
     dest: platform-maintenance-gateway
+  # Fixed internal team lifecycle; reuses the shared deployment owner.
+  - src: ansible/roles/gateway-runner/files/platform-team-gateway
+    dest: platform-team-gateway
   # Runs playbooks/staff-keycloak.yml on prod-staff-keycloak from a commit on
   # main, over the root-only staff-keycloak-deploy key, while its door is open
   # (platform#599 step 3).

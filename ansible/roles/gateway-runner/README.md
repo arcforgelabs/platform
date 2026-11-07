@@ -403,20 +403,29 @@ Then remove the runner from the repo's Actions settings, and revoke the App
 key in GitHub.
 
 
-## Team bootstrap contract, not dispatch admission
+## Fixed team lifecycle
 
-platform-team-gateway is prepared source for fixed check/apply/layout on
-prod-arc-haven-02 at main or a main-ancestor SHA. It reuses
-platform-customer-gateway's locks, source resolution and transient-secret owner.
-It is intentionally absent from platform_mint_scripts: no new installed sudo
-or certificate permission follows from this change, and no Aegis/public login
-conveys private effect authority. The parent owns private approval handoff.
+`platform-team-gateway` accepts keys, check, apply, layout, model-login,
+sandbox-test and restore-test, followed by main or a main-ancestor SHA.
+The existing `platform_mint_scripts` owner installs it root-owned and includes
+it in the operator sudo rule. It accepts no target, customer ID or extra option.
+It reuses platform-customer-gateway's locks, source resolution and
+transient-secret owner. No Aegis/public login conveys private effect authority;
+certificate dispatch admission is unchanged.
+
+model-login uses only prod-arc-haven-02 and the distinct team-deploy key,
+never customer manifests or deploy keys. It runs the existing stock OpenAI
+device-code login without reading backup or edge secrets. sandbox-test and
+restore-test apply playbooks/team-gateway.yml with their existing acceptance
+flag; they preserve private /run delivery and remove transient credentials
+after success or failure. These modes expose the existing gates; source tests
+are not evidence that the live sandbox or isolated restore has passed.
 
 The layout operation checks the root-owned bootstrap collector hash against
 main's bytes and retains each observation under the controller's root-private
 target evidence/SHA directory as a unique team-layout-*.json, mode 0600. Later
-check/apply and repeated layout runs preserve prior observations. No caller path or host is accepted.
-check/apply refuses missing shared-edge outputs in tofu/work-gateway; the
-assembly is a later source gate. team-deploy is a distinct planned registered
-key, not an Aegis credential. work-gateway is main-only and not auto-applied;
-plan.yml admission is separately protected and is unchanged here.
+runs preserve prior observations. No caller path or host is accepted.
+check/apply and the acceptance modes refuse missing shared-edge outputs in
+tofu/work-gateway. work-gateway is main-only and not auto-applied; plan.yml
+admission is separately protected and is unchanged here. No stopped-service
+recovery behavior is added.

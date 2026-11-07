@@ -186,8 +186,10 @@ def internal_backup(client: str, initialize: bool = False) -> dict:
         request("POST", "auth/token/revoke-self", {}, token=token)
 
 
-def model_login(dest: str, client: str, maintenance: bool = False) -> int:
-    if maintenance:
+def model_login(dest: str, client: str, maintenance: bool = False, team: bool = False) -> int:
+    if team:
+        host, key = TEAM_HOST, TEAM_DEPLOY_KEY
+    elif maintenance:
         host, key = MAINTENANCE_HOST, MAINTENANCE_DEPLOY_KEY
     else:
         with open(os.path.join(dest, "customers", f"{client}.yaml")) as f:
@@ -277,7 +279,7 @@ def main(argv: list[str]) -> int:
 
 def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, team: bool = False) -> int:
     valid_target = client == TEAM_HOST if team else client == MAINTENANCE_HOST if maintenance else CLIENT_ID.fullmatch(client)
-    modes = ("check", "apply", "layout", "keys") if team else (*MODES, "keys") if maintenance else MODES
+    modes = (*MODES, "layout", "keys") if team else (*MODES, "keys") if maintenance else MODES
     if maintenance and team or not valid_target or mode not in modes or not REF.fullmatch(sha):
         raise SystemExit("invalid Gateway deployment request")
     if os.geteuid() != 0:
@@ -312,7 +314,7 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
             return team_layout(dest, env)
         if mode == "model-login":
             print(f"platform-customer-gateway: model-login {client}", file=sys.stderr)
-            return model_login(dest, client, maintenance)
+            return model_login(dest, client, maintenance, team)
         if mode == "keys":
             internal_backup(client, initialize=True)
             print("platform-customer-gateway: independent backup custody ready", file=sys.stderr)
