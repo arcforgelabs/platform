@@ -127,6 +127,22 @@ provider "keycloak" {}
                             if type(value) in (int, bool):
                                 config[key] = str(value).lower()
                 assert actual == retained, "real PUT lost or changed full baseline outside allowed normalizations"
+            decomposed = copy.deepcopy(extended)
+            decomposed["attributes"][-1]["name"] = "cafe\u0301"
+            try:
+                compatibility.representation(decomposed)
+            except compatibility.Unsupported as error:
+                assert str(error) == "unsupported-non-nfc-string"
+            else:
+                raise AssertionError("codec certified a non-NFC identity")
+            # Real negative control: exact production config/provider silently
+            # normalizes the identity; our gate must refuse before delivery.
+            env["TF_VAR_application_user_profile_json"] = json.dumps(decomposed)
+            result = subprocess.run([os.environ.get("TOFU", "tofu"), "-chdir=" + tmp, "apply", "-auto-approve", "-input=false", "-no-color"],
+                                    env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=45)
+            assert result.returncode == 0, result.stdout.decode()[-4000:]
+            assert received[-1]["attributes"][-1]["name"] == "caf\u00e9", "negative control did not reproduce NFC rename"
+            print("PASS: non-NFC identity refused by gate; real provider PUT negative control renames it")
             assert not unexpected, "unexpected provider routes: " + str(unexpected)
             print("PASS: exact profile.tf + real provider 5.10.0 emitted complete stock/extended PUT, only two protected edit permissions + documented normalizations")
     finally:

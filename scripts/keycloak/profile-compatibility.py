@@ -6,6 +6,7 @@ Validator integer/boolean -> string is separately counted. No unknown field loss
 """
 import copy
 import json
+import unicodedata
 
 
 class Unsupported(ValueError):
@@ -55,7 +56,22 @@ def annotations(value):
     return value
 
 
+def nfc_strings(value):
+    # cty/OpenTofu normalizes strings (including map keys) to NFC. Reject,
+    # never silently rename an adopted identity or extension during PUT.
+    if isinstance(value, str):
+        require(unicodedata.normalize("NFC", value) == value, "unsupported-non-nfc-string")
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            nfc_strings(key)
+            nfc_strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            nfc_strings(item)
+
+
 def representation(profile, protect=False):
+    nfc_strings(profile)
     fields(profile, {"attributes", "groups", "unmanagedAttributePolicy"}, "unsupported-profile-field")
     attrs = profile.get("attributes")
     require(isinstance(attrs, list) and len(attrs) >= 4, "incomplete-stock-attributes")

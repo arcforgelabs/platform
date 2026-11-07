@@ -308,7 +308,8 @@ acquired from production here. Before migration/ordinary realm apply:
    Unknown fields, null/wrong field types, duplicate sets, ambiguous validator
    strings starting `[`, annotation strings starting `{`, top-level annotation
    arrays/scalars, nested validator objects/non-string arrays, floats and JSON
-   integers outside exact float64 range are refused with fixed shape codes, not
+   integers outside exact float64 range and non-NFC strings anywhere (keys or
+   values) are refused with fixed shape codes, not
    coerced, stripped or printed. This deliberately conservative subset is narrower
    than some Terraform conversions: a refusal needs compatibility work, never
    deletion of an extension. The source codec has exact real-provider PUT proof
