@@ -207,15 +207,100 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
     def test_team_contract_rejects_wrong_host_ref_mode_and_shell_without_effects(self):
         entry = load('platform_team_gateway', os.path.join(FILES, 'platform-team-gateway'))
         for argv in [[], ['apply'], ['apply', '../main'], ['apply', 'main;id'],
-                     ['layout', SHA, '/tmp/probe'], ['sh', SHA], ['apply', SHA, 'prod-arc-haven']]:
+                     ['layout', SHA, '/tmp/probe'], ['sh', SHA], ['apply', SHA, 'prod-arc-haven'],
+                     ['model-login', SHA, 'c0test'], ['sandbox-test', 'main', '--tags=all'],
+                     ['restore-test', 'main;id']]:
             with mock.patch.object(entry.os, 'geteuid', return_value=0), mock.patch.object(entry.importlib.machinery, 'SourceFileLoader') as loader:
                 with self.assertRaises(SystemExit): entry.main(argv)
                 loader.assert_not_called()
         for host, ref, mode in [('prod-arc-haven', SHA, 'apply'), (pcg.TEAM_HOST, '../main', 'apply'),
-                                (pcg.TEAM_HOST, SHA, 'model-login')]:
+                                (pcg.TEAM_HOST, SHA, 'dispatch'), (pcg.TEAM_HOST, SHA, 'recover'),
+                                ('c0test', SHA, 'model-login'), ('prod-arc-haven', SHA, 'sandbox-test'),
+                                (pcg.MAINTENANCE_HOST, SHA, 'restore-test')]:
             with mock.patch.object(pcg, 'load_role_self') as owner:
                 with self.assertRaises(SystemExit): pcg.run_gateway(mode, host, ref, team=True)
                 owner.assert_not_called()
+
+    def test_team_lifecycle_entry_runs_fixed_owner_targets_and_commands(self):
+        # Execute the real entry loader and shared owner; fake only external I/O.
+        for mode in ('model-login', 'sandbox-test', 'restore-test'):
+            with self.subTest(mode=mode):
+                rs, work, secrets_dir = self.fake(backup=None)
+                unpack = rs.unpack
+                def team_unpack(stream, dest, tops):
+                    unpack(stream, dest, tops)
+                    os.makedirs(os.path.join(dest, 'hosts', pcg.TEAM_HOST))
+                    with open(os.path.join(dest, 'hosts', pcg.TEAM_HOST, 'gateway.yml'), 'w') as f:
+                        f.write('openclaw_gateway_profile: team')
+                rs.unpack = team_unpack
+                config = {'hostname': 'team.arcforge.au', 'widget_hostname': 'widgets.arcforge.au',
+                          'staff': {'emails': ['admin@arcforge.au']}, 'support_email': 'admin@arcforge.au'}
+                calls, secret_paths = [], []
+                def run(cmd, **kw):
+                    calls.append(cmd)
+                    if cmd[0] == pcg.PLATFORM_TOFU:
+                        self.assertEqual(cmd[1:], ['output', 'tofu/work-gateway'])
+                        return types.SimpleNamespace(returncode=0, stdout=json.dumps({
+                            'host_secrets': {'value': {'tunnel_token': 'SYNTHETIC-TUNNEL'}},
+                            'gateway_config': {'value': config}}).encode())
+                    if mode == 'model-login':
+                        self.assertEqual(cmd, ['ssh', '-t', '-i', '/root/.ssh/team-deploy',
+                            '-p', '2222', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new',
+                            'arcforge@prod-arc-haven-02',
+                            "sudo -n -u openclaw -H bash -lc 'export XDG_RUNTIME_DIR=/run/user/$(id -u);"
+                            " exec openclaw models auth login --provider openai --method device-code --set-default'"])
+                    else:
+                        self.assertEqual(cmd[:3], ['ansible-playbook', 'playbooks/team-gateway.yml', '--extra-vars'])
+                        self.assertEqual(len(cmd), 4, 'acceptance modes must apply, not --check')
+                        extra = json.loads(cmd[3])
+                        self.assertNotIn('customer', extra)
+                        self.assertEqual(extra['openclaw_gateway_internal']['agent_id'], 'roboforge')
+                        for flag in ('sandbox', 'restore'):
+                            self.assertEqual(extra.get('openclaw_gateway_' + flag + '_test', False),
+                                             mode == flag + '-test')
+                        path = extra['openclaw_gateway_controller_secrets']
+                        secret_paths.append(path)
+                        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+                        with open(path) as f: credentials = json.load(f)
+                        self.assertEqual(credentials, {'tunnel_token': 'SYNTHETIC-TUNNEL', **INTERNAL_SECRETS})
+                        for value in credentials.values(): self.assertNotIn(value, ' '.join(cmd))
+                    return types.SimpleNamespace(returncode=7)
+                with self.team_entry(rs, work, secrets_dir, mode=mode) as entry, \
+                        mock.patch.object(pcg.subprocess, 'run', side_effect=run):
+                    self.assertEqual(entry.main([mode, 'main']), 7)
+                self.assertEqual(len(calls), 1 if mode == 'model-login' else 2)
+                self.assertIn(('gateway-role', True), rs.locks)
+                self.assertIn(('team-prod-arc-haven-02', False), rs.locks)
+                for path in secret_paths: self.assertFalse(os.path.exists(path))
+
+    def test_team_lifecycle_requires_root_main_and_a_host_profile(self):
+        for mode in ('model-login', 'sandbox-test', 'restore-test'):
+            for refusal in ('root', 'off-main', 'missing-profile'):
+                with self.subTest(mode=mode, refusal=refusal):
+                    rs, work, secrets_dir = self.fake('behind' if refusal == 'off-main' else 'identical')
+                    with self.team_entry(rs, work, secrets_dir) as entry, \
+                            mock.patch.object(pcg.subprocess, 'run') as run:
+                        if refusal == 'root':
+                            with mock.patch.object(entry.os, 'geteuid', return_value=1000):
+                                with self.assertRaisesRegex(SystemExit, 'run as root'):
+                                    entry.main([mode, SHA])
+                        else:
+                            self.assertEqual(entry.main([mode, SHA]), 1)
+                    run.assert_not_called()
+
+    def test_team_is_installed_and_admitted_by_existing_operator_owner(self):
+        from pathlib import Path
+        import jinja2
+        import yaml
+        role = Path(HERE).parent
+        defaults = yaml.safe_load((role / 'defaults/main.yml').read_text())
+        team = [item for item in defaults['platform_mint_scripts'] if item['dest'] == 'platform-team-gateway']
+        self.assertEqual(len(team), 1, 'the existing install/sudo owner must admit the team entry')
+        self.assertTrue((role.parents[2] / team[0]['src']).is_file())
+        rendered = jinja2.Template((role / 'templates/sudoers-operators.j2').read_text()).render(
+            ansible_managed='synthetic', platform_operators=[{'name': 'synthetic-operator'}],
+            platform_mint_scripts=defaults['platform_mint_scripts'])
+        self.assertIn(', /usr/local/sbin/platform-team-gateway *', rendered)
 
     def test_team_requires_verified_edge_outputs_and_keeps_credentials_private(self):
         for valid in [False, True]:
@@ -402,13 +487,30 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         return rs, work, secrets
 
     @contextlib.contextmanager
-    def patched(self, rs, work, secrets):
+    def team_entry(self, rs, work, secrets, mode=None):
+        entry = load('platform_team_gateway', os.path.join(FILES, 'platform-team-gateway'))
+        owner_path = os.path.join(FILES, 'platform-customer-gateway')
+        execute = importlib.machinery.SourceFileLoader.exec_module
+        with contextlib.ExitStack() as stack:
+            def configure(loader, module):
+                execute(loader, module)
+                if loader.path == owner_path:
+                    stack.enter_context(self.patched(rs, work, secrets, owner=module))
+                    stack.enter_context(mock.patch.object(module, 'internal_backup', return_value=INTERNAL_SECRETS,
+                        side_effect=AssertionError('model-login read backup custody') if mode == 'model-login' else None))
+            stack.enter_context(mock.patch.object(entry, 'OWNER', owner_path))
+            stack.enter_context(mock.patch.object(importlib.machinery.SourceFileLoader, 'exec_module', configure))
+            stack.enter_context(mock.patch.object(entry.os, 'geteuid', return_value=0))
+            yield entry
+
+    @contextlib.contextmanager
+    def patched(self, rs, work, secrets, owner=pcg):
         mkstemp = tempfile.mkstemp
-        with mock.patch.object(pcg.tempfile, "mkstemp", side_effect=lambda **kw: mkstemp(prefix=kw["prefix"], suffix=kw["suffix"], dir=work if kw["dir"] == "/run" else kw["dir"])), \
-                mock.patch.object(pcg, "load_role_self", return_value=rs), \
-                mock.patch.object(pcg, "WORK", work), \
-                mock.patch.object(pcg, "SECRETS", secrets), \
-                mock.patch.object(pcg.os, "geteuid", return_value=0):
+        with mock.patch.object(owner.tempfile, "mkstemp", side_effect=lambda **kw: mkstemp(prefix=kw["prefix"], suffix=kw["suffix"], dir=work if kw["dir"] == "/run" else kw["dir"])), \
+                mock.patch.object(owner, "load_role_self", return_value=rs), \
+                mock.patch.object(owner, "WORK", work), \
+                mock.patch.object(owner, "SECRETS", secrets), \
+                mock.patch.object(owner.os, "geteuid", return_value=0):
             yield
 
 
