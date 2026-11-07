@@ -11,6 +11,8 @@ Steps (tofu/keycloak-host/README.md, "Apply", platform#170, #215 step 5.1):
                 read from OpenBao into one root-only file for the run
     profile-schema  fixed application profile GET via durable credential
     profile-schema-bootstrap  explicit pre-migration read via existing bootstrap
+    staff-status  read managed public staff enrollment state
+    staff-invite  send stock required-action mail to one managed email on stdin
     realm       apply with the durable arcforge-only management client
     migrate-management  bootstrap apply, custody handoff, durable validation
     check-management    validate durable credential and read-only full plan
@@ -37,7 +39,7 @@ import sys
 ROLE_SELF = "/usr/local/sbin/platform-role-self"
 WORK = "/var/lib/platform-keycloak"
 REF = re.compile(r"main|[0-9a-f]{40}")
-STEPS = ("keys", "playbook", "realm", "migrate-management", "check-management", "retire-bootstrap", "master-events", "profile-schema", "profile-schema-bootstrap", "profile-review", "profile-adopt")
+STEPS = ("keys", "playbook", "realm", "migrate-management", "check-management", "retire-bootstrap", "master-events", "profile-schema", "profile-schema-bootstrap", "profile-review", "profile-adopt", "staff-status", "staff-invite")
 SCRIPT = "scripts/keycloak/gateway-deploy.sh"
 
 

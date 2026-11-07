@@ -31,7 +31,9 @@ class PlatformKeycloakTests(unittest.TestCase):
                 mock.patch.object(pk.subprocess, "run") as run:
             for argv in ([], ["keys"], [SHA], ["keys", SHA[:39]], ["shell", SHA],
                          ["playbook", SHA, "--limit", "all"], ["realm", SHA, "-e", "x=1"],
-                         ["../keys", SHA], ["keys", SHA.upper()]):
+                         ["../keys", SHA], ["keys", SHA.upper()],
+                         ["staff-invite", SHA, "person@arcforge.au"],
+                         ["staff-status", SHA, "--realm", "master"]):
                 with self.assertRaises(SystemExit, msg=argv):
                     pk.main(argv)
         run.assert_not_called()
