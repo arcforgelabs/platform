@@ -1,0 +1,2 @@
+// Tell me after a successful `apt update` when a newer Bitwarden desktop .deb is on GitHub.
+APT::Update::Post-Invoke-Success { "if [ -x /usr/local/sbin/bitwarden-update-check ]; then /usr/local/sbin/bitwarden-update-check; fi || true"; };

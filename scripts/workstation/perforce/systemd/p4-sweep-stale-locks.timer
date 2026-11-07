@@ -1,0 +1,10 @@
+[Unit]
+Description=Hourly Perforce stale agent lock sweep
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

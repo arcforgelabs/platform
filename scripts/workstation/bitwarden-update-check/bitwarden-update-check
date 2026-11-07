@@ -1,0 +1,21 @@
+#!/bin/sh
+# Print a notice after `apt update` when a newer Bitwarden desktop release is on GitHub.
+# Bitwarden publishes no apt repository, so apt cannot see new versions of the .deb.
+# Runs from /etc/apt/apt.conf.d/99bitwarden-update-check. It only prints; it never fails apt.
+
+installed=$(dpkg-query -W -f='${Version}' bitwarden 2>/dev/null) || exit 0
+[ -n "$installed" ] || exit 0
+
+# The releases feed is not subject to the GitHub API's 60-requests-an-hour limit.
+# It lists about the 10 newest releases; beta tags fail the version match below.
+latest=$(curl -fsS --max-time 5 'https://github.com/bitwarden/clients/releases.atom' 2>/dev/null |
+  grep -oE 'releases/tag/desktop-v[0-9]+(\.[0-9]+)+"' | sed 's/.*desktop-v//; s/"$//' | sort -V | tail -n 1)
+
+# Accept only a plain version string before it reaches the terminal.
+echo "$latest" | grep -Eq '^[0-9]+(\.[0-9]+)+$' || exit 0
+
+if dpkg --compare-versions "$latest" gt "$installed"; then
+  echo "Bitwarden desktop $latest is available (installed: $installed)."
+  echo "  https://github.com/bitwarden/clients/releases/tag/desktop-v$latest"
+fi
+exit 0

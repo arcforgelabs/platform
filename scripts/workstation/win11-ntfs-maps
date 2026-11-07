@@ -1,0 +1,73 @@
+#!/bin/bash
+# Present each Windows NTFS partition as a GPT disk.
+# The filesystem itself is not moved or rewritten. A 1 MiB header and a
+# 1 MiB tail hold the partition table, and the NTFS bytes sit in between.
+set -euo pipefail
+HDR_DIR=/var/lib/libvirt/images/win-gpt
+# NVMe names (nvme1n1, nvme2n1, ...) change between boots. Use partition UUIDs.
+declare -A PARTS=(
+  [win-samples]=/dev/disk/by-partuuid/66ce8673-a5af-4939-8531-e9635c1d3c35
+  [win-media]=/dev/disk/by-partuuid/82955cea-342e-4110-ab3c-e5cc87a88d02
+  [win-data]=/dev/disk/by-partuuid/4d5e1d45-a981-45ca-89c8-9f70123b0665
+)
+declare -A LABELS=(
+  [win-samples]=SAMPLES
+  [win-media]=WIN-MEDIA
+  [win-data]=WIN-DATA
+)
+
+stop_one() {
+  local name="$1"
+  if dmsetup info "$name" &>/dev/null; then
+    dmsetup remove "$name"
+  fi
+}
+
+if [ "${1:-}" = "stop" ]; then
+  stop_one win-samples || true
+  stop_one win-media || true
+  stop_one win-data || true
+  exit 0
+fi
+
+mkdir -p "$HDR_DIR"
+for name in win-samples win-media win-data; do
+  part="${PARTS[$name]}"
+  label="${LABELS[$name]}"
+  part=$(readlink -f "$part")
+  test -b "$part"
+  sig=$(dd if="$part" bs=8 count=1 status=none | xxd -p)
+  # NTFS, or a BitLocker volume that Windows unlocks itself.
+  case "$sig" in
+    eb52904e54465320|eb58902d4656452d) ;;
+    *) echo "$part is not NTFS or BitLocker ($sig)" >&2; exit 1 ;;
+  esac
+  n=$(blockdev --getsize "$part")
+  head="$HDR_DIR/${name}-head.img"
+  tail="$HDR_DIR/${name}-tail.img"
+  if [ ! -s "$head" ]; then
+    dd if=/dev/zero of="$head" bs=512 count=2048 status=none
+  fi
+  if [ ! -s "$tail" ]; then
+    dd if=/dev/zero of="$tail" bs=512 count=2048 status=none
+  fi
+  if dmsetup info "$name" &>/dev/null; then
+    dmsetup remove "$name"
+  fi
+  # linear maps need block devices. Drop any previous loops for these files.
+  losetup -j "$head" | awk -F: '{print $1}' | while read -r old; do [ -n "$old" ] && losetup -d "$old"; done
+  losetup -j "$tail" | awk -F: '{print $1}' | while read -r old; do [ -n "$old" ] && losetup -d "$old"; done
+  headb=$(losetup --find --show "$head")
+  tailb=$(losetup --find --show "$tail")
+  dmsetup create "$name" <<EOF
+0 2048 linear $headb 0
+2048 $n linear $part 0
+$((2048 + n)) 2048 linear $tailb 0
+EOF
+  end=$((2048 + n - 1))
+  sgdisk -o "/dev/mapper/$name" >/dev/null
+  sgdisk -n "1:2048:${end}" -t 1:0700 -c "1:${label}" "/dev/mapper/$name" >/dev/null
+  echo "$name sectors=$n label=$label"
+done
+udevadm settle || true
+ls -l /dev/mapper/win-samples /dev/mapper/win-media /dev/mapper/win-data
