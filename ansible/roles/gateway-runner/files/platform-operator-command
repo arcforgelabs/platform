@@ -8,6 +8,13 @@ import sys
 
 
 def commands(original):
+    # 846 is a protocol scope, not queue approval. The coordinator owns admission.
+    team = re.fullmatch(r"846 team-(check|layout|apply|sandbox-test|restore-test) ([0-9a-f]{40})", original)
+    if team:
+        if pwd.getpwuid(os.getuid()).pw_name != "aegis-operator":
+            raise ValueError("team lifecycle requires the Aegis OS account")
+        return [("/usr/local/sbin/platform-team-gateway", *team.groups())]
+
     pickup = re.fullmatch(r"781 device-pickup ([1-9][0-9]{0,6})", original)
     if pickup and int(pickup[1]) <= 4194304:
         return [("/usr/local/sbin/platform-device-pickup", pickup[1])]

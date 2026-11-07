@@ -110,6 +110,28 @@ options, shell syntax, extra whitespace, paths, env or SSH arguments are admitte
 | wazuh-agent-gateway | platform-wazuh agents prod-forge-gateway SHA |
 | wazuh-agent-keycloak | platform-wazuh agents prod-keycloak SHA |
 
+### Aegis-only team lifecycle scope (#846)
+
+Exact wire form: `846 team-MODE SHA`, where MODE is only `check`, `layout`,
+`apply`, `sandbox-test` or `restore-test`, and SHA is a full 40-character
+lowercase reviewed main commit. The installed Aegis identity alone may request
+it; the server independently requires OS account `aegis-operator`. Haven's
+client/account and sudo rules do not gain these jobs. The fixed argv is
+`platform-team-gateway MODE SHA`: its existing owner fixes prod-arc-haven-02,
+team-deploy, main ancestry, locks and transient secret cleanup. No caller host,
+path, shell, flags or hops; no keys/model-login, Tofu/provider, mint or destroy.
+
+**846 is a linked protocol scope, not a queue approval or Deploy ID.** This
+selector does not enforce approval: the existing coordinator must first admit
+the actual queue/job, fresh fingerprint, reviewed source, private effect approval,
+worker-owned Deploy and exclusive slot. A syntactically valid request can run
+without an approval artifact at this boundary; never advertise this as an
+approval verifier. Source merge is not activation. Reviewed controller/account
+installation, default-off CA trust activation, actual queue/private admission
+and live certificate acceptance remain gates. UNKNOWN means reconcile, not retry.
+Provider provisioning for work-gateway is a separate, unimplemented contract;
+this lifecycle slice does not complete Aegis or RoboForge host delivery.
+
 Each owner runs as a separate absolute sudo -n argv invocation, with closed stdin and sanitized
 environment. No shell evaluation. The installed owners verify source on main and take their existing
 locks; this selector does not duplicate privileged implementation. The selector does not attempt to kill privileged children from its unprivileged UID.
