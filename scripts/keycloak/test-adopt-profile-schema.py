@@ -92,6 +92,7 @@ class AdoptionTests(unittest.TestCase):
 
     def test_unsupported_private_shapes_refuse_review_and_adoption_before_placement(self):
         mutations = [
+            (lambda p: p["attributes"].append(dict(p["attributes"][0], name="synthetic-extension", permissions={"view": [], "edit": []})), "unsupported-empty-permissions"),
             (lambda p: p["attributes"].append(dict(p["attributes"][0], name="cafe\u0301")), "unsupported-non-nfc-string"),
             (lambda p: p["attributes"][0].update(annotations={"cafe\u0301": "private-value"}), "unsupported-non-nfc-string"),
             (lambda p: p["attributes"][0].update(validations={"synthetic": {"key": ["cafe\u0301"]}}), "unsupported-non-nfc-string"),

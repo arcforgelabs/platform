@@ -93,6 +93,7 @@ def representation(profile, protect=False):
         permission = source.get("permissions")
         fields(permission, {"view", "edit"}, "unsupported-permissions")
         attr["permissions"] = {key: strings(permission.get(key)) for key in ("view", "edit")}
+        require(bool(attr["permissions"]["view"] or attr["permissions"]["edit"]), "unsupported-empty-permissions")
         if protect and source["name"] in ("username", "email"):
             attr["permissions"]["edit"] = ["admin"]
         for key, allowed in (("required", {"roles", "scopes"}), ("selector", {"scopes"})):

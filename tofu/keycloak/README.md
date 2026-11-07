@@ -305,7 +305,8 @@ acquired from production here. Before migration/ordinary realm apply:
    protected representation restricts username/email edit permissions to admin.
    The raw artifact/delivered JSON remains unchanged by this codec.
 
-   Unknown fields, null/wrong field types, duplicate sets, ambiguous validator
+   Unknown fields, null/wrong field types, duplicate sets, double-empty attribute
+   permissions (which crash the pinned provider), ambiguous validator
    strings starting `[`, annotation strings starting `{`, top-level annotation
    arrays/scalars, nested validator objects/non-string arrays, floats and JSON
    integers outside exact float64 range and non-NFC strings anywhere (keys or

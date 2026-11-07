@@ -127,6 +127,22 @@ provider "keycloak" {}
                             if type(value) in (int, bool):
                                 config[key] = str(value).lower()
                 assert actual == retained, "real PUT lost or changed full baseline outside allowed normalizations"
+            empty_permissions = copy.deepcopy(extended)
+            empty_permissions["attributes"][-1]["permissions"] = {"view": [], "edit": []}
+            try:
+                compatibility.representation(empty_permissions)
+            except compatibility.Unsupported as error:
+                assert str(error) == "unsupported-empty-permissions"
+            else:
+                raise AssertionError("codec certified double-empty permissions")
+            # A nonempty-view / empty-edit control is supported without widening.
+            empty_edit = copy.deepcopy(extended)
+            empty_edit["attributes"][-1]["permissions"]["edit"] = []
+            env["TF_VAR_application_user_profile_json"] = json.dumps(empty_edit)
+            result = subprocess.run([os.environ.get("TOFU", "tofu"), "-chdir=" + tmp, "apply", "-auto-approve", "-input=false", "-no-color"],
+                                    env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=45)
+            assert result.returncode == 0, result.stdout.decode()[-4000:]
+            assert received[-1]["attributes"][-1]["permissions"] == {"view": ["admin"], "edit": []}
             decomposed = copy.deepcopy(extended)
             decomposed["attributes"][-1]["name"] = "cafe\u0301"
             try:
