@@ -55,7 +55,7 @@ class TeamProfile(unittest.TestCase):
                  ('same-device', False), ('wrong-fs', False), ('atime', False), ('low-space', False), ('root-low-space', False), ('tmp-other-fs', False)]
         with tempfile.TemporaryDirectory(prefix='team-preflight-') as tmp:
             root = Path(tmp);bin_dir = root/'bin';bin_dir.mkdir()
-            secret = root/'secret.json';secret.write_text(json.dumps(dict(tunnel_token='SYNTHETIC', r2_access_key_id='SYNTHETIC', r2_secret_access_key='SYNTHETIC')))
+            secret = root/'secret.json';secret.write_text(json.dumps(dict(tunnel_token='SYNTHETIC', r2_access_key_id='SYNTHETIC', r2_secret_access_key='SYNTHETIC', backup_passphrase='SYNTHETIC')))
             fixture = bin_dir/'findmnt'
             fixture.write_text('#!' + sys.executable + '\n' + '''import json, os, sys
 mode = os.environ['TEAM_FIXTURE']

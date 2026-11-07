@@ -165,8 +165,9 @@ refused until a separately reviewed bootstrap reconciliation or rebuild.
   must be admitted through the existing main-only controller secret route; this
   source neither reads nor mints one. No new long-lived key is introduced.
 - The planned team-deploy key has a register row but has not been minted. Its
-  public half belongs only in this stack. The private key and team-backup.env
-  remain root-only on prod-forge-gateway; install the reviewed SSH host pin.
+  public half belongs only in this stack. The private key remains root-only on
+  prod-forge-gateway; install the reviewed SSH host pin. Backup writer and recovery custody use the shared owner's fixed
+  OpenBao paths, not team-backup.env; see [independent internal backup custody](../maintenance-gateway/README.md#independent-internal-backup-custody-848--846).
 - Layout selection/creation, mount persistence, measured budget acceptance,
   sandbox/restore acceptance and stopped-Gateway recovery remain G1–G5 work. The startup guard is source proof, not reboot acceptance.
 - Resolve the current published beta and record its exact serving version at
