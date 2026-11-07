@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Fixed team bootstrap contract: check|apply|layout main|<main SHA>.
+"""Fixed team bootstrap contract: keys|check|apply|layout main|<main SHA>.
 
 Not installed in the operator/certificate dispatcher by this source slice.
 No public application sign-in or Aegis login conveys private effect authority.
@@ -15,7 +15,7 @@ OWNER = "/usr/local/sbin/platform-customer-gateway"
 
 
 def main(argv):
-    if len(argv) != 2 or argv[0] not in ("check", "apply", "layout") or not re.fullmatch(r"main|[0-9a-f]{40}", argv[1]):
+    if len(argv) != 2 or argv[0] not in ("keys", "check", "apply", "layout") or not re.fullmatch(r"main|[0-9a-f]{40}", argv[1]):
         raise SystemExit(__doc__)
     if os.geteuid() != 0:
         raise SystemExit("run as root")
