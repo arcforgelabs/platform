@@ -49,9 +49,26 @@ with the person; this script is not invoked by Ansible or the VM drill.
 
 Read-only audit found three running system-libvirt guests: `ubuntu-production-deploy`,
 `ubuntu-docker-build` and `ubuntu-actions-runner`. `threat-response-vm` exists,
-stopped. Guest-installed helper revisions and the current runner/rebuild route
-were not verified. Platform workstation/recovery work owns reconciliation in
-#872 before calling this a complete rebuild cutover. Preserve the immutable old
+stopped. Follow-up through the existing per-VM ops keys verified all six installed
+`/usr/local/bin/gh-actions-runner-*` helpers match the legacy source on all three
+guests. The [reference manifest](runner-helpers-manifest.json) records their
+immutable source blobs and installed hashes; these executables are NOT adopted
+as active Platform tools. Independent review found the network gate can stop
+busy runners and later restart deliberately disabled runners, while cleanup
+unregisters before uninstalling the systemd service (the wrong order). Keep the
+existing source as reference and resolve these with the runner/bot owner before
+any replacement or activation; this task never executes or installs them.
+Network-gate, memory-reclaim and diagnostic-cleanup timers are active. Runner
+units were activating/auto-restarting, not proven healthy. The organization runner
+API returned 403 (runner-admin access required); do not request broader grants
+merely for consolidation. No unit, timer, registration or service changed.
+
+The VM lifecycle wrapper includes old ClawSweeper credential-broker provisioning
+and obsolete production labels; it is not imported as a new deploy lane. Preserve
+its immutable rebuild reference and coordinate with the bot owner before replacing
+that responsibility. Platform workstation/recovery work owns this remaining rebuild
+route question in #872; installed helper provenance is covered, not a safe active
+runner-management or guest-recovery cutover. Preserve the immutable old
 [local-vm-lab tree](https://github.com/arcforgelabs/infrastructure/tree/f482c7a76c2096ced9c491773a547d4e217314d0/scripts/workstation/local-vm-lab)
 (`eafd9b17c46ecba1e86d9435a9a1447c46b23de3`) as read-only reference; do not
 copy its Qwen/OCE/Windows experiments wholesale or stop/snapshot a busy runner.
