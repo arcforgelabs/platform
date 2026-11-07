@@ -74,9 +74,9 @@ active jobs. Ordinary batch approval, consent and queue/go gates are unchanged.
 **Source only: neither account nor private route is activated by this slice.**
 Do not point Aegis at Haven's token or grant it arc-read as a shortcut.
 
-Next integrate this machine with the existing Agent installation/inventory:
-require its own common name, key pair and exact token-policy set; no Arc
-environment templates or credential copy. Add only `tag:maint-gateway` to
+PR #883 implements the Agent inventory and admission guards in source.
+They require its own common name, key pair and exact token-policy set, without
+Arc environment templates or credential copies. Installation remains pending. Add only `tag:maint-gateway` to
 `tag:openbao` TCP 8200 when that consumer is installed in source, and only
 `tag:gateway` TCP 2222 when the distinct operator consumer is complete. No
 network grants or installation admission are added here; the current maint
