@@ -38,6 +38,16 @@ remain unchanged when cold storage is off. Haven's separate notes-only patch is
 owned by [hosts/prod-arc-haven/memory](../../../hosts/prod-arc-haven/memory/README.md);
 this customer role must not be applied to Haven.
 
+## Shared support baseline
+
+The golden config sets stock `mcp.sessionIdleTtlMs: 600000`, transferred from
+`openclaw-deploy/profiles/gateway-baseline.md` at
+`1dcbb948d15a8fab463b77fe67110f4d4eb947cb`. Idle session MCP children are
+released after ten minutes; active leases remain protected by upstream. The next
+use may pay MCP startup time. This does not migrate an existing installation or
+prove its selected release. Reusable procedures now live in
+[OpenClaw maintenance](../../../docs/operations/openclaw-maintenance.md).
+
 ## Inputs
 
 - `customers/<client id>.yaml` (the playbook loads every file, or one with
