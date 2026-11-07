@@ -26,10 +26,10 @@ KV="${KEYCLOAK_KV:-keycloak-customer}"
 PLATFORM_TOFU="${PLATFORM_TOFU:-/usr/local/sbin/platform-tofu}"
 RUN_DIR="${KEYCLOAK_RUN_DIR:-/run}"
 
-usage() { die "usage: gateway-deploy.sh keys|playbook|realm|migrate-management|check-management|retire-bootstrap|master-events|profile-schema|profile-schema-bootstrap|profile-review|profile-adopt"; }
+usage() { die "usage: gateway-deploy.sh keys|playbook|realm|migrate-management|check-management|retire-bootstrap|master-events|profile-schema|profile-schema-bootstrap|profile-review|profile-adopt|staff-status|staff-invite"; }
 [ $# -eq 1 ] || usage
 step="$1"
-case "$step" in keys | playbook | realm | migrate-management | check-management | retire-bootstrap | master-events | profile-schema | profile-schema-bootstrap | profile-review | profile-adopt) ;; *) usage ;; esac
+case "$step" in keys | playbook | realm | migrate-management | check-management | retire-bootstrap | master-events | profile-schema | profile-schema-bootstrap | profile-review | profile-adopt | staff-status | staff-invite) ;; *) usage ;; esac
 
 need_root
 # Local artifact operations neither read credentials nor contact a provider.
@@ -151,6 +151,78 @@ admin_session() {
 admin_get() {
   curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
     --header "@$run/header" "https://prod-keycloak.tail652898.ts.net/admin/realms/$1"
+}
+
+# Public application staff only: the fixed state output is the allowlist, not
+# an email search or a caller-supplied subject. No private realm/bootstrap path.
+staff() {
+  local email subject status actions
+  management_env
+  run="$(mktemp -d "$RUN_DIR/platform-keycloak.XXXXXX")"
+  # The existing output mode initializes without a terminal. Filter its full
+  # envelope in the pipe: unrelated sensitive outputs are never stored/printed.
+  "$PLATFORM_TOFU" output tofu/keycloak |
+    jq -e '.application_staff_subjects.value' >"$run/staff.json" ||
+    die "could not read managed staff output; nothing sent"
+  jq -e 'type == "object" and all(to_entries[];
+    (.key | test("^[a-z0-9][a-z0-9._+-]*@arcforge[.]au$")) and
+    .key != "identity@arcforge.au" and (.value.enabled | type == "boolean") and
+    (.value.subject | type == "string" and test("^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"))) and
+    ([.[].subject] | length == (unique | length))' "$run/staff.json" >/dev/null ||
+    die "invalid managed staff output; reconcile tofu/keycloak before continuing"
+  if [ "$step" = staff-invite ]; then
+    read -r email || die "supply one managed staff email on stdin"
+    jq -e --arg email "$email" 'has($email)' "$run/staff.json" >/dev/null ||
+      die "email is not in application_staff_subjects; nothing sent"
+    jq --arg email "$email" 'with_entries(select(.key == $email))' "$run/staff.json" >"$run/selected.json"
+  else
+    cp "$run/staff.json" "$run/selected.json"
+  fi
+  admin_session
+  : >"$run/status.jsonl"
+  while IFS=$'	' read -r email subject; do
+    admin_get "arcforge/users/$subject" >"$run/user.json"
+    jq -e --arg email "$email" --arg subject "$subject" '
+      .id == $subject and .email == $email and .username == $email and
+      (.enabled | type == "boolean") and (.emailVerified | type == "boolean") and
+      (.requiredActions | type == "array" and all(.[]; type == "string"))' "$run/user.json" >/dev/null ||
+      die "managed subject/email mismatch or invalid user state; nothing sent"
+    jq --arg email "$email" --slurpfile roster "$run/staff.json" '
+      {email: .email, subject: .id, managed_enabled: $roster[0][$email].enabled,
+       enabled: .enabled, email_verified: .emailVerified, required_actions: .requiredActions}' \
+      "$run/user.json" >>"$run/status.jsonl"
+    [ "$step" = staff-invite ] || continue
+    if ! jq -e --arg email "$email" '.[$email].enabled' "$run/staff.json" >/dev/null ||
+       ! jq -e '.enabled' "$run/user.json" >/dev/null; then
+      say "staff invitation skipped: disabled managed subject $subject"
+      return
+    fi
+    # Send only outstanding stock enrollment actions, never reset a completed
+    # password/MFA or mark ownership verified. Unknown actions need review.
+    jq -e 'all(.requiredActions[];
+      . == "VERIFY_EMAIL" or . == "CONFIGURE_TOTP" or . == "UPDATE_PASSWORD")' "$run/user.json" >/dev/null ||
+      die "unexpected required action; review user state before invitation"
+    jq '(.requiredActions + (if .emailVerified then [] else ["VERIFY_EMAIL"] end)) | unique' \
+      "$run/user.json" >"$run/actions.json"
+    actions="$(jq length "$run/actions.json")"
+    if [ "$actions" = 0 ]; then
+      say "staff invitation skipped: enrollment complete for subject $subject"
+      return
+    fi
+    # Keycloak's stock execute-actions-email endpoint uses PUT, not POST.
+    # Never retry: a timeout may have already delivered the email. Suppress the
+    # response body (which is not an enrollment/delivery receipt).
+    if ! status="$(curl --silent --show-error --connect-timeout 10 --max-time 30 \
+      --request PUT --header "@$run/header" --header 'Content-Type: application/json' \
+      --data-binary "@$run/actions.json" --output "$run/invite-response" --write-out '%{http_code}' \
+      "https://prod-keycloak.tail652898.ts.net/admin/realms/arcforge/users/$subject/execute-actions-email?lifespan=900")"; then
+      die "invitation outcome uncertain; do not retry; inspect Keycloak/mail events and recipient first"
+    fi
+    [ "$status" = 204 ] ||
+      die "invitation not confirmed (HTTP $status); do not retry; inspect Keycloak/mail events and recipient first"
+    say "Keycloak accepted staff action email for subject $subject (900 seconds); delivery and enrollment not yet proven"
+  done < <(jq -r 'to_entries[] | [.key, .value.subject] | @tsv' "$run/selected.json")
+  if [ "$step" = staff-status ]; then jq -s . "$run/status.jsonl"; fi
 }
 
 profile_schema() {
@@ -294,5 +366,6 @@ case "$step" in
   retire-bootstrap) retire_bootstrap ;;
   master-events) master_events ;;
   profile-schema | profile-schema-bootstrap) profile_schema ;;
+  staff-status | staff-invite) staff ;;
   *) "$step" ;;
 esac
