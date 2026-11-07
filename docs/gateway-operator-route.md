@@ -36,6 +36,37 @@ forwarding, PTY and user rc, and forces the root-owned unprivileged selector. Ho
 [Dedicated sudoers](../ansible/roles/gateway-runner/templates/openclaw-operator-sudoers.j2) names only
 the existing role/Wazuh owners. Existing operator accounts and root-login denial remain unchanged.
 
+## Aegis machine enrollment prerequisite (#848)
+
+Source now enrolls `prod-arc-maint-01` as a separate machine in the existing
+`configure-staff.sh` owner. Its cert-auth role attaches only `aegis-machine`,
+without the default policy. That policy permits its own name-bounded X.509
+certificate issuance and self-token lookup/renew/revoke, not `secret/arc`, any
+other secret store, vendor parents, SSH signing, or auth/policy/CA administration.
+Haven keeps its existing identity and grants. No token or certificate is copied.
+The existing `issue-machine-cert.sh` issues the first certificate; the existing
+OpenBao Agent template can maintain it without a new identity service.
+
+**This slice stops at machine-enrollment source, not an operational Aegis
+operator route.** #837 still fixes `arc-platform-operator` and the `openclaw`
+signing role in the issuer, transport and account trust. Before granting Aegis
+SSH signing, implement its distinct signing role/principal together with the
+owner-installed client selection and root-owned account/principal trust (and
+any required selector attribution), then prove cross-identity denial. Never
+point Aegis at Haven's token or grant it `arc-read` as a shortcut. Preserve the
+default-off operator trust and ordinary batch staff approval.
+
+Next integrate this machine with the existing Agent installation/inventory:
+require its own common name, key pair and exact token-policy set; no Arc
+environment templates or credential copy. Add only `tag:maint-gateway` to
+`tag:openbao` TCP 8200 when that consumer is installed in source, and only
+`tag:gateway` TCP 2222 when the distinct operator consumer is complete. No
+network grants or installation admission are added here; the current maint
+route denials, customer/workstation isolation and unrelated-admin denials remain.
+Merged reviewed source, required checks, the staff-setup YubiKey ceremony,
+controller installation, separate first enrollment and live private-route
+acceptance remain activation gates owned by the delivery coordinator.
+
 ## Fixed command protocol
 
 [platform-operator-command](../ansible/roles/gateway-runner/files/platform-operator-command) accepts

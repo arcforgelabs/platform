@@ -2,7 +2,11 @@
 
 The stock OpenBao Agent on a machine that signs in to OpenBao with a
 certificate (platform#220). People sign in with the staff Keycloak; machines
-sign in this way. Today the one machine is Arc's Gateway, prod-arc-haven.
+sign in this way. The installed machine is Arc's Gateway, prod-arc-haven.
+Source also defines a separate Aegis machine (`prod-arc-maint-01`, policy
+`aegis-machine`); its Agent inventory, private route and installation remain
+follow-up work. It must never reuse Haven's certificate, token or Arc environment
+templates. See [the enrollment boundary](../../../docs/gateway-operator-route.md#aegis-machine-enrollment-prerequisite-848).
 
 Run it on prod-forge-gateway from a copy of a merged commit:
 
