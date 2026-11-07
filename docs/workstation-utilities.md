@@ -33,7 +33,12 @@ Use the existing [workstation owner](workstations.md), not a second golden build
   retain its small installer dependency without claiming activation or equality.
 
 All other imported files are unchanged except the two utility README repository
-paths, memwatch Documentation URL and the observed Claude workspace-unit argument.
+paths, memwatch Documentation URL, the observed Claude workspace-unit argument,
+and a reviewed Remote Control preflight repair: both check/install now require
+the service’s fixed executable at ~/.local/bin/codex to resolve to the vendor
+standalone release before installation can write or enable a unit. A temporary
+HOME regression proves PATH-only and other builds fail, valid standalone passes,
+and a missing executable never reaches systemctl.
 
 ## Vendor coding CLI bootstrap
 

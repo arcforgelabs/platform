@@ -77,8 +77,8 @@
     {
       "path": "scripts/workstation/install-agent-remote-control.sh",
       "sourceBlob": "ff0a9ee0b06ae9a44150585d011385ac06325a7d",
-      "sha256": "833f99f9680462c9f26f7bafe675fda20942cfedf05cdd33a99a0e727ed4b922",
-      "changed": false
+      "sha256": "037ffa5efb926c4c0f9d7f7fe99fd80b71c0dc27d9569d9bafa2f300ead324d5",
+      "changed": true
     },
     {
       "path": "scripts/workstation/perforce/sweep-stale-locks.sh",

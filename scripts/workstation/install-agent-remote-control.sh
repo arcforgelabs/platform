@@ -65,6 +65,15 @@ check_file() {
   fi
 }
 
+check_codex() {
+  local codex_path="$HOME/.local/bin/codex" resolved
+  resolved="$(readlink -f "$codex_path" 2>/dev/null || true)"
+  if [[ ! -x "$codex_path" || "$resolved" != "$HOME/.codex/packages/standalone/releases/"*"/bin/codex" ]]; then
+    printf 'WARN: service requires standalone Codex at ~/.local/bin/codex\n' >&2
+    return 1
+  fi
+}
+
 verify() {
   local failures=0 unit
   for unit in "${units[@]}"; do
@@ -77,7 +86,7 @@ verify() {
       claude-remote-control-start-delay || failures=1
   fi
 
-  command -v codex >/dev/null 2>&1 || { printf 'WARN: codex is not on PATH\n' >&2; failures=1; }
+  check_codex || failures=1
   if [[ "$PROFILE" != "codex" ]]; then
     [[ -x "$HOME/.local/bin/claude" ]] || { printf 'WARN: %s is missing\n' "$HOME/.local/bin/claude" >&2; failures=1; }
   fi
@@ -96,6 +105,9 @@ if [[ "$MODE" == "check" ]]; then
   verify
   exit
 fi
+
+# Fail before writing/enabling units if their fixed executable is missing.
+check_codex
 
 if [[ "$PROFILE" == "full" ]]; then
   install -D -m 0755 \
