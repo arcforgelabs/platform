@@ -41,6 +41,7 @@ jobs:
       - name: Fixed private profile capture
         run: |
           python3 scripts/keycloak/test-store-profile-schema.py
+          python3 scripts/keycloak/test-adopt-profile-schema.py
           python3 ansible/roles/gateway-runner/tests/test-platform-keycloak.py
           bash scripts/keycloak/test-gateway-deploy.sh
 

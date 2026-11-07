@@ -26,12 +26,20 @@ KV="${KEYCLOAK_KV:-keycloak-customer}"
 PLATFORM_TOFU="${PLATFORM_TOFU:-/usr/local/sbin/platform-tofu}"
 RUN_DIR="${KEYCLOAK_RUN_DIR:-/run}"
 
-usage() { die "usage: gateway-deploy.sh keys|playbook|realm|migrate-management|check-management|retire-bootstrap|master-events|profile-schema|profile-schema-bootstrap"; }
+usage() { die "usage: gateway-deploy.sh keys|playbook|realm|migrate-management|check-management|retire-bootstrap|master-events|profile-schema|profile-schema-bootstrap|profile-review|profile-adopt"; }
 [ $# -eq 1 ] || usage
 step="$1"
-case "$step" in keys | playbook | realm | migrate-management | check-management | retire-bootstrap | master-events | profile-schema | profile-schema-bootstrap) ;; *) usage ;; esac
+case "$step" in keys | playbook | realm | migrate-management | check-management | retire-bootstrap | master-events | profile-schema | profile-schema-bootstrap | profile-review | profile-adopt) ;; *) usage ;; esac
 
 need_root
+# Local artifact operations neither read credentials nor contact a provider.
+case "$step" in
+  profile-review | profile-adopt)
+    need_tools python3
+    python3 "$REPO/scripts/keycloak/adopt-profile-schema.py" "${step#profile-}"
+    exit "$?"
+    ;;
+esac
 need_tools bao jq openssl
 BAO_ADDR="${BAO_ADDR:-$(bao_addr "$OPENBAO_HOST")}"
 export BAO_ADDR

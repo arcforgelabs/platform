@@ -252,7 +252,36 @@ acquired from production here. Before migration/ordinary realm apply:
    Through the authorized private identity owner, review that artifact, retain its hash and
    compare it with the pinned stock schema and deployed extension inventory.
    Do not strip unfamiliar fields or use the synthetic test fixture as live input.
-2. Review that exact schema as the adopted declarative baseline. Supply its JSON
+2. The fixed `profile-review` operation accepts only the captured raw SHA-256
+   on stdin and emits a structural receipt (attribute count, stock difference
+   count and difference-path hash), never the private schema values. This is NOT
+   a substitute for the private identity owner reviewing deployed extensions and
+   pinned-provider compatibility. Unknown extensions still fail the Terraform
+   compatibility gate; do not remove them. After that private review, explicit
+   `profile-adopt` accepts the same digest on stdin, verifies the root-private
+   captured bytes/hash, and merges only `TF_VAR_application_user_profile_json`
+   into BOTH existing root-0600 `plan/keycloak.env` and `apply/keycloak.env`.
+   It preserves unrelated provider values, takes both established folder locks,
+   rejects missing/unsafe/duplicate-key files before either replacement, writes
+   each atomically, verifies both and prints only digest/receipt. It does not
+   fetch credentials, call a provider, create missing provider input files or
+   apply a realm. Rerun the same reviewed digest to repair interrupted partial
+   placement; two separate files are not a transaction. Operator examples after
+   reviewed merge/install:
+
+   ```sh
+   printf '%s\n' "$reviewed_raw_digest" | sudo -n platform-keycloak profile-review main
+   printf '%s\n' "$reviewed_raw_digest" | sudo -n platform-keycloak profile-adopt main
+   ```
+
+   No installed route previously supplied this baseline: capture alone could not
+   unblock a plan, and migration only merged identity fields after its apply.
+   Missing provider/backend input files remain the existing credential owner
+   stage; mint/place them first. A structural receipt is not live schema review.
+   Fresh capture comparison and private review remain required before adoption
+   and every apply.
+
+   Review that exact schema as the adopted declarative baseline. Supply its JSON
    string through the existing plan AND apply input deliveries as
    TF_VAR_application_user_profile_json; preserve all unrelated provider values.
    The existing delivery parser accepts one KEY=value line, without shell

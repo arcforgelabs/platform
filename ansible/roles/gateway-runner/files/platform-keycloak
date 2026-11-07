@@ -37,7 +37,7 @@ import sys
 ROLE_SELF = "/usr/local/sbin/platform-role-self"
 WORK = "/var/lib/platform-keycloak"
 REF = re.compile(r"main|[0-9a-f]{40}")
-STEPS = ("keys", "playbook", "realm", "migrate-management", "check-management", "retire-bootstrap", "master-events", "profile-schema", "profile-schema-bootstrap")
+STEPS = ("keys", "playbook", "realm", "migrate-management", "check-management", "retire-bootstrap", "master-events", "profile-schema", "profile-schema-bootstrap", "profile-review", "profile-adopt")
 SCRIPT = "scripts/keycloak/gateway-deploy.sh"
 
 
