@@ -51,10 +51,16 @@ custody blocker, not a demand for renewed task approval: the installed
 `platform-github-token` helper mints tokens limited to one repository from
 the runner App. Its current Administration/Issues permissions do not establish
 organization ruleset authority. No permissions or token scopes change here.
-The organization's GitHub plan/feature entitlement is also **unverified**;
-404s or an empty ruleset list cannot establish it. No paid upgrade is approved.
+On 7 November 2026, `GET /orgs/arcforgelabs` returned
+`plan.name = "enterprise"`. GitHub documents organization repository rulesets
+for Team and Enterprise plans, so the plan prerequisite is supported by the
+current API read and [feature contract](https://docs.github.com/en/organizations/managing-organization-settings/creating-rulesets-for-repositories-in-your-organization).
+This is not a successful organization-ruleset admission test: the existing
+OAuth route returns 404 and explicitly requires `admin:org` for
+`GET /orgs/arcforgelabs/rulesets`. Do not refresh its scope or substitute
+a personal token. No paid upgrade is needed or approved.
 
-Before enabling, verify entitlement and an approved least-privilege gateway
+Before enabling, recheck the plan and verify an approved least-privilege gateway
 credential route, inventory existing organization rulesets to avoid a second
 owner, and review its plan. If either prerequisite is missing, stop and record
 that blocker; do not use a personal token or UI write to bypass the gateway.
@@ -65,6 +71,35 @@ The existing PR workflow includes `tofu/github` in `PLAN_STACKS`. Repository-onl
 planning remains supported while the organization resource has zero instances.
 An enabled organization plan is **not admitted by the current credential
 contract**. This source validation is not a live gateway plan or activation.
+
+## Pending product-check additions — not activated
+
+A fresh 7 November default-head read confirmed the five existing policies still
+require only `gitleaks`. The useful additions below are produced on every PR
+without path filters or a job-level skip. Their successful current-head checks
+are from GitHub Actions App **15368**, not a scanner or PR-description check:
+
+| Repository | Context to append | Producer and real proof |
+| --- | --- | --- |
+| website | `website` | [ci.yml at d303ef2](https://github.com/arcforgelabs/website/blob/d303ef205937c516d4d7e5538395800120140a2b/.github/workflows/ci.yml): clean build, static build, smoke and sync tests; [successful job](https://github.com/arcforgelabs/website/actions/runs/42354259568/job/128348760162) |
+| infrastructure | `manifests` | [policy-check.yml at f482c7a](https://github.com/arcforgelabs/infrastructure/blob/f482c7a76c2096ced9c491773a547d4e217314d0/.github/workflows/policy-check.yml): policy and operator/alert regressions; [successful job](https://github.com/arcforgelabs/infrastructure/actions/runs/42354260409/job/128348762776) |
+| dictate | `ubuntu-latest / Python 3.12`, `windows-latest / Python 3.12` | [ci.yml at b786120](https://github.com/arcforgelabs/dictate/blob/b786120c7771313d2aafd8547c3afdb4048f491f/.github/workflows/ci.yml): unit/integration and real clipboard paths; successful [Linux](https://github.com/arcforgelabs/dictate/actions/runs/42354266929/job/128348783983) and [Windows](https://github.com/arcforgelabs/dictate/actions/runs/42354266929/job/128348784026) jobs |
+| arc-forge-runtime | `test` | [ci.yml at cc73aa1](https://github.com/arcforgelabs/arc-forge-runtime/blob/cc73aa1c592eba0ffd55d506c708b80aef34f665/.github/workflows/ci.yml): syntax, shellcheck and runtime contracts; [successful job](https://github.com/arcforgelabs/arc-forge-runtime/actions/runs/42354267305/job/128348784652) |
+| themes | `check` | [check.yml at b31d6dd](https://github.com/arcforgelabs/themes/blob/b31d6dddfa2c46c7d3a7395552528a6a8d01082e/.github/workflows/check.yml): required theme files, design lint and text contrast; [successful job](https://github.com/arcforgelabs/themes/actions/runs/42354281881/job/128348830625) |
+
+This records candidates, not a second organization-policy owner. Append each
+exact context with `integration_id = 15368` to its existing repository policy;
+preserve every other rule, bypass actor and existing check. Re-read before
+activation. Product source tests do not prove live deployment, Windows visual
+behavior, provider state or future combined-branch correctness.
+
+There is no admitted settings writer for these five changes in the current
+stack: its repository rules resource owns Platform only, and the existing
+GitHub job token is limited to one repository. Do not turn this table into a
+blanket org check, run a workstation settings write, expand an App grant, or
+apply Platform's unrelated pending labels. Activation remains blocked on a
+supported gateway-owned product-policy route using already-authorized access.
+Related: [platform#97](https://github.com/arcforgelabs/platform/issues/97).
 
 ## Platform product policy
 
