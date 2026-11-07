@@ -1,9 +1,8 @@
 * @IAMSamuelRodda
 
-# Named so they stay owned if the default above ever changes. A pull request
-# that edits a workflow can change the checks it must pass, and one that
-# edits tofu/github can change the rules on main. The ruleset requires code
-# owner review (tofu/github/main.tf).
+# Named so review routing stays explicit if the default above changes.
+# Samuel removed mandatory code-owner approval on 7 November 2026;
+# these entries request review without blocking a merge (tofu/github/main.tf).
 /.github/workflows/ @IAMSamuelRodda
 /.github/CODEOWNERS @IAMSamuelRodda
 /tofu/github/ @IAMSamuelRodda
