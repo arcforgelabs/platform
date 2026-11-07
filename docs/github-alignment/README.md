@@ -13,6 +13,58 @@ Upstream moves fast, so the target moves too. This folder is the living record.
 | [register.toml](register.toml) | One row per area: upstream, ours, status, score today and after the plan, phase, the reason a gap stays, the date we decided, and the re-check trigger. |
 | [snapshot.json](snapshot.json) | The names upstream published when we last matched: workflows, path label rules, issue forms, PR sections, root AGENTS.md sections, code owner teams, bot app keys, bot names and ClawSweeper labels, with the upstream commits. |
 
+## Ownership decision — 7 November 2026
+
+Samuel approved adoption at 18:06 Adelaide, including Peter’s personal setup
+for his personal IAMSamuelRodda repository. Ownership boundaries:
+
+- **Organization safety:** `tofu/github/organization.tf` owns default-branch
+  deletion and force-push protection only, with explicit writer exclusions.
+  Source is ready; activation awaits verified feature entitlement and a gateway
+  organization credential route. No permissions change here. See [the stack
+  runbook](../../tofu/github/README.md).
+- **Product correctness:** each repository owns CI, required contexts, release
+  inputs and product safeguards. Independent review stays. There is no new
+  blanket PR/check/approval policy and no silent removal of product rules.
+- **Reusable releases:** [openclaw/release-workflows](https://github.com/openclaw/release-workflows)
+  is canonical. Consumers use its documented archetype and `@v1` compatibility
+  contract, not a divergent copied engine. Product callers own their inputs,
+  qualification, credentials and publication gates. Adoption does not authorize
+  release dispatch, signing, publication or a new token grant.
+- **Common skills:** [openclaw/agent-skills](https://github.com/openclaw/agent-skills)
+  is canonical. Its installer supplies selected common skills, not independently
+  maintained hand-copied long upstream skills in the tools payload. Product
+  skills stay with their products. Arc Forge-only instructions, routing and
+  deployment adapters remain in `arcforgelabs/tools`; that owner handles source
+  selection and installation. Platform adds no competing instruction sync.
+- **Personal setup:** Peter’s pointer-based personal instruction pattern belongs
+  in `IAMSamuelRodda/tools` for Samuel’s personal setup only. It is not an
+  organization instruction owner or a rollout over company/fork instructions.
+  The tools owner performs that adoption separately.
+
+### Verified upstream target
+
+Read on 7 November through
+`GET /repos/openclaw/openclaw/rulesets/15754217`: organization-owned
+`protect main` is active, includes `~DEFAULT_BRANCH`, excludes
+`refs/heads/clawsweeper-state`, and contains **only** `deletion` and
+`non_fast_forward`. The repo endpoint exposes the inherited org rule. The org
+endpoint returned 404 without `admin:org` scope; that does not prove missing
+entitlement. We requested no new scopes. Do not infer blanket upstream
+code-owner/PR/check requirements from this minimal rule. Arc Forge exclusions
+differ deliberately; the stack runbook records the writer contracts.
+
+Canonical source heads read: release-workflows
+`a3c83188f344414c993f6a5e4b43f16317ffc6f0` and agent-skills
+`02f3158379a7ec355d73c92bf97d432fafb2adc9`. Both were read directly, not
+inferred from [Peter’s personal agent-scripts](https://github.com/steipete/agent-scripts),
+whose README separately describes personal rules and links to public shared
+skills. The release README requires protected frozen source, immutable
+same-run artifacts, independent credential-free verifiers and exact-byte
+publication gates. The skills README names itself the canonical common source
+and keeps product-specific skills with products. This decision is not proof
+of completed caller migration or active host installation.
+
 ## How it stays current
 
 1. Each Monday `.github/workflows/upstream-watch.yml` clones the public
