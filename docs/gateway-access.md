@@ -7,7 +7,7 @@ Samuel for anything there.
 
 There is no sudo password on the gateway, and there is no root shell.
 
-- Each operator account (today only `samuel`, `ansible/inventory/hosts.yml`)
+- Each ordinary key-based operator account (today only `samuel`, `ansible/inventory/hosts.yml`)
   has a locked password (`password: "!"`, `tasks/operators.yml`) and one SSH
   key.
 - sudo lets an operator run a fixed list of commands, with `NOPASSWD`, and
@@ -37,11 +37,71 @@ At the time of writing (check the owner files above):
 | `sudo -n platform-testbox plan main` / `sweep <deploy record> main [<plan id> ...]` / `show <run id>` | Internal test boxes (platform#804): `plan` shows the plans, cost and Crabbox commands and calls no provider; `sweep` makes, tests and deletes one cloud box per enabled plan from main's code; `show` prints one run's manifests and the Crabbox machine lists taken after each plan |
 | `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `b2-mint-key`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`), staff Keycloak jobs |
 
+
 These forms are root only, and **no operator can run them**:
 `platform-tofu tofu ...` (any tofu command, for example `-var`, `-replace`,
 `-refresh-only`, `state rm`, `init -migrate-state`), `platform-tofu output`
 (`-json`, every value), a
 shell (`sh -c`, `bash -c`), and a script by its path in a checkout.
+
+## Dedicated OpenClaw certificate operator (#781)
+
+This is a separate, disabled-by-default arc-operator account, not a shared
+samuel login and not an entry in platform_operators. Its own owner files are
+operator-cert.yml and openclaw-operator-{sudoers,sshd}.j2 under gateway-runner.
+Its root routes are additions that must be reviewed with this PR:
+
+- Exact queue 775 job plus full 40-character lowercase main SHA: only
+  platform-role-self, Wazuh manager/status, and agents on prod-forge-gateway or
+  prod-keycloak. Sudo argument regex independently excludes main aliases and
+  optional flags. The forced command admits no shell, PTY or forwarding.
+- Exact 781 device-pickup PID: root-owned platform-device-pickup returns only
+  that live process/start-bound, short-lived root-owned 0600 approval record. Numeric
+  PID only; no caller-supplied file/path. This deliberately gives the certificate
+  operator a private sign-in link and comparable code, not a staff token.
+  Never send stdout to job/CI logs. Native delivery requires the verified private
+  audience and expected parent path. Compare the code on the Keycloak page.
+  Where a consent screen is shown, check the vendor-parent client name
+  before granting access; deny any other client. Do not treat consent_required
+  as a guarantee: Keycloak may reuse a prior grant or skip undisplayed scopes.
+  The matching code detects stale links or typing errors, not their origin.
+
+Ordinary mint-token and linode-mint-token retain the existing outside
+staff-approve.sh batch by default, including the accessor file and one sign-in
+for up to 8 reads. Only explicit --job-approval (before the subcommand) opts a
+single job into its own ceremony. It uses PUBLIC Keycloak client openbao-mint
+and separate OpenBao jwt-mint/mint-parent role, never openbao-cli/staff.
+The token has no default/general staff, secret-write or Claude-handoff policy.
+Its distinct group may approve only the Cloudflare master and Linode parent
+control groups; other kv-admin paths retain staff-approve only. Neither flow
+exports a parent value or bypasses the existing guarded read.
+
+The agent supplies both the link and the displayed code, so a matching code is
+not independent proof that the link belongs to this gateway job. A false link
+can still yield an approve-only token able to approve a waiting Cloudflare
+master or Linode parent read. It cannot itself read a key or create that read.
+A trusted code display outside the agent's writable channel would be needed
+for origin binding. This residual risk is recorded on #781 for Samuel's
+explicit decision; it is **not accepted by this source change**. Keep the job
+route disabled until that decision and real consent-screen proof exist,
+including a second sign-in by the same user. Verify that an attached scope
+is displayed and that Deny releases no token. A one-off screenshot can pass
+while repeat jobs show no consent; that is not acceptance. If the agent
+substitutes a general openbao-cli flow, the isolated-client restrictions do
+not apply; the matching code does not protect against that substitution.
+
+Activation needs reviewed Keycloak client, root-token policy/CA ceremony,
+verified public CA, inventory enable+CA, role run and authoritative Haven host
+pin, in that order; a role run alone is not activation. Explicit inventory
+platform_openclaw_operator_revoke=true with enabled=false denies new SSH
+sessions and removes this account's trust, sudo and dispatch. Default false is
+not revocation. Reconcile active jobs first; revocation does not kill an
+established privileged job or rotate/delete the CA. The tracked acceptance
+runbook gateway-operator-route-acceptance.md gives the ordered gates and source
+proof; real login/ordinary-user checks remain a live Deploy requirement.
+These are reviewed main-only stages of the approved827goal, not extra typed-go
+requests. Preserve coordinator slot, locks, required review/checks and each
+worker-owned Deploy; actual YubiKey/PIN ceremonies remain necessary.
 
 ## Public application identity source
 
@@ -180,6 +240,10 @@ Plan every mint of a step together, so that Samuel signs in once (platform#690):
 5. The script shows each path. With `--expect`, it approves only the listed
    reads, with no typed `yes`; without it, Samuel types `yes` once. Each job reads its key
    once; the staff token is revoked.
+
+This batch route is the default. Only explicit `--job-approval` (#781), on either
+`mint-token` or `linode-mint-token`, starts sign-in inside one job instead;
+it then needs one sign-in per mint.
 
 Never approve a read outside this script, and never more reads than the list holds.
 

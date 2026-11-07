@@ -32,6 +32,36 @@ path "kv-admin/data/*" {
   }
 }
 
+# Job-device tokens belong to a separate identity group admitted ONLY on these
+# exact two reads, never on the wildcard parent namespace above.
+path "kv-admin/data/cloudflare/master" {
+  capabilities = ["read"]
+  control_group = {
+    ttl = "5m"
+    factor "staff-approval" {
+      controlled_capabilities = ["read"]
+      identity {
+        group_names = ["staff-approve", "mint-parent-approve"]
+        approvals = 1
+      }
+    }
+  }
+}
+
+path "kv-admin/data/linode/parent" {
+  capabilities = ["read"]
+  control_group = {
+    ttl = "5m"
+    factor "staff-approval" {
+      controlled_capabilities = ["read"]
+      identity {
+        group_names = ["staff-approve", "mint-parent-approve"]
+        approvals = 1
+      }
+    }
+  }
+}
+
 # Machine certificates (platform#220): the gateway issues a machine's first
 # certificate from pki-machines/ (ansible/roles/openbao-agent). Each pki role
 # issues one name only. The CA and the roles are root-only

@@ -12,3 +12,12 @@ path "secret/data/arc/*" {
 path "pki-machines/issue/prod-arc-haven" {
   capabilities = ["update"]
 }
+
+# #781: short-lived gateway user certificates, not host certificates or CA/role administration.
+# OpenBao fixes the sole principal and five-minute maximum in the root-owned role.
+path "ssh-operators/sign/openclaw" {
+  capabilities = ["update"]
+}
+path "ssh-operators/public_key" {
+  capabilities = ["read"]
+}
