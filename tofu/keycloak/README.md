@@ -131,8 +131,20 @@ read) to create only missing root-0600 `plan/keycloak.env` and
 `apply/keycloak.env`: separate bucket-only S3 read versus object-write credentials
 with `--fields s3`. Never overwrite an existing file. Add the independently
 scoped Cloudflare provider token through the same mint owner with `--append`,
-`--fields cf` and reviewed zone/account permissions; the realm stack reads the
-zone and manages email-sending subdomain settings. Scope/lifetime/register
+`--fields cf` and reviewed zone/account permissions. The complete Cloudflare
+refresh surface in `main.tf` is `cloudflare_zone.site` (selected zone lookup),
+`cloudflare_email_sending_subdomain.signin` (selected-zone mail subdomain) AND
+`cloudflare_zero_trust_access_identity_provider.arcforge` (selected-account
+Access identity provider). Cloudflare is pinned to **5.27.0**; Keycloak **5.10.0**
+is a different provider and cannot establish Cloudflare token permissions.
+Plan needs all three reads, not mail/zone alone. Do not infer vendor permission
+group names from Terraform resource names or reuse apply Write grants: resolve
+exact accepted read groups/scopes from the vendor catalog/API contract before
+minting. A local mint `--preflight` validates target/format only, not permission
+names or remote reachability. If a read-only grant is unavailable, stop for a
+scoped decision rather than silently widening the plan token. Planned register
+rows `keycloak-state-plan` and `keycloak-provider-plan` remain non-live until
+the parent records actual mint/expiry/placement and successful read evidence. Scope/lifetime/register
 metadata and actual granted vendor permission names require the credential
 owner's review; no broad parent token belongs in either file. SMTP remains the
 separate existing OpenBao `keycloak-customer/mail` owner, not a second env copy.
