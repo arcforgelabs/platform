@@ -53,6 +53,12 @@ BACKUP_NAMES = ("r2_access_key_id", "r2_secret_access_key")
 MAINTENANCE_HOST = "prod-arc-maint-01"
 MAINTENANCE_BACKUP = "/etc/arcforge/secrets/platform/maintenance-backup.env"
 MAINTENANCE_DEPLOY_KEY = "/root/.ssh/maintenance-deploy"
+TEAM_HOST = "prod-arc-haven-02"
+TEAM_BACKUP = "/etc/arcforge/secrets/platform/team-backup.env"
+TEAM_DEPLOY_KEY = "/root/.ssh/team-deploy"
+TEAM_LAYOUT = "/usr/local/libexec/platform-team-layout"
+TEAM_LAYOUT_SHA = "/etc/arcforge/team-layout.sha256"
+
 
 
 def load_role_self(path: str = ROLE_SELF):
@@ -79,8 +85,8 @@ def tunnel_token(dest: str, client: str, env: dict) -> str:
     return value
 
 
-def backup_keys(client: str, maintenance: bool = False) -> dict:
-    path = MAINTENANCE_BACKUP if maintenance else os.path.join(SECRETS, f"{client}-backup.env")
+def backup_keys(client: str, maintenance: bool = False, team: bool = False) -> dict:
+    path = TEAM_BACKUP if team else MAINTENANCE_BACKUP if maintenance else os.path.join(SECRETS, f"{client}-backup.env")
     keys = {}
     try:
         with open(path) as f:
@@ -108,8 +114,9 @@ def model_login(dest: str, client: str, maintenance: bool = False) -> int:
     return subprocess.run(cmd).returncode
 
 
-def maintenance_inputs(dest: str, env: dict) -> tuple[dict, dict]:
-    out = subprocess.run([PLATFORM_TOFU, "output", "tofu/maintenance-gateway"],
+def maintenance_inputs(dest: str, env: dict, team: bool = False) -> tuple[dict, dict]:
+    stack = "tofu/work-gateway" if team else "tofu/maintenance-gateway"
+    out = subprocess.run([PLATFORM_TOFU, "output", stack],
                          cwd=dest, env=env, stdout=subprocess.PIPE)
     if out.returncode:
         raise ValueError("platform-tofu could not read maintenance outputs")
@@ -135,17 +142,58 @@ def maintenance_inputs(dest: str, env: dict) -> tuple[dict, dict]:
         raise ValueError("maintenance staff allowlist is empty or invalid")
     if config["support_email"] not in staff["emails"]:
         raise ValueError("maintenance administrator must be in the staff allowlist")
-    identity = dict(config, agent_id="aegis", agent_name="Aegis", backup_bucket="arcforge-aegis-backups")
-    return {"tunnel_token": token, **backup_keys(MAINTENANCE_HOST, maintenance=True)}, identity
+    if team and any(not re.fullmatch(r"[a-z0-9][a-z0-9._+-]*@arcforge[.]au", email) for email in staff["emails"]):
+        raise ValueError("team staff must be explicit lowercase Arc Forge addresses")
+    if team and (len(set(staff["emails"])) != len(staff["emails"]) or "identity@arcforge.au" in staff["emails"]):
+        raise ValueError("team staff must be unique human addresses")
+    identity = dict(config, agent_id="roboforge" if team else "aegis",
+                    agent_name="RoboForge" if team else "Aegis",
+                    backup_bucket="arcforge-team-backups" if team else "arcforge-aegis-backups")
+    return {"tunnel_token": token, **backup_keys(TEAM_HOST if team else MAINTENANCE_HOST, maintenance=True, team=team)}, identity
+
+
+def team_layout(dest: str, env: dict) -> int:
+    """A separately reviewed bootstrap installs root-owned collector + its digest.
+
+    The command is constant. Caller-selected code never reaches target sudo.
+    Retain observations outside disposable source checkouts, under the fixed target owner.
+    """
+    import hashlib
+    collector = os.path.join(dest, "tofu/work-gateway/collect-layout.py")
+    with open(collector, "rb") as stream:
+        expected = hashlib.sha256(stream.read()).hexdigest()
+    # The digest file is root-owned by bootstrap, not supplied in the SSH request.
+    command = ("sudo -n /usr/bin/sha256sum --check " + TEAM_LAYOUT_SHA +
+               " >/dev/null && sudo -n " + TEAM_LAYOUT)
+    # Verify actual bytes independently, then run the same root-owned path.
+    digest = subprocess.run(["ssh", "-i", TEAM_DEPLOY_KEY, "-p", "2222",
+        "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+        "arcforge@" + TEAM_HOST, "sudo -n /usr/bin/sha256sum " + TEAM_LAYOUT],
+        env=env, capture_output=True, text=True, timeout=60)
+    if digest.returncode or digest.stdout.split() != [expected, TEAM_LAYOUT]:
+        raise ValueError("team layout collector is absent or not the requested reviewed source")
+    import tempfile
+    evidence_dir = os.path.join(WORK, TEAM_HOST, "evidence", os.path.basename(dest))
+    os.makedirs(evidence_dir, mode=0o700, exist_ok=True)
+    fd, evidence = tempfile.mkstemp(prefix="team-layout-", suffix=".json", dir=evidence_dir)
+    with os.fdopen(fd, "wb") as output:
+        result = subprocess.run(["ssh", "-i", TEAM_DEPLOY_KEY, "-p", "2222",
+            "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+            "arcforge@" + TEAM_HOST, command], env=env, stdout=output,
+            stderr=subprocess.DEVNULL, timeout=300)
+    # Even an unavailable probe leaves private partial evidence; never print it.
+    print("team layout evidence retained privately; status=" + str(result.returncode), file=sys.stderr)
+    return result.returncode
 
 
 def main(argv: list[str]) -> int:
     return run_gateway(*parse(argv))
 
 
-def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False) -> int:
-    valid_target = client == MAINTENANCE_HOST if maintenance else CLIENT_ID.fullmatch(client)
-    if not valid_target or mode not in MODES or not REF.fullmatch(sha):
+def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, team: bool = False) -> int:
+    valid_target = client == TEAM_HOST if team else client == MAINTENANCE_HOST if maintenance else CLIENT_ID.fullmatch(client)
+    modes = ("check", "apply", "layout") if team else MODES
+    if maintenance and team or not valid_target or mode not in modes or not REF.fullmatch(sha):
         raise SystemExit("invalid Gateway deployment request")
     if os.geteuid() != 0:
         raise SystemExit("run as root")
@@ -154,7 +202,7 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False) -> 
     try:
         # A role run alone; one run per customer (platform#527).
         rs.host_lock(rs.ROLE_LOCK, shared=True)
-        rs.host_lock(f"maintenance-{client}" if maintenance else f"customer-{client}")
+        rs.host_lock(f"team-{client}" if team else f"maintenance-{client}" if maintenance else f"customer-{client}")
         with open(rs.CONFIG) as f:
             repo = json.load(f)["repo"]
         token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
@@ -172,15 +220,17 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False) -> 
         with plan_source.tarball(repo, token, sha) as stream:
             base = repo.replace("/", "-")
             rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
-        manifest = os.path.join(dest, "hosts", MAINTENANCE_HOST, "gateway.yml") if maintenance else os.path.join(dest, "customers", f"{client}.yaml")
+        manifest = os.path.join(dest, "hosts", client, "gateway.yml") if maintenance or team else os.path.join(dest, "customers", f"{client}.yaml")
         if not os.path.isfile(manifest):
             raise ValueError(f"the host profile is not on main at {sha[:12]}")
+        if team and mode == "layout":
+            return team_layout(dest, env)
         if mode == "model-login":
             print(f"platform-customer-gateway: model-login {client}", file=sys.stderr)
             return model_login(dest, client, maintenance)
         internal_identity = None
-        if maintenance:
-            secrets, internal_identity = maintenance_inputs(dest, env)
+        if maintenance or team:
+            secrets, internal_identity = maintenance_inputs(dest, env, team=team)
         else:
             secrets = {"tunnel_token": tunnel_token(dest, client, env), **backup_keys(client)}
     except rs.Refused as reason:
@@ -195,7 +245,7 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False) -> 
     with os.fdopen(fd, "w") as f:
         json.dump(secrets, f)
     extra = {"openclaw_gateway_controller_secrets": secrets_file}
-    if maintenance:
+    if maintenance or team:
         extra["openclaw_gateway_internal"] = internal_identity
     else:
         extra["customer"] = client
@@ -203,7 +253,7 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False) -> 
         extra["openclaw_gateway_sandbox_test"] = True
     if mode == "restore-test":
         extra["openclaw_gateway_restore_test"] = True
-    playbook = "playbooks/maintenance-gateway.yml" if maintenance else "playbooks/openclaw-gateway.yml"
+    playbook = "playbooks/team-gateway.yml" if team else "playbooks/maintenance-gateway.yml" if maintenance else "playbooks/openclaw-gateway.yml"
     cmd = ["ansible-playbook", playbook, "--extra-vars", json.dumps(extra)]
     if mode == "check":
         cmd += ["--check", "--diff"]

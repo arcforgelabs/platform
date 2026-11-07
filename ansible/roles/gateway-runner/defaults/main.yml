@@ -123,6 +123,9 @@ platform_plan_stacks:
   # Internal maintenance host: encrypted state contains join and tunnel keys.
   # No PR code receives its secrets; activation stays an attended job.
   maintenance-gateway: main
+  # Team bare metal: join key and future edge credentials stay main-only.
+  # Not automatic apply; attended main plans until the workflow owner authorizes admission.
+  work-gateway: main
   # Customer Gateways (#117): its state holds tailnet join keys, tunnel
   # tokens and R2 keys. A pull request adds or changes customers/<name>.yaml.
   customers:
@@ -175,6 +178,10 @@ platform_deploy_keys:
   # signs in with it. Many hosts, so no SSH config block.
   - name: customers-deploy
     stack: customers
+  - name: team-deploy
+    host: prod-arc-haven-02
+    hostname: prod-arc-haven-02.tail652898.ts.net
+    stack: work-gateway
   - name: maintenance-deploy
     host: prod-arc-maint-01
     hostname: prod-arc-maint-01.tail652898.ts.net
