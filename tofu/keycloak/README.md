@@ -243,15 +243,47 @@ not implemented by this route. The provider recommends federation in general;
 this small staff-only roster deliberately reuses the existing stack instead of
 introducing a new IdP or customer provisioning product.
 
-Enrollment: apply the reviewed roster, record application_staff_subjects UUIDs
-through platform-tofu list-outputs, and have the person use the stock Forgot
-password mail flow to establish their own password and required second factor.
-No operator knows/sets a password. Verify email through delivered ownership mail,
-never a manual emailVerified=true override. Prove that fresh sign-in resolves the
-expected public subject before adding per-app grants. Existing accounts that
-conflict need an operator state/adoption reconciliation, not import=true or a
-recreated identity. No such adoption is run by this PR. Live mail and enrollment
-remain activation checks.
+Enrollment: apply the reviewed roster through the existing realm operation,
+then use these fixed operations on prod-forge-gateway from the reviewed main SHA:
+
+```sh
+sudo -n platform-keycloak staff-status <main-sha>
+printf '%s\n' '<managed-staff-email>' | sudo -n platform-keycloak staff-invite <main-sha>
+```
+
+Both operations use the existing noninteractive `platform-tofu output tofu/keycloak`
+mode (which initializes the stack), filtering `.application_staff_subjects.value`
+in the pipe; unrelated sensitive outputs are neither stored nor printed. The raw
+`platform-tofu tofu` terminal guard stays unchanged. `staff-status` GETs only
+those exact managed subjects in public realm `arcforge`. It reports managed/actual
+enabled flags, email verification and outstanding required actions, after
+matching each actual subject, username and email. An empty roster reports `[]`;
+it does not discover/adopt users. `staff-invite` takes one exact managed email on
+stdin (never a caller-selected subject, realm, URL or extra command argument).
+Both use only durable `platform-management` custody from the existing OpenBao
+owner and private origin transport; neither falls back to bootstrap/private staff.
+Missing custody, malformed state or mismatched identity stops the operation.
+Protected operator input delivery (#876) remains the roster owner; these
+operations do not create users or modify that input. The older `scripts/staff-keycloak/kc_admin.py`
+serves separate private staff/master passkeys and is not a public enrollment route.
+
+The invitation sends only outstanding stock `VERIFY_EMAIL`, `CONFIGURE_TOTP`
+and `UPDATE_PASSWORD` actions (including ownership verification if unverified),
+through Keycloak's stock `PUT execute-actions-email?lifespan=900`. Disabled roster
+entries, disabled actual users and completed enrollment are skipped; unexpected
+actions require review. No operator knows/sets a password, marks email verified,
+enables registration, or grants application access. No completed password/MFA
+is reset. HTTP 204 proves acceptance only, not mail delivery or enrollment.
+A failed/uncertain mutation stops without retry: inspect Keycloak/mail events
+and the recipient before deciding whether another explicit invocation is safe.
+`staff-status` is safe to repeat but does not itself prove whether mail was sent.
+
+After delivered ownership mail and self-service password/second-factor setup,
+repeat status and prove that fresh sign-in resolves the expected public subject
+before adding per-app grants. Existing accounts that conflict need operator
+state/adoption reconciliation, not import=true or a recreated identity. No such
+adoption is run here. Live mail, completed enrollment and fresh sign-in remain
+activation checks; offline fixture proof cannot establish them.
 
 Revocation: retain the roster entry with enabled=false and apply, keeping its
 UUID; deletion/rename is blocked by prevent_destroy. Separately remove Access
