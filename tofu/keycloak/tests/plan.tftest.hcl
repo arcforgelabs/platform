@@ -14,9 +14,12 @@ mock_provider "keycloak" {
   }
 }
 
+# Verbatim keycloak-default-user-profile.json from pinned Keycloak 26.8.1
+# services JAR; synthetic offline test baseline only, never a live adoption.
 variables {
-  state_passphrase = "test-passphrase-that-is-long-enough-000"
-  mail_token       = "fake-email-sending-token"
+  application_user_profile_json = file("tests/fixtures/keycloak-26.8.1-user-profile.json")
+  state_passphrase              = "test-passphrase-that-is-long-enough-000"
+  mail_token                    = "fake-email-sending-token"
 }
 
 run "one_realm_with_organizations_and_no_self_sign_up" {
@@ -122,13 +125,13 @@ run "events_are_logged_for_monitoring" {
   command = plan
 
   assert {
-    condition     = alltrue([for e in keycloak_realm_events.realm : e.events_enabled && e.admin_events_enabled && e.admin_events_details_enabled && e.events_listeners == toset(["jboss-logging"]) && e.events_expiration == 7776000])
+    condition     = alltrue([for e in keycloak_realm_events.application : e.events_enabled && e.admin_events_enabled && e.admin_events_details_enabled && e.events_listeners == toset(["jboss-logging"]) && e.events_expiration == 7776000])
     error_message = "Sign-in and admin events, with details, go to jboss-logging for 90 days (platform#185)."
   }
 
   assert {
-    condition     = length(keycloak_realm_events.realm) == 2 && contains(keys(keycloak_realm_events.realm), "master")
-    error_message = "The master realm logs events too: an admin console sign-in must page."
+    condition     = length(keycloak_realm_events.application) == 1 && contains(keys(keycloak_realm_events.application), "arcforge")
+    error_message = "The application stack must not require master access; the private master-events step owns retained audit settings."
   }
 
   assert {

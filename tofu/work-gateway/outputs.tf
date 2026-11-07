@@ -17,3 +17,18 @@ output "tailnet_key_id" {
   description = "The one-time join key id. This output does not contain the key."
   value       = tailscale_tailnet_key.join.id
 }
+
+output "gateway_config" {
+  description = "Non-secret edge inputs for the existing internal runtime profile."
+  value = {
+    hostname        = var.hostname
+    widget_hostname = var.widget_hostname
+    staff           = var.staff
+    support_email   = var.support_email
+  }
+}
+output "host_secrets" {
+  description = "Connector token; deliver through the protected host-secret route, never logs."
+  sensitive   = true
+  value       = module.edge.host_secrets
+}

@@ -1,0 +1,30 @@
+---
+# Operator deployment owns roles, not a chat turn or a user-editable name.
+# The first bootstrap may stop here until allowlisted staff attempt sign-in;
+# rerun the same fixed operator apply after those profiles exist.
+- name: Ensure the internal helper directory exists
+  ansible.builtin.file:
+    path: /usr/local/libexec
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the internal staff role reconciler
+  ansible.builtin.copy:
+    src: provision-staff-roles.py
+    dest: /usr/local/libexec/openclaw-provision-staff-roles
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Provision explicit durable staff roles through private stock RPC
+  ansible.builtin.command:
+    argv: [python3, /usr/local/libexec/openclaw-provision-staff-roles]
+    stdin: "{{ openclaw_gateway_identity | to_json }}"
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  changed_when: false
+  no_log: true
+  when: not ansible_check_mode

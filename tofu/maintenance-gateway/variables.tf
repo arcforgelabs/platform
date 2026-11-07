@@ -47,19 +47,21 @@ variable "team_name" {
 }
 variable "staff_identity_provider_id" {
   type        = string
-  description = "Existing Access integration for staff Keycloak, verified by the operator; not the public customer realm or OTP. This stack does not create the IdP."
+  description = "Operator-reviewed existing Arc Forge application OIDC integration ID. Verified against the public application issuer/client contract; never private infrastructure Keycloak or OTP. This stack creates no IdP."
   nullable    = false
   validation {
     condition     = trimspace(var.staff_identity_provider_id) != ""
-    error_message = "Supply the reviewed staff Keycloak integration ID."
+    error_message = "Supply the reviewed Arc Forge application OIDC integration ID."
   }
 }
 variable "staff" {
   type        = object({ emails = list(string) })
-  description = "Explicit staff allowlist, also supplied to the internal runtime profile. No domain-wide admission."
+  description = "Explicit individual Arc Forge staff allowlist, also supplied to the runtime. Aegis is guest-free; no domain-wide admission or Tier-0 identity."
   validation {
-    condition     = length(var.staff.emails) > 0 && alltrue([for e in var.staff.emails : can(regex("^[^@ ]+@[^@ ]+[.][^@ ]+$", e))])
-    error_message = "Supply a non-empty list of individual staff email addresses."
+    condition = length(var.staff.emails) > 0 && length(distinct(var.staff.emails)) == length(var.staff.emails) && alltrue([for e in var.staff.emails :
+      can(regex("^[a-z0-9][a-z0-9._+-]*@arcforge[.]au$", e)) && e != "identity@arcforge.au"
+    ])
+    error_message = "Supply individual lowercase Arc Forge staff emails only. Guests and identity@ cannot enter Aegis; the domain itself grants nothing."
   }
 }
 variable "support_email" {

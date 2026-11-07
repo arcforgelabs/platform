@@ -20,6 +20,8 @@ on:
       - ansible/roles/openclaw-gateway/**
       - hosts/prod-arc-haven/memory/**
       - hosts/prod-arc-maint-01/**
+      - hosts/prod-arc-haven-02/**
+      - ansible/playbooks/team-gateway.yml
       - ansible/playbooks/maintenance-gateway.yml
       - .github/workflows/customers-test.yml
 
@@ -95,4 +97,6 @@ jobs:
         run: |
           export PATH="$RUNNER_TEMP/venv/bin:$PATH"
           python3 -I ansible/roles/openclaw-gateway/tests/test-internal-profile.py
+          python3 -I ansible/roles/openclaw-gateway/tests/test-team-profile.py
+          python3 -I ansible/roles/openclaw-gateway/tests/test-staff-role-provisioning.py
           bash ansible/roles/openclaw-gateway/tests/test-beta-config.sh

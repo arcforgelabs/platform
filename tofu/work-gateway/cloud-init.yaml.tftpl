@@ -15,10 +15,20 @@ users:
     ssh_authorized_keys:
       - ${jsonencode(gateway_ssh_public_key)}
 package_update: true
-packages: [ca-certificates, curl, gnupg, jq, nftables, python3, sudo]
+packages: [ca-certificates, curl, gnupg, jq, nftables, python3, sudo, parted, mdadm]
 disable_root: true
 ssh_pwauth: false
 write_files:
+  # Fixed G1 observer. Root owns its bytes and digest; the caller sends no code.
+  - path: /usr/local/libexec/platform-team-layout
+    permissions: "0700"
+    owner: root:root
+    content: |
+      ${indent(6, layout_collector)}
+  - path: /etc/arcforge/team-layout.sha256
+    permissions: "0600"
+    owner: root:root
+    content: "${layout_sha256}  /usr/local/libexec/platform-team-layout\n"
   - path: /etc/ssh/sshd_config.d/10-arcforge.conf
     permissions: "0644"
     owner: root:root

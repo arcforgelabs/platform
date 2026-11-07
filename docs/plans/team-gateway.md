@@ -77,7 +77,7 @@ An unconfirmed timeout is UNKNOWN, not a reason to resubmit a write.
 | Plan | `vbm-6c-32gb-amd`, AMD EPYC 4245P, 6 cores, 12 threads, 32 GB, 2 x 960 GB NVMe, US$295 a month (Samuel, 04:39 UTC 6 November 2026). Draft PR #797 already changes the stack default from the Intel `vbm-6c-32gb`. |
 | Place, OS | Sydney, Ubuntu 26.04 LTS (`os_id` 2760, as #838 pins) |
 | Billing | By the hour, bare metal too (Vultr ticket RGW-56LJV) |
-| Sign-in | Cloudflare Access with staff Keycloak, trusted-proxy, roles observer, member, administrator |
+| Sign-in | Existing Arc Forge application OIDC through Cloudflare Access, explicit staff emails, trusted-proxy; private infrastructure-admin realm stays tailnet-only. See [staff sign-in contract](staff-application-sign-in.md). |
 
 ### Disk layout (the guide's Optimal setup)
 
@@ -101,9 +101,12 @@ An NVMe label does not prove power-loss protection. G1 picks a route:
 
 ### Code changes
 
-- `tofu/work-gateway`: the plan variable, the layout route from G1, the edge (tunnel, DNS, an Access app
-  for the Control UI and one for the widget host, R2 bucket) from the same code as
-  `tofu/modules/customer-gateway` (extract a shared edge module, do not copy).
+- `tofu/work-gateway`: retains the sole bare-metal owner, plan variable and layout route from G1.
+  The shared `tofu/modules/gateway-edge` owner now exists. Wire the later RoboForge edge
+  through that module, with the same reviewed application OIDC/staff-only contract
+  as Aegis; do not introduce another server owner. The widget renderer has a separate
+  public empty shell, not a second UI Access app. RoboForge edge/runtime wiring remains
+  a build gate; this identity repair does not claim it is implemented.
 - `ansible/roles/openclaw-gateway`: an internal-host entry point (`hosts/`, not `customers/`) and a
   team-server profile: #834 `noatime`, #835 `worktreeRoot` with its check, `publicOrigin`,
   `mcp.apps.sandboxOrigin`, `gateway.controlUi.environment`, Docker sandbox with no network, service

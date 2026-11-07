@@ -18,6 +18,13 @@
          | combine(openclaw_gateway_golden, recursive=True, list_merge='replace') -%}
       {{ merged | combine({'gateway': merged.gateway | combine({'auth': openclaw_gateway_golden.gateway.auth})}) }}
 
+# Internal role policy has one owner: remove old custom definitions/GitHub
+# assignments rather than retaining a privilege beside the reviewed roster.
+- name: Replace internal role policy without retaining legacy grants
+  ansible.builtin.set_fact:
+    openclaw_gateway_config_want: "{{ openclaw_gateway_config_want | combine({'gateway': openclaw_gateway_config_want.gateway | combine({'roles': openclaw_gateway_golden.gateway.roles})}) }}"
+  when: openclaw_gateway_profile != 'customer'
+
 # Recursive merge must not retain an old embedding key or session index when
 # Knowledge owns memory. Other plugin entries and unrelated config stay intact.
 - name: Replace legacy search settings for internal Knowledge memory

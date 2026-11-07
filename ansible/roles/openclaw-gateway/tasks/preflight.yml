@@ -4,3 +4,8 @@
 
 - name: Read and check controller secrets before host changes
   ansible.builtin.import_tasks: provider-secrets.yml
+
+# No package, account, config or service mutation may precede the team mount gate.
+- name: Check team storage before host changes
+  ansible.builtin.import_tasks: team-storage.yml
+  when: openclaw_gateway_profile == 'team'

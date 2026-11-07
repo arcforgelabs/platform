@@ -1,0 +1,10 @@
+---
+# Fixed destination; called only by the existing merged-source controller.
+- name: RoboForge team Gateway
+  hosts: team_gateway
+  gather_facts: true
+  become: true
+  vars_files:
+    - ../../hosts/prod-arc-haven-02/gateway.yml
+  roles:
+    - openclaw-gateway

@@ -401,3 +401,22 @@ userdel platform-runner
 
 Then remove the runner from the repo's Actions settings, and revoke the App
 key in GitHub.
+
+
+## Team bootstrap contract, not dispatch admission
+
+platform-team-gateway is prepared source for fixed check/apply/layout on
+prod-arc-haven-02 at main or a main-ancestor SHA. It reuses
+platform-customer-gateway's locks, source resolution and transient-secret owner.
+It is intentionally absent from platform_mint_scripts: no new installed sudo
+or certificate permission follows from this change, and no Aegis/public login
+conveys private effect authority. The parent owns private approval handoff.
+
+The layout operation checks the root-owned bootstrap collector hash against
+main's bytes and retains each observation under the controller's root-private
+target evidence/SHA directory as a unique team-layout-*.json, mode 0600. Later
+check/apply and repeated layout runs preserve prior observations. No caller path or host is accepted.
+check/apply refuses missing shared-edge outputs in tofu/work-gateway; the
+assembly is a later source gate. team-deploy is a distinct planned registered
+key, not an Aegis credential. work-gateway is main-only and not auto-applied;
+plan.yml admission is separately protected and is unchanged here.
