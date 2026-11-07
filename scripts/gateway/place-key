@@ -68,6 +68,10 @@ NAMES = (
     # Not a secret: the GitHub App permissions platform-tofu mints a token
     # with (tofu/github labels need issues, platform#250).
     "GITHUB_APP_PERMISSIONS",
+    # Explicit internal activation inputs; no provider or principal secret.
+    "TF_VAR_hostname", "TF_VAR_widget_hostname", "TF_VAR_staff",
+    "TF_VAR_support_email", "TF_VAR_staff_identity_provider_id",
+    "TF_VAR_application_staff",
 )
 VALUE_RE = re.compile(r"^[A-Za-z0-9._-]{8,200}$")
 # Names whose values have their own form. A Grafana service account token is
@@ -131,12 +135,64 @@ def write(path: str, text: str) -> None:
         raise
 
 
+ACTIVATION_NAMES = {"TF_VAR_hostname", "TF_VAR_widget_hostname", "TF_VAR_staff",
+                    "TF_VAR_support_email", "TF_VAR_staff_identity_provider_id",
+                    "TF_VAR_application_staff"}
+STAFF_EMAIL = re.compile(r"[a-z0-9][a-z0-9._+-]*@arcforge[.]au")
+
+
+def activation_value(target: str, name: str, value: str) -> bool:
+    """Validate only the existing internal stacks' explicit non-secret inputs."""
+    if name not in ACTIVATION_NAMES:
+        return False
+    stacks = ("keycloak",) if name == "TF_VAR_application_staff" else ("maintenance-gateway", "work-gateway")
+    if target.split("/", 1)[1] not in tuple(stack + ".env" for stack in stacks):
+        die("this activation input belongs only to its internal stack")
+    # Match every separator used by later env-file splitlines() reads.
+    valid = value.splitlines() == [value]
+    if name in ("TF_VAR_hostname", "TF_VAR_widget_hostname"):
+        valid = valid and bool(re.fullmatch(r"(?:[a-z0-9]|[a-z0-9][a-z0-9-]{0,61}[a-z0-9])[.]arcforge[.]au", value))
+    elif name == "TF_VAR_support_email":
+        valid = valid and bool(STAFF_EMAIL.fullmatch(value)) and value != "identity@arcforge.au"
+    elif name == "TF_VAR_staff_identity_provider_id":
+        valid = valid and bool(re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", value))
+    else:
+        def pairs(items):
+            result = {}
+            for key, item in items:
+                if key in result:
+                    raise ValueError("duplicate JSON key")
+                result[key] = item
+            return result
+        try:
+            data = json.loads(value, object_pairs_hook=pairs)
+            if not isinstance(data, dict):
+                raise ValueError("expected an object")
+            if name == "TF_VAR_staff":
+                emails = data["emails"]
+                valid = valid and set(data) == {"emails"} and isinstance(emails, list) and bool(emails)
+                valid = valid and all(isinstance(e, str) for e in emails) and len(set(emails)) == len(emails)
+            else:
+                emails = list(data)
+                valid = valid and bool(data)
+                valid = valid and all(isinstance(person, dict) and set(person) == {"first_name", "last_name", "enabled"}
+                    and type(person["enabled"]) is bool and all(isinstance(person[field], str)
+                        and 0 < len(person[field].strip()) <= 128 and not any(ord(c) < 32 for c in person[field])
+                        for field in ("first_name", "last_name")) for person in data.values())
+            valid = valid and all(STAFF_EMAIL.fullmatch(e) and e != "identity@arcforge.au" for e in emails)
+        except (ValueError, TypeError, KeyError):
+            valid = False
+    if not valid:
+        die("stdin did not hold a valid internal activation input")
+    return True
+
+
 def place_env(secrets: str, target: str, name: str, value: str, replace: bool) -> str:
     if not ENV_FILE_RE.match(target):
         die("the target must be plan/<stack>.env or apply/<stack>.env")
     if name not in NAMES:
         die(f"{name} is not a name this script places: {', '.join(NAMES)}")
-    if not VALUE_RES.get(name, VALUE_RE).match(value):
+    if not activation_value(target, name, value) and not VALUE_RES.get(name, VALUE_RE).match(value):
         die(f"stdin did not hold one {name} line")
     if name == "GITHUB_APP_PERMISSIONS" and target.startswith("plan/") and "=write" in value:
         die("plan keys are read-only: no write permission in a plan file")
