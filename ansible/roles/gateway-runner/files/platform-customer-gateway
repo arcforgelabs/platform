@@ -20,21 +20,27 @@ in to customer hosts, and an operator on prod-forge-gateway has no root shell
 (platform#117). This fetches the commit the way platform-workstation does and
 runs one fixed command. No other argument, option or path reaches Ansible.
 
-The provider secrets come from their two owners: the tunnel token from the
+Customer provider secrets come from their two owners: the tunnel token from the
 customers stack's host_secrets output (`platform-tofu output`, root, no
 terminal), and the backup key pair from <client id>-backup.env, which
 mint-token wrote (tofu/customers README, Backup key). They reach Ansible in
 a 0600 file that is deleted after the run. A secret is never in argv and
-never printed.
+never printed. Internal writers and recovery passphrases come from fixed
+OpenBao paths using the gateway certificate; keys may initialize custody once.
+Internal runtime delivery uses /run and is removed on success or failure.
 """
 import importlib.machinery
 import importlib.util
+import http.client
 import json
 import os
 import re
+import secrets as random_secrets
 import shutil
+import ssl
 import subprocess
 import sys
+import tempfile
 
 ROLE_SELF = "/usr/local/sbin/platform-role-self"
 WORK = "/var/lib/platform-customer-gateway"
@@ -51,13 +57,19 @@ MODEL_LOGIN = ("sudo -n -u openclaw -H bash -lc 'export XDG_RUNTIME_DIR=/run/use
 VALUE = re.compile(r"[\x21-\x7e]{1,4096}")
 BACKUP_NAMES = ("r2_access_key_id", "r2_secret_access_key")
 MAINTENANCE_HOST = "prod-arc-maint-01"
-MAINTENANCE_BACKUP = "/etc/arcforge/secrets/platform/maintenance-backup.env"
 MAINTENANCE_DEPLOY_KEY = "/root/.ssh/maintenance-deploy"
 TEAM_HOST = "prod-arc-haven-02"
-TEAM_BACKUP = "/etc/arcforge/secrets/platform/team-backup.env"
 TEAM_DEPLOY_KEY = "/root/.ssh/team-deploy"
 TEAM_LAYOUT = "/usr/local/libexec/platform-team-layout"
 TEAM_LAYOUT_SHA = "/etc/arcforge/team-layout.sha256"
+# KV-v2 paths are fixed to the target, never operator input. R2 writers are
+# minted by the existing mint-token --openbao-path route, not by this owner.
+INTERNAL_BACKUP = {
+    MAINTENANCE_HOST: ("platform/maintenance/host-backup", "platform/maintenance/backup-recovery"),
+    TEAM_HOST: ("platform/team/host-backup", "platform/team/backup-recovery"),
+}
+GATEWAY_CERT = "/etc/arcforge/secrets/openbao/gateway-client.crt"
+GATEWAY_KEY = "/etc/arcforge/secrets/openbao/gateway-client.key"
 
 
 
@@ -85,8 +97,8 @@ def tunnel_token(dest: str, client: str, env: dict) -> str:
     return value
 
 
-def backup_keys(client: str, maintenance: bool = False, team: bool = False) -> dict:
-    path = TEAM_BACKUP if team else MAINTENANCE_BACKUP if maintenance else os.path.join(SECRETS, f"{client}-backup.env")
+def backup_keys(client: str) -> dict:
+    path = os.path.join(SECRETS, f"{client}-backup.env")
     keys = {}
     try:
         with open(path) as f:
@@ -99,6 +111,79 @@ def backup_keys(client: str, maintenance: bool = False, team: bool = False) -> d
     if set(keys) != set(BACKUP_NAMES):
         raise ValueError(f"{path} lacks {' or '.join(BACKUP_NAMES)}")
     return keys
+
+
+def internal_backup(client: str, initialize: bool = False) -> dict:
+    """Read independent custody; only the fixed keys operation may create it.
+
+    Reuse the gateway certificate identity and KV-v2 CAS=0 contract.
+    HTTP status distinguishes missing from denied/unreachable. Direct HTTPS
+    neither uses ambient proxies nor follows redirects with a token.
+    """
+    writer, recovery = INTERNAL_BACKUP[client]
+    result = subprocess.run(["tailscale", "status", "--json"], capture_output=True, timeout=30)
+    suffix = json.loads(result.stdout or b"{}").get("MagicDNSSuffix") if not result.returncode else None
+    if not isinstance(suffix, str) or not re.fullmatch(r"[a-z0-9.-]+[.]ts[.]net", suffix):
+        raise ValueError("OpenBao MagicDNS suffix is unavailable")
+    context = ssl.create_default_context()
+    context.load_cert_chain(GATEWAY_CERT, GATEWAY_KEY)
+
+    def request(method, path, body=None, token="", missing=False):
+        connection = http.client.HTTPSConnection("prod-forge-openbao." + suffix, 8200,
+                                                  context=context, timeout=30)
+        try:
+            connection.request(method, "/v1/" + path,
+                               body=json.dumps(body).encode() if body is not None else None,
+                               headers={"Content-Type": "application/json", "X-Vault-Token": token})
+            response = connection.getresponse()
+            raw = response.read()
+            if missing and response.status == 404:
+                return None
+            if not 200 <= response.status < 300:
+                raise ValueError("OpenBao custody request refused; nothing deployed")
+            parsed = json.loads(raw) if raw else {}
+            if not isinstance(parsed, dict):
+                raise ValueError("OpenBao reply is not an object")
+            return parsed
+        except (OSError, http.client.HTTPException, ValueError):
+            # Never echo a response, token or transport exception containing data.
+            raise ValueError("OpenBao custody request failed; nothing deployed") from None
+        finally:
+            connection.close()
+
+    def kv_data(reply):
+        outer = reply.get("data")
+        data = outer.get("data") if isinstance(outer, dict) else None
+        if not isinstance(data, dict):
+            raise ValueError("OpenBao custody has an invalid shape")
+        return data
+
+    login = request("POST", "auth/cert/login", {"name": "prod-forge-gateway"})
+    auth = login.get("auth")
+    token = auth.get("client_token") if isinstance(auth, dict) else None
+    if not isinstance(token, str) or not VALUE.fullmatch(token):
+        raise ValueError("OpenBao certificate login returned no token")
+    try:
+        pair = request("GET", "secret/data/" + writer, token=token)
+        pair = kv_data(pair)
+        if any(not isinstance(pair.get(k), str) or not VALUE.fullmatch(pair[k]) for k in BACKUP_NAMES):
+            raise ValueError("OpenBao scoped backup writer is missing or invalid")
+        stored = request("GET", "secret/data/" + recovery, token=token, missing=True)
+        if stored is None:
+            if not initialize:
+                raise ValueError("OpenBao recovery custody is absent; run the fixed keys operation first")
+            # Deleted KV versions are not permission to rotate: CAS=0 rejects
+            # them, as it does another initializer winning the race.
+            request("POST", "secret/data/" + recovery,
+                    {"options": {"cas": 0}, "data": {"passphrase": random_secrets.token_urlsafe(32)}}, token=token)
+            stored = request("GET", "secret/data/" + recovery, token=token)
+        phrase = kv_data(stored).get("passphrase")
+        if not isinstance(phrase, str) or not VALUE.fullmatch(phrase):
+            raise ValueError("OpenBao recovery passphrase is invalid")
+        return {**{k: pair[k] for k in BACKUP_NAMES}, "backup_passphrase": phrase}
+    finally:
+        # Failed revocation also refuses deployment, never silently leaves a lease.
+        request("POST", "auth/token/revoke-self", {}, token=token)
 
 
 def model_login(dest: str, client: str, maintenance: bool = False) -> int:
@@ -149,7 +234,7 @@ def maintenance_inputs(dest: str, env: dict, team: bool = False) -> tuple[dict, 
     identity = dict(config, agent_id="roboforge" if team else "aegis",
                     agent_name="RoboForge" if team else "Aegis",
                     backup_bucket="arcforge-team-backups" if team else "arcforge-aegis-backups")
-    return {"tunnel_token": token, **backup_keys(TEAM_HOST if team else MAINTENANCE_HOST, maintenance=True, team=team)}, identity
+    return {"tunnel_token": token, **internal_backup(TEAM_HOST if team else MAINTENANCE_HOST)}, identity
 
 
 def team_layout(dest: str, env: dict) -> int:
@@ -192,7 +277,7 @@ def main(argv: list[str]) -> int:
 
 def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, team: bool = False) -> int:
     valid_target = client == TEAM_HOST if team else client == MAINTENANCE_HOST if maintenance else CLIENT_ID.fullmatch(client)
-    modes = ("check", "apply", "layout") if team else MODES
+    modes = ("check", "apply", "layout", "keys") if team else (*MODES, "keys") if maintenance else MODES
     if maintenance and team or not valid_target or mode not in modes or not REF.fullmatch(sha):
         raise SystemExit("invalid Gateway deployment request")
     if os.geteuid() != 0:
@@ -228,6 +313,10 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
         if mode == "model-login":
             print(f"platform-customer-gateway: model-login {client}", file=sys.stderr)
             return model_login(dest, client, maintenance)
+        if mode == "keys":
+            internal_backup(client, initialize=True)
+            print("platform-customer-gateway: independent backup custody ready", file=sys.stderr)
+            return 0
         internal_identity = None
         if maintenance or team:
             secrets, internal_identity = maintenance_inputs(dest, env, team=team)
@@ -240,24 +329,27 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
         print(f"platform-customer-gateway: refused: {type(error).__name__}: {error}", file=sys.stderr)
         return 1
     print(f"platform-customer-gateway: {mode} {client} from main's code at {sha[:12]}", file=sys.stderr)
-    secrets_file = os.path.join(dest, "secrets.json")
-    fd = os.open(secrets_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as f:
-        json.dump(secrets, f)
-    extra = {"openclaw_gateway_controller_secrets": secrets_file}
     if maintenance or team:
-        extra["openclaw_gateway_internal"] = internal_identity
+        fd, secrets_file = tempfile.mkstemp(prefix="platform-gateway-", suffix=".json", dir="/run")
     else:
-        extra["customer"] = client
-    if mode == "sandbox-test":
-        extra["openclaw_gateway_sandbox_test"] = True
-    if mode == "restore-test":
-        extra["openclaw_gateway_restore_test"] = True
-    playbook = "playbooks/team-gateway.yml" if team else "playbooks/maintenance-gateway.yml" if maintenance else "playbooks/openclaw-gateway.yml"
-    cmd = ["ansible-playbook", playbook, "--extra-vars", json.dumps(extra)]
-    if mode == "check":
-        cmd += ["--check", "--diff"]
+        secrets_file = os.path.join(dest, "secrets.json")
+        fd = os.open(secrets_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(secrets, f)
+        extra = {"openclaw_gateway_controller_secrets": secrets_file}
+        if maintenance or team:
+            extra["openclaw_gateway_internal"] = internal_identity
+        else:
+            extra["customer"] = client
+        if mode == "sandbox-test":
+            extra["openclaw_gateway_sandbox_test"] = True
+        if mode == "restore-test":
+            extra["openclaw_gateway_restore_test"] = True
+        playbook = "playbooks/team-gateway.yml" if team else "playbooks/maintenance-gateway.yml" if maintenance else "playbooks/openclaw-gateway.yml"
+        cmd = ["ansible-playbook", playbook, "--extra-vars", json.dumps(extra)]
+        if mode == "check":
+            cmd += ["--check", "--diff"]
         return subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=env).returncode
     finally:
         os.unlink(secrets_file)

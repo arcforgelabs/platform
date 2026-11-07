@@ -150,6 +150,7 @@ class InternalProfile(unittest.TestCase):
             ('maintenance', 'prod-arc-maint-01', 'beta', 'absent', False),
             ('maintenance', 'prod-arc-maint-01', 'beta', 'malformed', False),
             ('maintenance', 'prod-arc-maint-01', 'beta', 'missing-field', False),
+            ('maintenance', 'prod-arc-maint-01', 'beta', 'missing-recovery', False),
             ('maintenance', 'prod-arc-haven', 'beta', 'valid', False),
             ('maintenance', 'prod-arc-maint-01', 'stable', 'valid', False),
             ('unrecognized', 'prod-arc-maint-01', 'beta', 'valid', False),
@@ -157,7 +158,8 @@ class InternalProfile(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='provider-inputs-') as tmp:
             root = Path(tmp)
             secret = 'SYNTHETIC-MUST-NOT-APPEAR'
-            (root / 'valid').write_text(json.dumps(dict(tunnel_token=secret, r2_access_key_id=secret, r2_secret_access_key=secret)))
+            (root / 'valid').write_text(json.dumps(dict(tunnel_token=secret, r2_access_key_id=secret, r2_secret_access_key=secret, backup_passphrase=secret)))
+            (root / 'missing-recovery').write_text(json.dumps(dict(tunnel_token=secret, r2_access_key_id=secret, r2_secret_access_key=secret)))
             (root / 'malformed').write_text('{broken ' + secret)
             (root / 'missing-field').write_text(json.dumps(dict(tunnel_token=secret)))
             self.run_preflight_cases(ansible, defaults, identity, cases, root, secret)
