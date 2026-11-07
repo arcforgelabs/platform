@@ -38,8 +38,13 @@ stays in a file on the gateway.
 
 ## Apply
 
-Nothing is applied yet (#215 step 5.1). Its keys come from OpenBao: no
-interim keys. Agents run each step on prod-forge-gateway as an operator,
+Deploy #677 built prod-keycloak and applied the application realm on 4 November 2026.
+Arc verified both the saved host outputs and public discovery on 6 November.
+The Linode ID is 110116822. The issuer is https://accounts.arcforge.au/realms/arcforge.
+This proves deployment, not customer onboarding or complete recovery acceptance.
+The steps below describe the controlled deployment path, not an instruction to repeat it.
+Its keys come from OpenBao. No interim keys are used.
+Agents run each step on prod-forge-gateway as an operator,
 through a root wrapper that fetches a commit on main (`<sha>` below). Every
 live apply has a Deploy record and Samuel's typed go.
 

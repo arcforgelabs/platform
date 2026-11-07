@@ -8,7 +8,9 @@ Inputs explicitly name the UI and widget hostnames, tunnel, backup bucket,
 resource display-name prefix, DNS comment, account, zone, Access team and IdP.
 The caller supplies the staff addresses/domain and support group. Customer
 callers retain their existing domain admission and customer login selection;
-internal callers supply individual staff addresses and the staff Keycloak IdP.
+internal callers supply individual staff addresses and the reviewed application OIDC IdP.
+The maintenance root validates that connection; this transport module deliberately
+does not change existing customer admission. See the [staff-facing contract](../../../docs/plans/staff-application-sign-in.md).
 This module does not discover or create an identity provider.
 
 The owner creates:

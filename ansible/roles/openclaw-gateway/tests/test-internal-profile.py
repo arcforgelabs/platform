@@ -35,7 +35,7 @@ class InternalProfile(unittest.TestCase):
                     values['openclaw_gateway_agent_id'] = 'aegis'
                     values['openclaw_gateway_identity'] = {
                         'agent_id': 'aegis', 'agent_name': 'Aegis',
-                        'staff': {'emails': ['staff@example.com']}, 'support_email': 'staff@example.com',
+                        'staff': {'emails': ['staff@arcforge.au', 'admin@arcforge.au']}, 'support_email': 'admin@arcforge.au',
                     }
                 config = json.loads(Templar(loader=DataLoader(), variables=values).template(template))
                 self.assertEqual(config['agents']['defaults']['sandbox']['mode'], 'all')
@@ -49,8 +49,32 @@ class InternalProfile(unittest.TestCase):
                     self.assertNotIn('remote', config['memory']['search'])
                     self.assertEqual(config['memory']['search']['sources'], ['memory'])
                     self.assertFalse(config['memory']['search']['rememberAcrossConversations'])
-                    self.assertEqual(config['gateway']['roles']['definitions']['member']['agents'], ['aegis'])
+                    roles = config['gateway']['roles']
+                    self.assertEqual(roles['default'], 'unassigned')
+                    self.assertEqual(roles['definitions']['unassigned'], {
+                        'sessions': {'others': 'none'}, 'agents': [], 'scopes': [],
+                    })
+                    self.assertEqual(roles['definitions']['observer'], roles['definitions']['unassigned'])
+                    self.assertEqual(roles['definitions']['member']['agents'], ['aegis'])
+                    self.assertEqual(roles['definitions']['member']['sessions']['others'], 'none')
+                    self.assertEqual(config['gateway']['auth']['trustedProxy']['allowUsers'],
+                                     ['staff@arcforge.au', 'admin@arcforge.au'])
+                    self.assertEqual(config['gateway']['auth']['identityScopes'], {
+                        'staff@arcforge.au': ['operator.read', 'operator.write', 'operator.approvals', 'operator.questions'],
+                        'admin@arcforge.au': ['operator.admin'],
+                    })
+                    self.assertNotIn('assignments', roles)  # Stock has no by-email role assignment.
+
                 else:
+                    self.assertEqual(config['gateway']['roles'], {
+                        'default': 'observer',
+                        'definitions': {
+                            'observer': {'sessions': {'others': 'view'}, 'agents': [], 'scopes': ['operator.read']},
+                            'member': {'sessions': {'others': 'write'}, 'agents': ['test'], 'scopes': ['operator.read', 'operator.write', 'operator.approvals', 'operator.questions']},
+                            'administrator': {'sessions': {'others': 'write'}, 'agents': '*', 'scopes': ['operator.admin']},
+                        },
+                    })
+                    self.assertEqual(config['gateway']['auth']['identityScopes'], {'support@example.com': ['operator.admin']})
                     self.assertNotIn('update', config)
                     self.assertNotIn('slots', config['plugins'])
                     if key:
@@ -67,6 +91,13 @@ class InternalProfile(unittest.TestCase):
             config.write_text(json.dumps({
                 'memory': {'search': {'sources': ['sessions'], 'remote': {'apiKey': 'SYNTHETIC-OLD-KEY'}}},
                 'plugins': {'entries': {'unrelated-test-plugin': {'enabled': True}}},
+                'gateway': {
+                    'auth': {'trustedProxy': {'allowUsers': ['old-guest@example.com']}},
+                    'roles': {'default': 'observer', 'assignments': {'byGithubLogin': {'old-user': 'old-admin'}}, 'definitions': {
+                        'observer': {'sessions': {'others': 'view'}, 'agents': [], 'scopes': ['operator.read']},
+                        'old-admin': {'sessions': {'others': 'write'}, 'agents': '*', 'scopes': ['operator.admin']},
+                    }},
+                },
             }))
             cli = root / 'synthetic-cli.py'
             cli.write_text('import sys\nsys.exit(0)\n')
@@ -77,7 +108,7 @@ class InternalProfile(unittest.TestCase):
                 'openclaw_gateway_env': {}, 'ansible_become': False,
                 'openclaw_gateway_cli': [shutil.which('python3'), str(cli)],
                 'openclaw_gateway_identity': {'agent_id': 'aegis', 'agent_name': 'Aegis',
-                    'staff': {'emails': ['staff@example.com']}, 'support_email': 'staff@example.com'},
+                    'staff': {'emails': ['staff@arcforge.au']}, 'support_email': 'staff@arcforge.au'},
             }
             play = root / 'golden.json'
             play.write_text(json.dumps([{'hosts': 'localhost', 'connection': 'local', 'gather_facts': False,
@@ -92,6 +123,13 @@ class InternalProfile(unittest.TestCase):
             self.assertTrue(written['plugins']['entries']['unrelated-test-plugin']['enabled'])
             self.assertFalse(written['plugins']['entries']['memory-core']['enabled'])
             self.assertEqual(written['plugins']['slots']['memory'], 'knowledge')
+            self.assertNotIn('assignments', written['gateway']['roles'])
+            self.assertNotIn('old-admin', written['gateway']['roles']['definitions'])
+            self.assertEqual(written['gateway']['roles']['default'], 'unassigned')
+            self.assertEqual(written['gateway']['roles']['definitions']['observer'], {
+                'sessions': {'others': 'none'}, 'agents': [], 'scopes': [],
+            })
+            self.assertEqual(written['gateway']['auth']['trustedProxy']['allowUsers'], ['staff@arcforge.au'])
 
     def test_preflight_before_mutation(self):
         ansible = shutil.which('ansible-playbook')
@@ -102,7 +140,7 @@ class InternalProfile(unittest.TestCase):
             'hostname': 'synthetic-maint.arcforge.au',
             'widget_hostname': 'synthetic-maint-widgets.arcforge.au',
             'backup_bucket': 'arcforge-aegis-backups',
-            'staff': {'emails': ['staff@example.com']}, 'support_email': 'staff@example.com',
+            'staff': {'emails': ['staff@arcforge.au']}, 'support_email': 'staff@arcforge.au',
         }
         cases = [
             ('maintenance', 'prod-arc-maint-01', 'beta', 'valid', True),
@@ -153,6 +191,51 @@ class InternalProfile(unittest.TestCase):
             self.assertNotIn(secret, result.stdout)
             self.assertEqual(result.returncode, 0, result.stdout)
             self.assertIn('Check the maintenance identity', result.stdout)
+
+    def test_maintenance_requires_explicit_staff_allowlist(self):
+        defaults = yaml.safe_load((ROLE / 'defaults/main.yml').read_text())
+        identity = {
+            'agent_id': 'aegis', 'agent_name': 'Aegis',
+            'hostname': 'synthetic-maint.arcforge.au',
+            'widget_hostname': 'synthetic-maint-widgets.arcforge.au',
+            'backup_bucket': 'arcforge-aegis-backups',
+            'support_email': 'staff@arcforge.au',
+        }
+        cases = [
+            (['staff@arcforge.au'], True),
+            ([], False),
+            ('staff@arcforge.au', False),
+            (['*@example.com'], False),
+            (['staff@arcforge.au', 'staff@arcforge.au'], False),
+            (['Staff@example.com'], False),
+            (['other@example.com'], False),
+        ]
+        plays = []
+        for emails, accepted in cases:
+            values = defaults | {
+                'ansible_distribution': 'Ubuntu', 'ansible_distribution_release': 'resolute',
+                'inventory_hostname': 'prod-arc-maint-01', 'openclaw_gateway_profile': 'maintenance',
+                'openclaw_gateway_internal': identity | {'staff': {'emails': emails}},
+                'openclaw_gateway_version': '2026.11.5-beta.1', 'openclaw_gateway_update_channel': 'beta',
+            }
+            plays.append({'hosts': 'localhost', 'gather_facts': False, 'connection': 'local',
+                          'vars': values, 'tasks': [
+                              {'ansible.builtin.set_fact': {'allowlist_refused': False}},
+                              {'block': [{'ansible.builtin.include_tasks': str(ROLE / 'tasks/identity.yml')}],
+                               'rescue': [
+                                   {'ansible.builtin.assert': {'that': [
+                                       "ansible_failed_task.name == 'Check the explicit maintenance staff allowlist'",
+                                   ]}},
+                                   {'ansible.builtin.set_fact': {'allowlist_refused': True}},
+                               ]},
+                              {'ansible.builtin.assert': {'that': ['allowlist_refused == ' + ('false' if accepted else 'true')]}},
+                          ]})
+        with tempfile.TemporaryDirectory(prefix='maintenance-allowlist-') as tmp:
+            playbook = Path(tmp) / 'identity.json'
+            playbook.write_text(json.dumps(plays))
+            result = subprocess.run([shutil.which('ansible-playbook'), '-i', 'localhost,', str(playbook)],
+                                    text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_wrong_release_cannot_onboard(self):
         with tempfile.TemporaryDirectory(prefix='release-preflight-') as tmp:

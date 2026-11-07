@@ -25,5 +25,9 @@
 - name: Cloudflare Tunnel connector
   ansible.builtin.import_tasks: cloudflared.yml
 
+- name: Internal staff role assignments
+  ansible.builtin.import_tasks: staff-roles.yml
+  when: openclaw_gateway_profile != 'customer'
+
 - name: Acceptance checks
   ansible.builtin.import_tasks: checks.yml
