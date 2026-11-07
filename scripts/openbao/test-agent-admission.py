@@ -134,6 +134,7 @@ with tempfile.TemporaryDirectory(prefix='agent-admission-') as tmp:
             env=dict(env, BAO_TOKEN=login['auth']['client_token']))
         run(['bao', 'write', f"identity/entity/id/{login['auth']['entity_id']}", 'policies=arc-read'], env=env)
         check('inherited identity policy', AEGIS, AEGIS, False)
+        run(['bao', 'write', f"identity/entity/id/{login['auth']['entity_id']}", 'policies='], env=env)
         role(AEGIS, 'aegis-machine', ttl=7200)
         check('oversized admission lease refused', AEGIS, AEGIS, False)
 
