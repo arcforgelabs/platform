@@ -1,0 +1,145 @@
+# OpenClaw certificate-only gateway operator (#781)
+
+**Source implementation; not installed or live-proved. Queue #775 remains paused.**
+Samuel's 5 Nov direction supersedes the paired-workstation/Bitwarden proposal at local commit
+672b73a. Preserve that history; do not activate it. OpenClaw gets its own gateway login, short-lived
+OpenBao-signed SSH certificates, fixed sudo/commands and reviewed main. No shared samuel account,
+workstation hop, static private SSH key distribution or GitHub Environment approval substitute.
+
+## Implemented certificate-login slice
+
+[configure-staff.sh](../scripts/openbao/configure-staff.sh) invokes
+[configure-operator-ssh.sh](../scripts/openbao/configure-operator-ssh.sh) under the existing temporary
+staff-setup root token. A separate ssh-operators engine holds a generated Ed25519 CA private key;
+it never leaves OpenBao. Setup reuses the existing CA and refuses a partial/wrong-type mount rather
+than regenerating trust. [The role](../scripts/openbao/operator-ssh-role.json) signs user certificates
+for only arc-platform-operator, maximum five minutes, with no host certificates, caller-selected
+extensions or critical options. No svc-* mount or gateway self-administration grant is introduced.
+
+[arc-read](../scripts/openbao/policies/arc-read.hcl) permits Haven's existing machine identity to
+submit a PUBLIC key to only ssh-operators/sign/openclaw and read the public CA. It cannot administer
+the CA/role, sign other roles, or directly read vendor parents. Existing machine X.509 authentication
+is reused, not confused with OpenSSH certificates. The SSH CA has a planned row in the secret register;
+short-lived leaf certificates need no long-lived-secret row.
+
+[operator-cert.yml](../ansible/roles/gateway-runner/tasks/operator-cert.yml) installs a locked,
+dedicated arc-operator account when platform_openclaw_operator_enabled is explicitly true and the
+verified PUBLIC CA is supplied as platform_openclaw_operator_ca. Both default off/empty: this source
+does not activate trust at an unrelated role run. False alone does not revoke an installed account. Explicit source-coded
+platform_openclaw_operator_revoke=true with enabled=false denies new sessions
+and removes trust, sudo and dispatch; see the acceptance runbook.
+
+The public CA is trusted only in that account's root-owned authorized-keys file with cert-authority,
+restrict and the sole principal. No global TrustedUserCAKeys broadens other accounts. User-specific
+sshd configuration accepts only Ed25519 user certificates, disables password/interactive login,
+forwarding, PTY and user rc, and forces the root-owned unprivileged selector. Home is root-owned.
+[Dedicated sudoers](../ansible/roles/gateway-runner/templates/openclaw-operator-sudoers.j2) names only
+the existing role/Wazuh owners. Existing operator accounts and root-login denial remain unchanged.
+
+## Fixed command protocol
+
+[platform-operator-command](../ansible/roles/gateway-runner/files/platform-operator-command) accepts
+queue execution only when SSH_ORIGINAL_COMMAND matches exactly three space-separated identifiers.
+The first is literal 775, the second one job below, the third a full lowercase 40-character main SHA. No main alias,
+options, shell syntax, extra whitespace, paths, env or SSH arguments are admitted.
+
+| Job | Installed owner invoked with the validated literal SHA |
+|---|---|
+| role-run | platform-role-self SHA |
+| wazuh-manager | platform-wazuh manager SHA; only after success, platform-wazuh status |
+| wazuh-agent-gateway | platform-wazuh agents prod-forge-gateway SHA |
+| wazuh-agent-keycloak | platform-wazuh agents prod-keycloak SHA |
+
+Each owner runs as a separate absolute sudo -n argv invocation, with closed stdin and sanitized
+environment. No shell evaluation. The installed owners verify source on main and take their existing
+locks; this selector does not duplicate privileged implementation. The selector does not attempt to kill privileged children from its unprivileged UID.
+Nonzero stops follow-ups; caller timeout/disconnect is an UNKNOWN remote outcome requiring
+reconciliation, never automatic retry. An SSH certificate's expiry does not terminate an established job.
+
+This server-side admission is NOT a queue approval verifier or exactly-once scheduler. The existing
+coordinator/queue-check still owns fresh go, job fingerprint, latest-main/changed-path check, predecessor
+results and one-job slot. SHA-pinned command text differs from queue #775's existing main text and
+requires a fresh fingerprinted record/go before use. Do not infer queue go from successful SSH login.
+
+## Remaining approved work, not new permission questions
+
+[operator-client.py](../scripts/gateway/operator-client.py) now provides the Haven-side transport:
+ephemeral Ed25519 key/cert on /dev/shm, five-minute OpenBao signing with the existing explicit machine
+token file, strict pinned known_hosts, no SSH agent/config/forwarding/multiplexing/password fallback,
+and bounded private capture. It is a library, not a raw-output CLI. Owner-installed config supplies
+gateway_host, openbao_addr, openbao_ca (if private trust), known_hosts, machine_token_file, staff_issuer
+and samuel_private_audience. These are trusted deployment settings, never chat overrides.
+The stock token sink is /run/openbao-agent/token, owned by openbao-agent:openbao-token mode 0640;
+the client accepts only that exact service owner/group/mode or a root/current-user owner-only file.
+Do not chmod, copy or re-own the Agent credential to accommodate the client. No actual
+machine token, trust file, host login or network route was read/tested in this source work.
+
+The shared Cloudflare/Linode parent-read owner retains outside staff-approve.sh batch approval by
+default. Explicit --job-approval alone starts dedicated Keycloak openbao-mint device flow INSIDE
+a single mint job, before creating its guarded read. The restricted jwt-mint/mint-parent token stays in memory: no token-helper write. Its separate
+identity mount/group grants no general staff/handoff/secret-write access and can satisfy only the
+two exact vendor-parent control groups. The private message names expected read and user code
+to compare on the Keycloak page; a PID alone is not approval context.
+The code comparison detects stale links and typing errors, not job origin: the
+agent controls both displayed values. The isolated client requests consent,
+not an every-job guarantee: Keycloak can reuse a persisted grant or skip
+consent when no attached scope is displayed. Synthetic end-to-end proof must
+show the named client, Grant/Deny behavior before token release, an attached
+consent-displayed scope, and a second sign-in by the same user. One first-grant
+screenshot is insufficient. General openbao-cli link substitution is outside
+the isolated-client guarantee and is not prevented by comparing the code. A false link can obtain an approve-only token
+able to authorize a waiting Cloudflare/Linode parent read, but cannot read a
+key or start that read. Origin binding needs a trusted display outside the
+agent-writable channel. Samuel must explicitly decide this residual risk on
+#781 before enabling the job route; this source does not accept it.
+The verification link is in a root-owned 0600 signin.json inside a temporary 0700 device-* directory
+under /run/arcforge-mint; only its pickup directory, never the link/code, appears in stderr. Its exact
+read is checked before staff authorization; wrapping, gateway and staff tokens are revoked. Existing
+attended/test show adapters remain supported without weakening the OpenBao control group.
+
+The fixed protocol now also admits only 781 device-pickup PID. Its root-owned helper reads only one
+live mint PID's root-owned 0600 signin.json under its 0700 device directory, with no symlink following,
+size/capacity limits, process-start binding (PID-reuse protection), ten-minute age bound and pinned
+issuer. No other file/path or shell is accepted. Only this helper's encrypted SSH response contains the
+link; normal job stderr still carries non-secret PID/pickup metadata only.
+
+The client deliver_approval adapter takes a caller-supplied NATIVE private messaging function and
+verified exact private audience, checks PID/issuer, sends only there and returns receipt metadata,
+never the URI/code. Missing or uncertain receipt is not success and must be reconciled without blind
+retry/new flow. No CLI/curl/RPC sender fallback exists. Synthetic tests execute the real root pickup
+and client adapter with a recorded native-message boundary; this is not a real delivery receipt.
+
+The owning OpenClaw runtime has a native sender in the current direct WebChat. Its recorded-transcript
+result is not established to be the adapter fixture's {accepted, id} contract: do not fabricate a
+receipt or treat child tool absence as a project blocker. The owner must use the native tool's actual
+success/error semantics, preserve the current direct audience, and retain its real delivery evidence.
+No external destination has been verified. Native binding remains unproved, not impossible. Do not
+activate unattended use until native delivery is bound and live-proved.
+
+Phone Keycloak reachability and NFC success remain real acceptance tests; terminal PIN ceremonies
+remain computer-bound. Preserve exact expected-path matching, one unwrap, staff-token revocation and
+the vendor-parent control group. Never substitute a GitHub Environment click or send raw links/tokens
+to public CI logs. All remaining transport/delivery work stays within the approved full goal.
+
+[Offline acceptance](gateway-operator-route-acceptance.md) separates real source checks from live proof.
+An ordinary PR triggers credentialed gateway plans. The maintenance freeze was released for the
+approved goal's normal delivery stages; an older coordinator-derived source-only statement is not
+an independent human publication hold. A distinct hold requires its actual human source. Publication
+still requires working supported publisher binding, required checks, and coordination with the active
+gateway slot. Source/review alone does not constitute installation or live acceptance.
+One Platform owner continues sequentially after this checkpoint; #804 and customer refreshes retain their
+existing owners/order. Do not fan out or repeat the superseded Bitwarden-account approval question.
+
+## Review repair and publication identity (6 November2026)
+
+Exact-head Claude review5795415512 on be20ae75 requires changes despite COMMENTED.
+Default-batch, privilege documentation, isolated mint approval, explicit
+revocation, sudo argument and full-config repairs must pass independent review,
+checks and revised-head Claude GitHub review before ready/merge. No stale verdict.
+
+Samuel's direct WebChat correction relayed by Cato at15:19Adelaide was
+"why cant you just use my github account?". For this existing approved827goal
+only, use existing managed IAMSamuelRodda. This supersedes bot-App-only hold,
+not separate custody, grants, credential handling or runtime gates. Managed
+publisher only; preserve completed request92ff6f7e and837, no raw push/extraction.
+Separate812/813/S6/S4 contributions need their own supported source binding.
