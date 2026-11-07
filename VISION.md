@@ -5,8 +5,8 @@
 When it is finished:
 
 - Every provider resource, cluster workload and host setting is code in this repo. If it is not here, it should not exist.
-- A merged pull request is the only way production changes. Machines apply it; a person reviews and approves it.
+- Production changes come from merged pull requests. Independent review and required checks protect each change. Machines apply changes through the admitted deployment route.
 - Every deploy leaves a record that nobody can edit, keyed by commit.
-- Agents do the work through pull requests and issues. Samuel approves, and is called only when a decision needs a person.
+- Agents do the work through pull requests and issues within the approved goal. Routine delivery does not require repeated personal approval. Samuel decides new scope, secret-access grants and high-level security operations that require his YubiKey.
 - Production can be rebuilt from empty with this repo, the backups and the sealed recovery kit. The rebuild is rehearsed, not assumed.
 - No workstation is special. Production never depends on one, and no secret value lives in this repo unencrypted.
