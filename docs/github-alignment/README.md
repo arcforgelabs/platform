@@ -42,6 +42,8 @@ for his personal IAMSamuelRodda repository. Ownership boundaries:
   organization instruction owner or a rollout over company/fork instructions.
   The tools owner performs that adoption separately.
 
+The [release owner assessment](release-owners.md) records current publishers and the contracts that prevent direct caller replacement.
+
 ### Verified upstream target
 
 Read on 7 November through
