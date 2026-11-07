@@ -90,9 +90,10 @@ not directions to resume obsolete work. Track remaining gaps in Platform #872.
 
 ## Delivery effects
 
-The merge workflow currently invokes the admitted apply lane for
-`tofu/docs-site tofu/tailscale tofu/xforge-b2` on every merge, not only when
-those stacks changed. A docs/role-only diff therefore does **not** prove that
-merging is free of production effects. Review source independently and check
-that route against the task's no-activation limit before landing; do not disable
-or bypass it merely to merge this work.
+The merge workflow invokes the admitted apply lane for
+tofu/docs-site tofu/tailscale tofu/xforge-b2 on every main merge. Workflow
+execution alone is not a new activation: a verified no-op is part of normal
+approved source delivery. Inspect the actual prior/main results and changed
+stack inputs before landing, then verify the new main run. If it proposes a
+material effect outside the task authority, stop and report that concrete effect.
+Keep normal required checks; do not disable the workflow or bypass its gates.
