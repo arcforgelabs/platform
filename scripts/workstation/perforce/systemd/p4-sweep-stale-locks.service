@@ -1,0 +1,8 @@
+[Unit]
+Description=Release Perforce opens left by abandoned AI agent workspaces
+Documentation=file://%h/repos/infrastructure/scripts/workstation/perforce/README.md
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/bin:/bin
+ExecStart=%h/.local/bin/p4-sweep-stale-locks

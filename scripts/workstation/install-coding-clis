@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Vendor-owned user installs only; no sign-in, Remote Control or service mutation.
+set -euo pipefail
+mode=check
+case "${1:---check}" in
+  --check) ;;
+  --install) mode=install ;;
+  *) echo "usage: $0 [--check|--install]" >&2; exit 64 ;;
+esac
+[[ $# -le 1 ]] || { echo "one mode only" >&2; exit 64; }
+[[ "$(uname -s)" == Linux ]] || { echo "Linux only" >&2; exit 1; }
+missing=0
+codex_path="$HOME/.local/bin/codex"
+resolved="$(readlink -f "$codex_path" 2>/dev/null || true)"
+if [[ ! -x "$codex_path" || "$resolved" != "$HOME/.codex/packages/standalone/releases/"*"/bin/codex" ]]; then
+  if [[ $mode == install ]]; then
+    curl -fsSL https://chatgpt.com/codex/install.sh | sh
+  else
+    echo "Codex standalone missing (Remote Control needs the vendor standalone build)" >&2
+    missing=1
+  fi
+fi
+if [[ ! -x "$HOME/.local/bin/claude" ]]; then
+  if [[ $mode == install ]]; then
+    curl -fsSL https://claude.ai/install.sh | bash
+  else
+    echo "Claude native install missing" >&2
+    missing=1
+  fi
+fi
+exit "$missing"

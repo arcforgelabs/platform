@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=X Forge USB Switch
+Comment=Toggle USB devices between Linux and win11-gpu
+Exec=@ROOT@/tray/xforge-usb-tray.py
+Icon=@ROOT@/icons/xforge-usb-switch.svg
+Terminal=false
+Categories=System;HardwareSettings;
+X-GNOME-Autostart-enabled=true
+StartupNotify=false
