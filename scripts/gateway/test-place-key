@@ -143,6 +143,63 @@ class PlaceKeyTests(unittest.TestCase):
             code, _, _ = self.run_main(["apply/tailscale.env", "TF_VAR_samuel_email", "--replace"], value)
             self.assertEqual(code, 1, value)
 
+    def test_internal_activation_inputs_keep_provider_keys_private(self):
+        path = os.path.join(self.dir, "apply", "maintenance-gateway.env")
+        original = self.read(self.env)
+        with open(path, "w") as target:
+            target.write(original)
+        os.chmod(path, 0o600)
+        rows = {"TF_VAR_hostname": "aegis.arcforge.au",
+                "TF_VAR_widget_hostname": "aegis-widgets.arcforge.au",
+                "TF_VAR_staff": '{"emails":["ops.person@arcforge.au"]}',
+                "TF_VAR_support_email": "ops.person@arcforge.au",
+                "TF_VAR_staff_identity_provider_id": "12345678-1234-1234-1234-123456789abc"}
+        for name, value in rows.items():
+            code, out, err = self.run_main(["apply/maintenance-gateway.env", name], value)
+            self.assertEqual(code, 0, err)
+            self.assertNotIn(value, out + err)
+        self.assertTrue(self.read(path).startswith(original))
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+        for name, value in rows.items():
+            code, _, _ = self.run_main(["apply/tailscale.env", name], value)
+            self.assertEqual(code, 1, name)
+        before = self.read(path)
+        for name, value in [("TF_VAR_hostname", "accounts.other.example"),
+                            ("TF_VAR_staff", '{"emails":["identity@arcforge.au"]}'),
+                            ("TF_VAR_staff", '{"emails":["ops.person@arcforge.au"],"admin":true}'),
+                            ("TF_VAR_staff", '{"emails":["ops.person@arcforge.au","ops.person@arcforge.au"]}'),
+                            ("TF_VAR_support_email", "ops.person@arcforge.au\nX=1")]:
+            code, _, _ = self.run_main(["apply/maintenance-gateway.env", name, "--replace"], value)
+            self.assertEqual(code, 1, value)
+            self.assertEqual(self.read(path), before)
+
+    def test_application_roster_has_only_lifecycle_fields(self):
+        path = os.path.join(self.dir, "apply", "keycloak.env")
+        with open(path, "w") as target:
+            target.write(self.read(self.env))
+        os.chmod(path, 0o600)
+        value = '{"ops.person@arcforge.au":{"first_name":"Ops","last_name":"Person","enabled":true}}'
+        code, out, err = self.run_main(["apply/keycloak.env", "TF_VAR_application_staff"], value)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn(value, out + err)
+        before = self.read(path)
+        for bad in [value.replace("Ops", "Ops" + separator + "AWS_ACCESS_KEY_ID=injected" + separator + "#")
+                    for separator in ("\x85", "\u2028", "\u2029")]:
+            code, _, _ = self.run_main(["apply/keycloak.env", "TF_VAR_application_staff", "--replace"], bad)
+            # A later replacement must not turn separators into provider keys.
+            self.run_main(["apply/keycloak.env", "TF_VAR_application_staff", "--replace"], value)
+            self.assertEqual(self.read(path), before)
+            self.assertEqual(code, 1)
+        for bad in [value.replace("ops.person", "identity"),
+                    value.replace("true", '"true"'),
+                    value.replace('"enabled":true', '"enabled":true,"email_verified":true'),
+                    value.replace("Ops", "Ops\nINJECT=1")]:
+            code, _, _ = self.run_main(["apply/keycloak.env", "TF_VAR_application_staff", "--replace"], bad)
+            self.assertEqual(code, 1)
+            self.assertEqual(self.read(path), before)
+        code, _, _ = self.run_main(["apply/tailscale.env", "TF_VAR_application_staff"], value)
+        self.assertEqual(code, 1)
+
     def test_operator_ssh_public_key(self):
         key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKAmqotUI93x9SXSqUWALNpOV8RbhY0ldbXo/m9to8zq ops@example"
         code, _, _ = self.run_main(["apply/tailscale.env", "TF_VAR_operator_ssh_public_key"], key + "\n")
