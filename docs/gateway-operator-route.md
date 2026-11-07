@@ -76,11 +76,22 @@ Do not point Aegis at Haven's token or grant it arc-read as a shortcut.
 
 PR #883 implements the Agent inventory and admission guards in source.
 They require its own common name, key pair and exact token-policy set, without
-Arc environment templates or credential copies. Installation remains pending. Add only `tag:maint-gateway` to
-`tag:openbao` TCP 8200 when that consumer is installed in source, and only
-`tag:gateway` TCP 2222 when the distinct operator consumer is complete. No
-network grants or installation admission are added here; the current maint
-route denials, customer/workstation isolation and unrelated-admin denials remain.
+Arc environment templates or credential copies. Installation remains pending.
+With Agent admission (#883) and the distinct operator consumer (#884) merged,
+the existing [tailnet policy](../tofu/tailscale/policy.hujson) now defines exactly
+two Aegis outbound routes: `tag:maint-gateway` to `tag:openbao` TCP 8200 for
+machine authentication/renewal/signing, and to `tag:gateway` TCP 2222 for the
+certificate-only `aegis-operator` consumer. The client fixes SSH to port 2222;
+this is ordinary OpenSSH, not Tailscale SSH or a customer/workstation route.
+No other maintenance egress, device tag, account activation or privilege is added.
+Customer/workstation isolation and unrelated-admin denials remain.
+
+**Delivery gate:** Tailscale is already in automatic `APPLY_STACKS`; merging
+this policy is a live network change, not inert source publication. The delivery
+coordinator must bind review, exact-head checks and the admitted gateway Deploy
+before merge. Do not merge it as a source-only no-op or change the shared apply
+workflow to bypass that gate. Local tests/mock plans do not prove live policy
+acceptance, host enrollment, certificate login or native private delivery.
 Merged reviewed source, required checks, the staff-setup YubiKey ceremony,
 controller installation, separate first enrollment and live private-route
 acceptance remain activation gates owned by the delivery coordinator.

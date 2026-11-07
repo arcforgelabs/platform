@@ -59,6 +59,20 @@
 
   "grants": [
     {
+      // Aegis Agent certificate auth/renewal and its own SSH signer only.
+      // Separate machine admission is source-complete (#883); API, not admin SSH.
+      "src": ["tag:maint-gateway"],
+      "dst": ["tag:openbao"],
+      "ip": ["tcp:8200"],
+    },
+    {
+      // Distinct five-minute aegis principal/account consumer (#884).
+      // Network reachability does not activate account trust or queue authority.
+      "src": ["tag:maint-gateway"],
+      "dst": ["tag:gateway"],
+      "ip": ["tcp:2222"],
+    },
+    {
       // Bootstrap and configuration only, with the infrastructure host's root-only key.
       "src": ["tag:gateway"],
       "dst": ["tag:maint-gateway"],
@@ -267,7 +281,18 @@
     },
     {
       "src": "tag:maint-gateway",
-      "deny": ["tag:gateway:2222", "tag:openbao:8200", "tag:customer:2222", "tag:workstation:22"],
+      "accept": ["tag:openbao:8200", "tag:gateway:2222"],
+      "deny": [
+        "tag:openbao:22", "tag:openbao:8201",
+        "tag:gateway:22", "tag:gateway:8443", "tag:gateway:19090",
+        "tag:customer:22", "tag:customer:2222", "tag:customer:18789",
+        "tag:workstation:22", "tag:workstation:2222", "tag:workstation:11434",
+        "tag:openclaw-gateway:2222", "tag:openclaw-gateway:443",
+        "tag:staff-keycloak:22", "tag:staff-keycloak:8443",
+        "tag:keycloak:2222", "tag:keycloak:443",
+        "tag:openbao-unseal:22", "tag:openbao-unseal:8200",
+        "tag:wazuh:22", "tag:wazuh:443", "tag:wazuh:1514",
+      ],
     },
     {
       "src": "tag:customer",

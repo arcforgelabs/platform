@@ -35,6 +35,22 @@ def policy() -> dict:
 
 
 class PolicyTests(unittest.TestCase):
+    def test_maintenance_egress_is_only_machine_api_and_operator_ssh(self) -> None:
+        # #848: Agent admission and distinct operator consumers are merged.
+        # Check the complete outbound grant set, not selected sample denials:
+        # a wildcard, extra destination or port must fail this source guard.
+        outbound = {
+            (dst, port)
+            for grant in policy()["grants"]
+            if "tag:maint-gateway" in grant["src"] or "*" in grant["src"]
+            for dst in grant["dst"]
+            for port in grant.get("ip", [])
+        }
+        self.assertEqual(outbound, {
+            ("tag:openbao", "tcp:8200"),
+            ("tag:gateway", "tcp:2222"),
+        })
+
     def test_no_agent_tag_joins_the_tailnet(self) -> None:
         # Agents work through pull requests and the support jump host; they
         # do not join the tailnet (platform#194). operator-agent-1 was removed
