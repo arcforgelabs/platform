@@ -159,6 +159,13 @@ result "staff setup refuses stdin that is not a key" bad_input
 result "staff setup with a wrong recovery key fails and cancels the generation" wrong_key
 result "staff setup with the recovery key" right_key
 result "staff setup a second time (key rotation run)" right_key
+# These children start with BAO_TOKEN empty in setup(); the recovered/exported
+# root token must pass staff-setup -> configure-staff -> operator CA helper.
+operator_ca_inherited() {
+  curl --noproxy '*' -fsS --max-time 10 --cacert "$BAO_CACERT" "$BAO_ADDR/v1/ssh-operators/public_key" | grep -q '^ssh-ed25519 '
+}
+result "staff setup children inherit recovered token and configure operator CA" operator_ca_inherited
+
 grep -qx 'root token revoked; staff and machine sign-in set up' "$work/setup.log" || { fail=$((fail + 1)); say "FAIL  setup log"; }
 unset recovery
 if GATEWAY_TOKEN="$gateway_token" GATEWAY_CERT="$GATEWAY_CERT" GATEWAY_KEY="$GATEWAY_KEY" \

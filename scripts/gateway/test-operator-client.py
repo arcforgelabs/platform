@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Synthetic native-delivery/SSH boundary proof. No live recipient or provider."""
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+client = load("client", ROOT / "scripts/gateway/operator-client.py")
+pickup = load("pickup", ROOT / "ansible/roles/gateway-runner/files/platform-device-pickup")
+forced = load("forced", ROOT / "ansible/roles/gateway-runner/files/platform-operator-command")
+
+
+class IntegrationTests(unittest.TestCase):
+    def fixture(self, directory):
+        base = Path(directory) / "pickups"
+        base.mkdir(mode=0o755)
+        base.chmod(0o755)
+        work = base / "device-abcdefgh"
+        work.mkdir(mode=0o700)
+        work.chmod(0o700)
+        uri = "https://staff.example/realms/staff/device?user_code=SYNTHETIC"
+        data = {"pid": os.getpid(), "verification_uri_complete": uri,
+                "request_path": "kv-admin/data/cloudflare/master", "user_code": "SYNTHETIC",
+                "start_ticks": Path("/proc/self/stat").read_text().rsplit(")", 1)[1].split()[19]}
+        file = work / "signin.json"
+        file.write_text(json.dumps(data))
+        file.chmod(0o600)
+        pins = Path(directory) / "pins.json"
+        pins.write_text(json.dumps({"bound_issuer": "https://staff.example/realms/staff"}))
+        return base, file, pins, uri
+
+    def ownership(self):
+        original_lstat, original_fstat = os.lstat, os.fstat
+        def root(observation):
+            values = list(observation)
+            values[4] = 0
+            return os.stat_result(values)
+        return patch.object(os, "lstat", side_effect=lambda *a, **k: root(original_lstat(*a, **k))), patch.object(os, "fstat", side_effect=lambda *a, **k: root(original_fstat(*a, **k)))
+
+    def test_real_pickup_through_private_native_sender_adapter(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base, file, pins, uri = self.fixture(directory)
+            a, b = self.ownership()
+            sent = []
+            def transport(command, config):
+                self.assertEqual(command, "781 device-pickup " + str(os.getpid()))
+                wire = io.StringIO()
+                def sudo(argv, **kwargs):
+                    self.assertEqual(argv, ["/usr/bin/sudo", "-n", "/usr/local/sbin/platform-device-pickup", str(os.getpid())])
+                    self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+                    self.assertNotIn("stdout", kwargs)  # Helper output must inherit the SSH pipe.
+                    self.assertNotIn("BAO_TOKEN", kwargs["env"])
+                    with patch.object(pickup.sys, "argv", ["platform-device-pickup", str(os.getpid())]):
+                        code = pickup.main()
+                    return subprocess.CompletedProcess(argv, code)
+                with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": command}), patch.object(forced.sys, "argv", ["platform-operator-command"]), patch.object(forced.subprocess, "run", side_effect=sudo), contextlib.redirect_stdout(wire):
+                    self.assertEqual(forced.main(), 0)
+                return wire.getvalue().encode()
+            def native(**message):
+                sent.append(message)
+                return {"accepted": True, "id": "synthetic-native-receipt"}
+            cfg = {"samuel_private_audience": "private:samuel-fixture", "staff_issuer": "https://staff.example/realms/staff"}
+            output = io.StringIO()
+            with a, b, patch.object(pickup, "BASE", base), patch.object(pickup, "PINS", pins), patch.object(client, "request", side_effect=transport), contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                receipt = client.deliver_approval(os.getpid(), cfg, native, audience=cfg["samuel_private_audience"], expected_path="kv-admin/data/cloudflare/master")
+            self.assertTrue(receipt["delivered"])
+            self.assertEqual(sent[0]["audience"], "private:samuel-fixture")
+            self.assertIn(uri, sent[0]["message"])
+            self.assertIn("kv-admin/data/cloudflare/master", sent[0]["message"])
+            self.assertIn("Compare code SYNTHETIC", sent[0]["message"])
+
+            self.assertNotIn("SYNTHETIC", output.getvalue() + json.dumps(receipt))
+            with patch.object(client, "request") as request:
+                with self.assertRaises(client.Refused):
+                    client.deliver_approval(os.getpid(), cfg, native, audience="public:ci", expected_path="kv-admin/data/cloudflare/master")
+                request.assert_not_called()
+
+    def test_stale_process_wrong_origin_modes_and_symlink_refuse(self):
+        for change in ["start", "origin", "mode", "symlink", "path", "code"]:
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as directory:
+                base, file, pins, uri = self.fixture(directory)
+                if change in ("start", "origin", "path", "code"):
+                    data = json.loads(file.read_text())
+                    field = {"start": "start_ticks", "origin": "verification_uri_complete", "path": "request_path", "code": "user_code"}[change]
+                    data[field] = "wrong"
+                    file.write_text(json.dumps(data))
+                elif change == "mode":
+                    file.chmod(0o644)
+                else:
+                    moved = file.with_name("other")
+                    file.rename(moved)
+                    file.symlink_to(moved)
+                a, b = self.ownership()
+                with a, b, patch.object(pickup, "BASE", base), patch.object(pickup, "PINS", pins):
+                    with self.assertRaises((OSError, ValueError)):
+                        pickup.read_link(str(os.getpid()))
+
+    def test_stock_agent_0640_sink_is_accepted_only_for_its_exact_owner_group(self):
+        import types
+        original = os.fstat
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "token"
+            path.write_text("synthetic-machine-token")
+            path.chmod(0o640)
+            def owned(fd):
+                values = list(original(fd)); values[4], values[5] = 12345, 23456
+                return os.stat_result(values)
+            with patch.object(os, "fstat", side_effect=owned), patch.object(client.pwd, "getpwnam", return_value=types.SimpleNamespace(pw_uid=12345)), patch.object(client.grp, "getgrnam", return_value=types.SimpleNamespace(gr_gid=23456)):
+                self.assertEqual(client.trusted_file(path, private=True), b"synthetic-machine-token")
+                path.chmod(0o644)
+                with self.assertRaises(client.Refused):
+                    client.trusted_file(path, private=True)
+                path.chmod(0o640)
+                with patch.object(client.grp, "getgrnam", return_value=types.SimpleNamespace(gr_gid=99999)):
+                    with self.assertRaises(client.Refused):
+                        client.trusted_file(path, private=True)
+
+    def test_ephemeral_key_signing_strict_ssh_and_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            known, token = Path(directory) / "known", Path(directory) / "token"
+            known.write_text("synthetic public host trust")
+            known.chmod(0o644)
+            token.write_text("synthetic-machine-token")
+            token.chmod(0o600)
+            cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example", "known_hosts": str(known), "machine_token_file": str(token)}
+            seen, keydirs = [], []
+            def boundary(argv, env):
+                self.assertNotIn("BAO_TOKEN", env)
+                if argv[0].endswith("ssh-keygen"):
+                    key = Path(argv[-1]); keydirs.append(key.parent)
+                    self.assertEqual(stat.S_IMODE(key.parent.stat().st_mode), 0o700)
+                    key.write_text("synthetic private fixture")
+                    key.with_suffix(".pub").write_text("ssh-ed25519 SYNTHETIC")
+                else:
+                    seen.append(argv)
+                    self.assertIn("StrictHostKeyChecking=yes", argv)
+                    self.assertIn("IdentityAgent=none", argv)
+                    self.assertIn("ForwardAgent=no", argv)
+                return b"synthetic-result"
+            reply = io.BytesIO(json.dumps({"data": {"signed_key": "ssh-ed25519-cert-v01@openssh.com SYNTHETIC"}}).encode())
+            class Opener:
+                def open(self, req, timeout):
+                    self.body = json.loads(req.data)
+                    selftest.assertEqual(self.body["ttl"], "5m")
+                    selftest.assertNotIn("private", req.data.decode())
+                    return contextlib.closing(reply)
+            selftest = self
+            with patch.object(client, "capture", side_effect=boundary), patch.object(client.urllib.request, "build_opener", return_value=Opener()):
+                self.assertEqual(client.request("775 role-run " + "a" * 40, cfg), b"synthetic-result")
+            self.assertEqual(len(seen), 1)
+            self.assertFalse(keydirs[0].exists())
+
+    def test_unknown_delivery_is_not_success_and_never_echoes_link(self):
+        uri = "https://staff.example/realms/staff/device?user_code=SYNTHETIC"
+        cfg = {"samuel_private_audience": "private:samuel-fixture", "staff_issuer": "https://staff.example/realms/staff"}
+        with patch.object(client, "request", return_value=json.dumps({"pid": 123, "verification_uri_complete": uri, "request_path": "kv-admin/data/cloudflare/master", "user_code": "SYNTHETIC"}).encode()):
+            with self.assertRaises(client.Refused) as error:
+                client.deliver_approval(123, cfg, lambda **_: {"accepted": False}, audience=cfg["samuel_private_audience"], expected_path="kv-admin/data/cloudflare/master")
+            self.assertNotIn(uri, str(error.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Haven transport library. No CLI/raw-output path; caller supplies native private messaging."""
+import json
+import grp
+import pwd
+import os
+from pathlib import Path
+import re
+import selectors
+import ssl
+import stat
+import subprocess
+import tempfile
+import urllib.request
+from urllib.parse import urlsplit, parse_qs
+
+
+class Refused(Exception):
+    pass
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def trusted_file(path, private=False):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    stream = os.fdopen(fd, "rb")
+    info = os.fstat(fd)
+    owner_ok = info.st_uid in (0, os.getuid()) and not info.st_mode & (0o077 if private else 0o022)
+    if private and not owner_ok:
+        # Stock Agent owns its 0640 sink, shared only with authorized token readers.
+        try:
+            owner_ok = (info.st_uid == pwd.getpwnam("openbao-agent").pw_uid
+                        and info.st_gid == grp.getgrnam("openbao-token").gr_gid
+                        and stat.S_IMODE(info.st_mode) == 0o640)
+        except KeyError:
+            owner_ok = False
+    if not stat.S_ISREG(info.st_mode) or not owner_ok or info.st_size > 65536:
+        stream.close()
+        raise Refused("unsafe local trust/credential file")
+    with stream:
+        return stream.read(65537)
+
+
+def capture(argv, env):
+    """Bound captured output, not privileged remote lifetime. No raw diagnostics escape."""
+    with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env) as child:
+        with selectors.DefaultSelector() as selector:
+            selector.register(child.stdout, selectors.EVENT_READ, "out")
+            selector.register(child.stderr, selectors.EVENT_READ, "err")
+            chunks = {"out": bytearray(), "err": bytearray()}
+            total = 0
+            while selector.get_map():
+                for key, _ in selector.select():
+                    data = os.read(key.fileobj.fileno(), 4096)
+                    if not data:
+                        selector.unregister(key.fileobj)
+                        continue
+                    total += len(data)
+                    if total > 1048576:
+                        child.kill()
+                        raise Refused("transport output limit; remote outcome unknown, reconcile")
+                    chunks[key.data].extend(data)
+            result = child.wait()
+        if result:
+            raise Refused("transport failed; remote outcome unknown, reconcile")
+        return bytes(chunks["out"])
+
+
+def request(command, config):
+    # Config is an owner-installed, non-secret mapping, NOT chat-supplied overrides.
+    pickup = re.fullmatch(r"781 device-pickup ([1-9][0-9]{0,6})", command)
+    job = re.fullmatch(r"775 (role-run|wazuh-manager|wazuh-agent-gateway|wazuh-agent-keycloak) [0-9a-f]{40}", command)
+    if not job and not (pickup and int(pickup[1]) <= 4194304):
+        raise Refused("invalid command")
+    host = config["gateway_host"]
+    if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,252}", host):
+        raise Refused("invalid fixed gateway host")
+    addr = urlsplit(config["openbao_addr"])
+    if addr.scheme != "https" or not addr.hostname or addr.username or addr.password or addr.query or addr.fragment or addr.path not in ("", "/"):
+        raise Refused("invalid fixed OpenBao origin")
+    known = str(Path(config["known_hosts"]).absolute())
+    trusted_file(known)
+    token = trusted_file(config["machine_token_file"], private=True).decode().strip()
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,4096}", token):
+        raise Refused("invalid machine token")
+    env = {"PATH": "/usr/bin:/bin", "LANG": "C"}
+    context = ssl.create_default_context(cafile=config.get("openbao_ca"))
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context), NoRedirect())
+    # Linux Haven: ephemeral private key and certificate stay on tmpfs, not repo/disk.
+    with tempfile.TemporaryDirectory(prefix="operator-", dir="/dev/shm") as directory:
+        key = str(Path(directory) / "key")
+        capture(["/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key], env)
+        body = {"public_key": Path(key + ".pub").read_text(), "valid_principals": "arc-platform-operator", "ttl": "5m"}
+        req = urllib.request.Request(config["openbao_addr"].rstrip("/") + "/v1/ssh-operators/sign/openclaw", data=json.dumps(body).encode(), headers={"X-Vault-Token": token, "Content-Type": "application/json"})
+        with opener.open(req, timeout=10) as reply:
+            raw = reply.read(65537)
+            if len(raw) > 65536:
+                raise Refused("issuer response too large")
+            certificate = json.loads(raw)["data"]["signed_key"]
+        if not certificate.startswith("ssh-ed25519-cert-v01@openssh.com ") or len(certificate) > 16384:
+            raise Refused("unexpected certificate")
+        Path(key + "-cert.pub").write_text(certificate)
+        ssh = ["/usr/bin/ssh", "-F", "/dev/null", "-p", "2222", "-T", "-i", key]
+        for option in ["BatchMode=yes", "IdentitiesOnly=yes", "IdentityAgent=none", "StrictHostKeyChecking=yes", "GlobalKnownHostsFile=/dev/null", "UserKnownHostsFile=" + known, "KnownHostsCommand=none", "ForwardAgent=no", "ClearAllForwardings=yes", "PermitLocalCommand=no", "ControlMaster=no", "ControlPath=none", "ControlPersist=no", "ConnectTimeout=15", "ServerAliveInterval=15", "ServerAliveCountMax=2", "PreferredAuthentications=publickey", "PasswordAuthentication=no", "KbdInteractiveAuthentication=no"]:
+            ssh += ["-o", option]
+        return capture(ssh + ["arc-operator@" + host, command], env)
+
+
+def deliver_approval(pid, config, send_private, *, audience, expected_path):
+    """Native-tool adapter supplied by owning OpenClaw turn; no CLI/HTTP messaging fallback.
+
+    The owner must have verified this exact audience as Samuel's private destination.
+    Callback returns an accepted native delivery receipt. No URI/code in return/logs.
+    """
+    if not audience or audience != config.get("samuel_private_audience"):
+        raise Refused("unverified private audience")
+    if expected_path not in ("kv-admin/data/cloudflare/master", "kv-admin/data/linode/parent"):
+        raise Refused("unverified parent request")
+    raw = request("781 device-pickup " + str(pid), config)
+    if len(raw) > 8192:
+        raise Refused("pickup too large")
+    data = json.loads(raw)
+    uri = data["verification_uri_complete"]
+    target, issuer = urlsplit(uri), urlsplit(config["staff_issuer"])
+    if data.get("pid") != int(pid) or target.scheme != "https" or target.netloc != issuer.netloc or target.username or target.password or len(uri) > 4096 or any(ord(c) < 32 for c in uri):
+        raise Refused("pickup did not match live job and issuer")
+    code = data.get("user_code", "")
+    if data.get("request_path") != expected_path or not re.fullmatch(r"[A-Za-z0-9-]{4,64}", code) \
+            or parse_qs(target.query).get("user_code") != [code] \
+            or target.path != issuer.path.rstrip("/") + "/device" or target.fragment:
+        raise Refused("pickup does not match expected parent and comparable code")
+    try:
+        receipt = send_private(audience=audience, message="Approve gateway job " + str(pid) +
+                               " read " + expected_path + ". Compare code " + code +
+                               " on the Keycloak page; client must say vendor-parent approval. " + uri)
+    except Exception:
+        raise Refused("private delivery failed; outcome unconfirmed, reconcile") from None
+    if not isinstance(receipt, dict) or receipt.get("accepted") is not True or not isinstance(receipt.get("id"), str) or not re.fullmatch(r"[A-Za-z0-9:_-]{1,256}", receipt["id"]):
+        raise Refused("delivery unconfirmed; do not restart flow or retry blindly")
+    return {"pid": int(pid), "delivered": True, "receipt_id": receipt["id"]}
