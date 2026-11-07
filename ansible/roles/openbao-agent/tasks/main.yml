@@ -1,4 +1,8 @@
 ---
+- name: Validate the machine before installation effects
+  ansible.builtin.import_tasks: preflight.yml
+  tags: [admission]
+
 # One owner of the OpenBao version: the openbao role.
 - name: Read the OpenBao version from the openbao role
   ansible.builtin.include_vars:
@@ -69,23 +73,10 @@
     group: openbao-token
     mode: "0700"
 
-# The certificate and its key are one file (machine.pem): pkiCert reads the
-# pair back from its destination (templates/agent.hcl.j2).
-- name: Check for a certificate that is valid for one more day, with its key
-  ansible.builtin.shell: >-
-    set -o pipefail;
-    openssl x509 -checkend 86400 -noout -in {{ openbao_agent_dir }}/machine.pem &&
-    openssl x509 -noout -pubkey -in {{ openbao_agent_dir }}/machine.pem |
-    cmp -s - <(openssl pkey -pubout -in {{ openbao_agent_dir }}/machine.pem)
-  args:
-    executable: /bin/bash
-  register: openbao_agent_cert_ok
-  changed_when: false
-  failed_when: false
-  check_mode: false
-
-# The first certificate, or a new one after the Agent was off past the end
-# date or lost its key: the gateway issues it with its own OpenBao sign-in.
+# The certificate and its key share machine.pem for pkiCert restart recovery.
+# Missing/expired certificates use the existing gateway issuer. Wrong target
+# names or mismatched keys have already failed admission; never replace those
+# silently. The gateway uses its own OpenBao sign-in.
 # The key goes to the host in this task's memory only.
 - name: Issue a certificate on the gateway
   ansible.builtin.command:
@@ -106,6 +97,10 @@
     mode: "0600"
   no_log: true
   notify: Restart the OpenBao Agent
+  when: openbao_agent_issued is not skipped
+
+- name: Admit the newly issued certificate before Agent activation
+  ansible.builtin.include_tasks: admit.yml
   when: openbao_agent_issued is not skipped
 
 # The two files of the first version (#581): machine.pem replaces them.
@@ -153,10 +148,12 @@
   ansible.builtin.shell: >-
     set -o pipefail;
     BAO_ADDR={{ openbao_agent_addr | quote }} BAO_TOKEN="$(cat {{ openbao_agent_token_file | quote }})"
-    bao token lookup -format=json | jq -c .data.policies
+    bao token lookup -format=json |
+    jq -e --argjson expected {{ openbao_agent_authorized_policies | to_json | quote }}
+    '(.data.policies + (.data.identity_policies // []) | unique | sort) == $expected'
   args:
     executable: /bin/bash
   register: openbao_agent_policies
   changed_when: false
-  failed_when: openbao_agent_policies.rc != 0 or 'root' in openbao_agent_policies.stdout
+  failed_when: openbao_agent_policies.rc != 0
   when: not ansible_check_mode

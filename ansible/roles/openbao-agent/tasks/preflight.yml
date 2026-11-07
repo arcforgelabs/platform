@@ -1,0 +1,30 @@
+---
+- name: Bind the Agent identity to the inventory target
+  ansible.builtin.assert:
+    that:
+      - openbao_agent_enabled | bool
+      - openbao_agent_name == inventory_hostname
+      - openbao_agent_name in ['prod-arc-haven', 'prod-arc-maint-01']
+      - openbao_agent_name != 'prod-arc-maint-01' or openbao_agent_env_files | length == 0
+    fail_msg: "Agent identity must match an enrolled inventory target; Aegis has no secret templates"
+
+- name: Select the fixed machine policy expectation
+  ansible.builtin.set_fact:
+    openbao_agent_authorized_policies: "{{ ['arc-read', 'default'] if openbao_agent_name == 'prod-arc-haven' else ['aegis-machine'] }}"
+
+- name: Inspect the existing machine certificate
+  ansible.builtin.stat:
+    path: "{{ openbao_agent_dir }}/machine.pem"
+  register: openbao_agent_existing
+
+- name: Admit an existing certificate before changes
+  ansible.builtin.import_tasks: admit.yml
+  when: openbao_agent_existing.stat.exists
+
+- name: Check certificate freshness
+  ansible.builtin.command:
+    argv: [openssl, x509, -checkend, '86400', -noout, -in, "{{ openbao_agent_dir }}/machine.pem"]
+  register: openbao_agent_cert_ok
+  changed_when: false
+  failed_when: false
+  check_mode: false
