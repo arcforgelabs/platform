@@ -16,6 +16,22 @@
     quiet: true
   when: openclaw_gateway_profile == 'customer'
 
+# This is the complete maintenance allowlist, not a domain or guest grant.
+# Stock role assignment is a separate durable-profile operation (users.setRole).
+- name: Check the explicit maintenance staff allowlist
+  ansible.builtin.assert:
+    that:
+      - openclaw_gateway_internal.staff.emails is sequence
+      - openclaw_gateway_internal.staff.emails is not string
+      - openclaw_gateway_internal.staff.emails | length > 0
+      - openclaw_gateway_internal.staff.emails | select('match', '^[a-z0-9][a-z0-9._+-]*@arcforge[.]au$') | list | length == openclaw_gateway_internal.staff.emails | length
+      - openclaw_gateway_internal.staff.emails | unique | length == openclaw_gateway_internal.staff.emails | length
+      - "'identity@arcforge.au' not in openclaw_gateway_internal.staff.emails"
+      - openclaw_gateway_internal.support_email in openclaw_gateway_internal.staff.emails
+    quiet: true
+    fail_msg: Maintenance requires an explicit, nonempty list of unique lowercase staff emails including its administrator; no wildcard or guest grants.
+  when: openclaw_gateway_profile == 'maintenance'
+
 - name: Check the maintenance identity
   ansible.builtin.assert:
     that:

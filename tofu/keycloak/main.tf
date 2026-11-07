@@ -109,14 +109,22 @@ resource "keycloak_realm" "arcforge" {
   }
 }
 
-# Sign-in and admin events, with details, kept 90 days and written to the
-# journal by jboss-logging, where Wazuh reads them (platform#185). The master
-# realm too: an admin console sign-in there must page.
-resource "keycloak_realm_events" "realm" {
-  # Static keys: the arcforge realm id is not known until it is made.
-  for_each = toset(["arcforge", "master"])
+# Application audit events. Master events remain enabled, but the private
+# bootstrap/recovery operation now owns them, not this realm-scoped client.
+moved {
+  from = keycloak_realm_events.realm["arcforge"]
+  to   = keycloak_realm_events.application["arcforge"]
+}
+removed {
+  from = keycloak_realm_events.realm
+  lifecycle {
+    destroy = false
+  }
+}
+resource "keycloak_realm_events" "application" {
+  for_each = toset(["arcforge"])
 
-  realm_id                     = each.key == "arcforge" ? keycloak_realm.arcforge.id : "master"
+  realm_id                     = keycloak_realm.arcforge.id
   events_enabled               = true
   events_expiration            = 7776000
   admin_events_enabled         = true
@@ -321,11 +329,10 @@ resource "keycloak_role" "role" {
   description = each.value
 }
 
-# A flat "groups" claim: the name of every group the person is in, for
-# example claw:acme. Each claw's Access policy is then one static rule
-# (groups contains claw:<name>), so the console never needs a Cloudflare key
-# (platform#172). tofu/customers makes one group per claw, inside the
-# customer's organisation.
+# Legacy flat "groups" compatibility claim; never use it for a new grant.
+# New authorization consumers must match complete group_paths instead.
+# Current Gateway Access and console list admission are email-based. The old
+# platform#172 group-gate proposal is not the deployed source contract.
 resource "keycloak_openid_client_scope" "groups" {
   realm_id               = keycloak_realm.arcforge.id
   name                   = "groups"
@@ -347,7 +354,7 @@ resource "keycloak_openid_group_membership_protocol_mapper" "groups" {
 locals {
   # "organization" is Keycloak's own scope once organizations are on: it
   # names the person's organisation in the token.
-  default_scopes = ["basic", "profile", "email", keycloak_openid_client_scope.groups.name, "organization"]
+  default_scopes = ["basic", "profile", "email", keycloak_openid_client_scope.groups.name, keycloak_openid_client_scope.group_paths.name, "organization"]
 }
 
 # The client Cloudflare Access signs in through.
@@ -398,7 +405,7 @@ resource "cloudflare_zero_trust_access_identity_provider" "arcforge" {
     certs_url        = "${local.issuer}/protocol/openid-connect/certs"
     scopes           = ["openid", "email", "profile"]
     email_claim_name = "email"
-    claims           = ["groups", "organization"]
+    claims           = ["groups", "group_paths", "organization"]
     pkce_enabled     = true
   }
 }

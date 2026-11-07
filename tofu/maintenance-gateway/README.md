@@ -16,9 +16,10 @@ Only prod-forge-gateway may run provider writes through the reviewed platform ro
 Never run a local apply or supply real credentials to these tests.
 
 Source registration is complete for the separate state bucket, main-only runner stack and maintenance tailnet tag.
-The fixed deployment entry point and shared edge also exist in this PR.
-None of this source is deployed yet.
-State passphrase, provider keys and scoped backup credentials remain unissued.
+The fixed deployment controller is installed through Deploy #850.
+Deploy #855 installed the encrypted state key after its one-time generation.
+Do not repeat key generation or installation. Decryption and recovery remain unproved.
+No Aegis host exists yet. Provider keys and scoped backup credentials remain unissued.
 The maintenance stack stays outside automatic apply.
 Before activation, complete these prerequisites:
 
@@ -56,7 +57,7 @@ An existing incompatible release makes the role stop; it does not silently upgra
 The controller must supply the reviewed staff IdP ID, staff allowlist and secrets file.
 Missing inputs fail before host mutation.
 This source does not grant Aegis host execution or repair privileges.
-The fixed deployment adapter exists in source. Its installation, certificate identity and live acceptance remain prerequisites.
+The fixed deployment adapter is installed. Scoped credentials, certificate identity and live acceptance remain prerequisites.
 
 ## Shared protected edge
 
@@ -67,14 +68,37 @@ The tunnel is aegis-gw and the separate protected backup bucket is
 arcforge-aegis-backups. It is not the encrypted root-state bucket.
 
 Required inputs are staff = { emails = [...] }, support_email (already in
-staff.emails), and staff_identity_provider_id. The operator must verify that
-this ID belongs to the existing staff Keycloak integration, not the customer
-realm. The blocking provider-type check rejects missing IDs, one-time PIN,
-Google and other non-OIDC/SAML providers; it does not attest a realm or issuer.
-No staff integration is created here. If none exists, its reviewed enrollment
-is an activation prerequisite, not a reason to use the public customer OTP route.
-The maintenance staff policy is an explicit email allowlist, never a domain.
-Customer staff authentication is unchanged.
+staff.emails), and staff_identity_provider_id. Supply the operator-reviewed ID
+of the **existing Arc Forge application sign-in** connection. The blocking
+precondition verifies OIDC, the exact accounts.arcforge.au/realms/arcforge
+authorization/token/certs URLs, cloudflare-access client, PKCE, and the email
+claim and scopes. A matching display name alone is not trusted. Missing IDs,
+private infrastructure issuers, unrelated OIDC/SAML and one-time PIN fail closed.
+No IdP, client or person is created here. The public application realm already
+serves staff and customer organizations; registration is disabled and email
+verification is required by tofu/keycloak. The powerful infrastructure-admin
+realm stays tailnet-only and is not an application sign-in dependency.
+
+The maintenance policy admits only explicit individual lowercase Arc Forge staff
+emails, never a domain, wildcard, identity@, guest or login-method-only rule. The support operator is a subset, not extra admission.
+Customer authentication and its nine retained state moves are unchanged.
+
+Internal origin roles default to unassigned (zero scopes/agents and no visibility
+of other sessions); customer role defaults are not changed. The existing runtime
+role installs a private loopback users.setRole reconciler. After each allowlisted
+staff member first attempts sign-in, rerun the fixed operator apply to map exact
+unique email aliases to durable profile IDs. Missing/ambiguous/merged/system
+profiles fail closed, never gain a default role. Only the reviewed support
+profile receives administrator; staff receive member, and stale roles are revoked.
+The private local owner credential is not sent in argv or exposed publicly.
+Real HTTP/WS acceptance still gates activation; no role/bootstrap bypass is added.
+
+Guests remain disabled: there is no reliable absolute-expiry/active-session
+revocation owner in this slice. A date or short session is not a guest pass.
+Aegis stays permanently guest-free; a future named collaboration surface needs
+the complete expiry and active-session negative proof in the sign-in plan.
+See [staff application sign-in](../../docs/plans/staff-application-sign-in.md)
+for ownership, RoboForge reuse and rollout/rollback/acceptance gates.
 
 The UI requires valid Access JWTs at cloudflared for this app and team.
 The separate widget origin serves only the upstream empty sandbox renderer;
@@ -105,8 +129,9 @@ module suites too. The customer suite retains six caller cases; its two edge
 boundary cases moved to the shared owner's suite, which also rejects a shared
 UI/widget origin. Synthetic render comparison is not a live migration rehearsal.
 
-Activation still requires reviewed controller registration and credentials,
-verified staff Keycloak enrollment, a scoped Cloudflare plan from
+Activation still requires scoped credentials, reviewed application OIDC
+selection and explicit staff enrollment, a scoped
+Cloudflare plan from
 prod-forge-gateway, host/runtime installation, bounded dispatch and certificate
 acceptance, and a Deploy record. Require an authenticated no-change customer
 plan before applying the extraction to existing customers. No Haven, Arc, Cato

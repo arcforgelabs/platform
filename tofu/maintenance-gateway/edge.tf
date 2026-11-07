@@ -1,4 +1,4 @@
-# Staff identity is explicit, never selected from the customer OTP route.
+# Application sign-in is shared; staff authorization is an explicit allowlist.
 data "cloudflare_zone" "gateway" {
   filter = { name = var.zone_name }
 }
@@ -13,11 +13,23 @@ resource "cloudflare_zero_trust_access_group" "support" {
   name       = "aegis Arc Forge support"
   include    = [{ email = { email = var.support_email } }]
 
-  # A blocking precondition, not a warning-only check.
+  # Verify the selected ID against tofu/keycloak, not its mutable display name.
+  # The private Tier-0 realm must never be exposed to make this app work.
   lifecycle {
     precondition {
-      condition     = try(contains(["oidc", "saml"], local.staff_identity_provider.type), false)
-      error_message = "Supply the reviewed staff Keycloak Access integration ID (OIDC or SAML), never customer one-time PIN or another provider."
+      condition = try(
+        local.staff_identity_provider.type == "oidc" &&
+        local.staff_identity_provider.config.client_id == "cloudflare-access" &&
+        local.staff_identity_provider.config.auth_url == "https://accounts.arcforge.au/realms/arcforge/protocol/openid-connect/auth" &&
+        local.staff_identity_provider.config.token_url == "https://accounts.arcforge.au/realms/arcforge/protocol/openid-connect/token" &&
+        local.staff_identity_provider.config.certs_url == "https://accounts.arcforge.au/realms/arcforge/protocol/openid-connect/certs" &&
+        local.staff_identity_provider.config.pkce_enabled == true &&
+        local.staff_identity_provider.config.email_claim_name == "email" &&
+        contains(local.staff_identity_provider.config.scopes, "openid") &&
+        contains(local.staff_identity_provider.config.scopes, "email"),
+        false,
+      )
+      error_message = "Supply the reviewed Arc Forge application OIDC integration ID: accounts.arcforge.au/realms/arcforge, cloudflare-access client, PKCE and email claims. Private infrastructure identity, SAML and OTP are not application sign-in."
     }
   }
 }

@@ -7,10 +7,12 @@
 #                                output) and a new admin client secret in
 #                                OpenBao, each once; check the R2 key is there
 #   gateway-deploy.sh playbook   run playbooks/keycloak.yml with the keys
-#   gateway-deploy.sh realm      apply tofu/keycloak with the admin client
+#   gateway-deploy.sh realm      apply with durable arcforge management
+#   migrate-management/check-management/retire-bootstrap: explicit cutover
+#   master-events: master audit policy during bootstrap/private recovery
 #
 # The keys live in OpenBao at secret/keycloak-customer/{tunnel,admin-client,
-# r2-backup} (kv-v2). The gateway reads them at deploy; the box never calls
+# r2-backup,management-client} (kv-v2). The gateway reads them at deploy; the box never calls
 # OpenBao. mint-token --openbao-path keycloak-customer/r2-backup (#658) mints
 # the R2 key, with fields r2_access_key_id and r2_secret_access_key. A key is written
 # with check-and-set 0, so a second run never overwrites it. Values move
@@ -24,10 +26,10 @@ KV="${KEYCLOAK_KV:-keycloak-customer}"
 PLATFORM_TOFU="${PLATFORM_TOFU:-/usr/local/sbin/platform-tofu}"
 RUN_DIR="${KEYCLOAK_RUN_DIR:-/run}"
 
-usage() { die "usage: gateway-deploy.sh keys|playbook|realm"; }
+usage() { die "usage: gateway-deploy.sh keys|playbook|realm|migrate-management|check-management|retire-bootstrap|master-events|profile-schema|profile-schema-bootstrap"; }
 [ $# -eq 1 ] || usage
 step="$1"
-case "$step" in keys | playbook | realm) ;; *) usage ;; esac
+case "$step" in keys | playbook | realm | migrate-management | check-management | retire-bootstrap | master-events | profile-schema | profile-schema-bootstrap) ;; *) usage ;; esac
 
 need_root
 need_tools bao jq openssl
@@ -92,16 +94,197 @@ playbook() {
     -e "keycloak_controller_secrets=$run/host.json")
 }
 
-realm() {
-  has admin-client || die "no secret/$KV/admin-client; run the keys step first"
-  KEYCLOAK_CLIENT_ID=platform-tofu
-  KEYCLOAK_CLIENT_SECRET="$(field admin-client secret)"
-  # The SMTP password lives in OpenBao only, not in the plan and apply env
-  # files (one copy, platform#549).
+# Explicit provider variables override the legacy KEYCLOAK_* env entries.
+# Normal applies never fall back to master authentication.
+management_env() {
+  has management-client || die "no secret/$KV/management-client; run migrate-management first"
+  TF_VAR_management_auth_realm=arcforge
+  TF_VAR_management_client_id=platform-management
+  TF_VAR_management_client_secret="$(field management-client secret)"
+  [ -n "$TF_VAR_management_client_secret" ] && [ "$TF_VAR_management_client_secret" != null ] || die "empty management secret"
+  export TF_VAR_management_auth_realm TF_VAR_management_client_id TF_VAR_management_client_secret
+}
+
+mail_env() {
   has mail || die "no secret/$KV/mail: mint it first with mint-token --fields cf --openbao-path keycloak-customer/mail"
   TF_VAR_mail_token="$(field mail CLOUDFLARE_API_TOKEN)"
-  export KEYCLOAK_CLIENT_ID KEYCLOAK_CLIENT_SECRET TF_VAR_mail_token
+  export TF_VAR_mail_token
+}
+
+bootstrap_env() {
+  has admin-client || die "no secret/$KV/admin-client; use the existing private host recovery procedure"
+  TF_VAR_management_auth_realm=master
+  TF_VAR_management_client_id=platform-tofu
+  TF_VAR_management_client_secret="$(field admin-client secret)"
+  export TF_VAR_management_auth_realm TF_VAR_management_client_id TF_VAR_management_client_secret
+}
+
+realm() {
+  management_env
+  mail_env
   "$PLATFORM_TOFU" apply tofu/keycloak
 }
 
-"$step"
+# Fixed private origin. Secrets and bearer headers travel in 0600 files,
+# never argv. Transport failure is not an authorization-denied receipt.
+admin_session() {
+  need_tools curl
+  [ -n "$run" ] || run="$(mktemp -d "$RUN_DIR/platform-keycloak.XXXXXX")"
+  printf '%s' "$TF_VAR_management_client_secret" >"$run/client-secret"
+  curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
+    --data-urlencode grant_type=client_credentials \
+    --data-urlencode "client_id=$TF_VAR_management_client_id" \
+    --data-urlencode "client_secret@$run/client-secret" \
+    "https://prod-keycloak.tail652898.ts.net/realms/$TF_VAR_management_auth_realm/protocol/openid-connect/token" >"$run/token.json"
+  jq -er '"Authorization: Bearer " + (.access_token | select(type == "string" and length > 0))' \
+    "$run/token.json" >"$run/header"
+}
+
+admin_get() {
+  curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
+    --header "@$run/header" "https://prod-keycloak.tail652898.ts.net/admin/realms/$1"
+}
+
+profile_schema() {
+  need_tools python3
+  # Authentication choice is an explicit fixed operation, never inferred from
+  # a failed lookup (which may mean transport/ACL failure, not absent custody).
+  if [ "$step" = profile-schema-bootstrap ]; then bootstrap_env; else management_env; fi
+  admin_session
+  admin_get arcforge/users/profile >"$run/profile.json"
+  python3 "$REPO/scripts/keycloak/store-profile-schema.py" <"$run/profile.json"
+}
+
+check_management() {
+  management_env
+  mail_env
+  admin_session
+  admin_get arcforge >"$run/realm.json"
+  jq -e '.realm == "arcforge"' "$run/realm.json" >/dev/null || die "wrong management realm"
+  local status
+  status="$(curl --silent --show-error --connect-timeout 10 --max-time 30 \
+    --output "$run/master-denial.json" --write-out '%{http_code}' \
+    --header "@$run/header" https://prod-keycloak.tail652898.ts.net/admin/realms/master)"
+  [ "$status" = 403 ] || die "management credential must receive HTTP 403 for master (got $status)"
+  # Real full refresh/plan: all current resources must be reachable. A leftover
+  # master-events resource fails here rather than tempting a wider role grant.
+  "$PLATFORM_TOFU" tofu tofu/keycloak init -input=false -lockfile=readonly
+  "$PLATFORM_TOFU" tofu tofu/keycloak plan -input=false
+  say "management credential validated (this check changes no client)"
+}
+
+migrate_management() {
+  bootstrap_env
+  mail_env
+  "$PLATFORM_TOFU" apply tofu/keycloak
+  if ! has management-client; then
+    run="$(mktemp -d "$RUN_DIR/platform-keycloak.XXXXXX")"
+    "$PLATFORM_TOFU" tofu tofu/keycloak output -raw management_client_secret >"$run/durable-secret" ||
+      die "could not read durable credential; bootstrap retained"
+    [ -s "$run/durable-secret" ] || die "empty durable credential; bootstrap retained"
+    bao kv put -mount=secret -cas=0 "$KV/management-client" secret=- <"$run/durable-secret" >/dev/null ||
+      die "could not store durable credential; bootstrap retained"
+  fi
+  check_management
+  # Existing plan/apply callers read these delivery files. OpenBao remains
+  # authoritative; merge only this client's fields, preserving provider keys.
+  # Do not retire bootstrap if custody/placement for either caller fails.
+  need_tools python3
+  python3 - <<'PY'
+import os
+import pathlib
+import stat
+import tempfile
+
+root = pathlib.Path("/etc/arcforge/secrets/platform")
+keys = {"KEYCLOAK_CLIENT_ID", "KEYCLOAK_CLIENT_SECRET", "KEYCLOAK_ACCESS_TOKEN",
+        "TF_VAR_management_auth_realm", "TF_VAR_management_client_id",
+        "TF_VAR_management_client_secret"}
+paths = [root / mode / "keycloak.env" for mode in ("plan", "apply")]
+# Validate both existing files before changing either one.
+for path in paths:
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600:
+        raise SystemExit("provider delivery file must already be a root-owned regular 0600 file")
+secret = os.environ["TF_VAR_management_client_secret"]
+if not secret or any(c in secret for c in "\r\n"):
+    raise SystemExit("invalid durable secret for env delivery")
+for path in paths:
+    lines = [line for line in path.read_text().splitlines()
+             if line.split("=", 1)[0] not in keys]
+    lines += ["TF_VAR_management_auth_realm=arcforge",
+              "TF_VAR_management_client_id=platform-management",
+              "TF_VAR_management_client_secret=" + secret]
+    fd, name = tempfile.mkstemp(prefix=".keycloak-management-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write("\n".join(lines) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(name, path)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+PY
+  check_management
+  say "durable route ready; bootstrap NOT retired; retire-bootstrap is a separate reviewed operator step"
+}
+
+# This existing owner maintains master audit policy during bootstrap/recovery.
+# Never widen the application-realm client's grants to retain a historical
+# Terraform master resource. Preserve unrelated audit listeners.
+master_events() {
+  bootstrap_env
+  admin_session
+  admin_get master/events/config >"$run/master-events.json"
+  jq '. + {eventsEnabled:true, eventsExpiration:7776000, adminEventsEnabled:true,
+    adminEventsDetailsEnabled:true} | .eventsListeners = ((.eventsListeners // []) + ["jboss-logging"] | unique)' \
+    "$run/master-events.json" >"$run/master-events-next.json"
+  curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
+    --request PUT --header "@$run/header" --header 'Content-Type: application/json' \
+    --data-binary "@$run/master-events-next.json" \
+    https://prod-keycloak.tail652898.ts.net/admin/realms/master/events/config
+  admin_get master/events/config | jq -e '.eventsEnabled and .adminEventsEnabled and
+    .adminEventsDetailsEnabled and .eventsExpiration == 7776000 and
+    (.eventsListeners | index("jboss-logging") != null)' >/dev/null
+  say "master audit policy applied by platform-keycloak; recovery credential retained"
+}
+
+retire_bootstrap() {
+  check_management
+  local answer client status
+  read -r -p 'Reviewed Deploy confirms private host recovery and master-events handoff. Type retire platform-tofu: ' answer
+  [ "$answer" = 'retire platform-tofu' ] || die "bootstrap not retired"
+  bootstrap_env
+  admin_session
+  admin_get 'master/clients?clientId=platform-tofu' >"$run/bootstrap-clients.json"
+  client="$(jq -er 'select(length == 1) | .[0] | select(.clientId == "platform-tofu") | .id' "$run/bootstrap-clients.json")"
+  [[ "$client" =~ ^[a-zA-Z0-9-]+$ ]] || die "unexpected bootstrap client id"
+  admin_get "master/clients/$client" >"$run/bootstrap.json"
+  jq '.enabled = false' "$run/bootstrap.json" >"$run/bootstrap-disabled.json"
+  curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
+    --request PUT --header "@$run/header" --header 'Content-Type: application/json' \
+    --data-binary "@$run/bootstrap-disabled.json" \
+    "https://prod-keycloak.tail652898.ts.net/admin/realms/master/clients/$client"
+  # A failed request alone never proves retirement. Require Keycloak's actual
+  # invalid_client response, then independently revalidate the durable route.
+  status="$(curl --silent --show-error --connect-timeout 10 --max-time 30 \
+    --output "$run/retired-token.json" --write-out '%{http_code}' \
+    --data-urlencode grant_type=client_credentials \
+    --data-urlencode client_id=platform-tofu \
+    --data-urlencode "client_secret@$run/client-secret" \
+    https://prod-keycloak.tail652898.ts.net/realms/master/protocol/openid-connect/token)"
+  [ "$status" = 401 ] && jq -e '.error == "invalid_client"' "$run/retired-token.json" >/dev/null ||
+    die "bootstrap token denial NOT confirmed; inspect client state before retry"
+  check_management
+  say "bootstrap disabled; prior tokens may persist until expiry; no recovery secret or client deleted"
+}
+
+case "$step" in
+  migrate-management) migrate_management ;;
+  check-management) check_management ;;
+  retire-bootstrap) retire_bootstrap ;;
+  master-events) master_events ;;
+  profile-schema | profile-schema-bootstrap) profile_schema ;;
+  *) "$step" ;;
+esac
