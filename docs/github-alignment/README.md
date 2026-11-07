@@ -20,8 +20,10 @@ for his personal IAMSamuelRodda repository. Ownership boundaries:
 
 - **Organization safety:** `tofu/github/organization.tf` owns default-branch
   deletion and force-push protection only, with explicit writer exclusions.
-  Source is ready; activation awaits verified feature entitlement and a gateway
-  organization credential route. No permissions change here. See [the stack
+  Source is ready; the 7 November organization API read reports an Enterprise
+  plan, which supports organization rulesets. Activation still awaits a gateway
+  organization credential route and complete existing-rules inventory. No
+  permissions change here. See [the stack
   runbook](../../tofu/github/README.md).
 - **Product correctness:** each repository owns CI, required contexts, release
   inputs and product safeguards. Independent review stays. There is no new
