@@ -251,8 +251,11 @@ sudo -n platform-keycloak staff-status <main-sha>
 printf '%s\n' '<managed-staff-email>' | sudo -n platform-keycloak staff-invite <main-sha>
 ```
 
-`staff-status` reads only `tofu/keycloak` output `application_staff_subjects` and
-GETs those exact subjects in public realm `arcforge`. It reports managed/actual
+Both operations use the existing noninteractive `platform-tofu output tofu/keycloak`
+mode (which initializes the stack), filtering `.application_staff_subjects.value`
+in the pipe; unrelated sensitive outputs are neither stored nor printed. The raw
+`platform-tofu tofu` terminal guard stays unchanged. `staff-status` GETs only
+those exact managed subjects in public realm `arcforge`. It reports managed/actual
 enabled flags, email verification and outstanding required actions, after
 matching each actual subject, username and email. An empty roster reports `[]`;
 it does not discover/adopt users. `staff-invite` takes one exact managed email on

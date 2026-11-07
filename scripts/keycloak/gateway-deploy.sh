@@ -158,9 +158,12 @@ admin_get() {
 staff() {
   local email subject status actions
   management_env
-  "$PLATFORM_TOFU" tofu tofu/keycloak init -input=false -lockfile=readonly >&2
   run="$(mktemp -d "$RUN_DIR/platform-keycloak.XXXXXX")"
-  "$PLATFORM_TOFU" tofu tofu/keycloak output -json application_staff_subjects >"$run/staff.json"
+  # The existing output mode initializes without a terminal. Filter its full
+  # envelope in the pipe: unrelated sensitive outputs are never stored/printed.
+  "$PLATFORM_TOFU" output tofu/keycloak |
+    jq -e '.application_staff_subjects.value' >"$run/staff.json" ||
+    die "could not read managed staff output; nothing sent"
   jq -e 'type == "object" and all(to_entries[];
     (.key | test("^[a-z0-9][a-z0-9._+-]*@arcforge[.]au$")) and
     .key != "identity@arcforge.au" and (.value.enabled | type == "boolean") and

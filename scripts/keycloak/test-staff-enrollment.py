@@ -30,9 +30,15 @@ case "$tool:$*" in
   'bao:kv get -mount=secret -field=secret keycloak-customer/management-client')
     jq -e '.custody != false' "$FIXTURE/fixture.json" >/dev/null || exit 2
     if [[ "$*" == *-field=secret* ]]; then echo fixture-client-secret; else echo '{}'; fi ;;
-  'platform-tofu:tofu tofu/keycloak init -input=false -lockfile=readonly') ;;
-  'platform-tofu:tofu tofu/keycloak output -json application_staff_subjects')
-    jq '.roster' "$FIXTURE/fixture.json" ;;
+  'platform-tofu:tofu '* )
+    # Match the real raw()/root_only() boundary: piped stdin is forbidden.
+    [ -t 0 ] || { echo 'tofu is interactive: run it from a root shell on the gateway' >&2; exit 1; }
+    echo 'raw mode is not an admitted fixture operation' >&2; exit 2 ;;
+  'platform-tofu:output tofu/keycloak')
+    # The real output mode initializes and returns the full output envelope.
+    # Other sensitive outputs must never reach operator output or argv.
+    jq '{application_staff_subjects: {sensitive:false, value:.roster},
+         management_client_secret: {sensitive:true, value:"fixture-state-secret"}}' "$FIXTURE/fixture.json" ;;
   *) echo 'unexpected local operation' >&2; exit 2 ;;
 esac
 '''
@@ -114,7 +120,8 @@ class StaffEnrollmentTests(unittest.TestCase):
             calls, effects = records("calls.jsonl"), records("effects.jsonl")
             self.assertEqual(list(run.iterdir()), [], "private runtime artifacts leaked")
             exposed = result.stdout + result.stderr + json.dumps(calls)
-            for secret in ("fixture-client-secret", "fixture-access-token", "fixture-bao-token"):
+            for secret in ("fixture-client-secret", "fixture-access-token", "fixture-bao-token",
+                           "fixture-state-secret"):
                 self.assertNotIn(secret, exposed)
             return result, calls, effects
 
