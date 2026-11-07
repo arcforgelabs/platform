@@ -21,10 +21,11 @@
       "changed": true
     },
     {
-      "path": "configs/systemd/claude-remote-control@.service",
+      "path": "configs/systemd/claude-remote-control-template.service",
       "sourceBlob": "2715c91810625c7c5975e4f3a5e3dda639c1d060",
       "sha256": "c94dc5b3b746d50579ca0a2639735ef3f3bd0eabebdf649770844b79cbc8f7ca",
-      "changed": false
+      "changed": false,
+      "sourcePath": "configs/systemd/claude-remote-control@.service"
     },
     {
       "path": "configs/systemd/codex-remote-control.service",
@@ -77,7 +78,7 @@
     {
       "path": "scripts/workstation/install-agent-remote-control.sh",
       "sourceBlob": "ff0a9ee0b06ae9a44150585d011385ac06325a7d",
-      "sha256": "037ffa5efb926c4c0f9d7f7fe99fd80b71c0dc27d9569d9bafa2f300ead324d5",
+      "sha256": "db615d7d00e2e568dbe7e5acd181ff1821defc8c13de63a5fe8d6eed14874970",
       "changed": true
     },
     {

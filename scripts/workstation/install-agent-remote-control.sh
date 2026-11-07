@@ -77,7 +77,7 @@ check_codex() {
 verify() {
   local failures=0 unit
   for unit in "${units[@]}"; do
-    check_file "$REPO_ROOT/configs/systemd/$unit" "$USER_UNIT_DIR/$unit" "$unit" || failures=1
+    check_file "$REPO_ROOT/configs/systemd/${unit/@/-template}" "$USER_UNIT_DIR/$unit" "$unit" || failures=1
   done
   if [[ "$PROFILE" == "full" ]]; then
     check_file \
@@ -116,7 +116,7 @@ if [[ "$PROFILE" == "full" ]]; then
 fi
 
 for unit in "${units[@]}"; do
-  install -D -m 0644 "$REPO_ROOT/configs/systemd/$unit" "$USER_UNIT_DIR/$unit"
+  install -D -m 0644 "$REPO_ROOT/configs/systemd/${unit/@/-template}" "$USER_UNIT_DIR/$unit"
 done
 
 systemctl --user daemon-reload

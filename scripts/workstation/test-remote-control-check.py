@@ -28,8 +28,8 @@ class RemoteControlCheck(unittest.TestCase):
             env = os.environ | {'HOME': str(home), 'XDG_CONFIG_HOME': str(home / '.config'),
                                 'PATH': str(bin_dir) + ':/usr/bin:/bin'}
             command = ['bash', str(ROOT / 'scripts/workstation/install-agent-remote-control.sh')]
-            def run(mode):
-                return subprocess.run(command + [mode, '--profile', 'codex'],
+            def run(mode, profile='codex'):
+                return subprocess.run(command + [mode, '--profile', profile],
                                       env=env, capture_output=True)
             self.assertNotEqual(run('--check').returncode, 0)
             self.assertNotEqual(run('--install').returncode, 0)
@@ -45,6 +45,16 @@ class RemoteControlCheck(unittest.TestCase):
             standalone.chmod(0o755)
             (local / 'codex').symlink_to(standalone)
             self.assertEqual(run('--check').returncode, 0)
+            for unit in ['claude-remote-control.service', 'claude-remote-control@.service',
+                         'claude-remote-control-projects.target']:
+                source = ROOT / 'configs/systemd' / unit.replace('@', '-template')
+                (units / unit).write_bytes(source.read_bytes())
+            helper = home / '.local/libexec/arc-forge/claude-remote-control-start-delay'
+            helper.parent.mkdir(parents=True)
+            helper.write_bytes((ROOT / 'scripts/workstation' / helper.name).read_bytes())
+            (local / 'claude').write_text('#!/bin/sh' + chr(10) + 'exit 0' + chr(10))
+            (local / 'claude').chmod(0o755)
+            self.assertEqual(run('--check', 'full').returncode, 0)
             self.assertFalse(effects.exists())
 
 

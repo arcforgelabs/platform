@@ -38,7 +38,10 @@ and a reviewed Remote Control preflight repair: both check/install now require
 the service’s fixed executable at ~/.local/bin/codex to resolve to the vendor
 standalone release before installation can write or enable a unit. A temporary
 HOME regression proves PATH-only and other builds fail, valid standalone passes,
-and a missing executable never reaches systemctl.
+and a missing executable never reaches systemctl. The template source uses the
+safe filename `configs/systemd/claude-remote-control-template.service` to satisfy
+Platform source admission; the installer maps it to the unchanged installed
+`claude-remote-control@.service` name. The regression checks the full profile too.
 
 ## Vendor coding CLI bootstrap
 
