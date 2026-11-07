@@ -1,0 +1,506 @@
+#!/usr/bin/env bash
+# Move USB devices between Linux and win11-gpu without stealing the standing
+# Linux recovery sockets. Does not PCI-passthrough a USB controller (needs root).
+#
+# Keep is port-only: 5-4 and 5-5 stay Linux even if empty or replugged.
+# A device moved off those ports is switchable.
+#
+# Usage:
+#   xforge-usb-switch status [--porcelain|--json]
+#   xforge-usb-switch to-windows <vendor:product|bus-port> [...]
+#   xforge-usb-switch to-linux   <vendor:product|bus-port> [...]
+#   xforge-usb-switch to-windows --switchable
+#   xforge-usb-switch to-linux   --switchable
+#   xforge-usb-switch reconcile
+#   xforge-usb-switch watch
+#
+# libvirt pins a vendor:product hostdev to the bus/device number it had at
+# attach time. Unplug + replug gives the device a new number and QEMU keeps a
+# dead handle, so the device lands on neither side. `reconcile` re-points stale
+# guest hostdevs; `watch` runs it on every USB add (systemd user service).
+set -euo pipefail
+
+DOMAIN="${WIN11_GPU_DOMAIN:-win11-gpu}"
+# systemd user services and GNOME autostart don't inherit the login shell's
+# LIBVIRT_DEFAULT_URI; bare virsh would talk to an empty qemu:///session.
+export LIBVIRT_DEFAULT_URI="${LIBVIRT_DEFAULT_URI:-qemu:///system}"
+
+LINUX_KEEP_PORTS=(
+  5-4
+  5-5
+)
+
+usage() {
+  cat >&2 <<'EOF'
+Usage:
+  xforge-usb-switch status [--porcelain|--json]
+  xforge-usb-switch to-windows <vendor:product|bus-port> [...]
+  xforge-usb-switch to-linux   <vendor:product|bus-port> [...]
+  xforge-usb-switch to-windows --switchable
+  xforge-usb-switch to-linux   --switchable
+  xforge-usb-switch reconcile
+  xforge-usb-switch watch
+EOF
+  exit 1
+}
+
+in_list() {
+  local needle="$1"; shift
+  local x
+  for x in "$@"; do
+    [[ "$x" == "$needle" ]] && return 0
+  done
+  return 1
+}
+
+sys_ids() {
+  local d="$1"
+  local vid pid
+  vid="$(tr '[:upper:]' '[:lower:]' < "/sys/bus/usb/devices/$d/idVendor")"
+  pid="$(tr '[:upper:]' '[:lower:]' < "/sys/bus/usb/devices/$d/idProduct")"
+  printf '%s:%s' "$vid" "$pid"
+}
+
+sys_name() {
+  local d="$1"
+  cat "/sys/bus/usb/devices/$d/product" 2>/dev/null || cat "/sys/bus/usb/devices/$d/manufacturer" 2>/dev/null || echo "?"
+}
+
+is_hub() {
+  local d="$1"
+  local cls
+  cls="$(cat "/sys/bus/usb/devices/$d/bDeviceClass" 2>/dev/null || true)"
+  [[ "$cls" == "09" ]]
+}
+
+list_switchable() {
+  local d name
+  for d in /sys/bus/usb/devices/*; do
+    name="$(basename "$d")"
+    [[ -e "$d/idVendor" ]] || continue
+    [[ "$name" == *:* ]] && continue
+    [[ "$name" == usb* ]] && continue
+    is_hub "$name" && continue
+    in_list "$name" "${LINUX_KEEP_PORTS[@]}" && continue
+    printf '%s\n' "$name"
+  done
+}
+
+# Live guest XML only. A shut-off domain owns nothing; its saved config would
+# make every configured device look "windows" while Linux actually has it.
+guest_xml() {
+  [[ "$(virsh domstate "$DOMAIN" 2>/dev/null)" == running ]] || return 0
+  virsh dumpxml "$DOMAIN" 2>/dev/null || true
+}
+
+guest_has_usb() {
+  local vid="$1" pid="$2" xml="${3:-}"
+  [[ -n "$xml" ]] || xml="$(guest_xml)"
+  tr -d '\n' <<<"$xml" | grep -qiE "vendor id='0x${vid}'/>[[:space:]]*<product id='0x${pid}'/>"
+}
+
+# Which side the host kernel actually has the device on. QEMU holds a guest
+# device through usbfs; a Linux-owned device has real drivers (snd-usb-audio,
+# usbhid, ...). Prints windows, linux, or pending.
+host_side() {
+  local d="$1" i drv any=0 usbfs=0 real=0
+  for i in /sys/bus/usb/devices/"$d":*; do
+    [[ -e "$i" ]] || continue
+    any=1
+    drv="$(basename "$(readlink -f "$i/driver" 2>/dev/null)" 2>/dev/null || true)"
+    if [[ "$drv" == usbfs ]]; then usbfs=1
+    elif [[ -n "$drv" && "$drv" != driver ]]; then real=1
+    fi
+  done
+  if (( usbfs && !real )); then echo windows
+  elif (( real && !usbfs )); then echo linux
+  # No driver on any interface (iLok before its Windows driver is installed,
+  # vendor-class gadgets): nothing on the host holds it, and QEMU only claims
+  # interfaces once the guest configures the device. Either side is settled.
+  elif (( any && !usbfs && !real )); then echo none
+  else echo pending
+  fi
+}
+
+# Wait until the host kernel agrees with the move (Linux re-enumeration takes a
+# second or two after virsh returns).
+wait_side() {
+  local d="$1" want="$2" n
+  [[ -n "$d" ]] || return 0
+  for ((n = 0; n < 60; n++)); do
+    case "$(host_side "$d")" in "$want"|none) return 0 ;; esac
+    sleep 0.25
+  done
+  echo "warning: $d did not settle on $want within 15s" >&2
+  return 3
+}
+
+log() {
+  echo "$*" >&2
+  logger -t xforge-usb-switch -- "$*" 2>/dev/null || true
+}
+
+has_audio_streaming() {
+  local d="$1" i
+  for i in /sys/bus/usb/devices/"$d":*; do
+    [[ "$(cat "$i/bInterfaceClass" 2>/dev/null)" == 01 &&
+       "$(cat "$i/bInterfaceSubClass" 2>/dev/null)" == 02 ]] && return 0
+  done
+  return 1
+}
+
+# ALSA card numbers with PCM devices that the USB device exposes on the host.
+usb_pcm_cards() {
+  local d="$1" c
+  for c in /sys/bus/usb/devices/"$d":*/sound/card*; do
+    compgen -G "$c/pcmC*" >/dev/null || continue
+    echo "${c##*/card}"
+  done
+}
+
+pipewire_has_cards() {
+  pw-dump 2>/dev/null | python3 -c '
+import json, sys
+want = set(sys.argv[1:])
+have = {str(o["info"]["props"].get("api.alsa.card"))
+        for o in json.load(sys.stdin)
+        if o.get("type") == "PipeWire:Interface:Device"
+        and (o.get("info") or {}).get("props", {}).get("device.api") == "alsa"}
+sys.exit(0 if want <= have else 1)
+' "$@"
+}
+
+wait_pipewire_cards() {
+  local d="$1" tries="$2" n cards
+  for ((n = 0; n < tries; n++)); do
+    mapfile -t cards < <(usb_pcm_cards "$d")
+    (( ${#cards[@]} )) && pipewire_has_cards "${cards[@]}" && return 0
+    sleep 0.25
+  done
+  return 1
+}
+
+# A device handed back to Linux with an audio interface must show up in
+# PipeWire. PipeWire 1.0.x can silently skip a card whose number was last used
+# by a PCM-less card (see scripts/workstation/xforge-audio/udev); restarting
+# WirePlumber is the fallback, and it is logged so a recurrence is visible.
+ensure_pipewire_audio() {
+  local d="$1" cards
+  [[ -n "$d" ]] && has_audio_streaming "$d" || return 0
+  command -v pw-dump >/dev/null || return 0
+  wait_pipewire_cards "$d" 20 && return 0
+  mapfile -t cards < <(usb_pcm_cards "$d")
+  if (( ${#cards[@]} == 0 )); then
+    log "warning: $d $(sys_name "$d") has no ALSA PCM card after 5s"
+    return 0
+  fi
+  log "warning: ALSA card ${cards[*]} ($d $(sys_name "$d")) not in PipeWire after 5s; restarting wireplumber"
+  systemctl --user restart wireplumber.service
+  if wait_pipewire_cards "$d" 40; then
+    log "wireplumber restart recovered ALSA card ${cards[*]} ($d)"
+    return 0
+  fi
+  log "error: ALSA card ${cards[*]} ($d) still missing from PipeWire after wireplumber restart"
+  return 4
+}
+
+port_for_ids() {
+  local want="$1" d
+  for d in $(list_switchable); do
+    [[ "$(sys_ids "$d")" == "$want" ]] && { echo "$d"; return 0; }
+  done
+}
+
+xml_for() {
+  local vid="$1" pid="$2"
+  cat <<EOF
+<hostdev mode='subsystem' type='usb' managed='yes'>
+  <source startupPolicy='optional'>
+    <vendor id='0x${vid}'/>
+    <product id='0x${pid}'/>
+  </source>
+</hostdev>
+EOF
+}
+
+resolve_target() {
+  local spec="$1"
+  local d vid pid
+  if [[ "$spec" == *:* && "$spec" != *-* ]]; then
+    spec="$(printf '%s' "$spec" | tr '[:upper:]' '[:lower:]')"
+    for d in /sys/bus/usb/devices/*; do
+      [[ -e "$d/idVendor" ]] || continue
+      [[ "$(basename "$d")" == *:* ]] && continue
+      vid="$(tr '[:upper:]' '[:lower:]' < "$d/idVendor")"
+      pid="$(tr '[:upper:]' '[:lower:]' < "$d/idProduct")"
+      if [[ "$vid:$pid" == "$spec" ]]; then
+        printf '%s %s %s\n' "$(basename "$d")" "$vid" "$pid"
+        return 0
+      fi
+    done
+    echo "error: no host device $spec" >&2
+    return 1
+  fi
+  d="$spec"
+  [[ -e "/sys/bus/usb/devices/$d/idVendor" ]] || { echo "error: no sysfs $d" >&2; return 1; }
+  vid="$(tr '[:upper:]' '[:lower:]' < "/sys/bus/usb/devices/$d/idVendor")"
+  pid="$(tr '[:upper:]' '[:lower:]' < "/sys/bus/usb/devices/$d/idProduct")"
+  printf '%s %s %s\n' "$d" "$vid" "$pid"
+}
+
+assert_not_keep() {
+  local sysdev="$1"
+  if in_list "$sysdev" "${LINUX_KEEP_PORTS[@]}"; then
+    echo "error: $sysdev is a Linux recovery socket. Leave it on the host." >&2
+    exit 2
+  fi
+}
+
+attach_one() {
+  local spec="$1" sysdev vid pid tmp
+  read -r sysdev vid pid <<<"$(resolve_target "$spec")"
+  assert_not_keep "$sysdev"
+  if is_hub "$sysdev"; then
+    echo "error: $sysdev is a hub; attach the device on a hub port, not the hub" >&2
+    exit 2
+  fi
+  if guest_has_usb "$vid" "$pid"; then
+    echo "windows already <- $sysdev $vid:$pid $(sys_name "$sysdev")"
+    return 0
+  fi
+  tmp="$(mktemp)"
+  xml_for "$vid" "$pid" >"$tmp"
+  if ! virsh attach-device "$DOMAIN" "$tmp" --live --config >/dev/null; then
+    virsh attach-device "$DOMAIN" "$tmp" --live >/dev/null
+  fi
+  rm -f "$tmp"
+  wait_side "$sysdev" windows
+  echo "windows <- $sysdev $vid:$pid $(sys_name "$sysdev")"
+}
+
+detach_one() {
+  local spec="$1" sysdev vid pid tmp
+  if [[ "$spec" == *:* && "$spec" != *-* ]]; then
+    spec="$(printf '%s' "$spec" | tr '[:upper:]' '[:lower:]')"
+    vid="${spec%%:*}"
+    pid="${spec##*:}"
+    sysdev=""
+  else
+    read -r sysdev vid pid <<<"$(resolve_target "$spec")"
+    assert_not_keep "$sysdev"
+  fi
+  tmp="$(mktemp)"
+  xml_for "$vid" "$pid" >"$tmp"
+  if ! virsh detach-device "$DOMAIN" "$tmp" --live --config >/dev/null 2>&1; then
+    virsh detach-device "$DOMAIN" "$tmp" --live >/dev/null
+  fi
+  rm -f "$tmp"
+  [[ -n "$sysdev" ]] || sysdev="$(port_for_ids "$vid:$pid")"
+  wait_side "$sysdev" linux
+  ensure_pipewire_audio "$sysdev"
+  echo "linux   <- $vid:$pid"
+}
+
+cmd_status() {
+  echo "domain $(virsh domstate "$DOMAIN" 2>/dev/null || echo absent)"
+  echo
+  echo "=== linux recovery sockets (never pass) ==="
+  local p
+  for p in "${LINUX_KEEP_PORTS[@]}"; do
+    if [[ -e "/sys/bus/usb/devices/$p/idVendor" ]]; then
+      printf '  %-8s %s  %s\n' "$p" "$(sys_ids "$p")" "$(sys_name "$p")"
+    else
+      printf '  %-8s empty (reserved Linux)\n' "$p"
+    fi
+  done
+  echo
+  echo "=== switchable (Windows-default, script-flip) ==="
+  local d id owner xml
+  xml="$(guest_xml)"
+  while read -r d; do
+    [[ -n "$d" ]] || continue
+    id="$(sys_ids "$d")"
+    owner=linux
+    guest_has_usb "${id%%:*}" "${id##*:}" "$xml" && owner=windows
+    [[ "$owner" == windows && "$(host_side "$d")" =~ ^(linux|pending)$ ]] && owner="pending (try: xforge-usb-switch reconcile)"
+    printf '  %-8s %s  %s  %s\n' "$d" "$id" "$(sys_name "$d")" "$owner"
+  done < <(list_switchable)
+}
+
+cmd_status_porcelain() {
+  local state p d id owner xml name
+  state="$(virsh domstate "$DOMAIN" 2>/dev/null || echo absent)"
+  printf 'domain\t%s\t%s\n' "$DOMAIN" "$state"
+  for p in "${LINUX_KEEP_PORTS[@]}"; do
+    if [[ -e "/sys/bus/usb/devices/$p/idVendor" ]]; then
+      printf 'keep\t%s\t%s\t%s\n' "$p" "$(sys_ids "$p")" "$(sys_name "$p")"
+    else
+      printf 'keep\t%s\t\tempty\n' "$p"
+    fi
+  done
+  xml="$(guest_xml)"
+  while read -r d; do
+    [[ -n "$d" ]] || continue
+    id="$(sys_ids "$d")"
+    name="$(sys_name "$d")"
+    owner=linux
+    guest_has_usb "${id%%:*}" "${id##*:}" "$xml" && owner=windows
+    # Only a guest-owned device can be stuck. Linux userspace (usbmuxd, libusb
+    # apps) also holds devices through usbfs, so usbfs alone isn't "windows".
+    [[ "$owner" == windows && "$(host_side "$d")" =~ ^(linux|pending)$ ]] && owner=pending
+    printf 'switch\t%s\t%s\t%s\t%s\n' "$d" "$id" "$name" "$owner"
+  done < <(list_switchable)
+}
+
+cmd_status_json() {
+  local tmp
+  tmp="$(mktemp)"
+  cmd_status_porcelain >"$tmp"
+  python3 - "$tmp" <<'PY'
+import json, sys
+from pathlib import Path
+
+domain = {"name": None, "state": "absent"}
+keep = []
+switchable = []
+for raw in Path(sys.argv[1]).read_text().splitlines():
+    parts = raw.split("\t")
+    if not parts or not parts[0]:
+        continue
+    kind = parts[0]
+    if kind == "domain":
+        domain = {"name": parts[1], "state": parts[2] if len(parts) > 2 else "absent"}
+    elif kind == "keep":
+        keep.append({
+            "port": parts[1],
+            "id": parts[2] if len(parts) > 2 else "",
+            "name": parts[3] if len(parts) > 3 else "",
+        })
+    elif kind == "switch":
+        switchable.append({
+            "port": parts[1],
+            "id": parts[2],
+            "name": parts[3],
+            "owner": parts[4] if len(parts) > 4 else "linux",
+        })
+windows = sum(1 for item in switchable if item["owner"] == "windows")
+pending = sum(1 for item in switchable if item["owner"] == "pending")
+print(json.dumps({
+    "domain": domain,
+    "keep": keep,
+    "switchable": switchable,
+    "counts": {
+        "windows": windows,
+        "linux": len(switchable) - windows - pending,
+        "pending": pending,
+        "keep": len(keep),
+    },
+}, ensure_ascii=False))
+PY
+  rm -f "$tmp"
+}
+
+# Live guest USB hostdevs as "vid pid bus device" (bus/device = what libvirt
+# resolved at attach time).
+guest_usb_sources() {
+  guest_xml | python3 -c '
+import sys, xml.etree.ElementTree as ET
+data = sys.stdin.read()
+if not data.strip():
+    sys.exit(0)
+for h in ET.fromstring(data).iter("hostdev"):
+    if h.get("type") != "usb":
+        continue
+    src = h.find("source")
+    v, p, a = src.find("vendor"), src.find("product"), src.find("address")
+    if v is None or p is None or a is None:
+        continue
+    print(v.get("id")[2:].lower(), p.get("id")[2:].lower(), int(a.get("bus")), int(a.get("device")))
+'
+}
+
+# Re-point guest hostdevs whose device was replugged (new device number).
+# Unplugged devices are left alone; they get picked up on replug. A device
+# replugged into a Linux recovery socket is not a switchable match, so it stays
+# on Linux.
+cmd_reconcile() {
+  [[ "$(virsh domstate "$DOMAIN" 2>/dev/null)" == running ]] || return 0
+  local vid pid bus dev d matches tmp rc=0
+  while read -r vid pid bus dev; do
+    [[ -n "$vid" ]] || continue
+    matches=()
+    for d in $(list_switchable); do
+      [[ "$(sys_ids "$d")" == "$vid:$pid" ]] && matches+=("$d")
+    done
+    (( ${#matches[@]} == 1 )) || continue
+    d="${matches[0]}"
+    [[ "$(cat "/sys/bus/usb/devices/$d/busnum")" == "$bus" &&
+       "$(cat "/sys/bus/usb/devices/$d/devnum")" == "$dev" ]] && continue
+    tmp="$(mktemp)"
+    xml_for "$vid" "$pid" >"$tmp"
+    if virsh detach-device "$DOMAIN" "$tmp" --live </dev/null >/dev/null &&
+       virsh attach-device "$DOMAIN" "$tmp" --live </dev/null >/dev/null; then
+      wait_side "$d" windows || rc=$?
+      echo "reattached $d $vid:$pid $(sys_name "$d") (was $bus/$dev)"
+    else
+      echo "error: could not reattach $d $vid:$pid" >&2
+      rc=1
+    fi
+    rm -f "$tmp"
+  done < <(guest_usb_sources)
+  return "$rc"
+}
+
+cmd_watch() {
+  cmd_reconcile || true
+  local line
+  udevadm monitor --udev --subsystem-match=usb/usb_device | while read -r line; do
+    [[ "$line" == *" add "* ]] || continue
+    sleep 1  # let the rest of a burst (hub replug) land first
+    cmd_reconcile </dev/null || true
+  done
+}
+
+expand_switchable() {
+  local spec
+  for spec in "$@"; do
+    if [[ "$spec" == "--switchable" ]]; then
+      list_switchable
+    else
+      printf '%s\n' "$spec"
+    fi
+  done
+}
+
+[[ $# -ge 1 ]] || usage
+cmd="$1"; shift || true
+
+case "$cmd" in
+  status)
+    case "${1:-}" in
+      --json) cmd_status_json ;;
+      --porcelain) cmd_status_porcelain ;;
+      "") cmd_status ;;
+      *) usage ;;
+    esac
+    ;;
+  to-windows)
+    [[ $# -ge 1 ]] || usage
+    mapfile -t targets < <(expand_switchable "$@")
+    for spec in "${targets[@]}"; do
+      [[ -n "$spec" ]] || continue
+      attach_one "$spec"
+    done
+    ;;
+  to-linux)
+    [[ $# -ge 1 ]] || usage
+    mapfile -t targets < <(expand_switchable "$@")
+    for spec in "${targets[@]}"; do
+      [[ -n "$spec" ]] || continue
+      detach_one "$spec"
+    done
+    ;;
+  reconcile) cmd_reconcile ;;
+  watch) cmd_watch ;;
+  *) usage ;;
+esac

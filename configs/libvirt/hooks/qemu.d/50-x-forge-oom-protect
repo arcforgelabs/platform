@@ -1,0 +1,40 @@
+#!/bin/sh
+# libvirt qemu hook: make the kernel OOM killer pick other processes before
+# win11-gpu. Its 32 GiB is pinned by VFIO, so it is always the single biggest
+# process and, at oom_score_adj 0, always the first victim of a global OOM.
+# -900 leaves it killable only when nothing else is left.
+#
+# Install: /etc/libvirt/hooks/qemu.d/50-x-forge-oom-protect (root, 0755),
+# then restart libvirtd so it sees the new hook. Running VMs keep running.
+# libvirt (6.5 and later) runs every executable in hooks/qemu.d/ in order.
+# It calls the hook with "started" when the VM starts and with "reconnect"
+# for each running VM when libvirtd restarts, so a restart re-applies -900.
+# Never call virsh from a hook; it deadlocks libvirtd.
+# Args: $1 domain, $2 operation, $3 sub-operation. Domain XML on stdin.
+
+domain="$1"
+operation="$2"
+
+case "$operation" in
+  started|reconnect) ;;
+  *) exit 0 ;;
+esac
+
+case "$domain" in
+  win11-gpu) adj=-900 ;;
+  *) exit 0 ;;
+esac
+
+pidfile="/run/libvirt/qemu/${domain}.pid"
+[ -r "$pidfile" ] || exit 0
+pid="$(cat "$pidfile")"
+case "$pid" in
+  ''|*[!0-9]*) exit 0 ;;
+esac
+
+if { echo "$adj" > "/proc/${pid}/oom_score_adj"; } 2>/dev/null; then
+  logger -t x-forge-oom-protect "${domain} ${operation}: qemu pid ${pid} oom_score_adj=${adj}"
+else
+  logger -p user.warning -t x-forge-oom-protect "${domain} ${operation}: qemu pid ${pid}: could not set oom_score_adj=${adj}; the VM is NOT protected"
+fi
+exit 0

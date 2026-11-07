@@ -38,6 +38,8 @@ class InternalProfile(unittest.TestCase):
                         'staff': {'emails': ['staff@arcforge.au', 'admin@arcforge.au']}, 'support_email': 'admin@arcforge.au',
                     }
                 config = json.loads(Templar(loader=DataLoader(), variables=values).template(template))
+                # Bound idle stdio MCP children across every supported profile.
+                self.assertEqual(config['mcp']['sessionIdleTtlMs'], 600000)
                 self.assertEqual(config['agents']['defaults']['sandbox']['mode'], 'all')
                 self.assertFalse(config['tools']['elevated']['enabled'])
                 if profile == 'maintenance':

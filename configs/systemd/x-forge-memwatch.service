@@ -1,0 +1,12 @@
+[Unit]
+Description=X Forge memory watch sample (top consumers, PSI, swap, OOM count)
+Documentation=file://%h/repos/platform/docs/workstation-utilities.md
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/x-forge-memwatch sample
+Nice=10
+IOSchedulingClass=idle
+MemoryMax=64M
+# Keep the 30-second Started/Finished lines out of the journal.
+LogLevelMax=warning

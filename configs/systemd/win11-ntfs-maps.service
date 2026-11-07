@@ -1,0 +1,14 @@
+[Unit]
+Description=GPT wrappers for the Windows NTFS partitions
+Before=libvirtd.service
+After=local-fs.target
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/win11-ntfs-maps
+ExecStop=/usr/local/sbin/win11-ntfs-maps stop
+
+[Install]
+WantedBy=multi-user.target

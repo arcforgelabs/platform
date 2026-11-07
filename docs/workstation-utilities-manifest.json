@@ -1,0 +1,199 @@
+{
+  "source": "arcforgelabs/infrastructure",
+  "commit": "f482c7a76c2096ced9c491773a547d4e217314d0",
+  "files": [
+    {
+      "path": "configs/libvirt/hooks/qemu.d/50-x-forge-oom-protect",
+      "sourceBlob": "65277c409abbc8cb616045b9443369e241c0c33b",
+      "sha256": "c930129505b4cde58dc72195a64d3e932e2662faafedad6ee594eb3fe5ec2559",
+      "changed": false
+    },
+    {
+      "path": "configs/systemd/claude-remote-control-projects.target",
+      "sourceBlob": "d82a46aac845cef1502ce925559146e3f416fee1",
+      "sha256": "ae744e36ab7340afacbb3639c1ceb63cbe4164e13279716eea507229509f1c10",
+      "changed": false
+    },
+    {
+      "path": "configs/systemd/claude-remote-control.service",
+      "sourceBlob": "a781b31f02cd5ee17de42d88e1413cda7d03f36e",
+      "sha256": "eef77da837b05721ddd5d20b4c8d3751c0a3f6fd9c50e8432aa670db03fc691b",
+      "changed": true
+    },
+    {
+      "path": "configs/systemd/claude-remote-control-template.service",
+      "sourceBlob": "2715c91810625c7c5975e4f3a5e3dda639c1d060",
+      "sha256": "c94dc5b3b746d50579ca0a2639735ef3f3bd0eabebdf649770844b79cbc8f7ca",
+      "changed": false,
+      "sourcePath": "configs/systemd/claude-remote-control@.service"
+    },
+    {
+      "path": "configs/systemd/codex-remote-control.service",
+      "sourceBlob": "ee83c0d3552043589facbe91e041dd1719902bb3",
+      "sha256": "9ff9219c45f91b6bb94f76ff491694cf074203815065035a5260f0b2de9817a5",
+      "changed": false
+    },
+    {
+      "path": "configs/systemd/win11-ntfs-maps.service",
+      "sourceBlob": "5337eb6ac2b781da1ad559fd1c8fb32ba61c5313",
+      "sha256": "0607042b2b15cf992e51131b1da1ed97763a2d8c562eec8ce7ea6423d8a6046d",
+      "changed": false
+    },
+    {
+      "path": "configs/systemd/x-forge-memwatch.service",
+      "sourceBlob": "2765300e5578c413dcbcd7cb89bf335020f81cfe",
+      "sha256": "b0a3f2d2c4b81bdf3311f6b9952714b45f01ce34f1c7929cbe2bae865c3d155c",
+      "changed": true
+    },
+    {
+      "path": "configs/systemd/x-forge-memwatch.timer",
+      "sourceBlob": "28cbe48a8e432c1a6ae6f208274fd8d9852567ec",
+      "sha256": "8334af6f3aab8a129d414160de734c16e2cd1cfe1e18e6dc1528e1080a36c4ee",
+      "changed": false
+    },
+    {
+      "path": "scripts/workstation/bitwarden-update-check/99bitwarden-update-check",
+      "sourceBlob": "9c5c610949deb051b93f0ef0ca09bab210edf674",
+      "sha256": "3a5c7264546c6e1d35da11c5e00807c9a92bef143573dcac2d7f0a6606961c2e",
+      "changed": false
+    },
+    {
+      "path": "scripts/workstation/bitwarden-update-check/bitwarden-update-check",
+      "sourceBlob": "2f0a35ad3525d67f575a607f4e48fed190d66216",
+      "sha256": "735372c9e9520ee458080243168aa054bb8a098d1e7f3e5cdba3074b5863672e",
+      "changed": false
+    },
+    {
+      "path": "scripts/workstation/bitwarden-update-check/install.sh",
+      "sourceBlob": "05fe3269790fe28e9b2d9ffc304afdf264d5f360",
+      "sha256": "770c00f9ac2964adb79d29933da6e112ef72c98d74c92687b8169a91db262f23",
+      "changed": false
+    },
+    {
+      "path": "scripts/workstation/claude-remote-control-start-delay",
+      "sourceBlob": "30263a7a28f2209650390a564bd2b422d2bdb78b",
+      "sha256": "67da6203d31714c043529be188963af3a7eeafb4f6a7877e2f83c14dea5a83c2",
+      "changed": false
+    },
+    {
+      "path": "scripts/workstation/install-agent-remote-control.sh",
+      "sourceBlob": "ff0a9ee0b06ae9a44150585d011385ac06325a7d",
+      "sha256": "db615d7d00e2e568dbe7e5acd181ff1821defc8c13de63a5fe8d6eed14874970",
+      "changed": true
+    },
+    {
+      "path": "scripts/workstation/perforce/sweep-stale-locks.sh",
+      "sourceBlob": "db0cf83c6cb23579907e793da7bcc64570d674e8",
+      "sha256": "e54e8ce5e5de11e2e8de22b836a0527ac97b05b59ca5335144672a2176ef709c",
+      "changed": false
+    },
+    {
+      "path": "scripts/workstation/perforce/systemd/p4-sweep-stale-locks.service",
+      "sourceBlob": "b28934e35088797448775c8f94d520453d274327",
+      "sha256": "49e5233ef007c3848586452ab641ed7f878a4ca2374ec81d5d09d19ed22c122a",
+      "changed": false
+    },
+    {
+      "path": "scripts/workstation/perforce/systemd/p4-sweep-stale-locks.timer",
+      "sourceBlob": "498ce597ba0bcb2cc18b4e3bcb7f0c535a05cd79",
+      "sha256": "71eda4edf867e6b89265d622afe1602435409a91cca735cc0f4f797daefaeb41",
+      "changed": false
+    },
+    {
+      "path": "scripts/workstation/win11-ntfs-maps",
+      "sourceBlob": "83c4d2928a566acb20d1b5414c800731e85b41db",
+      "sha256": "fbcac06e50f9e66c519052da863f3e30bcaa7c1af005f647a13c63c9a1302484",
+      "changed": false
+    },
+    {
+      "path": "scripts/workstation/x-forge-memwatch",
+      "sourceBlob": "a79b56d94e268e002e7ad60fb13fb359918acf18",
+      "sha256": "f2d555c9d65caaec471bfe63b4d690957ea06ed2e1ede369f2d4db6dd9a89806",
+      "changed": false
+    },
+    {
+      "path": "scripts/workstation/xforge-audio/README.md",
+      "sourceBlob": "d14312b5f48cc7c4b084b129126d59133381ae20",
+      "sha256": "13ec6c4871e0a94d5a06a554a12bd2b20fd32dc7753580bda33fba4e90300a9d",
+      "changed": true
+    },
+    {
+      "path": "scripts/workstation/xforge-audio/install.sh",
+      "sourceBlob": "64e4b6598afa44b60ef873c339593f31f56bc7d8",
+      "sha256": "14df8a5a08fee52b62d06768dd55e4ae0dfea8de632b8c96618624ab567a24b0",
+      "changed": false
+    },
+    {
+      "path": "scripts/workstation/xforge-audio/udev/89-xforge-pcmless-sound-acp-ignore.rules",
+      "sourceBlob": "e282dd7bb6886e7a13b803cd2301e0cd55f1cf03",
+      "sha256": "37d2e0ad1c728174df3f31f5d29da1e81f97352011406eb5ef1106b83b526478",
+      "changed": false
+    },
+    {
+      "path": "scripts/workstation/xforge-audio/wireplumber/bluetooth.lua.d/51-xforge-audio-priority.lua",
+      "sourceBlob": "384b82580050e89601d2e0542c8614384a6cc7ba",
+      "sha256": "8c2ab10fc504010fb25c610b25dd68dabb1ba823fb8e92009c33b416742ac22c",
+      "changed": false
+    },
+    {
+      "path": "scripts/workstation/xforge-audio/wireplumber/main.lua.d/51-xforge-audio-priority.lua",
+      "sourceBlob": "9c60a47e44d54c235fd66e828f74fb8f3ab6a250",
+      "sha256": "6021911965311f508d18993f99748f8701f1398cf97d5ba0f26bdb0578b1bafb",
+      "changed": false
+    },
+    {
+      "path": "scripts/workstation/xforge-usb-switch/.gitignore",
+      "sourceBlob": "08516acb8e73087c849471c9ffdf7332803a0fbb",
+      "sha256": "0dba3a2e97b79279ad71037a2e1ddd522cc67e56a03fbd899c845ea8cb525c6d",
+      "changed": false
+    },
+    {
+      "path": "scripts/workstation/xforge-usb-switch/LICENSE",
+      "sourceBlob": "105a6ecc189a100c97b8ce73c3f41215ccc9d90b",
+      "sha256": "04184cfab831fcae8ff9843374a03e17f9d7ca61f362fcaca37d29b83dc7c3b2",
+      "changed": false
+    },
+    {
+      "path": "scripts/workstation/xforge-usb-switch/README.md",
+      "sourceBlob": "88bdb2aae1fe992929a2d7889c26c01c4c097a7d",
+      "sha256": "a1cd51ff39e938aec3265e0c20b9a396fa762c5379db9823d9f646f42a237b5d",
+      "changed": true
+    },
+    {
+      "path": "scripts/workstation/xforge-usb-switch/bin/xforge-usb-switch",
+      "sourceBlob": "d147cceefc64c02868d157cdbd240d7321820efb",
+      "sha256": "b0a01998ce97ad79646cfba397e5d955a5a71c0ef1cd4b39a323b0c2c4581607",
+      "changed": false
+    },
+    {
+      "path": "scripts/workstation/xforge-usb-switch/icons/xforge-usb-switch.svg",
+      "sourceBlob": "e4839a0467b5292665efc8b34b41196665857de0",
+      "sha256": "005878cff4061b2eb4c45d7425531db14b072acae7654fd135cec12e4114f982",
+      "changed": false
+    },
+    {
+      "path": "scripts/workstation/xforge-usb-switch/install.sh",
+      "sourceBlob": "4e88dc647903eed0c6b7362fed78c13b64762d10",
+      "sha256": "e1761a5dcae174b198d65f11bcb8316027e2f62be039805f20831a68a9632094",
+      "changed": false
+    },
+    {
+      "path": "scripts/workstation/xforge-usb-switch/packaging/xforge-usb-switch.desktop.in",
+      "sourceBlob": "970d3d35d930eb97f004582a8e5937ac2c2183d8",
+      "sha256": "867b055c8fab4919bec346342820099560f610fee1df86171ccd25ce06a63303",
+      "changed": false
+    },
+    {
+      "path": "scripts/workstation/xforge-usb-switch/packaging/xforge-usb-watch.service.in",
+      "sourceBlob": "023241a53a713dd1a24ca549f0637e09c0c3592d",
+      "sha256": "5621004409244a90c0011c7da8763b8a890183e3f4f09efb496cd08f50c693d1",
+      "changed": false
+    },
+    {
+      "path": "scripts/workstation/xforge-usb-switch/tray/xforge-usb-tray.py",
+      "sourceBlob": "6e550e57748caa132fb07797e170a298ee71aeb8",
+      "sha256": "bed044546a5922ee732feaef390c907faae8b1bb1a98f384bdf2ff29178b9abb",
+      "changed": false
+    }
+  ]
+}

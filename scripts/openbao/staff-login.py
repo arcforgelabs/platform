@@ -48,9 +48,8 @@ def bao(args, payload, env):
     return result.stdout
 
 
-def main():
-    if len(sys.argv) != 1:
-        sys.exit(__doc__)
+def login(deliver, *, mint=False):
+    """Return a short-lived staff token in memory; deliver link only via caller custody."""
     pins = Path(os.environ.get("OPENBAO_STAFF_JWT_FILE", Path(__file__).with_name("staff-jwt.json")))
     issuer = json.loads(pins.read_text())["bound_issuer"]
     if not issuer.startswith("https://") or not os.environ.get("BAO_ADDR", "").startswith("https://"):
@@ -59,39 +58,54 @@ def main():
     op = urllib.request.build_opener(
         urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx), NoRedirect(),
     )
-    code, dev = post(op, issuer, "auth/device", {"client_id": "openbao-cli"})
+    client = "openbao-mint" if mint else "openbao-cli"
+    code, dev = post(op, issuer, "auth/device", {"client_id": client})
     if code != 200:
         sys.exit(f"Device sign-in refused (HTTP {code}). Check the staff client; then try again.")
-    print("Open this link on the tailnet and sign in with your YubiKey:")
-    print(dev["verification_uri_complete"])
-    print("The link carries the code (" + dev["user_code"] + "). You do not type it.")
-    deadline = time.monotonic() + int(dev["expires_in"])
+    link = dev["verification_uri_complete"]
+    target = urllib.parse.urlsplit(link)
+    source = urllib.parse.urlsplit(issuer)
+    if target.scheme != "https" or target.netloc != source.netloc or target.username or target.password:
+        sys.exit("Device verification link is outside the pinned issuer")
+    lifetime = int(dev["expires_in"])
     interval = int(dev.get("interval", 5))
+    if not 1 <= lifetime <= 600 or not 1 <= interval <= 60:
+        sys.exit("Device flow supplied invalid timing bounds")
+    deliver(link)
+    deadline = time.monotonic() + lifetime
     while time.monotonic() < deadline:
         time.sleep(interval)
         if time.monotonic() >= deadline:
             break
         code, token = post(op, issuer, "token", {
             "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-            "client_id": "openbao-cli", "device_code": dev["device_code"],
+            "client_id": client, "device_code": dev["device_code"],
         })
         if code == 200:
             env = os.environ.copy()
             # An old token or a wrapping setting must not change this login.
             for name in ("BAO_TOKEN", "VAULT_TOKEN", "BAO_WRAP_TTL", "VAULT_WRAP_TTL"):
                 env.pop(name, None)
-            reply = bao(["write", "-format=json", "auth/jwt-staff/login", "-"],
-                        json.dumps({"role": "staff", "jwt": token["access_token"]}).encode(), env)
+            reply = bao(["write", "-format=json", "auth/jwt-mint/login" if mint else "auth/jwt-staff/login", "-"],
+                        json.dumps({"role": "mint-parent" if mint else "staff", "jwt": token["access_token"]}).encode(), env)
             auth = json.loads(reply)["auth"]
-            bao(["login", "-no-print", "-"], auth["client_token"].encode(), env)
-            print("Staff sign-in complete. The bao token helper holds the token for at most 15 minutes.")
-            print("Clear BAO_TOKEN and VAULT_TOKEN before your next bao command if either holds an old token.")
-            return
+            return auth["client_token"]
         if token.get("error") == "slow_down":
             interval += 5
         elif token.get("error") != "authorization_pending":
             sys.exit("Device sign-in stopped. Start again and approve your own code.")
     sys.exit("The code expired. Start sign-in again.")
+
+
+def main():
+    if len(sys.argv) != 1:
+        sys.exit(__doc__)
+    token = login(lambda link: print("Open this link and sign in with your YubiKey:\n" + link))
+    env = os.environ.copy()
+    for name in ("BAO_TOKEN", "VAULT_TOKEN", "BAO_WRAP_TTL", "VAULT_WRAP_TTL"):
+        env.pop(name, None)
+    bao(["login", "-no-print", "-"], token.encode(), env)
+    print("Staff sign-in complete; token helper holds the token for at most 15 minutes.")
 
 
 if __name__ == "__main__":

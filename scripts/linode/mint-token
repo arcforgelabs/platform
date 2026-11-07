@@ -491,6 +491,8 @@ def cmd_list(api: Api, a: argparse.Namespace) -> None:
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="linode-mint-token", description=__doc__.split("\n\n")[0])
+    p.add_argument("--job-approval", action="store_true",
+                   help="explicit single-job restricted device approval; default retains staff-approve batch")
     sub = p.add_subparsers(dest="cmd", required=True)
     m = sub.add_parser("mint")
     m.add_argument("label")
@@ -517,7 +519,7 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
-def parent_from_openbao(**wait) -> str:
+def parent_from_openbao(*, job_approval=False, **wait) -> str:
     """The parent from OpenBao kv-admin/linode/parent, after one staff-approve approval.
 
     The read, the approval wait and the revokes are the Cloudflare mint's
@@ -528,7 +530,7 @@ def parent_from_openbao(**wait) -> str:
     loader = importlib.machinery.SourceFileLoader("cloudflare_mint", path)
     lib = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(lib)
-    return lib.master_from_openbao(path=PARENT_PATH, **wait)
+    return lib.master_from_openbao(path=PARENT_PATH, job_approval=job_approval, **wait)
 
 
 def main(argv: list[str], parent=parent_from_openbao, curl: str = CURL, now: datetime | None = None) -> None:
@@ -540,7 +542,7 @@ def main(argv: list[str], parent=parent_from_openbao, curl: str = CURL, now: dat
     if checked and a.preflight:
         print(json.dumps({"preflight": "ok", "label": a.label}))
         return
-    api = Api(parent(), curl=curl)
+    api = Api(parent(job_approval=True) if a.job_approval else parent(), curl=curl)
     try:
         if a.cmd == "mint":
             cmd_mint(api, a, checked)
