@@ -83,6 +83,27 @@ If a README or script tells you to run a root-only form or to send a sudo
 password, it is stale. Do not run it; follow the routes above and fix the
 README in your pull request. Open work: platform#608.
 
+## Internal activation inputs
+
+Use the existing `place-key` owner for non-secret deployment inputs.
+Send one value on stdin through the authenticated operator connection.
+
+- `TF_VAR_hostname`, `TF_VAR_widget_hostname`, `TF_VAR_staff`,
+  `TF_VAR_support_email` and `TF_VAR_staff_identity_provider_id` belong only
+  to `plan|apply/maintenance-gateway.env` or `plan|apply/work-gateway.env`.
+- `TF_VAR_application_staff` belongs only to `plan|apply/keycloak.env`.
+  It takes the existing roster schema: email keys with first_name, last_name
+  and enabled fields. It cannot set passwords or assert email verification.
+- These files must already exist with protected credentials.
+  The command preserves unrelated fields and requires `--replace` for an existing input.
+- Supply reviewed identities and origins. The command checks their format.
+  The stack still checks issuer selection, support membership and lifecycle rules.
+  A successful placement does not prove authorization or sign-in.
+
+This extends no provider-secret read, public route or private infrastructure grant.
+Use the source-owned profile-adoption operation for the captured profile JSON.
+Never copy an apply credential into a plan file.
+
 ## What Samuel does by hand
 
 Samuel's hand steps are the tool gates below. Ask for them all in one
