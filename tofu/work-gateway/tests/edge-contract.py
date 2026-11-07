@@ -44,14 +44,12 @@ assert outputs['gateway_config']['value'] == {
     'staff': {'emails': ['operator@arcforge.au', 'member@arcforge.au']}, 'support_email': 'operator@arcforge.au',
 }
 assert outputs['host_secrets']['sensitive']
-# The real token read is apply-time because the tunnel is new. Prove the
-# narrow/sensitive passthrough without pretending a plan has fetched a token.
+# A new tunnel UUID/secret is apply-time. Prove the actual internal assembly
+# selects retained credentials and has no write-only token datasource.
 assert plan['configuration']['root_module']['outputs']['host_secrets']['expression']['references'] == ['module.edge.host_secrets', 'module.edge']
 module_outputs = plan['configuration']['root_module']['module_calls']['edge']['module']['outputs']
 assert module_outputs['host_secrets']['sensitive']
-assert module_outputs['host_secrets']['expression']['references'] == [
-    'data.cloudflare_zero_trust_tunnel_cloudflared_token.gateway.token',
-    'data.cloudflare_zero_trust_tunnel_cloudflared_token.gateway',
-]
+assert rows['module.edge.random_bytes.tunnel[0]']['length'] == 32
+assert not any('.data.cloudflare_zero_trust_tunnel_cloudflared_token.' in address for address in rows)
 assert plan['output_changes']['host_secrets']['after_unknown'] == {'tunnel_token': True}
 print('PASS: team shared edge, exact staff admission and narrow private controller handoff')

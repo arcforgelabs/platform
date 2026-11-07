@@ -35,6 +35,7 @@ resource "cloudflare_zero_trust_access_group" "support" {
 }
 module "edge" {
   source               = "../modules/gateway-edge"
+  retain_tunnel_secret = true
   name                 = "aegis"
   hostname             = var.hostname
   widget_hostname      = var.widget_hostname

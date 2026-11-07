@@ -41,6 +41,8 @@ for kind, group in [("staff", staff), ("support", support)]:
     assert rule["group"]["id"] == group["id"]
     assert all(v is None for k, v in rule.items() if k != "group"), "Only the email group grants admission"
 assert rows["module.edge.cloudflare_zero_trust_tunnel_cloudflared.gateway"]["name"] == "aegis-gw"
+assert rows["module.edge.random_bytes.tunnel[0]"]["length"] == 32
+assert not any(".data.cloudflare_zero_trust_tunnel_cloudflared_token." in address for address in rows), "Internal plans must not instantiate the write-only token endpoint"
 ingress = rows["module.edge.cloudflare_zero_trust_tunnel_cloudflared_config.gateway"]["config"]["ingress"]
 assert [i["hostname"] for i in ingress[:2]] == ["aegis.arcforge.au", "aegis-widgets.arcforge.au"]
 assert rows["module.edge.cloudflare_r2_bucket.backups"]["name"] == "arcforge-aegis-backups"

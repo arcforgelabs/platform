@@ -202,6 +202,10 @@ Conservative initial values for the approved 32 GiB host are therefore explicit:
   16 GiB is not a claim that every future archive fits or that a restore passed.
   Re-plan source budgets before increasing load or state beyond those bounds.
 
+The new tunnel opts into [retained connector-secret custody](../modules/gateway-edge/README.md#new-internal-tunnel-credentials)
+so refreshed plans need no write-only token-endpoint call. This is not an
+existing-tunnel conversion or rotation; preserve the encrypted root state.
+
 ## Offline proof
 
 ```bash

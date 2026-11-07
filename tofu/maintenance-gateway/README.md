@@ -59,6 +59,10 @@ Missing inputs fail before host mutation.
 This source does not grant Aegis host execution or repair privileges.
 The fixed deployment adapter is installed. Scoped credentials, certificate identity and live acceptance remain prerequisites.
 
+The new tunnel opts into [retained connector-secret custody](../modules/gateway-edge/README.md#new-internal-tunnel-credentials)
+so refreshed plans need no write-only token-endpoint call. This is not an
+existing-tunnel conversion or rotation; preserve the encrypted root state.
+
 ## Shared protected edge
 
 This stack also owns the Aegis edge through ../modules/gateway-edge. Proposed

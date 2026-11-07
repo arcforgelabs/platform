@@ -18,6 +18,6 @@ output "backup_bucket" {
 output "host_secrets" {
   sensitive = true
   value = {
-    tunnel_token = data.cloudflare_zero_trust_tunnel_cloudflared_token.gateway.token
+    tunnel_token = local.tunnel_token
   }
 }

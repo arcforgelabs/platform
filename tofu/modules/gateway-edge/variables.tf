@@ -12,6 +12,12 @@ variable "widget_hostname" {
     error_message = "The widget renderer must use a separate hostname outside the Access application."
   }
 }
+variable "retain_tunnel_secret" {
+  description = "New internal tunnels only: retain a connector secret in encrypted state so refreshed plans need Tunnel Read, not token-endpoint Write. Never enable on an existing tunnel."
+  type        = bool
+  default     = false
+}
+
 variable "tunnel_name" {
   type = string
 }
