@@ -3,6 +3,7 @@
 import contextlib
 import fcntl
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,9 @@ import sys
 CAPTURES = "/var/lib/platform-keycloak-profile"
 DELIVERIES = "/etc/arcforge/secrets/platform"
 KEY = "TF_VAR_application_user_profile_json"
+SPEC = importlib.util.spec_from_file_location("profile_compatibility", Path(__file__).with_name("profile-compatibility.py"))
+compatibility = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(compatibility)
 
 
 def directory(path, private=False):
@@ -130,13 +134,22 @@ def main():
     if sys.stdin.read():
         raise ValueError("one digest only")
     profile = baseline(digest)
+    represented, scalar_count = compatibility.representation(profile)
+    protected, _ = compatibility.representation(profile, protect=True)
     if sys.argv[1] == "review":
         stock = json.loads((Path(__file__).resolve().parents[2] / "tofu/keycloak/tests/fixtures/keycloak-26.8.1-user-profile.json").read_text())
         # No values or names from private extensions are printed. Paths could
         # contain private names, so return only count + structural diff hash.
         delta = differences(stock, profile)
         print("profile review: sha256=" + digest + " attributes=" + str(len(profile["attributes"])) + " stock_difference_count=" + str(len(delta)) + " difference_paths_sha256=" + hashlib.sha256(json.dumps(delta).encode()).hexdigest())
-        print("Structural receipt only; private owner must review extensions and provider compatibility before adoption.")
+        stock_represented, _ = compatibility.representation(stock)
+        report = {"provider": "5.10.0", "compatibility": "supported-subset",
+                  "classes": compatibility.classifications(stock_represented, represented),
+                  "validator_scalar_normalizations": scalar_count,
+                  "baseline_representation_sha256": hashlib.sha256(compatibility.canonical_bytes(represented)).hexdigest(),
+                  "protected_representation_sha256": hashlib.sha256(compatibility.canonical_bytes(protected)).hexdigest()}
+        print("profile compatibility: " + json.dumps(report, sort_keys=True, separators=(",", ":")))
+        print("Source codec compatibility only; private extension intent, fresh drift and reviewed plan remain owner gates.")
     else:
         deliver(profile)
         print("reviewed profile delivered to existing plan/apply inputs: sha256=" + digest)
@@ -145,6 +158,9 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except compatibility.Unsupported as error:
+        print("profile-schema: refused (" + str(error) + ")", file=sys.stderr)
+        sys.exit(1)
     except (ValueError, OSError, KeyError, TypeError) as error:
         print("profile-schema: refused (" + type(error).__name__ + ")", file=sys.stderr)
         sys.exit(1)

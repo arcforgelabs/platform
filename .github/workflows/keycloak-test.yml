@@ -54,3 +54,4 @@ jobs:
             tofu -chdir="$stack" test
             echo "::endgroup::"
           done
+          python3 scripts/keycloak/test-profile-provider.py
