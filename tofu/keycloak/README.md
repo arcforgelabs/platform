@@ -115,6 +115,43 @@ prod-forge-gateway under `/etc/arcforge/secrets/platform/`.
   Rotate through the reviewed mint/realm procedure, then revoke the old token.
   Register row: `keycloak-mail-token`.
 
+### Restoring missing provider/backend deliveries
+
+This is an existing deployed stack, not a new backend. The parent credential
+owner first inventories custody through existing fixed owners; do not read raw
+files through SSH, borrow another stack's keys, regenerate the state passphrase,
+replace the backend or mint a duplicate when usable custody exists. Keep the
+existing `arcforge-platform-tfstate-keycloak` bucket and installed encrypted
+`keycloak` state key. Missing/inaccessible state custody is a recovery blocker,
+not permission to run `new-state-key`.
+
+When credentials truly are absent and minting is approved, use the installed
+`scripts/cloudflare/mint-token` owner (its `--preflight` before a protected parent
+read) to create only missing root-0600 `plan/keycloak.env` and
+`apply/keycloak.env`: separate bucket-only S3 read versus object-write credentials
+with `--fields s3`. Never overwrite an existing file. Add the independently
+scoped Cloudflare provider token through the same mint owner with `--append`,
+`--fields cf` and reviewed zone/account permissions; the realm stack reads the
+zone and manages email-sending subdomain settings. Scope/lifetime/register
+metadata and actual granted vendor permission names require the credential
+owner's review; no broad parent token belongs in either file. SMTP remains the
+separate existing OpenBao `keycloak-customer/mail` owner, not a second env copy.
+
+Before migration, new deliveries must not introduce stale
+`TF_VAR_management_*` overrides: interactive `platform-tofu apply/tofu` loads
+file entries after the fixed owner exports its selected bootstrap/durable
+principal. `migrate-management` is the existing owner that later writes the
+durable management fields to both files. A conflicting pre-existing principal
+requires custody reconciliation, not blind file replacement or an apply.
+
+Then: fresh fixed capture -> strict `profile-review` plus private intent review
+-> explicit `profile-adopt` with that exact digest -> reviewed full migration
+plan/apply through the installed `platform-keycloak migrate-management` owner
+-> durable application access/master denial/full refreshed plan and delivery
+checks -> sign-in/revocation/recovery acceptance. Master-audit handoff and
+private recovery must pass before separately authorized bootstrap retirement.
+Do not run a naked realm apply or infer live acceptance from source tests.
+
 ### Explicit migration and retirement gates
 
 These are source routes, **not a report of live retirement**. Use a Deploy
@@ -255,9 +292,31 @@ acquired from production here. Before migration/ordinary realm apply:
 2. The fixed `profile-review` operation accepts only the captured raw SHA-256
    on stdin and emits a structural receipt (attribute count, stock difference
    count and difference-path hash), never the private schema values. This is NOT
-   a substitute for the private identity owner reviewing deployed extensions and
-   pinned-provider compatibility. Unknown extensions still fail the Terraform
-   compatibility gate; do not remove them. After that private review, explicit
+   a substitute for reviewing private extension intent. The same fixed owner now
+   validates a strict, lossless supported subset of `profile.tf` and provider
+   5.10.0 before either review OR adoption. A second receipt reports only fixed
+   difference classes/counts, validator scalar normalization count and SHA-256
+   hashes of complete baseline/protected PUT representations. Classes identify
+   stock-field categories, extension-attribute count, group changes and unmanaged
+   policy changes, never private names, paths or values. A one-difference count
+   alone is NOT acceptance. Numeric validator integers/booleans normalize to
+   strings; set ordering, empty optional containers, false multivalued and
+   DISABLED policy omission are representation-only normalizations. Only the
+   protected representation restricts username/email edit permissions to admin.
+   The raw artifact/delivered JSON remains unchanged by this codec.
+
+   Unknown fields, null/wrong field types, duplicate sets, double-empty attribute
+   permissions (which crash the pinned provider), ambiguous validator
+   strings starting `[`, annotation strings starting `{`, top-level annotation
+   arrays/scalars, nested validator objects/non-string arrays, floats and JSON
+   integers outside exact float64 range and non-NFC strings anywhere (keys or
+   values) are refused with fixed shape codes, not
+   coerced, stripped or printed. This deliberately conservative subset is narrower
+   than some Terraform conversions: a refusal needs compatibility work, never
+   deletion of an extension. The source codec has exact real-provider PUT proof
+   against synthetic loopback stock and extended schemas, not a live schema or
+   Keycloak server-acceptance receipt. Fresh drift, private extension intent and a
+   reviewed full plan remain gates. After that private review, explicit
    `profile-adopt` accepts the same digest on stdin, verifies the root-private
    captured bytes/hash, and merges only `TF_VAR_application_user_profile_json`
    into BOTH existing root-0600 `plan/keycloak.env` and `apply/keycloak.env`.
@@ -277,7 +336,7 @@ acquired from production here. Before migration/ordinary realm apply:
    No installed route previously supplied this baseline: capture alone could not
    unblock a plan, and migration only merged identity fields after its apply.
    Missing provider/backend input files remain the existing credential owner
-   stage; mint/place them first. A structural receipt is not live schema review.
+   stage; mint/place them first. A compatibility receipt is not live schema review.
    Fresh capture comparison and private review remain required before adoption
    and every apply.
 

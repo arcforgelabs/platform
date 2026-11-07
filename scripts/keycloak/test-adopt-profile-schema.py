@@ -72,7 +72,7 @@ class AdoptionTests(unittest.TestCase):
 
     def test_review_receipt_never_prints_private_schema(self):
         profile = json.loads(RAW)
-        profile["sensitive-extension-name"] = "private-value-must-not-print"
+        profile["attributes"][0]["annotations"] = {"sensitive-extension-name": "private-value-must-not-print"}
         raw = json.dumps(profile).encode()
         digest = hashlib.sha256(raw).hexdigest()
         artifact = self.captures / (digest + ".json")
@@ -85,6 +85,39 @@ class AdoptionTests(unittest.TestCase):
         self.assertIn("stock_difference_count=1", output.getvalue())
         self.assertNotIn("sensitive-extension-name", output.getvalue())
         self.assertNotIn("private-value-must-not-print", output.getvalue())
+        report = json.loads(output.getvalue().split("profile compatibility: ")[1].splitlines()[0])
+        self.assertEqual(report["compatibility"], "supported-subset")
+        self.assertEqual(report["classes"], {"stock_attribute_annotations": 1})
+        self.assertEqual(report["validator_scalar_normalizations"], 5)
+
+    def test_unsupported_private_shapes_refuse_review_and_adoption_before_placement(self):
+        mutations = [
+            (lambda p: p["attributes"].append(dict(p["attributes"][0], name="synthetic-extension", permissions={"view": [], "edit": []})), "unsupported-empty-permissions"),
+            (lambda p: p["attributes"].append(dict(p["attributes"][0], name="cafe\u0301")), "unsupported-non-nfc-string"),
+            (lambda p: p["attributes"][0].update(annotations={"cafe\u0301": "private-value"}), "unsupported-non-nfc-string"),
+            (lambda p: p["attributes"][0].update(validations={"synthetic": {"key": ["cafe\u0301"]}}), "unsupported-non-nfc-string"),
+            (lambda p: p.update({"sensitive-name": "private-value"}), "unsupported-profile-field"),
+            (lambda p: p["attributes"][0].update({"sensitive-name": "private-value"}), "unsupported-attribute-field"),
+            (lambda p: p["attributes"][0].update(annotations={"sensitive-name": ["private-value"]}), "unsupported-annotation-value"),
+            (lambda p: p["attributes"][0].update(annotations={"sensitive-name": "{private-value"}), "unsupported-annotation-value"),
+            (lambda p: p["attributes"][0].update(validations={"sensitive-name": {"key": {"private-value": 1}}}), "unsupported-validator-value"),
+            (lambda p: p["attributes"][0].update(validations={"sensitive-name": {"key": "[private-value"}}), "ambiguous-validator-string"),
+            (lambda p: p["attributes"][0].update(annotations={"sensitive-name": {"number": 2**53+1}}), "unsupported-json-number"),
+        ]
+        before = [(self.deliveries / mode / "keycloak.env").read_bytes() for mode in ("plan", "apply")]
+        for mutate, code in mutations:
+            profile = json.loads(RAW)
+            mutate(profile)
+            raw = json.dumps(profile).encode()
+            digest = hashlib.sha256(raw).hexdigest()
+            artifact = self.captures / (digest + ".json")
+            artifact.write_bytes(raw)
+            artifact.chmod(0o600)
+            for operation in ("review", "adopt"):
+                with self.subTest(operation=operation, code=code), mock.patch.object(adopt.os, "geteuid", return_value=0), mock.patch.object(adopt.sys, "argv", ["owner", operation]), mock.patch.object(adopt.sys, "stdin", io.StringIO(digest + "\n")):
+                    with self.assertRaisesRegex(adopt.compatibility.Unsupported, "^" + code + "$"):
+                        adopt.main()
+            self.assertEqual([(self.deliveries / mode / "keycloak.env").read_bytes() for mode in ("plan", "apply")], before)
 
     def test_missing_or_symlink_second_file_leaves_first_unchanged(self):
         first = self.deliveries / "plan/keycloak.env"
