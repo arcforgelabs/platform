@@ -1,6 +1,6 @@
-# The successor to Haven (prod-arc-haven): Arc Forge's own OpenClaw Gateway
-# on one Vultr bare metal server (platform#792). The old Linode Haven is not
-# imported or changed here; it is deleted later with its own named go.
+# Team Gateway: initially RoboForge alone, deployed by Aegis through
+# prod-forge-gateway on approved Vultr bare metal (platform#846).
+# Haven migration and deletion are separate later stages; no change here.
 # Related: arcforgelabs/platform#176, #127, #791.
 
 # Haven's tailnet tag: the grants to OpenBao (tcp:8200), Crabbox lease SSH and
@@ -24,7 +24,7 @@ resource "tailscale_tailnet_key" "join" {
 # edge case: the public address is open from first power-on until cloud-init
 # loads nftables (seconds, before any service but stock sshd on port 22 with
 # key-only sign-in is up).
-# mdisk_mode mirrors the two SSDs (RAID 1). The provider default is "none":
+# mdisk_mode mirrors the two NVMe disks (RAID 1). The provider default is "none":
 # one disk fault would then lose Arc's state (README, Run and maintain).
 resource "vultr_bare_metal_server" "work" {
   label            = var.label
@@ -38,6 +38,8 @@ resource "vultr_bare_metal_server" "work" {
   mdisk_mode       = "raid1"
 
   user_data = templatefile("${path.module}/cloud-init.yaml.tftpl", {
+    layout_collector       = file("${path.module}/collect-layout.py")
+    layout_sha256          = filesha256("${path.module}/collect-layout.py")
     hostname               = var.label
     fqdn                   = "${var.label}.${var.tailnet_domain}"
     tailscale_version      = var.tailscale_version

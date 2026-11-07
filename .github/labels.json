@@ -270,6 +270,11 @@
       "name": "stack: zone-security",
       "color": "c2e0c6",
       "description": "OpenTofu stack tofu/zone-security"
+    },
+    {
+      "name": "stack: maintenance-gateway",
+      "color": "c2e0c6",
+      "description": "Aegis maintenance Linode stack"
     }
   ]
 }

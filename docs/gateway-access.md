@@ -103,6 +103,27 @@ These are reviewed main-only stages of the approved827goal, not extra typed-go
 requests. Preserve coordinator slot, locks, required review/checks and each
 worker-owned Deploy; actual YubiKey/PIN ceremonies remain necessary.
 
+## Public application identity source
+
+The existing `platform-keycloak` wrapper owns fixed public-realm operations:
+keys, playbook, realm, migrate-management, check-management, master-events and
+retire-bootstrap. The updated source must be installed by platform-role-self
+before those new operations exist live. See tofu/keycloak/README.md for the
+realm-scoped credential migration, non-destructive master-audit handoff and
+private recovery gates. Ordinary realm work never falls back to master bootstrap.
+The staff roster is declarative in the same stack; no root shell or parallel
+console account-creation lane is implied. Source support is not live retirement.
+
+## Maintenance host source
+
+PR #849 adds platform-maintenance-gateway with a fixed Aegis target.
+Its modes are check, apply, sandbox-test, restore-test and model-login.
+It uses the existing deployment owner for main ancestry, locks and transient secrets.
+No caller supplies a host, file path, Ansible option or shell command.
+The root-only deployment key stays on prod-forge-gateway.
+The certificate dispatcher must explicitly admit its reviewed operations before Aegis can use them.
+Installing this wrapper does not grant that dispatcher access or enroll a new principal.
+
 ## When a step needs something off the list
 
 Put the change in code. Do not ask for a password.

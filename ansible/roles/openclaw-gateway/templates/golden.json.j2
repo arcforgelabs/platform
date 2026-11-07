@@ -1,6 +1,6 @@
 {#- The golden standard (New Customer Gateway, phase 5). Only stock settings;
     every secret is a file SecretRef into ~/.openclaw/secrets.json. -#}
-{%- set c = openclaw_gateway_customer -%}
+{%- set c = openclaw_gateway_identity -%}
 {%- set agent_id = openclaw_gateway_agent_id -%}
 {%- set main_ref = {'source': 'file', 'provider': 'main'} -%}
 {%- set trusted_proxy = {
@@ -80,6 +80,9 @@
     which adds sessions to indexed sources even with a notes-only array.
     Stock 2026.10.10 memory catch-up fully restores cold chats (platform#791).
     golden.yml rejects the merged combination before any stop/write. -#}
+{%- if openclaw_gateway_update_channel | default('') | length > 0 -%}
+{%- set _ = golden.update({'update': {'channel': openclaw_gateway_update_channel}}) -%}
+{%- endif -%}
 {%- if openclaw_gateway_has_openai_key | bool -%}
 {%- set _ = golden.update({'memory': {'search': {
   'provider': 'openai-compatible',
@@ -87,5 +90,46 @@
   'sources': ['memory', 'sessions'],
   'remote': {'baseUrl': 'https://api.openai.com/v1/', 'apiKey': main_ref | combine({'id': '/memory/openaiKey'})},
 }}}) -%}
+{%- endif -%}
+{%- if openclaw_gateway_profile | default('customer') != 'customer' -%}
+{# Stock v2026.11.5-beta.1 has no email-to-role config assignment: only
+   assignments.byGithubLogin and durable users.setRole(profileId, role).
+   identityScopes grants WS scopes, NOT roles, and is ignored by HTTP.
+   Staff therefore remain denied until their verified durable profile receives
+   member/administrator through users.setRole. Never broaden the default to
+   make first sign-in work. Guests are not an input to this maintenance profile. #}
+{%- set staff_scopes = ['operator.read', 'operator.write', 'operator.approvals', 'operator.questions'] -%}
+{%- set identity_scopes = {} -%}
+{%- for email in c.staff.emails -%}
+{%- set _ = identity_scopes.update({email: ['operator.admin'] if email == c.support_email else staff_scopes}) -%}
+{%- endfor -%}
+{%- set _ = golden.gateway.auth.update({'identityScopes': identity_scopes}) -%}
+{# Golden settings are recursively merged: explicitly retire the old observer
+   grant too, so a saved observer assignment cannot retain cross-session read. #}
+{%- set denied_role = {'sessions': {'others': 'none'}, 'agents': [], 'scopes': []} -%}
+{%- set _ = golden.gateway.update({'roles': {
+  'default': 'unassigned',
+  'definitions': {
+    'unassigned': denied_role,
+    'observer': denied_role,
+    'member': {'sessions': {'others': 'none'}, 'agents': [agent_id], 'scopes': staff_scopes},
+    'administrator': {'sessions': {'others': 'write'}, 'agents': '*', 'scopes': ['operator.admin']},
+  },
+}}) -%}
+{# Internal hosts use Knowledge, not the embedding-based memory-core provider.
+   Lossless owns conversational context. Both stores start empty on a fresh host. #}
+{%- set _ = golden.update({'plugins': {
+  'slots': {'contextEngine': 'lossless-claw', 'memory': 'knowledge'},
+  'entries': {
+    'lossless-claw': {'enabled': true, 'hooks': {'allowConversationAccess': true}},
+    'knowledge': {'enabled': true},
+    'memory-core': {'enabled': false},
+  },
+}}) -%}
+{%- set notes_policy = {'sources': ['memory'], 'rememberAcrossConversations': false} -%}
+{%- set _ = golden.update({'memory': {'search': notes_policy}}) -%}
+{%- endif -%}
+{%- if openclaw_gateway_profile | default('customer') == 'team' -%}
+{%- set _ = golden.update({'worktreeRoot': '/srv/openclaw-worktrees'}) -%}
 {%- endif -%}
 {{ golden | to_json }}

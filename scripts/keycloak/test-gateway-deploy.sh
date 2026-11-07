@@ -31,7 +31,7 @@ case "$1" in
     path="$1"; shift; f="$kv/${path//\//_}"
     [ "$mount" = secret ] || { echo "wrong mount" >&2; exit 2; }
     case "$op" in
-      get) [ -f "$f" ] || exit 2; if [ -n "$fieldname" ]; then jq -r --arg k "$fieldname" '.[$k]' "$f"; else cat "$f"; fi ;;
+      get) if [ "$path" = keycloak-customer/management-client ] && [ -f "$LOG/fail-management-lookup" ]; then exit 2; fi; [ -f "$f" ] || exit 2; if [ -n "$fieldname" ]; then jq -r --arg k "$fieldname" '.[$k]' "$f"; else cat "$f"; fi ;;
       put)
         if [ "$cas" = 0 ] && [ -f "$f" ]; then echo "check-and-set failed" >&2; exit 2; fi
         obj='{}'
@@ -42,14 +42,16 @@ esac
 B
 cat >"$work/bin/platform-tofu" <<'T'
 #!/usr/bin/env bash
-echo "$* KEYCLOAK_CLIENT_SECRET=${KEYCLOAK_CLIENT_SECRET:+set}" >>"$LOG/tofu.argv"
+echo "$* TF_VAR_management_client_secret=${TF_VAR_management_client_secret:+set}" >>"$LOG/tofu.argv"
+echo "${TF_VAR_management_client_id:-unset} ${TF_VAR_management_auth_realm:-unset}" >"$LOG/realm-identity"
+[ "$*" = "tofu tofu/keycloak output -raw management_client_secret" ] && printf management-SECRET
 # Like OpenTofu in a freshly fetched tree: no output before init.
 [ "$*" = "tofu tofu/keycloak-host init -input=false -lockfile=readonly" ] && : >"$LOG/tofu-init"
 if [ "$*" = "tofu tofu/keycloak-host output -json host_secrets" ]; then
   [ -f "$LOG/tofu-init" ] || { echo "Error: Backend initialization required" >&2; exit 1; }
   echo '{"tunnel_token":"tunnel-SECRET-1"}'
 fi
-[ "$1" = apply ] && [ -n "${KEYCLOAK_CLIENT_SECRET:-}" ] && echo "$KEYCLOAK_CLIENT_SECRET" >"$LOG/realm-secret"
+[ "$1" = apply ] && [ -n "${TF_VAR_management_client_secret:-}" ] && echo "$TF_VAR_management_client_secret" >"$LOG/realm-secret"
 [ "$1" = apply ] && [ -n "${TF_VAR_mail_token:-}" ] && echo "$TF_VAR_mail_token" >"$LOG/realm-mail"
 exit 0
 T
@@ -60,6 +62,12 @@ f="${*: -1}"; f="${f#keycloak_controller_secrets=}"
 stat -c %a "$f" >"$LOG/hostjson.mode"; stat -c %a "$(dirname "$f")" >"$LOG/rundir.mode"
 cp "$f" "$LOG/hostjson.copy"
 A
+# Transport failure only: this is not a fake Keycloak HTTP model.
+cat >"$work/bin/curl" <<'C'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$LOG/curl.argv"
+exit 97
+C
 printf '#!/bin/sh\necho 0\n' >"$work/bin/id"
 chmod +x "$work/bin/"*
 touch "$work/log/bao.argv"
@@ -93,22 +101,52 @@ out="$(run playbook)" && ok "playbook step runs" || bad "playbook failed: $out"
 want='{"admin_client_secret":"'"$adm"'","r2_access_key_id":"AKID-SECRET","r2_secret_access_key":"SAK-SECRET","tunnel_token":"tunnel-SECRET-1"}'
 [ "$(jq -cS . "$work/log/hostjson.copy")" = "$want" ] && ok "host.json holds the four fields, no stray newline" || bad "host.json: $(jq -cS . "$work/log/hostjson.copy")"
 
-# 5. realm: stops without the mail token; then the client secret and the
+# 5. All other prerequisites exist: refusal must be the missing durable key.
+echo '{"CLOUDFLARE_API_TOKEN":"MAIL-SECRET"}' >"$work/kv/keycloak-customer_mail"
+if out="$(run realm)"; then bad "realm fell back to bootstrap"; else ok "realm refuses bootstrap fallback"; fi
+[ -f "$work/log/realm-secret" ] && bad "apply ran without durable custody" || ok "no bootstrap apply through realm"
+if out="$(run migrate-management)"; then bad "migration accepted failed validation"; else ok "migration fails on credential transport failure"; fi
+[ "$(cat "$work/log/realm-identity")" = 'platform-tofu master' ] && ok "migration alone uses master bootstrap" || bad "wrong migration principal"
+[ "$(jq -r .secret "$work/kv/keycloak-customer_management-client")" = management-SECRET ] && ok "durable secret handed to existing KV owner" || bad "durable custody missing"
+[ "$(jq -r .secret "$work/kv/keycloak-customer_admin-client")" = "$adm" ] && ok "bootstrap recovery custody preserved" || bad "bootstrap custody changed"
+if out="$(run retire-bootstrap </dev/null)"; then bad "retirement accepted failed validation"; else ok "retirement refuses failed durable validation"; fi
+grep -q -- '--request PUT' "$work/log/curl.argv" && bad "retirement wrote before validation" || ok "no remote write after failed validation"
+rm "$work/kv/keycloak-customer_mail" "$work/log/realm-secret"
+# realm: stops without the mail token; then the client secret and the
 # mail token go in the environment, not argv.
 if out="$(run realm)"; then bad "realm ran with no mail token: $out"; else ok "realm stops when the mail token is missing"; fi
 [ -f "$work/log/realm-secret" ] && bad "platform-tofu ran with no mail token" || ok "no apply without the mail token"
 echo '{"CLOUDFLARE_API_TOKEN":"MAIL-SECRET"}' >"$work/kv/keycloak-customer_mail"
 out="$(run realm)" && ok "realm step runs" || bad "realm failed: $out"
-[ "$(cat "$work/log/realm-secret")" = "$adm" ] && ok "platform-tofu apply gets the admin secret in its environment" || bad "secret not passed"
+[ "$(cat "$work/log/realm-secret")" = management-SECRET ] && ok "platform-tofu apply gets the durable secret in its environment" || bad "secret not passed"
 [ "$(cat "$work/log/realm-mail" 2>/dev/null)" = MAIL-SECRET ] && ok "platform-tofu apply gets TF_VAR_mail_token from OpenBao" || bad "mail token not passed"
 
+[ "$(cat "$work/log/realm-identity")" = 'platform-management arcforge' ] && ok "normal realm uses only arcforge durable principal" || bad "wrong normal principal"
+# Read-only capture must stop at transport failure, never enter apply or GET
+# user records. The real filesystem publisher has its own focused regression.
+before_tofu="$(wc -l <"$work/log/tofu.argv")"
+cp "$work/log/curl.argv" "$work/log/curl.before-capture"
+: >"$work/log/curl.argv"
+if out="$(run profile-schema)"; then bad "capture accepted transport failure"; else ok "capture refuses failed authentication"; fi
+[ "$(wc -l <"$work/log/tofu.argv")" = "$before_tofu" ] && ok "capture never runs provider apply or plan" || bad "capture ran platform-tofu"
+grep -q '/realms/arcforge/protocol/openid-connect/token' "$work/log/curl.argv" && ok "capture selects existing durable application principal" || bad "capture used wrong principal"
+[ -z "$(ls -A "$work/run")" ] && ok "failed capture removes private token files" || bad "failed capture left transient files"
+: >"$work/log/curl.argv"
+touch "$work/log/fail-management-lookup"
+if out="$(run profile-schema)"; then bad "capture accepted ambiguous custody failure"; else ok "capture fails closed on ambiguous custody lookup"; fi
+[ ! -s "$work/log/curl.argv" ] && ok "no bootstrap or remote request after custody lookup failure" || bad "lookup error selected authentication"
+rm "$work/log/fail-management-lookup"
+if out="$(run profile-schema-bootstrap)"; then bad "bootstrap capture accepted transport failure"; else ok "explicit bootstrap capture refuses failed authentication"; fi
+grep -q '/realms/master/protocol/openid-connect/token' "$work/log/curl.argv" && ok "only explicit bootstrap operation selects existing master client" || bad "explicit bootstrap route missing"
+cat "$work/log/curl.before-capture" >>"$work/log/curl.argv"
+
 # 6. No value ever in argv or output; the token is revoked on every run.
-if grep -qE "tunnel-SECRET|AKID-SECRET|SAK-SECRET|MAIL-SECRET|$adm" "$work/log/bao.argv" "$work/log/tofu.argv" "$work/log/ansible.argv"; then
+if grep -qE "tunnel-SECRET|AKID-SECRET|SAK-SECRET|MAIL-SECRET|management-SECRET|$adm" "$work/log/bao.argv" "$work/log/tofu.argv" "$work/log/ansible.argv" "$work/log/curl.argv"; then
   bad "a secret value reached argv"
 else
   ok "no secret value in any argv"
 fi
-grep -qE "tunnel-SECRET|AKID-SECRET|SAK-SECRET|MAIL-SECRET|$adm" <<<"$out" && bad "a secret value was printed" || ok "nothing secret printed"
+grep -qE "tunnel-SECRET|AKID-SECRET|SAK-SECRET|MAIL-SECRET|management-SECRET|$adm" <<<"$out" && bad "a secret value was printed" || ok "nothing secret printed"
 [ "$(wc -l <"$work/log/revoked")" -ge 5 ] && ok "the OpenBao token is revoked on every run, failures too" || bad "revokes: $(wc -l <"$work/log/revoked")"
 
 echo "$pass passed, $fail failed"

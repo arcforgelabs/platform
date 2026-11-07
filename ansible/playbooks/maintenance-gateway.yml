@@ -1,0 +1,12 @@
+---
+# Run only from the reviewed infrastructure controller on merged source.
+# Inventory supplies the pinned host, certificate route and root-only secrets path.
+# Edge supplies staff allowlist and approved hostnames; no invented customer record.
+- name: Aegis maintenance Gateway
+  hosts: maintenance_gateway
+  gather_facts: true
+  become: true
+  vars_files:
+    - ../../hosts/prod-arc-maint-01/gateway.yml
+  roles:
+    - openclaw-gateway

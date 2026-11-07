@@ -23,13 +23,13 @@ CI). The issuer is `https://accounts.arcforge.au/realms/arcforge`.
 |---|---|
 | `keycloak_realm.arcforge` | Organizations on. No self-registration, verified email, no duplicate email. Passwords 12 or more, not the username or email, not the last 3. Lockout after 5 failures (wait grows to 15 minutes). Sessions: idle 1 h, at most 10 h. Links in emails an admin sends last 15 minutes. Arc Forge sign-in pages and emails (theme `arcforge`, platform#575). Mail through Cloudflare Email Service (`smtp.mx.cloudflare.net:465`, implicit TLS) as `Arc Forge <noreply@accounts.arcforge.au>`, signed in with the Email Sending token (platform#549). Passkeys on the login form. |
 | `cloudflare_email_sending_subdomain.signin` | Onboards `accounts.arcforge.au` as the mail sending subdomain. Cloudflare keeps its mail records on child names (DKIM selector, `cf-bounce`, `_dmarc`), so the sign-in host's tunnel CNAME stays. Email Sending is in public beta (since 16 Apr 2026, SMTP since 8 Jun 2026); the fallback is the Google Workspace relay. |
-| `keycloak_realm_events.realm` | `arcforge` and `master`: sign-in and admin events with details, 90 days, to `jboss-logging` (the journal), for the Wazuh rules (platform#185). |
+| `keycloak_realm_events.application` | Application sign-in/admin events, 90 days to `jboss-logging`. The existing private `platform-keycloak master-events` operation owns master audit policy; its non-destructive state handoff retains it. |
 | `keycloak_required_action.configure_totp` | Default action: every account sets up a one-time code at first sign-in, and the browser flow asks for it each time. |
 | `keycloak_required_action.register_passkey` | Enabled, not forced: a person can add a passkey. |
 | `keycloak_role.role` | `claw.admin`, `claw.user`, `support`. |
-| `keycloak_openid_client_scope.groups` + mapper | A flat `groups` claim (group names, no path) in the ID token, access token and user info. tofu/customers makes one group `claw:<name>` in each customer's organisation (later change). |
-| `keycloak_openid_client.cloudflare_access` | Confidential, code flow with PKCE S256, no password grant, no implicit flow, returns only to the Zero Trust callback. Default scopes `basic`, `profile`, `email`, `groups`, `organization`. |
-| `cloudflare_zero_trust_access_identity_provider.arcforge` | Access login method `Arc Forge sign-in` (OIDC, PKCE, claims `groups` and `organization`). Claw gates and the console look it up by this name only. |
+| `keycloak_openid_client_scope.groups` + mapper | Legacy flat `groups` compatibility claim, not safe for new authorization. The companion `group_paths` scope/mapper supplies full namespace-safe paths. |
+| `keycloak_openid_client.cloudflare_access` | Confidential, code flow with PKCE S256, no password grant, no implicit flow, returns only to the Zero Trust callback. Default scopes `basic`, `profile`, `email`, `groups`, `group_paths`, `organization`. |
+| `cloudflare_zero_trust_access_identity_provider.arcforge` | Access login method `Arc Forge sign-in` (OIDC, PKCE, claims `groups`, `group_paths` and `organization`). Claw gates and the console look it up by this name only. |
 | `keycloak_openid_client.console` | Only when `console_hostname` is set: for the console's seats step. |
 
 Keycloak cannot push removals to Access (no outbound SCIM), so the console
@@ -60,11 +60,22 @@ stored hashed by Keycloak.
 
 ### Arc Forge: the box and its config
 
-- **Today:** the master realm has no human admin. The realm is changed only
-  by `tofu/keycloak` through the service client. A lost client is re-made on
-  the box from the gateway with `kc.sh bootstrap-admin service`. The box
-  itself is rebuilt from code, and the database from the encrypted nightly
-  dump (gateway's age key).
+- **Management source:** ordinary realm changes use the durable
+  `platform-management` service account in `arcforge`, not a master admin.
+  This source does not establish that migration or retirement is live.
+- **Private recovery remains separate:** the existing private host route can
+  recreate a temporary master service client with Keycloak's stock
+  `kc.sh bootstrap-admin service` procedure (requires stopping Keycloak and
+  the correct database configuration; follow the host recovery procedure).
+  A saved bootstrap secret is not itself a working recovery route after the
+  client is disabled. Verify the host/database recovery path before retirement.
+  Do not delete the private host credential, encrypted backups or recovery kit.
+  Restore the database from the encrypted nightly dump when rebuilding.
+- Master audit policy belongs to the existing `platform-keycloak master-events`
+  bootstrap/recovery operation. It preserves unrelated listeners and validates
+  the journal listener, admin details and 90-day retention. The policy persists
+  after the temporary client is disabled; future master-policy changes use the
+  private recovery procedure, never wider application-client roles.
 - **Later, step 6.2 (platform#215, phase 6):** paper break-glass, the same
   as for staff systems, once an offsite place exists. One change here adds
   `CONFIGURE_RECOVERY_AUTHN_CODES` in the master realm and one human admin
@@ -75,24 +86,130 @@ stored hashed by Keycloak.
 
 ## Credentials
 
-Names only, root 0600 on prod-forge-gateway in
-`/etc/arcforge/secrets/platform/`.
+Names only; existing provider/backend files remain root 0600 on
+prod-forge-gateway under `/etc/arcforge/secrets/platform/`.
 
-| File | Contents |
-|---|---|
-| `plan/` and `apply/keycloak.env` | `KEYCLOAK_CLIENT_ID=platform-tofu`, `KEYCLOAK_CLIENT_SECRET` (the `admin_client_secret` the role gives Keycloak at first start), `CLOUDFLARE_API_TOKEN` (Access Identity Providers Read, Zone Read and Email Sending Read for arcforge.au; Write for apply), the state bucket's `AWS_*`. `platform-keycloak realm` adds the client secret and `TF_VAR_mail_token` from OpenBao. |
-| `TF_VAR_mail_token` | A separate Cloudflare token with Email Sending Write only, minted with `mint-token --ttl 90d --fields cf --openbao-path keycloak-customer/mail` (field `CLOUDFLARE_API_TOKEN`). It is Keycloak's SMTP password (the user name is the literal `api_token`), so it sits in the realm and in this stack's encrypted state. Rotate: the mint writes a new OpenBao path only, so remove `secret/keycloak-customer/mail` first (the old token keeps working in the realm), mint, run the realm step, then revoke the old token. Register row `keycloak-mail-token`. |
+- `plan/keycloak.env` and `apply/keycloak.env` retain the Cloudflare and
+  state-bucket credentials. After validation, `migrate-management` merges only
+  the management fields into these existing delivery files (root regular 0600),
+  preserving unrelated keys and removing legacy master `KEYCLOAK_*` entries.
+  OpenBao remains authoritative; do not hand-edit or invent another secret owner.
+- `secret/keycloak-customer/admin-client`: existing temporary
+  `platform-tofu` master credential, used only by explicit migration,
+  master-audit bootstrap/recovery and retirement steps. Never a normal-apply
+  fallback. Retirement disables the client; it deletes neither the client nor
+  this recovery custody automatically.
+- `secret/keycloak-customer/management-client`: durable secret generated by
+  the managed Keycloak client, handed directly from encrypted state to OpenBao
+  by the existing root deployment owner with create-only CAS. A retry preserves
+  existing custody and validates it; a mismatch stops rather than overwrites.
+  The service account has only `manage-realm`, `manage-clients`,
+  `manage-users` and `manage-events` on `arcforge/realm-management`, not `realm-admin`,
+  impersonation, realm creation or any master role. Browser/password grants are
+  disabled. This is realm configuration authority, not a tenant support login.
+- `TF_VAR_mail_token`: separate Cloudflare Email Sending Write token from
+  OpenBao `keycloak-customer/mail` (field `CLOUDFLARE_API_TOKEN`), minted
+  by `mint-token --ttl 90d --fields cf --openbao-path keycloak-customer/mail`.
+  Keycloak uses SMTP user `api_token`. The password remains in the realm and
+  encrypted state; the deployment owner reads it, not a duplicate env-file key.
+  Rotate through the reviewed mint/realm procedure, then revoke the old token.
+  Register row: `keycloak-mail-token`.
 
-The first-start admin client is a temporary bootstrap client in the master
-realm. Before the first customer, replace it with a permanent service client
-that holds only the roles this stack needs, and delete the bootstrap one.
+### Restoring missing provider/backend deliveries
+
+This is an existing deployed stack, not a new backend. The parent credential
+owner first inventories custody through existing fixed owners; do not read raw
+files through SSH, borrow another stack's keys, regenerate the state passphrase,
+replace the backend or mint a duplicate when usable custody exists. Keep the
+existing `arcforge-platform-tfstate-keycloak` bucket and installed encrypted
+`keycloak` state key. Missing/inaccessible state custody is a recovery blocker,
+not permission to run `new-state-key`.
+
+When credentials truly are absent and minting is approved, use the installed
+`scripts/cloudflare/mint-token` owner (its `--preflight` before a protected parent
+read) to create only missing root-0600 `plan/keycloak.env` and
+`apply/keycloak.env`: separate bucket-only S3 read versus object-write credentials
+with `--fields s3`. Never overwrite an existing file. Add the independently
+scoped Cloudflare provider token through the same mint owner with `--append`,
+`--fields cf` and reviewed zone/account permissions. The complete Cloudflare
+refresh surface in `main.tf` is `cloudflare_zone.site` (selected zone lookup),
+`cloudflare_email_sending_subdomain.signin` (selected-zone mail subdomain) AND
+`cloudflare_zero_trust_access_identity_provider.arcforge` (selected-account
+Access identity provider). Cloudflare is pinned to **5.27.0**; Keycloak **5.10.0**
+is a different provider and cannot establish Cloudflare token permissions.
+Plan needs all three reads, not mail/zone alone. Do not infer vendor permission
+group names from Terraform resource names or reuse apply Write grants: resolve
+exact accepted read groups/scopes from the vendor catalog/API contract before
+minting. A local mint `--preflight` validates target/format only, not permission
+names or remote reachability. If a read-only grant is unavailable, stop for a
+scoped decision rather than silently widening the plan token. Planned register
+rows `keycloak-state-plan` and `keycloak-provider-plan` remain non-live until
+the parent records actual mint/expiry/placement and successful read evidence. Scope/lifetime/register
+metadata and actual granted vendor permission names require the credential
+owner's review; no broad parent token belongs in either file. SMTP remains the
+separate existing OpenBao `keycloak-customer/mail` owner, not a second env copy.
+
+Before migration, new deliveries must not introduce stale
+`TF_VAR_management_*` overrides: interactive `platform-tofu apply/tofu` loads
+file entries after the fixed owner exports its selected bootstrap/durable
+principal. `migrate-management` is the existing owner that later writes the
+durable management fields to both files. A conflicting pre-existing principal
+requires custody reconciliation, not blind file replacement or an apply.
+
+Then: fresh fixed capture -> strict `profile-review` plus private intent review
+-> explicit `profile-adopt` with that exact digest -> reviewed full migration
+plan/apply through the installed `platform-keycloak migrate-management` owner
+-> durable application access/master denial/full refreshed plan and delivery
+checks -> sign-in/revocation/recovery acceptance. Master-audit handoff and
+private recovery must pass before separately authorized bootstrap retirement.
+Do not run a naked realm apply or infer live acceptance from source tests.
+
+### Explicit migration and retirement gates
+
+These are source routes, **not a report of live retirement**. Use a Deploy
+record and reviewed merged main; install the updated existing wrapper with
+`platform-role-self` first. No new daemon, admin service or public admin route.
+
+1. Transfer the historical master-events Terraform instance without destroying
+   its live policy. The application stack must no longer refresh/manage master
+   events. Review the non-destructive state handoff in the plan; do not merely
+   remove the resource and accept a destroy. Preserve the existing master
+   audit configuration and private recovery. Run
+   `sudo -n platform-keycloak master-events main` while bootstrap works.
+2. Run `sudo -n platform-keycloak migrate-management main`. It uses the
+   bootstrap credential only for the reviewed apply, creates the durable client
+   and grants, places its secret in OpenBao, and validates a fresh durable
+   token, successful application-realm access, HTTP 403 for master, and a full
+   provider refresh/plan. It then updates the existing plan/apply credential
+   deliveries and validates again. Any failure leaves bootstrap retirement
+   unperformed. A partial file-placement failure is recoverable by rerunning
+   migration before retirement; it is never grounds to delete OpenBao custody.
+3. `sudo -n platform-keycloak check-management main` repeats read-only
+   credential/plan validation. Prove actual write permissions via a separately
+   reviewed realm apply and stock Keycloak integration before retirement.
+   Ordinary `platform-keycloak realm main` uses only durable custody.
+4. After the reviewed Deploy confirms private host recovery and master audit
+   handoff, run `sudo -n platform-keycloak retire-bootstrap main`. Its exact
+   operator confirmation is `retire platform-tofu`. It revalidates durable
+   credentials first, disables only the temporary master client, requires a
+   fresh bootstrap token request to return HTTP 401 `invalid_client`, and
+   rechecks the durable route. A transport failure is not retirement proof.
+   Previously issued bootstrap tokens may survive until their expiry; record
+   that expiry/denial evidence before claiming no remaining bootstrap access.
+
+If a response is uncertain, inspect the actual client/token state through the
+private recovery owner before retrying. Do not re-enable bootstrap, widen
+management roles, remove recovery credentials or delete a client automatically.
 
 ## Apply
 
-After `tofu/keycloak-host` and the Ansible role (its README, Apply), by
-Deploy record from the gateway: `platform-tofu new-state-key tofu/keycloak`,
-write the env files, `platform-tofu apply tofu/keycloak`. Then sign in once as
-a test person through a claw gate and check that Access sees `groups`, and
+This is an existing deployed stack: do not regenerate its state key or replace
+provider files. Follow the migration gates above first, then run ordinary
+reviewed changes by Deploy record through
+`sudo -n platform-keycloak realm main` on prod-forge-gateway. The first-ever
+bootstrap uses the host owner and explicit migrate-management route, not a
+normal-apply fallback. Then sign in once as a test person through a claw gate
+and check the selected issuer and namespace-safe `group_paths` claim, and
 send one password-reset mail each to a Gmail and an Outlook inbox. Check that
 it lands in the inbox from `Arc Forge <noreply@accounts.arcforge.au>`, and
 read its DKIM and DMARC result in the message headers (platform#549).
@@ -109,3 +226,164 @@ and `e2e/realm-arcforge.json` copies this stack: realm settings, required
 actions and the `arcforge browser` flow. It covers a password, a one-time
 code, a recovery code and a passkey. When you change any of those here,
 change that file in the same week, or ask the console owner to.
+
+## Public staff lifecycle and identity ownership (#727/#848)
+
+The public realm is ordinary application identity, including staff. It grants no
+private infrastructure identity. Keep existing private staff/master subjects and
+Workspace recovery independent; identity@ is not an application staff account.
+
+The code owner is application_staff in staff.tf, applied by the existing
+platform-keycloak realm route after the management migration below. The default
+roster is empty, not an assertion that production staff exist. Supply reviewed
+roster entries through this stack's protected operator inputs; each individual
+email is an immutable key with first_name, last_name and enabled. Do not add a
+second staff creator to the console. Customer seats/invitations remain separate,
+not implemented by this route. The provider recommends federation in general;
+this small staff-only roster deliberately reuses the existing stack instead of
+introducing a new IdP or customer provisioning product.
+
+Enrollment: apply the reviewed roster, record application_staff_subjects UUIDs
+through platform-tofu list-outputs, and have the person use the stock Forgot
+password mail flow to establish their own password and required second factor.
+No operator knows/sets a password. Verify email through delivered ownership mail,
+never a manual emailVerified=true override. Prove that fresh sign-in resolves the
+expected public subject before adding per-app grants. Existing accounts that
+conflict need an operator state/adoption reconciliation, not import=true or a
+recreated identity. No such adoption is run by this PR. Live mail and enrollment
+remain activation checks.
+
+Revocation: retain the roster entry with enabled=false and apply, keeping its
+UUID; deletion/rename is blocked by prevent_destroy. Separately remove Access
+and origin grants and perform their session revocation/WS closure before calling
+revocation complete. Disabling a Keycloak login alone does not revoke existing
+Access tokens or live Gateway connections. This PR does not enable guests; no
+absolute-expiry mechanism or active guest-session revocation is claimed.
+
+### Adopt the complete existing user profile before any realm apply
+
+profile.tf changes only email/username edit permissions to admin-only. It does
+not supply a replacement stock profile or change unmanaged-attribute policy.
+All adopted validators, required rules, display names, selectors, other
+permissions, managed attributes, groups and supported annotations are retained.
+First/last-name behavior remains as adopted, including stock required rules.
+
+Pinned provider 5.10.0 **PUTs the entire profile** on create/update, rather than
+merging with a fresh GET. Its read flattens the whole profile; it has no importer.
+Its delete resets the profile to near-empty; prevent_destroy blocks that path.
+See the pinned [provider owner](https://github.com/keycloak/terraform-provider-keycloak/blob/v5.10.0/provider/resource_keycloak_realm_user_profile.go).
+
+Consequently every plan/apply now requires application_user_profile_json: the
+complete, reviewed JSON from the existing private admin endpoint
+GET /admin/realms/arcforge/users/profile. No supplied value means a hard input
+validation failure, not an empty/default PUT. This activation input has NOT been
+acquired from production here. Before migration/ordinary realm apply:
+
+1. After installing the reviewed merged wrapper with platform-role-self, use
+   `sudo -n platform-keycloak profile-schema main`.
+   It accepts no URL/path/realm or extra argument, performs only the fixed
+   private application profile GET using an already-held credential, and captures
+   the complete raw response privately. This route requires the existing durable
+   client; any lookup/authentication failure stops, never falls back. Before
+   migration ONLY, the separately explicit fixed command
+   `sudo -n platform-keycloak profile-schema-bootstrap main` reads the same
+   application schema with the already-held bootstrap client. No inference of
+   missing custody from a failed lookup, new grants or credential minting.
+   The only output is the fixed private artifact path and SHA-256:
+   /var/lib/platform-keycloak-profile/<raw-sha256>.json, root-owned 0600 under
+   root-owned 0700. Symlink/untrusted ancestors and unsafe existing artifacts
+   are refused; publication is atomic and no-replacement. Identical capture is
+   idempotent. Unknown extension fields remain in the raw artifact; capture is
+   not approval that the provider can manage them. Invalid JSON/non-profile
+   responses and transport failures publish nothing. No user records, schema
+   contents, token or credential is printed. No input delivery is changed.
+   This is a SOURCE route, not an installed/live capture receipt.
+   Through the authorized private identity owner, review that artifact, retain its hash and
+   compare it with the pinned stock schema and deployed extension inventory.
+   Do not strip unfamiliar fields or use the synthetic test fixture as live input.
+2. The fixed `profile-review` operation accepts only the captured raw SHA-256
+   on stdin and emits a structural receipt (attribute count, stock difference
+   count and difference-path hash), never the private schema values. This is NOT
+   a substitute for reviewing private extension intent. The same fixed owner now
+   validates a strict, lossless supported subset of `profile.tf` and provider
+   5.10.0 before either review OR adoption. A second receipt reports only fixed
+   difference classes/counts, validator scalar normalization count and SHA-256
+   hashes of complete baseline/protected PUT representations. Classes identify
+   stock-field categories, extension-attribute count, group changes and unmanaged
+   policy changes, never private names, paths or values. A one-difference count
+   alone is NOT acceptance. Numeric validator integers/booleans normalize to
+   strings; set ordering, empty optional containers, false multivalued and
+   DISABLED policy omission are representation-only normalizations. Only the
+   protected representation restricts username/email edit permissions to admin.
+   The raw artifact/delivered JSON remains unchanged by this codec.
+
+   Unknown fields, null/wrong field types, duplicate sets, double-empty attribute
+   permissions (which crash the pinned provider), ambiguous validator
+   strings starting `[`, annotation strings starting `{`, top-level annotation
+   arrays/scalars, nested validator objects/non-string arrays, floats and JSON
+   integers outside exact float64 range and non-NFC strings anywhere (keys or
+   values) are refused with fixed shape codes, not
+   coerced, stripped or printed. This deliberately conservative subset is narrower
+   than some Terraform conversions: a refusal needs compatibility work, never
+   deletion of an extension. The source codec has exact real-provider PUT proof
+   against synthetic loopback stock and extended schemas, not a live schema or
+   Keycloak server-acceptance receipt. Fresh drift, private extension intent and a
+   reviewed full plan remain gates. After that private review, explicit
+   `profile-adopt` accepts the same digest on stdin, verifies the root-private
+   captured bytes/hash, and merges only `TF_VAR_application_user_profile_json`
+   into BOTH existing root-0600 `plan/keycloak.env` and `apply/keycloak.env`.
+   It preserves unrelated provider values, takes both established folder locks,
+   rejects missing/unsafe/duplicate-key files before either replacement, writes
+   each atomically, verifies both and prints only digest/receipt. It does not
+   fetch credentials, call a provider, create missing provider input files or
+   apply a realm. Rerun the same reviewed digest to repair interrupted partial
+   placement; two separate files are not a transaction. Operator examples after
+   reviewed merge/install:
+
+   ```sh
+   printf '%s\n' "$reviewed_raw_digest" | sudo -n platform-keycloak profile-review main
+   printf '%s\n' "$reviewed_raw_digest" | sudo -n platform-keycloak profile-adopt main
+   ```
+
+   No installed route previously supplied this baseline: capture alone could not
+   unblock a plan, and migration only merged identity fields after its apply.
+   Missing provider/backend input files remain the existing credential owner
+   stage; mint/place them first. A compatibility receipt is not live schema review.
+   Fresh capture comparison and private review remain required before adoption
+   and every apply.
+
+   Review that exact schema as the adopted declarative baseline. Supply its JSON
+   string through the existing plan AND apply input deliveries as
+   TF_VAR_application_user_profile_json; preserve all unrelated provider values.
+   The existing delivery parser accepts one KEY=value line, without shell
+   evaluation: use compact single-line JSON as the value, not shell-quoted JSON.
+   No shell access, runtime profile PATCH, automatic adoption, new credential or
+   new provisioning service is introduced by this source change.
+3. Require the plan to retain every known stock validator (including username
+   length and IDN-homograph), first/last-name required rules and metadata group,
+   plus all legitimate extensions. Only the two edit permissions may change.
+   Freshly compare the live capture before apply; serialize profile changes under
+   this declarative owner after adoption. A stale/incomplete supplied baseline
+   cannot detect an unknown out-of-band addition by itself: review refreshed
+   profile drift before every apply; do not approve unexplained deletions.
+
+The native provider can preserve scalar validator configurations and JSON-array
+validator values, and string/object annotations (including nested objects).
+Numbers/booleans in validator configs use its string-map normalization; groups
+are a set. Annotation arrays/numbers/booleans, ambiguous object-prefixed string
+annotations, unknown fields and unsupported nested validator objects fail closed.
+Profiles with any such extension require a separately reviewed compatible owner
+or provider change; never delete/coerce extensions to pass this gate. This is
+bounded adoption, not a claim that arbitrary future JSON can round-trip.
+
+An administrator changing any email must reset its verification and re-prove
+ownership before app admission. The Terraform roster cannot change its email
+without refusing subject destruction.
+
+New authorization integrations use the complete group_paths claim. Flat groups
+remains a compatibility claim, not a safe grant name: do not grant by basename,
+suffix or tenant display name. Existing customer email/domain behavior is not
+changed. Inventory deployed legacy group consumers before a separate migration.
+
+The release-only synthetic real-runtime proof is scripts/keycloak/test-profile-local.py;
+see the staff application sign-in plan for invocation, evidence and its limits.

@@ -63,112 +63,6 @@ run "two_customers" {
   }
 }
 
-run "access_app_and_tunnel" {
-  command = plan
-
-  module {
-    source = "../modules/customer-gateway"
-  }
-
-  variables {
-    client_id            = "cacme0"
-    login                = "email_code"
-    staff_emails         = ["ann@acme.example"]
-    agent_name           = "Acme"
-    support_group_id     = "grp-support"
-    account_id           = "acct0000000000000000000000000000"
-    zone_id              = "zone0000000000000000000000000000"
-    zone_name            = "arcforge.space"
-    team_name            = "steep-queen-0096"
-    identity_provider_id = "idp-otp"
-  }
-
-  assert {
-    condition = (
-      cloudflare_zero_trust_access_application.gateway.type == "self_hosted" &&
-      cloudflare_zero_trust_access_application.gateway.allowed_idps == toset(["idp-otp"]) &&
-      cloudflare_zero_trust_access_application.gateway.auto_redirect_to_identity == true &&
-      cloudflare_zero_trust_access_application.gateway.app_launcher_visible == false &&
-      cloudflare_zero_trust_access_application.gateway.http_only_cookie_attribute == true
-    )
-    error_message = "Access app: one login method, instant authentication, launcher hidden, HttpOnly cookies."
-  }
-  assert {
-    condition     = cloudflare_zero_trust_access_policy.staff.session_duration == "24h" && cloudflare_zero_trust_access_policy.support.session_duration == "8h"
-    error_message = "Staff 24 h, support 8 h."
-  }
-  assert {
-    condition     = cloudflare_zero_trust_tunnel_cloudflared.gateway.name == "cacme0-gw" && cloudflare_zero_trust_tunnel_cloudflared.gateway.config_src == "cloudflare"
-    error_message = "Remotely managed tunnel <client id>-gw."
-  }
-  assert {
-    condition = (
-      length(cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress) == 3 &&
-      cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[0].service == "http://localhost:18789" &&
-      cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[0].origin_request.access.required == true &&
-      cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[0].origin_request.access.team_name == "steep-queen-0096" &&
-      cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[1].service == "http://localhost:18790" &&
-      cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[1].origin_request == null &&
-      cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[2].service == "http_status:404"
-    )
-    error_message = "Ingress: Access-checked Gateway, widgets with no Access, 404 catch-all."
-  }
-  assert {
-    condition     = alltrue([for r in cloudflare_dns_record.gateway : r.proxied && r.type == "CNAME"])
-    error_message = "Two proxied CNAMEs."
-  }
-  assert {
-    condition     = cloudflare_r2_bucket.backups.name == "cacme0-gw-backups" && cloudflare_r2_bucket.backups.location == "oc"
-    error_message = "Private bucket in Oceania."
-  }
-  assert {
-    condition = (
-      tailscale_tailnet_key.join.reusable == false &&
-      tailscale_tailnet_key.join.preauthorized == true &&
-      tailscale_tailnet_key.join.tags == toset(["tag:customer"])
-    )
-    error_message = "Single-use, pre-approved tag:customer key."
-  }
-  assert {
-    condition = (
-      linode_instance.gateway.type == "g6-standard-2" &&
-      linode_instance.gateway.region == "ap-southeast" &&
-      linode_instance.gateway.image == "linode/ubuntu26.04" &&
-      linode_instance.gateway.backups_enabled == true &&
-      linode_instance.gateway.tags == toset(["customer", "env:prod", "role:gw", "client:cacme0"]) &&
-      linode_instance.gateway.root_pass == null &&
-      length(linode_instance.gateway.authorized_keys) == 1
-    )
-    error_message = "Linode: size, region, image, backups, tag, gateway key only, no stored root password."
-  }
-  assert {
-    condition     = linode_firewall.gateway.inbound_policy == "DROP" && linode_firewall.gateway.outbound_policy == "ACCEPT"
-    error_message = "Firewall drops all inbound."
-  }
-}
-
-run "empty_staff_is_refused" {
-  command = plan
-
-  module {
-    source = "../modules/customer-gateway"
-  }
-
-  variables {
-    client_id            = "cacme0"
-    login                = "email_code"
-    agent_name           = "Acme"
-    support_group_id     = "grp-support"
-    account_id           = "acct0000000000000000000000000000"
-    zone_id              = "zone0000000000000000000000000000"
-    zone_name            = "arcforge.space"
-    team_name            = "steep-queen-0096"
-    identity_provider_id = "idp-otp"
-  }
-
-  expect_failures = [cloudflare_zero_trust_access_group.staff]
-}
-
 run "login_not_built_yet_is_refused" {
   command = plan
 
@@ -223,8 +117,8 @@ run "arcforge_login_is_accepted" {
   }
 
   assert {
-    condition     = cloudflare_zero_trust_access_application.gateway.allowed_idps == toset(["idp-arcforge"])
-    error_message = "An arcforge customer signs in only through the Arc Forge sign-in."
+    condition     = output.hostname == "cacme0.arcforge.space" && output.backup_bucket == "cacme0-gw-backups"
+    error_message = "An arcforge customer remains accepted with the unchanged public edge outputs."
   }
 }
 

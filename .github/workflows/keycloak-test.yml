@@ -10,6 +10,9 @@ on:
     paths:
       - tofu/keycloak/**
       - tofu/keycloak-host/**
+      - scripts/keycloak/**
+      - ansible/roles/gateway-runner/files/platform-keycloak
+      - ansible/roles/gateway-runner/tests/test-platform-keycloak.py
       - .github/workflows/keycloak-test.yml
 
 permissions:
@@ -35,6 +38,13 @@ jobs:
           tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
+      - name: Fixed private profile capture
+        run: |
+          python3 scripts/keycloak/test-store-profile-schema.py
+          python3 scripts/keycloak/test-adopt-profile-schema.py
+          python3 ansible/roles/gateway-runner/tests/test-platform-keycloak.py
+          bash scripts/keycloak/test-gateway-deploy.sh
+
       - name: Validate and test
         run: |
           for stack in tofu/keycloak-host tofu/keycloak; do
@@ -44,3 +54,4 @@ jobs:
             tofu -chdir="$stack" test
             echo "::endgroup::"
           done
+          python3 scripts/keycloak/test-profile-provider.py

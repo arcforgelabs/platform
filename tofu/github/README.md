@@ -1,86 +1,206 @@
 # GitHub stack
 
-GitHub settings as code. It holds the ruleset on this repo's `main` branch,
-which was made by hand on 8 October 2026 (id `24701994`) and is brought in by
-the `import` block in `main.tf`, and this repo's labels from
-`.github/labels.json` (platform#250). Later steps add organisation settings and
-runner groups (GitOps Plan, Repo).
+GitHub policy has two owners in this stack: an organization default-branch
+safety baseline (`organization.tf`), and Platform's product-specific ruleset and
+labels (`main.tf`). See [the ownership decision](../../docs/github-alignment/README.md).
 
-## The ruleset on `main`
+## Organization baseline — source ready, activation blocked
 
-| Rule | Setting |
-|---|---|
-| Pull request | Required. One approval, code owner review (`CODEOWNERS`: Samuel, named again for `.github/workflows/`, `CODEOWNERS` and `tofu/github/`), stale approvals dismissed on push. Squash merge only. |
-| Required checks | `context`, `static`, `plan`, `role-test`, `box-policy`, `secret-scan`, from the GitHub Actions app only, and the branch must be up to date with `main`. |
-| History | No deletion, no force push, linear history, signed commits (a squash merge on github.com is signed by GitHub). |
-| Bypass | Organisation admins and repository admins, **in a pull request only** (`bypass_mode = "pull_request"`). Nobody can push to `main` directly. |
+Samuel adopted the upstream ownership model on 7 November 2026 at 18:06
+Adelaide: “Adopt this, including Peter’s personal setup when it comes to my
+personal IAMSamuelRodda repo” and “Set it up, remove stale legacy references,
+update documentation with the decision”.
 
-Today the hand-made ruleset lets organisation admins bypass **always**, needs
-no approval and requires only `context`. The first apply changes those three.
+The organization rule contains **only deletion and non-fast-forward
+protection**, targeting `~DEFAULT_BRANCH` across `~ALL` repositories. It adds no
+PR requirement, status checks, approvals, linear-history/signature requirement,
+release enforcement or bypass identity. Existing repository product rules
+remain independent; this change does not replace them with a blanket gate.
+Future repositories inherit the baseline when activated.
 
-## Credentials
+Four repository exclusions are explicit in `organization.tf`:
 
-Names only. Each file is `root:root 0600` on prod-forge-gateway in
-`/etc/arcforge/secrets/platform/`. No token is stored: `platform-tofu` mints a
-GitHub App token for each run from the runner's App (`ansible/roles/gateway-runner`).
+- `openclaw` and `openclaw-enterprise`: their `.arcforge/sync.sh` rebuilds
+  downstream `master` using `--force-with-lease`.
+- `clawsweeper-state`: operational `state` branch; the bounded evidence does
+  not establish its rewrite/compaction contract. Temporary hold, not a bypass.
+- `crabbox`: mirror-like default branch and separate Arc Forge release
+  branches; the exact sync writer contract remains unproved. Temporary hold.
 
-| File | Contents |
-|---|---|
-| `plan/github.env` | `GITHUB_APP_PERMISSIONS=administration=read,issues=read`; `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` from a Workers R2 Storage Bucket Item Read token for `arcforge-platform-tfstate-github` only |
-| `apply/github.env` | `GITHUB_APP_PERMISSIONS=administration=write,issues=write`; the same S3 names from an Item Write token for that bucket only |
+The seven-writer audit is **not** seven automatic exclusions. `clownfish`'s
+`.github/workflows/publish-results.yml` and `releases`'
+`scripts/publish-release-evidence.sh` rebase and push `HEAD:main` without force.
+The OpenClaw `docs-sync-publish.yml` writer likewise rebases and pushes to
+`docs/main` without force. These three direct writers are compatible with this
+minimal baseline; a blanket PR gate would not be. No writer bypass is needed
+or granted. Re-check holds before removing an exclusion; do not guess an App
+identity or grant organization-wide bypass.
 
-State: bucket `arcforge-platform-tfstate-github` (from `state_stacks` in
-`tofu/bootstrap`), encrypted with this stack's own passphrase,
-`secrets/tofu-state/github.sops.yaml` (`platform-tofu new-state-key tofu/github`).
+Evidence: the 7 November 28-repository audit pins writer source at OpenClaw
+`ee0c16e54d81e9554b89917fbf2ef3aac2653f10`, Enterprise
+`6bab9de940606b02cb106c0997172d4f223f4303`, Clownfish
+`f6bf5615ff5d2418dae612beaf5596d640634d71` and Releases
+`9ffad7f718ac95469d544d9d24cc8f7ee21dcb98`. The state and Crabbox holds
+were observed at `4b760dd5305e36b2933bea9c34ff50beec15243f` and
+`2145d34570730cc793639d8d46ca6535cdf27fbc` respectively.
 
-A pull request can still change `.github/workflows/plan.yml`. It then gets no
-plan on the gateway and no stack's passphrase: `platform-tofu` plans only for
-the workflow file on `main` (platform#56). The branch's own workflow could
-still skip that step and report `plan` as passed, so code owner review is
-what stops it weakening the check: such a change needs Samuel's approval, or
-his own bypass on his own pull request.
+### Admission and activation
 
-## Apply
+`organization_baseline_enabled` defaults to **false**. This is a concrete
+custody blocker, not a demand for renewed task approval: the installed
+`platform-github-token` helper mints tokens limited to one repository from
+the runner App. Its current Administration/Issues permissions do not establish
+organization ruleset authority. No permissions or token scopes change here.
+On 7 November 2026, `GET /orgs/arcforgelabs` returned
+`plan.name = "enterprise"`. GitHub documents organization repository rulesets
+for Team and Enterprise plans, so the plan prerequisite is supported by the
+current API read and [feature contract](https://docs.github.com/en/organizations/managing-organization-settings/creating-rulesets-for-repositories-in-your-organization).
+This is not a successful organization-ruleset admission test: the existing
+OAuth route returns 404 and explicitly requires `admin:org` for
+`GET /orgs/arcforgelabs/rulesets`. Do not refresh its scope or substitute
+a personal token. No paid upgrade is needed or approved.
 
-Apply this stack last in GitOps 2. The `plan` check becomes required here, so
-the runner and the bootstrap stack must work first, or every pull request is
-blocked.
+Before enabling, recheck the plan and verify an approved least-privilege gateway
+credential route, inventory existing organization rulesets to avoid a second
+owner, and review its plan. If either prerequisite is missing, stop and record
+that blocker; do not use a personal token or UI write to bypass the gateway.
+Enable by a reviewed source change to the variable default, not an ad-hoc
+`-var` override (the operator wrapper does not permit arbitrary flags).
 
-1. Apply `tofu/bootstrap` again for the `github` state bucket (fresh apply
-   token, revoked after). Make the stack's passphrase and mint its two R2
-   tokens. Write the two files above on the gateway.
-2. Merge this pull request.
-3. From a root shell on the gateway, in a copy of merged main:
-   `platform-tofu apply tofu/github`. Read the plan: one import and one
-   in-place update of `github_repository_ruleset.main`, nothing else.
-4. Open any pull request and check that it shows `context`, `static`, `plan`,
-   `role-test`, `box-policy` and `secret-scan` as required.
+The existing PR workflow includes `tofu/github` in `PLAN_STACKS`. Repository-only
+planning remains supported while the organization resource has zero instances.
+An enabled organization plan is **not admitted by the current credential
+contract**. This source validation is not a live gateway plan or activation.
 
-## Labels
+## Pending product-check additions — not activated
 
-`.github/labels.json` is the one list of labels; `.github/labeler.yml` maps
-paths to them in upstream openclaw's shape. Change a label there, in a pull
-request, never in the web page. The 20 labels made outside code before 27 October
-2026 (17 by hand, 3 by Dependabot) are brought in by the `import` block
-(`labels_made_by_hand`). Removing a
-label from the file deletes it from GitHub on the next apply, so the plan
-shows it as a destroy: read it before you type `yes`.
+A fresh 7 November default-head read confirmed the five existing policies still
+require only `gitleaks`. The useful additions below are produced on every PR
+without path filters or a job-level skip. Their successful current-head checks
+are from GitHub Actions App **15368**, not a scanner or PR-description check:
 
-Labels need the runner App's **Issues** permission (read for a plan, write
-for an apply), on top of Administration.
+| Repository | Context to append | Producer and real proof |
+| --- | --- | --- |
+| website | `website` | [ci.yml at d303ef2](https://github.com/arcforgelabs/website/blob/d303ef205937c516d4d7e5538395800120140a2b/.github/workflows/ci.yml): clean build, static build, smoke and sync tests; [successful job](https://github.com/arcforgelabs/website/actions/runs/42354259568/job/128348760162) |
+| infrastructure | `manifests` | [policy-check.yml at f482c7a](https://github.com/arcforgelabs/infrastructure/blob/f482c7a76c2096ced9c491773a547d4e217314d0/.github/workflows/policy-check.yml): policy and operator/alert regressions; [successful job](https://github.com/arcforgelabs/infrastructure/actions/runs/42354260409/job/128348762776) |
+| dictate | `ubuntu-latest / Python 3.12`, `windows-latest / Python 3.12` | [ci.yml at b786120](https://github.com/arcforgelabs/dictate/blob/b786120c7771313d2aafd8547c3afdb4048f491f/.github/workflows/ci.yml): unit/integration and real clipboard paths; successful [Linux](https://github.com/arcforgelabs/dictate/actions/runs/42354266929/job/128348783983) and [Windows](https://github.com/arcforgelabs/dictate/actions/runs/42354266929/job/128348784026) jobs |
+| arc-forge-runtime | `test` | [ci.yml at cc73aa1](https://github.com/arcforgelabs/arc-forge-runtime/blob/cc73aa1c592eba0ffd55d506c708b80aef34f665/.github/workflows/ci.yml): syntax, shellcheck and runtime contracts; [successful job](https://github.com/arcforgelabs/arc-forge-runtime/actions/runs/42354267305/job/128348784652) |
+| themes | `check` | [check.yml at b31d6dd](https://github.com/arcforgelabs/themes/blob/b31d6dddfa2c46c7d3a7395552528a6a8d01082e/.github/workflows/check.yml): required theme files, design lint and text contrast; [successful job](https://github.com/arcforgelabs/themes/actions/runs/42354281881/job/128348830625) |
 
-## Known limit: the plan never shows "No changes"
+This records candidates, not a second organization-policy owner. Append each
+exact context with `integration_id = 15368` to its existing repository policy;
+preserve every other rule, bypass actor and existing check. Re-read before
+activation. Product source tests do not prove live deployment, Windows visual
+behavior, provider state or future combined-branch correctness.
 
-The plan token is an App token with `administration: read`. GitHub returns a
-ruleset's bypass list only to a caller that can administer the repo, so a
-plan reads `bypass_actors` as empty and always shows both entries as added:
-`Plan: 0 to add, 1 to change`. The ruleset itself matches this stack: a plan
-with the apply keys (`platform-tofu tofu tofu/github plan`, administration
-write) shows `No changes.` (2026-10-15, deploy record #81). Read the plan's
-diff, not its summary line, until this is resolved.
+There is no admitted settings writer for these five changes in the current
+stack: its repository rules resource owns Platform only, and the existing
+GitHub job token is limited to one repository. Do not turn this table into a
+blanket org check, run a workstation settings write, expand an App grant, or
+apply Platform's unrelated pending labels. Activation remains blocked on a
+supported gateway-owned product-policy route using already-authorized access.
+Related: [platform#97](https://github.com/arcforgelabs/platform/issues/97).
 
-## Way back
+## Platform product policy
 
-`platform-tofu tofu tofu/github state rm github_repository_ruleset.main`
-leaves the ruleset in place and stops managing it. To restore the old rules,
-set them back in the repo's settings (a `break-glass` issue first).
+Ruleset `main` (id `24701994`, imported in `main.tf`) retains:
+
+- PRs with zero required approvals; no mandatory code-owner or last-push
+  approval. Independent review remains part of delivery; CODEOWNERS routes it.
+- GitHub Actions app 15368 checks: `context`, `static`, `plan`, `role-test`,
+  `box-policy` and `secret-scan`, with strict freshness.
+- Squash-only merges, linear history, no deletion or force push. Individual PR
+  commit signatures are not required. GitHub's signed squash integration is
+  not deployed-byte provenance.
+- Existing organization/repository administrator bypass limited to PRs.
+
+Keep the local deletion/force-push rules until organization activation is
+verified. Their overlap during cutover is intentional: removing them before
+activation would reduce protection. Product checks remain repository-owned.
+
+## Credentials and state
+
+Files on prod-forge-gateway under `/etc/arcforge/secrets/platform/` are
+`root:root 0600`. Names only:
+
+- `plan/github.env`: `GITHUB_APP_PERMISSIONS=administration=read,issues=read`,
+  `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for read access to this
+  stack's R2 bucket.
+- `apply/github.env`: `GITHUB_APP_PERMISSIONS=administration=write,issues=write`,
+  the same S3 names with write access. App tokens are minted per run, not stored.
+
+State bucket: `arcforge-platform-tfstate-github`; encryption key source:
+`secrets/tofu-state/github.sops.yaml`. No credential or entitlement change is
+included in this adoption.
+
+Changing `.github/workflows/plan.yml` prevents trusted gateway planning for
+that PR (platform#56). With no mandatory approval gate, a branch's workflow
+can still falsely report green: independent review must verify the real plan.
+This change leaves that workflow and the gateway's admission checks untouched.
+
+## Completed approval-policy repair
+
+[PR #858](https://github.com/arcforgelabs/platform/pull/858) merged as
+6098a519796945bb7c091b3d74b27baad00deaba.
+[Deploy #857](https://github.com/arcforgelabs/platform/issues/857) is closed.
+Source and live policy match the Platform product policy above.
+Do not apply this stack again to complete that repair.
+Do not retry its stale managed publication receipt.
+
+The recorded GitHub UI completion was a one-time route, not standing authority
+for future settings writes. The gateway-only route remains the normal owner.
+No broad gateway apply occurred. Seven unrelated label additions in the earlier
+plan remained outside that repair and were not applied.
+
+## Future plan, apply and readback
+
+GitHub is not in `APPLY_STACKS`. A merge does not activate it.
+For a new approved change, use a Deploy record under [tracking](../../docs/tracking.md).
+Run the plan on prod-forge-gateway:
+
+    sudo -n platform-tofu plan tofu/github
+
+Continue delivery within the approved goal without repeated personal approval.
+Keep independent review, required checks and gateway admission separate.
+For organization activation, first satisfy the admission prerequisites above.
+Apply only the new reviewed change from merged main:
+
+    sudo -n platform-tofu apply tofu/github
+
+No root shell, workstation apply, arbitrary flags or settings UI writes.
+Inspect the full plan: stop for unrelated changes or deletion. With the flag
+disabled, no organization rule is created. Once enabled, expect one organization
+ruleset create (or an explicit reviewed import if one already exists), only the
+two rules above, no bypass, all default branches except the four named repos.
+Read back the organization rule and representative included/excluded branch
+rules through the API; separately compare Platform's full ruleset before/after.
+Close the Deploy record only after readback. Do not claim activation from HCL
+validation or a green job.
+
+Known plan limit: an Administration-read token may omit Platform bypass actors,
+producing an apparent change even when live settings match. Read the full diff,
+not only plan counts (Deploy #81); do not widen permissions to hide the noise.
+
+## Labels and rollback
+
+`.github/labels.json` remains the label owner; `.github/labeler.yml` maps paths.
+Existing hand-made labels are imported. Removing a label schedules its deletion;
+this adoption changes no labels. Roll back through a reviewed PR and the same
+plain gateway apply with a Deploy record, not a manual settings edit or state
+removal. Disabling an already-active organization resource schedules its destroy:
+review and authorize that effect explicitly rather than toggling it casually.
+
+## Focused source proof
+
+With the pinned OpenTofu from versions.yaml (no provider credentials):
+
+    tofu -chdir=tofu/github init -backend=false -input=false -lockfile=readonly
+    tofu -chdir=tofu/github validate
+    tofu -chdir=tofu/github test -filter=tests/organization.tftest.hcl
+    python3 -I scripts/github-alignment/test-upstream-watch
+    python3 -I scripts/github-alignment/upstream-watch --check-register
+
+The two test plans use a mocked GitHub provider and target only the organization
+resource, avoiding unrelated Platform imports. They prove the disabled default
+and the enabled minimal rule contract, not GitHub entitlement, gateway token
+admission, product CI correctness or live application. No apply test exists.

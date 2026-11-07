@@ -1,3 +1,9 @@
+output "management_client_secret" {
+  description = "Root-only migration handoff to OpenBao; never print to an operator."
+  value       = keycloak_openid_client.management.client_secret
+  sensitive   = true
+}
+
 output "issuer" {
   description = "The OpenID issuer every app trusts, OpenClaw Enterprise included."
   value       = local.issuer

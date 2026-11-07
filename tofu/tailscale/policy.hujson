@@ -28,6 +28,8 @@
     // Arc Forge-managed customer OpenClaw hosts (Embark, Horizon, Haven).
     // Reached by operators and the gateway; they reach nothing.
     "tag:customer": ["autogroup:owner"],
+    // Aegis is a separate maintenance host, not a customer or an operator workstation.
+    "tag:maint-gateway": ["autogroup:owner"],
     // A device that accepts RustDesk sessions by direct IP access, over the
     // tailnet only (docs/remote-desktop.md). Add it to a device as a second
     // tag; it opens only tcp:21118, and only to operators.
@@ -56,6 +58,12 @@
   },
 
   "grants": [
+    {
+      // Bootstrap and configuration only, with the infrastructure host's root-only key.
+      "src": ["tag:gateway"],
+      "dst": ["tag:maint-gateway"],
+      "ip": ["tcp:2222"],
+    },
     {
       "src": ["group:operators"],
       "dst": ["tag:workstation"],
@@ -252,6 +260,19 @@
   "ssh": [],
 
   "tests": [
+    {
+      "src": "tag:gateway",
+      "accept": ["tag:maint-gateway:2222"],
+      "deny": ["tag:maint-gateway:22", "tag:maint-gateway:18789"],
+    },
+    {
+      "src": "tag:maint-gateway",
+      "deny": ["tag:gateway:2222", "tag:openbao:8200", "tag:customer:2222", "tag:workstation:22"],
+    },
+    {
+      "src": "tag:customer",
+      "deny": ["tag:maint-gateway:2222", "tag:maint-gateway:18789"],
+    },
     {
       // Customer Keycloak: operators reach the admin console only; the
       // gateway reaches the admin API and SSH 2222; customers reach nothing.
