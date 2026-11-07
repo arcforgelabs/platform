@@ -332,5 +332,78 @@ check(denied(bao(["kv", "get", "-mount=secret", "handoff/claude-link"], staff)),
 check(denied(bao(["kv", "get", "-mount=secret", "flow/test"], approver)), "staff-approve: cannot read another key")
 check(denied(bao(["kv", "get", "-mount=secret", "handoff/other"], approver)), "staff-approve: cannot read another hand-off")
 
+# #848: authenticate a real source-configured Aegis certificate, not a
+# synthetic policy-only token. Missing enrollment is the baseline regression.
+def aegis_machine():
+    machine = "prod-arc-maint-01"
+    issued = bao(["write", "-format=json", f"pki-machines/issue/{machine}", f"common_name={machine}"], GATEWAY)
+    check(issued.returncode == 0, "Aegis: gateway can enroll its separate machine certificate")
+    if issued.returncode:
+        return
+    pem = WORK / "aegis.pem"
+    pem.write_text("\n".join(json.loads(issued.stdout)["data"][k] for k in ("certificate", "private_key")))
+    pem.chmod(0o600)
+
+    def cert_login(path, name):
+        return bao(["login", "-method=cert", "-token-only", f"-client-cert={path}", f"-client-key={path}", f"name={name}"])
+
+    signed_in = cert_login(pem, machine)
+    check(signed_in.returncode == 0, "Aegis: signs in with its own certificate")
+    if signed_in.returncode:
+        return
+    token = signed_in.stdout.decode().strip()
+    info = json.loads(bao(["token", "lookup", "-format=json"], token).stdout)["data"]
+    check(info["policies"] == ["aegis-machine"] and not info.get("identity_policies"),
+          "Aegis: only its own policy, no default, arc-read or staff grants")
+    renewed = bao(["write", "-format=json", f"pki-machines/issue/{machine}", f"common_name={machine}"], token)
+    check(renewed.returncode == 0, "Aegis: renew its own certificate")
+    if renewed.returncode == 0:
+        pair = json.loads(renewed.stdout)["data"]
+        renewed_pem = WORK / "aegis-renewed.pem"
+        renewed_pem.write_text(pair["certificate"] + "\n" + pair["private_key"])
+        renewed_pem.chmod(0o600)
+        fresh = cert_login(renewed_pem, machine)
+        check(fresh.returncode == 0, "Aegis: renewed certificate can sign in")
+        if fresh.returncode == 0:
+            bao(["token", "revoke", "-self"], fresh.stdout.decode().strip())
+    wrong_name = bao(["write", f"pki-machines/issue/{machine}", "common_name=prod-arc-haven"], token)
+    check(wrong_name.returncode != 0 and b"not allowed" in wrong_name.stderr,
+          "Aegis: its issuer refuses Haven's common name")
+    check(cert_login(pem, "prod-arc-haven").returncode != 0,
+          "Aegis: its certificate cannot select Haven's cert auth role")
+    haven = bao(["write", "-format=json", "pki-machines/issue/prod-arc-haven", "common_name=prod-arc-haven"], GATEWAY)
+    haven_pem = WORK / "haven.pem"
+    haven_pair = json.loads(haven.stdout)["data"]
+    haven_pem.write_text(haven_pair["certificate"] + "\n" + haven_pair["private_key"])
+    haven_pem.chmod(0o600)
+    check(cert_login(haven_pem, machine).returncode != 0,
+          "Aegis: Haven's certificate cannot select Aegis's cert auth role")
+    for args in [
+        ["read", "secret/data/arc/a2a"],
+        ["list", "secret/metadata/arc"],
+        ["read", "kv-admin/data/cloudflare/master"],
+        ["read", "kv-admin/data/linode/parent"],
+        ["write", "secret/data/aegis/test", "value=x"],
+        ["write", "cubbyhole/test", "value=x"],
+        ["write", "pki-machines/issue/prod-arc-haven", "common_name=prod-arc-haven"],
+        ["write", "pki-machines/roles/prod-arc-maint-01", "allow_any_name=true"],
+        ["write", "pki-machines/root/generate/internal", "common_name=rogue"],
+        ["write", "ssh-operators/sign/openclaw", "public_key=invalid"],
+        ["write", "ssh-operators/config/ca", "generate_signing_key=true"],
+        ["write", "auth/cert/certs/prod-arc-maint-01", "token_policies=arc-read"],
+        ["write", "sys/policies/acl/aegis-machine", 'policy=path "*" { capabilities = ["sudo"] }'],
+        ["auth", "enable", "userpass"],
+    ]:
+        check(denied(bao(args, token)), "Aegis denied: " + " ".join(args[:2]))
+    # cert-auth token renewal remains bound to the authenticating certificate.
+    token_renewal = subprocess.run(["bao", "token", "renew"], capture_output=True,
+                                   env={**os.environ, "BAO_TOKEN": token,
+                                        "BAO_CLIENT_CERT": str(pem), "BAO_CLIENT_KEY": str(pem)})
+    check(token_renewal.returncode == 0, "Aegis: renew its own token with its bound certificate")
+    check(bao(["token", "revoke", "-self"], token).returncode == 0, "Aegis: revoke its own token")
+
+
+aegis_machine()
+
 print(f"{passed} passed, {failed} failed (staff sign-in)")
 sys.exit(1 if failed else 0)

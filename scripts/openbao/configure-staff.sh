@@ -105,8 +105,9 @@ bao write "$alias_path" name=staff-approve mount_accessor="$mint_accessor" canon
 # and a cert role that maps that name to one policy. The gateway issues the
 # first certificate (platform-gateway.hcl); the stock OpenBao Agent on the
 # machine renews it with its own token (ansible/roles/openbao-agent).
-# <machine name>:<policy>. A new machine is one more entry and one more run.
-machines=(prod-arc-haven:arc-read)
+# <machine name>:<policy>:<no default policy>. Keep Haven's existing grants;
+# Aegis gets only its own renewal policy, not arc-read or default's cubbyhole.
+machines=(prod-arc-haven:arc-read:false prod-arc-maint-01:aegis-machine:true)
 if ! bao secrets list -format=json | jq -e 'has("pki-machines/")' >/dev/null; then
   bao secrets enable -path=pki-machines -max-lease-ttl=87600h pki >/dev/null
 fi
@@ -116,13 +117,15 @@ if ! bao read -field=certificate pki-machines/cert/ca >/dev/null 2>&1; then
 fi
 ca="$(bao read -field=certificate pki-machines/cert/ca)"
 for entry in "${machines[@]}"; do
-  name="${entry%%:*}" policy="${entry#*:}"
+  IFS=: read -r name policy no_default_policy <<<"$entry"
   # 30-day client certificates for this name only; the Agent renews early.
   bao write "pki-machines/roles/$name" allowed_domains="$name" allow_bare_domains=true \
     allow_subdomains=false allow_localhost=false allow_ip_sans=false enforce_hostnames=false \
     server_flag=false client_flag=true key_type=ec key_bits=256 ttl=720h max_ttl=720h >/dev/null
-  printf '%s' "$ca" | jq -Rs --arg name "$name" --arg policy "$policy" '{
+  printf '%s' "$ca" | jq -Rs --arg name "$name" --arg policy "$policy" \
+    --argjson no_default_policy "$no_default_policy" '{
     display_name: $name, certificate: ., allowed_common_names: [$name], token_policies: [$policy],
+    token_no_default_policy: $no_default_policy,
     token_ttl: "1h", token_max_ttl: "24h"}' | bao write "auth/cert/certs/$name" - >/dev/null
 done
 bash "$REPO/scripts/openbao/configure-operator-ssh.sh"
