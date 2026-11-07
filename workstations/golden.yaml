@@ -198,7 +198,7 @@ controls:
     os: [linux]
     fact: tools_present
     expect: {includes: [git, gh, python3, jq, curl, shellcheck, btop, tailscale, claude, codex]}
-    owner: role (toolchain) + infrastructure bootstrap-core-tools.sh
+    owner: role (toolchain) + scripts/workstation/install-coding-clis
     why: The same tools on every machine, so work moves between them.
 
   - id: dotfiles

@@ -1,0 +1,16 @@
+[Unit]
+Description=Codex Remote Control daemon
+Documentation=https://learn.chatgpt.com/docs/remote-connections
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=%h/.local/bin/codex remote-control start
+ExecStop=%h/.local/bin/codex remote-control stop
+TimeoutStartSec=120
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target
