@@ -343,7 +343,7 @@ def prove(work, result):
     want = ["os-latest", "disk-encryption", "disk-no-recovery-code", "secure-boot", "tpm", "hostname", "ssh-one-door",
             "ssh-no-passwords", "ssh-no-root", "firewall", "auto-updates", "listeners", "dotfiles"]
     bad = {c: rows[c] for c in want if rows[c] != "PASS"}
-    # claude and codex still install from infrastructure's bootstrap-core-tools.sh (runbook, Not built yet).
+    # Claude and Codex use the explicit user step scripts/workstation/install-coding-clis.
     golden = yaml.safe_load((ROOT / "workstations/golden.yaml").read_text())
     tools = next(c for c in golden["controls"] if c["id"] == "toolchain")["expect"]["includes"]
     missing = sorted(set(tools) - set(a["tools_present"] or []) - {"claude", "codex"})

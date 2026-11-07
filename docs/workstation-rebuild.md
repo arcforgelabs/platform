@@ -69,5 +69,5 @@ The role's `backup` job runs restic to Cloudflare R2 each night: the home folder
 
 - The YubiKey sign-in for sudo and the desktop (`pam_u2f`). Needs the key ids of Samuel's YubiKeys.
 - Windows jobs other than RustDesk. Windows has the audit only.
-- Claude Code and Codex installs: still in infrastructure `scripts/workstation/bootstrap-core-tools.sh`.
+- Claude Code and Codex vendor installs: `scripts/workstation/install-coding-clis --install` (explicit user step; sign-in stays manual).
 - The libvirt guests on workstation-01 (CI runners) as code. Owned here (platform#199 row "Runner virtual machines").
