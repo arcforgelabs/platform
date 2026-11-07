@@ -1,0 +1,135 @@
+---
+- name: Refuse simultaneous operator activation and revocation
+  ansible.builtin.assert:
+    that:
+      - not (platform_cert_operator.enabled | bool and platform_cert_operator.revoke | bool)
+    fail_msg: Enable and revoke are mutually exclusive; reconcile active jobs before revocation
+
+# Activation is source-coded, but the public CA must first be verified in its Deploy.
+- name: Validate the explicitly enabled OpenClaw operator CA
+  ansible.builtin.assert:
+    that:
+      - platform_cert_operator.ca is match('^ssh-ed25519 [A-Za-z0-9+/]+={0,3}\Z')
+    fail_msg: Supply the verified OpenBao operator CA public key, not a private key or host key
+  when: platform_cert_operator.enabled | bool
+
+- name: Install the certificate-only OpenClaw operator
+  when: platform_cert_operator.enabled | bool
+  block:
+    - name: Make the dedicated locked operator account
+      ansible.builtin.user:
+        name: "{{ platform_cert_operator.account }}"
+        groups: []
+        append: false
+        password: "!"
+        shell: /bin/sh
+        create_home: true
+
+    - name: Keep operator home root owned to prevent SSH trust replacement
+      ansible.builtin.file:
+        path: /home/{{ platform_cert_operator.account }}
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install the fixed unprivileged command selector
+      ansible.builtin.copy:
+        src: platform-operator-command
+        dest: /usr/local/libexec/platform-runner/platform-operator-command
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install the bounded root-owned private approval pickup
+      ansible.builtin.copy:
+        src: platform-device-pickup
+        dest: /usr/local/sbin/platform-device-pickup
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install only the public CA with the one certificate principal
+      ansible.builtin.copy:
+        content: 'cert-authority,restrict,principals="{{ platform_cert_operator.principal }}" {{ platform_cert_operator.ca }}'
+        dest: /etc/arcforge/platform/{{ platform_cert_operator.file }}.authorized_keys
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Install fixed sudo rules for the dedicated operator
+      ansible.builtin.template:
+        src: openclaw-operator-sudoers.j2
+        dest: /etc/sudoers.d/platform-{{ platform_cert_operator.file }}
+        owner: root
+        group: root
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+
+    - name: Install certificate-only SSH restrictions
+      ansible.builtin.template:
+        src: openclaw-operator-sshd.j2
+        dest: /etc/ssh/sshd_config.d/06-{{ platform_cert_operator.file }}.conf
+        owner: root
+        group: root
+        mode: "0644"
+        validate: /usr/sbin/sshd -t -f %s
+      notify: Reload sshd
+
+# Opt-in revocation, never an accidental empty default at an unrelated role run.
+- name: Revoke the certificate operator's new sessions and privileged routes
+  when: platform_cert_operator.revoke | bool
+  block:
+    - name: Deny new operator SSH sessions
+      ansible.builtin.template:
+        src: openclaw-operator-revoked-sshd.j2
+        dest: /etc/ssh/sshd_config.d/06-{{ platform_cert_operator.file }}.conf
+        owner: root
+        group: root
+        mode: "0644"
+        validate: /usr/sbin/sshd -t -f %s
+      notify: Reload sshd
+
+    - name: Remove only the operator's trust and privileged dispatch files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/arcforge/platform/{{ platform_cert_operator.file }}.authorized_keys
+        - /etc/sudoers.d/platform-{{ platform_cert_operator.file }}
+
+# Check the deployed main config, not just an isolated drop-in. A failed check
+# prevents its pending reload; full-config/ordinary-user proof is also a Deploy gate.
+- name: Validate the complete deployed SSH configuration
+  ansible.builtin.command: /usr/sbin/sshd -t
+  changed_when: false
+  when: platform_cert_operator.enabled | bool or platform_cert_operator.revoke | bool
+
+- name: Inspect effective certificate-operator restrictions
+  ansible.builtin.command: /usr/sbin/sshd -T -C user={{ platform_cert_operator.account }},host=localhost,addr=127.0.0.1
+  register: platform_operator_sshd_effective
+  changed_when: false
+  when: platform_cert_operator.enabled | bool
+
+- name: Refuse conflicting full-config operator restrictions
+  ansible.builtin.assert:
+    that:
+      - "'disableforwarding yes' in platform_operator_sshd_effective.stdout_lines"
+      - "'permittty no' in platform_operator_sshd_effective.stdout_lines"
+      - "'passwordauthentication no' in platform_operator_sshd_effective.stdout_lines"
+      - "'pubkeyacceptedalgorithms ssh-ed25519-cert-v01@openssh.com' in platform_operator_sshd_effective.stdout_lines"
+      - "'authorizedkeysfile /etc/arcforge/platform/{{ platform_cert_operator.file }}.authorized_keys' in platform_operator_sshd_effective.stdout_lines"
+      - "'forcecommand /usr/local/libexec/platform-runner/platform-operator-command' in platform_operator_sshd_effective.stdout_lines"
+  when: platform_cert_operator.enabled | bool
+
+- name: Inspect effective operator revocation
+  ansible.builtin.command: /usr/sbin/sshd -T -C user={{ platform_cert_operator.account }},host=localhost,addr=127.0.0.1
+  register: platform_operator_revoked_effective
+  changed_when: false
+  when: platform_cert_operator.revoke | bool
+
+- name: Refuse ineffective full-config operator revocation
+  ansible.builtin.assert:
+    that:
+      - "'{{ platform_cert_operator.account }}' in (platform_operator_revoked_effective.stdout_lines | select('match', '^denyusers ') | join(' ')).split()"
+  when: platform_cert_operator.revoke | bool

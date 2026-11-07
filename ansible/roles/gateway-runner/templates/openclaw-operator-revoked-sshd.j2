@@ -1,3 +1,3 @@
 # {{ ansible_managed }}
 # Explicit #781 revocation: do not rotate/delete the CA or terminate active jobs.
-DenyUsers arc-operator
+DenyUsers {{ platform_cert_operator.account }}

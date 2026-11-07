@@ -300,3 +300,8 @@ platform_mint_scripts:
   # apply/testbox.env, runs the suite and deletes the box (platform#804).
   - src: ansible/roles/gateway-runner/files/platform-testbox
     dest: platform-testbox
+
+# Independent Aegis trust is opt-in; false is not implicit revocation.
+platform_aegis_operator_enabled: false
+platform_aegis_operator_revoke: false
+platform_aegis_operator_ca: ""

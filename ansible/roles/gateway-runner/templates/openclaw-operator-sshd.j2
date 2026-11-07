@@ -1,9 +1,9 @@
 # {{ ansible_managed }}
 # A user-specific CA, not global TrustedUserCAKeys; no shared samuel identity.
-Match User arc-operator
+Match User {{ platform_cert_operator.account }}
     AuthenticationMethods publickey
     PubkeyAcceptedAlgorithms ssh-ed25519-cert-v01@openssh.com
-    AuthorizedKeysFile /etc/arcforge/platform/openclaw-operator.authorized_keys
+    AuthorizedKeysFile /etc/arcforge/platform/{{ platform_cert_operator.file }}.authorized_keys
     AuthorizedKeysCommand none
     TrustedUserCAKeys none
     AuthorizedPrincipalsFile none

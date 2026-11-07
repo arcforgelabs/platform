@@ -4,6 +4,8 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import ssl
+import types
 from pathlib import Path
 import socket
 import subprocess
@@ -13,6 +15,7 @@ import unittest
 import urllib.error
 import urllib.request
 from unittest.mock import patch
+from jinja2 import Template
 
 ROOT = Path(__file__).resolve().parents[2]
 ROLE = ROOT / "ansible/roles/gateway-runner"
@@ -30,15 +33,21 @@ class CertificateTests(unittest.TestCase):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
-        cls.url = "http://127.0.0.1:" + str(port)
+        cls.url = "https://127.0.0.1:" + str(port)
         cls.env = {k: v for k, v in os.environ.items() if not k.startswith(("BAO_", "VAULT_")) and "proxy" not in k.lower()}
-        cls.env.update(BAO_ADDR=cls.url, BAO_TOKEN="synthetic-operator-root")
+        cls.env.update(HOME=str(cls.dir), BAO_ADDR=cls.url, BAO_TOKEN="synthetic-operator-root", BAO_CACERT=str(cls.dir / "vault-ca.pem"))
         cls.server = subprocess.Popen(["bao", "server", "-dev", "-dev-root-token-id=synthetic-operator-root", "-dev-no-store-token",
+                                       "-dev-tls", "-dev-tls-cert-dir=" + str(cls.dir),
                                        "-dev-listen-address=127.0.0.1:" + str(port)], env=cls.env,
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         cls.addClassCleanup(cls.work.cleanup)
         cls.addClassCleanup(cls.stop)
-        cls.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        for _ in range(100):
+            if (cls.dir / "vault-ca.pem").exists():
+                break
+            time.sleep(.05)
+        cls.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+            urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=cls.env["BAO_CACERT"])))
         for _ in range(100):
             try:
                 cls.api("sys/health", token="synthetic-operator-root")
@@ -52,6 +61,8 @@ class CertificateTests(unittest.TestCase):
         cls.configure()
         cls.api("sys/policies/acl/arc-read", {"policy": (ROOT / "scripts/openbao/policies/arc-read.hcl").read_text()})
         cls.token = cls.api("auth/token/create", {"policies": ["arc-read"], "no_default_policy": True})["auth"]["client_token"]
+        cls.api("sys/policies/acl/aegis-machine", {"policy": (ROOT / "scripts/openbao/policies/aegis-machine.hcl").read_text()})
+        cls.aegis_token = cls.api("auth/token/create", {"policies": ["aegis-machine"], "no_default_policy": True})["auth"]["client_token"]
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(cls.dir / "client")], check=True)
         cls.public = (cls.dir / "client.pub").read_text()
 
@@ -105,6 +116,58 @@ class CertificateTests(unittest.TestCase):
                 self.api(path, payload, self.token)
             self.assertEqual(error.exception.code, 403)
 
+    def test_aegis_client_uses_only_its_role_principal_and_account(self):
+        loader = importlib.machinery.SourceFileLoader("operator_client", str(ROOT / "scripts/gateway/operator-client.py"))
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(module)
+        token_file, known = self.dir / "token", self.dir / "known_hosts"
+        token_file.write_text(self.aegis_token)
+        token_file.chmod(0o600)
+        known.write_text("fixture-host-pin")
+        known.chmod(0o644)
+        config = dict(machine_identity="prod-arc-maint-01", machine_token_file=str(token_file),
+                      known_hosts=str(known), gateway_host="gateway.example", openbao_addr=self.url,
+                      openbao_ca=self.env["BAO_CACERT"])
+        real_capture = module.capture
+        def transport(argv, env):
+            if argv[0] != "/usr/bin/ssh":
+                return real_capture(argv, env)
+            self.assertEqual(argv[-2], "aegis-operator@gateway.example")
+            key = argv[argv.index("-i") + 1]
+            decoded = subprocess.run(["ssh-keygen", "-L", "-f", key + "-cert.pub"],
+                                     capture_output=True, text=True, check=True).stdout
+            self.assertIn("aegis-platform-operator", decoded)
+            self.assertNotIn("arc-platform-operator", decoded)
+            return b"synthetic-account-boundary"
+        with patch.object(module, "capture", side_effect=transport):
+            self.assertEqual(module.request("775 role-run " + "a" * 40, config), b"synthetic-account-boundary")
+            # Selecting Haven in the client cannot make Aegis's token sign Haven.
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                module.request("775 role-run " + "a" * 40, dict(config, machine_identity="prod-arc-haven"))
+            self.assertEqual(error.exception.code, 403)
+            with self.assertRaises(module.Refused):
+                module.request("775 role-run " + "a" * 40, dict(config, machine_identity="other"))
+        for token, role, principal in [(self.aegis_token, "openclaw", "arc-platform-operator"),
+                                       (self.token, "aegis", "aegis-platform-operator")]:
+            with self.subTest(role=role), self.assertRaises(urllib.error.HTTPError) as error:
+                self.api("ssh-operators/sign/" + role, {"public_key": self.public,
+                         "valid_principals": principal}, token)
+            self.assertEqual(error.exception.code, 403)
+        for body in [{"valid_principals": "arc-platform-operator"},
+                     {"valid_principals": "aegis-platform-operator,arc-platform-operator"},
+                     {"valid_principals": "aegis-platform-operator", "ttl": "6m"},
+                     {"cert_type": "host", "valid_principals": "aegis-platform-operator"},
+                     {"extensions": {"permit-pty": ""}, "valid_principals": "aegis-platform-operator"}]:
+            with self.subTest(body=body), self.assertRaises(urllib.error.HTTPError) as error:
+                self.api("ssh-operators/sign/aegis", {"public_key": self.public, **body}, self.aegis_token)
+            self.assertEqual(error.exception.code, 400)
+        for path, body in [("ssh-operators/config/ca", {"generate_signing_key": True}),
+                           ("ssh-operators/roles/aegis", {"allowed_users": "*"}),
+                           ("secret/data/arc/keys", None), ("kv-admin/data/cloudflare/master", None)]:
+            with self.subTest(path=path), self.assertRaises(urllib.error.HTTPError) as error:
+                self.api(path, body, self.aegis_token)
+            self.assertEqual(error.exception.code, 403)
+
     def test_ca_is_preserved_and_long_ttl_cannot_escape_role_maximum(self):
         before = self.api("ssh-operators/config/ca")["data"]["public_key"]
         self.configure()
@@ -116,6 +179,17 @@ class CertificateTests(unittest.TestCase):
 
 
 class CommandTests(unittest.TestCase):
+    def setUp(self):
+        identity = patch.object(command.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name="arc-operator"))
+        identity.start()
+        self.addCleanup(identity.stop)
+
+    def test_account_attribution_comes_from_os_not_environment(self):
+        for account, expected in [("arc-operator", 0), ("aegis-operator", 0), ("samuel", 2)]:
+            with self.subTest(account=account), patch.object(command.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": "775 role-run " + "a" * 40, "USER": "arc-operator"}), patch.object(command.sys, "argv", ["selector"]), patch.object(command.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+                self.assertEqual(command.main(), expected)
+                self.assertEqual(run.call_count, int(expected == 0))
+
     def test_invalid_commands_never_reach_sudo(self):
         for value in ["", "id", "775 role-run main", "775 role-run " + "a" * 39,
                       "775 role-run " + "A" * 40, "775 role-run " + "a" * 40 + ";id",
@@ -143,27 +217,61 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(run.call_args.kwargs["stdin"], subprocess.DEVNULL)
             self.assertNotIn("timeout", run.call_args.kwargs)  # unprivileged selector cannot kill root sudo
 
+    def test_account_installation_defaults_off_and_bad_aegis_trust_fails_before_effects(self):
+        # Execute only the existing account owner, never the rest of the host role.
+        with tempfile.TemporaryDirectory() as work:
+            play = Path(work) / "play.json"
+            for variables, allowed in [({}, True),
+                    ({"platform_aegis_operator_enabled": True, "platform_aegis_operator_ca": "invalid"}, False),
+                    ({"platform_aegis_operator_enabled": True, "platform_aegis_operator_revoke": True}, False)]:
+                play.write_text(json.dumps([dict(hosts="all", gather_facts=False,
+                    vars_files=[str(ROLE / "defaults/main.yml")],
+                    tasks=[{"ansible.builtin.include_tasks": str(ROLE / "tasks/operator-cert.yml")}])]))
+                result = subprocess.run([os.environ.get("ANSIBLE_PLAYBOOK", "ansible-playbook"),
+                    "-i", "localhost,", "-c", "local", str(play), "--check", "-e", json.dumps(variables)],
+                    env=dict(os.environ, HOME=work), capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, allowed, result.stdout + result.stderr)
+                self.assertIn("changed=0", result.stdout)
+
     def test_real_sshd_and_sudoers_accept_restrictions(self):
         with tempfile.TemporaryDirectory() as work:
             hostkey = str(Path(work) / "host")
             subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", hostkey], check=True)
+            identities = [dict(account="arc-operator", file="openclaw-operator"),
+                          dict(account="aegis-operator", file="aegis-operator")]
+            def render(name, identity):
+                return Template((ROLE / ("templates/openclaw-operator-" + name + ".j2")).read_text()).render(
+                    ansible_managed="synthetic", platform_cert_operator=identity)
             config = Path(work) / "sshd"
-            config.write_text((ROLE / "templates/openclaw-operator-sshd.j2").read_text().replace("{{ ansible_managed }}", "synthetic"))
-            result = subprocess.run(["/usr/sbin/sshd", "-T", "-h", hostkey, "-f", str(config), "-C", "user=arc-operator,host=check,addr=127.0.0.1"], capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            for line in ["disableforwarding yes", "permittty no", "passwordauthentication no", "authorizedkeyscommand none",
-                         "pubkeyacceptedalgorithms ssh-ed25519-cert-v01@openssh.com",
-                         "forcecommand /usr/local/libexec/platform-runner/platform-operator-command"]:
-                self.assertIn(line, result.stdout.splitlines())
-            sudoers = Path(work) / "sudoers"
-            sudoers.write_text((ROLE / "templates/openclaw-operator-sudoers.j2").read_text().replace("{{ ansible_managed }}", "synthetic"))
-            checked = subprocess.run(["/usr/sbin/visudo", "-cf", str(sudoers)], capture_output=True, text=True)
-            self.assertEqual(checked.returncode, 0, checked.stderr)
-            config.write_text((ROLE / "templates/openclaw-operator-revoked-sshd.j2").read_text().replace("{{ ansible_managed }}", "synthetic"))
-            revoked = subprocess.run(["/usr/sbin/sshd", "-T", "-h", hostkey, "-f", str(config), "-C", "user=arc-operator,host=check,addr=127.0.0.1"], capture_output=True, text=True)
-            self.assertEqual(revoked.returncode, 0, revoked.stderr)
-            self.assertIn("denyusers arc-operator", revoked.stdout.splitlines())
-            self.assertNotIn("denyusers samuel", revoked.stdout.splitlines())
+            config.write_text("\n".join(render("sshd", row) for row in identities))
+            def effective(account):
+                result = subprocess.run(["/usr/sbin/sshd", "-T", "-h", hostkey, "-f", str(config),
+                    "-C", "user=" + account + ",host=check,addr=127.0.0.1"], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return result.stdout.splitlines()
+            for row in identities:
+                with self.subTest(account=row["account"]):
+                    lines = effective(row["account"])
+                    for line in ["disableforwarding yes", "permittty no", "passwordauthentication no",
+                                 "authorizedkeyscommand none", "trustedusercakeys none",
+                                 "authorizedprincipalsfile none", "permituserrc no",
+                                 "pubkeyacceptedalgorithms ssh-ed25519-cert-v01@openssh.com",
+                                 "authorizedkeysfile /etc/arcforge/platform/" + row["file"] + ".authorized_keys",
+                                 "forcecommand /usr/local/libexec/platform-runner/platform-operator-command"]:
+                        self.assertIn(line, lines)
+                    sudoers = Path(work) / "sudoers"
+                    sudoers.write_text(render("sudoers", row))
+                    checked = subprocess.run(["/usr/sbin/visudo", "-cf", str(sudoers)], capture_output=True, text=True)
+                    self.assertEqual(checked.returncode, 0, checked.stderr)
+            self.assertIn("forcecommand none", effective("samuel"))
+            self.assertIn("forcecommand none", effective("root"))
+            # Revoking either identity cannot remove the sibling's enabled match.
+            for revoked, retained in (identities, identities[::-1]):
+                config.write_text(render("revoked-sshd", revoked) + "\n" + render("sshd", retained))
+                self.assertIn("denyusers " + revoked["account"], effective(revoked["account"]))
+                retained_lines = effective(retained["account"])
+                self.assertNotIn(retained["account"], " ".join(line for line in retained_lines if line.startswith("denyusers ")))
+                self.assertIn("forcecommand /usr/local/libexec/platform-runner/platform-operator-command", retained_lines)
 
 
 

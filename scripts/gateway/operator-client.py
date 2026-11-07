@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Haven transport library. No CLI/raw-output path; caller supplies native private messaging."""
+"""Arc/Aegis transport library. No CLI/raw-output path; caller supplies native private messaging."""
 import json
 import grp
 import pwd
@@ -75,6 +75,15 @@ def request(command, config):
     job = re.fullmatch(r"775 (role-run|wazuh-manager|wazuh-agent-gateway|wazuh-agent-keycloak) [0-9a-f]{40}", command)
     if not job and not (pickup and int(pickup[1]) <= 4194304):
         raise Refused("invalid command")
+    # Owner-installed selection only: role, principal and account are inseparable.
+    identities = {
+        "prod-arc-haven": ("openclaw", "arc-platform-operator", "arc-operator"),
+        "prod-arc-maint-01": ("aegis", "aegis-platform-operator", "aegis-operator"),
+    }
+    identity = config.get("machine_identity", "prod-arc-haven")
+    if identity not in identities:
+        raise Refused("unrecognized installed machine identity")
+    signing_role, principal, account = identities[identity]
     host = config["gateway_host"]
     if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,252}", host):
         raise Refused("invalid fixed gateway host")
@@ -93,8 +102,8 @@ def request(command, config):
     with tempfile.TemporaryDirectory(prefix="operator-", dir="/dev/shm") as directory:
         key = str(Path(directory) / "key")
         capture(["/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key], env)
-        body = {"public_key": Path(key + ".pub").read_text(), "valid_principals": "arc-platform-operator", "ttl": "5m"}
-        req = urllib.request.Request(config["openbao_addr"].rstrip("/") + "/v1/ssh-operators/sign/openclaw", data=json.dumps(body).encode(), headers={"X-Vault-Token": token, "Content-Type": "application/json"})
+        body = {"public_key": Path(key + ".pub").read_text(), "valid_principals": principal, "ttl": "5m"}
+        req = urllib.request.Request(config["openbao_addr"].rstrip("/") + "/v1/ssh-operators/sign/" + signing_role, data=json.dumps(body).encode(), headers={"X-Vault-Token": token, "Content-Type": "application/json"})
         with opener.open(req, timeout=10) as reply:
             raw = reply.read(65537)
             if len(raw) > 65536:
@@ -106,7 +115,7 @@ def request(command, config):
         ssh = ["/usr/bin/ssh", "-F", "/dev/null", "-p", "2222", "-T", "-i", key]
         for option in ["BatchMode=yes", "IdentitiesOnly=yes", "IdentityAgent=none", "StrictHostKeyChecking=yes", "GlobalKnownHostsFile=/dev/null", "UserKnownHostsFile=" + known, "KnownHostsCommand=none", "ForwardAgent=no", "ClearAllForwardings=yes", "PermitLocalCommand=no", "ControlMaster=no", "ControlPath=none", "ControlPersist=no", "ConnectTimeout=15", "ServerAliveInterval=15", "ServerAliveCountMax=2", "PreferredAuthentications=publickey", "PasswordAuthentication=no", "KbdInteractiveAuthentication=no"]:
             ssh += ["-o", option]
-        return capture(ssh + ["arc-operator@" + host, command], env)
+        return capture(ssh + [account + "@" + host, command], env)
 
 
 def deliver_approval(pid, config, send_private, *, audience, expected_path):

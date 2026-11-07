@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -I
 """Certificate-only forced command for arc-operator. No shell or arbitrary sudo."""
 import os
+import pwd
 import re
 import subprocess
 import sys
@@ -32,6 +33,12 @@ def main():
     except ValueError:
         print("operator command refused", file=sys.stderr)
         return 2
+    # OS account is authoritative; caller environment cannot impersonate Haven.
+    account = pwd.getpwuid(os.getuid()).pw_name
+    if account not in ("arc-operator", "aegis-operator"):
+        print("operator account refused", file=sys.stderr)
+        return 2
+    print("operator account=" + account, file=sys.stderr)
     env = {"PATH": "/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}
     for row in rows:
         try:

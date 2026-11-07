@@ -42,19 +42,37 @@ Source now enrolls `prod-arc-maint-01` as a separate machine in the existing
 `configure-staff.sh` owner. Its cert-auth role attaches only `aegis-machine`,
 without the default policy. That policy permits its own name-bounded X.509
 certificate issuance and self-token lookup/renew/revoke, not `secret/arc`, any
-other secret store, vendor parents, SSH signing, or auth/policy/CA administration.
+other secret store, vendor parents, or auth/policy/CA administration. Its SSH
+signing permission is limited to ssh-operators/sign/aegis.
 Haven keeps its existing identity and grants. No token or certificate is copied.
 The existing `issue-machine-cert.sh` issues the first certificate; the existing
 OpenBao Agent template can maintain it without a new identity service.
 
-**This slice stops at machine-enrollment source, not an operational Aegis
-operator route.** #837 still fixes `arc-platform-operator` and the `openclaw`
-signing role in the issuer, transport and account trust. Before granting Aegis
-SSH signing, implement its distinct signing role/principal together with the
-owner-installed client selection and root-owned account/principal trust (and
-any required selector attribution), then prove cross-identity denial. Never
-point Aegis at Haven's token or grant it `arc-read` as a shortcut. Preserve the
-default-off operator trust and ordinary batch staff approval.
+The distinct SSH source prerequisite now uses stock OpenBao/OpenSSH primitives:
+configure-operator-ssh.sh derives role aegis from the existing five-minute
+constraint file, changing only its sole principal to aegis-platform-operator.
+Aegis cannot use Haven's openclaw role; Haven cannot use Aegis's role. No CA
+replacement, new credential store, secret read or policy-management grant exists.
+
+The existing client selects an inseparable role/principal/account tuple from
+owner-installed machine_identity: omitted or prod-arc-haven retains Haven;
+explicit prod-arc-maint-01 selects aegis / aegis-platform-operator /
+aegis-operator. Unknown identities fail before credential/transport use. These
+settings are not chat overrides and do not confer queue or staff approval.
+
+The existing account owner now runs once per fixed allowlisted identity. Aegis's
+platform_aegis_operator_enabled, _revoke, and _ca are independent of Arc's
+existing settings and default false/false/empty. Each account has root-owned home,
+its own root-owned principal-restricted trust file and sudo file, and a user-only
+sshd match. Same CA does not mean interchangeable principals. The selector derives
+account attribution from the OS UID, rejects other accounts and emits only the
+account name; no environment-selected identity is trusted. Commands/jobs are
+unchanged. Revocation removes only that identity's trust/sudo, retaining shared
+root-owned inert helpers so it cannot break an enabled sibling. It never kills
+active jobs. Ordinary batch approval, consent and queue/go gates are unchanged.
+
+**Source only: neither account nor private route is activated by this slice.**
+Do not point Aegis at Haven's token or grant it arc-read as a shortcut.
 
 Next integrate this machine with the existing Agent installation/inventory:
 require its own common name, key pair and exact token-policy set; no Arc

@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import types
 import subprocess
 import tempfile
 import unittest
@@ -25,6 +26,11 @@ forced = load("forced", ROOT / "ansible/roles/gateway-runner/files/platform-oper
 
 
 class IntegrationTests(unittest.TestCase):
+    def setUp(self):
+        identity = patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name="arc-operator"))
+        identity.start()
+        self.addCleanup(identity.stop)
+
     def fixture(self, directory):
         base = Path(directory) / "pickups"
         base.mkdir(mode=0o755)
