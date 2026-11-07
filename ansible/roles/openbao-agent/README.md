@@ -21,7 +21,7 @@ sudo platform-openbao agent <commit>
 | Users | `openbao-agent` reads the certificate key. Group `openbao-token` reads the token file; `openbao_agent_token_readers` (on Haven: `deploy`) join it |
 | First certificate | Only when the machine has none valid for one more day: the gateway runs `scripts/openbao/issue-machine-cert.sh <name>` with its own OpenBao sign-in, and the key goes to the host in a `no_log` task |
 | Agent | `templates/agent.hcl.j2`: cert sign-in with `reload = true`, a file sink at `/run/openbao-agent/token` (mode 0640), one template per `openbao_agent_env_files` item, and a `pkiCert` template that renews the 30-day certificate before it ends. The certificate and its key share one file, `machine.pem`, because pkiCert reads the pair back from it after a restart |
-| Admission | Inventory target, certificate CN and key must agree before changes. Real cert login must carry exactly Haven's `arc-read, default` or Aegis's `aegis-machine`, including identity policies; admission tokens are self-revoked |
+| Admission | Inventory target, certificate CN and key must agree before changes. Real cert login must carry exactly Haven's `arc-read, default` or Aegis's `aegis-machine`, including identity policies; admission tokens are self-revoked when authorized, otherwise installation fails with an expiry/reconciliation record |
 | Check | The token file appears, and its token has exactly the authorized policies |
 
 ## Before the first run on a machine
@@ -90,3 +90,29 @@ execution. It checks cross-host CN/key, inventory substitution and exact-policy
 refusal. The existing local proof owns Haven's real-Agent renewal/restart flow.
 The matrix takes more than five seconds because fresh Ansible processes exercise
 real TLS authentication; mocks cannot prove attached token/identity policies.
+
+## Admission token cleanup
+
+Stock cert login accepts a role name, not a per-login TTL. The source-owned
+machine roles now encode a hard one-hour token lifetime, preserving their
+existing initial one-hour lease. Stock Agent reauthenticates at the hard cap;
+certificate renewal and the authorized policy sets are unchanged. Apply the
+reviewed staff-setup role configuration before Agent installation admission.
+No token-management permission is added to a wrong policy to make cleanup pass.
+
+Admission always attempts revoke-self. A policy without that permission can
+leave one residual token: this is bounded expiry, not claimed immediate cleanup.
+Installation remains failed; the error records only its accessor, login HTTP
+date and observed lease. Staff must revoke that accessor or confirm expiry before
+retrying. Admission never renews, retries login or persists the token. A returned
+lease outside 1..3600 seconds also refuses installation and requires staff
+revocation rather than relying on an unverified expiry bound. The hard cap is
+encoded on the token, so later role changes or renewal cannot extend it.
+
+The disposable TLS matrix executes the actual configuration owner and checks
+both encoded one-hour caps. With a shortened ten-second fixture cap, it observes
+one live wrong-policy token, verifies the reported accessor, then proves that
+root accessor lookup becomes invalid at expiry. It also refuses an oversized
+admission lease and runs the stock Haven Agent through a shortened hard token
+cap to prove automatic certificate reauthentication. Real time is intentional
+here: server token expiry is the protected behavior, not a mocked clock assertion.

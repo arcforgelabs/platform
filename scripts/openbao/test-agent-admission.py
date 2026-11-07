@@ -44,17 +44,22 @@ with tempfile.TemporaryDirectory(prefix='agent-admission-') as tmp:
                 raise RuntimeError((work / 'server.log').read_text())
             time.sleep(.05)
         run(['bao', 'auth', 'enable', 'cert'], env=env)
-        for policy in ('arc-read', 'aegis-machine'):
-            run(['bao', 'policy', 'write', policy, str(Path(__file__).resolve().parent / 'policies' / f'{policy}.hcl')], env=env)
+        # Exercise the actual role owner; no production endpoint or root token.
+        run([str(ROOT / 'scripts/openbao/configure-staff.sh')], env=env)
+        for name in (HAVEN, AEGIS):
+            configured = json.loads(run(['bao', 'read', '-format=json', f'auth/cert/certs/{name}'], env=env).stdout)
+            assert configured['data']['token_explicit_max_ttl'] == 3600, 'machine token hard cap missing'
+        print('PASS source-owned hard one-hour token caps', flush=True)
         for name in (HAVEN, AEGIS):
             run(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt',
                  'ec_paramgen_curve:prime256v1', '-nodes', '-days', '1', '-subj', f'/CN={name}',
                  '-keyout', str(work / f'{name}.key'), '-out', str(work / f'{name}.crt')])
 
-        def role(name, policies, default=False):
+        def role(name, policies, default=False, ttl=60):
             run(['bao', 'write', f'auth/cert/certs/{name}',
                  f'certificate=@{work / (name + ".crt")}', f'allowed_common_names={name}',
-                 f'token_policies={policies}', f'token_no_default_policy={str(not default).lower()}'], env=env)
+                 f'token_policies={policies}', f'token_no_default_policy={str(not default).lower()}',
+                 f'token_ttl={ttl}s', f'token_explicit_max_ttl={ttl}s', 'token_max_ttl=24h'], env=env)
 
         def check(label, target, certificate, allowed, *, key=None, override=None, templates=None, enabled=True):
             pair = work / 'pair'
@@ -82,6 +87,7 @@ with tempfile.TemporaryDirectory(prefix='agent-admission-') as tmp:
             if not allowed and 'changed=0' not in result.stdout:
                 raise AssertionError(f'{label}: refused only after an effect: {result.stdout}')
             print(f'PASS {label}', flush=True)
+            return result.stdout
 
         role(HAVEN, 'arc-read', True)
         role(AEGIS, 'aegis-machine')
@@ -93,8 +99,29 @@ with tempfile.TemporaryDirectory(prefix='agent-admission-') as tmp:
         check('inventory identity substitution', AEGIS, HAVEN, False, override=HAVEN)
         check('Aegis secret template refused', AEGIS, AEGIS, False, templates=[dict(path='/unused', entries=[])])
         check('Aegis disabled by default', AEGIS, AEGIS, False, enabled=None)
-        role(AEGIS, 'arc-read')
-        check('wrong policy', AEGIS, AEGIS, False)
+        # Wrong policy intentionally has no revoke-self. Prove a real residual
+        # token is reported, cannot outlive its encoded cap and becomes invalid.
+        before = set(json.loads(run(['bao', 'list', '-format=json', 'auth/token/accessors'], env=env).stdout))
+        role(AEGIS, 'arc-read', ttl=10)
+        refused = check('wrong policy', AEGIS, AEGIS, False)
+        after = set(json.loads(run(['bao', 'list', '-format=json', 'auth/token/accessors'], env=env).stdout))
+        residual = after - before
+        assert len(residual) == 1, 'expected exactly one rejected admission token'
+        accessor = residual.pop()
+        lookup = ['bao', 'token', 'lookup', '-format=json', '-accessor', accessor]
+        live = json.loads(run(lookup, env=env).stdout)['data']
+        assert 0 < live['ttl'] <= 10 and live['explicit_max_ttl'] == 10
+        assert accessor in refused and 'Admission token cleanup unresolved' in refused
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline:
+            expired = subprocess.run(lookup, env=env, text=True, capture_output=True)
+            if expired.returncode:
+                assert 'invalid accessor' in expired.stderr, 'unrelated failure cannot prove invalidation'
+                break
+            time.sleep(.1)  # Actual server expiry is the behavior under test.
+        else:
+            raise AssertionError('rejected admission token survived its hard bound')
+        print('PASS rejected token reports accessor and becomes invalid at hard expiry', flush=True)
         role(AEGIS, 'aegis-machine,arc-read')
         check('extra policy', AEGIS, AEGIS, False)
         role(AEGIS, 'aegis-machine', True)
@@ -107,6 +134,58 @@ with tempfile.TemporaryDirectory(prefix='agent-admission-') as tmp:
             env=dict(env, BAO_TOKEN=login['auth']['client_token']))
         run(['bao', 'write', f"identity/entity/id/{login['auth']['entity_id']}", 'policies=arc-read'], env=env)
         check('inherited identity policy', AEGIS, AEGIS, False)
+        role(AEGIS, 'aegis-machine', ttl=7200)
+        check('oversized admission lease refused', AEGIS, AEGIS, False)
+
+        # A new hard token cap must not strand the existing stock Agent.
+        # Exercise its actual auto-auth re-login across a short fixture cap.
+        ca_file = work / 'machine-ca.crt'
+        ca_file.write_text(run(['bao', 'read', '-field=certificate', 'pki-machines/cert/ca'], env=env).stdout)
+        run(['bao', 'write', f'auth/cert/certs/{HAVEN}', f'certificate=@{ca_file}',
+             f'allowed_common_names={HAVEN}', 'token_policies=arc-read',
+             'token_no_default_policy=false', 'token_ttl=6s', 'token_explicit_max_ttl=6s'], env=env)
+        issued = json.loads(run(['bao', 'write', '-format=json', f'pki-machines/issue/{HAVEN}',
+                                 f'common_name={HAVEN}', 'ttl=1h'], env=env).stdout)['data']
+        agent_dir = work / 'agent'
+        agent_dir.mkdir()
+        (agent_dir / 'machine.pem').write_text(issued['certificate'] + '\n' + issued['private_key'])
+        config = agent_dir / 'agent.hcl'
+        sink = agent_dir / 'token'
+        run(['python3', str(ROOT / 'scripts/openbao/render-agent.py'),
+             str(ROOT / 'ansible/roles/openbao-agent'), str(config),
+             f'openbao_agent_name={HAVEN}', f'openbao_agent_addr={env["BAO_ADDR"]}',
+             f'openbao_agent_dir={agent_dir}', f'openbao_agent_token_file={sink}',
+             f'openbao_agent_ca_cert={env["BAO_CACERT"]}'], env=env)
+        config.write_text(config.read_text().replace('/run/openbao-agent/agent.pid', str(agent_dir / 'agent.pid')))
+        with (agent_dir / 'agent.log').open('w') as agent_log:
+            agent = subprocess.Popen(['bao', 'agent', f'-config={config}'],
+                                     env=dict(env, BAO_TOKEN=''), stdout=agent_log, stderr=agent_log)
+            try:
+                deadline = time.monotonic() + 15
+                first = None
+                while time.monotonic() < deadline:
+                    if sink.exists() and sink.stat().st_size:
+                        current = sink.read_text().strip()
+                        if first is None:
+                            first = current
+                        elif current != first:
+                            fresh = json.loads(run(['bao', 'token', 'lookup', '-format=json'],
+                                                   env=dict(env, BAO_TOKEN=current)).stdout)['data']
+                            assert fresh['policies'] == ['arc-read', 'default']
+                            break
+                    assert agent.poll() is None, 'stock Agent exited at hard token cap'
+                    time.sleep(.1)
+                else:
+                    # Report categories only: never dump token sink or auth responses.
+                    diagnostic = (agent_dir / 'agent.log').read_text()
+                    raise AssertionError('stock Agent did not reauthenticate at hard token cap; '
+                                         f'permission_denied={"permission denied" in diagnostic}; '
+                                         f'authentication_success={"authentication successful" in diagnostic}; '
+                                         f'renewal_error={"error renewing" in diagnostic}')
+            finally:
+                agent.terminate()
+                agent.wait(timeout=10)
+        print('PASS stock Haven Agent reauthenticates across hard token expiry', flush=True)
         role(HAVEN, 'arc-read,aegis-machine', True)
         check('extra policy on Haven', HAVEN, HAVEN, False)
     finally:

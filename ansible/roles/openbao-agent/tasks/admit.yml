@@ -42,6 +42,14 @@
       no_log: true
       check_mode: false
 
+    - name: Require a bounded admission token lease
+      ansible.builtin.assert:
+        that:
+          - openbao_agent_admission.json.auth.lease_duration | int > 0
+          - openbao_agent_admission.json.auth.lease_duration | int <= 3600
+        fail_msg: "Admission token lifetime exceeds the source-owned one-hour bound; reconcile before retry"
+      no_log: true
+
     - name: Require exactly the authorized machine policies
       ansible.builtin.assert:
         that:
@@ -52,7 +60,7 @@
         fail_msg: "Certificate policy set differs from the authorized machine policies"
       no_log: true
   always:
-    - name: Revoke the admission token even on policy refusal
+    - name: Attempt admission token revocation even on policy refusal
       ansible.builtin.uri:
         url: "{{ openbao_agent_addr }}/v1/auth/token/revoke-self"
         method: POST
@@ -61,6 +69,26 @@
         ca_path: "{{ openbao_agent_ca_cert or omit }}"
         use_proxy: false
         status_code: 204
+      register: openbao_agent_admission_cleanup
+      failed_when: false
       when: openbao_agent_admission.json.auth.client_token is defined
       no_log: true
       check_mode: false
+
+    # A wrong policy may omit revoke-self. Never add that permission to make
+    # admission pass, retry login, renew or write the rejected token to disk.
+    # configure-staff.sh caps the token itself at one hour, even across renewals.
+    - name: Refuse installation and report unresolved token cleanup
+      ansible.builtin.fail:
+        msg: >-
+          Admission token cleanup unresolved; installation refused.
+          Reconcile accessor {{ openbao_agent_admission.json.auth.accessor }}
+          through staff token administration before retry, or confirm expiry.
+          Login HTTP date {{ openbao_agent_admission.date | default("unavailable; use staff revocation") }}.
+          Observed lease {{ openbao_agent_admission.json.auth.lease_duration }} seconds from login;
+          reviewed machine roles enforce a hard maximum of 3600 seconds.
+          No retry or renewal was performed. If the observed lease is outside 1..3600,
+          do not rely on that bound: staff revocation is required.
+      when:
+        - openbao_agent_admission.json.auth.client_token is defined
+        - openbao_agent_admission_cleanup.status | default(0) != 204

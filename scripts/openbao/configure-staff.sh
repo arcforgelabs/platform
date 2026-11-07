@@ -118,6 +118,8 @@ fi
 ca="$(bao read -field=certificate pki-machines/cert/ca)"
 for entry in "${machines[@]}"; do
   IFS=: read -r name policy no_default_policy <<<"$entry"
+  # Auth tokens have a hard one-hour cap, including rejected admission tokens
+  # that lack revoke-self. Stock Agent reauthenticates when that cap is reached.
   # 30-day client certificates for this name only; the Agent renews early.
   bao write "pki-machines/roles/$name" allowed_domains="$name" allow_bare_domains=true \
     allow_subdomains=false allow_localhost=false allow_ip_sans=false enforce_hostnames=false \
@@ -126,7 +128,7 @@ for entry in "${machines[@]}"; do
     --argjson no_default_policy "$no_default_policy" '{
     display_name: $name, certificate: ., allowed_common_names: [$name], token_policies: [$policy],
     token_no_default_policy: $no_default_policy,
-    token_ttl: "1h", token_max_ttl: "24h"}' | bao write "auth/cert/certs/$name" - >/dev/null
+    token_ttl: "1h", token_max_ttl: "24h", token_explicit_max_ttl: "1h"}' | bao write "auth/cert/certs/$name" - >/dev/null
 done
 bash "$REPO/scripts/openbao/configure-operator-ssh.sh"
 say "auth/jwt-staff roles: $(bao list -format=json auth/jwt-staff/role | jq -r 'join(" ")'); machines: ${machines[*]%%:*}; policies: $(bao policy list | tr '\n' ' ')"
