@@ -66,6 +66,14 @@ Its root routes are additions that must be reviewed with this PR:
   as a guarantee: Keycloak may reuse a prior grant or skip undisplayed scopes.
   The matching code detects stale links or typing errors, not their origin.
 
+Aegis alone additionally has the source-defined `846 team-MODE SHA` lifecycle
+scope: check/layout/apply/sandbox-test/restore-test via fixed platform-team-gateway.
+It adds no Haven privilege. Scope 846 is not approval: the existing coordinator's
+actual queue/job, fresh fingerprint, worker Deploy, private effect admission and
+slot remain prerequisites, not checked by this selector. See the exact protocol
+and activation limits in [operator route](gateway-operator-route.md#aegis-only-team-lifecycle-scope-846).
+No provider/Tofu, mint, destroy, keys, model-login or arbitrary target is admitted.
+
 Ordinary mint-token and linode-mint-token retain the existing outside
 staff-approve.sh batch by default, including the accessor file and one sign-in
 for up to 8 reads. Only explicit --job-approval (before the subcommand) opts a

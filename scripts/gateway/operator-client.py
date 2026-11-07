@@ -73,7 +73,8 @@ def request(command, config):
     # Config is an owner-installed, non-secret mapping, NOT chat-supplied overrides.
     pickup = re.fullmatch(r"781 device-pickup ([1-9][0-9]{0,6})", command)
     job = re.fullmatch(r"775 (role-run|wazuh-manager|wazuh-agent-gateway|wazuh-agent-keycloak) [0-9a-f]{40}", command)
-    if not job and not (pickup and int(pickup[1]) <= 4194304):
+    team = re.fullmatch(r"846 team-(check|layout|apply|sandbox-test|restore-test) [0-9a-f]{40}", command)
+    if not job and not team and not (pickup and int(pickup[1]) <= 4194304):
         raise Refused("invalid command")
     # Owner-installed selection only: role, principal and account are inseparable.
     identities = {
@@ -83,6 +84,8 @@ def request(command, config):
     identity = config.get("machine_identity", "prod-arc-haven")
     if identity not in identities:
         raise Refused("unrecognized installed machine identity")
+    if team and identity != "prod-arc-maint-01":
+        raise Refused("team lifecycle requires the installed Aegis identity")
     signing_role, principal, account = identities[identity]
     host = config["gateway_host"]
     if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,252}", host):

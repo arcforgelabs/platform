@@ -138,9 +138,17 @@ class CertificateTests(unittest.TestCase):
                                      capture_output=True, text=True, check=True).stdout
             self.assertIn("aegis-platform-operator", decoded)
             self.assertNotIn("arc-platform-operator", decoded)
+            wire = argv[-1]
+            self.assertEqual(wire, "846 team-check " + "a" * 40)
+            def sudo(args, **kwargs):
+                self.assertEqual(args, ["/usr/bin/sudo", "-n", "/usr/local/sbin/platform-team-gateway", "check", "a" * 40])
+                self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+                return subprocess.CompletedProcess(args, 0)
+            with patch.object(command.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name="aegis-operator")), patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(command.sys, "argv", ["selector"]), patch.object(command.subprocess, "run", side_effect=sudo):
+                self.assertEqual(command.main(), 0)
             return b"synthetic-account-boundary"
         with patch.object(module, "capture", side_effect=transport):
-            self.assertEqual(module.request("775 role-run " + "a" * 40, config), b"synthetic-account-boundary")
+            self.assertEqual(module.request("846 team-check " + "a" * 40, config), b"synthetic-account-boundary")
             # Selecting Haven in the client cannot make Aegis's token sign Haven.
             with self.assertRaises(urllib.error.HTTPError) as error:
                 module.request("775 role-run " + "a" * 40, dict(config, machine_identity="prod-arc-haven"))
@@ -263,6 +271,20 @@ class CommandTests(unittest.TestCase):
                     sudoers.write_text(render("sudoers", row))
                     checked = subprocess.run(["/usr/sbin/visudo", "-cf", str(sudoers)], capture_output=True, text=True)
                     self.assertEqual(checked.returncode, 0, checked.stderr)
+                    import re
+                    grants = []
+                    for line in sudoers.read_text().splitlines():
+                        if "NOPASSWD:" not in line:
+                            continue
+                        for rule in line.split("NOPASSWD:", 1)[1].split(", "):
+                            path, _, args = rule.strip().partition(" ")
+                            grants.append((path, args))
+                    for mode in ("check", "layout", "apply", "sandbox-test", "restore-test", "keys", "model-login", "destroy"):
+                        for ref in ("a" * 40, "A" * 40, "a" * 39, "main", "a" * 40 + " --tags=all"):
+                            allowed = any(path == "/usr/local/sbin/platform-team-gateway" and re.fullmatch(args, mode + " " + ref)
+                                          for path, args in grants)
+                            self.assertEqual(bool(allowed), row["account"] == "aegis-operator" and mode in ("check", "layout", "apply", "sandbox-test", "restore-test") and ref == "a" * 40)
+
             self.assertIn("forcecommand none", effective("samuel"))
             self.assertIn("forcecommand none", effective("root"))
             # Revoking either identity cannot remove the sibling's enabled match.
