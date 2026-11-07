@@ -1,0 +1,11 @@
+[Unit]
+Description=X Forge USB switch: re-pass replugged devices to win11-gpu
+
+[Service]
+Type=simple
+ExecStart=@ROOT@/bin/xforge-usb-switch watch
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -66,9 +66,18 @@ completed consumer cutover, record these edges and any unresolved checks:
 
 - Host-operations PR1 must remain reachable at its exact head commit; see the
   [reference](openclaw-maintenance.md#historical-recovery-reference-not-an-installer).
-- Legacy restart proxy/overlay and workstation helpers may have installed
-  consumers. Preserve them until their actual service/install paths are checked;
-  do not infer they are unused from a lack of Platform callers.
+- [Installed workstation utilities](../workstation-utilities.md) now have Platform
+  source custody. Three running libvirt guests still need their lifecycle/runner
+  rebuild route verified before claiming a completed infrastructure cutover.
+- Haven restart proxy is absent; dated manifests record Haven and Wit retirement.
+  No current proxy consumer was established; leave proxy/overlay source behind.
+  Wit/Horizon live proxy state was not independently checked.
+- [Haven Crabbox drop-in](../../hosts/prod-arc-haven/systemd/README.md) now has a
+  Platform owner; OpenBao remains the sole environment-file generator.
+- openclaw-deploy PR37 proposes an unverified Wit serve guard; preserve its
+  question, not a root watchdog. Infrastructure PR443 proposes B2-to-R2 Perforce
+  migration; copy/switch/restore were not performed, so preserve the current
+  Platform backup owner and its open acceptance work.
 - Brother-owned installations have no standard automatic service/deploy lane.
   Their credentials, installed integrations and commissioned maintenance remain
   intact. A source move never authorizes a stop or reinstall.
@@ -81,9 +90,10 @@ not directions to resume obsolete work. Track remaining gaps in Platform #872.
 
 ## Delivery effects
 
-The merge workflow currently invokes the admitted apply lane for
-`tofu/docs-site tofu/tailscale tofu/xforge-b2` on every merge, not only when
-those stacks changed. A docs/role-only diff therefore does **not** prove that
-merging is free of production effects. Review source independently and check
-that route against the task's no-activation limit before landing; do not disable
-or bypass it merely to merge this work.
+The merge workflow invokes the admitted apply lane for
+tofu/docs-site tofu/tailscale tofu/xforge-b2 on every main merge. Workflow
+execution alone is not a new activation: a verified no-op is part of normal
+approved source delivery. Inspect the actual prior/main results and changed
+stack inputs before landing, then verify the new main run. If it proposes a
+material effect outside the task authority, stop and report that concrete effect.
+Keep normal required checks; do not disable the workflow or bypass its gates.
