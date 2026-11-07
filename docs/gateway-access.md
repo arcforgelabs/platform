@@ -106,10 +106,11 @@ worker-owned Deploy; actual YubiKey/PIN ceremonies remain necessary.
 ## Public application identity source
 
 The existing `platform-keycloak` wrapper owns fixed public-realm operations:
-keys, playbook, realm, migrate-management, check-management, master-events and
-retire-bootstrap. The updated source must be installed by platform-role-self
-before those new operations exist live. See tofu/keycloak/README.md for the
-realm-scoped credential migration, non-destructive master-audit handoff and
+keys, playbook, realm, migrate-management, check-management, master-events,
+retire-bootstrap, staff-status and staff-invite. The updated source must be
+installed by platform-role-self before those new operations exist live. See
+tofu/keycloak/README.md for the realm-scoped credential migration,
+non-destructive master-audit handoff and
 private recovery gates. Ordinary realm work never falls back to master bootstrap.
 The staff roster is declarative in the same stack; no root shell or parallel
 console account-creation lane is implied. Source support is not live retirement.

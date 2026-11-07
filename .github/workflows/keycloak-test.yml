@@ -38,12 +38,13 @@ jobs:
           tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
-      - name: Fixed private profile capture
+      - name: Fixed Keycloak operations
         run: |
           python3 scripts/keycloak/test-store-profile-schema.py
           python3 scripts/keycloak/test-adopt-profile-schema.py
           python3 ansible/roles/gateway-runner/tests/test-platform-keycloak.py
           bash scripts/keycloak/test-gateway-deploy.sh
+          python3 scripts/keycloak/test-staff-enrollment.py
 
       - name: Validate and test
         run: |
