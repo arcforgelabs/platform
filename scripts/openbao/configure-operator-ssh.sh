@@ -16,4 +16,7 @@ fi
 public="$(bao read -field=public_key ssh-operators/config/ca)"
 [[ "$public" =~ ^ssh-ed25519[[:space:]][A-Za-z0-9+/]+={0,3}$ ]] || die "existing operator CA is not Ed25519"
 bao write ssh-operators/roles/openclaw @"$REPO/scripts/openbao/operator-ssh-role.json" >/dev/null
+# Same stock constraints, distinct principal and signing path. Never alias Haven.
+jq '.allowed_users = "aegis-platform-operator" | .default_user = "aegis-platform-operator"' \
+  "$REPO/scripts/openbao/operator-ssh-role.json" | bao write ssh-operators/roles/aegis - >/dev/null
 say "OpenClaw SSH role configured; CA private key stays in OpenBao"

@@ -94,7 +94,11 @@ Activation needs reviewed Keycloak client, root-token policy/CA ceremony,
 verified public CA, inventory enable+CA, role run and authoritative Haven host
 pin, in that order; a role run alone is not activation. Explicit inventory
 platform_openclaw_operator_revoke=true with enabled=false denies new SSH
-sessions and removes this account's trust, sudo and dispatch. Default false is
+sessions and removes this account's trust and sudo. Shared root-owned helpers
+remain inert so independent Aegis revocation cannot break Haven (or vice versa).
+The separate default-off Aegis account uses platform_aegis_operator_enabled,
+platform_aegis_operator_revoke and platform_aegis_operator_ca; it accepts only
+aegis-platform-operator, signed through Aegis's own OpenBao role. Default false is
 not revocation. Reconcile active jobs first; revocation does not kill an
 established privileged job or rotate/delete the CA. The tracked acceptance
 runbook gateway-operator-route-acceptance.md gives the ordered gates and source

@@ -429,3 +429,12 @@ check/apply and the acceptance modes refuse missing shared-edge outputs in
 tofu/work-gateway. work-gateway is main-only and not auto-applied; plan.yml
 admission is separately protected and is unchanged here. No stopped-service
 recovery behavior is added.
+
+### Separate Aegis certificate operator (source only, #848)
+
+operator-cert.yml admits only the literal Arc and Aegis account/principal pairs.
+Aegis uses independent platform_aegis_operator_enabled/revoke/ca settings, all
+off/empty by default, and never shares Arc's account or authorized-keys file.
+Both use the unchanged fixed selector/sudo command set. Revoke removes only the
+selected trust/sudo files; shared helpers remain inert without account admission.
+See [source and gates](../../../docs/gateway-operator-route.md).

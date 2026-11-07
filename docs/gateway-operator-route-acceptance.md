@@ -4,18 +4,30 @@ Companion: [implementation and remaining goal](gateway-operator-route.md).
 
 ## Local source proof
 
-Run python3 -B scripts/openbao/test-operator-ssh.py. Its throwaway OpenBao listens only on loopback,
-uses synthetic tokens and generated test keys, disables dev token-helper storage, and terminates on exit.
+With ansible-playbook available (or ANSIBLE_PLAYBOOK set to its executable),
+run python3 -B scripts/openbao/test-operator-ssh.py. Its throwaway OpenBao listens only on loopback,
+uses synthetic tokens and generated test keys, temporary HOME, verified TLS, disables
+dev token-helper storage, and terminates on exit.
 It calls the real setup script and actual OpenBao SSH engine; no provider or production request occurs.
 The negative cases reject wrong/extra principals, host certificates, extra extensions, TTL over five
 minutes, CA/role administration, another signing role and direct vendor-parent reads. Repeated setup
-preserves the same CA. A signed user certificate is decoded by real ssh-keygen.
+preserves the same CA. A signed user certificate is decoded by real ssh-keygen. Both machine policy tokens
+are tested: Aegis signs only its own role/principal, both cross-role requests fail,
+and the real client obtains its Aegis certificate through TLS before the SSH
+boundary verifies its distinct account target. SSH transport alone is replaced;
+this does not claim installed SSH login. OS-account selector attribution rejects
+caller-environment impersonation. Both actual sshd effective configurations and
+sudoers are checked, including each independent revoke and ordinary-user defaults.
 
 The forced-command tests exercise its actual parser and main, mocking only the privileged subprocess
 boundary. Invalid commands never reach sudo; a manager failure prevents status; no ambient token enters
 the subprocess. Actual sshd -T checks user-specific restrictions with a generated fixture host key;
 actual visudo validates the dedicated sudoers. These are not an installed SSH authentication test.
 Existing scripts/gateway/test-queue-check remains the queue-policy owner; no copied approval algorithm.
+The issuer/account suite takes about seven seconds because it runs real TLS signing,
+OpenSSH/visudo and three fresh Ansible refusal/default-off runs. Those effect-ordering
+boundaries cannot be established by mocked setup success. The separate client suite
+remains subsecond.
 
 The first source run's issuer/negative tests passed, but sshd refused the fixture's absent host key.
 That is a test-setup failure, not a product result; the corrected fixture generates its own host key.
