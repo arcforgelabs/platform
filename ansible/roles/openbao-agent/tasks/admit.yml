@@ -1,0 +1,66 @@
+---
+# Stock OpenSSL checks the local pair; uri authenticates without a token
+# helper or installed bao binary. No secret template/service runs first.
+- name: Require the target common name and matching private key
+  ansible.builtin.shell: >-
+    set -o pipefail;
+    test "$(openssl x509 -noout -subject -nameopt multiline
+    -in {{ (openbao_agent_dir + '/machine.pem') | quote }} |
+    sed -n 's/^ *commonName *= *//p')" = {{ openbao_agent_name | quote }} &&
+    openssl x509 -noout -pubkey -in {{ (openbao_agent_dir + '/machine.pem') | quote }} |
+    cmp -s - <(openssl pkey -pubout -in {{ (openbao_agent_dir + '/machine.pem') | quote }})
+  args:
+    executable: /bin/bash
+  changed_when: false
+  check_mode: false
+
+# An expired, correctly bound pair may be replaced by the existing issuer.
+- name: Check whether the certificate can authenticate
+  ansible.builtin.command:
+    argv: [openssl, x509, -checkend, '0', -noout, -in, "{{ openbao_agent_dir }}/machine.pem"]
+  register: openbao_agent_unexpired
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Admit the actual certificate policy set
+  when: openbao_agent_unexpired.rc == 0
+  block:
+    - name: Sign in with only this machine certificate
+      ansible.builtin.uri:
+        url: "{{ openbao_agent_addr }}/v1/auth/cert/login"
+        method: POST
+        body_format: json
+        body:
+          name: "{{ openbao_agent_name }}"
+        client_cert: "{{ openbao_agent_dir }}/machine.pem"
+        client_key: "{{ openbao_agent_dir }}/machine.pem"
+        ca_path: "{{ openbao_agent_ca_cert or omit }}"
+        use_proxy: false
+        return_content: true
+      register: openbao_agent_admission
+      no_log: true
+      check_mode: false
+
+    - name: Require exactly the authorized machine policies
+      ansible.builtin.assert:
+        that:
+          - >-
+            (openbao_agent_admission.json.auth.policies +
+            (openbao_agent_admission.json.auth.identity_policies | default([]))) | unique | sort ==
+            openbao_agent_authorized_policies
+        fail_msg: "Certificate policy set differs from the authorized machine policies"
+      no_log: true
+  always:
+    - name: Revoke the admission token even on policy refusal
+      ansible.builtin.uri:
+        url: "{{ openbao_agent_addr }}/v1/auth/token/revoke-self"
+        method: POST
+        headers:
+          X-Vault-Token: "{{ openbao_agent_admission.json.auth.client_token }}"
+        ca_path: "{{ openbao_agent_ca_cert or omit }}"
+        use_proxy: false
+        status_code: 204
+      when: openbao_agent_admission.json.auth.client_token is defined
+      no_log: true
+      check_mode: false

@@ -1,4 +1,6 @@
 ---
+# Preserve the installed Haven Agent; new Aegis installation is opt-in only.
+openbao_agent_enabled: "{{ inventory_hostname == 'prod-arc-haven' }}"
 # The machine's name: its pki-machines/ role, its cert role and the common
 # name of its certificate (scripts/openbao/configure-staff.sh, machines=).
 openbao_agent_name: "{{ inventory_hostname }}"

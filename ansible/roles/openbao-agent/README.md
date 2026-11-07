@@ -4,8 +4,9 @@ The stock OpenBao Agent on a machine that signs in to OpenBao with a
 certificate (platform#220). People sign in with the staff Keycloak; machines
 sign in this way. The installed machine is Arc's Gateway, prod-arc-haven.
 Source also defines a separate Aegis machine (`prod-arc-maint-01`, policy
-`aegis-machine`); its Agent inventory, private route and installation remain
-follow-up work. It must never reuse Haven's certificate, token or Arc environment
+`aegis-machine`); its dormant inventory is in `openbao_agents_pending`, excluded from the
+playbook target `openbao_agents`, with installation disabled. Its private
+route and installation remain follow-up work. It must never reuse Haven's certificate, token or Arc environment
 templates. See [the enrollment boundary](../../../docs/gateway-operator-route.md#aegis-machine-enrollment-prerequisite-848).
 
 Run it on prod-forge-gateway from a copy of a merged commit:
@@ -20,7 +21,8 @@ sudo platform-openbao agent <commit>
 | Users | `openbao-agent` reads the certificate key. Group `openbao-token` reads the token file; `openbao_agent_token_readers` (on Haven: `deploy`) join it |
 | First certificate | Only when the machine has none valid for one more day: the gateway runs `scripts/openbao/issue-machine-cert.sh <name>` with its own OpenBao sign-in, and the key goes to the host in a `no_log` task |
 | Agent | `templates/agent.hcl.j2`: cert sign-in with `reload = true`, a file sink at `/run/openbao-agent/token` (mode 0640), one template per `openbao_agent_env_files` item, and a `pkiCert` template that renews the 30-day certificate before it ends. The certificate and its key share one file, `machine.pem`, because pkiCert reads the pair back from it after a restart |
-| Check | The token file appears, and its token holds the machine's policy, never root |
+| Admission | Inventory target, certificate CN and key must agree before changes. Real cert login must carry exactly Haven's `arc-read, default` or Aegis's `aegis-machine`, including identity policies; admission tokens are self-revoked |
+| Check | The token file appears, and its token has exactly the authorized policies |
 
 ## Before the first run on a machine
 
@@ -55,3 +57,36 @@ playbook again: the gateway issues a new certificate.
 real Agent against a throwaway OpenBao: sign-in, token file, environment file, Arc's reads and
 refusals, renewal with a 40-second certificate, and a fresh sign-in with the
 renewed one.
+
+## Admission and activation boundary (#848)
+
+This reuses stock OpenSSL, Ansible TLS client authentication and OpenBao cert
+roles. No extra identity service or access grant is introduced. Wrong CN/key
+pairs are refused, not silently replaced. Correctly bound expired certificates
+retain the existing gateway reissue flow. Newly delivered pairs are admitted
+before Agent templates, start or restart; first package/user/directory setup
+and certificate delivery still precede that first login. Installing a previously
+unreachable host is therefore a separate reviewed activation, not claimed here.
+
+For an already enrolled host, run the same guard alone (certificate login and
+self-revocation, no installation):
+
+    cd ansible
+    ansible-playbook playbooks/openbao-agent.yml --tags admission --limit prod-arc-haven
+
+A missing/expired certificate is left for the ordinary reissue flow. Aegis is
+not in the active playbook group and defaults disabled; activating it requires
+reviewed inventory admission and explicit openbao_agent_enabled=true, private
+route acceptance and installation. No deploy key, route, SSH signing, dispatch
+or secret access is added. Aegis refuses all environment templates.
+
+Focused proof:
+
+    python3 scripts/openbao/test-agent-admission.py
+    scripts/openbao/test-local.sh
+
+The admission matrix uses real disposable loopback TLS OpenBao and Ansible role
+execution. It checks cross-host CN/key, inventory substitution and exact-policy
+refusal. The existing local proof owns Haven's real-Agent renewal/restart flow.
+The matrix takes more than five seconds because fresh Ansible processes exercise
+real TLS authentication; mocks cannot prove attached token/identity policies.
