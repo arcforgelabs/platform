@@ -183,6 +183,13 @@ class PlaceKeyTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertNotIn(value, out + err)
         before = self.read(path)
+        for bad in [value.replace("Ops", "Ops" + separator + "AWS_ACCESS_KEY_ID=injected" + separator + "#")
+                    for separator in ("\x85", "\u2028", "\u2029")]:
+            code, _, _ = self.run_main(["apply/keycloak.env", "TF_VAR_application_staff", "--replace"], bad)
+            # A later replacement must not turn separators into provider keys.
+            self.run_main(["apply/keycloak.env", "TF_VAR_application_staff", "--replace"], value)
+            self.assertEqual(self.read(path), before)
+            self.assertEqual(code, 1)
         for bad in [value.replace("ops.person", "identity"),
                     value.replace("true", '"true"'),
                     value.replace('"enabled":true', '"enabled":true,"email_verified":true'),

@@ -148,7 +148,8 @@ def activation_value(target: str, name: str, value: str) -> bool:
     stacks = ("keycloak",) if name == "TF_VAR_application_staff" else ("maintenance-gateway", "work-gateway")
     if target.split("/", 1)[1] not in tuple(stack + ".env" for stack in stacks):
         die("this activation input belongs only to its internal stack")
-    valid = "\n" not in value and "\r" not in value
+    # Match every separator used by later env-file splitlines() reads.
+    valid = value.splitlines() == [value]
     if name in ("TF_VAR_hostname", "TF_VAR_widget_hostname"):
         valid = valid and bool(re.fullmatch(r"(?:[a-z0-9]|[a-z0-9][a-z0-9-]{0,61}[a-z0-9])[.]arcforge[.]au", value))
     elif name == "TF_VAR_support_email":
@@ -173,7 +174,7 @@ def activation_value(target: str, name: str, value: str) -> bool:
                 valid = valid and all(isinstance(e, str) for e in emails) and len(set(emails)) == len(emails)
             else:
                 emails = list(data)
-                valid = valid and isinstance(data, dict) and bool(data)
+                valid = valid and bool(data)
                 valid = valid and all(isinstance(person, dict) and set(person) == {"first_name", "last_name", "enabled"}
                     and type(person["enabled"]) is bool and all(isinstance(person[field], str)
                         and 0 < len(person[field].strip()) <= 128 and not any(ord(c) < 32 for c in person[field])
