@@ -48,9 +48,9 @@ resource "github_repository_ruleset" "main" {
     deletion                = true
     non_fast_forward        = true
     required_linear_history = true
-    # A squash merge made on github.com is signed by GitHub, so this holds
-    # for every merge through a pull request.
-    required_signatures = true
+    # Samuel adopted the assessed target on 7 November 2026 (platform#97).
+    # Normal GitHub squash merges sign the integration, not every PR commit.
+    required_signatures = false
 
     pull_request {
       # Samuel removed mandatory GitHub approvals on 7 November 2026.
