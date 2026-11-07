@@ -47,8 +47,8 @@ def bao(args, token="", payload=None):
                           env=env, capture_output=True)
 
 
-def login(role, token_jwt):
-    r = bao(["write", "-format=json", "auth/jwt-staff/login", "-"], payload={"role": role, "jwt": token_jwt})
+def login(role, token_jwt, mount="jwt-staff"):
+    r = bao(["write", "-format=json", f"auth/{mount}/login", "-"], payload={"role": role, "jwt": token_jwt})
     return json.loads(r.stdout)["auth"]["client_token"] if r.returncode == 0 else None
 
 
@@ -150,6 +150,38 @@ check(used.get("wrap") and bao(["unwrap"], used["wrap"]).returncode != 0
       and bao(unwrap, GATEWAY, {"token": used.get("wrap", "x")}).returncode != 0,
       "mint-token: its wrapping token is dead after the read (no second unwrap by any token)")
 check(bao(["token", "lookup"], used.get("gateway", "x")).returncode != 0, "mint-token: its gateway token is revoked")
+# Exercise plain default entry (no show callback), its real accessor file and an
+# outside approval against this loopback server. No device-client mock grants it.
+from concurrent.futures import ThreadPoolExecutor
+old_accessors = mt.ACCESSOR_DIR
+mt.ACCESSOR_DIR = str(WORK / "mint-accessors")
+Path(mt.ACCESSOR_DIR).mkdir(exist_ok=True)
+try:
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(mt.master_from_openbao, wait=10, poll=0.1)
+        accessor_file = Path(mt.ACCESSOR_DIR) / (str(os.getpid()) + ".accessor")
+        deadline = time.monotonic() + 5
+        while not accessor_file.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        accessor = accessor_file.read_text().strip() if accessor_file.exists() else "missing"
+        approved = bao(["write", "sys/control-group/authorize", "accessor=" + accessor], approver)
+        value = future.result(timeout=15)
+        check(approved.returncode == 0 and value == "synthetic-master" and not accessor_file.exists(),
+              "plain default mint exposes its accessor, waits for outside approval, reads once and cleans up")
+finally:
+    mt.ACCESSOR_DIR = old_accessors
+
+# Same-job human authorization is a distinct lifecycle boundary from attended approval.
+original_login = mt.job_staff_login
+job_approver = login("mint-parent", jwt("person-3", "openbao-mint", ["staff-approve", "staff-write"], aud="openbao-mint"), "jwt-mint")
+mt.job_staff_login = lambda expected: job_approver
+try:
+    check(mt.master_from_openbao(wait=3, poll=0.1, job_approval=True) == "synthetic-master",
+          "mint-token: job-owned device approval authorizes only its exact read")
+    check(bao(["token", "lookup"], job_approver).returncode != 0,
+          "mint-token: job-owned staff token is revoked after the one read")
+finally:
+    mt.job_staff_login = original_login
 mt.bao = real_bao
 
 # mint-token mint --openbao-path (platform#221, #390): the gateway writes a new
@@ -194,6 +226,37 @@ def linode_read(approve_with, wait=30):
 
 check(linode_read(None, wait=2) is None, "linode-mint-token: no approval, no parent")
 check(linode_read(approver) == "synthetic-linode", "linode-mint-token: reads the Linode parent once after a staff-approve approval")
+
+# Dedicated device-client/mount identity must not inherit general staff grants,
+# even for the same person who belongs to both staff groups.
+mint_approver = login("mint-parent", jwt("person-3", "openbao-mint", ["staff-approve", "staff-write"], aud="openbao-mint"), "jwt-mint")
+check(mint_approver is not None, "dedicated mint client signs into its separate mount")
+for label, args in [
+    ("general secret write", ["write", "secret/data/flow/nope", "-"]),
+    ("handoff secret read", ["read", "secret/data/handoff/claude-link"]),
+    ("direct parent read", ["read", "kv-admin/data/cloudflare/master"]),
+    ("auth administration", ["write", "auth/jwt-mint/role/other", "role_type=jwt"]),
+]:
+    payload = {"data": {"value": "synthetic"}} if label == "general secret write" else None
+    check(denied(bao(args, mint_approver, payload)), "mint identity refuses " + label)
+check(login("mint-parent", jwt("person-3", "openbao-cli", ["staff-approve"]), "jwt-mint") is None,
+      "general staff JWT cannot enter the mint role")
+check(login("staff", jwt("person-3", "openbao-mint", ["staff-approve"], aud="openbao-mint")) is None,
+      "mint JWT cannot enter the general staff role")
+bao(["kv", "put", "-mount=kv-admin", "other/parent", "token=synthetic-other"], staff)
+for path, admitted in [("kv-admin/data/cloudflare/master", True), ("kv-admin/data/linode/parent", True), ("kv-admin/data/other/parent", False)]:
+    pending = json.loads(bao(["read", "-format=json", path], GATEWAY).stdout)["wrap_info"]
+    authorized = bao(["write", "sys/control-group/authorize", "accessor=" + pending["accessor"]], mint_approver)
+    status = bao(["write", "-format=json", "sys/control-group/request", "accessor=" + pending["accessor"]], mint_approver)
+    approved = json.loads(status.stdout)["data"]["approved"] if status.returncode == 0 else None
+    unwrapped = bao(["unwrap", "-format=json"], pending["token"])
+    # OpenBao can acknowledge an ineligible authorize POST without satisfying
+    # its identity factor. Prove the guarded-read effect, not that receipt.
+    check(approved is admitted and (unwrapped.returncode == 0) == admitted,
+          "mint identity parent authorization scope: " + path)
+    bao(["token", "revoke", "-self"], pending["token"])
+check(bao(["token", "revoke", "-self"], mint_approver).returncode == 0,
+      "restricted mint token can revoke itself without the default policy")
 
 # staff-approve.sh batch (platform#690): one staff sign-in approves a listed
 # batch of waiting reads, refuses the whole batch on one bad entry, and
