@@ -103,15 +103,32 @@ that PR (platform#56). With no mandatory approval gate, a branch's workflow
 can still falsely report green: independent review must verify the real plan.
 This change leaves that workflow and the gateway's admission checks untouched.
 
-## Plan, apply and readback
+## Completed approval-policy repair
 
-GitHub is not in `APPLY_STACKS`. A merge does not activate it. With a Deploy
-record under [tracking](../../docs/tracking.md), on prod-forge-gateway:
+[PR #858](https://github.com/arcforgelabs/platform/pull/858) merged as
+6098a519796945bb7c091b3d74b27baad00deaba.
+[Deploy #857](https://github.com/arcforgelabs/platform/issues/857) is closed.
+Source and live policy match the Platform product policy above.
+Do not apply this stack again to complete that repair.
+Do not retry its stale managed publication receipt.
+
+The recorded GitHub UI completion was a one-time route, not standing authority
+for future settings writes. The gateway-only route remains the normal owner.
+No broad gateway apply occurred. Seven unrelated label additions in the earlier
+plan remained outside that repair and were not applied.
+
+## Future plan, apply and readback
+
+GitHub is not in `APPLY_STACKS`. A merge does not activate it.
+For a new approved change, use a Deploy record under [tracking](../../docs/tracking.md).
+Run the plan on prod-forge-gateway:
 
     sudo -n platform-tofu plan tofu/github
 
-After independent review/checks, from merged main and only when admission
-prerequisites above are satisfied:
+Continue delivery within the approved goal without repeated personal approval.
+Keep independent review, required checks and gateway admission separate.
+For organization activation, first satisfy the admission prerequisites above.
+Apply only the new reviewed change from merged main:
 
     sudo -n platform-tofu apply tofu/github
 
