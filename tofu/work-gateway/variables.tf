@@ -105,7 +105,7 @@ variable "hostname" {
 }
 variable "widget_hostname" {
   type        = string
-  description = "Required operator-approved separate widget hostname in arcforge.space; team-widgets.arcforge.space is recommended, not selected."
+  description = "Required separate widget hostname in arcforge.space; Samuel selected team-widgets.arcforge.space."
   validation {
     condition     = can(regex("^([a-z0-9]|[a-z0-9][a-z0-9-]{0,61}[a-z0-9])[.]arcforge[.]space$", var.widget_hostname)) && var.widget_hostname != var.hostname
     error_message = "Widgets need a separate hostname in the reviewed zone."

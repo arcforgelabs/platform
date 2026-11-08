@@ -176,7 +176,7 @@ Send one value on stdin through the authenticated operator connection.
   The command preserves unrelated fields and requires `--replace` for an existing input.
 - For work-gateway, use team.arcforge.space for TF_VAR_hostname. The required
   TF_VAR_widget_hostname must be a separate single-label arcforge.space origin;
-  team-widgets.arcforge.space is a recommendation pending operator selection.
+  Samuel selected team-widgets.arcforge.space for that separate origin.
   Maintenance inputs remain in arcforge.au. Staff emails and the application
   issuer accounts.arcforge.au do not move.
 - Team Cloudflare DNS/Zone Read grants target the arcforge.space zone ID only,
