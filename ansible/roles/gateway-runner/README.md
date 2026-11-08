@@ -410,8 +410,12 @@ sandbox-test and restore-test, followed by main or a main-ancestor SHA.
 The existing `platform_mint_scripts` owner installs it root-owned and includes
 it in the operator sudo rule. It accepts no target, customer ID or extra option.
 It reuses platform-customer-gateway's locks, source resolution and
-transient-secret owner. No Aegis/public login conveys private effect authority;
-certificate dispatch admission is unchanged.
+transient-secret owner. The certificate route admits only check, layout, apply,
+sandbox-test and restore-test with a full lowercase main SHA, for Haven's
+arc-operator and Aegis's distinct aegis-operator. It grants no keys/model-login
+or provider/mint commands. Public application login conveys no private effect
+authority; coordinator queue/Deploy/slot admission remains separate. Haven
+performs maintenance under revised #848; the separate Aegis host stays off.
 
 model-login uses only prod-arc-haven-02 and the distinct team-deploy key,
 never customer manifests or deploy keys. It runs the existing stock OpenAI

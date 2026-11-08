@@ -66,12 +66,13 @@ Its root routes are additions that must be reviewed with this PR:
   as a guarantee: Keycloak may reuse a prior grant or skip undisplayed scopes.
   The matching code detects stale links or typing errors, not their origin.
 
-Aegis alone additionally has the source-defined `846 team-MODE SHA` lifecycle
+Haven and Aegis each have the source-defined `846 team-MODE SHA` lifecycle
 scope: check/layout/apply/sandbox-test/restore-test via fixed platform-team-gateway.
-It adds no Haven privilege. Scope 846 is not approval: the existing coordinator's
+Haven uses its own arc-operator account; Aegis retains aegis-operator.
+Scope 846 is not approval: the existing coordinator's
 actual queue/job, fresh fingerprint, worker Deploy, private effect admission and
 slot remain prerequisites, not checked by this selector. See the exact protocol
-and activation limits in [operator route](gateway-operator-route.md#aegis-only-team-lifecycle-scope-846).
+and activation limits in [operator route](gateway-operator-route.md#team-lifecycle-scope-846).
 No provider/Tofu, mint, destroy, keys, model-login or arbitrary target is admitted.
 
 Ordinary mint-token and linode-mint-token retain the existing outside
@@ -129,7 +130,11 @@ console account-creation lane is implied. Source support is not live retirement.
 
 ## Maintenance host source
 
-PR #849 adds platform-maintenance-gateway with a fixed Aegis target.
+The separate Aegis host stays off under the revised #848 placement. Haven
+performs maintenance through its own certificate identity and the bounded team
+lifecycle route above; do not build Aegis as a prerequisite.
+
+The retained platform-maintenance-gateway wrapper has a fixed Aegis target.
 Its modes are check, apply, sandbox-test, restore-test and model-login.
 It uses the existing deployment owner for main ancestry, locks and transient secrets.
 No caller supplies a host, file path, Ansible option or shell command.

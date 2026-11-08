@@ -13,16 +13,21 @@ The negative cases reject wrong/extra principals, host certificates, extra exten
 minutes, CA/role administration, another signing role and direct vendor-parent reads. Repeated setup
 preserves the same CA. A signed user certificate is decoded by real ssh-keygen. Both machine policy tokens
 are tested: Aegis signs only its own role/principal, both cross-role requests fail,
-and the real client obtains its Aegis certificate through TLS before the SSH
-boundary verifies its distinct account target. SSH transport alone is replaced;
-this does not claim installed SSH login. OS-account selector attribution rejects
+and the real client obtains each machine's certificate through TLS before the
+SSH boundary verifies its distinct principal and account target. Haven can run
+the same five fixed team modes without assuming Aegis's identity; both clients
+and the forced command reject provider/mint/keys/model-login requests. SSH
+transport and the privileged subprocess are replaced; this does not claim
+installed SSH login or privileged execution. OS-account selector attribution rejects
 caller-environment impersonation. Both actual sshd effective configurations and
 sudoers are checked, including each independent revoke and ordinary-user defaults.
 
 The forced-command tests exercise its actual parser and main, mocking only the privileged subprocess
 boundary. Invalid commands never reach sudo; a manager failure prevents status; no ambient token enters
 the subprocess. Actual sshd -T checks user-specific restrictions with a generated fixture host key;
-actual visudo validates the dedicated sudoers. These are not an installed SSH authentication test.
+actual visudo validates the dedicated sudoers. The argument matrix matches
+the rendered regexes in Python, not through an installed sudo authorization
+check. These are not installed SSH authentication or sudo execution tests.
 Existing scripts/gateway/test-queue-check remains the queue-policy owner; no copied approval algorithm.
 The issuer/account suite takes about seven seconds because it runs real TLS signing,
 OpenSSH/visudo and three fresh Ansible refusal/default-off runs. Those effect-ordering

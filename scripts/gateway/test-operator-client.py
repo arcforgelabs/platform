@@ -170,21 +170,21 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(len(seen), 1)
             self.assertFalse(keydirs[0].exists())
 
-    def test_aegis_team_lifecycle_is_account_bound_before_credentials_and_sudo(self):
+    def test_team_lifecycle_is_account_bound_before_credentials_and_sudo(self):
         sha = "a" * 40
         modes = ("check", "layout", "apply", "sandbox-test", "restore-test")
         for mode in modes:
             wire = "846 team-" + mode + " " + sha
-            for identity in (None, "prod-arc-haven", "unknown"):
-                cfg = {} if identity is None else {"machine_identity": identity}
+            for identity in ("unknown", "prod-arc-haven-02"):
+                cfg = {"machine_identity": identity}
                 with self.subTest(mode=mode, identity=identity), patch.object(client, "trusted_file") as read:
                     with self.assertRaises(client.Refused):
                         client.request(wire, cfg)
                     read.assert_not_called()
             for account in ("arc-operator", "samuel", "aegis-operator"):
                 with self.subTest(mode=mode, account=account), patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire, "USER": "aegis-operator", "BAO_TOKEN": "not-forwarded"}), patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 7)) as run:
-                    self.assertEqual(forced.main(), 7 if account == "aegis-operator" else 2)
-                    if account != "aegis-operator":
+                    self.assertEqual(forced.main(), 7 if account in ("arc-operator", "aegis-operator") else 2)
+                    if account not in ("arc-operator", "aegis-operator"):
                         run.assert_not_called()
                     else:
                         self.assertEqual(run.call_count, 1)
@@ -192,19 +192,21 @@ class IntegrationTests(unittest.TestCase):
                         self.assertEqual(run.call_args.kwargs["stdin"], subprocess.DEVNULL)
                         self.assertEqual(set(run.call_args.kwargs["env"]), {"PATH", "LANG"})
         unsafe = ["846 team-keys " + sha, "846 team-model-login " + sha,
-                  "846 team-destroy " + sha, "846 team-apply main", "846 team-apply " + "A" * 40,
+                  "846 team-provider-plan " + sha, "846 team-provider-list-outputs " + sha,
+                  "846 mint-token " + sha, "846 team-destroy " + sha, "846 team-apply main", "846 team-apply " + "A" * 40,
                   "846 team-apply " + sha[:-1], "846 team-apply " + sha + "\n",
                   "846 team-apply " + sha + " --tags=all", "846 team-apply " + sha + " prod-arc-haven",
                   "846 team-apply " + sha + ";id", "848 team-apply " + sha,
                   "846 tofu-apply " + sha, "846 team-apply ../main"]
         for wire in unsafe:
-            with self.subTest(wire=wire), patch.object(client, "trusted_file") as read:
-                with self.assertRaises(client.Refused):
-                    client.request(wire, {"machine_identity": "prod-arc-maint-01"})
-                read.assert_not_called()
-            with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name="aegis-operator")), patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run") as run:
-                self.assertEqual(forced.main(), 2)
-                run.assert_not_called()
+            for identity, account in (("prod-arc-haven", "arc-operator"), ("prod-arc-maint-01", "aegis-operator")):
+                with self.subTest(wire=wire, identity=identity), patch.object(client, "trusted_file") as read:
+                    with self.assertRaises(client.Refused):
+                        client.request(wire, {"machine_identity": identity})
+                    read.assert_not_called()
+                with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run") as run:
+                    self.assertEqual(forced.main(), 2)
+                    run.assert_not_called()
         with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": "846 team-apply " + sha}), patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name="aegis-operator")), patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run", side_effect=OSError) as run:
             self.assertEqual(forced.main(), 124)
             self.assertEqual(run.call_count, 1, "UNKNOWN must not retry")

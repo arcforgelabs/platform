@@ -116,45 +116,48 @@ class CertificateTests(unittest.TestCase):
                 self.api(path, payload, self.token)
             self.assertEqual(error.exception.code, 403)
 
-    def test_aegis_client_uses_only_its_role_principal_and_account(self):
+    def test_each_client_uses_only_its_role_principal_and_account(self):
         loader = importlib.machinery.SourceFileLoader("operator_client", str(ROOT / "scripts/gateway/operator-client.py"))
         module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
         loader.exec_module(module)
         token_file, known = self.dir / "token", self.dir / "known_hosts"
-        token_file.write_text(self.aegis_token)
-        token_file.chmod(0o600)
         known.write_text("fixture-host-pin")
         known.chmod(0o644)
-        config = dict(machine_identity="prod-arc-maint-01", machine_token_file=str(token_file),
-                      known_hosts=str(known), gateway_host="gateway.example", openbao_addr=self.url,
-                      openbao_ca=self.env["BAO_CACERT"])
-        real_capture = module.capture
-        def transport(argv, env):
-            if argv[0] != "/usr/bin/ssh":
-                return real_capture(argv, env)
-            self.assertEqual(argv[-2], "aegis-operator@gateway.example")
-            key = argv[argv.index("-i") + 1]
-            decoded = subprocess.run(["ssh-keygen", "-L", "-f", key + "-cert.pub"],
-                                     capture_output=True, text=True, check=True).stdout
-            self.assertIn("aegis-platform-operator", decoded)
-            self.assertNotIn("arc-platform-operator", decoded)
-            wire = argv[-1]
-            self.assertEqual(wire, "846 team-check " + "a" * 40)
-            def sudo(args, **kwargs):
-                self.assertEqual(args, ["/usr/bin/sudo", "-n", "/usr/local/sbin/platform-team-gateway", "check", "a" * 40])
-                self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
-                return subprocess.CompletedProcess(args, 0)
-            with patch.object(command.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name="aegis-operator")), patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(command.sys, "argv", ["selector"]), patch.object(command.subprocess, "run", side_effect=sudo):
-                self.assertEqual(command.main(), 0)
-            return b"synthetic-account-boundary"
-        with patch.object(module, "capture", side_effect=transport):
-            self.assertEqual(module.request("846 team-check " + "a" * 40, config), b"synthetic-account-boundary")
-            # Selecting Haven in the client cannot make Aegis's token sign Haven.
-            with self.assertRaises(urllib.error.HTTPError) as error:
-                module.request("775 role-run " + "a" * 40, dict(config, machine_identity="prod-arc-haven"))
-            self.assertEqual(error.exception.code, 403)
-            with self.assertRaises(module.Refused):
-                module.request("775 role-run " + "a" * 40, dict(config, machine_identity="other"))
+        for identity, token, principal, account, sibling in [
+                ("prod-arc-haven", self.token, "arc-platform-operator", "arc-operator", "prod-arc-maint-01"),
+                ("prod-arc-maint-01", self.aegis_token, "aegis-platform-operator", "aegis-operator", "prod-arc-haven")]:
+            token_file.write_text(token)
+            token_file.chmod(0o600)
+            config = dict(machine_identity=identity, machine_token_file=str(token_file),
+                          known_hosts=str(known), gateway_host="gateway.example", openbao_addr=self.url,
+                          openbao_ca=self.env["BAO_CACERT"])
+            real_capture = module.capture
+            def transport(argv, env):
+                if argv[0] != "/usr/bin/ssh":
+                    return real_capture(argv, env)
+                self.assertEqual(argv[-2], account + "@gateway.example")
+                key = argv[argv.index("-i") + 1]
+                decoded = subprocess.run(["ssh-keygen", "-L", "-f", key + "-cert.pub"],
+                                         capture_output=True, text=True, check=True).stdout
+                principals = decoded.split("Principals:", 1)[1].split("Critical Options:", 1)[0].split()
+                self.assertEqual(principals, [principal])
+                wire = argv[-1]
+                self.assertEqual(wire, "846 team-check " + "a" * 40)
+                def sudo(args, **kwargs):
+                    self.assertEqual(args, ["/usr/bin/sudo", "-n", "/usr/local/sbin/platform-team-gateway", "check", "a" * 40])
+                    self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+                    return subprocess.CompletedProcess(args, 0)
+                with patch.object(command.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(command.sys, "argv", ["selector"]), patch.object(command.subprocess, "run", side_effect=sudo):
+                    self.assertEqual(command.main(), 0)
+                return b"synthetic-account-boundary"
+            with self.subTest(identity=identity), patch.object(module, "capture", side_effect=transport):
+                self.assertEqual(module.request("846 team-check " + "a" * 40, config), b"synthetic-account-boundary")
+                # Selecting the sibling tuple cannot make this machine token sign its role.
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    module.request("846 team-check " + "a" * 40, dict(config, machine_identity=sibling))
+                self.assertEqual(error.exception.code, 403)
+                with self.assertRaises(module.Refused):
+                    module.request("775 role-run " + "a" * 40, dict(config, machine_identity="other"))
         for token, role, principal in [(self.aegis_token, "openclaw", "arc-platform-operator"),
                                        (self.token, "aegis", "aegis-platform-operator")]:
             with self.subTest(role=role), self.assertRaises(urllib.error.HTTPError) as error:
@@ -279,11 +282,11 @@ class CommandTests(unittest.TestCase):
                         for rule in line.split("NOPASSWD:", 1)[1].split(", "):
                             path, _, args = rule.strip().partition(" ")
                             grants.append((path, args))
-                    for mode in ("check", "layout", "apply", "sandbox-test", "restore-test", "keys", "model-login", "destroy"):
+                    for mode in ("check", "layout", "apply", "sandbox-test", "restore-test", "keys", "model-login", "destroy", "provider-plan", "provider-list-outputs"):
                         for ref in ("a" * 40, "A" * 40, "a" * 39, "main", "a" * 40 + " --tags=all"):
                             allowed = any(path == "/usr/local/sbin/platform-team-gateway" and re.fullmatch(args, mode + " " + ref)
                                           for path, args in grants)
-                            self.assertEqual(bool(allowed), row["account"] == "aegis-operator" and mode in ("check", "layout", "apply", "sandbox-test", "restore-test") and ref == "a" * 40)
+                            self.assertEqual(bool(allowed), mode in ("check", "layout", "apply", "sandbox-test", "restore-test") and ref == "a" * 40)
 
             self.assertIn("forcecommand none", effective("samuel"))
             self.assertIn("forcecommand none", effective("root"))
