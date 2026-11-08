@@ -12,9 +12,10 @@ branding/help links remain upstream, intentionally; this is not an application f
 - The server is GET-only for GitHub. Publications retain each writer's local GitHub
   identity through the qualified upstream CLI and its fresh string-protection policy.
   Private/native fallback is local, not a private relay. No writer key enters this stack.
-- Dedicated GitHub App/OAuth/verifier credentials need a separate precise human
-  grant decision. Do not transfer the existing Platform App or expand its installation.
-  Pooled read identity is optional until separately authorized; no PAT ingestion lane.
+- Samuel authorized the dedicated App, OAuth, verifier and admin roles.
+  The read-only App selects the public organization OpenClaw fork.
+  Do not transfer the existing Platform App or expand its installation.
+  The separately approved verifier token is not a pooled identity or a writer key.
 - Caller login is upstream `octopool login https://octopool.arcforge.au`. The upstream CLI exchanges the
   local user's GitHub token, issues one independently rotating per-machine token,
   and keeps its protected auth store. Verify actual binary/custody before login.
@@ -43,7 +44,22 @@ Live proof passed for two distinct one-hour installation tokens with only
 Members and Metadata read. The exact upstream GraphQL query found the allowed
 organization and numeric user ID. Public read passed; private read returned 404.
 The [Deploy record](https://github.com/arcforgelabs/platform/issues/893#issuecomment-6720375159)
-holds the results. Automatic verifier renewal and relay activation remain pending.
+holds the App-token results. Those short-lived tokens are not the deployed verifier.
+
+Samuel then selected a scoped 90-day fine-grained verifier token.
+Its owner is `IAMSamuelRodda`; its resource owner is `arcforgelabs`.
+Its only explicit permission is organization Members read.
+Repository access is public only. No private repository or write permission is granted.
+`secrets/octopool/verifier.sops.json` holds it with the same recovery recipients.
+It expires on 6 February 2027. The secret register and existing expiry watch own its dates.
+Arc owns rotation work; Samuel supplies GitHub sign-in when needed.
+No new timer or automatic token-renewal service is needed.
+
+The fine-grained token passed the exact upstream GraphQL membership query and
+numeric identity check. REST membership returned active 200.
+Public visibility returned 200 with `private=false`; private access returned 404.
+These are direct GitHub checks, not proof of a live relay.
+Recovery decryption, provider activation and client acceptance remain pending.
 
 ## Source proof
 
