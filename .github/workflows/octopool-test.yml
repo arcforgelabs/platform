@@ -27,6 +27,7 @@ jobs:
           echo "30d4099fa03b9ba1124d81527808b1e4d8e719aeb0ddfe169426df3c4a038a5f  $RUNNER_TEMP/pnpm.tgz" | sha256sum -c --quiet -
           mkdir -p "$RUNNER_TEMP/pnpm"
           tar -xzf "$RUNNER_TEMP/pnpm.tgz" -C "$RUNNER_TEMP/pnpm" --strip-components=1
+          ln -s pnpm.cjs "$RUNNER_TEMP/pnpm/bin/pnpm"
           echo "$RUNNER_TEMP/pnpm/bin" >> "$GITHUB_PATH"
           url="$(yq -r '.tools.tofu.url' versions.yaml)"
           sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
