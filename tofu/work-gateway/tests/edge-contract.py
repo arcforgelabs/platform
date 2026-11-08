@@ -15,7 +15,7 @@ def resources(module):
 
 rows = {r['address']: r['values'] for r in resources(plan['planned_values']['root_module'])}
 app = rows['module.edge.cloudflare_zero_trust_access_application.gateway']
-assert app['domain'] == 'synthetic-team.arcforge.au'
+assert app['domain'] == 'team.arcforge.space'
 assert app['allowed_idps'] == ['idp-arcforge']
 assert app['auto_redirect_to_identity']
 for kind, address, emails in [
@@ -30,7 +30,7 @@ for kind, address, emails in [
     assert policy['include'][0]['group']['id'] == group['id']
     assert all(value is None for key, value in policy['include'][0].items() if key != 'group')
 ingress = rows['module.edge.cloudflare_zero_trust_tunnel_cloudflared_config.gateway']['config']['ingress']
-assert [item['hostname'] for item in ingress[:2]] == ['synthetic-team.arcforge.au', 'synthetic-team-widgets.arcforge.au']
+assert [item['hostname'] for item in ingress[:2]] == ['team.arcforge.space', 'synthetic-team-widgets.arcforge.space']
 assert ingress[0]['origin_request']['access']['required']
 assert ingress[0]['origin_request']['access']['aud_tag'] == [app['aud']]
 assert ingress[1]['origin_request'] is None or ingress[1]['origin_request'].get('access') is None
@@ -40,7 +40,7 @@ assert rows['module.edge.cloudflare_zero_trust_tunnel_cloudflared.gateway']['nam
 assert set(plan['configuration']['root_module']['outputs']) == {'server_id', 'main_ip', 'fqdn', 'tailnet_key_id', 'gateway_config', 'host_secrets'}
 outputs = plan['planned_values']['outputs']
 assert outputs['gateway_config']['value'] == {
-    'hostname': 'synthetic-team.arcforge.au', 'widget_hostname': 'synthetic-team-widgets.arcforge.au',
+    'hostname': 'team.arcforge.space', 'widget_hostname': 'synthetic-team-widgets.arcforge.space',
     'staff': {'emails': ['operator@arcforge.au', 'member@arcforge.au']}, 'support_email': 'operator@arcforge.au',
 }
 assert outputs['host_secrets']['sensitive']

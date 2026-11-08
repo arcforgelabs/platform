@@ -44,6 +44,27 @@ The immediate delivery is:
     Aegis on small Linode -> deploys and repairs -> RoboForge alone on bare metal
     Haven: Arc and Cato stay in place until a later migration stage.
 
+## Managed-domain target (Samuel, 8 November 2026)
+
+The new RoboForge team server uses **team.arcforge.space**. Samuel chose .space
+for managed-domain environments, account gateways and app work because .app was
+unavailable. This choice changes only the new team service target, not a whole
+zone, email identity or public identity provider.
+
+The old team.arcforge.au Gateway stays operational while the new service is
+built and accepted. Once the new service works, remaining functions will move
+to other gateways. Do not assume a one-to-one move into RoboForge. No old-Gateway
+retirement, Haven/Arc/Cato migration or DNS cutover is authorized by this choice.
+The later migration outline below is historical, not a current execution plan.
+
+The widget origin stays separate. team-widgets.arcforge.space is the source
+recommendation, **not an approved selection**; widget_hostname remains required.
+The existing accounts.arcforge.au issuer, staff email identities and Aegis/customer
+origins stay unchanged. Team DNS/Zone Read permissions must name the arcforge.space
+zone ID, not arcforge.au or all zones. Keep account-scoped permissions and
+plan/apply custody bounded. The state bucket and approved spend stay unchanged.
+See the [stack runbook](../../tofu/work-gateway/README.md).
+
 ## Order (Samuel, 04:44 UTC 6 November 2026)
 
 "the instructions should have us set up the new maintenance server first. then we should get that new

@@ -3,8 +3,12 @@
 Single bare-metal owner for `prod-arc-haven-02` (#846). **Initial placement is
 RoboForge alone**, deployed by Aegis on its separate small Linode through
 prod-forge-gateway. Haven, Arc and Cato stay in place. No Haven state copy,
-ingress cutover or deletion belongs to this stage. The current scope/gate owner
-is [team-gateway](../../docs/plans/team-gateway.md).
+ingress cutover or deletion belongs to this stage. The new RoboForge UI target is
+**team.arcforge.space**, approved by Samuel on 8 November 2026. The existing
+team.arcforge.au Gateway stays operational while the new server is built and
+accepted. Only after the new service works will remaining old-Gateway functions
+be distributed across other gateways; this is not a one-to-one migration.
+The current scope/gate owner is [team-gateway](../../docs/plans/team-gateway.md).
 
 ## Approved plan and billing
 
@@ -155,15 +159,21 @@ refused until a separately reviewed bootstrap reconciliation or rebuild.
   gateway_config {hostname, widget_hostname, staff: {emails}, support_email}.
   No new bare-metal owner, resource address change or customer move is added.
   Existing deployments without those outputs still refuse before Ansible.
-- The reviewed plan and available source establish no approved team UI/widget
-  DNS names, staff roster or support selection. hostname, widget_hostname,
-  staff, support_email and staff_identity_provider_id therefore have **no
-  defaults**. Obtain operator-approved values before a main-only plan/apply;
-  synthetic test inputs are never activation inputs. The IdP must be the existing
-  accounts.arcforge.au application realm, not private staff infrastructure.
+- hostname defaults to the approved team.arcforge.space UI; zone_name is fixed
+  to arcforge.space. widget_hostname remains required and must use a separate
+  valid single-label origin in that zone. **Recommendation, not approval:**
+  team-widgets.arcforge.space. The operator still selects the widget hostname,
+  staff, support_email and staff_identity_provider_id before a main-only plan/apply.
+  Synthetic inputs are never activation inputs. Staff email identities and the
+  existing accounts.arcforge.au application realm remain unchanged. This does
+  not change Aegis/customer domains, public identity or any other zone.
 - Cloudflare provider 5.27.0 matches maintenance. Its scoped provider credential
   must be admitted through the existing main-only controller secret route; this
-  source neither reads nor mints one. No new long-lived key is introduced.
+  source neither reads nor mints one. Team DNS/Zone Read grants must name the
+  **arcforge.space zone ID**, not arcforge.au, and never all zones. Retain the
+  existing account-scoped Access/Tunnel/R2 limits and separate plan/apply custody.
+  Do not reuse or widen Aegis's arcforge.au zone grant. No new long-lived key is
+  introduced. State bucket arcforge-platform-tfstate-work-gateway is unchanged.
 - The planned team-deploy key has a register row but has not been minted. Its
   public half belongs only in this stack. The private key remains root-only on
   prod-forge-gateway; install the reviewed SSH host pin. Backup writer and recovery custody use the shared owner's fixed

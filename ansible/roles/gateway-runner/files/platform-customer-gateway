@@ -218,7 +218,10 @@ def maintenance_inputs(dest: str, env: dict, team: bool = False) -> tuple[dict, 
     if set(config) != {"hostname", "widget_hostname", "staff", "support_email"}:
         raise ValueError("maintenance config must contain only its fixed edge settings")
     for name in ("hostname", "widget_hostname"):
-        if not isinstance(config[name], str) or not re.fullmatch(r"[a-z0-9-]+[.]arcforge[.]au", config[name]):
+        pattern = r"[a-z0-9-]+[.]arcforge[.]au"
+        if team:
+            pattern = r"team[.]arcforge[.]space" if name == "hostname" else r"(?:[a-z0-9]|[a-z0-9][a-z0-9-]{0,61}[a-z0-9])[.]arcforge[.]space"
+        if not isinstance(config[name], str) or not re.fullmatch(pattern, config[name]):
             raise ValueError("maintenance edge hostname is invalid")
     if config["hostname"] == config["widget_hostname"]:
         raise ValueError("maintenance origins must be separate")

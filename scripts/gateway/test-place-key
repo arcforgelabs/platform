@@ -173,6 +173,41 @@ class PlaceKeyTests(unittest.TestCase):
             self.assertEqual(code, 1, value)
             self.assertEqual(self.read(path), before)
 
+    def test_team_origins_are_scoped_to_the_new_managed_gateway(self):
+        for scope in ('plan', 'apply'):
+            os.makedirs(os.path.join(self.dir, scope), mode=0o700, exist_ok=True)
+            path = os.path.join(self.dir, scope, 'work-gateway.env')
+            original = self.read(self.env)
+            with open(path, 'w') as target: target.write(original)
+            os.chmod(path, 0o600)
+            target = scope + '/work-gateway.env'
+            for name, value in [('TF_VAR_hostname', 'team.arcforge.space'),
+                                ('TF_VAR_widget_hostname', 'synthetic-widgets.arcforge.space')]:
+                code, out, err = self.run_main([target, name], value)
+                self.assertEqual(code, 0, err)
+                self.assertNotIn(value, out + err)
+            before = self.read(path)
+            self.assertTrue(before.startswith(original))
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+            for name, value in [('TF_VAR_hostname', 'team.arcforge.au'),
+                                ('TF_VAR_hostname', 'other.arcforge.space'),
+                                ('TF_VAR_widget_hostname', 'widgets.arcforge.au'),
+                                ('TF_VAR_widget_hostname', 'team.arcforge.space'),
+                                ('TF_VAR_widget_hostname', '-widgets.arcforge.space'),
+                                ('TF_VAR_widget_hostname', 'nested.widgets.arcforge.space'),
+                                ('TF_VAR_widget_hostname', 'a' * 64 + '.arcforge.space'),
+                                ('TF_VAR_widget_hostname', 'widgets.arcforge.space\nX=1')]:
+                code, _, _ = self.run_main([target, name, '--replace'], value)
+                self.assertEqual(code, 1, (name, value))
+                self.assertEqual(self.read(path), before)
+        maintenance = os.path.join(self.dir, 'apply', 'maintenance-gateway.env')
+        with open(maintenance, 'w') as target: target.write(original)
+        os.chmod(maintenance, 0o600)
+        for name in ('TF_VAR_hostname', 'TF_VAR_widget_hostname'):
+            code, _, _ = self.run_main(['apply/maintenance-gateway.env', name], 'team.arcforge.space')
+            self.assertEqual(code, 1)
+            self.assertEqual(self.read(maintenance), original)
+
     def test_application_roster_has_only_lifecycle_fields(self):
         path = os.path.join(self.dir, "apply", "keycloak.env")
         with open(path, "w") as target:

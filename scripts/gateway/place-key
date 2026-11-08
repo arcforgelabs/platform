@@ -151,7 +151,11 @@ def activation_value(target: str, name: str, value: str) -> bool:
     # Match every separator used by later env-file splitlines() reads.
     valid = value.splitlines() == [value]
     if name in ("TF_VAR_hostname", "TF_VAR_widget_hostname"):
-        valid = valid and bool(re.fullmatch(r"(?:[a-z0-9]|[a-z0-9][a-z0-9-]{0,61}[a-z0-9])[.]arcforge[.]au", value))
+        team = target.split("/", 1)[1] == "work-gateway.env"
+        pattern = r"(?:[a-z0-9]|[a-z0-9][a-z0-9-]{0,61}[a-z0-9])[.]arcforge[.]" + ("space" if team else "au")
+        valid = valid and bool(re.fullmatch(pattern, value))
+        if team:
+            valid = valid and ((value == "team.arcforge.space") if name == "TF_VAR_hostname" else (value != "team.arcforge.space"))
     elif name == "TF_VAR_support_email":
         valid = valid and bool(STAFF_EMAIL.fullmatch(value)) and value != "identity@arcforge.au"
     elif name == "TF_VAR_staff_identity_provider_id":

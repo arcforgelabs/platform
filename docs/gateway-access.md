@@ -169,6 +169,15 @@ Send one value on stdin through the authenticated operator connection.
   and enabled fields. It cannot set passwords or assert email verification.
 - These files must already exist with protected credentials.
   The command preserves unrelated fields and requires `--replace` for an existing input.
+- For work-gateway, use team.arcforge.space for TF_VAR_hostname. The required
+  TF_VAR_widget_hostname must be a separate single-label arcforge.space origin;
+  team-widgets.arcforge.space is a recommendation pending operator selection.
+  Maintenance inputs remain in arcforge.au. Staff emails and the application
+  issuer accounts.arcforge.au do not move.
+- Team Cloudflare DNS/Zone Read grants target the arcforge.space zone ID only,
+  not arcforge.au or all zones. Keep the existing account permissions and
+  separate plan/apply custody; this domain choice authorizes no mint or grant.
+  The work-gateway state bucket name remains unchanged.
 - Supply reviewed identities and origins. The command checks their format.
   The stack still checks issuer selection, support membership and lifecycle rules.
   A successful placement does not prove authorization or sign-in.
