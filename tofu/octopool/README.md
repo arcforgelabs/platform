@@ -102,8 +102,10 @@ Every live step needs its Deploy record and coordinator slot.
    platform_mint_scripts/sudo ownership; no shell or generic controller is granted.
 3. Review a bootstrap plan: exactly the new Octopool state bucket and Actions-log
    bucket, no deletes. Apply through sudo -n platform-tofu apply tofu/bootstrap.
-4. Make the stack's SOPS key through sudo -n platform-tofu new-state-key tofu/octopool
-   and retain/install its encrypted result with the existing SOPS custody owner.
+4. Run sudo -n platform-octopool state-key main. It creates the state key from
+   trusted main source and installs only encrypted material. Save stdout as
+   secrets/tofu-state/octopool.sops.yaml. Retain that file through the normal PR route.
+   A repeat returns the same encrypted key; it never rotates an existing key.
    Mint distinct state-only read/write keys and scoped provider keys with existing
    mint-token; first run each precise mint's --preflight. Apply needs Workers Scripts
    Write, D1 Write and the custom-domain permissions on arcforge.au; plan uses only
@@ -114,12 +116,11 @@ Every live step needs its Deploy record and coordinator slot.
    effects; it fetches main's reviewed SQL, resolves the database from encrypted state,
    uses root-only apply credentials, takes existing role/stack locks and refuses an
    orphan active apply unit. No npm, caller SQL, path, ID or secret arguments.
-7. After explicit credential grants, place protected single-line JSON on stdin via
-   sudo -n place-key apply/octopool.env TF_VAR_worker_secrets. Allowed keys are
-   OCTOPOOL_ADMIN_TOKEN, OCTOPOOL_GITHUB_ORG_TOKEN, GITHUB_OAUTH_CLIENT_SECRET and
-   optional OCTOPOOL_GITHUB_APP_ID/OCTOPOOL_GITHUB_APP_PRIVATE_KEY (PKCS#8).
-   Place TF_VAR_oauth_client_id the same way. No values in argv/output/logs.
-   Store original keys in approved secret-manager custody and update register dates.
+7. Run sudo -n platform-octopool configure main after the dedicated apply file exists.
+   The fixed job decrypts only the merged service and verifier custody files.
+   It passes their exact fields and the dedicated OAuth client ID to place-key on stdin.
+   No value enters argv, output or logs. It preserves the schema and hostname flags.
+   It grants no private repository access and places no publication credential.
 8. Place true on stdin for TF_VAR_schema_ready only after successful migrations,
    then TF_VAR_serve_hostname only after credential, client and entitlement gates.
    Reapply through platform-tofu. This enables the hourly minute-17 cron and
