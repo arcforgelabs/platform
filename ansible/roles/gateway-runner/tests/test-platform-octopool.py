@@ -118,5 +118,36 @@ class Custody(unittest.TestCase):
                 m.protected_file(link)
 
 
+class Registration(unittest.TestCase):
+    def test_registration_reuses_custody_and_never_exports_credentials(self):
+        from unittest.mock import MagicMock
+        with tempfile.TemporaryDirectory() as work:
+            target = Path(work, "octopool.env")
+            target.write_text('TF_VAR_schema_ready=true\nTF_VAR_serve_hostname=true\nTF_VAR_worker_secrets={"OCTOPOOL_ADMIN_TOKEN":"admin-fixture"}\n')
+            response = MagicMock()
+            response.__enter__.return_value.status = 201
+            opener = MagicMock()
+            opener.open.return_value = response
+            with patch.object(m, "ENV_FILE", target), patch.object(m, "protected_file"), patch.object(m.urllib.request, "build_opener", return_value=opener) as build, contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(m.register_identity(work, {}), 0)
+                request = opener.open.call_args.args[0]
+                self.assertEqual(request.full_url, "https://octopool.arcforge.au/v1/admin/pools/maintainers/identities")
+                payload = json.loads(request.data)
+                self.assertEqual(payload["installation_id"], 179823005)
+                self.assertEqual(payload["scopes"], [{"owner": "arcforgelabs", "repo": "openclaw"}])
+                self.assertNotIn("admin-fixture", out.getvalue())
+                self.assertIsInstance(build.call_args.args[1], m.NoRedirect)
+                self.assertEqual(build.call_args.args[0].proxies, {})
+                target.write_text(target.read_text().replace("TF_VAR_serve_hostname=true", "TF_VAR_serve_hostname=false"))
+                opener.reset_mock()
+                with self.assertRaises(ValueError):
+                    m.register_identity(work, {})
+                opener.open.assert_not_called()
+
+    def test_redirect_cannot_forward_the_admin_bearer(self):
+        with self.assertRaises(ValueError):
+            m.NoRedirect().redirect_request(None, None, 302, "redirect", {}, "https://other.example/")
+
+
 if __name__ == "__main__":
     unittest.main()
