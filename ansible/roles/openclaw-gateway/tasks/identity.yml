@@ -55,8 +55,8 @@
       - inventory_hostname == 'prod-arc-haven-02'
       - openclaw_gateway_internal.agent_id == 'roboforge'
       - openclaw_gateway_internal.agent_name == 'RoboForge'
-      - openclaw_gateway_internal.hostname is match('^[a-z0-9-]+[.]arcforge[.]au$')
-      - openclaw_gateway_internal.widget_hostname is match('^[a-z0-9-]+[.]arcforge[.]au$')
+      - openclaw_gateway_internal.hostname == 'team.arcforge.space'
+      - openclaw_gateway_internal.widget_hostname is match('^([a-z0-9]|[a-z0-9][a-z0-9-]{0,61}[a-z0-9])[.]arcforge[.]space$')
       - openclaw_gateway_internal.hostname != openclaw_gateway_internal.widget_hostname
       - openclaw_gateway_internal.backup_bucket == 'arcforge-team-backups'
       - openclaw_gateway_internal.staff.emails | length > 0
