@@ -1,0 +1,50 @@
+#!/usr/bin/python3 -I
+"""Fixed Octopool D1 migrations: sudo -n platform-octopool migrate main|<main SHA>.
+
+Uses the existing root-owned main resolver, source unpacker and gateway locks.
+No caller SQL, path, account, credential, shell or provider operation is admitted.
+A Deploy record and coordinator slot remain operational prerequisites.
+"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+
+def main(argv):
+    if len(argv) != 2 or argv[0] != "migrate" or not re.fullmatch(r"main|[0-9a-f]{40}", argv[1]):
+        raise SystemExit(__doc__)
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    loader = importlib.machinery.SourceFileLoader("platform_role_self", "/usr/local/sbin/platform-role-self")
+    rs = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(rs)
+    # Hold handles for the complete provider job. Same stack lock as platform-tofu.
+    locks = [rs.host_lock(rs.ROLE_LOCK, shared=True), rs.host_lock("octopool")]
+    with open(rs.CONFIG) as stream:
+        repo = json.load(stream)["repo"]
+    tt = rs.load("platform_github_token", rs.LIBEXEC + "/platform-github-token")
+    ps = rs.load("platform_plan_source", rs.LIBEXEC + "/platform-plan-source")
+    token = tt.installation_token({"contents": "read"})
+    sha = rs.resolve(tt.github, repo, token, argv[1])
+    # A crashed transient apply can outlive its parent/host lock (#527).
+    units = subprocess.run(["/usr/bin/systemctl", "list-units", "--plain", "--no-legend", "--type=service", "--state=active,activating,deactivating,reloading", "platform-apply-octopool-*"], check=True, capture_output=True, text=True)
+    if units.stdout.strip():
+        raise ValueError("an Octopool apply unit remains active")
+    with tempfile.TemporaryDirectory(prefix="platform-octopool-", dir="/run") as dest:
+        with ps.tarball(repo, token, sha) as stream:
+            base = repo.replace("/", "-")
+            rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+        print("platform-octopool: migrate from main at " + sha, flush=True)
+        return subprocess.run(["/usr/bin/python3", "-I", "scripts/octopool/migrate.py"], cwd=dest, env={"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}, pass_fds=locks).returncode
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Exception as error:
+        raise SystemExit("platform-octopool refused: " + type(error).__name__)

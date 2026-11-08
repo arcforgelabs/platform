@@ -257,6 +257,24 @@ class PlaceKeyTests(unittest.TestCase):
             self.assertNotIn("VULTRKEY", out + err)
         self.assertEqual(self.read(plan), "")
 
+    def test_octopool_secret_custody_is_apply_only_and_never_echoed(self):
+        import json
+        target = os.path.join(self.dir, "apply", "octopool.env")
+        with open(target, "w") as stream:
+            stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+        os.chmod(target, 0o600)
+        value = json.dumps({"OCTOPOOL_ADMIN_TOKEN": "synthetic-secret"})
+        code, out, err = self.run_main(["apply/octopool.env", "TF_VAR_worker_secrets"], value)
+        self.assertEqual(code, 0)
+        self.assertNotIn("synthetic-secret", out + err)
+        self.assertIn("AWS_ACCESS_KEY_ID=preserved", self.read(target))
+        for destination, name, data in (("plan/octopool.env", "TF_VAR_worker_secrets", value),
+                                       ("apply/tailscale.env", "TF_VAR_worker_secrets", value),
+                                       ("apply/octopool.env", "TF_VAR_schema_ready", "anything"),
+                                       ("apply/octopool.env", "TF_VAR_worker_secrets", '{"GH_TOKEN":"no"}')):
+            code, _, _ = self.run_main([destination, name], data)
+            self.assertEqual(code, 1)
+
     def test_refuses_an_open_file(self):
         os.chmod(self.env, 0o644)
         code, _, err = self.run_main(["apply/tailscale.env", "TF_VAR_linode_token"], "a" * 64)

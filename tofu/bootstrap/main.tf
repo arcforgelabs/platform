@@ -14,7 +14,7 @@ variable "state_stacks" {
   # retire). An empty bucket costs nothing and changes no live system.
   default = [
     "arc-a2a", "bootstrap", "console", "crabbox-coordinator", "customers", "docs-site", "edge-logs", "edge-rules", "estate", "github", "grafana",
-    "keycloak", "keycloak-host", "maintenance-gateway", "prod-arc-node", "prod-forge-gateway", "prod-forge-openbao", "retire",
+    "keycloak", "keycloak-host", "maintenance-gateway", "octopool", "prod-arc-node", "prod-forge-gateway", "prod-forge-openbao", "retire",
     "staff-keycloak", "staff-keycloak-host", "tailscale", "vultr-identities", "wazuh-host", "work-gateway", "xforge-b2",
     "xforge-p4-backup", "zone-security",
   ]
@@ -332,4 +332,13 @@ resource "cloudflare_r2_bucket_lock" "wazuh_archive" {
   lifecycle {
     prevent_destroy = true
   }
+}
+
+# Octopool public Actions log cache. Bootstrap alone owns bucket administration.
+resource "cloudflare_r2_bucket" "octopool_actions_logs" {
+  account_id    = var.account_id
+  name          = "arcforge-octopool-actions-logs"
+  location      = "wnam"
+  storage_class = "Standard"
+  lifecycle { prevent_destroy = true }
 }

@@ -72,6 +72,9 @@ NAMES = (
     "TF_VAR_hostname", "TF_VAR_widget_hostname", "TF_VAR_staff",
     "TF_VAR_support_email", "TF_VAR_staff_identity_provider_id",
     "TF_VAR_application_staff",
+    # Dedicated Octopool custody; only apply/octopool.env accepts these.
+    "TF_VAR_worker_secrets", "TF_VAR_oauth_client_id",
+    "TF_VAR_schema_ready", "TF_VAR_serve_hostname",
 )
 VALUE_RE = re.compile(r"^[A-Za-z0-9._-]{8,200}$")
 # Names whose values have their own form. A Grafana service account token is
@@ -142,7 +145,24 @@ STAFF_EMAIL = re.compile(r"[a-z0-9][a-z0-9._+-]*@arcforge[.]au")
 
 
 def activation_value(target: str, name: str, value: str) -> bool:
-    """Validate only the existing internal stacks' explicit non-secret inputs."""
+    """Validate scoped activation inputs; never silently widen their destination."""
+    if name in ("TF_VAR_worker_secrets", "TF_VAR_oauth_client_id", "TF_VAR_schema_ready", "TF_VAR_serve_hostname"):
+        if target != "apply/octopool.env" or value.splitlines() != [value]:
+            die("Octopool inputs belong only to apply/octopool.env as one line")
+        if name in ("TF_VAR_schema_ready", "TF_VAR_serve_hostname"):
+            valid = value in ("true", "false")
+        elif name == "TF_VAR_oauth_client_id":
+            valid = bool(re.fullmatch(r"[A-Za-z0-9_]{8,100}", value))
+        else:
+            try:
+                data = json.loads(value)
+                allowed = {"OCTOPOOL_ADMIN_TOKEN", "OCTOPOOL_GITHUB_ORG_TOKEN", "GITHUB_OAUTH_CLIENT_SECRET", "OCTOPOOL_GITHUB_APP_ID", "OCTOPOOL_GITHUB_APP_PRIVATE_KEY"}
+                valid = isinstance(data, dict) and set(data) <= allowed and all(isinstance(v, str) and len(v) > 0 for v in data.values())
+            except ValueError:
+                valid = False
+        if not valid:
+            die("invalid Octopool activation input")
+        return True
     if name not in ACTIVATION_NAMES:
         return False
     stacks = ("keycloak",) if name == "TF_VAR_application_staff" else ("maintenance-gateway", "work-gateway")

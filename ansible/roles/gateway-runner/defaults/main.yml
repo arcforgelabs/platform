@@ -83,6 +83,8 @@ platform_plan_stacks:
   # coordinator's shared and admin tokens and the Access service token
   # secret. tofu/crabbox-coordinator/README.md.
   crabbox-coordinator: main
+  # Dedicated relay secrets live in encrypted state; never PR code.
+  octopool: main
   # The Claude to Arc A2A door (platform#529): its state holds the A2A peer
   # token and the Access service token secret. tofu/arc-a2a/README.md.
   arc-a2a: main
@@ -228,6 +230,8 @@ platform_openclaw_operator_ca: ""
 # The key mint scripts, installed root-owned in /usr/local/sbin so sudo never
 # runs a file an operator can change.
 platform_mint_scripts:
+  - src: ansible/roles/gateway-runner/files/platform-octopool
+    dest: platform-octopool
   - src: scripts/cloudflare/mint-token
     dest: mint-token
   - src: scripts/b2/mint-key
