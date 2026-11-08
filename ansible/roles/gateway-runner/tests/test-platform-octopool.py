@@ -62,5 +62,61 @@ class Job(unittest.TestCase):
                     m.main(["migrate", "c" * 40])
 
 
+class Custody(unittest.TestCase):
+    def test_state_key_is_created_once_and_only_ciphertext_leaves(self):
+        with tempfile.TemporaryDirectory() as work:
+            target = Path(work, "octopool.sops.yaml")
+            output = types.SimpleNamespace(buffer=io.BytesIO())
+            encrypted = b"passphrase: ENC[AES256_GCM,data:fixture]\nsops: fixture\n"
+            with patch.object(m, "STATE_KEY", target), patch.object(m, "protected_file"), patch.object(m.sys, "stdout", output), patch.object(m.subprocess, "run", return_value=types.SimpleNamespace(stdout=encrypted)) as run:
+                self.assertEqual(m.state_key(work, {}), 0)
+                self.assertEqual(m.state_key(work, {}), 0)
+                self.assertEqual(target.read_bytes(), encrypted)
+                self.assertEqual(output.buffer.getvalue(), encrypted * 2)
+                run.assert_called_once()
+                self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+            target.unlink()
+            with patch.object(m, "STATE_KEY", target), patch.object(m.subprocess, "run", return_value=types.SimpleNamespace(stdout=b"plain value")), self.assertRaises(ValueError):
+                m.state_key(work, {})
+            self.assertFalse(target.exists())
+
+    def test_configure_passes_values_only_on_stdin_and_keeps_ingress_closed(self):
+        service = {key: "test-fixture" for key in ("OCTOPOOL_ADMIN_TOKEN", "GITHUB_OAUTH_CLIENT_SECRET", "OCTOPOOL_GITHUB_APP_ID", "OCTOPOOL_GITHUB_APP_PRIVATE_KEY")}
+        verifier = {"OCTOPOOL_GITHUB_ORG_TOKEN": "test-verifier"}
+        writes = []
+        def run(cmd, **kw):
+            if cmd[0].endswith("/sops"):
+                data = service if "service.sops.json" in cmd[-1] else verifier
+                return types.SimpleNamespace(stdout=json.dumps(data).encode())
+            self.assertNotIn("test-fixture", str(cmd))
+            self.assertNotIn("test-verifier", str(cmd))
+            self.assertEqual(cmd[1], "apply/octopool.env")
+            writes.append((cmd[2], kw["input"]))
+            return types.SimpleNamespace(returncode=0)
+        with patch.object(m, "protected_file"), patch.object(m.subprocess, "run", side_effect=run), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(m.configure("/trusted", {}), 0)
+            self.assertNotIn("test-fixture", out.getvalue())
+            self.assertNotIn("test-verifier", out.getvalue())
+        self.assertEqual([key for key, _ in writes], ["TF_VAR_worker_secrets", "TF_VAR_oauth_client_id"])
+        self.assertEqual(json.loads(writes[0][1]), dict(service, **verifier))
+        writes.clear()
+        verifier.clear()
+        with patch.object(m, "protected_file"), patch.object(m.subprocess, "run", side_effect=run), self.assertRaises(ValueError):
+            m.configure("/trusted", {})
+        self.assertEqual(writes, [])
+
+    def test_custody_rejects_links_and_open_files(self):
+        with tempfile.TemporaryDirectory() as work:
+            target = Path(work, "custody")
+            target.write_text("fixture")
+            target.chmod(0o644)
+            with self.assertRaises(ValueError):
+                m.protected_file(target)
+            link = Path(work, "link")
+            link.symlink_to(target)
+            with self.assertRaises(ValueError):
+                m.protected_file(link)
+
+
 if __name__ == "__main__":
     unittest.main()
