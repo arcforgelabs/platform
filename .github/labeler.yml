@@ -45,6 +45,10 @@
   - changed-files:
       - any-glob-to-any-file:
           - "tofu/crabbox-coordinator/**"
+"stack: octopool":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "tofu/octopool/**"
 "stack: customers":
   - changed-files:
       - any-glob-to-any-file:
