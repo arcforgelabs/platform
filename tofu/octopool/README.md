@@ -24,6 +24,27 @@ branding/help links remain upstream, intentionally; this is not an application f
   plan/apply keys. This is a main-only stack: PR code never receives those secrets.
   Bootstrap alone owns R2 bucket administration, including the Actions-log bucket.
 
+## Credential custody
+
+Samuel authorized the dedicated credentials on 8 November 2026.
+The [Arc Forge Octopool App](https://github.com/organizations/arcforgelabs/settings/apps/arc-forge-octopool)
+selects only the public `arcforgelabs/openclaw` repository.
+Actions, Checks, Contents, Issues, Metadata, Pull requests, Commit statuses and
+organization Members permissions are read only. The Platform App is unchanged.
+Webhooks and device flow are off. The OAuth callback is
+`https://octopool.arcforge.au/login/github/callback`; wildcard matching is off.
+
+`secrets/octopool/service.sops.json` holds the PKCS#8 App key, OAuth client secret
+and independent admin token. It uses the existing platform recovery recipients.
+No publication credential is included. The secret register records their dates.
+The encrypted file excludes short-lived verifier tokens.
+
+Live proof passed for two distinct one-hour installation tokens with only
+Members and Metadata read. The exact upstream GraphQL query found the allowed
+organization and numeric user ID. Public read passed; private read returned 404.
+The [Deploy record](https://github.com/arcforgelabs/platform/issues/893#issuecomment-6720375159)
+holds the results. Automatic verifier renewal and relay activation remain pending.
+
 ## Source proof
 
 On an uncredentialed build host with Node 24 and pnpm 11.28.2:
