@@ -1,10 +1,14 @@
 # work-gateway
 
 Single bare-metal owner for `prod-arc-haven-02` (#846). **Initial placement is
-RoboForge alone**, deployed by Aegis on its separate small Linode through
-prod-forge-gateway. Haven, Arc and Cato stay in place. No Haven state copy,
-ingress cutover or deletion belongs to this stage. The current scope/gate owner
-is [team-gateway](../../docs/plans/team-gateway.md).
+RoboForge alone**, deployed by Haven through prod-forge-gateway. The separate
+Aegis host stays off. Haven, Arc and Cato stay in place. No Haven state copy,
+ingress cutover or deletion belongs to this stage. The new RoboForge UI target is
+**team.arcforge.space**, approved by Samuel on 8 November 2026. The existing
+team.arcforge.au Gateway stays operational while the new server is built and
+accepted. Only after the new service works will remaining old-Gateway functions
+be distributed across other gateways; this is not a one-to-one migration.
+The current scope/gate owner is [team-gateway](../../docs/plans/team-gateway.md).
 
 ## Approved plan and billing
 
@@ -76,8 +80,10 @@ Deploy record for every live step. Ask only for missing authority. Privileged
 provider writes run only through fixed operations on `prod-forge-gateway`.
 This stack is not in automatic apply; merge does not itself build the server.
 
-1. Preserve maintenance-first order. Aegis must invoke bounded team operations
-   through prod-forge-gateway before G1–G5; it holds no provider credential.
+1. Haven invokes bounded team operations through its own arc-operator identity
+   on prod-forge-gateway before G1–G5. Keep the separate Aegis host off; no
+   Aegis enrollment or new maintenance Linode is a prerequisite. Provider
+   provisioning remains with the existing authorized gateway operator.
 2. Verify bucket, encrypted state key, scoped R2/Vultr/Tailscale credentials and
    deploy key through existing owners. Encrypted state-key source already exists
    at `secrets/tofu-state/work-gateway.sops.yaml`; presence does not prove live
@@ -91,7 +97,7 @@ This stack is not in automatic apply; merge does not itself build the server.
    Cloud-init **does not yet create it**. Never partition a whole-device md
    member. Filesystem free space is not partition-table free space.
 6. Parent adds the fixed RoboForge runtime entry point below; no fake customer.
-7. Aegis runs G2–G5 on merged source: serving beta, staff sign-in, ext4 state,
+7. Haven runs G2–G5 on merged source: serving beta, staff sign-in, ext4 state,
    separate mirrored Btrfs worktrees, missing-mount refusal, reboot persistence,
    offsite restore, stopped-Gateway recovery and authorized rebuild drill.
 
@@ -140,12 +146,14 @@ refused until a separately reviewed bootstrap reconciliation or rebuild.
 
 ## Activation remains parent-owned
 
-- The source-only platform-team-gateway check|apply|layout main|SHA wrapper is
-  **not registered for installation or operator/certificate sudo dispatch**.
-  It is not permission for Aegis or a public application user to act. Parent
-  must review private-certificate approval at each point of effect. Aegis
-  remains non-dispatching until that handoff; public identity conveys no
-  private infrastructure authority.
+- The existing platform-team-gateway wrapper is registered for root-owned
+  installation and ordinary operator sudo. The certificate route admits only
+  check/layout/apply/sandbox-test/restore-test with a full main SHA for Haven's
+  arc-operator and Aegis's distinct aegis-operator. Keys/model-login and
+  provider/mint privileges are not added. Independent exact-head review, CI,
+  protected merge, installed main, live certificate acceptance and coordinator
+  queue/job/Deploy/slot admission precede use. Public identity is not private
+  infrastructure authority. Aegis remains off under the revised placement.
 - work-gateway is main-only in the runner, never automatic apply. The protected
   plan.yml is unchanged, so main planning remains attended/manual until its
   workflow owner authorizes admission. PR code gets no state or plan keys.
@@ -155,15 +163,22 @@ refused until a separately reviewed bootstrap reconciliation or rebuild.
   gateway_config {hostname, widget_hostname, staff: {emails}, support_email}.
   No new bare-metal owner, resource address change or customer move is added.
   Existing deployments without those outputs still refuse before Ansible.
-- The reviewed plan and available source establish no approved team UI/widget
-  DNS names, staff roster or support selection. hostname, widget_hostname,
-  staff, support_email and staff_identity_provider_id therefore have **no
-  defaults**. Obtain operator-approved values before a main-only plan/apply;
-  synthetic test inputs are never activation inputs. The IdP must be the existing
-  accounts.arcforge.au application realm, not private staff infrastructure.
+- Approved deployment selections: team.arcforge.space UI,
+  team-widgets.arcforge.space separate widget renderer, samuel@arcforge.au as
+  the sole initial staff member and gateway administrator (support_email).
+  Guests stay disabled. Keep old team.arcforge.au until replacement acceptance;
+  preserve Haven/Arc/Cato and state/keys. These selections do not change live
+  access by themselves. Place the approved required inputs
+  through the existing protected owner, never synthetic fixtures. The IdP must
+  be the existing accounts.arcforge.au application realm, not private staff
+  infrastructure; verify its actual ID before placement.
 - Cloudflare provider 5.27.0 matches maintenance. Its scoped provider credential
   must be admitted through the existing main-only controller secret route; this
-  source neither reads nor mints one. No new long-lived key is introduced.
+  source neither reads nor mints one. Team DNS/Zone Read grants must name the
+  **arcforge.space zone ID**, not arcforge.au, and never all zones. Retain the
+  existing account-scoped Access/Tunnel/R2 limits and separate plan/apply custody.
+  Do not reuse or widen Aegis's arcforge.au zone grant. No new long-lived key is
+  introduced. State bucket arcforge-platform-tfstate-work-gateway is unchanged.
 - The planned team-deploy key has a register row but has not been minted. Its
   public half belongs only in this stack. The private key remains root-only on
   prod-forge-gateway; install the reviewed SSH host pin. Backup writer and recovery custody use the shared owner's fixed

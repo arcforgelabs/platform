@@ -81,28 +81,33 @@ variable "gateway_ssh_public_key" {
   }
 }
 
-# No approved team DNS/support selection found; these inputs are required.
+# Team UI domain approved by Samuel, 8 November 2026. Widget/staff inputs remain required.
 variable "account_id" {
   type    = string
   default = "fdc03af65091401927c0557d895df743"
 }
 variable "zone_name" {
   type    = string
-  default = "arcforge.au"
+  default = "arcforge.space"
+  validation {
+    condition     = var.zone_name == "arcforge.space"
+    error_message = "RoboForge uses only the arcforge.space managed-environment zone."
+  }
 }
 variable "hostname" {
   type        = string
-  description = "Required operator-approved team UI hostname; source selects no DNS name."
+  description = "Approved new RoboForge UI; the old team.arcforge.au Gateway stays in place."
+  default     = "team.arcforge.space"
   validation {
-    condition     = var.zone_name == "arcforge.au" && can(regex("^[a-z0-9-]+[.]arcforge[.]au$", var.hostname))
-    error_message = "The Gateway hostname must belong to the reviewed zone."
+    condition     = var.hostname == "team.arcforge.space"
+    error_message = "The new RoboForge Gateway uses team.arcforge.space only."
   }
 }
 variable "widget_hostname" {
   type        = string
-  description = "Required operator-approved separate team widget hostname."
+  description = "Required separate widget hostname in arcforge.space; Samuel selected team-widgets.arcforge.space."
   validation {
-    condition     = var.zone_name == "arcforge.au" && can(regex("^[a-z0-9-]+[.]arcforge[.]au$", var.widget_hostname)) && var.widget_hostname != var.hostname
+    condition     = can(regex("^([a-z0-9]|[a-z0-9][a-z0-9-]{0,61}[a-z0-9])[.]arcforge[.]space$", var.widget_hostname)) && var.widget_hostname != var.hostname
     error_message = "Widgets need a separate hostname in the reviewed zone."
   }
 }

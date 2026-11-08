@@ -164,7 +164,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
     def test_maintenance_runs_only_its_playbook_with_transient_secrets(self):
         config = {'hostname': 'synthetic-maint.arcforge.au', 'widget_hostname': 'synthetic-maint-widgets.arcforge.au',
                   'staff': {'emails': ['staff@example.com']}, 'support_email': 'staff@example.com'}
-        for mutation in [None, 'foreign-option', 'public-origin', 'missing-staff', 'missing-secret']:
+        for mutation in [None, 'foreign-option', 'public-origin', 'team-zone', 'missing-staff', 'missing-secret']:
             rs, work, secrets_dir = self.fake()
             unpack = rs.unpack
             def internal_unpack(stream, dest, tops):
@@ -178,6 +178,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
             outputs = {'host_secrets': {'value': {'tunnel_token': 'SYNTHETIC-TUNNEL'}}, 'gateway_config': {'value': edge}}
             if mutation == 'foreign-option': edge['ansible_connection'] = 'local'
             if mutation == 'public-origin': edge['hostname'] = 'https://example.com'
+            if mutation == 'team-zone': edge['hostname'] = 'team.arcforge.space'
             if mutation == 'missing-staff': edge['staff']['emails'] = []
             if mutation == 'missing-secret': outputs['host_secrets']['value'] = {}
             seen = {}
@@ -233,7 +234,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                     with open(os.path.join(dest, 'hosts', pcg.TEAM_HOST, 'gateway.yml'), 'w') as f:
                         f.write('openclaw_gateway_profile: team')
                 rs.unpack = team_unpack
-                config = {'hostname': 'team.arcforge.au', 'widget_hostname': 'widgets.arcforge.au',
+                config = {'hostname': 'team.arcforge.space', 'widget_hostname': 'widgets.arcforge.space',
                           'staff': {'emails': ['admin@arcforge.au']}, 'support_email': 'admin@arcforge.au'}
                 calls, secret_paths = [], []
                 def run(cmd, **kw):
@@ -303,7 +304,8 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         self.assertIn(', /usr/local/sbin/platform-team-gateway *', rendered)
 
     def test_team_requires_verified_edge_outputs_and_keeps_credentials_private(self):
-        for valid in [False, True]:
+        for mutation in ['missing', None, 'old-ui', 'other-ui', 'old-widget', 'same-origin',
+                         'malformed-widget', 'nested-widget', 'overlong-widget']:
             rs, work, secrets_dir = self.fake()
             unpack = rs.unpack
             def team_unpack(stream, dest, tops):
@@ -312,15 +314,24 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                 os.makedirs(folder)
                 with open(os.path.join(folder, 'gateway.yml'), 'w') as f: f.write('openclaw_gateway_profile: team')
             rs.unpack = team_unpack
-            config = {'hostname': 'synthetic-team.arcforge.au', 'widget_hostname': 'synthetic-team-widgets.arcforge.au',
+            config = {'hostname': 'team.arcforge.space', 'widget_hostname': 'synthetic-team-widgets.arcforge.space',
                       'staff': {'emails': ['admin@arcforge.au']}, 'support_email': 'admin@arcforge.au'}
-            outputs = {'host_secrets': {'value': {'tunnel_token': 'SYNTHETIC-TEAM-TUNNEL'}}, 'gateway_config': {'value': config}} if valid else {}
+            changes = {'old-ui': ('hostname', 'team.arcforge.au'),
+                       'other-ui': ('hostname', 'other.arcforge.space'),
+                       'old-widget': ('widget_hostname', 'widgets.arcforge.au'),
+                       'same-origin': ('widget_hostname', 'team.arcforge.space'),
+                       'malformed-widget': ('widget_hostname', '-widgets.arcforge.space'),
+                       'nested-widget': ('widget_hostname', 'nested.widgets.arcforge.space'),
+                       'overlong-widget': ('widget_hostname', 'a' * 64 + '.arcforge.space')}
+            if mutation in changes:
+                name, value = changes[mutation]; config[name] = value
+            outputs = {'host_secrets': {'value': {'tunnel_token': 'SYNTHETIC-TEAM-TUNNEL'}}, 'gateway_config': {'value': config}} if mutation != 'missing' else {}
             seen = {}
             def run(cmd, **kw):
                 if cmd[0] == pcg.PLATFORM_TOFU:
                     self.assertEqual(cmd[1:], ['output', 'tofu/work-gateway'])
                     return types.SimpleNamespace(returncode=0, stdout=json.dumps(outputs).encode())
-                self.assertTrue(valid, 'No Ansible before shared-edge outputs exist')
+                self.assertIsNone(mutation, 'No Ansible before valid shared-edge outputs exist')
                 self.assertEqual(cmd[:3], ['ansible-playbook', 'playbooks/team-gateway.yml', '--extra-vars'])
                 extra = json.loads(cmd[3]); path = extra['openclaw_gateway_controller_secrets']
                 self.assertEqual(extra['openclaw_gateway_internal']['agent_id'], 'roboforge')
@@ -333,7 +344,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                 seen['path'] = path
                 return types.SimpleNamespace(returncode=0)
             with self.patched(rs, work, secrets_dir), mock.patch.object(pcg, 'internal_backup', return_value=INTERNAL_SECRETS), mock.patch.object(pcg.subprocess, 'run', side_effect=run):
-                self.assertEqual(pcg.run_gateway('check', pcg.TEAM_HOST, 'main', team=True), 0 if valid else 1)
+                self.assertEqual(pcg.run_gateway('check', pcg.TEAM_HOST, 'main', team=True), 0 if mutation is None else 1)
             if seen: self.assertFalse(os.path.exists(seen['path']))
 
     def test_team_layout_checks_pinned_bytes_and_retains_only_private_evidence(self):

@@ -14,7 +14,7 @@ from ansible.template import Templar
 
 ROLE = Path(__file__).resolve().parents[1]
 IDENTITY = {'agent_id': 'roboforge', 'agent_name': 'RoboForge',
-            'hostname': 'synthetic-team.arcforge.au', 'widget_hostname': 'synthetic-team-widgets.arcforge.au',
+            'hostname': 'team.arcforge.space', 'widget_hostname': 'synthetic-team-widgets.arcforge.space',
             'backup_bucket': 'arcforge-team-backups', 'staff': {'emails': ['admin@arcforge.au']},
             'support_email': 'admin@arcforge.au'}
 
@@ -23,10 +23,14 @@ class TeamProfile(unittest.TestCase):
     def test_team_render_uses_stock_worktree_root_and_notes_only_internal_policy(self):
         values = yaml.safe_load((ROLE / 'defaults/main.yml').read_text()) | yaml.safe_load((ROLE / 'tests/golden-vars.yml').read_text()) | {
             'openclaw_gateway_profile': 'team', 'openclaw_gateway_identity': IDENTITY,
+            'openclaw_gateway_hostname': IDENTITY['hostname'],
+            'openclaw_gateway_widget_hostname': IDENTITY['widget_hostname'],
             'openclaw_gateway_agent_id': 'roboforge', 'openclaw_gateway_update_channel': 'beta',
             'openclaw_gateway_has_openai_key': True,
         }
         config = json.loads(Templar(loader=DataLoader(), variables=values).template((ROLE / 'templates/golden.json.j2').read_text()))
+        self.assertEqual(config['gateway']['publicOrigin'], 'https://team.arcforge.space')
+        self.assertEqual(config['mcp']['apps']['sandboxOrigin'], 'https://synthetic-team-widgets.arcforge.space')
         self.assertEqual(config['worktreeRoot'], '/srv/openclaw-worktrees')
         self.assertEqual(config['update']['channel'], 'beta')
         self.assertEqual(config['plugins']['slots'], {'contextEngine': 'lossless-claw', 'memory': 'knowledge'})
@@ -52,7 +56,8 @@ class TeamProfile(unittest.TestCase):
 
     def test_actual_preflight_refuses_wrong_identity_and_missing_or_wrong_mount_before_mutation(self):
         cases = [('valid', True), ('wrong-host', False), ('wrong-agent', False), ('missing', False),
-                 ('same-device', False), ('wrong-fs', False), ('atime', False), ('low-space', False), ('root-low-space', False), ('tmp-other-fs', False)]
+                 ('same-device', False), ('wrong-fs', False), ('atime', False), ('low-space', False), ('root-low-space', False), ('tmp-other-fs', False),
+                 ('old-ui', False), ('old-widget', False), ('same-origin', False), ('malformed-widget', False)]
         with tempfile.TemporaryDirectory(prefix='team-preflight-') as tmp:
             root = Path(tmp);bin_dir = root/'bin';bin_dir.mkdir()
             secret = root/'secret.json';secret.write_text(json.dumps(dict(tunnel_token='SYNTHETIC', r2_access_key_id='SYNTHETIC', r2_secret_access_key='SYNTHETIC', backup_passphrase='SYNTHETIC')))
@@ -73,7 +78,12 @@ print(json.dumps({'filesystems': [fs]}))
             plays = []
             defaults = yaml.safe_load((ROLE/'defaults/main.yml').read_text())
             for mode, accepted in cases:
-                identity = IDENTITY | ({'agent_id': 'aegis'} if mode == 'wrong-agent' else {})
+                changes = {'wrong-agent': {'agent_id': 'aegis'},
+                           'old-ui': {'hostname': 'team.arcforge.au'},
+                           'old-widget': {'widget_hostname': 'widgets.arcforge.au'},
+                           'same-origin': {'widget_hostname': 'team.arcforge.space'},
+                           'malformed-widget': {'widget_hostname': '-widgets.arcforge.space'}}
+                identity = IDENTITY | changes.get(mode, {})
                 values = defaults | {'ansible_distribution': 'Ubuntu', 'ansible_distribution_release': 'resolute',
                     'inventory_hostname': 'prod-arc-haven' if mode == 'wrong-host' else 'prod-arc-haven-02',
                     'openclaw_gateway_profile': 'team', 'openclaw_gateway_internal': identity,

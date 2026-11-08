@@ -1,6 +1,6 @@
 # Team server on bare metal, the Haven move, and a maintenance gateway
 
-Status: implementation, 6 November 2026. Arc owns delivery after the requested Astra review.
+Status: implementation, revised placement 9 November 2026. Arc owns delivery after the requested Astra review.
 This version includes the material review fixes. No live build is complete. Issues: #846 (the box),
 #792 (the move), #848 (the maintenance gateway).
 
@@ -15,18 +15,23 @@ Samuel, 6 November 2026:
   purpose is 'monitor the main team gateway, watch for security events, breakage, and fix things that
   the box cannot fix it self when the user requests'."
 
-## Current scope (Samuel, 19:58 Adelaide, 6 November 2026)
+## Current scope (#848; supersedes the 6 November placement)
 
-This instruction replaces the initial combined migration for the first deployment.
-
-- Linode spend is approved for the small maintenance host.
-- Aegis is the agent on that Linode.
-- RoboForge initially runs alone on the new bare-metal server.
-- Install the latest published beta. Keep both new hosts on the beta channel.
-- Samuel reports Daybreak approval. He manages that detail; it is not a build dependency.
-- Haven, Arc and Cato stay where they are for this first deployment.
-- Do not copy Haven's private state or switch its ingress for this stage.
-- Later migration and Haven deletion remain separate stages.
+- Haven performs maintenance and deploys/repairs RoboForge through its own
+  prod-arc-haven / arc-platform-operator / arc-operator identity tuple.
+- The separate Aegis Linode stays off. Its source, independent account and
+  credentials are retained; do not build or enroll it as a prerequisite.
+- RoboForge initially runs alone on the new bare-metal server at team.arcforge.space.
+- Samuel approved team-widgets.arcforge.space as the separate widget origin and
+  samuel@arcforge.au as the sole initial application staff member/administrator
+  (the existing support_email field). Guests remain disabled. This grants no
+  private infrastructure, billing or root access.
+- Install the latest published beta for RoboForge and keep its beta channel.
+  Samuel manages Daybreak; it is not a build dependency.
+- Haven, Arc and Cato stay in place. Preserve state and keys. No Haven state copy,
+  ingress cutover, retirement or deletion belongs to this delivery.
+- Keep old team.arcforge.au until replacement acceptance; later redistribution
+  is a separate stage, not a reason to switch existing ingress early.
 
 The registry beta tag was 2026.11.5-beta.1 at the 6 November source check.
 Resolve the beta tag again before installation. Record the exact installed version in the Deploy record.
@@ -41,32 +46,54 @@ and testboxes/results-2026-11.md (PR #845).
 
 The immediate delivery is:
 
-    Aegis on small Linode -> deploys and repairs -> RoboForge alone on bare metal
-    Haven: Arc and Cato stay in place until a later migration stage.
+    Haven (Arc/Cato retained) -> bounded prod-forge-gateway route -> RoboForge on bare metal
+    Separate Aegis host: off; old team.arcforge.au: retained until replacement acceptance.
 
-## Order (Samuel, 04:44 UTC 6 November 2026)
+## Managed-domain target (Samuel, 8 November 2026)
 
-"the instructions should have us set up the new maintenance server first. then we should get that new
-maintenance server to deploy the new workstation" ... "why? proof it works".
+The new RoboForge team server uses **team.arcforge.space**. Samuel chose .space
+for managed-domain environments, account gateways and app work because .app was
+unavailable. This choice changes only the new team service target, not a whole
+zone, email identity or public identity provider.
 
-1. **Bootstrap access, then maintenance gateway (#848).** Finish the bounded operator route first.
-   The current #837 dispatcher does not admit OpenTofu or internal-host deployment.
-   Add only the reviewed operations needed for this build.
-   Use the existing authorized operator to bootstrap a new Linode beside Haven.
-   Then enroll its separate machine identity and certificate principal.
-   Do not require that host to create its own access. Do not change Haven.
-2. **The maintenance gateway deploys the team box (#846).** It runs gates G1 to G5 itself, through
-   prod-forge-gateway's operator commands. This proves the build route. The stopped-Gateway recovery drill separately proves repair.
-3. **Initial acceptance.** RoboForge alone uses the team box. Aegis monitors the seven-day checks.
-   Haven migration (#792) follows only as a later stage, not this first deployment.
-4. **Later retirement.** Haven remains unchanged now. Its later deletion requires named authority.
+The old team.arcforge.au Gateway stays operational while the new service is
+built and accepted. Once the new service works, remaining functions will move
+to other gateways. Do not assume a one-to-one move into RoboForge. No old-Gateway
+retirement, Haven/Arc/Cato migration or DNS cutover is authorized by this choice.
+The later migration outline below is historical, not a current execution plan.
+
+The widget origin stays separate. Samuel selected team-widgets.arcforge.space; widget_hostname remains required.
+The existing accounts.arcforge.au issuer, staff email identities and Aegis/customer
+origins stay unchanged. Team DNS/Zone Read permissions must name the arcforge.space
+zone ID, not arcforge.au or all zones. Keep account-scoped permissions and
+plan/apply custody bounded. The state bucket and approved spend stay unchanged.
+See the [stack runbook](../../tofu/work-gateway/README.md).
+
+## Order
+
+The original 6 November maintenance-first direction now uses Haven, not a new Linode.
+
+1. **Reviewed Haven route (#848).** Land the bounded client, forced-command and
+   sudo repair after independent exact-head review and required CI. Install from
+   merged main through the existing Deploy/slot route, then prove live certificate
+   admission. Do not share Aegis's account/token or add provider/mint/keys/model-login
+   privileges to the certificate route. This source-only stage is not a new human hold.
+2. **Haven deploys the team box (#846).** Use fixed team lifecycle operations
+   through prod-forge-gateway. Provider provisioning and credential custody remain
+   with the existing authorized gateway operator, not this certificate selector.
+   Preserve G1–G5's storage, restore, rebuild and named-delete gates.
+3. **Initial acceptance.** Prove RoboForge's serving beta, approved staff/admin
+   sign-in, guest denial, separate widget renderer and requested stopped-Gateway
+   recovery from Haven. Record the seven-day checks, not just a successful build.
+4. **Retain existing service.** Haven/Arc/Cato and their state/keys remain. No
+   deletion or migration is authorized by this replacement deployment.
 
 The rule "provider writes only from prod-forge-gateway" stays: the maintenance gateway holds no
 provider key. It signs in to prod-forge-gateway as its own operator account and runs only
 reviewed dispatch operations for this scope. The interface is not a general shell.
 Each request binds the target, source revision and allowed arguments.
 An unconfirmed timeout is UNKNOWN, not a reason to resubmit a write.
-#837 must land and pass live certificate checks before this path can serve the new host.
+The reviewed installed Haven route must pass live certificate checks before use.
 
 ## Part 1: the box (#846)
 
@@ -175,51 +202,40 @@ Before any later cutover, verify its current authority and gates G0 to G5.
    Never restart stale Haven merely because a newer backup exists.
    If this restore cannot complete, keep service stopped and recover forward.
    Preserve the pre-cutover archive separately.
-8. **Done:** 7 days pass with every check green. Then Part 3 can delete Haven.
+8. **Done:** 7 days pass with every check green. This historical migration checklist
+   does not authorize Haven retirement under the current scope.
 
-## Part 3: the maintenance gateway (#848)
+## Part 3: maintenance from Haven (#848)
 
-| Item | Value |
-|---|---|
-| Job | "Monitor the main team gateway, watch for security events, breakage, and fix things that the box cannot fix itself when the user requests." One job. No heavy coding. |
-| Box | A new Linode from code. Linode resizes a plan in place. Start with g6-standard-2 (4 GB, US$24 base plus US$5 enabled Backups per month). Spend approved by Samuel at 19:58 Adelaide. No comparative sweep blocks capacity |
-| Code | The Linode host part of `tofu/modules/customer-gateway` (shared, not copied); tag `tag:maint-gateway` in `tofu/tailscale` |
-| OpenClaw | Aegis only; latest published beta at installation; beta update channel. Record the serving version. Ubuntu security updates stay on |
-| Model | Separate authorized model sign-in. Samuel manages Daybreak; its setup does not block this build. |
-| Reach | Tailnet SSH to the team box as a limited user with a fixed command list: restart the Gateway, read logs, `openclaw doctor`, make a backup, stage a restore. Reads alerts from Grafana Cloud and events from Wazuh |
-| Deploys | Tailnet SSH to prod-forge-gateway with its own machine identity, short-lived SSH certificate and restricted principal, through the reviewed fixed dispatcher. Builds and rebuilds of the team box go this way, each with a Deploy record |
-| Not | No infrastructure-control key on the box. Scoped encrypted-backup storage access is separate. A hard reboot of the bare metal is a provider write: it goes through prod-forge-gateway or the Vultr console |
+Haven now owns the requested outside maintenance role: monitor the team Gateway,
+watch security events/breakage, and recover what the team box cannot fix itself
+when requested. Arc and Cato stay on Haven; no new Aegis runtime is required.
 
-Order:
+Use Haven's own short-lived certificate identity to prod-forge-gateway's fixed
+team dispatcher. The selector permits only check/layout/apply/sandbox-test/restore-test
+with a full reviewed main SHA; no caller target, shell, forwarding, provider keys,
+mint, keys or model-login. Coordinator queue/job/Deploy/slot admission remains
+separate. UNKNOWN outcomes require reconciliation, not automatic resubmission.
+A hard provider reboot still belongs to the existing gateway provider owner.
 
-1. Build the maintenance gateway beside Haven after the operator prerequisite.
-   Use one internal-host profile, not a fabricated customer identity.
-   Use a narrow host-side adapter for fixed destinations and reviewed commands.
-   Networkless sandbox shells cannot themselves supply SSH access.
-   Deny arbitrary shell, general sudo, forwarding and infrastructure credentials.
-   Scope restart to the actual service owner. Keep restore staging separate from activation.
-2. It deploys the team box (Part 1, gates G1 to G5).
-   Also stop the team Gateway and prove requested recovery through the maintenance host.
-   A successful build alone does not prove repair.
-3. When Part 2 is done, delete Haven with a Deploy record through `tofu/retire` and Samuel's named go.
-   Haven's last R2 archive stays as a restore point. Haven is a hand build, so it is not rebuilt in
-   place or imported.
+Prove a requested stopped-team-Gateway recovery from Haven as well as deployment.
+The dormant maintenance-gateway stack/profile and separate Aegis identity are
+retained off, not destroyed, merged into Haven or repurposed. Preserve all state/keys.
 
 ## Rules
 
-- OpenClaw builds, with Arc as the main agent. A Claude review is optional, asked for on the pull
-  request when unsure. Start lines: `Take platform#848` first. Arc can write the offline
-  code for #846 (G0, with #797) at the same time. G1 to G5 of #846 run from the maintenance gateway.
-  Then `Take platform#792` for the cut-over.
+- OpenClaw builds, with Arc as the main agent. Independent exact-head review and required CI
+  precede protected merge and installation. #848 owns the Haven route; #846 owns
+  the RoboForge build and acceptance. #792 migration/cutover remains separate.
 - Provider writes only from prod-forge-gateway, with a Deploy record. No hand builds.
 - A new long-lived key, including the OpenAI sign-in, adds its row to `docs/secrets/register.toml` in
   the same pull request.
-- The maintenance Linode spend is approved. Do not ask for it again.
+- The previously approved maintenance Linode is not built in this revised placement.
 - Preserve existing Vultr spend limits and named deletion gates.
-- Initial placement is Aegis on Linode and RoboForge alone on bare metal.
+- Initial placement is maintenance from Haven and RoboForge alone on bare metal; Aegis stays off.
 - Do not migrate Haven or retire it as part of the initial deployment.
 
-## Current implementation boundary
+## Retained Aegis source boundary (not a build prerequisite)
 
 The first source slice extracts tofu/modules/gateway-host and adds the encrypted
 tofu/maintenance-gateway bootstrap stack. Explicit moved blocks preserve customer state addresses.
@@ -231,8 +247,8 @@ No tailnet grant, model sign-in, edge, runtime deployment, dispatcher extension 
 is active. Source checks create no provider resource.
 The remaining work stays open on #848 and #846.
 
-Before a paid build, complete stack registration, scoped credentials, tailnet policy, the internal-host
-profile, edge access, bounded dispatch and independent source review.
+For RoboForge delivery, use the work-gateway owner and Haven route above.
+Do not activate the separate maintenance stack to satisfy an obsolete Aegis-first instruction.
 G0 source proof is not production acceptance.
 
 ### Acceptance corrections

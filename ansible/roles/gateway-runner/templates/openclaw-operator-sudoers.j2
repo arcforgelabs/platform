@@ -3,7 +3,7 @@ Defaults:{{ platform_cert_operator.account }} env_reset, !requiretty
 # Forced entrypoint validates full SHA and fixed queue/job before these owners run.
 {{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-role-self ^[0-9a-f]{40}$, /usr/local/sbin/platform-wazuh ^manager [0-9a-f]{40}$, /usr/local/sbin/platform-wazuh ^agents prod-forge-gateway [0-9a-f]{40}$, /usr/local/sbin/platform-wazuh ^agents prod-keycloak [0-9a-f]{40}$, /usr/local/sbin/platform-wazuh status
 {{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-device-pickup ^[1-9][0-9]*$
-{% if platform_cert_operator.account == 'aegis-operator' %}
+{% if platform_cert_operator.account in ('arc-operator', 'aegis-operator') %}
 # Scope 846 is not approval; coordinator queue/Deploy/slot admission is required.
 {{ platform_cert_operator.account }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-team-gateway ^(check|layout|apply|sandbox-test|restore-test) [0-9a-f]{40}$
 {% endif %}

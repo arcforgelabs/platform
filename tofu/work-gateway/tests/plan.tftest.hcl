@@ -30,8 +30,7 @@ mock_provider "tailscale" {
 
 
 variables {
-  hostname                   = "synthetic-team.arcforge.au"
-  widget_hostname            = "synthetic-team-widgets.arcforge.au"
+  widget_hostname            = "synthetic-team-widgets.arcforge.space"
   staff_identity_provider_id = "idp-arcforge"
   staff                      = { emails = ["operator@arcforge.au", "member@arcforge.au"] }
   support_email              = "operator@arcforge.au"
@@ -41,6 +40,11 @@ variables {
 
 run "work_host_plan" {
   command = plan
+
+  assert {
+    condition     = data.cloudflare_zone.gateway.filter.name == "arcforge.space"
+    error_message = "Team DNS must use the arcforge.space zone, without moving the public IdP."
+  }
 
   assert {
     condition     = vultr_bare_metal_server.work.label == "prod-arc-haven-02" && vultr_bare_metal_server.work.region == "syd" && vultr_bare_metal_server.work.plan == "vbm-6c-32gb-amd" && vultr_bare_metal_server.work.os_id == 2760
@@ -165,7 +169,7 @@ run "support_cannot_bypass_staff" {
 
 run "shared_widget_origin_is_refused" {
   command = plan
-  variables { widget_hostname = "synthetic-team.arcforge.au" }
+  variables { widget_hostname = "team.arcforge.space" }
   expect_failures = [var.widget_hostname]
 }
 
@@ -173,4 +177,46 @@ run "tier_zero_is_not_staff" {
   command = plan
   variables { staff = { emails = ["operator@arcforge.au", "identity@arcforge.au"] } }
   expect_failures = [var.staff]
+}
+
+run "old_gateway_domain_is_refused" {
+  command = plan
+  variables { hostname = "team.arcforge.au" }
+  expect_failures = [var.hostname]
+}
+
+run "other_managed_gateway_is_refused" {
+  command = plan
+  variables { hostname = "other.arcforge.space" }
+  expect_failures = [var.hostname]
+}
+
+run "old_zone_is_refused" {
+  command = plan
+  variables { zone_name = "arcforge.au" }
+  expect_failures = [var.zone_name]
+}
+
+run "old_widget_zone_is_refused" {
+  command = plan
+  variables { widget_hostname = "widgets.arcforge.au" }
+  expect_failures = [var.widget_hostname]
+}
+
+run "malformed_widget_label_is_refused" {
+  command = plan
+  variables { widget_hostname = "-widgets.arcforge.space" }
+  expect_failures = [var.widget_hostname]
+}
+
+run "nested_widget_label_is_refused" {
+  command = plan
+  variables { widget_hostname = "nested.widgets.arcforge.space" }
+  expect_failures = [var.widget_hostname]
+}
+
+run "overlong_widget_label_is_refused" {
+  command = plan
+  variables { widget_hostname = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.arcforge.space" }
+  expect_failures = [var.widget_hostname]
 }

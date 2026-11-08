@@ -34,11 +34,16 @@ restrict and the sole principal. No global TrustedUserCAKeys broadens other acco
 sshd configuration accepts only Ed25519 user certificates, disables password/interactive login,
 forwarding, PTY and user rc, and forces the root-owned unprivileged selector. Home is root-owned.
 [Dedicated sudoers](../ansible/roles/gateway-runner/templates/openclaw-operator-sudoers.j2) names only
-the existing role/Wazuh owners. Existing operator accounts and root-login denial remain unchanged.
+the existing role/Wazuh owners and bounded team lifecycle below. Ordinary
+operator accounts and root-login denial remain unchanged.
 
-## Aegis machine enrollment prerequisite (#848)
+## Retained Aegis machine enrollment source (#848)
 
-Source now enrolls `prod-arc-maint-01` as a separate machine in the existing
+The revised delivery uses Haven for maintenance and keeps the separate Aegis
+host off. The following independent Aegis source is retained, not a current
+enrollment/build prerequisite.
+
+Source enrolls `prod-arc-maint-01` as a separate machine in the existing
 `configure-staff.sh` owner. Its cert-auth role attaches only `aegis-machine`,
 without the default policy. That policy permits its own name-bounded X.509
 certificate issuance and self-token lookup/renew/revoke, not `secret/arc`, any
@@ -110,13 +115,16 @@ options, shell syntax, extra whitespace, paths, env or SSH arguments are admitte
 | wazuh-agent-gateway | platform-wazuh agents prod-forge-gateway SHA |
 | wazuh-agent-keycloak | platform-wazuh agents prod-keycloak SHA |
 
-### Aegis-only team lifecycle scope (#846)
+### Team lifecycle scope (#846)
 
 Exact wire form: `846 team-MODE SHA`, where MODE is only `check`, `layout`,
 `apply`, `sandbox-test` or `restore-test`, and SHA is a full 40-character
-lowercase reviewed main commit. The installed Aegis identity alone may request
-it; the server independently requires OS account `aegis-operator`. Haven's
-client/account and sudo rules do not gain these jobs. The fixed argv is
+lowercase reviewed main commit. Both installed machine identities may request
+it, each through its existing inseparable signing-role/principal/account tuple:
+Haven uses openclaw / arc-platform-operator / arc-operator; Aegis retains
+aegis / aegis-platform-operator / aegis-operator. The server independently
+requires either OS account from that fixed allowlist, never an environment
+claim. Sudo grants only the same five modes to each account. The fixed argv is
 `platform-team-gateway MODE SHA`: its existing owner fixes prod-arc-haven-02,
 team-deploy, main ancestry, locks and transient secret cleanup. No caller host,
 path, shell, flags or hops; no keys/model-login, Tofu/provider, mint or destroy.
@@ -129,8 +137,11 @@ without an approval artifact at this boundary; never advertise this as an
 approval verifier. Source merge is not activation. Reviewed controller/account
 installation, default-off CA trust activation, actual queue/private admission
 and live certificate acceptance remain gates. UNKNOWN means reconcile, not retry.
-Provider provisioning for work-gateway is a separate, unimplemented contract;
-this lifecycle slice does not complete Aegis or RoboForge host delivery.
+Provider provisioning for work-gateway remains with the existing authorized
+gateway operator; this certificate lifecycle slice does not complete RoboForge
+host delivery. Haven/Arc/Cato
+remain in place, and the separate Aegis host stays off. Installing these source
+changes is a reviewed main/Deploy stage, not a new human approval hold.
 
 Each owner runs as a separate absolute sudo -n argv invocation, with closed stdin and sanitized
 environment. No shell evaluation. The installed owners verify source on main and take their existing
