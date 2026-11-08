@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Fixed Octopool jobs: sudo -n platform-octopool state-key|configure|migrate main|<main SHA>.
+"""Fixed Octopool jobs: sudo -n platform-octopool state-key|configure|migrate|register-identity main|<main SHA>.
 
 Uses the existing root-owned main resolver, source unpacker and gateway locks.
 No caller SQL, path, account, credential, shell or provider operation is admitted.
@@ -15,6 +15,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import urllib.request
 
 
 STATE_KEY = Path("/etc/arcforge/platform/tofu-state/octopool.sops.yaml")
@@ -69,8 +70,42 @@ def configure(dest, env):
     return 0
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ValueError("admin redirects are forbidden")
+
+
+def register_identity(dest, env):
+    # Reuse the protected configured value. No key decryption or export lane.
+    protected_file(ENV_FILE)
+    fields = dict(line.split("=", 1) for line in ENV_FILE.read_text().splitlines()
+                  if line and not line.startswith("#"))
+    if fields.get("TF_VAR_schema_ready") != "true" or fields.get("TF_VAR_serve_hostname") != "true":
+        raise ValueError("schema and hostname gates must be complete")
+    token = json.loads(fields["TF_VAR_worker_secrets"])["OCTOPOOL_ADMIN_TOKEN"]
+    if not isinstance(token, str) or not token.strip():
+        raise ValueError("admin credential missing")
+    identity = {"id": "ghapp_arcforge_openclaw", "kind": "github_app",
+                "login": "arc-forge-octopool", "secret_ref": "OCTOPOOL_GITHUB_APP_PRIVATE_KEY",
+                "installation_id": 179823005,
+                "scopes": [{"owner": "arcforgelabs", "repo": "openclaw"}], "weight": 100}
+    # Fixed HTTPS authority; never follow a redirect with the admin bearer.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    request = urllib.request.Request(
+        "https://octopool.arcforge.au/v1/admin/pools/maintainers/identities",
+        data=json.dumps(identity).encode(), method="POST",
+        headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+    with opener.open(request, timeout=30) as response:
+        if response.status != 201:
+            raise ValueError("identity registration failed")
+        # Response content is not output; only the accepted status leaves custody.
+        response.read(65536)
+    print("platform-octopool: approved public App identity registered", flush=True)
+    return 0
+
+
 def main(argv):
-    if len(argv) != 2 or argv[0] not in ("state-key", "configure", "migrate") or not re.fullmatch(r"main|[0-9a-f]{40}", argv[1]):
+    if len(argv) != 2 or argv[0] not in ("state-key", "configure", "migrate", "register-identity") or not re.fullmatch(r"main|[0-9a-f]{40}", argv[1]):
         raise SystemExit(__doc__)
     if os.geteuid() != 0:
         raise SystemExit("run as root")
@@ -99,6 +134,8 @@ def main(argv):
             return state_key(dest, env)
         if argv[0] == "configure":
             return configure(dest, env)
+        if argv[0] == "register-identity":
+            return register_identity(dest, env)
         return subprocess.run(["/usr/bin/python3", "-I", "scripts/octopool/migrate.py"], cwd=dest, env={"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}, pass_fds=locks).returncode
 
 

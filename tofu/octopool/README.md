@@ -126,9 +126,13 @@ Every live step needs its Deploy record and coordinator slot.
    Reapply through platform-tofu. This enables the hourly minute-17 cron and
    octopool.arcforge.au, never workers.dev. These flags are operator assertions,
    not automatic proof; false is the default.
-9. Register any explicitly granted public-read pooled identity with upstream admin
-   CLI using protected admin env custody, not command-line secrets. Install reviewed
-   outbound protection rules, then enroll each authorized caller separately.
+9. Run sudo -n platform-octopool register-identity main after the hostname gates.
+   It registers only the approved App installation on arcforgelabs/openclaw through
+   the upstream admin API. It reuses protected custody, rejects redirects and accepts
+   no caller URL, payload or token. It emits no credential or response body.
+   Keep upstream’s explicit empty policy unless a reviewed rule payload exists.
+   An empty policy provides no content filtering; policy-load failures still close dispatch.
+   Enroll each authorized caller separately.
 
 ## Live acceptance / completion gaps
 
