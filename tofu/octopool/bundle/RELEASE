@@ -1,0 +1,5 @@
+repo=openclaw/octopool
+commit=447ca6e9cdb62b0db9b0687d14288c7ced7ebfbd
+node=24
+pnpm=11.28.2
+sha256=2c906b77122767bdef39b0df7611362d8dc9869888ac780ecfc93c43cbc53be7

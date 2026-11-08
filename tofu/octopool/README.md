@@ -1,0 +1,106 @@
+# Octopool — public-only maintainer relay (#891)
+
+Pinned unchanged openclaw/octopool at 447ca6e9cdb62b0db9b0687d14288c7ced7ebfbd; provenance is bundle/RELEASE.
+The Worker build and all 26 upstream migrations are byte-for-byte upstream.
+No upstream account, domain or OAuth client ID is deployed. The upstream UI's
+branding/help links remain upstream, intentionally; this is not an application fork.
+
+## Ownership and boundary
+
+- Octopool is an org-gated **public repository read relay**. A scoped owner is not
+  a private-repository grant. Upstream public-visibility enforcement remains intact.
+- The server is GET-only for GitHub. Publications retain each writer's local GitHub
+  identity through the qualified upstream CLI and its fresh string-protection policy.
+  Private/native fallback is local, not a private relay. No writer key enters this stack.
+- Dedicated GitHub App/OAuth/verifier credentials need a separate precise human
+  grant decision. Do not transfer the existing Platform App or expand its installation.
+  Pooled read identity is optional until separately authorized; no PAT ingestion lane.
+- Caller login is upstream `octopool login https://octopool.arcforge.au`. The upstream CLI exchanges the
+  local user's GitHub token, issues one independently rotating per-machine token,
+  and keeps its protected auth store. Verify actual binary/custody before login.
+- D1 and all three SQLite DO classes retain upstream's fixed wnam placement hints.
+  No second-host proxy or Access authentication protocol is introduced.
+- State is encrypted in its own R2 bucket with its own SOPS passphrase and distinct
+  plan/apply keys. This is a main-only stack: PR code never receives those secrets.
+  Bootstrap alone owns R2 bucket administration, including the Actions-log bucket.
+
+## Source proof
+
+On an uncredentialed build host with Node 24 and pnpm 11.28.2:
+
+```sh
+env -u CLOUDFLARE_API_TOKEN scripts/octopool/check-bundle.sh
+
+tofu -chdir=tofu/octopool init -backend=false -lockfile=readonly
+
+tofu -chdir=tofu/octopool validate
+
+tofu -chdir=tofu/octopool test
+
+python3 -I scripts/octopool/test-migrations.py
+
+python3 -I ansible/roles/gateway-runner/tests/test-platform-octopool.py
+```
+
+The migration runner uses Cloudflare D1's query API with the unchanged SQL and
+Wrangler-compatible receipt in one request per migration. Wrangler 4.147.0's
+buildMigrationQuery/executeRemotely use the same framing. It validates the pinned
+manifest, accepts only a known prefix, stops on failure, resumes without replay,
+and verifies the final history. Never reset/recreate the DB, remove receipt rows,
+or roll back additive schemas automatically. SQLite tests do not establish hosted
+D1 timing or atomicity; live migration/acceptance is still required.
+
+## Activation — parent-owned, gateway only
+
+This source PR does **not** activate the relay or modify plan.yml. Required existing
+PR checks still run. Adding octopool to automatic PLAN_STACKS_MAIN/APPLY_STACKS is a
+separate activation change after credentials exist; changing plan.yml in this PR
+would make its required gateway plan fail. Existing admitted manual apply works.
+Every live step needs its Deploy record and coordinator slot.
+
+1. Verify existing Workers/D1/DO entitlement without upgrading or accepting spend.
+   Stop for a supplier decision if the account lacks it.
+2. Merge reviewed source with required checks. Install the reviewed fixed helper via
+   sudo -n platform-role-self main. It is installed root-owned through existing
+   platform_mint_scripts/sudo ownership; no shell or generic controller is granted.
+3. Review a bootstrap plan: exactly the new Octopool state bucket and Actions-log
+   bucket, no deletes. Apply through sudo -n platform-tofu apply tofu/bootstrap.
+4. Make the stack's SOPS key through sudo -n platform-tofu new-state-key tofu/octopool
+   and retain/install its encrypted result with the existing SOPS custody owner.
+   Mint distinct state-only read/write keys and scoped provider keys with existing
+   mint-token; first run each precise mint's --preflight. Apply needs Workers Scripts
+   Write, D1 Write and the custom-domain permissions on arcforge.au; plan uses only
+   read permissions. Validate exact permission group names at mint, no broad R2 grant.
+5. From the merged main checkout, apply tofu/octopool through platform-tofu with
+   defaults: no hostname, workers.dev/previews disabled, no cron before migrations.
+6. Run sudo -n platform-octopool migrate main. Only this fixed job accepts migration
+   effects; it fetches main's reviewed SQL, resolves the database from encrypted state,
+   uses root-only apply credentials, takes existing role/stack locks and refuses an
+   orphan active apply unit. No npm, caller SQL, path, ID or secret arguments.
+7. After explicit credential grants, place protected single-line JSON on stdin via
+   sudo -n place-key apply/octopool.env TF_VAR_worker_secrets. Allowed keys are
+   OCTOPOOL_ADMIN_TOKEN, OCTOPOOL_GITHUB_ORG_TOKEN, GITHUB_OAUTH_CLIENT_SECRET and
+   optional OCTOPOOL_GITHUB_APP_ID/OCTOPOOL_GITHUB_APP_PRIVATE_KEY (PKCS#8).
+   Place TF_VAR_oauth_client_id the same way. No values in argv/output/logs.
+   Store original keys in approved secret-manager custody and update register dates.
+8. Place true on stdin for TF_VAR_schema_ready only after successful migrations,
+   then TF_VAR_serve_hostname only after credential, client and entitlement gates.
+   Reapply through platform-tofu. This enables the hourly minute-17 cron and
+   octopool.arcforge.au, never workers.dev. These flags are operator assertions,
+   not automatic proof; false is the default.
+9. Register any explicitly granted public-read pooled identity with upstream admin
+   CLI using protected admin env custody, not command-line secrets. Install reviewed
+   outbound protection rules, then enroll each authorized caller separately.
+
+## Live acceptance / completion gaps
+
+Record discovery/health, unauthenticated denial, authenticated public read,
+private-repository denial/local-only fallback, admin/caller separation, policy-load
+failure closure, protected local publication with preserved writer identity,
+real maintainer flow, cron/log health and refreshed no-change plan. Do not publish
+policy rules, caller tokens, repository-sensitive audit details or credentials.
+Do not call source delivery full deployment; #891 stays open until these pass.
+
+Stop ingress by restoring serve_hostname=false through its protected input and
+admitted apply; it removes only the custom-domain attachment. Retain D1, DOs and
+R2 data. No destructive rollback, credential rewind or automated data restore.
