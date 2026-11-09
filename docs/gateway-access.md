@@ -135,7 +135,6 @@ Use the parent queue job fingerprint and exclusive slot before each check.
 The selector admits no other target, option or shell.
 
 Ordinary operators can append --check to platform-wazuh manager or agents.
-platform-openbao accepts --check only on its Ansible steps, never on shell or provider steps.
 Checks skip enrollment and package-dependent settings when the package is absent.
 They still read the Grafana output and render the agent configuration.
 A failed read exposes its exit code, not its output or credentials.
