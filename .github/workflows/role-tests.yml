@@ -85,6 +85,9 @@ jobs:
           "$RUNNER_TEMP/venv/bin/pip" install -q ansible-core==2.17.7
           PATH="$RUNNER_TEMP/venv/bin:$PATH" bash ansible/roles/gateway-runner/tests/deploy-keys-test.sh
 
+      - name: Gateway installs the verified connector package without activation
+        run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/gateway-runner/tests/test-cloudflared-package.py'
+
       - name: OpenBao audit uploads use a separate R2 key and endpoint
         run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/openbao/tests/test-r2-audit.py'
 

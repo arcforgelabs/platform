@@ -3,6 +3,8 @@
 # - `tools`: the gateway runner (ansible/roles/gateway-runner) downloads each
 #   `url`, refuses it unless the SHA-256 matches, and installs `files` from it
 #   into /opt/platform-tools/bin. CI reads the same file.
+# - `packages`: gateway host packages, checksum-verified before apt installs
+#   them. No service activation or package-repository trust change.
 # - `runner`: the GitHub Actions runner itself, installed the same way.
 # - `python` and `npm`: pinned here so that one file holds every version. The
 #   role does not install them yet; the jobs that use them (Ansible apply,
@@ -19,6 +21,16 @@
 # Every version below was at least 7 days old on 14 October 2026, except
 # Renovate's own, which is the newest release that was.
 schema_version: 1
+
+# Host packages, installed by gateway-runner rather than the tools symlink path.
+packages:
+  cloudflared:
+    version: 2026.8.2
+    # The retained package matches the upstream GitHub release asset digest:
+    # https://github.com/cloudflare/cloudflared/releases/tag/2026.8.2
+    # The signed any apt index only advertises latest, not this exact version.
+    url: https://pkg.cloudflare.com/cloudflared/pool/main/c/cloudflared/cloudflared_2026.8.2_amd64.deb
+    sha256: c805c7c8102190c04dfc16e3b4cc4acc9007d5b19b3afbcd608ea6fed7645a43
 
 tools:
   tofu:

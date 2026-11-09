@@ -28,6 +28,31 @@ uid 1990 is fixed because uid 999 is taken twice on this host (audit T18 in
 infrastructure `servers/prod-forge-gateway/docs/host-audit-2026-10-14.md`).
 The role stops if another account holds 1990.
 
+## Disposable connector prerequisite (#848)
+
+The role installs the exact cloudflared 2026.8.2 amd64 Debian package from
+Cloudflare's retained package pool. `versions.yaml` `packages.cloudflared` owns
+the version and SHA-256, verified against the upstream GitHub release asset.
+The signed `any` apt index advertises only latest, not this exact version.
+This install adds no apt repository, changes no signing key and trusts no
+unsigned apt index: the exact package is checksum-verified before apt runs.
+It is held against unattended upgrades. No other package is upgraded.
+
+The package supplies `/usr/bin/cloudflared`; its maintainer script creates a
+CLI symlink and package marker only. `policy_rc_d: 101` prevents service starts.
+The role adds no service, token, tunnel configuration or customer role and
+does not run a connector. Check mode verifies the download endpoint but skips
+the package install and hold, because get_url does not cache a package then.
+
+After merge and independent review, use the existing admitted
+`platform-role-self <main-commit>` route, exclusive gateway-role lock and Deploy
+record. Parent-owned continuity and capacity admission still apply. Verify
+`dpkg-query -W cloudflared`, `/usr/bin/cloudflared --version`, root ownership
+and absence of an activated cloudflared service before the separate bounded
+tunnel-proof runbook. Installation alone proves no live tunnel. A newer
+installed version is a reconciliation blocker: the role does not force a
+downgrade. Future package changes require a separately reviewed version pin.
+
 ## How a job runs
 
 1. `platform-runner-prepare` runs as root before each start. It reads the
