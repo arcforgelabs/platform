@@ -8,6 +8,8 @@ import sys
 
 
 def commands(original):
+    if original == "775 wazuh-status":
+        return [("/usr/local/sbin/platform-wazuh", "status")]
     # 846 is a protocol scope, not queue approval. The coordinator owns admission.
     team = re.fullmatch(r"846 team-(check|layout|apply|sandbox-test|restore-test|tunnel-proof|tunnel-proof-cleanup) ([0-9a-f]{40})", original)
     if team:
