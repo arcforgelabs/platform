@@ -89,7 +89,7 @@ backup passphrase to Bitwarden, and each person's first sign-in and role
 ## Internal team profile (source only)
 
 The fixed team-gateway playbook admits only prod-arc-haven-02 / RoboForge.
-It reuses the internal staff-role, beta, Knowledge/Lossless and sandbox owners;
+It reuses the internal staff-role, Knowledge/Lossless and sandbox owners;
 customers and Aegis keep their existing identities. Preflight refuses runtime
 mutation until root is ext4 and a separate noatime Btrfs worktree mount exists
 with at least 4 GiB free. The root-owned user-service drop-in refuses startup
