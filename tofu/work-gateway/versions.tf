@@ -56,10 +56,12 @@ terraform {
   }
 }
 
-# VULTR_API_KEY comes from platform-tofu (apply/work-gateway.env). The
-# key belongs to a Vultr sub-user that may manage servers only,
-# with its API access limited to the gateway's addresses.
-provider "vultr" {}
+# Plan custody uses TF_VAR_vultr_api_key; null preserves the provider's
+# VULTR_API_KEY fallback from apply/work-gateway.env. Never lend a write key
+# to plan custody. Both keys are restricted to the gateway's addresses.
+provider "vultr" {
+  api_key = var.vultr_api_key
+}
 
 # TAILSCALE_OAUTH_CLIENT_ID and TAILSCALE_OAUTH_CLIENT_SECRET come from
 # platform-tofu: an OAuth client with scope auth_keys for tag:openclaw-gateway.
