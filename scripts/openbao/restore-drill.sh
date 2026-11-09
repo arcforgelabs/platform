@@ -23,6 +23,8 @@
 
 need_root
 need_tools bao jq tailscale curl ssh
+# This operation owns only tokens it obtains, never a caller token.
+unset BAO_TOKEN
 DRILL=prod-forge-openbao-drill
 R2_ENV=/etc/arcforge/secrets/openbao/r2-reader.env
 OPENBAO_SNAPSHOT_BUCKET=arcforge-openbao-snapshots
@@ -47,7 +49,22 @@ fi
 unset status status_rc
 
 work="$(mktemp -d /run/openbao-drill.XXXXXX)"
-trap 'rm -rf "$work"' EXIT
+cleanup() {
+  local rc=$?
+  # Keep BAO_ADDR unchanged until its token is revoked or restore replaces it.
+  if [ -n "${BAO_TOKEN:-}" ]; then
+    if ! bao token revoke -self >/dev/null 2>&1; then
+      say "token cleanup failed at $BAO_ADDR; reconcile the login token before another drill" >&2
+      [ "$rc" != 0 ] || rc=1
+    fi
+    unset BAO_TOKEN
+  fi
+  rm -rf "$work"
+  exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 READER="$work/r2-reader.curlrc"
 
 # Newest snapshot key under one day's prefix (one day is at most 24 keys,
@@ -116,5 +133,6 @@ gate="$(bao kv list -mount=secret -format=json gate/ | jq -r '.[]' | sort | tail
 [ -n "$gate" ] || die "no gate/ secret in the restored data; run gate-audit.sh on production first"
 [ "$(bao kv get -mount=secret -field=result "gate/$gate")" = ok ] || die "gate/$gate did not read back"
 bao token revoke -self >/dev/null
+unset BAO_TOKEN
 say "gate: snapshot restored on $DRILL; gateway signed in and read secret/gate/$gate"
 say "next: platform-openbao drill-host-down <commit> deletes $DRILL"

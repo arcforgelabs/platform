@@ -113,7 +113,10 @@ It does not install packages, start services or contact a host.
 The restore script repeats target admission before source login or snapshot download.
 It requires a trusted SSH host key, the separate drill identity and a fresh transit seal.
 `python3 -I scripts/openbao/test-restore-drill.py` tests that shell boundary with synthetic SSH and API responses.
-It stops at source login and does not prove restoration or SSH custody.
+Admission fixtures stop at source login. A separate failure case checks task-owned token cleanup.
+The restore script revokes its current login token when an operation fails.
+It reports failed revocation without printing the token. It does not use a caller token.
+These synthetic cases do not prove restoration, SSH custody or live revocation.
 The retained real Bao restore proof covers synthetic loopback data only.
 Production upload, renewal, restore and cleanup receipts remain required by #778.
 
