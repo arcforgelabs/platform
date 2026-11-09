@@ -42,10 +42,10 @@ class PlatformWazuhTests(unittest.TestCase):
     def test_argv_takes_only_the_fixed_steps(self):
         with mock.patch.object(pw.os, "geteuid", return_value=0):
             for argv in ([], ["passwords"], ["seal"], ["shred", "-f"], ["status", "-v"], ["manager"],
-                         ["manager", SHA[:39]], ["manager", SHA, "--limit", "all"], ["manager", SHA, "--check"], ["shell"],
+                         ["manager", SHA[:39]], ["manager", SHA, "--limit", "all"], ["shell"],
                          ["finish"], ["finish", "main", SHA], ["shred", SHA], ["agents", SHA], ["agents", "wazuh-1", SHA],
                          ["agents", "Bad_Host", SHA], ["agents", "prod-staff-keycloak", SHA, "-e", "x=y"],
-                         ["agents", "prod-staff-keycloak", SHA, "--check"], ["agents", "all", "Main"]):
+                         ["agents", "all", "Main"]):
                 with self.assertRaises(SystemExit, msg=argv):
                     pw.main(argv)
 
@@ -166,6 +166,17 @@ class PlatformWazuhTests(unittest.TestCase):
             self.assertEqual(cmd, ["ansible-playbook", "playbooks/security-monitoring.yml",
                                    "--limit", "prod-staff-keycloak"] + tail)
             self.assertEqual(kw["cwd"], os.path.join(work, SHA, "ansible"))
+
+    def test_check_keeps_the_fixed_host_and_role_locks(self):
+        for argv, host in ((["manager", SHA, "--check"], "wazuh-1"),
+                           (["agents", "prod-keycloak", SHA, "--check"], "prod-keycloak")):
+            rs, work = self.fake_role_self()
+            with self.patched(rs, work), mock.patch.object(pw.subprocess, "run") as run:
+                run.return_value.returncode = 0
+                self.assertEqual(pw.main(argv), 0)
+            self.assertEqual(run.call_args.args[0], ["ansible-playbook", "playbooks/security-monitoring.yml",
+                                                   "--limit", host, "--check", "--diff"])
+            self.assertEqual(rs.locks, [("gateway-role", True), ("wazuh", False)])
 
     def test_a_new_wazuh_1_device_drops_the_old_host_keys_once(self):
         work = tempfile.mkdtemp()

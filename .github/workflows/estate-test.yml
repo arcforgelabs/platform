@@ -87,6 +87,7 @@ jobs:
           python3 -I tofu/work-gateway/tests/edge-contract.py "$RUNNER_TEMP/work-gateway-mock-plan.jsonl"
           tofu fmt -check -recursive tofu/work-gateway
           python3 -I tofu/work-gateway/tests/test-collect-layout.py
+          python3 -I tofu/work-gateway/tests/test-vultr-credentials.py
 
       - name: Test the Vultr identities stack and place-keys
         run: |

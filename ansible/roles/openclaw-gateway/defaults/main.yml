@@ -61,6 +61,9 @@ openclaw_gateway_restore_test_port: 19789
 openclaw_gateway_profile: customer
 openclaw_gateway_internal: {}
 openclaw_gateway_update_channel: ""
+# Team only: a reviewed official main commit, built by the stock git installer.
+openclaw_gateway_source_revision: ""
+openclaw_gateway_source_dir: "{{ openclaw_gateway_home }}/openclaw"
 
 # Internal golden setup. Knowledge ships with the pinned OpenClaw package.
 # Lossless is an external package; source review owns version changes.

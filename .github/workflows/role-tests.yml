@@ -22,6 +22,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install the versions.yaml Ansible core by checksum
+        run: |
+          sudo apt-get install -y -qq python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib
+          python3 scripts/install-ansible "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+
       - name: Fixed Clownfish retirement preserves accepted work and history
         run: python3 -I ansible/roles/gateway-runner/tests/test-platform-clownfish-retire.py
 
@@ -61,6 +67,7 @@ jobs:
           # Reuse the pinned Jinja/PyYAML environment for operator admission rendering.
           "$RUNNER_TEMP/agent-venv/bin/python3" -I ansible/roles/gateway-runner/tests/test-platform-customer-gateway.py
           python3 -I ansible/roles/gateway-runner/tests/test-internal-backup-custody.py
+          python3 -I scripts/cloudflare/test-team-tunnel-proof.py
 
       - name: platform-testbox runs one test-box sweep from a commit on main
         run: python3 -I ansible/roles/gateway-runner/tests/test-platform-testbox.py
@@ -81,9 +88,19 @@ jobs:
 
       - name: Deploy keys are made once, and only their public half reaches the stacks
         run: |
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install -q ansible-core==2.17.7
           PATH="$RUNNER_TEMP/venv/bin:$PATH" bash ansible/roles/gateway-runner/tests/deploy-keys-test.sh
+
+      - name: Connector package lifecycle in a throwaway Ubuntu container
+        run: |
+          docker run --rm --cap-drop=ALL --cap-add=CHOWN --cap-add=DAC_OVERRIDE \
+            --cap-add=FOWNER --cap-add=SETUID --cap-add=SETGID \
+            --security-opt=no-new-privileges --pids-limit=128 \
+            -v "$PWD:/repo:ro" \
+            ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b \
+            bash /repo/ansible/roles/gateway-runner/tests/cloudflared-package-test.sh
+
+      - name: Gateway package pin and nonactivation configuration contract
+        run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/gateway-runner/tests/test-cloudflared-package.py'
 
       - name: OpenBao audit uploads use a separate R2 key and endpoint
         run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/openbao/tests/test-r2-audit.py'

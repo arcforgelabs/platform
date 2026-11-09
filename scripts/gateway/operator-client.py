@@ -72,8 +72,8 @@ def capture(argv, env):
 def request(command, config):
     # Config is an owner-installed, non-secret mapping, NOT chat-supplied overrides.
     pickup = re.fullmatch(r"781 device-pickup ([1-9][0-9]{0,6})", command)
-    job = re.fullmatch(r"775 (role-run|wazuh-manager|wazuh-agent-gateway|wazuh-agent-keycloak) [0-9a-f]{40}", command)
-    team = re.fullmatch(r"846 team-(check|layout|apply|sandbox-test|restore-test) [0-9a-f]{40}", command)
+    job = re.fullmatch(r"775 (role-run|wazuh-manager|wazuh-agent-gateway|wazuh-agent-keycloak|wazuh-manager-check|wazuh-agent-gateway-check|wazuh-agent-keycloak-check) [0-9a-f]{40}", command)
+    team = re.fullmatch(r"846 team-(check|layout|apply|sandbox-test|restore-test|tunnel-proof|tunnel-proof-cleanup) [0-9a-f]{40}", command)
     if not job and not team and not (pickup and int(pickup[1]) <= 4194304):
         raise Refused("invalid command")
     # Owner-installed selection only: role, principal and account are inseparable.

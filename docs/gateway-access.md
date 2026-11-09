@@ -73,7 +73,12 @@ Scope 846 is not approval: the existing coordinator's
 actual queue/job, fresh fingerprint, worker Deploy, private effect admission and
 slot remain prerequisites, not checked by this selector. See the exact protocol
 and activation limits in [operator route](gateway-operator-route.md#team-lifecycle-scope-846).
-No provider/Tofu, mint, destroy, keys, model-login or arbitrary target is admitted.
+No Tofu, mint, destroy, keys, model-login or arbitrary target is admitted.
+The separate fixed `846 team-tunnel-proof SHA` and
+`846 team-tunnel-proof-cleanup SHA` operations admit only the disposable
+Cloudflare registration drill under the same parent Deploy/slot gates; see
+[the proof runbook](plans/team-tunnel-proof.md). They grant no production
+tunnel, DNS, Access, customer or paid compute mutation.
 
 Ordinary mint-token and linode-mint-token retain the existing outside
 staff-approve.sh batch by default, including the accessor file and one sign-in
@@ -115,6 +120,37 @@ proof; real login/ordinary-user checks remain a live Deploy requirement.
 These are reviewed main-only stages of the approved827goal, not extra typed-go
 requests. Preserve coordinator slot, locks, required review/checks and each
 worker-owned Deploy; actual YubiKey/PIN ceremonies remain necessary.
+
+### Queue 775 dry runs
+
+After the reviewed role run, the certificate route accepts these fixed checks:
+
+- 775 wazuh-manager-check SHA
+- 775 wazuh-agent-gateway-check SHA
+- 775 wazuh-agent-keycloak-check SHA
+
+Each check uses the same host, source validation and locks as its live job.
+It adds only --check --diff to the existing playbook command.
+Use the parent queue job fingerprint and exclusive slot before each check.
+The selector admits no other target, option or shell.
+
+Ordinary operators can append --check to platform-wazuh manager or agents.
+Checks skip enrollment and package-dependent settings when the package is absent.
+They still read the Grafana output and render the agent configuration.
+A failed read exposes its exit code, not its output or credentials.
+A successful check is not installation, enrollment or telemetry acceptance.
+
+versions.yaml owns the Ansible core version and wheel checksum.
+scripts/install-ansible installs that wheel for gateway jobs and CI.
+Ubuntu supplies signed runtime libraries and the first role run's bootstrap Ansible.
+Later jobs select the checked wheel through the existing platform tools PATH.
+A completed role run must precede queue checks and live jobs.
+
+The fixed Wazuh status command includes agent enrollment, event timestamps,
+audit heartbeat metrics and timer state.
+It prints no event payload or archive key.
+Deploy #728 defers archive uploads until the separate writer exists.
+Grafana receipt evidence remains a separate acceptance check.
 
 ## Public application identity source
 

@@ -61,6 +61,9 @@
     loop_var: platform_tool
     label: "{{ platform_tool.key }} {{ platform_tool.value.version }}"
 
+- name: Install the pinned disposable connector binary, without a tunnel
+  ansible.builtin.import_tasks: cloudflared.yml
+
 - name: Install the runner, its scripts and its credentials layout
   ansible.builtin.include_tasks: runner.yml
 

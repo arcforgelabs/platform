@@ -224,7 +224,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
 
     def test_team_lifecycle_entry_runs_fixed_owner_targets_and_commands(self):
         # Execute the real entry loader and shared owner; fake only external I/O.
-        for mode in ('model-login', 'sandbox-test', 'restore-test'):
+        for mode in ('model-login', 'sandbox-test', 'restore-test', 'tunnel-proof', 'tunnel-proof-cleanup'):
             with self.subTest(mode=mode):
                 rs, work, secrets_dir = self.fake(backup=None)
                 unpack = rs.unpack
@@ -244,12 +244,15 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                         return types.SimpleNamespace(returncode=0, stdout=json.dumps({
                             'host_secrets': {'value': {'tunnel_token': 'SYNTHETIC-TUNNEL'}},
                             'gateway_config': {'value': config}}).encode())
-                    if mode == 'model-login':
+                    if mode.startswith('tunnel-proof'):
+                        self.assertEqual(cmd, ['/usr/bin/python3', '-I', 'scripts/cloudflare/team-tunnel-proof.py',
+                                               'run' if mode == 'tunnel-proof' else 'cleanup'])
+                    elif mode == 'model-login':
                         self.assertEqual(cmd, ['ssh', '-t', '-i', '/root/.ssh/team-deploy',
                             '-p', '2222', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new',
                             'arcforge@prod-arc-haven-02',
                             "sudo -n -u openclaw -H bash -lc 'export XDG_RUNTIME_DIR=/run/user/$(id -u);"
-                            " exec openclaw models auth login --provider openai --method device-code --set-default'"])
+                            " exec /usr/local/libexec/openclaw-team-cli models auth login --provider openai --method device-code --set-default'"])
                     else:
                         self.assertEqual(cmd[:3], ['ansible-playbook', 'playbooks/team-gateway.yml', '--extra-vars'])
                         self.assertEqual(len(cmd), 4, 'acceptance modes must apply, not --check')
@@ -269,13 +272,13 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                 with self.team_entry(rs, work, secrets_dir, mode=mode) as entry, \
                         mock.patch.object(pcg.subprocess, 'run', side_effect=run):
                     self.assertEqual(entry.main([mode, 'main']), 7)
-                self.assertEqual(len(calls), 1 if mode == 'model-login' else 2)
+                self.assertEqual(len(calls), 1 if mode == 'model-login' or mode.startswith('tunnel-proof') else 2)
                 self.assertIn(('gateway-role', True), rs.locks)
                 self.assertIn(('team-prod-arc-haven-02', False), rs.locks)
                 for path in secret_paths: self.assertFalse(os.path.exists(path))
 
     def test_team_lifecycle_requires_root_main_and_a_host_profile(self):
-        for mode in ('model-login', 'sandbox-test', 'restore-test'):
+        for mode in ('model-login', 'sandbox-test', 'restore-test', 'tunnel-proof', 'tunnel-proof-cleanup'):
             for refusal in ('root', 'off-main', 'missing-profile'):
                 with self.subTest(mode=mode, refusal=refusal):
                     rs, work, secrets_dir = self.fake('behind' if refusal == 'off-main' else 'identical')

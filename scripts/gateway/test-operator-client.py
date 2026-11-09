@@ -170,9 +170,24 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(len(seen), 1)
             self.assertFalse(keydirs[0].exists())
 
+    def test_wazuh_checks_keep_only_the_existing_queue_targets(self):
+        sha = "a" * 40
+        for job, args in (("wazuh-manager-check", ["manager", sha, "--check"]),
+                          ("wazuh-agent-gateway-check", ["agents", "prod-forge-gateway", sha, "--check"]),
+                          ("wazuh-agent-keycloak-check", ["agents", "prod-keycloak", sha, "--check"])):
+            self.assertEqual([list(row) for row in forced.commands("775 " + job + " " + sha)],
+                             [["/usr/local/sbin/platform-wazuh", *args]])
+        for wire in ("775 role-run-check " + sha, "775 wazuh-agent-other-check " + sha,
+                     "775 wazuh-manager-check main", "775 wazuh-manager-check " + sha + " --limit all"):
+            with self.assertRaises(ValueError):
+                forced.commands(wire)
+            with patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
+                client.request(wire, {})
+            read.assert_not_called()
+
     def test_team_lifecycle_is_account_bound_before_credentials_and_sudo(self):
         sha = "a" * 40
-        modes = ("check", "layout", "apply", "sandbox-test", "restore-test")
+        modes = ("check", "layout", "apply", "sandbox-test", "restore-test", "tunnel-proof", "tunnel-proof-cleanup")
         for mode in modes:
             wire = "846 team-" + mode + " " + sha
             for identity in ("unknown", "prod-arc-haven-02"):

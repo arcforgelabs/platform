@@ -1,8 +1,11 @@
 ---
 # Runtime identity only. Edge hostnames and staff grants come from verified stack outputs.
 openclaw_gateway_profile: team
-openclaw_gateway_version: 2026.11.5-beta.1
-openclaw_gateway_update_channel: beta
+# Frozen official main, observed 9 November 2026. The package version alone
+# cannot identify a development build; activation checks this full commit too.
+openclaw_gateway_version: 2026.11.1
+openclaw_gateway_source_revision: b6d8eb287e0898d2c50d89abaef749e4c25ca66a
+openclaw_gateway_update_channel: dev
 openclaw_gateway_internal:
   agent_id: roboforge
   agent_name: RoboForge

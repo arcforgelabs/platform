@@ -97,7 +97,7 @@ This stack is not in automatic apply; merge does not itself build the server.
    Cloud-init **does not yet create it**. Never partition a whole-device md
    member. Filesystem free space is not partition-table free space.
 6. Parent adds the fixed RoboForge runtime entry point below; no fake customer.
-7. Haven runs G2–G5 on merged source: serving beta, staff sign-in, ext4 state,
+7. Haven runs G2–G5 on merged source: serving official main commit, staff sign-in, ext4 state,
    separate mirrored Btrfs worktrees, missing-mount refusal, reboot persistence,
    offsite restore, stopped-Gateway recovery and authorized rebuild drill.
 
@@ -185,9 +185,10 @@ refused until a separately reviewed bootstrap reconciliation or rebuild.
   OpenBao paths, not team-backup.env; see [independent internal backup custody](../maintenance-gateway/README.md#independent-internal-backup-custody-848--846).
 - Layout selection/creation, mount persistence, measured budget acceptance,
   sandbox/restore acceptance and stopped-Gateway recovery remain G1–G5 work. The startup guard is source proof, not reboot acceptance.
-- Resolve the current published beta and record its exact serving version at
-  activation; the reviewed host pin/role then refuses release drift. Refresh
-  a stale pin through source review, not a silent provider/runtime substitute.
+- Build the frozen official main commit with the stock git installer and retain
+  the dev channel; see [source build and recovery](../../docs/operations/team-source-build.md).
+  Record the exact serving revision at activation. The reviewed host pin/role
+  refuses source drift; refresh it through source review, not a silent substitute.
 
 This is local stacked implementation source, not activation. Identity source
 and protected merges remain parent-owned. No Haven migration, deletion,
@@ -217,6 +218,34 @@ Conservative initial values for the approved 32 GiB host are therefore explicit:
   16 GiB is not a claim that every future archive fits or that a restore passed.
   Re-plan source budgets before increasing load or state beyond those bounds.
 
+## Vultr plan credential custody
+
+The root accepts sensitive, nullable `vultr_api_key` from
+`TF_VAR_vultr_api_key`. This lets the existing read-only estate key
+(`subscriptions_view`) use the maintained same-name placement operation,
+without a rename or a write-key copy. After this source is reviewed and merged,
+the deployment owner may run on prod-forge-gateway:
+
+```bash
+sudo -n place-key --copy plan/estate.env plan/work-gateway.env TF_VAR_vultr_api_key
+sudo -n platform-tofu plan tofu/work-gateway
+```
+
+The destination must already be a protected env file; an existing value is
+refused, not silently replaced. Do not copy apply credentials into plan custody.
+Apply continues to use its existing `VULTR_API_KEY`: the variable defaults to
+null, so the pinned provider's `EnvDefaultFunc("VULTR_API_KEY", nil)` supplies
+it. See [Vultr 2.33.2 provider implementation](https://github.com/vultr/terraform-provider-vultr/blob/v2.33.2/vultr/provider.go).
+An explicit variable takes precedence; do not put the read-only variable in the
+apply file. This changes no key, ACL, placement helper or apply permission.
+
+The credential regression configures the real pinned Vultr provider against a
+new-resource, no-refresh targeted plan, with only a mocked Tailscale key. It
+proves variable acceptance, null/environment fallback and missing-key refusal
+using synthetic values, without contacting Vultr. It is not live key validity,
+ACL, account capacity, full-stack planning or paid-build acceptance. The actual
+main-only gateway plan and all G1–G5/runtime gates remain parent-owned.
+
 ## Offline proof
 
 ```bash
@@ -225,6 +254,7 @@ tofu -chdir=tofu/work-gateway validate
 tofu -chdir=tofu/work-gateway test
 tofu fmt -check -recursive tofu/work-gateway
 python3 -I tofu/work-gateway/tests/test-collect-layout.py
+python3 -I tofu/work-gateway/tests/test-vultr-credentials.py
 ```
 
 Command responses use synthetic fixtures/mock providers and no credentials.

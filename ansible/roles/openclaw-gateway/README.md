@@ -89,7 +89,7 @@ backup passphrase to Bitwarden, and each person's first sign-in and role
 ## Internal team profile (source only)
 
 The fixed team-gateway playbook admits only prod-arc-haven-02 / RoboForge.
-It reuses the internal staff-role, beta, Knowledge/Lossless and sandbox owners;
+It reuses the internal staff-role, Knowledge/Lossless and sandbox owners;
 customers and Aegis keep their existing identities. Preflight refuses runtime
 mutation until root is ext4 and a separate noatime Btrfs worktree mount exists
 with at least 4 GiB free. The root-owned user-service drop-in refuses startup
@@ -107,3 +107,12 @@ python3 -I ansible/roles/openclaw-gateway/tests/test-team-profile.py
 The ten actual preflight cases take about 20 seconds locally: they exercise
 the real Ansible assertions and command failure path, not copied predicates.
 No package, daemon, HTTP/WS service or live host is started by that proof.
+
+## Team source build
+
+Only prod-arc-haven-02 uses the stock git installer at a frozen official main
+commit and the dev update channel. Customers and the disabled maintenance profile
+keep their existing package installation. See [team source build](../../../docs/operations/team-source-build.md)
+for source verification, supported updates, acceptance and recovery. A role rerun
+refuses source/version drift; it never resets an existing checkout or substitutes
+an older package from PATH.
