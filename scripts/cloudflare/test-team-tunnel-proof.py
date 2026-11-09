@@ -2,6 +2,7 @@
 """Offline safety/orchestration tests. These NEVER prove Cloudflare acceptance."""
 import contextlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -59,7 +60,8 @@ class ProofTests(unittest.TestCase):
             with self.isolated(types.SimpleNamespace(request=request)) as work:
                 p.save(work / "receipt.json", {"tunnel_id": TUNNEL})
                 if row is None:
-                    self.assertEqual(p.run("cleanup")["cleanup"], "confirmed")
+                    with mock.patch.object(p.subprocess, "run", side_effect=FileNotFoundError):
+                        self.assertEqual(p.run("cleanup")["cleanup"], "confirmed")
                 else:
                     with self.assertRaises(p.Refused): p.run("cleanup")
                 self.assertEqual(calls, ["GET"])
@@ -87,6 +89,12 @@ class ProofTests(unittest.TestCase):
             self.assertEqual(receipt["cleanup"], "confirmed")
             self.assertEqual(calls[-2:], ["GET", "DELETE"])
             self.assertCountEqual(closed, ["intended", "wrong-account"])
+
+    def test_missing_binary_reports_actionable_prerequisite_without_a_receipt(self):
+        with self.isolated(types.SimpleNamespace()) as work, mock.patch.object(p.subprocess, "run", side_effect=FileNotFoundError), contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(p.main(["run"]), 1)
+            self.assertIn("cloudflared prerequisite unavailable", output.getvalue())
+            self.assertFalse((work / "receipt.json").exists())
 
     def test_root_and_argument_guards_have_no_provider_effect(self):
         with mock.patch.object(p.os, "geteuid", return_value=1000), mock.patch.object(p, "credential") as key:

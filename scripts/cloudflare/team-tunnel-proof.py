@@ -32,7 +32,10 @@ class Refused(Exception):
 
 def credential():
     # Do not source a shell file or expose unrelated provider credentials.
-    fd = os.open(CREDENTIAL, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        fd = os.open(CREDENTIAL, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        raise Refused("scoped apply credential unavailable; resolve through its existing custody owner") from None
     with os.fdopen(fd) as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600:
@@ -165,10 +168,14 @@ def run(mode):
     os.umask(0o077)
     WORK.mkdir(mode=0o700, parents=True, exist_ok=True)
     journal = WORK / "receipt.json"
-    version = subprocess.run([CLOUDFLARED, "--version"], capture_output=True, text=True, timeout=10,
-                             env={"PATH": "/usr/bin:/bin", "LANG": "C"})
-    if version.returncode or not version.stdout.startswith("cloudflared version 2026.8.2 "):
-        raise Refused("reviewed cloudflared 2026.8.2 required; install through its maintained owner")
+    if mode == "run":
+        try:
+            version = subprocess.run([CLOUDFLARED, "--version"], capture_output=True, text=True, timeout=10,
+                                     env={"PATH": "/usr/bin:/bin", "LANG": "C"})
+        except (OSError, subprocess.SubprocessError):
+            raise Refused("cloudflared prerequisite unavailable; use its maintained package owner") from None
+        if version.returncode or not version.stdout.startswith("cloudflared version 2026.8.2 "):
+            raise Refused("reviewed cloudflared 2026.8.2 required; install through its maintained owner")
     api = API(credential())
     if mode == "cleanup":
         state = json.loads(journal.read_text())
@@ -266,8 +273,12 @@ def main(argv):
     signal.signal(signal.SIGINT, interrupted)
     try:
         receipt = run(argv[0])
-    except (Refused, OSError, ValueError, KeyError, subprocess.SubprocessError):
-        print("team tunnel proof incomplete; inspect private receipt; reconcile before retry")
+    except Refused as reason:
+        # Only locally authored constant messages, never raw transport diagnostics.
+        print("team tunnel proof refused: " + str(reason))
+        return 1
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        print("team tunnel proof incomplete: local state/process unavailable; check prerequisites and any private receipt; reconcile before retry")
         return 1
     print(json.dumps(receipt, sort_keys=True))
     return 0
