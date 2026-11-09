@@ -16,12 +16,34 @@
   loop_control:
     label: "{{ item.dest }}"
 
-# platform-role-self runs this role here with -c local, so the host needs
-# Ansible itself, and its own inventory name (the only target it may use).
-- name: Install Ansible for platform-role-self
+# The distro supplies bootstrap Ansible and signed runtime libraries.
+# The checked wheel owns later role runs through the existing tools PATH.
+- name: Install the pinned Ansible runtime dependencies
   ansible.builtin.apt:
-    name: ansible-core
+    name: [ansible-core, python3-venv, python3-yaml, python3-jinja2, python3-cryptography, python3-packaging, python3-resolvelib]
     state: present
+
+- name: Install the versions.yaml Ansible wheel by checksum
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - "{{ platform_repo_root }}/scripts/install-ansible"
+      - "{{ platform_tools_dir }}/ansible-{{ platform_versions.python['ansible-core'].version }}"
+    creates: >-
+      {{ platform_tools_dir }}/ansible-{{ platform_versions.python['ansible-core'].version
+      }}/.pin-{{ platform_versions.python['ansible-core'].sha256 }}
+  when: not ansible_check_mode
+
+- name: Select the pinned Ansible commands for gateway jobs
+  ansible.builtin.file:
+    src: "{{ platform_tools_dir }}/ansible-{{ platform_versions.python['ansible-core'].version }}/bin/{{ item }}"
+    dest: "{{ platform_tools_dir }}/bin/{{ item }}"
+    state: link
+    owner: root
+    group: root
+    force: true
+  loop: [ansible, ansible-playbook]
+  when: not ansible_check_mode
 
 - name: Write this host's inventory name for platform-role-self
   ansible.builtin.copy:

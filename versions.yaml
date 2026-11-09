@@ -7,8 +7,8 @@
 #   them. No service activation or package-repository trust change.
 # - `runner`: the GitHub Actions runner itself, installed the same way.
 # - `python` and `npm`: pinned here so that one file holds every version. The
-#   role does not install them yet; the jobs that use them (Ansible apply,
-#   flux-local diff, Renovate) install them with these hashes.
+#   gateway and CI install ansible-core with scripts/install-ansible.
+#   Other jobs retain their own installation routes.
 #
 # Checksums are for linux amd64, the architecture of prod-forge-gateway. Each
 # was read on 14 October 2026 from the release's own checksum file and matched
@@ -115,9 +115,8 @@ runner:
     url: https://github.com/actions/runner/releases/download/v2.338.0/actions-runner-linux-x64-2.338.0.tar.gz
     sha256: af4b794c1bc41d73d40535e3fe092a39f9679cd8d965954c2aca25a05ca41d32
 
-# Wheel SHA-256 from PyPI. Install with `pip install --require-hashes`, which
-# also needs each dependency's hash; that lock file comes with the first job
-# that installs them.
+# Wheel SHA-256 from PyPI. scripts/install-ansible verifies the core wheel.
+# Ubuntu supplies its signed Python runtime libraries.
 python:
   ansible-core:
     version: 2.21.5
@@ -129,16 +128,8 @@ python:
     version: 8.4.0
     sha256: db4a5010cb245bf831390071bd3a00a7ecb8b3b79d432dec0253e790452f75dd
 
-# Ubuntu packages, installed with apt and signed by the Ubuntu archive key.
-# Ansible has to exist on the gateway before the first gateway-runner run, so
-# the gateway uses the distro package, not the pip pin under `python` above
-# (Ansible approved in arcforgelabs/business#84; installed 14 October 2026,
-# deploy record platform#61). The role and playbooks run on this version.
-apt:
-  ansible-core:
-    version: 2.16.3-0ubuntu2
-    suite: noble/universe
-    hosts: [prod-forge-gateway]
+# Ubuntu supplies bootstrap Ansible before the first role run. Later gateway
+# jobs use the python.ansible-core wheel through /opt/platform-tools/bin.
 
 # npm registry integrity (SHA-512).
 npm:
