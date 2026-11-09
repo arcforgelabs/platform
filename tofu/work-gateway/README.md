@@ -217,6 +217,34 @@ Conservative initial values for the approved 32 GiB host are therefore explicit:
   16 GiB is not a claim that every future archive fits or that a restore passed.
   Re-plan source budgets before increasing load or state beyond those bounds.
 
+## Vultr plan credential custody
+
+The root accepts sensitive, nullable `vultr_api_key` from
+`TF_VAR_vultr_api_key`. This lets the existing read-only estate key
+(`subscriptions_view`) use the maintained same-name placement operation,
+without a rename or a write-key copy. After this source is reviewed and merged,
+the deployment owner may run on prod-forge-gateway:
+
+```bash
+sudo -n place-key --copy plan/estate.env plan/work-gateway.env TF_VAR_vultr_api_key
+sudo -n platform-tofu plan tofu/work-gateway
+```
+
+The destination must already be a protected env file; an existing value is
+refused, not silently replaced. Do not copy apply credentials into plan custody.
+Apply continues to use its existing `VULTR_API_KEY`: the variable defaults to
+null, so the pinned provider's `EnvDefaultFunc("VULTR_API_KEY", nil)` supplies
+it. See [Vultr 2.33.2 provider implementation](https://github.com/vultr/terraform-provider-vultr/blob/v2.33.2/vultr/provider.go).
+An explicit variable takes precedence; do not put the read-only variable in the
+apply file. This changes no key, ACL, placement helper or apply permission.
+
+The credential regression configures the real pinned Vultr provider against a
+new-resource, no-refresh targeted plan, with only a mocked Tailscale key. It
+proves variable acceptance, null/environment fallback and missing-key refusal
+using synthetic values, without contacting Vultr. It is not live key validity,
+ACL, account capacity, full-stack planning or paid-build acceptance. The actual
+main-only gateway plan and all G1–G5/runtime gates remain parent-owned.
+
 ## Offline proof
 
 ```bash
@@ -225,6 +253,7 @@ tofu -chdir=tofu/work-gateway validate
 tofu -chdir=tofu/work-gateway test
 tofu fmt -check -recursive tofu/work-gateway
 python3 -I tofu/work-gateway/tests/test-collect-layout.py
+python3 -I tofu/work-gateway/tests/test-vultr-credentials.py
 ```
 
 Command responses use synthetic fixtures/mock providers and no credentials.
