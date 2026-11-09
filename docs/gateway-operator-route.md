@@ -124,10 +124,14 @@ it, each through its existing inseparable signing-role/principal/account tuple:
 Haven uses openclaw / arc-platform-operator / arc-operator; Aegis retains
 aegis / aegis-platform-operator / aegis-operator. The server independently
 requires either OS account from that fixed allowlist, never an environment
-claim. Sudo grants only the same five modes to each account. The fixed argv is
+claim. Sudo grants the same five lifecycle modes to each account. The fixed argv is
 `platform-team-gateway MODE SHA`: its existing owner fixes prod-arc-haven-02,
 team-deploy, main ancestry, locks and transient secret cleanup. No caller host,
-path, shell, flags or hops; no keys/model-login, Tofu/provider, mint or destroy.
+path, shell, flags or hops; no keys/model-login, Tofu provisioning, mint or destroy.
+The separate fixed `tunnel-proof` and `tunnel-proof-cleanup` modes use this same
+transport and admission for the [disposable Cloudflare drill](plans/team-tunnel-proof.md).
+They are not lifecycle operations on the team host or authority over existing
+production tunnels, DNS, Access, customers or paid compute.
 
 **846 is a linked protocol scope, not a queue approval or Deploy ID.** This
 selector does not enforce approval: the existing coordinator must first admit
