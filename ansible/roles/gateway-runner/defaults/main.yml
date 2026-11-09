@@ -230,6 +230,9 @@ platform_openclaw_operator_ca: ""
 # The key mint scripts, installed root-owned in /usr/local/sbin so sudo never
 # runs a file an operator can change.
 platform_mint_scripts:
+  # Fixed Clownfish stop/metadata only; no archive operation (#906).
+  - src: ansible/roles/gateway-runner/files/platform-clownfish-retire
+    dest: platform-clownfish-retire
   - src: ansible/roles/gateway-runner/files/platform-octopool
     dest: platform-octopool
   - src: scripts/cloudflare/mint-token
