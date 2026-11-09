@@ -52,6 +52,26 @@ Then run `scripts/openbao/gateway-bootstrap.sh` through `platform-openbao bootst
 The bootstrap creates `audit-writer.sops.yaml` only when the env file exists.
 Merge that pull request before the role run. Do not add an empty secret file.
 
+## Transit token renewal evidence
+
+Before a planned main restart, use the reviewed fixed diagnostic on the gateway:
+
+```sh
+sudo -n platform-openbao transit-check <40-character commit on main>
+```
+
+The installed gateway wrapper must include this step.
+Use the admitted gateway window and record its result in the owned Deploy.
+The diagnostic reads the actual deployed token on the main host.
+It performs token lookup on the transit server without a renewal or another write.
+Only timestamps, TTL and period reach the result.
+The check requires an orphan24-hour token with only the `openbao-autounseal` policy.
+A renewal must follow creation, and TTL must remain positive.
+A failure means that restart readiness remains unproved.
+Keep the main host running and resolve the reported failure before a planned restart.
+A passing result proves past renewal, not future availability or recovery.
+This check does not grant secret access, install the wrapper or authorize a restart.
+
 ## Identities in OpenBao
 
 `scripts/openbao/init.sh` sets these up, then revokes the root token.
