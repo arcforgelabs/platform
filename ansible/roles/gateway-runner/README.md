@@ -53,6 +53,18 @@ tunnel-proof runbook. Installation alone proves no live tunnel. A newer
 installed version is a reconciliation blocker: the role does not force a
 downgrade. Future package changes require a separately reviewed version pin.
 
+The hosted `role-test` check exercises the unchanged package tasks in its
+existing digest-pinned throwaway Ubuntu Docker tier with Ansible 2.17.7 and a
+read-only source mount, no host network/credentials/sockets. It checks actual
+fresh installation, exact version/root ownership/hold, repeat idempotency,
+nonactivation, absent/preexisting policy-rc.d restoration and newer-version
+refusal without package changes. The newer control changes only Debian version
+metadata on the exact vendor payload/scripts, not a later vendor binary.
+Dependency/vendor downloads use ordinary CI networking. This real apt/dpkg
+proof may exceed 30 seconds; no cheaper static check exercises maintainer
+scripts and package policy. The test prints wall time; CI execution remains a
+required gate, separate from actual gateway installation and live acceptance.
+
 ## How a job runs
 
 1. `platform-runner-prepare` runs as root before each start. It reads the

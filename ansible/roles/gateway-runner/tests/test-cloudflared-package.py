@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Gateway package contract: exact reviewed connector, without tunnel activation.
 
-Static configuration proof is intentional: installing a host package needs the
-admitted gateway role, not a root fixture in the pull request test tier.
+Cheap configuration guard; cloudflared-package-test.sh separately exercises
+actual package behavior in the hosted role-test throwaway Ubuntu container.
 """
 from pathlib import Path
 import unittest
