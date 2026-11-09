@@ -5,6 +5,8 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 import tempfile
 import types
@@ -73,22 +75,92 @@ class ProofTests(unittest.TestCase):
             self.assertIsNone(p.event(json.dumps(row)))
         self.assertEqual(p.event(json.dumps({"message": "Registered tunnel connection", "connection": TUNNEL})), "registered")
 
+    def synthetic_connector(self, directory, label, program):
+        # Replace only the executable; retain the real Connector pipe and selector.
+        popen = subprocess.Popen
+        with mock.patch.object(p.subprocess, "Popen", side_effect=lambda *args, **kwargs:
+                               popen([sys.executable, "-I", "-c", program], **kwargs)):
+            return p.Connector(directory, label, "synthetic-token-only")
+
+    def test_terminal_diagnostics_at_pipe_boundary(self):
+        private = "synthetic-private-payload-192.0.2.1"
+        lines = (private + "\n[]\n" + json.dumps({"private": private}) + "\n" +
+                 json.dumps({"message": "Register tunnel error from server side", "error": private}) + "\n" +
+                 json.dumps({"message": "Registered tunnel connection", "connection": TUNNEL}))
+        registered = json.dumps({"message": "Registered tunnel connection", "connection": TUNNEL}) + "\n"
+        denied = json.dumps({"message": "Register tunnel error from server side", "error": "Unauthorized"}) + "\n"
+        # EOF does not prove child exit. An unterminated would-be verdict is not
+        # classified. No sleeps, live connector or production-only test seam.
+        cases = [
+            ("exit", "import os; os.write(1, " + repr(lines.encode()) + "); raise SystemExit(7)",
+             True, 1, "inconclusive", ("eof", 7, True, True, True, True)),
+            ("closed-output", "import os, signal; os.close(1); os.close(2); signal.pause()",
+             False, 1, "inconclusive", ("eof", None, False, False, False, False)),
+            ("buffer", "import os, signal; data=b'x'*(1024*1024+1); "
+             "\nwhile data: data=data[os.write(1, data):]\nsignal.pause()",
+             False, 1, "inconclusive", ("buffer-limit", None, False, False, False, True)),
+            ("deadline", "import signal; signal.pause()",
+             False, 0, "inconclusive", ("deadline", None, False, False, False, False)),
+            ("registered", "import os; os.write(1, " + repr(registered.encode()) + ")",
+             True, 1, "registered", None),
+            ("denied", "import os; os.write(1, " + repr(denied.encode()) + ")",
+             True, 1, "denied", None),
+        ]
+        with tempfile.TemporaryDirectory() as temp:
+            for label, program, wait, seconds, outcome, expected in cases:
+                with self.subTest(label=label):
+                    connector = self.synthetic_connector(Path(temp), label, program)
+                    try:
+                        if wait:
+                            connector.process.wait(timeout=2)
+                        self.assertEqual(connector.observe(seconds), outcome)
+                        if expected is None:
+                            self.assertIsNone(connector.diagnostics)
+                        else:
+                            reason, code, obj, bad, error, tail = expected
+                            # Exact serialized allowlist, including types: no raw input.
+                            self.assertEqual(json.dumps(connector.diagnostics, sort_keys=True), json.dumps({
+                                "reason": reason, "child_returncode_before_close": code,
+                                "output_shape": {"saw_json_object": obj, "saw_unparseable_line": bad,
+                                                 "saw_server_registration_error": error,
+                                                 "has_unterminated_tail": tail}}, sort_keys=True))
+                    finally:
+                        connector.close()
+                    self.assertFalse(connector.path.exists())
+                    if expected is not None:
+                        self.assertEqual(connector.diagnostics["child_returncode_before_close"], expected[1])
+
     def test_inconclusive_negative_cleans_up_but_never_passes(self):
-        calls, closed = [], []
+        calls, connectors = [], []
         def request(method, suffix="", body=None, **_):
             calls.append(method)
             return [] if suffix.startswith("?") else dict(ROW)
-        class Connector:
-            def __init__(self, directory, label, value): self.label = label
-            def observe(self): return "registered" if self.label == "intended" else "inconclusive"
-            def close(self): closed.append(self.label)
+        constructor = p.Connector
+        def Connector(directory, label, value):
+            registered = json.dumps({"message": "Registered tunnel connection", "connection": TUNNEL}) + "\n"
+            program = "import os; os.write(1, " + repr(registered.encode()) + ")" if label == "intended" else "raise SystemExit(7)"
+            with mock.patch.object(p, "Connector", constructor):
+                connector = self.synthetic_connector(directory, label, program)
+            if label != "intended":
+                connector.process.wait(timeout=2)
+            connectors.append((label, connector))
+            return connector
         with self.isolated(types.SimpleNamespace(request=request)) as work, mock.patch.object(p, "Connector", Connector):
             with self.assertRaises(p.Refused): p.run("run")
             receipt = json.loads((work / "receipt.json").read_text())
             self.assertNotIn("proof", receipt)
             self.assertEqual(receipt["cleanup"], "confirmed")
+            self.assertEqual(receipt["observations"], {"intended": "registered", "wrong-account": "inconclusive"})
+            self.assertEqual(receipt["diagnostics"], {"wrong-account": {
+                "reason": "eof", "child_returncode_before_close": 7,
+                "output_shape": {"saw_json_object": False, "saw_unparseable_line": False,
+                                 "saw_server_registration_error": False, "has_unterminated_tail": False}}})
             self.assertEqual(calls[-2:], ["GET", "DELETE"])
-            self.assertCountEqual(closed, ["intended", "wrong-account"])
+            self.assertEqual([label for label, _ in connectors], ["intended", "wrong-account"])
+            for _, connector in connectors:
+                self.assertIsNotNone(connector.process.poll())
+                self.assertFalse(connector.path.exists())
+                self.assertTrue(connector.process.stdout.closed)
 
     def test_missing_binary_reports_actionable_prerequisite_without_a_receipt(self):
         with self.isolated(types.SimpleNamespace()) as work, mock.patch.object(p.subprocess, "run", side_effect=FileNotFoundError), contextlib.redirect_stdout(io.StringIO()) as output:

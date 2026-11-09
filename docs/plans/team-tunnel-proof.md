@@ -80,6 +80,13 @@ run: this is a one-shot proof, not a recurring service. Preserve it as evidence.
 Secrets/tokens exist only in memory and 0600 files under a 0700 /run directory;
 no secret is in argv, inherited environment, journal or persisted connector log.
 Raw process output is parsed in memory into allowlisted observations only.
+Future inconclusive attempts also retain a separate diagnostics[label] object:
+reason is eof, buffer-limit or deadline; child_returncode_before_close is an
+integer or null (exit not yet observed); output_shape contains only the booleans
+saw_json_object, saw_unparseable_line, saw_server_registration_error and
+has_unterminated_tail. No log text or payload is retained. A tail is never a
+verdict; a server-registration error alone is not denial. These diagnostics
+do not establish the cause of Deploy #932 or permit a retry/journal reset.
 
 Known UUID cleanup rechecks identity and deletes only that disposable tunnel:
 

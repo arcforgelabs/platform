@@ -86,14 +86,20 @@ def save(path, data):
         os.close(fd)
 
 
-def event(line):
+def event(line, output_shape=None):
     """Only allowlisted observations survive; raw cloudflared logs never persist."""
     try:
         row = json.loads(line)
     except (ValueError, UnicodeDecodeError):
+        if output_shape is not None:
+            output_shape["saw_unparseable_line"] = True
         return None
     if not isinstance(row, dict):
         return None
+    if output_shape is not None:
+        output_shape["saw_json_object"] = True
+        if row.get("message") == "Register tunnel error from server side":
+            output_shape["saw_server_registration_error"] = True
     if row.get("message") == "Registered tunnel connection" and UUID.fullmatch(str(row.get("connection", ""))):
         return "registered"
     if row.get("message") == "Register tunnel error from server side" and str(row.get("error", "")).lower() in (
@@ -118,21 +124,30 @@ class Connector:
         self.buffer = b""
 
     def observe(self, seconds=45):
+        self.diagnostics = None
+        output_shape = {"saw_json_object": False, "saw_unparseable_line": False,
+                        "saw_server_registration_error": False, "has_unterminated_tail": False}
+        def inconclusive(reason):
+            # Poll before teardown: null means exit not observed, never success.
+            output_shape["has_unterminated_tail"] = bool(self.buffer) and not self.buffer.endswith(b"\n")
+            self.diagnostics = {"reason": reason, "child_returncode_before_close": self.process.poll(),
+                                "output_shape": output_shape}
+            return "inconclusive"
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
             for key, _ in self.selector.select(min(1, max(0, deadline - time.monotonic()))):
                 chunk = os.read(key.fileobj.fileno(), 65536)
                 if not chunk:
-                    return "inconclusive"
+                    return inconclusive("eof")
                 self.buffer += chunk
                 if len(self.buffer) > 1024 * 1024:
-                    return "inconclusive"
+                    return inconclusive("buffer-limit")
                 while b"\n" in self.buffer:
                     line, self.buffer = self.buffer.split(b"\n", 1)
-                    observed = event(line)
+                    observed = event(line, output_shape)
                     if observed:
                         return observed
-        return "inconclusive"
+        return inconclusive("deadline")
 
     def close(self):
         try:
@@ -212,12 +227,17 @@ def run(mode):
                 connector = Connector(directory, label, value)
                 connectors.append(connector)
                 return connector
+            def observe(label, connector):
+                result = connector.observe()
+                state["observations"][label] = result
+                if result == "inconclusive":
+                    state.setdefault("diagnostics", {})[label] = connector.diagnostics
+                save(journal, state)
+                return result
             def attempt(label, value, expected):
                 connector = start(label, value)
                 try:
-                    result = connector.observe()
-                    state["observations"][label] = result
-                    save(journal, state)
+                    result = observe(label, connector)
                     if result != expected:
                         raise Refused("connector proof failed or inconclusive; sanitized receipt retained")
                 finally:
@@ -225,9 +245,7 @@ def run(mode):
                     connectors.remove(connector)
             valid = token(ACCOUNT, secret, tunnel)
             existing = start("intended", valid)
-            result = existing.observe()
-            state["observations"]["intended"] = result
-            save(journal, state)
+            result = observe("intended", existing)
             if result != "registered":
                 raise Refused("intended registration unproved")
             attempt("wrong-account", token("0" * 32, secret, tunnel), "denied")
