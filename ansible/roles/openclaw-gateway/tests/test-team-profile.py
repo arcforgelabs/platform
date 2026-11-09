@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Actual Ansible 2.17 admission and mount refusal; no host mutation or service."""
+"""Pinned Ansible admission and mount refusal; no host mutation or service."""
 import importlib.util
 import json
 import os
@@ -11,7 +11,7 @@ import tempfile
 import unittest
 import yaml
 from ansible.parsing.dataloader import DataLoader
-from ansible.template import Templar
+from ansible.template import Templar, trust_as_template
 
 ROLE = Path(__file__).resolve().parents[1]
 IDENTITY = {'agent_id': 'roboforge', 'agent_name': 'RoboForge',
@@ -29,7 +29,7 @@ class TeamProfile(unittest.TestCase):
             'openclaw_gateway_agent_id': 'roboforge', 'openclaw_gateway_update_channel': 'dev',
             'openclaw_gateway_has_openai_key': True,
         }
-        config = json.loads(Templar(loader=DataLoader(), variables=values).template((ROLE / 'templates/golden.json.j2').read_text()))
+        config = json.loads(Templar(loader=DataLoader(), variables=values).template(trust_as_template((ROLE / 'templates/golden.json.j2').read_text())))
         self.assertEqual(config['gateway']['publicOrigin'], 'https://team.arcforge.space')
         self.assertEqual(config['mcp']['apps']['sandboxOrigin'], 'https://synthetic-team-widgets.arcforge.space')
         self.assertEqual(config['worktreeRoot'], '/srv/openclaw-worktrees')
@@ -45,7 +45,7 @@ class TeamProfile(unittest.TestCase):
         import configparser
         tasks = yaml.safe_load((ROLE/'tasks/team-service.yml').read_text())
         copy = next(task['ansible.builtin.copy'] for task in tasks if 'ansible.builtin.copy' in task)
-        unit = configparser.ConfigParser();unit.read_string(Templar(loader=DataLoader(), variables={'openclaw_gateway_home': '/home/openclaw'}).template(copy['content']))
+        unit = configparser.ConfigParser();unit.read_string(Templar(loader=DataLoader(), variables={'openclaw_gateway_home': '/home/openclaw'}).template(trust_as_template(copy['content'])))
         self.assertEqual(unit['Service']['MemoryHigh'], '20G')
         self.assertEqual(unit['Service']['MemoryMax'], '24G')
         self.assertEqual(unit['Service']['MemorySwapMax'], '1G')
