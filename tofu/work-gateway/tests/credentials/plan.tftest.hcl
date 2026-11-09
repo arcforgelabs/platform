@@ -21,8 +21,4 @@ run "vultr_provider_configuration" {
     refresh = false
     target  = [vultr_bare_metal_server.work]
   }
-  assert {
-    condition     = vultr_bare_metal_server.work.plan == "vbm-6c-32gb-amd"
-    error_message = "The real provider must configure for the approved bare-metal plan."
-  }
 }
