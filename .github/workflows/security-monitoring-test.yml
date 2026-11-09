@@ -10,6 +10,8 @@ on:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
     paths:
+      - versions.yaml
+      - scripts/install-ansible
       - ansible/roles/security-agent/**
       - ansible/roles/wazuh-manager/**
       - ansible/playbooks/security-monitoring.yml
@@ -135,8 +137,12 @@ jobs:
 
       - name: Lint the Ansible roles
         run: |
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install -q ansible-core==2.17.7 ansible-lint==24.12.2
+          sudo apt-get install -y -qq python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib
+          python3 scripts/install-ansible "$RUNNER_TEMP/venv"
+          lint="$(python3 -c "import yaml; print(yaml.safe_load(open('versions.yaml'))['python']['ansible-lint']['version'])")"
+          "$RUNNER_TEMP/venv/bin/pip" install -q "ansible-lint==$lint"
+          python3 scripts/install-ansible "$RUNNER_TEMP/venv"
           cd ansible
+          PATH="$RUNNER_TEMP/venv/bin:$PATH" "$RUNNER_TEMP/venv/bin/python3" -I roles/security-agent/tests/test-check.py
           PATH="$RUNNER_TEMP/venv/bin:$PATH" ansible-playbook --syntax-check playbooks/security-monitoring.yml
           PATH="$RUNNER_TEMP/venv/bin:$PATH" ansible-lint roles/security-agent roles/wazuh-manager playbooks/security-monitoring.yml

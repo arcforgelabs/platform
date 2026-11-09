@@ -12,9 +12,8 @@ if ! awk '$5 == "/repo" && $6 ~ /(^|,)ro(,|$)/ { found=1 } END { exit !found }' 
 fi
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends python3 python3-apt python3-venv ca-certificates
-python3 -m venv --system-site-packages /tmp/package-venv
-/tmp/package-venv/bin/pip install -q ansible-core==2.17.7
+apt-get install -y -qq --no-install-recommends python3 python3-apt python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib ca-certificates
+python3 /repo/scripts/install-ansible /tmp/package-venv
 # No host environment, credentials, socket, config or Ansible plugin path.
 exec env -i PATH=/tmp/package-venv/bin:/usr/sbin:/usr/bin:/sbin:/bin \
   HOME=/tmp/package-home LANG=C.UTF-8 LC_ALL=C.UTF-8 \

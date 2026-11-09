@@ -49,6 +49,7 @@
   args:
     executable: /bin/bash
   changed_when: false
+  check_mode: false
 
 # --- Inputs and rules --------------------------------------------------------
 
@@ -58,6 +59,7 @@
   run_once: true
   register: wazuh_manager_gateway_ip
   changed_when: false
+  check_mode: false
 
 - name: Deploy source list (root SSH from the gateway is not a page, rule 100300)
   ansible.builtin.copy:
@@ -84,6 +86,7 @@
   run_once: true
   register: wazuh_manager_tailnet_status
   changed_when: false
+  check_mode: false
 
 - name: Person-device list (Keycloak rule 100417)
   vars:
@@ -246,13 +249,14 @@
     state: present
 
 - name: Check age-plugin-yubikey
+  check_mode: false
   ansible.builtin.command: /usr/local/bin/age-plugin-yubikey --version
   register: wazuh_manager_age_plugin
   changed_when: false
   failed_when: false
 
 - name: Install age-plugin-yubikey (pinned by SHA-256)
-  when: wazuh_manager_age_plugin.rc != 0 or wazuh_manager_age_plugin_version not in wazuh_manager_age_plugin.stdout
+  when: not ansible_check_mode and (wazuh_manager_age_plugin.rc != 0 or wazuh_manager_age_plugin_version not in wazuh_manager_age_plugin.stdout)
   block:
     - name: Download age-plugin-yubikey
       ansible.builtin.get_url:
@@ -286,29 +290,28 @@
 
 # Every recipient in secrets/age-recipients/ (the YubiKeys, later the paper
 # key), as for the OpenBao snapshots.
-- name: Archive age recipients
-  ansible.builtin.copy:
-    dest: /etc/wazuh-archive/age-recipients.txt
-    content: |
+- name: Render the archive age recipients
+  ansible.builtin.set_fact:
+    wazuh_manager_recipients: |
       {% for f in query('ansible.builtin.fileglob', wazuh_manager_age_recipients_dir ~ '/*.txt') | sort %}
       {% for l in lookup('ansible.builtin.file', f).splitlines() if l is match('^age1') %}
       {{ l }}
       {% endfor %}
       {% endfor %}
+
+- name: Check there are at least two archive recipients
+  ansible.builtin.assert:
+    that: wazuh_manager_recipients.splitlines() | select('match', '^age1') | unique | list | length >= 2
+    fail_msg: "the archive needs at least two different age recipients"
+    quiet: true
+
+- name: Archive age recipients
+  ansible.builtin.copy:
+    dest: /etc/wazuh-archive/age-recipients.txt
+    content: "{{ wazuh_manager_recipients }}"
     owner: root
     group: root
     mode: "0644"
-
-- name: Count the archive recipients
-  ansible.builtin.command: grep -c '^age1' /etc/wazuh-archive/age-recipients.txt
-  register: wazuh_manager_recipient_count
-  changed_when: false
-
-- name: Check there are at least two recipients
-  ansible.builtin.assert:
-    that: wazuh_manager_recipient_count.stdout | int >= 2
-    fail_msg: "the archive needs at least two age recipients"
-    quiet: true
 
 - name: Read the archive writer key from SOPS
   ansible.builtin.set_fact:
@@ -342,6 +345,7 @@
     - { src: wazuh-archive.timer, dest: /etc/systemd/system/wazuh-archive.timer, mode: "0644" }
 
 - name: Start the poller and archive timers
+  when: not ansible_check_mode
   ansible.builtin.systemd_service:
     name: "{{ item }}"
     enabled: true

@@ -16,7 +16,7 @@ def commands(original):
     pickup = re.fullmatch(r"781 device-pickup ([1-9][0-9]{0,6})", original)
     if pickup and int(pickup[1]) <= 4194304:
         return [("/usr/local/sbin/platform-device-pickup", pickup[1])]
-    match = re.fullmatch(r"775 (role-run|wazuh-manager|wazuh-agent-gateway|wazuh-agent-keycloak) ([0-9a-f]{40})", original)
+    match = re.fullmatch(r"775 (role-run|wazuh-manager|wazuh-agent-gateway|wazuh-agent-keycloak|wazuh-manager-check|wazuh-agent-gateway-check|wazuh-agent-keycloak-check) ([0-9a-f]{40})", original)
     if not match:
         raise ValueError("expected an admitted queue/job and full reviewed main SHA")
     job, sha = match.groups()
@@ -27,6 +27,8 @@ def commands(original):
         "wazuh-agent-gateway": [(root + "platform-wazuh", "agents", "prod-forge-gateway", sha)],
         "wazuh-agent-keycloak": [(root + "platform-wazuh", "agents", "prod-keycloak", sha)],
     }
+    if job.endswith("-check"):
+        return [(*rows[job.removesuffix("-check")][0], "--check")]
     return rows[job]
 
 
