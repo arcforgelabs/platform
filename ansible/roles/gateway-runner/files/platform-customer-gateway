@@ -197,7 +197,8 @@ def model_login(dest: str, client: str, maintenance: bool = False, team: bool = 
         host = f"prod-gw-{client}-{found.group(1) if found else '01'}"
         key = DEPLOY_KEY
     cmd = ["ssh", "-t", "-i", key, "-p", "2222", "-o", "BatchMode=yes",
-           "-o", "StrictHostKeyChecking=accept-new", f"arcforge@{host}", MODEL_LOGIN]
+           "-o", "StrictHostKeyChecking=accept-new", f"arcforge@{host}", MODEL_LOGIN.replace('exec openclaw ',
+               'exec /usr/local/libexec/openclaw-team-cli ') if team else MODEL_LOGIN]
     return subprocess.run(cmd).returncode
 
 

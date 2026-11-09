@@ -61,8 +61,8 @@
       - openclaw_gateway_internal.backup_bucket == 'arcforge-team-backups'
       - openclaw_gateway_internal.staff.emails | length > 0
       - openclaw_gateway_internal.support_email in openclaw_gateway_internal.staff.emails
-      - openclaw_gateway_update_channel == 'beta'
-      - openclaw_gateway_version is match('^[0-9]{4}[.][0-9]+[.][0-9]+-beta[.][0-9]+$')
+      - openclaw_gateway_update_channel == 'dev'
+      - openclaw_gateway_source_revision is match('^[0-9a-f]{40}$')
     quiet: true
   when: openclaw_gateway_profile == 'team'
 
@@ -88,3 +88,8 @@
       {{ openclaw_gateway_identity.agent_id | default((openclaw_gateway_identity.agent_name | trim | lower
          | regex_replace('[^a-z0-9_-]+', '-') | regex_replace('^-+|-+$', ''))[:64]) }}
     openclaw_gateway_cli: [bash, -lc, 'exec openclaw "$@"', openclaw]
+
+- name: Use the team's verified source entry point, not an older package on PATH
+  ansible.builtin.set_fact:
+    openclaw_gateway_cli: [node, "{{ openclaw_gateway_source_dir }}/dist/entry.js"]
+  when: openclaw_gateway_profile == 'team'

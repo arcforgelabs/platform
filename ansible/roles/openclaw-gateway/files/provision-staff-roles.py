@@ -6,6 +6,7 @@ Input is the reviewed internal identity, NOT a public request. Authentication
 must already have materialized each verified email's durable profile. Missing
 or ambiguous profiles fail closed; no profile creation/linking/merging occurs.
 """
+import argparse
 import json
 import os
 from pathlib import Path
@@ -34,7 +35,11 @@ def assignments(identity, profiles):
             if p['id'] != 'gateway-owner' and not p.get('mergedInto')}
 
 
-def main():
+def main(argv=()):
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--cli-json', type=json.loads,
+                        default=['bash', '-lc', 'exec openclaw "$@"', 'openclaw'])
+    cli = parser.parse_args(argv).cli_json
     identity = json.load(sys.stdin)
     home = Path.home()
     config = json.loads((home / '.openclaw/openclaw.json').read_text())
@@ -53,7 +58,7 @@ def main():
         env.pop(key, None)
 
     def rpc(method, params=None):
-        command = ['bash', '-lc', 'exec openclaw "$@"', 'openclaw', 'gateway', 'call', method,
+        command = cli + ['gateway', 'call', method,
                    '--expect-url', f'ws://127.0.0.1:{port}', '--json']
         # No --url: stock explicit-URL calls require credentials in argv. The
         # checked local config/default port uses the private password env.
@@ -82,7 +87,7 @@ def main():
 
 if __name__ == '__main__':
     try:
-        main()
+        main(sys.argv[1:])
     except (KeyError, ValueError, OSError, subprocess.TimeoutExpired) as error:
         print('Staff role provisioning refused: ' + str(error), file=sys.stderr)
         sys.exit(1)
