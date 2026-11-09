@@ -81,6 +81,15 @@ The role also checks the actual local tailnet identity before host changes.
 It requires the drill hostname, its DNS name and only `tag:openbao-drill`.
 An existing production tag does not qualify, even beside the drill tag.
 This check does not migrate an old device or install the required network policy.
+The source policy lets the drill reach only the unseal API on port 8200.
+Only the gateway can reach the drill on ports 22 and 8200.
+No drill grant reaches production voters or cluster port 8201.
+Tailscale must accept the native policy tests during the admitted apply.
+First-boot tagging does not retag an existing host.
+Verify the live device identity and current grants before restore.
+The drill host and its custody must qualify before credential placement.
+Deliver these restore prerequisites before voter provisioning.
+The voter patch retains its guard against legacy production-tag devices.
 The drill uses the existing `openbao-autounseal` key on the unseal box.
 The token file path separates inputs; it does not prove that the token values differ.
 

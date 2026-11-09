@@ -72,6 +72,13 @@ run "drill_label" {
     error_message = "The restore drill builds its own host."
   }
   assert {
+    condition = (
+      toset(tailscale_tailnet_key.join.tags) == toset(["tag:openbao-drill"]) &&
+      strcontains(base64decode(linode_instance.openbao.metadata[0].user_data), "--advertise-tags=tag:openbao-drill")
+    )
+    error_message = "The drill join key and first boot must use only the separate drill tag."
+  }
+  assert {
     condition     = length(linode_instance.unseal) == 0 && length(tailscale_tailnet_key.unseal) == 0
     error_message = "The drill workspace never makes an unseal box."
   }

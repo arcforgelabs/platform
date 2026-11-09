@@ -35,6 +35,19 @@ def policy() -> dict:
 
 
 class PolicyTests(unittest.TestCase):
+    def test_drill_has_only_transit_egress_and_gateway_ingress(self) -> None:
+        # Source contract only. Tailscale runs the native allow/deny cases at apply.
+        p = policy()
+        self.assertIn("tag:openbao-drill", p["tagOwners"])
+        egress = {(dst, port) for g in p["grants"]
+                  if "tag:openbao-drill" in g["src"] or "*" in g["src"]
+                  for dst in g["dst"] for port in g.get("ip", [])}
+        ingress = {(src, port) for g in p["grants"]
+                   if "tag:openbao-drill" in g["dst"] or "*" in g["dst"]
+                   for src in g["src"] for port in g.get("ip", [])}
+        self.assertEqual(egress, {("tag:openbao-unseal", "tcp:8200")})
+        self.assertEqual(ingress, {("tag:gateway", "tcp:22"), ("tag:gateway", "tcp:8200")})
+
     def test_maintenance_egress_is_only_machine_api_and_operator_ssh(self) -> None:
         # #848: Agent admission and distinct operator consumers are merged.
         # Check the complete outbound grant set, not selected sample denials:
