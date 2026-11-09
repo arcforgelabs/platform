@@ -479,3 +479,87 @@ off/empty by default, and never shares Arc's account or authorized-keys file.
 Both use the unchanged fixed selector/sudo command set. Revoke removes only the
 selected trust/sudo files; shared helpers remain inert without account admission.
 See [source and gates](../../../docs/gateway-operator-route.md).
+
+## Frozen release source inspection (inactive preparation)
+
+    platform-plan-gate --release-source <stack>
+
+This root-only read-only mode consumes the normal signed plan-job OIDC token,
+retaining workflow-blob, runner, repository and per-stack class checks. No
+existing caller invokes it. The role does not install its required root-owned
+/etc/arcforge/platform/release-sources policy; absent policy fails closed.
+No sudo permission, plan.yml, plan instruction or execution route is added.
+
+The policy format is exactly {"version":1,"sources":{"<stack>":{...}}}.
+Each source binding has exactly these fields:
+
+- repository: this gateway's configured GitHub repository.
+- releaseRef: the exact admitted refs/heads/release/YYYY.M.D branch.
+- baseSha: the independently reviewed release-history starting commit.
+- candidateSha (C), candidateTree: the frozen commit and Git tree.
+- qualificationSha (Q): must equal C; no alternate harness is admitted here.
+- toolingSha (P): the independently executing protected-main workflow commit.
+
+All Git identities are lowercase full 40-character object IDs. Authenticated
+GitHub reads check protected main and P's main history, the protected release
+branch's exact head C, C's admitted base history, and C's exact tree. A plausible
+branch name or caller checkout cannot establish source. C is **not** required
+to be on main. Main may advance without replacing C; a release-branch head
+change requires a newly bound candidate. A policy binding is reviewed source
+selection, **not** authenticated qualification evidence.
+
+Success emits one arcforge.release-source/v1 JSON object with the binding,
+stack, and effectAuthorized:false. This is deliberately not checkout, main-code
+or an apply commit. It cannot be used as a platform-tofu source instruction.
+Refusal emits no stdout. The result claims neither qualification success,
+artifact verification, target ordering nor permission to plan/apply.
+
+### Upstream comparison and reuse
+
+Compared maintained openclaw/release-workflows at
+a3c83188f344414c993f6a5e4b43f16317ffc6f0
+(README and .github/workflows/release-source.yml protected target resolver),
+and openclaw/openclaw at cbe182f49c4cac33f339c03a77b983f3d7a52ccc:
+
+- scripts/release-tooling-identity.mjs: independent trusted P identity.
+- scripts/release-qualification-admission.mjs: reviewed C=Q tuple,
+  independent P producer/run authentication and immutable admission artifacts.
+- scripts/lib/release-evidence-identity.mjs: producer/verifier identity
+  independent of result projection.
+- scripts/full-release-validation-state.mjs: immutable execution-plan restore,
+  original request/attempt reconciliation and reauthentication on resume.
+
+The shared source archetype requires default-branch ancestry for its target;
+using it unchanged would exclude the selected divergent release-fix lines.
+OpenClaw admission is coupled to openclaw/openclaw, its workflow paths,
+qualification coverage and package policy; it is not a generic external
+Platform admission API. No engine is copied or package waiver imported.
+This tranche reuses the **existing Platform gate's** OIDC, live job, root-file
+and App-token owners and adopts upstream C/Q/P separation at that boundary.
+It does not claim to execute the upstream verifier.
+
+The same shared revision also supplies required-check bootstrap prior art:
+README Ruleset workflows and .github/workflows/crabbox-release-check.yml keep
+the check source in the protected external owner while testing the exact target
+PR merge commit without stored checkout credentials. Its Crabbox-only macOS
+build is not a Platform planner. A Platform adoption must be designed and
+reviewed at the protected ruleset/check owner; this tranche changes no ruleset,
+check identity, freshness requirement or bootstrap policy.
+
+Related: Platform #787 (existing deployment-speed owner; not a new tracker).
+
+Before effect activation, protected owners still need independent security
+review and a supported qualification/evidence bridge, immutable artifact binding,
+an exact-source required-plan bootstrap and target-specific controllers. Those
+controllers must validate approved predecessor/successor transitions under their
+effect locks, persist intent before writes, reconcile uncertain original
+requests and reject logical replays. This read-only schema deliberately has no
+ancestry-based deployment ordering or effect-authority switch. Team, Wazuh,
+OpenBao and provider acceptance/recovery remain separate. Existing test-environment,
+spend and customer-enrollment holds remain unchanged.
+
+Offline proof (real RS256 verification, synthetic GitHub/root-policy reads):
+
+    python3 -I ansible/roles/gateway-runner/tests/test-plan-gate-release-source.py
+
+This is source-entrypoint proof, not installed-gateway or live-plan acceptance.
