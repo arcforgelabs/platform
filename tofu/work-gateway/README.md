@@ -97,7 +97,7 @@ This stack is not in automatic apply; merge does not itself build the server.
    Cloud-init **does not yet create it**. Never partition a whole-device md
    member. Filesystem free space is not partition-table free space.
 6. Parent adds the fixed RoboForge runtime entry point below; no fake customer.
-7. Haven runs G2–G5 on merged source: serving beta, staff sign-in, ext4 state,
+7. Haven runs G2–G5 on merged source: serving official main commit, staff sign-in, ext4 state,
    separate mirrored Btrfs worktrees, missing-mount refusal, reboot persistence,
    offsite restore, stopped-Gateway recovery and authorized rebuild drill.
 
@@ -185,9 +185,10 @@ refused until a separately reviewed bootstrap reconciliation or rebuild.
   OpenBao paths, not team-backup.env; see [independent internal backup custody](../maintenance-gateway/README.md#independent-internal-backup-custody-848--846).
 - Layout selection/creation, mount persistence, measured budget acceptance,
   sandbox/restore acceptance and stopped-Gateway recovery remain G1–G5 work. The startup guard is source proof, not reboot acceptance.
-- Resolve the current published beta and record its exact serving version at
-  activation; the reviewed host pin/role then refuses release drift. Refresh
-  a stale pin through source review, not a silent provider/runtime substitute.
+- Build the frozen official main commit with the stock git installer and retain
+  the dev channel; see [source build and recovery](../../docs/operations/team-source-build.md).
+  Record the exact serving revision at activation. The reviewed host pin/role
+  refuses source drift; refresh it through source review, not a silent substitute.
 
 This is local stacked implementation source, not activation. Identity source
 and protected merges remain parent-owned. No Haven migration, deletion,

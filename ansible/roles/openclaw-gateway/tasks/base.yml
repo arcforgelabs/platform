@@ -6,6 +6,12 @@
     update_cache: true
     cache_valid_time: 3600
 
+- name: Install Git for the team source build
+  ansible.builtin.apt:
+    name: git
+    state: present
+  when: openclaw_gateway_profile == 'team'
+
 - name: Turn on unattended upgrades
   ansible.builtin.copy:
     dest: /etc/apt/apt.conf.d/20auto-upgrades

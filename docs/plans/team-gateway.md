@@ -26,16 +26,16 @@ Samuel, 6 November 2026:
   samuel@arcforge.au as the sole initial application staff member/administrator
   (the existing support_email field). Guests remain disabled. This grants no
   private infrastructure, billing or root access.
-- Install the latest published beta for RoboForge and keep its beta channel.
+- Build official upstream main for RoboForge and keep its dev channel.
   Samuel manages Daybreak; it is not a build dependency.
 - Haven, Arc and Cato stay in place. Preserve state and keys. No Haven state copy,
   ingress cutover, retirement or deletion belongs to this delivery.
 - Keep old team.arcforge.au until replacement acceptance; later redistribution
   is a separate stage, not a reason to switch existing ingress early.
 
-The registry beta tag was 2026.11.5-beta.1 at the 6 November source check.
-Resolve the beta tag again before installation. Record the exact installed version in the Deploy record.
-Use the supported beta update channel after installation, not a fixed stable release or a custom updater.
+Samuel confirmed main/dev on 9 November, superseding the published-beta choice.
+The [source-build runbook](../operations/team-source-build.md) records the frozen official
+main revision, stock installer/updater, provenance checks and recovery gates.
 Channel selection does not itself enable unattended installation or restart.
 
 The existing tofu/work-gateway stack remains the single bare-metal owner.
@@ -82,7 +82,7 @@ The original 6 November maintenance-first direction now uses Haven, not a new Li
    through prod-forge-gateway. Provider provisioning and credential custody remain
    with the existing authorized gateway operator, not this certificate selector.
    Preserve G1–G5's storage, restore, rebuild and named-delete gates.
-3. **Initial acceptance.** Prove RoboForge's serving beta, approved staff/admin
+3. **Initial acceptance.** Prove RoboForge's serving main commit, approved staff/admin
    sign-in, guest denial, separate widget renderer and requested stopped-Gateway
    recovery from Haven. Record the seven-day checks, not just a successful build.
 4. **Retain existing service.** Haven/Arc/Cato and their state/keys remain. No
@@ -141,9 +141,9 @@ An NVMe label does not prove power-loss protection. G1 picks a route:
 - Secrets through OpenBao only. Wazuh agent through `security-agent`.
 - Alerts off the box (Grafana Cloud): md array degraded, Btrfs device errors, disk and metadata use,
   Gateway readiness, real turn failures. Vultr has no disk alert for bare metal.
-- Pin the approved release in the host profile. Verify the serving process version.
-  Resolve the latest published beta at deployment; the source check found 2026.11.5-beta.1.
-  Keep the supported update channel set to beta. Do not inherit customer release 2026.10.9.
+- Freeze the approved official main commit in the team host profile. Verify both the
+  source revision and serving process, not just its shared package version.
+  Keep the supported update channel set to dev. Do not inherit a customer or beta package.
   Keep the lifecycle owner and installation separate from development checkouts.
   Apply service TMPDIR, memory and restore-space budgets to the actual service.
   Fail closed when the worktree mount is absent. Prove mount persistence after reboot.

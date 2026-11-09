@@ -71,13 +71,11 @@
 # `openclaw update` owns the version.
 - name: Install OpenClaw, first time only
   ansible.builtin.command:
-    argv:
-      - bash
-      - "{{ openclaw_gateway_cache_dir }}/install.sh"
-      - --no-onboard
-      - --version
-      - "{{ openclaw_gateway_version }}"
-      - --verify
+    argv: >-
+      {{ ['bash', openclaw_gateway_cache_dir ~ '/install.sh', '--no-onboard', '--no-prompt',
+          '--version', openclaw_gateway_source_revision if openclaw_gateway_profile == 'team' else openclaw_gateway_version,
+          '--verify'] + (['--install-method', 'git', '--git-dir', openclaw_gateway_source_dir]
+          if openclaw_gateway_profile == 'team' else []) }}
     chdir: "{{ openclaw_gateway_home }}"
   become: true
   become_user: "{{ openclaw_gateway_user }}"
