@@ -347,6 +347,15 @@ another commit, and a tarball with an unsafe path. It also checks that the
 gate prints `main-code` only for a `pull_request_data` stack on a pull
 request and `checkout` otherwise, and that any other gate line plans
 nothing.
+Section 10 invokes the installed `platform-plan-gate --release-source` CLI
+with its actual token helper, root-owned policy files, RS256 verification
+and loopback HTTP transport. It accepts protected C=Q divergent from advancing
+main with independent P and the exact tree; moved/unprotected release heads,
+missing policy, writable/runner-owned/symlink policy files and a writable
+policy directory fail closed. Success is exact inspection JSON, refusals have
+empty stdout, and neither decrypts nor starts a sandbox unit. The existing
+unexpected-output consumer cases also feed that actual success JSON to
+`platform-tofu plan`, which must reject it before decryption.
 
 The **Role tests** workflow runs both on every pull request as the required
 check `role-test`.
@@ -563,3 +572,27 @@ Offline proof (real RS256 verification, synthetic GitHub/root-policy reads):
     python3 -I ansible/roles/gateway-runner/tests/test-plan-gate-release-source.py
 
 This is source-entrypoint proof, not installed-gateway or live-plan acceptance.
+The installed-command/root-filesystem/HTTP boundary belongs to section 10 of
+the existing `tests/plan-gate-attack.sh` disposable-container fixture, already
+run by the required Role tests check. Do not run that root fixture on a real
+host. From the repository root, only on an approved disposable Docker host:
+
+    docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
+      -v "$PWD/.github/workflows:/workflows:ro" \
+      ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b \
+      /role/tests/plan-gate-attack.sh
+
+Expected evidence is section 10's acceptance JSON and named refusals, the
+consumer's no-source refusal, and final `ALL PASS`. This extends the existing
+root-security fixture rather than replaying the offline contract matrix:
+mocked root reads cannot detect insecure filesystem ownership/modes, and
+mocked API calls cannot prove the installed helper's HTTP integration. No
+production hook is needed. Container startup/package installation and the
+existing token-lag cases dominate its cost; record actual CI wall time rather
+than claiming the fixture meets the five-second unit-test budget.
+
+Local syntax/offline results do not establish that this container run passed.
+Until an exact-head Role tests receipt is available, the installed-command
+proof remains pending. This credential-free synthetic container evidence
+does not require live activation; GitHub branch protection, installed-gateway
+freshness, live qualification and provider acceptance remain unproved.

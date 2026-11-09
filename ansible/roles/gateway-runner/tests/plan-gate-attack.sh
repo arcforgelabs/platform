@@ -500,17 +500,6 @@ for case in "bootstrap honest" "github honest" "prod-arc-node push" "customers p
   printed="$("$lib/platform-plan-gate" "$1" <<<"$(mint "$2")" 2>/dev/null)"; code=$?
   [ "$code" = 0 ] && [ "$printed" = checkout ] && pass "the gate prints checkout for $1 on $2" || fail "gate stdout for $1 on $2 ($code): $printed"
 done
-# A gate that prints nothing, or anything else, plans nothing.
-cp "$lib/platform-plan-gate" /tmp/gate.saved
-for line in "" "main-code" "checkout extra"; do
-  printf '#!/bin/sh\ncat >/dev/null\nprintf "%%s\\n" "%s"\n' "$line" >/tmp/odd-gate
-  install -o root -g root -m 0700 /tmp/odd-gate "$lib/platform-plan-gate"
-  rm -f /tmp/sops-ran /tmp/sdrun.args
-  out="$(runner_sudo /usr/local/sbin/platform-tofu plan tofu/bootstrap <<<"$(mint honest)" 2>&1)" && fail "planned with gate line '$line'" ||
-    { grep -q 'the gate gave no source' <<<"$out" && [ ! -e /tmp/sops-ran ] && [ ! -e /tmp/sdrun.args ] &&
-      pass "a gate line '$line' plans nothing and decrypts nothing" || fail "gate line '$line': $out"; }
-done
-install -o root -g root -m 0700 /tmp/gate.saved "$lib/platform-plan-gate"
 printed="$("$lib/platform-plan-gate" customers <<<"$(mint data)" 2>/dev/null)"
 [ "$printed" = "main-code $(printf 'a%.0s' $(seq 40)) $(printf 'd%.0s' $(seq 40)) customers" ] &&
   pass "the gate prints main's commit, the pull request's commit and the data directory for customers" || fail "gate stdout: $printed"
@@ -519,6 +508,91 @@ cp /etc/arcforge/platform/plan-stacks /tmp/plan-stacks.saved
 python3 -I -c 'import json, sys; p = json.load(open(sys.argv[1])); p["customers"]["extra"] = 1; json.dump(p, open(sys.argv[1], "w"))' /etc/arcforge/platform/plan-stacks
 try "needs exactly class and a data directory" tofu/customers data
 cp /tmp/plan-stacks.saved /etc/arcforge/platform/plan-stacks
+
+echo "== 10. Installed frozen release inspection: real root policy and HTTP transport, no effect"
+# Reuse push's authenticated live plan job. P is the older main commit c;
+# main is now a, while admitted base b -> C=d diverges from main.
+release_policy=/etc/arcforge/platform/release-sources
+cat >"$release_policy" <<'JSON'
+{"version":1,"sources":{"prod-arc-node":{"repository":"arcforgelabs/platform","releaseRef":"refs/heads/release/2026.11.10","baseSha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","candidateSha":"dddddddddddddddddddddddddddddddddddddddd","candidateTree":"798b600584b1e72e2960f5ba5b7e62d8fe0aeb11","qualificationSha":"dddddddddddddddddddddddddddddddddddddddd","toolingSha":"cccccccccccccccccccccccccccccccccccccccc"}}}
+JSON
+chmod 0600 "$release_policy"
+release_inspect() {
+  local token
+  rm -f /tmp/sops-ran /tmp/sdrun.args
+  token="$(mint push '{"sha":"cccccccccccccccccccccccccccccccccccccccc","workflow_sha":"cccccccccccccccccccccccccccccccccccccccc","job_workflow_sha":"cccccccccccccccccccccccccccccccccccccccc"}')" || return
+  "$lib/platform-plan-gate" --release-source prod-arc-node <<<"$token" >/tmp/release.out 2>/tmp/release.err
+}
+release_quiet() {
+  [ ! -e /tmp/sops-ran ] && [ ! -e /tmp/sdrun.args ]
+}
+release_inspect; code=$?
+# Exact inspection JSON is neither checkout/main-code nor an apply commit.
+if [ "$code" = 0 ] && release_quiet && python3 -I - /tmp/release.out <<'PYRELEASE'
+import json, sys
+with open(sys.argv[1]) as f:
+    result = json.load(f)
+expected = {
+    "kind": "arcforge.release-source/v1", "stack": "prod-arc-node", "effectAuthorized": False,
+    "repository": "arcforgelabs/platform", "releaseRef": "refs/heads/release/2026.11.10",
+    "baseSha": "b" * 40, "candidateSha": "d" * 40,
+    "candidateTree": "798b600584b1e72e2960f5ba5b7e62d8fe0aeb11",
+    "qualificationSha": "d" * 40, "toolingSha": "c" * 40,
+}
+assert result == expected and result["effectAuthorized"] is False, result
+PYRELEASE
+then
+  pass "installed --release-source accepts protected divergent C=Q, independent P and exact tree, without decrypting or starting a unit"
+  cat /tmp/release.out
+else
+  fail "release inspection ($code): $(cat /tmp/release.err /tmp/release.out)"
+fi
+# Feed the actual success object into the existing unexpected-gate-output
+# consumer test below; even a successful inspection must never authorize it.
+release_printed="$(cat /tmp/release.out)"
+release_refused() { # <expected diagnostic> <case label>
+  local code
+  release_inspect; code=$?
+  if [ "$code" = 1 ] && [ ! -s /tmp/release.out ] && release_quiet && grep -Fq -- "$1" /tmp/release.err; then
+    pass "installed --release-source refused $2 with empty stdout and no effect: $(cat /tmp/release.err)"
+  else
+    fail "release refusal $2 expected '$1' ($code): $(cat /tmp/release.err /tmp/release.out)"
+  fi
+}
+for flag in release-moved release-unprotected; do
+  touch "$fake/$flag"
+  release_refused "the protected release branch is missing, unprotected or moved from C" "$flag"
+  rm -f "$fake/$flag"
+done
+chmod 0620 "$release_policy"
+release_refused "$release_policy is not a root-owned file" writable-policy
+chmod 0600 "$release_policy"
+chown platform-runner:platform-runner "$release_policy"
+release_refused "$release_policy is not a root-owned file" runner-owned-policy
+chown root:root "$release_policy"
+mv "$release_policy" /tmp/release-sources.link-target
+ln -s /tmp/release-sources.link-target "$release_policy"
+release_refused "$release_policy is not a root-owned file" symlink-policy
+rm -f "$release_policy"
+mv /tmp/release-sources.link-target "$release_policy"
+chmod 0775 /etc/arcforge/platform
+release_refused "/etc/arcforge/platform is not a root-owned directory" writable-policy-directory
+chmod 0755 /etc/arcforge/platform
+rm -f "$release_policy"
+release_refused "FileNotFoundError: [Errno 2] No such file or directory: '$release_policy'" missing-policy
+
+# A gate that prints nothing, or anything else, plans nothing.
+cp "$lib/platform-plan-gate" /tmp/gate.saved
+for line in "" "main-code" "checkout extra" "$release_printed"; do
+  printf '%s\n' "$line" >/tmp/odd-gate.out
+  printf '#!/bin/sh\ncat >/dev/null\ncat /tmp/odd-gate.out\n' >/tmp/odd-gate
+  install -o root -g root -m 0700 /tmp/odd-gate "$lib/platform-plan-gate"
+  rm -f /tmp/sops-ran /tmp/sdrun.args
+  out="$(runner_sudo /usr/local/sbin/platform-tofu plan tofu/bootstrap <<<"$(mint honest)" 2>&1)" && fail "planned with gate line '$line'" ||
+    { grep -q 'the gate gave no source' <<<"$out" && [ ! -e /tmp/sops-ran ] && [ ! -e /tmp/sdrun.args ] &&
+      pass "a gate line '$line' plans nothing and decrypts nothing" || fail "gate line '$line': $out"; }
+done
+install -o root -g root -m 0700 /tmp/gate.saved "$lib/platform-plan-gate"
 
 echo
 [ "$fails" = 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }
