@@ -5,8 +5,14 @@
       - inventory_hostname is match('^prod-forge-openbao(-drill|-unseal)?$')
       - openbao_seal in ['static', 'migrate', 'transit', 'shamir']
       - (openbao_seal == 'shamir') == (inventory_hostname == 'prod-forge-openbao-unseal')
-      # The seal move is for the main host only; the drill host keeps its seal.
-      - openbao_seal not in ['migrate', 'transit'] or inventory_hostname == 'prod-forge-openbao'
+      - openbao_seal != 'migrate' or inventory_hostname == 'prod-forge-openbao'
+      - openbao_seal != 'transit' or inventory_hostname in ['prod-forge-openbao', 'prod-forge-openbao-drill']
+      # A transit snapshot needs the same key, but a separate drill token.
+      # Refuse the production token input before any host or secret task.
+      - >-
+        inventory_hostname != 'prod-forge-openbao-drill' or
+        (openbao_seal == 'transit' and
+         openbao_transit_sops_file == openbao_secrets_dir ~ '/drill-transit-token.sops.yaml')
       - ansible_distribution == 'Ubuntu'
       - ansible_distribution_release == 'resolute'
       - ansible_architecture == 'x86_64'
@@ -191,7 +197,7 @@
   ansible.builtin.include_tasks: static-seal.yml
   when: openbao_seal in ['static', 'migrate']
 
-- name: Place the transit seal token (main OpenBao host, during and after the seal move)
+- name: Place the host-specific transit seal token
   ansible.builtin.include_tasks: transit-seal.yml
   when: openbao_seal in ['migrate', 'transit']
 

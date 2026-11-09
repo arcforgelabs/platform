@@ -7,7 +7,7 @@
 #   sudo scripts/openbao/restore-drill.sh            # latest snapshot in R2
 #   sudo scripts/openbao/restore-drill.sh --live     # a fresh snapshot instead
 #
-# Before: the drill host exists and is configured, with the same seal key:
+# Before: the isolated drill host uses the same transit key and its own token:
 #   platform-openbao drill-host-up <commit>    (tofu workspace "drill")
 #   platform-openbao drill-playbook <commit>   (inventory/drill.yml)
 # and the read-only key openbao-r2-reader is in $R2_ENV, as mint-token wrote
@@ -15,8 +15,8 @@
 # After: platform-openbao drill-host-down <commit>.
 #
 # The drill host is initialised with a throwaway init whose output is never
-# kept: the restore replaces its keyring with production's, which the shared
-# static seal key opens. Then the gateway signs in to the drill host with its
+# kept: the restore replaces its keyring with production's, which the same
+# transit key opens through the drill's separate token. The gateway then uses its
 # production identity and reads the latest gate/ secret back.
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
@@ -89,7 +89,7 @@ bao operator raft snapshot restore -force "$work/raft.snap"
 unset BAO_TOKEN
 say "restored on $DRILL"
 
-wait_unsealed || die "$DRILL is sealed after restore: seal key mismatch?"
+wait_unsealed || die "$DRILL is sealed after restore: check transit key, drill token and reachability"
 
 BAO_TOKEN="$(gateway_login)" || die "gateway cannot sign in to the restored data"
 export BAO_TOKEN

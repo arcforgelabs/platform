@@ -72,6 +72,30 @@ Keep the main host running and resolve the reported failure before a planned res
 A passing result proves past renewal, not future availability or recovery.
 This check does not grant secret access, install the wrapper or authorize a restart.
 
+## Transit restore drill
+
+The drill inventory selects the transit seal and a separate encrypted token input.
+It uses `secrets/openbao/drill-transit-token.sops.yaml`, with the `token` field.
+The first role task rejects a static drill or the production token input.
+The drill uses the existing `openbao-autounseal` key on the unseal box.
+The token file path separates inputs; it does not prove that the token values differ.
+
+This configuration is one prerequisite, not a complete live restore route.
+Do not run the role until the isolated host and its network policy are admitted.
+Mint a distinct drill token through the admitted ceremony.
+Record its accessor for exact revocation after the drill.
+The existing transit policy cannot revoke itself.
+Do not copy the production token or widen that policy.
+Keep the encrypted input and its secret register entry in the credential change.
+The backup inputs, restored gateway identity and cleanup route require separate custody checks.
+The role still installs its backup jobs; this patch does not isolate those credentials.
+
+`python3 -I ansible/roles/openbao/tests/test-transit-drill.py` exercises the actual admission task and HCL template.
+It uses native Ansible with local files, synthetic host facts and no secrets.
+It does not install packages, start services or contact a host.
+The retained real Bao restore proof covers synthetic loopback data only.
+Production upload, renewal, restore and cleanup receipts remain required by #778.
+
 ## Identities in OpenBao
 
 `scripts/openbao/init.sh` sets these up, then revokes the root token.
