@@ -523,6 +523,53 @@ or an apply commit. It cannot be used as a platform-tofu source instruction.
 Refusal emits no stdout. The result claims neither qualification success,
 artifact verification, target ordering nor permission to plan/apply.
 
+### Dormant exact PR source builder (#787)
+
+The internal `platform-plan-source.build_exact_pr_source` contract prepares
+source for the selected future immutable-SHA P ruleset caller. It takes an
+expected PR number and full head/base/merge/tree IDs, reads only the configured
+repository through the existing App helper, and requires an open non-draft
+same-repository PR into protected main. The live merge ref, commit tree and
+ordered base/head parents must agree. It reauthenticates after writing the
+immutable merge tar; any failure removes only its exclusively created output.
+An existing output is never replaced. The future caller must use its private
+root-owned output directory and wait for successful return before consumption.
+
+This reuses the existing exact tarball redirect, size/path normalization and
+sandbox archive format. It does not execute C, decrypt, admit a stack, report a
+plan or authenticate P. The source tuple is not qualification/effect authority.
+The candidate may normally supply Q=C; this builder does not certify Q success.
+The trusted caller must select expected identities outside candidate code and
+keep all helpers/reporting at installed protected owners or exact P.
+
+**Inactive:** there is no new CLI, gate instruction, sudo permission, policy or
+platform-tofu route. Unknown ruleset OIDC claims remain refused by the unchanged
+gate. The independent caller/producer authentication must be qualified before
+this function can meet any secret. Main-only stacks and validated-data overlays
+keep their existing distinct paths. Missing `pull_requests:read` at App token
+issuance or the PR API raises failure; there is no refresh, widened grant or
+credential fallback. No App permission has been changed or proven installed.
+
+Focused offline proof (synthetic API/archive inputs, real output composition):
+
+    python3 -I ansible/roles/gateway-runner/tests/test-plan-source-exact-pr.py
+
+Section 11 of the existing guarded disposable-container
+`tests/plan-gate-attack.sh` now exercises the installed root source owner via
+import, the real installed App helper with its existing throwaway signing key,
+and the loopback API/tarball redirect/codeload boundary. It covers exact merge
+bytes distinct from main, stale and moved-during-download identity, unsafe
+archive and wrong redirect refusals, token-permission refusal, existing-output
+preservation, no App token forwarding and no CLI/decrypt/unit activation.
+This fixture has **not been run for this source revision**: container capacity
+and execution are parent-allocated. Syntax and offline tests are not an
+installed-flow pass. No production credentials or grant changes are needed.
+
+This internal source foundation is not the real required PLAN or installed
+sandbox acceptance. Protected-policy custody, observed pinned-job OIDC claims,
+independent security review, exact-head CI and admitted installed-flow proof
+remain gates. Existing test-environment and effect holds remain unchanged.
+
 ### Upstream comparison and reuse
 
 Compared maintained openclaw/release-workflows at

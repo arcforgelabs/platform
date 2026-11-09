@@ -594,5 +594,88 @@ for line in "" "main-code" "checkout extra" "$release_printed"; do
 done
 install -o root -g root -m 0700 /tmp/gate.saved "$lib/platform-plan-gate"
 
+echo "== 11. Installed dormant exact PR source: real App helper and archive HTTP transport"
+# This is the internal owner contract, not a new admitted CLI/plan route.
+# The existing container guard, root install and throwaway App signing key
+# above apply. No module, token, transport or archive method is mocked.
+rm -f /tmp/sops-ran /tmp/sdrun.args "$fake/codeload-auth"
+if python3 -I - "$fake" <<'PYEXACT'
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sys
+import tarfile
+import tempfile
+import urllib.error
+
+assert os.geteuid() == 0 and Path("/.dockerenv").is_file(), "container root only"
+loader = importlib.machinery.SourceFileLoader("installed_plan_source", "/usr/local/libexec/platform-runner/platform-plan-source")
+source = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+loader.exec_module(source)
+fixture = Path(sys.argv[1])
+with tempfile.TemporaryDirectory(prefix="exact-pr-", dir="/run/platform-tofu") as directory:
+    archive = Path(directory) / "source.tar"
+
+    def build():
+        return source.build_exact_pr_source(787, "1" * 40, "a" * 40, "b" * 40, "f" * 40, str(archive))
+
+    expected = {"repository": "arcforgelabs/platform", "pullRequest": 787,
+                "headSha": "1" * 40, "baseSha": "a" * 40,
+                "candidateSha": "b" * 40, "candidateTree": "f" * 40}
+    assert build() == expected
+    assert archive.stat().st_mode & 0o777 == 0o600
+    with tarfile.open(archive) as tar:
+        assert tar.extractfile("./tofu/github/exact-pr.tf").read() == b"# EXACT-PR-MERGE-CODE\n"
+    requests = [json.loads(line) for line in (fixture / "app-token-requests").read_text().splitlines()]
+    assert requests[-1] == {"permissions": {"contents": "read", "pull_requests": "read"}, "repositories": ["platform"]}
+    assert not (fixture / "codeload-auth").exists(), "App token forwarded to codeload"
+    print("PASS: installed builder composes exact merge archive through real token/API/redirect transport")
+
+    accepted = archive.read_bytes()
+    try:
+        build()
+        raise AssertionError("replaced accepted archive")
+    except FileExistsError:
+        assert archive.read_bytes() == accepted
+    print("PASS: installed exact source preserves existing accepted output")
+    archive.unlink()
+
+    cases = [
+        ("exact-moved", source.Refused, "same-repository"),
+        ("exact-move-on-download", source.Refused, "same-repository"),
+        ("tarball-unsafe", source.Refused, "unsafe path"),
+        ("redirect-other-commit", source.Refused, "tarball redirect is for"),
+        ("redirect-elsewhere", source.Refused, "tarball redirects to"),
+        ("exact-no-pr-permission", urllib.error.HTTPError, "403"),
+    ]
+    for flag, error_type, reason in cases:
+        (fixture / flag).touch()
+        try:
+            try:
+                build()
+                raise AssertionError(f"accepted {flag}")
+            except error_type as error:
+                assert reason in str(error), (flag, str(error))
+            assert not archive.exists(), f"partial source survived {flag}"
+            assert not Path("/tmp/sops-ran").exists() and not Path("/tmp/sdrun.args").exists()
+            assert not (fixture / "codeload-auth").exists()
+            print(f"PASS: installed exact source refuses {flag}, leaving no output or effect")
+        finally:
+            (fixture / flag).unlink()
+            if (fixture / "exact-moved").exists():
+                (fixture / "exact-moved").unlink()
+PYEXACT
+then pass "installed exact PR source transport and refusal boundaries"; else fail "installed exact PR source transport"; fi
+# The internal callable is intentionally unavailable through the installed CLI.
+if "$lib/platform-plan-source" --exact-pr-source 787 >/tmp/exact-cli.out 2>/tmp/exact-cli.err; then
+  fail "installed CLI enabled exact PR source"
+else
+  [ ! -s /tmp/exact-cli.out ] && grep -Fq 'platform-plan-source <main commit>' /tmp/exact-cli.err &&
+    [ ! -e /tmp/sops-ran ] && [ ! -e /tmp/sdrun.args ] &&
+    pass "installed CLI remains closed, with no decrypt or unit start" || fail "unexpected exact-source CLI refusal"
+fi
+
 echo
 [ "$fails" = 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }

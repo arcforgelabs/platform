@@ -37,6 +37,9 @@ jobs:
       - name: Frozen release source inspection binds C=Q and independent P without effect authority
         run: python3 -I ansible/roles/gateway-runner/tests/test-plan-gate-release-source.py
 
+      - name: Dormant exact PR source binds head base merge tree without admitting a plan
+        run: python3 -I ansible/roles/gateway-runner/tests/test-plan-source-exact-pr.py
+
       - name: platform-openbao takes one known step and one commit on main
         run: python3 -I ansible/roles/gateway-runner/tests/test-platform-openbao.py
 
