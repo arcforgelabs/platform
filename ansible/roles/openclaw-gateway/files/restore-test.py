@@ -47,8 +47,9 @@ class Failed(Exception):
     pass
 
 
-def run(args, env=None, timeout=900):
-    out = subprocess.run(CLI + args, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout, check=False)
+def run(args, env=None, timeout=900, cli=None):
+    cli = CLI if cli is None else cli
+    out = subprocess.run(cli + args, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout, check=False)
     if out.returncode:
         raise Failed(f"openclaw {' '.join(args[:2])} exited {out.returncode}")
     return out.stdout
@@ -100,11 +101,12 @@ def tree(path: str) -> tuple:
     return files, size
 
 
-def wait_ready(env: dict, port: int, gateway: subprocess.Popen, tries: int = 24) -> None:
+def wait_ready(env: dict, port: int, gateway: subprocess.Popen, tries: int = 24, cli=None) -> None:
+    cli = CLI if cli is None else cli
     for _ in range(tries):
         if gateway.poll() is not None:
             raise Failed(f"the throwaway Gateway exited {gateway.returncode} before it answered")
-        probe = subprocess.run(CLI + ["gateway", "status", "--require-rpc", "--port", str(port)], env=env,
+        probe = subprocess.run(cli + ["gateway", "status", "--require-rpc", "--port", str(port)], env=env,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60, check=False)
         if probe.returncode == 0:
             return
@@ -135,7 +137,9 @@ def main(argv: list) -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--namespace", required=True)
     p.add_argument("--port", type=int, required=True)
+    p.add_argument("--cli-json", type=json.loads, default=CLI)
     a = p.parse_args(argv)
+    cli = a.cli_json
     # A stopped run still cleans up (the finally below); a killed one is cleaned by the next run.
     for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(signum, on_signal)
@@ -145,8 +149,8 @@ def main(argv: list) -> int:
     target = tempfile.mkdtemp(prefix=PREFIX, dir=HOME)
     gateway = None
     try:
-        run(["backup", "create", "--verify", "--to", "offsite", "--namespace", a.namespace])
-        run(["backup", "restore", "--from", "offsite", "--namespace", a.namespace, "latest", "--target", target])
+        run(["backup", "create", "--verify", "--to", "offsite", "--namespace", a.namespace], cli=cli)
+        run(["backup", "restore", "--from", "offsite", "--namespace", a.namespace, "latest", "--target", target], cli=cli)
         state, assets = state_asset(target)
         config = os.path.join(state, "openclaw.json")
         if not os.path.isfile(config):
@@ -161,9 +165,9 @@ def main(argv: list) -> int:
         if live_ids != restored_ids:
             raise Failed(f"restored agents ({len(restored_ids)}) differ from live agents ({len(live_ids)})")
         env = dict(os.environ, OPENCLAW_STATE_DIR=state, OPENCLAW_CONFIG_PATH=config, **QUIET)
-        gateway = subprocess.Popen(CLI + ["gateway", "--port", str(a.port)], env=env, start_new_session=True,
+        gateway = subprocess.Popen(cli + ["gateway", "--port", str(a.port)], env=env, start_new_session=True,
                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        wait_ready(env, a.port, gateway)
+        wait_ready(env, a.port, gateway, cli=cli)
         files, size = tree(state)
         print(json.dumps({"result": "ok", "assets": assets, "state_files": files, "state_bytes": size,
                           "agents": len(restored_ids)}))

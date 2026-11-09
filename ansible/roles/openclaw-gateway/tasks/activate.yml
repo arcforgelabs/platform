@@ -35,6 +35,29 @@
   become_user: "{{ openclaw_gateway_user }}"
   environment: "{{ openclaw_gateway_env }}"
 
+
+# The fixed operator model-login route cannot receive deployment variables.
+# Render its executable from the same selector used by all role consumers.
+- name: Ensure the team operator command directory exists
+  ansible.builtin.file:
+    path: /usr/local/libexec
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: openclaw_gateway_profile == 'team'
+
+- name: Bind the team operator command to the checked source
+  ansible.builtin.copy:
+    dest: /usr/local/libexec/openclaw-team-cli
+    content: |
+      #!/bin/sh
+      exec {{ openclaw_gateway_cli | map('quote') | join(' ') }} "$@"
+    owner: root
+    group: root
+    mode: "0755"
+  when: openclaw_gateway_profile == 'team'
+
 - name: Look for the sandbox image
   ansible.builtin.command:
     argv: [docker, image, inspect, --format, "{{ '{{.Id}}' }}", "{{ openclaw_gateway_sandbox_image }}"]

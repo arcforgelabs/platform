@@ -46,6 +46,12 @@ used. Git is installed before the source build. The role checks exact HEAD,
 official origin and no tracked source modifications before onboarding or
 configuration. Its team CLI binds directly to that checkout's dist/entry.js, so
 an older package on PATH cannot satisfy the release check or run role operations.
+Backup scheduling and the staff/restore helpers receive that same selected
+command explicitly, including every throwaway Gateway and readiness probe. Their
+standalone/customer defaults remain the existing PATH command. The team-only,
+root-owned /usr/local/libexec/openclaw-team-cli entry is rendered from this same
+selector for the fixed operator model-login route; it never discovers a package
+through PATH. This is a command binding, not another updater or privilege grant.
 The golden config selects update.channel: dev. Existing installations are not
 silently converted or reset by a role rerun: source drift fails closed.
 

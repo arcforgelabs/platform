@@ -20,7 +20,8 @@
 
 - name: Provision explicit durable staff roles through private stock RPC
   ansible.builtin.command:
-    argv: [python3, /usr/local/libexec/openclaw-provision-staff-roles]
+    argv: [python3, /usr/local/libexec/openclaw-provision-staff-roles,
+           --cli-json, "{{ openclaw_gateway_cli | to_json }}"]
     stdin: "{{ openclaw_gateway_identity | to_json }}"
   become: true
   become_user: "{{ openclaw_gateway_user }}"
