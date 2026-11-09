@@ -22,6 +22,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install the versions.yaml Ansible core by checksum
+        run: |
+          sudo apt-get install -y -qq python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib
+          python3 scripts/install-ansible "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+
       - name: Fixed Clownfish retirement preserves accepted work and history
         run: python3 -I ansible/roles/gateway-runner/tests/test-platform-clownfish-retire.py
 
@@ -82,8 +88,6 @@ jobs:
 
       - name: Deploy keys are made once, and only their public half reaches the stacks
         run: |
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install -q ansible-core==2.17.7
           PATH="$RUNNER_TEMP/venv/bin:$PATH" bash ansible/roles/gateway-runner/tests/deploy-keys-test.sh
 
       - name: Connector package lifecycle in a throwaway Ubuntu container

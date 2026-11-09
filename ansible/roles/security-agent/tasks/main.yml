@@ -14,6 +14,35 @@
     fail_msg: "Customer hosts need Samuel's separate yes (step 10): set security_agent_customer_approved in the inventory."
     quiet: true
 
+# The token comes from tofu/grafana's sensitive output, on the controller,
+# into memory only. `platform-tofu output` runs init and `tofu output -json`
+# with no terminal; the raw `tofu` mode needs a terminal and an initialised
+# folder, so it failed here (queue platform#765).
+- name: Read this host's Grafana push token from tofu/grafana
+  ansible.builtin.set_fact:
+    security_agent_grafana_env: >-
+      {{ (lookup('ansible.builtin.pipe',
+          'cd ' ~ (security_agent_platform_repo | quote) ~
+          ' && platform-tofu output tofu/grafana') | from_json).alloy_env.value[inventory_hostname] | default('') }}
+  when: security_agent_grafana_token_from_tofu | bool
+  no_log: true
+
+# Check mode cannot install a package before it checks that package's files.
+- name: Read the installed packages for the dry run
+  ansible.builtin.package_facts:
+    manager: auto
+  when: ansible_check_mode
+
+- name: Render the agent configuration before package changes
+  ansible.builtin.set_fact:
+    security_agent_rendered_config: "{{ lookup('ansible.builtin.template', 'ossec.conf.j2') }}"
+  when: security_agent_wazuh | bool
+
+- name: Report dry-run package limits
+  ansible.builtin.debug:
+    msg: "Check mode skips apt source changes, enrollment and settings for absent packages. Live acceptance remains required."
+  when: ansible_check_mode
+
 - name: Install base packages
   ansible.builtin.apt:
     name: [curl, gnupg, ca-certificates, iproute2]
@@ -38,12 +67,12 @@
       enabled: "{{ security_agent_wazuh | bool }}"
   loop_control:
     loop_var: source
-  when: source.enabled | bool
+  when: source.enabled | bool and not ansible_check_mode
 
 # --- Wazuh agent ---------------------------------------------------------------
 
 - name: Wazuh agent
-  when: security_agent_wazuh | bool
+  when: security_agent_wazuh | bool and (not ansible_check_mode or 'wazuh-agent' in ansible_facts.packages)
   block:
     - name: Install the pinned Wazuh agent (no enrolment settings)
       ansible.builtin.apt:
@@ -60,8 +89,8 @@
         selection: hold
 
     - name: Agent configuration
-      ansible.builtin.template:
-        src: ossec.conf.j2
+      ansible.builtin.copy:
+        content: "{{ security_agent_rendered_config }}"
         dest: /var/ossec/etc/ossec.conf
         owner: root
         group: wazuh
@@ -101,6 +130,7 @@
       ansible.builtin.command: tailscale ip -4
       register: security_agent_tailnet_ip
       changed_when: false
+      check_mode: false
 
     # The key is made on wazuh-1 (password enrolment is off) and goes from
     # there to this host in memory. One key per host.
@@ -119,11 +149,13 @@
         NAME: "{{ inventory_hostname }}"
         IP: "{{ security_agent_tailnet_ip.stdout_lines[0] }}"
       delegate_to: "{{ security_agent_manager_host }}"
+      when: not ansible_check_mode
       register: security_agent_key_line
       changed_when: "'created' in security_agent_key_line.stderr"
       no_log: true
 
     - name: Check the key line
+      when: not ansible_check_mode
       ansible.builtin.assert:
         that:
           - security_agent_key_line.stdout_lines | length == 1
@@ -133,6 +165,7 @@
       no_log: true
 
     - name: Place the agent key
+      when: not ansible_check_mode
       ansible.builtin.copy:
         content: "{{ security_agent_key_line.stdout }}\n"
         dest: /var/ossec/etc/client.keys
@@ -143,6 +176,7 @@
       notify: Restart wazuh-agent
 
     - name: Note the key is present
+      when: not ansible_check_mode
       ansible.builtin.set_fact:
         security_agent_has_key: true
 
@@ -154,200 +188,6 @@
 
 # --- Grafana Alloy -------------------------------------------------------------
 
-- name: Install the pinned Alloy
-  ansible.builtin.apt:
-    name: "alloy={{ security_agent_alloy_package }}"
-    state: present
-    update_cache: true
-    allow_change_held_packages: true
-
-- name: Hold Alloy
-  ansible.builtin.dpkg_selections:
-    name: alloy
-    selection: hold
-
-- name: Alloy folders
-  ansible.builtin.file:
-    path: "{{ item.path }}"
-    state: directory
-    owner: "{{ item.owner }}"
-    group: "{{ item.owner }}"
-    mode: "{{ item.mode }}"
-  loop:
-    - { path: /etc/alloy, owner: root, mode: "0755" }
-    - { path: /var/lib/arcforge/metrics, owner: alloy, mode: "0775" }
-
-- name: Find Alloy files from earlier runs
-  ansible.builtin.find:
-    paths: /etc/alloy
-    patterns: "*.alloy"
-  register: security_agent_old_alloy
-
-- name: Remove Alloy files this host no longer needs
-  ansible.builtin.file:
-    path: "{{ item.path }}"
-    state: absent
-  loop: "{{ security_agent_old_alloy.files }}"
-  when: (item.path | basename | splitext | first) not in (['base'] + security_agent_roles)
-  notify: Restart alloy
-
-- name: Alloy configuration (base and this host's roles)
-  ansible.builtin.copy:
-    src: "alloy/{{ item }}.alloy"
-    dest: "/etc/alloy/{{ item }}.alloy"
-    owner: root
-    group: root
-    mode: "0644"
-  loop: "{{ ['base'] + (security_agent_roles | select('in', ['wazuh-manager', 'openbao', 'keycloak']) | list) }}"
-  notify: Restart alloy
-
-- name: Alloy reads the journal and auth logs
-  ansible.builtin.user:
-    name: alloy
-    groups: >-
-      {{ ['systemd-journal', 'adm']
-         + (['wazuh'] if 'wazuh-manager' in security_agent_roles else [])
-         + (['openbao-audit'] if 'openbao' in security_agent_roles else []) }}
-    append: true
-  notify: Restart alloy
-
-- name: Alloy settings and labels
-  ansible.builtin.copy:
-    dest: /etc/default/alloy
-    content: |
-      ## Managed by Ansible (arcforgelabs/platform ansible/roles/security-agent); do not edit.
-      CONFIG_FILE="/etc/alloy"
-      CUSTOM_ARGS="--server.http.listen-addr=127.0.0.1:12345 --disable-reporting"
-      RESTART_ON_UPGRADE=true
-      ARCFORGE_HOST="{{ inventory_hostname }}"
-      ARCFORGE_PROVIDER="{{ security_agent_provider }}"
-      ARCFORGE_ROLE="{{ security_agent_roles | join(',') if security_agent_roles else 'server' }}"
-      {% if 'keycloak' in security_agent_roles %}
-      KEYCLOAK_MANAGEMENT="{{ security_agent_keycloak_management }}"
-      KEYCLOAK_MANAGEMENT_SCHEME="{{ security_agent_keycloak_management_scheme }}"
-      KEYCLOAK_CERT_URL="{{ security_agent_keycloak_cert_url }}"
-      {% endif %}
-    owner: root
-    group: root
-    mode: "0644"
-  notify: Restart alloy
-
-# The staff box's nightly pg_dump writes no metric. Its newest file is the
-# last backup, for the "backup older than 26 hours" alert.
-- name: Backup age metric from the newest backup file
-  when: security_agent_backup_glob | length > 0
-  block:
-    - name: Backup age script
-      ansible.builtin.copy:
-        dest: /usr/local/sbin/arcforge-backup-age
-        content: |
-          #!/bin/sh
-          # Managed by Ansible (arcforgelabs/platform ansible/roles/security-agent); do not edit.
-          set -eu
-          newest="$(find {{ security_agent_backup_glob | dirname | quote }} -maxdepth 1 -type f \
-            -name {{ security_agent_backup_glob | basename | quote }} -printf '%T@\n' | sort -n | tail -n 1 | cut -d. -f1)"
-          [ -n "$newest" ] || exit 0
-          f=/var/lib/arcforge/metrics/keycloak_backup.prom
-          printf 'keycloak_backup_last_success_timestamp_seconds %s\n' "$newest" >"$f.tmp"
-          chmod 0644 "$f.tmp"
-          mv "$f.tmp" "$f"
-        owner: root
-        group: root
-        mode: "0755"
-
-    - name: Backup age units
-      ansible.builtin.copy:
-        dest: "/etc/systemd/system/arcforge-backup-age.{{ item.ext }}"
-        content: "{{ item.body }}"
-        owner: root
-        group: root
-        mode: "0644"
-      loop:
-        - ext: service
-          body: |
-            [Unit]
-            Description=Write the newest backup's time for Grafana
-            [Service]
-            Type=oneshot
-            ExecStart=/usr/local/sbin/arcforge-backup-age
-        - ext: timer
-          body: |
-            [Unit]
-            Description=Write the newest backup's time for Grafana, every 15 minutes
-            [Timer]
-            OnCalendar=*:0/15
-            Persistent=true
-            [Install]
-            WantedBy=timers.target
-      loop_control:
-        label: "{{ item.ext }}"
-
-    - name: Start the backup age timer
-      ansible.builtin.systemd_service:
-        name: arcforge-backup-age.timer
-        enabled: true
-        state: started
-        daemon_reload: true
-
-- name: Drop-in folder for alloy
-  ansible.builtin.file:
-    path: /etc/systemd/system/alloy.service.d
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
-
-- name: Alloy starts only with its token
-  ansible.builtin.copy:
-    dest: /etc/systemd/system/alloy.service.d/10-arcforge.conf
-    content: |
-      # Managed by Ansible (arcforgelabs/platform ansible/roles/security-agent); do not edit.
-      [Unit]
-      ConditionFileNotEmpty=/etc/alloy/grafana.env
-      [Service]
-      EnvironmentFile=/etc/alloy/grafana.env
-    owner: root
-    group: root
-    mode: "0644"
-  notify: Restart alloy
-
-# The token comes from tofu/grafana's sensitive output, on the controller,
-# into memory only. `platform-tofu output` runs init and `tofu output -json`
-# with no terminal; the raw `tofu` mode needs a terminal and an initialised
-# folder, so it failed here (queue platform#765).
-- name: Read this host's Grafana push token from tofu/grafana
-  ansible.builtin.set_fact:
-    security_agent_grafana_env: >-
-      {{ (lookup('ansible.builtin.pipe',
-          'cd ' ~ (security_agent_platform_repo | quote) ~
-          ' && platform-tofu output tofu/grafana') | from_json).alloy_env.value[inventory_hostname] | default('') }}
-  when: security_agent_grafana_token_from_tofu | bool
-  no_log: true
-
-- name: Place the Grafana push token
-  ansible.builtin.copy:
-    content: "{{ security_agent_grafana_env }}"
-    dest: /etc/alloy/grafana.env
-    owner: root
-    group: root
-    mode: "0600"
-  when:
-    - security_agent_grafana_token_from_tofu | bool
-    - security_agent_grafana_env is match('^GRAFANA_')
-  no_log: true
-  notify: Restart alloy
-
-- name: Check for the token
-  ansible.builtin.stat:
-    path: /etc/alloy/grafana.env
-  register: security_agent_token_file
-
-- name: Note whether the token is present
-  ansible.builtin.set_fact:
-    security_agent_has_token: "{{ security_agent_token_file.stat.exists and security_agent_token_file.stat.size > 0 }}"
-
-- name: Enable Alloy
-  ansible.builtin.systemd_service:
-    name: alloy
-    enabled: true
-    daemon_reload: true
+- name: Configure Alloy when its package is available
+  ansible.builtin.include_tasks: alloy.yml
+  when: not ansible_check_mode or 'alloy' in ansible_facts.packages

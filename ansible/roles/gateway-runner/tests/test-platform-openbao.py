@@ -64,6 +64,18 @@ class PlatformOpenbaoTests(unittest.TestCase):
                 with self.assertRaises(SystemExit, msg=argv):
                     po.main(argv)
 
+    def test_check_is_only_for_ansible_steps(self):
+        self.assertEqual(po.parse(["playbook", SHA, "--check"]), ("playbook", SHA))
+        for step in ("init", "bootstrap", "drill-host-up", "publish", "gate"):
+            with self.assertRaises(SystemExit):
+                po.parse([step, SHA, "--check"])
+        rs, work = self.fake_role_self()
+        with self.patched(rs, work), mock.patch.object(po.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            self.assertEqual(po.main(["playbook", SHA, "--check"]), 0)
+        self.assertEqual(run.call_args.args[0], ["ansible-playbook", "playbooks/openbao.yml", "--check", "--diff"])
+        self.assertEqual(rs.locks, [("gateway-role", True), ("openbao", False)])
+
     def test_root_only(self):
         with mock.patch.object(po.os, "geteuid", return_value=1000):
             with self.assertRaises(SystemExit):

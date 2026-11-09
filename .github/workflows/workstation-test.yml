@@ -8,6 +8,8 @@ on:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
     paths:
+      - versions.yaml
+      - scripts/install-ansible
       - tofu/tailscale/devices.*
       - tofu/tailscale/policy.hujson
       - tofu/tailscale/test-devices.py
@@ -62,13 +64,14 @@ jobs:
       # The runner is a throwaway machine, so the golden jobs run for real here.
       - name: Golden Linux jobs applied to the runner, twice, then audited
         run: |
-          # Ubuntu 24.04's ansible-core is 2.16, the forge server's version.
-          sudo apt-get install -y -qq ansible-core >/dev/null
-          sudo GOLDEN_TEST_THROWAWAY=yes ansible/roles/workstation/tests/test-local.sh
+          sudo apt-get install -y -qq python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib
+          python3 scripts/install-ansible "$RUNNER_TEMP/venv"
+          sudo env PATH="$RUNNER_TEMP/venv/bin:$PATH" GOLDEN_TEST_THROWAWAY=yes ansible/roles/workstation/tests/test-local.sh
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
 
       - name: Playbooks parse
         working-directory: ansible
-        # ansible-core comes from the step above.
+        # The pinned ansible-core comes from the step above.
         run: |
           ansible-playbook playbooks/workstation.yml --syntax-check
           ansible-playbook playbooks/workstation-audit.yml --syntax-check

@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Run one OpenBao install step on this host, from a commit on main. Root only.
 
-    sudo platform-openbao <step> main|<40-character commit on main>
+    sudo platform-openbao <step> main|<40-character commit on main> [--check]
 
 Steps (tofu/prod-forge-openbao/README.md, "Install day", platform#219):
 
@@ -129,8 +129,9 @@ def load_role_self(path: str = ROLE_SELF):
 
 
 def parse(argv: list[str]) -> tuple[str, str]:
-    if len(argv) != 2 or argv[0] not in (*STEPS, *DRILL_HOST, "publish") or not REF.fullmatch(argv[1]) \
-            or (argv[0] == "publish" and argv[1] == "main"):
+    if len(argv) not in (2, 3) or argv[0] not in (*STEPS, *DRILL_HOST, "publish") or not REF.fullmatch(argv[1]) \
+            or (argv[0] == "publish" and argv[1] == "main") or (len(argv) == 3 and
+                (argv[2] != "--check" or argv[0] not in STEPS or STEPS[argv[0]][0] != "ansible")):
         raise SystemExit(__doc__.split("\n\n")[1])
     return argv[0], argv[1]
 
@@ -215,6 +216,8 @@ def main(argv: list[str]) -> int:
     if step in DRILL_HOST:
         return drill_host(step, dest, env)
     cwd, cmd = STEPS[step]
+    if argv[2:] == ["--check"]:
+        cmd = [*cmd, "--check", "--diff"]
     rc = subprocess.run(cmd, cwd=os.path.join(dest, cwd), env=env).returncode
     return 1 if publish(out) and rc == 0 else rc
 
