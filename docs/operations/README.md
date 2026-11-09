@@ -81,8 +81,9 @@ completed consumer cutover, record these edges and any unresolved checks:
 - Brother-owned installations have no standard automatic service/deploy lane.
   Their credentials, installed integrations and commissioned maintenance remain
   intact. A source move never authorizes a stop or reinstall.
-- Bot owners retain Clownfish/ClawRouter operational paths. Their separate lane
-  coordinates any transfer; this change does not edit their owners.
+- ClawRouter retains its service owner. [Clownfish retirement](clownfish-retirement.md)
+  removes the former bot path under Platform #906. Do not restore its workers or schedules.
+  Final live removal and archive status require the evidence in that issue.
 
 No production acceptance, provider read or installed-consumer retirement is
 claimed by this source inventory. Historical source links remain provenance,
