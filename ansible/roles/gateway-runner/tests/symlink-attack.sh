@@ -6,7 +6,7 @@
 # real host:
 #
 #   docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
-#     --mount type=bind,src=/etc/ssl/certs/ca-certificates.crt,dst=/etc/ssl/certs/ca-certificates.crt,readonly \
+#     --mount type=bind,src=/etc/ssl/certs/ca-certificates.crt,dst=/run/fixture-ca.pem,readonly \
 #     ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b /role/tests/symlink-attack.sh
 #
 # The attack: a job (as platform-runner) puts a symlink where root makes the

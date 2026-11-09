@@ -19,7 +19,7 @@ class BootstrapFailure(unittest.TestCase):
                     env_file = Path(tmp) / "bash-env"
                     env_file.write_text('''
 [() {
-  case "$2" in /.dockerenv|/workflows/plan.yml|/etc/ssl/certs/ca-certificates.crt) return 0 ;; esac
+  case "$2" in /.dockerenv|/workflows/plan.yml|/run/fixture-ca.pem) return 0 ;; esac
   builtin [ "$@"
 }
 command() {
