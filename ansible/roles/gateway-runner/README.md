@@ -585,6 +585,7 @@ run by the required Role tests check. Do not run that root fixture on a real
 host. From the repository root, only on an approved disposable Docker host:
 
     docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
+      --mount type=bind,src=/etc/ssl/certs/ca-certificates.crt,dst=/run/fixture-ca.pem,readonly \
       -v "$PWD/.github/workflows:/workflows:ro" \
       ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b \
       /role/tests/plan-gate-attack.sh
