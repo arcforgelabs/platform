@@ -12,7 +12,7 @@
     that:
       - openclaw_gateway_customer.id is match('^c[0-9abcdefghjkmnpqrstvwxyz]{5}$')
       - inventory_hostname == 'prod-gw-' ~ openclaw_gateway_customer.id ~ '-' ~ (openclaw_gateway_customer.instance | default('01'))
-      - openclaw_gateway_customer.login == 'email_code'
+      - openclaw_gateway_customer.login in ['email_code', 'arcforge']
     quiet: true
   when: openclaw_gateway_profile == 'customer'
 
@@ -24,7 +24,10 @@
       - openclaw_gateway_internal.staff.emails is sequence
       - openclaw_gateway_internal.staff.emails is not string
       - openclaw_gateway_internal.staff.emails | length > 0
-      - openclaw_gateway_internal.staff.emails | select('match', '^[a-z0-9][a-z0-9._+-]*@arcforge[.]au$') | list | length == openclaw_gateway_internal.staff.emails | length
+      - >-
+        openclaw_gateway_internal.staff.emails
+        | select('match', '^[a-z0-9][a-z0-9._+-]*@arcforge[.]au$') | list | length
+        == openclaw_gateway_internal.staff.emails | length
       - openclaw_gateway_internal.staff.emails | unique | length == openclaw_gateway_internal.staff.emails | length
       - "'identity@arcforge.au' not in openclaw_gateway_internal.staff.emails"
       - openclaw_gateway_internal.support_email in openclaw_gateway_internal.staff.emails

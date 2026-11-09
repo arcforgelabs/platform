@@ -25,9 +25,11 @@ holds the client's real names (`display_name` and `legal_name`):
 
 `gw` is the role code for an OpenClaw Gateway, the only client role today.
 The instance starts at `01`. A replacement is built as the next instance
-beside the old one; the old one is deleted after the new one passes its
-restore test (platform#486):
+beside the old one. Existing customers retain their state under the
+[state-preservation contract](../docs/operations/customer-state-preservation.md).
+The restore test is one gate, not approval to delete the old host:
 `sudo -n platform-customer-gateway restore-test <client id> main`.
+Retirement needs separate authority for each named resource.
 
 Find a client from an ID, or an ID from a name, with
 `scripts/customers/client-id whois <client id or part of a name>`. It searches

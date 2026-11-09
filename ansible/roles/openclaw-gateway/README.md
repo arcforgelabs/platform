@@ -48,6 +48,16 @@ use may pay MCP startup time. This does not migrate an existing installation or
 prove its selected release. Reusable procedures now live in
 [OpenClaw maintenance](../../../docs/operations/openclaw-maintenance.md).
 
+## Customer adoption and sign-in
+
+Existing customers retain state under the
+[preservation contract](../../../docs/operations/customer-state-preservation.md).
+The role accepts the module's two declared login modes: `email_code` and `arcforge`.
+This admission check does not change Access policies, customer roles or device grants.
+The older customer runtime pin still needs compatibility proof before activation.
+See the [native support record](../../../docs/operations/customer-computer-native-support.md)
+for the Windows transport gap and its separate product proposal.
+
 ## Inputs
 
 - `customers/<client id>.yaml` (the playbook loads every file, or one with

@@ -268,6 +268,43 @@ class InternalProfile(unittest.TestCase):
                     if not reached:
                         self.assertIn('The installed release differs from this deployment', result.stdout)
 
+    def test_customer_identity_accepts_declared_login_modes_and_keeps_host_boundary(self):
+        # The customer module supports these two modes. Execute the role owner,
+        # not a copied predicate; stop before provider reads or host mutation.
+        defaults = yaml.safe_load((ROLE / 'defaults/main.yml').read_text())
+        cases = [('email_code', 'prod-gw-c0test-01', True),
+                 ('arcforge', 'prod-gw-c0test-01', True),
+                 ('google', 'prod-gw-c0test-01', False),
+                 ('arcforge', 'prod-gw-c0test-02', False)]
+        plays = []
+        for login, host, accepted in cases:
+            values = defaults | {
+                'ansible_distribution': 'Ubuntu', 'ansible_distribution_release': 'resolute',
+                'inventory_hostname': host, 'openclaw_gateway_profile': 'customer',
+                'openclaw_gateway_customer': {'id': 'c0test', 'login': login, 'agent_name': 'Test'},
+            }
+            plays.append({'hosts': 'localhost', 'connection': 'local', 'gather_facts': False,
+                'vars': values, 'tasks': [
+                    {'ansible.builtin.set_fact': {'identity_refused': False}},
+                    {'block': [{'ansible.builtin.include_tasks': str(ROLE / 'tasks/identity.yml')}],
+                     'rescue': [
+                         {'ansible.builtin.assert': {'that': [
+                             "ansible_failed_task.name == 'Check the customer identity'",
+                         ]}},
+                         {'ansible.builtin.set_fact': {'identity_refused': True}},
+                     ]},
+                    {'ansible.builtin.assert': {'that': [
+                        'identity_refused == ' + ('false' if accepted else 'true'),
+                    ]}},
+                ]})
+        with tempfile.TemporaryDirectory(prefix='customer-identity-') as tmp:
+            playbook = Path(tmp) / 'identity.json'
+            playbook.write_text(json.dumps(plays))
+            result = subprocess.run([shutil.which('ansible-playbook'), '-i', 'localhost,', str(playbook)],
+                env=dict(os.environ, ANSIBLE_NOCOLOR='1'), text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()
