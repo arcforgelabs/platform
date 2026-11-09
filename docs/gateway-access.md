@@ -73,7 +73,12 @@ Scope 846 is not approval: the existing coordinator's
 actual queue/job, fresh fingerprint, worker Deploy, private effect admission and
 slot remain prerequisites, not checked by this selector. See the exact protocol
 and activation limits in [operator route](gateway-operator-route.md#team-lifecycle-scope-846).
-No provider/Tofu, mint, destroy, keys, model-login or arbitrary target is admitted.
+No Tofu, mint, destroy, keys, model-login or arbitrary target is admitted.
+The separate fixed `846 team-tunnel-proof SHA` and
+`846 team-tunnel-proof-cleanup SHA` operations admit only the disposable
+Cloudflare registration drill under the same parent Deploy/slot gates; see
+[the proof runbook](plans/team-tunnel-proof.md). They grant no production
+tunnel, DNS, Access, customer or paid compute mutation.
 
 Ordinary mint-token and linode-mint-token retain the existing outside
 staff-approve.sh batch by default, including the accessor file and one sign-in

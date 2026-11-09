@@ -282,7 +282,7 @@ def main(argv: list[str]) -> int:
 
 def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, team: bool = False) -> int:
     valid_target = client == TEAM_HOST if team else client == MAINTENANCE_HOST if maintenance else CLIENT_ID.fullmatch(client)
-    modes = (*MODES, "layout", "keys") if team else (*MODES, "keys") if maintenance else MODES
+    modes = (*MODES, "layout", "keys", "tunnel-proof", "tunnel-proof-cleanup") if team else (*MODES, "keys") if maintenance else MODES
     if maintenance and team or not valid_target or mode not in modes or not REF.fullmatch(sha):
         raise SystemExit("invalid Gateway deployment request")
     if os.geteuid() != 0:
@@ -313,6 +313,11 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
         manifest = os.path.join(dest, "hosts", client, "gateway.yml") if maintenance or team else os.path.join(dest, "customers", f"{client}.yaml")
         if not os.path.isfile(manifest):
             raise ValueError(f"the host profile is not on main at {sha[:12]}")
+        if team and mode in ("tunnel-proof", "tunnel-proof-cleanup"):
+            # Existing main-only owner and locks, no stack apply/output.
+            return subprocess.run(["/usr/bin/python3", "-I", "scripts/cloudflare/team-tunnel-proof.py",
+                                   "run" if mode == "tunnel-proof" else "cleanup"],
+                                  cwd=dest, env=env, timeout=360).returncode
         if team and mode == "layout":
             return team_layout(dest, env)
         if mode == "model-login":
