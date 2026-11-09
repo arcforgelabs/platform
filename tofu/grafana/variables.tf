@@ -17,8 +17,8 @@ variable "stack_slug" {
 
 variable "alloy_hosts" {
   type        = set(string)
-  description = "Hosts that get their own Alloy push token (ansible/inventory/hosts.yml). Customer hosts join only after Samuel's step 10 yes."
-  default     = ["wazuh-1", "prod-forge-gateway", "prod-staff-keycloak", "prod-keycloak"]
+  description = "Hosts that get their own Alloy push token (Ansible inventory or fixed internal host profile). Customer hosts join only after Samuel's step 10 yes."
+  default     = ["wazuh-1", "prod-forge-gateway", "prod-staff-keycloak", "prod-keycloak", "prod-arc-haven-02"]
 }
 
 variable "samuel_email" {
@@ -50,6 +50,7 @@ variable "public_pages" {
   default = {
     arcforge-au = "https://arcforge.au"
     team        = "https://team.arcforge.au/chat/arc"
+    roboforge   = "https://team.arcforge.space/"
     gandalf     = "https://gandalf.arcforge.au/"
     wit         = "https://gxzykqqpbg.arcforge.space/chat/wit"
   }

@@ -1,0 +1,57 @@
+---
+# Team must not install a Gateway while its off-box monitoring is unavailable.
+# Use only the established inventory, Grafana output and Wazuh key owner.
+- name: Require the fixed Team identity and Wazuh manager inventory
+  ansible.builtin.assert:
+    that:
+      - inventory_hostname == 'prod-arc-haven-02'
+      - openclaw_gateway_profile == 'team'
+      - security_agent_provider == 'vultr'
+      - security_agent_wazuh | bool
+      - security_agent_grafana_token_from_tofu | bool
+      - security_agent_manager_host in hostvars
+    fail_msg: >-
+      Team requires the existing security-agent defaults and wazuh-1 inventory;
+      do not bypass enrollment or borrow another host's token.
+    quiet: true
+
+- name: Require Team's own Grafana output before any package or runtime change
+  block:
+    - name: Read Team's token through the existing Grafana output owner
+      ansible.builtin.set_fact:
+        security_agent_grafana_env: >-
+          {{ (lookup('ansible.builtin.pipe',
+              'cd ' ~ (security_agent_platform_repo | quote) ~
+              ' && platform-tofu output tofu/grafana') | from_json).alloy_env.value[inventory_hostname] | default('') }}
+      no_log: true
+
+    - name: Check that the Team output contains its push credential
+      ansible.builtin.assert:
+        that:
+          - security_agent_grafana_env is match('^GRAFANA_')
+          - security_agent_grafana_env is search('(?m)^GRAFANA_TOKEN=.+$')
+          - security_agent_grafana_env is search('(?m)^GRAFANA_PROM_URL=https://.+$')
+          - security_agent_grafana_env is search('(?m)^GRAFANA_PROM_USER=.+$')
+          - security_agent_grafana_env is search('(?m)^GRAFANA_LOKI_URL=https://.+$')
+          - security_agent_grafana_env is search('(?m)^GRAFANA_LOKI_USER=.+$')
+        quiet: true
+      no_log: true
+  rescue:
+    - name: Stop without an alternate token route
+      ansible.builtin.fail:
+        msg: >-
+          Team's Alloy output is missing or unreadable. Apply the reviewed
+          tofu/grafana host registration through its existing owner, then retry;
+          no hand-placed or shared token fallback.
+
+# This is read-only even during --check. A skipped check must not admit Team.
+- name: Require Team's existing tailnet route to the Wazuh event listener
+  ansible.builtin.wait_for:
+    host: "{{ security_agent_manager_fqdn }}"
+    port: 1514
+    timeout: 5
+    msg: >-
+      Team cannot reach wazuh-1 TCP 1514. Resolve a Team-only grant in tofu/tailscale;
+      do not widen the shared openclaw-gateway tag or enable password enrollment.
+  check_mode: false
+  changed_when: false

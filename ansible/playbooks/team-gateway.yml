@@ -6,5 +6,9 @@
   become: true
   vars_files:
     - ../../hosts/prod-arc-haven-02/gateway.yml
+  pre_tasks:
+    - name: Require the existing monitoring owners before changing Team
+      ansible.builtin.import_tasks: ../roles/security-agent/tasks/team-preflight.yml
   roles:
+    - security-agent
     - openclaw-gateway

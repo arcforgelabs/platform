@@ -6,6 +6,65 @@ remain team-widgets.arcforge.space, initial administrator samuel@arcforge.au,
 guests disabled. Haven/Arc/Cato, old team.arcforge.au, customer channels and the
 disabled Aegis host do not change. No unattended update campaign is enabled.
 
+## Monitoring owners and remaining activation gates
+
+Source wiring, not live acceptance: `ansible/playbooks/team-gateway.yml` now
+requires the existing `security-agent` role before `openclaw-gateway`. Only the
+Team profile opts in; customer, Haven and dormant Aegis entry points do not change.
+The existing role owns pinned Wazuh/Alloy packages, manager-created per-host keys,
+disabled remote commands/password enrollment, push-only metrics/logs and token
+placement from the sensitive `tofu/grafana` output. Team selects its existing
+Docker event listener for the already-required sandbox; this grants no socket
+to coding sessions. No alternate secret route is
+introduced. `team-monitoring-keys` in the secret register is planned, not issued.
+
+The existing Grafana `alloy_hosts` input includes `prod-arc-haven-02`. Its existing
+host-health rules already cover filesystem disk use (over 90% for ten minutes),
+memory, CPU and post-registration host silence; do not create duplicate Team disk
+rules or another node exporter. Existing Wazuh high/critical rules and notification
+contacts remain the security pager. `public_pages.roboforge` adds
+`https://team.arcforge.space/` through the existing Sydney synthetic owner while
+retaining the old `team.arcforge.au` probe. This only proves DNS/TLS/Cloudflare
+Access responds: it does **not** prove authenticated Gateway readiness.
+
+Before the Team play changes packages or runtime, its preflight requires the
+fixed Team identity, the Wazuh manager inventory, Team's own readable Grafana
+output, and TCP 1514 reachability from Team. The route check also runs during
+`--check`; it is read-only. Missing inputs stop the play, rather than silently
+enabling unconfigured monitoring or accepting another host's token.
+
+Concrete missing/live-unverified inputs at this source revision:
+
+- Apply the reviewed `tofu/grafana` registration through its existing gateway
+  owner/Deploy route; a live `alloy_hosts` override must retain the Team row.
+  Verify Team's output exists without printing it, and record key custody/rotation.
+- `tofu/tailscale/policy.hujson` does **not** grant the shared
+  `tag:openclaw-gateway` access to Wazuh TCP 1514. Team's assigned tailnet identity
+  must be resolved by that owner before a Team-only source grant can be selected.
+  Do not widen that shared tag (Haven uses it), guess an address, change dormant
+  Aegis, enable password enrollment or bypass the preflight.
+- The existing gateway-to-manager SSH inventory/key must work for the role's
+  delegated `manage_agents` operation. Reuse that owner; no new SSH/secret grant
+  is implied. Live package compatibility, enrollment and delivery remain unproved.
+
+The broader storage/readiness contract remains a gate, not a claim of this slice:
+`tofu/grafana/health.tf` has filesystem fullness rules but no md degradation, Btrfs
+device-error/metadata or authenticated Gateway/real-turn rule. Resolve the G1
+layout and actual Alloy collector capabilities/permissions before wiring these
+through the same collector/textfile and Grafana owners. No partition/device
+geometry or destructive storage operation is inferred here.
+
+Smallest production acceptance after merge and normal deployment admission:
+verify Wazuh reports this exact host connected and both services are active;
+query Grafana for fresh `collector="alloy",host="prod-arc-haven-02"` root and
+worktree filesystem series; prove controlled high/critical security and disk
+notifications arrive outside Team, including while its Gateway is stopped.
+Use the existing alert-owner test route or an isolated disposable filesystem,
+never fill production storage or degrade a real array. Record the Sydney probe,
+its Access-only limit, authenticated readiness, remaining storage signals and
+recovery proof separately in the Deploy record. No source test substitutes for
+those receipts, and no Gateway-down recovery/alert acceptance is claimed yet.
+
 ## Stock owner and frozen provenance
 
 The deployment owner remains platform-team-gateway and the existing Ansible role;

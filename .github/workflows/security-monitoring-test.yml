@@ -13,6 +13,8 @@ on:
       - ansible/roles/security-agent/**
       - ansible/roles/wazuh-manager/**
       - ansible/playbooks/security-monitoring.yml
+      - ansible/playbooks/team-gateway.yml
+      - hosts/prod-arc-haven-02/gateway.yml
       - ansible/inventory/hosts.yml
       - tofu/wazuh-host/**
       - tofu/grafana/**
@@ -139,4 +141,6 @@ jobs:
           "$RUNNER_TEMP/venv/bin/pip" install -q ansible-core==2.17.7 ansible-lint==24.12.2
           cd ansible
           PATH="$RUNNER_TEMP/venv/bin:$PATH" ansible-playbook --syntax-check playbooks/security-monitoring.yml
+          PATH="$RUNNER_TEMP/venv/bin:$PATH" ansible-playbook --syntax-check playbooks/team-gateway.yml
           PATH="$RUNNER_TEMP/venv/bin:$PATH" ansible-lint roles/security-agent roles/wazuh-manager playbooks/security-monitoring.yml
+          PATH="$RUNNER_TEMP/venv/bin:$PATH" python3 -I roles/security-agent/tests/test-team-monitoring.py

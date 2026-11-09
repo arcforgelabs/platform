@@ -1,6 +1,9 @@
 ---
 # Runtime identity only. Edge hostnames and staff grants come from verified stack outputs.
 openclaw_gateway_profile: team
+# Existing Wazuh/Alloy owner, not a second Team monitoring service.
+security_agent_provider: vultr
+security_agent_roles: [docker]
 # Frozen official main, observed 9 November 2026. The package version alone
 # cannot identify a development build; activation checks this full commit too.
 openclaw_gateway_version: 2026.11.1
