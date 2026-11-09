@@ -7,8 +7,25 @@
   vars_files:
     - ../../hosts/prod-arc-haven-02/gateway.yml
   pre_tasks:
+    - name: Keep the existing Team storage and input gate before all host changes
+      ansible.builtin.import_role:
+        name: openclaw-gateway
+        tasks_from: preflight
     - name: Require the existing monitoring owners before changing Team
       ansible.builtin.import_tasks: ../roles/security-agent/tasks/team-preflight.yml
+    # This owner is an apply role, not a read-only planner: its key-generation
+    # commands must never run under the controller's --check --diff path.
+    - name: Configure monitoring only on Team apply
+      ansible.builtin.import_role:
+        name: security-agent
+      when: not ansible_check_mode
+    - name: Apply monitoring configuration before any Gateway task
+      ansible.builtin.meta: flush_handlers
+    - name: Keep monitoring running even if later Gateway deployment fails
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: started
+      loop: [wazuh-agent, alloy]
+      when: not ansible_check_mode
   roles:
-    - security-agent
     - openclaw-gateway

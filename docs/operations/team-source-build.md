@@ -15,8 +15,8 @@ The existing role owns pinned Wazuh/Alloy packages, manager-created per-host key
 disabled remote commands/password enrollment, push-only metrics/logs and token
 placement from the sensitive `tofu/grafana` output. Team selects its existing
 Docker event listener for the already-required sandbox; this grants no socket
-to coding sessions. No alternate secret route is
-introduced. `team-monitoring-keys` in the secret register is planned, not issued.
+to coding sessions. No alternate secret route is introduced. `team-monitoring-keys`
+in the secret register is planned, not issued.
 
 The existing Grafana `alloy_hosts` input includes `prod-arc-haven-02`. Its existing
 host-health rules already cover filesystem disk use (over 90% for ten minutes),
@@ -28,10 +28,17 @@ retaining the old `team.arcforge.au` probe. This only proves DNS/TLS/Cloudflare
 Access responds: it does **not** prove authenticated Gateway readiness.
 
 Before the Team play changes packages or runtime, its preflight requires the
-fixed Team identity, the Wazuh manager inventory, Team's own readable Grafana
-output, and TCP 1514 reachability from Team. The route check also runs during
+existing Gateway input/storage gate, fixed Team identity, the Wazuh manager
+inventory, Team's own readable Grafana output, and TCP 1514 reachability from Team. The route check also runs during
 `--check`; it is read-only. Missing inputs stop the play, rather than silently
 enabling unconfigured monitoring or accepting another host's token.
+The existing storage gate is imported before monitoring, not copied or moved.
+Monitoring handlers are flushed and services started before Gateway deployment,
+so a later Gateway failure does not leave monitoring waiting for its handlers.
+The controller's `check` operation validates storage and monitoring admission
+only for this monitoring slice; it skips the existing apply-only security role
+and creates no agent key or package change. It is not a monitoring package plan.
+The standalone security-monitoring play's behavior is unchanged.
 
 Concrete missing/live-unverified inputs at this source revision:
 
