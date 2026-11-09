@@ -32,12 +32,7 @@ pass() { echo "PASS: $*"; }
 fail() { echo "FAIL: $*"; fails=$((fails + 1)); }
 as_runner() { setpriv --reuid=1990 --regid=1990 --clear-groups -- "$@"; }
 
-need=()
-for pkg in python3 openssl sudo curl; do command -v "$pkg" >/dev/null || need+=("$pkg"); done
-python3 -c 'import yaml' 2>/dev/null || need+=(python3-yaml)
-if [ ${#need[@]} -gt 0 ]; then
-  apt-get update -qq >/dev/null && apt-get install -y -qq "${need[@]}" >/dev/null 2>&1
-fi
+. "$(dirname "${BASH_SOURCE[0]}")/container-dependencies.sh" || exit 2
 
 # The layout the role makes.
 groupadd -g 1990 platform-runner && useradd -u 1990 -g 1990 -d /var/lib/platform-runner -M -s /usr/sbin/nologin platform-runner
