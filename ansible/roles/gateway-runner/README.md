@@ -554,6 +554,17 @@ Focused offline proof (synthetic API/archive inputs, real output composition):
 
     python3 -I ansible/roles/gateway-runner/tests/test-plan-source-exact-pr.py
 
+Section 11 of the existing guarded disposable-container
+`tests/plan-gate-attack.sh` now exercises the installed root source owner via
+import, the real installed App helper with its existing throwaway signing key,
+and the loopback API/tarball redirect/codeload boundary. It covers exact merge
+bytes distinct from main, stale and moved-during-download identity, unsafe
+archive and wrong redirect refusals, token-permission refusal, existing-output
+preservation, no App token forwarding and no CLI/decrypt/unit activation.
+This fixture has **not been run for this source revision**: container capacity
+and execution are parent-allocated. Syntax and offline tests are not an
+installed-flow pass. No production credentials or grant changes are needed.
+
 This internal source foundation is not the real required PLAN or installed
 sandbox acceptance. Protected-policy custody, observed pinned-job OIDC claims,
 independent security review, exact-head CI and admitted installed-flow proof
