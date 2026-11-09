@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the real role admission and HCL template without host or secret access."""
+import copy
 import os
 from pathlib import Path
 import shutil
@@ -63,6 +64,72 @@ class TransitDrillTest(unittest.TestCase):
                         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                         self.assertIn("Assertion failed", result.stdout)
                         self.assertFalse(output.exists(), "refusal must precede configuration output")
+
+
+    def test_drill_skips_upload_credentials_and_jobs(self):
+        executable = shutil.which("ansible-playbook")
+        self.assertIsNotNone(executable)
+        tasks = yaml.safe_load((ROLE / "tasks/main.yml").read_text())
+
+        def backup_task(task):
+            if "block" in task:
+                return any(backup_task(child) for child in task["block"])
+            # Select external backup resources, not task names. Keep enclosing conditions.
+            return any(resource in str(task) for resource in (
+                "/etc/openbao/backup", "/etc/openbao/client", "openbao-snapshot", "openbao-audit-ship"))
+
+        selected = copy.deepcopy([task for task in tasks if backup_task(task)])
+        for task in selected:
+            loop = task.get("loop", [])
+            if loop and all(isinstance(item, dict) and "path" in item for item in loop):
+                task["loop"] = [item for item in loop if item["path"].startswith(
+                    ("/etc/openbao/backup", "/etc/openbao/client"))]
+        self.assertTrue(selected, "the proof must exercise the role's backup resources")
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            # Record attempted secret lookup. This command supplies no behavior.
+            attempted = work / "secret-lookup-attempted"
+            sops = work / "sops"
+            sops.write_text(f"#!/bin/sh\ntouch '{attempted}'\nexit 88\n")
+            sops.chmod(0o755)
+            playbook = work / "proof.yml"
+            playbook.write_text(yaml.safe_dump([{"hosts": "all", "gather_facts": False,
+                "vars": {**yaml.safe_load((ROLE / "defaults/main.yml").read_text()),
+                    "openbao_seal": "transit", "openbao_secrets_dir": "/synthetic/no-secrets"},
+                "tasks": selected}]))
+            result = subprocess.run([executable, "--check", "-i", "prod-forge-openbao-drill,",
+                "-c", "local", str(playbook)], env={**os.environ, "PATH": f"{work}:{os.environ['PATH']}",
+                "ANSIBLE_LOCAL_TEMP": str(work / "local"), "ANSIBLE_REMOTE_TEMP": str(work / "remote")},
+                capture_output=True, text=True, timeout=45)
+            self.assertFalse(attempted.exists(), "the drill attempted to decrypt backup credentials")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_drill_refuses_existing_backup_material_without_removal(self):
+        executable = shutil.which("ansible-playbook")
+        self.assertIsNotNone(executable)
+        guard_path = ROLE / "tasks/drill-backup-guard.yml"
+        self.assertTrue(guard_path.exists(), "a reused drill needs a backup-material guard")
+        guard = yaml.safe_load(guard_path.read_text())
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            # Only the fixture root changes. Native stat/assert modules run unchanged.
+            tasks = copy.deepcopy(guard)
+            tasks[0]["loop"] = [str(work / path.lstrip("/")) for path in tasks[0]["loop"]]
+            playbook = work / "proof.yml"
+            playbook.write_text(yaml.safe_dump([{"hosts": "all", "gather_facts": False, "tasks": tasks}]))
+            command = [executable, "-i", "prod-forge-openbao-drill,", "-c", "local", str(playbook)]
+            env = {**os.environ, "ANSIBLE_LOCAL_TEMP": str(work / "local"),
+                "ANSIBLE_REMOTE_TEMP": str(work / "remote")}
+            clean = subprocess.run(command, env=env, capture_output=True, text=True, timeout=45)
+            self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+            # A dangling timer symlink must be refused, not followed or erased.
+            artifact = work / "etc/systemd/system/openbao-snapshot.timer"
+            artifact.parent.mkdir(parents=True)
+            artifact.symlink_to(work / "absent-timer-target")
+            dirty = subprocess.run(command, env=env, capture_output=True, text=True, timeout=45)
+            self.assertNotEqual(dirty.returncode, 0, dirty.stdout + dirty.stderr)
+            self.assertIn("Rebuild the owned drill", dirty.stdout)
+            self.assertTrue(artifact.is_symlink(), "the guard must not erase unknown material")
 
 
 if __name__ == "__main__":

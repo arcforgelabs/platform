@@ -18,6 +18,11 @@
       - ansible_architecture == 'x86_64'
     quiet: true
 
+# A restore target must start without upload keys or installed backup jobs.
+- name: Check that the drill has no backup material
+  ansible.builtin.include_tasks: drill-backup-guard.yml
+  when: inventory_hostname == 'prod-forge-openbao-drill'
+
 - name: Read this host's tailnet name
   ansible.builtin.command: tailscale status --json
   register: openbao_tailscale_status
@@ -183,8 +188,6 @@
     - { path: /etc/openbao, owner: root, group: openbao, mode: "0750" }
     - { path: /etc/openbao/seal, owner: root, group: openbao, mode: "0750" }
     - { path: /etc/openbao/tls, owner: root, group: openbao, mode: "0750" }
-    - { path: /etc/openbao/client, owner: root, group: root, mode: "0700" }
-    - { path: /etc/openbao/backup, owner: root, group: root, mode: "0700" }
     - { path: /var/lib/openbao, owner: openbao, group: openbao, mode: "0750" }
     - { path: "{{ openbao_data_dir }}", owner: openbao, group: openbao, mode: "0700" }
     # setgid: new audit files get group {{ openbao_audit_group }}.
@@ -220,56 +223,70 @@
     cmd: /usr/local/sbin/openbao-tls-renew
     creates: /etc/openbao/tls/tls.crt
 
-# This host's own identity for the snapshot job: a key made here that never
-# leaves. scripts/openbao/init.sh registers the public certificate.
-- name: Make the snapshot client key and certificate
-  ansible.builtin.command:
-    cmd: >-
-      openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes
-      -days 3650 -subj /CN=openbao-snapshot.{{ inventory_hostname }}
-      -keyout /etc/openbao/client/snapshot.key -out /etc/openbao/client/snapshot.crt
-    creates: /etc/openbao/client/snapshot.crt
+- name: Configure backup credentials only on production hosts
+  when: inventory_hostname != 'prod-forge-openbao-drill'
+  block:
+    - name: Make backup directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+      loop:
+        - /etc/openbao/client
+        - /etc/openbao/backup
 
-- name: Write the snapshot R2 endpoint
-  ansible.builtin.copy:
-    dest: /etc/openbao/backup/r2.env
-    content: |
-      R2_ENDPOINT=https://{{ lookup('ansible.builtin.pipe', 'sops --decrypt --extract ' ~ ('["r2_account_id"]' | quote) ~ ' ' ~ (openbao_r2_sops_file | quote)) }}.r2.cloudflarestorage.com
-    owner: root
-    group: root
-    mode: "0600"
-  no_log: true
+    # This host's own identity for the snapshot job: a key made here that never
+    # leaves. scripts/openbao/init.sh registers the public certificate.
+    - name: Make the snapshot client key and certificate
+      ansible.builtin.command:
+        cmd: >-
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes
+          -days 3650 -subj /CN=openbao-snapshot.{{ inventory_hostname }}
+          -keyout /etc/openbao/client/snapshot.key -out /etc/openbao/client/snapshot.crt
+        creates: /etc/openbao/client/snapshot.crt
 
-# A curl config file, so the R2 key is never in argv.
-- name: Write the snapshot R2 credentials
-  ansible.builtin.template:
-    src: r2.curlrc.j2
-    dest: /etc/openbao/backup/r2.curlrc
-    owner: root
-    group: root
-    mode: "0600"
-  no_log: true
-  diff: false
+    - name: Write the snapshot R2 endpoint
+      ansible.builtin.copy:
+        dest: /etc/openbao/backup/r2.env
+        content: |
+          R2_ENDPOINT=https://{{ lookup('ansible.builtin.pipe', 'sops --decrypt --extract ' ~ ('["r2_account_id"]' | quote) ~ ' ' ~ (openbao_r2_sops_file | quote)) }}.r2.cloudflarestorage.com
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
 
-- name: Write the audit R2 endpoint
-  ansible.builtin.copy:
-    dest: /etc/openbao/backup/r2-audit.env
-    content: |
-      R2_ENDPOINT=https://{{ lookup('ansible.builtin.pipe', 'sops --decrypt --extract ' ~ ('["r2_account_id"]' | quote) ~ ' ' ~ (openbao_audit_r2_sops_file | quote)) }}.r2.cloudflarestorage.com
-    owner: root
-    group: root
-    mode: "0600"
-  no_log: true
+    # A curl config file, so the R2 key is never in argv.
+    - name: Write the snapshot R2 credentials
+      ansible.builtin.template:
+        src: r2.curlrc.j2
+        dest: /etc/openbao/backup/r2.curlrc
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      diff: false
 
-- name: Write the audit R2 credentials
-  ansible.builtin.template:
-    src: r2-audit.curlrc.j2
-    dest: /etc/openbao/backup/r2-audit.curlrc
-    owner: root
-    group: root
-    mode: "0600"
-  no_log: true
-  diff: false
+    - name: Write the audit R2 endpoint
+      ansible.builtin.copy:
+        dest: /etc/openbao/backup/r2-audit.env
+        content: |
+          R2_ENDPOINT=https://{{ lookup('ansible.builtin.pipe', 'sops --decrypt --extract ' ~ ('["r2_account_id"]' | quote) ~ ' ' ~ (openbao_audit_r2_sops_file | quote)) }}.r2.cloudflarestorage.com
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+
+    - name: Write the audit R2 credentials
+      ansible.builtin.template:
+        src: r2-audit.curlrc.j2
+        dest: /etc/openbao/backup/r2-audit.curlrc
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      diff: false
 
 # The seal move restarts OpenBao sealed. Take a fresh snapshot first, while it
 # is still unsealed by the static key; a failed snapshot stops the play here,
@@ -322,8 +339,9 @@
     - { src: openbao-job.service.j2, dest: /etc/systemd/system/openbao-audit-ship.service, mode: "0644", job: audit-ship }
     - { src: openbao-hourly.timer.j2, dest: /etc/systemd/system/openbao-snapshot.timer, mode: "0644", job: snapshot }
     - { src: openbao-hourly.timer.j2, dest: /etc/systemd/system/openbao-audit-ship.timer, mode: "0644", job: audit-ship }
+  when: inventory_hostname != 'prod-forge-openbao-drill'
 
-- name: Start OpenBao and the timers
+- name: Start OpenBao and TLS renewal
   ansible.builtin.systemd_service:
     name: "{{ item }}"
     enabled: true
@@ -332,5 +350,14 @@
   loop:
     - openbao.service
     - openbao-tls-renew.timer
+
+- name: Start backup timers only on production hosts
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop:
     - openbao-snapshot.timer
     - openbao-audit-ship.timer
+  when: inventory_hostname != 'prod-forge-openbao-drill'

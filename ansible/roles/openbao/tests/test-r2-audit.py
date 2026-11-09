@@ -49,7 +49,14 @@ class AuditCredentialsTest(unittest.TestCase):
 
             env.globals["lookup"] = lookup
             env.filters["quote"] = shlex.quote
-            for task in yaml.safe_load((ROLE / "tasks/main.yml").read_text()):
+            def leaves(tasks):
+                for task in tasks:
+                    if "block" in task:
+                        yield from leaves(task["block"])
+                    else:
+                        yield task
+
+            for task in leaves(yaml.safe_load((ROLE / "tasks/main.yml").read_text())):
                 for module in ("ansible.builtin.copy", "ansible.builtin.template"):
                     config = task.get(module, {})
                     if not config.get("dest", "").startswith("/etc/openbao/backup/r2"):

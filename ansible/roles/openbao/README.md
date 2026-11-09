@@ -87,8 +87,12 @@ Record its accessor for exact revocation after the drill.
 The existing transit policy cannot revoke itself.
 Do not copy the production token or widen that policy.
 Keep the encrypted input and its secret register entry in the credential change.
-The backup inputs, restored gateway identity and cleanup route require separate custody checks.
-The role still installs its backup jobs; this patch does not isolate those credentials.
+The drill has no backup client identity, R2 writer credentials or upload jobs.
+The role refuses a target with backup directories, scripts or units before it changes the host.
+It does not erase unknown files or stop unknown jobs.
+Rebuild the owned disposable target when this check fails.
+Production hosts retain their existing backup configuration and timers.
+The restored gateway identity and token cleanup still require separate custody checks.
 
 `python3 -I ansible/roles/openbao/tests/test-transit-drill.py` exercises the actual admission task and HCL template.
 It uses native Ansible with local files, synthetic host facts and no secrets.
