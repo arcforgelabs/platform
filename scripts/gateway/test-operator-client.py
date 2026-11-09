@@ -172,7 +172,7 @@ class IntegrationTests(unittest.TestCase):
 
     def test_team_lifecycle_is_account_bound_before_credentials_and_sudo(self):
         sha = "a" * 40
-        modes = ("check", "layout", "apply", "sandbox-test", "restore-test")
+        modes = ("check", "layout", "apply", "sandbox-test", "restore-test", "tunnel-proof", "tunnel-proof-cleanup")
         for mode in modes:
             wire = "846 team-" + mode + " " + sha
             for identity in ("unknown", "prod-arc-haven-02"):
