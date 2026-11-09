@@ -22,12 +22,21 @@ class TransitDrillTest(unittest.TestCase):
         inventory = yaml.safe_load((ANSIBLE / "inventory/drill.yml").read_text())
         drill = inventory["all"]["children"]["openbao"]["hosts"]["prod-forge-openbao-drill"]
         admission = yaml.safe_load((ROLE / "tasks/main.yml").read_text())[0]
-        # This is the actual first role task. No service, package or secret task runs.
+        # Execute the role admission and tailnet assertions without host effects.
+        identity_checks = [task for task in yaml.safe_load((ROLE / "tasks/main.yml").read_text())
+            if "ansible.builtin.assert" in task and
+            "openbao_tailscale_status" in str(task)]
         self.assertIn("ansible.builtin.assert", admission)
         cases = [
             ("prod-forge-openbao-drill", drill, True),
             ("prod-forge-openbao-drill", {**drill, "openbao_transit_sops_file": "{{ openbao_secrets_dir }}/transit-token.sops.yaml"}, False),
             ("prod-forge-openbao-drill", {**drill, "openbao_seal": "static"}, False),
+            ("prod-forge-openbao-drill", {**drill, "openbao_tailscale_status": {"stdout":
+                '{"Self":{"HostName":"prod-forge-openbao-drill","DNSName":"prod-forge-openbao-drill.example.invalid.","Tags":["tag:openbao"]}}'}}, False),
+            ("prod-forge-openbao-drill", {**drill, "openbao_tailscale_status": {"stdout":
+                '{"Self":{"HostName":"prod-forge-openbao","DNSName":"prod-forge-openbao.example.invalid.","Tags":["tag:openbao-drill"]}}'}}, False),
+            ("prod-forge-openbao-drill", {**drill, "openbao_tailscale_status": {"stdout":
+                '{"Self":{"HostName":"prod-forge-openbao-drill","DNSName":"prod-forge-openbao-drill.example.invalid.","Tags":["tag:openbao-drill","tag:openbao"]}}'}}, False),
             ("prod-forge-openbao", {"openbao_seal": "transit"}, True),
             ("prod-forge-openbao", {"openbao_seal": "migrate"}, True),
             ("prod-forge-openbao-unseal", {"openbao_seal": "shamir"}, True),
@@ -37,13 +46,14 @@ class TransitDrillTest(unittest.TestCase):
             for index, (host, overrides, accepted) in enumerate(cases):
                 with self.subTest(host=host, overrides=overrides):
                     output = work / f"{index}.hcl"
-                    variables = {**defaults, **overrides,
+                    variables = {**defaults, "openbao_tailscale_status": {"stdout":
+                        '{"Self":{"HostName":"prod-forge-openbao-drill","DNSName":"prod-forge-openbao-drill.example.invalid.","Tags":["tag:openbao-drill"]}}'}, **overrides,
                         "ansible_distribution": "Ubuntu", "ansible_distribution_release": "resolute",
                         "ansible_architecture": "x86_64", "openbao_fqdn": f"{host}.example.invalid",
                         "openbao_seal_key_id": "synthetic-static-key",
                     }
                     play = [{"hosts": "all", "gather_facts": False, "vars": variables,
-                        "tasks": [admission, {"ansible.builtin.template": {
+                        "tasks": [admission, *identity_checks, {"ansible.builtin.template": {
                             "src": str(ROLE / "templates/openbao.hcl.j2"), "dest": str(output)},
                             "check_mode": False}]}]
                     playbook = work / "proof.yml"
@@ -62,7 +72,9 @@ class TransitDrillTest(unittest.TestCase):
                             self.assertIn('https://prod-forge-openbao-unseal.example.invalid:8200', rendered)
                     else:
                         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                        self.assertIn("Assertion failed", result.stdout)
+                        refusal = ("The drill needs its separate tailnet identity"
+                            if "openbao_tailscale_status" in overrides else "Assertion failed")
+                        self.assertIn(refusal, result.stdout)
                         self.assertFalse(output.exists(), "refusal must precede configuration output")
 
 

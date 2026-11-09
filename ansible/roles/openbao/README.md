@@ -77,6 +77,10 @@ This check does not grant secret access, install the wrapper or authorize a rest
 The drill inventory selects the transit seal and a separate encrypted token input.
 It uses `secrets/openbao/drill-transit-token.sops.yaml`, with the `token` field.
 The first role task rejects a static drill or the production token input.
+The role also checks the actual local tailnet identity before host changes.
+It requires the drill hostname, its DNS name and only `tag:openbao-drill`.
+An existing production tag does not qualify, even beside the drill tag.
+This check does not migrate an old device or install the required network policy.
 The drill uses the existing `openbao-autounseal` key on the unseal box.
 The token file path separates inputs; it does not prove that the token values differ.
 

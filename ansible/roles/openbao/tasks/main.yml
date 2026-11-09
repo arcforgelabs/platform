@@ -28,6 +28,18 @@
   register: openbao_tailscale_status
   changed_when: false
 
+# A first-boot label does not migrate an old production-tagged drill.
+# Check the actual local tailnet identity before packages, keys or services.
+- name: Refuse a drill with a production or unrelated tailnet identity
+  ansible.builtin.assert:
+    that:
+      - (openbao_tailscale_status.stdout | from_json).Self.HostName == inventory_hostname
+      - (openbao_tailscale_status.stdout | from_json).Self.Tags == ['tag:openbao-drill']
+      - (openbao_tailscale_status.stdout | from_json).Self.DNSName is match('^prod-forge-openbao-drill\..+\.$')
+    quiet: true
+    fail_msg: "The drill needs its separate tailnet identity. Rebuild the owned drill. Do not retag a production voter."
+  when: inventory_hostname == 'prod-forge-openbao-drill'
+
 - name: Set the OpenBao address
   ansible.builtin.set_fact:
     openbao_fqdn: "{{ (openbao_tailscale_status.stdout | from_json).Self.DNSName | regex_replace('\\.$', '') }}"
