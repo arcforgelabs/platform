@@ -8,8 +8,11 @@ Do not dispatch new Clownfish work or restore its workers and schedules.
 
 [Upstream Clownfish](https://github.com/openclaw/clownfish) was archived on 18 October 2026.
 [ClawSweeper PR #201](https://github.com/openclaw/clawsweeper/pull/201) transferred the cluster repair function on 26 May 2026.
-This does not establish complete feature parity. Barnacle has a separate lifecycle role.
-Verify required ClawSweeper behavior before removing its only working route.
+Current Arc Forge ClawSweeper source removed cluster intake, repair, autofix, and automerge.
+Its retained README and proof records do not establish a working cluster lane.
+The [retirement changelog](https://github.com/arcforgelabs/clawsweeper/blob/df0c8fffa0706507452e7cf53f2076f293dbeeeb/changelog.d/retire-repair-automation.md) records that removal.
+Barnacle has a separate lifecycle role.
+Report this capability gap before removing any still-required route.
 Do not create another Clownfish implementation.
 
 ## Verified starting state
@@ -22,7 +25,8 @@ The 9 November inspection found these facts at Clownfish main `befbfeae230a09c1f
 - [PR #9](https://github.com/arcforgelabs/clownfish/pull/9) already moved three unique Dictate jobs to the closed lifecycle.
 - Six result ledgers and their three job records remain in Git.
 - Eight hosted artifacts remained available, with expiry on 12 January 2027.
-- One open PR and all remote branches remained accessible.
+- One unrelated open PR and all remote branches remained accessible before the retirement notice PR.
+- X Forge retains unpublished test edits and a unique proposal-only commit. Preserve those checkouts untouched.
 - Repository metadata listed two model secrets and ten Clownfish variables.
 - Repository hooks and environments were empty.
 
