@@ -249,7 +249,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                             '-p', '2222', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new',
                             'arcforge@prod-arc-haven-02',
                             "sudo -n -u openclaw -H bash -lc 'export XDG_RUNTIME_DIR=/run/user/$(id -u);"
-                            " exec openclaw models auth login --provider openai --method device-code --set-default'"])
+                            " exec /usr/local/libexec/openclaw-team-cli models auth login --provider openai --method device-code --set-default'"])
                     else:
                         self.assertEqual(cmd[:3], ['ansible-playbook', 'playbooks/team-gateway.yml', '--extra-vars'])
                         self.assertEqual(len(cmd), 4, 'acceptance modes must apply, not --check')

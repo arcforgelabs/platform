@@ -229,7 +229,8 @@
 - name: Restore the newest backup into a throwaway Gateway and check it
   ansible.builtin.command:
     argv: [/usr/local/bin/openclaw-restore-test, --namespace, "{{ inventory_hostname }}",
-           --port, "{{ openclaw_gateway_restore_test_port }}"]
+           --port, "{{ openclaw_gateway_restore_test_port }}",
+           --cli-json, "{{ openclaw_gateway_cli | to_json }}"]
     chdir: "{{ openclaw_gateway_home }}"
   become: true
   become_user: "{{ openclaw_gateway_user }}"

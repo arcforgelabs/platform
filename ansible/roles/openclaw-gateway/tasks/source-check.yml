@@ -1,0 +1,41 @@
+---
+# The version string is shared by many main commits. Check the actual source
+# used by openclaw_gateway_cli before any onboarding or configuration write.
+- name: Read the installed team source revision
+  ansible.builtin.command:
+    argv: [git, -C, "{{ openclaw_gateway_source_dir }}", rev-parse, HEAD]
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  register: openclaw_gateway_source_head
+  changed_when: false
+  check_mode: false
+
+- name: Read the installed team source origin
+  ansible.builtin.command:
+    argv: [git, -C, "{{ openclaw_gateway_source_dir }}", remote, get-url, origin]
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  register: openclaw_gateway_source_origin
+  changed_when: false
+  check_mode: false
+
+- name: Read tracked changes to the installed team source
+  ansible.builtin.command:
+    argv: [git, -C, "{{ openclaw_gateway_source_dir }}", status, --porcelain, --untracked-files=no]
+  become: true
+  become_user: "{{ openclaw_gateway_user }}"
+  environment: "{{ openclaw_gateway_env }}"
+  register: openclaw_gateway_source_changes
+  changed_when: false
+  check_mode: false
+
+- name: Refuse a team source mismatch
+  ansible.builtin.assert:
+    that:
+      - openclaw_gateway_source_head.stdout == openclaw_gateway_source_revision
+      - openclaw_gateway_source_origin.stdout == 'https://github.com/openclaw/openclaw.git'
+      - openclaw_gateway_source_changes.stdout | length == 0
+    fail_msg: Team source differs from the reviewed deployment. Reconcile the stock source installation before retrying; no package fallback or automatic reset.
+    quiet: true

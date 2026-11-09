@@ -13,14 +13,9 @@
 # The marker is written only when enable passes, so it runs once.
 - name: Turn on backups every 6 hours, first time only
   ansible.builtin.command:
-    argv: "{{ openclaw_gateway_backup_enable_cli + openclaw_gateway_backup_args }}"
+    argv: >-
+      {{ ['bash', '-c', '"$@" && touch ~/.openclaw/.arcforge-backup-enabled', 'openclaw-backup'] + openclaw_gateway_cli + ['backup', 'enable'] + openclaw_gateway_backup_args }}
     creates: "{{ openclaw_gateway_home }}/.openclaw/.arcforge-backup-enabled"
-  vars:
-    openclaw_gateway_backup_enable_cli:
-      - bash
-      - -lc
-      - openclaw backup enable "$@" && touch ~/.openclaw/.arcforge-backup-enabled
-      - openclaw
   become: true
   become_user: "{{ openclaw_gateway_user }}"
   environment: "{{ openclaw_gateway_env }}"
