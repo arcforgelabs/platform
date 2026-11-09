@@ -1,3 +1,11 @@
+variable "vultr_api_key" {
+  type        = string
+  sensitive   = true
+  default     = null
+  nullable    = true
+  description = "Read-only Vultr key from plan custody; null retains the provider VULTR_API_KEY environment fallback for apply."
+}
+
 variable "state_passphrase" {
   type        = string
   sensitive   = true
