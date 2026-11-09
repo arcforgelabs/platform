@@ -48,7 +48,9 @@ jobs:
         run: python3 -I scripts/openbao/test-transit-check.py
 
       - name: OpenBao drill refuses production tokens, identities and backup inputs
-        run: python3 -I ansible/roles/openbao/tests/test-transit-drill.py
+        run: |
+          python3 -I ansible/roles/openbao/tests/test-transit-drill.py
+          python3 -I scripts/openbao/test-restore-drill.py
 
       - name: OpenBao policies, staff sign-in and machine sign-in (Agent), on a throwaway loopback server
         run: |

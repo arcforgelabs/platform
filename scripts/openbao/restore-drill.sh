@@ -22,10 +22,29 @@
 . "$(dirname "$0")/lib.sh"
 
 need_root
-need_tools bao jq tailscale curl
+need_tools bao jq tailscale curl ssh
 DRILL=prod-forge-openbao-drill
 R2_ENV=/etc/arcforge/secrets/openbao/r2-reader.env
 OPENBAO_SNAPSHOT_BUCKET=arcforge-openbao-snapshots
+
+# A successful role run is not current target identity or seal evidence.
+# Reject legacy production tags before source login, download or target init.
+DRILL_ADDR="$(bao_addr "$DRILL")"
+identity="$(ssh -i /root/.ssh/openbao-deploy -o IdentitiesOnly=yes -o BatchMode=yes \
+  -o StrictHostKeyChecking=yes "root@$DRILL" tailscale status --json)" ||
+  die "cannot verify drill identity; no snapshot fetched"
+jq -e --arg host "$DRILL" --arg dns "${DRILL_ADDR#https://}" '
+  .Self.HostName == $host and .Self.Tags == ["tag:openbao-drill"] and
+  .Self.DNSName == ($dns | sub(":8200$"; "."))
+' <<<"$identity" >/dev/null || die "unsafe drill identity; rebuild the admitted disposable target"
+unset identity
+status_rc=0
+status="$(BAO_ADDR="$DRILL_ADDR" bao status -format=json)" || status_rc=$?
+if { [ "$status_rc" != 0 ] && [ "$status_rc" != 2 ]; } ||
+   ! jq -e '.type == "transit" and .initialized == false' <<<"$status" >/dev/null; then
+  die "the drill must be a reachable fresh transit target; no snapshot fetched"
+fi
+unset status status_rc
 
 work="$(mktemp -d /run/openbao-drill.XXXXXX)"
 trap 'rm -rf "$work"' EXIT
@@ -77,7 +96,7 @@ fi
 check_snapshot "$work/raft.snap"
 say "snapshot header ok"
 
-BAO_ADDR="$(bao_addr "$DRILL")"
+BAO_ADDR="$DRILL_ADDR"
 export BAO_ADDR
 [ "$(bao_state)" = uninitialised ] || die "$DRILL is already initialised; rebuild it"
 

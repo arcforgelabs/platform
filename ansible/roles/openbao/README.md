@@ -110,6 +110,10 @@ The restored gateway identity and token cleanup still require separate custody c
 `python3 -I ansible/roles/openbao/tests/test-transit-drill.py` exercises the actual admission task and HCL template.
 It uses native Ansible with local files, synthetic host facts and no secrets.
 It does not install packages, start services or contact a host.
+The restore script repeats target admission before source login or snapshot download.
+It requires a trusted SSH host key, the separate drill identity and a fresh transit seal.
+`python3 -I scripts/openbao/test-restore-drill.py` tests that shell boundary with synthetic SSH and API responses.
+It stops at source login and does not prove restoration or SSH custody.
 The retained real Bao restore proof covers synthetic loopback data only.
 Production upload, renewal, restore and cleanup receipts remain required by #778.
 
