@@ -8,7 +8,9 @@
 # container, never on a real host, with the role and the workflows mounted:
 #
 #   docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
-#     -v "$PWD/.github/workflows:/workflows:ro" ubuntu:24.04 /role/tests/plan-gate-attack.sh
+#     -v "$PWD/.github/workflows:/workflows:ro" \
+#     --mount type=bind,src=/etc/ssl/certs/ca-certificates.crt,dst=/etc/ssl/certs/ca-certificates.crt,readonly \
+#     ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b /role/tests/plan-gate-attack.sh
 #
 # The role's real platform-tofu, platform-plan-gate, platform-github-token,
 # sudo rule and stack policy are installed as the role installs them. Two

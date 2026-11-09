@@ -314,10 +314,17 @@ nothing.
 The **Role tests** workflow runs both on every pull request as the required
 check `role-test`.
 
+The fixtures use Ubuntu HTTPS package sources. Mount the host public CA bundle
+read-only (no credentials). Bounded setup exits with status 2 and a SETUP ERROR
+diagnostic before attack assertions if prerequisites are unavailable.
+
 ```bash
-docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" ubuntu:24.04 /role/tests/symlink-attack.sh
+docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
+  --mount type=bind,src=/etc/ssl/certs/ca-certificates.crt,dst=/etc/ssl/certs/ca-certificates.crt,readonly \
+  ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b /role/tests/symlink-attack.sh
 docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" -v "$PWD/.github/workflows:/workflows:ro" \
-  ubuntu:24.04 /role/tests/plan-gate-attack.sh
+  --mount type=bind,src=/etc/ssl/certs/ca-certificates.crt,dst=/etc/ssl/certs/ca-certificates.crt,readonly \
+  ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b /role/tests/plan-gate-attack.sh
 ```
 
 ## The GitHub App
