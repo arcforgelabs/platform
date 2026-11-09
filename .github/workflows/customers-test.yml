@@ -9,6 +9,8 @@ on:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
     paths:
+      - versions.yaml
+      - scripts/install-ansible
       - customers/**
       - tofu/customers/**
       - tofu/bootstrap/**
@@ -89,8 +91,8 @@ jobs:
 
       - name: Golden config passes the pinned OpenClaw release
         run: |
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install -q ansible-core==2.17.7
+          sudo apt-get install -y -qq python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib
+          python3 scripts/install-ansible "$RUNNER_TEMP/venv"
           PATH="$RUNNER_TEMP/venv/bin:$PATH" bash ansible/roles/openclaw-gateway/tests/test-golden-config.sh
 
       - name: Internal profile guards and beta schema

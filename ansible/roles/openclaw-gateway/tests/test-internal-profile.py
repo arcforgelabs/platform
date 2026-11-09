@@ -14,7 +14,7 @@ import unittest
 
 import yaml
 from ansible.parsing.dataloader import DataLoader
-from ansible.template import Templar
+from ansible.template import Templar, trust_as_template
 
 ROLE = Path(__file__).resolve().parents[1]
 
@@ -23,7 +23,7 @@ class InternalProfile(unittest.TestCase):
     def test_rendered_beta_profile_and_unchanged_customer_policy(self):
         defaults = yaml.safe_load((ROLE / 'defaults/main.yml').read_text())
         customer = yaml.safe_load((ROLE / 'tests/golden-vars.yml').read_text())
-        template = (ROLE / 'templates/golden.json.j2').read_text()
+        template = trust_as_template((ROLE / 'templates/golden.json.j2').read_text())
         for profile, key in [('customer', False), ('customer', True), ('maintenance', False), ('maintenance', True)]:
             with self.subTest(profile=profile, memory_key=key):
                 values = defaults | customer | {

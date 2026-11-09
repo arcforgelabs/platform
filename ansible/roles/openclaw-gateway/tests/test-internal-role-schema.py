@@ -14,7 +14,7 @@ import sys
 
 import yaml
 from ansible.parsing.dataloader import DataLoader
-from ansible.template import Templar
+from ansible.template import Templar, trust_as_template
 
 ROLE = Path(__file__).resolve().parents[1]
 package = Path(sys.argv[1]).resolve()
@@ -37,7 +37,7 @@ configs = []
 for key in [False, True]:
     values['openclaw_gateway_has_openai_key'] = key
     config = json.loads(Templar(loader=DataLoader(), variables=values).template(
-        (ROLE / 'templates/golden.json.j2').read_text()))
+        trust_as_template((ROLE / 'templates/golden.json.j2').read_text())))
     # golden.json is a patch: onboarding supplies the agent roster in production.
     config['agents']['entries'] = {'aegis': {'name': 'Aegis'}}
     configs.append(config)
