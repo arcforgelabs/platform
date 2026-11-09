@@ -1,6 +1,10 @@
 ---
 # A later Ansible run must not silently accept an old installed package.
 # The supported updater owns upgrades; this role refuses drift before config changes.
+- name: Verify the team source before onboarding or configuration
+  ansible.builtin.import_tasks: source-check.yml
+  when: openclaw_gateway_profile == 'team'
+
 - name: Read the installed internal release
   ansible.builtin.command:
     argv: "{{ openclaw_gateway_cli + ['--version'] }}"
@@ -16,7 +20,7 @@
   ansible.builtin.assert:
     that: >-
       openclaw_gateway_installed_release.stdout is match('^OpenClaw ' ~ (openclaw_gateway_version | regex_escape) ~ '(?: |$)')
-    fail_msg: "The installed release differs from this deployment. Use the supported beta update route first."
+    fail_msg: "The installed release differs from this deployment. Use the supported updater with the reviewed deployment target first."
     quiet: true
   when: openclaw_gateway_profile != 'customer'
 
