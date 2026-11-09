@@ -19,6 +19,10 @@ redirects. Flag files in <dir> change that: redirect-elsewhere (the
 redirect points to another host) and tarball-unsafe (a member climbs out of
 the top directory). codeload-auth records any Authorization header sent to
 /codeload/.
+
+Release inspection reuses older main commit c as independent tooling P,
+customer commit d as frozen C=Q, and b as its admitted release base.
+Flag files release-moved and release-unprotected alter its release branch.
 """
 import base64
 import hashlib
@@ -312,6 +316,15 @@ def serve(directory: str) -> None:
                 if commit not in CHANGED:
                     return self.reply(404, {"message": "Not Found"})
                 return self.reply(200, {"status": "ahead", "files": compare_files(commit)})
+            release_history = {
+                f"{'c' * 40}...{MAIN}": "ahead",  # P remains in advancing main
+                f"{'b' * 40}...{'d' * 40}": "ahead",  # admitted base -> C
+                f"{'d' * 40}...{MAIN}": "diverged",  # C need not be on main
+            }
+            if url.path.startswith(f"/repos/{REPO}/compare/"):
+                status = release_history.get(parts[-1])
+                if status is not None:
+                    return self.reply(200, {"status": status})
             if url.path.startswith(f"/repos/{REPO}/git/commits/"):
                 commit = parts[-1]
                 if commit not in CHANGED:
@@ -334,7 +347,13 @@ def serve(directory: str) -> None:
                 return self.reply(200, {"sha": parts[-1], "size": len(body), "encoding": "base64",
                                         "content": base64.encodebytes(body).decode()})
             if url.path == f"/repos/{REPO}/branches/main":
-                return self.reply(200, {"name": "main", "commit": {"sha": MAIN}})
+                return self.reply(200, {"name": "main", "protected": True, "commit": {"sha": MAIN}})
+            if url.path == f"/repos/{REPO}/branches/release%2F2026.11.10":
+                return self.reply(200, {
+                    "name": "release/2026.11.10",
+                    "protected": not os.path.exists(f"{directory}/release-unprotected"),
+                    "commit": {"sha": ("f" if os.path.exists(f"{directory}/release-moved") else "d") * 40},
+                })
             if url.path.startswith(f"/repos/{REPO}/actions/jobs/"):
                 job = JOBS.get(int(parts[-1]))
                 if job and job["id"] in LAGGING:
