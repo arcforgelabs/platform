@@ -1,7 +1,7 @@
 # Arc Forge residual safeguards
 
-Platform owns these infrastructure/security boundaries. Native OpenClaw Agent
-Guidance delivers this file; it is not tool authorization or an enforcement gate.
+Platform owns these infrastructure/security boundaries. This file is not tool
+authorization or an enforcement gate.
 
 - Keep secrets and confidential information private. Never print, commit or paste
   secret values. Share private information only with its authorized audience.
