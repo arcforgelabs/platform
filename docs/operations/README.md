@@ -90,6 +90,12 @@ No production acceptance, provider read or installed-consumer retirement is
 claimed by this source inventory. Historical source links remain provenance,
 not directions to resume obsolete work. Track remaining gaps in Platform #872.
 
+## Maintainer deployment handoff
+
+The [P34 handoff](maintainer-deployment-handoff.md) defines source evidence, runtime
+authority, owner coordination and outcome records for `platform-pr-maintainer`.
+It reuses the owners above. It installs no deployer and authorizes no restart.
+
 ## Delivery effects
 
 The merge workflow invokes the admitted apply lane for
