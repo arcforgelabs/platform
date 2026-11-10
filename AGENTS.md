@@ -27,7 +27,7 @@ Reusable release workflows: https://github.com/openclaw/release-workflows.
 
 ## Project skills
 
-`.agents/skills` holds the full upstream OpenClaw skill set (openclaw/openclaw `5fecd06`) with upstream names and bodies. Only relative links to upstream-only files point at the pinned upstream source.
+`.agents/skills` holds the full upstream OpenClaw skill set. Unchanged skills are links into the `vendor/openclaw` submodule (openclaw/openclaw); Dependabot opens a pull request when upstream changes. Run `git submodule update --init vendor/openclaw` after clone, or the linked skills are missing.
 
 - Renamed, because the upstream skill has an `openclaw-` name and points at OpenClaw-only files: [platform-pr-maintainer](.agents/skills/platform-pr-maintainer/SKILL.md) (issue and PR work), [platform-repair-sweep](.agents/skills/platform-repair-sweep/SKILL.md) (multi-item campaign, only on request), [platform-secret-scanning-maintainer](.agents/skills/platform-secret-scanning-maintainer/SKILL.md) and [platform-testing](.agents/skills/platform-testing/SKILL.md). Each lists its Platform differences.
 - Every other skill keeps its upstream name. Many cover OpenClaw app work (channels, releases, UI). Use one only when its subject exists in Platform. Root Platform safeguards win.
