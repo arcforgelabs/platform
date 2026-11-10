@@ -5,7 +5,7 @@ description: "Pick the proof for an Arc Forge change: which upstream skill to ru
 
 # Arc Forge proof
 
-Use this when you write, change or review code or tests in an Arc Forge repository. The rules are in [`docs/proof-standard.md`](../../../docs/proof-standard.md). This skill only says which tool proves each rule here. Evidence format is in `arcforge-pr-maintainer`.
+Use this when you write, change or review code or tests in an Arc Forge repository. The rules are in [`docs/proof-standard.md`](../../../docs/proof-standard.md). This skill only says which tool proves each rule here. Evidence format is in `platform-pr-maintainer`.
 
 ## Which skill
 
@@ -15,7 +15,7 @@ Use this when you write, change or review code or tests in an Arc Forge reposito
 | A suite is slow or full of duplicates | `test-audit` campaign |
 | Before you open a pull request, or before a large repair push | `pr-simplify` |
 | You claim that a user or operator flow works | `behavior-validator`, with a short behaviour contract |
-| You write the pull request body | `arcforge-pr-maintainer` |
+| You write the pull request body | `platform-pr-maintainer` |
 
 ## Real-flow proof by repository
 

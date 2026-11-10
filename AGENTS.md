@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Read `VISION.md` before starting work. `README.md` indexes the rest. The shared rules are referenced below; this repo's own rules are in Platform safeguards and Read when relevant, at the end.
+Read `VISION.md` before work. `README.md` indexes the project. This file owns Platform project instructions.
 
 <!-- arc-forge-org-consistency:start -->
 Read the shared Arc Forge instructions before work:
@@ -15,6 +15,61 @@ Common agent workflows: https://github.com/openclaw/agent-skills.
 Product repositories own their product-specific skills.
 Reusable release workflows: https://github.com/openclaw/release-workflows.
 <!-- arc-forge-org-consistency:end -->
+
+## Project workflows
+
+Read the repository-local [Platform PR maintainer](.agents/skills/platform-pr-maintainer/SKILL.md) for issue and PR work.
+Use the [Platform repair sweep](.agents/skills/platform-repair-sweep/SKILL.md) only for an authorized multi-item campaign.
+Read the [review route](docs/reference/pull-request-review-flow.md) before code publication.
+The [49-choice map](docs/github-alignment/maintainer-adoption.json) records exact upstream and local owners.
+These project owners replace the generic Tools maintainer selector for Platform.
+Shared organizational safeguards still apply.
+These entries reference pinned upstream sources; they do not fork those workflow bodies.
+Generic coding skills belong in the OpenClaw harness, not a global copy of these project procedures.
+The original Arc-only repair, cleanup and CI exceptions do not extend to other agents.
+Required checks, independent review, runtime gates and explicit holds remain unchanged.
+
+## Adopted project principles
+
+<a id="p01"></a>
+- **P01 — Task authority.** The task defines scope and authorization. The selected workflow owns execution, publication, recovery and cleanup.
+
+<a id="p02"></a>
+- **P02 — User instruction precedence.** Explicit user instructions override workflow defaults. Host limits and required authorization boundaries still apply.
+
+<a id="p12"></a>
+- **P12 — New effects beyond bug fix.** Ask before new configuration options, breaking public contracts, paid services or destructive actions outside the approved task. Intentional schema, durability, retention or permission changes beyond a bug fix need authority.
+
+<a id="p13"></a>
+- **P13 — Release and dependencies.** Fix or ship authority is not release authority. Protocol bumps, dependency patches, overrides and vendoring need explicit approval.
+
+<a id="p14"></a>
+- **P14 — Gateway/live state.** Changes or restarts to a Gateway or live state not created by the task need task-specific approval. Use the admitted deployment owner.
+
+<a id="p15"></a>
+- **P15 — Current authority.** Security effects need current owner-held authority. Revalidate after awaited work and immediately before the effect. A matching token alone does not prove authority.
+
+<a id="p16"></a>
+- **P16 — Least restrictive safeguard.** Use the least restrictive effective safeguard. Weigh concrete risk against effort, lockouts and lost capability. Do not invent extra gates.
+
+<a id="p27"></a>
+- **P27 — Finish without optional proof.** When behavior is proven and required gates pass, finish the authorized delivery. Optional proof and speculative cleanup do not delay completion.
+
+<a id="p29"></a>
+- **P29 — Untrusted code.** Run untrusted contributor or fork code only in secretless isolation. Do not run it on a credentialed Gateway or workstation. Preserve explicit test holds.
+
+<a id="p31"></a>
+- **P31 — Freshness.** Do not rebase or merge main merely because it advanced. Refresh for conflicts, a named failed guard, an explicit request or material base risk.
+
+<a id="p35"></a>
+- **P35 — Preparation before approval.** Complete authorized preparation before a new approval gate. Present the concrete result and pause only the gated effect.
+
+<a id="p44"></a>
+- **P44 — Failure stop rule.** After two identical tooling failures without new evidence, or ten minutes without progress, select an authorized supported alternative. Reconcile uncertain writes first. Never bypass a guard.
+
+<a id="p45"></a>
+- **P45 — Tool swaps.** Tool substitutions need approval. The approved Platform mapping uses stock Octopool and existing project owners. It needs no repeated routine consent and grants no new capability.
+
 
 ## Platform safeguards
 

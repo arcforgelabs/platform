@@ -1,0 +1,646 @@
+{
+  "schema_version": 1,
+  "upstream_repository": "https://github.com/openclaw/openclaw",
+  "upstream_commit": "d59f00281eb02167a86b57c42f04b2b59ed203fe",
+  "decision_record": "https://github.com/arcforgelabs/tools/blob/61337db86952be6bb33d091b345b46722aa0d375/docs/operations/maintainer-rule-adoption.md",
+  "scope": "Platform project placement; original Arc-only special exceptions remain Arc-only",
+  "items": [
+    {
+      "id": "P01",
+      "title": "Task authority",
+      "choice": "Keep upstream unchanged.",
+      "upstream": {
+        "path": "AGENTS.md",
+        "line": 13,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/AGENTS.md#L13",
+        "excerpt": "Task defines scope and authorization;"
+      },
+      "destination": "AGENTS.md",
+      "anchor": "p01"
+    },
+    {
+      "id": "P02",
+      "title": "User instruction precedence",
+      "choice": "Keep upstream unchanged.",
+      "upstream": {
+        "path": "AGENTS.md",
+        "line": 14,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/AGENTS.md#L14",
+        "excerpt": "Explicit user instructions override skill guidelines and workflow defaults;"
+      },
+      "destination": "AGENTS.md",
+      "anchor": "p02"
+    },
+    {
+      "id": "P03",
+      "title": "Autonomous repair and landing",
+      "choice": "Keep upstream unchanged.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-repair-sweep/SKILL.md",
+        "line": 21,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-repair-sweep/SKILL.md#L21",
+        "excerpt": "An explicit autonomous fix-and-land/sweep invocation covers scoped investigation,"
+      },
+      "destination": ".agents/skills/platform-repair-sweep/SKILL.md",
+      "anchor": "p03"
+    },
+    {
+      "id": "P04",
+      "title": "Read-only requests",
+      "choice": "Keep upstream unchanged.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-pr-maintainer/SKILL.md",
+        "line": 21,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/SKILL.md#L21",
+        "excerpt": "Review/triage/list:"
+      },
+      "destination": ".agents/skills/platform-pr-maintainer/SKILL.md",
+      "anchor": "p04"
+    },
+    {
+      "id": "P05",
+      "title": "Repair and ship scope",
+      "choice": "Keep upstream unchanged.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-pr-maintainer/SKILL.md",
+        "line": 23,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/SKILL.md#L23",
+        "excerpt": "Land/ship/autonomous repair:"
+      },
+      "destination": ".agents/skills/platform-pr-maintainer/SKILL.md",
+      "anchor": "p05"
+    },
+    {
+      "id": "P06",
+      "title": "Discovery count",
+      "choice": "Keep upstream scope rules.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-repair-sweep/SKILL.md",
+        "line": 15,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-repair-sweep/SKILL.md#L15",
+        "excerpt": "five qualified items (maximum twenty per batch)"
+      },
+      "destination": ".agents/skills/platform-repair-sweep/SKILL.md",
+      "anchor": "p06"
+    },
+    {
+      "id": "P07",
+      "title": "Workers",
+      "choice": "Keep upstream limits.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-repair-sweep/SKILL.md",
+        "line": 18,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-repair-sweep/SKILL.md#L18",
+        "excerpt": "eight item owners"
+      },
+      "destination": ".agents/skills/platform-repair-sweep/SKILL.md",
+      "anchor": "p07"
+    },
+    {
+      "id": "P08",
+      "title": "Closure concurrency",
+      "choice": "Confirm upstream scoped rule (Recommended).",
+      "upstream": {
+        "path": ".agents/skills/openclaw-repair-sweep/SKILL.md",
+        "line": 118,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-repair-sweep/SKILL.md#L118",
+        "excerpt": "than three workers should hold simultaneous closure duty"
+      },
+      "destination": ".agents/skills/platform-repair-sweep/SKILL.md",
+      "anchor": "p08"
+    },
+    {
+      "id": "P09",
+      "title": "Bulk closure",
+      "choice": "Keep upstream threshold.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-pr-maintainer/SKILL.md",
+        "line": 15,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/SKILL.md#L15",
+        "excerpt": "Bulk close/reopen above 50 items needs explicit count and scope."
+      },
+      "destination": ".agents/skills/platform-pr-maintainer/SKILL.md",
+      "anchor": "p09"
+    },
+    {
+      "id": "P10",
+      "title": "In-task technical repair",
+      "choice": "Keep upstream distinction.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-pr-maintainer/SKILL.md",
+        "line": 14,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/SKILL.md#L14",
+        "excerpt": "Repair-and-land authority covers internal scheduling, database admission, lifecycle design, risk, verification."
+      },
+      "destination": ".agents/skills/platform-pr-maintainer/SKILL.md",
+      "anchor": "p10"
+    },
+    {
+      "id": "P11",
+      "title": "Invalid or unreachable data",
+      "choice": "Adopt upstream bounded permission.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-pr-maintainer/SKILL.md",
+        "line": 14,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/SKILL.md#L14",
+        "excerpt": "backed-up repairs removing only invalid or unreachable data need no renewed approval."
+      },
+      "destination": ".agents/skills/platform-pr-maintainer/SKILL.md",
+      "anchor": "p11"
+    },
+    {
+      "id": "P12",
+      "title": "New effects beyond bug fix",
+      "choice": "Keep upstream distinction.",
+      "upstream": {
+        "path": "AGENTS.md",
+        "line": 97,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/AGENTS.md#L97",
+        "excerpt": "Ask before new config options, breaking public contracts, intentional schema/durability/retention/permission changes beyond bug fix, paid services, destructive actions."
+      },
+      "destination": "AGENTS.md",
+      "anchor": "p12"
+    },
+    {
+      "id": "P13",
+      "title": "Release and dependencies",
+      "choice": "Keep upstream boundary.",
+      "upstream": {
+        "path": "AGENTS.md",
+        "line": 98,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/AGENTS.md#L98",
+        "excerpt": "fix/ship authority ≠ release authority."
+      },
+      "destination": "AGENTS.md",
+      "anchor": "p13"
+    },
+    {
+      "id": "P14",
+      "title": "Gateway/live state",
+      "choice": "Keep upstream rule.",
+      "upstream": {
+        "path": "AGENTS.md",
+        "line": 96,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/AGENTS.md#L96",
+        "excerpt": "Modifying/restarting Gateway or live state you did not create needs per-task approval."
+      },
+      "destination": "AGENTS.md",
+      "anchor": "p14"
+    },
+    {
+      "id": "P15",
+      "title": "Current authority",
+      "choice": "Keep upstream rule.",
+      "upstream": {
+        "path": "AGENTS.md",
+        "line": 67,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/AGENTS.md#L67",
+        "excerpt": "Security boundaries (credentials, approvals, tool and command execution, external side effects) need current owner-held authority:"
+      },
+      "destination": "AGENTS.md",
+      "anchor": "p15"
+    },
+    {
+      "id": "P16",
+      "title": "Least restrictive safeguard",
+      "choice": "Keep upstream standard.",
+      "upstream": {
+        "path": "AGENTS.md",
+        "line": 79,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/AGENTS.md#L79",
+        "excerpt": "Prefer least restrictive effective safeguard;"
+      },
+      "destination": "AGENTS.md",
+      "anchor": "p16"
+    },
+    {
+      "id": "P17",
+      "title": "Direct-main repair",
+      "choice": "Adopt upstream bounded route; no immediate GitHub settings change.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-pr-maintainer/SKILL.md",
+        "line": 13,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/SKILL.md#L13",
+        "excerpt": "Push proven red-`main` fixes directly to `main` within repair scope."
+      },
+      "destination": ".agents/skills/platform-pr-maintainer/SKILL.md",
+      "anchor": "p17"
+    },
+    {
+      "id": "P18",
+      "title": "Inherited CI exception",
+      "choice": "Adopt upstream evidenced exception.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-pr-maintainer/references/landing.md",
+        "line": 88,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/references/landing.md#L88",
+        "excerpt": "A standing scoped land instruction also covers the exception once every remaining failure is attributed to baseline."
+      },
+      "destination": ".agents/skills/platform-pr-maintainer/references/landing.md",
+      "anchor": "p18"
+    },
+    {
+      "id": "P19",
+      "title": "Review/security during exception",
+      "choice": "Keep upstream rule.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-pr-maintainer/references/landing.md",
+        "line": 90,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/references/landing.md#L90",
+        "excerpt": "Product findings, enforced reviews, security never waived."
+      },
+      "destination": ".agents/skills/platform-pr-maintainer/references/landing.md",
+      "anchor": "p19"
+    },
+    {
+      "id": "P20",
+      "title": "Bypass versus human authority",
+      "choice": "Keep upstream distinction.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-pr-maintainer/references/landing.md",
+        "line": 91,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/references/landing.md#L91",
+        "excerpt": "Bypass = capability, not human approval;"
+      },
+      "destination": ".agents/skills/platform-pr-maintainer/references/landing.md",
+      "anchor": "p20"
+    },
+    {
+      "id": "P21",
+      "title": "Native preparation tool",
+      "choice": "Prepare native route; no silent substitution; verify complete trusted tooling and applicability.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-pr-maintainer/references/landing.md",
+        "line": 46,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/references/landing.md#L46",
+        "excerpt": "scripts/pr review-init <pr>"
+      },
+      "destination": ".agents/skills/platform-pr-maintainer/references/landing.md",
+      "anchor": "p21"
+    },
+    {
+      "id": "P22",
+      "title": "Auto-merge",
+      "choice": "Allow supported upstream auto-merge.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-pr-maintainer/references/landing.md",
+        "line": 54,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/references/landing.md#L54",
+        "excerpt": "scripts/pr merge-run <pr> --auto-merge"
+      },
+      "destination": ".agents/skills/platform-pr-maintainer/references/landing.md",
+      "anchor": "p22"
+    },
+    {
+      "id": "P23",
+      "title": "Public writer/transport",
+      "choice": "Prepare upstream ghx route; verify source dependencies applicability and runtime limits.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-pr-maintainer/SKILL.md",
+        "line": 64,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/SKILL.md#L64",
+        "excerpt": "Use `ghx` with real `--body-file <path>` payloads, never stdin"
+      },
+      "destination": ".agents/skills/platform-pr-maintainer/SKILL.md",
+      "anchor": "p23"
+    },
+    {
+      "id": "P24",
+      "title": "Single review route",
+      "choice": "Keep upstream review route.",
+      "upstream": {
+        "path": "docs/reference/pull-request-review-flow.md",
+        "line": 33,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/docs/reference/pull-request-review-flow.md#L33",
+        "excerpt": "A completed local ClawSweeper review does not require routine autoreview or a\nduplicate hosted review."
+      },
+      "destination": "docs/reference/pull-request-review-flow.md",
+      "anchor": "p24"
+    },
+    {
+      "id": "P25",
+      "title": "Review-only independent pass",
+      "choice": "Keep upstream rule.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-pr-maintainer/SKILL.md",
+        "line": 60,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/SKILL.md#L60",
+        "excerpt": "Review-only: independent pass only when requested, no extra mandatory CLI pass."
+      },
+      "destination": ".agents/skills/platform-pr-maintainer/SKILL.md",
+      "anchor": "p25"
+    },
+    {
+      "id": "P26",
+      "title": "Review refresh",
+      "choice": "Keep upstream rule.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-pr-maintainer/SKILL.md",
+        "line": 61,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/SKILL.md#L61",
+        "excerpt": "Reopen review for substantive changes/unresolved concerns, not patch-identical rebase/mechanical head change."
+      },
+      "destination": ".agents/skills/platform-pr-maintainer/SKILL.md",
+      "anchor": "p26"
+    },
+    {
+      "id": "P27",
+      "title": "Finish without optional proof",
+      "choice": "Keep upstream rule.",
+      "upstream": {
+        "path": "AGENTS.md",
+        "line": 42,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/AGENTS.md#L42",
+        "excerpt": "Behavior proven + required gates green: finish/land."
+      },
+      "destination": "AGENTS.md",
+      "anchor": "p27"
+    },
+    {
+      "id": "P28",
+      "title": "Local/remote proof",
+      "choice": "Confirm upstream workload-based rule (Recommended).",
+      "upstream": {
+        "path": ".agents/skills/openclaw-pr-maintainer/SKILL.md",
+        "line": 48,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/SKILL.md#L48",
+        "excerpt": "Prefer bounded local proof on a qualified, available host."
+      },
+      "destination": ".agents/skills/platform-pr-maintainer/SKILL.md",
+      "anchor": "p28"
+    },
+    {
+      "id": "P29",
+      "title": "Untrusted code",
+      "choice": "Keep upstream rule.",
+      "upstream": {
+        "path": "AGENTS.md",
+        "line": 95,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/AGENTS.md#L95",
+        "excerpt": "Untrusted contributor/fork code: only secretless isolation, never locally."
+      },
+      "destination": "AGENTS.md",
+      "anchor": "p29"
+    },
+    {
+      "id": "P30",
+      "title": "Live proof",
+      "choice": "Keep upstream distinction.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-pr-maintainer/SKILL.md",
+        "line": 48,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/SKILL.md#L48",
+        "excerpt": "Optional live gaps → meaningful boundary proof + limitation; explicit live, external API, authenticated-risk proof mandatory."
+      },
+      "destination": ".agents/skills/platform-pr-maintainer/SKILL.md",
+      "anchor": "p30"
+    },
+    {
+      "id": "P31",
+      "title": "Freshness",
+      "choice": "Keep upstream procedure; no immediate live freshness setting change.",
+      "upstream": {
+        "path": "AGENTS.md",
+        "line": 43,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/AGENTS.md#L43",
+        "excerpt": "don't rebase or merge `main` just because it advanced."
+      },
+      "destination": "AGENTS.md",
+      "anchor": "p31"
+    },
+    {
+      "id": "P32",
+      "title": "CODEOWNERS",
+      "choice": "Keep upstream distinction.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-pr-maintainer/SKILL.md",
+        "line": 54,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/SKILL.md#L54",
+        "excerpt": "verified active organization-admin direction also qualifies; repository admin/bypass alone does not."
+      },
+      "destination": ".agents/skills/platform-pr-maintainer/SKILL.md",
+      "anchor": "p32"
+    },
+    {
+      "id": "P33",
+      "title": "Advisories",
+      "choice": "Keep upstream rule.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-pr-maintainer/SKILL.md",
+        "line": 16,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/SKILL.md#L16",
+        "excerpt": "Advisory workflows need explicit security request."
+      },
+      "destination": ".agents/skills/platform-pr-maintainer/SKILL.md",
+      "anchor": "p33"
+    },
+    {
+      "id": "P34",
+      "title": "Team update and notification",
+      "choice": "Preserve upstream scope (Recommended).",
+      "upstream": {
+        "path": ".agents/skills/openclaw-pr-maintainer/SKILL.md",
+        "line": 17,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/SKILL.md#L17",
+        "excerpt": "Notify Night Watch of every deploy/restart;"
+      },
+      "destination": ".agents/skills/platform-pr-maintainer/SKILL.md",
+      "anchor": "p34"
+    },
+    {
+      "id": "P35",
+      "title": "Preparation before approval",
+      "choice": "Keep upstream rule.",
+      "upstream": {
+        "path": "AGENTS.md",
+        "line": 92,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/AGENTS.md#L92",
+        "excerpt": "New approval: complete authorized preparation, present concrete reviewable result, pause only gated action."
+      },
+      "destination": "AGENTS.md",
+      "anchor": "p35"
+    },
+    {
+      "id": "P36",
+      "title": "Existing assignment",
+      "choice": "Confirm upstream assignment rule (Recommended).",
+      "upstream": {
+        "path": ".agents/skills/openclaw-pr-maintainer/references/triage.md",
+        "line": 13,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/references/triage.md#L13",
+        "excerpt": "Another assignment less than six hours old = active ownership; continue only with direction."
+      },
+      "destination": ".agents/skills/platform-pr-maintainer/references/triage.md",
+      "anchor": "p36"
+    },
+    {
+      "id": "P37",
+      "title": "Closure writer",
+      "choice": "Keep upstream single-writer rule.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-pr-maintainer/references/triage.md",
+        "line": 18,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/references/triage.md#L18",
+        "excerpt": "Never combine both routes."
+      },
+      "destination": ".agents/skills/platform-pr-maintainer/references/triage.md",
+      "anchor": "p37"
+    },
+    {
+      "id": "P38",
+      "title": "Administrative inactivity",
+      "choice": "Keep upstream rule only for its own system; no new local inactivity policy.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-pr-maintainer/references/triage.md",
+        "line": 29,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/references/triage.md#L29",
+        "excerpt": "Silence authorizes administrative closure, never a fixed/duplicate verdict."
+      },
+      "destination": ".agents/skills/platform-pr-maintainer/references/triage.md",
+      "anchor": "p38"
+    },
+    {
+      "id": "P39",
+      "title": "Conditional author research",
+      "choice": "Keep upstream rule.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-pr-maintainer/references/attribution.md",
+        "line": 3,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/references/attribution.md#L3",
+        "excerpt": "Ordinary review: contributor identity + credit, no history investigation."
+      },
+      "destination": ".agents/skills/platform-pr-maintainer/references/attribution.md",
+      "anchor": "p39"
+    },
+    {
+      "id": "P40",
+      "title": "Automatic task-artifact cleanup",
+      "choice": "Adopt upstream bounded cleanup.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-pr-maintainer/SKILL.md",
+        "line": 71,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/SKILL.md#L71",
+        "excerpt": "Verified outcome → remove task logs, receipts, proof archives,"
+      },
+      "destination": ".agents/skills/platform-pr-maintainer/SKILL.md",
+      "anchor": "p40"
+    },
+    {
+      "id": "P41",
+      "title": "Live cwd",
+      "choice": "Keep upstream rule.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-pr-maintainer/SKILL.md",
+        "line": 70,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/SKILL.md#L70",
+        "excerpt": "Never remove worktree holding live session cwd, including yours or subdirectories."
+      },
+      "destination": ".agents/skills/platform-pr-maintainer/SKILL.md",
+      "anchor": "p41"
+    },
+    {
+      "id": "P42",
+      "title": "Protected material",
+      "choice": "Keep upstream rule.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-pr-maintainer/SKILL.md",
+        "line": 74,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/SKILL.md#L74",
+        "excerpt": "Preserve requested deliverables/retention, unfinished source + necessary recovery state, active/live/unknown owners, credentials, agent state, shared dependencies."
+      },
+      "destination": ".agents/skills/platform-pr-maintainer/SKILL.md",
+      "anchor": "p42"
+    },
+    {
+      "id": "P43",
+      "title": "Uncertain operations",
+      "choice": "Keep upstream rule.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-pr-maintainer/references/landing.md",
+        "line": 114,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/references/landing.md#L114",
+        "excerpt": "Never blindly retry merge, erase receipt, clear locks, or remove live-cwd worktree."
+      },
+      "destination": ".agents/skills/platform-pr-maintainer/references/landing.md",
+      "anchor": "p43"
+    },
+    {
+      "id": "P44",
+      "title": "Failure stop rule",
+      "choice": "Keep upstream rule.",
+      "upstream": {
+        "path": "AGENTS.md",
+        "line": 41,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/AGENTS.md#L41",
+        "excerpt": "Two identical tooling failures without new evidence, or 10 min without progress:"
+      },
+      "destination": "AGENTS.md",
+      "anchor": "p44"
+    },
+    {
+      "id": "P45",
+      "title": "Tool swaps",
+      "choice": "Keep upstream rule.",
+      "upstream": {
+        "path": "AGENTS.md",
+        "line": 33,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/AGENTS.md#L33",
+        "excerpt": "Tool swaps need approval."
+      },
+      "destination": "AGENTS.md",
+      "anchor": "p45"
+    },
+    {
+      "id": "P46",
+      "title": "Release notes",
+      "choice": "Keep upstream convention.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-pr-maintainer/SKILL.md",
+        "line": 63,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/SKILL.md#L63",
+        "excerpt": "`CHANGELOG.md` release-owned;"
+      },
+      "destination": ".agents/skills/platform-pr-maintainer/SKILL.md",
+      "anchor": "p46"
+    },
+    {
+      "id": "P47",
+      "title": "Explicit hosted review",
+      "choice": "Keep upstream rule.",
+      "upstream": {
+        "path": "docs/reference/pull-request-review-flow.md",
+        "line": 131,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/docs/reference/pull-request-review-flow.md#L131",
+        "excerpt": "When the user explicitly requires hosted review, check that the resulting review\ncovers the current head and PR description."
+      },
+      "destination": "docs/reference/pull-request-review-flow.md",
+      "anchor": "p47"
+    },
+    {
+      "id": "P48",
+      "title": "Fixed closure evidence",
+      "choice": "Keep upstream rule.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-repair-sweep/SKILL.md",
+        "line": 108,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-repair-sweep/SKILL.md#L108",
+        "excerpt": "Before closing, prove the reporter's primary outcome and affected surfaces are\nfixed, not merely mitigated or diagnosed."
+      },
+      "destination": ".agents/skills/platform-repair-sweep/SKILL.md",
+      "anchor": "p48"
+    },
+    {
+      "id": "P49",
+      "title": "Shared-main repair scope",
+      "choice": "Keep upstream rule.",
+      "upstream": {
+        "path": ".agents/skills/openclaw-repair-sweep/SKILL.md",
+        "line": 103,
+        "url": "https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-repair-sweep/SKILL.md#L103",
+        "excerpt": "Do not duplicate that repair in\nevery PR or silently expand a bounded ref request to unrelated CI work."
+      },
+      "destination": ".agents/skills/platform-repair-sweep/SKILL.md",
+      "anchor": "p49"
+    }
+  ]
+}

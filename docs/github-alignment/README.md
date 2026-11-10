@@ -69,6 +69,25 @@ publication gates. The skills README names itself the canonical common source
 and keeps product-specific skills with products. This decision is not proof
 of completed caller migration or active host installation.
 
+## Maintainer project owners
+
+The [49-choice map](maintainer-adoption.json) records each adopted item’s source and exact Platform destination.
+Root [AGENTS.md](../../AGENTS.md) owns project principles.
+The [Platform maintainer](../../.agents/skills/platform-pr-maintainer/SKILL.md) and
+[repair sweep](../../.agents/skills/platform-repair-sweep/SKILL.md) own project procedures.
+They reference unchanged upstream documents and list only necessary Platform substitutions.
+These project skills are not general harness installations.
+Validate source placement with `python3 scripts/github-alignment/check-maintainer-placement.py`.
+To compare exact choices, add `--decision-record /path/to/maintainer-rule-adoption.md`.
+Read that file from the map’s immutable Tools revision.
+This verifies document routing, not live writer capability or deployment acceptance.
+
+The P28/P30 and P34 links temporarily name reviewed source in [PR #954](https://github.com/arcforgelabs/platform/pull/954)
+and [PR #951](https://github.com/arcforgelabs/platform/pull/951). Their owners retain landing and activation.
+[PR #953](https://github.com/arcforgelabs/platform/pull/953) owns the expanded P38 disposition.
+Consumer integration remains open until those sources land and local references pass.
+The Tools org-consistency generator also needs an owner cutover before obsolete pointers stay retired.
+
 ## How it stays current
 
 1. Each Monday `.github/workflows/upstream-watch.yml` clones the public

@@ -36,11 +36,9 @@ product repositories own their applicable guides/tools and skills, and
 https://github.com/openclaw/release-workflows owns reusable release workflows.
 Read the actual repository’s AGENTS.md, CONTRIBUTING.md and templates; this file
 adds no universal issue-first, changelog, stricter-local-wins or release procedure.
-For current Arc Forge transport/selector decisions, read through to the
-[canonical maintainer selector](https://github.com/arcforgelabs/tools/blob/main/.agents/skills/arcforge-pr-maintainer/SKILL.md).
-This is a temporary current selector until accepted native-owner migration, not
-a new generic Tools policy owner; do not copy its implementation here.
-Arc-only openclaw-pr-maintainer/openclaw-repair-sweep exceptions remain the
-[49 confirmed choices](https://github.com/arcforgelabs/tools/blob/fd822483ff91324cbb2bf3b6937cabe22c229fbc/docs/operations/maintainer-rule-adoption.md)
-within their recorded scope until their proper owner migration. That immutable
-reference preserves the record, not Tools as a future shared-policy owner.
+For Platform work, read its repository-local
+[Platform maintainer](https://github.com/arcforgelabs/platform/blob/main/.agents/skills/platform-pr-maintainer/SKILL.md) and root AGENTS.md.
+Other products retain their own guides and protected routes.
+The [49-choice map](https://github.com/arcforgelabs/platform/blob/main/docs/github-alignment/maintainer-adoption.json) records Platform destinations and preserved scope.
+Project skills stay with their repositories. General coding skills stay in the OpenClaw harness.
+The map is source evidence, not a new credential, runtime or deployment grant.
