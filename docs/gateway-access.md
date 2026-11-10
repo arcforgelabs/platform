@@ -216,34 +216,6 @@ The root-only deployment key stays on prod-forge-gateway.
 The certificate dispatcher must explicitly admit its reviewed operations before Aegis can use them.
 Installing this wrapper does not grant that dispatcher access or enroll a new principal.
 
-## Fixed Clownfish retirement source (#906)
-
-After independent review, required checks and merge, the ordinary operator on
-prod-forge-gateway installs the fixed wrapper through the existing registry:
-
-```sh
-sudo -n platform-role-self <merged-Platform-main-SHA>
-sudo -n platform-clownfish-retire inspect <Clownfish-main-SHA>
-sudo -n platform-clownfish-retire stop <same-Clownfish-main-SHA>
-```
-
-Keep the Deploy record, coordinator slot and existing locks. Stop requires the
-immutable expected main tree to contain only validate.yml in .github/workflows
-and the README retirement notice. It checks settled work before disabling
-Actions, then checks again before deleting only observed allowlisted repository
-secret copies and variables. Unreviewed CLOWNFISH variable names or incomplete
-inventories refuse; no jobs are cancelled. Inspect does not require the
-source-stop precondition.
-
-The existing App must already support Clownfish: contents/actions read and
-administration/secrets/variables write for stop (all read for inspect). Missing
-permissions refuse, never create a grant or fall back to a personal token.
-Only names leave custody; GitHub variable values are discarded and error bodies
-are not logged. Repository copy removal is not underlying key revocation.
-Archive is not implemented: final notice SHA, caller removal, audit retention
-and dedicated-key disposition remain with the retirement coordinator. No
-certificate dispatch, shared-key revoke or history-deletion route is added.
-
 ## When a step needs something off the list
 
 Put the change in code. Do not ask for a password.

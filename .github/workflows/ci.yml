@@ -157,8 +157,6 @@ jobs:
         sudo apt-get install -y -qq python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib
         python3 scripts/install-ansible "$RUNNER_TEMP/venv"
         echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
-    - name: Fixed Clownfish retirement preserves accepted work and history
-      run: python3 -I ansible/roles/gateway-runner/tests/test-platform-clownfish-retire.py
     - name: platform-role-self takes one commit on main and runs a fixed command
       run: python3 -I ansible/roles/gateway-runner/tests/test-role-self.py
     - name: Frozen release source inspection binds C=Q and independent P without effect authority
