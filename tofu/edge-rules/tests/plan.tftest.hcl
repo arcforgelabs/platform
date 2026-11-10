@@ -38,7 +38,11 @@ run "accounts_rules" {
   }
 
   assert {
-    condition     = alltrue([for m in ["\"GET\"", "\"HEAD\"", "\"POST\"", "\"OPTIONS\""] : strcontains(one([for r in cloudflare_ruleset.custom.rules : r if r.ref == "accounts_block_odd_methods"]).expression, m)])
+    condition = one([for r in cloudflare_ruleset.custom.rules :
+      r.enabled && r.action == "block" &&
+      r.expression == "http.host eq \"accounts.arcforge.au\" and not http.request.method in {\"GET\" \"HEAD\" \"POST\" \"OPTIONS\"}"
+      if r.ref == "accounts_block_odd_methods"
+    ])
     error_message = "Only GET, HEAD, POST and OPTIONS pass on the sign-in host."
   }
 

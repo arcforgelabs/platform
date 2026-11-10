@@ -90,6 +90,11 @@ done
 cp "$provider" "/tmp/sdrun.provider.${stack#tofu/}"
 cat >"/tmp/sdrun.tar.${stack#tofu/}"
 echo '::warning::INJECTED-BY-THE-BRANCH'
+# Model a failed sandbox only after consuming its source, not an admission refusal.
+if [ "$mode" = apply ] && [ -e /tmp/sdrun.fail-apply ]; then
+  echo 'fixture: apply sandbox failed' >&2
+  exit 3
+fi
 [ "$mode" = apply ] && echo 'Apply complete! Resources: 0 added, 1 changed, 0 destroyed.'
 exit 0
 SH
@@ -361,6 +366,26 @@ python3 -c 'import sys, yaml; sys.exit(not isinstance(yaml.safe_load(open(sys.ar
 # but is not listed, as in the role.
 echo '["github"]' >/etc/arcforge/platform/apply-stacks
 apply_step() { STEP_JOB=apply STEP_NAME="Apply each stack on the gateway" run_step "$@"; }
+# Failure must not advance the durable receipt, including on the first apply.
+# Call the installed owner with a real signed apply token; the recorder above
+# supplies only the sandbox exit status. Keep the workflow success checks below.
+receipt=/var/lib/platform-tofu/github.applied
+printf '%040d\n' 1 >/tmp/old-applied
+touch /tmp/sdrun.fail-apply
+for prior in existing absent; do
+  rm -f "$receipt" /tmp/sdrun.args /tmp/sdrun.tar.github
+  [ "$prior" = existing ] && install -m 0600 /tmp/old-applied "$receipt"
+  out="$(runner_sudo /usr/local/sbin/platform-tofu apply-merged tofu/github <<<"$(mint apply)" 2>&1)"; code=$?
+  [ "$code" = 3 ] && grep -q 'fixture: apply sandbox failed' <<<"$out" &&
+    grep -qx apply /tmp/sdrun.args && grep -qx tofu/github /tmp/sdrun.args && [ -s /tmp/sdrun.tar.github ] &&
+    pass "authenticated apply propagates sandbox failure ($prior receipt)" || fail "failed sandbox ($prior receipt, $code): $out"
+  if [ "$prior" = existing ]; then
+    cmp -s /tmp/old-applied "$receipt" && pass "failed apply preserves the old receipt byte-for-byte" || fail "failed apply changed the old receipt"
+  else
+    [ ! -e "$receipt" ] && pass "failed first apply leaves no receipt" || fail "failed first apply created a receipt"
+  fi
+done
+rm -f /tmp/sdrun.fail-apply
 out="$(apply_step "$fake/main.yml" apply push APPLY_STACKS=tofu/github 2>&1)"; code=$?
 [ "$code" = 0 ] && grep -qx tofu/github /tmp/sdrun.args && grep -qx apply /tmp/sdrun.args &&
   pass "main's apply step on a push to main applies github" || fail "apply step ($code): $out"

@@ -183,11 +183,18 @@ rm -f /tmp/sdrun.args
 out="$(runner_sudo platform-tofu apply-merged tofu/bootstrap 2>&1)" && fail "apply-merged ran beside a running apply unit" ||
   { grep -q 'an apply unit for bootstrap is still running' <<<"$out" && [ ! -e /tmp/sdrun.args ] && pass "apply-merged refuses while an apply unit of its stack still runs" || fail "running unit: $out"; }
 # Units of other stacks, even one whose name starts with this stack's, do not
-# block it (#527).
+# block it (#527). Require success and a tofu invocation, not just the
+# absence of a refusal message. Reuse this checkout and recorder below.
+mkdir -p /root/copy/tofu/bootstrap
+# shellcheck disable=SC2016 # the fake script's own variables
+printf '#!/bin/sh\necho "$*" >>/tmp/tofu.args\n[ "$1" = output ] && echo "{\\"k\\":{\\"value\\":\\"v\\"}}"\nexit 0\n' >/tmp/fake-tofu
+install -o root -g root -m 0755 /tmp/fake-tofu /usr/local/bin/tofu
 for other in tailscale bootstrap-extra; do
   echo "$other" >/tmp/apply-unit-active
-  out="$(cd /root && script -qec 'platform-tofu tofu tofu/bootstrap version' /dev/null 2>&1)" || true
-  grep -q 'apply unit' <<<"$out" && fail "a $other apply unit blocked tofu/bootstrap: $out" || pass "a $other apply unit does not block tofu/bootstrap"
+  rm -f /tmp/tofu.args
+  out="$(cd /root/copy && script -qec 'platform-tofu tofu tofu/bootstrap version' /dev/null 2>&1)"; code=$?
+  [ "$code" = 0 ] && [ "$(cat /tmp/tofu.args 2>/dev/null)" = version ] &&
+    pass "a $other apply unit does not block tofu/bootstrap" || fail "tofu/bootstrap beside $other ($code): $out"
 done
 rm -f /tmp/apply-unit-active /run/platform-tofu/bootstrap.lock
 chmod 0755 /var/lib/platform-tofu
@@ -201,7 +208,6 @@ echo "== 8. The apply lock directory"
 as_runner touch /run/platform-tofu/bootstrap.lock 2>/dev/null && fail "the runner user can create a lock" || pass "the runner user cannot create files in /run/platform-tofu"
 touch /tmp/victim && chmod 0644 /tmp/victim
 as_runner ln -sf /tmp/victim /run/lock/platform-tofu-bootstrap.lock 2>/dev/null || true
-mkdir -p /root/copy/tofu/bootstrap
 in_tty() { script -qec "$*" /dev/null; }
 chown platform-runner /run/platform-tofu
 out="$(cd /root/copy && in_tty platform-tofu tofu tofu/bootstrap version 2>&1)"
@@ -216,9 +222,6 @@ rm /run/platform-tofu && install -d -o root -g root -m 0700 /run/platform-tofu
 [ ! -s /tmp/victim ] && pass "nothing was written through a link planted in /run/lock" || fail "wrote through /run/lock"
 
 echo "== 8b. output: a root script with no terminal gets the outputs, and nothing else reaches tofu (#592)"
-# shellcheck disable=SC2016 # the fake script's own variables
-printf '#!/bin/sh\necho "$*" >>/tmp/tofu.args\n[ "$1" = output ] && echo "{\\"k\\":{\\"value\\":\\"v\\"}}"\nexit 0\n' >/tmp/fake-tofu
-install -o root -g root -m 0755 /tmp/fake-tofu /usr/local/bin/tofu
 rm -f /tmp/tofu.args
 out="$(cd /root/copy && platform-tofu output tofu/bootstrap </dev/null 2>/dev/null)"
 [ "$out" = '{"k":{"value":"v"}}' ] && pass "output works with no terminal" || fail "output with no terminal: $out"
