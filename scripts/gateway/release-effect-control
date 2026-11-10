@@ -1,0 +1,290 @@
+#!/usr/bin/python3
+"""Record release effect intent before any effect. No provider calls.
+
+This store is inactive source. It does not install a service, take a host
+lock, or call a provider. A later admitted caller may use it. Until then,
+tests are the only caller.
+
+Order is fixed:
+1. Write the intent.
+2. Take the lock for that one target.
+3. Mark the effect uncertain.
+4. Reconcile an observation.
+5. Keep the evidence.
+
+A second use of the same intent is a replay. A generation that does not
+match the stored intent is a stale write. Neither one changes the stored
+generation.
+"""
+
+import argparse
+import datetime
+import json
+import os
+import re
+import tempfile
+
+NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,80}$")
+OUTCOMES = {"applied", "absent", "unknown"}
+
+
+class Refused(Exception):
+    """The store rejected the request and left the intent generation unchanged."""
+
+
+def _now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _check_name(label, value):
+    if not isinstance(value, str) or not NAME.fullmatch(value):
+        raise Refused(f"{label} must be a short safe name")
+
+
+def _check_generation(value):
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise Refused("generation must be a non-negative integer")
+
+
+def _path(store, *parts):
+    root = os.path.abspath(store)
+    path = os.path.abspath(os.path.join(root, *parts))
+    if os.path.commonpath([root, path]) != root:
+        raise Refused("path escapes the store")
+    return path
+
+
+def _read(path):
+    with open(path, "r", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def _atomic(path, payload):
+    directory = os.path.dirname(path)
+    os.makedirs(directory, exist_ok=True)
+    text = json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n"
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=directory)
+    try:
+        os.write(fd, text.encode("utf-8"))
+        os.fsync(fd)
+        os.close(fd)
+        fd = None
+        os.replace(tmp, path)
+        tmp = None
+        dirfd = os.open(directory, os.O_RDONLY)
+        try:
+            os.fsync(dirfd)
+        finally:
+            os.close(dirfd)
+    finally:
+        if fd is not None:
+            os.close(fd)
+        if tmp is not None:
+            try:
+                os.unlink(tmp)
+            except FileNotFoundError:
+                pass
+
+
+def _append(store, event):
+    path = _path(store, "evidence.jsonl")
+    directory = os.path.dirname(path)
+    os.makedirs(directory, exist_ok=True)
+    line = json.dumps(event, sort_keys=True, separators=(",", ":")) + "\n"
+    fd = os.open(path, os.O_APPEND | os.O_CREAT | os.O_WRONLY, 0o644)
+    try:
+        os.write(fd, line.encode("utf-8"))
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _intent_path(store, intent_id):
+    _check_name("intent", intent_id)
+    return _path(store, "intents", intent_id + ".json")
+
+
+def _lock_path(store, target):
+    _check_name("target", target)
+    return _path(store, "locks", target + ".lock")
+
+
+def _load_intent(store, intent_id):
+    path = _intent_path(store, intent_id)
+    try:
+        body = _read(path)
+    except FileNotFoundError as exc:
+        raise Refused("intent is missing") from exc
+    if body.get("id") != intent_id:
+        raise Refused("intent id does not match its record")
+    return path, body
+
+
+def record_intent(store, intent_id, target, generation, action, source):
+    """Write durable intent before a lock or an effect."""
+    _check_name("intent", intent_id)
+    _check_name("target", target)
+    _check_name("action", action)
+    _check_name("source", source)
+    _check_generation(generation)
+    path = _intent_path(store, intent_id)
+    if os.path.exists(path):
+        raise Refused("replayed intent")
+    body = {
+        "action": action,
+        "generation": generation,
+        "id": intent_id,
+        "recorded_at": _now(),
+        "source": source,
+        "status": "intended",
+        "target": target,
+    }
+    _atomic(path, body)
+    _append(store, {"at": body["recorded_at"], "event": "intent", "id": intent_id,
+                    "generation": generation, "target": target})
+    return body
+
+
+def lock_target(store, intent_id):
+    """Take one lock for the intent target. A second holder is refused."""
+    _, body = _load_intent(store, intent_id)
+    if body["status"] != "intended":
+        raise Refused("replayed lock")
+    path = _lock_path(store, body["target"])
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    payload = {
+        "generation": body["generation"],
+        "id": intent_id,
+        "locked_at": _now(),
+        "target": body["target"],
+    }
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+    try:
+        fd = os.open(path, flags, 0o644)
+    except FileExistsError as exc:
+        raise Refused("target lock is held") from exc
+    try:
+        os.write(fd, (json.dumps(payload, sort_keys=True) + "\n").encode("utf-8"))
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    _append(store, {"at": payload["locked_at"], "event": "lock", "id": intent_id,
+                    "generation": body["generation"], "target": body["target"]})
+    return payload
+
+
+def begin_effect(store, intent_id, generation):
+    """Mark the effect uncertain before any caller may attempt it."""
+    _check_generation(generation)
+    path, body = _load_intent(store, intent_id)
+    if body["status"] != "intended":
+        raise Refused("replayed effect")
+    if generation != body["generation"]:
+        _append(store, {"at": _now(), "event": "reject", "id": intent_id,
+                        "reason": "stale-generation", "generation": generation,
+                        "stored_generation": body["generation"]})
+        raise Refused("stale generation")
+    try:
+        lock = _read(_lock_path(store, body["target"]))
+    except FileNotFoundError as exc:
+        raise Refused("target lock is not held by this intent") from exc
+    if lock.get("id") != intent_id:
+        raise Refused("target lock is not held by this intent")
+    body["status"] = "uncertain"
+    body["uncertain_at"] = _now()
+    _atomic(path, body)
+    _append(store, {"at": body["uncertain_at"], "event": "begin", "id": intent_id,
+                    "generation": generation, "target": body["target"]})
+    return body
+
+
+def observe(store, intent_id, generation, outcome):
+    """Reconcile one observation. Unknown leaves the effect uncertain."""
+    _check_generation(generation)
+    if outcome not in OUTCOMES:
+        raise Refused("outcome is not applied, absent, or unknown")
+    path, body = _load_intent(store, intent_id)
+    if generation != body["generation"]:
+        _append(store, {"at": _now(), "event": "reject", "id": intent_id,
+                        "reason": "stale-write", "generation": generation,
+                        "stored_generation": body["generation"]})
+        raise Refused("stale write")
+    if body["status"] != "uncertain":
+        raise Refused("replayed observation")
+    if outcome == "unknown":
+        _append(store, {"at": _now(), "event": "reconcile", "id": intent_id,
+                        "outcome": "unknown", "status": "uncertain"})
+        return body
+    body["status"] = "applied" if outcome == "applied" else "recovered"
+    body["observed_at"] = _now()
+    body["outcome"] = outcome
+    _atomic(path, body)
+    _append(store, {"at": body["observed_at"], "event": "reconcile", "id": intent_id,
+                    "outcome": outcome, "status": body["status"],
+                    "generation": generation})
+    return body
+
+
+def evidence(store, intent_id):
+    """Return the current intent and its append-only evidence."""
+    _, body = _load_intent(store, intent_id)
+    rows = []
+    path = _path(store, "evidence.jsonl")
+    if os.path.exists(path):
+        with open(path, "r", encoding="utf-8") as handle:
+            for line in handle:
+                row = json.loads(line)
+                if row.get("id") == intent_id:
+                    rows.append(row)
+    return {"evidence": rows, "intent": body}
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description="Offline release effect control")
+    parser.add_argument("--store", required=True)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    record = sub.add_parser("record")
+    record.add_argument("--id", required=True)
+    record.add_argument("--target", required=True)
+    record.add_argument("--generation", required=True, type=int)
+    record.add_argument("--action", required=True)
+    record.add_argument("--source", required=True)
+
+    lock = sub.add_parser("lock")
+    lock.add_argument("--id", required=True)
+
+    begin = sub.add_parser("begin")
+    begin.add_argument("--id", required=True)
+    begin.add_argument("--generation", required=True, type=int)
+
+    seen = sub.add_parser("observe")
+    seen.add_argument("--id", required=True)
+    seen.add_argument("--generation", required=True, type=int)
+    seen.add_argument("--outcome", required=True, choices=sorted(OUTCOMES))
+
+    show = sub.add_parser("evidence")
+    show.add_argument("--id", required=True)
+
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "record":
+            result = record_intent(args.store, args.id, args.target, args.generation,
+                                   args.action, args.source)
+        elif args.command == "lock":
+            result = lock_target(args.store, args.id)
+        elif args.command == "begin":
+            result = begin_effect(args.store, args.id, args.generation)
+        elif args.command == "observe":
+            result = observe(args.store, args.id, args.generation, args.outcome)
+        else:
+            result = evidence(args.store, args.id)
+    except Refused as exc:
+        print(f"refused: {exc}", file=__import__("sys").stderr)
+        return 1
+    print(json.dumps(result, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(__import__("sys").argv[1:]))
