@@ -6,7 +6,7 @@ setup_error() { echo "SETUP ERROR: $*; no attack assertions ran" >&2; exit 2; }
 sed -i -e 's#http://archive.ubuntu.com/#https://archive.ubuntu.com/#g' \
   -e 's#http://security.ubuntu.com/#https://security.ubuntu.com/#g' \
   /etc/apt/sources.list.d/ubuntu.sources || setup_error "cannot select Ubuntu HTTPS sources"
-apt_options=(-o Acquire::https::CaInfo=/run/fixture-ca.pem -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=0)
+apt_options=(-o Acquire::https::CaInfo=/run/fixture-ca.pem -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=3)
 timeout 120 apt-get "${apt_options[@]}" -o APT::Update::Error-Mode=any update -qq ||
   setup_error "Ubuntu package index unavailable"
 DEBIAN_FRONTEND=noninteractive timeout 120 apt-get "${apt_options[@]}" install -y -qq \
