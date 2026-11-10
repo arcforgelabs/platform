@@ -178,44 +178,149 @@ class PlatformWazuhTests(unittest.TestCase):
                                                    "--limit", host, "--check", "--diff"])
             self.assertEqual(rs.locks, [("gateway-role", True), ("wazuh", False)])
 
-    def test_a_new_wazuh_1_device_drops_the_old_host_keys_once(self):
-        work = tempfile.mkdtemp()
+    def test_manager_still_drops_old_host_keys_once_for_a_new_device(self):
+        """Enrollment stays on manager: a new tailnet device is trusted once."""
+        rs, work = self.fake_role_self()
         device = {"ID": "nNew", "DNSName": pw.TAILNET_NAME + ".", "Tags": ["tag:wazuh"],
                   "TailscaleIPs": ["100.87.132.109"]}
-        with self.fake_tailnet(work, [device]) as calls:
-            self.assertEqual(pw.main(["status"]), 0)
-            self.assertEqual(pw.main(["status"]), 0)
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            out = json.dumps({"Peer": {"1": device}}) if cmd[0] == "tailscale" else ""
+            return subprocess.CompletedProcess(cmd, 0, out, "")
+
+        with mock.patch.object(pw, "load_role_self", return_value=rs), \
+                mock.patch.object(pw, "WORK", work), mock.patch.object(pw.os, "geteuid", return_value=0), \
+                mock.patch.object(pw.subprocess, "run", side_effect=run):
+            self.assertEqual(pw.main(["manager", SHA]), 0)
+            self.assertEqual(pw.main(["manager", SHA]), 0)
         dropped = [c for c in calls if c[0] == "ssh-keygen"]
         self.assertEqual(dropped, [["ssh-keygen", "-R", n, "-f", pw.KNOWN_HOSTS]
                                    for n in (pw.TAILNET_NAME, "100.87.132.109")])
-        self.assertEqual([c for c in calls if c[0] == "ssh"], [pw.SSH + [pw.REMOTE["status"]]] * 2)
-        # The same device with a changed key is not this case: nothing is dropped.
-        with self.fake_tailnet(work, [device]) as calls:
-            pw.main(["status"])
+        play = ["ansible-playbook", "playbooks/security-monitoring.yml", "--limit", "wazuh-1"]
+        self.assertEqual([c for c in calls if c[0] == "ansible-playbook"], [play, play])
+        with mock.patch.object(pw, "load_role_self", return_value=rs), \
+                mock.patch.object(pw, "WORK", work), mock.patch.object(pw.os, "geteuid", return_value=0), \
+                mock.patch.object(pw.subprocess, "run", side_effect=run):
+            pw.main(["manager", SHA])
+        self.assertEqual([c for c in calls if c[0] == "ssh-keygen"], dropped)
+
+    def test_status_and_report_use_known_keys_and_shared_locks(self):
+        work = tempfile.mkdtemp()
+        device = {"ID": "nNew", "DNSName": pw.TAILNET_NAME + ".", "Tags": ["tag:wazuh"],
+                  "TailscaleIPs": ["100.87.132.109"]}
+        marker = os.path.join(work, "wazuh-1.node")
+        with open(marker, "w") as f:
+            f.write("nNew\n")
+        with self.fake_tailnet(work, [device]) as held:
+            self.assertEqual(pw.main(["status"]), 0)
+            self.assertEqual(pw.main(["report"]), 0)
+        self.assertEqual(held.locks, [("gateway-role", True), ("wazuh", False)] * 2)
+        self.assertEqual([c for c in held.calls if c[0] == "ssh"], [
+            pw.SSH_KNOWN + [pw.REMOTE["status"]],
+            pw.SSH_KNOWN + [pw.REMOTE["read"]],
+        ])
+        self.assertNotIn("accept-new", " ".join(" ".join(c) for c in held.calls if c[0] == "ssh"))
+        self.assertFalse([c for c in held.calls if c[0] == "ssh-keygen"])
+        with open(marker) as marker_file:
+            self.assertEqual(marker_file.read(), "nNew\n")
+
+    def test_status_refuses_an_unknown_host_key_without_rewriting_trust(self):
+        work = tempfile.mkdtemp()
+        device = {"ID": "nNew", "DNSName": pw.TAILNET_NAME + ".", "Tags": ["tag:wazuh"]}
+        marker = os.path.join(work, "wazuh-1.node")
+        with open(marker, "w") as f:
+            f.write("nNew\n")
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            if cmd[0] == "tailscale":
+                return subprocess.CompletedProcess(cmd, 0, json.dumps({"Peer": {"1": device}}), "")
+            if cmd[0] == "ssh":
+                return subprocess.CompletedProcess(cmd, 255, "", "Host key verification failed.")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        calls = []
+        rs, _ = self.fake_role_self()
+        with mock.patch.object(pw, "WORK", work), mock.patch.object(pw.os, "geteuid", return_value=0), \
+                mock.patch.object(pw, "load_role_self", return_value=rs), \
+                mock.patch.object(pw.subprocess, "run", side_effect=run):
+            self.assertEqual(pw.main(["status"]), 255)
+        ssh = [c for c in calls if c[0] == "ssh"]
+        self.assertEqual(ssh, [[
+            "ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "root@wazuh-1",
+            pw.REMOTE["status"],
+        ]])
         self.assertFalse([c for c in calls if c[0] == "ssh-keygen"])
+        with open(marker) as marker_file:
+            self.assertEqual(marker_file.read(), "nNew\n")
+
+    def test_status_and_report_refuse_a_missing_or_changed_marker_without_mutation(self):
+        work = tempfile.mkdtemp()
+        device = {"ID": "nNew", "DNSName": pw.TAILNET_NAME + ".", "Tags": ["tag:wazuh"],
+                  "TailscaleIPs": ["100.87.132.109"]}
+        marker = os.path.join(work, "wazuh-1.node")
+        with self.fake_tailnet(work, [device]) as held:
+            self.assertEqual(pw.main(["status"]), 1)
+            self.assertEqual(pw.main(["report"]), 1)
+        self.assertFalse(os.path.exists(marker))
+        self.assertFalse([c for c in held.calls if c[0] in ("ssh", "ssh-keygen")])
+        with open(marker, "w") as f:
+            f.write("nOld\n")
+        with self.fake_tailnet(work, [device]) as held:
+            self.assertEqual(pw.main(["status"]), 1)
+            self.assertEqual(pw.main(["report"]), 1)
+        with open(marker) as marker_file:
+            self.assertEqual(marker_file.read(), "nOld\n")
+        self.assertFalse([c for c in held.calls if c[0] in ("ssh", "ssh-keygen")])
+
+    def test_status_refuses_when_the_wazuh_lock_is_held(self):
+        rs, work = self.fake_role_self()
+
+        def host_lock(name, shared=False):
+            if name == "wazuh":
+                raise rs.Refused("another job holds the wazuh lock")
+            rs.locks.append((name, shared))
+
+        rs.host_lock = host_lock
+        with mock.patch.object(pw, "WORK", work), mock.patch.object(pw.os, "geteuid", return_value=0), \
+                mock.patch.object(pw, "load_role_self", return_value=rs), \
+                mock.patch.object(pw.subprocess, "run") as run:
+            self.assertEqual(pw.main(["status"]), 1)
+            self.assertEqual(pw.main(["report"]), 1)
+        run.assert_not_called()
+        self.assertFalse(os.path.exists(os.path.join(work, "wazuh-1.node")))
 
     def test_no_ssh_unless_one_tagged_wazuh_1_device(self):
+        """Manager enrollment still refuses before dropping keys or running Ansible."""
         work = tempfile.mkdtemp()
         one = {"ID": "nA", "DNSName": pw.TAILNET_NAME + ".", "Tags": ["tag:wazuh"]}
         for peers in ([], [one, dict(one, ID="nB")], [dict(one, Tags=["tag:gateway"])]):
-            with self.fake_tailnet(work, peers) as calls:
-                self.assertEqual(pw.main(["status"]), 1)
-            self.assertEqual([c[0] for c in calls], ["tailscale"], msg=peers)
+            with self.fake_tailnet(work, peers) as held:
+                self.assertEqual(pw.main(["manager", SHA]), 1)
+            self.assertEqual([c[0] for c in held.calls], ["tailscale"], msg=peers)
+            self.assertFalse(os.path.exists(os.path.join(work, "wazuh-1.node")))
 
     # Helpers
 
     @contextlib.contextmanager
     def fake_tailnet(self, work, peers):
         calls = []
+        rs, _ = self.fake_role_self()
 
         def run(cmd, **kw):
             calls.append(cmd)
+            if cmd[0] == "ssh" and cmd[-1:] == [pw.REMOTE["read"]]:
+                return subprocess.CompletedProcess(cmd, 0, TOOL_OUTPUT, "")
             out = json.dumps({"Peer": {str(i): p for i, p in enumerate(peers)}}) if cmd[0] == "tailscale" else ""
             return subprocess.CompletedProcess(cmd, 0, out, "")
 
+        held = types.SimpleNamespace(calls=calls, locks=rs.locks)
         with mock.patch.object(pw, "WORK", work), mock.patch.object(pw.os, "geteuid", return_value=0), \
+                mock.patch.object(pw, "load_role_self", return_value=rs), \
                 mock.patch.object(pw.subprocess, "run", side_effect=run):
-            yield calls
+            yield held
 
     def fake_role_self(self, on_main_status="identical"):
         work = tempfile.mkdtemp()
