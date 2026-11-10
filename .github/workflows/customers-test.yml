@@ -24,6 +24,8 @@ on:
       - hosts/prod-arc-maint-01/**
       - hosts/prod-arc-haven-02/**
       - ansible/playbooks/openclaw-gateway.yml
+      - ansible/playbooks/openclaw-gateway-customer.yml
+      - ansible/playbooks/openclaw-gateway-team.yml
       - ansible/playbooks/maintenance-gateway.yml
       - .github/workflows/customers-test.yml
 

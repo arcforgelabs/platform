@@ -1,0 +1,57 @@
+---
+# Customer OpenClaw Gateways, one per customers/<client id>.yaml (platform#117).
+# Imported only by playbooks/openclaw-gateway.yml when team is not set.
+- name: Read the customer files
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Load every customer file
+      ansible.builtin.set_fact:
+        customer_files: >-
+          {{ query('ansible.builtin.file', *query('ansible.builtin.fileglob', playbook_dir ~ '/../../customers/*.yaml'))
+             | map('from_yaml') | list }}
+
+    # -e customer=<client id> limits the run to one customer.
+    - name: Add one host for each customer file
+      ansible.builtin.add_host:
+        name: "prod-gw-{{ item.id }}-{{ item.instance | default('01') }}"
+        groups: [customer_gateways]
+        ansible_user: arcforge
+        ansible_port: 2222
+        ansible_ssh_private_key_file: /root/.ssh/customers-deploy
+        ansible_become: true
+        openclaw_gateway_customer: "{{ item }}"
+      loop: "{{ customer_files if customer is not defined else customer_files | selectattr('id', 'equalto', customer) | list }}"
+      loop_control:
+        label: "{{ item.id }}"
+
+- name: OpenClaw Gateway for each customer
+  hosts: customer_gateways
+  gather_facts: true
+  roles:
+    - openclaw-gateway
+
+- name: Checks from the gateway
+  hosts: customer_gateways
+  gather_facts: false
+  tasks:
+    # Access first: the address answers with a redirect to the Access
+    # login, never the Gateway.
+    - name: The address returns 302 to the Access login
+      ansible.builtin.uri:
+        url: "https://{{ openclaw_gateway_customer.id }}.arcforge.space/"
+        follow_redirects: none
+        status_code: 302
+      register: openclaw_gateway_front
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      tags: [checks]
+
+    - name: The redirect goes to Cloudflare Access
+      ansible.builtin.assert:
+        that: openclaw_gateway_front.location is search('cloudflareaccess\.com')
+        fail_msg: "Redirect went to {{ openclaw_gateway_front.location | default('nowhere') }}"
+        quiet: true
+      tags: [checks]
