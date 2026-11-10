@@ -30,6 +30,10 @@ Reusable release workflows: https://github.com/openclaw/release-workflows.
 - **Issue and PR work:** [Platform PR maintainer](.agents/skills/platform-pr-maintainer/SKILL.md), a renamed copy of upstream `openclaw-pr-maintainer`.
 - **Multi-item repair campaign, only on request:** [Platform repair sweep](.agents/skills/platform-repair-sweep/SKILL.md), a renamed copy of upstream `openclaw-repair-sweep`.
 - **Simplify or audit tests:** unchanged upstream copies of [pr-simplify](.agents/skills/pr-simplify/SKILL.md) and [test-audit](.agents/skills/test-audit/SKILL.md).
+- **Secret scanning alerts:** [Platform secret scanning maintainer](.agents/skills/platform-secret-scanning-maintainer/SKILL.md), a renamed copy of upstream `openclaw-secret-scanning-maintainer`.
+- **Docs and agent instruction files:** unchanged upstream [technical-documentation](.agents/skills/technical-documentation/SKILL.md).
+- **PR or issue agent transcripts, only on request:** unchanged upstream [agent-transcript](.agents/skills/agent-transcript/SKILL.md).
+- Upstream skills keep their upstream names. Only a skill with an `openclaw-` name that points at OpenClaw-only files gets a `platform-` name.
 - Claude Code finds these through `.claude/skills`, a link to `.agents/skills`.
 
 ## Read when relevant
