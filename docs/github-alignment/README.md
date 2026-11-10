@@ -88,6 +88,12 @@ and [PR #951](https://github.com/arcforgelabs/platform/pull/951). Their owners r
 Consumer integration remains open until those sources land and local references pass.
 The Tools org-consistency generator also needs an owner cutover before obsolete pointers stay retired.
 
+## Platform preparation and landing
+
+[Platform landing qualification](platform-landing.md) records P18–P22 and P43.
+It names the installed protected route, exact-head gates, unsupported branches
+and the activation boundary. It does not copy the OpenClaw engine.
+
 ## How it stays current
 
 1. Each Monday `.github/workflows/upstream-watch.yml` clones the public

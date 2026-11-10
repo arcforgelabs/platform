@@ -4,7 +4,7 @@ Read the unchanged [upstream landing reference](https://github.com/openclaw/open
 Read its recovery reference before an accepted or uncertain operation.
 Resolve upstream links at that same revision, not against this Platform folder.
 
-Use the [Platform qualification](https://github.com/arcforgelabs/platform/blob/645c77977831d7ca4cce0a48f379a9228c5ee9f7/docs/github-alignment/platform-landing.md) for the protected route and its limits.
+Use the [Platform qualification](../../../../docs/github-alignment/platform-landing.md) for the protected route and its limits.
 It owns Platform preparation, exact-head checks, normal squash delivery and uncertain-effect recovery.
 The approved P21/P23 mapping uses stock Octopool, not a renamed or copied OpenClaw engine.
 Read [operations ownership](../../../../docs/operations/README.md) before any main merge.
