@@ -89,7 +89,7 @@ LOCK_DIR=/run/platform-tofu
 # (<stack>.applied), root:root 0700, made by the role. The deploy record lists
 # every pull request merged since. Kept across reboots.
 APPLIED_DIR=/var/lib/platform-tofu
-ALLOWED='^(CLOUDFLARE_API_TOKEN|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|GITHUB_OWNER|TAILSCALE_OAUTH_CLIENT_ID|TAILSCALE_OAUTH_CLIENT_SECRET|B2_APPLICATION_KEY_ID|B2_APPLICATION_KEY|VULTR_API_KEY|KEYCLOAK_CLIENT_ID|KEYCLOAK_CLIENT_SECRET|KEYCLOAK_ACCESS_TOKEN|GRAFANA_AUTH|GRAFANA_CLOUD_ACCESS_POLICY_TOKEN|TF_VAR_[a-z0-9_]+)$'
+ALLOWED='^(CLOUDFLARE_API_TOKEN|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|GITHUB_OWNER|TAILSCALE_OAUTH_CLIENT_ID|TAILSCALE_OAUTH_CLIENT_SECRET|VULTR_API_KEY|KEYCLOAK_CLIENT_ID|KEYCLOAK_CLIENT_SECRET|KEYCLOAK_ACCESS_TOKEN|GRAFANA_AUTH|GRAFANA_CLOUD_ACCESS_POLICY_TOKEN|TF_VAR_[a-z0-9_]+)$'
 
 die() { echo "platform-tofu: $*" >&2; exit 1; }
 usage() { sed -n '2,23p' "$0" >&2; exit 2; }
@@ -334,7 +334,7 @@ root_dir() { # <dir>: a real directory, root:root 0700
 # old unit still does. A running apply unit for this stack stops every write
 # path to it; units of other stacks do not, so stacks run side by side
 # (#527). Unit names are platform-apply-<stack>-<seconds>-<pid>, so the exact
-# pattern keeps xforge from matching xforge-b2. Fail closed when systemd
+# pattern keeps one stack from matching another stack. Fail closed when systemd
 # cannot be asked.
 no_apply_running() { # <stack name>
   local units

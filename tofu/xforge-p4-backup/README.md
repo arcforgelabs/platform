@@ -74,8 +74,8 @@ platform-tofu tofu tofu/xforge-p4-backup output -json
 
 Put `restic_access_key_id` (username) and `restic_secret_access_key`
 (password) into Bitwarden `Cloudflare | R2 xforge-p4-backup-restic`. Then the
-workstation copies the restic repository from B2 and switches over
-(infrastructure `scripts/workstation/perforce/README.md`, Move to R2).
+workstation uses the admitted backup setup. No legacy-provider copy is part
+of this runbook. Backup coverage and restore acceptance need separate proof.
 
 ## Way back
 

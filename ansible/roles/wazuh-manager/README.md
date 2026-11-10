@@ -157,4 +157,4 @@ Refinements 4 and 5 (Bitwarden event log and canary item) wait on Samuel: they n
 - Keycloak: the staff box needs `event-metrics-user-enabled`, `http-metrics-slos=250` and brute force protection (staff Keycloak stacks) for the failed sign-in spike and lockout checks. The customer box has them.
 - Keycloak: "sign-in from a new address" is covered on the staff box (a server is not a person's device). The customer box has no rule for it yet.
 - Keycloak's dashboards read Kubernetes metrics for the processor panels; those panels stay empty.
-- An R2 lock rule can be removed by a token with account R2 write (a B2 compliance lock cannot). Rule 100213 pages on any R2 lock or bucket change.
+- An R2 lock rule can be removed by a token with account R2 write. Rule 100213 pages on any R2 lock or bucket change.
