@@ -1,0 +1,22 @@
+{
+  "plugins": {
+    "entries": {
+      "agent-guidance": {
+        "enabled": false,
+        "hooks": {
+          "allowConversationAccess": false,
+          "allowPromptModification": false
+        },
+        "config": {
+          "directory": "/etc/arcforge/agent-guidance/arc",
+          "agents": [
+            "arc"
+          ],
+          "append": [
+            "instructions.md"
+          ]
+        }
+      }
+    }
+  }
+}
