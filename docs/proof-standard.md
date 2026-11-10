@@ -1,97 +1,106 @@
 # Proof standard
 
-How people and agents write and prove code in every Arc Forge repository. Samuel adopted it for all repositories on 27 October 2026 (platform#262). It follows upstream OpenClaw. When upstream changes these rules, this file changes too.
+Platform owns the Arc Forge proof principles adopted in [#262](https://github.com/arcforgelabs/platform/issues/262).
+Each repository owns its commands, required CI and activation runbooks.
+[arcforge-proof](../.agents/skills/arcforge-proof/SKILL.md) selects Platform proof.
+The repository maintainer workflow owns review, publication and merge.
 
-Study, numbers and sources: platform#262 and the page [How OpenClaw Tests Code](https://claude.ai/artifact/8xsGPAnGKLpqQgcZ6nQX52).
+## Test value and regression proof
 
-Which skill proves each rule: [`.agents/skills/arcforge-proof/SKILL.md`](../.agents/skills/arcforge-proof/SKILL.md). Upstream copies: `test-audit`, `pr-simplify`, `behavior-validator`.
+- Set no test-line ratio or coverage target. Coverage is information, not a substitute for behavior.
+- Use the unchanged harness `test-audit` for new or changed tests and audit campaigns.
+  Its [authoring gate](https://github.com/openclaw/openclaw/blob/baccc7e152916c7f4a48596b5cb544c12264ac54/.agents/skills/test-audit/SKILL.md#authoring-gate) owns the procedure.
+- Protect observable behavior at its strongest owner boundary. Another layer must protect a distinct risk.
+- Prove a fix on the base and repaired source. Record an unavailable base run and its reason.
+- A failure must reach the intended contract, not fail during setup.
+- Use independent expected results and synthetic data. Do not add test-only production hooks.
+- Keep API, configuration, migration, storage, security and release contracts, even when static or slow.
 
-## No ratio target, no coverage target
+## Proof routing: P28 and P30
 
-- Do not aim for a number of test lines per line of code. The ratio is a result, not a rule.
-- Upstream OpenClaw reached 1.69 test lines per code line on 26 September 2026. Then it removed 1.33 million low-value test lines in one month, and the ratio fell to 1.24.
-- Coverage is information only. It is not a gate. Coverage rewards duplicate tests.
+| Proof class | Selection and completion condition |
+| --- | --- |
+| Focused local proof — P28 | Prefer a qualified, available host for trusted bounded work. Check dependencies, actual command workload, state isolation and capacity first. |
+| Broad PR CI | Run the repository broad suites on the exact PR head. Preserve required checks and independent review. Local proof does not replace them. |
+| Optional live gap — P30 | Prove the meaningful owner boundary. Record the missing live result and limit the claim. Optional live access alone need not delay source delivery. |
+| Required live proof — P30 | Explicit live, external API and authenticated-risk proof remain required. Use the approved target, identity and runbook. A mock result cannot satisfy this requirement. |
+| Unavailable required proof | Keep the affected acceptance or activation stage blocked. Record the missing route and next owner. Continue independent authorized source work. |
 
-## Rule 1: every test passes the value gate
+A short command can load a large compiler graph or start broad checks.
+Local execution is not compulsory when the host or workload is unqualified.
+Use existing PR CI for broad proof.
+Select another admitted host only when the workload needs it and capacity is available.
+Do not allocate a box by default, chain providers or force heavy work onto a busy host.
+A missing command or credential is a gap, not permission to invent a tool or widen access.
 
-Before you add or change a test, answer these four questions. The rule is the same for people and agents. The full gate is in [`.agents/skills/test-audit/SKILL.md`](../.agents/skills/test-audit/SKILL.md).
+External API changes need live contract proof.
+Authenticated-risk claims need proof through the intended identity and access boundary.
+Native-device claims need the applicable real-device proof.
+An isolated fixture can prove a local boundary, not provider acceptance or live permissions.
+A source PR may record pending live acceptance without claiming the integration works.
+Do not merge when the task or owning runbook requires that proof before merge.
+Never call the whole objective complete while required proof remains pending.
 
-1. Which observable behaviour, invariant or independent contract does the test protect?
-2. Which credible bug makes the test fail?
-3. Why does no existing test prove it? Each contract has one owner test at the strongest boundary.
-4. Does the test need an export, flag, wrapper or hook that no production code calls? If yes, move the proof to the real boundary.
+## Real-flow proof
 
-Do not write these tests:
+Use the real entry point for the changed behavior when safe and feasible.
+[arcforge-proof](../.agents/skills/arcforge-proof/SKILL.md#platform-proof) names the Platform entry points and limits.
+Use the harness `behavior-validator` for an independent source-blind trial against a prewritten behavior contract.
+Read its [upstream procedure](https://github.com/openclaw/agent-skills/blob/bca65a9ab72ee69af7e5a65370b65376f5db1b56/skills/behavior-validator/SKILL.md), not a maintained Platform copy.
+Record source-blind trial limits separately from source review and live acceptance.
+Other products retain their own proof guides; Platform does not prescribe their build commands.
 
-- Tests that compare a value with itself, or with a value that the code under test made.
-- Tests that copy an inventory, a manifest or an export list.
-- Tests that search source text, unless that is the cheapest guard of a user-facing contract.
-- Tests that check how a function was called instead of what the user sees.
-- Tests where a mock supplies the behaviour that the test asserts.
-- A second test of a contract that another test already owns.
+## PR checks and proof reuse
 
-Keep tests for public interfaces, configuration, migration, storage, security, defaults and release contracts, even when they are slow or static.
+- Changed inputs select the affected owners, consumers and protected checks.
+- Reused evidence stays valid only while the commit, configuration and dependencies stay unchanged.
+- Cheap static guards run before a merge.
+- Before publication, run focused checks for changed contracts, plus relevant lint and format checks.
+- Docs-only changes need relevant docs, links and format checks, plus `git diff --check`. They need no runtime suite.
+- PR CI supplies broad proof. Do not delay a PR for a local full suite.
+- Record the exact commit, command, result, test wall time and available CI duration in Evidence.
+- Classify failures by exact job and source. Fix new failures or record the defect, attempts and remaining uncertainty.
+- Never rerun or push only to chase green. Never hide a failure with weaker assertions, wider mocks or altered timeouts.
 
-## Rule 2: a fix is red, then green
+The [upstream build deferral](https://github.com/openclaw/openclaw/blob/baccc7e152916c7f4a48596b5cb544c12264ac54/.agents/skills/openclaw-testing/SKILL.md#proof-policy) names OpenClaw-specific draft and manual CI commands.
+It does not create a Platform draft-build route.
+Use only commands and triggers that the actual target supports.
+Missing required builds remain pending under the target workflow.
 
-- A fix brings one or two tests of the broken behaviour.
-- The test fails on the base commit for the right reason. It passes with the fix.
-- Put both runs in the pull request Evidence section.
-- Write one owner test for each bug. Do not repeat the same bug at every layer it crosses.
-- If you cannot run the test on the base commit, say so in Evidence.
+## Test cost and long checks
 
-## Rule 3: prove the real flow
+Target less than five seconds per test file.
+Above thirty seconds, record the contract and why no cheaper boundary proves it.
+Inject clocks instead of adding sleeps or real-time polling to tests.
+Long end-to-end compositions belong in a named release or acceptance tier, without duplicate PR tests.
+This cost rule does not defer explicitly required live, external API or authenticated-risk proof.
+Keep each existing required check until its owner approves a source change.
+The [upstream cost guide](https://github.com/openclaw/openclaw/blob/baccc7e152916c7f4a48596b5cb544c12264ac54/docs/help/testing/writing-tests.md#cost-budget) owns OpenClaw-specific commands and budgets.
 
-Evidence shows the change in the real flow. Mocks and helper tests support this proof. They do not replace it.
+## Isolation, holds and activation
 
-| Repository | Owner test | Real-flow proof |
-|---|---|---|
-| platform (OpenTofu, Ansible, scripts) | `tofu test`, role tests, `scripts/**/test-*` | Plan output, or the gateway runner test |
-| console | Worker tests and browser tests in Vitest | Screenshot or walkthrough with `VITE_DEMO=1`, desktop and phone width |
+Never execute untrusted contributor or fork code, wrappers or configuration on a local host, Gateway or workstation.
+Use only an admitted secretless isolated route.
+Platform fork PRs cannot enter the credentialed gateway plan lane.
+A credentialed run needs Samuel’s approval after review; never hydrate an untrusted lease.
 
-If the real flow cannot run, name the gap in Evidence.
+The Crabbox test hold remains in force until the [X Forge rebuild #699](https://github.com/arcforgelabs/platform/issues/699) and explicit test resumption.
+Do not allocate workers or resume Crabbox tests to satisfy this standard.
+Keep uncovered device, OS and heavy-test proof pending.
 
-## Rule 4: pull request checks are the broad proof
+Use isolated state and synthetic data.
+Do not restart, edit or test a real operator Gateway without explicit task authority.
+Provider writes use the [gateway route](gateway-access.md) and a [Deploy record](tracking.md#deploys).
+Source review, PR checks and merge do not activate installed skills or prove production acceptance.
+[Operations owners](operations/README.md) and each target runbook retain activation and recovery gates.
 
-- Before a push, run only the tests for the code you changed, plus lint and format.
-- The pull request checks run the broad suites.
-- A failure is a defect. Fix it, or record it in the pull request with what you tried.
-- Do not rerun a job only to get a green result.
-- Do not hide a failure with retries, longer timeouts, weaker assertions or wider mocks.
+## Source owners
 
-## Rule 5: keep tests fast
+Current upstream read: `openclaw/openclaw` at `baccc7e152916c7f4a48596b5cb544c12264ac54`, 10 November 2026.
+The unchanged [openclaw-testing](https://github.com/openclaw/openclaw/blob/baccc7e152916c7f4a48596b5cb544c12264ac54/.agents/skills/openclaw-testing/SKILL.md) owns OpenClaw proof selection and source/state boundaries.
+Do not rename its `pnpm`, `scripts/pr`, `ghx` or manual CI commands into fictional Platform tools.
+General `test-audit` and `behavior-validator` packages belong in the OpenClaw harness.
+Discover and read them there before use.
+Missing harness discovery blocks that procedure; it does not justify a new repository copy.
 
-- Each test file runs in less than 5 seconds.
-- A test file that runs for more than 30 seconds needs a reason in the pull request: which contract it proves, and why no cheaper test can.
-- Inject clocks. Do not use real timers, sleeps or polling.
-- Measure each new or changed test file. Put its wall time in Evidence. When the pull request checks finish, add the check seconds too.
-- A test that runs for seconds must prove a contract that no cheaper test can prove.
-- When a suite becomes slow or full of duplicates, run a `test-audit` pass. Report the test lines before and after, and the production lines apart.
-
-## Rule 6: long and live tests run before a release, not on each pull request
-
-- Put long end-to-end tests, and tests that call live services, in a release-only tier.
-- Pull request checks do not run the release-only tier.
-- Keep one owner for each contract. Do not repeat a pull request test in the release tier.
-- Today no repository has a release-only tier. Make one when the first long or live test arrives.
-
-## Rule 7: never run outside code with secrets
-
-- Code from an outside contributor or a fork never runs on a local machine, a gateway or a workstation.
-- It runs only in pull request checks that have no secrets.
-- A run that needs credentials needs Samuel's approval after review.
-- Today only our own people and agents open pull requests. Console is public, so this rule applies from the first outside pull request.
-
-## Who owns what
-
-- This standard: how to write and prove code. Owner issue: platform#262.
-- GitHub setup like upstream (bots, labels, rulesets, the weekly upstream watch): platform#250. The upstream watch also checks the upstream testing rules.
-- Checks that stop an unsafe box (`box-policy`, `secret-scan`): platform#254.
-
-## Upstream sources
-
-- [`test-audit` skill](https://github.com/openclaw/openclaw/blob/main/.agents/skills/test-audit/SKILL.md), copied in `.agents/skills/test-audit/`.
-- [`openclaw-testing` skill, proof policy](https://github.com/openclaw/openclaw/blob/main/.agents/skills/openclaw-testing/SKILL.md#proof-policy), and its source and state boundaries (Rule 7).
-- [Writing and adding tests](https://github.com/openclaw/openclaw/blob/main/docs/help/testing/writing-tests.md), cost budget (Rules 5 and 6).
-- Root `AGENTS.md`, "Untrusted contributor/fork code" (Rule 7).
-- [Root `AGENTS.md`](https://github.com/openclaw/openclaw/blob/main/AGENTS.md): "Behavior over test count", "Prove it end to end", "Fixes prove the invariant", "PR CI = broad proof".
+Related owners: [GitHub alignment #250](github-alignment/README.md), [required checks #254](https://github.com/arcforgelabs/platform/issues/254), and [maintainer migration #950](https://github.com/arcforgelabs/platform/issues/950).
