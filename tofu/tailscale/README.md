@@ -98,8 +98,7 @@ sudo mint-token mint platform-tailscale-plan \
 ```
 
 The apply token is the same with `platform-tailscale-apply`, `Item Write`
-and `apply/tailscale.env`. `tofu/xforge-b2` uses the same four commands with
-its own names and bucket.
+and `apply/tailscale.env`.
 
 Tailscale makes an OAuth client with fixed scopes only in the admin console
 (Settings, Trust credentials). That is the one hand step: Samuel signs in,

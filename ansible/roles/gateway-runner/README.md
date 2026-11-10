@@ -190,7 +190,7 @@ passphrase, its state and its plan keys:
 - `main`: planned only by a run on `refs/heads/main`, so only reviewed code
   gets its passphrase and keys. Every stack whose state or plan keys hold a
   secret is `main`, for example `prod-arc-node` (#94: a tailnet join key)
-  and `xforge-b2` (the restic data key's secret).
+  and `docs-site` (the upload key's secret).
   `plan.yml` plans these stacks on each push to main (`PLAN_STACKS_MAIN`),
   never for a pull request (`PLAN_STACKS`).
 - `{class: pull_request_data, data: <dir>}`: `main` for its code, but a pull
@@ -265,7 +265,7 @@ The role makes the directories and never writes a value.
 Allowed names in an `.env` file: `CLOUDFLARE_API_TOKEN`, `AWS_ACCESS_KEY_ID`,
 `AWS_SECRET_ACCESS_KEY`, `GITHUB_TOKEN`, `GITHUB_OWNER`,
 `TAILSCALE_OAUTH_CLIENT_ID`, `TAILSCALE_OAUTH_CLIENT_SECRET`,
-`B2_APPLICATION_KEY_ID`, `B2_APPLICATION_KEY`, `TF_VAR_*`, and
+`TF_VAR_*`, and
 `GITHUB_APP_PERMISSIONS` (for example `administration=read`), which mints a
 token from the App for that run instead of storing one. The token covers this
 repo only, unless the value names another repo of the owner first:

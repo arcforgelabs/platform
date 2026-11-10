@@ -12,6 +12,8 @@ variable "state_stacks" {
   # are still in open pull requests (#171 console, keycloak, keycloak-host;
   # #192 edge-logs, edge-rules, zone-security; #198 prod-forge-openbao; #210
   # retire). An empty bucket costs nothing and changes no live system.
+  # Retain xforge-b2 for encrypted state recovery only. Its source and jobs
+  # are retired. Removing this entry would propose deleting the state bucket.
   default = [
     "arc-a2a", "bootstrap", "console", "crabbox-coordinator", "customers", "docs-site", "edge-logs", "edge-rules", "estate", "github", "grafana",
     "keycloak", "keycloak-host", "maintenance-gateway", "octopool", "prod-arc-node", "prod-forge-gateway", "prod-forge-openbao", "retire",

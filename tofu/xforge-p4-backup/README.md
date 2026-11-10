@@ -1,8 +1,10 @@
 # X Forge Perforce backup stack
 
 The Cloudflare R2 bucket for X Forge's Perforce backups (a restic repository)
-and its data token. It replaces `tofu/xforge-b2`, so that Backblaze can be
-closed (platform#149). Merge does not deploy. Each deployment is an explicit
+and its data token. The former B2 stack was retired on 10 November 2026.
+This source is not proof of a completed backup migration. See
+[B2 retirement](../../docs/operations/b2-retirement.md). Merge does not deploy.
+Each deployment is an explicit
 [manual gateway cut](../../docs/gateway-access.md#manual-deployment-cuts)
 from selected reviewed main source, with a named target and a Deploy record.
 
@@ -25,10 +27,9 @@ xforge-p4-backup-restic` (infrastructure `scripts/workstation/perforce/README.md
 Cloudflare returns a token's value only when the token is made, so the
 provider keeps it in state, and `restic_secret_access_key` is derived from
 it. Anyone with this stack's state and passphrase can read, overwrite and
-delete every Perforce backup. So this stack is `main`, as `tofu/xforge-b2`
-was: planned only on a push to `main`, never deployed by that push. Each
-apply requires an explicit operator cut. A pull request gets only `static`
-(format and validate).
+delete every Perforce backup. So this stack is `main`: planned only on a push to `main`,
+never deployed by that push. Each apply requires an explicit operator cut.
+A pull request gets only `static` (format and validate).
 
 Known limit, not changed here: the restic token can delete objects, and the
 bucket has no lock. An R2 bucket lock would also block restic's own `forget`,
@@ -80,10 +81,10 @@ platform-tofu tofu tofu/xforge-p4-backup output -json
 
 Put `restic_access_key_id` (username) and `restic_secret_access_key`
 (password) into Bitwarden `Cloudflare | R2 xforge-p4-backup-restic`. Then the
-workstation copies the restic repository from B2 and switches over
-(infrastructure `scripts/workstation/perforce/README.md`, Move to R2).
+workstation uses the admitted backup setup. No legacy-provider copy is part
+of this runbook. Backup coverage and restore acceptance need separate proof.
 
 ## Way back
 
-Until platform#149 closes the Backblaze account, the B2 bucket still holds
-the whole repository: point `write-secrets.sh` back at B2.
+No current B2 restore source is verified. Do not restore the retired B2
+stack or infer backup coverage from its historical records.

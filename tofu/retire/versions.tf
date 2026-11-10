@@ -6,10 +6,6 @@ terraform {
       source  = "linode/linode"
       version = "4.7.0"
     }
-    b2 = {
-      source  = "Backblaze/b2"
-      version = "0.14.0"
-    }
   }
 
   # State in its own R2 bucket (tofu/bootstrap/README.md, Add a stack).
@@ -60,10 +56,6 @@ terraform {
 provider "linode" {
   token = var.linode_retire_token
 }
-
-# B2_APPLICATION_KEY_ID and B2_APPLICATION_KEY from apply/retire.env: a key
-# for the hub bucket's account that can write buckets.
-provider "b2" {}
 
 # Empty when a run deletes no Linode (the prod-forge-work delete, #511): the
 # provider is then never called.

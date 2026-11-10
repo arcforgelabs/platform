@@ -105,7 +105,7 @@ jobs:
         done
     env:
       PLAN_STACKS: tofu/bootstrap tofu/customers tofu/github tofu/tailscale
-      PLAN_STACKS_MAIN: tofu/docs-site tofu/xforge-b2
+      PLAN_STACKS_MAIN: tofu/docs-site
   security-fast:
     needs: preflight
     if: needs.preflight.outputs.security_fast == 'true'

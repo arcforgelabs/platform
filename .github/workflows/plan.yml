@@ -54,7 +54,7 @@ env:
   # goes here.
   # tofu/customers (pull_request_data) comes back here when
   # plan/customers.env has all its keys (platform#122).
-  PLAN_STACKS_MAIN: tofu/docs-site tofu/xforge-b2
+  PLAN_STACKS_MAIN: tofu/docs-site
 
 jobs:
   plan:

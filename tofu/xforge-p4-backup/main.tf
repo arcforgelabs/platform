@@ -27,7 +27,7 @@ data "cloudflare_account_api_token_permission_groups_list" "r2_write" {
 }
 
 # R2 has no object versioning, so restic's prune frees space at once; the
-# B2 bucket needed a lifecycle rule for that.
+# The former provider needed a lifecycle rule for that.
 resource "cloudflare_r2_bucket" "p4_backup" {
   account_id    = var.account_id
   name          = var.bucket_name
