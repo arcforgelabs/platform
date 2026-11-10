@@ -40,7 +40,7 @@ pwd > ran-in
 
 class PlatformOpenbaoTests(unittest.TestCase):
     def test_step_table_is_fixed(self):
-        self.assertEqual(sorted(po.STEPS), ["agent", "arc-keys", "bootstrap", "drill", "drill-playbook", "gate", "handoff-clear", "init", "playbook", "seal-migrate", "snapshot-check", "staff", "transit-check",
+        self.assertEqual(sorted(po.STEPS), ["agent", "arc-keys", "bootstrap", "drill", "drill-playbook", "drill-token-mint", "drill-token-revoke", "gate", "handoff-clear", "init", "playbook", "seal-migrate", "snapshot-check", "staff", "transit-check",
                           "unseal-init", "unseal-open", "unseal-playbook", "unseal-reset"])
         self.assertEqual(po.STEPS["drill-playbook"],
                          ("ansible", ["ansible-playbook", "-i", "inventory/drill.yml", "playbooks/openbao.yml"]))
@@ -167,6 +167,17 @@ class PlatformOpenbaoTests(unittest.TestCase):
         for folder in ("secrets", "secrets/tofu-state"):
             self.assertEqual(stat.S_IMODE(os.stat(os.path.join(out, folder)).st_mode), 0o755, folder)
         self.assertEqual(stat.S_IMODE(os.stat(os.path.join(out, sops)).st_mode), 0o644)
+
+    def test_pending_drill_ciphertext_is_preserved_before_execution(self):
+        rs, work = self.fake_role_self()
+        credential = os.path.join(work, "out", f"{SHA}-drill-token-mint", "secrets", "openbao", "drill-transit-token.sops.yaml")
+        os.makedirs(os.path.dirname(credential))
+        with open(credential, "w") as handle:
+            handle.write("pending ciphertext")
+        with self.patched(rs, work), mock.patch.object(po.subprocess, "run", side_effect=AssertionError("operation executed")):
+            self.assertEqual(po.main(["drill-token-mint", SHA]), 1)
+        with open(credential) as handle:
+            self.assertEqual(handle.read(), "pending ciphertext")
 
     # Helpers
 

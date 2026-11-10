@@ -24,26 +24,45 @@
 . "$(dirname "$0")/lib.sh"
 
 need_tools bao jq curl python3
+mode=staff
+case "$#:$*" in
+  0:) ;;
+  1:--drill-token-mint) mode=mint ;;
+  1:--drill-token-revoke) mode=revoke ;;
+  *) die "use staff-setup.sh with no arguments, or a fixed drill-token operation" ;;
+esac
 [ ! -t 0 ] || die "pipe the recovery key on stdin (scripts/openbao/staff-ceremony.sh); never type it"
 IFS= read -r key || true
 [[ "$key" =~ ^[A-Za-z0-9+/]{20,}={0,2}$ ]] || die "stdin is not a base64 recovery key; nothing done"
-"$REPO/scripts/openbao/configure-staff.sh" --check
+if [ "$mode" = staff ]; then
+  "$REPO/scripts/openbao/configure-staff.sh" --check
+else
+  . "$REPO/scripts/openbao/drill-token.sh"
+  drill_token_preflight
+fi
 
-if [ -z "${BAO_ADDR:-}" ]; then
+if [ "$mode" = staff ] && [ -z "${BAO_ADDR:-}" ]; then
   need_root
   BAO_ADDR="$(bao_addr "$OPENBAO_HOST")"
 fi
 export BAO_ADDR
 unset BAO_TOKEN
-RECOVERY_ADDR="${OPENBAO_RECOVERY_ADDR:-http://127.0.0.1:8210}"
-RECOVERY_SSH="${OPENBAO_RECOVERY_SSH-root@$OPENBAO_HOST}"
+if [ "$mode" = staff ]; then
+  RECOVERY_ADDR="${OPENBAO_RECOVERY_ADDR:-http://127.0.0.1:8210}"
+  RECOVERY_SSH="${OPENBAO_RECOVERY_SSH-root@$OPENBAO_HOST}"
+  recovery_ssh_args=(-o BatchMode=yes)
+else
+  RECOVERY_ADDR=http://127.0.0.1:8210
+  RECOVERY_SSH=root@prod-forge-openbao-unseal
+  recovery_ssh_args=(-i /root/.ssh/openbao-deploy -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes)
+fi
 # genroot <GET|PUT|DELETE> <attempt|update>: the request body comes on stdin.
 genroot() {
   local cmd=(curl -sS --fail-with-body -X "$1" -H 'Content-Type: application/json'
     --data-binary @- "$RECOVERY_ADDR/v1/sys/generate-root/$2")
   [ "$1" = PUT ] || cmd=(curl -sS --fail-with-body -X "$1" "$RECOVERY_ADDR/v1/sys/generate-root/$2")
   if [ -n "$RECOVERY_SSH" ]; then
-    ssh -o BatchMode=yes "$RECOVERY_SSH" "$(printf '%q ' "${cmd[@]}")"
+    ssh "${recovery_ssh_args[@]}" "$RECOVERY_SSH" "$(printf '%q ' "${cmd[@]}")"
   else
     "${cmd[@]}"
   fi
@@ -53,20 +72,28 @@ genroot() {
 genroot GET attempt </dev/null | jq -e '.started == false' >/dev/null ||
   die "cannot reach the recovery listener, or a root token generation is already open; find who started it before you cancel it"
 
-stage=generate
+stage=generate-pending
+nonce=
 on_exit() {
   local rc=$?
+  if [ "$mode" != staff ]; then drill_token_failure_cleanup "$rc"; fi
   if [ "$stage" = generate ]; then
-    genroot DELETE attempt </dev/null >/dev/null 2>&1 || true
+    if genroot GET attempt </dev/null 2>/dev/null | jq -e --arg nonce "$nonce" ' .started == true and .nonce == $nonce' >/dev/null; then
+      genroot DELETE attempt </dev/null >/dev/null 2>&1 ||
+        say "WARNING: owned root generation could not be cancelled; reconcile its nonce" >&2
+    fi
   elif [ "$stage" = root ]; then
     bao token revoke -self >/dev/null 2>&1 || say "WARNING: revoke failed; a root token may still be valid until it is revoked" >&2
   fi
-  [ "$rc" = 0 ] || say "staff setup did NOT finish (stage $stage); the root token is revoked or was never made" >&2
+  [ "$rc" = 0 ] || say "recovery operation did NOT finish (stage $stage); check any cleanup warning above" >&2
 }
 trap on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 attempt="$(printf '{}' | genroot PUT attempt)"
-nonce="$(jq -r .nonce <<<"$attempt")"
+nonce="$(jq -er '.nonce | select(type == "string" and length > 0)' <<<"$attempt")"
+stage=generate
 otp="$(jq -r .otp <<<"$attempt")"
 unset attempt
 encoded="$(printf '%s' "$key" | jq -Rc --arg nonce "$nonce" '{key: ., nonce: $nonce}' | genroot PUT update |
@@ -86,10 +113,19 @@ unset encoded otp
 bao token lookup -format=json | jq -e '.data.policies == ["root"]' >/dev/null || die "the new token is not a root token"
 say "root token made (it is revoked at the end of this run)"
 
-"$REPO/scripts/openbao/configure-staff.sh"
+if [ "$mode" = staff ]; then
+  "$REPO/scripts/openbao/configure-staff.sh"
+else
+  drill_token_change
+fi
 
 bao token revoke -self >/dev/null
 if bao token lookup >/dev/null 2>&1; then die "root token still valid after revoke"; fi
 unset BAO_TOKEN
 stage=finished
-say "root token revoked; staff and machine sign-in set up"
+if [ "$mode" != staff ]; then drill_committed=true; fi
+if [ "$mode" = staff ]; then
+  say "root token revoked; staff and machine sign-in set up"
+else
+  say "root token revoked; drill token $mode complete"
+fi
