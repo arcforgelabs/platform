@@ -25,6 +25,12 @@ Reusable release workflows: https://github.com/openclaw/release-workflows.
 - A new long-lived key adds its row to `docs/secrets/register.toml` in the same pull request.
 - Never change ClickUp task statuses. Card rules are in `docs/work-cards.md`.
 
+## Project skills
+
+- **Issue and PR work:** [Platform PR maintainer](.agents/skills/platform-pr-maintainer/SKILL.md), a renamed copy of upstream `openclaw-pr-maintainer`.
+- **Multi-item repair campaign, only on request:** [Platform repair sweep](.agents/skills/platform-repair-sweep/SKILL.md), a renamed copy of upstream `openclaw-repair-sweep`.
+- Claude Code finds these through `.claude/skills`, a link to `.agents/skills`.
+
 ## Read when relevant
 
 - **New to platform work:** [agent handover](docs/handover/README.md) (draft) and its [dated state](docs/handover/state.md).

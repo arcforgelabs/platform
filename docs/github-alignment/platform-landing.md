@@ -7,7 +7,7 @@ Related: [Platform #97](https://github.com/arcforgelabs/platform/issues/97) and
 
 Platform uses its existing maintainer route through stock `octopool gh`.
 It does not use a renamed OpenClaw `scripts/pr` engine.
-The [Tools selector](https://github.com/arcforgelabs/tools/blob/main/.agents/skills/arcforge-pr-maintainer/SKILL.md)
+The project [Platform PR maintainer](../../.agents/skills/platform-pr-maintainer/SKILL.md)
 selects the transport. Platform owns its checks and this qualification.
 
 | Choice | Platform result | Boundary |
