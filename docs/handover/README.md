@@ -74,7 +74,7 @@ Details and exact commands: [gateway-access.md, "One go for a queue"](../gateway
 ### Merges to platform main during a queue
 
 - A merge moves main. When it changes a path in a job's `files`, the next `queue-check job` stops that job (exit 3). Check the change against the approved scope, and ask Samuel again only if it goes outside it.
-- A merge that touches a stack in `APPLY_STACKS` (`.github/workflows/plan.yml`) also starts an apply on the gateway runner. That is a gateway job.
+- Merge does not deploy. The workflow validates and plans only. Every deployment needs an explicit [manual cut](../gateway-access.md#manual-deployment-cuts); gateway plans still share the role lock and must not overlap an exclusive role run.
 - So: open PRs at any time. Before a merge, ask the queue owner which paths are held, and merge in queue order.
 
 ## 5. Samuel's hand steps

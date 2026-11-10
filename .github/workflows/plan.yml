@@ -1,16 +1,20 @@
 name: Plan
 
-# Every pull request gets a static check on a GitHub-hosted runner and an
-# OpenTofu plan on prod-forge-gateway. The plan job holds no credential: it
+# EXCEPTION (no upstream counterpart). Samuel, 10 November 2026: delete the
+# merge-time plan. Format and validate moved to ci.yml (check-shard). This file
+# stays only because the gateway plan gate (ansible/roles/gateway-runner,
+# platform-plan-gate) and its attack tests are bound to this file name.
+# Delete condition: delete this file in the same pull request that removes the
+# OIDC plan route from the gateway-runner role. It is not a required check.
+
+# A pull request that changes OpenTofu code gets an advisory OpenTofu plan on
+# prod-forge-gateway. The plan job holds no credential: it
 # runs `sudo platform-tofu plan`, which gives OpenTofu the stack's read-only
 # keys inside a throwaway systemd unit (ansible/roles/gateway-runner).
 #
-# Merge is the deploy (platform#18). On each push to main, after the plan,
-# the apply job runs `sudo platform-tofu apply-merged` for each stack in
-# APPLY_STACKS: it applies main's head with the stack's write keys only when
-# the plan changes something, then plans again, which must show no changes.
-# The record job then opens a deploy record issue for each apply that changed
-# something or failed, and closes it when the apply passed.
+# Deployment is a separate explicit operator cut, never a merge side effect.
+# This workflow only validates and plans. See docs/gateway-access.md for the
+# existing manual gateway routes and their source/admission limits.
 #
 # platform-tofu plans only for this file as it is on main (platform#56). It
 # checks the job's OIDC token as root: a branch that changes this file gets
@@ -24,15 +28,17 @@ name: Plan
 on:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - tofu/**
+      - versions.yaml
   push:
     branches: [main]
 
 permissions:
   contents: read
 
-# A new push to a pull request cancels its old plan. A push to main never
-# cancels: an apply stopped half way leaves a stack half applied. The apply
-# job also has its own group, so only one apply runs at a time.
+# A new push to a pull request cancels its old plan. Keep main plans
+# serialized without cancelling an in-progress read-only plan.
 concurrency:
   group: plan-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -47,49 +53,10 @@ env:
   # `main` stacks: planned only on a push to main. tofu/prod-arc-node (#94)
   # goes here.
   # tofu/customers (pull_request_data) comes back here when
-  # plan/customers.env has all its keys (platform#122): a failed main plan
-  # stops every apply below.
+  # plan/customers.env has all its keys (platform#122).
   PLAN_STACKS_MAIN: tofu/docs-site
-  # Stacks applied on each push to main. Each must be in
-  # platform_apply_stacks (the role's defaults) and have apply/<stack>.env
-  # on the gateway. bootstrap and github are applied from a root shell only.
-  APPLY_STACKS: tofu/docs-site tofu/tailscale
 
 jobs:
-  static:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      # Full commit SHA. This org rejects a floating tag such as @v4.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-
-      - name: Install OpenTofu from versions.yaml, by checksum
-        run: |
-          url="$(yq -r '.tools.tofu.url' versions.yaml)"
-          sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
-          curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
-          echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
-          mkdir -p "$RUNNER_TEMP/bin"
-          tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-
-      - name: Format
-        run: tofu fmt -check -recursive -diff tofu/
-
-      - name: Tailscale policy checks
-        run: python3 -I tofu/tailscale/test-policy.py
-
-      - name: Validate each stack
-        run: |
-          for stack in $PLAN_STACKS $PLAN_STACKS_MAIN; do
-            echo "::group::$stack"
-            tofu -chdir="$stack" init -backend=false -input=false -lockfile=readonly
-            tofu -chdir="$stack" validate
-            echo "::endgroup::"
-          done
-
   plan:
     # Never a fork: the repo is private and takes no fork pull requests, and
     # this check makes sure of it.
@@ -153,202 +120,3 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           done
           exit "$status"
-
-  apply:
-    if: github.event_name == 'push'
-    needs: plan
-    runs-on: [self-hosted, platform-gateway]
-    timeout-minutes: 50
-    concurrency:
-      group: apply-main
-      cancel-in-progress: false
-    permissions:
-      contents: read
-      id-token: write
-    outputs:
-      applied: ${{ steps.apply.outputs.applied }}
-      failed: ${{ steps.apply.outputs.failed }}
-      since: ${{ steps.apply.outputs.since }}
-      summary: ${{ steps.apply.outputs.summary }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-
-      - name: Apply each stack on the gateway
-        id: apply
-        env:
-          # platform-plan-gate accepts a token for this audience only.
-          AUDIENCE: arcforge-platform-tofu
-        run: |
-          # As in the plan job: a fresh token for each stack, never printed.
-          oidc_token() {
-            curl -fsS -H @<(printf 'Authorization: bearer %s\n' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN") \
-              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUDIENCE" |
-              python3 -I -c 'import json, sys; print(json.load(sys.stdin)["value"])'
-          }
-          if [ -z "$APPLY_STACKS" ]; then
-            echo "No stack to apply."
-            echo "No stack to apply on merge." >> "$GITHUB_STEP_SUMMARY"
-          fi
-          status=0
-          applied=""
-          failed=""
-          superseded=""
-          since=""
-          : > "$RUNNER_TEMP/apply-summary.md"
-          for stack in $APPLY_STACKS; do
-            echo "::group::$stack"
-            if oidc_token | sudo -n /usr/local/sbin/platform-tofu apply-merged "$stack" > "$RUNNER_TEMP/apply.txt" 2>&1; then
-              result=passed
-            elif grep -qx "platform-plan-gate: refused: commit ${GITHUB_SHA:0:12} is not main's head [0-9a-f]\{12\}; the newer merge's run applies it" "$RUNNER_TEMP/apply.txt" &&
-              ! grep -q '^Apply complete!' "$RUNNER_TEMP/apply.txt"; then
-              # A newer merge reached main while this run waited. The gate
-              # refused before tofu ran, and the newer run applies this
-              # commit too (#333). Not a failure, so no "Deploy failed".
-              result=superseded
-              superseded="$superseded $stack"
-            else
-              result=failed
-              status=1
-              failed="$failed $stack"
-            fi
-            if grep -q '^Apply complete!' "$RUNNER_TEMP/apply.txt"; then
-              applied="$applied $stack"
-            fi
-            # platform-tofu prints the stack's last applied commit, from its
-            # root-only record, before it applies.
-            last="$(sed -n 's/^platform-tofu: last applied commit for [a-z0-9-]*: \([0-9a-f]\{40\}\)$/\1/p' "$RUNNER_TEMP/apply.txt" | head -n 1)"
-            if [ -n "$last" ]; then
-              since="$since $last"
-            fi
-            # The output may not act as a workflow command (see the plan job).
-            resume="$(python3 -I -c 'import secrets; print(secrets.token_hex(16))')"
-            echo "::stop-commands::$resume"
-            cat "$RUNNER_TEMP/apply.txt"
-            echo "::$resume::"
-            echo "::endgroup::"
-            {
-              echo "### \`$stack\`: apply $result"
-              echo '```'
-              grep -E '^(Plan:|No changes\.|Apply complete!|Error:|platform-tofu: |  [#~+-] )' "$RUNNER_TEMP/apply.txt" || true
-              echo '```'
-            } >> "$RUNNER_TEMP/apply-summary.md"
-          done
-          cat "$RUNNER_TEMP/apply-summary.md" >> "$GITHUB_STEP_SUMMARY"
-          delimiter="$(python3 -I -c 'import secrets; print(secrets.token_hex(16))')"
-          {
-            echo "applied=${applied# }"
-            echo "failed=${failed# }"
-            echo "since=${since# }"
-            echo "summary<<$delimiter"
-            cat "$RUNNER_TEMP/apply-summary.md"
-            echo "$delimiter"
-          } >> "$GITHUB_OUTPUT"
-          exit "$status"
-
-  # The deploy record (docs/tracking.md, Deploys), written for each apply that
-  # changed something, failed or was cancelled. It runs on a GitHub-hosted
-  # runner, so the gateway job never holds a token that can write issues. A
-  # passed apply has already shown an empty plan after it, so its record is
-  # closed at once; a failed or cancelled one stays open. It lists every pull
-  # request merged since each stack's last applied commit, because one apply
-  # can carry several merges (a run cancelled by a newer one, or a failed
-  # apply that the next merge repairs).
-  record:
-    needs: apply
-    if: always() && github.event_name == 'push' && (needs.apply.outputs.applied != '' || needs.apply.result == 'failure' || needs.apply.result == 'cancelled')
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      issues: write
-      pull-requests: read
-    steps:
-      - name: Open the deploy record
-        env:
-          GH_TOKEN: ${{ github.token }}
-          APPLIED: ${{ needs.apply.outputs.applied }}
-          FAILED: ${{ needs.apply.outputs.failed }}
-          SINCE: ${{ needs.apply.outputs.since }}
-          SUMMARY: ${{ needs.apply.outputs.summary }}
-          RESULT: ${{ needs.apply.result }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          title="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq '.commit.message | split("\n")[0]')"
-          # Every commit from each stack's last applied commit to this one,
-          # then every merged pull request behind them. With no record yet
-          # (the first apply), this commit alone.
-          {
-            for base in $SINCE; do
-              [[ "$base" =~ ^[0-9a-f]{40}$ ]] || continue
-              gh api "repos/$GITHUB_REPOSITORY/compare/$base...$GITHUB_SHA" --jq '.commits[].sha'
-            done
-            echo "$GITHUB_SHA"
-          } | sort -u > "$RUNNER_TEMP/commits.txt"
-          while read -r commit; do
-            gh api "repos/$GITHUB_REPOSITORY/commits/$commit/pulls" \
-              --jq '.[] | select(.merged_at != null) | "\(.number)\t\(.title)"'
-          done < "$RUNNER_TEMP/commits.txt" | sort -n -u > "$RUNNER_TEMP/prs.tsv"
-          prs="$(cut -f1 "$RUNNER_TEMP/prs.tsv" | sed 's/^/#/' | tr '\n' ' ')"
-          prs="${prs% }"
-          source="${prs:+$prs, }commit $GITHUB_SHA (last applied: ${SINCE:-none recorded})"
-          stacks="$(printf '%s %s\n' "$APPLIED" "$FAILED" | tr ' ' '\n' | sed '/^$/d' | sort -u | tr '\n' ' ')"
-          stacks="${stacks% }"
-          case "$RESULT" in
-            success) verb=Deploy ;;
-            cancelled) verb="Deploy cancelled" ;;
-            *) verb="Deploy failed" ;;
-          esac
-          {
-            echo "### Target"
-            echo
-            echo "${stacks:-the stacks in APPLY_STACKS}, applied on prod-forge-gateway"
-            echo
-            echo "### Change"
-            echo
-            echo "Applied on merge, up to: $title"
-            echo
-            echo "Merged pull requests in this apply:"
-            echo
-            if [ -s "$RUNNER_TEMP/prs.tsv" ]; then
-              while IFS="$(printf '\t')" read -r number pr_title; do
-                echo "- #$number $pr_title"
-              done < "$RUNNER_TEMP/prs.tsv"
-            else
-              echo "- none found; commit $GITHUB_SHA"
-            fi
-            echo
-            echo "### Source"
-            echo
-            echo "$source"
-            echo
-            echo "### How it was applied"
-            echo
-            echo "The \`apply\` job of $RUN_URL on the gateway runner: \`sudo platform-tofu apply-merged tofu/<stack>\` for each stack in \`APPLY_STACKS\`. Written by the \`record\` job."
-            echo
-            echo "### Result"
-            echo
-            echo "Apply job: $RESULT. Applied: ${APPLIED:-none}. Failed: ${FAILED:-none}."
-            if [ "$RESULT" = cancelled ]; then
-              echo
-              echo "**The apply was cancelled and may be half applied.** A stack's last applied commit moves only after a whole apply. platform-tofu refuses every write while an apply unit still runs. Read the run, then let the next merge's apply, or a re-run of this one, finish it."
-            fi
-            echo
-            printf '%s\n' "$SUMMARY"
-            echo
-            echo "### How to undo"
-            echo
-            echo "Revert ${prs:-the change} in a new pull request. Its merge applies the old code. A failed or cancelled apply may have applied part of its plan: read the run before you revert."
-            echo
-            echo "### Step"
-            echo
-            echo "_No response_"
-          } > "$RUNNER_TEMP/record.md"
-          url="$(gh issue create --repo "$GITHUB_REPOSITORY" --label deploy \
-            --title "$verb: ${stacks:-apply on merge} — $title" --body-file "$RUNNER_TEMP/record.md")"
-          echo "Deploy record: $url" | tee -a "$GITHUB_STEP_SUMMARY"
-          if [ "$RESULT" = success ]; then
-            gh issue close "$url" --repo "$GITHUB_REPOSITORY" \
-              --comment "Verified by the apply job: the plan after each apply showed no changes."
-          fi

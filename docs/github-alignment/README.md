@@ -77,8 +77,10 @@ and the activation boundary. It does not copy the OpenClaw engine.
 
 ## How it stays current
 
-1. Each Monday `.github/workflows/upstream-watch.yml` clones the public
-   upstream `.github` folder (no key) and compares it with `snapshot.json`.
+1. An agent runs `scripts/github-alignment/upstream-watch` by hand. It clones
+   the public upstream `.github` folder (no key) and compares it with
+   `snapshot.json`. The weekly workflow was removed on 10 November 2026: it had
+   no upstream counterpart.
 2. For each set that changed it opens or updates one `Upstream drift: ...`
    issue. The issue names the register rows that follow that set.
 3. For each row with a `recheck_by` date that has passed it opens a
@@ -106,6 +108,6 @@ that each register row has every field.
 
 - `.github/labels.json` and `.github/labeler.yml`: our labels and path label
   rules, in upstream's shape. Phase 1 applies them with `tofu/github`.
-- `.github/workflows/workflow-lint.yml`: actionlint and zizmor, as upstream
+- `.github/workflows/workflow-sanity.yml`: actionlint and zizmor, as upstream
   runs them.
 - `.github/dependabot.yml`: weekly updates for pinned actions and providers.

@@ -39,8 +39,10 @@ Before the runner can plan it:
 4. Run the gateway-runner role on the gateway, so it has #119's code and
    policy entry.
 5. `tofu/customers` is in `PLAN_STACKS`. Add it to `PLAN_STACKS_MAIN` in
-   `plan.yml` only after step 3 is complete: a failed main plan stops every
-   apply. Nothing applies until it is also in `APPLY_STACKS`.
+   `plan.yml` only after step 3 is complete, for read-only main plans.
+   These lists never deploy. Each apply is a separate explicit
+   [manual gateway cut](../../docs/gateway-access.md#manual-deployment-cuts)
+   for selected reviewed main source, a named target and a Deploy record.
 
 ## Tests
 

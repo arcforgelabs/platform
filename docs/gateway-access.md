@@ -23,6 +23,44 @@ There is no sudo password on the gateway, and there is no root shell.
 Use `sudo -n <command>` so that a command off the list fails at once instead
 of waiting at a prompt.
 
+## Manual deployment cuts
+
+Merge is source publication, not a deployment trigger (Platform #960).
+The Plan workflow keeps static checks and read-only plans; it has no apply
+or automatic Deploy-record job. No dispatch workflow replaces those jobs.
+
+For each cut, the operator must name the reviewed main commit, target and
+Deploy record before running an existing gateway command. Keep independent
+review, required checks, the coordinator slot, queue admission, locks and
+secret custody. Record the actual source and result; verify the post-apply
+plan. A revert also requires its own explicit cut.
+
+- **Host installation:** the existing admitted
+  `sudo -n platform-role-self <full-reviewed-main-SHA>` fetches that main
+  commit and runs the fixed gateway role under its exclusive lock. Other
+  host jobs use only their existing installed, target-bounded wrappers.
+- **OpenTofu:** the ordinary operator form is
+  `sudo -n platform-tofu apply tofu/<stack>` from a clean copy of the selected
+  reviewed main source. It shows the plan and asks for confirmation.
+  Check source identity before running it and record it on the Deploy.
+  Unlike `platform-role-self`, the current `apply` implementation does not
+  fetch or cryptographically bind that checkout to a selected main SHA.
+  [PR #484](https://github.com/arcforgelabs/platform/pull/484) already owns
+  the operator source-binding repair; this change does not duplicate it or
+  claim that gap is closed. Do not substitute an untrusted checkout.
+- **Runner admission:** retained `apply-merged`/OIDC code admits only the
+  legacy push-to-main apply job. It rejects `workflow_dispatch`; changing
+  the workflow event alone is not a supported manual deployment route.
+  The current workflow has no caller for that legacy effect path.
+
+This source change installs nothing and verifies no live command version.
+If the installed wrapper, credentials or target admission cannot perform a
+requested cut, stop and record that capability gap. Do not use a root shell,
+weaken OIDC, or invent a new controller to get around it. Old workflow runs
+are not revoked by a source merge: reconcile pending or uncertain effects
+under their existing Deploy before restoring the read-only workflow after
+the separate #960 emergency stop.
+
 ## What an operator can run
 
 At the time of writing (check the owner files above):
@@ -332,8 +370,9 @@ While a queue is open, merge to platform `main` only what the queue owner
 allows. A merge that changes a path in a job's `files` makes
 `queue-check job` stop that job (exit 3). Check the change against the approved
 scope; ask Samuel again only if it goes outside it.
-A merge that touches a stack in `APPLY_STACKS` starts an apply on the gateway
-runner, which is a gateway job. Other merges are safe. Open pull requests at
+Merges do not start an apply. Plans still use the gateway runner and its
+shared role lock; coordinate them with an exclusive role run. Every manual
+deployment is a gateway job and needs its own slot. Open pull requests at
 any time; ask the queue owner before a merge, and merge in queue order.
 
 ### One sign-in for a batch of mints

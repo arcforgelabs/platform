@@ -1,9 +1,9 @@
 # gateway-runner
 
 The GitHub Actions runner for `arcforgelabs/platform` on prod-forge-gateway
-(GitOps 2, platform#17). It runs the plan for each pull request, and the
-apply on each merge to main for the stacks listed for it (GitOps 3,
-platform#18). A later step adds the drift jobs.
+(GitOps 2, platform#17). It runs read-only plans for pull requests and main.
+Deployments require a separate explicit operator cut (platform#960); merge
+does not deploy. A later step adds the drift jobs.
 
 ## What it installs
 
@@ -18,7 +18,7 @@ platform#18). A later step adds the drift jobs.
 | Sudo rule: `platform-runner` may run `platform-tofu plan tofu/*` and `platform-tofu apply-merged tofu/*`, and nothing else | `/etc/sudoers.d/platform-runner` | root |
 | One encrypted state passphrase per stack, from `secrets/tofu-state/<stack>.sops.yaml` | `/etc/arcforge/platform/tofu-state/` (`0700`) | root |
 | The stacks the runner may plan, and from what (`platform_plan_stacks`) | `/etc/arcforge/platform/plan-stacks` | root |
-| The stacks the runner applies on merge (`platform_apply_stacks`) | `/etc/arcforge/platform/apply-stacks` | root |
+| Legacy runner apply allowlist (`platform_apply_stacks`), with no current workflow caller | `/etc/arcforge/platform/apply-stacks` | root |
 | The addresses no job or plan may reach (`platform_ip_deny` plus every address of the host, from facts) | `/etc/arcforge/platform/ip-deny` | root |
 | Lock directory for every gateway job, `root:root 0700` | `/run/platform-tofu`, from `/etc/tmpfiles.d/platform-tofu.conf` | root |
 | Each stack's last applied commit (`<stack>.applied`), `root:root 0700` | `/var/lib/platform-tofu` | root |
@@ -130,55 +130,28 @@ The runner is registered on the repo, so no other repo can send it a job.
 `platform-gateway` is its own label; the field runner on this host uses
 `arcforge-gateway`.
 
-## Apply on merge
+## Explicit deployment cuts
 
-On each push to `main`, the `apply` job in `.github/workflows/plan.yml` runs
-after the plan. For each stack in `APPLY_STACKS` it pipes its OIDC token into
-`sudo platform-tofu apply-merged tofu/<stack>`. `platform-plan-gate --apply`
-checks the token as for a plan (signature, repo, main's `plan.yml`, the job
-running now on this runner, here the `apply` job), and also:
+The Plan workflow now validates and plans only (platform#960). It has no
+`APPLY_STACKS`, apply job or coupled Deploy-record job. Pushes to main and
+pull requests do not apply provider changes.
 
-| Check | Stops |
-|---|---|
-| The event is a push to `refs/heads/main` | A pull request, a schedule or a manual run applying anything |
-| The token's commit is `main`'s head now (GitHub API) | A re-run of an old run applying older code over a newer merge. The newer merge's own run applies instead. |
-| The stack is in `apply-stacks` (`platform_apply_stacks`) | Any stack not listed for apply on merge, for example `bootstrap` |
+Use the existing [manual gateway routes](../../../docs/gateway-access.md#manual-deployment-cuts)
+for a selected reviewed main commit, named target and Deploy record. Gateway
+role installation uses `sudo -n platform-role-self <full-main-SHA>` under
+the exclusive role lock. Ordinary operator OpenTofu applies use
+`sudo -n platform-tofu apply tofu/<stack>` and require plan confirmation.
+The runbook records the current operator checkout-binding gap (#484); this
+workflow change does not repair it or grant a root shell.
 
-Then `platform-tofu` takes the stack's host lock, decrypts its passphrase,
-reads its write keys (`apply/<stack>.env`) and starts the same throwaway
-unit as a plan. In the unit, OpenTofu plans with the write keys, applies that
-saved plan only when it changes something, and plans again. The second plan
-must show no changes, or the job fails. That is the gate of platform#18,
-checked on every apply.
-
-Before it takes the lock, `platform-tofu` refuses to start while any
-`platform-apply-*` unit is still running, for any stack. A killed
-`platform-tofu` (a cancelled job, a runner crash) does not take its unit down
-with it, and its host lock goes with it, so without this check the next apply
-could write beside the old one. Root's `apply` and `tofu` make the same check.
-
-After a whole apply, `platform-tofu` writes the commit to
-`/var/lib/platform-tofu/<stack>.applied`, and prints the previous one before
-it starts. The `record` job uses it to list every pull request merged since
-the stack's last apply, not only the newest: one apply can carry several
-merges.
-
-The code it applies is the job's checkout of `main`'s head. That rests on
-the same runner properties as a `main` plan (below): nothing a pull request
-ran is alive when the apply job starts.
-
-The `record` job then opens a **Deploy record** issue for each run whose
-apply changed something, failed or was cancelled, on a GitHub-hosted runner, so the gateway
-job never holds a token that can write issues. A passed apply already showed
-an empty plan after it, so its record is closed at once. A failed or
-cancelled apply's record stays open; a cancelled one says it may be half
-applied.
-
-A stack that is not in `platform_apply_stacks` is applied from a root shell
-only (`platform-tofu apply`), with a deploy record by hand.
-
-The workflow never cancels a run on `main`, and the `apply` job has its own
-concurrency group, so two applies never overlap and none stops half way.
+The role still installs the legacy `apply-merged` command, its sudo rule,
+`platform_apply_stacks` allowlist and OIDC gate. There is no current workflow
+caller. Its admission requires the apply job of a push to main at main
+head; schedules and `workflow_dispatch` are rejected. Do not repurpose it
+as a manual workflow by weakening those checks. No host installation or
+credential/policy change is needed to remove the workflow caller. Old runs
+and previously installed code are not revoked by this source change; retain
+the separate emergency-stop/reconciliation boundary in #960.
 
 ## Which job may plan which stack
 

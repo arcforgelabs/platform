@@ -3,9 +3,9 @@
 # shellcheck disable=SC2015
 # Attack test for platform#56: a branch must not get any stack's state
 # passphrase by editing the plan workflow. Section 8 does the same for the
-# apply on merge (platform#18): only main's apply job, on main's head, for a
-# listed stack, gets the write keys. Run it as root in a throwaway
-# container, never on a real host, with the role and the workflows mounted:
+# retained legacy apply route (platform#18): only main's apply job, on
+# main's head, for a listed stack, gets the write keys. Run it as root in a
+# throwaway container, never on a real host, with the role and workflows mounted:
 #
 #   docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
 #     -v "$PWD/.github/workflows:/workflows:ro" \
@@ -351,7 +351,7 @@ rm -f /tmp/tofu.drift /tmp/tofu.applied
 out="$(tar -C /tmp/src -cf - . | CREDENTIALS_DIRECTORY=/tmp/creds bash /role/files/platform-tofu-sandbox destroy tofu/bootstrap 2>&1)" &&
   fail "the sandbox ran an unknown mode" || pass "the sandbox runs plan or apply only"
 
-echo "== 8. Apply on merge (platform#18): main's apply job, main's head, listed stacks only"
+echo "== 8. Legacy apply admission (platform#18): main's apply job, main's head, listed stacks only"
 install -d -o root -g root -m 0700 /etc/arcforge/secrets/platform/apply
 printf 'AWS_ACCESS_KEY_ID=apply-id-github\n' >/etc/arcforge/secrets/platform/apply/github.env
 printf 'AWS_ACCESS_KEY_ID=apply-id-bootstrap\n' >/etc/arcforge/secrets/platform/apply/bootstrap.env
@@ -360,26 +360,22 @@ python3 -c 'import sys, yaml; sys.exit(not isinstance(yaml.safe_load(open(sys.ar
 # The apply policy for this test: github only. bootstrap has apply keys here,
 # but is not listed, as in the role.
 echo '["github"]' >/etc/arcforge/platform/apply-stacks
-apply_step() { STEP_JOB=apply STEP_NAME="Apply each stack on the gateway" run_step "$@"; }
-out="$(apply_step "$fake/main.yml" apply push APPLY_STACKS=tofu/github 2>&1)"; code=$?
+# The workflow no longer has an apply step. Exercise the retained wrapper
+# directly, with the existing signed token and GitHub stand-in.
+rm -f /tmp/sdrun.args /tmp/sdrun.provider.github
+out="$(runner_sudo /usr/local/sbin/platform-tofu apply-merged tofu/github <<<"$(mint apply)" 2>&1)"; code=$?
 [ "$code" = 0 ] && grep -qx tofu/github /tmp/sdrun.args && grep -qx apply /tmp/sdrun.args &&
-  pass "main's apply step on a push to main applies github" || fail "apply step ($code): $out"
+  pass "the legacy wrapper admits main's apply token for github" || fail "legacy apply ($code): $out"
 grep -qx AWS_ACCESS_KEY_ID=apply-id-github /tmp/sdrun.provider.github 2>/dev/null &&
   pass "the apply unit gets the stack's write keys" || fail "apply credential: $(cat /tmp/sdrun.provider.github 2>&1)"
 grep -q 'push refs/heads/main run 1005 may apply github' <<<"$out" && pass "gate: $(grep -m1 'may apply github' <<<"$out")" || fail "gate on apply: $out"
-grep -qx 'applied=tofu/github' "$runner_temp/output" 2>/dev/null && grep -qx 'failed=' "$runner_temp/output" &&
-  pass "the step reports github as applied, for the deploy record" || fail "step output: $(cat "$runner_temp/output" 2>&1)"
 main_sha="$(printf 'a%.0s' $(seq 40))"
 [ "$(cat /var/lib/platform-tofu/github.applied 2>/dev/null)" = "$main_sha" ] && [ "$(stat -c '%u %a' /var/lib/platform-tofu/github.applied)" = "0 600" ] &&
   pass "the applied commit is recorded, root 0600" || fail "applied record: $(ls -l /var/lib/platform-tofu 2>&1)"
 grep -q 'last applied commit for github: none' <<<"$out" && pass "the first apply reports no last applied commit" || fail "first apply: $out"
-out="$(apply_step "$fake/main.yml" apply push APPLY_STACKS=tofu/github 2>&1)"
-grep -qx "since=$main_sha" "$runner_temp/output" 2>/dev/null &&
-  pass "the next apply reports the last applied commit, for the deploy record's pull request list" || fail "since: $(cat "$runner_temp/output" 2>&1)"
-if fenced "$out" 1; then pass "the apply output's workflow command is printed only while commands are stopped"; else fail "apply output not fenced: $out"; fi
-out="$(apply_step "$fake/main.yml" apply push APPLY_STACKS= 2>&1)"; code=$?
-[ "$code" = 0 ] && [ ! -e /tmp/sdrun.args ] && grep -q 'No stack to apply' <<<"$out" &&
-  pass "a push with no APPLY_STACKS applies nothing and passes" || fail "empty apply ($code): $out"
+out="$(runner_sudo /usr/local/sbin/platform-tofu apply-merged tofu/github <<<"$(mint apply)" 2>&1)"; code=$?
+[ "$code" = 0 ] && grep -q "last applied commit for github: $main_sha" <<<"$out" &&
+  pass "the next apply reports the last applied commit" || fail "last applied commit ($code): $out"
 
 try_apply() { # <expected reason> <stack> <mint args...>
   local reason="$1" stack="$2" token out

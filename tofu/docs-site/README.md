@@ -27,6 +27,13 @@ the site's 404 page. Upstream's router does more (locales, Markdown by
 Free tier: Workers 100,000 requests a day, R2 10 GB and its free operations.
 The site is about 11 MB and 500 files.
 
+The diagram above describes the separate docs repository's publishing
+workflow, not a Platform deployment trigger. This change removes only
+Platform's automatic infrastructure apply; it does not change or verify
+`arcforgelabs/docs` publishing. Any manual-only cutover of that uploader
+must be made in its owning repository, not by silently changing its secrets
+or the Platform OIDC gate.
+
 ## Upload key
 
 `arcforge-docs-upload`: R2 object write on `arcforge-docs` only, no IP
@@ -80,12 +87,15 @@ First apply, by Deploy record, from the gateway:
    and the `arcforge-docs` bucket.
 2. `platform-tofu new-state-key tofu/docs-site`; mint the plan and apply
    tokens and the upload key above and write the two env files.
-3. Add `docs-site: main` to `platform_plan_stacks` and `docs-site` to
-   `platform_apply_stacks` (`ansible/roles/gateway-runner/defaults/main.yml`),
-   and `tofu/docs-site` to `PLAN_STACKS_MAIN` and `APPLY_STACKS` in
-   `.github/workflows/plan.yml`. Run the role. From then on a merge applies it.
-4. `platform-tofu apply tofu/docs-site`. Read the plan: three secrets and a
-   Worker; no custom domain.
+3. Keep `docs-site: main` in `platform_plan_stacks`
+   (`ansible/roles/gateway-runner/defaults/main.yml`) and `tofu/docs-site` in
+   `PLAN_STACKS_MAIN` (`.github/workflows/plan.yml`) for read-only plans.
+   Neither list grants automatic deployment. Role installation is a separate
+   explicit operator cut, not a merge effect.
+4. Use the existing [manual gateway cut](../../docs/gateway-access.md#manual-deployment-cuts):
+   `sudo -n platform-tofu apply tofu/docs-site` from the selected reviewed
+   main source, with a Deploy record. Read and confirm the plan: three
+   secrets and a Worker; no custom domain. Verify the post-apply plan.
 5. Run arcforgelabs/docs's R2 Pages workflow. Its summary names the number
    of files uploaded; the bucket's object count in the Cloudflare API matches
    it. The Worker has no workers.dev address, so the site is first seen at

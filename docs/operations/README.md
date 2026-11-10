@@ -92,10 +92,13 @@ not directions to resume obsolete work. Track remaining gaps in Platform #872.
 
 ## Delivery effects
 
-The merge workflow invokes the admitted apply lane for
-tofu/docs-site tofu/tailscale on every main merge. Workflow
-execution alone is not a new activation: a verified no-op is part of normal
-approved source delivery. Inspect the actual prior/main results and changed
-stack inputs before landing, then verify the new main run. If it proposes a
-material effect outside the task authority, stop and report that concrete effect.
-Keep normal required checks; do not disable the workflow or bypass its gates.
+Merge publishes source; it does not deploy. The Plan workflow validates and
+plans only. Cut each deployment explicitly through the existing
+[manual gateway route](../gateway-access.md#manual-deployment-cuts), with selected
+reviewed main source, a named target and a Deploy record. Preserve required
+checks, runtime admission and existing holds. Verify each actual deployment
+result; source publication alone proves no production activation.
+
+[Emergency stop #960](https://github.com/arcforgelabs/platform/issues/960)
+paused the combined workflow before source separation. Reconcile old effects
+before restoring the read-only workflow; do not restore its former apply jobs.
