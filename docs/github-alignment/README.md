@@ -83,20 +83,16 @@ This migration adds no test, validator or CI implementation.
 
 [PR #954](https://github.com/arcforgelabs/platform/pull/954) owns Platform Testing and its proof standard.
 The project maintainer and repair sweep use that owner, not a separate proof-routing skill.
-Consumer integration remains open until the new source lands.
-For temporary inspection, read the [reviewed testing source](https://github.com/arcforgelabs/platform/blob/ca521a7fb86a1aed6b26888470bdea9d53e961c8/.agents/skills/platform-testing/SKILL.md)
-and [reviewed proof standard](https://github.com/arcforgelabs/platform/blob/ca521a7fb86a1aed6b26888470bdea9d53e961c8/docs/proof-standard.md#platform-testing).
-The P34 links name exact reviewed source in [PR #951](https://github.com/arcforgelabs/platform/pull/951).
-[PR #953](https://github.com/arcforgelabs/platform/pull/953) retains the complete P38 disposition; this draft links its exact source.
-These dependencies are not bundled here. Their owners retain landing and activation.
-The pending local targets are:
-- PR #954: `.agents/skills/platform-testing/SKILL.md` and `docs/proof-standard.md#platform-testing`.
-- PR #951: `docs/operations/maintainer-deployment-handoff.md`.
-- PR #953: the complete disposition below `references/triage.md#p38`, including `#activation-boundary`.
-Current P38 is a temporary source pointer. P36/P37 retain the reserved prefix.
-After dependencies merge, refresh once against main and retain their complete source.
-Resolve local targets before final delivery. Draft discovery does not prove activation or complete consumer cutover.
-The Tools generator also needs its owner cutover to prevent obsolete pointers from returning.
+PR #954 is merged. Read the local [Platform Testing source](../../.agents/skills/platform-testing/SKILL.md)
+and [proof standard](../proof-standard.md#platform-testing).
+PR #953 is merged. Its complete [P38 disposition](../../.agents/skills/platform-pr-maintainer/references/triage.md#p38) remains unchanged.
+The P34 links retain exact reviewed source in [PR #951](https://github.com/arcforgelabs/platform/pull/951).
+That independent PR remains open; its local handoff target is not yet available.
+These source changes grant no activation authority.
+Draft discovery does not prove activation or complete installed-consumer cutover.
+The Tools owner retains the remaining pointer-source correction.
+The committed generator at Tools `61337db86952be6bb33d091b345b46722aa0d375` refreshes compatibility blocks only.
+The earlier working-copy recreation observation does not describe that committed generator.
 
 ## Platform preparation and landing
 
