@@ -52,7 +52,10 @@ run "minimal_organization_contract" {
 run "required_plan_absent_by_default" {
   command = plan
   plan_options {
-    target = [github_organization_ruleset.platform_required_plan]
+    target = [
+      github_organization_ruleset.platform_required_plan,
+      terraform_data.platform_required_plan_selectors,
+    ]
   }
   assert {
     condition     = length(github_organization_ruleset.platform_required_plan) == 0
@@ -95,6 +98,9 @@ run "required_plan_rejects_path_outside_workflows" {
     platform_required_plan_source_repository_id = 424242
     platform_required_plan_workflow_path        = "workflows/required-plan.yml"
   }
+  plan_options {
+    target = [github_organization_ruleset.platform_required_plan]
+  }
   expect_failures = [
     var.platform_required_plan_workflow_path,
   ]
@@ -105,9 +111,11 @@ run "required_plan_rejects_repository_id_without_path" {
   variables {
     platform_required_plan_source_repository_id = 424242
   }
+  plan_options {
+    target = [terraform_data.platform_required_plan_selectors]
+  }
   expect_failures = [
-    var.platform_required_plan_source_repository_id,
-    var.platform_required_plan_workflow_path,
+    terraform_data.platform_required_plan_selectors,
   ]
 }
 
@@ -116,8 +124,10 @@ run "required_plan_rejects_path_without_repository_id" {
   variables {
     platform_required_plan_workflow_path = ".github/workflows/required-plan.yml"
   }
+  plan_options {
+    target = [terraform_data.platform_required_plan_selectors]
+  }
   expect_failures = [
-    var.platform_required_plan_source_repository_id,
-    var.platform_required_plan_workflow_path,
+    terraform_data.platform_required_plan_selectors,
   ]
 }
