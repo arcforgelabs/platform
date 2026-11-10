@@ -2,7 +2,6 @@
 
 Agent work lives in GitHub issues and pull requests.
 
-<!-- arc-forge-org-consistency:start -->
 ## Issue, PR, and contact routing
 
 This follows upstream OpenClaw's routing. Start here before you create a GitHub item:
@@ -30,4 +29,3 @@ Use `.github/pull_request_template.md` and keep the body current:
 - **Evidence** — the command, commit, result, and what was not run. Screenshots show the real product. Placeholder text does not count.
 
 Edit the pull request body when someone asks for more proof. A review comment can point at that edit. The body stays the record. Maintainer authorship does not remove this requirement.
-<!-- arc-forge-org-consistency:end -->
