@@ -9,6 +9,6 @@ paths:
     ignore:
       - "SC2024:"
   # Intended: the single quotes hold a PowerShell script for pwsh.
-  .github/workflows/workstation-test.yml:
+  .github/workflows/ci.yml:
     ignore:
       - "SC2016:"

@@ -1,6 +1,7 @@
-name: Workflow lint
+name: Workflow Sanity
 
-# Upstream openclaw checks its workflows with actionlint and zizmor
+# Upstream openclaw/openclaw .github/workflows/workflow-sanity.yml, job
+# actionlint. Upstream openclaw checks its workflows with actionlint and zizmor
 # (platform#250, register row `wfsec`). Both run on every change to a
 # workflow. Both are pinned: actionlint by release checksum, zizmor by
 # wheel hash. They stay out of versions.yaml, whose tools the gateway
@@ -22,7 +23,7 @@ permissions:
   contents: read
 
 jobs:
-  lint:
+  actionlint:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

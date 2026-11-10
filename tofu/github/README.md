@@ -107,8 +107,9 @@ Ruleset `main` (id `24701994`, imported in `main.tf`) retains:
 
 - PRs with zero required approvals; no mandatory code-owner or last-push
   approval. Independent review remains part of delivery; CODEOWNERS routes it.
-- GitHub Actions app 15368 checks: `context`, `static`, `plan`, `role-test`,
-  `box-policy` and `secret-scan`, with strict freshness.
+- One GitHub Actions app 15368 check, `platform/ci-gate` from
+  `.github/workflows/ci.yml`, as upstream requires `openclaw/ci-gate`.
+  No strict freshness: main moving on alone does not stale a pull request.
 - Squash-only merges, linear history, no deletion or force push. Individual PR
   commit signatures are not required. GitHub's signed squash integration is
   not deployed-byte provenance.

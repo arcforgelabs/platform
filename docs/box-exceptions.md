@@ -2,7 +2,7 @@
 
 Every server in code is built safe, or it is an exception in the table below
 (platform#254). `scripts/policy/box-policy.py` reads the OpenTofu code on
-every pull request (the `box-policy` job in `.github/workflows/box-gates.yml`)
+every pull request (the `checks-box-policy` lane in `.github/workflows/ci.yml`)
 and fails when a server:
 
 - has no cloud firewall from its own stack, or a firewall that lets inbound

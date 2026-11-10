@@ -1,5 +1,7 @@
 # arc-forge-org-consistency: managed by arc-forge-tools components/org-consistency
-name: PR context
+# Upstream name: openclaw/openclaw .github/workflows/real-behavior-proof.yml
+# ("PR context and evidence"). The tools payload must take the same name.
+name: PR context and evidence
 
 on:
   pull_request:
@@ -10,12 +12,15 @@ permissions:
   pull-requests: read
 
 jobs:
-  context:
+  real-behavior-proof:
+    name: PR context and evidence
     runs-on: ubuntu-latest
     if: ${{ !endsWith(github.event.pull_request.user.login, '[bot]') }}
     steps:
       # Full commit SHA. This org rejects a floating tag such as @v4.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Read pull request body
         env:
