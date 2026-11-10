@@ -45,6 +45,9 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day", platform#219):
                 scripts/openbao/seal-migrate.sh: finish the main OpenBao's
                 seal move to the unseal box. Reads the recovery key on
                 stdin, from scripts/openbao/seal-migrate-ceremony.sh
+    transit-check
+                scripts/openbao/transit-check.sh: read-only renewal evidence
+                for the deployed main seal token; never renews it
     snapshot-check
                 scripts/openbao/snapshot-check.sh: read-only, shows that
                 the main host's hourly snapshot uploaded in the last 2 hours
@@ -99,6 +102,7 @@ STEPS = {
     "unseal-reset": ("", ["scripts/openbao/unseal-reset.sh"]),
     "seal-migrate": ("", ["scripts/openbao/seal-migrate.sh"]),
     "snapshot-check": ("", ["scripts/openbao/snapshot-check.sh"]),
+    "transit-check": ("", ["scripts/openbao/transit-check.sh"]),
 }
 
 TOFU = ["platform-tofu", "tofu", "tofu/prod-forge-openbao"]
