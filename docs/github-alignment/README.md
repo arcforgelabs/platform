@@ -69,6 +69,12 @@ publication gates. The skills README names itself the canonical common source
 and keeps product-specific skills with products. This decision is not proof
 of completed caller migration or active host installation.
 
+## Platform preparation and landing
+
+[Platform landing qualification](platform-landing.md) records P18–P22 and P43.
+It names the installed protected route, exact-head gates, unsupported branches
+and the activation boundary. It does not copy the OpenClaw engine.
+
 ## How it stays current
 
 1. Each Monday `.github/workflows/upstream-watch.yml` clones the public
