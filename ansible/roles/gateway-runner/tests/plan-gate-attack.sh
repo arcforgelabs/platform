@@ -118,7 +118,7 @@ mint() { python3 -I "$fake/fake-github.py" mint "$fake" "$@"; }
 work=/var/lib/platform-runner/runner/_work
 co=$work/platform/platform
 install -d -o platform-runner -g platform-runner -m 0755 /var/lib/platform-runner/runner "$work" /var/lib/platform-runner/runner/_temp
-as_runner mkdir -p "$co/tofu/bootstrap" "$co/tofu/github" "$co/tofu/worker" "$co/tofu/prod-arc-node" "$co/tofu/tailscale" "$co/tofu/xforge-b2"
+as_runner mkdir -p "$co/tofu/bootstrap" "$co/tofu/github" "$co/tofu/worker" "$co/tofu/prod-arc-node" "$co/tofu/tailscale"
 runner_temp=/var/lib/platform-runner/runner/_temp
 
 # Run one step's script the way the runner does: bash -e -o pipefail, as the

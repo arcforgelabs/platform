@@ -93,7 +93,7 @@ not directions to resume obsolete work. Track remaining gaps in Platform #872.
 ## Delivery effects
 
 The merge workflow invokes the admitted apply lane for
-tofu/docs-site tofu/tailscale tofu/xforge-b2 on every main merge. Workflow
+tofu/docs-site tofu/tailscale on every main merge. Workflow
 execution alone is not a new activation: a verified no-op is part of normal
 approved source delivery. Inspect the actual prior/main results and changed
 stack inputs before landing, then verify the new main run. If it proposes a

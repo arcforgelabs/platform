@@ -72,10 +72,6 @@ platform_plan_stacks:
   # which can read nothing that is not in this repo. The write client is in
   # apply/tailscale.env, which no plan gets. tofu/tailscale/README.md.
   tailscale: pull_request
-  # The B2 bucket for X Forge's Perforce backups (platform#18). Its state
-  # holds the restic data key's secret, and its plan keys can list every
-  # B2 key in the account. tofu/xforge-b2/README.md.
-  xforge-b2: main
   # The open core docs site (platform#152): its state holds the docs upload
   # key's secret. tofu/docs-site/README.md.
   docs-site: main
@@ -145,7 +141,6 @@ platform_plan_stacks:
 platform_apply_stacks:
   - docs-site
   - tailscale
-  - xforge-b2
 
 # Deploy keys (tasks/deploy-keys.yml): one SSH key per host the gateway builds
 # and configures. The public half goes into plan/ and apply/<stack>.env as
@@ -237,8 +232,6 @@ platform_mint_scripts:
     dest: platform-octopool
   - src: scripts/cloudflare/mint-token
     dest: mint-token
-  - src: scripts/b2/mint-key
-    dest: b2-mint-key
   # Per-stack Linode tokens from the YubiKey-held parent (platform#244).
   - src: scripts/linode/mint-token
     dest: linode-mint-token

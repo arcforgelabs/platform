@@ -371,7 +371,7 @@ class MintTokenTest(unittest.TestCase):
         self.existing([
             {"id": "tok-old", "name": "platform-tailscale-plan-20261027", "policies": [policy], "condition": cond},
             {"id": "tok-cf", "name": "platform-console-plan-20261027", "policies": [policy], "condition": cond},
-            {"id": "tok-fresh", "name": "platform-xforge-b2-plan-20261001", "expires_on": "2026-12-30T00:00:00Z",
+            {"id": "tok-fresh", "name": "platform-docs-site-plan-20261001", "expires_on": "2026-12-30T00:00:00Z",
              "policies": [policy], "condition": cond},
             {"id": "tok-stray", "name": "platform-stray-plan", "policies": [policy], "condition": cond},
             {"id": "tok-master", "name": "platform-master-20261103", "policies": [policy], "condition": cond},
@@ -383,7 +383,7 @@ class MintTokenTest(unittest.TestCase):
         for path, text in [
                 (self.env, "AWS_ACCESS_KEY_ID=tok-old\nAWS_SECRET_ACCESS_KEY=oldhash\nTAILSCALE_OAUTH_CLIENT_ID=keep\n"),
                 (self.console, f"CLOUDFLARE_API_TOKEN={old_cf}\nAWS_ACCESS_KEY_ID=tok-cf\nAWS_SECRET_ACCESS_KEY=h\n"),
-                (os.path.join(self.secrets, "plan", "xforge-b2.env"), "AWS_ACCESS_KEY_ID=tok-fresh\nAWS_SECRET_ACCESS_KEY=h\n")]:
+                (os.path.join(self.secrets, "plan", "docs-site.env"), "AWS_ACCESS_KEY_ID=tok-fresh\nAWS_SECRET_ACCESS_KEY=h\n")]:
             with open(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
                 f.write(text)
         self.plan = os.path.join(self.tmp, "plan.toml")
@@ -401,7 +401,7 @@ class MintTokenTest(unittest.TestCase):
         report = json.loads(out)
         self.assertEqual([r["new"] for r in report["rotated"]],
                          ["platform-console-plan-20261015", "platform-tailscale-plan-20261015"])
-        self.assertEqual([r["name"] for r in report["not_due"]], ["platform-xforge-b2-plan-20261001"])
+        self.assertEqual([r["name"] for r in report["not_due"]], ["platform-docs-site-plan-20261001"])
         self.assertEqual(report["unmapped"], ["platform-stray-plan"])
         self.assertEqual(report["skipped"], ["platform-master-20261103"])
         body = json.loads(read(os.path.join(self.state, "post.json")))

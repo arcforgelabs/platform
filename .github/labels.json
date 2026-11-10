@@ -262,11 +262,6 @@
       "description": "OpenTofu stack tofu/work-gateway"
     },
     {
-      "name": "stack: xforge-b2",
-      "color": "c2e0c6",
-      "description": "OpenTofu stack tofu/xforge-b2"
-    },
-    {
       "name": "stack: xforge-p4-backup",
       "color": "c2e0c6",
       "description": "OpenTofu stack tofu/xforge-p4-backup"

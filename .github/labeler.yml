@@ -125,10 +125,6 @@
   - changed-files:
       - any-glob-to-any-file:
           - "tofu/work-gateway/**"
-"stack: xforge-b2":
-  - changed-files:
-      - any-glob-to-any-file:
-          - "tofu/xforge-b2/**"
 "stack: xforge-p4-backup":
   - changed-files:
       - any-glob-to-any-file:

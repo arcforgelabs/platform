@@ -94,8 +94,7 @@ sudo mint-token mint platform-tailscale-plan \
 ```
 
 The apply token is the same with `platform-tailscale-apply`, `Item Write`
-and `apply/tailscale.env`. `tofu/xforge-b2` uses the same four commands with
-its own names and bucket.
+and `apply/tailscale.env`.
 
 Tailscale makes an OAuth client with fixed scopes only in the admin console
 (Settings, Trust credentials). That is the one hand step: Samuel signs in,
@@ -155,11 +154,10 @@ so it is a real policy change, and it changes no rule.
 2. Its `plan` check, `tofu/tailscale`: `~ resource "tailscale_acl" "policy"`,
    updated in place, and `Plan: 0 to add, 1 to change, 0 to destroy.`
    Nothing else. `tofu/bootstrap` and `tofu/github` as before.
-3. Merge it. On the push to main: the `plan` job plans `tofu/xforge-b2`
-   (`No changes.`); the `apply` job applies `tofu/tailscale`
+3. Merge it. The `apply` job applies `tofu/tailscale`
    (`Apply complete! Resources: 0 added, 1 changed, 0 destroyed.`), then
-   prints `applied, and the plan after the apply shows no changes`. For
-   `tofu/xforge-b2` it prints `no changes, nothing applied`.
+   prints `applied, and the plan after the apply shows no changes`.
+   The historical run also checked the B2 stack, retired on 10 November 2026.
 4. The `record` job opens `Deploy: tofu/tailscale — <title>` and closes it.
 5. Open any later pull request: `tofu/tailscale` plans `No changes.`
 

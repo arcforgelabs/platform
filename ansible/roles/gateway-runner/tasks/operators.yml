@@ -5,6 +5,11 @@
 # commands only, so no broad rule is needed on a workstation. The list is
 # platform_operators (defaults/main.yml). Never a password.
 
+- name: Remove the retired B2 key helper
+  ansible.builtin.file:
+    path: /usr/local/sbin/b2-mint-key
+    state: absent
+
 - name: Install the key mint scripts, owned by root
   ansible.builtin.copy:
     src: "{{ platform_repo_root }}/{{ item.src }}"

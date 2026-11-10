@@ -1,9 +1,10 @@
 # X Forge Perforce backup stack
 
 The Cloudflare R2 bucket for X Forge's Perforce backups (a restic repository)
-and its data token. It replaces `tofu/xforge-b2`, so that Backblaze can be
-closed (platform#149). Merge is the deploy once the stack is wired into the
-runner (Bring-up, step 5).
+and its data token. The former B2 stack was retired on 10 November 2026.
+This source is not proof of a completed backup migration. See
+[B2 retirement](../../docs/operations/b2-retirement.md).
+Merge is the deploy once the stack is wired into the runner (Bring-up, step 5).
 
 | Resource | What it holds |
 |---|---|
@@ -24,8 +25,8 @@ xforge-p4-backup-restic` (infrastructure `scripts/workstation/perforce/README.md
 Cloudflare returns a token's value only when the token is made, so the
 provider keeps it in state, and `restic_secret_access_key` is derived from
 it. Anyone with this stack's state and passphrase can read, overwrite and
-delete every Perforce backup. So this stack is `main`, as `tofu/xforge-b2`
-was: planned only on a push to `main`, applied by that push's apply job. A
+delete every Perforce backup. So this stack is `main`: planned only on a push to `main`,
+applied by that push's apply job. A
 pull request gets only `static` (format and validate).
 
 Known limit, not changed here: the restic token can delete objects, and the
@@ -78,5 +79,5 @@ workstation copies the restic repository from B2 and switches over
 
 ## Way back
 
-Until platform#149 closes the Backblaze account, the B2 bucket still holds
-the whole repository: point `write-secrets.sh` back at B2.
+No current B2 restore source is verified. Do not restore the retired B2
+stack or infer backup coverage from its historical records.

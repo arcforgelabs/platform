@@ -217,7 +217,7 @@ passphrase, its state and its plan keys:
 - `main`: planned only by a run on `refs/heads/main`, so only reviewed code
   gets its passphrase and keys. Every stack whose state or plan keys hold a
   secret is `main`, for example `prod-arc-node` (#94: a tailnet join key)
-  and `xforge-b2` (the restic data key's secret).
+  and `docs-site` (the upload key's secret).
   `plan.yml` plans these stacks on each push to main (`PLAN_STACKS_MAIN`),
   never for a pull request (`PLAN_STACKS`).
 - `{class: pull_request_data, data: <dir>}`: `main` for its code, but a pull
