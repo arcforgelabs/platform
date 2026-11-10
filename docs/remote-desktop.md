@@ -8,7 +8,7 @@ What it costs: when Tailscale is down, RustDesk is down too. For servers the bre
 
 | Layer | Control | Owner |
 |---|---|---|
-| Network | Tailnet grant: only `group:operators` (Samuel's own devices, which carry no tag) reaches `tag:remote-desktop` on `tcp:21118`. Nothing else, no public port | `tofu/tailscale/policy.hujson`, applied on merge |
+| Network | Tailnet grant: only `group:operators` (Samuel's own devices, which carry no tag) reaches `tag:remote-desktop` on `tcp:21118`. Nothing else, no public port | `tofu/tailscale/policy.hujson`, explicitly applied through the gateway with a Deploy record |
 | Device | A device accepts sessions only when it has the second tag `tag:remote-desktop` | [`tofu/tailscale/devices.yaml`](../tofu/tailscale/devices.yaml) ([workstations.md](workstations.md)) |
 | Sign-in | A long permanent password (Bitwarden) plus RustDesk two-factor. The two-factor secret is in Yubico Authenticator with "Require touch", so each session needs a YubiKey touch. Trusted devices are off | Each controlled device |
 | Session | Closed after 10 idle minutes; the device locks when the session ends; the session is recorded on the controlled device | Each controlled device |

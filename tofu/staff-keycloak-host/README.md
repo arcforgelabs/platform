@@ -64,7 +64,7 @@ internet ──X──> own network, no ingress rule ──X──> nftables (ta
 | # | Who | What |
 |---|---|---|
 | 1 | Agent | Merge-ready PR: `tofu/tailscale` (tag, grants, HTTPS), `tofu/bootstrap` (two state buckets) |
-| 2 | **Samuel** | Merge it. The tailnet change applies on merge |
+| 2 | **Samuel** and Agent | Merge reviewed source after required checks, then explicitly cut the tailnet change through the [manual gateway route](../../docs/gateway-access.md#manual-deployment-cuts), with selected main source and a Deploy record. Merge alone does not apply it |
 | 3 | Agent | `platform-tofu new-state-key` for both stacks; mint R2 keys (done 27 Oct, Deploy #385) |
 | 4 | **Samuel** | Sign in to Google Cloud as identity@ (YubiKey) and pick the billing account. On workstation-01, `gcloud auth login` as identity@ (YubiKey), in its own folder (`CLOUDSDK_CONFIG=~/.config/gcloud-identity`). The agent runs `scripts/gcp/staff-keycloak-project` there: the project, the Compute API, and two service accounts (`staff-keycloak-tofu` builds, `staff-keycloak-plan` only reads) that only identity@ may impersonate |
 | 5 | Agent and **Samuel** | A role run makes `/root/.ssh/staff-keycloak-deploy` and sets `TF_VAR_gateway_ssh_public_key` (`platform_deploy_keys`). Samuel places separate Tailscale clients in plan and apply, as below. The apply client `platform-gateway-joinkeys-20261027` (scope `auth_keys`) is already recorded in `apply/staff-keycloak-host.env` (#231) |
