@@ -3,6 +3,7 @@
 import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -255,6 +256,45 @@ class PlatformWazuhTests(unittest.TestCase):
         self.assertFalse([c for c in calls if c[0] == "ssh-keygen"])
         with open(marker) as marker_file:
             self.assertEqual(marker_file.read(), "nNew\n")
+
+    def test_report_separates_ssh_refusal_from_a_missing_password_file(self):
+        work = tempfile.mkdtemp()
+        device = {"ID": "nNew", "DNSName": pw.TAILNET_NAME + ".", "Tags": ["tag:wazuh"]}
+        marker = os.path.join(work, "wazuh-1.node")
+        with open(marker, "w") as f:
+            f.write("nNew\n")
+        secret = "Host key verification failed. do-not-print"
+
+        def run(cmd, **kw):
+            if cmd[0] == "tailscale":
+                return subprocess.CompletedProcess(cmd, 0, json.dumps({"Peer": {"1": device}}), "")
+            if cmd[0] == "ssh":
+                return subprocess.CompletedProcess(cmd, ssh_code, "", secret)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        rs, _ = self.fake_role_self()
+        ssh_code = 255
+        err = io.StringIO()
+        with mock.patch.object(pw, "WORK", work), mock.patch.object(pw.os, "geteuid", return_value=0), \
+                mock.patch.object(pw, "load_role_self", return_value=rs), \
+                mock.patch.object(pw.subprocess, "run", side_effect=run), \
+                mock.patch.object(pw.sys, "stderr", err):
+            self.assertEqual(pw.main(["report"]), 255)
+        shown = err.getvalue()
+        self.assertIn("SSH to wazuh-1 failed", shown)
+        self.assertNotIn("no first-boot password file", shown)
+        self.assertNotIn(secret, shown)
+        ssh_code = 1
+        err = io.StringIO()
+        with mock.patch.object(pw, "WORK", work), mock.patch.object(pw.os, "geteuid", return_value=0), \
+                mock.patch.object(pw, "load_role_self", return_value=rs), \
+                mock.patch.object(pw.subprocess, "run", side_effect=run), \
+                mock.patch.object(pw.sys, "stderr", err):
+            self.assertEqual(pw.main(["report"]), 1)
+        shown = err.getvalue()
+        self.assertIn("no first-boot password file", shown)
+        self.assertNotIn("SSH to wazuh-1 failed", shown)
+        self.assertNotIn(secret, shown)
 
     def test_status_and_report_refuse_a_missing_or_changed_marker_without_mutation(self):
         work = tempfile.mkdtemp()

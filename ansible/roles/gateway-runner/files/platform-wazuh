@@ -252,6 +252,11 @@ def hide(text: str) -> str:
 
 def report() -> int:
     got = subprocess.run(SSH_KNOWN + [REMOTE["read"]], capture_output=True, text=True)
+    # 255 is SSH's own refusal (unknown key or no connection). The remote
+    # cat exits 1 when the password file is absent. Never print SSH text.
+    if got.returncode == 255:
+        print("platform-wazuh: refused: SSH to wazuh-1 failed", file=sys.stderr)
+        return 255
     if got.returncode != 0:
         print("platform-wazuh: no first-boot password file on wazuh-1", file=sys.stderr)
         return 1
