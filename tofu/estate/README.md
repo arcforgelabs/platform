@@ -60,8 +60,8 @@ each push to main.
    either value in git or a log.
 4. Run the gateway-runner role, then add `tofu/estate` to `PLAN_STACKS_MAIN`
    in `.github/workflows/plan.yml` (that pull request fails `plan` until it
-   merges; see plan.yml). It is never in `APPLY_STACKS`: there is nothing to
-   apply.
+   merges; see plan.yml). This stack is inventory-only: there is nothing to
+   apply. Main plans do not trigger deployment.
 
 The first live plan is expected to **fail** and name the servers that no
 file knows (the Vultr work gateway, the recovery drill box if it exists).

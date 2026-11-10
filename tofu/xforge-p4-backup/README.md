@@ -2,8 +2,9 @@
 
 The Cloudflare R2 bucket for X Forge's Perforce backups (a restic repository)
 and its data token. It replaces `tofu/xforge-b2`, so that Backblaze can be
-closed (platform#149). Merge is the deploy once the stack is wired into the
-runner (Bring-up, step 5).
+closed (platform#149). Merge does not deploy. Each deployment is an explicit
+[manual gateway cut](../../docs/gateway-access.md#manual-deployment-cuts)
+from selected reviewed main source, with a named target and a Deploy record.
 
 | Resource | What it holds |
 |---|---|
@@ -25,8 +26,9 @@ Cloudflare returns a token's value only when the token is made, so the
 provider keeps it in state, and `restic_secret_access_key` is derived from
 it. Anyone with this stack's state and passphrase can read, overwrite and
 delete every Perforce backup. So this stack is `main`, as `tofu/xforge-b2`
-was: planned only on a push to `main`, applied by that push's apply job. A
-pull request gets only `static` (format and validate).
+was: planned only on a push to `main`, never deployed by that push. Each
+apply requires an explicit operator cut. A pull request gets only `static`
+(format and validate).
 
 Known limit, not changed here: the restic token can delete objects, and the
 bucket has no lock. An R2 bucket lock would also block restic's own `forget`,
@@ -44,7 +46,9 @@ and both gateway addresses (tofu/bootstrap/README.md, Credentials).
 | `apply/xforge-p4-backup.env` | `platform-xforge-p4-backup-apply` | `Workers R2 Storage Bucket Item Write` on the state bucket; `Workers R2 Storage Write` and `Account API Tokens Write` on the account |
 
 The apply token can make account tokens. It lives only in
-`apply/xforge-p4-backup.env`, and only `apply-merged` on main's head reads it.
+`apply/xforge-p4-backup.env`, read for the explicit operator apply. A PR
+plan never gets it; retain the manual source/admission limits in the gateway
+runbook.
 
 ## Bring-up
 
@@ -56,12 +60,15 @@ The apply token can make account tokens. It lives only in
 3. `platform-tofu new-state-key tofu/xforge-p4-backup` and commit the printed
    `secrets/tofu-state/xforge-p4-backup.sops.yaml`.
 4. Mint the plan and apply tokens (Credentials).
-5. Pull request: add `xforge-p4-backup: main` to `platform_plan_stacks` and
-   `xforge-p4-backup` to `platform_apply_stacks`
-   (`ansible/roles/gateway-runner/defaults/main.yml`), add
-   `tofu/xforge-p4-backup` to `PLAN_STACKS_MAIN` and `APPLY_STACKS` in
-   `.github/workflows/plan.yml`, with the sops file. Run the role, then merge:
-   the push applies the bucket and the token.
+5. Pull request: add `xforge-p4-backup: main` to `platform_plan_stacks`
+   (`ansible/roles/gateway-runner/defaults/main.yml`) and
+   `tofu/xforge-p4-backup` to `PLAN_STACKS_MAIN` in
+   `.github/workflows/plan.yml`, with the sops file, for read-only plans.
+   After review, required checks and merge, install the selected gateway-role
+   source through its existing explicit operator route. Separately cut
+   `sudo -n platform-tofu apply tofu/xforge-p4-backup` from selected reviewed
+   main source with a Deploy record, plan confirmation and post-apply
+   verification. Neither the merge nor the plan applies the bucket or token.
 
 ## Hand the key to the workstation
 

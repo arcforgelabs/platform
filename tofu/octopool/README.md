@@ -90,10 +90,12 @@ D1 timing or atomicity; live migration/acceptance is still required.
 ## Activation — parent-owned, gateway only
 
 This source PR does **not** activate the relay or modify plan.yml. Required existing
-PR checks still run. Adding octopool to automatic PLAN_STACKS_MAIN/APPLY_STACKS is a
-separate activation change after credentials exist; changing plan.yml in this PR
-would make its required gateway plan fail. Existing admitted manual apply works.
-Every live step needs its Deploy record and coordinator slot.
+PR checks still run. Adding octopool to PLAN_STACKS_MAIN is a separate read-only
+plan change after credentials exist; changing plan.yml in this PR would make its
+required gateway plan fail. No plan list grants automatic activation. Each
+deployment is an explicit [manual gateway cut](../../docs/gateway-access.md#manual-deployment-cuts)
+from selected reviewed main source, with its Deploy record and coordinator slot.
+Use only the existing admitted wrappers and retain their source/admission limits.
 
 1. Verify existing Workers/D1/DO entitlement without upgrading or accepting spend.
    Stop for a supplier decision if the account lacks it.

@@ -1,7 +1,8 @@
 # Dependabot (platform#250, register row `scan`). Upstream openclaw keeps its
 # actions and packages current with Dependabot. Here it proposes updates for
 # pinned GitHub Actions and OpenTofu providers. Each pull request still needs
-# a plan check, review and, for a stack in APPLY_STACKS, a Deploy record.
+# a plan check and review. Deployment needs a separate explicit gateway cut
+# and Deploy record; merging a dependency update does not deploy it.
 version: 2
 updates:
   - package-ecosystem: github-actions

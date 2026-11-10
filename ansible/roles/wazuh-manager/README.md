@@ -30,7 +30,7 @@ Wazuh detects. Grafana Cloud is the one pager. Everything is code in this repo.
 | Grafana Alloy tokens (one per host, metrics and logs write only) | `tofu/grafana/alloy.tf` | `platform-tofu apply tofu/grafana` |
 | Alert rules, contact points, notification tree | `tofu/grafana/security.tf` | same |
 | Archive bucket and lock | `tofu/bootstrap` | bootstrap apply (its token is revoked after) |
-| Tailnet access | `tofu/tailscale/policy.hujson` | merge (auto-apply) |
+| Tailnet access | `tofu/tailscale/policy.hujson` | explicit gateway cut with a Deploy record |
 | Poller and archive keys | `secrets/wazuh/*.sops.yaml` (SOPS: gateway + YubiKeys) | this role, from the gateway |
 
 Severity is decided once, in the Wazuh rules: a critical rule has level 15 and group `arcforge_critical`; a high rule has level 12 or more. Grafana reads `{source="wazuh"}` in Loki and pages on those marks.

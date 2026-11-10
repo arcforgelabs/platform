@@ -154,7 +154,8 @@ plan remained outside that repair and were not applied.
 
 ## Future plan, apply and readback
 
-GitHub is not in `APPLY_STACKS`. A merge does not activate it.
+Merge does not activate this stack. Every deployment is a separate explicit
+[manual gateway cut](../../docs/gateway-access.md#manual-deployment-cuts).
 For a new approved change, use a Deploy record under [tracking](../../docs/tracking.md).
 Run the plan on prod-forge-gateway:
 

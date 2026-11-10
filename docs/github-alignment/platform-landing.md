@@ -107,9 +107,14 @@ Retain valid unchanged-input evidence, but never present old CI as current-head 
 A conflict or strict-check refusal can require a base refresh.
 Do not rebase only because main advanced.
 
-Before landing, inspect applicable automatic deployment inputs and the previous main run.
-Stop for material effects outside task authority.
-The admitted plan/apply lane remains unchanged.
+Landing publishes source; it does not cut a deployment. Before landing,
+inspect the actual workflow and confirm it retains required validation and
+read-only plans without automatic apply, publish or installation effects.
+Do not add or restore such effects as part of ordinary source delivery.
+Every deployment is a separate explicit [manual gateway cut](../gateway-access.md#manual-deployment-cuts)
+from selected reviewed main source, with a named target and Deploy record.
+Preserve runtime admission, coordinator slots, locks and existing holds;
+source review, CI or merge authority alone does not authorize that cut.
 
 ## Ordinary protected landing
 
@@ -133,8 +138,13 @@ A provider refusal remains a refusal.
 Verify remote `MERGED`, the landed SHA and reachability from authoritative main.
 Compare the landed tree with the expected reviewed result.
 For a changed base, inspect the reconstructed merge result instead of assuming tree equality.
-Verify the resulting main workflow and any admitted no-op applies.
-Do not claim deployment from a local test or a merge response alone.
+Verify the resulting main workflow's validation and read-only plan results;
+do not invoke an apply, including a no-op apply, to complete source landing.
+Reconcile any old or uncertain deployment effects under their original Deploy
+before restoring the read-only workflow after the separate #960 stop.
+Record any separately authorized manual deployment and its verification on
+its own Deploy. Neither a local test, merge response nor passing main plan
+proves that the selected source is deployed.
 
 ## P22: supported shape, inactive repository feature
 
