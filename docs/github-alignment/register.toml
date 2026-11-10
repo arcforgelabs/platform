@@ -159,16 +159,16 @@ watch = ["sweeper_labels", "bot_names"]
 [[area]]
 id = "stale"
 title = "Stale lifecycle"
-upstream = "Barnacle marks and closes quiet items."
-ours = "None."
+upstream = "Barnacle owns authenticated inactivity notices and administrative closure; openclaw/openclaw baccc7e152916c7f4a48596b5cb544c12264ac54."
+ours = "Retain no automatic inactivity closure (P38). Shared Barnacle and hosted/local ClawSweeper exist; their current roles do not establish a Platform inactivity service. See .agents/skills/platform-pr-maintainer/references/triage.md#p38."
 status = "recorded-gap"
-score = [0, 0, 1]
+score = [0, 0, 0]
 phase = "Recorded gap"
 reason = "scale"
-decided = 2026-10-27
+decided = 2026-11-10
 recheck_by = 2027-01-27
-recheck_trigger = "More than 300 open items in one repository."
-watch = ["bot_names"]
+recheck_trigger = "More than 300 open items, or a changed triage need. Reassessment is not activation authority; live inactivity automation needs explicit approval and dry-run/canary evidence."
+watch = ["bot_names", "workflows"]
 
 [[area]]
 id = "cmds"
