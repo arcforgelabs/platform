@@ -72,6 +72,30 @@ planning remains supported while the organization resource has zero instances.
 An enabled organization plan is **not admitted by the current credential
 contract**. This source validation is not a live gateway plan or activation.
 
+## Required plan workflow — source ready, activation blocked
+
+`github_organization_ruleset.platform_required_plan` is a separate resource
+from the default-branch baseline and from repository ruleset `main`. It has
+zero instances unless `platform_required_plan_source_repository_id` and
+`platform_required_plan_workflow_path` are both set. Those selectors name a
+**separate** private workflow repository and one `.github/workflows` file.
+The rule ref is explicitly `refs/heads/main` (the provider would otherwise
+default to `master`). Enforcement is fixed at `evaluate`. The target is
+repository `platform` and `~DEFAULT_BRANCH` only. There are no bypass actors
+and no pull-request or status-check rules in this resource.
+
+The same credential blocker applies: the repository App token is not
+organization Administration authority. Enabling the variables, moving
+enforcement to `active`, creating the private repository, or sharing its
+Actions access are later reviewed steps. This source does not do them.
+Mock tests in `tests/organization.tftest.hcl` are local only; no CI workflow
+in this repository runs `tofu -chdir=tofu/github test`.
+
+The external workflow is not Platform's release-source tooling SHA. That
+legacy P is a Platform commit. Required CI for Platform merges stays on
+ruleset `main`. An owner bypass there can cover every rule in that combined
+ruleset, including checks. This required-plan resource does not change that.
+
 ## Pending product-check additions — not activated
 
 A fresh 7 November default-head read confirmed the five existing policies still

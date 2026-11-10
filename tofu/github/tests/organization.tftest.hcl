@@ -48,3 +48,76 @@ run "minimal_organization_contract" {
     error_message = "The organization must not acquire a blanket PR/check/signature policy or bypass."
   }
 }
+
+run "required_plan_absent_by_default" {
+  command = plan
+  plan_options {
+    target = [github_organization_ruleset.platform_required_plan]
+  }
+  assert {
+    condition     = length(github_organization_ruleset.platform_required_plan) == 0
+    error_message = "The required-plan ruleset must stay at zero instances until both selectors are set."
+  }
+}
+
+run "required_plan_evaluate_contract" {
+  command = plan
+  variables {
+    platform_required_plan_source_repository_id = 424242
+    platform_required_plan_workflow_path        = ".github/workflows/required-plan.yml"
+  }
+  plan_options {
+    target = [github_organization_ruleset.platform_required_plan]
+  }
+  assert {
+    condition = (
+      length(github_organization_ruleset.platform_required_plan) == 1 &&
+      github_organization_ruleset.platform_required_plan[0].enforcement == "evaluate" &&
+      length(github_organization_ruleset.platform_required_plan[0].rules[0].required_workflows) == 1 &&
+      length(github_organization_ruleset.platform_required_plan[0].rules[0].required_workflows[0].required_workflow) == 1 &&
+      github_organization_ruleset.platform_required_plan[0].rules[0].required_workflows[0].do_not_enforce_on_create == false &&
+      one(github_organization_ruleset.platform_required_plan[0].rules[0].required_workflows[0].required_workflow).repository_id == 424242 &&
+      one(github_organization_ruleset.platform_required_plan[0].rules[0].required_workflows[0].required_workflow).path == ".github/workflows/required-plan.yml" &&
+      one(github_organization_ruleset.platform_required_plan[0].rules[0].required_workflows[0].required_workflow).ref == "refs/heads/main" &&
+      toset(github_organization_ruleset.platform_required_plan[0].conditions[0].repository_name[0].include) == toset(["platform"]) &&
+      toset(github_organization_ruleset.platform_required_plan[0].conditions[0].ref_name[0].include) == toset(["~DEFAULT_BRANCH"]) &&
+      length(github_organization_ruleset.platform_required_plan[0].bypass_actors) == 0 &&
+      length(github_organization_ruleset.platform_required_plan[0].rules[0].pull_request) == 0 &&
+      length(github_organization_ruleset.platform_required_plan[0].rules[0].required_status_checks) == 0
+    )
+    error_message = "The inactive required-plan rule must be evaluate-only, main-ref, platform-only, and without bypass, pull-request, or status-check rules."
+  }
+}
+
+run "required_plan_rejects_path_outside_workflows" {
+  command = plan
+  variables {
+    platform_required_plan_source_repository_id = 424242
+    platform_required_plan_workflow_path        = "workflows/required-plan.yml"
+  }
+  expect_failures = [
+    var.platform_required_plan_workflow_path,
+  ]
+}
+
+run "required_plan_rejects_repository_id_without_path" {
+  command = plan
+  variables {
+    platform_required_plan_source_repository_id = 424242
+  }
+  expect_failures = [
+    var.platform_required_plan_source_repository_id,
+    var.platform_required_plan_workflow_path,
+  ]
+}
+
+run "required_plan_rejects_path_without_repository_id" {
+  command = plan
+  variables {
+    platform_required_plan_workflow_path = ".github/workflows/required-plan.yml"
+  }
+  expect_failures = [
+    var.platform_required_plan_source_repository_id,
+    var.platform_required_plan_workflow_path,
+  ]
+}

@@ -297,7 +297,7 @@ def compose(stream, out, data: dict, put: dict, want_tops: tuple) -> None:
 
 def build_exact_pr_source(pull_number: int, head_sha: str, base_sha: str,
                           merge_sha: str, tree_sha: str, out_path: str) -> dict:
-    """Dormant source-owner contract for the future immutable-P caller.
+    """Dormant source-owner contract for a separate protected-main source.
 
     This authenticates source, NOT P, OIDC, stack eligibility or a plan result.
     No CLI/gate/sudo route calls it until real ruleset claims are qualified.

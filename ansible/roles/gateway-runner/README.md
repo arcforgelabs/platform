@@ -533,7 +533,8 @@ artifact verification, target ordering nor permission to plan/apply.
 ### Dormant exact PR source builder (#787)
 
 The internal `platform-plan-source.build_exact_pr_source` contract prepares
-source for the selected future immutable-SHA P ruleset caller. It takes an
+source for a separate protected-main workflow source whose ruleset claim tuple
+is still unobserved. See `immutable-p-transition.md`. It takes an
 expected PR number and full head/base/merge/tree IDs, reads only the configured
 repository through the existing App helper, and requires an open non-draft
 same-repository PR into protected main. The live merge ref, commit tree and
@@ -573,9 +574,10 @@ and execution are parent-allocated. Syntax and offline tests are not an
 installed-flow pass. No production credentials or grant changes are needed.
 
 This internal source foundation is not the real required PLAN or installed
-sandbox acceptance. Protected-policy custody, observed pinned-job OIDC claims,
-independent security review, exact-head CI and admitted installed-flow proof
-remain gates. Existing test-environment and effect holds remain unchanged.
+sandbox acceptance. Protected-policy custody, an observed claim tuple for that
+separate protected-main source, independent security review, exact-head CI and
+admitted installed-flow proof remain gates. Existing test-environment and
+effect holds remain unchanged.
 
 ### Upstream comparison and reuse
 

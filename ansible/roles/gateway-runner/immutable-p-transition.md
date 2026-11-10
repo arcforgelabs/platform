@@ -19,32 +19,41 @@ That framing is withdrawn:
 
 ## Selected pattern, and where it matches or leaves upstream
 
-Match (public upstream practice, read 10 November 2026 in `claude-upstream-reviewer-process.md`; not copied into live settings here):
+Public sources, not an untracked local report:
 
-- Trust anchor is a **separate** workflow repository. Its protected `main` is what the organization required-workflow rule selects. Candidate workflow or import code in the target cannot report its own trust or choose that source.
-- CODEOWNERS is **narrow**. Only trust paths request owner review. Agent review (autoreview, ClawSweeper, Codex) is advisory evidence, not an approval.
-- An owner exception is a **written per-change record** (who directed it, exact head, advisory review, exact-head CI). It is not a blanket CI bypass. Required CI stays. Upstream bypass does not skip status checks.
-- Publication is a **separate** authority (environment reviewer / one publication approval). Landing a source change does not publish.
+- [release-workflows README at a3c83188](https://github.com/openclaw/release-workflows/blob/a3c83188f344414c993f6a5e4b43f16317ffc6f0/README.md) (ruleset workflows).
+- [openclaw CODEOWNERS at bd634979](https://github.com/openclaw/openclaw/blob/bd63497962a1b90f2653ce1bdc350f31caaf4608/.github/CODEOWNERS).
+- integrations/github 6.13.0 `required_workflows` schema: `repository_id`, `path`, `ref` default `master`, no separate `sha`.
 
-Departure, on purpose:
+Match:
 
-- One human owner, not an upstream team. No machine reviewer is added. A second account that the same principal drives is not independent review.
-- Platform does not adopt upstream's written "count 1, code owner, last push" as if owners waited for it. Public merges show owners often bypass that rule and write the exception down. This record requires the written exception. It does not pre-authorize bypass, and it does not require Samuel to approve ordinary non-trust-path changes.
-- C and Q stay the candidate/qualification identity. P is the trust-anchor revision. **Main moving P does not move C or Q.** A P repair does not qualify a new candidate. Release-source remains read-only resolution (`effectAuthorized` false). It is not plan, qualification, publication, or effect authorization.
-- No accepting OIDC route is designed here. Reusable-workflow examples are not this ruleset's claim tuple.
+- Trust anchor is a **separate** workflow repository. Its protected `main` is what the organization required-workflow rule selects. Candidate workflow or import code in the target cannot choose that source.
+- CODEOWNERS, which is `.github/CODEOWNERS` and not a `tofu/github` resource, is **narrow** upstream. Agent review is advisory. Changing Platform's CODEOWNERS is its own later source change.
+- An owner exception is a **written per-change record**. It is not authority to skip CI. Publication is a **separate** authority. Landing source does not publish.
+
+Departure, including gaps the first draft called a match:
+
+- **Privileged OIDC is not upstream's ruleset pattern.** Upstream's Crabbox ruleset workflow is credential-free on a GitHub-hosted runner. It does not ask a gateway to trust the OIDC identity of a ruleset run. Platform plan needs that trust because it reaches secrets. There is no upstream precedent for that private external workflow plus privileged gateway token. That gap stays open. The inactive ruleset in `tofu/github/organization.tf` does not close it.
+- **Bypass and checks.** Upstream can keep required checks in a ruleset that has no bypass, or combine them with review rules. A bypass of a combined ruleset skips the rules in that ruleset, which can include status checks. OpenClaw's public layout separates those concerns; release-workflows has a combined ruleset. Platform `tofu/github/main.tf` combines `required_status_checks` and `pull_request` with OrganizationAdmin and repository-admin bypass. "Upstream bypass does not skip status checks" is **not** a verified upstream fact, and it is false for that Platform ruleset. Keeping CI outside any bypass is a later policy choice, not something this file claims is already true. This tranche adds no bypass actor on the new evaluate-only resource.
+- One human owner, not an upstream team. No machine reviewer. This file does not pre-authorize a bypass.
+- **Two uses of P.** Release-source `toolingSha` is a **Platform** commit: the gate requires `claims.sha == toolingSha` on Platform `main`. A trust anchor in another repository is a different P. Moving Platform main does not move C or Q, and it does not retarget that external P. Release-source does not already bind the external repository. Rebinding it is later work, after an observed tuple.
+- No accepting OIDC route. Reusable-workflow examples are not this ruleset's claim tuple.
 
 ## Missing boundary (no workflow file is added)
 
 A compact private "required plan" workflow is **not** vendored, not even as an inert template.
 
-An honest inactive workflow would still name `id-token`, a runner, and a gate invocation. Those choices are the unobserved boundary:
+The workflow's home would be that private source repository, not Platform. A copy here would drift, and naming `id-token`, a runner label, or `platform-tofu plan` would be an input to a later request, not a fact about claims. It is still omitted: shipping it from Platform would pretend this repository owns it.
 
-1. The OIDC tuple of a ruleset-enforced run (`workflow_ref`, `workflow_sha`, any `job_workflow_*`, repository, ref, base) is not documented for this organization rule and has not been observed. Guessing it would be an accepting adapter.
-2. Whether that run can mint an `id-token` for this gateway audience and land on the existing repository-level self-hosted runner is unproved.
-3. Whether GitHub binds the rule result to workflow identity rather than a check name a candidate can copy is unproved.
-4. Organization Administration write, a new private repository, and an organization Access share are outside this source change. Current repository App authority does not include them.
+Unobserved, so the gate grows no route:
 
-Until those are observed under separately admitted execution, with non-secret claim names only, the gate must not grow a route. Do not add a YAML file that pretends the boundary is known.
+1. Which claim names carry the source repository, path, and SHA for a ruleset-enforced run.
+2. Whether that run can mint an `id-token` for the gateway audience and use Platform's repository-level self-hosted runner. That is privileged gateway execution, separate from a credential-free probe.
+3. Whether GitHub binds the rule result to workflow identity rather than a check name a candidate can copy.
+4. Whether the ruleset job is visible at Platform's `actions/jobs/{check_run_id}` under a predictable name, and whether the event is `pull_request` or `merge_group`. `check_github` depends on the job lookup.
+5. Organization Administration write, creating the private repository, and an organization Access share. Current repository App authority does not include them.
+
+A credential-free probe in the private repository could record items 1, 3, and 4 without the gateway. That probe is not this source change. Until a recorded tuple exists, do not guess claim names in policy or code.
 
 ## Owners that stay closed
 
@@ -60,12 +69,14 @@ Existing callable modes must not accept a private-repo ref, a protected-main str
 
 ## Not in this tranche
 
-Narrow CODEOWNERS, `require_code_owner_review`, owner-exception wording in a ruleset, environments, check-owner replacement, and any ruleset apply are later `tofu/github` work. They are not authorized by this document.
+Narrow `.github/CODEOWNERS`, `require_code_owner_review`, moving required checks out of the bypassable repository ruleset, environments, check-owner replacement, and applying either organization resource stay later. This document does not authorize them.
+
+`tofu/github/organization.tf` now contains the inactive `platform_required_plan` resource at zero instances. See `tofu/github/README.md`. It is not activation.
 
 Later effect admission still needs target locks, durable intent, replay and stale rejection, and target acceptance. Source admission must not emit a `platform-tofu` instruction.
 
 ## Proof already on this base
 
-`python3 -I ansible/roles/gateway-runner/tests/test-plan-gate-release-source.py` owns the closed entrypoint: signed legacy plan/apply output, release-source with divergent frozen C while main and P move, missing bindings, incomplete tuples, unprotected history, workflow blob mismatch, bad signatures, and runner mismatch. It uses a local RSA key and synthetic read-only GitHub and root files. It does not prove GitHub token issuance, a live ruleset, or installed custody.
+`python3 -I ansible/roles/gateway-runner/tests/test-plan-gate-release-source.py` owns the closed offline entrypoint: signed legacy plan/apply output, release-source with divergent frozen C while Platform main and Platform tooling P move, missing bindings, incomplete tuples, unprotected history, workflow blob mismatch, bad signatures, and runner mismatch. It uses a local RSA key and synthetic read-only GitHub and root files. It does not prove GitHub token issuance, a live ruleset, or installed custody.
 
-No new test is added. A foreign workflow path is already refused by `check_claims` (`the workflow is …, not <repo>/.github/workflows/plan.yml`). Another case would repeat that contract. There is no new accepting behavior to pin.
+No new gate test is added. A foreign workflow path is refused by `check_claims` (`path != repo/WORKFLOW`). The container fixture `tests/plan-gate-attack.sh` exercises that class of refusal; the offline file does not contain a separate other-repository case. The predicate is the same, so another offline case would not add a contract. The new organization ruleset is covered by `tofu/github/tests/organization.tftest.hcl`, which is not run by CI.
