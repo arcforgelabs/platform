@@ -5,7 +5,9 @@
 # reviews of platform#53). Run it as root in a throwaway container, never on a
 # real host:
 #
-#   docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" ubuntu:24.04 /role/tests/symlink-attack.sh
+#   docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
+#     --mount type=bind,src=/etc/ssl/certs/ca-certificates.crt,dst=/run/fixture-ca.pem,readonly \
+#     ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b /role/tests/symlink-attack.sh
 #
 # The attack: a job (as platform-runner) puts a symlink where root makes the
 # next runner copy, so that root follows it and gives /opt/platform-tools/bin
@@ -22,12 +24,7 @@ fail() { echo "FAIL: $*"; fails=$((fails + 1)); }
 as_runner() { setpriv --reuid=1990 --regid=1990 --clear-groups -- "$@"; }
 owner_mode() { stat -c '%u %a' "$1"; }
 
-if ! command -v python3 >/dev/null; then
-  apt-get update -qq >/dev/null && apt-get install -y -qq python3 openssl >/dev/null
-fi
-if ! command -v sudo >/dev/null; then
-  apt-get install -y -qq sudo >/dev/null 2>&1 || { apt-get update -qq >/dev/null && apt-get install -y -qq sudo >/dev/null; }
-fi
+. "$(dirname "${BASH_SOURCE[0]}")/container-dependencies.sh" || exit 2
 
 # The layout the role makes, without the network parts.
 groupadd -g 1990 platform-runner && useradd -u 1990 -g 1990 -d /var/lib/platform-runner -M -s /usr/sbin/nologin platform-runner
@@ -233,8 +230,6 @@ runner_sudo platform-tofu output tofu/bootstrap >/dev/null 2>&1 && fail "sudo al
 rm -f /usr/local/bin/tofu /tmp/tofu.args
 
 echo "== 8c. list-outputs: an operator reads outputs with each sensitive one hidden, and nothing more (#634)"
-command -v python3 >/dev/null && python3 -c 'import jinja2' 2>/dev/null ||
-  apt-get install -y -qq python3-jinja2 >/dev/null 2>&1 || { apt-get update -qq >/dev/null && apt-get install -y -qq python3-jinja2 >/dev/null; }
 groupadd -g 1991 op && useradd -u 1991 -g 1991 -m -s /bin/bash op
 python3 -I - <<'PY2' >/etc/sudoers.d/platform-operators
 import jinja2

@@ -7,7 +7,8 @@ on:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
   # No path filter: role-test is a required check, so it must report on every
-  # pull request. It takes about a minute.
+  # pull request. The suite can reach its last step inside 10 minutes,
+  # so the job budget is 20 minutes.
 
 permissions:
   contents: read
@@ -15,7 +16,7 @@ permissions:
 jobs:
   role-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       # Full commit SHA. This org rejects a floating tag such as @v4.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -43,6 +44,9 @@ jobs:
       - name: platform-openbao takes one known step and one commit on main
         run: python3 -I ansible/roles/gateway-runner/tests/test-platform-openbao.py
 
+      - name: OpenBao transit check rejects missing renewal evidence and redacts token fields
+        run: python3 -I scripts/openbao/test-transit-check.py
+
       - name: OpenBao audit upload uses its own R2 credentials
         run: python3 -I ansible/roles/openbao/tests/test-r2-audit.py
 
@@ -52,6 +56,16 @@ jobs:
           curl -fsSLo "$RUNNER_TEMP/bao.tgz" "$url"
           echo "$sha  $RUNNER_TEMP/bao.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/bao.tgz" -C "$RUNNER_TEMP" bao
+          # The drill lifecycle needs the same checksum-pinned SOPS and age as the gateway.
+          read -r url sha < <(awk '/^  sops:/{f=1;next} f&&/url:/{u=$2} f&&/sha256:/{print u, $2; exit}' versions.yaml)
+          curl -fsSLo "$RUNNER_TEMP/sops" "$url"
+          echo "$sha  $RUNNER_TEMP/sops" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/sops"
+          read -r url sha < <(awk '/^  age:/{f=1;next} f&&/url:/{u=$2} f&&/sha256:/{print u, $2; exit}' versions.yaml)
+          curl -fsSLo "$RUNNER_TEMP/age.tgz" "$url"
+          echo "$sha  $RUNNER_TEMP/age.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/age.tgz" -C "$RUNNER_TEMP" age/age age/age-keygen
+          PATH="$RUNNER_TEMP:$RUNNER_TEMP/age:$PATH" python3 -I scripts/openbao/test-drill-token.py
           # The Agent test renders the role's template with Jinja.
           python3 -m venv "$RUNNER_TEMP/agent-venv"
           "$RUNNER_TEMP/agent-venv/bin/pip" install -q jinja2==3.1.6 pyyaml==6.0.2
@@ -111,15 +125,20 @@ jobs:
       - name: OpenBao audit uploads use a separate R2 key and endpoint
         run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/openbao/tests/test-r2-audit.py'
 
+      - name: Failed container setup stops before attack verdicts
+        run: python3 -I ansible/roles/gateway-runner/tests/test-container-dependencies.py
+
       - name: Attacks on platform-runner-prepare, platform-tofu and the sudo rule
         run: |
           docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
+            --mount type=bind,src=/etc/ssl/certs/ca-certificates.crt,dst=/run/fixture-ca.pem,readonly \
             ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b \
             /role/tests/symlink-attack.sh
 
       - name: A branch's workflow cannot get a stack's passphrase (platform#56)
         run: |
           docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
+            --mount type=bind,src=/etc/ssl/certs/ca-certificates.crt,dst=/run/fixture-ca.pem,readonly \
             -v "$PWD/.github/workflows:/workflows:ro" \
             ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b \
             /role/tests/plan-gate-attack.sh

@@ -26,8 +26,7 @@ change, so the box never has two doors.
 
 ## Exceptions
 
-| Where | Door | Reason | Ends | Record |
-|---|---|---|---|---|
-| `tofu/prod-forge-openbao` | Tailscale SSH (`--ssh` in cloud-init) | Old code, box not live. The fix is draft pull request #198. Do not build the box from this code. | 2026-11-09 | platform#194, #198 |
+No exception is current. The OpenBao row ended on 2026-11-09. Its cloud-init
+already keeps Tailscale SSH off.
 
 Remove a row in the pull request that ends its exception.

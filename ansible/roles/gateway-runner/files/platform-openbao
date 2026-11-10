@@ -45,6 +45,9 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day", platform#219):
                 scripts/openbao/seal-migrate.sh: finish the main OpenBao's
                 seal move to the unseal box. Reads the recovery key on
                 stdin, from scripts/openbao/seal-migrate-ceremony.sh
+    transit-check
+                scripts/openbao/transit-check.sh: read-only renewal evidence
+                for the deployed main seal token; never renews it
     snapshot-check
                 scripts/openbao/snapshot-check.sh: read-only, shows that
                 the main host's hourly snapshot uploaded in the last 2 hours
@@ -88,6 +91,8 @@ STEPS = {
     "drill-playbook": ("ansible", ["ansible-playbook", "-i", "inventory/drill.yml", "playbooks/openbao.yml"]),
     "init": ("", ["scripts/openbao/init.sh"]),
     "staff": ("", ["scripts/openbao/staff-setup.sh"]),
+    "drill-token-mint": ("", ["scripts/openbao/staff-setup.sh", "--drill-token-mint"]),
+    "drill-token-revoke": ("", ["scripts/openbao/staff-setup.sh", "--drill-token-revoke"]),
     "agent": ("ansible", ["ansible-playbook", "playbooks/openbao-agent.yml"]),
     "arc-keys": ("", ["scripts/openbao/put-arc-keys.sh"]),
     "handoff-clear": ("", ["scripts/openbao/clear-handoff.sh"]),
@@ -99,6 +104,7 @@ STEPS = {
     "unseal-reset": ("", ["scripts/openbao/unseal-reset.sh"]),
     "seal-migrate": ("", ["scripts/openbao/seal-migrate.sh"]),
     "snapshot-check": ("", ["scripts/openbao/snapshot-check.sh"]),
+    "transit-check": ("", ["scripts/openbao/transit-check.sh"]),
 }
 
 TOFU = ["platform-tofu", "tofu", "tofu/prod-forge-openbao"]
@@ -201,8 +207,14 @@ def main(argv: list[str]) -> int:
             base = repo.replace("/", "-")
             rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
         out = os.path.join(WORK, "out", f"{sha}-{step}")
-        shutil.rmtree(out, ignore_errors=True)
-        os.makedirs(out, 0o755)
+        if step == "drill-token-mint":
+            credential = os.path.join(out, "secrets", "openbao", "drill-transit-token.sops.yaml")
+            if os.path.lexists(credential):
+                raise rs.Refused("pending drill credential output exists; reconcile its custody before another mint")
+            os.makedirs(out, 0o755, exist_ok=True)
+        else:
+            shutil.rmtree(out, ignore_errors=True)
+            os.makedirs(out, 0o755)
         os.chmod(os.path.join(WORK, "out"), 0o755)
         os.chmod(WORK, 0o711)
     except rs.Refused as reason:

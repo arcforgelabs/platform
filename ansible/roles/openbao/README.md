@@ -52,6 +52,26 @@ Then run `scripts/openbao/gateway-bootstrap.sh` through `platform-openbao bootst
 The bootstrap creates `audit-writer.sops.yaml` only when the env file exists.
 Merge that pull request before the role run. Do not add an empty secret file.
 
+## Transit token renewal evidence
+
+Before a planned main restart, use the reviewed fixed diagnostic on the gateway:
+
+```sh
+sudo -n platform-openbao transit-check <40-character commit on main>
+```
+
+The installed gateway wrapper must include this step.
+Use the admitted gateway window and record its result in the owned Deploy.
+The diagnostic reads the actual deployed token on the main host.
+It performs token lookup on the transit server without a renewal or another write.
+Only timestamps, TTL and period reach the result.
+The check requires an orphan24-hour token with only the `openbao-autounseal` policy.
+A renewal must follow creation, and TTL must remain positive.
+A failure means that restart readiness remains unproved.
+Keep the main host running and resolve the reported failure before a planned restart.
+A passing result proves past renewal, not future availability or recovery.
+This check does not grant secret access, install the wrapper or authorize a restart.
+
 ## Identities in OpenBao
 
 `scripts/openbao/init.sh` sets these up, then revokes the root token.
@@ -64,3 +84,46 @@ Merge that pull request before the role run. Do not add an empty secret file.
 People sign in through Google with the key in a later step: it needs a
 Google OAuth client. Until then, a change to sign-in needs a root token
 from the recovery key (`bao operator generate-root`), revoked after use.
+
+## Isolated drill token (#778)
+
+The fixed `platform-openbao drill-token-mint SHA` operation uses the unseal host, not the main host.
+The workstation runs `scripts/openbao/drill-token-ceremony.sh mint SHA`.
+Samuel supplies the YubiKey PIN and touch.
+The share travels through stdin to the existing root-generation owner.
+The operation revokes its temporary root token before success.
+It creates no standing administrative policy or token.
+
+The drill token has only `openbao-autounseal`, orphan status, and a 24-hour renewal period.
+It uses the same transit key as the source snapshot.
+It cannot read, rotate, export or delete that key.
+The fixed input is `secrets/openbao/drill-transit-token.sops.yaml`.
+It contains the token and its accessor under SOPS.
+The wrapper retains encrypted output for a separate credential PR.
+It refuses pending output or an existing server-side drill token before another mint.
+Do not retry an uncertain mint.
+First reconcile the encrypted output and the server-side token inventory.
+
+The workstation runs `scripts/openbao/drill-token-ceremony.sh revoke SHA` after the owned restore stops.
+The fixed revoke checks the encrypted accessor against the drill display name and policy.
+It refuses a main-token accessor.
+It revokes only that accessor and checks that lookup fails while the server remains available.
+A failed mint attempts both drill-token and temporary-root cleanup.
+A cleanup warning is not proof of revocation.
+Keep the drill stopped until the named owner resolves that gap.
+Keep the encrypted accessor until exact revocation has a receipt.
+Remove the encrypted input only through the later named cleanup PR.
+
+Source support grants no live mint, secret read, role run, restore or host spend.
+Use the existing Deploy record, admitted job and exclusive coordinator slot.
+Review the encrypted credential PR before placement.
+Actual SSH custody, YubiKey use, network denial and restored gateway identity remain live acceptance gates.
+
+The owner proof is `python3 -I scripts/openbao/test-drill-token.py`.
+It uses real OpenBao 2.7.1 and checksum-pinned SOPS with synthetic loopback data.
+SSH identity and routing remain fixtures.
+The proof covers root generation, encrypted handover, exact revocation, failure cleanup and refusal of duplicate tokens.
+It also refuses a main accessor and preserves another open recovery flow.
+Its native cryptographic lifecycle takes about 13 seconds.
+A cheaper mock cannot prove actual token rejection or SOPS custody.
+This is a new operation, not a reproduced stock defect.
