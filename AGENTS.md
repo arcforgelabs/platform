@@ -30,7 +30,7 @@ Reusable release workflows: https://github.com/openclaw/release-workflows.
 - **New to platform work:** [agent handover](docs/handover/README.md) (draft) and its [dated state](docs/handover/state.md).
 - **Recording work and deploys:** [tracking](docs/tracking.md).
 - **Gateway steps and Samuel's hand steps:** [gateway access](docs/gateway-access.md).
-- **Tests and proof:** [proof standard](docs/proof-standard.md) (platform#262); the `arcforge-proof` skill in `.agents/skills/` says which skill proves each rule.
+- **Tests and proof:** [Platform Testing](.agents/skills/platform-testing/SKILL.md) selects checks; [proof standard](docs/proof-standard.md) records the principles (platform#262).
 - **Work cards:** [work cards](docs/work-cards.md), read before you take or change a card.
 - **Secrets:** [secret register](docs/secrets/README.md).
 - **GitHub alignment with upstream:** [register](docs/github-alignment/README.md) (platform#250).
