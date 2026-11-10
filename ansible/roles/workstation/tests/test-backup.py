@@ -18,6 +18,11 @@ import unittest
 import jinja2
 import yaml
 
+try:
+    from ansible.template import trust_as_template
+except ImportError:  # ansible-core before 2.19 templates every string.
+    trust_as_template = str
+
 ROOT = Path(__file__).resolve().parents[4]
 ROLE = ROOT / "ansible/roles/workstation"
 TEMPLATE = "ansible/roles/workstation/templates/workstation-backup.sh.j2"
@@ -121,7 +126,7 @@ class BackupFlow(unittest.TestCase):
                 templar = Templar(loader=DataLoader(), variables={
                     "workstation_backup_enabled": True, "workstation_backup_scope": "configs",
                     "workstation_backup_roots": {"configs": roots}})
-                accepted = all(templar.template("{{ " + condition + " }}") for condition in conditions)
+                accepted = all(templar.template(trust_as_template("{{ " + condition + " }}")) for condition in conditions)
                 self.assertEqual(accepted, expected)
 
     def test_timer_requires_explicit_activation_and_both_private_files(self):
@@ -141,7 +146,7 @@ class BackupFlow(unittest.TestCase):
                 templar = Templar(loader=DataLoader(), variables={
                     "workstation_backup_enabled": enabled,
                     "workstation_backup_secrets": {"results": [{"stat": item} for item in files]}})
-                self.assertIs(templar.template(expression), expected)
+                self.assertIs(templar.template(trust_as_template(expression)), expected)
 
 
 if __name__ == "__main__":
