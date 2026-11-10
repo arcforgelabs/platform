@@ -1,33 +1,77 @@
-# arc-forge-org-consistency: managed by arc-forge-tools components/org-consistency
-# Upstream name: openclaw/openclaw .github/workflows/real-behavior-proof.yml
-# ("PR context and evidence"). The tools payload must take the same name.
 name: PR context and evidence
 
-on:
-  pull_request:
-    types: [opened, edited, reopened, ready_for_review, synchronize]
+# Copy of upstream openclaw/openclaw .github/workflows/real-behavior-proof.yml
+# at d8bc345, with scripts/github/real-behavior-proof-*.mjs and their three
+# scripts/lib helpers unchanged. Platform difference: upstream names its two
+# GitHub Apps by id; Platform reads the ids from the repository variables
+# GH_APP_ID and GH_APP_ID_FALLBACK, and skips a token step while its variable
+# is empty. Setup: docs/github-alignment/github-apps.md. Without a token the
+# script skips its maintainer-team lookup, as upstream does when the token
+# step fails. Owners, members and collaborators are skipped by the job
+# condition, as upstream.
 
-permissions:
-  contents: read
-  pull-requests: read
+on:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] trusted base checkout only; no untrusted PR code execution
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+permissions: {}
 
 jobs:
   real-behavior-proof:
     name: PR context and evidence
-    runs-on: ubuntu-latest
-    if: ${{ !endsWith(github.event.pull_request.user.login, '[bot]') }}
+    if: >-
+      ${{ (
+        github.event.pull_request.user.type != 'Bot' &&
+        !endsWith(github.event.pull_request.user.login, '[bot]') &&
+        !startsWith(github.event.pull_request.user.login, 'app/') &&
+        !contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association) &&
+        (github.event.action != 'edited' ||
+          github.event.changes.body || github.event.changes.base)
+      ) }}
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    runs-on: ubuntu-24.04
     steps:
-      # Full commit SHA. This org rejects a floating tag such as @v4.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Old PR events can carry a stale base SHA that predates current
+          # trusted checker scripts. Use the workflow revision instead.
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
+      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
+        id: app-token
+        if: vars.GH_APP_ID != ''
+        continue-on-error: true
+        with:
+          app-id: ${{ vars.GH_APP_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          permission-issues: read
+          permission-members: read
+      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
+        id: app-token-fallback
+        if: steps.app-token.outcome == 'failure' && vars.GH_APP_ID_FALLBACK != ''
+        continue-on-error: true
+        with:
+          app-id: ${{ vars.GH_APP_ID_FALLBACK }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY_FALLBACK }}
+          permission-issues: read
+          permission-members: read
+      - name: Setup supported Node runtime
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
 
-      - name: Read pull request body
+      - name: Check PR context and evidence
         env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          REPO: ${{ github.repository }}
-        run: gh pr view "$PR_NUMBER" --repo "$REPO" --json body --jq .body > "$RUNNER_TEMP/pr-body.md"
-
-      - name: Require problem, impact, why, and evidence
-        run: python3 .github/org-consistency/pr-context-check.py "$RUNNER_TEMP/pr-body.md"
+          GH_APP_TOKEN: ${{ steps.app-token.outputs.token || steps.app-token-fallback.outputs.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/github/real-behavior-proof-check.mjs
