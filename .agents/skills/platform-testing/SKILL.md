@@ -46,12 +46,12 @@ Use the unchanged `openclaw-testing` skill for OpenClaw work.
   Use relevant format and backend-free validation on qualified capacity.
   Stack READMEs own exact commands. Provider plans and applies use the admitted gateway route.
 - Role or gateway script: select existing cases from `ansible/roles/<role>/tests/` or `scripts/**/test-*`.
-  [Role CI](../../../.github/workflows/role-tests.yml) records actual commands and dependencies.
+  [Role CI](../../../.github/workflows/ci.yml) (`checks-roles` lane) records actual commands and dependencies.
   Synthetic success does not prove production identity, permissions or installation.
 - Public interface or package contract: use representative consumers and required package proof, not an unrelated full sweep.
 - Build output and package boundaries: use the repository build that covers the changed contract.
   Record uncovered packaging, platform or release requirements.
-- Workflow: use `git diff --check` and the existing [workflow checks](../../../.github/workflows/workflow-lint.yml).
+- Workflow: use `git diff --check` and the existing [workflow checks](../../../.github/workflows/workflow-sanity.yml).
 - Docs only: relevant docs, link and format checks plus `git diff --check`. No runtime suite is required.
 - Read on demand: the target stack README, [gateway access](../../../docs/gateway-access.md),
   [gateway runner](../../../ansible/roles/gateway-runner/README.md),

@@ -147,7 +147,7 @@ class AutoinstallTests(unittest.TestCase):
             self.assertIn("fido2-tools", doc["packages"])
 
     def test_the_install_matches_the_subiquity_schema(self) -> None:
-        # CI downloads the schema at a pinned subiquity commit (workstation-test.yml).
+        # CI downloads the schema at a pinned subiquity commit (ci.yml, checks-workstation lane).
         path = os.environ.get("SUBIQUITY_SCHEMA")
         if not path:
             self.skipTest("SUBIQUITY_SCHEMA not set")
