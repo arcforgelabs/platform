@@ -2,11 +2,12 @@ name: PR context and evidence
 
 # Copy of upstream openclaw/openclaw .github/workflows/real-behavior-proof.yml
 # at d8bc345, with scripts/github/real-behavior-proof-*.mjs and their three
-# scripts/lib helpers unchanged. One Platform difference: the two
-# create-github-app-token steps are removed, because they mint tokens from
-# OpenClaw's GitHub Apps, which this repository does not have. Without that
-# token the script skips its maintainer-team lookup, as upstream does when the
-# token step fails. Owners, members and collaborators are skipped by the job
+# scripts/lib helpers unchanged. Platform difference: upstream names its two
+# GitHub Apps by id; Platform reads the ids from the repository variables
+# GH_APP_ID and GH_APP_ID_FALLBACK, and skips a token step while its variable
+# is empty. Setup: docs/github-alignment/github-apps.md. Without a token the
+# script skips its maintainer-team lookup, as upstream does when the token
+# step fails. Owners, members and collaborators are skipped by the job
 # condition, as upstream.
 
 on:
@@ -45,6 +46,24 @@ jobs:
           # trusted checker scripts. Use the workflow revision instead.
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
+      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
+        id: app-token
+        if: vars.GH_APP_ID != ''
+        continue-on-error: true
+        with:
+          app-id: ${{ vars.GH_APP_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          permission-issues: read
+          permission-members: read
+      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
+        id: app-token-fallback
+        if: steps.app-token.outcome == 'failure' && vars.GH_APP_ID_FALLBACK != ''
+        continue-on-error: true
+        with:
+          app-id: ${{ vars.GH_APP_ID_FALLBACK }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY_FALLBACK }}
+          permission-issues: read
+          permission-members: read
       - name: Setup supported Node runtime
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -53,5 +72,6 @@ jobs:
 
       - name: Check PR context and evidence
         env:
+          GH_APP_TOKEN: ${{ steps.app-token.outputs.token || steps.app-token-fallback.outputs.token }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/github/real-behavior-proof-check.mjs
