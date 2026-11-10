@@ -104,7 +104,7 @@ acceptance remain activation gates owned by the delivery coordinator.
 ## Fixed command protocol
 
 [platform-operator-command](../ansible/roles/gateway-runner/files/platform-operator-command) accepts
-queue execution only when SSH_ORIGINAL_COMMAND matches exactly three space-separated identifiers.
+SHA-bound queue execution only when SSH_ORIGINAL_COMMAND matches exactly three space-separated identifiers.
 The first is literal 775, the second one job below, the third a full lowercase 40-character main SHA. No main alias,
 options, shell syntax, extra whitespace, paths, env or SSH arguments are admitted.
 
@@ -114,6 +114,27 @@ options, shell syntax, extra whitespace, paths, env or SSH arguments are admitte
 | wazuh-manager | platform-wazuh manager SHA; only after success, platform-wazuh status |
 | wazuh-agent-gateway | platform-wazuh agents prod-forge-gateway SHA |
 | wazuh-agent-keycloak | platform-wazuh agents prod-keycloak SHA |
+
+### Final Wazuh status
+
+The separate literal request is `775 wazuh-status`.
+It invokes only `sudo -n /usr/local/sbin/platform-wazuh status`.
+It accepts no SHA, host, query, option or extra whitespace.
+The existing dedicated sudo rule already permits this command.
+It adds no credential, principal or sudo grant.
+
+This reads installed code, not a caller-selected source commit.
+Record the installed helper fingerprints with the shared role installation.
+The coordinator must separately admit final status after both agent jobs.
+Do not rerun manager configuration to obtain status.
+
+The existing helper calls trust_rebuilt_host before status.
+A rebuilt device can change its local marker and root known_hosts.
+SSH can also add a new host key through the existing accept-new policy.
+This route preserves that behavior; it is not a zero-effect operation.
+Runtime admission must cover it and existing diagnostic output handling.
+No status call or trust change ran as part of this source correction.
+Grafana evidence uses a separately authorized viewer; this command grants no query access.
 
 ### Team lifecycle scope (#846)
 
@@ -148,8 +169,11 @@ remain in place, and the separate Aegis host stays off. Installing these source
 changes is a reviewed main/Deploy stage, not a new human approval hold.
 
 Each owner runs as a separate absolute sudo -n argv invocation, with closed stdin and sanitized
-environment. No shell evaluation. The installed owners verify source on main and take their existing
-locks; this selector does not duplicate privileged implementation. The selector does not attempt to kill privileged children from its unprivileged UID.
+environment. No shell evaluation.
+SHA-bound owners verify source on main and take their existing locks.
+The status route uses installed code and retains its existing lock behavior.
+This selector does not duplicate privileged implementation.
+It does not attempt to kill privileged children from its unprivileged UID.
 Nonzero stops follow-ups; caller timeout/disconnect is an UNKNOWN remote outcome requiring
 reconciliation, never automatic retry. An SSH certificate's expiry does not terminate an established job.
 
