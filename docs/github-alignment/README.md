@@ -36,9 +36,9 @@ for his personal IAMSamuelRodda repository. Ownership boundaries:
 - **Common skills:** [openclaw/agent-skills](https://github.com/openclaw/agent-skills)
   is canonical. Its installer supplies selected common skills, not independently
   maintained hand-copied long upstream skills in the tools payload. Product
-  skills stay with their products. Arc Forge-only instructions, routing and
-  deployment adapters remain in `arcforgelabs/tools`; that owner handles source
-  selection and installation. Platform adds no competing instruction sync.
+  skills stay with their products. Platform's own rules live in its root
+  `AGENTS.md`; its project skills are the upstream OpenClaw set in
+  `.agents/skills` (submodule links, Dependabot updates). Tools is retired.
 - **Personal setup:** Peter’s pointer-based personal instruction pattern belongs
   in `IAMSamuelRodda/tools` for Samuel’s personal setup only. It is not an
   organization instruction owner or a rollout over company/fork instructions.

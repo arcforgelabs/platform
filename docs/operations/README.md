@@ -9,7 +9,7 @@ access, resume held tests or delete backup data.
 ## Current owners
 
 - Resources and access: [OpenTofu](../../tofu/), [gateway route](../gateway-access.md) and [secret register](../secrets/README.md).
-- Arc residual safeguards: [policy source](agent-safeguards.md), with [native Agent Guidance staging and activation gates](../../hosts/prod-arc-haven/agent-guidance/README.md). Source only; no Haven protected-file deploy owner is admitted yet.
+- Arc safeguards: [draft additions for Arc's workspace AGENTS.md](agent-safeguards.md). Source only; nothing is installed.
 - OpenClaw setup: [golden Gateway role](../../ansible/roles/openclaw-gateway/README.md),
   [team plan](../plans/team-gateway.md), [maintenance #848](https://github.com/arcforgelabs/platform/issues/848).
 - Support, backup and recovery: [maintenance runbook](openclaw-maintenance.md).
