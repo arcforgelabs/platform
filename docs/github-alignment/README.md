@@ -84,9 +84,18 @@ This migration adds no test, validator or CI implementation.
 [PR #954](https://github.com/arcforgelabs/platform/pull/954) owns Platform Testing and its proof standard.
 The project maintainer and repair sweep use that owner, not a separate proof-routing skill.
 Consumer integration remains open until the new source lands.
+For temporary inspection, read the [reviewed testing source](https://github.com/arcforgelabs/platform/blob/ca521a7fb86a1aed6b26888470bdea9d53e961c8/.agents/skills/platform-testing/SKILL.md)
+and [reviewed proof standard](https://github.com/arcforgelabs/platform/blob/ca521a7fb86a1aed6b26888470bdea9d53e961c8/docs/proof-standard.md#platform-testing).
 The P34 links name exact reviewed source in [PR #951](https://github.com/arcforgelabs/platform/pull/951).
-[PR #953](https://github.com/arcforgelabs/platform/pull/953) owns the complete P38 disposition retained here without edits.
-These source owners retain their landing and activation boundaries.
+[PR #953](https://github.com/arcforgelabs/platform/pull/953) retains the complete P38 disposition; this draft links its exact source.
+These dependencies are not bundled here. Their owners retain landing and activation.
+The pending local targets are:
+- PR #954: `.agents/skills/platform-testing/SKILL.md` and `docs/proof-standard.md#platform-testing`.
+- PR #951: `docs/operations/maintainer-deployment-handoff.md`.
+- PR #953: the complete disposition below `references/triage.md#p38`, including `#activation-boundary`.
+Current P38 is a temporary source pointer. P36/P37 retain the reserved prefix.
+After dependencies merge, refresh once against main and retain their complete source.
+Resolve local targets before final delivery. Draft discovery does not prove activation or complete consumer cutover.
 The Tools generator also needs its owner cutover to prevent obsolete pointers from returning.
 
 ## Platform preparation and landing
