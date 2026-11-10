@@ -23,7 +23,7 @@ on:
       - hosts/prod-arc-haven/memory/**
       - hosts/prod-arc-maint-01/**
       - hosts/prod-arc-haven-02/**
-      - ansible/playbooks/team-gateway.yml
+      - ansible/playbooks/openclaw-gateway.yml
       - ansible/playbooks/maintenance-gateway.yml
       - .github/workflows/customers-test.yml
 

@@ -353,11 +353,13 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
             extra["openclaw_gateway_internal"] = internal_identity
         else:
             extra["customer"] = client
+        if team:
+            extra["team"] = True
         if mode == "sandbox-test":
             extra["openclaw_gateway_sandbox_test"] = True
         if mode == "restore-test":
             extra["openclaw_gateway_restore_test"] = True
-        playbook = "playbooks/team-gateway.yml" if team else "playbooks/maintenance-gateway.yml" if maintenance else "playbooks/openclaw-gateway.yml"
+        playbook = "playbooks/maintenance-gateway.yml" if maintenance else "playbooks/openclaw-gateway.yml"
         cmd = ["ansible-playbook", playbook, "--extra-vars", json.dumps(extra)]
         if mode == "check":
             cmd += ["--check", "--diff"]

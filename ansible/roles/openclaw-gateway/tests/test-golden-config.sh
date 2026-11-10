@@ -5,6 +5,10 @@
 # Needs: ansible, Node 24 or later, npm. Synthetic customer only.
 set -euo pipefail
 
+# A run inside an OpenClaw service inherits OPENCLAW_STATE_DIR and others,
+# which override HOME and point the pinned release at the host's real state.
+for var in $(compgen -e | grep '^OPENCLAW_' || true); do unset "$var"; done
+
 role="$(cd "$(dirname "$0")/.." && pwd)"
 python3 "$role/tests/test-memory-scope.py"
 version="$(awk '$1 == "openclaw_gateway_version:" {print $2}' "$role/defaults/main.yml")"

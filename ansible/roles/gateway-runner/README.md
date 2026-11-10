@@ -473,7 +473,7 @@ performs maintenance under revised #848; the separate Aegis host stays off.
 model-login uses only prod-arc-haven-02 and the distinct team-deploy key,
 never customer manifests or deploy keys. It runs the existing stock OpenAI
 device-code login without reading backup or edge secrets. sandbox-test and
-restore-test apply playbooks/team-gateway.yml with their existing acceptance
+restore-test apply playbooks/openclaw-gateway.yml with team set and their existing acceptance
 flag; they preserve private /run delivery and remove transient credentials
 after success or failure. These modes expose the existing gates; source tests
 are not evidence that the live sandbox or isolated restore has passed.

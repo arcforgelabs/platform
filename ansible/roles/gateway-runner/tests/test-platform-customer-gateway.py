@@ -254,9 +254,10 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                             "sudo -n -u openclaw -H bash -lc 'export XDG_RUNTIME_DIR=/run/user/$(id -u);"
                             " exec /usr/local/libexec/openclaw-team-cli models auth login --provider openai --method device-code --set-default'"])
                     else:
-                        self.assertEqual(cmd[:3], ['ansible-playbook', 'playbooks/team-gateway.yml', '--extra-vars'])
+                        self.assertEqual(cmd[:3], ['ansible-playbook', 'playbooks/openclaw-gateway.yml', '--extra-vars'])
                         self.assertEqual(len(cmd), 4, 'acceptance modes must apply, not --check')
                         extra = json.loads(cmd[3])
+                        self.assertIs(extra.get('team'), True)
                         self.assertNotIn('customer', extra)
                         self.assertEqual(extra['openclaw_gateway_internal']['agent_id'], 'roboforge')
                         for flag in ('sandbox', 'restore'):
@@ -335,8 +336,9 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                     self.assertEqual(cmd[1:], ['output', 'tofu/work-gateway'])
                     return types.SimpleNamespace(returncode=0, stdout=json.dumps(outputs).encode())
                 self.assertIsNone(mutation, 'No Ansible before valid shared-edge outputs exist')
-                self.assertEqual(cmd[:3], ['ansible-playbook', 'playbooks/team-gateway.yml', '--extra-vars'])
+                self.assertEqual(cmd[:3], ['ansible-playbook', 'playbooks/openclaw-gateway.yml', '--extra-vars'])
                 extra = json.loads(cmd[3]); path = extra['openclaw_gateway_controller_secrets']
+                self.assertIs(extra.get('team'), True)
                 self.assertEqual(extra['openclaw_gateway_internal']['agent_id'], 'roboforge')
                 self.assertEqual(extra['openclaw_gateway_internal']['backup_bucket'], 'arcforge-team-backups')
                 self.assertNotIn('customer', extra)
