@@ -27,7 +27,7 @@ Public sources, not an untracked local report:
 
 Match:
 
-- Trust anchor is a **separate** workflow repository. Its protected `main` is what the organization required-workflow rule selects. Candidate workflow or import code in the target cannot choose that source.
+- Trust anchor is a **separate** workflow repository. The organization required-workflow rule selects `refs/heads/main` there. That branch is trusted only after the private repository itself requires a pull request, narrow CODEOWNERS on the workflow path, and forbids deletion and force-push. Candidate workflow or import code in Platform cannot choose that source. Setting the selectors before that protection exists is not an allowed activation.
 - CODEOWNERS, which is `.github/CODEOWNERS` and not a `tofu/github` resource, is **narrow** upstream. Agent review is advisory. Changing Platform's CODEOWNERS is its own later source change.
 - An owner exception is a **written per-change record**. It is not authority to skip CI. Publication is a **separate** authority. Landing source does not publish.
 
@@ -51,7 +51,7 @@ Unobserved, so the gate grows no route:
 2. Whether that run can mint an `id-token` for the gateway audience and use Platform's repository-level self-hosted runner. That is privileged gateway execution, separate from a credential-free probe.
 3. Whether GitHub binds the rule result to workflow identity rather than a check name a candidate can copy.
 4. Whether the ruleset job is visible at Platform's `actions/jobs/{check_run_id}` under a predictable name, and whether the event is `pull_request` or `merge_group`. `check_github` depends on the job lookup.
-5. Organization Administration write, creating the private repository, and an organization Access share. Current repository App authority does not include them.
+5. Organization Administration write, creating the private repository, an organization Access share, and that repository's own `main` ruleset: pull request, narrow CODEOWNERS on the workflow path, no deletion, no force-push. Current repository App authority does not include them. Do not set the Platform selectors, and do not treat that `main` as a trust anchor, until this protection is in reviewed source and applied.
 
 A credential-free probe in the private repository could record items 1, 3, and 4 without the gateway. That probe is not this source change. Until a recorded tuple exists, do not guess claim names in policy or code.
 

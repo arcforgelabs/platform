@@ -52,10 +52,7 @@ run "minimal_organization_contract" {
 run "required_plan_absent_by_default" {
   command = plan
   plan_options {
-    target = [
-      github_organization_ruleset.platform_required_plan,
-      terraform_data.platform_required_plan_selectors,
-    ]
+    target = [github_organization_ruleset.platform_required_plan]
   }
   assert {
     condition     = length(github_organization_ruleset.platform_required_plan) == 0
@@ -112,10 +109,10 @@ run "required_plan_rejects_repository_id_without_path" {
     platform_required_plan_source_repository_id = 424242
   }
   plan_options {
-    target = [terraform_data.platform_required_plan_selectors]
+    target = [github_organization_ruleset.platform_required_plan]
   }
   expect_failures = [
-    terraform_data.platform_required_plan_selectors,
+    var.platform_required_plan_workflow_path,
   ]
 }
 
@@ -125,9 +122,51 @@ run "required_plan_rejects_path_without_repository_id" {
     platform_required_plan_workflow_path = ".github/workflows/required-plan.yml"
   }
   plan_options {
-    target = [terraform_data.platform_required_plan_selectors]
+    target = [github_organization_ruleset.platform_required_plan]
   }
   expect_failures = [
-    terraform_data.platform_required_plan_selectors,
+    var.platform_required_plan_workflow_path,
+  ]
+}
+
+run "required_plan_rejects_non_positive_repository_id" {
+  command = plan
+  variables {
+    platform_required_plan_source_repository_id = 0
+    platform_required_plan_workflow_path        = ".github/workflows/required-plan.yml"
+  }
+  plan_options {
+    target = [github_organization_ruleset.platform_required_plan]
+  }
+  expect_failures = [
+    var.platform_required_plan_source_repository_id,
+  ]
+}
+
+run "required_plan_rejects_fractional_repository_id" {
+  command = plan
+  variables {
+    platform_required_plan_source_repository_id = 1.5
+    platform_required_plan_workflow_path        = ".github/workflows/required-plan.yml"
+  }
+  plan_options {
+    target = [github_organization_ruleset.platform_required_plan]
+  }
+  expect_failures = [
+    var.platform_required_plan_source_repository_id,
+  ]
+}
+
+run "required_plan_rejects_negative_repository_id" {
+  command = plan
+  variables {
+    platform_required_plan_source_repository_id = -3
+    platform_required_plan_workflow_path        = ".github/workflows/required-plan.yml"
+  }
+  plan_options {
+    target = [github_organization_ruleset.platform_required_plan]
+  }
+  expect_failures = [
+    var.platform_required_plan_source_repository_id,
   ]
 }

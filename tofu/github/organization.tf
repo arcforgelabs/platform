@@ -26,26 +26,18 @@ variable "platform_required_plan_workflow_path" {
   default     = null
   description = "Workflow path inside the separate source repository. Null keeps the required-plan ruleset at zero instances."
 
+  # One-sided pair check. The id variable must not reference this one:
+  # OpenTofu 1.13.1 treats that mutual reference as a cycle. This adds no
+  # state object. A null path requires a null id; a set path requires an id
+  # and a single workflow file name.
   validation {
-    condition = (
-      var.platform_required_plan_workflow_path == null ? true : can(regex(
+    condition = var.platform_required_plan_workflow_path == null ? var.platform_required_plan_source_repository_id == null : (
+      var.platform_required_plan_source_repository_id != null && can(regex(
         "^\\.github/workflows/[A-Za-z0-9._-]+\\.ya?ml$",
         var.platform_required_plan_workflow_path,
       ))
     )
-    error_message = "The workflow path must be one .github/workflows YAML file name."
-  }
-}
-
-# Pairing cannot live in both variable blocks: each side referencing the other
-# is a configuration cycle (OpenTofu 1.13.1). A check block also did not surface
-# as an error that expect_failures can see. This built-in resource does.
-resource "terraform_data" "platform_required_plan_selectors" {
-  lifecycle {
-    precondition {
-      condition     = (var.platform_required_plan_source_repository_id == null) == (var.platform_required_plan_workflow_path == null)
-      error_message = "Set the source repository id and workflow path together, or leave both unset."
-    }
+    error_message = "Set the source repository id and one .github/workflows YAML path together, or leave both unset."
   }
 }
 

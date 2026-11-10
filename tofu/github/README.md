@@ -80,14 +80,23 @@ zero instances unless `platform_required_plan_source_repository_id` and
 `platform_required_plan_workflow_path` are both set. Those selectors name a
 **separate** private workflow repository and one `.github/workflows` file.
 The rule ref is explicitly `refs/heads/main` (the provider would otherwise
-default to `master`). Enforcement is fixed at `evaluate`. The target is
-repository `platform` and `~DEFAULT_BRANCH` only. There are no bypass actors
-and no pull-request or status-check rules in this resource.
+default to `master`). Enforcement is fixed at `evaluate`. The integrations/github
+6.13.0 schema says evaluate is only available on Enterprise plans. A 7 November
+2026 read recorded `plan.name = "enterprise"`. Recheck that plan before any
+later activation. The target is repository `platform` and `~DEFAULT_BRANCH`
+only. There are no bypass actors and no pull-request or status-check rules in
+this resource. Defaults add no ruleset instance and no other state object.
+The pair check is a validation on the path variable only.
 
 The same credential blocker applies: the repository App token is not
 organization Administration authority. Enabling the variables, moving
 enforcement to `active`, creating the private repository, or sharing its
 Actions access are later reviewed steps. This source does not do them.
+Before either selector is set, the private repository's own `main` must
+already require a pull request, narrow CODEOWNERS on the workflow path, and
+forbid deletion and force-push. `ref = "refs/heads/main"` trusts whoever can
+move that branch. There is no exact SHA pin. That protection is a source
+prerequisite for trust, not an optional follow-up.
 Mock tests in `tests/organization.tftest.hcl` are local only; no CI workflow
 in this repository runs `tofu -chdir=tofu/github test`.
 
