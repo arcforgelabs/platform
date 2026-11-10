@@ -81,6 +81,7 @@ import stat
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 import urllib.parse
 
@@ -124,6 +125,16 @@ class Refused(Exception):
     pass
 
 
+def validation_request(stage: str, request, *args):
+    """Name the failed check without logging URLs, headers or response bodies."""
+    try:
+        return request(*args)
+    except urllib.error.HTTPError as error:
+        # Stage names come from this file, never from a token or HTTP response.
+        # Keep the refusal; do not retry or select another credential.
+        raise Refused(f"{stage} returned HTTP {error.code}") from None
+
+
 def b64url_decode(text: str) -> bytes:
     if not re.fullmatch(r"[A-Za-z0-9_-]*", text):
         raise Refused("the token is not base64url")
@@ -158,7 +169,8 @@ def verify_token(token: str, now: float) -> dict:
     header = json.loads(b64url_decode(parts[0]))
     if header.get("alg") != "RS256" or not isinstance(header.get("kid"), str):
         raise Refused(f"the token must be RS256 with a key id, not {header.get('alg')!r}")
-    keys = [k for k in fetch_json(JWKS_URL).get("keys", []) if k.get("kid") == header["kid"]]
+    jwks = validation_request("OIDC signing-key read", fetch_json, JWKS_URL)
+    keys = [k for k in jwks.get("keys", []) if k.get("kid") == header["kid"]]
     if len(keys) != 1 or keys[0].get("kty") != "RSA" or keys[0].get("alg", "RS256") != "RS256":
         raise Refused("the token's key is not one of GitHub's Actions signing keys")
     n = int.from_bytes(b64url_decode(keys[0]["n"]), "big")
@@ -266,21 +278,24 @@ def root_file(path: str, directory_mode: int | None = None) -> str:
 
 def check_github(claims: dict, repo: str, job: str, need_head: bool) -> str:
     """Returns main's commit."""
-    token = token_tool.installation_token({"contents": "read", "actions": "read"})
+    token = validation_request("GitHub App token request", token_tool.installation_token,
+                               {"contents": "read", "actions": "read"})
 
-    def blob(git_ref: str) -> str:
-        result = token_tool.github("GET", f"/repos/{repo}/contents/{WORKFLOW}?ref={git_ref}", token)
+    def blob(git_ref: str, stage: str) -> str:
+        result = validation_request(stage, token_tool.github,
+                                    "GET", f"/repos/{repo}/contents/{WORKFLOW}?ref={git_ref}", token)
         if result.get("type") != "file" or not re.fullmatch(r"[0-9a-f]{40}", str(result.get("sha", ""))):
             raise Refused(f"{WORKFLOW} at {git_ref} is not a file")
         return result["sha"]
 
     # main's commit from the branches API, never "ref=main": git resolves a
     # tag named main before the branch, and a branch can push a tag.
-    branch = token_tool.github("GET", f"/repos/{repo}/branches/{MAIN.removeprefix('refs/heads/')}", token)
+    branch = validation_request("GitHub main-branch read", token_tool.github,
+                                "GET", f"/repos/{repo}/branches/{MAIN.removeprefix('refs/heads/')}", token)
     main_sha = str(branch.get("commit", {}).get("sha", ""))
     if branch.get("name") != MAIN.removeprefix("refs/heads/") or not re.fullmatch(r"[0-9a-f]{40}", main_sha):
         raise Refused("cannot read main's commit")
-    if blob(claims["workflow_sha"]) != blob(main_sha):
+    if blob(claims["workflow_sha"], "GitHub token-workflow read") != blob(main_sha, "GitHub main-workflow read"):
         raise Refused(f"{WORKFLOW} at {claims['workflow_sha'][:12]} is not the one on main")
     if need_head and claims.get("sha") != main_sha:
         raise Refused(f"commit {str(claims.get('sha'))[:12]} is not main's head {main_sha[:12]}; the newer merge's run applies it")
@@ -292,8 +307,10 @@ def check_github(claims: dict, repo: str, job: str, need_head: bool) -> str:
 
     def fetch() -> list:
         if claims.get("check_run_id"):
-            return [token_tool.github("GET", f"/repos/{repo}/actions/jobs/{int(claims['check_run_id'])}", token)]
-        return token_tool.github(
+            return [validation_request("GitHub current-job read", token_tool.github,
+                                       "GET", f"/repos/{repo}/actions/jobs/{int(claims['check_run_id'])}", token)]
+        return validation_request(
+            "GitHub attempt-jobs read", token_tool.github,
             "GET", f"/repos/{repo}/actions/runs/{int(run_id)}/attempts/{int(attempt)}/jobs?per_page=100", token
         ).get("jobs", [])
 

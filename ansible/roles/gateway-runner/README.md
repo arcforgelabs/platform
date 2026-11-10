@@ -276,6 +276,22 @@ The gate's GitHub calls use an App token with `contents: read` and
 the job. `platform-plan-source` mints its own, `contents: read` only, and
 follows the tarball redirect to `codeload.github.com` without it.
 
+### HTTP validation refusals
+
+The standard plan/apply gate names the failed HTTP check and status.
+Checks include OIDC signing keys, the App token, main, workflow files and job identity.
+Workflow errors distinguish the token commit from main.
+Job errors distinguish the current job from the attempt job list.
+The message contains no request URL, header or response body.
+An HTTP failure still stops admission without another request or credential.
+The existing job-status waits do not retry HTTP failures.
+
+Deploy [#956](https://github.com/arcforgelabs/platform/issues/956) exposed the missing check name.
+Its original 404 has no known request or cause.
+These diagnostics do not recover that run or authorize production recovery.
+The gateway owner must install reviewed source through the admitted role route.
+A source merge alone does not change the installed gate.
+
 ## Credentials it reads
 
 Names only. Each file is `root:root 0600` in `/etc/arcforge/secrets/platform/`.
