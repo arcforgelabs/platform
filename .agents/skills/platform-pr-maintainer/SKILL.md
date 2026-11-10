@@ -21,7 +21,7 @@ This file is not a general harness skill. Arc-only exceptions retain their origi
 | Root project instructions and templates | Root `AGENTS.md`, `CONTRIBUTING.md` and `.github/` |
 | `ghx`, bare GitHub writer | Installed stock `octopool gh`; [transport owner](../../../tofu/octopool/README.md) |
 | `scripts/pr`, publication and recovery | [Platform landing](references/landing.md); no native-engine equivalence claim |
-| `$openclaw-testing` and repository test commands | [Platform proof](../arcforge-proof/SKILL.md) and [proof standard](../../../docs/proof-standard.md) |
+| `$openclaw-testing` and repository test commands | [Platform Testing](../platform-testing/SKILL.md) and [proof standard](../../../docs/proof-standard.md) |
 | Review selection | [Review route](../../../docs/reference/pull-request-review-flow.md) |
 | Queue, labels, assignment and closure | [Triage](references/triage.md) |
 | Author or regression research | [Attribution](references/attribution.md) |
@@ -58,10 +58,11 @@ Read each applicable upstream rule; the links below do not replace its full sour
 - [P26 — Review refresh](https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/SKILL.md#L61).
 <a id="p28"></a>
 - [P28 — Local/remote proof](https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/SKILL.md#L48).
-  Use [proof routing](https://github.com/arcforgelabs/platform/blob/dc5dc4db0231703a8d5bd39b17353e61adc9352d/docs/proof-standard.md#proof-routing-p28-and-p30) and [arcforge-proof](../arcforge-proof/SKILL.md).
+  Use [Platform Testing](../platform-testing/SKILL.md) and the [proof standard](../../../docs/proof-standard.md).
+  Do not create a separate proof-routing procedure.
 <a id="p30"></a>
 - [P30 — Live proof](https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/SKILL.md#L48).
-  Read the same [proof owner](https://github.com/arcforgelabs/platform/blob/dc5dc4db0231703a8d5bd39b17353e61adc9352d/docs/proof-standard.md#proof-routing-p28-and-p30). Do not copy its procedure here.
+  Read the same [Platform Testing owner](../platform-testing/SKILL.md). Do not copy its procedure here.
 <a id="p32"></a>
 - [P32 — CODEOWNERS](https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-pr-maintainer/SKILL.md#L54).
 <a id="p33"></a>

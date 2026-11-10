@@ -81,11 +81,13 @@ Read exact choices from the map’s immutable Tools revision.
 Source routing does not prove live writer capability or deployment acceptance.
 This migration adds no test, validator or CI implementation.
 
-The P28/P30 and P34 links temporarily name reviewed source in [PR #954](https://github.com/arcforgelabs/platform/pull/954)
-and [PR #951](https://github.com/arcforgelabs/platform/pull/951). Their owners retain landing and activation.
-[PR #953](https://github.com/arcforgelabs/platform/pull/953) owns the expanded P38 disposition.
-Consumer integration remains open until those sources land and local references pass.
-The Tools org-consistency generator also needs an owner cutover before obsolete pointers stay retired.
+[PR #954](https://github.com/arcforgelabs/platform/pull/954) owns Platform Testing and its proof standard.
+The project maintainer and repair sweep use that owner, not a separate proof-routing skill.
+Consumer integration remains open until the new source lands.
+The P34 links name exact reviewed source in [PR #951](https://github.com/arcforgelabs/platform/pull/951).
+[PR #953](https://github.com/arcforgelabs/platform/pull/953) owns the complete P38 disposition retained here without edits.
+These source owners retain their landing and activation boundaries.
+The Tools generator also needs its owner cutover to prevent obsolete pointers from returning.
 
 ## Platform preparation and landing
 

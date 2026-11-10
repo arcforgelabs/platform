@@ -8,7 +8,7 @@ description: "Run scoped Arc Forge Platform issue and PR repair campaigns with v
 Use only for an authorized multi-item Platform campaign.
 Read the unchanged [upstream repair sweep](https://github.com/openclaw/openclaw/blob/d59f00281eb02167a86b57c42f04b2b59ed203fe/.agents/skills/openclaw-repair-sweep/SKILL.md) and root `AGENTS.md`.
 Use [platform-pr-maintainer](../platform-pr-maintainer/SKILL.md) instead of the upstream item maintainer.
-Use [Platform proof](../arcforge-proof/SKILL.md) instead of OpenClaw-specific test commands.
+Use [Platform Testing](../platform-testing/SKILL.md) instead of OpenClaw-specific test commands.
 Use stock `octopool gh` for live GitHub work. Archive discovery is optional when an authorized archive exists.
 For upstream review-tool selection, use the [Platform review route](../../../docs/reference/pull-request-review-flow.md) once.
 Generic review and behavior-validation skills stay with the OpenClaw harness owner.
