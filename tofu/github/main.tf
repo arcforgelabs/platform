@@ -14,13 +14,11 @@ locals {
   # .github/workflows/. 15368 is the GitHub Actions app, so no other app or
   # token can post a status with the same name.
   github_actions_app_id = 15368
+  # One required check, as upstream openclaw/openclaw requires openclaw/ci-gate.
+  # platform/ci-gate (.github/workflows/ci.yml) passes when every lane that the
+  # preflight job selected passed. A new lane needs no ruleset change.
   required_checks = [
-    "context",     # pr-context.yml: the four pull request sections
-    "static",      # plan.yml: format and validate
-    "plan",        # plan.yml: tofu plan on the gateway runner
-    "role-test",   # role-tests.yml: attack tests on the gateway runner's root scripts
-    "box-policy",  # box-gates.yml: every server has a closed firewall, Ubuntu 26.04, no SSH passwords (platform#254)
-    "secret-scan", # box-gates.yml: no secret in plain text (platform#254)
+    "platform/ci-gate",
   ]
 }
 
@@ -64,7 +62,7 @@ resource "github_repository_ruleset" "main" {
     }
 
     required_status_checks {
-      strict_required_status_checks_policy = true
+      strict_required_status_checks_policy = false
       do_not_enforce_on_create             = false
 
       dynamic "required_check" {

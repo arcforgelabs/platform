@@ -1,7 +1,14 @@
 name: Plan
 
-# Every pull request gets a static check on a GitHub-hosted runner and an
-# OpenTofu plan on prod-forge-gateway. The plan job holds no credential: it
+# EXCEPTION (no upstream counterpart). Samuel, 10 November 2026: delete the
+# merge-time plan. Format and validate moved to ci.yml (check-shard). This file
+# stays only because the gateway plan gate (ansible/roles/gateway-runner,
+# platform-plan-gate) and its attack tests are bound to this file name.
+# Delete condition: delete this file in the same pull request that removes the
+# OIDC plan route from the gateway-runner role. It is not a required check.
+
+# A pull request that changes OpenTofu code gets an advisory OpenTofu plan on
+# prod-forge-gateway. The plan job holds no credential: it
 # runs `sudo platform-tofu plan`, which gives OpenTofu the stack's read-only
 # keys inside a throwaway systemd unit (ansible/roles/gateway-runner).
 #
@@ -21,6 +28,9 @@ name: Plan
 on:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - tofu/**
+      - versions.yaml
   push:
     branches: [main]
 
@@ -47,40 +57,6 @@ env:
   PLAN_STACKS_MAIN: tofu/docs-site tofu/xforge-b2
 
 jobs:
-  static:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      # Full commit SHA. This org rejects a floating tag such as @v4.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-
-      - name: Install OpenTofu from versions.yaml, by checksum
-        run: |
-          url="$(yq -r '.tools.tofu.url' versions.yaml)"
-          sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
-          curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
-          echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
-          mkdir -p "$RUNNER_TEMP/bin"
-          tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-
-      - name: Format
-        run: tofu fmt -check -recursive -diff tofu/
-
-      - name: Tailscale policy checks
-        run: python3 -I tofu/tailscale/test-policy.py
-
-      - name: Validate each stack
-        run: |
-          for stack in $PLAN_STACKS $PLAN_STACKS_MAIN; do
-            echo "::group::$stack"
-            tofu -chdir="$stack" init -backend=false -input=false -lockfile=readonly
-            tofu -chdir="$stack" validate
-            echo "::endgroup::"
-          done
-
   plan:
     # Never a fork: the repo is private and takes no fork pull requests, and
     # this check makes sure of it.

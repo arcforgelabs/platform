@@ -1,6 +1,2 @@
 # zizmor settings (platform#250). Each ignore names why and where the fix goes.
 rules:
-  artipacked:
-    ignore:
-      # Managed by arc-forge-tools: fix persist-credentials there, then drop this.
-      - pr-context.yml

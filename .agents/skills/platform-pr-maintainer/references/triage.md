@@ -29,7 +29,6 @@ Barnacle and ClawSweeper already exist in Arc Forge. Their presence does not est
 | [ClawSweeper source](https://github.com/arcforgelabs/clawsweeper/blob/df0c8fffa0706507452e7cf53f2076f293dbeeeb/config/target-repositories.json) | Hosted review profiles. Arc Forge profiles have empty close rules. | Platform is absent from these profiles and the [hosted target list](https://github.com/arcforgelabs/clawsweeper/blob/df0c8fffa0706507452e7cf53f2076f293dbeeeb/dashboard/wrangler.arcforge.toml). No inactivity executor is selected. |
 | [Local ClawSweeper](https://github.com/arcforgelabs/tools/blob/a561e05972b052514b50839f577ee09416d04b59/docs/operations/local-clawsweeper.md) | Existing committed-range review route, including private Platform source. | Review is not closure authority. Keep this route; add no second reviewer service. |
 | Platform Actions | Current source and live workflow inventory contain no Barnacle caller or Stale workflow. | Existing Labeler is not proof of a lifecycle writer. |
-| [Upstream watch](../../../../.github/workflows/upstream-watch.yml) | Opens or updates drift and re-check issues. | It does not close quiet work. |
 | [Deploy recorder](../../../../.github/workflows/plan.yml) | Closes its new Deploy record after successful apply verification. | This is result-based completion, not inactivity cleanup. |
 
 These are source and bounded API observations, not full App installation or deployed Worker acceptance.
