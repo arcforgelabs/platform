@@ -25,7 +25,7 @@ This file is not a general harness skill. Arc-only exceptions retain their origi
 | Review selection | [Review route](../../../docs/reference/pull-request-review-flow.md) |
 | Queue, labels, assignment and closure | [Triage](references/triage.md) |
 | Author or regression research | [Attribution](references/attribution.md) |
-| Team updater, Night Watch | [Existing operations owners](../../../docs/operations/README.md) and [gateway route](../../../docs/gateway-access.md) |
+| Team updater, Night Watch | [Platform handoff](https://github.com/arcforgelabs/platform/blob/48e269199cd582f3185ef05578e2ed9d5acc5792/docs/operations/maintainer-deployment-handoff.md), [operations owners](../../../docs/operations/README.md) and [gateway route](../../../docs/gateway-access.md) |
 | Release and fix-inclusion claims | [Release owners](../../../docs/github-alignment/release-owners.md); actual ancestry and containing tags |
 
 ## Adopted source routes

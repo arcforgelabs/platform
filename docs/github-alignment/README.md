@@ -77,10 +77,9 @@ The [Platform maintainer](../../.agents/skills/platform-pr-maintainer/SKILL.md) 
 [repair sweep](../../.agents/skills/platform-repair-sweep/SKILL.md) own project procedures.
 They reference unchanged upstream documents and list only necessary Platform substitutions.
 These project skills are not general harness installations.
-Validate source placement with `python3 scripts/github-alignment/check-maintainer-placement.py`.
-To compare exact choices, add `--decision-record /path/to/maintainer-rule-adoption.md`.
-Read that file from the map’s immutable Tools revision.
-This verifies document routing, not live writer capability or deployment acceptance.
+Read exact choices from the map’s immutable Tools revision.
+Source routing does not prove live writer capability or deployment acceptance.
+This migration adds no test, validator or CI implementation.
 
 The P28/P30 and P34 links temporarily name reviewed source in [PR #954](https://github.com/arcforgelabs/platform/pull/954)
 and [PR #951](https://github.com/arcforgelabs/platform/pull/951). Their owners retain landing and activation.
