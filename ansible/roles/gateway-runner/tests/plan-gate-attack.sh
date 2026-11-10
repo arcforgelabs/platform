@@ -375,8 +375,8 @@ touch /tmp/sdrun.fail-apply
 for prior in existing absent; do
   rm -f "$receipt" /tmp/sdrun.args /tmp/sdrun.tar.github
   [ "$prior" = existing ] && install -m 0600 /tmp/old-applied "$receipt"
-  out="$(runner_sudo /usr/local/sbin/platform-tofu apply-merged tofu/github <<<"$(mint apply)" 2>&1)"; code=$?
-  [ "$code" = 3 ] && grep -q 'fixture: apply sandbox failed' <<<"$out" &&
+  out="$(apply_step "$fake/main.yml" apply push APPLY_STACKS=tofu/github 2>&1)"; code=$?
+  [ "$code" != 0 ] && grep -q 'fixture: apply sandbox failed' <<<"$out" &&
     grep -qx apply /tmp/sdrun.args && grep -qx tofu/github /tmp/sdrun.args && [ -s /tmp/sdrun.tar.github ] &&
     pass "authenticated apply propagates sandbox failure ($prior receipt)" || fail "failed sandbox ($prior receipt, $code): $out"
   if [ "$prior" = existing ]; then
