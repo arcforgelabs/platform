@@ -26,7 +26,7 @@ change, so the box never has two doors.
 
 ## Exceptions
 
-| Where | Door | Reason | Ends | Record |
-|---|---|---|---|---|
+No exception is current. The OpenBao row ended on 2026-11-09. Its cloud-init
+already keeps Tailscale SSH off.
 
 Remove a row in the pull request that ends its exception.
