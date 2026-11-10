@@ -32,8 +32,7 @@ Use the unchanged `openclaw-testing` skill for OpenClaw work.
   Broaden or repeat only for changed inputs, failures or a named unresolved risk.
 - Follow scoped `AGENTS.md`. For test authoring or review, read the upstream
   [boundary guide](https://github.com/openclaw/openclaw/blob/baccc7e152916c7f4a48596b5cb544c12264ac54/docs/help/testing/writing-tests.md#prove-behavior-at-the-owning-boundary)
-  and the unchanged harness `test-audit` skill.
-  Discover generic skills through the harness. Do not keep repository copies.
+  and the unchanged [`test-audit`](../test-audit/SKILL.md) copy.
 
 ## Select the proof
 
@@ -100,7 +99,7 @@ Use narrow exceptions only when source evidence and task authority support each 
 Record the reason in PR Evidence. Never mask a real regression or user-data change.
 Blanket or unverified exceptions need approval.
 Platform has no OpenClaw test-line allocation or baseline-pruning command. Do not create one by substitution.
-Follow the unchanged harness `test-audit` and the upstream
+Follow the unchanged [`test-audit`](../test-audit/SKILL.md) copy and the upstream
 [fixture contract](https://github.com/openclaw/openclaw/blob/baccc7e152916c7f4a48596b5cb544c12264ac54/docs/help/testing/fixtures.md#module-mocks-and-export-completeness)
 when their procedures apply. Read missing packaged references at their recorded upstream revision.
 

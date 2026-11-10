@@ -36,10 +36,9 @@ product repositories own their applicable guides/tools and skills, and
 https://github.com/openclaw/release-workflows owns reusable release workflows.
 Read the actual repository’s AGENTS.md, CONTRIBUTING.md and templates; this file
 adds no universal issue-first, changelog, stricter-local-wins or release procedure.
-For current Arc Forge transport/selector decisions, read through to the
-[canonical maintainer selector](https://github.com/arcforgelabs/tools/blob/main/.agents/skills/arcforge-pr-maintainer/SKILL.md).
-This is a temporary current selector until accepted native-owner migration, not
-a new generic Tools policy owner; do not copy its implementation here.
+For Platform issue and PR work, read the project
+[Platform PR maintainer](../../.agents/skills/platform-pr-maintainer/SKILL.md),
+a renamed copy of the upstream skill.
 Arc-only openclaw-pr-maintainer/openclaw-repair-sweep exceptions remain the
 [49 confirmed choices](https://github.com/arcforgelabs/tools/blob/fd822483ff91324cbb2bf3b6937cabe22c229fbc/docs/operations/maintainer-rule-adoption.md)
 within their recorded scope until their proper owner migration. That immutable
