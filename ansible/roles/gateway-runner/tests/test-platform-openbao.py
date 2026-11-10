@@ -40,7 +40,7 @@ pwd > ran-in
 
 class PlatformOpenbaoTests(unittest.TestCase):
     def test_step_table_is_fixed(self):
-        self.assertEqual(sorted(po.STEPS), ["agent", "arc-keys", "bootstrap", "drill", "drill-playbook", "gate", "handoff-clear", "init", "playbook", "seal-migrate", "snapshot-check", "staff",
+        self.assertEqual(sorted(po.STEPS), ["agent", "arc-keys", "bootstrap", "drill", "drill-playbook", "gate", "handoff-clear", "init", "playbook", "seal-migrate", "snapshot-check", "staff", "transit-check",
                           "unseal-init", "unseal-open", "unseal-playbook", "unseal-reset"])
         self.assertEqual(po.STEPS["drill-playbook"],
                          ("ansible", ["ansible-playbook", "-i", "inventory/drill.yml", "playbooks/openbao.yml"]))
