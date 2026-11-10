@@ -53,7 +53,7 @@ Other products retain their own proof guides; Platform does not prescribe their 
 ## PR checks and proof reuse
 
 - Changed inputs select the affected owners, consumers and protected checks.
-- Reused evidence stays valid only while the commit, configuration and dependencies stay unchanged.
+- Reuse evidence only while its tested source, configuration, dependencies and environment remain applicable. Record the original commit.
 - Cheap static guards run before a merge.
 - Before publication, run focused checks for changed contracts, plus relevant lint and format checks.
 - Docs-only changes need relevant docs, links and format checks, plus `git diff --check`. They need no runtime suite.
@@ -101,6 +101,9 @@ The unchanged [openclaw-testing](https://github.com/openclaw/openclaw/blob/baccc
 Do not rename its `pnpm`, `scripts/pr`, `ghx` or manual CI commands into fictional Platform tools.
 General `test-audit` and `behavior-validator` packages belong in the OpenClaw harness.
 Discover and read them there before use.
-Missing harness discovery blocks that procedure; it does not justify a new repository copy.
+Discovery and matching bytes do not prove that packaged references resolve.
+If a relative reference is absent, read that exact file from the recorded upstream revision.
+Apply only commands that the actual product supports.
+Missing discovery or required source blocks the affected procedure; it does not justify a repository copy.
 
 Related owners: [GitHub alignment #250](github-alignment/README.md), [required checks #254](https://github.com/arcforgelabs/platform/issues/254), and [maintainer migration #950](https://github.com/arcforgelabs/platform/issues/950).

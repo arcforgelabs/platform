@@ -18,7 +18,8 @@ Use `pr-simplify` before a PR or a large repair push.
 Use `behavior-validator` for independent source-blind behavior proof against a prewritten contract.
 Do not maintain copies or repeat their procedures here.
 If discovery fails, record the missing package and ask the harness owner to repair it.
-Do not install a substitute or infer availability from a skill name.
+For missing packaged references, use the exact upstream source route in the [standard](../../../docs/proof-standard.md#source-owners).
+Do not install a substitute or infer complete dependencies from a skill name.
 
 ## Platform proof
 
