@@ -145,6 +145,37 @@ def record_intent(store, intent_id, target, generation, action, source):
     return body
 
 
+def _release_matching_lock(store, body):
+    path = _lock_path(store, body["target"])
+    try:
+        lock = _read(path)
+    except FileNotFoundError:
+        return
+    if lock.get("id") != body["id"]:
+        return
+    os.unlink(path)
+    _append(store, {"at": _now(), "event": "unlock", "id": body["id"],
+                    "target": body["target"], "generation": body["generation"]})
+
+
+def _release_terminal_lock(store, path):
+    try:
+        lock = _read(path)
+    except FileNotFoundError:
+        return
+    try:
+        _, holder = _load_intent(store, lock.get("id", ""))
+    except Refused:
+        return
+    if holder["status"] not in {"applied", "recovered"}:
+        return
+    if holder["id"] != lock.get("id"):
+        return
+    os.unlink(path)
+    _append(store, {"at": _now(), "event": "unlock", "id": holder["id"],
+                    "target": holder["target"], "reason": "terminal-holder"})
+
+
 def lock_target(store, intent_id):
     """Take one lock for the intent target. A second holder is refused."""
     _, body = _load_intent(store, intent_id)
@@ -152,6 +183,7 @@ def lock_target(store, intent_id):
         raise Refused("replayed lock")
     path = _lock_path(store, body["target"])
     os.makedirs(os.path.dirname(path), exist_ok=True)
+    _release_terminal_lock(store, path)
     payload = {
         "generation": body["generation"],
         "id": intent_id,
@@ -219,6 +251,7 @@ def observe(store, intent_id, generation, outcome):
     body["observed_at"] = _now()
     body["outcome"] = outcome
     _atomic(path, body)
+    _release_matching_lock(store, body)
     _append(store, {"at": body["observed_at"], "event": "reconcile", "id": intent_id,
                     "outcome": outcome, "status": body["status"],
                     "generation": generation})

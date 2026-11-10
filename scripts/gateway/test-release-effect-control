@@ -45,6 +45,11 @@ class EffectControlTests(unittest.TestCase):
         ctl.lock_target(self.store, "two")
         with self.assertRaisesRegex(ctl.Refused, "target lock is held"):
             ctl.lock_target(self.store, "three")
+        ctl.begin_effect(self.store, "one", 1)
+        ctl.observe(self.store, "one", 1, "applied")
+        ctl.lock_target(self.store, "three")
+        with open(os.path.join(self.store, "locks", "box-a.lock"), encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle)["id"], "three")
 
     def test_replay_and_stale_generation_do_not_change_intent(self):
         ctl.record_intent(self.store, "intent-1", "box-a", 4, "apply", "abc123")
