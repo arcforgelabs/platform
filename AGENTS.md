@@ -29,6 +29,7 @@ Reusable release workflows: https://github.com/openclaw/release-workflows.
 
 - **Issue and PR work:** [Platform PR maintainer](.agents/skills/platform-pr-maintainer/SKILL.md), a renamed copy of upstream `openclaw-pr-maintainer`.
 - **Multi-item repair campaign, only on request:** [Platform repair sweep](.agents/skills/platform-repair-sweep/SKILL.md), a renamed copy of upstream `openclaw-repair-sweep`.
+- **Simplify or audit tests:** unchanged upstream copies of [pr-simplify](.agents/skills/pr-simplify/SKILL.md) and [test-audit](.agents/skills/test-audit/SKILL.md).
 - Claude Code finds these through `.claude/skills`, a link to `.agents/skills`.
 
 ## Read when relevant

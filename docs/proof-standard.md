@@ -23,8 +23,8 @@ Use the unchanged `openclaw-testing` skill for OpenClaw work.
 - Long compositions need a named acceptance or release owner, without duplicate PR tests.
   This does not defer mandatory external API, authenticated or device acceptance.
 
-Generic `test-audit`, `pr-simplify` and `behavior-validator` belong in the OpenClaw harness.
-Discover and read them there when applicable. Do not maintain Platform copies.
+`test-audit` and `pr-simplify` are unchanged upstream copies in `.agents/skills`.
+`behavior-validator` belongs in the OpenClaw harness.
 If a packaged reference is absent, read its exact upstream revision.
 Missing required source blocks only the affected procedure.
 
