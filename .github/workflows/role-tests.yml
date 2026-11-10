@@ -34,6 +34,12 @@ jobs:
       - name: platform-role-self takes one commit on main and runs a fixed command
         run: python3 -I ansible/roles/gateway-runner/tests/test-role-self.py
 
+      - name: Frozen release source inspection binds C=Q and independent P without effect authority
+        run: python3 -I ansible/roles/gateway-runner/tests/test-plan-gate-release-source.py
+
+      - name: Dormant exact PR source binds head base merge tree without admitting a plan
+        run: python3 -I ansible/roles/gateway-runner/tests/test-plan-source-exact-pr.py
+
       - name: platform-openbao takes one known step and one commit on main
         run: python3 -I ansible/roles/gateway-runner/tests/test-platform-openbao.py
 

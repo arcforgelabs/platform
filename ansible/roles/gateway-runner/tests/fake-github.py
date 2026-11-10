@@ -17,8 +17,15 @@ blob and tarball calls: each pull request commit in CHANGED changes the files li
 main's tarball (MAIN_TREE) is served from /codeload/, where the tarball API
 redirects. Flag files in <dir> change that: redirect-elsewhere (the
 redirect points to another host) and tarball-unsafe (a member climbs out of
-the top directory). codeload-auth records any Authorization header sent to
-/codeload/.
+the top directory). codeload-auth records only presence of an Authorization
+header sent to /codeload/, never its value.
+
+Release inspection reuses older main commit c as independent tooling P,
+customer commit d as frozen C=Q, and b as its admitted release base.
+Flag files release-moved and release-unprotected alter its release branch.
+Exact PR 787 reuses merge b, head 1, protected base a and tree f. Flags
+exact-moved, exact-move-on-download and exact-no-pr-permission exercise
+stale metadata, movement after codeload and token-scope refusal.
 """
 import base64
 import hashlib
@@ -54,6 +61,7 @@ COMMITS = {  # commit -> the workflow file in it
     **{"0" * 39 + c: "main.yml" for c in "abcd"},
 }
 MAIN = "a" * 40
+EXACT_MERGE, EXACT_HEAD, EXACT_TREE = (char * 40 for char in "b1f")
 
 # main's tree, as its tarball holds it
 MAIN_TREE = {
@@ -224,17 +232,18 @@ def blob_sha(path: str) -> str:
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
-def main_tarball(directory: str) -> bytes:
-    top = f"arcforgelabs-platform-{MAIN}"  # GitHub names the top directory by the full commit
+def main_tarball(directory: str, commit: str = MAIN) -> bytes:
+    top = f"arcforgelabs-platform-{commit}"  # GitHub names the top directory by the full commit
     out = io.BytesIO()
     with tarfile.open(fileobj=out, mode="w:gz", format=tarfile.PAX_FORMAT) as tar:
-        tar.pax_headers = {"comment": MAIN}
-        dirs = sorted({"/".join(p.split("/")[:i]) for p in MAIN_TREE for i in range(1, p.count("/") + 1)})
+        tar.pax_headers = {"comment": commit}
+        tree = {**MAIN_TREE, "tofu/github/exact-pr.tf": b"# EXACT-PR-MERGE-CODE\n"} if commit == EXACT_MERGE else MAIN_TREE
+        dirs = sorted({"/".join(p.split("/")[:i]) for p in tree for i in range(1, p.count("/") + 1)})
         for name in [""] + dirs:
             info = tarfile.TarInfo(f"{top}/{name}".rstrip("/") + "/")
             info.type, info.mode = tarfile.DIRTYPE, 0o775
             tar.addfile(info)
-        for name, body in MAIN_TREE.items():
+        for name, body in tree.items():
             info = tarfile.TarInfo(f"{top}/{name}")
             if isinstance(body, tuple):
                 info.type, info.linkname = tarfile.SYMTYPE, body[1]
@@ -273,11 +282,14 @@ def serve(directory: str) -> None:
             parts = url.path.strip("/").split("/")
             if url.path == "/jwks":
                 return self.reply(200, keys)
-            if url.path == f"/codeload/{REPO}/legacy.tar.gz/{MAIN}":  # where the tarball redirects
+            if url.path in (f"/codeload/{REPO}/legacy.tar.gz/{commit}" for commit in (MAIN, EXACT_MERGE)):  # where the tarball redirects
                 if self.headers.get("Authorization"):
                     with open(f"{directory}/codeload-auth", "a") as f:
-                        f.write(self.headers["Authorization"] + "\n")
-                data = main_tarball(directory)
+                        f.write("authorization-present\n")
+                commit = parts[-1]
+                data = main_tarball(directory, commit)
+                if commit == EXACT_MERGE and os.path.exists(f"{directory}/exact-move-on-download"):
+                    open(f"{directory}/exact-moved", "w").close()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/x-gzip")
                 self.send_header("Content-Length", str(len(data)))
@@ -299,19 +311,41 @@ def serve(directory: str) -> None:
                 if name is None:
                     return self.reply(404, {"message": "No commit found"})
                 return self.reply(200, {"type": "file", "path": WORKFLOW, "sha": blob_sha(f"{directory}/{name}")})
-            if url.path == f"/repos/{REPO}/tarball/{MAIN}":
+            if url.path in (f"/repos/{REPO}/tarball/{commit}" for commit in (MAIN, EXACT_MERGE)):
+                commit = parts[-1]
                 host = "127.0.0.2:8765" if os.path.exists(f"{directory}/redirect-elsewhere") else "127.0.0.1:8765"
                 self.send_response(302)
-                target = f"{REPO}/legacy.tar.gz/{'c' * 40 if os.path.exists(f'{directory}/redirect-other-commit') else MAIN}"
+                target = f"{REPO}/legacy.tar.gz/{'c' * 40 if os.path.exists(f'{directory}/redirect-other-commit') else commit}"
                 self.send_header("Location", f"http://{host}/codeload/{target}?token=t")
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return None
+            if url.path == f"/repos/{REPO}/pulls/787":
+                head = "e" * 40 if os.path.exists(f"{directory}/exact-moved") else EXACT_HEAD
+                return self.reply(200, {"number": 787, "state": "open", "draft": False,
+                                        "merge_commit_sha": EXACT_MERGE,
+                                        "head": {"sha": head, "repo": {"full_name": REPO}},
+                                        "base": {"sha": MAIN, "ref": "main", "repo": {"full_name": REPO}}})
+            if url.path == f"/repos/{REPO}/git/ref/pull/787/merge":
+                return self.reply(200, {"ref": "refs/pull/787/merge",
+                                        "object": {"type": "commit", "sha": EXACT_MERGE}})
+            if url.path == f"/repos/{REPO}/git/commits/{EXACT_MERGE}":
+                return self.reply(200, {"sha": EXACT_MERGE, "tree": {"sha": EXACT_TREE},
+                                        "parents": [{"sha": MAIN}, {"sha": EXACT_HEAD}]})
             if url.path.startswith(f"/repos/{REPO}/compare/{MAIN}..."):
                 commit = url.path.rsplit("...", 1)[1]
                 if commit not in CHANGED:
                     return self.reply(404, {"message": "Not Found"})
                 return self.reply(200, {"status": "ahead", "files": compare_files(commit)})
+            release_history = {
+                f"{'c' * 40}...{MAIN}": "ahead",  # P remains in advancing main
+                f"{'b' * 40}...{'d' * 40}": "ahead",  # admitted base -> C
+                f"{'d' * 40}...{MAIN}": "diverged",  # C need not be on main
+            }
+            if url.path.startswith(f"/repos/{REPO}/compare/"):
+                status = release_history.get(parts[-1])
+                if status is not None:
+                    return self.reply(200, {"status": status})
             if url.path.startswith(f"/repos/{REPO}/git/commits/"):
                 commit = parts[-1]
                 if commit not in CHANGED:
@@ -334,7 +368,13 @@ def serve(directory: str) -> None:
                 return self.reply(200, {"sha": parts[-1], "size": len(body), "encoding": "base64",
                                         "content": base64.encodebytes(body).decode()})
             if url.path == f"/repos/{REPO}/branches/main":
-                return self.reply(200, {"name": "main", "commit": {"sha": MAIN}})
+                return self.reply(200, {"name": "main", "protected": True, "commit": {"sha": MAIN}})
+            if url.path == f"/repos/{REPO}/branches/release%2F2026.11.10":
+                return self.reply(200, {
+                    "name": "release/2026.11.10",
+                    "protected": not os.path.exists(f"{directory}/release-unprotected"),
+                    "commit": {"sha": ("f" if os.path.exists(f"{directory}/release-moved") else "d") * 40},
+                })
             if url.path.startswith(f"/repos/{REPO}/actions/jobs/"):
                 job = JOBS.get(int(parts[-1]))
                 if job and job["id"] in LAGGING:
@@ -351,6 +391,8 @@ def serve(directory: str) -> None:
             if self.path.startswith("/app/installations/") and self.path.endswith("/access_tokens"):
                 with open(f"{directory}/app-token-requests", "a") as f:
                     f.write(json.dumps(body, sort_keys=True) + "\n")
+                if body.get("permissions", {}).get("pull_requests") == "read" and os.path.exists(f"{directory}/exact-no-pr-permission"):
+                    return self.reply(403, {"message": "pull_requests read unavailable"})
                 return self.reply(201, {"token": APP_TOKEN})
             return self.reply(404, {"message": "Not Found"})
 

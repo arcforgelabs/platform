@@ -4,6 +4,8 @@
     platform-plan-gate <stack name>           < the job's GitHub OIDC token
     platform-plan-gate --apply <stack name>   < the job's GitHub OIDC token
                                               (prints the checked commit)
+    platform-plan-gate --release-source <stack name> < OIDC token
+                                              (read-only source identity JSON)
 
 platform-tofu runs this before it decrypts anything for a plan or an apply
 that the runner asked for. It exits 0 to allow it, or prints why not and
@@ -80,6 +82,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+import urllib.parse
 
 import importlib.machinery
 import importlib.util
@@ -101,6 +104,8 @@ MAIN = "refs/heads/main"
 MAIN_EVENTS = ("push", "schedule", "workflow_dispatch")
 CONFIG = "/etc/arcforge/platform/runner.json"
 POLICY = "/etc/arcforge/platform/plan-stacks"
+# Not installed by default; this authorizes source inspection, never an effect.
+RELEASE_SOURCES = "/etc/arcforge/platform/release-sources"
 # Seconds between job reads while GitHub still shows our job wrong. On
 # 27 Oct 2026 it showed a running job as queued, with no runner, for over
 # 35 seconds (#413).
@@ -317,16 +322,78 @@ def check_github(claims: dict, repo: str, job: str, need_head: bool) -> str:
     return main_sha
 
 
+def release_source(claims: dict, repo: str, stack: str) -> dict:
+    """Resolve an admitted frozen source, not qualification or effect success.
+
+    Root policy supplies reviewed release history, not a branch-name convention.
+    C=Q follows upstream qualification admission. P remains independent tooling.
+    """
+    policy = json.loads(root_file(RELEASE_SOURCES))
+    if (not isinstance(policy, dict) or set(policy) != {"version", "sources"}
+            or type(policy["version"]) is not int or policy["version"] != 1
+            or not isinstance(policy["sources"], dict)):
+        raise Refused("release-sources needs version 1 and exact source bindings")
+    binding = policy["sources"].get(stack)
+    fields = {"repository", "releaseRef", "baseSha", "candidateSha", "candidateTree",
+              "qualificationSha", "toolingSha"}
+    if not isinstance(binding, dict) or set(binding) != fields:
+        raise Refused(f"no complete protected release source binding for {stack}")
+    if binding["repository"] != repo:
+        raise Refused("release source repository does not match this gateway")
+    for name in ("baseSha", "candidateSha", "candidateTree", "qualificationSha", "toolingSha"):
+        if not isinstance(binding[name], str) or not re.fullmatch(r"[0-9a-f]{40}", binding[name]):
+            raise Refused(f"release source {name} is not an immutable Git identity")
+    if binding["qualificationSha"] != binding["candidateSha"]:
+        raise Refused("release source requires the exact C=Q identity")
+    if (binding["toolingSha"] != claims.get("workflow_sha")
+            or claims.get("sha") != binding["toolingSha"] or claims.get("ref") != MAIN):
+        raise Refused("release source P does not match the independently trusted executing workflow")
+    ref = binding["releaseRef"]
+    if not isinstance(ref, str) or not re.fullmatch(r"refs/heads/release/[0-9]{4}\.(?:[1-9]|1[0-2])\.[1-9][0-9]*", ref):
+        raise Refused("release source must name an admitted fixed release branch")
+
+    token = token_tool.installation_token({"contents": "read"})
+
+    def get(path):
+        return token_tool.github("GET", f"/repos/{repo}/{path}", token)
+
+    # P is protected-main tooling, not code chosen by C. Main ancestry must
+    # not authorize C: selected release fixes can diverge from main.
+    main = get("branches/main")
+    main_sha = main.get("commit", {}).get("sha")
+    if (main.get("name") != "main" or main.get("protected") is not True
+            or not re.fullmatch(r"[0-9a-f]{40}", str(main_sha))):
+        raise Refused("release source P requires protected main")
+    if get(f"compare/{binding['toolingSha']}...{main_sha}").get("status") not in ("ahead", "identical"):
+        raise Refused("release source P is not in protected main history")
+    branch_name = ref.removeprefix("refs/heads/")
+    branch = get("branches/" + urllib.parse.quote(branch_name, safe=""))
+    candidate = binding["candidateSha"]
+    if (branch.get("name") != branch_name or branch.get("protected") is not True
+            or branch.get("commit", {}).get("sha") != candidate):
+        raise Refused("the protected release branch is missing, unprotected or moved from C")
+    if get(f"compare/{binding['baseSha']}...{candidate}").get("status") not in ("ahead", "identical"):
+        raise Refused("C is not in the admitted protected release history")
+    commit = get(f"git/commits/{candidate}")
+    if commit.get("sha") != candidate or commit.get("tree", {}).get("sha") != binding["candidateTree"]:
+        raise Refused("release source commit/tree does not match C")
+    return {"kind": "arcforge.release-source/v1", **binding, "stack": stack,
+            "effectAuthorized": False}
+
+
 def main() -> None:
     if os.geteuid() != 0:
         raise SystemExit("run as root")
     args = sys.argv[1:]
     mode = "plan"
-    if args[:1] == ["--apply"]:
+    if args[:1] == ["--release-source"]:
+        mode = "release-source"
+        args = args[1:]
+    elif args[:1] == ["--apply"]:
         mode = "apply"
         args = args[1:]
     if len(args) != 1 or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", args[0]):
-        raise SystemExit("usage: platform-plan-gate [--apply] <stack name>  < oidc-token")
+        raise SystemExit("usage: platform-plan-gate [--apply|--release-source] <stack name>  < oidc-token")
     stack = args[0]
     try:
         raw = sys.stdin.buffer.read(MAX_TOKEN + 1)
@@ -344,8 +411,9 @@ def main() -> None:
                 raise Refused(f"{APPLY_POLICY} must be a JSON list of stack names")
         claims = verify_token(token, time.time())
         check_claims(claims, repo, stack, policy, apply_policy)
-        main_sha = check_github(claims, repo, JOBS[mode], need_head=mode == "apply")
+        main_sha = check_github(claims, repo, JOBS["plan" if mode == "release-source" else mode], need_head=mode == "apply")
         data = data_dir(policy.get(stack), stack) if mode == "plan" else None
+        source = release_source(claims, repo, stack) if mode == "release-source" else None
     except Refused as reason:
         print(f"platform-plan-gate: refused: {reason}", file=sys.stderr)
         sys.exit(1)
@@ -354,7 +422,10 @@ def main() -> None:
         print(f"platform-plan-gate: refused: {type(error).__name__}: {error}", file=sys.stderr)
         sys.exit(1)
     print(f"platform-plan-gate: {claims['event_name']} {claims['ref']} run {claims['run_id']} may {mode} {stack}", file=sys.stderr)
-    if mode == "apply":
+    if mode == "release-source":
+        # Not a platform-tofu instruction: existing callers reject JSON.
+        print(json.dumps(source, sort_keys=True))
+    elif mode == "apply":
         # platform-tofu records it as the stack's last applied commit.
         print(claims["sha"])
     elif data is not None and claims["event_name"] == "pull_request":

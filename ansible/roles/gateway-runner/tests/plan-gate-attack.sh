@@ -500,17 +500,6 @@ for case in "bootstrap honest" "github honest" "prod-arc-node push" "customers p
   printed="$("$lib/platform-plan-gate" "$1" <<<"$(mint "$2")" 2>/dev/null)"; code=$?
   [ "$code" = 0 ] && [ "$printed" = checkout ] && pass "the gate prints checkout for $1 on $2" || fail "gate stdout for $1 on $2 ($code): $printed"
 done
-# A gate that prints nothing, or anything else, plans nothing.
-cp "$lib/platform-plan-gate" /tmp/gate.saved
-for line in "" "main-code" "checkout extra"; do
-  printf '#!/bin/sh\ncat >/dev/null\nprintf "%%s\\n" "%s"\n' "$line" >/tmp/odd-gate
-  install -o root -g root -m 0700 /tmp/odd-gate "$lib/platform-plan-gate"
-  rm -f /tmp/sops-ran /tmp/sdrun.args
-  out="$(runner_sudo /usr/local/sbin/platform-tofu plan tofu/bootstrap <<<"$(mint honest)" 2>&1)" && fail "planned with gate line '$line'" ||
-    { grep -q 'the gate gave no source' <<<"$out" && [ ! -e /tmp/sops-ran ] && [ ! -e /tmp/sdrun.args ] &&
-      pass "a gate line '$line' plans nothing and decrypts nothing" || fail "gate line '$line': $out"; }
-done
-install -o root -g root -m 0700 /tmp/gate.saved "$lib/platform-plan-gate"
 printed="$("$lib/platform-plan-gate" customers <<<"$(mint data)" 2>/dev/null)"
 [ "$printed" = "main-code $(printf 'a%.0s' $(seq 40)) $(printf 'd%.0s' $(seq 40)) customers" ] &&
   pass "the gate prints main's commit, the pull request's commit and the data directory for customers" || fail "gate stdout: $printed"
@@ -519,6 +508,174 @@ cp /etc/arcforge/platform/plan-stacks /tmp/plan-stacks.saved
 python3 -I -c 'import json, sys; p = json.load(open(sys.argv[1])); p["customers"]["extra"] = 1; json.dump(p, open(sys.argv[1], "w"))' /etc/arcforge/platform/plan-stacks
 try "needs exactly class and a data directory" tofu/customers data
 cp /tmp/plan-stacks.saved /etc/arcforge/platform/plan-stacks
+
+echo "== 10. Installed frozen release inspection: real root policy and HTTP transport, no effect"
+# Reuse push's authenticated live plan job. P is the older main commit c;
+# main is now a, while admitted base b -> C=d diverges from main.
+release_policy=/etc/arcforge/platform/release-sources
+cat >"$release_policy" <<'JSON'
+{"version":1,"sources":{"prod-arc-node":{"repository":"arcforgelabs/platform","releaseRef":"refs/heads/release/2026.11.10","baseSha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","candidateSha":"dddddddddddddddddddddddddddddddddddddddd","candidateTree":"798b600584b1e72e2960f5ba5b7e62d8fe0aeb11","qualificationSha":"dddddddddddddddddddddddddddddddddddddddd","toolingSha":"cccccccccccccccccccccccccccccccccccccccc"}}}
+JSON
+chmod 0600 "$release_policy"
+release_inspect() {
+  local token
+  rm -f /tmp/sops-ran /tmp/sdrun.args
+  token="$(mint push '{"sha":"cccccccccccccccccccccccccccccccccccccccc","workflow_sha":"cccccccccccccccccccccccccccccccccccccccc","job_workflow_sha":"cccccccccccccccccccccccccccccccccccccccc"}')" || return
+  "$lib/platform-plan-gate" --release-source prod-arc-node <<<"$token" >/tmp/release.out 2>/tmp/release.err
+}
+release_quiet() {
+  [ ! -e /tmp/sops-ran ] && [ ! -e /tmp/sdrun.args ]
+}
+release_inspect; code=$?
+# Exact inspection JSON is neither checkout/main-code nor an apply commit.
+if [ "$code" = 0 ] && release_quiet && python3 -I - /tmp/release.out <<'PYRELEASE'
+import json, sys
+with open(sys.argv[1]) as f:
+    result = json.load(f)
+expected = {
+    "kind": "arcforge.release-source/v1", "stack": "prod-arc-node", "effectAuthorized": False,
+    "repository": "arcforgelabs/platform", "releaseRef": "refs/heads/release/2026.11.10",
+    "baseSha": "b" * 40, "candidateSha": "d" * 40,
+    "candidateTree": "798b600584b1e72e2960f5ba5b7e62d8fe0aeb11",
+    "qualificationSha": "d" * 40, "toolingSha": "c" * 40,
+}
+assert result == expected and result["effectAuthorized"] is False, result
+PYRELEASE
+then
+  pass "installed --release-source accepts protected divergent C=Q, independent P and exact tree, without decrypting or starting a unit"
+  cat /tmp/release.out
+else
+  fail "release inspection ($code): $(cat /tmp/release.err /tmp/release.out)"
+fi
+# Feed the actual success object into the existing unexpected-gate-output
+# consumer test below; even a successful inspection must never authorize it.
+release_printed="$(cat /tmp/release.out)"
+release_refused() { # <expected diagnostic> <case label>
+  local code
+  release_inspect; code=$?
+  if [ "$code" = 1 ] && [ ! -s /tmp/release.out ] && release_quiet && grep -Fq -- "$1" /tmp/release.err; then
+    pass "installed --release-source refused $2 with empty stdout and no effect: $(cat /tmp/release.err)"
+  else
+    fail "release refusal $2 expected '$1' ($code): $(cat /tmp/release.err /tmp/release.out)"
+  fi
+}
+for flag in release-moved release-unprotected; do
+  touch "$fake/$flag"
+  release_refused "the protected release branch is missing, unprotected or moved from C" "$flag"
+  rm -f "$fake/$flag"
+done
+chmod 0620 "$release_policy"
+release_refused "$release_policy is not a root-owned file" writable-policy
+chmod 0600 "$release_policy"
+chown platform-runner:platform-runner "$release_policy"
+release_refused "$release_policy is not a root-owned file" runner-owned-policy
+chown root:root "$release_policy"
+mv "$release_policy" /tmp/release-sources.link-target
+ln -s /tmp/release-sources.link-target "$release_policy"
+release_refused "$release_policy is not a root-owned file" symlink-policy
+rm -f "$release_policy"
+mv /tmp/release-sources.link-target "$release_policy"
+chmod 0775 /etc/arcforge/platform
+release_refused "/etc/arcforge/platform is not a root-owned directory" writable-policy-directory
+chmod 0755 /etc/arcforge/platform
+rm -f "$release_policy"
+release_refused "FileNotFoundError: [Errno 2] No such file or directory: '$release_policy'" missing-policy
+
+# A gate that prints nothing, or anything else, plans nothing.
+cp "$lib/platform-plan-gate" /tmp/gate.saved
+for line in "" "main-code" "checkout extra" "$release_printed"; do
+  printf '%s\n' "$line" >/tmp/odd-gate.out
+  printf '#!/bin/sh\ncat >/dev/null\ncat /tmp/odd-gate.out\n' >/tmp/odd-gate
+  install -o root -g root -m 0700 /tmp/odd-gate "$lib/platform-plan-gate"
+  rm -f /tmp/sops-ran /tmp/sdrun.args
+  out="$(runner_sudo /usr/local/sbin/platform-tofu plan tofu/bootstrap <<<"$(mint honest)" 2>&1)" && fail "planned with gate line '$line'" ||
+    { grep -q 'the gate gave no source' <<<"$out" && [ ! -e /tmp/sops-ran ] && [ ! -e /tmp/sdrun.args ] &&
+      pass "a gate line '$line' plans nothing and decrypts nothing" || fail "gate line '$line': $out"; }
+done
+install -o root -g root -m 0700 /tmp/gate.saved "$lib/platform-plan-gate"
+
+echo "== 11. Installed dormant exact PR source: real App helper and archive HTTP transport"
+# This is the internal owner contract, not a new admitted CLI/plan route.
+# The existing container guard, root install and throwaway App signing key
+# above apply. No module, token, transport or archive method is mocked.
+rm -f /tmp/sops-ran /tmp/sdrun.args "$fake/codeload-auth"
+if python3 -I - "$fake" <<'PYEXACT'
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sys
+import tarfile
+import tempfile
+import urllib.error
+
+assert os.geteuid() == 0 and Path("/.dockerenv").is_file(), "container root only"
+loader = importlib.machinery.SourceFileLoader("installed_plan_source", "/usr/local/libexec/platform-runner/platform-plan-source")
+source = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+loader.exec_module(source)
+fixture = Path(sys.argv[1])
+with tempfile.TemporaryDirectory(prefix="exact-pr-", dir="/run/platform-tofu") as directory:
+    archive = Path(directory) / "source.tar"
+
+    def build():
+        return source.build_exact_pr_source(787, "1" * 40, "a" * 40, "b" * 40, "f" * 40, str(archive))
+
+    expected = {"repository": "arcforgelabs/platform", "pullRequest": 787,
+                "headSha": "1" * 40, "baseSha": "a" * 40,
+                "candidateSha": "b" * 40, "candidateTree": "f" * 40}
+    assert build() == expected
+    assert archive.stat().st_mode & 0o777 == 0o600
+    with tarfile.open(archive) as tar:
+        assert tar.extractfile("./tofu/github/exact-pr.tf").read() == b"# EXACT-PR-MERGE-CODE\n"
+    requests = [json.loads(line) for line in (fixture / "app-token-requests").read_text().splitlines()]
+    assert requests[-1] == {"permissions": {"contents": "read", "pull_requests": "read"}, "repositories": ["platform"]}
+    assert not (fixture / "codeload-auth").exists(), "App token forwarded to codeload"
+    print("PASS: installed builder composes exact merge archive through real token/API/redirect transport")
+
+    accepted = archive.read_bytes()
+    try:
+        build()
+        raise AssertionError("replaced accepted archive")
+    except FileExistsError:
+        assert archive.read_bytes() == accepted
+    print("PASS: installed exact source preserves existing accepted output")
+    archive.unlink()
+
+    cases = [
+        ("exact-moved", source.Refused, "same-repository"),
+        ("exact-move-on-download", source.Refused, "same-repository"),
+        ("tarball-unsafe", source.Refused, "unsafe path"),
+        ("redirect-other-commit", source.Refused, "tarball redirect is for"),
+        ("redirect-elsewhere", source.Refused, "tarball redirects to"),
+        ("exact-no-pr-permission", urllib.error.HTTPError, "403"),
+    ]
+    for flag, error_type, reason in cases:
+        (fixture / flag).touch()
+        try:
+            try:
+                build()
+                raise AssertionError(f"accepted {flag}")
+            except error_type as error:
+                assert reason in str(error), (flag, str(error))
+            assert not archive.exists(), f"partial source survived {flag}"
+            assert not Path("/tmp/sops-ran").exists() and not Path("/tmp/sdrun.args").exists()
+            assert not (fixture / "codeload-auth").exists()
+            print(f"PASS: installed exact source refuses {flag}, leaving no output or effect")
+        finally:
+            (fixture / flag).unlink()
+            if (fixture / "exact-moved").exists():
+                (fixture / "exact-moved").unlink()
+PYEXACT
+then pass "installed exact PR source transport and refusal boundaries"; else fail "installed exact PR source transport"; fi
+# The internal callable is intentionally unavailable through the installed CLI.
+if "$lib/platform-plan-source" --exact-pr-source 787 >/tmp/exact-cli.out 2>/tmp/exact-cli.err; then
+  fail "installed CLI enabled exact PR source"
+else
+  [ ! -s /tmp/exact-cli.out ] && grep -Fq 'platform-plan-source <main commit>' /tmp/exact-cli.err &&
+    [ ! -e /tmp/sops-ran ] && [ ! -e /tmp/sdrun.args ] &&
+    pass "installed CLI remains closed, with no decrypt or unit start" || fail "unexpected exact-source CLI refusal"
+fi
 
 echo
 [ "$fails" = 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }
