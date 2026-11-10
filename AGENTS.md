@@ -27,13 +27,10 @@ Reusable release workflows: https://github.com/openclaw/release-workflows.
 
 ## Project skills
 
-- **Issue and PR work:** [Platform PR maintainer](.agents/skills/platform-pr-maintainer/SKILL.md), a renamed copy of upstream `openclaw-pr-maintainer`.
-- **Multi-item repair campaign, only on request:** [Platform repair sweep](.agents/skills/platform-repair-sweep/SKILL.md), a renamed copy of upstream `openclaw-repair-sweep`.
-- **Simplify or audit tests:** unchanged upstream copies of [pr-simplify](.agents/skills/pr-simplify/SKILL.md) and [test-audit](.agents/skills/test-audit/SKILL.md).
-- **Secret scanning alerts:** [Platform secret scanning maintainer](.agents/skills/platform-secret-scanning-maintainer/SKILL.md), a renamed copy of upstream `openclaw-secret-scanning-maintainer`.
-- **Docs and agent instruction files:** unchanged upstream [technical-documentation](.agents/skills/technical-documentation/SKILL.md).
-- **PR or issue agent transcripts, only on request:** unchanged upstream [agent-transcript](.agents/skills/agent-transcript/SKILL.md).
-- Upstream skills keep their upstream names. Only a skill with an `openclaw-` name that points at OpenClaw-only files gets a `platform-` name.
+`.agents/skills` holds the full upstream OpenClaw skill set (openclaw/openclaw `5fecd06`) with upstream names and bodies. Only relative links to upstream-only files point at the pinned upstream source.
+
+- Renamed, because the upstream skill has an `openclaw-` name and points at OpenClaw-only files: [platform-pr-maintainer](.agents/skills/platform-pr-maintainer/SKILL.md) (issue and PR work), [platform-repair-sweep](.agents/skills/platform-repair-sweep/SKILL.md) (multi-item campaign, only on request), [platform-secret-scanning-maintainer](.agents/skills/platform-secret-scanning-maintainer/SKILL.md) and [platform-testing](.agents/skills/platform-testing/SKILL.md). Each lists its Platform differences.
+- Every other skill keeps its upstream name. Many cover OpenClaw app work (channels, releases, UI). Use one only when its subject exists in Platform. Root Platform safeguards win.
 - Claude Code finds these through `.claude/skills`, a link to `.agents/skills`.
 
 ## Read when relevant
