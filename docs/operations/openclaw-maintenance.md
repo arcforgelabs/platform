@@ -27,6 +27,9 @@ backup/replication recovery and the original regression cases. Record skipped ca
 as untested and background cycles as pending until observed. Stop expansion on a
 new required-workflow regression; source checks are not live acceptance.
 
+General proof principles are in the [proof standard](../proof-standard.md).
+This page keeps the exact-candidate, backup, native-updater and useful-work rules.
+
 ## Plugin changes
 
 Do not reinstall the same version merely to refresh metadata on a live Gateway.

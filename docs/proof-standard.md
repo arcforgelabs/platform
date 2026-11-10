@@ -53,6 +53,9 @@ If the real flow cannot run, name the gap in Evidence.
 
 ## Rule 4: pull request checks are the broad proof
 
+- Changed inputs select the affected owners, consumers and protected checks.
+- Reused evidence stays valid only while the commit, configuration and dependencies stay unchanged.
+- Cheap static guards run before a merge.
 - Before a push, run only the tests for the code you changed, plus lint and format.
 - The pull request checks run the broad suites.
 - A failure is a defect. Fix it, or record it in the pull request with what you tried.
