@@ -61,8 +61,11 @@ The relay holds no publication credential.
 Effective branch rules name repository ruleset `24701994`.
 Its required checks bind GitHub Actions App `15368`:
 `context`, `static`, `plan`, `role-test`, `box-policy`, `secret-scan`.
-Strict required checks remain enabled. Approval count is zero.
-Independent source review remains a separate requirement.
+Strict required checks were enabled at that observation. Approval count was zero.
+Samuel selected non-strict branch freshness on 10 November 2026.
+`tofu/github/main.tf` sets `strict_required_status_checks_policy = false`.
+A source merge alone does not activate it; verify the live rule after gateway apply.
+All six required checks and independent source review remain necessary.
 
 Owners: [`tofu/github/main.tf`](../../tofu/github/main.tf),
 [GitHub stack runbook](../../tofu/github/README.md),
@@ -104,7 +107,8 @@ Missing checks, pending checks, stale attempts and failed checks are not success
 
 After any substantive head change, refresh review and affected proof.
 Retain valid unchanged-input evidence, but never present old CI as current-head success.
-A conflict or strict-check refusal can require a base refresh.
+A conflict, failed check or material integration risk can require a base refresh.
+A live strict-check refusal means the freshness change is not active; inspect the rule.
 Do not rebase only because main advanced.
 
 Before landing, inspect applicable automatic deployment inputs and the previous main run.

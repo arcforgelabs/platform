@@ -108,7 +108,12 @@ Ruleset `main` (id `24701994`, imported in `main.tf`) retains:
 - PRs with zero required approvals; no mandatory code-owner or last-push
   approval. Independent review remains part of delivery; CODEOWNERS routes it.
 - GitHub Actions app 15368 checks: `context`, `static`, `plan`, `role-test`,
-  `box-policy` and `secret-scan`, with strict freshness.
+  `box-policy` and `secret-scan`, without mandatory branch freshness.
+  Samuel selected this on 10 November 2026 to match OpenClaw's
+  [required-check rule](https://github.com/openclaw/openclaw/rules/19130959).
+  Main advancing alone does not require a refresh. Conflicts, failed checks
+  and material integration risk still require investigation.
+  This source change needs a separate gateway apply and API readback.
 - Squash-only merges, linear history, no deletion or force push. Individual PR
   commit signatures are not required. GitHub's signed squash integration is
   not deployed-byte provenance.
