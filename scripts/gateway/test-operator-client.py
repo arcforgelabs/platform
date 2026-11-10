@@ -185,6 +185,38 @@ class IntegrationTests(unittest.TestCase):
                 client.request(wire, {})
             read.assert_not_called()
 
+    def test_wazuh_status_uses_only_the_fixed_existing_owner(self):
+        wire = "775 wazuh-status"
+        cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example",
+               "known_hosts": "/unused-fixture", "machine_token_file": "/unused-token"}
+        # Stop at the credential boundary. No certificate, SSH or native fixture runs.
+        class CredentialBoundary(Exception):
+            pass
+        with patch.object(client, "trusted_file", side_effect=CredentialBoundary) as read:
+            with self.assertRaises(CredentialBoundary):
+                client.request(wire, cfg)
+            read.assert_called_once_with("/unused-fixture")
+        for account in ("arc-operator", "aegis-operator", "samuel"):
+            with self.subTest(account=account), patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire, "BAO_TOKEN": "not-forwarded"}), patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 7)) as run:
+                self.assertEqual(forced.main(), 2 if account == "samuel" else 7)
+                if account == "samuel":
+                    run.assert_not_called()
+                else:
+                    self.assertEqual(run.call_count, 1)
+                    self.assertEqual(run.call_args.args[0], ["/usr/bin/sudo", "-n", "/usr/local/sbin/platform-wazuh", "status"])
+                    self.assertEqual(run.call_args.kwargs["stdin"], subprocess.DEVNULL)
+                    self.assertEqual(set(run.call_args.kwargs["env"]), {"PATH", "LANG"})
+        for bad in (wire + " prod-keycloak", wire + " " + "a" * 40, wire + " --check",
+                    wire + " --query up", wire + ";id", wire + "\n", "775 status",
+                    "775 wazuh-status ", "775  wazuh-status", "776 wazuh-status"):
+            with self.subTest(wire=bad), patch.object(client, "trusted_file") as read:
+                with self.assertRaises(client.Refused):
+                    client.request(bad, cfg)
+                read.assert_not_called()
+            with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": bad}), patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run") as run:
+                self.assertEqual(forced.main(), 2)
+                run.assert_not_called()
+
     def test_team_lifecycle_is_account_bound_before_credentials_and_sudo(self):
         sha = "a" * 40
         modes = ("check", "layout", "apply", "sandbox-test", "restore-test", "tunnel-proof", "tunnel-proof-cleanup")
