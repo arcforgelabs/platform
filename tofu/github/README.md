@@ -199,8 +199,6 @@ With the pinned OpenTofu from versions.yaml (no provider credentials):
     tofu -chdir=tofu/github init -backend=false -input=false -lockfile=readonly
     tofu -chdir=tofu/github validate
     tofu -chdir=tofu/github test -filter=tests/organization.tftest.hcl
-    python3 -I scripts/github-alignment/test-upstream-watch
-    python3 -I scripts/github-alignment/upstream-watch --check-register
 
 The two test plans use a mocked GitHub provider and target only the organization
 resource, avoiding unrelated Platform imports. They prove the disabled default

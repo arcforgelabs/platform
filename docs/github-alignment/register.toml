@@ -3,8 +3,8 @@
 # One row per area. It records how close our GitHub setup is to the public
 # upstream OpenClaw setup today, where the plan takes it, and why a gap stays.
 # The target moves when upstream moves, so every gap has a reason, the date we
-# decided it and a re-check trigger. scripts/github-alignment/upstream-watch
-# checks this file on every pull request and each week.
+# decided it and a re-check trigger. An agent re-checks a row by hand when its
+# recheck_by date passes (docs/github-alignment/README.md).
 #
 # status: match | partial | gap | recorded-gap | not-for-us
 #   gap          = we plan to close it (see phase)

@@ -11,7 +11,6 @@ Upstream moves fast, so the target moves too. This folder is the living record.
 | File | What it holds |
 | --- | --- |
 | [register.toml](register.toml) | One row per area: upstream, ours, status, score today and after the plan, phase, the reason a gap stays, the date we decided, and the re-check trigger. |
-| [snapshot.json](snapshot.json) | The names upstream published when we last matched: workflows, path label rules, issue forms, PR sections, root AGENTS.md sections, code owner teams, bot app keys, bot names and ClawSweeper labels, with the upstream commits. |
 
 ## Ownership decision — 7 November 2026
 
@@ -35,7 +34,7 @@ for his personal IAMSamuelRodda repository. Ownership boundaries:
   release dispatch, signing, publication or a new token grant.
 - **Common skills:** [openclaw/agent-skills](https://github.com/openclaw/agent-skills)
   is canonical. Its installer supplies selected common skills, not independently
-  maintained hand-copied long upstream skills in the tools payload. Product
+  maintained hand-copied long upstream skills. Product
   skills stay with their products. Platform's own rules live in its root
   `AGENTS.md`; its project skills are the upstream OpenClaw set in
   `.agents/skills` (submodule links, Dependabot updates). Tools is retired.
@@ -77,22 +76,12 @@ and the activation boundary. It does not copy the OpenClaw engine.
 
 ## How it stays current
 
-1. An agent runs `scripts/github-alignment/upstream-watch` by hand. It clones
-   the public upstream `.github` folder (no key) and compares it with
-   `snapshot.json`. The weekly workflow was removed on 10 November 2026: it had
-   no upstream counterpart.
-2. For each set that changed it opens or updates one `Upstream drift: ...`
-   issue. The issue names the register rows that follow that set.
-3. For each row with a `recheck_by` date that has passed it opens a
-   `Re-check due: ...` issue.
-4. An agent answers the issue with one pull request. It either matches
-   upstream, or keeps the gap and writes the reason, date and trigger in the
-   register. Then it refreshes the snapshot:
-   `scripts/github-alignment/upstream-watch --write-snapshot`.
-   A choice that changes money or a goal goes to Samuel on a decision card.
-
-Every pull request that touches this folder runs the unit tests and checks
-that each register row has every field.
+When an area changes upstream or a row's `recheck_by` date passes, an agent
+reads the public upstream source and answers with one pull request. It either
+matches upstream, or keeps the gap and writes the reason, date and trigger in
+the register. A choice that changes money or a goal goes to Samuel on a
+decision card. The upstream-watch script and its snapshot were removed on
+10 November 2026: they had no upstream counterpart.
 
 ## Gap reasons
 
