@@ -21,6 +21,7 @@ import {
 import { CollectionToolbar, NoMatch } from '@/components/collection-toolbar'
 import { Page, QueryView } from '@/components/page'
 import { Invite, InviteActions } from './invite'
+import { RoleControl } from './role'
 
 const roleLabel = { owner: 'Owner', admin: 'Admin', member: 'Member' }
 
@@ -141,19 +142,29 @@ function People({ team, search }: { team: TeamData; search: string }) {
                             email={m.email}
                           />
                         ) : (
-                          team.claws.map((c) => (
-                            <label
-                              key={c.name}
-                              className='flex items-center justify-between gap-3 text-sm'
-                            >
-                              {c.label}
-                              <Switch
-                                aria-label={`${m.name} can open ${c.label}`}
-                                checked={m.claws.includes(c.name)}
-                                onCheckedChange={(v) => toggle(m, c.name, v)}
+                          <>
+                            {team.claws.map((c) => (
+                              <label
+                                key={c.name}
+                                className='flex items-center justify-between gap-3 text-sm'
+                              >
+                                {c.label}
+                                <Switch
+                                  aria-label={`${m.name} can open ${c.label}`}
+                                  checked={m.claws.includes(c.name)}
+                                  onCheckedChange={(v) => toggle(m, c.name, v)}
+                                />
+                              </label>
+                            ))}
+                            {team.account?.role === 'owner' && m.uid && (
+                              <RoleControl
+                                accountId={team.account.id}
+                                uid={m.uid}
+                                name={m.name}
+                                role={m.role}
                               />
-                            </label>
-                          ))
+                            )}
+                          </>
                         )}
                       </div>
                     </TableCell>

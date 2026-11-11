@@ -1,0 +1,1 @@
+import{r as e}from"./index-EpoRIs7i.js";var t=e;export{t as component};

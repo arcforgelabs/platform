@@ -82,8 +82,8 @@ Every write passes the write guard: the console's own origin, JSON, at most
 | ------- | -------------- | ------------------- | ---------- | ----- |
 | My accounts and my live role in each | every page | `/api/me` `accounts` | `worker/index.test.ts`, `e2e/accounts-directory.spec.ts` | Built, not live |
 | See the team: a User sees names and roles; Owner and Admin also see addresses, box places and open invites | Team, `/team` | `GET /api/accounts/:id/team` | `worker/routes/team.test.ts`, `src/features/team/index.test.tsx` | Built, not live |
-| Invite, send again, take back (Owner, Admin) | Team, `/team` | `POST /api/accounts/:id/invites`, `POST …/invites/:inviteId/resend`, `DELETE …/invites/:inviteId` | `worker/routes/team.test.ts`, `e2e/accounts-directory.spec.ts` | Route built; page in 2.5 |
-| Change a role (Owner only; the last Owner stays) | Team, `/team` | `PUT /api/accounts/:id/members/:uid/role` | `worker/routes/team.test.ts`, `e2e/accounts-directory.spec.ts` | Route built; page in 2.6 |
+| Invite, send again, take back (Owner, Admin) | Team, `/team` | `POST /api/accounts/:id/invites`, `POST …/invites/:inviteId/resend`, `DELETE …/invites/:inviteId` | `worker/routes/team.test.ts`, `e2e/accounts-directory.spec.ts` | Built, not live |
+| Change a role (Owner only; the last Owner stays) | Team, `/team` | `PUT /api/accounts/:id/members/:uid/role` | `worker/routes/team.test.ts`, `src/features/team/role.test.tsx`, `e2e/accounts-directory.spec.ts` | Built, not live |
 | Remove a person (Admin: Users only; Owner: anyone) | Team, `/team` | `DELETE /api/accounts/:id/members/:uid` | `worker/routes/team.test.ts` | Route checks built; removal waits on a decision |
 | Every change writes an audit row | none | D1 `account_audit` (`migrations/0003_account_audit.sql`) | `worker/audit.test.ts` | Built, not live |
 
