@@ -1,0 +1,37 @@
+{
+  "name": "xero",
+  "version": "2026.10.2",
+  "description": "Local Xero MCP and CLI plugin with user OAuth, rate governance, finance rules, and optional reconciliation support.",
+  "author": {
+    "name": "Arc Forge"
+  },
+  "license": "UNLICENSED",
+  "keywords": [
+    "xero",
+    "accounting",
+    "finance",
+    "mcp",
+    "oauth"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Xero",
+    "shortDescription": "Operate Xero through local OAuth, MCP, and finance-rule helpers.",
+    "longDescription": "Use the repo-local Xero connector as a Codex plugin: authenticate with a user's Xero account, run the official Xero MCP through the local token provider, apply rate guardrails, audit proposed writes, and keep reconciliation browser work optional.",
+    "developerName": "Arc Forge",
+    "category": "Productivity",
+    "capabilities": [
+      "MCP",
+      "CLI",
+      "OAuth",
+      "Finance"
+    ],
+    "defaultPrompt": [
+      "Check my Xero connector auth and tenant status.",
+      "Prepare a dry-run Xero invoice/payment audit.",
+      "Show the Xero API/CDP reconciliation boundary."
+    ],
+    "brandColor": "#13B5EA"
+  }
+}

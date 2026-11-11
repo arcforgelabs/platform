@@ -10,3 +10,7 @@ agent_name: Golden Test
 # was lost with it. openclaw-2 used a passphrase the box made itself; #1050
 # moves it to OpenBao custody, so start clean again. Old objects stay untouched.
 backup_prefix: openclaw-3
+support_access:
+  until: 2026-11-14
+  granted_by: "Samuel Rodda"
+  record: "#996"
