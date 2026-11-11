@@ -232,6 +232,11 @@ locals {
     "supplier-gate", "wontfix",
     # Made by Dependabot (.github/dependabot.yml) before this list held them.
     "dependencies", "github_actions", "terraform",
+    # Made live before the Deploy #990 apply (platform#990); that apply's
+    # creates failed with "already exists".
+    "stack: arc-a2a", "stack: console", "stack: crabbox-coordinator",
+    "stack: keycloak", "stack: keycloak-host", "stack: maintenance-gateway",
+    "stack: octopool", "stack: work-gateway",
   ]
 }
 
