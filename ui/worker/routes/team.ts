@@ -12,7 +12,7 @@ import { ACCOUNT_ID } from '../access'
 import { audit } from '../audit'
 import { HttpError, authorize, mayRemove } from '../authz'
 import { parseClaws } from '../claws'
-import type { Role } from '../keycloak'
+import { ConflictError, type Role } from '../keycloak'
 import { json, type Route, type RouteContext } from './context'
 
 const UID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
@@ -89,6 +89,14 @@ async function team(ctx: RouteContext, id: string) {
   })
 }
 
+// The Arc Forge account's members are the staff roster (tofu/keycloak
+// internal.tf), put back at each apply. An invite or a removal here would
+// be undone, so refuse it and say where staff join.
+function staffRoster(ctx: RouteContext, id: string) {
+  if (ctx.staffAccount && id === ctx.staffAccount)
+    throw new ConflictError('Staff join and leave by the staff roster')
+}
+
 export const handleTeam: Route = async (request, ctx) => {
   const path = ctx.url.pathname
   if (!path.startsWith('/api/accounts/')) return null
@@ -109,6 +117,7 @@ export const handleTeam: Route = async (request, ctx) => {
 
     case 'POST invites': {
       await authorize(dir, me, id, 'members.invite')
+      staffRoster(ctx, id)
       const email = String((await body(request)).email ?? '')
         .trim()
         .toLowerCase()
@@ -147,6 +156,7 @@ export const handleTeam: Route = async (request, ctx) => {
 
     case 'DELETE member': {
       const caller = await authorize(dir, me, id, 'members.remove')
+      staffRoster(ctx, id)
       const target = await dir.roleOf(id, m![2])
       if (!target) throw new HttpError(404, 'not found')
       if (!mayRemove(caller, target)) throw new HttpError(403, 'forbidden')

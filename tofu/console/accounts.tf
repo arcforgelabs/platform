@@ -42,6 +42,17 @@ variable "keycloak_access_client_secret" {
   default   = ""
 }
 
+variable "staff_account_id" {
+  type        = string
+  description = "tofu/keycloak output internal_account_id: the Arc Forge account, whose members are staff. Not secret, fixed for ever, so it is the default. Empty: nobody is staff."
+  default     = "c235hc"
+
+  validation {
+    condition     = var.staff_account_id == "" || can(regex("^c[0-9a-hjkmnp-tv-z]{5}$", var.staff_account_id))
+    error_message = "Give an account ID: c and five Crockford base 32 characters."
+  }
+}
+
 locals {
   accounts_on = alltrue([
     var.keycloak_admin_origin != "",
@@ -49,7 +60,7 @@ locals {
     var.keycloak_access_client_id != "",
     var.keycloak_access_client_secret != "",
   ])
-  account_bindings = local.accounts_on ? [
+  account_bindings = local.accounts_on ? concat([
     { type = "plain_text", name = "KEYCLOAK_ADMIN_ORIGIN", text = var.keycloak_admin_origin },
     { type = "plain_text", name = "KEYCLOAK_ISSUER", text = var.keycloak_issuer },
     { type = "plain_text", name = "KEYCLOAK_CLIENT_ID", text = "console-accounts" },
@@ -58,5 +69,7 @@ locals {
     { type = "secret_text", name = "KEYCLOAK_CLIENT_SECRET", text = var.keycloak_client_secret },
     { type = "secret_text", name = "KEYCLOAK_ACCESS_CLIENT_ID", text = var.keycloak_access_client_id },
     { type = "secret_text", name = "KEYCLOAK_ACCESS_CLIENT_SECRET", text = var.keycloak_access_client_secret },
-  ] : []
+    ], var.staff_account_id == "" ? [] : [
+    { type = "plain_text", name = "STAFF_ACCOUNT_ID", text = var.staff_account_id },
+  ]) : []
 }

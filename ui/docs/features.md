@@ -63,6 +63,7 @@ The sign-in tests run on a real Keycloak 26.8.1 with a realm that copies
 | Preview who pays for model use          | Billing, `/billing` → Model settings | `/api/model-settings` read; demo writes only | `src/features/billing/model-settings.test.tsx`       | Demo    |
 | "Not connected yet" for a missing route | every Demo page                      | 404 from the Worker                  | `src/components/page.test.tsx`                              | Live    |
 | Open sign-in and security settings      | Sign-in and security, `/settings/security` | `/api/me` `accountsUrl` (`ACCOUNTS_URL`) | `src/features/settings/security/index.test.tsx`        | Live    |
+| Know Arc Forge staff; open the Arc Forge account first | profile menu, Team | `/api/me` `staff` (`STAFF_ACCOUNT_ID`) | `worker/index.test.ts`, `worker/routes/team.test.ts` | Built, not live |
 | Suggest two-step sign-in, with Skip      | Agents, `/`                           | `/api/me` `accountsUrl`              | `src/features/claws/index.test.tsx`                         | Live    |
 | Change the theme on this device         | Appearance, `/settings/appearance`   | none (browser only)                  | `src/features/settings/appearance/appearance.test.tsx`      | Live    |
 | Preview reports and delivery opt-in      | `/reports`, `/reports/<period>`       | `/api/reports`, `/api/report-preferences` reads; demo writes | `src/features/reports/index.test.tsx`, `e2e/demo-reports.browser.ts` | Demo |

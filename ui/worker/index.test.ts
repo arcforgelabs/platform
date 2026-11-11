@@ -37,6 +37,7 @@ describe('handleApi', () => {
       name: 'sam',
       uid: UID,
       accountsUrl: null,
+      staff: false,
       accounts: [],
     })
     expect(res.headers.get('cache-control')).toBe('no-store')
@@ -112,6 +113,33 @@ describe('handleApi', () => {
     expect(((await res.json()) as { accounts: unknown }).accounts).toEqual([
       { id: 'c7k2mq', name: 'Acme', role: 'owner' },
     ])
+  })
+
+  it('marks a member of the Arc Forge account as staff and puts it first', async () => {
+    const directory = {
+      accountsOf: async () => [
+        { id: 'c7k2mq', name: 'Acme', role: 'owner' },
+        { id: 'c235hc', name: 'Arc Forge (c235hc)', role: 'member' },
+      ],
+    } as unknown as AccountsDirectory
+    const me = async (STAFF_ACCOUNT_ID?: string) =>
+      (await (
+        await handleApi(
+          get('/api/me'),
+          { ...env(), STAFF_ACCOUNT_ID },
+          {
+            verify: signedIn,
+            directory,
+          }
+        )
+      ).json()) as { staff: boolean; accounts: { id: string }[] }
+    const staff = await me('c235hc')
+    expect(staff.staff).toBe(true)
+    expect(staff.accounts.map((a) => a.id)).toEqual(['c235hc', 'c7k2mq'])
+    const unset = await me()
+    expect(unset.staff).toBe(false)
+    expect(unset.accounts.map((a) => a.id)).toEqual(['c7k2mq', 'c235hc'])
+    expect((await me('c9zzzz')).staff).toBe(false)
   })
 
   const write = (init: RequestInit & { headers?: Record<string, string> }) =>

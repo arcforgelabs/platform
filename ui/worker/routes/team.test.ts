@@ -80,7 +80,8 @@ async function call(
   role: Role | null,
   method: string,
   path: string,
-  body?: unknown
+  body?: unknown,
+  extra: Partial<Env> = {}
 ) {
   const { dir, calls } = fake(role)
   const init: RequestInit = { method, headers: { origin: ORIGIN } }
@@ -90,7 +91,7 @@ async function call(
   }
   const res = await handleApi(
     new Request(`${ORIGIN}/api/accounts/${ACC}${path}`, init),
-    env,
+    { ...env, ...extra },
     { verify, directory: dir }
   )
   return {
@@ -191,5 +192,47 @@ describe('roles and removal', () => {
     expect((await call('owner', 'DELETE', `/members/${stranger}`)).status).toBe(
       404
     )
+  })
+})
+
+describe('the Arc Forge account', () => {
+  const staff = { STAFF_ACCOUNT_ID: ACC }
+
+  it('refuses invites and removals: the staff roster owns its members', async () => {
+    const invite = await call(
+      'owner',
+      'POST',
+      '/invites',
+      { email: 'a@b.cd' },
+      staff
+    )
+    expect(invite.status).toBe(409)
+    expect(invite.calls).toEqual([])
+    const remove = await call(
+      'owner',
+      'DELETE',
+      `/members/${USER}`,
+      undefined,
+      staff
+    )
+    expect(remove.status).toBe(409)
+    expect(remove.calls).toEqual([])
+  })
+
+  it('still checks the role first, and still allows role changes', async () => {
+    expect(
+      (await call(null, 'POST', '/invites', { email: 'a@b.cd' }, staff)).status
+    ).toBe(404)
+    expect(
+      (
+        await call(
+          'owner',
+          'PUT',
+          `/members/${USER}/role`,
+          { role: 'admin' },
+          staff
+        )
+      ).calls
+    ).toEqual([`role ${USER} admin`])
   })
 })
