@@ -43,7 +43,7 @@
     owner: root
     group: root
     mode: "0644"
-  loop: "{{ ['base'] + (security_agent_roles | select('in', ['wazuh-manager', 'openbao', 'keycloak']) | list) }}"
+  loop: "{{ ['base'] + (security_agent_roles | select('in', ['wazuh-manager', 'openbao', 'keycloak', 'openclaw']) | list) }}"
   notify: Restart alloy
 
 - name: Alloy reads the journal and auth logs

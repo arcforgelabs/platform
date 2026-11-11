@@ -23,7 +23,7 @@ security_agent_manager_fqdn: wazuh-1.tail652898.ts.net
 
 # Per host, from the inventory.
 security_agent_provider: ""            # linode | vultr | gcp
-security_agent_roles: []               # docker, openbao, keycloak, wazuh-manager
+security_agent_roles: []               # docker, openbao, keycloak, wazuh-manager, openclaw
 security_agent_wazuh: true             # false on wazuh-1 (the manager watches itself)
 
 # Keycloak boxes (role keycloak, files/alloy/keycloak.alloy). The customer

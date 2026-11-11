@@ -15,10 +15,12 @@ variable "stack_slug" {
   default     = "arcforgelabs"
 }
 
+# horizon-pro-dental-prod: Samuel's yes of 11 November 2026, for Gateway
+# memory metrics only (no Wazuh, no chat content).
 variable "alloy_hosts" {
   type        = set(string)
   description = "Hosts that get their own Alloy push token (ansible/inventory/hosts.yml). Customer hosts join only after Samuel's step 10 yes."
-  default     = ["wazuh-1", "prod-forge-gateway", "prod-staff-keycloak", "prod-keycloak"]
+  default     = ["wazuh-1", "prod-forge-gateway", "prod-staff-keycloak", "prod-keycloak", "horizon-pro-dental-prod"]
 }
 
 variable "samuel_email" {

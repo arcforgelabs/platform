@@ -782,7 +782,7 @@ jobs:
           GRAFANA_PROM_URL=https://x/api/prom/push GRAFANA_PROM_USER=1 \
           GRAFANA_LOKI_URL=https://x/loki/api/v1/push GRAFANA_LOKI_USER=2 \
           KEYCLOAK_MANAGEMENT=127.0.0.1:9000 KEYCLOAK_MANAGEMENT_SCHEME=http KEYCLOAK_CERT_URL=https://kc.example/
-        for set in "" wazuh-manager openbao keycloak; do
+        for set in "" wazuh-manager openbao keycloak openclaw; do
           d="$(mktemp -d)"; cp "$a/base.alloy" "$d/"
           [ -z "$set" ] || cp "$a/$set.alloy" "$d/"
           alloy validate "$d"

@@ -1,0 +1,40 @@
+// Hosts that run an OpenClaw Gateway (role openclaw). Memory of the Gateway
+// process only, read from /proc: no OpenClaw setting changes, no port, and no
+// chat content. It answers "how much memory does one Gateway use at peak?"
+// for box sizing (OpenClaw Enterprise check, 11 November 2026).
+//
+// The Gateway sets its process title to "openclaw-gateway" (stock
+// src/cli/gateway-cli/run-loop.ts), so Linux shows comm "openclaw-gatewa"
+// (15 characters). The cmdline matcher catches a Gateway that has not set
+// its title yet. Series: namedprocess_namegroup_memory_bytes{groupname=
+// "openclaw-gateway", memtype="resident"|"swapped"|...}. Host memory
+// (node_memory_MemAvailable_bytes) comes from base.alloy.
+prometheus.exporter.process "openclaw" {
+	matcher {
+		name = "openclaw-gateway"
+		comm = ["openclaw-gatewa", "openclaw-gateway"]
+	}
+
+	matcher {
+		name    = "openclaw-gateway"
+		cmdline = ["openclaw.*gateway"]
+	}
+
+	track_children = false
+	gather_smaps   = false
+}
+
+discovery.relabel "openclaw" {
+	targets = prometheus.exporter.process.openclaw.targets
+
+	rule {
+		target_label = "instance"
+		replacement  = sys.env("ARCFORGE_HOST")
+	}
+}
+
+prometheus.scrape "openclaw" {
+	targets         = discovery.relabel.openclaw.output
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.common.receiver]
+}

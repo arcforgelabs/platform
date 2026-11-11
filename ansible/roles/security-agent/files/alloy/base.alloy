@@ -17,7 +17,7 @@ prometheus.exporter.unix "host" {
 	}
 
 	systemd {
-		unit_include = "(keycloak|keycloak-backup|staff-keycloak-dump|postgresql|postgresql@.+|docker|tailscaled|alloy|wazuh-agent|wazuh-manager|wazuh-indexer|wazuh-dashboard|openbao|cloud-audit|wazuh-archive)\\.service"
+		unit_include = "(keycloak|keycloak-backup|staff-keycloak-dump|postgresql|postgresql@.+|docker|tailscaled|alloy|wazuh-agent|wazuh-manager|wazuh-indexer|wazuh-dashboard|openbao|cloud-audit|wazuh-archive|openclaw-gateway)\\.service"
 	}
 }
 
@@ -95,6 +95,15 @@ loki.source.journal "system" {
 
 loki.relabel "journal" {
 	forward_to = []
+
+	// Container output (Docker's journald log driver, logged under
+	// docker.service) is application output, not a system event. On a
+	// customer host it can hold chat content, so it never leaves the box.
+	rule {
+		source_labels = ["__journal_container_name"]
+		regex         = ".+"
+		action        = "drop"
+	}
 
 	rule {
 		source_labels = ["__journal__systemd_unit", "__journal_syslog_identifier"]
