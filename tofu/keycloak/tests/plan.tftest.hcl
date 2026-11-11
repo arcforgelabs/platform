@@ -225,3 +225,36 @@ run "issuer_is_a_host_name" {
 
   expect_failures = [var.issuer_host]
 }
+
+run "console_accounts_key_is_narrow" {
+  command = plan
+
+  assert {
+    condition     = keycloak_openid_client.console_accounts.service_accounts_enabled && !keycloak_openid_client.console_accounts.standard_flow_enabled && !keycloak_openid_client.console_accounts.direct_access_grants_enabled && !keycloak_openid_client.console_accounts.implicit_flow_enabled
+    error_message = "The console's machine key is a service account only: no sign-in, no password grant."
+  }
+
+  assert {
+    condition     = keycloak_openid_client_service_account_role.console_accounts.role == "manage-organizations"
+    error_message = "Its one realm role is manage-organizations, never manage-users."
+  }
+
+  assert {
+    condition     = keycloak_realm.arcforge.admin_permissions_enabled && keycloak_users_admin_permissions.console_accounts.scopes == toset(["view", "manage-group-membership"])
+    error_message = "Fine-grained permissions give it only view and manage-group-membership on people: no manage, reset-password, impersonate or map-roles."
+  }
+}
+
+run "access_gets_every_account_and_the_user_id" {
+  command = plan
+
+  assert {
+    condition     = contains(cloudflare_zero_trust_access_identity_provider.arcforge.config.scopes, "organization:*") && contains(cloudflare_zero_trust_access_identity_provider.arcforge.config.claims, "organization")
+    error_message = "Access asks for organization:*, so a person in two accounts gets both in one flat claim."
+  }
+
+  assert {
+    condition     = contains(cloudflare_zero_trust_access_identity_provider.arcforge.config.claims, "uid") && keycloak_openid_user_property_protocol_mapper.access_uid.user_property == "id" && keycloak_openid_user_property_protocol_mapper.access_uid.claim_name == "uid"
+    error_message = "Access passes the Keycloak user ID as uid."
+  }
+}

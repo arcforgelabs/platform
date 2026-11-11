@@ -64,3 +64,26 @@ The sign-in tests run on a real Keycloak 26.8.1 with a realm that copies
 | Change the theme on this device         | Appearance, `/settings/appearance`   | none (browser only)                  | `src/features/settings/appearance/appearance.test.tsx`      | Live    |
 | Preview reports and delivery opt-in      | `/reports`, `/reports/<period>`       | `/api/reports`, `/api/report-preferences` reads; demo writes | `src/features/reports/index.test.tsx`, `e2e/demo-reports.browser.ts` | Demo |
 | Sign out                                | profile menu                         | `/cdn-cgi/access/logout`             | none                                                        | Live    |
+
+### Customer accounts (platform#821)
+
+Roles are read live from Keycloak (`worker/authz.ts`, `worker/keycloak.ts`).
+Every write passes the write guard: the console's own origin, JSON, at most
+8 KB. Each part adds rows to its own table.
+
+#### Accounts (Part 1, `worker/routes/accounts.ts`)
+
+| Feature | Page and route | Data route (Worker) | Owner test | State |
+| ------- | -------------- | ------------------- | ---------- | ----- |
+
+#### Team (Part 2, `worker/routes/team.ts`)
+
+| Feature | Page and route | Data route (Worker) | Owner test | State |
+| ------- | -------------- | ------------------- | ---------- | ----- |
+| My accounts and my live role in each | every page | `/api/me` `accounts` | `worker/index.test.ts`, `e2e/accounts-directory.spec.ts` | Built, not live |
+
+#### Boxes (Part 3, `worker/routes/boxes.ts`)
+
+| Feature | Page and route | Data route (Worker) | Owner test | State |
+| ------- | -------------- | ------------------- | ---------- | ----- |
+

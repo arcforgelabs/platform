@@ -31,8 +31,46 @@ CI). The issuer is `https://accounts.arcforge.au/realms/arcforge`.
 | `keycloak_role.role` | `claw.admin`, `claw.user`, `support`. |
 | `keycloak_openid_client_scope.groups` + mapper | Legacy flat `groups` compatibility claim, not safe for new authorization. The companion `group_paths` scope/mapper supplies full namespace-safe paths. |
 | `keycloak_openid_client.cloudflare_access` | Confidential, code flow with PKCE S256, no password grant, no implicit flow, returns only to the Zero Trust callback. Default scopes `basic`, `profile`, `email`, `groups`, `group_paths`, `organization`. |
-| `cloudflare_zero_trust_access_identity_provider.arcforge` | Access login method `Arc Forge sign-in` (OIDC, PKCE, claims `groups`, `group_paths` and `organization`). Claw gates and the console look it up by this name only. |
+| `cloudflare_zero_trust_access_identity_provider.arcforge` | Access login method `Arc Forge sign-in` (OIDC, PKCE, scope `organization:*`, claims `groups`, `group_paths`, `organization` and `uid`). Claw gates and the console look it up by this name only. |
 | `keycloak_openid_client.console` | Only when `console_hostname` is set: for the console's seats step. |
+| `keycloak_openid_client.console_accounts` (`accounts.tf`) | The console Worker's machine key for customer accounts (platform#821). Service account only. Realm role `manage-organizations`, and one fine-grained (version 2) Users permission with `view` and `manage-group-membership`. See Customer accounts. |
+| `keycloak_openid_user_property_protocol_mapper.access_uid` | `uid` claim (the Keycloak user ID) on the Access client. |
+
+## Customer accounts
+
+An account is a Keycloak Organization: alias = client ID = account ID
+(`customers/README.md`). Owners and Admins are the Organization's own groups
+`/owners` and `/admins`. A box's user list is `/boxes/<box id>/operate` and
+`/boxes/<box id>/administer`. The console Worker reads these live through
+`console-accounts` and never trusts a role in a token. Find an account with
+`GET /admin/realms/arcforge/organizations?q=alias:<account id>`, then check
+the alias.
+
+What the `console-accounts` key can and cannot do (proved on Keycloak
+26.8.1 in `ui/e2e/accounts.spec.ts`):
+
+| Can | Cannot (403) |
+|---|---|
+| Make an account, its groups and invites (`manage-organizations`) | Change a person: email, password, second step, required-action mail |
+| List an account's members, a group's members, a member's groups (Users `view`) | Put a person in a realm group (staff or any other) |
+| Put a member in or out of an account group (Users `manage-group-membership`); a non-member is refused (400) | Read or change a client |
+| | Add or remove a member directly: Keycloak asks for Users `manage` there |
+
+The organization claim: Access asks for `organization:*`, so the claim is a
+flat list of every account the person is in. With the plain `organization`
+scope, a person in two accounts gets no claim at all, and asking for it
+shows a choose-an-organization page. Keep the claim flat: never add ID,
+attribute or group mappers to the `organization` scope.
+
+The `arcforge browser` flow has no organization step. Keycloak's built-in
+step serves sign-in by an account's own identity provider, found by email
+domain. We link none, and with the step the sign-in turns into two pages as
+soon as one account exists.
+
+The client secret goes from encrypted state to OpenBao
+`secret/keycloak-customer/console-accounts-client` (fields `client_id`,
+`client_secret`) and from there to the console Worker as a Worker secret.
+Register row `keycloak-console-accounts-client`.
 
 Keycloak cannot push removals to Access (no outbound SCIM), so the console
 session is 8 h: a removed person loses access at their next sign-in.

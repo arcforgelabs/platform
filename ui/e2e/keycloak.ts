@@ -25,7 +25,7 @@ async function adminToken() {
   return ((await res.json()) as { access_token: string }).access_token
 }
 
-async function admin(path: string, init: RequestInit = {}) {
+export async function admin(path: string, init: RequestInit = {}) {
   const res = await fetch(`${KC}/admin/realms/arcforge${path}`, {
     ...init,
     headers: {
@@ -77,6 +77,12 @@ export async function useArcforgeBrowserFlow() {
       body: JSON.stringify({ ...e, requirement: 'ALTERNATIVE' }),
     })
   }
+  // tofu/keycloak drops the built-in organization step: it would make the
+  // sign-in two pages as soon as one account exists.
+  const org = all.find(
+    (e) => e.level === 0 && /organization/i.test(e.displayName ?? '')
+  )
+  if (org) await admin(`/authentication/executions/${org.id}`, { method: 'DELETE' })
   const at = all.findIndex((e) => e.providerId === 'conditional-credential')
   const check = all[at]
   if (!check?.authenticationConfig)

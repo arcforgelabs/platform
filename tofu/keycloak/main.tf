@@ -37,6 +37,10 @@ resource "keycloak_realm" "arcforge" {
   enabled      = true
 
   organizations_enabled = true
+  # Keycloak's fine-grained admin permissions, version 2: the console's
+  # machine key gets only the scopes in accounts.tf, not realm-wide
+  # manage-users.
+  admin_permissions_enabled = true
 
   # The Arc Forge sign-in pages and sign-in emails (console release JAR,
   # installed by ansible/roles/keycloak; email design platform#575). The
@@ -207,39 +211,11 @@ resource "keycloak_authentication_execution" "browser_idp_redirector" {
   priority          = 20
 }
 
-# Organization choice by email domain, as in the built-in flow.
-resource "keycloak_authentication_subflow" "browser_organization" {
-  realm_id          = keycloak_realm.arcforge.id
-  parent_flow_alias = keycloak_authentication_flow.browser.alias
-  alias             = "arcforge browser organization"
-  requirement       = "ALTERNATIVE"
-  priority          = 30
-}
-
-resource "keycloak_authentication_subflow" "browser_organization_conditional" {
-  realm_id          = keycloak_realm.arcforge.id
-  parent_flow_alias = keycloak_authentication_subflow.browser_organization.alias
-  alias             = "arcforge browser conditional organization"
-  requirement       = "CONDITIONAL"
-  priority          = 10
-}
-
-resource "keycloak_authentication_execution" "browser_organization_condition" {
-  realm_id          = keycloak_realm.arcforge.id
-  parent_flow_alias = keycloak_authentication_subflow.browser_organization_conditional.alias
-  authenticator     = "conditional-user-configured"
-  requirement       = "REQUIRED"
-  priority          = 10
-}
-
-resource "keycloak_authentication_execution" "browser_organization_login" {
-  realm_id          = keycloak_realm.arcforge.id
-  parent_flow_alias = keycloak_authentication_subflow.browser_organization_conditional.alias
-  authenticator     = "organization"
-  requirement       = "ALTERNATIVE"
-  priority          = 20
-}
-
+# No organization step. Keycloak's built-in flow has one, for sign-in by an
+# account's own identity provider, found by email domain. We link no
+# identity provider to an account, and with the step, sign-in turns into two
+# pages (name first) as soon as one account exists (Keycloak 26.8.1, proved
+# 11 Nov 2026). The organization claim does not need the step.
 resource "keycloak_authentication_subflow" "browser_forms" {
   realm_id          = keycloak_realm.arcforge.id
   parent_flow_alias = keycloak_authentication_flow.browser.alias
@@ -406,8 +382,6 @@ resource "keycloak_authentication_bindings" "arcforge" {
   depends_on = [
     keycloak_authentication_execution.browser_cookie,
     keycloak_authentication_execution.browser_idp_redirector,
-    keycloak_authentication_execution.browser_organization_condition,
-    keycloak_authentication_execution.browser_organization_login,
     keycloak_authentication_execution.browser_password,
     keycloak_authentication_execution_config.browser_second_step_not_passkey,
     keycloak_authentication_execution.browser_second_step_condition,
@@ -505,14 +479,17 @@ resource "cloudflare_zero_trust_access_identity_provider" "arcforge" {
   type       = "oidc"
 
   config = {
-    client_id        = keycloak_openid_client.cloudflare_access.client_id
-    client_secret    = keycloak_openid_client.cloudflare_access.client_secret
-    auth_url         = "${local.issuer}/protocol/openid-connect/auth"
-    token_url        = "${local.issuer}/protocol/openid-connect/token"
-    certs_url        = "${local.issuer}/protocol/openid-connect/certs"
-    scopes           = ["openid", "email", "profile"]
+    client_id     = keycloak_openid_client.cloudflare_access.client_id
+    client_secret = keycloak_openid_client.cloudflare_access.client_secret
+    auth_url      = "${local.issuer}/protocol/openid-connect/auth"
+    token_url     = "${local.issuer}/protocol/openid-connect/token"
+    certs_url     = "${local.issuer}/protocol/openid-connect/certs"
+    # organization:* puts every account the person is in into one flat
+    # organization claim. With the plain organization scope, a person in
+    # two accounts gets no claim at all (Keycloak 26.8.1, proved 11 Nov 2026).
+    scopes           = ["openid", "email", "profile", "organization:*"]
     email_claim_name = "email"
-    claims           = ["groups", "group_paths", "organization"]
+    claims           = ["groups", "group_paths", "organization", "uid"]
     pkce_enabled     = true
   }
 }

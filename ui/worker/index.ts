@@ -2,15 +2,31 @@
 // Contract with the private platform deploy (README, "Deploy"):
 //   vars ACCESS_TEAM_DOMAIN, ACCESS_AUD, ACCOUNTS_URL (optional)
 //   KV binding CLAWS, key "claws"
+//   customer accounts (optional, all or none): vars KEYCLOAK_ADMIN_ORIGIN,
+//   KEYCLOAK_ISSUER, KEYCLOAK_CLIENT_ID, CONSOLE_ORIGIN; secrets
+//   KEYCLOAK_CLIENT_SECRET, KEYCLOAK_ACCESS_CLIENT_ID,
+//   KEYCLOAK_ACCESS_CLIENT_SECRET (keycloak.ts)
 import { AccessError, verifyAccess } from './access'
+import { HttpError } from './authz'
 import {
   handleCheckout,
   flushCheckoutOutbox,
   type CheckoutEnv,
 } from './checkout'
 import { clawsFor, parseClaws } from './claws'
+import {
+  ConflictError,
+  KeycloakError,
+  directoryFrom,
+  type AccountsDirectory,
+  type KeycloakEnv,
+} from './keycloak'
+import { handleAccounts } from './routes/accounts'
+import { handleBoxes } from './routes/boxes'
+import { json, type Route, type RouteContext } from './routes/context'
+import { handleTeam } from './routes/team'
 
-export interface Env extends CheckoutEnv {
+export interface Env extends CheckoutEnv, KeycloakEnv {
   ASSETS: Fetcher
   CLAWS: KVNamespace
   ACCESS_TEAM_DOMAIN: string
@@ -18,24 +34,41 @@ export interface Env extends CheckoutEnv {
   ACCOUNTS_URL?: string
 }
 
-const headers = {
-  'content-type': 'application/json; charset=utf-8',
-  'cache-control': 'no-store',
-  'x-content-type-options': 'nosniff',
-}
+// Each part of the account model owns one file; this list only joins them.
+const routes: Route[] = [handleAccounts, handleTeam, handleBoxes]
 
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers })
+const MAX_BODY = 8 * 1024
+
+// Every write: from the console's own page, as JSON, small. Access already
+// checked the person; this stops a cross-site form post riding on the
+// Access cookie.
+function writeRefused(request: Request, env: Env): Response | null {
+  if (request.method === 'GET' || request.method === 'HEAD') return null
+  if (!['POST', 'PUT', 'DELETE'].includes(request.method))
+    return json({ error: 'method not allowed' }, 405)
+  const origin = request.headers.get('origin')
+  if (!env.CONSOLE_ORIGIN || origin !== env.CONSOLE_ORIGIN)
+    return json({ error: 'forbidden' }, 403)
+  const type = request.headers.get('content-type') ?? ''
+  const length = Number(request.headers.get('content-length') ?? '0')
+  if (request.method !== 'DELETE' && !type.startsWith('application/json'))
+    return json({ error: 'unsupported media type' }, 415)
+  if (!Number.isFinite(length) || length > MAX_BODY)
+    return json({ error: 'too large' }, 413)
+  return null
 }
 
 export async function handleApi(
   request: Request,
   env: Env,
-  deps: { verify?: typeof verifyAccess } = {}
+  deps: {
+    verify?: typeof verifyAccess
+    directory?: AccountsDirectory | null
+  } = {}
 ): Promise<Response> {
   const url = new URL(request.url)
-  if (request.method !== 'GET')
-    return json({ error: 'method not allowed' }, 405)
+  const refused = writeRefused(request, env)
+  if (refused) return refused
 
   let identity
   try {
@@ -48,9 +81,47 @@ export async function handleApi(
     throw e
   }
 
+  const dir = deps.directory === undefined ? directoryFrom(env) : deps.directory
+  const ctx: RouteContext = {
+    url,
+    identity,
+    dir,
+    db: env.CHECKOUT_DB,
+    claws: env.CLAWS,
+    queue: env.PROVISIONING_QUEUE as Queue<unknown> | undefined,
+    checkout: env,
+  }
+  try {
+    for (const route of routes) {
+      const res = await route(request, ctx)
+      if (res) return res
+    }
+    if (request.method !== 'GET') return json({ error: 'not found' }, 404)
+    return await builtIn(url, env, ctx)
+  } catch (e) {
+    if (e instanceof HttpError) return json({ error: e.message }, e.status)
+    if (e instanceof ConflictError) return json({ error: e.message }, 409)
+    if (e instanceof KeycloakError)
+      return json(
+        { error: e.status === 404 ? 'not found' : 'accounts unavailable' },
+        e.status === 404 ? 404 : 502
+      )
+    throw e
+  }
+}
+
+async function builtIn(url: URL, env: Env, ctx: RouteContext) {
+  const { identity, dir } = ctx
   switch (url.pathname) {
     case '/api/me':
-      return json({ ...identity, accountsUrl: env.ACCOUNTS_URL || null })
+      return json({
+        email: identity.email,
+        name: identity.name,
+        uid: identity.uid,
+        accountsUrl: env.ACCOUNTS_URL || null,
+        // Live roles, never from the token.
+        accounts: dir && identity.uid ? await dir.accountsOf(identity.uid) : [],
+      })
     case '/api/me/claws': {
       const records = parseClaws(await env.CLAWS.get('claws'))
       return json({ claws: clawsFor(identity.email, records) })

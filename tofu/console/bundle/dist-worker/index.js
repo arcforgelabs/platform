@@ -70,8 +70,8 @@ var JWTClaimValidationFailed = class extends JOSEError {
   claim;
   reason;
   payload;
-  constructor(message2, payload, claim = "unspecified", reason = "unspecified") {
-    super(message2, { cause: { claim, reason, payload } }), this.claim = claim, this.reason = reason, this.payload = payload;
+  constructor(message2, payload, claim2 = "unspecified", reason = "unspecified") {
+    super(message2, { cause: { claim: claim2, reason, payload } }), this.claim = claim2, this.reason = reason, this.payload = payload;
   }
 };
 var JWTExpired = class extends JOSEError {
@@ -83,8 +83,8 @@ var JWTExpired = class extends JOSEError {
   claim;
   reason;
   payload;
-  constructor(message2, payload, claim = "unspecified", reason = "unspecified") {
-    super(message2, { cause: { claim, reason, payload } }), this.claim = claim, this.reason = reason, this.payload = payload;
+  constructor(message2, payload, claim2 = "unspecified", reason = "unspecified") {
+    super(message2, { cause: { claim: claim2, reason, payload } }), this.claim = claim2, this.reason = reason, this.payload = payload;
   }
 };
 var JOSEAlgNotAllowed = class extends JOSEError {
@@ -586,17 +586,17 @@ var normalizeTyp = /* @__PURE__ */ __name((value) => {
   return value.includes("/") ? normalized : `application/${normalized}`;
 }, "normalizeTyp");
 var checkAudiencePresence = /* @__PURE__ */ __name((audPayload, audOption) => typeof audPayload == "string" ? audOption.includes(audPayload) : Array.isArray(audPayload) ? audOption.some((aud) => audPayload.includes(aud)) : false, "checkAudiencePresence");
-function validateNumericDate(claimsSet, claim, required = false) {
-  const value = claimsSet[claim];
+function validateNumericDate(claimsSet, claim2, required = false) {
+  const value = claimsSet[claim2];
   if (!(value === void 0 && !required)) {
     if (typeof value != "number")
-      throw new JWTClaimValidationFailed(`"${claim}" claim must be a number`, claimsSet, claim, "invalid");
+      throw new JWTClaimValidationFailed(`"${claim2}" claim must be a number`, claimsSet, claim2, "invalid");
     return value;
   }
 }
 __name(validateNumericDate, "validateNumericDate");
-function unexpectedClaim(claimsSet, claim) {
-  throw new JWTClaimValidationFailed(`unexpected "${claim}" claim value`, claimsSet, claim, checkFailed);
+function unexpectedClaim(claimsSet, claim2) {
+  throw new JWTClaimValidationFailed(`unexpected "${claim2}" claim value`, claimsSet, claim2, checkFailed);
 }
 __name(unexpectedClaim, "unexpectedClaim");
 function validateClaimsSet(protectedHeader, claimsSetBytes, options = {}) {
@@ -613,9 +613,9 @@ function validateClaimsSet(protectedHeader, claimsSetBytes, options = {}) {
     throw new JWTClaimValidationFailed('unexpected "typ" JWT header value', claimsSet, "typ", checkFailed);
   const { requiredClaims = [], issuer, subject, audience, maxTokenAge } = options, presenceCheck = [...requiredClaims];
   maxTokenAge !== void 0 && presenceCheck.push("iat"), audience !== void 0 && presenceCheck.push("aud"), subject !== void 0 && presenceCheck.push("sub"), issuer !== void 0 && presenceCheck.push("iss");
-  for (const claim of new Set(presenceCheck.reverse()))
-    if (!Object.hasOwn(claimsSet, claim))
-      throw new JWTClaimValidationFailed(`missing required "${claim}" claim`, claimsSet, claim, "missing");
+  for (const claim2 of new Set(presenceCheck.reverse()))
+    if (!Object.hasOwn(claimsSet, claim2))
+      throw new JWTClaimValidationFailed(`missing required "${claim2}" claim`, claimsSet, claim2, "missing");
   issuer !== void 0 && !(Array.isArray(issuer) ? issuer : [issuer]).includes(claimsSet.iss) && unexpectedClaim(claimsSet, "iss"), subject !== void 0 && claimsSet.sub !== subject && unexpectedClaim(claimsSet, "sub"), audience !== void 0 && !checkAudiencePresence(claimsSet.aud, typeof audience == "string" ? [audience] : audience) && unexpectedClaim(claimsSet, "aud");
   const { clockTolerance } = options;
   let tolerance = 0;
@@ -813,6 +813,15 @@ function createRemoteJWKSet(url, options) {
 __name(createRemoteJWKSet, "createRemoteJWKSet");
 
 // worker/access.ts
+var ACCOUNT_ID = /^c[0-9a-hjkmnp-tv-z]{5}$/;
+var UID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+function claim(payload, name) {
+  const custom = payload.custom;
+  if (custom && typeof custom === "object" && name in custom)
+    return custom[name];
+  return payload[name];
+}
+__name(claim, "claim");
 var AccessError = class extends Error {
   static {
     __name(this, "AccessError");
@@ -851,9 +860,28 @@ async function verifyAccess(request, options) {
   }
   const email = typeof payload.email === "string" ? payload.email.trim().toLowerCase() : "";
   if (!email) throw new AccessError("Access token has no email");
-  return { email, name: email.split("@")[0] };
+  const uid = claim(payload, "uid");
+  const orgs = claim(payload, "organization");
+  return {
+    email,
+    name: email.split("@")[0],
+    uid: typeof uid === "string" && UID.test(uid) ? uid : "",
+    orgs: (Array.isArray(orgs) ? orgs : typeof orgs === "string" ? [orgs] : []).filter((o) => typeof o === "string" && ACCOUNT_ID.test(o)).sort()
+  };
 }
 __name(verifyAccess, "verifyAccess");
+
+// worker/authz.ts
+var HttpError = class extends Error {
+  constructor(status2, message2) {
+    super(message2);
+    this.status = status2;
+  }
+  status;
+  static {
+    __name(this, "HttpError");
+  }
+};
 
 // node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/Types.js
 var DEFAULT_BASE_ADDRESSES = {
@@ -21061,7 +21089,412 @@ function clawsFor(email, records) {
 }
 __name(clawsFor, "clawsFor");
 
-// worker/index.ts
+// worker/keycloak.ts
+var KeycloakError = class extends Error {
+  constructor(status2, message2) {
+    super(message2);
+    this.status = status2;
+  }
+  status;
+  static {
+    __name(this, "KeycloakError");
+  }
+};
+var ConflictError = class extends Error {
+  static {
+    __name(this, "ConflictError");
+  }
+};
+var ACCOUNT_ID2 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
+var BOX_ID = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var ID_LETTERS = "0123456789abcdefghjkmnpqrstvwxyz";
+function directoryFrom(env, fetcher = fetch) {
+  const need = [
+    env.KEYCLOAK_ADMIN_ORIGIN,
+    env.KEYCLOAK_ISSUER,
+    env.KEYCLOAK_CLIENT_ID,
+    env.KEYCLOAK_CLIENT_SECRET,
+    env.KEYCLOAK_ACCESS_CLIENT_ID,
+    env.KEYCLOAK_ACCESS_CLIENT_SECRET
+  ];
+  if (need.some((v) => !v)) return null;
+  return new KeycloakDirectory(env, fetcher);
+}
+__name(directoryFrom, "directoryFrom");
+var KeycloakDirectory = class _KeycloakDirectory {
+  constructor(env, fetcher = fetch, now = Date.now) {
+    this.env = env;
+    this.fetcher = fetcher;
+    this.now = now;
+  }
+  env;
+  fetcher;
+  now;
+  static {
+    __name(this, "KeycloakDirectory");
+  }
+  token = null;
+  async accessToken() {
+    if (this.token && this.token.until > this.now()) return this.token.value;
+    const res = await this.fetcher(
+      `${this.env.KEYCLOAK_ISSUER}/protocol/openid-connect/token`,
+      {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "client_credentials",
+          client_id: this.env.KEYCLOAK_CLIENT_ID,
+          client_secret: this.env.KEYCLOAK_CLIENT_SECRET
+        })
+      }
+    );
+    if (!res.ok) throw new KeycloakError(res.status, "token");
+    const body = await res.json();
+    this.token = {
+      value: body.access_token,
+      until: this.now() + Math.max(0, body.expires_in - 10) * 1e3
+    };
+    return body.access_token;
+  }
+  // One admin call on the Organizations API. Only this path family is
+  // routed at the edge, so the Worker never builds any other path.
+  async call(method, path, body, form) {
+    const headers2 = {
+      authorization: `Bearer ${await this.accessToken()}`,
+      "cf-access-client-id": this.env.KEYCLOAK_ACCESS_CLIENT_ID,
+      "cf-access-client-secret": this.env.KEYCLOAK_ACCESS_CLIENT_SECRET
+    };
+    let payload;
+    if (form) payload = new URLSearchParams(form);
+    else if (body !== void 0) {
+      headers2["content-type"] = "application/json";
+      payload = JSON.stringify(body);
+    }
+    return this.fetcher(
+      `${this.env.KEYCLOAK_ADMIN_ORIGIN}/admin/realms/arcforge/organizations${path}`,
+      { method, headers: headers2, body: payload }
+    );
+  }
+  async ok(res, what) {
+    if (!res.ok) throw new KeycloakError(res.status, what);
+    return res;
+  }
+  async json(res, what) {
+    return await (await this.ok(res, what)).json();
+  }
+  // Keycloak 26.8.1 has no lookup by alias, but its attribute search
+  // matches the alias. Check the alias anyway.
+  async org(accountId) {
+    if (!ACCOUNT_ID2.test(accountId)) return null;
+    const all = await this.json(
+      await this.call(
+        "GET",
+        `?q=${encodeURIComponent(`alias:${accountId}`)}&briefRepresentation=false`
+      ),
+      "find account"
+    );
+    return all.find((o) => o.alias === accountId) ?? null;
+  }
+  async mustOrg(accountId) {
+    const org = await this.org(accountId);
+    if (!org) throw new KeycloakError(404, "no such account");
+    return org;
+  }
+  async group(org, path) {
+    const res = await this.call(
+      "GET",
+      `/${org.id}/groups/group-by-path/${path.split("/").map(encodeURIComponent).join("/")}`
+    );
+    if (res.status === 404) return null;
+    return this.json(res, "group");
+  }
+  // Makes /a, then /a/b, and so on. Organization groups only.
+  async ensureGroup(org, path) {
+    const parts = path.split("/");
+    let parent = null;
+    for (let i = 0; i < parts.length; i++) {
+      const at = parts.slice(0, i + 1).join("/");
+      let g = await this.group(org, at);
+      if (!g) {
+        const res = parent ? await this.call("POST", `/${org.id}/groups/${parent.id}/children`, {
+          name: parts[i]
+        }) : await this.call("POST", `/${org.id}/groups`, { name: parts[i] });
+        if (!res.ok && res.status !== 409)
+          throw new KeycloakError(res.status, "make group");
+        g = await this.group(org, at);
+        if (!g) throw new KeycloakError(500, "group missing after create");
+      }
+      parent = g;
+    }
+    return parent;
+  }
+  async groupMembers(org, group) {
+    return this.json(
+      await this.call(
+        "GET",
+        `/${org.id}/groups/${group.id}/members?first=0&max=1000&briefRepresentation=true`
+      ),
+      "group members"
+    );
+  }
+  async memberGroups(org, uid) {
+    const res = await this.call(
+      "GET",
+      `/${org.id}/members/${encodeURIComponent(uid)}/groups?briefRepresentation=true`
+    );
+    if (res.status === 404) return null;
+    return this.json(res, "member groups");
+  }
+  static roleFrom(groups) {
+    const paths = new Set(groups.map((g) => g.path));
+    if (paths.has("/owners")) return "owner";
+    if (paths.has("/admins")) return "admin";
+    return "member";
+  }
+  // A pending creator joins by the self-invite; at their first call after
+  // that, an account with no Owner gets its creator as Owner.
+  async heal(org, uid) {
+    if (org.attributes?.created_by?.[0] !== uid) return false;
+    const owners = await this.ensureGroup(org, "owners");
+    if ((await this.groupMembers(org, owners)).length > 0) return false;
+    await this.ok(
+      await this.call(
+        "PUT",
+        `/${org.id}/groups/${owners.id}/members/${encodeURIComponent(uid)}`
+      ),
+      "heal owner"
+    );
+    return true;
+  }
+  async roleOf(accountId, uid) {
+    const org = await this.org(accountId);
+    if (!org) return null;
+    return this.roleIn(org, uid);
+  }
+  async roleIn(org, uid) {
+    const groups = await this.memberGroups(org, uid);
+    if (!groups) return null;
+    const role = _KeycloakDirectory.roleFrom(groups);
+    if (role === "member" && await this.heal(org, uid)) return "owner";
+    return role;
+  }
+  async accountsOf(uid) {
+    const res = await this.call(
+      "GET",
+      `/members/${encodeURIComponent(uid)}/organizations?briefRepresentation=false`
+    );
+    if (res.status === 404) return [];
+    const orgs = await this.json(res, "accounts of");
+    const out = [];
+    for (const org of orgs) {
+      if (!ACCOUNT_ID2.test(org.alias)) continue;
+      const role = await this.roleIn(org, uid);
+      if (role) out.push({ id: org.alias, name: org.name, role });
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name));
+  }
+  async createAccount(uid, name) {
+    const clean = name.trim().replace(/\s+/g, " ").slice(0, 80);
+    if (!clean) throw new ConflictError("name is empty");
+    const mine = await this.json(
+      await this.call(
+        "GET",
+        `?q=${encodeURIComponent(`created_by:${uid}`)}&briefRepresentation=false`
+      ),
+      "find pending"
+    );
+    for (const org of mine) {
+      if (org.attributes?.created_by?.[0] !== uid) continue;
+      if (await this.memberGroups(org, uid) === null) {
+        await this.inviteSelf(org, uid);
+        return { id: org.alias, name: org.name, pending: true };
+      }
+    }
+    for (let tries = 0; tries < 5; tries++) {
+      const id = newAccountId();
+      const res = await this.call("POST", "", {
+        name: `${clean} (${id})`,
+        alias: id,
+        enabled: true,
+        redirectUrl: this.env.CONSOLE_ORIGIN || void 0,
+        attributes: {
+          created_by: [uid],
+          created_at: [new Date(this.now()).toISOString()]
+        }
+      });
+      if (res.status === 409) continue;
+      await this.ok(res, "make account");
+      const org = await this.mustOrg(id);
+      await this.ensureGroup(org, "owners");
+      await this.ensureGroup(org, "admins");
+      await this.inviteSelf(org, uid);
+      return { id, name: org.name, pending: true };
+    }
+    throw new KeycloakError(500, "no free account ID");
+  }
+  // An open invite: send it again. A second invite would get 409 from
+  // Keycloak 26.8.1 AND end the first link, so never send one twice.
+  async resendOpen(org, email) {
+    const q = email ? `?email=${encodeURIComponent(email)}&exact=true` : "";
+    const open = await this.json(await this.call("GET", `/${org.id}/invitations${q}`), "invitations");
+    const mine = open.find(
+      (i) => (!email || i.email === email) && (i.status ?? "PENDING") === "PENDING"
+    );
+    if (!mine) return false;
+    await this.ok(
+      await this.call("POST", `/${org.id}/invitations/${mine.id}/resend`),
+      "resend invite"
+    );
+    return true;
+  }
+  async inviteSelf(org, uid) {
+    if (await this.resendOpen(org)) return;
+    await this.ok(
+      await this.call(
+        "POST",
+        `/${org.id}/members/invite-existing-user`,
+        void 0,
+        { id: uid }
+      ),
+      "invite creator"
+    );
+  }
+  async members(accountId) {
+    const org = await this.mustOrg(accountId);
+    const all = await this.json(
+      await this.call(
+        "GET",
+        `/${org.id}/members?first=0&max=1000&briefRepresentation=true`
+      ),
+      "members"
+    );
+    const ids = /* @__PURE__ */ __name(async (path) => {
+      const g = await this.group(org, path);
+      return new Set(
+        g ? (await this.groupMembers(org, g)).map((u) => u.id) : []
+      );
+    }, "ids");
+    const owners = await ids("owners");
+    const admins = await ids("admins");
+    return all.map((u) => ({
+      uid: u.id,
+      email: u.email ?? "",
+      name: [u.firstName, u.lastName].filter(Boolean).join(" ") || (u.email ?? ""),
+      role: owners.has(u.id) ? "owner" : admins.has(u.id) ? "admin" : "member"
+    }));
+  }
+  async setRole(accountId, uid, role) {
+    const org = await this.mustOrg(accountId);
+    const current = await this.roleIn(org, uid);
+    if (!current) throw new KeycloakError(404, "not a member");
+    if (current === role) return;
+    const owners = await this.ensureGroup(org, "owners");
+    const admins = await this.ensureGroup(org, "admins");
+    if (current === "owner" && (await this.groupMembers(org, owners)).length < 2)
+      throw new ConflictError("an account keeps one Owner");
+    const member = /* @__PURE__ */ __name((g) => `/${org.id}/groups/${g.id}/members/${encodeURIComponent(uid)}`, "member");
+    if (role === "owner")
+      await this.ok(await this.call("PUT", member(owners)), "set owner");
+    if (role === "admin")
+      await this.ok(await this.call("PUT", member(admins)), "set admin");
+    if (role !== "owner" && current === "owner")
+      await this.ok(await this.call("DELETE", member(owners)), "unset owner");
+    if (current === "admin" && role !== "admin")
+      await this.ok(await this.call("DELETE", member(admins)), "unset admin");
+  }
+  async invite(accountId, email) {
+    const org = await this.mustOrg(accountId);
+    const address = email.trim().toLowerCase();
+    if (await this.resendOpen(org, address)) return;
+    const res = await this.call(
+      "POST",
+      `/${org.id}/members/invite-user`,
+      void 0,
+      {
+        email: address
+      }
+    );
+    if (res.status === 409) throw new ConflictError("already a member");
+    await this.ok(res, "invite");
+  }
+  async invitations(accountId) {
+    const org = await this.mustOrg(accountId);
+    const all = await this.json(await this.call("GET", `/${org.id}/invitations`), "invitations");
+    return all.filter((i) => (i.status ?? "PENDING") === "PENDING").map((i) => ({
+      id: i.id,
+      email: i.email,
+      sentAt: i.sentDate ? new Date(i.sentDate * 1e3).toISOString() : void 0
+    }));
+  }
+  async invitation(org, inviteId) {
+    if (!/^[0-9a-f-]{36}$/.test(inviteId))
+      throw new KeycloakError(404, "no such invite");
+    return `/${org.id}/invitations/${inviteId}`;
+  }
+  async cancelInvite(accountId, inviteId) {
+    const org = await this.mustOrg(accountId);
+    await this.ok(
+      await this.call("DELETE", await this.invitation(org, inviteId)),
+      "cancel invite"
+    );
+  }
+  // Keycloak 26.8.1 gives the resent invite a new ID: list again after it.
+  async resendInvite(accountId, inviteId) {
+    const org = await this.mustOrg(accountId);
+    await this.ok(
+      await this.call("POST", `${await this.invitation(org, inviteId)}/resend`),
+      "resend invite"
+    );
+  }
+  // Waits on Samuel's choice of how a member leaves (platform#821): the
+  // console-accounts key cannot remove a membership in Keycloak 26.8.1.
+  async removeMember() {
+    throw new KeycloakError(501, "remove member is not built yet");
+  }
+  async boxUsers(accountId, boxId) {
+    if (!BOX_ID.test(boxId)) throw new KeycloakError(404, "no such box");
+    const org = await this.mustOrg(accountId);
+    const out = /* @__PURE__ */ new Map();
+    for (const level of ["operate", "administer"]) {
+      const g = await this.group(org, `boxes/${boxId}/${level}`);
+      if (!g) continue;
+      for (const u of await this.groupMembers(org, g))
+        out.set(u.id, { uid: u.id, email: u.email ?? "", level });
+    }
+    return [...out.values()];
+  }
+  async setBoxUser(accountId, boxId, uid, level) {
+    if (!BOX_ID.test(boxId)) throw new KeycloakError(404, "no such box");
+    const org = await this.mustOrg(accountId);
+    const groups = await this.memberGroups(org, uid);
+    if (!groups) throw new KeycloakError(404, "not a member");
+    const inside = new Set(groups.map((g) => g.path));
+    for (const l of ["operate", "administer"]) {
+      const path = `boxes/${boxId}/${l}`;
+      const g = l === level ? await this.ensureGroup(org, path) : await this.group(org, path);
+      if (!g) continue;
+      const at = `/${org.id}/groups/${g.id}/members/${encodeURIComponent(uid)}`;
+      if (l === level) await this.ok(await this.call("PUT", at), "set box user");
+      else if (inside.has(`/${path}`))
+        await this.ok(await this.call("DELETE", at), "unset box user");
+    }
+  }
+};
+function newAccountId(random = randomBytes) {
+  return "c" + [...random(5)].map((b) => ID_LETTERS[b % ID_LETTERS.length]).join("");
+}
+__name(newAccountId, "newAccountId");
+function randomBytes(n) {
+  return crypto.getRandomValues(new Uint8Array(n));
+}
+__name(randomBytes, "randomBytes");
+
+// worker/routes/accounts.ts
+var handleAccounts = /* @__PURE__ */ __name(async () => null, "handleAccounts");
+
+// worker/routes/boxes.ts
+var handleBoxes = /* @__PURE__ */ __name(async () => null, "handleBoxes");
+
+// worker/routes/context.ts
 var headers = {
   "content-type": "application/json; charset=utf-8",
   "cache-control": "no-store",
@@ -21071,10 +21504,33 @@ function json2(body, status2 = 200) {
   return new Response(JSON.stringify(body), { status: status2, headers });
 }
 __name(json2, "json");
+
+// worker/routes/team.ts
+var handleTeam = /* @__PURE__ */ __name(async () => null, "handleTeam");
+
+// worker/index.ts
+var routes = [handleAccounts, handleTeam, handleBoxes];
+var MAX_BODY = 8 * 1024;
+function writeRefused(request, env) {
+  if (request.method === "GET" || request.method === "HEAD") return null;
+  if (!["POST", "PUT", "DELETE"].includes(request.method))
+    return json2({ error: "method not allowed" }, 405);
+  const origin = request.headers.get("origin");
+  if (!env.CONSOLE_ORIGIN || origin !== env.CONSOLE_ORIGIN)
+    return json2({ error: "forbidden" }, 403);
+  const type = request.headers.get("content-type") ?? "";
+  const length = Number(request.headers.get("content-length") ?? "0");
+  if (request.method !== "DELETE" && !type.startsWith("application/json"))
+    return json2({ error: "unsupported media type" }, 415);
+  if (!Number.isFinite(length) || length > MAX_BODY)
+    return json2({ error: "too large" }, 413);
+  return null;
+}
+__name(writeRefused, "writeRefused");
 async function handleApi(request, env, deps = {}) {
   const url = new URL(request.url);
-  if (request.method !== "GET")
-    return json2({ error: "method not allowed" }, 405);
+  const refused = writeRefused(request, env);
+  if (refused) return refused;
   let identity;
   try {
     identity = await (deps.verify ?? verifyAccess)(request, {
@@ -21085,9 +21541,47 @@ async function handleApi(request, env, deps = {}) {
     if (e instanceof AccessError) return json2({ error: "not signed in" }, 401);
     throw e;
   }
+  const dir = deps.directory === void 0 ? directoryFrom(env) : deps.directory;
+  const ctx = {
+    url,
+    identity,
+    dir,
+    db: env.CHECKOUT_DB,
+    claws: env.CLAWS,
+    queue: env.PROVISIONING_QUEUE,
+    checkout: env
+  };
+  try {
+    for (const route of routes) {
+      const res = await route(request, ctx);
+      if (res) return res;
+    }
+    if (request.method !== "GET") return json2({ error: "not found" }, 404);
+    return await builtIn(url, env, ctx);
+  } catch (e) {
+    if (e instanceof HttpError) return json2({ error: e.message }, e.status);
+    if (e instanceof ConflictError) return json2({ error: e.message }, 409);
+    if (e instanceof KeycloakError)
+      return json2(
+        { error: e.status === 404 ? "not found" : "accounts unavailable" },
+        e.status === 404 ? 404 : 502
+      );
+    throw e;
+  }
+}
+__name(handleApi, "handleApi");
+async function builtIn(url, env, ctx) {
+  const { identity, dir } = ctx;
   switch (url.pathname) {
     case "/api/me":
-      return json2({ ...identity, accountsUrl: env.ACCOUNTS_URL || null });
+      return json2({
+        email: identity.email,
+        name: identity.name,
+        uid: identity.uid,
+        accountsUrl: env.ACCOUNTS_URL || null,
+        // Live roles, never from the token.
+        accounts: dir && identity.uid ? await dir.accountsOf(identity.uid) : []
+      });
     case "/api/me/claws": {
       const records = parseClaws(await env.CLAWS.get("claws"));
       return json2({ claws: clawsFor(identity.email, records) });
@@ -21096,7 +21590,7 @@ async function handleApi(request, env, deps = {}) {
       return json2({ error: "not found" }, 404);
   }
 }
-__name(handleApi, "handleApi");
+__name(builtIn, "builtIn");
 var security = {
   "content-security-policy": [
     "default-src 'self'",

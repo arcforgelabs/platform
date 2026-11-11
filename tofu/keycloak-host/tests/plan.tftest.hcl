@@ -92,3 +92,40 @@ run "address_must_be_in_the_zone" {
 
   expect_failures = [var.hostname]
 }
+
+run "admin_api_route_is_one_path_behind_a_service_token" {
+  command = plan
+
+  assert {
+    condition     = [for r in cloudflare_zero_trust_tunnel_cloudflared_config.keycloak.config.ingress : r.path if r.hostname == "accounts-admin.arcforge.au"] == ["^/admin/realms/arcforge/organizations(/|$)"]
+    error_message = "The admin host carries the arcforge Organizations API only: no users, clients or master realm."
+  }
+
+  assert {
+    condition     = alltrue([for r in cloudflare_zero_trust_tunnel_cloudflared_config.keycloak.config.ingress : r.origin_request.access.required if r.hostname == "accounts-admin.arcforge.au"])
+    error_message = "cloudflared refuses an admin API request without a valid Access token."
+  }
+
+  assert {
+    condition     = cloudflare_zero_trust_access_application.admin_api[0].domain == "accounts-admin.arcforge.au" && cloudflare_zero_trust_access_policy.console[0].decision == "non_identity" && length(cloudflare_zero_trust_access_policy.console[0].include) == 1
+    error_message = "Only the console's service token opens the admin host."
+  }
+
+  assert {
+    condition     = cloudflare_zero_trust_tunnel_cloudflared_config.keycloak.config.ingress[length(cloudflare_zero_trust_tunnel_cloudflared_config.keycloak.config.ingress) - 1].service == "http_status:404"
+    error_message = "Everything else still gets a 404."
+  }
+}
+
+run "admin_api_route_can_be_off" {
+  command = plan
+
+  variables {
+    admin_api_hostname = ""
+  }
+
+  assert {
+    condition     = length(cloudflare_zero_trust_access_application.admin_api) == 0 && length([for r in cloudflare_zero_trust_tunnel_cloudflared_config.keycloak.config.ingress : r if try(r.hostname, null) == ""]) == 0
+    error_message = "No admin host, no Access app, no route."
+  }
+}
