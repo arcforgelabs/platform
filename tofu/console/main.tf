@@ -90,11 +90,10 @@ resource "cloudflare_workers_kv" "claws" {
   value        = jsonencode(local.claws)
 }
 
-# The console Worker, from a reviewed build of arcforgelabs/console. The build
-# runs in that repo on a GitHub-hosted runner, never on the gateway (no npm
-# with our keys). The apply takes the unpacked bundle in bundle/, which CI
-# checks against the tag and SHA-256 in bundle/RELEASE (README, Deploy the
-# Worker). Unset: no Worker.
+# The console Worker, from a reviewed build of ui/. The build runs on a
+# GitHub-hosted runner, never on the gateway (no npm with our keys). The apply
+# takes the bundle in bundle/, which CI rebuilds from ui/ at the same commit
+# and compares file by file (README, Deploy the Worker). Unset: no Worker.
 locals {
   bundle = var.console_bundle_dir == "" ? {} : { console = var.console_bundle_dir }
 }

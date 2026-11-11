@@ -38,32 +38,25 @@ secret and the issuer `https://accounts.arcforge.au/realms/arcforge`.
 `console_bundle_dir` is set; the address also needs `serve_hostname = true`.
 
 ```text
-arcforgelabs/console, tag v<version>
-  -> release workflow, GitHub-hosted runner: pnpm install --frozen-lockfile,
-     pnpm build, pnpm build:worker
-  -> release asset arcforge-console-<version>.tar.gz (dist/ + dist-worker/)
-     and its .sha256
-  -> pull request here: tofu/console/bundle/ holds the unpacked tarball and
-     RELEASE (tag + SHA-256); CI downloads the release, checks the SHA-256,
-     unpacks it and requires the same files
-  -> merge: the gateway applies with console_bundle_dir = "bundle"
+pull request that changes ui/
+  -> scripts/console/check-bundle.sh --write: builds ui/ (pnpm install
+     --frozen-lockfile, pnpm build, pnpm build:worker) and writes
+     tofu/console/bundle/ (dist/ + dist-worker/index.js and its map)
+  -> CI lane checks-ui rebuilds ui/ at the same commit on a GitHub-hosted
+     runner and requires the same files
+  -> merge, then a separate Deploy record: the gateway applies with
+     console_bundle_dir = "bundle"
 ```
 
 The bundle comes in by pull request, like any other change, so the gateway
 runner needs no download step and no package install runs beside our keys.
-The deploy key never goes to the portal repo. Routing: `/api/*` runs the
-Worker first; other paths serve assets with the single-page app fallback.
+Routing: every path runs the Worker first; `/api/*` answers JSON, and other
+paths serve assets with the single-page app fallback (`ui/README.md`, Deploy
+contract).
 
-The bundle in `tofu/console/bundle/` is release v0.2.0. `bundle/RELEASE`
-names the repo, tag, commit and SHA-256. CI runs
-`scripts/console/check-bundle.sh`: it downloads that release, checks the
-SHA-256, refuses links and paths outside `dist/` and `dist-worker/`, and
-requires the same files. To take a new release, unpack its tarball into
-`bundle/`, change `RELEASE` and open a pull request.
-
-v0.2.0 adds the Apps, Support, Team, Usage and Billing pages. Their
-`/api/*` routes are not in the Worker yet, so each page says it is not
-connected yet. The Worker code is the same as in v0.1.0.
+The bundle is a build of `ui/` at the same commit (`bundle/SOURCE`). Before
+11 Nov 2026 it was release v0.2.0 of the old `arcforgelabs/console` repo. A
+change to `ui/` without a new bundle fails CI.
 
 ## Credentials
 

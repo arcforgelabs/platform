@@ -1,41 +1,43 @@
 #!/usr/bin/env bash
-# Proves tofu/console/bundle/ is exactly the release that RELEASE names:
-# downloads the tarball, checks its SHA-256, unpacks it and compares every
-# file. Needs no token (arcforgelabs/console is public).
-#   scripts/console/check-bundle.sh [bundle-dir]
+# Proves tofu/console/bundle/ is a fresh build of ui/ at this commit: builds
+# ui/ in a temporary copy (pnpm install --frozen-lockfile, pnpm build,
+# pnpm build:worker) and compares every file. With --write it replaces the
+# bundle with that build instead. The gateway never runs pnpm; the bundle
+# comes in by pull request like any other change.
+#   scripts/console/check-bundle.sh [--write] [bundle-dir]
 set -euo pipefail
 
+write=0
+if [ "${1:-}" = "--write" ]; then write=1; shift; fi
 bundle="${1:-tofu/console/bundle}"
-release="$bundle/RELEASE"
-[ -f "$release" ] || { echo "missing $release" >&2; exit 1; }
-
-value() { sed -n "s/^$1=//p" "$release"; }
-repo="$(value repo)"
-tag="$(value tag)"
-sum="$(value sha256)"
-[[ "$repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { echo "bad repo in RELEASE" >&2; exit 1; }
-[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad tag in RELEASE" >&2; exit 1; }
-[[ "$sum" =~ ^[0-9a-f]{64}$ ]] || { echo "bad sha256 in RELEASE" >&2; exit 1; }
+root="$(git rev-parse --show-toplevel)"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-name="arcforge-console-$tag.tar.gz"
-curl -fsSL --proto '=https' -o "$work/$name" \
-  "https://github.com/$repo/releases/download/$tag/$name"
-echo "$sum  $work/$name" | sha256sum -c --quiet -
+# Tracked files only, so local node_modules or dist never leak into the build.
+git -C "$root" ls-files -z ui | (cd "$root" && xargs -0 cp --parents -t "$work")
+(
+  cd "$work/ui"
+  pnpm install --frozen-lockfile --silent
+  pnpm build >/dev/null
+  pnpm build:worker >/dev/null
+)
 
-# Plain files and folders only, all inside dist/ or dist-worker/.
-if tar -tvzf "$work/$name" | cut -c1 | grep -qv '[-d]'; then
-  echo "the tarball holds a link or a special file" >&2; exit 1
+# The bundle: dist/ and the Worker script with its map. wrangler's
+# dist-worker/README.md holds a build time, so it is left out.
+mkdir -p "$work/out/dist-worker"
+cp -R "$work/ui/dist" "$work/out/dist"
+cp "$work/ui/dist-worker/index.js" "$work/ui/dist-worker/index.js.map" "$work/out/dist-worker/"
+if find "$work/out" ! -type f ! -type d | grep -q .; then
+  echo "the build holds a link or a special file" >&2; exit 1
 fi
-if tar -tzf "$work/$name" | grep -Ev '^(dist|dist-worker)(/|$)' | grep -q .; then
-  echo "the tarball holds a path outside dist/ and dist-worker/" >&2; exit 1
+
+if [ "$write" = 1 ]; then
+  rm -rf "$bundle/dist" "$bundle/dist-worker"
+  cp -R "$work/out/dist" "$work/out/dist-worker" "$bundle/"
+  echo "wrote $bundle from ui/"
+else
+  diff -r --exclude=SOURCE "$work/out" "$bundle" || {
+    echo "$bundle is not a build of ui/: run scripts/console/check-bundle.sh --write" >&2; exit 1; }
+  echo "OK: $bundle is a build of ui/"
 fi
-
-mkdir "$work/out"
-tar -xzf "$work/$name" -C "$work/out" --no-same-owner
-[ -f "$work/out/dist/index.html" ] && [ -f "$work/out/dist-worker/index.js" ] \
-  || { echo "the tarball has no dist/index.html or dist-worker/index.js" >&2; exit 1; }
-
-diff -r --exclude=RELEASE "$work/out" "$bundle"
-echo "OK: $bundle is $repo $tag ($sum)"

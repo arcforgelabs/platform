@@ -47,7 +47,7 @@ variable "zone_name" {
 
 variable "console_bundle_dir" {
   type        = string
-  description = "The unpacked, checksum-checked arcforgelabs/console release bundle (dist/ and dist-worker/). platform-tofu sets it; empty means no Worker."
+  description = "The bundle built from ui/ (dist/ and dist-worker/), checked by CI. platform-tofu sets it; empty means no Worker."
   default     = ""
 }
 
