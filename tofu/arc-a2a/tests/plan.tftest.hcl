@@ -36,3 +36,17 @@ run "peer_name_follows_upstream" {
 
   expect_failures = [var.peer]
 }
+
+run "xero_callback_opens_one_exact_path" {
+  command = plan
+
+  assert {
+    condition     = cloudflare_zero_trust_access_application.xero_callback.domain == "team.arcforge.au/xero/oauth/callback"
+    error_message = "The bypass covers the Xero callback path only, not the whole host."
+  }
+
+  assert {
+    condition     = cloudflare_zero_trust_access_policy.xero_callback.decision == "bypass" && length(cloudflare_zero_trust_access_application.xero_callback.policies) == 1
+    error_message = "Only the one bypass policy is on the Xero callback path."
+  }
+}

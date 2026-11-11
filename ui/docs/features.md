@@ -44,7 +44,8 @@ The sign-in tests run on a real Keycloak 26.8.1 with a realm that copies
 | Signed out: reload once, then say so    | `/401`                               | any `/api/*` 401                     | `src/lib/session.test.ts`                                   | Live    |
 | Pages block framing and outside scripts | every path                           | Security headers (CSP)               | `worker/index.test.ts`                                      | Live    |
 | See and open my claws                   | Claws, `/`                           | `/api/me/claws` (KV `claws`)         | `worker/claws.test.ts`, `src/features/claws/index.test.tsx` | Live    |
-| See backups; turn them on; restore one   | Backups, `/backups`                  | `/api/backups`; turn-on and restore routes (platform#1052) | `src/features/backups/index.test.tsx` | Demo    |
+| Export a claw (every plan)              | Claws, `/` → Export                  | stock `openclaw backup create` (platform#1052) | `src/features/claws/index.test.tsx` | Demo |
+| Back up (on by default), restore, delete or download | Backups, `/backups` | `/api/backups` and backup routes (platform#1052) | `src/features/backups/index.test.tsx` | Demo |
 | See my apps and care plans              | Apps, `/apps`                        | `/api/apps` (Stripe)                 | `src/features/apps/index.test.tsx`                          | Demo    |
 | Start or change a care plan             | Apps, `/apps` → Details              | Stripe checkout                      | none                                                        | Planned |
 | See support requests and progress       | Support, `/support`                  | `/api/support` (support relay)       | `src/features/support/index.test.tsx`                       | Demo    |

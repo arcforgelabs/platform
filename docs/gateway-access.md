@@ -114,6 +114,13 @@ The separate Arc-only `tofu-plan-console SHA` and `tofu-plan-keycloak SHA`
 requests use a fresh main-bound checkout and the existing read-only plan
 sandbox, never direct platform-tofu sudo. They add no apply permission or
 secret grant to Arc or Aegis; see the [bounded plan activation checklist](gateway-operator-route.md#bounded-read-only-console-and-keycloak-plans-1020).
+The separate Arc-only `1047 retire-worker-hooks SHA` and
+`1047 retire-worker-connect SHA` run root-owned platform-retire-worker for
+that one retired Worker and its custom domain in `tofu/retire`: two
+`--job-approval` mints that Samuel approves, then a plan that must be exactly
+the two imports and two plans that must each be exactly one delete. No other
+stack, address, option or Tofu command is admitted; see the
+[tofu/retire runbook](../tofu/retire/README.md#fixed-retire-job-arc).
 The separate fixed `846 team-tunnel-proof SHA` and
 `846 team-tunnel-proof-cleanup SHA` operations admit only the disposable
 Cloudflare registration drill under the same parent Deploy and lock gates; see

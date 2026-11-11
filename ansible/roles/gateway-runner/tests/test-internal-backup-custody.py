@@ -92,9 +92,7 @@ class CustodyTests(unittest.TestCase):
             if missing and not initialize:
                 self.assertIsNotNone(error)
             else:
-                expected = {'backup_passphrase': storage[recovery]['passphrase']}
-                if missing: expected['backup_passphrase_created'] = True
-                self.assertEqual(result, expected)
+                self.assertEqual(result, {'backup_passphrase': storage[recovery]['passphrase']})
             if writes: self.assertEqual(writes[0][2]['options'], {'cas': 0})
             data = [c[1] for c in calls if '/secret/data/' in c[1]]
             self.assertTrue(all(c == '/v1/secret/data/' + recovery for c in data))
