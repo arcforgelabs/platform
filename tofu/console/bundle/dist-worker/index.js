@@ -21416,6 +21416,35 @@ var KeycloakDirectory = class _KeycloakDirectory {
     if (res.status === 409) throw new ConflictError("already a member");
     await this.ok(res, "invite");
   }
+  async invitations(accountId) {
+    const org = await this.mustOrg(accountId);
+    const all = await this.json(await this.call("GET", `/${org.id}/invitations`), "invitations");
+    return all.filter((i) => (i.status ?? "PENDING") === "PENDING").map((i) => ({
+      id: i.id,
+      email: i.email,
+      sentAt: i.sentDate ? new Date(i.sentDate * 1e3).toISOString() : void 0
+    }));
+  }
+  async invitation(org, inviteId) {
+    if (!/^[0-9a-f-]{36}$/.test(inviteId))
+      throw new KeycloakError(404, "no such invite");
+    return `/${org.id}/invitations/${inviteId}`;
+  }
+  async cancelInvite(accountId, inviteId) {
+    const org = await this.mustOrg(accountId);
+    await this.ok(
+      await this.call("DELETE", await this.invitation(org, inviteId)),
+      "cancel invite"
+    );
+  }
+  // Keycloak 26.8.1 gives the resent invite a new ID: list again after it.
+  async resendInvite(accountId, inviteId) {
+    const org = await this.mustOrg(accountId);
+    await this.ok(
+      await this.call("POST", `${await this.invitation(org, inviteId)}/resend`),
+      "resend invite"
+    );
+  }
   // Waits on Samuel's choice of how a member leaves (platform#821): the
   // console-accounts key cannot remove a membership in Keycloak 26.8.1.
   async removeMember() {
@@ -21513,7 +21542,14 @@ async function handleApi(request, env, deps = {}) {
     throw e;
   }
   const dir = deps.directory === void 0 ? directoryFrom(env) : deps.directory;
-  const ctx = { url, identity, dir, db: env.CHECKOUT_DB };
+  const ctx = {
+    url,
+    identity,
+    dir,
+    db: env.CHECKOUT_DB,
+    claws: env.CLAWS,
+    queue: env.PROVISIONING_QUEUE
+  };
   try {
     for (const route of routes) {
       const res = await route(request, ctx);

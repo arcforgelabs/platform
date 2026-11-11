@@ -20,6 +20,7 @@ export type Member = {
   role: Role
 }
 export type BoxUser = { uid: string; email: string; level: BoxLevel }
+export type Invitation = { id: string; email: string; sentAt?: string }
 
 export interface AccountsDirectory {
   // The caller's live role in one account, or null when not a member.
@@ -34,6 +35,10 @@ export interface AccountsDirectory {
   members(accountId: string): Promise<Member[]>
   setRole(accountId: string, uid: string, role: Role): Promise<void>
   invite(accountId: string, email: string): Promise<void>
+  // Open invites: the people who have not taken their link yet.
+  invitations(accountId: string): Promise<Invitation[]>
+  cancelInvite(accountId: string, inviteId: string): Promise<void>
+  resendInvite(accountId: string, inviteId: string): Promise<void>
   removeMember(accountId: string, uid: string): Promise<void>
   boxUsers(accountId: string, boxId: string): Promise<BoxUser[]>
   setBoxUser(
@@ -435,6 +440,45 @@ export class KeycloakDirectory implements AccountsDirectory {
     )
     if (res.status === 409) throw new ConflictError('already a member')
     await this.ok(res, 'invite')
+  }
+
+  async invitations(accountId: string): Promise<Invitation[]> {
+    const org = await this.mustOrg(accountId)
+    const all = await this.json<
+      { id: string; email: string; sentDate?: number; status?: string }[]
+    >(await this.call('GET', `/${org.id}/invitations`), 'invitations')
+    return all
+      .filter((i) => (i.status ?? 'PENDING') === 'PENDING')
+      .map((i) => ({
+        id: i.id,
+        email: i.email,
+        sentAt: i.sentDate
+          ? new Date(i.sentDate * 1000).toISOString()
+          : undefined,
+      }))
+  }
+
+  private async invitation(org: Org, inviteId: string): Promise<string> {
+    if (!/^[0-9a-f-]{36}$/.test(inviteId))
+      throw new KeycloakError(404, 'no such invite')
+    return `/${org.id}/invitations/${inviteId}`
+  }
+
+  async cancelInvite(accountId: string, inviteId: string): Promise<void> {
+    const org = await this.mustOrg(accountId)
+    await this.ok(
+      await this.call('DELETE', await this.invitation(org, inviteId)),
+      'cancel invite'
+    )
+  }
+
+  // Keycloak 26.8.1 gives the resent invite a new ID: list again after it.
+  async resendInvite(accountId: string, inviteId: string): Promise<void> {
+    const org = await this.mustOrg(accountId)
+    await this.ok(
+      await this.call('POST', `${await this.invitation(org, inviteId)}/resend`),
+      'resend invite'
+    )
   }
 
   // Waits on Samuel's choice of how a member leaves (platform#821): the

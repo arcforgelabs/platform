@@ -10,6 +10,10 @@ export type RouteContext = {
   dir: AccountsDirectory | null
   // The audit helper lands with the audit table (0003_account_audit.sql).
   db?: D1Database
+  // The box list (KV key "claws", written by tofu/console).
+  claws: KVNamespace
+  // Hints for the gateway jobs (box.users, box.build, box.destroy).
+  queue?: Queue<unknown>
 }
 
 // A route answers with a Response, or null when the path is not its own.

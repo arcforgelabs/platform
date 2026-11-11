@@ -81,6 +81,21 @@ test('a new account, its Owner, an Admin and a box user', async ({
   const teammate = await createUser([])
   const teammateId = await uidOf(teammate.username)
 
+  await test.step('an open invite is listed, sent again and taken back', async () => {
+    const someone = `nobody-${made.id}@example.test`
+    await dir.invite(made.id, someone)
+    // A second invite sends the open one again, never a second one.
+    await dir.invite(made.id, someone)
+    const open = (await dir.invitations(made.id)).filter((i) => i.email === someone)
+    expect(open).toHaveLength(1)
+    await dir.resendInvite(made.id, open[0].id)
+    // Keycloak makes a new invite on a resend: list again before cancel.
+    const now = (await dir.invitations(made.id)).filter((i) => i.email === someone)
+    expect(now).toHaveLength(1)
+    await dir.cancelInvite(made.id, now[0].id)
+    expect((await dir.invitations(made.id)).map((i) => i.email)).not.toContain(someone)
+  })
+
   await test.step('an invited person joins as a User', async () => {
     await dir.invite(made.id, `${teammate.username}@example.test`)
     const page = await freshPage(browser)

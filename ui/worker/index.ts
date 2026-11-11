@@ -82,7 +82,14 @@ export async function handleApi(
   }
 
   const dir = deps.directory === undefined ? directoryFrom(env) : deps.directory
-  const ctx: RouteContext = { url, identity, dir, db: env.CHECKOUT_DB }
+  const ctx: RouteContext = {
+    url,
+    identity,
+    dir,
+    db: env.CHECKOUT_DB,
+    claws: env.CLAWS,
+    queue: env.PROVISIONING_QUEUE as Queue<unknown> | undefined,
+  }
   try {
     for (const route of routes) {
       const res = await route(request, ctx)
