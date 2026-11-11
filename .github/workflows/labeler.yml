@@ -234,7 +234,7 @@ jobs:
           github-token: ${{ steps.app-token.outputs.token || steps.app-token-fallback.outputs.token || github.token }}
           script: |
             const { pathToFileURL } = require("node:url");
-            const { applySizeLabel, addLabelsWithinCap } = await import(
+            const { applySizeLabel, addLabelsWithinCap, nextBackfillPage } = await import(
               pathToFileURL(`${process.env.GITHUB_WORKSPACE}/scripts/github/labeler-labels.mjs`).href
             );
             const owner = context.repo.owner;
@@ -249,11 +249,16 @@ jobs:
             const maintainerCache = new Map();
             let page = 1;
             let processed = 0;
-            while (processed < maxCount) {
-              const pageSize = processAll ? perPage : Math.min(perPage, maxCount - processed);
-              const { data: pullRequests } = await github.rest.pulls.list({
-                owner, repo, state: "open", per_page: pageSize, page,
+            let lastPageCount = null;
+            while (true) {
+              const request = nextBackfillPage({
+                page, perPage, processed, maxCount, processAll, lastPageCount,
               });
+              if (!request) break;
+              const { data: pullRequests } = await github.rest.pulls.list({
+                owner, repo, state: "open", per_page: request.perPage, page: request.page,
+              });
+              lastPageCount = pullRequests.length;
               if (pullRequests.length === 0) break;
               for (const pullRequest of pullRequests) {
                 if (!processAll && processed >= maxCount) break;
@@ -291,7 +296,6 @@ jobs:
                 }
                 processed += 1;
               }
-              if (pullRequests.length < pageSize) break;
               page += 1;
             }
             core.info(`Processed ${processed} pull requests.`);

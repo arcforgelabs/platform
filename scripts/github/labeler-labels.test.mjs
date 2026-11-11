@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applySizeLabel, addLabelsWithinCap } from "./labeler-labels.mjs";
+import { applySizeLabel, addLabelsWithinCap, nextBackfillPage } from "./labeler-labels.mjs";
 
 const sizeLabels = ["size: XS", "size: S", "size: M", "size: L", "size: XL"];
 
@@ -15,6 +15,7 @@ function fixture(labelNames, files) {
   const github = {
     rest: {
       issues: {
+        async getLabel() {},
         async removeLabel({ name }) {
           calls.push(["remove", name]);
           labels.delete(name);
@@ -101,12 +102,51 @@ test("warns and keeps a full label set when the cap blocks a new size", async ()
   assert.match(state.warnings[0], /size: S.*#250.*100 labels/);
 });
 
+test("keeps the current size when the target label is not deployed", async () => {
+  const labels = new Set(["size: XS"]);
+  const calls = [];
+  await applySizeLabel({
+    github: {
+      rest: {
+        issues: {
+          async getLabel() {
+            throw githubError("Not Found", 404);
+          },
+          async removeLabel({ name }) {
+            calls.push(["remove", name]);
+          },
+          async addLabels() {
+            calls.push(["add"]);
+          },
+        },
+      },
+    },
+    core: { info() {}, warning() {} },
+    owner: "arcforgelabs",
+    repo: "platform",
+    issueNumber: 1,
+    files: [{ filename: "tofu/github/main.tf", additions: 60, deletions: 0 }],
+    labelNames: labels,
+  });
+  assert.deepEqual(calls, []);
+  assert.equal(labels.has("size: XS"), true);
+});
+
 test("propagates label errors other than the cap", async () => {
   const error = githubError("Resource not accessible by integration", 403);
   await assert.rejects(
     addLabelsWithinCap({
-      github: { rest: { issues: { addLabels: async () => { throw error; } } } },
-      core: { warning() {} },
+      github: {
+        rest: {
+          issues: {
+            async getLabel() {},
+            async addLabels() {
+              throw error;
+            },
+          },
+        },
+      },
+      core: { warning() {}, info() {} },
       owner: "arcforgelabs",
       repo: "platform",
       issueNumber: 1,
@@ -114,5 +154,30 @@ test("propagates label errors other than the cap", async () => {
     }),
     error,
   );
+});
+
+test("keeps the backfill page size stable", () => {
+  const seen = [];
+  let page = 1;
+  let processed = 0;
+  let lastPageCount = null;
+  const perPage = 50;
+  const maxCount = 75;
+  while (true) {
+    const request = nextBackfillPage({
+      page, perPage, processed, maxCount, processAll: false, lastPageCount,
+    });
+    if (!request) break;
+    assert.equal(request.perPage, 50);
+    const batch = Array.from({ length: 50 }, (_, index) => (request.page - 1) * 50 + index + 1);
+    lastPageCount = batch.length;
+    for (const item of batch) {
+      if (processed >= maxCount) break;
+      seen.push(item);
+      processed += 1;
+    }
+    page += 1;
+  }
+  assert.deepEqual(seen, Array.from({ length: 75 }, (_, index) => index + 1));
 });
 
