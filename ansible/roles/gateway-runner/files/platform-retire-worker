@@ -167,12 +167,12 @@ def plan_json(dest: str, planfile: str) -> dict:
     return json.loads(result.stdout)
 
 
-def mint(key_name: str, path: str, ttl: str, perms: list[str]) -> dict:
+def mint(key_name: str, path: str, ttl: str, perms: list[str], fields: str = "cf") -> dict:
     """One mint-token job into a fresh private file; the file is gone on return."""
     try:
         subprocess.run([MINT, "--job-approval", "mint", key_name, *perms,
                         "--ttl", ttl, "--allow-ip", GATEWAY_IP,
-                        "--env-file", path, "--fields", "cf,s3" if "--bucket" in perms else "cf"],
+                        "--env-file", path, "--fields", fields],
                        check=True, stdin=subprocess.DEVNULL, env={"PATH": RS.PATH, "LANG": "C.UTF-8"})
         print(f"platform-retire-worker: minted {key_name} (expires in {ttl})", file=sys.stderr)
         return read_env(path)
@@ -186,13 +186,18 @@ def run(name: str, sha: str, dest: str) -> int:
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d%H%M")
     folder = os.path.dirname(ENV)
     kept = f"{ENV}.kept-{stamp}"
+    # The state key is its own R2-only token, as in every other stack: the S3
+    # endpoint refused (401) a token that also held Workers and zone rights.
+    # It is minted first, so it is live by the time tofu init uses it.
+    state = mint(f"platform-retire-{name}-state-{stamp}", os.path.join(folder, f".retire-{name}-state-{stamp}.env"),
+                 "1d", ["--perm", "Workers R2 Storage Bucket Item Write", "--bucket", STATE_BUCKET], fields="s3")
     read = mint(f"platform-retire-{name}-read-{stamp}", os.path.join(folder, f".retire-{name}-read-{stamp}.env"),
                 "1h", ["--perm", "Workers Scripts Read"])
     domain, zone = find_domain(read["CLOUDFLARE_API_TOKEN"], target)
     keys = mint(f"platform-retire-{name}-{stamp}", os.path.join(folder, f".retire-{name}-{stamp}.env"), "1d",
-                ["--perm", "Workers Scripts Write", "--perm", "Workers Routes Write", "--zone", zone,
-                 "--perm", "Workers R2 Storage Bucket Item Write", "--bucket", STATE_BUCKET])
-    lines = {k: keys[k] for k in ("CLOUDFLARE_API_TOKEN", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")}
+                ["--perm", "Workers Scripts Write", "--perm", "Workers Routes Write", "--zone", zone])
+    lines = {"CLOUDFLARE_API_TOKEN": keys["CLOUDFLARE_API_TOKEN"],
+             "AWS_ACCESS_KEY_ID": state["AWS_ACCESS_KEY_ID"], "AWS_SECRET_ACCESS_KEY": state["AWS_SECRET_ACCESS_KEY"]}
     lines.update({"TF_VAR_cloudflare_account_id": ACCOUNT, "TF_VAR_hooks_zone_id": zone,
                   target["domain_var"]: domain})
     had_env = os.path.lexists(ENV)
