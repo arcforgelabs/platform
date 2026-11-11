@@ -70,5 +70,7 @@ list only the people the customer named.
 
 What stays manual after merge: approving the model OAuth sign-in
 (`platform-customer-gateway model-login`), the customer's
-OpenAI embeddings key, copying the backup passphrase to Bitwarden, and each
-person's first sign-in and role (`users.setRole`).
+OpenAI embeddings key, and each person's first sign-in and role
+(`users.setRole`). The backup passphrase needs no step: Arc Forge keeps it in
+OpenBao, and the first apply makes it
+([role README](../ansible/roles/openclaw-gateway/README.md#backup-passphrase)).

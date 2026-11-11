@@ -92,7 +92,10 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         self.assertEqual(seen["cwd"], os.path.join(work, "c0test", SHA, "ansible"))
         self.assertEqual(seen["mode"], 0o600)
         self.assertEqual(seen["secrets"], {"tunnel_token": "tun-1", "r2_access_key_id": "id-1",
-                                           "r2_secret_access_key": "sec-1"})
+                                           "r2_secret_access_key": "sec-1",
+                                           "backup_passphrase": "SYNTHETIC-CUSTOMER-RECOVERY"})
+        # A check never creates custody; it only reads it.
+        self.assertEqual(self.custody_calls, [("c0test", False)])
         self.assertNotIn("sec-1", " ".join(seen["cmd"]))
         self.assertNotIn("tun-1", " ".join(seen["cmd"]))
         # platform#986: the build service token reaches cloudflared only
@@ -104,6 +107,26 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         self.assertFalse(os.path.exists(seen["path"]), "the secrets file outlived the run")
         self.assertIn(("customer-c0test", False), rs.locks)
         self.assertIn(("gateway-role", True), rs.locks)
+
+    def test_customer_passphrase_custody_is_one_fixed_openbao_path_per_client(self):
+        with mock.patch.object(pcg, "backup_custody", return_value={"backup_passphrase": "x"}) as custody:
+            self.assertEqual(pcg.customer_backup("c0test", True), {"backup_passphrase": "x"})
+        custody.assert_called_once_with(None, "platform/customers/c0test/backup-recovery", True)
+        with self.assertRaises(ValueError):
+            pcg.customer_backup("../x", True)
+
+    def test_apply_creates_customer_custody_once_if_absent(self):
+        rs, work, secrets = self.fake()
+
+        def run(cmd, **kw):
+            if cmd[0] == pcg.PLATFORM_TOFU:
+                return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS).encode())
+            return types.SimpleNamespace(returncode=0)
+
+        self.custody_calls = []
+        with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
+            self.assertEqual(pcg.main(["apply", "c0test", SHA]), 0)
+        self.assertEqual(self.custody_calls, [("c0test", True)])
 
     def test_sandbox_test_is_an_apply_with_the_chat_turns_on(self):
         rs, work, secrets = self.fake()
@@ -584,8 +607,13 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                 mock.patch.object(owner, "load_role_self", return_value=rs), \
                 mock.patch.object(owner, "WORK", work), \
                 mock.patch.object(owner, "SECRETS", secrets), \
-                mock.patch.object(owner.os, "geteuid", return_value=0):
+                mock.patch.object(owner.os, "geteuid", return_value=0), \
+                mock.patch.object(owner, "customer_backup", side_effect=self.custody):
             yield
+
+    def custody(self, client, initialize):
+        self.custody_calls = getattr(self, "custody_calls", []) + [(client, initialize)]
+        return {"backup_passphrase": "SYNTHETIC-CUSTOMER-RECOVERY"}
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { demo, getJson } from './api'
 import {
   demoApps,
+  demoBackups,
   demoBilling,
   demoSupport,
   demoTeam,
@@ -84,6 +85,26 @@ export type Billing = {
   invoices: { id: string; date: string; items: string }[]
 }
 
+// Backups of each claw (platform#1050). Arc Forge holds the encryption key,
+// so the customer only turns backups on and picks a point to restore.
+export type BackupPoint = {
+  id: string
+  at: string
+  kind: 'scheduled' | 'before-restore'
+}
+
+export type ClawBackups = {
+  claw: string
+  label: string
+  state: 'on' | 'off'
+  // Backups are part of the claw's plan, or an add-on to buy first.
+  included: boolean
+  every: string
+  keeps: string
+  points: BackupPoint[]
+  restore?: { state: 'running' | 'done'; point: string; at: string }
+}
+
 function demoOr<T>(data: T, path: string) {
   return () => (demo ? Promise.resolve(data) : getJson<T>(path))
 }
@@ -107,4 +128,10 @@ export const useBilling = () =>
   useQuery({
     queryKey: ['billing'],
     queryFn: demoOr(demoBilling, '/api/billing'),
+  })
+
+export const useBackups = () =>
+  useQuery({
+    queryKey: ['backups'],
+    queryFn: demoOr(demoBackups, '/api/backups'),
   })

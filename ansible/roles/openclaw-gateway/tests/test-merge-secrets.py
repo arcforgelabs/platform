@@ -18,7 +18,8 @@ class MergeSecretsTests(unittest.TestCase):
         result = subprocess.run([sys.executable, "-I", str(SCRIPT)], input=json.dumps(given),
                                 env={"HOME": str(home), "PATH": os.defpath}, capture_output=True, text=True)
         for value in given.values():
-            self.assertNotIn(value, result.stdout + result.stderr)
+            if isinstance(value, str):
+                self.assertNotIn(value, result.stdout + result.stderr)
         return result
 
     def test_independent_custody_survives_target_loss_and_refuses_mismatch_without_writes(self):
@@ -38,21 +39,29 @@ class MergeSecretsTests(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), before)
                 self.assertEqual(list(path.parent.glob(".secrets.*")), [])
 
-    def test_customer_keeps_target_generated_passphrase_and_unrelated_secrets(self):
+    def test_refuses_without_custody_and_keeps_unrelated_secrets(self):
         with tempfile.TemporaryDirectory() as home:
+            self.assertNotEqual(self.merge(home, PROVIDER).returncode, 0)
+            self.assertFalse((Path(home) / ".openclaw/secrets.json").exists())
+            given = {**PROVIDER, "backup_passphrase": "synthetic-custody"}
+            self.assertEqual(self.merge(home, given).returncode, 0)
             path = Path(home) / ".openclaw/secrets.json"
-            self.assertEqual(self.merge(home, PROVIDER).returncode, 0)
             data = json.loads(path.read_text())
-            phrase = data["storage"]["offsite"]["passphrase"]
-            self.assertTrue(phrase)
             data["memory"] = {"openaiKey": "synthetic-person-added"}
             path.write_text(json.dumps(data))
-            result = self.merge(home, {**PROVIDER, "r2_secret_access_key": "synthetic-new-writer"})
-            self.assertEqual(result.returncode, 0, result.stderr)
-            after = json.loads(path.read_text())
-            self.assertEqual(after["storage"]["offsite"]["passphrase"], phrase)
-            self.assertEqual(after["memory"], data["memory"])
+            self.assertEqual(self.merge(home, {**given, "r2_secret_access_key": "synthetic-new-writer"}).returncode, 0)
+            self.assertEqual(json.loads(path.read_text())["memory"], data["memory"])
 
+    def test_new_custody_replaces_a_host_made_passphrase_once(self):
+        with tempfile.TemporaryDirectory() as home:
+            path = Path(home) / ".openclaw/secrets.json"
+            path.parent.mkdir()
+            path.write_text(json.dumps({"storage": {"offsite": {"passphrase": "synthetic-host-made"}}}))
+            given = {**PROVIDER, "backup_passphrase": "synthetic-custody"}
+            self.assertNotEqual(self.merge(home, given).returncode, 0)  # custody already existed: refuse
+            result = self.merge(home, {**given, "backup_passphrase_created": True})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(path.read_text())["storage"]["offsite"]["passphrase"], "synthetic-custody")
 
 if __name__ == "__main__":
     unittest.main()

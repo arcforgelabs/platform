@@ -1,9 +1,10 @@
 """Merge provider secrets into ~/.openclaw/secrets.json, mode 0600.
 
 Reads a JSON object on stdin: {"tunnel_token", "r2_access_key_id",
-"r2_secret_access_key"}. Makes the Gateway password and the backup
-passphrase once, on customer hosts. Internal hosts receive backup_passphrase
-from independent controller custody; a differing target value is refused.
+"r2_secret_access_key", "backup_passphrase"}. Makes the Gateway password
+once. The backup passphrase comes from OpenBao custody on the gateway, for
+customer and internal hosts alike, so a rebuilt host reads its old backups.
+A differing value already on the host is refused, never rotated.
 Keeps every other value already in the file
 (for example the OpenAI key, which a person adds). Prints one JSON line with
 "changed" and the names of the keys present, never a value.
@@ -28,15 +29,15 @@ gateway = data.setdefault("gateway", {})
 gateway.setdefault("password", secrets.token_urlsafe(32))
 
 offsite = data.setdefault("storage", {}).setdefault("offsite", {})
-if "backup_passphrase" in given:
-    phrase = given["backup_passphrase"]
-    if not isinstance(phrase, str) or not phrase:
-        raise SystemExit("invalid independent backup passphrase")
-    if "passphrase" in offsite and offsite["passphrase"] != phrase:
-        raise SystemExit("target backup passphrase differs from independent custody; refusing rotation")
-    offsite["passphrase"] = phrase
-else:
-    offsite.setdefault("passphrase", secrets.token_urlsafe(32))
+phrase = given.get("backup_passphrase")
+if not isinstance(phrase, str) or not phrase:
+    raise SystemExit("no independent backup passphrase; it must come from OpenBao custody")
+# A host made its own passphrase before custody existed (customer hosts before
+# 11 Nov 2026). Custody created in this run may replace it once; the host's
+# old backup folder then needs a new backup_prefix (customers/README.md).
+if "passphrase" in offsite and offsite["passphrase"] != phrase and not given.get("backup_passphrase_created"):
+    raise SystemExit("target backup passphrase differs from independent custody; refusing rotation")
+offsite["passphrase"] = phrase
 offsite["accessKeyId"] = given["r2_access_key_id"]
 offsite["secretAccessKey"] = given["r2_secret_access_key"]
 
