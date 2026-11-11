@@ -45,7 +45,8 @@ function InviteForm({ team, done }: { team: Team; done: () => void }) {
   const [claws, setClaws] = useState(team.claws.map((c) => c.name))
   const [role, setRole] = useState<'member' | 'admin'>('member')
   const [search, setSearch] = useState('')
-  const full = team.members.length >= team.seatsIncluded
+  const full =
+    team.seatsIncluded !== null && team.members.length >= team.seatsIncluded
   return (
     <form
       className='space-y-5 px-4 pb-4'

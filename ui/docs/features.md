@@ -53,8 +53,13 @@ The sign-in tests run on a real Keycloak 26.8.1 with a realm that copies
 | See support requests and progress       | Support, `/support`                  | `/api/support` (support relay)       | `src/features/support/index.test.tsx`                       | Demo    |
 | Preview a new support request           | Support, `/support`                  | demo cache only; relay deferred      | `src/features/support/new-request.test.tsx`                 | Demo    |
 | Add a support note                      | Support, `/support`                  | support relay                        | none                                                        | Planned |
+<<<<<<< HEAD
 | See seats and who opens which agent     | Team, `/team`                        | `/api/team` (Keycloak organisations) | `src/features/team/index.test.tsx`                          | Demo    |
 | Preview an invite with agent access     | Team, `/team`                        | demo cache only; real grants deferred | `src/features/team/invite.test.tsx`                         | Demo    |
+=======
+| See the team and who opens which claw   | Team, `/team`                        | `/api/accounts/:id/team` (Part 2 below) | `src/features/team/index.test.tsx` | Built, not live |
+| Preview an invite with claw access      | Team, `/team`                        | demo cache only; real grants deferred | `src/features/team/invite.test.tsx`                         | Demo    |
+>>>>>>> 0d152ea (feat(console): team route and live Team page (#821, 2.4))
 | See model use against the plan          | Usage, `/usage`                      | `/api/usage` (ClawRouter)            | `src/features/usage/index.test.tsx`                         | Demo    |
 | See plan, invoices; manage billing      | Billing, `/billing`                  | `/api/billing` (Stripe portal)       | `src/features/billing/index.test.tsx`                       | Demo    |
 | Preview who pays for model use          | Billing, `/billing` → Model settings | `/api/model-settings` read; demo writes only | `src/features/billing/model-settings.test.tsx`       | Demo    |
@@ -81,6 +86,11 @@ Every write passes the write guard: the console's own origin, JSON, at most
 | Feature | Page and route | Data route (Worker) | Owner test | State |
 | ------- | -------------- | ------------------- | ---------- | ----- |
 | My accounts and my live role in each | every page | `/api/me` `accounts` | `worker/index.test.ts`, `e2e/accounts-directory.spec.ts` | Built, not live |
+| See the team: a User sees names and roles; Owner and Admin also see addresses, box places and open invites | Team, `/team` | `GET /api/accounts/:id/team` | `worker/routes/team.test.ts`, `src/features/team/index.test.tsx` | Built, not live |
+| Invite, send again, take back (Owner, Admin) | Team, `/team` | `POST /api/accounts/:id/invites`, `POST …/invites/:inviteId/resend`, `DELETE …/invites/:inviteId` | `worker/routes/team.test.ts`, `e2e/accounts-directory.spec.ts` | Route built; page in 2.5 |
+| Change a role (Owner only; the last Owner stays) | Team, `/team` | `PUT /api/accounts/:id/members/:uid/role` | `worker/routes/team.test.ts`, `e2e/accounts-directory.spec.ts` | Route built; page in 2.6 |
+| Remove a person (Admin: Users only; Owner: anyone) | Team, `/team` | `DELETE /api/accounts/:id/members/:uid` | `worker/routes/team.test.ts` | Route checks built; removal waits on a decision |
+| Every change writes an audit row | none | D1 `account_audit` (`migrations/0003_account_audit.sql`) | `worker/audit.test.ts` | Built, not live |
 
 #### Boxes (Part 3, `worker/routes/boxes.ts`)
 

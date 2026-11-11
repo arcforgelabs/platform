@@ -22,7 +22,12 @@ import { CollectionToolbar, NoMatch } from '@/components/collection-toolbar'
 import { Page, QueryView } from '@/components/page'
 import { Invite } from './invite'
 
+<<<<<<< HEAD
 const roleLabel = { owner: 'Owner', admin: 'Admin', member: 'Member' }
+=======
+const roleLabel = { owner: 'Owner', admin: 'Admin', member: '' }
+const roleText = { owner: 'Owner', admin: 'Admin', member: 'User' }
+>>>>>>> 0d152ea (feat(console): team route and live Team page (#821, 2.4))
 
 export function Team() {
   const query = useTeam()
@@ -32,7 +37,10 @@ export function Team() {
     <Page
       title='Team'
       description={
-        team && `${team.members.length} of ${team.seatsIncluded} seats used.`
+        team &&
+        (team.seatsIncluded === null
+          ? `${team.members.length} ${team.members.length === 1 ? 'person' : 'people'}.`
+          : `${team.members.length} of ${team.seatsIncluded} seats used.`)
       }
     >
       <CollectionToolbar
@@ -50,15 +58,22 @@ export function Team() {
   )
 }
 
+<<<<<<< HEAD
 // One row per person. A tap on the name shows which agents they can open.
 function People({ team, search }: { team: TeamData; search: string }) {
+=======
+// One line per person. A tap shows which claws they can open. No role opens
+// a claw by itself, not even Owner: each person is on a claw's list or not.
+const keyOf = (m: TeamMember) => m.uid ?? m.inviteId ?? m.email
+function People({ team }: { team: TeamData }) {
+>>>>>>> 0d152ea (feat(console): team route and live Team page (#821, 2.4))
   const [members, setMembers] = useState(team.members)
   const [openRow, setOpenRow] = useState<string | null>(null)
 
   function toggle(member: TeamMember, claw: string, on: boolean) {
     setMembers((all) =>
       all.map((m) =>
-        m.email !== member.email
+        keyOf(m) !== keyOf(member)
           ? m
           : {
               ...m,
@@ -75,6 +90,7 @@ function People({ team, search }: { team: TeamData; search: string }) {
   if (shown.length === 0) return <NoMatch search={search} />
 
   return (
+<<<<<<< HEAD
     <div className='rounded-xl border bg-card'>
       <Table>
         <TableHeader>
@@ -149,5 +165,51 @@ function People({ team, search }: { team: TeamData; search: string }) {
         </TableBody>
       </Table>
     </div>
+=======
+    <ul className='max-w-3xl divide-y rounded-xl border'>
+      {members.map((m) => (
+        <li key={keyOf(m)}>
+          <Collapsible>
+            <CollapsibleTrigger className='flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-start outline-none hover:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring/50'>
+              <div className='flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold'>
+                {initials(m.name)}
+              </div>
+              <div className='min-w-0 flex-1'>
+                <div className='truncate font-medium'>{m.name}</div>
+                <div className='truncate text-xs text-muted-foreground'>
+                  {m.invited ? 'Invited' : m.email || roleText[m.role]}
+                </div>
+              </div>
+              {roleLabel[m.role] && (
+                <Badge variant='secondary' className='shrink-0'>
+                  {roleLabel[m.role]}
+                </Badge>
+              )}
+            </CollapsibleTrigger>
+            <CollapsibleContent className='space-y-2 px-4 ps-15 pb-4'>
+              {team.claws.map((c) => (
+                <label
+                  key={c.name}
+                  className='flex items-center justify-between gap-3 text-sm'
+                >
+                  {c.label}
+                  <Switch
+                    aria-label={`${m.name} can open ${c.label}`}
+                    checked={m.claws.includes(c.name)}
+                    onCheckedChange={(v) => toggle(m, c.name, v)}
+                  />
+                </label>
+              ))}
+              {m.lastSignIn && (
+                <p className='text-xs text-muted-foreground'>
+                  Last sign-in {since(m.lastSignIn)}
+                </p>
+              )}
+            </CollapsibleContent>
+          </Collapsible>
+        </li>
+      ))}
+    </ul>
+>>>>>>> 0d152ea (feat(console): team route and live Team page (#821, 2.4))
   )
 }

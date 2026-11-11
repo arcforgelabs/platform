@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { demo, getJson } from './api'
+import { ApiError, demo, getJson, type Me } from './api'
 import {
   demoApps,
   demoBackups,
@@ -17,6 +17,10 @@ import {
 export type Role = 'owner' | 'admin' | 'member'
 
 export type TeamMember = {
+  // Null for an open invite. The demo has no IDs.
+  uid?: string | null
+  inviteId?: string
+  // Empty when a User looks: a User sees names and roles only.
   email: string
   name: string
   role: Role
@@ -26,9 +30,51 @@ export type TeamMember = {
 }
 
 export type Team = {
+  // The account this list is for, and the viewer's live role in it.
+  account?: { id: string; name: string; role: Role }
   claws: { name: string; label: string }[]
   members: TeamMember[]
-  seatsIncluded: number
+  // Null until billing gives a seat count.
+  seatsIncluded: number | null
+}
+
+// What GET /api/accounts/:id/team returns (ui/worker/routes/team.ts).
+type TeamWire = {
+  role: Role
+  members: {
+    uid: string | null
+    inviteId?: string
+    email?: string
+    name: string
+    role: Role
+    boxes?: string[]
+    invited?: boolean
+  }[]
+  boxes: { id: string; label: string }[]
+  seatsIncluded: number | null
+}
+
+// The first account on /api/me. No account: the page says "not connected".
+// A chooser for people in more than one account comes with the account menu.
+async function liveTeam(): Promise<Team> {
+  const me = await getJson<Me>('/api/me')
+  const account = me.accounts?.[0]
+  if (!account) throw new ApiError(404)
+  const wire = await getJson<TeamWire>(`/api/accounts/${account.id}/team`)
+  return {
+    account: { ...account, role: wire.role },
+    claws: wire.boxes.map((b) => ({ name: b.id, label: b.label })),
+    seatsIncluded: wire.seatsIncluded,
+    members: wire.members.map((m) => ({
+      uid: m.uid,
+      inviteId: m.inviteId,
+      email: m.email ?? '',
+      name: m.name,
+      role: m.role,
+      claws: m.boxes ?? [],
+      invited: m.invited,
+    })),
+  }
 }
 
 export type UsageRow = {
@@ -109,7 +155,10 @@ function demoOr<T>(data: T, path: string) {
 }
 
 export const useTeam = () =>
-  useQuery({ queryKey: ['team'], queryFn: demoOr(demoTeam, '/api/team') })
+  useQuery({
+    queryKey: ['team'],
+    queryFn: () => (demo ? Promise.resolve(demoTeam) : liveTeam()),
+  })
 
 export const useUsage = () =>
   useQuery({ queryKey: ['usage'], queryFn: demoOr(demoUsage, '/api/usage') })
