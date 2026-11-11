@@ -20,6 +20,15 @@ describe('Claws page', () => {
     await expect.element(open).toHaveAttribute('target', '_blank')
   })
 
+  it('offers Export on every claw', async () => {
+    const s = await renderRoute('/', { claws })
+    await s.getByRole('button', { name: 'Export Acme assistant' }).click()
+    // Production has no export route yet: it says so instead of pretending.
+    await expect
+      .element(s.getByText(/Backups are not connected yet/))
+      .toBeVisible()
+  })
+
   it('tells a person with no claws who adds them', async () => {
     const s = await renderRoute('/', { claws: [] })
     await expect

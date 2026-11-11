@@ -86,19 +86,18 @@ export type Billing = {
 }
 
 // Backups of each claw (platform#1050). Arc Forge holds the encryption key,
-// so the customer only turns backups on and picks a point to restore.
+// so the customer only turns backups on or off, restores, deletes or
+// downloads. Every plan has backups; the plan sets how long they are kept.
 export type BackupPoint = {
   id: string
   at: string
-  kind: 'scheduled' | 'before-restore'
+  kind: 'scheduled' | 'manual' | 'before-restore'
 }
 
 export type ClawBackups = {
   claw: string
   label: string
   state: 'on' | 'off'
-  // Backups are part of the claw's plan, or an add-on to buy first.
-  included: boolean
   every: string
   keeps: string
   points: BackupPoint[]
