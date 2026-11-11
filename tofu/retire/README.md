@@ -16,6 +16,7 @@ Samuel chose "Delete both now" on 26 Oct 2026 14:33:
 | prod-forge-work | Vultr | Deleted 2 Nov 2026 (#511, Deploy #513). Its Vultr code is removed from this stack |
 | prod-monitoring and its 100 GB volume | Linode | Deleted 4 Nov 2026 (#155, Deploy #654). Its code is removed from this stack |
 | hooks.arcforge.au (Worker `arcforge-sentry-clickup`, its custom domain and Durable Object records) | Cloudflare | Hand deploy from the retired Tools repo. No route is in an approved platform build (audit 11 Nov 2026). Samuel chose "Delete all now" on 11 Nov 2026. `destroy-target` on the domain, then the Worker, after its Deploy record. Cloudflare deletes the Durable Object data with the Worker |
+| connect.arcforge.au (Worker `arcforge-xero-connect`, its custom domain and Durable Object records) | Cloudflare | Hand deploy from the retired Tools repo. It served only the shared Arc Forge Xero app; each customer now uses their own Xero app (Samuel, 11 Nov 2026; platform#1049). `destroy-target` on the domain, then the Worker, after its Deploy record and Samuel's go |
 
 Not here: prod-golden's DNS records and Access app (Cloudflare, thread "Plan
 Cloudflare edge for accounts system", #191), and any Linode image or snapshot
@@ -51,6 +52,20 @@ record step 1), so no event is lost in between.
 
 If Cloudflare refuses the Worker delete because of its Durable Object, stop
 and note the error in the Deploy record. Do not retry with other flags.
+
+## connect.arcforge.au
+
+The same steps as hooks.arcforge.au, after its own Deploy record and Samuel's
+go. Installations that still use the shared Xero app stop signing in to Xero;
+each one moves to its own Xero app first (`xero auth configure-app`).
+
+| # | Step |
+|---|---|
+| 1 | Find the id, read only: the id of the `connect.arcforge.au` Worker custom domain |
+| 2 | `apply/retire.env`: as for hooks, plus `TF_VAR_xero_connect_custom_domain_id`. Nothing here is printed |
+| 3 | `platform-tofu plan tofu/retire`, then `apply`. The plan must show the two connect imports (and the hooks imports only if those still exist) and no add, update or destroy |
+| 4 | `sudo platform-tofu destroy-target tofu/retire 'cloudflare_workers_custom_domain.xero_connect["<id>"]'`, then `'cloudflare_workers_script.xero_connect["arcforge-xero-connect"]'` |
+| 5 | Check: `connect.arcforge.au` has no DNS answer and the Worker is not in the account list. Revoke the mint-token key. Then Samuel deletes the shared app in the Xero developer portal |
 
 ## Former backup bucket
 
