@@ -44,6 +44,9 @@ openclaw_gateway_dreaming_timezone: Australia/Adelaide
 # clean beside backups that can no longer be read (Deploy #996: the old
 # c0test box took its passphrase with it). Old objects stay where they are.
 openclaw_gateway_backup_prefix: "{{ (openclaw_gateway_customer | default({})).backup_prefix | default('openclaw') }}"
+# Customer hosts: the stock secret store entry that holds the customer's own
+# backup passphrase. The Platform console tells the customer this name.
+openclaw_gateway_backup_passphrase_name: OPENCLAW_STORAGE_PASSPHRASE
 openclaw_gateway_backup_args: [--to, offsite, --every, 6h, --keep-daily, "7", --keep-weekly, "4", --keep-monthly, "12"]
 
 # The audit warnings upstream expects behind Cloudflare Access. Any more,

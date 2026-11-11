@@ -1,9 +1,12 @@
 """Merge provider secrets into ~/.openclaw/secrets.json, mode 0600.
 
 Reads a JSON object on stdin: {"tunnel_token", "r2_access_key_id",
-"r2_secret_access_key"}. Makes the Gateway password and the backup
-passphrase once, on customer hosts. Internal hosts receive backup_passphrase
-from independent controller custody; a differing target value is refused.
+"r2_secret_access_key"}. Makes the Gateway password once. Internal hosts
+receive backup_passphrase from independent controller custody; a differing
+target value is refused. Customer hosts get no backup passphrase here: the
+customer holds it and puts it in the stock secret store (Settings -> Secrets),
+so a rebuilt host can read the old backups again. A value that an older run
+left in the file is kept, never removed.
 Keeps every other value already in the file
 (for example the OpenAI key, which a person adds). Prints one JSON line with
 "changed" and the names of the keys present, never a value.
@@ -35,8 +38,6 @@ if "backup_passphrase" in given:
     if "passphrase" in offsite and offsite["passphrase"] != phrase:
         raise SystemExit("target backup passphrase differs from independent custody; refusing rotation")
     offsite["passphrase"] = phrase
-else:
-    offsite.setdefault("passphrase", secrets.token_urlsafe(32))
 offsite["accessKeyId"] = given["r2_access_key_id"]
 offsite["secretAccessKey"] = given["r2_secret_access_key"]
 

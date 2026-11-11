@@ -1,12 +1,13 @@
 ---
-# Init is safe to run again with the same passphrase (upstream, Storage
-# locations). Test does a write, read and delete cycle.
 - name: The backup folder is one plain name
   ansible.builtin.assert:
     that: openclaw_gateway_backup_prefix is match('^[a-z0-9][a-z0-9-]{0,31}$')
     fail_msg: "backup_prefix must be lowercase letters, digits and dashes, not '{{ openclaw_gateway_backup_prefix }}'"
     quiet: true
 
+# Internal hosts: the passphrase came from independent custody, so backups
+# start now. Init is safe to run again with the same passphrase (upstream,
+# Storage locations). Test does a write, read and delete cycle.
 - name: Initialise and test the R2 location
   ansible.builtin.command:
     argv: "{{ openclaw_gateway_cli + ['storage', item, 'offsite'] }}"
@@ -15,6 +16,7 @@
   environment: "{{ openclaw_gateway_env }}"
   loop: [init, test]
   changed_when: false
+  when: openclaw_gateway_profile != 'customer'
 
 # The marker is written only when enable passes, so it runs once.
 - name: Turn on backups every 6 hours, first time only
@@ -25,3 +27,83 @@
   become: true
   become_user: "{{ openclaw_gateway_user }}"
   environment: "{{ openclaw_gateway_env }}"
+  when: openclaw_gateway_profile != 'customer'
+
+# Customer hosts: the customer holds the passphrase (Samuel, 11 Nov 2026).
+# The Platform console makes it in the customer's browser and tells them to
+# put it in Settings -> Secrets on this host. Arc Forge keeps no copy, and no
+# run here sees it. files/backup-arm.py starts backups once it is there; the
+# timer below runs it until then, so nobody has to run this role again.
+- name: Customer backup passphrase (customer holds it)
+  when: openclaw_gateway_profile == 'customer'
+  block:
+    - name: Install the backup start script
+      ansible.builtin.copy:
+        src: backup-arm.py
+        dest: /usr/local/bin/openclaw-backup-arm
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install the backup start service and timer
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        content: "{{ item.content }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - name: openclaw-backup-arm.service
+          content: |
+            [Unit]
+            Description=Start OpenClaw backups once the customer's passphrase is saved
+            ConditionPathExists=!{{ openclaw_gateway_home }}/.openclaw/.arcforge-backup-enabled
+
+            [Service]
+            Type=oneshot
+            User={{ openclaw_gateway_user }}
+            Environment=HOME={{ openclaw_gateway_env.HOME }}
+            Environment=XDG_RUNTIME_DIR={{ openclaw_gateway_env.XDG_RUNTIME_DIR }}
+            Environment=DBUS_SESSION_BUS_ADDRESS={{ openclaw_gateway_env.DBUS_SESSION_BUS_ADDRESS }}
+            ExecStart=/usr/local/bin/openclaw-backup-arm --name {{ openclaw_gateway_backup_passphrase_name }} --marker {{ openclaw_gateway_home }}/.openclaw/.arcforge-backup-enabled -- {{ openclaw_gateway_backup_args | join(' ') }}
+        - name: openclaw-backup-arm.timer
+          content: |
+            [Unit]
+            Description=Check for the customer's backup passphrase every 5 minutes
+
+            [Timer]
+            OnBootSec=2min
+            OnUnitActiveSec=5min
+
+            [Install]
+            WantedBy=timers.target
+      register: openclaw_gateway_backup_arm_units
+
+    - name: Start the backup start timer
+      ansible.builtin.systemd_service:
+        name: openclaw-backup-arm.timer
+        enabled: true
+        state: started
+        daemon_reload: "{{ openclaw_gateway_backup_arm_units is changed }}"
+      when: not ansible_check_mode
+
+    - name: Check now whether backups can start
+      ansible.builtin.command:
+        argv: "{{ ['/usr/local/bin/openclaw-backup-arm', '--name', openclaw_gateway_backup_passphrase_name, '--marker', openclaw_gateway_home ~ '/.openclaw/.arcforge-backup-enabled', '--'] + openclaw_gateway_backup_args }}"
+      become: true
+      become_user: "{{ openclaw_gateway_user }}"
+      environment: "{{ openclaw_gateway_env }}"
+      register: openclaw_gateway_backup_arm
+      changed_when: (openclaw_gateway_backup_arm.stdout_lines | last | from_json).changed | default(false)
+      failed_when: openclaw_gateway_backup_arm.rc != 0
+      when: not ansible_check_mode
+
+    - name: Say when backups wait for the customer
+      ansible.builtin.debug:
+        msg: >-
+          Backups are off until the customer saves the passphrase from the Platform console
+          in Settings -> Secrets as {{ openclaw_gateway_backup_passphrase_name }}.
+          The timer starts them within 5 minutes after that.
+      when:
+        - not ansible_check_mode
+        - (openclaw_gateway_backup_arm.stdout_lines | last | from_json).result == 'waiting'

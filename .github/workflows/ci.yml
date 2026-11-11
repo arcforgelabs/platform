@@ -485,6 +485,7 @@ jobs:
       run: |
         export PATH="$RUNNER_TEMP/venv/bin:$PATH"
         python3 -I ansible/roles/openclaw-gateway/tests/test-merge-secrets.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-backup-arm.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-internal-profile.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-team-profile.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-staff-role-provisioning.py

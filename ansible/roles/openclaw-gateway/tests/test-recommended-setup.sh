@@ -50,4 +50,36 @@ for openai in false true; do
     fail=1
   fi
 done
+
+# The customer holds the backup passphrase: the rendered config reads it from
+# the stock secret store, and that exact reference opens storage on the pinned
+# release. A filesystem location stands in for R2; the passphrase ref is the
+# rendered one. Synthetic phrases only.
+home="$work/home-false"
+export HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json"
+mkdir -p "$work/archive"
+if node -e '
+    const fs = require("fs"), [path, archive] = process.argv.slice(1);
+    const c = JSON.parse(fs.readFileSync(path, "utf8"));
+    const ref = c.storage.locations.offsite.encryption.passphrase;
+    if (JSON.stringify(ref) !== JSON.stringify({source: "store", provider: "default", id: "OPENCLAW_STORAGE_PASSPHRASE"})) {
+      console.error("passphrase ref: " + JSON.stringify(ref)); process.exit(1);
+    }
+    c.storage.locations.offsite = {provider: "filesystem", settings: {path: archive}, encryption: {passphrase: ref}};
+    fs.writeFileSync(path, JSON.stringify(c));' "$OPENCLAW_CONFIG_PATH" "$work/archive" 2>"$work/out" &&
+  ! "${openclaw[@]}" storage init offsite >"$work/out" 2>&1 &&
+  printf 'synthetic-customer-phrase-A' | "${openclaw[@]}" secrets store set OPENCLAW_STORAGE_PASSPHRASE --kind secret --value-file - >>"$work/out" 2>&1 &&
+  { "${openclaw[@]}" secrets store get OPENCLAW_STORAGE_PASSPHRASE >>"$work/out" 2>&1; [ $? -eq 2 ]; } &&
+  "${openclaw[@]}" storage init offsite >>"$work/out" 2>&1 &&
+  "${openclaw[@]}" storage test offsite >>"$work/out" 2>&1 &&
+  printf 'synthetic-customer-phrase-B' | "${openclaw[@]}" secrets store set OPENCLAW_STORAGE_PASSPHRASE --kind secret --value-file - >>"$work/out" 2>&1 &&
+  ! "${openclaw[@]}" storage init offsite >>"$work/out" 2>&1 &&
+  grep -q -i 'wrong encryption passphrase' "$work/out" &&
+  ! grep -q 'synthetic-customer-phrase' "$work/out"; then
+  echo "PASS customer-held backup passphrase (store ref, write-only, wrong one refused)"
+else
+  echo "FAIL customer-held backup passphrase"
+  grep -v -i 'experimentalwarning\|trace-warnings' "$work/out" || true
+  fail=1
+fi
 exit "$fail"

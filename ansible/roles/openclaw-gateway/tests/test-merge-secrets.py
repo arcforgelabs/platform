@@ -38,21 +38,20 @@ class MergeSecretsTests(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), before)
                 self.assertEqual(list(path.parent.glob(".secrets.*")), [])
 
-    def test_customer_keeps_target_generated_passphrase_and_unrelated_secrets(self):
+    def test_customer_gets_no_passphrase_and_an_old_one_is_kept(self):
         with tempfile.TemporaryDirectory() as home:
             path = Path(home) / ".openclaw/secrets.json"
             self.assertEqual(self.merge(home, PROVIDER).returncode, 0)
             data = json.loads(path.read_text())
-            phrase = data["storage"]["offsite"]["passphrase"]
-            self.assertTrue(phrase)
+            self.assertNotIn("passphrase", data["storage"]["offsite"])  # the customer holds it
+            data["storage"]["offsite"]["passphrase"] = "synthetic-older-run"
             data["memory"] = {"openaiKey": "synthetic-person-added"}
             path.write_text(json.dumps(data))
             result = self.merge(home, {**PROVIDER, "r2_secret_access_key": "synthetic-new-writer"})
             self.assertEqual(result.returncode, 0, result.stderr)
             after = json.loads(path.read_text())
-            self.assertEqual(after["storage"]["offsite"]["passphrase"], phrase)
+            self.assertEqual(after["storage"]["offsite"]["passphrase"], "synthetic-older-run")
             self.assertEqual(after["memory"], data["memory"])
-
 
 if __name__ == "__main__":
     unittest.main()

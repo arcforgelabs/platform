@@ -25,6 +25,7 @@ import { Route as AuthenticatedTeamRouteImport } from './routes/_authenticated/t
 import { Route as AuthenticatedUsageRouteImport } from './routes/_authenticated/usage'
 import { Route as BuyIndexRouteImport } from './routes/buy.index'
 import { Route as BuyStatusRouteImport } from './routes/buy.status'
+import { Route as AuthenticatedBackupClawRouteImport } from './routes/_authenticated/backup.$claw'
 import { Route as AuthenticatedErrorsErrorRouteImport } from './routes/_authenticated/errors/$error'
 import { Route as AuthenticatedReportsIndexRouteImport } from './routes/_authenticated/reports.index'
 import { Route as AuthenticatedReportsPeriodRouteImport } from './routes/_authenticated/reports.$period'
@@ -111,6 +112,11 @@ const BuyStatusRoute = BuyStatusRouteImport.update({
   path: '/status',
   getParentRoute: () => BuyRoute,
 } as any)
+const AuthenticatedBackupClawRoute = AuthenticatedBackupClawRouteImport.update({
+  id: '/backup/$claw',
+  path: '/backup/$claw',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedErrorsErrorRoute =
   AuthenticatedErrorsErrorRouteImport.update({
     id: '/errors/$error',
@@ -158,6 +164,7 @@ export interface FileRoutesByFullPath {
   '/usage': typeof AuthenticatedUsageRoute
   '/buy/status': typeof BuyStatusRoute
   '/buy/': typeof BuyIndexRoute
+  '/backup/$claw': typeof AuthenticatedBackupClawRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/reports/$period': typeof AuthenticatedReportsPeriodRoute
   '/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
@@ -178,6 +185,7 @@ export interface FileRoutesByTo {
   '/buy/status': typeof BuyStatusRoute
   '/': typeof AuthenticatedIndexRoute
   '/buy': typeof BuyIndexRoute
+  '/backup/$claw': typeof AuthenticatedBackupClawRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/reports/$period': typeof AuthenticatedReportsPeriodRoute
   '/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
@@ -202,6 +210,7 @@ export interface FileRoutesById {
   '/buy/status': typeof BuyStatusRoute
   '/_authenticated/': typeof AuthenticatedIndexRoute
   '/buy/': typeof BuyIndexRoute
+  '/_authenticated/backup/$claw': typeof AuthenticatedBackupClawRoute
   '/_authenticated/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/_authenticated/reports/$period': typeof AuthenticatedReportsPeriodRoute
   '/_authenticated/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
@@ -226,6 +235,7 @@ export interface FileRouteTypes {
     | '/usage'
     | '/buy/status'
     | '/buy/'
+    | '/backup/$claw'
     | '/errors/$error'
     | '/reports/$period'
     | '/settings/appearance'
@@ -246,6 +256,7 @@ export interface FileRouteTypes {
     | '/buy/status'
     | '/'
     | '/buy'
+    | '/backup/$claw'
     | '/errors/$error'
     | '/reports/$period'
     | '/settings/appearance'
@@ -269,6 +280,7 @@ export interface FileRouteTypes {
     | '/buy/status'
     | '/_authenticated/'
     | '/buy/'
+    | '/_authenticated/backup/$claw'
     | '/_authenticated/errors/$error'
     | '/_authenticated/reports/$period'
     | '/_authenticated/settings/appearance'
@@ -400,6 +412,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof BuyStatusRouteImport
       parentRoute: typeof BuyRoute
     }
+    '/_authenticated/backup/$claw': {
+      id: '/_authenticated/backup/$claw'
+      path: '/backup/$claw'
+      fullPath: '/backup/$claw'
+      preLoaderRoute: typeof AuthenticatedBackupClawRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/errors/$error': {
       id: '/_authenticated/errors/$error'
       path: '/errors/$error'
@@ -462,6 +481,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedTeamRoute: typeof AuthenticatedTeamRoute
   AuthenticatedUsageRoute: typeof AuthenticatedUsageRoute
   AuthenticatedIndexRoute: typeof AuthenticatedIndexRoute
+  AuthenticatedBackupClawRoute: typeof AuthenticatedBackupClawRoute
   AuthenticatedErrorsErrorRoute: typeof AuthenticatedErrorsErrorRoute
   AuthenticatedReportsPeriodRoute: typeof AuthenticatedReportsPeriodRoute
   AuthenticatedReportsIndexRoute: typeof AuthenticatedReportsIndexRoute
@@ -475,6 +495,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedTeamRoute: AuthenticatedTeamRoute,
   AuthenticatedUsageRoute: AuthenticatedUsageRoute,
   AuthenticatedIndexRoute: AuthenticatedIndexRoute,
+  AuthenticatedBackupClawRoute: AuthenticatedBackupClawRoute,
   AuthenticatedErrorsErrorRoute: AuthenticatedErrorsErrorRoute,
   AuthenticatedReportsPeriodRoute: AuthenticatedReportsPeriodRoute,
   AuthenticatedReportsIndexRoute: AuthenticatedReportsIndexRoute,

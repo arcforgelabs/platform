@@ -42,6 +42,7 @@ The sign-in tests run on a real Keycloak 26.8.1 with a realm that copies
 | Signed out: reload once, then say so    | `/401`                               | any `/api/*` 401                     | `src/lib/session.test.ts`                                   | Live    |
 | Pages block framing and outside scripts | every path                           | Security headers (CSP)               | `worker/index.test.ts`                                      | Live    |
 | See and open my claws                   | Claws, `/`                           | `/api/me/claws` (KV `claws`)         | `worker/claws.test.ts`, `src/features/claws/index.test.tsx` | Live    |
+| Make and save my backup passphrase      | Backup passphrase, `/backup/<claw>`  | none (browser only; sent nowhere)    | `src/features/backup/index.test.tsx`, `src/lib/backup-passphrase.test.ts` | Live    |
 | See my apps and care plans              | Apps, `/apps`                        | `/api/apps` (Stripe)                 | `src/features/apps/index.test.tsx`                          | Demo    |
 | Start or change a care plan             | Apps, `/apps` → Details              | Stripe checkout                      | none                                                        | Planned |
 | See support requests and progress       | Support, `/support`                  | `/api/support` (support relay)       | `src/features/support/index.test.tsx`                       | Demo    |

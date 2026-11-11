@@ -1,8 +1,18 @@
 {#- The recommended setup (New Customer Gateway, phase 5). Only stock settings;
-    every secret is a file SecretRef into ~/.openclaw/secrets.json. -#}
+    every secret is a file SecretRef into ~/.openclaw/secrets.json, except the
+    customer's backup passphrase (a store SecretRef, below). -#}
 {%- set c = openclaw_gateway_identity -%}
 {%- set agent_id = openclaw_gateway_agent_id -%}
 {%- set main_ref = {'source': 'file', 'provider': 'main'} -%}
+{#- Customer hosts: the customer holds the backup passphrase (Samuel, 11 Nov
+    2026). They put it in the stock Settings -> Secrets page as a protected,
+    write-only entry; Arc Forge keeps no copy. Internal hosts keep the copy
+    from independent custody in the secrets file. -#}
+{%- if openclaw_gateway_profile | default('customer') == 'customer' -%}
+{%- set backup_passphrase_ref = {'source': 'store', 'provider': 'default', 'id': openclaw_gateway_backup_passphrase_name} -%}
+{%- else -%}
+{%- set backup_passphrase_ref = main_ref | combine({'id': '/storage/offsite/passphrase'}) -%}
+{%- endif -%}
 {%- set trusted_proxy = {
   'userHeader': 'cf-access-authenticated-user-email',
   'requiredHeaders': ['cf-access-jwt-assertion'],
@@ -60,7 +70,7 @@
       'accessKeyId': main_ref | combine({'id': '/storage/offsite/accessKeyId'}),
       'secretAccessKey': main_ref | combine({'id': '/storage/offsite/secretAccessKey'}),
     },
-    'encryption': {'passphrase': main_ref | combine({'id': '/storage/offsite/passphrase'})},
+    'encryption': {'passphrase': backup_passphrase_ref},
   }}},
 } -%}
 {#- Sandbox (platform#569, option B chosen 2 Nov 2026): every chat runs its
