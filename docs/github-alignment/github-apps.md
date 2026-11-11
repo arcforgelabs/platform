@@ -31,10 +31,18 @@ The local gateway-only rule governs privileged provider writes, not every GitHub
 
 | Upstream App | Private key secret | Used by | What it does | Platform |
 | --- | --- | --- | --- | --- |
-| App 2729701 (main bot) | `GH_APP_PRIVATE_KEY` | 14 workflows, among them `labeler.yml` and `real-behavior-proof.yml` | Mints a 1-hour token that adds labels and comments and reads team membership. A label added with an App token starts other workflows; a label added with `GITHUB_TOKEN` does not. | `arcforge-platform-bot`, below |
+| App 2729701 (main bot, `openclaw-barnacle[bot]`) | `GH_APP_PRIVATE_KEY` | 14 workflows, among them `labeler.yml` and `real-behavior-proof.yml` | Mints a 1-hour token that adds labels and comments and reads team membership. A label added with an App token starts other workflows; a label added with `GITHUB_TOKEN` does not. | `arcforge-platform-bot`, below |
 | App 2971289 (fallback bot) | `GH_APP_PRIVATE_KEY_FALLBACK` | 9 workflows, the same two among them | Runs only when the main App cannot mint a token (rate limit, revoked key, outage). | `arcforge-platform-bot-fallback`, below |
 | Mantis App | `MANTIS_GITHUB_APP_PRIVATE_KEY` | 6 `mantis-*.yml` workflows | Live-proof bot for chat channels (Discord, Slack, web chat). | Not needed: Platform has no Mantis workflows. |
-| ClawSweeper App | `CLAWSWEEPER_APP_PRIVATE_KEY` | `clawsweeper-dispatch.yml` and 3 release workflows | Review and sweep dispatch, release pushes. | Not needed now: no ClawSweeper or release workflow here (platform#250 phase 3). |
+| ClawSweeper App | `CLAWSWEEPER_APP_PRIVATE_KEY` | `clawsweeper-dispatch.yml` and 3 release workflows | Review and sweep dispatch, release pushes. | Not needed while Platform is private: hosted admission refuses private repositories. Platform uses local review (`.agents/skills/platform-pr-maintainer/SKILL.md#platform-differences`). |
+
+Upstream calls the main App pair **Barnacle**. Barnacle is not a separate
+service: it is the workflow code in `openclaw/openclaw` (`auto-response.yml`,
+`labeler.yml`, `stale.yml`) that runs as `openclaw-barnacle[bot]`
+(`scripts/github/barnacle-state.mjs` maps App 2729701 to user 257215752 and
+App 2971289 to user 264559031). The `openclaw/barnacle` repository address
+opens the Hermit Discord bot, not this GitHub bot. In Platform, the
+`arcforge-platform-bot` pair is the Barnacle counterpart.
 
 ## What the Platform Apps change
 
