@@ -3,6 +3,7 @@
   "displayName": "Arc Forge",
   "enabled": true,
   "organizationsEnabled": true,
+  "adminPermissionsEnabled": true,
   "loginTheme": "arcforge",
   "registrationAllowed": false,
   "loginWithEmailAllowed": true,

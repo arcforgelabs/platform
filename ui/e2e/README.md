@@ -35,6 +35,13 @@ default, passkey, recovery codes) and passkey settings. Differences:
   (`UPDATE_PASSWORD`, `delete_credential`, `webauthn-register`), because a
   realm import with a list keeps only what it lists.
 
+- The `console-accounts` client, its fine-grained Users permission and a
+  `cloudflare-access` stand-in are made by `accounts.spec.ts` through the
+  admin API, as `tofu/keycloak/accounts.tf` makes them. The realm file only
+  turns fine-grained admin permissions on (`adminPermissionsEnabled`).
+- `useArcforgeBrowserFlow` drops the built-in organization step, as
+  `tofu/keycloak` does.
+
 When `tofu/keycloak` changes, change this file in the same way.
 
 ## Run it locally
