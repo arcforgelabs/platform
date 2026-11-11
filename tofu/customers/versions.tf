@@ -10,6 +10,10 @@ terraform {
       source  = "linode/linode"
       version = "4.7.0"
     }
+    random = {
+      source  = "hashicorp/random"
+      version = "3.7.2"
+    }
     tailscale = {
       source  = "tailscale/tailscale"
       version = "0.29.2"
