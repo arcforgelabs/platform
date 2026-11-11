@@ -49,9 +49,11 @@ host's SSH window (2 hours after the host plan):
    `apply/staff-keycloak.env`. After a rebuild (a new tailnet device), it
    first drops the old box's host keys and its old bootstrap client, so the
    new box is trusted on first contact (#385).
-2. `platform-tofu` plan and apply this stack. Then plan again: the first
-   apply reads the signing keys before the new key exists, so the
-   `saml_signing_certificates` output is complete only after the second run.
+2. `platform-tofu apply` this stack (it shows the plan first; the client
+   is only in the apply keys, so a plan alone cannot sign in). Then apply
+   again: the first apply reads the signing keys before the new key exists,
+   so the `saml_signing_certificates` output is complete only after the
+   second run.
 3. `sudo staff-keycloak-admin --realm master enrol samuel`, twice (YubiKey 1 and the
    spare). Samuel signs in once at `https://<fqdn>:8443/admin/master/console/`
    to prove it.
@@ -65,7 +67,12 @@ host's SSH window (2 hours after the host plan):
 1. `sudo staff-keycloak-admin-token`. A master admin opens the link,
    checks the code and signs in with the YubiKey. The token works 15
    minutes.
-2. `platform-tofu` plan and apply.
+2. `sudo -n platform-tofu apply tofu/staff-keycloak`, from a copy of merged
+   main. It shows the plan and asks yes or no; answer yes only if the plan
+   matches the Deploy record. A separate `platform-tofu plan` cannot sign
+   in: the token goes only to `apply/staff-keycloak.env`, and no plan key
+   for this Keycloak exists. To check for no changes afterwards, run the
+   apply again and expect "No changes".
 3. `sudo staff-keycloak-admin-token --clear`, and a Deploy record.
 
 ## Enrol a person
