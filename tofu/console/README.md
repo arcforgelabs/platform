@@ -75,15 +75,15 @@ Names only, `root:root 0600` on prod-forge-gateway in
 | `plan/console.env` | `CLOUDFLARE_API_TOKEN`: Access Apps and Policies Read, Access Identity Providers Read, Workers KV Storage Read, Workers Scripts Read, Zone Read for arcforge.au. `AWS_*`: Item Read on `arcforge-platform-tfstate-console` only. |
 | `apply/console.env` | `CLOUDFLARE_API_TOKEN`: Access Apps and Policies Write, Access Identity Providers Read, Workers KV Storage Write, Workers Scripts Write, Zone Read, Workers Routes Write and DNS Write for arcforge.au. `AWS_*`: Item Write on the state bucket only. |
 
-The state holds staff addresses, so the stack is `main` in
-`platform_plan_stacks`.
+The state holds staff addresses, so only reviewed code is planned with this
+stack's keys.
 
 ## Apply
 
 After `tofu/keycloak` is applied (the plan fails until `Arc Forge sign-in`
 exists), by Deploy record from the gateway: apply `tofu/bootstrap` for the
 `console` state bucket, `platform-tofu new-state-key tofu/console`, mint the
-two tokens, list the stack in the runner role and `plan.yml`, then
+two tokens, then
 `platform-tofu apply tofu/console`.
 
 ## Tests

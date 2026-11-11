@@ -29,8 +29,7 @@ stays the main guard; these rules stop floods before they reach the box.
    (`tofu import cloudflare_ruleset.custom zones/<zone_id>/<ruleset_id>`) and
    copy its rules here first, or the apply fails.
 2. Apply `tofu/bootstrap` (it lists `edge-rules`, so it makes the state
-   bucket). Add `tofu/edge-rules` to `PLAN_STACKS_MAIN` in
-   `.github/workflows/plan.yml`.
+   bucket).
 3. Mint the stack token with `scripts/cloudflare/mint-token`: Zone WAF Write
    and Zone Read on `arcforge.au` only. It goes to the stack's env files on
    the gateway. OpenBao takes it over when that plan is approved.

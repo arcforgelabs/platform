@@ -57,8 +57,8 @@ holds at most 4 jobs. Set
 ## Before the first apply
 
 1. Apply `tofu/bootstrap` (state bucket and `arcforge-edge-logs`).
-2. Mint the keys above. Add `tofu/edge-logs` to `PLAN_STACKS_MAIN` in
-   `.github/workflows/plan.yml`.
+2. Mint the keys above. Plan it on the gateway:
+   `sudo -n platform-tofu plan tofu/edge-logs`.
 3. Samuel's yes, by Deploy record.
 
 ## Test

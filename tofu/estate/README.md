@@ -45,10 +45,10 @@ gateway-runner README, Which job may plan which stack). A pull request gets
 the offline tests (`.github/workflows/estate-test.yml`); the live plan runs on
 each push to main.
 
-## Before the runner can plan it
+## Before an operator can plan it
 
 1. Done in this pull request: `estate` is in `state_stacks` in
-   `tofu/bootstrap`, and in `platform_plan_stacks` as `main`. Apply
+   `tofu/bootstrap`. Apply
    `tofu/bootstrap` from a root shell on prod-forge-gateway to make the bucket.
 2. `platform-tofu new-state-key tofu/estate` on prod-forge-gateway, and merge
    `secrets/tofu-state/estate.sops.yaml`.
@@ -58,10 +58,8 @@ each push to main.
    (ACL `subscriptions_view` only), which `sudo vultr-place-keys --only
    estate-read` writes after `tofu/vultr-identities` is applied. Never put
    either value in git or a log.
-4. Run the gateway-runner role, then add `tofu/estate` to `PLAN_STACKS_MAIN`
-   in `.github/workflows/plan.yml` (that pull request fails `plan` until it
-   merges; see plan.yml). This stack is inventory-only: there is nothing to
-   apply. Main plans do not trigger deployment.
+4. Plan it on the gateway: `sudo -n platform-tofu plan tofu/estate`. This
+   stack is inventory-only: there is nothing to apply.
 
 The first live plan is expected to **fail** and name the servers that no
 file knows (the Vultr work gateway, the recovery drill box if it exists).
@@ -70,8 +68,8 @@ inventory, read from the providers and not from memory.
 
 ## Not covered yet
 
-- A nightly run. Today the plan runs on each push to main. A scheduled run
-  that opens a `drift` issue is the #199 drift gate; it changes plan.yml.
+- A nightly run. Today an operator plans it by hand. A scheduled run that
+  opens a `drift` issue is the #199 drift gate.
 - Other kinds of resource: Linode volumes, firewalls, NodeBalancers, Object
   Storage; Vultr block storage and snapshots. Servers come first.
 - The staff Keycloak's own Google Cloud project (tofu/staff-keycloak-host).

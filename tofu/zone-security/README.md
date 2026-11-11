@@ -83,8 +83,7 @@ person's profile are not in that list: Samuel checks them in the dashboard
    live value read on 27 Oct 2026, so the first apply does not change it.
    Before `ssl_mode = "strict"`, check that each proxied origin has a valid
    certificate.
-2. Apply `tofu/bootstrap` for the state bucket. Add `tofu/zone-security` to
-   `PLAN_STACKS_MAIN` in `.github/workflows/plan.yml`.
+2. Apply `tofu/bootstrap` for the state bucket.
 3. Mint the stack token: Zone Settings Write, DNS Write and Zone Read on
    `arcforge.au` only, `--allow-ip` the forge server.
 4. Samuel's yes, by Deploy record.

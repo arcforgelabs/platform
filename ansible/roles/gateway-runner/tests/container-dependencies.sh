@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sourced by the two guarded throwaway-container fixtures, before any layout.
+# Sourced by the guarded throwaway-container fixture, before any layout.
 # The runner mounts only its public CA bundle read-only; no host credentials.
 setup_error() { echo "SETUP ERROR: $*; no attack assertions ran" >&2; exit 2; }
 [ -s /run/fixture-ca.pem ] || setup_error "mount the public CA bundle read-only"

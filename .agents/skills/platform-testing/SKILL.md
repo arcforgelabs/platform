@@ -54,8 +54,8 @@ Use the unchanged `openclaw-testing` skill for OpenClaw work.
 - Workflow: use `git diff --check` and the existing [workflow checks](../../../.github/workflows/workflow-sanity.yml).
 - Docs only: relevant docs, link and format checks plus `git diff --check`. No runtime suite is required.
 - Read on demand: the target stack README, [gateway access](../../../docs/gateway-access.md),
-  [gateway runner](../../../ansible/roles/gateway-runner/README.md),
-  [Plan workflow](../../../.github/workflows/plan.yml), [operations owners](../../../docs/operations/README.md)
+  [gateway-runner role](../../../ansible/roles/gateway-runner/README.md),
+  [operations owners](../../../docs/operations/README.md)
   and [tracking](../../../docs/tracking.md).
 - External API, authenticated-risk and native-device claims need their applicable live acceptance proof.
   Use the approved target, identity and runbook. A fixture cannot satisfy mandatory live proof.

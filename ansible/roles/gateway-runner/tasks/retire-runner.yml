@@ -1,0 +1,52 @@
+---
+# The self-hosted GitHub Actions runner and its OIDC plan gate are retired
+# (upstream openclaw/openclaw has no counterpart). These tasks remove what
+# earlier role runs installed. On a host that never had them, they change
+# nothing. Operators keep `sudo -n platform-tofu plan|apply ...`.
+
+- name: Look for the retired runner service
+  ansible.builtin.stat:
+    path: /etc/systemd/system/platform-runner.service
+  register: platform_retired_runner_unit
+
+- name: Stop and disable the retired runner service
+  ansible.builtin.systemd_service:
+    name: platform-runner.service
+    enabled: false
+    state: stopped
+  when: platform_retired_runner_unit.stat.exists
+
+- name: Remove the retired runner's service, sudo rule, scripts, policy files and runner copy
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/platform-runner.service
+    - /etc/sudoers.d/platform-runner
+    - "{{ platform_libexec_dir }}/platform-runner-prepare"
+    - "{{ platform_libexec_dir }}/platform-plan-gate"
+    - "{{ platform_config_dir }}/plan-stacks"
+    - "{{ platform_config_dir }}/apply-stacks"
+    - /opt/platform-runner
+    - /var/lib/platform-runner
+    - /run/platform-runner
+  notify: Reload systemd
+
+- name: Remove the retired runner account
+  ansible.builtin.user:
+    name: platform-runner
+    state: absent
+
+- name: Remove the retired runner group
+  ansible.builtin.group:
+    name: platform-runner
+    state: absent
+
+- name: Remove the retired runner from the cron and at deny lists
+  ansible.builtin.lineinfile:
+    path: "{{ item }}"
+    line: platform-runner
+    state: absent
+  loop:
+    - /etc/cron.deny
+    - /etc/at.deny

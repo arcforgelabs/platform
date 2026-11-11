@@ -72,10 +72,10 @@ is revoked after each apply. Checked on the gateway: each key's S3 pair lists
 `arcforge-platform-tfstate-docs-site` (200) and is refused on
 `arcforge-platform-tfstate-bootstrap` (403).
 
-The state holds the upload key's secret, so the stack is `main` in
-`platform_plan_stacks`: it is never planned from a pull request.
+The state holds the upload key's secret, so only reviewed code is planned
+with this stack's keys.
 
-The runner's GitHub App must be installed on arcforgelabs/docs (Secrets read
+The gateway's GitHub App must be installed on arcforgelabs/docs (Secrets read
 and write). `platform-github-token` limits each token to the repo named
 before the colon.
 
@@ -87,11 +87,8 @@ First apply, by Deploy record, from the gateway:
    and the `arcforge-docs` bucket.
 2. `platform-tofu new-state-key tofu/docs-site`; mint the plan and apply
    tokens and the upload key above and write the two env files.
-3. Keep `docs-site: main` in `platform_plan_stacks`
-   (`ansible/roles/gateway-runner/defaults/main.yml`) and `tofu/docs-site` in
-   `PLAN_STACKS_MAIN` (`.github/workflows/plan.yml`) for read-only plans.
-   Neither list grants automatic deployment. Role installation is a separate
-   explicit operator cut, not a merge effect.
+3. Plan it on the gateway: `sudo -n platform-tofu plan tofu/docs-site`.
+   A plan never deploys.
 4. Use the existing [manual gateway cut](../../docs/gateway-access.md#manual-deployment-cuts):
    `sudo -n platform-tofu apply tofu/docs-site` from the selected reviewed
    main source, with a Deploy record. Read and confirm the plan: three

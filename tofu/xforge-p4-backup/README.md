@@ -54,19 +54,16 @@ runbook.
 ## Bring-up
 
 1. Merge the pull request that adds this stack and `xforge-p4-backup` to
-   `state_stacks`. Nothing applies yet: the stack is not in the runner's lists.
+   `state_stacks`. Nothing applies yet.
 2. Root shell on the gateway, from a copy of merged main:
    `platform-tofu apply tofu/bootstrap` makes `arcforge-platform-tfstate-xforge-p4-backup`.
    Revoke the bootstrap apply token afterwards, as always.
 3. `platform-tofu new-state-key tofu/xforge-p4-backup` and commit the printed
    `secrets/tofu-state/xforge-p4-backup.sops.yaml`.
 4. Mint the plan and apply tokens (Credentials).
-5. Pull request: add `xforge-p4-backup: main` to `platform_plan_stacks`
-   (`ansible/roles/gateway-runner/defaults/main.yml`) and
-   `tofu/xforge-p4-backup` to `PLAN_STACKS_MAIN` in
-   `.github/workflows/plan.yml`, with the sops file, for read-only plans.
-   After review, required checks and merge, install the selected gateway-role
-   source through its existing explicit operator route. Separately cut
+5. Pull request with the sops file. After review, required checks and merge,
+   plan it on the gateway (`sudo -n platform-tofu plan tofu/xforge-p4-backup`).
+   Separately cut
    `sudo -n platform-tofu apply tofu/xforge-p4-backup` from selected reviewed
    main source with a Deploy record, plan confirmation and post-apply
    verification. Neither the merge nor the plan applies the bucket or token.

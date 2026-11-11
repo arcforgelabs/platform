@@ -1,30 +1,15 @@
 ---
-# The repo this runner serves. It serves no other repo: the runner is
-# registered on the repo, not on the organisation.
+# The repo that platform-github-token mints tokens for and the job scripts
+# fetch main from (runner.json).
 platform_runner_repo: arcforgelabs/platform
-# Jobs pick this runner with `runs-on: [self-hosted, platform-gateway]`.
-# `platform-gateway` is unique to it; the field runner on the same host uses
-# `arcforge-gateway`.
-platform_runner_labels: [self-hosted, Linux, X64, platform-gateway]
-
-# Its own unprivileged account. uid 999 is taken twice on this host (the
-# container secret owner and github-runner-field, audit T18), so the uid is
-# fixed outside the system range that useradd allocates from.
-# false on a host that must not register yet: the role installs the runner
-# but keeps it stopped and disabled (one runner at a time, platform#150).
-platform_runner_start: true
-platform_runner_user: platform-runner
-platform_runner_uid: 1990
-platform_runner_home: /var/lib/platform-runner
 
 # Where things go on the host.
 platform_tools_dir: /opt/platform-tools
-platform_runner_dist_dir: /opt/platform-runner
 platform_libexec_dir: /usr/local/libexec/platform-runner
 platform_config_dir: /etc/arcforge/platform
 platform_secrets_dir: /etc/arcforge/secrets/platform
 
-# Addresses that no job and no plan may connect to. 194.195.127.214 is the
+# Addresses that no plan may connect to. 194.195.127.214 is the
 # rebuilt gateway's public IPv4 (tofu/oce-canary operator_ip_ranges;
 # platform#445). Services bound to all addresses answer on it. The role adds
 # every other address the host has (IPv4 and IPv6, from facts).
@@ -38,109 +23,6 @@ platform_ip_deny:
   - 100.64.0.0/10
   - fc00::/7
   - 194.195.127.214/32
-
-# The stacks the runner may plan (platform-plan-gate, platform#56). A stack
-# that is not listed is never planned from the runner. This class is the real
-# boundary, not the gate's other checks:
-# - pull_request: a pull request's plan runs that pull request's own code,
-#   with network access, holding this stack's passphrase, its state and its
-#   plan keys. Treat all three as public. Only for a stack whose state and
-#   plan keys hold nothing that harms us if it leaks.
-# - main: planned only by a run on main (push, schedule, workflow_dispatch),
-#   so only reviewed code gets its passphrase and keys. Every stack whose
-#   state or plan keys hold a secret (a join key, a password, a private key,
-#   a provider key that can read more than its own state) is main.
-# - {class: pull_request_data, data: <dir>}: main for its code. A pull
-#   request that changes only <dir>/*.yaml files plans main's code with those
-#   files (platform-plan-source); one that changes nothing there plans
-#   nothing; one that changes them and other files is refused.
-# Keep .github/workflows/plan.yml's PLAN_STACKS (pull_request) and
-# PLAN_STACKS_MAIN (main) in step with this. A pull_request_data stack goes
-# in both.
-platform_plan_stacks:
-  # Bucket names and settings. Plan keys: its own state bucket, read only,
-  # and no Cloudflare key (PLAN_REFRESH=false; tofu/bootstrap/README.md).
-  bootstrap: pull_request
-  # The ruleset. Plan keys: its own state bucket, read only, and an App
-  # token that can read this repo's administration settings for an hour.
-  github: pull_request
-  # Arc's worker host (#94): its state holds a tailnet join key.
-  prod-arc-node: main
-  # The tailnet's policy, DNS and settings (platform#18). Its state holds the
-  # policy file and settings, which are in git. Plan keys: its own state
-  # bucket, read only, and a Tailscale OAuth client with read scopes only,
-  # which can read nothing that is not in this repo. The write client is in
-  # apply/tailscale.env, which no plan gets. tofu/tailscale/README.md.
-  tailscale: pull_request
-  # The open core docs site (platform#152): its state holds the docs upload
-  # key's secret. tofu/docs-site/README.md.
-  docs-site: main
-  # The Crabbox coordinator Worker (platform#504): its state holds the
-  # coordinator's shared and admin tokens and the Access service token
-  # secret. tofu/crabbox-coordinator/README.md.
-  crabbox-coordinator: main
-  # Dedicated relay secrets live in encrypted state; never PR code.
-  octopool: main
-  # The Claude to Arc A2A door (platform#529): its state holds the A2A peer
-  # token and the Access service token secret. tofu/arc-a2a/README.md.
-  arc-a2a: main
-  # The estate check (platform#199): data sources only. Its plan keys can
-  # read every Linode and Vultr server, so no pull request's code gets them.
-  # tofu/estate/README.md.
-  estate: main
-  # The fresh gateway host (platform#150): its state holds a tailnet join
-  # key. Applied from a root shell on the old gateway, never on merge.
-  prod-forge-gateway: main
-  # The OpenBao host (platform#25, #198): its state holds a tailnet join key.
-  # Applied from a root shell (`platform-tofu apply`), never on merge.
-  prod-forge-openbao: main
-  # The arcforge.au zone settings and DNSSEC (#203). Plan key: Zone Read,
-  # Zone Settings Read and DNS Read on arcforge.au only, the gateway's
-  # addresses only. tofu/zone-security/README.md.
-  zone-security: main
-  # The zone's custom-rule and rate-limit entry points (#191). Plan key:
-  # Zone Read and Zone WAF Read on arcforge.au only, the gateway's addresses
-  # only. tofu/edge-rules/README.md.
-  edge-rules: main
-  # Logpush jobs into arcforge-edge-logs (#191, #185). Its state holds the
-  # push key's secret. Plan key: Logs Read on the account and arcforge.au,
-  # Zone Read, the gateway's addresses only. tofu/edge-logs/README.md.
-  edge-logs: main
-  # The customer Keycloak host (platform#170): its state holds a tailnet
-  # join key and the Cloudflare Tunnel token. Applied from a root shell.
-  keycloak-host: main
-  # The customer realm (platform#170): its plan reads the realm with the
-  # admin client, and its state holds the cloudflare-access client secret.
-  keycloak: main
-  # The customer console (platform#170): Access app, KV claw list and
-  # Worker. Its plan key can read the account's Access apps.
-  console: main
-  # tofu/vultr-identities is not listed on purpose: it has no plan key, its
-  # state holds every Vultr service user's key, and it is planned and
-  # applied only from a root shell with Samuel's one-time owner key.
-  # Internal maintenance host: encrypted state contains join and tunnel keys.
-  # No PR code receives its secrets; activation stays an attended job.
-  maintenance-gateway: main
-  # Team bare metal: join key and future edge credentials stay main-only.
-  # Not automatic apply; attended main plans until the workflow owner authorizes admission.
-  work-gateway: main
-  # Customer Gateways (#117): its state holds tailnet join keys, tunnel
-  # tokens and R2 keys. A pull request adds or changes customers/<name>.yaml.
-  customers:
-    class: pull_request_data
-    data: customers
-
-# The stacks the runner applies on each push to main (platform-tofu
-# apply-merged, platform#18). platform-plan-gate --apply refuses any other
-# stack, any other event, and any commit that is not main's head. A stack
-# here needs apply/<stack>.env on the gateway: its write keys, which only
-# main's code ever gets. A stack that is not listed is applied from a root
-# shell only (`platform-tofu apply`), for example bootstrap, whose apply token
-# can remove the deploy-log lock and is revoked after each apply. Keep
-# .github/workflows/plan.yml's APPLY_STACKS in step with this list.
-platform_apply_stacks:
-  - docs-site
-  - tailscale
 
 # Deploy keys (tasks/deploy-keys.yml): one SSH key per host the gateway builds
 # and configures. The public half goes into plan/ and apply/<stack>.env as
@@ -199,9 +81,6 @@ platform_deploy_key_dir: /root/.ssh
 # The tests set these to their own account.
 platform_deploy_key_owner: root
 platform_deploy_key_group: root
-
-# A cap so that a runaway job cannot starve the production gateway.
-platform_runner_memory_max: 1536M
 
 # The repo checkout that holds versions.yaml and secrets/.
 platform_repo_root: "{{ playbook_dir }}/../.."

@@ -15,8 +15,8 @@
 # checks the shared token (upstream docs/features/broker-auth-routing.md).
 
 # The shared and admin bearer tokens and the session secret. They live in
-# this stack's encrypted state, so the stack is `main` in
-# platform_plan_stacks (no pull request code ever plans it).
+# this stack's encrypted state, so only reviewed code is planned with
+# this stack's keys.
 resource "random_password" "shared_token" {
   length  = 48
   special = false

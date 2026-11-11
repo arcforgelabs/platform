@@ -25,7 +25,7 @@ service token, and the Worker checks the shared token
 
 | Resource | What it is |
 |---|---|
-| `random_password.shared_token`, `.admin_token`, `.session_secret` | The coordinator's bearer tokens and session secret. They live in this stack's encrypted state, so the stack is `main` in `platform_plan_stacks`. |
+| `random_password.shared_token`, `.admin_token`, `.session_secret` | The coordinator's bearer tokens and session secret. They live in this stack's encrypted state, so only reviewed code is planned with this stack's keys. |
 | `cloudflare_zero_trust_access_service_token.cli` | The one service token that callers and the serve agent send. It lasts 90 days. |
 | `cloudflare_zero_trust_access_service_token.caller["<host>"]` | One Access service token per caller in `callers` (default `haven`, and `x-forge-tests` for desktop app tests that run from X Forge), so one caller can be cut off at Access alone. It lasts 90 days. Output `caller_access`. The coordinator token stays shared: stock Crabbox has one. |
 | `cloudflare_zero_trust_access_policy.cli`, `..._application.coordinator` | `crabbox.arcforge.au` lets in only that service token. The app exists before the address, so the coordinator is never open. |
@@ -68,7 +68,7 @@ request.
 1. `tofu/bootstrap` apply: makes the bucket `arcforge-platform-tfstate-crabbox-coordinator`.
 2. `platform-tofu new-state-key tofu/crabbox-coordinator`.
 3. Mint the plan and apply tokens (below), with `--ttl 90d` and the gateway's addresses only.
-4. Run the gateway-runner role (it adds the stack to `plan-stacks`).
+4. Plan it on the gateway: `sudo -n platform-tofu plan tofu/crabbox-coordinator`.
 5. `platform-tofu apply tofu/crabbox-coordinator` from a copy of merged main: the Access app, then the Worker, then the address.
 6. Check: `/v1/health` through Access with the service token gives 200, and without it Access refuses.
 7. `platform-workstation apply workstation-01-x-forge <main commit> crabbox-serve`: places the serve key, starts serve, checks `/v1/health` from X Forge with the placed key, and takes one stock test lease (`crabbox run --provider serve`) through the coordinator.

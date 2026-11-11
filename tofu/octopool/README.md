@@ -89,10 +89,8 @@ D1 timing or atomicity; live migration/acceptance is still required.
 
 ## Activation — parent-owned, gateway only
 
-This source PR does **not** activate the relay or modify plan.yml. Required existing
-PR checks still run. Adding octopool to PLAN_STACKS_MAIN is a separate read-only
-plan change after credentials exist; changing plan.yml in this PR would make its
-required gateway plan fail. No plan list grants automatic activation. Each
+This source PR does **not** activate the relay. An operator plans it by hand on
+the gateway after credentials exist; a plan grants no activation. Each
 deployment is an explicit [manual gateway cut](../../docs/gateway-access.md#manual-deployment-cuts)
 from selected reviewed main source, with its Deploy record and coordinator slot.
 Use only the existing admitted wrappers and retain their source/admission limits.

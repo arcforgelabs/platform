@@ -4,8 +4,8 @@
     python3 tofu/tailscale/test-policy.py
 
 First moved from arcforgelabs/infrastructure
-scripts/test-operator-agent-rotation.py (platform#18). The `static` job in
-.github/workflows/plan.yml runs it on every pull request.
+scripts/test-operator-agent-rotation.py (platform#18). The check-shard job in
+.github/workflows/ci.yml runs it on every pull request.
 """
 import datetime
 import json
