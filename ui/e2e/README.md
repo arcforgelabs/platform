@@ -6,13 +6,14 @@ one-time code set-up and sign-in, recovery codes, passkeys on two devices
 (through Chromium's virtual authenticator), and account steps an app asks
 for (Cancel, the email check), at desktop and phone width.
 
-This is the release tier of the proof standard (Rule 6). It runs before every
-release (`release.yml` calls `sign-in-test.yml`) and by hand from the Actions
-tab. Pull request checks do not run it.
+This is the release tier of the proof standard (Rule 6). In platform CI the
+lane `checks-ui-sign-in` runs it when `ui/theme/`, `ui/e2e/`, the ui lockfile,
+`tofu/keycloak/` or `ansible/roles/keycloak/` changes. It uses the Keycloak
+image pinned in `ansible/roles/keycloak/defaults/main.yml`.
 
 ## The realm
 
-`realm-arcforge.json` copies the realm in arcforgelabs/platform
+`realm-arcforge.json` copies the realm in
 `tofu/keycloak/main.tf` (PR #171): login theme, no self sign-up, password
 policy, brute-force limits, organisations, required actions (one-time code by
 default, passkey, recovery codes) and passkey settings. Differences:

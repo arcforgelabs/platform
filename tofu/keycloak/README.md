@@ -220,12 +220,13 @@ read its DKIM and DMARC result in the message headers (platform#549).
 tofu -chdir=tofu/keycloak init -backend=false && tofu -chdir=tofu/keycloak test
 ```
 
-The real sign-in test lives in arcforgelabs/console (`e2e/`, console PR
-#13). It runs before each console release on Keycloak 26.8.1 with the theme,
-and `e2e/realm-arcforge.json` copies this stack: realm settings, required
+The real sign-in test lives in [`ui/e2e/`](../../ui/e2e/README.md). The CI
+lane `checks-ui-sign-in` runs it on the Keycloak image of
+`ansible/roles/keycloak` with the theme, and `ui/e2e/realm-arcforge.json`
+copies this stack: realm settings, required
 actions and the `arcforge browser` flow. It covers a password, a one-time
 code, a recovery code and a passkey. When you change any of those here,
-change that file in the same week, or ask the console owner to.
+change that file in the same pull request; the lane runs on both.
 
 ## Public staff lifecycle and identity ownership (#727/#848)
 

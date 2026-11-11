@@ -35,6 +35,7 @@ jobs:
       checks_arc_a2a: ${{ steps.scope.outputs.checks_arc_a2a }}
       checks_console: ${{ steps.scope.outputs.checks_console }}
       checks_ui: ${{ steps.scope.outputs.checks_ui }}
+      checks_ui_sign_in: ${{ steps.scope.outputs.checks_ui_sign_in }}
       checks_crabbox_coordinator: ${{ steps.scope.outputs.checks_crabbox_coordinator }}
       checks_customers_tofu_test: ${{ steps.scope.outputs.checks_customers_tofu_test }}
       checks_customers_recommended_setup: ${{ steps.scope.outputs.checks_customers_recommended_setup }}
@@ -60,7 +61,7 @@ jobs:
         HEAD: ${{ github.event.pull_request.head.sha }}
         SCOPES: '{"check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
           "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "versions.yaml"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-console":
-          ["tofu/console/**", "customers/**", "scripts/console/**"], "checks-ui": ["ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
+          ["tofu/console/**", "customers/**", "scripts/console/**"], "checks-ui": ["ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-ui-sign-in": ["ui/theme/**", "ui/e2e/**", "ui/pnpm-lock.yaml", "tofu/keycloak/**", "ansible/roles/keycloak/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
           "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**",
           "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**", "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml",
           "ansible/playbooks/maintenance-gateway.yml"], "checks-customers-recommended-setup": ["versions.yaml", "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**",
@@ -328,6 +329,51 @@ jobs:
     - name: The tofu/console bundle is a build of ui/
       working-directory: .
       run: scripts/console/check-bundle.sh tofu/console/bundle
+  checks-ui-sign-in:
+    # The real sign-in test (moved from arcforgelabs/console sign-in-test.yml):
+    # Keycloak with the arcforge theme built from this commit, the realm in
+    # ui/e2e/realm-arcforge.json and the console demo build. It runs when the
+    # theme, the test or the Keycloak realm code changes. No secret: the
+    # admin password is a throwaway value for this runner only.
+    needs: preflight
+    if: needs.preflight.outputs.checks_ui_sign_in == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ui
+    env:
+      KC_URL: http://localhost:8089
+      KC_ADMIN_PASSWORD: local-test-only
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - run: corepack enable
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: 22
+    - run: pnpm install --frozen-lockfile
+    - run: pnpm --filter @arcforgelabs/accounts-theme build:jar
+    - name: Start Keycloak (the ansible/roles/keycloak image) with the theme and the test realm
+      run: |
+        image="$(yq -r '.keycloak_image' ../ansible/roles/keycloak/defaults/main.yml)"
+        docker run -d --name keycloak -p 8089:8080 -p 9000:9000 \
+          -e KC_BOOTSTRAP_ADMIN_USERNAME=admin \
+          -e KC_BOOTSTRAP_ADMIN_PASSWORD="$KC_ADMIN_PASSWORD" \
+          -v "$PWD/theme/dist_keycloak/arcforge-keycloak-theme.jar:/opt/keycloak/providers/arcforge-keycloak-theme.jar:ro" \
+          -v "$PWD/e2e/realm-arcforge.json:/opt/keycloak/data/import/realm-arcforge.json:ro" \
+          "$image" start-dev --import-realm --health-enabled=true
+        for _ in $(seq 1 90); do
+          curl -fsS http://localhost:9000/health/ready >/dev/null 2>&1 && exit 0
+          sleep 2
+        done
+        docker logs keycloak
+        exit 1
+    - run: pnpm exec playwright install chromium --with-deps
+    - run: pnpm test:sign-in
+    - if: failure()
+      run: docker logs keycloak
   checks-crabbox-coordinator:
     needs: preflight
     if: needs.preflight.outputs.checks_crabbox_coordinator == 'true'
@@ -861,6 +907,7 @@ jobs:
     - checks-arc-a2a
     - checks-console
     - checks-ui
+    - checks-ui-sign-in
     - checks-crabbox-coordinator
     - checks-customers-tofu-test
     - checks-customers-recommended-setup
@@ -917,6 +964,7 @@ jobs:
     - checks-arc-a2a
     - checks-console
     - checks-ui
+    - checks-ui-sign-in
     - checks-crabbox-coordinator
     - checks-customers-tofu-test
     - checks-customers-recommended-setup

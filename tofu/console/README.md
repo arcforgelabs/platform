@@ -23,7 +23,7 @@ person -> Cloudflare Access app "Platform console"
 
 | Name | Kind | Value |
 |---|---|---|
-| `arcforge-console` | Worker script | Built from arcforgelabs/console, static assets from `./dist`. |
+| `arcforge-console` | Worker script | Built from `ui/` (`bundle/`), static assets from `./dist`. |
 | `ACCESS_TEAM_DOMAIN` | plain var | Output `access_team_domain`. |
 | `ACCESS_AUD` | plain var | Output `access_aud`. |
 | `CLAWS` | KV binding | Output `claws_namespace_id`. |
