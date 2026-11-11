@@ -49,9 +49,14 @@ assert outputs['host_secrets']['sensitive']
 assert plan['configuration']['root_module']['outputs']['host_secrets']['expression']['references'] == ['module.edge.host_secrets', 'module.edge']
 module_outputs = plan['configuration']['root_module']['module_calls']['edge']['module']['outputs']
 assert module_outputs['host_secrets']['sensitive']
-assert module_outputs['host_secrets']['expression']['references'] == [
-    'data.cloudflare_zero_trust_tunnel_cloudflared_token.gateway.token',
-    'data.cloudflare_zero_trust_tunnel_cloudflared_token.gateway',
-]
+assert module_outputs['host_secrets']['expression']['references'] == ['local.tunnel_token']
+# The work Gateway leaves token_from_secret at its default (false), so the
+# module reads the token from Cloudflare's API (#998 added the secret route).
+edge_call = plan['configuration']['root_module']['module_calls']['edge']
+assert 'token_from_secret' not in edge_call.get('expressions', {})
+token_reads = [r for r in edge_call['module']['resources']
+               if r['address'] == 'data.cloudflare_zero_trust_tunnel_cloudflared_token.gateway']
+assert len(token_reads) == 1
+assert token_reads[0]['count_expression']['references'] == ['var.token_from_secret']
 assert plan['output_changes']['host_secrets']['after_unknown'] == {'tunnel_token': True}
 print('PASS: team shared edge, exact staff admission and narrow private controller handoff')
