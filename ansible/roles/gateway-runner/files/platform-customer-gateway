@@ -334,8 +334,8 @@ def file_login(text: str) -> str:
 def keycloak_box_users(account: str, box: str) -> dict:
     """{users, administrators}: the box's Keycloak lists, or ValueError (fail closed).
 
-    The account is the Keycloak Organization with that alias (found by its
-    account_id attribute: the admin API has no alias search). Only enabled
+    The account is the Keycloak Organization with that alias (q=alias:<id>,
+    proven on Keycloak 26.8.1; the alias is checked again). Only enabled
     people with a verified email count. Nothing is written in Keycloak.
     """
     if not CLIENT_ID.fullmatch(account) or not BOX_ID.fullmatch(box):
@@ -373,7 +373,7 @@ def keycloak_box_users(account: str, box: str) -> dict:
         raise ValueError("Keycloak gave no token")
     auth = {"Authorization": "Bearer " + token}
     admin = f"/admin/realms/{KEYCLOAK_REALM}/organizations"
-    query = urllib.parse.urlencode({"q": f"account_id:{account}", "exact": "true", "briefRepresentation": "true", "max": "2"})
+    query = urllib.parse.urlencode({"q": f"alias:{account}", "briefRepresentation": "true", "max": "2"})
     orgs = [o for o in call("GET", f"{admin}?{query}", headers=auth) or []
             if isinstance(o, dict) and o.get("alias") == account and o.get("enabled") is True]
     if len(orgs) != 1 or not isinstance(orgs[0].get("id"), str) or not UUID.fullmatch(orgs[0]["id"]):

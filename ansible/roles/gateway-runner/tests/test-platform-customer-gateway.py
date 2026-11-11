@@ -694,7 +694,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         with bao, https:
             lists = pcg.keycloak_box_users("cqrs00", "b4x9tz")
         self.assertEqual(lists, {"users": ["ann@quarry.example"], "administrators": ["bob@quarry.example"]})
-        self.assertIn(("GET", "/admin/realms/arcforge/organizations?q=account_id%3Acqrs00&exact=true&briefRepresentation=true&max=2"), asked)
+        self.assertIn(("GET", "/admin/realms/arcforge/organizations?q=alias%3Acqrs00&briefRepresentation=true&max=2"), asked)
         self.assertTrue(all(m == "GET" for m, p in asked if p.startswith("/admin/")), "the sync never writes Keycloak")
 
     def test_keycloak_box_users_fails_closed(self):
