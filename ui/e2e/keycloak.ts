@@ -153,7 +153,7 @@ export function signInUrl(kcAction?: string) {
 // that the demo page loaded.
 export async function expectConsole(page: Page) {
   await page.waitForURL((u) => u.href.startsWith(CONSOLE))
-  await expect(page.getByRole('heading', { name: /^Claws/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /^Agents/ })).toBeVisible()
   const params = new URL(page.url()).searchParams
   expect(params.get('error')).toBeNull()
   expect(params.get('code')).toBeTruthy()

@@ -74,7 +74,7 @@ describe('SearchProvider and CommandMenu', () => {
     await expect.element(getByText('Dark')).toBeInTheDocument()
     await expect.element(getByText('System')).toBeInTheDocument()
     await expect
-      .element(getByRole('option', { name: 'Claws' }))
+      .element(getByRole('option', { name: 'Agents' }))
       .toBeInTheDocument()
   })
 
@@ -111,7 +111,7 @@ describe('SearchProvider and CommandMenu', () => {
 
     await openCommandPalette(screen)
 
-    await userEvent.click(screen.getByRole('option', { name: 'Claws' }))
+    await userEvent.click(screen.getByRole('option', { name: 'Agents' }))
 
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/' })
     await expect

@@ -8,7 +8,6 @@ import { routeTree } from '@/routeTree.gen'
 import { render } from 'vitest-browser-react'
 import type { Me } from '@/lib/api'
 import { DirectionProvider } from '@/context/direction-provider'
-import { FontProvider } from '@/context/font-provider'
 import { ThemeProvider } from '@/context/theme-provider'
 
 const me: Me = {
@@ -36,11 +35,9 @@ export async function renderRoute(path: string, data: Record<string, unknown>) {
   const screen = await render(
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
-        <FontProvider>
-          <DirectionProvider>
-            <RouterProvider router={router} />
-          </DirectionProvider>
-        </FontProvider>
+        <DirectionProvider>
+          <RouterProvider router={router} />
+        </DirectionProvider>
       </ThemeProvider>
     </QueryClientProvider>
   )

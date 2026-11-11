@@ -69,6 +69,13 @@ export function ThemeProvider({
     }
 
     applyTheme(resolvedTheme)
+    // The browser bar takes the page background colour.
+    document
+      .querySelector("meta[name='theme-color']")
+      ?.setAttribute(
+        'content',
+        resolvedTheme === 'dark' ? '#0d0d0f' : '#f2f2f5'
+      )
 
     mediaQuery.addEventListener('change', handleChange)
 

@@ -36,7 +36,7 @@ export function useInvite() {
         !input.claws.length ||
         input.claws.some((name) => !team.claws.some((c) => c.name === name))
       )
-        throw new Error('Choose at least one available claw.')
+        throw new Error('Choose at least one available agent.')
       const next: Team = {
         ...team,
         members: [

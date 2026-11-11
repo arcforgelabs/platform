@@ -24,7 +24,7 @@ export function useCreateSupport() {
         ?.find((c) => c.name === input.claw)
       if (!claw)
         throw new Error(
-          'Choose an available claw. Reload if the list is empty.'
+          'Choose an available agent. Reload if the list is empty.'
         )
       const now = new Date().toISOString()
       const request: SupportRequest = {

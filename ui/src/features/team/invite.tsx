@@ -72,7 +72,7 @@ function InviteForm({ team, done }: { team: Team; done: () => void }) {
         </legend>
         {team.claws.length > 8 && (
           <Input
-            aria-label='Find a claw'
+            aria-label='Find an agent'
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />

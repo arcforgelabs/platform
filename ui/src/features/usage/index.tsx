@@ -67,7 +67,7 @@ function UsageView({ usage }: { usage: UsageData }) {
           aria-valuemin={0}
           aria-valuemax={100}
         >
-          <div className='h-full bg-primary' style={{ width: `${pct}%` }} />
+          <div className='h-full bg-foreground' style={{ width: `${pct}%` }} />
         </div>
         <p className='mt-2 text-sm text-muted-foreground'>
           About {cur(perDay * 31)} by the end of the month.
@@ -106,7 +106,7 @@ function UsageView({ usage }: { usage: UsageData }) {
               <Bar
                 dataKey='cost'
                 name='Cost'
-                fill='var(--primary)'
+                fill='var(--foreground)'
                 radius={[3, 3, 0, 0]}
               />
             </BarChart>
@@ -117,14 +117,14 @@ function UsageView({ usage }: { usage: UsageData }) {
           <Tabs defaultValue='person'>
             <TabsList>
               <TabsTrigger value='person'>Person</TabsTrigger>
-              <TabsTrigger value='claw'>Claw</TabsTrigger>
+              <TabsTrigger value='claw'>Agent</TabsTrigger>
               <TabsTrigger value='model'>Model</TabsTrigger>
             </TabsList>
             <TabsContent value='person'>
               <Breakdown head='Person' rows={usage.byPerson} cur={cur} />
             </TabsContent>
             <TabsContent value='claw'>
-              <Breakdown head='Claw' rows={usage.byClaw} cur={cur} />
+              <Breakdown head='Agent' rows={usage.byClaw} cur={cur} />
             </TabsContent>
             <TabsContent value='model'>
               <Breakdown head='Model' rows={usage.byModel} cur={cur} />

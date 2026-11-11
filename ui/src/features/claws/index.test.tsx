@@ -11,8 +11,8 @@ const claws: Claw[] = [
   },
 ]
 
-describe('Claws page', () => {
-  it('opens each claw at its own address in a new tab', async () => {
+describe('Agents page', () => {
+  it('opens each agent at its own address in a new tab', async () => {
     const s = await renderRoute('/', { claws })
     await expect.element(s.getByText('Acme assistant')).toBeVisible()
     const open = s.getByRole('link', { name: 'Open' })
@@ -20,7 +20,7 @@ describe('Claws page', () => {
     await expect.element(open).toHaveAttribute('target', '_blank')
   })
 
-  it('offers Export on every claw', async () => {
+  it('offers Export on every agent', async () => {
     const s = await renderRoute('/', { claws })
     await s.getByRole('button', { name: 'Export Acme assistant' }).click()
     // Production has no export route yet: it says so instead of pretending.
@@ -29,10 +29,38 @@ describe('Claws page', () => {
       .toBeVisible()
   })
 
-  it('tells a person with no claws who adds them', async () => {
+  it('tells a person with no agents how to get one', async () => {
     const s = await renderRoute('/', { claws: [] })
     await expect
-      .element(s.getByText('No claws yet. Your Arc Forge contact adds you.'))
+      .element(
+        s.getByText(
+          'No agents yet. Create one, or ask your Arc Forge contact to add you.'
+        )
+      )
+      .toBeVisible()
+    await expect
+      .element(s.getByRole('link', { name: 'Create agent' }))
+      .toHaveAttribute('href', '/buy')
+  })
+
+  it('finds an agent by name and keeps the list view on this device', async () => {
+    const two: Claw[] = [
+      ...claws,
+      { name: 'ops', label: 'Acme ops', url: 'https://ops.example.test/' },
+    ]
+    const s = await renderRoute('/', { claws: two })
+    await s.getByRole('searchbox').fill('ops')
+    await expect.element(s.getByText('Acme ops')).toBeVisible()
+    await expect.element(s.getByText('Acme assistant')).not.toBeInTheDocument()
+
+    await s.getByRole('tab', { name: 'List' }).click()
+    await expect.element(s.getByRole('table')).toBeInTheDocument()
+    expect(localStorage.getItem('agents-view')).toBe('list')
+    localStorage.removeItem('agents-view')
+
+    await s.getByRole('searchbox').fill('nothing here')
+    await expect
+      .element(s.getByText('Nothing matches “nothing here”.'))
       .toBeVisible()
   })
 })

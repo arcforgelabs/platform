@@ -3,8 +3,6 @@ import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
-import { ProfileDropdown } from '@/components/profile-dropdown'
-import { ThemeSwitch } from '@/components/theme-switch'
 
 type PageProps = {
   title: string
@@ -16,12 +14,8 @@ type PageProps = {
 export function Page({ title, description, actions, children }: PageProps) {
   return (
     <>
-      <Header>
-        <div className='ms-auto flex items-center gap-2'>
-          <ThemeSwitch />
-          <ProfileDropdown />
-        </div>
-      </Header>
+      {/* The account menu and theme live in the sidebar, once. */}
+      <Header />
       <Main>
         <div className='mb-6 flex flex-wrap items-end justify-between gap-4'>
           <div className='min-w-0'>

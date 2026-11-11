@@ -56,7 +56,7 @@ function AppCard({ app }: { app: CareApp }) {
   return (
     <Card className='gap-4'>
       <CardHeader className='flex flex-row items-center gap-3'>
-        <div className='flex size-9 shrink-0 items-center justify-center rounded-md bg-primary text-sm font-semibold text-primary-foreground'>
+        <div className='flex size-9 shrink-0 items-center justify-center rounded-md bg-foreground text-sm font-semibold text-background'>
           {initials(app.name)}
         </div>
         <div className='min-w-0'>
@@ -89,7 +89,7 @@ function AppCard({ app }: { app: CareApp }) {
         </More>
       </CardContent>
       <CardFooter className='mt-auto'>
-        <Button asChild className='w-full'>
+        <Button asChild variant='outline' className='w-full'>
           <a href={app.url} target='_blank' rel='noopener noreferrer'>
             Open app <ExternalLink />
           </a>

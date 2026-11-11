@@ -2,8 +2,9 @@ import {
   AppWindow,
   ArchiveRestore,
   BarChart3,
-  Boxes,
+  Bot,
   CreditCard,
+  FileText,
   LifeBuoy,
   Users,
 } from 'lucide-react'
@@ -15,11 +16,11 @@ export const sidebarData: SidebarData = {
     {
       title: 'Run',
       items: [
-        { title: 'Claws', url: '/', icon: Boxes },
+        { title: 'Agents', url: '/', icon: Bot },
         { title: 'Backups', url: '/backups', icon: ArchiveRestore },
         { title: 'Apps', url: '/apps', icon: AppWindow },
         { title: 'Support', url: '/support', icon: LifeBuoy },
-        { title: 'Reports', url: '/reports', icon: BarChart3 },
+        { title: 'Reports', url: '/reports', icon: FileText },
       ],
     },
     {

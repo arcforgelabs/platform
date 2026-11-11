@@ -28,6 +28,30 @@
     cursor: pointer;
   }
 
+  /* viewport-fit=cover: keep content clear of a notch and the home bar. */
+  body {
+    padding: env(safe-area-inset-top) env(safe-area-inset-right)
+      env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+
+  /* Touch screens: every control is at least 44 by 44 pixels, as in the
+     OpenClaw Control UI accessibility checklist. */
+  @media (pointer: coarse) {
+    [data-slot='button'],
+    [data-slot='input'],
+    [data-slot='select-trigger'],
+    [data-slot='tabs-trigger'],
+    [data-slot='sidebar-trigger'],
+    [data-sidebar='menu-button'] {
+      min-height: 44px;
+    }
+    [data-slot='button']:has(> svg:only-child),
+    [data-slot='tabs-trigger']:has(> svg:only-child),
+    [data-slot='sidebar-trigger'] {
+      min-width: 44px;
+    }
+  }
+
   /* Prevent focus zoom on mobile devices */
   @media screen and (max-width: 767px) {
     input,
