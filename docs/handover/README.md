@@ -11,7 +11,7 @@ This page tells you how the work moves. It does not hold state. State is in GitH
 3. [gateway-access.md](../gateway-access.md): what you can run on prod-forge-gateway.
 4. [tracking.md](../tracking.md): issues, Deploy records and Deploy queues.
 5. [Master build order, platform#215](https://github.com/arcforgelabs/platform/issues/215): the order of every box and key, one owner per step.
-6. [Platform Testing](../../.agents/skills/platform-testing/SKILL.md) and upstream [writing tests](../../vendor/openclaw/docs/help/testing/writing-tests.md) before you write a test.
+6. [Platform Testing](../../.agents/skills/platform-testing/SKILL.md) before you write a test.
 
 ## 2. Hard rules
 
