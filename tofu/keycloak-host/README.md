@@ -22,8 +22,23 @@ operator, gateway -> tailnet (tag:keycloak, 443 and 2222 only)
 | `tailscale_tailnet_key.join` | Single use, one hour, `tag:keycloak`. Tailscale SSH stays off (security#11). |
 | `cloudflare_zero_trust_tunnel_cloudflared*` | The tunnel and its ingress: only `/realms/arcforge/` and `/resources/` (narrower than Keycloak's advice of `/realms/`), so the master realm, `/admin/`, `/metrics` and `/health` get a 404 at the edge. Zone rules and rate limits belong to `tofu/edge-rules` (PR #192), not here. |
 | `cloudflare_dns_record.accounts` | `accounts.arcforge.au` CNAME to the tunnel, proxied, made after the ingress rules. |
+| `admin-api.tf` | The console's one road to the Keycloak admin API (platform#821): `accounts-admin.arcforge.au` on the same tunnel carries only `^/admin/realms/arcforge/organizations(/\|$)`, else 404. Access app `Keycloak accounts admin API` admits only the service token `Platform console to Keycloak accounts admin API` (one year), and cloudflared checks the Access token. Keycloak then allows only what `console-accounts` holds (`tofu/keycloak` accounts.tf). Set `admin_api_hostname = ""` to drop the route. |
 
-This stack makes no bucket and no token. The backup bucket
+This stack makes no bucket and no API token. It makes one Access service
+token (above); output `admin_api_service_token` (sensitive) is the only way
+it leaves the state, to OpenBao `secret/keycloak-customer/admin-api-token`
+(fields `client_id`, `client_secret`) and then to the console Worker secrets
+`KEYCLOAK_ACCESS_CLIENT_ID` and `KEYCLOAK_ACCESS_CLIENT_SECRET`. Register
+row `keycloak-admin-api-service-token`. Output `admin_api_origin` is the
+console's plain `KEYCLOAK_ADMIN_ORIGIN`.
+
+The admin route needs two more Cloudflare permissions in this stack's keys:
+Access: Apps and Policies, and Access: Service Tokens (Read in
+`plan/keycloak-host.env`, Write in `apply/keycloak-host.env`). Mint them
+with the installed `mint-token --append` before the first plan with the
+route, by Deploy record. Until then the plan fails at the first Access read.
+
+The backup bucket
 `arcforge-keycloak-backups` comes from the one bootstrap apply
 (`tofu/bootstrap`, platform#215), because making a bucket needs an
 account-wide R2 right. Its writer key (object write on that bucket only) is

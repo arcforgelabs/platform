@@ -34,6 +34,20 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "keycloak" {
         path     = p
         service  = "http://localhost:8080"
       }],
+      # The console's narrow admin API route (admin-api.tf). cloudflared
+      # itself refuses a request without a valid Access token for that app.
+      [for p in local.admin_api_paths : {
+        hostname = var.admin_api_hostname
+        path     = p
+        service  = "http://localhost:8080"
+        origin_request = {
+          access = {
+            required  = true
+            team_name = var.team_name
+            aud_tag   = [cloudflare_zero_trust_access_application.admin_api[0].aud]
+          }
+        }
+      } if local.admin_api == 1],
       [
         # Everything else, the admin paths included, gets a 404 at the edge.
         { service = "http_status:404" },
