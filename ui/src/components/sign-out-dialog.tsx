@@ -8,7 +8,7 @@ interface SignOutDialogProps {
 
 export function SignOutDialog({ open, onOpenChange }: SignOutDialogProps) {
   const handleSignOut = () => {
-    // Ends the Access session for the console and every claw.
+    // Ends the Access session for the console and every agent.
     window.location.assign(signOutUrl)
   }
 
@@ -17,7 +17,7 @@ export function SignOutDialog({ open, onOpenChange }: SignOutDialogProps) {
       open={open}
       onOpenChange={onOpenChange}
       title='Sign out'
-      desc='This signs you out of the console and every claw. You will need to sign in again.'
+      desc='This signs you out of the console and every agent. You will need to sign in again.'
       confirmText='Sign out'
       destructive
       handleConfirm={handleSignOut}

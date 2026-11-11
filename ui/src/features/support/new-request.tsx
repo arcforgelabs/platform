@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Plus } from 'lucide-react'
 import { demo, useClaws } from '@/lib/api'
 import { useCreateSupport } from '@/lib/support-api'
 import { Button } from '@/components/ui/button'
@@ -22,7 +23,9 @@ export function NewRequest() {
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
-        <Button>New request</Button>
+        <Button>
+          <Plus /> New request
+        </Button>
       </SheetTrigger>
       <SheetContent className='w-full overflow-y-auto sm:max-w-md'>
         <SheetHeader>
@@ -33,7 +36,7 @@ export function NewRequest() {
           </SheetDescription>
         </SheetHeader>
         <div className='px-4 pb-4'>
-          <QueryView query={claws} what='The claw list'>
+          <QueryView query={claws} what='The agent list'>
             {(items) =>
               open && <RequestForm claws={items} done={() => setOpen(false)} />
             }
@@ -69,7 +72,8 @@ function RequestForm({
       }}
     >
       <p className='text-sm'>
-        Claw: {claws.find((c) => c.name === claw)?.label ?? 'No claw available'}
+        Agent:{' '}
+        {claws.find((c) => c.name === claw)?.label ?? 'No agent available'}
       </p>
       <div className='space-y-2'>
         <Label htmlFor='support-details'>What went wrong?</Label>
@@ -85,7 +89,7 @@ function RequestForm({
       <More label='More options'>
         <div className='space-y-3'>
           <div>
-            <Label htmlFor='support-claw'>Claw</Label>
+            <Label htmlFor='support-claw'>Agent</Label>
             <select
               id='support-claw'
               className='mt-2 block w-full rounded-md border bg-background p-2'

@@ -18,5 +18,11 @@ describe('Support page', () => {
     await userEvent.click(s.getByRole('button', { name: 'Closed (1)' }))
     await expect.element(s.getByText('Invoice email bounced')).toBeVisible()
     await expect.element(s.getByText('Closed · good')).toBeVisible()
+
+    // Search reaches closed requests too.
+    await s.getByRole('searchbox').fill('invoice')
+    await expect
+      .element(s.getByText('Quote PDF shows old logo'))
+      .not.toBeInTheDocument()
   })
 })

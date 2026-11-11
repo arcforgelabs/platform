@@ -142,7 +142,7 @@ export const demoSupport: SupportRequest[] = [
   },
   {
     id: 'req-097',
-    title: 'Claw cannot read inbox',
+    title: 'Agent cannot read inbox',
     app: 'Acme assistant',
     state: 'live',
     reporter: 'Priya Nair',
@@ -176,8 +176,8 @@ export const demoBilling: Billing = {
   renews: '2026-12-01',
   items: [
     {
-      name: 'Claws',
-      detail: '2 claws, own boxes, daily backups',
+      name: 'Agents',
+      detail: '2 agents, own boxes, daily backups',
       kind: 'included',
     },
     {

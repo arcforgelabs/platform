@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { Menu, X } from 'lucide-react'
+import { X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import {
   SidebarMenu,
@@ -34,7 +34,8 @@ export function AppTitle() {
                 </span>
               </span>
             </Link>
-            <ToggleSidebar />
+            {/* The top bar has the sidebar button; this one closes the phone drawer. */}
+            <ToggleSidebar className='md:hidden' />
           </div>
         </SidebarMenuButton>
       </SidebarMenuItem>
@@ -62,9 +63,8 @@ function ToggleSidebar({
       }}
       {...props}
     >
-      <X className='md:hidden' />
-      <Menu className='max-md:hidden' />
-      <span className='sr-only'>Toggle Sidebar</span>
+      <X />
+      <span className='sr-only'>Close navigation</span>
     </Button>
   )
 }

@@ -12,12 +12,12 @@ const claws = [
   { name: 'ops', label: 'Acme ops', url: 'https://ops.example' },
 ]
 describe('Demo support requests', () => {
-  it('preselects a claw, rejects blank input and opens the new request without losing existing requests', async () => {
+  it('preselects an agent, rejects blank input and opens the new request without losing existing requests', async () => {
     const s = await renderRoute('/support', { support: demoSupport, claws })
     await userEvent.click(
       s.getByRole('button', { name: 'New request', exact: true })
     )
-    await expect.element(s.getByText('Claw: Acme assistant')).toBeVisible()
+    await expect.element(s.getByText('Agent: Acme assistant')).toBeVisible()
     await userEvent.fill(
       s.getByRole('textbox', { name: 'What went wrong?' }),
       '   '
@@ -42,7 +42,7 @@ describe('Demo support requests', () => {
       .element(s.getByText(/Demo only · Acme assistant/))
       .toBeVisible()
   })
-  it('cannot submit without an available claw', async () => {
+  it('cannot submit without an available agent', async () => {
     const s = await renderRoute('/support', { support: [], claws: [] })
     await userEvent.click(
       s.getByRole('button', { name: 'New request', exact: true })

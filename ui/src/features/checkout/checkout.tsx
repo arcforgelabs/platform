@@ -174,7 +174,7 @@ export function Buy({ statusPage = false }: { statusPage?: boolean }) {
                       ? 'Payment pending. Refresh to check Stripe again.'
                       : 'Payment status not checked. Refresh to try again.'}
               </p>
-              <Button onClick={refresh} disabled={busy}>
+              <Button variant='outline' onClick={refresh} disabled={busy}>
                 Refresh payment status
               </Button>
               {status === 'pending' && (

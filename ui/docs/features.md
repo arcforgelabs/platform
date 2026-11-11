@@ -43,22 +43,24 @@ The sign-in tests run on a real Keycloak 26.8.1 with a realm that copies
 | Only signed-in people get data          | every `/api/*`                       | Access token check                   | `worker/access.test.ts`, `worker/index.test.ts`             | Live    |
 | Signed out: reload once, then say so    | `/401`                               | any `/api/*` 401                     | `src/lib/session.test.ts`                                   | Live    |
 | Pages block framing and outside scripts | every path                           | Security headers (CSP)               | `worker/index.test.ts`                                      | Live    |
-| See and open my claws                   | Claws, `/`                           | `/api/me/claws` (KV `claws`)         | `worker/claws.test.ts`, `src/features/claws/index.test.tsx` | Live    |
-| Export a claw (every plan)              | Claws, `/` → Export                  | stock `openclaw backup create` (platform#1052) | `src/features/claws/index.test.tsx` | Demo |
+| See and open my agents                  | Agents, `/`                          | `/api/me/claws` (KV `claws`)         | `worker/claws.test.ts`, `src/features/claws/index.test.tsx` | Live    |
+| Export an agent (every plan)            | Agents, `/` → Export                 | stock `openclaw backup create` (platform#1052) | `src/features/claws/index.test.tsx` | Demo |
+| Find an agent; cards or a list         | Agents, `/` → search, view switch    | none (the view stays on this device) | `src/features/claws/index.test.tsx`                         | Live    |
+| Create an agent                         | Agents, `/` → Create agent           | the Buy page, `/buy`                 | `src/features/claws/index.test.tsx`                         | Live    |
 | Back up (on by default), restore, delete or download | Backups, `/backups` | `/api/backups` and backup routes (platform#1052) | `src/features/backups/index.test.tsx` | Demo |
 | See my apps and care plans              | Apps, `/apps`                        | `/api/apps` (Stripe)                 | `src/features/apps/index.test.tsx`                          | Demo    |
 | Start or change a care plan             | Apps, `/apps` → Details              | Stripe checkout                      | none                                                        | Planned |
 | See support requests and progress       | Support, `/support`                  | `/api/support` (support relay)       | `src/features/support/index.test.tsx`                       | Demo    |
 | Preview a new support request           | Support, `/support`                  | demo cache only; relay deferred      | `src/features/support/new-request.test.tsx`                 | Demo    |
 | Add a support note                      | Support, `/support`                  | support relay                        | none                                                        | Planned |
-| See seats and who opens which claw      | Team, `/team`                        | `/api/team` (Keycloak organisations) | `src/features/team/index.test.tsx`                          | Demo    |
-| Preview an invite with claw access      | Team, `/team`                        | demo cache only; real grants deferred | `src/features/team/invite.test.tsx`                         | Demo    |
+| See seats and who opens which agent     | Team, `/team`                        | `/api/team` (Keycloak organisations) | `src/features/team/index.test.tsx`                          | Demo    |
+| Preview an invite with agent access     | Team, `/team`                        | demo cache only; real grants deferred | `src/features/team/invite.test.tsx`                         | Demo    |
 | See model use against the plan          | Usage, `/usage`                      | `/api/usage` (ClawRouter)            | `src/features/usage/index.test.tsx`                         | Demo    |
 | See plan, invoices; manage billing      | Billing, `/billing`                  | `/api/billing` (Stripe portal)       | `src/features/billing/index.test.tsx`                       | Demo    |
 | Preview who pays for model use          | Billing, `/billing` → Model settings | `/api/model-settings` read; demo writes only | `src/features/billing/model-settings.test.tsx`       | Demo    |
 | "Not connected yet" for a missing route | every Demo page                      | 404 from the Worker                  | `src/components/page.test.tsx`                              | Live    |
 | Open sign-in and security settings      | Sign-in and security, `/settings/security` | `/api/me` `accountsUrl` (`ACCOUNTS_URL`) | `src/features/settings/security/index.test.tsx`        | Live    |
-| Suggest two-step sign-in, with Skip      | Claws, `/`                           | `/api/me` `accountsUrl`              | `src/features/claws/index.test.tsx`                         | Live    |
-| Change theme and font on this device    | Appearance, `/settings/appearance`   | none (browser only)                  | none                                                        | Live    |
+| Suggest two-step sign-in, with Skip      | Agents, `/`                           | `/api/me` `accountsUrl`              | `src/features/claws/index.test.tsx`                         | Live    |
+| Change the theme on this device         | Appearance, `/settings/appearance`   | none (browser only)                  | `src/features/settings/appearance/appearance.test.tsx`      | Live    |
 | Preview reports and delivery opt-in      | `/reports`, `/reports/<period>`       | `/api/reports`, `/api/report-preferences` reads; demo writes | `src/features/reports/index.test.tsx`, `e2e/demo-reports.browser.ts` | Demo |
 | Sign out                                | profile menu                         | `/cdn-cgi/access/logout`             | none                                                        | Live    |

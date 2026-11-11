@@ -413,7 +413,10 @@ jobs:
         done
         docker logs keycloak
         exit 1
-    - run: pnpm exec playwright install chromium --with-deps
+    # Browser only, as upstream ensure-playwright-chromium does first: the
+    # runner image already has Chromium's system libraries, and an apt refresh
+    # fails the job whenever the Ubuntu mirrors do not resolve.
+    - run: pnpm test:browser:install
     - run: pnpm test:sign-in
     - if: failure()
       run: docker logs keycloak

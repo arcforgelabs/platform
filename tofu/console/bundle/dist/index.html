@@ -3,15 +3,30 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- As the OpenClaw Control UI: fill the screen past a notch; the on-screen
+         keyboard shrinks the page instead of covering it. -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <!-- Add to home screen. Access needs the session cookie for this file. -->
+    <link
+      rel="manifest"
+      href="/manifest.webmanifest"
+      crossorigin="use-credentials"
+    />
     <meta name="robots" content="noindex" />
     <title>Arc Forge Platform console</title>
     <meta
       name="description"
-      content="Open your claws and manage your Arc Forge services."
+      content="Open your agents and manage your Arc Forge services."
     />
-    <meta name="theme-color" content="#0d0d0f" />
-    <script type="module" crossorigin src="/assets/index-BAk_v4Wl.js"></script>
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#0c0c0c" />
+    <!-- The OpenClaw Control UI theme engine: set the theme before paint. -->
+    <script src="/theme-boot.js"></script>
+    <style>html{--lightningcss-light: ;--lightningcss-dark:initial;color-scheme:dark;background:#111318}html[data-theme-mode=light]{--lightningcss-light:initial;--lightningcss-dark: ;color-scheme:light;background:#f4f4f4}html[data-theme=openknot]{background:#0c0c0c}html[data-theme=openknot-light]{background:#f0f0f3}html[data-theme=dash]{background:#1e1613}html[data-theme=dash-light]{background:#e8e2dc}html[data-theme=absolutely]{background:#1f1f1e}html[data-theme=absolutely-light]{background:#f3f2f1}html[data-theme=tide]{background:#14191f}html[data-theme=tide-light]{background:#edeff1}html[data-theme=beacon]{background:#050505}html[data-theme=beacon-light]{background:#f3f3f3}html[data-theme=phosphor]{background:#0e130e}html[data-theme=phosphor-light]{background:#edf0ed}html[data-theme=crt]{background:#0d0e0d}html[data-theme=crt-light]{background:#f0f0f0}html[data-theme=manuscript]{background:#25221b}html[data-theme=manuscript-light]{background:#edece6}html[data-theme=rose]{background:#1d1b28}html[data-theme=rose-light]{background:#edeae7}html[data-theme=miami]{background:#181322}html[data-theme=miami-light]{background:#f2eef1}</style>
+    <script type="module" crossorigin src="/assets/index-Cy-4rppB.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/jsx-runtime-Wy9s6hX0.js">
     <link rel="modulepreload" crossorigin href="/assets/react-dom-g7hNCJoM.js">
     <link rel="modulepreload" crossorigin href="/assets/api-mozn7nYa.js">
@@ -21,9 +36,9 @@
     <link rel="modulepreload" crossorigin href="/assets/useSelector-CRp297Ln.js">
     <link rel="modulepreload" crossorigin href="/assets/useMatch-BCpaXuyv.js">
     <link rel="modulepreload" crossorigin href="/assets/useNavigate-bLwf1E37.js">
-    <link rel="modulepreload" crossorigin href="/assets/theme-provider-CJvqxj8J.js">
-    <link rel="modulepreload" crossorigin href="/assets/button-D3OaEYGs.js">
-    <link rel="stylesheet" crossorigin href="/assets/index-MZWPwSTU.css">
+    <link rel="modulepreload" crossorigin href="/assets/dist-Bo_r8_Xz.js">
+    <link rel="modulepreload" crossorigin href="/assets/button-CzVA2eOV.js">
+    <link rel="stylesheet" crossorigin href="/assets/index-_Yl6baH-.css">
   </head>
   <body>
     <div id="root"></div>

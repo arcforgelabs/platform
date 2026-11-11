@@ -7,7 +7,7 @@ const COMMAND_MENU_PLACEHOLDER = 'Type a command or search...'
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
-  setTheme: vi.fn(),
+  setMode: vi.fn(),
 }))
 
 vi.mock('@tanstack/react-router', async (importOriginal) => {
@@ -19,7 +19,7 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
 })
 
 vi.mock('@/context/theme-provider', () => ({
-  useTheme: () => ({ setTheme: mocks.setTheme }),
+  useTheme: () => ({ setMode: mocks.setMode }),
 }))
 
 type ShortcutModifier = 'Control' | 'Meta'
@@ -74,7 +74,7 @@ describe('SearchProvider and CommandMenu', () => {
     await expect.element(getByText('Dark')).toBeInTheDocument()
     await expect.element(getByText('System')).toBeInTheDocument()
     await expect
-      .element(getByRole('option', { name: 'Claws' }))
+      .element(getByRole('option', { name: 'Agents' }))
       .toBeInTheDocument()
   })
 
@@ -111,7 +111,7 @@ describe('SearchProvider and CommandMenu', () => {
 
     await openCommandPalette(screen)
 
-    await userEvent.click(screen.getByRole('option', { name: 'Claws' }))
+    await userEvent.click(screen.getByRole('option', { name: 'Agents' }))
 
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/' })
     await expect
@@ -140,7 +140,7 @@ describe('SearchProvider and CommandMenu', () => {
 
     await userEvent.click(screen.getByText('Dark'))
 
-    expect(mocks.setTheme).toHaveBeenCalledWith('dark')
+    expect(mocks.setMode).toHaveBeenCalledWith('dark')
     await expect
       .element(screen.getByPlaceholder(COMMAND_MENU_PLACEHOLDER))
       .not.toBeInTheDocument()

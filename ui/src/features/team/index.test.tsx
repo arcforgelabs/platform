@@ -4,9 +4,13 @@ import { userEvent } from 'vitest/browser'
 import { demoTeam } from '@/lib/demo-data'
 
 describe('Team page', () => {
-  it('counts seats and shows claw access on a tap', async () => {
+  it('counts seats, finds a person and shows agent access on a tap', async () => {
     const s = await renderRoute('/team', { team: demoTeam })
     await expect.element(s.getByText('4 of 10 seats used.')).toBeVisible()
+
+    await s.getByRole('searchbox').fill('priya')
+    await expect.element(s.getByText('Sam Ortiz')).not.toBeInTheDocument()
+    await s.getByRole('searchbox').fill('')
 
     // An owner can always open every claw: the switch is locked on.
     await userEvent.click(s.getByText('Jordan Lee'))

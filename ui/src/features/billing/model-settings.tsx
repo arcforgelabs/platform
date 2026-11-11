@@ -103,7 +103,11 @@ function Choices({ settings }: { settings: Settings }) {
       {saved && (
         <p role='status'>Demo choice saved for this page session only.</p>
       )}
-      <Button type='submit' disabled={!demo || preview.isPending}>
+      <Button
+        type='submit'
+        variant='outline'
+        disabled={!demo || preview.isPending}
+      >
         {preview.isPending ? 'Please wait' : 'Preview choice'}
       </Button>
     </form>

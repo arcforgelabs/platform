@@ -1,3 +1,4 @@
+import { Fragment, useState } from 'react'
 import { toast } from 'sonner'
 import {
   type SupportRequest,
@@ -5,14 +6,19 @@ import {
   useSupport,
 } from '@/lib/console-api'
 import { since } from '@/lib/format'
+import { matches } from '@/lib/search'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible'
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import { CollectionToolbar, NoMatch } from '@/components/collection-toolbar'
 import { More } from '@/components/more'
 import { Page, QueryView } from '@/components/page'
 import { NewRequest } from './new-request'
@@ -27,106 +33,159 @@ const stateLabel: Record<SupportState, string> = {
 
 export function Support() {
   const query = useSupport()
+  const [search, setSearch] = useState('')
   return (
-    <Page title='Support' actions={<NewRequest />}>
+    <Page title='Support'>
+      <CollectionToolbar
+        search={search}
+        onSearch={setSearch}
+        label='Search requests'
+        action={<NewRequest />}
+      />
       <QueryView query={query} what='The support list'>
-        {(requests) => <SupportView requests={requests} />}
+        {(requests) => <SupportView requests={requests} search={search} />}
       </QueryView>
     </Page>
   )
 }
 
-// Open requests first, one line each. A tap shows the progress. Closed
-// requests stay behind "Closed".
-function SupportView({ requests }: { requests: SupportRequest[] }) {
-  const open = requests.filter((r) => r.state !== 'closed')
-  const closed = requests.filter((r) => r.state === 'closed')
+// Open requests first, one row each. A tap on the title shows the progress.
+// Closed requests stay behind "Closed".
+function SupportView({
+  requests,
+  search,
+}: {
+  requests: SupportRequest[]
+  search: string
+}) {
+  const found = requests.filter((r) => matches(search, r.title, r.app))
+  const open = found.filter((r) => r.state !== 'closed')
+  const closed = found.filter((r) => r.state === 'closed')
 
+  if (search.trim() && found.length === 0) return <NoMatch search={search} />
   return (
-    <div className='max-w-3xl space-y-6'>
+    <div className='space-y-6'>
       {open.length === 0 ? (
         <div className='rounded-xl border border-dashed p-8 text-center text-muted-foreground'>
           No open requests.
         </div>
       ) : (
-        <RequestList requests={open} />
+        <RequestTable requests={open} />
       )}
       {closed.length > 0 && (
         <More label={`Closed (${closed.length})`}>
-          <RequestList requests={closed} />
+          <RequestTable requests={closed} />
         </More>
       )}
     </div>
   )
 }
 
-function RequestList({ requests }: { requests: SupportRequest[] }) {
+function RequestTable({ requests }: { requests: SupportRequest[] }) {
+  const [openRow, setOpenRow] = useState<string | null>(null)
   return (
-    <ul className='divide-y rounded-xl border'>
-      {requests.map((r) => (
-        <li key={r.id}>
-          <RequestRow request={r} />
-        </li>
-      ))}
-    </ul>
+    <div className='rounded-xl border bg-card'>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead className='ps-4'>Request</TableHead>
+            <TableHead className='max-sm:hidden'>For</TableHead>
+            <TableHead className='max-sm:hidden'>Updated</TableHead>
+            <TableHead className='pe-4 text-end'>Status</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {requests.map((r) => {
+            const open = openRow === r.id
+            return (
+              <Fragment key={r.id}>
+                <TableRow className={cn(open && 'border-b-0')}>
+                  <TableCell className='ps-4'>
+                    <button
+                      type='button'
+                      aria-expanded={open}
+                      onClick={() => setOpenRow(open ? null : r.id)}
+                      className='min-h-11 cursor-pointer rounded-sm text-start font-medium whitespace-normal outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50'
+                    >
+                      <span className='block'>{r.title}</span>
+                      <span className='block text-xs font-normal text-muted-foreground sm:hidden'>
+                        {r.app} · {since(r.updated)}
+                      </span>
+                    </button>
+                  </TableCell>
+                  <TableCell className='text-muted-foreground max-sm:hidden'>
+                    {r.app}
+                  </TableCell>
+                  <TableCell className='text-muted-foreground max-sm:hidden'>
+                    {since(r.updated)}
+                  </TableCell>
+                  <TableCell className='pe-4 text-end'>
+                    <StateBadge request={r} />
+                  </TableCell>
+                </TableRow>
+                {open && (
+                  <TableRow className='hover:bg-transparent'>
+                    <TableCell
+                      colSpan={4}
+                      className='px-4 pb-4 whitespace-normal'
+                    >
+                      <Progress request={r} />
+                    </TableCell>
+                  </TableRow>
+                )}
+              </Fragment>
+            )
+          })}
+        </TableBody>
+      </Table>
+    </div>
   )
 }
 
-function RequestRow({ request }: { request: SupportRequest }) {
+function Progress({ request }: { request: SupportRequest }) {
   const current = request.steps.findIndex((s) => !s.at)
   return (
-    <Collapsible>
-      <CollapsibleTrigger className='flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-start outline-none hover:bg-muted/50 focus-visible:ring-[3px] focus-visible:ring-ring/50'>
-        <div className='min-w-0 flex-1'>
-          <div className='truncate font-medium'>{request.title}</div>
-          <div className='truncate text-xs text-muted-foreground'>
-            {request.app} · {since(request.updated)}
-          </div>
-        </div>
-        <StateBadge request={request} />
-      </CollapsibleTrigger>
-      <CollapsibleContent className='px-4 pb-4'>
-        {request.demoDetails && (
-          <p className='mb-4 text-sm text-muted-foreground'>
-            Demo only · {request.demoDetails.claw} · Requested priority:{' '}
-            {request.demoDetails.priority}. Not sent.
-          </p>
-        )}
-        <ol className='space-y-3 border-s ps-4'>
-          {request.steps.map((s, i) => (
-            <li key={s.label} className='relative'>
-              <span
-                aria-hidden
-                className={cn(
-                  'absolute -start-[21px] top-1.5 size-2.5 rounded-full border bg-background',
-                  s.at && 'border-primary bg-primary',
-                  i === current && 'border-primary ring-2 ring-primary/30'
-                )}
-              />
-              <div
-                className={cn(
-                  'text-sm font-medium',
-                  !s.at && i !== current && 'text-muted-foreground'
-                )}
-              >
-                {s.label}
-              </div>
-              {s.note && (
-                <div className='text-xs text-muted-foreground'>{s.note}</div>
+    <div className='max-w-xl'>
+      {request.demoDetails && (
+        <p className='mb-4 text-sm text-muted-foreground'>
+          Demo only · {request.demoDetails.claw} · Requested priority:{' '}
+          {request.demoDetails.priority}. Not sent.
+        </p>
+      )}
+      <ol className='space-y-3 border-s ps-4'>
+        {request.steps.map((s, i) => (
+          <li key={s.label} className='relative'>
+            <span
+              aria-hidden
+              className={cn(
+                'absolute -start-[21px] top-1.5 size-2.5 rounded-full border bg-background',
+                s.at && 'border-foreground bg-foreground',
+                i === current && 'border-foreground ring-2 ring-foreground/30'
               )}
-            </li>
-          ))}
-        </ol>
-        <Button
-          variant='outline'
-          size='sm'
-          className='mt-4'
-          onClick={() => toast('Notes come with the support connection.')}
-        >
-          Add a note
-        </Button>
-      </CollapsibleContent>
-    </Collapsible>
+            />
+            <div
+              className={cn(
+                'text-sm font-medium',
+                !s.at && i !== current && 'text-muted-foreground'
+              )}
+            >
+              {s.label}
+            </div>
+            {s.note && (
+              <div className='text-xs text-muted-foreground'>{s.note}</div>
+            )}
+          </li>
+        ))}
+      </ol>
+      <Button
+        variant='outline'
+        size='sm'
+        className='mt-4'
+        onClick={() => toast('Notes come with the support connection.')}
+      >
+        Add a note
+      </Button>
+    </div>
   )
 }
 

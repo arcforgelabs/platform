@@ -25,7 +25,7 @@ import {
 const SIDEBAR_COOKIE_NAME = 'sidebar_state'
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7
 const SIDEBAR_WIDTH = '16rem'
-const SIDEBAR_WIDTH_MOBILE = '18rem'
+const SIDEBAR_WIDTH_MOBILE = 'min(90vw, 336px)'
 const SIDEBAR_WIDTH_ICON = '3rem'
 const SIDEBAR_KEYBOARD_SHORTCUT = 'b'
 
@@ -184,7 +184,10 @@ function Sidebar({
           data-sidebar='sidebar'
           data-slot='sidebar'
           data-mobile='true'
-          className='w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden'
+          // The OpenClaw Control UI phone drawer: inset from the screen edge,
+          // round on the open side, over a 44% backdrop.
+          className='top-[calc(8px+env(safe-area-inset-top))] bottom-[calc(8px+env(safe-area-inset-bottom))] h-auto w-(--sidebar-width) max-w-[calc(100vw-env(safe-area-inset-left)-env(safe-area-inset-right))] overflow-hidden rounded-e-[22px] border-0 bg-sidebar p-0 text-sidebar-foreground shadow-[var(--shadow-xl)] [&>button]:hidden'
+          overlayClassName='bg-black/44'
           style={
             {
               '--sidebar-width': SIDEBAR_WIDTH_MOBILE,
