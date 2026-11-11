@@ -77,6 +77,15 @@ class DeviceTests(unittest.TestCase):
             self.assertEqual(bao.call_count, 1)
             self.assertEqual(bao.call_args.args[0][0], "write")  # never bao login/token helper
 
+    def test_bao_uses_gateway_tools_path_when_installed(self):
+        # Under sudo PATH lacks /opt/platform-tools/bin (Deploy #988 job 2608407 failed here).
+        for installed, expected in [(True, "/opt/platform-tools/bin/bao"), (False, "bao")]:
+            with self.subTest(installed=installed), \
+                    patch.object(staff.os, "access", side_effect=lambda path, mode: installed and path == staff.TOOLS_BAO), \
+                    patch.object(staff.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"{}")) as run:
+                staff.bao(["write", "auth/jwt-mint/login", "-"], b"{}", {})
+                self.assertEqual(run.call_args.args[0][0], expected)
+
     def test_job_device_uses_dedicated_client_and_mount(self):
         issuer = json.loads((ROOT / "scripts/openbao/staff-jwt.json").read_text())["bound_issuer"]
         replies = [(200, {"verification_uri_complete": issuer + "/device?user_code=SYNTHETIC", "device_code": "private", "expires_in": 60, "interval": 1}), (200, {"access_token": "synthetic-jwt"})]
