@@ -89,6 +89,29 @@ servers:
     job: Arc's worker host for browser and node jobs.
     issue: 94
 
+  # Built by code and live, but missing here until 12 Nov 2026: each made the
+  # estate plan fail as unknown (Deploy #1083).
+  prod-keycloak:
+    vendor: linode
+    state: code
+    stack: tofu/keycloak-host
+    job: The customer Keycloak (accounts.arcforge.au).
+    issue: 170
+
+  prod-forge-openbao-unseal:
+    vendor: linode
+    state: code
+    stack: tofu/prod-forge-openbao
+    job: The OpenBao unseal box.
+    issue: 193
+
+  prod-arc-maint-01:
+    vendor: linode
+    state: code
+    stack: tofu/maintenance-gateway
+    job: The maintenance Gateway (Aegis).
+    issue: 848
+
 # Not in this register on purpose, so that the first live plan names them:
 #   - The recovery drill box (infrastructure#302). If it exists, rule 2
 #     applies: delete it.
