@@ -22,7 +22,7 @@ import {
   type KeycloakEnv,
 } from './keycloak'
 import { handleAccounts } from './routes/accounts'
-import { handleBoxes } from './routes/boxes'
+import { boxesOn, handleBoxes } from './routes/boxes'
 import { json, type Route, type RouteContext } from './routes/context'
 import { handleTeam } from './routes/team'
 
@@ -124,7 +124,9 @@ async function builtIn(url: URL, env: Env, ctx: RouteContext) {
       })
     case '/api/me/claws': {
       const records = parseClaws(await env.CLAWS.get('claws'))
-      return json({ claws: clawsFor(identity.email, records) })
+      const on =
+        dir && identity.uid ? await boxesOn(dir, identity.uid, records) : []
+      return json({ claws: clawsFor(identity.email, records, on) })
     }
     default:
       return json({ error: 'not found' }, 404)

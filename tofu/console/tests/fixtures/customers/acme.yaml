@@ -1,6 +1,9 @@
 id: acme
+version: 2
 login: arcforge
-staff:
-  email_domain: acme.example
 support_email: support@example.com
 agent_name: Acme
+boxes:
+  acme: {}
+  b23456:
+    agent_name: Acme sales

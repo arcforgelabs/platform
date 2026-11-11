@@ -18,17 +18,29 @@ locals {
     trimsuffix(f, ".yaml") => yamldecode(file("${var.customers_dir}/${f}"))
   }
 
-  # The console's claw list. Names and staff addresses only: no secret.
-  claws = [
-    for name, c in local.customers : {
-      name          = name
-      label         = try(c.agent_name, name)
-      hostname      = "${name}.${var.claw_zone_name}"
-      emails        = try(c.staff.emails, [])
-      email_domains = try(c.staff.email_domain, "") == "" ? [] : [c.staff.email_domain]
-      groups        = ["claw:${name}"]
-    }
-  ]
+  # The console's claw list, one record per box (customers/README.md,
+  # version 2). Names and staff addresses only: no secret. An Arc Forge
+  # sign-in box names its account and no emails: its user list is the
+  # account's box groups in Keycloak. An email_code box keeps its addresses.
+  claws = flatten([
+    for k, c in local.customers : [
+      for b, box in try(c.boxes, { (k) = {} }) : merge(
+        {
+          name     = b
+          label    = try(box.agent_name, c.agent_name, b)
+          hostname = "${b}.${var.claw_zone_name}"
+          groups   = ["claw:${b}"]
+        },
+        {
+          arcforge = { account = k }
+          other = {
+            emails        = try(c.staff.emails, [])
+            email_domains = try(c.staff.email_domain, "") == "" ? [] : [c.staff.email_domain]
+          }
+        }[try(c.login, "") == "arcforge" ? "arcforge" : "other"]
+      )
+    ]
+  ])
 }
 
 # Made by tofu/keycloak. The plan fails here until that stack is applied.
