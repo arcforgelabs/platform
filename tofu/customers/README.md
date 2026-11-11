@@ -89,6 +89,11 @@ main>` (gateway-runner role) runs `playbooks/openclaw-gateway.yml` for that
 customer, with the tunnel token from `host_secrets` and this key pair. To
 rotate: revoke, mint again, run it again.
 
+The key only works from the host's addresses. A rebuilt host can get new
+ones (the c0test rebuild at Deploy #996 kept its IPv4 and got a new IPv6). So
+after a rebuild, revoke the key and mint it again with the new `public_ips`
+before the role runs.
+
 ## The reference build
 
 prod-golden's resources were made by hand. Creating the same names again

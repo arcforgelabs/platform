@@ -140,6 +140,59 @@ options, shell syntax, extra whitespace, paths, env or SSH arguments are admitte
 | wazuh-agent-gateway | platform-wazuh agents prod-forge-gateway SHA |
 | wazuh-agent-keycloak | platform-wazuh agents prod-keycloak SHA |
 
+### Bounded read-only Console and Keycloak plans (#1020)
+
+Source adds exactly `tofu-plan-console SHA` and `tofu-plan-keycloak SHA`
+for Haven/Arc only, using the existing openclaw / arc-platform-operator /
+arc-operator tuple. The client refuses other machine identities before reading
+credentials. The selector independently requires the OS account arc-operator;
+Aegis's trust, sudo and existing jobs are unchanged. Dedicated sudo grants only
+`platform-reviewed-plan tofu/(console|keycloak) SHA`, not platform-tofu.
+Every SHA is full lowercase hexadecimal; no main alias, mode, target, path,
+option, shell or caller checkout is accepted.
+
+The installed root helper reuses platform-role-self's main-ancestry check,
+platform-plan-source's repository/commit-bound tarball and data-filtered unpack.
+The repository must be arcforgelabs/platform. A fresh private tree under the
+validated root-only /run/platform-tofu directory cannot reuse a dirty checkout.
+The shared gateway-role lock spans source preparation and the entire plan, so
+an exclusive role installation refuses to overlap. It invokes only the installed
+`platform-tofu plan tofu/<fixed stack>` with closed stdin and a fixed environment.
+No fetched script executes as root. Existing DynamicUser isolation, network
+denials, plan-only credentials, per-stack encrypted state passphrase custody and
+`-lock=false` read-only backend behavior remain unchanged. There is no apply,
+output, mint, new-state-key or secret-grant route. Main ancestry is not proof of
+review or approval: the coordinator still owns those gates and the Deploy record.
+
+**Activation checklist (not executed by this source change):**
+
+1. Independently review the exact source and pass required CI, then merge.
+   Select the reviewed main SHA and open a Deploy record for the bounded role
+   installation on prod-forge-gateway. Preserve current queue/admission gates.
+2. Through the existing Arc certificate route, request `role-run SHA`
+   (existing owner: `platform-role-self SHA`). Record the installed helper,
+   selector and Arc-only sudo fingerprints and the result. Use the reviewed
+   client library from that same source on Haven; preserve owner-installed
+   config, host pin and machine-token custody. Do not copy credentials or
+   introduce a signing role. Merge alone installs neither endpoint.
+3. Under #1020's read-only authority, request `tofu-plan-console SHA` and
+   `tofu-plan-keycloak SHA` through operator-client.request with the existing
+   trusted config. Preserve private capture; record only sanitized source,
+   result, add/change/delete counts and replacement/delete addresses. Nonzero
+   or uncertain transport outcomes require reconciliation, not blind retry.
+4. Plan credential files, encrypted state-key files, gateway decryption ability,
+   actual remote state existence and provider reachability are **unknown** until
+   live evidence establishes them. No credentials are created by this change.
+   Missing inputs, a read-only credential refusal, or existing sandbox network
+   denial is a blocker, not permission to mint, copy apply keys or widen access.
+   Confirm a refreshed live plan: PLAN_REFRESH=false cannot establish live drift.
+5. #1020's gate remains open until both stacks' actual backend/state existence
+   and live differences, replacements and deletes are evidenced. Defaults,
+   mock plans or an all-create/empty plan do not prove state absence. If the
+   existing read-only evidence does not establish state existence, report that
+   gap separately; do not infer it or add a state/write route. No apply follows
+   from this approval. Retain the Deploy/issue until verified.
+
 ### Final Wazuh status
 
 The separate literal request is `wazuh-status`.

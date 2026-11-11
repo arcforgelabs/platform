@@ -109,7 +109,11 @@ Scope 846 is not approval: the actual queue/job, fresh fingerprint, worker
 Deploy, private effect admission and the code locks remain prerequisites, not
 checked by this selector. See the exact protocol
 and activation limits in [operator route](gateway-operator-route.md#team-lifecycle-scope-846).
-No Tofu, mint, destroy, keys, model-login or arbitrary target is admitted.
+No arbitrary Tofu, mint, destroy, keys, model-login or arbitrary target is admitted.
+The separate Arc-only `tofu-plan-console SHA` and `tofu-plan-keycloak SHA`
+requests use a fresh main-bound checkout and the existing read-only plan
+sandbox, never direct platform-tofu sudo. They add no apply permission or
+secret grant to Arc or Aegis; see the [bounded plan activation checklist](gateway-operator-route.md#bounded-read-only-console-and-keycloak-plans-1020).
 The separate fixed `846 team-tunnel-proof SHA` and
 `846 team-tunnel-proof-cleanup SHA` operations admit only the disposable
 Cloudflare registration drill under the same parent Deploy and lock gates; see

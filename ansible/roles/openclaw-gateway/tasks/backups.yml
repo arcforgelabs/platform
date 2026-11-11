@@ -1,6 +1,12 @@
 ---
 # Init is safe to run again with the same passphrase (upstream, Storage
 # locations). Test does a write, read and delete cycle.
+- name: The backup folder is one plain name
+  ansible.builtin.assert:
+    that: openclaw_gateway_backup_prefix is match('^[a-z0-9][a-z0-9-]{0,31}$')
+    fail_msg: "backup_prefix must be lowercase letters, digits and dashes, not '{{ openclaw_gateway_backup_prefix }}'"
+    quiet: true
+
 - name: Initialise and test the R2 location
   ansible.builtin.command:
     argv: "{{ openclaw_gateway_cli + ['storage', item, 'offsite'] }}"

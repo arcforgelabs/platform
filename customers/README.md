@@ -45,6 +45,7 @@ staff:
 support_email: support@example.com  # Arc Forge support: administrator in OpenClaw, 8 h in Access
 agent_name: Acme
 # instance: "02"               # only for a replacement; default 01
+# backup_prefix: openclaw-2    # only to start backups clean; default openclaw
 # support_access:              # only when the customer grants it (platform#986)
 #   until: 2027-11-11          # last day of support access, UTC (ends 00:00 UTC the next day)
 #   granted_by: Jo Admin       # the customer's admin who granted it
@@ -61,6 +62,7 @@ agent_name: Acme
 | `staff.email_domain` or `staff.emails` | The `<client id> staff` Access group. `staff.emails` is also OpenClaw's `allowUsers` |
 | `support_email` | The shared `Arc Forge support (customers)` Access group (on the SSH app only while `support_access` is open), OpenClaw's `identityScopes` (admin), and the only certificate name sshd accepts as `arcforge` |
 | `agent_name` | `openclaw onboard --agent-name` |
+| `backup_prefix` | Optional. The backup folder in `<client id>-gw-backups`, default `openclaw`. Set a new one only when the old backups cannot be read (their passphrase is lost), so the host can start clean. The old objects stay in the bucket |
 | `support_access` | Optional. The customer's grant, SSH only: the customer's sign-in page never gets the support policy. Access admits the support group to the SSH app and signs a short-lived certificate for each session while the grant is open. `until` is the last day, inclusive, in UTC. Two locks close it: the next plan after the end drops the support policy, and the host itself refuses support certificates after the end (OpenSSH `expiry-time`, set by the host run), with no plan or run needed. To end a grant early, remove `support_access`, then plan and apply this stack: Access then blocks support at once, and the next host run empties the principals file. No grant: Arc Forge support has no access. Later the console writes this field when a customer admin presses the grant button (platform#986) |
 
 No secret goes in this folder. Staff addresses are personal information:
