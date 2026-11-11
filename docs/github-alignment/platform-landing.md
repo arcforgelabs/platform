@@ -66,7 +66,7 @@ Independent source review remains a separate requirement.
 Owners: [`tofu/github/main.tf`](../../tofu/github/main.tf),
 [GitHub stack runbook](../../tofu/github/README.md),
 [Octopool runbook](../../tofu/octopool/README.md),
-[proof standard](../proof-standard.md) and [operations ownership](../operations/README.md).
+[Platform Testing](../../.agents/skills/platform-testing/SKILL.md) and [operations ownership](../operations/README.md).
 Re-read current rules before each landing. This dated snapshot is not an authority token.
 
 ## Prepare the actual Platform change

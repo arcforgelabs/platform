@@ -33,7 +33,7 @@ Read `VISION.md` before starting work. `README.md` indexes the rest. This file o
 - **New to platform work:** [agent handover](docs/handover/README.md) (draft) and its [dated state](docs/handover/state.md).
 - **Recording work and deploys:** [tracking](docs/tracking.md).
 - **Gateway steps and Samuel's hand steps:** [gateway access](docs/gateway-access.md).
-- **Tests and proof:** [Platform Testing](.agents/skills/platform-testing/SKILL.md) selects checks; [proof standard](docs/proof-standard.md) records the principles (platform#262).
+- **Tests and proof:** [Platform Testing](.agents/skills/platform-testing/SKILL.md) selects checks; upstream [writing tests](vendor/openclaw/docs/help/testing/writing-tests.md) and [test-audit](.agents/skills/test-audit/SKILL.md) set the principles.
 - **Work cards:** [work cards](docs/work-cards.md), read before you take or change a card.
 - **Secrets:** [secret register](docs/secrets/README.md).
 - **GitHub alignment with upstream:** [register](docs/github-alignment/README.md) (platform#250).

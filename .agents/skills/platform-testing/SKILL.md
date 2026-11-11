@@ -27,6 +27,7 @@ Use the unchanged `openclaw-testing` skill for OpenClaw work.
   Keep unavailable device, OS or live proof pending.
   The [Crabbox hold](https://github.com/arcforgelabs/platform/issues/699) remains in force until explicit test resumption.
   Do not allocate workers to satisfy this skill.
+- **No test-line ratio or coverage target.** Coverage is information, not proof of behavior.
 - **Never rerun or re-push just for green.** Fix real failures or record their exact evidence and uncertainty.
 - Prove the changed contract, complete required gates, then finish.
   Broaden or repeat only for changed inputs, failures or a named unresolved risk.
