@@ -38,8 +38,11 @@ run "accounts_rules" {
   }
 
   assert {
-    condition     = alltrue([for m in ["\"GET\"", "\"HEAD\"", "\"POST\"", "\"OPTIONS\""] : strcontains(one([for r in cloudflare_ruleset.custom.rules : r if r.ref == "accounts_block_odd_methods"]).expression, m)])
-    error_message = "Only GET, HEAD, POST and OPTIONS pass on the sign-in host."
+    condition = one([for r in cloudflare_ruleset.custom.rules :
+      r.enabled && r.action == "block" && alltrue([for m in ["\"GET\"", "\"HEAD\"", "\"POST\"", "\"OPTIONS\""] : strcontains(r.expression, m)])
+      if r.ref == "accounts_block_odd_methods"
+    ])
+    error_message = "The odd-methods rule is on, blocks, and lets only GET, HEAD, POST and OPTIONS pass on the sign-in host."
   }
 
   assert {

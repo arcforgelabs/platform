@@ -131,12 +131,20 @@ echo "== 5. A running apply unit blocks writes to its own stack only (#527)"
 echo bootstrap >/tmp/apply-unit-active
 out="$(cd /root/copy && in_tty platform-tofu tofu tofu/bootstrap version 2>&1)" && fail "tofu ran beside a running apply unit" ||
   { grep -q 'an apply unit for bootstrap is still running' <<<"$out" && pass "tofu refuses while an apply unit of its stack still runs" || fail "running unit: $out"; }
+# Units of other stacks, even one whose name starts with this stack's, do not
+# block it. Require success and a real tofu call, not only the absence of a
+# refusal message, so an unrelated failure cannot pass this check.
+# shellcheck disable=SC2016 # the fake script's own variables
+printf '#!/bin/sh\necho "$*" >>/tmp/tofu.args\nexit 0\n' >/tmp/fake-tofu
+install -o root -g root -m 0755 /tmp/fake-tofu /usr/local/bin/tofu
 for other in tailscale bootstrap-extra; do
   echo "$other" >/tmp/apply-unit-active
-  out="$(cd /root/copy && in_tty platform-tofu tofu tofu/bootstrap version 2>&1)" || true
-  grep -q 'apply unit' <<<"$out" && fail "a $other apply unit blocked tofu/bootstrap: $out" || pass "a $other apply unit does not block tofu/bootstrap"
+  rm -f /tmp/tofu.args
+  out="$(cd /root/copy && in_tty platform-tofu tofu tofu/bootstrap version 2>&1)"; code=$?
+  [ "$code" = 0 ] && [ "$(cat /tmp/tofu.args 2>/dev/null)" = version ] &&
+    pass "a $other apply unit does not block tofu/bootstrap" || fail "tofu/bootstrap beside $other ($code): $out"
 done
-rm -f /tmp/apply-unit-active /run/platform-tofu/bootstrap.lock
+rm -f /tmp/apply-unit-active /run/platform-tofu/bootstrap.lock /usr/local/bin/tofu /tmp/tofu.args
 
 echo "== 6. output: a root script with no terminal gets the outputs, and nothing else reaches tofu (#592)"
 # shellcheck disable=SC2016 # the fake script's own variables

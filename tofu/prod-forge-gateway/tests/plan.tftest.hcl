@@ -8,7 +8,11 @@ mock_provider "linode" {
     defaults = { id = "1000001" }
   }
 }
-mock_provider "tailscale" {}
+mock_provider "tailscale" {
+  mock_resource "tailscale_tailnet_key" {
+    defaults = { key = "tskey-auth-synthetic-test" }
+  }
+}
 
 variables {
   state_passphrase       = "test-passphrase-that-is-long-enough-000"
@@ -51,6 +55,14 @@ run "new_host" {
 
 run "first_boot_has_one_ssh_door" {
   command = plan
+
+  assert {
+    condition = contains([
+      for command in yamldecode(base64decode(linode_instance.gateway.metadata[0].user_data)).runcmd :
+      jsonencode(command) == jsonencode(["bash", "/run/gateway-firstboot.sh"])
+    ], true)
+    error_message = "Delivered cloud-config must start the gateway setup script."
+  }
 
   assert {
     condition     = contains(tailscale_tailnet_key.join.tags, "tag:gateway") && !strcontains(file("cloud-init.yaml.tftpl"), "--advertise-tags=tag:gateway --ssh") && strcontains(file("cloud-init.yaml.tftpl"), "iifname \"tailscale0\" tcp dport 2222 accept")
