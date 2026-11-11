@@ -27,7 +27,9 @@ Before an operator can plan it:
 2. Make `secrets/tofu-state/customers.sops.yaml` on the gateway
    (`platform-tofu new-state-key tofu/customers`), and merge it.
 3. Write `plan/customers.env` and `apply/customers.env` on the gateway:
-   `CLOUDFLARE_API_TOKEN` (Access, Tunnel, DNS for arcforge.space and R2),
+   `CLOUDFLARE_API_TOKEN` (Access apps, policies and service tokens, Tunnel,
+   DNS for arcforge.space and R2; service tokens since platform#986, added
+   with `mint-token rotate --only`, see docs/secrets/cloudflare-rotation.toml),
    `TF_VAR_linode_token` and `TF_VAR_tailscale_oauth_client` (auth_keys with
    `tag:customer`). The gateway has no root shell: mint the Cloudflare keys
    with `mint-token` (`--zone 12fe42498f29eb06c3eefc6a147e5625`, the

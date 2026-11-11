@@ -10,7 +10,7 @@ that the platform stacks need, with plain `curl`.
         (--env-file <path> [--append] | --openbao-path <path>) [--fields cf,s3] [--s3-names ID,SECRET] [--set KEY=VALUE ...] [--dry-run | --preflight]
     sudo mint-token revoke <name> ... [--only-ip <cidr> ...] [--env-file <path>] [--dry-run]
     sudo mint-token list [--prefix <name prefix>] [--perm <text> ...]
-    sudo mint-token rotate --plan <file or -> [--due-days 30] [--ttl 90d] [--dry-run]
+    sudo mint-token rotate --plan <file or -> [--only <stem> ...] [--due-days 30] [--ttl 90d] [--dry-run]
     sudo mint-token --job-approval approval-test [--parent cloudflare|linode]
 
 The master token comes from OpenBao kv-admin/cloudflare/master (field
@@ -71,6 +71,13 @@ the stems to skip. A dry run lists every problem; a real run with any
 problem changes nothing. A token that fails after that loses only its new
 token, and the run goes on and exits 1. Live platform- tokens with no home
 and no skip entry are listed as unmapped.
+
+The plan's [add_perms] table adds account permission groups to a stem's
+token, for a stack that now needs more (tofu/customers: Access: Service
+Tokens Write, Deploy #996). A token that lacks one of them is due whatever
+its expiry; the new token gets the live policies plus one account policy
+with the missing groups. --only <stem> limits the run to those stems, so
+adding a permission rotates nothing else.
 
 mint checks every input that needs no API call (the target file or path,
 --fields, --s3-names, --set, --ttl, --zone ids, the address rule) before it
@@ -605,6 +612,11 @@ def load_rotation_plan(path: str, stdin) -> dict:
     for stem in plan.setdefault("skip", []):
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]*[a-z]", stem):
             die(f"bad skip name {stem!r}: lowercase stem, no date")
+    for stem, perms in plan.setdefault("add_perms", {}).items():
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*[a-z]", stem):
+            die(f"bad add_perms name {stem!r}: lowercase stem, no date")
+        if not isinstance(perms, list) or not perms or not all(isinstance(x, str) and x for x in perms):
+            die(f"add_perms {stem!r} needs a list of permission group names")
     return plan
 
 
@@ -659,14 +671,18 @@ def is_due(token: dict, now: datetime, due_days: int) -> bool:
     return when <= now + timedelta(days=due_days)
 
 
-def copy_body(old: dict, name: str, expires_on: str) -> dict:
-    """The POST body for the new token: the live token's policies and condition, a new name and expiry."""
+def copy_body(old: dict, name: str, expires_on: str, add: list[dict] = (), account: str = ACCOUNT_ID) -> dict:
+    """The POST body for the new token: the live token's policies and condition, a new name and expiry.
+    add: account permission groups to grant as well, in one more account policy."""
     body = {"name": name, "expires_on": expires_on,
             "policies": [{"effect": p.get("effect", "allow"), "resources": p["resources"],
                           "permission_groups": [{"id": g["id"]} for g in p["permission_groups"]]}
                          for p in old.get("policies") or []]}
     if not body["policies"]:
         die(f"{old.get('name')}: the live token has no policies to copy")
+    if add:
+        body["policies"].append({"effect": "allow", "resources": {f"{ACCOUNT_SCOPE}.{account}": "*"},
+                                 "permission_groups": [{"id": g["id"]} for g in add]})
     if old.get("condition"):
         body["condition"] = old["condition"]
     return body
@@ -684,30 +700,48 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
     homes, problems = find_homes(api, tokens, plan["env_dir"], is_root)
     stamp = now.strftime("%Y%m%d")
     expires_on = parse_ttl(a.ttl, now)
+    adds = {}
+    if plan["add_perms"]:
+        groups = api.request("GET", f"accounts/{api.account}/tokens/permission_groups")["result"]
+        by_name = {g["name"]: g for g in groups}
+        for stem, perms in plan["add_perms"].items():
+            for perm in perms:
+                group = by_name.get(perm)
+                if group is None or ACCOUNT_SCOPE not in group.get("scopes", []):
+                    die(f"add_perms {stem}: {perm!r} is not an account permission group; nothing changed")
+            adds[stem] = [by_name[perm] for perm in perms]
     jobs = []
     report = {"dry_run": a.dry_run, "rotated": [], "not_due": [], "failed": [], "skipped": [],
-              "unmapped": [], "problems": problems}
+              "not_selected": [], "unmapped": [], "problems": problems}
     for t in sorted(tokens, key=lambda t: t["name"]):
         stem = stem_of(t["name"])
-        if stem in plan["skip"]:
+        have = set(token_groups(t)) | {g.get("id") for p in t.get("policies") or [] for g in p.get("permission_groups") or []}
+        missing = [g for g in adds.get(stem, []) if g["name"] not in have and g["id"] not in have]
+        if a.only and stem not in a.only:
+            report["not_selected"].append(t["name"])
+        elif stem in plan["skip"]:
             report["skipped"].append(t["name"])
         elif t["id"] not in homes:
             report["unmapped"].append(t["name"])
-        elif not is_due(t, now, a.due_days):
+        elif not missing and not is_due(t, now, a.due_days):
             report["not_due"].append({"name": t["name"], "expires_on": t.get("expires_on")})
         elif f"{stem}-{stamp}" == t["name"]:
             problems.append({"name": t["name"], "problem": "was made today"})
         else:
-            jobs.append((t, f"{stem}-{stamp}", homes[t["id"]]))
+            jobs.append((t, f"{stem}-{stamp}", homes[t["id"]], missing))
+    for stem in a.only or []:
+        if not any(stem_of(t["name"]) == stem for t in tokens):
+            problems.append({"name": stem, "problem": "--only names no live token"})
     if a.dry_run:
         report["rotated"] = [{"old": t["name"], "new": n, "env_files": {p: sorted(k) for p, k in h.items()},
-                              "expires_on": expires_on} for t, n, h in jobs]
+                              "expires_on": expires_on, "added": [g["name"] for g in m]} for t, n, h, m in jobs]
         print(json.dumps(report, indent=2))
         return
     if problems:
         die("; ".join(f"{p.get('name') or p.get('env_file')}: {p['problem']}" for p in problems) + "; nothing changed")
-    for old, new_name, where in jobs:
-        created = api.request("POST", f"accounts/{api.account}/tokens", copy_body(old, new_name, expires_on))["result"]
+    for old, new_name, where, missing in jobs:
+        created = api.request("POST", f"accounts/{api.account}/tokens",
+                              copy_body(old, new_name, expires_on, missing, api.account))["result"]
         value = created.get("value")
         try:
             if not value:
@@ -731,7 +765,8 @@ def cmd_rotate(api: Api, a: argparse.Namespace, now: datetime, stdin) -> None:
             continue
         api.request("DELETE", f"accounts/{api.account}/tokens/{old['id']}")
         report["rotated"].append({"old": old["name"], "new": new_name, "id": created["id"],
-                                  "env_files": sorted(where), "expires_on": expires_on})
+                                  "env_files": sorted(where), "expires_on": expires_on,
+                                  "added": [g["name"] for g in missing]})
     print(json.dumps(report, indent=2))
     if report["failed"]:
         sys.exit(1)
@@ -794,6 +829,7 @@ def parser() -> argparse.ArgumentParser:
     r.add_argument("--dry-run", action="store_true")
     rot = sub.add_parser("rotate")
     rot.add_argument("--plan", required=True, help="rotation plan TOML file, or - for stdin")
+    rot.add_argument("--only", action="append", default=[], help="rotate only this stem (no -YYYYMMDD); repeat for more")
     rot.add_argument("--due-days", type=int, default=30)
     rot.add_argument("--ttl", default="90d")
     rot.add_argument("--dry-run", action="store_true")
