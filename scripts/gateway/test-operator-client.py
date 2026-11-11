@@ -258,6 +258,45 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(forced.main(), 124)
             self.assertEqual(run.call_count, 1, "UNKNOWN must not retry")
 
+    def test_bounded_plans_are_haven_only_before_credentials_and_sudo(self):
+        sha = "a" * 40
+        cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example",
+               "known_hosts": "/unused-fixture", "machine_token_file": "/unused-token"}
+        class CredentialBoundary(Exception):
+            pass
+        for stack in ("console", "keycloak"):
+            wire = "tofu-plan-" + stack + " " + sha
+            with patch.object(client, "trusted_file", side_effect=CredentialBoundary):
+                with self.assertRaises(CredentialBoundary):
+                    client.request(wire, cfg)
+            for identity in ("prod-arc-maint-01", "unknown"):
+                with patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
+                    client.request(wire, dict(cfg, machine_identity=identity))
+                read.assert_not_called()
+            for account in ("arc-operator", "aegis-operator", "samuel"):
+                with self.subTest(stack=stack, account=account), patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire, "USER": "arc-operator"}), patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 7)) as run:
+                    self.assertEqual(forced.main(), 7 if account == "arc-operator" else 2)
+                    if account == "arc-operator":
+                        self.assertEqual(run.call_args.args[0], ["/usr/bin/sudo", "-n", "/usr/local/sbin/platform-reviewed-plan", "tofu/" + stack, sha])
+                        self.assertEqual(run.call_args.kwargs["stdin"], subprocess.DEVNULL)
+                        self.assertEqual(set(run.call_args.kwargs["env"]), {"PATH", "LANG"})
+                    else:
+                        run.assert_not_called()
+        bad = ["tofu-plan-other " + sha, "tofu-apply-console " + sha,
+               "tofu-plan-console main", "tofu-plan-console " + "A" * 40,
+               "tofu-plan-console " + sha[:-1], "tofu-plan-console " + sha + " -destroy",
+               "tofu-plan-console " + sha + ";id", "tofu-plan-console " + sha + "\n",
+               "tofu-plan-console " + sha + " tofu/keycloak", "tofu-plan-../console " + sha,
+               "/usr/local/sbin/platform-reviewed-plan tofu/console " + sha,
+               "1020 tofu-plan-console " + sha, " tofu-plan-console " + sha]
+        for wire in bad:
+            with self.subTest(wire=wire), patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
+                client.request(wire, cfg)
+            read.assert_not_called()
+            with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run") as run:
+                self.assertEqual(forced.main(), 2)
+                run.assert_not_called()
+
     def test_unknown_delivery_is_not_success_and_never_echoes_link(self):
         uri = "https://staff.example/realms/staff/device?user_code=SYNTHETIC"
         cfg = {"samuel_private_audience": "private:samuel-fixture", "staff_issuer": "https://staff.example/realms/staff"}

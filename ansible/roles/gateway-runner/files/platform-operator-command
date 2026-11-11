@@ -8,6 +8,9 @@ import sys
 
 
 def commands(original):
+    plan = re.fullmatch(r"tofu-plan-(console|keycloak) ([0-9a-f]{40})", original)
+    if plan:
+        return [("/usr/local/sbin/platform-reviewed-plan", "tofu/" + plan[1], plan[2])]
     if original == "wazuh-status":
         return [("/usr/local/sbin/platform-wazuh", "status")]
     # 846 is a protocol scope, not queue approval. The coordinator owns admission.
@@ -44,7 +47,9 @@ def main():
         return 2
     # OS account is authoritative; caller environment cannot impersonate Haven.
     account = pwd.getpwuid(os.getuid()).pw_name
-    if account not in ("arc-operator", "aegis-operator"):
+    if account not in ("arc-operator", "aegis-operator") or (
+        rows[0][0] == "/usr/local/sbin/platform-reviewed-plan" and account != "arc-operator"
+    ):
         print("operator account refused", file=sys.stderr)
         return 2
     print("operator account=" + account, file=sys.stderr)
