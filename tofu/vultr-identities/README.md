@@ -65,8 +65,7 @@ the new host and none is copied. Each live step has a Deploy record.
 | 6 | **Samuel** | Delete the owner API key (or turn owner API off). The agent removes the `VULTR_API_KEY` line from `apply/vultr-identities.env` |
 | 7 | Agent | Prove each key: the estate plan lists the Vultr servers; a `tofu/wazuh-host` plan reads. Deploy record with user ids, never keys |
 
-Between applies this stack has no key at all. It is not in
-`platform_plan_stacks`, so the runner never plans it.
+Between applies this stack has no key at all, so it has no plan keys.
 
 ## Change or rotate
 

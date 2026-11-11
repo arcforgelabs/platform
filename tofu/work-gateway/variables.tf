@@ -9,7 +9,7 @@ variable "vultr_api_key" {
 variable "state_passphrase" {
   type        = string
   sensitive   = true
-  description = "This stack's state passphrase from secrets/tofu-state/work-gateway.sops.yaml. The gateway runner sets it."
+  description = "This stack's state passphrase from secrets/tofu-state/work-gateway.sops.yaml. platform-tofu sets it."
 
   validation {
     condition     = length(var.state_passphrase) >= 32

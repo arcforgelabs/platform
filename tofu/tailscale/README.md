@@ -2,8 +2,9 @@
 
 The hosted arcforge.au tailnet: its policy file, DNS and settings, with
 Tailscale's official provider. Moved here from arcforgelabs/infrastructure
-`terraform/tailscale` (GitOps 3, platform#18). Merge is the deploy: a merged
-pull request is applied by the gateway runner, with no hand step.
+`terraform/tailscale` (GitOps 3, platform#18). Merge does not deploy. Each
+policy cut is an explicit operator operation through the existing gateway
+route with selected reviewed main source and a Deploy record.
 
 | Resource | What it holds |
 |---|---|
@@ -19,17 +20,20 @@ overwrites a console edit.
 ## Change the tailnet
 
 1. Edit `policy.hujson` or `main.tf` on a branch and open a pull request.
-2. The `plan` check plans this stack on the gateway runner. Read the diff in
-   the job output. The `static` check also runs `test-policy.py`: one SSH
+2. An operator plans this stack on the gateway
+   (`sudo -n platform-tofu plan tofu/tailscale`). Read the diff. The
+   `check-shard` lane also runs `test-policy.py`: one SSH
    door per box (`docs/ssh-exceptions.md`), one role tag per box
    (`docs/tag-exceptions.md`), and no agent tag on the tailnet.
-3. Merge. The `apply` job applies it on the gateway, then plans again, which
-   must show no changes. The `record` job writes the deploy record issue and
-   closes it.
+3. After review, required checks and merge, open a Deploy record for the
+   selected main source and target. Use the existing [manual gateway
+   cut](../../docs/gateway-access.md#manual-deployment-cuts), read and confirm
+   its plan, then verify a no-change plan and close the record. Merging
+   alone changes no live policy.
 
 Tailscale checks the policy and runs its `tests` section when the apply sets
 the policy, not during the plan: provider 0.29.2 checks only the HuJSON
-syntax at plan time. A failing test fails the apply job, and the tailnet
+syntax at plan time. A failing test fails the apply, and the tailnet
 keeps its old policy. The deploy record stays open. Fix the policy in a new
 pull request.
 
@@ -52,21 +56,16 @@ all three to be harmless if they leak:
   settings, which are in git. It cannot change the tailnet or mint keys.
   **It can list the devices:** Tailscale requires `devices:core:read` and
   `devices:posture_attributes:read` with `policy_file:read` (Tailscale
-  docs, Trust credentials, scopes table). So a pull request's code could
-  read the device list: names, tailnet addresses, tags, operating system,
-  posture attributes. No key. Keeping the class `pull_request` accepts
-  that, because only people who can push to this private repo can open a
-  pull request. Otherwise the stack becomes `main` and loses its plan
-  before review (Samuel's decision, platform#18).
+  docs, Trust credentials, scopes table). So code planned with these keys
+  could read the device list: names, tailnet addresses, tags, operating
+  system, posture attributes. No key.
 - **Write keys** (the OAuth client that can change the tailnet) are only in
-  `apply/tailscale.env`. Only `platform-tofu apply-merged` reads them, after
-  the gate checks that the job is the apply job of a push to main's head.
-  No pull request's code ever runs with them.
+  `apply/tailscale.env`, read by the explicit operator apply. No plan gets
+  write keys; preserve the manual source boundary and
+  its documented binding gap in the gateway runbook.
 
-So the class is `pull_request`, and every policy change gets its plan on the
-pull request, before review. If this stack ever manages auth keys, OAuth
-clients or anything whose value is secret, it lands in state and the stack
-becomes `main`.
+If this stack ever manages auth keys, OAuth clients or anything whose value
+is secret, it lands in state: then plan only reviewed main.
 
 ## Credentials
 
@@ -94,8 +93,7 @@ sudo mint-token mint platform-tailscale-plan \
 ```
 
 The apply token is the same with `platform-tailscale-apply`, `Item Write`
-and `apply/tailscale.env`. `tofu/xforge-b2` uses the same four commands with
-its own names and bucket.
+and `apply/tailscale.env`.
 
 Tailscale makes an OAuth client with fixed scopes only in the admin console
 (Settings, Trust credentials). That is the one hand step: Samuel signs in,
@@ -142,29 +140,13 @@ If the state is ever lost, rebuild it by import: run `platform-tofu apply
 tofu/tailscale`. The plan must show `3 to import` and no change. Then plan
 again: `No changes.`
 
-## Gate test (platform#18): passed 25 October 2026
+## Historical automatic gate proof (25 October 2026)
 
-A policy change goes pull request, plan, merge, apply, with no hand step, and
-the plan after the apply shows no changes. The change: the comment at the
-top of `policy.hujson` still says the file is applied by
-`terraform/tailscale` with `./tf.sh`. Rewrite it to say it is applied by this
-stack on merge. A comment is part of the policy file that Tailscale stores,
-so it is a real policy change, and it changes no rule.
-
-1. Open a pull request that changes only that comment.
-2. Its `plan` check, `tofu/tailscale`: `~ resource "tailscale_acl" "policy"`,
-   updated in place, and `Plan: 0 to add, 1 to change, 0 to destroy.`
-   Nothing else. `tofu/bootstrap` and `tofu/github` as before.
-3. Merge it. On the push to main: the `plan` job plans `tofu/xforge-b2`
-   (`No changes.`); the `apply` job applies `tofu/tailscale`
-   (`Apply complete! Resources: 0 added, 1 changed, 0 destroyed.`), then
-   prints `applied, and the plan after the apply shows no changes`. For
-   `tofu/xforge-b2` it prints `no changes, nothing applied`.
-4. The `record` job opens `Deploy: tofu/tailscale — <title>` and closes it.
-5. Open any later pull request: `tofu/tailscale` plans `No changes.`
-
-The gate passes when steps 2 to 5 hold, with no command run by hand. Record
-the run and the deploy record issue in platform#18.
+Platform #18, PR #143 and Deploy #144 recorded a comment-only policy
+change applied on merge, followed by a no-change plan. That automatic
+apply/record procedure is retired by #960 and must not be repeated.
+Current acceptance uses the explicit cut and Deploy record described above;
+a later PR plan does not prove that selected main source is live.
 
 ## Way back
 
@@ -174,8 +156,9 @@ infrastructure pull request #411, and the workstation's state file is
 shredded. Do not run infrastructure `tf.sh` for the tailnet again: its
 client is revoked.
 
-To undo one change, revert its pull request. The revert is applied on merge
-like any other change.
+To undo one change, revert its pull request, then explicitly cut the revert
+through the same gateway route with its own Deploy record. Merge alone
+does not apply the revert.
 
 ## Proven at the cutover
 

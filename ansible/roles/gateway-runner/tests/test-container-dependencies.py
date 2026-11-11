@@ -13,13 +13,13 @@ class BootstrapFailure(unittest.TestCase):
     def test_package_failure_stops_before_attacks(self):
         # Exported Bash functions substitute only unsafe setup effects. An exit at
         # groupadd safely detects the old fall-through before any host layout.
-        for fixture in ("symlink-attack.sh", "plan-gate-attack.sh"):
+        for fixture in ("symlink-attack.sh",):
             for phase in ("update", "install", "verification"):
                 with self.subTest(fixture=fixture, phase=phase), tempfile.TemporaryDirectory() as tmp:
                     env_file = Path(tmp) / "bash-env"
                     env_file.write_text('''
 [() {
-  case "$2" in /.dockerenv|/workflows/plan.yml|/run/fixture-ca.pem) return 0 ;; esac
+  case "$2" in /.dockerenv|/run/fixture-ca.pem) return 0 ;; esac
   builtin [ "$@"
 }
 command() {

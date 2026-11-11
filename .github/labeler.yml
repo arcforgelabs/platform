@@ -1,7 +1,7 @@
 # Path label rules (platform#250, register row `labels`). Same shape as
 # upstream openclaw's .github/labeler.yml. .github/workflows/labeler.yml
 # applies them to each pull request.
-# Every label here must exist in .github/labels.json (test-upstream-watch checks it).
+# Every label here must exist in .github/labels.json.
 "area: ansible":
   - changed-files:
       - any-glob-to-any-file:
@@ -125,10 +125,6 @@
   - changed-files:
       - any-glob-to-any-file:
           - "tofu/work-gateway/**"
-"stack: xforge-b2":
-  - changed-files:
-      - any-glob-to-any-file:
-          - "tofu/xforge-b2/**"
 "stack: xforge-p4-backup":
   - changed-files:
       - any-glob-to-any-file:

@@ -32,7 +32,8 @@ Use the existing [workstation owner](workstations.md), not a second golden build
 - Bitwarden apt hook matches. The corresponding executable was not verified;
   retain its small installer dependency without claiming activation or equality.
 
-All other imported files are unchanged except the two utility README repository
+All other imported files are unchanged except the projects target (its
+retired Tools session line was removed on 10 November 2026), the two utility README repository
 paths, memwatch Documentation URL, the observed Claude workspace-unit argument,
 and a reviewed Remote Control preflight repair: both check/install now require
 the service’s fixed executable at ~/.local/bin/codex to resolve to the vendor

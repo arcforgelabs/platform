@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Offline audit upload test. Uses synthetic credentials and no network."""
+"""Audit upload proof with synthetic credentials and loopback HTTP only."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
 import shlex
 import subprocess
 import tempfile
+import threading
 import unittest
 
 from jinja2 import Environment, StrictUndefined
@@ -79,6 +81,43 @@ assert pathlib.Path(args[args.index("-T") + 1]).read_bytes() == b"synthetic audi
             self.assertIn('user = "synthetic-snapshot-id:synthetic-snapshot-secret"',
                           (backup / "r2.curlrc").read_text())
             self.assertIn("https://synthetic-snapshot-account.r2.cloudflarestorage.com", (backup / "r2.env").read_text())
+
+            # Real curl must reject HTTP errors before the shipper removes a log.
+            requests = []
+
+            class Upload(BaseHTTPRequestHandler):
+                status = 403
+
+                def do_PUT(self):
+                    requests.append(self.rfile.read(int(self.headers["Content-Length"])))
+                    self.send_response(self.status)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+
+                def log_message(self, *args):
+                    pass
+
+            server = ThreadingHTTPServer(("127.0.0.1", 0), Upload)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                (backup / "r2-audit.env").write_text(
+                    f"R2_ENDPOINT=http://127.0.0.1:{server.server_port}\n")
+                closed.write_bytes(b"synthetic audit data")
+                result = subprocess.run(["bash", "-c", job], env=os.environ,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(closed.read_bytes(), b"synthetic audit data")
+                Upload.status = 200
+                result = subprocess.run(["bash", "-c", job], env=os.environ,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(closed.exists())
+                self.assertEqual(requests, [b"synthetic audit data"] * 2)
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join()
 
 
 if __name__ == "__main__":

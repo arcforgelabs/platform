@@ -49,7 +49,7 @@ were observed at `4b760dd5305e36b2933bea9c34ff50beec15243f` and
 `organization_baseline_enabled` defaults to **false**. This is a concrete
 custody blocker, not a demand for renewed task approval: the installed
 `platform-github-token` helper mints tokens limited to one repository from
-the runner App. Its current Administration/Issues permissions do not establish
+the gateway's GitHub App (`github-app.pem`). Its current Administration/Issues permissions do not establish
 organization ruleset authority. No permissions or token scopes change here.
 On 7 November 2026, `GET /orgs/arcforgelabs` returned
 `plan.name = "enterprise"`. GitHub documents organization repository rulesets
@@ -107,8 +107,9 @@ Ruleset `main` (id `24701994`, imported in `main.tf`) retains:
 
 - PRs with zero required approvals; no mandatory code-owner or last-push
   approval. Independent review remains part of delivery; CODEOWNERS routes it.
-- GitHub Actions app 15368 checks: `context`, `static`, `plan`, `role-test`,
-  `box-policy` and `secret-scan`, with strict freshness.
+- One GitHub Actions app 15368 check, `platform/ci-gate` from
+  `.github/workflows/ci.yml`, as upstream requires `openclaw/ci-gate`.
+  No strict freshness: main moving on alone does not stale a pull request.
 - Squash-only merges, linear history, no deletion or force push. Individual PR
   commit signatures are not required. GitHub's signed squash integration is
   not deployed-byte provenance.
@@ -133,10 +134,9 @@ State bucket: `arcforge-platform-tfstate-github`; encryption key source:
 `secrets/tofu-state/github.sops.yaml`. No credential or entitlement change is
 included in this adoption.
 
-Changing `.github/workflows/plan.yml` prevents trusted gateway planning for
-that PR (platform#56). With no mandatory approval gate, a branch's workflow
-can still falsely report green: independent review must verify the real plan.
-This change leaves that workflow and the gateway's admission checks untouched.
+A pull request gets no gateway plan: an operator plans this stack by hand on
+the gateway (`sudo -n platform-tofu plan tofu/github`). With no mandatory
+approval gate, independent review must verify that real plan.
 
 ## Completed approval-policy repair
 
@@ -154,7 +154,8 @@ plan remained outside that repair and were not applied.
 
 ## Future plan, apply and readback
 
-GitHub is not in `APPLY_STACKS`. A merge does not activate it.
+Merge does not activate this stack. Every deployment is a separate explicit
+[manual gateway cut](../../docs/gateway-access.md#manual-deployment-cuts).
 For a new approved change, use a Deploy record under [tracking](../../docs/tracking.md).
 Run the plan on prod-forge-gateway:
 
@@ -197,8 +198,6 @@ With the pinned OpenTofu from versions.yaml (no provider credentials):
     tofu -chdir=tofu/github init -backend=false -input=false -lockfile=readonly
     tofu -chdir=tofu/github validate
     tofu -chdir=tofu/github test -filter=tests/organization.tftest.hcl
-    python3 -I scripts/github-alignment/test-upstream-watch
-    python3 -I scripts/github-alignment/upstream-watch --check-register
 
 The two test plans use a mocked GitHub provider and target only the organization
 resource, avoiding unrelated Platform imports. They prove the disabled default

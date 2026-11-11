@@ -20,7 +20,7 @@ Main's code here may use customer file values only as plain resource
 arguments, never as a path, URL, provider setting or command (the same
 README).
 
-Before the runner can plan it:
+Before an operator can plan it:
 
 1. Done: `customers` is in `state_stacks` in `tofu/bootstrap`. Apply
    `tofu/bootstrap` from a root shell on the gateway to make the bucket.
@@ -36,11 +36,10 @@ Before the runner can plan it:
    (`--scopes auth_keys:read` for plan, `auth_keys` for apply). The
    gateway-runner role adds `TF_VAR_gateway_ssh_public_key`, the public half
    of the gateway's `customers-deploy` key, to both files (deploy keys).
-4. Run the gateway-runner role on the gateway, so it has #119's code and
-   policy entry.
-5. `tofu/customers` is in `PLAN_STACKS`. Add it to `PLAN_STACKS_MAIN` in
-   `plan.yml` only after step 3 is complete: a failed main plan stops every
-   apply. Nothing applies until it is also in `APPLY_STACKS`.
+4. Plan it on the gateway: `sudo -n platform-tofu plan tofu/customers`.
+   A plan never deploys. Each apply is a separate explicit
+   [manual gateway cut](../../docs/gateway-access.md#manual-deployment-cuts)
+   for selected reviewed main source, a named target and a Deploy record.
 
 ## Tests
 

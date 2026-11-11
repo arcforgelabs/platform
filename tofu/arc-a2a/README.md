@@ -23,7 +23,7 @@ Stock upstream only:
 
 | Resource | What it is |
 |---|---|
-| `random_password.peer_token` | The A2A bearer token for peer `claude`. It lives in this stack's encrypted state, so the stack is `main` in `platform_plan_stacks`. |
+| `random_password.peer_token` | The A2A bearer token for peer `claude`. It lives in this stack's encrypted state, so only reviewed code is planned with this stack's keys. |
 | `cloudflare_zero_trust_access_service_token.peer` | The one service token the peer sends. It lasts 90 days. |
 | `cloudflare_zero_trust_access_policy.peer`, `..._application.a2a` | `team.arcforge.au/a2a/v1` lets in only that service token. A path app wins over the host's main app for that path only. Every other path, the Agent Card included, stays behind the main app. |
 
@@ -63,7 +63,7 @@ defaults stay: 30 requests a minute, a 120 s reply wait.
 2. `tofu/bootstrap` apply: makes the bucket `arcforge-platform-tfstate-arc-a2a`.
 3. `platform-tofu new-state-key tofu/arc-a2a`.
 4. Mint the plan and apply tokens (below), with `--ttl 90d` and the gateway's addresses only.
-5. Run the gateway-runner role (it adds the stack to `plan-stacks`).
+5. Plan it on the gateway: `sudo -n platform-tofu plan tofu/arc-a2a`.
 6. Apply. Then check from the gateway: `/a2a/v1` without the service token gets the Access refusal, and `/` with the service token still gets the Access login.
 7. Haven's owner sets the keys above and restarts the Gateway.
 8. Samuel adds the Claude-side network secret (below).

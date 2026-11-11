@@ -3,8 +3,11 @@ name: Labeler
 # Adds the path labels in .github/labeler.yml to each pull request
 # (platform#250, register row `labels`). Same shape as upstream openclaw's
 # labeler workflow: pull_request_target with a trusted base checkout of the
-# rules file only, so no pull request code runs. Upstream uses a bot App
-# token; until phase 2 gives us one, this uses GITHUB_TOKEN.
+# rules file only, so no pull request code runs. Like upstream, it labels
+# with a GitHub App token, so labels can start other workflows. Platform
+# difference: the App ids come from the repository variables GH_APP_ID and
+# GH_APP_ID_FALLBACK; while both are empty it uses GITHUB_TOKEN. Setup:
+# docs/github-alignment/github-apps.md.
 
 on:
   pull_request_target: # zizmor: ignore[dangerous-triggers] base checkout of .github/labeler.yml only; no pull request code runs
@@ -29,7 +32,31 @@ jobs:
           sparse-checkout: |
             /.github/labeler.yml
           sparse-checkout-cone-mode: false
+      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
+        id: app-token
+        if: vars.GH_APP_ID != ''
+        continue-on-error: true
+        with:
+          app-id: ${{ vars.GH_APP_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          permission-contents: read
+          permission-issues: write
+          permission-members: read
+          permission-metadata: read
+          permission-pull-requests: write
+      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
+        id: app-token-fallback
+        if: steps.app-token.outcome == 'failure' && vars.GH_APP_ID_FALLBACK != ''
+        with:
+          app-id: ${{ vars.GH_APP_ID_FALLBACK }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY_FALLBACK }}
+          permission-contents: read
+          permission-issues: write
+          permission-members: read
+          permission-metadata: read
+          permission-pull-requests: write
       - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
         with:
+          repo-token: ${{ steps.app-token.outputs.token || steps.app-token-fallback.outputs.token || github.token }}
           configuration-path: .github/labeler.yml
           sync-labels: true

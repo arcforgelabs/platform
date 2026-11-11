@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Inside the throwaway unit that platform-tofu starts for a plan or an apply.
+# Inside the throwaway unit that platform-tofu starts for a plan.
 # Runs as a dynamic user. stdin is the checkout as a tar stream. The
 # credentials are in $CREDENTIALS_DIRECTORY. The only writable place is the
 # unit's private /tmp (PrivateTmp=yes), which systemd deletes when the unit
@@ -8,14 +8,13 @@
 # runs) all go in /tmp.
 #
 #   platform-tofu-sandbox plan tofu/<stack>    read-only keys
-#   platform-tofu-sandbox apply tofu/<stack>   write keys, main's head only
 set -euo pipefail
 export PATH=/opt/platform-tools/bin:/usr/bin:/bin
 
 mode="${1:-}"
 stack="${2:-}"
-case "$mode" in plan | apply) ;; *)
-  echo "usage: platform-tofu-sandbox plan|apply tofu/<stack>" >&2
+case "$mode" in plan) ;; *)
+  echo "usage: platform-tofu-sandbox plan tofu/<stack>" >&2
   exit 2
   ;;
 esac
@@ -45,7 +44,7 @@ export TF_VAR_state_passphrase
 # configures each one, and the Vultr and Tailscale providers stop when their
 # key is empty. Give them a placeholder that is not a key: no API takes it, so
 # the plan keys stay the state read key only. A real key in the file wins.
-if [ "$mode" = plan ] && [ "${PLAN_REFRESH:-}" = false ]; then
+if [ "${PLAN_REFRESH:-}" = false ]; then
   placeholder=plan-refresh-false-placeholder-not-a-key
   export VULTR_API_KEY="${VULTR_API_KEY:-$placeholder}"
   if [ -z "${TAILSCALE_OAUTH_CLIENT_ID:-}" ]; then
@@ -56,43 +55,10 @@ fi
 cd "$work/$stack"
 tofu init -input=false -lockfile=readonly -no-color
 
-if [ "$mode" = plan ]; then
-  # -lock=false: a plan writes no state, and the plan keys cannot write the
-  # lock. PLAN_REFRESH=false (from the stack's plan keys): compare the code
-  # with the state only, without reading the provider, for a stack whose plan
-  # holds no provider key.
-  refresh=()
-  [ "${PLAN_REFRESH:-}" = false ] && refresh=(-refresh=false)
-  tofu plan -input=false -lock=false -no-color "${refresh[@]}"
-  exit 0
-fi
-
-# apply: plan with the write keys, apply that saved plan only when it changes
-# something, then plan again. The second plan must show no changes: that is
-# the gate of platform#18, checked on every apply.
-set +e
-tofu plan -input=false -no-color -detailed-exitcode -out="$top/tfplan"
-code=$?
-set -e
-case "$code" in
-  0)
-    echo "platform-tofu: no changes, nothing applied."
-    exit 0
-    ;;
-  2) ;;
-  *) exit "$code" ;;
-esac
-tofu apply -input=false -no-color "$top/tfplan"
-echo "platform-tofu: the plan after the apply:"
-set +e
-tofu plan -input=false -no-color -detailed-exitcode
-code=$?
-set -e
-case "$code" in
-  0) echo "platform-tofu: applied, and the plan after the apply shows no changes." ;;
-  2)
-    echo "platform-tofu: the plan after the apply still shows changes. Open a drift issue." >&2
-    exit 3
-    ;;
-  *) exit "$code" ;;
-esac
+# -lock=false: a plan writes no state, and the plan keys cannot write the
+# lock. PLAN_REFRESH=false (from the stack's plan keys): compare the code
+# with the state only, without reading the provider, for a stack whose plan
+# holds no provider key.
+refresh=()
+[ "${PLAN_REFRESH:-}" = false ] && refresh=(-refresh=false)
+tofu plan -input=false -lock=false -no-color "${refresh[@]}"

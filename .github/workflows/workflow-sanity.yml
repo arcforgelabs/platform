@@ -1,0 +1,46 @@
+name: Workflow Sanity
+
+# Upstream openclaw/openclaw .github/workflows/workflow-sanity.yml, job
+# actionlint. Upstream openclaw checks its workflows with actionlint and zizmor
+# (platform#250, register row `wfsec`). Both run on every change to a
+# workflow. Both are pinned: actionlint by release checksum, zizmor by
+# wheel hash. They stay out of versions.yaml, whose tools the gateway
+# installs.
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/**
+      - .github/actionlint.yaml
+      - .github/zizmor.yml
+      - .github/workflow-lint-requirements.txt
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/**
+
+permissions:
+  contents: read
+
+jobs:
+  actionlint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: actionlint
+        run: |
+          # sha256 from the release's actionlint_1.7.12_checksums.txt
+          url=https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          sum=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+          curl -fsSL --proto '=https' -o "$RUNNER_TEMP/actionlint.tar.gz" "$url"
+          echo "$sum  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum -c --quiet -
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
+      - name: zizmor
+        run: |
+          python3 -m venv "$RUNNER_TEMP/z"
+          "$RUNNER_TEMP/z/bin/pip" install -q --require-hashes -r .github/workflow-lint-requirements.txt
+          "$RUNNER_TEMP/z/bin/zizmor" --offline --config .github/zizmor.yml .github/workflows

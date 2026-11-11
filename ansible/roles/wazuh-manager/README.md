@@ -30,7 +30,7 @@ Wazuh detects. Grafana Cloud is the one pager. Everything is code in this repo.
 | Grafana Alloy tokens (one per host, metrics and logs write only) | `tofu/grafana/alloy.tf` | `platform-tofu apply tofu/grafana` |
 | Alert rules, contact points, notification tree | `tofu/grafana/security.tf` | same |
 | Archive bucket and lock | `tofu/bootstrap` | bootstrap apply (its token is revoked after) |
-| Tailnet access | `tofu/tailscale/policy.hujson` | merge (auto-apply) |
+| Tailnet access | `tofu/tailscale/policy.hujson` | explicit gateway cut with a Deploy record |
 | Poller and archive keys | `secrets/wazuh/*.sops.yaml` (SOPS: gateway + YubiKeys) | this role, from the gateway |
 
 Severity is decided once, in the Wazuh rules: a critical rule has level 15 and group `arcforge_critical`; a high rule has level 12 or more. Grafana reads `{source="wazuh"}` in Loki and pages on those marks.
@@ -157,4 +157,4 @@ Refinements 4 and 5 (Bitwarden event log and canary item) wait on Samuel: they n
 - Keycloak: the staff box needs `event-metrics-user-enabled`, `http-metrics-slos=250` and brute force protection (staff Keycloak stacks) for the failed sign-in spike and lockout checks. The customer box has them.
 - Keycloak: "sign-in from a new address" is covered on the staff box (a server is not a person's device). The customer box has no rule for it yet.
 - Keycloak's dashboards read Kubernetes metrics for the processor panels; those panels stay empty.
-- An R2 lock rule can be removed by a token with account R2 write (a B2 compliance lock cannot). Rule 100213 pages on any R2 lock or bucket change.
+- An R2 lock rule can be removed by a token with account R2 write. Rule 100213 pages on any R2 lock or bucket change.

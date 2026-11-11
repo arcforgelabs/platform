@@ -1,5 +1,5 @@
 # Deletes by code (platform#199, rule 2). Samuel chose "Delete both now" on
-# 26 Oct 2026 14:33 for prod-golden and the old hub backups bucket.
+# 26 Oct 2026 14:33 for prod-golden. The former backup bucket is no longer managed.
 # prod-forge-postgres is master order step 3.4 (#215); its destroy waits for
 # Samuel's go on its own Deploy record.
 #
@@ -44,21 +44,9 @@ variable "old_gateway_linode_id" {
   default     = ""
 }
 
-variable "hub_bucket_id" {
-  type        = string
-  description = "B2 bucket id of the old hub backups. Empty: nothing to import."
-  default     = ""
-}
-
-variable "hub_bucket_name" {
-  type    = string
-  default = ""
-}
-
 locals {
   golden   = var.golden_linode_id == "" ? toset([]) : toset([var.golden_linode_id])
   postgres = var.postgres_linode_id == "" ? toset([]) : toset([var.postgres_linode_id])
-  hub      = var.hub_bucket_id == "" ? {} : { (var.hub_bucket_id) = var.hub_bucket_name }
 
   # Samuel chose "Delete both" for these two on 27 Oct 2026 05:15.
   unknown = merge(
@@ -117,35 +105,12 @@ resource "linode_instance" "unknown" {
   }
 }
 
-import {
-  for_each = local.hub
-  to       = b2_bucket.hub[each.key]
-  id       = each.key
-}
-
-# B2 deletes a bucket only when it is empty. The rule hides every file a day
-# after upload and deletes it a day after hiding, so B2 itself shreds the
-# backups; the bucket is destroyed after that (README.md, step 4).
-resource "b2_bucket" "hub" {
-  for_each    = local.hub
-  bucket_name = each.value
-  bucket_type = "allPrivate"
-
-  lifecycle_rules {
-    file_name_prefix              = ""
-    days_from_uploading_to_hiding = 1
-    days_from_hiding_to_deleting  = 1
-  }
-
+# Preserve the remote bucket if this legacy address remains in state.
+# Any state change still needs the stack's separate Deploy record.
+removed {
+  from = b2_bucket.hub
   lifecycle {
-    ignore_changes = [bucket_info, cors_rules, default_server_side_encryption, file_lock_configuration]
-  }
-}
-
-check "hub_name_given" {
-  assert {
-    condition     = var.hub_bucket_id == "" || var.hub_bucket_name != ""
-    error_message = "hub_bucket_name is needed with hub_bucket_id."
+    destroy = false
   }
 }
 
@@ -154,6 +119,5 @@ output "retiring" {
     golden   = [for i in values(linode_instance.golden) : { id = i.id, label = i.label }]
     postgres = [for i in values(linode_instance.postgres) : { id = i.id, label = i.label }]
     unknown  = [for i in values(linode_instance.unknown) : { id = i.id, label = i.label }]
-    hub      = [for b in values(b2_bucket.hub) : { id = b.bucket_id, name = b.bucket_name }]
   }
 }

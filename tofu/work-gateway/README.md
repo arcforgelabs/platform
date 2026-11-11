@@ -89,8 +89,8 @@ This stack is not in automatic apply; merge does not itself build the server.
    at `secrets/tofu-state/work-gateway.sops.yaml`; presence does not prove live
    installation or recoverability. New long-lived credentials need
    `docs/secrets/register.toml` rows. Never print values or copy Haven secrets.
-3. Register `work-gateway: main` in the runner: state holds the join key.
-   Never hand state or provider write keys to PR code. Prove a real main plan.
+3. State holds the join key: never hand state or provider write keys to PR
+   code. Prove a real operator plan of reviewed main.
 4. Reconcile AMD target and bounded G1 exposure in the Deploy record. Collect
    actual device layout below before selecting a storage route.
 5. Implement the selected separate mirrored worktree volume in this owner.
@@ -154,9 +154,8 @@ refused until a separately reviewed bootstrap reconciliation or rebuild.
   protected merge, installed main, live certificate acceptance and coordinator
   queue/job/Deploy/slot admission precede use. Public identity is not private
   infrastructure authority. Aegis remains off under the revised placement.
-- work-gateway is main-only in the runner, never automatic apply. The protected
-  plan.yml is unchanged, so main planning remains attended/manual until its
-  workflow owner authorizes admission. PR code gets no state or plan keys.
+- work-gateway is planned and applied by hand by an operator, never
+  automatically. PR code gets no state or plan keys.
 - The existing shared gateway-edge module is now assembled in this stack, with
   the maintenance owner's exact public application-issuer guard and individual
   staff-only admission. It supplies sensitive host_secrets.tunnel_token and exact

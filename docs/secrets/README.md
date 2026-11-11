@@ -13,7 +13,6 @@ The two do not overlap. Each fact has one home.
 | Short-lived secrets: agent tokens, support certificates, leases | OpenBao makes and expires them. No row here. |
 | Keys that expire within one day by design (join keys, App install tokens) | The code that mints them. No row here. |
 | Owner, scope, expiry and rotation date of each long-lived key, wherever it lives | This file |
-| A warning before a key expires or is due for rotation | `.github/workflows/secret-expiry.yml`, from this file |
 
 OpenBao has no engine that makes Linode, Cloudflare, Tailscale, Grafana, Vultr or GitHub keys. It holds the vendor parent keys, and our mint scripts or a person make the rest. Some keys never sit in OpenBao at all: the YubiKey age keys, the Artificial Analysis proxy key and the review bot tokens. So the dates live here, for every key. A row may name its `openbao_path`; OpenBao does not copy the row.
 

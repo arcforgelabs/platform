@@ -40,13 +40,10 @@ every apply refresh with the apply key from a root shell.
 1. Add the stack name to `state_stacks` (pull request; apply as below).
 2. `platform-tofu new-state-key tofu/<stack>` on the gateway for its passphrase.
 3. Mint its plan and apply tokens for its bucket only.
-4. Add it to `platform_plan_stacks` in `ansible/roles/gateway-runner/defaults/main.yml`
-   and run the role. A pull request's plan runs that pull request's code with
-   the stack's passphrase and plan keys, so a stack whose state holds a secret
-   (a join key, a password, a private key) is `main`: it is never planned
-   from a pull request (platform#56; the role README, Which job may plan
-   which stack). Better still, keep the secret out of state and read it from
-   OpenBao at apply time.
+4. Plan it on the gateway: `sudo -n platform-tofu plan tofu/<stack>`. An
+   operator plans only reviewed code: a plan runs the checkout's code with
+   the stack's passphrase and plan keys. Better still, keep any secret out of
+   state and read it from OpenBao at apply time.
 
 Its backend block:
 
@@ -115,7 +112,7 @@ Steps 1 to 3 make no Cloudflare change.
    `new-state-key` stops while any `REPLACE_ME_` is left. State keys never
    go to the paper key: it is for the OpenBao recovery kit only
    (platform#193).
-2. Install the runner: `ansible/roles/gateway-runner/README.md`.
+2. Run the gateway role: `ansible/roles/gateway-runner/README.md`.
 3. Make the bootstrap stack's state passphrase on the gateway, from a copy of
    merged main. The plain value never leaves the host; only the encrypted
    file comes back:
@@ -156,7 +153,7 @@ are 400 days old; to delete it sooner, remove the lock rule first.
 
 - Whether R2 honours the S3 conditional write that `use_lockfile` needs.
   `platform-tofu` also holds a lock file per stack on the gateway, which is
-  enough while the gateway runner is the only writer.
+  enough while the gateway is the only writer.
 - Whether a bucket-scoped `Workers R2 Storage Bucket Item Read` token's S3
   keys can do everything `tofu init` and `plan` need on the state bucket.
 - R2 has no object versioning. A bad state write cannot be rolled back from

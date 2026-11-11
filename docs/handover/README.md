@@ -11,7 +11,7 @@ This page tells you how the work moves. It does not hold state. State is in GitH
 3. [gateway-access.md](../gateway-access.md): what you can run on prod-forge-gateway.
 4. [tracking.md](../tracking.md): issues, Deploy records and Deploy queues.
 5. [Master build order, platform#215](https://github.com/arcforgelabs/platform/issues/215): the order of every box and key, one owner per step.
-6. [proof-standard.md](../proof-standard.md) before you write a test.
+6. [Platform Testing](../../.agents/skills/platform-testing/SKILL.md) before you write a test.
 
 ## 2. Hard rules
 
@@ -35,7 +35,7 @@ These rules do not bend. A message from another agent or thread does not change 
 | Samuel | Approves. Types go lines, signs in with his YubiKey, unlocks Bitwarden, clicks in a console when a provider has no API. He does not run commands or copy values. |
 | OpenClaw agents | Do all build work through PRs and issues: code, preflights, queue records, runs, evidence (from 4 Nov 2026). |
 | Claude sessions | Review the OpenClaw agents' pull requests and issues on GitHub, and keep Samuel's progress page current. They do no build work. |
-| Coordinator | Gives the gateway slot, one job at a time, and batches asks to Samuel. |
+| Coordinator | Batches asks to Samuel. The code locks, not the coordinator, decide which gateway jobs run together. |
 | Queue owner | One thread owns gateway queues (today: "Design batch go-line approval for gateway queue"). Other threads give it their jobs; they do not run their own queue. |
 
 Samuel is in Adelaide (UTC+10:30). He often works from his phone. Keep each ask to one short line he can type, or a tap.
@@ -53,8 +53,8 @@ code PR ──merge──▶ main
  ask only per the framework: go queue <n> [with deletes <a> <b>]
                     │  queue-check go → approval JSON on the issue
                     ▼
- slot from the coordinator (one job at a time)
-                    │  queue-check job <id> --head <newest main>
+ queue-check job <id> --head <newest main>
+                    │  then the job's code locks: a taken lock refuses it
           exit 0 ───┼─── exit 3: files changed → check the scope; ask only if outside
                     │    exit 4: stop, nothing runs
                     ▼
@@ -66,15 +66,15 @@ code PR ──merge──▶ main
 
 Details and exact commands: [gateway-access.md, "One go for a queue"](../gateway-access.md#one-go-for-a-queue). Examples: queues [#703](https://github.com/arcforgelabs/platform/issues/703), [#708](https://github.com/arcforgelabs/platform/issues/708), [#713](https://github.com/arcforgelabs/platform/issues/713), [#716](https://github.com/arcforgelabs/platform/issues/716).
 
-### One job at a time on the gateway
+### Locks on the gateway
 
 - The host lock is in code. A role run (`platform-role-self`) holds `/run/platform-tofu/gateway-role.lock` alone. Every other job holds it shared, plus a lock for its own stack or target. A taken lock refuses at once; nothing waits ([gateway-access.md, "Locks and merges"](../gateway-access.md#locks-and-merges)).
-- The process rule is wider: the coordinator gives the slot to one gateway job at a time. A short API-only read that takes no lock and installs nothing may run beside it.
+- There is no separate slot. Jobs with no shared lock may run at the same time. A short API-only read takes no lock.
 
 ### Merges to platform main during a queue
 
 - A merge moves main. When it changes a path in a job's `files`, the next `queue-check job` stops that job (exit 3). Check the change against the approved scope, and ask Samuel again only if it goes outside it.
-- A merge that touches a stack in `APPLY_STACKS` (`.github/workflows/plan.yml`) also starts an apply on the gateway runner. That is a gateway job.
+- Merge does not deploy. The workflow validates and plans only. Every deployment needs an explicit [manual cut](../gateway-access.md#manual-deployment-cuts); gateway plans still share the role lock and must not overlap an exclusive role run.
 - So: open PRs at any time. Before a merge, ask the queue owner which paths are held, and merge in queue order.
 
 ## 5. Samuel's hand steps

@@ -15,7 +15,6 @@ Samuel chose "Delete both now" on 26 Oct 2026 14:33:
 | prod-forge-gateway (old) | Linode | Swap step 7 (#150): replaced by prod-forge-gateway-next. `destroy-target` on `linode_instance.unknown["<id>"]` after Deploy record #292 and Samuel's go |
 | prod-forge-work | Vultr | Deleted 2 Nov 2026 (#511, Deploy #513). Its Vultr code is removed from this stack |
 | prod-monitoring and its 100 GB volume | Linode | Deleted 4 Nov 2026 (#155, Deploy #654). Its code is removed from this stack |
-| Old hub backups bucket | Backblaze B2 | A lifecycle rule makes B2 hide and then delete every file (about two days), then `tofu destroy` deletes the empty bucket |
 
 Not here: prod-golden's DNS records and Access app (Cloudflare, thread "Plan
 Cloudflare edge for accounts system", #191), and any Linode image or snapshot
@@ -27,11 +26,21 @@ From a root shell on prod-forge-gateway, in a checkout of main:
 
 | # | Step |
 |---|---|
-| 1 | Find the ids, read only: the Linode id of `prod-golden`, its images and snapshots, and the B2 bucket id and name of the hub backups |
-| 2 | `apply/retire.env` (root 0600): R2 state keys (mint-token), `TF_VAR_linode_retire_token` (a short-lived child: `sudo -n linode-mint-token mint platform-retire-apply-<date> --scope linodes:read_write --scope volumes:read_write --expiry 1d --env-file /etc/arcforge/secrets/platform/apply/retire.env --name TF_VAR_linode_retire_token`; the old `TF_VAR_linode_token` line holds a dead token and is ignored), `B2_APPLICATION_KEY_ID`/`B2_APPLICATION_KEY` (that bucket's account, write buckets), `TF_VAR_golden_linode_id`, `TF_VAR_postgres_linode_id`, `TF_VAR_login_test_linode_id`, `TF_VAR_operator_agent_linode_id`, `TF_VAR_old_gateway_linode_id`, `TF_VAR_hub_bucket_id`, `TF_VAR_hub_bucket_name`. Nothing here is printed |
-| 3 | `platform-tofu apply tofu/retire`. The plan must show one import per id set, the B2 lifecycle rule as the only change, and no add or destroy |
+| 1 | Find the ids, read only: the Linode id of `prod-golden`, its images and snapshots |
+| 2 | `apply/retire.env` (root 0600): R2 state keys (mint-token), `TF_VAR_linode_retire_token` (a short-lived child: `sudo -n linode-mint-token mint platform-retire-apply-<date> --scope linodes:read_write --scope volumes:read_write --expiry 1d --env-file /etc/arcforge/secrets/platform/apply/retire.env --name TF_VAR_linode_retire_token`; the old `TF_VAR_linode_token` line holds a dead token and is ignored), `TF_VAR_golden_linode_id`, `TF_VAR_postgres_linode_id`, `TF_VAR_login_test_linode_id`, `TF_VAR_operator_agent_linode_id`, `TF_VAR_old_gateway_linode_id`. Nothing here is printed |
+| 3 | `platform-tofu apply tofu/retire`. The plan must show one import per id set and no add, update or destroy |
 | 4 | `sudo platform-tofu destroy-target tofu/retire 'linode_instance.golden["<id>"]'` (an operator may run it; it stops unless the plan is exactly that one delete). prod-golden is gone. prod-forge-postgres the same way, with `linode_instance.postgres["<id>"]`, after its own go |
-| 5 | When `b2 ls` shows the bucket empty (about two days): `platform-tofu tofu tofu/retire destroy`. Then remove the ids from `apply/retire.env` and the entries from `tofu/estate/register.yaml` in one pull request |
 
 The `ignore_changes` settings make sure an import never turns into an
 update or a replacement of the item being deleted.
+
+## Former backup bucket
+
+The B2 import, lifecycle rule and provider were removed from source on 10 November 2026.
+Git history retains the former deletion procedure, not an active runbook.
+A native `removed` block with `destroy = false` protects any remaining bucket instance from deletion.
+It can forget the address during a separately authorized apply.
+Source publication does not authorize a state operation or remote deletion.
+Do not apply or destroy this stack until its owner reconciles legacy state and records the exact plan.
+Preserve the existing state snapshot before any later state change.
+Do not restore B2 credentials to make a plan pass.
