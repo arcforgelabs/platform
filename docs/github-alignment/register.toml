@@ -146,14 +146,17 @@ watch = ["workflows"]
 [[area]]
 id = "review"
 title = "Review bot"
-upstream = "ClawSweeper reviews every open item."
-ours = "None."
+upstream = "ClawSweeper reviews every open item of public targets through clawsweeper-dispatch.yml and its App webhook. Hosted admission refuses private repositories (openclaw/clawsweeper 35da1a8 src/hosted-target-admission.ts). Maintainers run local ClawSweeper on the committed range; local autoreview is the fallback (docs/reference/pull-request-review-flow.md)."
+ours = "No hosted review: Platform is private. Local committed-range ClawSweeper runs on the Arc Haven gateway runner; Claude threads use local autoreview. The fork arcforgelabs/clawsweeper serves five public repositories and was 226 commits behind upstream on 11 November 2026."
 status = "gap"
-score = [0, 0, 2]
+score = [1, 2, 3]
 phase = "Phase 3"
 reason = "tokens"
-decided = 2026-10-27
-recheck_trigger = "ClawRouter private endpoint is live."
+decided = 2026-11-11
+recheck_trigger = "Platform goes public, or the ClawRouter /private/v1 route is live for a local runner in Claude threads."
+notes = """Samuel, 11 Nov 2026: reviews stay optional, never a merge requirement. \
+The bot alignment page (https://claude.ai/artifact/3Sff4ikiDxBPDjxj8HYBVz) \
+holds the mismatch map and the plan."""
 watch = ["sweeper_labels", "bot_names"]
 
 [[area]]
