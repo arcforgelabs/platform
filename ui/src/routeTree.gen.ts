@@ -18,6 +18,7 @@ import { Route as errors500RouteImport } from './routes/(errors)/500'
 import { Route as errors503RouteImport } from './routes/(errors)/503'
 import { Route as AuthenticatedIndexRouteImport } from './routes/_authenticated/index'
 import { Route as AuthenticatedAppsRouteImport } from './routes/_authenticated/apps'
+import { Route as AuthenticatedBackupsRouteImport } from './routes/_authenticated/backups'
 import { Route as AuthenticatedBillingRouteImport } from './routes/_authenticated/billing'
 import { Route as AuthenticatedSettingsRouteRouteImport } from './routes/_authenticated/settings/route'
 import { Route as AuthenticatedSupportRouteImport } from './routes/_authenticated/support'
@@ -25,7 +26,6 @@ import { Route as AuthenticatedTeamRouteImport } from './routes/_authenticated/t
 import { Route as AuthenticatedUsageRouteImport } from './routes/_authenticated/usage'
 import { Route as BuyIndexRouteImport } from './routes/buy.index'
 import { Route as BuyStatusRouteImport } from './routes/buy.status'
-import { Route as AuthenticatedBackupClawRouteImport } from './routes/_authenticated/backup.$claw'
 import { Route as AuthenticatedErrorsErrorRouteImport } from './routes/_authenticated/errors/$error'
 import { Route as AuthenticatedReportsIndexRouteImport } from './routes/_authenticated/reports.index'
 import { Route as AuthenticatedReportsPeriodRouteImport } from './routes/_authenticated/reports.$period'
@@ -76,6 +76,11 @@ const AuthenticatedAppsRoute = AuthenticatedAppsRouteImport.update({
   path: '/apps',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedBackupsRoute = AuthenticatedBackupsRouteImport.update({
+  id: '/backups',
+  path: '/backups',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedBillingRoute = AuthenticatedBillingRouteImport.update({
   id: '/billing',
   path: '/billing',
@@ -111,11 +116,6 @@ const BuyStatusRoute = BuyStatusRouteImport.update({
   id: '/status',
   path: '/status',
   getParentRoute: () => BuyRoute,
-} as any)
-const AuthenticatedBackupClawRoute = AuthenticatedBackupClawRouteImport.update({
-  id: '/backup/$claw',
-  path: '/backup/$claw',
-  getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const AuthenticatedErrorsErrorRoute =
   AuthenticatedErrorsErrorRouteImport.update({
@@ -158,13 +158,13 @@ export interface FileRoutesByFullPath {
   '/500': typeof errors500Route
   '/503': typeof errors503Route
   '/apps': typeof AuthenticatedAppsRoute
+  '/backups': typeof AuthenticatedBackupsRoute
   '/billing': typeof AuthenticatedBillingRoute
   '/support': typeof AuthenticatedSupportRoute
   '/team': typeof AuthenticatedTeamRoute
   '/usage': typeof AuthenticatedUsageRoute
   '/buy/status': typeof BuyStatusRoute
   '/buy/': typeof BuyIndexRoute
-  '/backup/$claw': typeof AuthenticatedBackupClawRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/reports/$period': typeof AuthenticatedReportsPeriodRoute
   '/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
@@ -178,6 +178,7 @@ export interface FileRoutesByTo {
   '/500': typeof errors500Route
   '/503': typeof errors503Route
   '/apps': typeof AuthenticatedAppsRoute
+  '/backups': typeof AuthenticatedBackupsRoute
   '/billing': typeof AuthenticatedBillingRoute
   '/support': typeof AuthenticatedSupportRoute
   '/team': typeof AuthenticatedTeamRoute
@@ -185,7 +186,6 @@ export interface FileRoutesByTo {
   '/buy/status': typeof BuyStatusRoute
   '/': typeof AuthenticatedIndexRoute
   '/buy': typeof BuyIndexRoute
-  '/backup/$claw': typeof AuthenticatedBackupClawRoute
   '/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/reports/$period': typeof AuthenticatedReportsPeriodRoute
   '/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
@@ -203,6 +203,7 @@ export interface FileRoutesById {
   '/(errors)/500': typeof errors500Route
   '/(errors)/503': typeof errors503Route
   '/_authenticated/apps': typeof AuthenticatedAppsRoute
+  '/_authenticated/backups': typeof AuthenticatedBackupsRoute
   '/_authenticated/billing': typeof AuthenticatedBillingRoute
   '/_authenticated/support': typeof AuthenticatedSupportRoute
   '/_authenticated/team': typeof AuthenticatedTeamRoute
@@ -210,7 +211,6 @@ export interface FileRoutesById {
   '/buy/status': typeof BuyStatusRoute
   '/_authenticated/': typeof AuthenticatedIndexRoute
   '/buy/': typeof BuyIndexRoute
-  '/_authenticated/backup/$claw': typeof AuthenticatedBackupClawRoute
   '/_authenticated/errors/$error': typeof AuthenticatedErrorsErrorRoute
   '/_authenticated/reports/$period': typeof AuthenticatedReportsPeriodRoute
   '/_authenticated/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
@@ -229,13 +229,13 @@ export interface FileRouteTypes {
     | '/500'
     | '/503'
     | '/apps'
+    | '/backups'
     | '/billing'
     | '/support'
     | '/team'
     | '/usage'
     | '/buy/status'
     | '/buy/'
-    | '/backup/$claw'
     | '/errors/$error'
     | '/reports/$period'
     | '/settings/appearance'
@@ -249,6 +249,7 @@ export interface FileRouteTypes {
     | '/500'
     | '/503'
     | '/apps'
+    | '/backups'
     | '/billing'
     | '/support'
     | '/team'
@@ -256,7 +257,6 @@ export interface FileRouteTypes {
     | '/buy/status'
     | '/'
     | '/buy'
-    | '/backup/$claw'
     | '/errors/$error'
     | '/reports/$period'
     | '/settings/appearance'
@@ -273,6 +273,7 @@ export interface FileRouteTypes {
     | '/(errors)/500'
     | '/(errors)/503'
     | '/_authenticated/apps'
+    | '/_authenticated/backups'
     | '/_authenticated/billing'
     | '/_authenticated/support'
     | '/_authenticated/team'
@@ -280,7 +281,6 @@ export interface FileRouteTypes {
     | '/buy/status'
     | '/_authenticated/'
     | '/buy/'
-    | '/_authenticated/backup/$claw'
     | '/_authenticated/errors/$error'
     | '/_authenticated/reports/$period'
     | '/_authenticated/settings/appearance'
@@ -363,6 +363,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAppsRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/backups': {
+      id: '/_authenticated/backups'
+      path: '/backups'
+      fullPath: '/backups'
+      preLoaderRoute: typeof AuthenticatedBackupsRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/billing': {
       id: '/_authenticated/billing'
       path: '/billing'
@@ -411,13 +418,6 @@ declare module '@tanstack/react-router' {
       fullPath: '/buy/status'
       preLoaderRoute: typeof BuyStatusRouteImport
       parentRoute: typeof BuyRoute
-    }
-    '/_authenticated/backup/$claw': {
-      id: '/_authenticated/backup/$claw'
-      path: '/backup/$claw'
-      fullPath: '/backup/$claw'
-      preLoaderRoute: typeof AuthenticatedBackupClawRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/errors/$error': {
       id: '/_authenticated/errors/$error'
@@ -476,12 +476,12 @@ const AuthenticatedSettingsRouteRouteWithChildren =
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedSettingsRouteRoute: typeof AuthenticatedSettingsRouteRouteWithChildren
   AuthenticatedAppsRoute: typeof AuthenticatedAppsRoute
+  AuthenticatedBackupsRoute: typeof AuthenticatedBackupsRoute
   AuthenticatedBillingRoute: typeof AuthenticatedBillingRoute
   AuthenticatedSupportRoute: typeof AuthenticatedSupportRoute
   AuthenticatedTeamRoute: typeof AuthenticatedTeamRoute
   AuthenticatedUsageRoute: typeof AuthenticatedUsageRoute
   AuthenticatedIndexRoute: typeof AuthenticatedIndexRoute
-  AuthenticatedBackupClawRoute: typeof AuthenticatedBackupClawRoute
   AuthenticatedErrorsErrorRoute: typeof AuthenticatedErrorsErrorRoute
   AuthenticatedReportsPeriodRoute: typeof AuthenticatedReportsPeriodRoute
   AuthenticatedReportsIndexRoute: typeof AuthenticatedReportsIndexRoute
@@ -490,12 +490,12 @@ interface AuthenticatedRouteRouteChildren {
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedSettingsRouteRoute: AuthenticatedSettingsRouteRouteWithChildren,
   AuthenticatedAppsRoute: AuthenticatedAppsRoute,
+  AuthenticatedBackupsRoute: AuthenticatedBackupsRoute,
   AuthenticatedBillingRoute: AuthenticatedBillingRoute,
   AuthenticatedSupportRoute: AuthenticatedSupportRoute,
   AuthenticatedTeamRoute: AuthenticatedTeamRoute,
   AuthenticatedUsageRoute: AuthenticatedUsageRoute,
   AuthenticatedIndexRoute: AuthenticatedIndexRoute,
-  AuthenticatedBackupClawRoute: AuthenticatedBackupClawRoute,
   AuthenticatedErrorsErrorRoute: AuthenticatedErrorsErrorRoute,
   AuthenticatedReportsPeriodRoute: AuthenticatedReportsPeriodRoute,
   AuthenticatedReportsIndexRoute: AuthenticatedReportsIndexRoute,

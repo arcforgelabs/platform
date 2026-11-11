@@ -1,5 +1,6 @@
 import {
   AppWindow,
+  ArchiveRestore,
   BarChart3,
   Boxes,
   CreditCard,
@@ -15,6 +16,7 @@ export const sidebarData: SidebarData = {
       title: 'Run',
       items: [
         { title: 'Claws', url: '/', icon: Boxes },
+        { title: 'Backups', url: '/backups', icon: ArchiveRestore },
         { title: 'Apps', url: '/apps', icon: AppWindow },
         { title: 'Support', url: '/support', icon: LifeBuoy },
         { title: 'Reports', url: '/reports', icon: BarChart3 },

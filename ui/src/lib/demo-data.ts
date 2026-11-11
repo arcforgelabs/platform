@@ -1,6 +1,7 @@
 import type {
   CareApp,
   Billing,
+  ClawBackups,
   SupportRequest,
   Team,
   Usage,
@@ -199,3 +200,34 @@ export const demoBilling: Billing = {
     { id: 'in_demo_1', date: '2026-09-01', items: 'Business, Care · Field' },
   ],
 }
+
+// Six-hourly points ending a few hours ago, newest first.
+function demoPoints(prefix: string, count: number) {
+  const last = Date.now() - 2 * 3600_000
+  return Array.from({ length: count }, (_, i) => ({
+    id: `${prefix}-${i}`,
+    at: new Date(last - i * 6 * 3600_000).toISOString(),
+    kind: 'scheduled' as const,
+  }))
+}
+
+export const demoBackups: ClawBackups[] = [
+  {
+    claw: 'acme',
+    label: 'Acme assistant',
+    state: 'on',
+    included: true,
+    every: '6 hours',
+    keeps: '7 daily, 4 weekly, 12 monthly',
+    points: demoPoints('acme', 8),
+  },
+  {
+    claw: 'acme-ops',
+    label: 'Acme ops',
+    state: 'off',
+    included: false,
+    every: '6 hours',
+    keeps: '7 daily, 4 weekly, 12 monthly',
+    points: [],
+  },
+]

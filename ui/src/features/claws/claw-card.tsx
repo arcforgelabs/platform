@@ -1,5 +1,4 @@
-import { Link } from '@tanstack/react-router'
-import { ExternalLink, KeyRound } from 'lucide-react'
+import { ExternalLink } from 'lucide-react'
 import { type Claw } from '@/lib/api'
 import { initials } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -12,7 +11,7 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 
-// Name, address, a status dot, the Open button and the backup passphrase link.
+// Name, address, a status dot and one button.
 export function ClawCard({ claw }: { claw: Claw }) {
   const online = claw.status === 'online'
   return (
@@ -43,16 +42,11 @@ export function ClawCard({ claw }: { claw: Claw }) {
           </span>
         )}
       </CardHeader>
-      <CardFooter className='mt-auto flex-col gap-2'>
+      <CardFooter className='mt-auto'>
         <Button asChild className='w-full'>
           <a href={claw.url} target='_blank' rel='noopener noreferrer'>
             Open <ExternalLink />
           </a>
-        </Button>
-        <Button asChild variant='ghost' size='sm' className='w-full'>
-          <Link to='/backup/$claw' params={{ claw: claw.name }}>
-            <KeyRound /> Backup passphrase
-          </Link>
         </Button>
       </CardFooter>
     </Card>

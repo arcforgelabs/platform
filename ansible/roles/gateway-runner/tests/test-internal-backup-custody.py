@@ -16,8 +16,9 @@ loader.exec_module(pcg)
 
 class CustodyTests(unittest.TestCase):
     def session(self, host, *, missing=False, failure=None):
-        writer, recovery = pcg.INTERNAL_BACKUP[host]
-        storage = {writer: {'r2_access_key_id': 'synthetic-id', 'r2_secret_access_key': 'synthetic-writer'}}
+        customer = pcg.CLIENT_ID.fullmatch(host)
+        writer, recovery = (None, f'platform/customers/{host}/backup-recovery') if customer else pcg.INTERNAL_BACKUP[host]
+        storage = {} if customer else {writer: {'r2_access_key_id': 'synthetic-id', 'r2_secret_access_key': 'synthetic-writer'}}
         if not missing: storage[recovery] = {'passphrase': 'synthetic-recovery'}
         calls = []
         class Connection:
@@ -54,7 +55,8 @@ class CustodyTests(unittest.TestCase):
                 mock.patch.object(pcg.subprocess, 'run', return_value=types.SimpleNamespace(
                     returncode=0, stdout=b'{"MagicDNSSuffix":"synthetic.ts.net"}')):
             try:
-                result = pcg.internal_backup(host, initialize=initialize)
+                result = (pcg.customer_backup(host, initialize=initialize) if pcg.CLIENT_ID.fullmatch(host)
+                          else pcg.internal_backup(host, initialize=initialize))
                 error = None
             except ValueError as caught:
                 result, error = None, str(caught)
@@ -81,6 +83,21 @@ class CustodyTests(unittest.TestCase):
                 if writes: self.assertEqual(writes[0][2]['options'], {'cas': 0})
                 foreign = 'platform/team/' if host == pcg.MAINTENANCE_HOST else 'platform/maintenance/'
                 self.assertFalse(any(foreign in c[1] for c in calls))
+
+    def test_customer_custody_is_create_once_and_reads_only_its_own_path(self):
+        for initialize, missing in ((False, False), (True, False), (True, True), (False, True)):
+            result, error, storage, calls, recovery = self.exercise('c0test', initialize=initialize, missing=missing)
+            writes = [c for c in calls if c[0] == 'POST' and '/secret/data/' in c[1]]
+            self.assertEqual(len(writes), int(initialize and missing))
+            if missing and not initialize:
+                self.assertIsNotNone(error)
+            else:
+                expected = {'backup_passphrase': storage[recovery]['passphrase']}
+                if missing: expected['backup_passphrase_created'] = True
+                self.assertEqual(result, expected)
+            if writes: self.assertEqual(writes[0][2]['options'], {'cas': 0})
+            data = [c[1] for c in calls if '/secret/data/' in c[1]]
+            self.assertTrue(all(c == '/v1/secret/data/' + recovery for c in data))
 
     def test_denial_transport_and_revoke_failure_never_initialize_or_deliver(self):
         for failure in (403, 500, 'transport', 'revoke', 'cas'):

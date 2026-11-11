@@ -22,7 +22,7 @@ ansible-playbook playbooks/openclaw-gateway.yml --diff
 |---|---|
 | `base.yml` | `arcforge` admin (key only, passwordless sudo), `openclaw` service user (docker group, linger), Docker from Ubuntu, 2 GB swap, unattended upgrades, sshd on 2222 only with root login off (`ssh.socket` drop-in, daemon-reload and socket restart) |
 | `openclaw.yml` | Node 24 from NodeSource as root (key checked by fingerprint), then as `openclaw`: `install.sh --no-onboard --version 2026.10.9 --verify`, `openclaw onboard --non-interactive --accept-risk --auth-choice skip --install-daemon --agent-name <agent>`, and the upstream sandbox image `openclaw-sandbox:bookworm-slim` from its inline Dockerfile (`files/sandbox.Dockerfile`) |
-| `secrets.yml` | `~/.openclaw/secrets.json`, mode 600: the Gateway password (made once on the host), the R2 key pair (from the gateway's store) and, on internal hosts only, the backup passphrase from independent custody. Values go in on stdin with `no_log`, never in argv |
+| `secrets.yml` | `~/.openclaw/secrets.json`, mode 600: the Gateway password (made once on the host), the R2 key pair (from the gateway's store) and the backup passphrase from OpenBao custody (every profile, below). Values go in on stdin with `no_log`, never in argv |
 | `recommended-setup.yml` | The recommended settings (`templates/recommended-setup.json.j2`) merged into the config in one write with the Gateway stopped, then `config validate` and mode 600. Every chat runs its shell in its own Docker sandbox with the agent folder writable and no network; the Gateway-side tools that sandboxed chats may call are in `tools.sandbox.tools.alsoAllow` (platform#569). Memory search is added once a person has put the OpenAI key in the secrets file |
 | `backups.yml` | `storage init offsite`, `storage test offsite`, then once `backup enable --to offsite --every 6h --keep-daily 7 --keep-weekly 4 --keep-monthly 12`. Customer hosts: the customer holds the backup passphrase (below), so `files/backup-arm.py` (`/usr/local/bin/openclaw-backup-arm`, a systemd timer every 5 minutes) runs the same steps only once the passphrase is in the secret store, and stops after they pass |
 | `cloudflared.yml` | `/etc/cloudflared/token` (root only), `cloudflared.service` with `tunnel run --token-file` |
@@ -107,33 +107,24 @@ shape.
 The model OAuth sign-in: a person approves OpenAI's one-time code that
 `sudo -n platform-customer-gateway model-login <client id> <commit>` shows
 (stock `openclaw models auth login --provider openai --method device-code`).
-The customer's OpenAI embeddings key, the customer's backup passphrase (below),
-and each person's first sign-in and role (`users.setRole`).
+The customer's OpenAI embeddings key and each person's first sign-in and role
+(`users.setRole`).
 
-## Customer backup passphrase
+## Backup passphrase
 
-The customer holds it (Samuel, 11 November 2026). Arc Forge keeps no copy,
-and no run, agent or support person reads it.
+Arc Forge holds it, so backups just work and a rebuilt host reads its old
+backups (Samuel, 11 November 2026). The customer handles no key.
 
-1. The Platform console makes it in the customer's browser (page
-   `/backup/<client id>`) and asks them to save it in their own password
-   manager. The console sends it nowhere.
-2. A customer admin puts it in this host's stock Control UI page
-   **Settings → Secrets** as a protected secret named
-   `OPENCLAW_STORAGE_PASSPHRASE` (`openclaw_gateway_backup_passphrase_name`).
-   Upstream stores it write-only: no list, get or chat returns it.
-3. The config reads it with a store SecretRef
-   (`storage.locations.offsite.encryption.passphrase`). Within 5 minutes the
-   timer runs `storage init`, `storage test` and `backup enable`.
-4. After a rebuild, the customer puts the same passphrase in the new host.
-   `storage init` checks it against the bucket's marker: a different one
-   fails with `wrong-key`, and backups stay off until it is right. Then the
-   old backups can be restored.
-
-`tests/test-recommended-setup.sh` proves the reference, the write-only entry
-and the wrong-key refusal on the pinned release. Older hosts may still have a
-passphrase in `secrets.json`; it is kept but no longer used.
-
+- Customers: OpenBao `secret/platform/customers/<client id>/backup-recovery`.
+  `platform-customer-gateway` makes it on the first run that is not a check
+  (create-only, CAS=0) and reads it on every later run and every new
+  instance. A check never creates it.
+- Internal hosts: their fixed paths, made once by the `keys` operation.
+- `files/merge-secrets.py` refuses to run without it and refuses a different
+  value on the host. One exception: a customer host that made its own
+  passphrase before custody existed (c0test) is replaced once, in the run that
+  creates custody. Its old backup folder can then no longer be opened, so that
+  run needs a new `backup_prefix` in the customer file.
 
 ## Internal team profile (source only)
 
