@@ -7,7 +7,8 @@ locals {
 }
 # The tunnel secret, made here so the token is built in code and a read-only
 # plan never reads it from Cloudflare (platform#633). It is in the encrypted
-# state only. Setting it replaces a tunnel made before, once.
+# state only. Setting it updates a tunnel made before in place (same id,
+# new secret), once; that host then needs the new token.
 resource "random_bytes" "tunnel_secret" {
   length = 32
 }
