@@ -51,6 +51,11 @@ STATE_BUCKET = "arcforge-platform-tfstate-retire"
 GATEWAY_IP = "194.195.127.214/32"
 API = "https://api.cloudflare.com/client/v4"
 HEX32 = re.compile(r"[0-9a-f]{32}")
+# The API schema gives a custom domain id as a plain string (its example is
+# 32 hex; live ids are not). Accept only characters that are safe in an env
+# line, a Tofu variable and a resource address; the import's postcondition
+# checks the identity.
+DOMAIN_ID = re.compile(r"[A-Za-z0-9-]{16,64}")
 
 TARGETS = {
     "hooks": {
@@ -113,6 +118,15 @@ def read_env(path: str) -> dict:
     return out
 
 
+def describe(value) -> str:
+    """Shape only, never the value: type, length and character classes."""
+    if not isinstance(value, str):
+        return type(value).__name__
+    classes = [n for n, test in (("lower", str.islower), ("upper", str.isupper), ("digit", str.isdigit)) if any(test(c) for c in value)]
+    other = sorted({c for c in value if not c.isalnum()})
+    return f"{len(value)} characters, {'+'.join(classes) or 'none'}, other {other!r}"
+
+
 def find_domain(token: str, target: dict) -> tuple[str, str]:
     """The custom domain id and zone id, read only."""
     query = urllib.parse.urlencode({"hostname": target["hostname"], "service": target["service"]})
@@ -125,8 +139,10 @@ def find_domain(token: str, target: dict) -> tuple[str, str]:
     if len(rows) != 1:
         raise Refused(f"expected one custom domain {target['hostname']} on {target['service']}, found {len(rows)}")
     domain, zone = rows[0].get("id", ""), rows[0].get("zone_id", "")
-    if not (HEX32.fullmatch(domain) and HEX32.fullmatch(zone)):
-        raise Refused("the custom domain or zone id is not 32 hex")
+    if not (isinstance(domain, str) and DOMAIN_ID.fullmatch(domain)):
+        raise Refused(f"the custom domain id has an unexpected form ({describe(domain)})")
+    if not (isinstance(zone, str) and HEX32.fullmatch(zone)):
+        raise Refused(f"the zone id is not 32 lower-case hex ({describe(zone)})")
     return domain, zone
 
 
@@ -196,7 +212,8 @@ def run(name: str, sha: str, dest: str) -> int:
             tofu(dest, "apply", "-input=false", "delete.tfplan")
             print(f"platform-retire-worker: deleted {address}", file=sys.stderr)
     finally:
-        os.unlink(ENV)
+        if os.path.lexists(ENV):
+            os.unlink(ENV)
         if had_env:
             os.rename(kept, ENV)
     return 0
