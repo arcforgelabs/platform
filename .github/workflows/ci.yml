@@ -60,7 +60,7 @@ jobs:
         HEAD: ${{ github.event.pull_request.head.sha }}
         SCOPES: '{"check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
           "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "versions.yaml"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-console":
-          ["tofu/console/**", "customers/**", "scripts/console/**"], "checks-ui": ["ui/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
+          ["tofu/console/**", "customers/**", "scripts/console/**"], "checks-ui": ["ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
           "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**",
           "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**", "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml",
           "ansible/playbooks/maintenance-gateway.yml"], "checks-customers-recommended-setup": ["versions.yaml", "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**",
@@ -290,8 +290,6 @@ jobs:
         mkdir -p "$RUNNER_TEMP/bin"
         tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
         echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-    - name: The bundle is the release that RELEASE names
-      run: scripts/console/check-bundle.sh tofu/console/bundle
     - name: Validate and test
       run: |
         tofu -chdir=tofu/console init -backend=false -input=false -lockfile=readonly
@@ -327,6 +325,9 @@ jobs:
     - run: pnpm build:worker
     - name: Keycloak sign-in theme JAR (Java and Maven are on the runner)
       run: pnpm --filter @arcforgelabs/accounts-theme build:jar
+    - name: The tofu/console bundle is a build of ui/
+      working-directory: .
+      run: scripts/console/check-bundle.sh tofu/console/bundle
   checks-crabbox-coordinator:
     needs: preflight
     if: needs.preflight.outputs.checks_crabbox_coordinator == 'true'

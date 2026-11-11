@@ -84,13 +84,11 @@ secrets. This folder holds no secrets and no customer data.
 | Vars          | `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, `ACCOUNTS_URL` (optional)                                                                                                                                                             |
 | Routing       | Every path runs the Worker first: `/api/*` answers JSON, public checkout endpoints handle test purchases; remaining paths serve assets with SPA fallback, and all get the security headers (CSP, no framing, no referrer) |
 
-Release (until the follow-up moves it here): the archived
-`arcforgelabs/console` repo built each tagged commit on a GitHub-hosted
-runner and attached `arcforge-console-vX.Y.Z.tar.gz` (holds
-`dist/` and `dist-worker/`) and its `.sha256` file to the GitHub release.
-It also attaches `arcforge-keycloak-theme-vX.Y.Z.jar` (the sign-in theme)
-and its `.sha256` file. `tofu/console/bundle/RELEASE` and the Keycloak roles
-pin the tag and the hashes. The deploy host never runs pnpm.
+Bundle: `scripts/console/check-bundle.sh --write` (from the repository root)
+writes the build into `tofu/console/bundle/`; commit it with the `ui/` change.
+CI rebuilds and compares it. The deploy host never runs pnpm. The Keycloak
+sign-in theme JAR still comes from release v0.3.0 of the old
+`arcforgelabs/console` repo until a new theme version is needed.
 
 Claw record:
 

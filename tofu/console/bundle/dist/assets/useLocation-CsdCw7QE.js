@@ -1,1 +1,0 @@
-import{t as e}from"./useRouter-DwmCDUtf.js";import{c as t,l as n}from"./index-DVwm1XmA.js";function r(r){let i=e();return n(i.stores.location,t(r,i))}export{r as t};
