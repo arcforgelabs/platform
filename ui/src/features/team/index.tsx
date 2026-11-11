@@ -20,7 +20,7 @@ import {
 } from '@/components/ui/table'
 import { CollectionToolbar, NoMatch } from '@/components/collection-toolbar'
 import { Page, QueryView } from '@/components/page'
-import { Invite } from './invite'
+import { Invite, InviteActions } from './invite'
 
 const roleLabel = { owner: 'Owner', admin: 'Admin', member: 'Member' }
 
@@ -42,7 +42,9 @@ export function Team() {
         search={search}
         onSearch={setSearch}
         label='Search people by name or email'
-        action={team && <Invite team={team} />}
+        action={
+          team && team.account?.role !== 'member' && <Invite team={team} />
+        }
       />
       <QueryView query={query} what='The team list'>
         {(data) => (
@@ -132,19 +134,27 @@ function People({ team, search }: { team: TeamData; search: string }) {
                   <TableRow className='hover:bg-transparent'>
                     <TableCell colSpan={4} className='px-4 ps-15 pb-4'>
                       <div className='max-w-md space-y-2 whitespace-normal'>
-                        {team.claws.map((c) => (
-                          <label
-                            key={c.name}
-                            className='flex items-center justify-between gap-3 text-sm'
-                          >
-                            {c.label}
-                            <Switch
-                              aria-label={`${m.name} can open ${c.label}`}
-                              checked={m.claws.includes(c.name)}
-                              onCheckedChange={(v) => toggle(m, c.name, v)}
-                            />
-                          </label>
-                        ))}
+                        {m.inviteId && team.account ? (
+                          <InviteActions
+                            accountId={team.account.id}
+                            inviteId={m.inviteId}
+                            email={m.email}
+                          />
+                        ) : (
+                          team.claws.map((c) => (
+                            <label
+                              key={c.name}
+                              className='flex items-center justify-between gap-3 text-sm'
+                            >
+                              {c.label}
+                              <Switch
+                                aria-label={`${m.name} can open ${c.label}`}
+                                checked={m.claws.includes(c.name)}
+                                onCheckedChange={(v) => toggle(m, c.name, v)}
+                              />
+                            </label>
+                          ))
+                        )}
                       </div>
                     </TableCell>
                   </TableRow>

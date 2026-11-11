@@ -66,10 +66,12 @@ resource "keycloak_realm" "arcforge" {
   sso_session_idle_timeout = "1h"
   sso_session_max_lifespan = "10h"
   access_token_lifespan    = "5m"
-  # Links in emails an admin sends (invite, security key, set-up) last 15
-  # minutes, not Keycloak's 12-hour default; the same as the staff realm
-  # (Samuel, 2 Nov 2026, #575). Reset and confirm links keep the 5-minute default.
-  action_token_generated_by_admin_lifespan = "15m"
+  # Links in emails an admin sends (account invite, security key, set-up)
+  # last 24 hours: an account invite (Keycloak uses this value for it) must
+  # outlast a teammate's day (platform#821, design review Q4; was 15 minutes,
+  # #575). Staff invites pass their own 15 minutes. Reset and confirm links
+  # keep the 5-minute default.
+  action_token_generated_by_admin_lifespan = "24h"
 
   security_defenses {
     brute_force_detection {

@@ -6,6 +6,7 @@ import {
   admin,
   createUser,
   freshPage,
+  lastMail,
   lastMailLink,
   useArcforgeBrowserFlow,
 } from './keycloak'
@@ -98,8 +99,15 @@ test('a new account, its Owner, an Admin and a box user', async ({
 
   await test.step('an invited person joins as a User', async () => {
     await dir.invite(made.id, `${teammate.username}@example.test`)
+    // The Arc Forge invite email: the account name, and a link for a day.
+    const mail = await lastMail(`${teammate.username}@example.test`)
+    // The account name carries its ID: Keycloak keeps names unique.
+    expect(mail.Subject).toBe(`Join ${made.name} on Arc Forge`)
+    expect(mail.Text).toContain(`join the "${made.name}" account on Arc Forge`)
+    expect(mail.Text).toContain('This link works for 1 day.')
+    expect(mail.HTML).toContain(`Join ${made.name}`)
     const page = await freshPage(browser)
-    await accept(page, await lastMailLink(`${teammate.username}@example.test`))
+    await accept(page, mail.link)
     expect(await dir.roleOf(made.id, teammateId)).toBe('member')
   })
 

@@ -58,6 +58,28 @@ export async function getJson<T>(path: string): Promise<T> {
   return (await res.json()) as T
 }
 
+// A write to the Worker: same origin, JSON (the Worker refuses anything
+// else). The Worker's error text is shown as it is.
+export async function sendJson<T = unknown>(
+  method: 'POST' | 'PUT' | 'DELETE',
+  path: string,
+  body: unknown = {}
+): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    credentials: 'same-origin',
+    headers: { accept: 'application/json', 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  const data = (await res.json().catch(() => ({}))) as { error?: string }
+  if (!res.ok) {
+    const e = new ApiError(res.status)
+    if (data.error) e.message = data.error
+    throw e
+  }
+  return data as T
+}
+
 export function useMe() {
   return useQuery({
     queryKey: ['me'],
