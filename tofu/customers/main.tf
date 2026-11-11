@@ -103,7 +103,7 @@ module "gateway" {
 # A grant names who made it and where it is recorded (platform#986).
 check "support_grants" {
   assert {
-    condition = alltrue([for k, c in local.customers : try(c.support_access, null) == null || local.grant_ok[k]])
+    condition     = alltrue([for k, c in local.customers : try(c.support_access, null) == null || local.grant_ok[k]])
     error_message = "support_access needs until (YYYY-MM-DD), granted_by and record (#<issue>)."
   }
 }
