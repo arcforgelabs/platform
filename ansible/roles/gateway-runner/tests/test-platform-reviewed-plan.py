@@ -100,7 +100,7 @@ class ReviewedPlanTests(unittest.TestCase):
 
     def test_both_stacks_use_selected_main_fresh_tree_and_existing_plan_owner(self):
         seen = []
-        for stack in ("console", "keycloak"):
+        for stack in ("console", "keycloak", "customers", "estate"):
             self.source = lambda: archive(member="tofu/" + stack + "/main.tf")
             def boundary(argv, cwd, env, stdin):
                 dest = Path(cwd)
@@ -121,10 +121,10 @@ class ReviewedPlanTests(unittest.TestCase):
             self.assertFalse(seen[-1].exists())
             fd = self.rs.host_lock(self.rs.ROLE_LOCK, lock_dir=str(self.locks))
             os.close(fd)
-        self.assertNotEqual(seen[0], seen[1])
-        self.assertEqual(self.api, [f"/repos/{REPO}/compare/{SHA}...main?per_page=1"] * 2)
-        self.assertEqual(self.fetches, [(REPO, SHA)] * 2)
-        self.assertEqual(self.permissions, [{"contents": "read"}] * 2)
+        self.assertEqual(len(set(seen)), 4)
+        self.assertEqual(self.api, [f"/repos/{REPO}/compare/{SHA}...main?per_page=1"] * 4)
+        self.assertEqual(self.fetches, [(REPO, SHA)] * 4)
+        self.assertEqual(self.permissions, [{"contents": "read"}] * 4)
 
     def test_invalid_root_arguments_stop_before_source_or_plan(self):
         bad = [[], ["tofu/console"], ["tofu/other", SHA], ["tofu/../console", SHA],
@@ -201,10 +201,14 @@ class ReviewedPlanTests(unittest.TestCase):
                         grants.append((path, args))
             def allowed(path, args):
                 return any(p == path and re.fullmatch(pattern, args) for p, pattern in grants)
-            for stack in ("console", "keycloak", "other", "../console"):
+            for stack in ("console", "keycloak", "customers", "estate", "other", "../console", "github"):
                 for ref in (SHA, "main", "A" * 40, SHA + " --target=x"):
                     self.assertEqual(bool(allowed("/usr/local/sbin/platform-reviewed-plan", "tofu/" + stack + " " + ref)),
-                                     account == "arc-operator" and stack in ("console", "keycloak") and ref == SHA)
+                                     account == "arc-operator" and stack in ("console", "keycloak", "customers", "estate") and ref == SHA)
+            for args in ("check c0test " + SHA, "apply c0test " + SHA, "check c7k2mq " + SHA, "check c0test main",
+                         "users c0test " + SHA, "check c0test " + SHA + " --diff", "model-login c0test " + SHA):
+                self.assertEqual(bool(allowed("/usr/local/sbin/platform-customer-gateway", args)),
+                                 account == "arc-operator" and args == "check c0test " + SHA)
             for target in ("hooks", "connect", "other", "hooks connect"):
                 for ref in (SHA, "main", "A" * 40, SHA + " --target=x"):
                     self.assertEqual(bool(allowed("/usr/local/sbin/platform-retire-worker", target + " " + ref)),

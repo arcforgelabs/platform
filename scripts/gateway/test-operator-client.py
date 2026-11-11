@@ -264,7 +264,7 @@ class IntegrationTests(unittest.TestCase):
                "known_hosts": "/unused-fixture", "machine_token_file": "/unused-token"}
         class CredentialBoundary(Exception):
             pass
-        for stack in ("console", "keycloak"):
+        for stack in ("console", "keycloak", "customers", "estate"):
             wire = "tofu-plan-" + stack + " " + sha
             with patch.object(client, "trusted_file", side_effect=CredentialBoundary):
                 with self.assertRaises(CredentialBoundary):
@@ -282,7 +282,7 @@ class IntegrationTests(unittest.TestCase):
                         self.assertEqual(set(run.call_args.kwargs["env"]), {"PATH", "LANG"})
                     else:
                         run.assert_not_called()
-        bad = ["tofu-plan-other " + sha, "tofu-apply-console " + sha,
+        bad = ["tofu-plan-other " + sha, "tofu-apply-console " + sha, "tofu-plan-github " + sha,
                "tofu-plan-console main", "tofu-plan-console " + "A" * 40,
                "tofu-plan-console " + sha[:-1], "tofu-plan-console " + sha + " -destroy",
                "tofu-plan-console " + sha + ";id", "tofu-plan-console " + sha + "\n",
@@ -331,6 +331,39 @@ class IntegrationTests(unittest.TestCase):
                 client.request(wire, cfg)
             read.assert_not_called()
             with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run") as run:
+                self.assertEqual(forced.main(), 2)
+                run.assert_not_called()
+
+    def test_customer_check_is_haven_only_test_box_and_sha(self):
+        # #1066: the read-only check run of c0test; no other box, mode or ref.
+        sha = "c" * 40
+        cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example",
+               "known_hosts": "/unused-fixture", "machine_token_file": "/unused-token"}
+        class CredentialBoundary(Exception):
+            pass
+        wire = "1066 customer-check-c0test " + sha
+        with patch.object(client, "trusted_file", side_effect=CredentialBoundary):
+            with self.assertRaises(CredentialBoundary):
+                client.request(wire, cfg)
+        with patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
+            client.request(wire, dict(cfg, machine_identity="prod-arc-maint-01"))
+        read.assert_not_called()
+        for account in ("arc-operator", "aegis-operator", "samuel"):
+            with self.subTest(account=account), patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+                self.assertEqual(forced.main(), 0 if account == "arc-operator" else 2)
+                if account == "arc-operator":
+                    self.assertEqual(run.call_args.args[0], ["/usr/bin/sudo", "-n", "/usr/local/sbin/platform-customer-gateway", "check", "c0test", sha])
+                else:
+                    run.assert_not_called()
+        bad = ["1066 customer-check-c7k2mq " + sha, "1066 customer-apply-c0test " + sha,
+               "1066 customer-check-c0test main", "1066 customer-check-c0test " + sha[:-1],
+               "1066 customer-check-c0test " + sha + " --diff", "customer-check-c0test " + sha,
+               "1066 customer-check-c0test " + sha + ";id", "/usr/local/sbin/platform-customer-gateway check c0test " + sha]
+        for bad_wire in bad:
+            with self.subTest(wire=bad_wire), patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
+                client.request(bad_wire, cfg)
+            read.assert_not_called()
+            with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": bad_wire}), patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run") as run:
                 self.assertEqual(forced.main(), 2)
                 run.assert_not_called()
 

@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Plan only tofu/console|tofu/keycloak at a full reviewed main SHA. Root only.
+"""Plan only tofu/console|keycloak|customers|estate at a full reviewed main SHA. Root only.
 
 Reuses the installed source owner and platform-tofu plan sandbox. No caller
 checkout, mode, options or environment reaches OpenTofu. No apply credentials.
@@ -16,10 +16,12 @@ import tempfile
 ROLE_SELF = "/usr/local/sbin/platform-role-self"
 TOFU = "/usr/local/sbin/platform-tofu"
 REPO = "arcforgelabs/platform"
+# Read-only plans Arc may run (#1020; #1066 adds customers and estate).
+STACKS = ("tofu/console", "tofu/keycloak", "tofu/customers", "tofu/estate")
 
 
 def main(argv):
-    if len(argv) != 2 or argv[0] not in ("tofu/console", "tofu/keycloak") or not re.fullmatch(r"[0-9a-f]{40}", argv[1]):
+    if len(argv) != 2 or argv[0] not in STACKS or not re.fullmatch(r"[0-9a-f]{40}", argv[1]):
         raise SystemExit(__doc__)
     if os.geteuid() != 0:
         raise SystemExit("run as root")

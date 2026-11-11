@@ -8,12 +8,16 @@ import sys
 
 
 def commands(original):
-    plan = re.fullmatch(r"tofu-plan-(console|keycloak) ([0-9a-f]{40})", original)
+    plan = re.fullmatch(r"tofu-plan-(console|keycloak|customers|estate) ([0-9a-f]{40})", original)
     if plan:
         return [("/usr/local/sbin/platform-reviewed-plan", "tofu/" + plan[1], plan[2])]
     retire = re.fullmatch(r"1047 retire-worker-(hooks|connect) ([0-9a-f]{40})", original)
     if retire:
         return [("/usr/local/sbin/platform-retire-worker", retire[1], retire[2])]
+    # #1066: the read-only check run (--check --diff) of the test box only.
+    check = re.fullmatch(r"1066 customer-check-c0test ([0-9a-f]{40})", original)
+    if check:
+        return [("/usr/local/sbin/platform-customer-gateway", "check", "c0test", check[1])]
     if original == "wazuh-status":
         return [("/usr/local/sbin/platform-wazuh", "status")]
     # 846 is a protocol scope, not queue approval. The coordinator owns admission.
@@ -51,7 +55,7 @@ def main():
     # OS account is authoritative; caller environment cannot impersonate Haven.
     account = pwd.getpwuid(os.getuid()).pw_name
     if account not in ("arc-operator", "aegis-operator") or (
-        rows[0][0] in ("/usr/local/sbin/platform-reviewed-plan", "/usr/local/sbin/platform-retire-worker")
+        rows[0][0] in ("/usr/local/sbin/platform-reviewed-plan", "/usr/local/sbin/platform-retire-worker", "/usr/local/sbin/platform-customer-gateway")
         and account != "arc-operator"
     ):
         print("operator account refused", file=sys.stderr)
