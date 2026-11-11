@@ -163,7 +163,7 @@ sleep 0.5
 rm -f /tmp/tofu.args
 err="$(cd /root/copy && platform-tofu output tofu/bootstrap </dev/null 2>&1 >/dev/null)"; code=$?
 wait "$holder"
-[ "$code" = 0 ] && grep -q 'waiting: another run on this stack holds' <<<"$err" && grep -q 'output -json' /tmp/tofu.args &&
+[ "$code" = 0 ] && grep -q 'waiting: another run on this stack holds' <<<"$err" && grep -q '^got ' <<<"$err" && grep -q 'output -json' /tmp/tofu.args &&
   pass "a run waits for a taken stack lock, then runs" || fail "lock wait ($code): $err"
 rm -f /usr/local/bin/tofu /tmp/tofu.args
 

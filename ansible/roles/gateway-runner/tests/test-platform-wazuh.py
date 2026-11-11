@@ -110,7 +110,7 @@ class PlatformWazuhTests(unittest.TestCase):
                 mock.patch.object(pw, "load_role_self", return_value=rs), \
                 mock.patch.object(pw, "trust_rebuilt_host"), mock.patch.object(pw.subprocess, "run") as run:
             self.assertEqual(pw.main(["shred"]), 1)
-            self.assertEqual(rs.locks, [("gateway-role", True), ("wazuh", False)])
+            self.assertEqual(rs.locks, [("wazuh", False), ("gateway-role", True)])
             run.assert_not_called()
             path = os.path.join(work, "out", f"{SHA}-seal", pw.SEALED)
             os.makedirs(os.path.dirname(path))
@@ -133,7 +133,7 @@ class PlatformWazuhTests(unittest.TestCase):
         with self.patched(rs, work), mock.patch.object(pw.subprocess, "run") as run:
             run.return_value.returncode = 0
             self.assertEqual(pw.main(["finish", SHA]), 0)
-        self.assertEqual(rs.locks, [("gateway-role", True), ("wazuh", False)])
+        self.assertEqual(rs.locks, [("wazuh", False), ("gateway-role", True)])
         self.assertEqual(run.call_args.args[0], pw.SSH + ["bash -s"])
         self.assertEqual(run.call_args.kwargs["input"], "echo finish\n")
         rs, work = self.fake_role_self(on_main_status="behind")
@@ -177,7 +177,7 @@ class PlatformWazuhTests(unittest.TestCase):
                 self.assertEqual(pw.main(argv), 0)
             self.assertEqual(run.call_args.args[0], ["ansible-playbook", "playbooks/security-monitoring.yml",
                                                    "--limit", host, "--check", "--diff"])
-            self.assertEqual(rs.locks, [("gateway-role", True), ("wazuh", False)])
+            self.assertEqual(rs.locks, [("wazuh", False), ("gateway-role", True)])
 
     def test_manager_still_drops_old_host_keys_once_for_a_new_device(self):
         """Enrollment stays on manager: a new tailnet device is trusted once."""

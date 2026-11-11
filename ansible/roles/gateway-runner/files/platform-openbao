@@ -190,8 +190,8 @@ def main(argv: list[str]) -> int:
         return publish_all(sha)
     rs = load_role_self()
     try:
+        rs.host_lock("openbao")  # target first: a waiter holds no role lock
         rs.host_lock(rs.ROLE_LOCK, shared=True)
-        rs.host_lock("openbao")
         import json
         with open(rs.CONFIG) as f:
             repo = json.load(f)["repo"]

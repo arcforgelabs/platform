@@ -309,8 +309,8 @@ def main(argv: list[str]) -> int:
     # A role run alone; one wazuh step at a time (platform#527).
     rs = load_role_self()
     try:
+        rs.host_lock("wazuh")  # target first: a waiter holds no role lock
         rs.host_lock(rs.ROLE_LOCK, shared=True)
-        rs.host_lock("wazuh")
     except rs.Refused as reason:
         print(f"platform-wazuh: refused: {reason}", file=sys.stderr)
         return 1

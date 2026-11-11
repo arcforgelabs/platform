@@ -26,7 +26,10 @@ sent only to GitHub's API.
 A role run changes the tools every other gateway job uses, so it holds the
 host lock /run/platform-tofu/gateway-role.lock alone (exclusive). Every other
 job (platform-tofu, platform-openbao, platform-wazuh, platform-workstation)
-holds it shared, plus its own target's lock (platform#527). A job that meets
+holds it shared, plus its own target's lock (platform#527). A job takes its
+target's lock first and the role lock second, so a job that waits in line
+for its target holds no role lock and a role run waits only for jobs that
+really run (a role run takes no target lock, so no deadlock). A job that meets
 a taken lock waits for it, up to LOCK_WAIT seconds, and says what it waits
 for. Then it runs, or stops with nothing done. Jobs whose locks do not clash
 run side by side; nobody has to decide the order by hand.
@@ -114,14 +117,22 @@ def host_lock(name: str, shared: bool = False, lock_dir: str = LOCK_DIR, wait: f
                 os.close(fd)
                 raise Refused(f"{what} still holds {path} after {int(waited)} s; nothing ran, run again") from None
             if not told:
-                print(f"waiting: {what} holds {path}; this job starts when it ends (up to {int(wait)} s)",
-                      file=sys.stderr, flush=True)
+                say(f"waiting: {what} holds {path}; this job starts when it ends (up to {int(wait)} s)")
                 told = True
             time.sleep(min(LOCK_POLL, wait - waited))
             continue
         if told:
-            print(f"got {path} after {int(time.monotonic() - start)} s; starting", file=sys.stderr, flush=True)
+            say(f"got {path} after {int(time.monotonic() - start)} s; starting")
         return fd
+
+
+def say(line: str) -> None:
+    """A status line on stderr. A caller that went away does not stop the
+    job: like an expired SSH certificate, it leaves an established job running."""
+    try:
+        print(line, file=sys.stderr, flush=True)
+    except OSError:
+        pass
 
 
 def unpack(stream, dest: str, tops) -> None:

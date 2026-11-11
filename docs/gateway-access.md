@@ -377,6 +377,20 @@ The lock gives no order between jobs that wait for the same lock. If one job
 needs another job's result (a check that needs a role run first), run them in
 one session, one after the other.
 
+A job takes its target's lock first and the role lock second, so a job that
+waits in line holds no role lock. A role run waits only for jobs that really
+run; while jobs keep running it can still reach its one-hour limit. A job that
+takes a second lock inside its run (a customer job's own OpenTofu stack) can
+wait for that one too, while it holds its first lock.
+
+Arc and Aegis get a job's output when the job ends, so they see the
+`waiting:` line only then. A job that stops at the limit exits nonzero and
+nothing ran; the operator route still reports any nonzero exit as "reconcile".
+
+`queue-check job` checks newest main and the window when a job is sent. A job
+that then waits in line runs at that checked commit, even if main moves or the
+window ends while it waits. Send a queue job when its slot comes.
+
 While a queue is open, merge to platform `main` only what the queue owner
 allows. A merge that changes a path in a job's `files` makes
 `queue-check job` stop that job (exit 3). Check the change against the approved

@@ -265,9 +265,10 @@ LOCK_WAIT=3600
 
 wait_lock() { # <fd> <flock mode flag> <lock file> <who holds it>
   flock "$2" -n "$1" && return 0
-  echo "waiting: $4 holds $3; this run starts when it ends (up to $LOCK_WAIT s)" >&2
-  flock "$2" -w "$LOCK_WAIT" "$1" || die "$4 still holds $3 after $LOCK_WAIT s; nothing ran, run again"
-  echo "got $3; starting" >&2
+  # A caller that went away does not stop the run (the || true).
+  echo "waiting: $4 holds $3; this run starts when it ends (up to $LOCK_WAIT s)" >&2 || true
+  flock "$2" -w "$LOCK_WAIT" "$1" || die "$4 still holds $3 after $LOCK_WAIT s, or flock failed; nothing ran, run again"
+  echo "got $3; starting" >&2 || true
 }
 
 role_shared() { # a gateway role run (platform-role-self) holds it alone (#527)
@@ -278,11 +279,13 @@ role_shared() { # a gateway role run (platform-role-self) holds it alone (#527)
 
 lock() { # one OpenTofu run per stack on this host
   root_dir "$LOCK_DIR"
-  role_shared
+  # The stack first, then the role lock shared: a run that waits in line
+  # for its stack does not hold the role lock, so a role run waits only for
+  # runs that really run. A role run takes no stack lock, so no deadlock.
   exec 9>"$LOCK_DIR/$1.lock"
   wait_lock 9 -x "$LOCK_DIR/$1.lock" "another run on this stack"
-  # Checked with the stack lock held: the run we waited for has ended, so a
-  # running apply unit now is one a killed run left behind.
+  role_shared
+  # Checked with the stack lock held, so the run we waited for has ended.
   no_apply_running "$1"
 }
 

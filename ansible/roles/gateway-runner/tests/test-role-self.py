@@ -77,10 +77,27 @@ class RoleSelfTests(unittest.TestCase):
         held = rs.host_lock(rs.ROLE_LOCK, lock_dir=locks)
         with mock.patch.object(rs, "LOCK_POLL", 0.05), mock.patch("sys.stderr", new_callable=io.StringIO):
             start = time.monotonic()
-            with self.assertRaisesRegex(rs.Refused, "still holds .* after 0 s; nothing ran"):
+            with self.assertRaisesRegex(rs.Refused, r"still holds .* after \d+ s; nothing ran"):
                 rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=locks, wait=0.2)
         self.assertLess(time.monotonic() - start, 2)
         os.close(held)
+
+    def test_a_job_waiting_for_its_target_does_not_hold_the_role_lock(self):
+        locks = os.path.join(self.dest, "locks")
+        def job():  # the owners' order: target, then the role lock shared
+            return [rs.host_lock("customer-c0test", lock_dir=locks), rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=locks)]
+        if True:
+            running = job()
+            waiter = threading.Thread(target=lambda: [os.close(fd) for fd in job()])
+            with mock.patch.object(rs, "LOCK_POLL", 0.05), mock.patch("sys.stderr", new_callable=io.StringIO):
+                waiter.start()
+                time.sleep(0.2)
+                for fd in running:  # the running job ends
+                    os.close(fd)
+                role = rs.host_lock(rs.ROLE_LOCK, lock_dir=locks, wait=0)  # only the waiter is left
+                os.close(role)
+                waiter.join(5)
+        self.assertFalse(waiter.is_alive())
 
     def test_jobs_on_other_targets_never_wait(self):
         locks = os.path.join(self.dest, "locks")

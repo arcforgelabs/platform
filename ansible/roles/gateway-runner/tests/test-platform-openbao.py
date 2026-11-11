@@ -105,7 +105,7 @@ class PlatformOpenbaoTests(unittest.TestCase):
         with self.patched(rs, work):
             self.assertEqual(po.main(["bootstrap", SHA]), 0)
         # A role run alone; one OpenBao step at a time (platform#527).
-        self.assertEqual(rs.locks, [("gateway-role", True), ("openbao", False)])
+        self.assertEqual(rs.locks, [("openbao", False), ("gateway-role", True)])
         tree = os.path.join(work, "src", SHA)
         with open(os.path.join(tree, "ran-in")) as f:
             self.assertEqual(f.read().strip(), os.path.realpath(tree))
