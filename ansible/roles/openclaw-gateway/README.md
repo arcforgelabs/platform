@@ -53,6 +53,27 @@ use may pay MCP startup time. This does not migrate an existing installation or
 prove its selected release. Reusable procedures now live in
 [OpenClaw maintenance](../../../docs/operations/openclaw-maintenance.md).
 
+## Recommended skills setup
+
+This is the skill layout that every Gateway, Haven included, should have. The role does not
+install skills yet. OpenClaw loads [skill roots in order](https://docs.openclaw.ai/tools/skills#loading-order),
+and a higher root hides the same name in a lower one. Keep every skill in the root
+that its source updates.
+
+| Skill kind | Root | Update |
+| --- | --- | --- |
+| Shared workflows ([openclaw/agent-skills](https://github.com/openclaw/agent-skills)) | `~/.agents/skills`, symlinks from that repository's `scripts/install-skills` | `git pull` in its checkout when no review runs |
+| Bundled and plugin skills | The OpenClaw package | Gateway update |
+| Product skills (OpenClaw, Platform) | `.agents/skills` of the checkout that the work runs in | That repository; Dependabot for `vendor/openclaw` |
+| ClawHub skills | `<state-dir>/skills`, from `openclaw skills install` | `openclaw skills update` |
+| Learned skills | Skill Workshop | Review with `openclaw skills workshop list` |
+
+- Enable the bundled `autoreview` plugin with the `autoreview` skill. Enable the
+  `beam` plugin only on a Gateway that receives Beam sessions.
+- Do not copy a skill into `<workspace>/skills`. A copy there hides every update.
+- Do not point `skills.load.extraDirs` at a private or retired repository.
+- Do not record a host's live skill list here. The Gateway backup holds it.
+
 ## Inputs
 
 - `customers/<client id>.yaml` (the playbook loads every file, or one with
