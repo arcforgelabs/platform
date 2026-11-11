@@ -28,8 +28,20 @@ person -> Cloudflare Access app "Platform console"
 | `ACCESS_AUD` | plain var | Output `access_aud`. |
 | `CLAWS` | KV binding | Output `claws_namespace_id`. |
 
-v1 needs no secret. The seats step later adds a Keycloak service client
-secret and the issuer `https://accounts.arcforge.au/realms/arcforge`.
+Customer accounts (platform#821, `accounts.tf`) add, all or none:
+
+| Name | Kind | Value |
+|---|---|---|
+| `KEYCLOAK_ADMIN_ORIGIN` | plain var | `keycloak_admin_origin`: `tofu/keycloak-host` output `admin_api_origin`. |
+| `KEYCLOAK_ISSUER` | plain var | `keycloak_issuer`, `https://accounts.arcforge.au/realms/arcforge`. |
+| `KEYCLOAK_CLIENT_ID` | plain var | `console-accounts`. |
+| `CONSOLE_ORIGIN` | plain var | `https://<hostname>`: the write guard. |
+| `KEYCLOAK_CLIENT_SECRET` | secret | `TF_VAR_keycloak_client_secret` from OpenBao `secret/keycloak-customer/console-accounts-client`. |
+| `KEYCLOAK_ACCESS_CLIENT_ID`, `KEYCLOAK_ACCESS_CLIENT_SECRET` | secrets | `TF_VAR_keycloak_access_client_id` and `_secret` from OpenBao `secret/keycloak-customer/admin-api-token`. |
+
+The three secrets go into `apply/console.env` by the existing place step and
+live in this stack's encrypted state. Until all are set, the Worker gets
+none, and its account routes answer 404.
 
 ## Deploy the Worker
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { AccessError } from './access'
 import worker, { handleApi, type Env } from './index'
+import type { AccountsDirectory } from './keycloak'
 
 const kv = (value: string | null) =>
   ({ get: async () => value }) as unknown as KVNamespace
@@ -10,7 +11,13 @@ const env = (claws: string | null = null): Env => ({
   ACCESS_TEAM_DOMAIN: 'https://team.cloudflareaccess.com',
   ACCESS_AUD: 'aud',
 })
-const signedIn = async () => ({ email: 'sam@acme.example', name: 'sam' })
+const UID = '154503e8-c46d-48e2-80f3-a6e05ee4278b'
+const signedIn = async () => ({
+  email: 'sam@acme.example',
+  name: 'sam',
+  uid: UID,
+  orgs: ['c7k2mq'],
+})
 const signedOut = async () => {
   throw new AccessError('no token')
 }
@@ -28,7 +35,9 @@ describe('handleApi', () => {
     expect(await res.json()).toEqual({
       email: 'sam@acme.example',
       name: 'sam',
+      uid: UID,
       accountsUrl: null,
+      accounts: [],
     })
     expect(res.headers.get('cache-control')).toBe('no-store')
   })
@@ -55,11 +64,72 @@ describe('handleApi', () => {
     expect(body.claws.map((c) => c.name)).toEqual(['acme'])
   })
 
-  it('refuses writes', async () => {
-    const res = await handleApi(get('/api/me', 'POST'), env(), {
+  it('lists accounts with live roles from the directory', async () => {
+    const directory = {
+      accountsOf: async (uid: string) =>
+        uid === UID ? [{ id: 'c7k2mq', name: 'Acme', role: 'owner' }] : [],
+    } as unknown as AccountsDirectory
+    const res = await handleApi(get('/api/me'), env(), {
+      verify: signedIn,
+      directory,
+    })
+    expect(((await res.json()) as { accounts: unknown }).accounts).toEqual([
+      { id: 'c7k2mq', name: 'Acme', role: 'owner' },
+    ])
+  })
+
+  const write = (init: RequestInit & { headers?: Record<string, string> }) =>
+    new Request('https://console.example/api/accounts', {
+      method: 'POST',
+      body: '{}',
+      ...init,
+      headers: {
+        origin: 'https://console.example',
+        'content-type': 'application/json',
+        ...init.headers,
+      },
+    })
+  const consoleEnv = { ...env(), CONSOLE_ORIGIN: 'https://console.example' }
+
+  it('refuses a write from another page', async () => {
+    for (const origin of ['https://evil.example', ''])
+      expect(
+        (
+          await handleApi(write({ headers: { origin } }), consoleEnv, {
+            verify: signedIn,
+          })
+        ).status
+      ).toBe(403)
+  })
+
+  it('refuses a write when the console origin is not set', async () => {
+    const res = await handleApi(write({}), env(), { verify: signedIn })
+    expect(res.status).toBe(403)
+  })
+
+  it('refuses a write that is not JSON or is too large', async () => {
+    const form = write({
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    })
+    expect(
+      (await handleApi(form, consoleEnv, { verify: signedIn })).status
+    ).toBe(415)
+    const big = write({ headers: { 'content-length': String(9 * 1024) } })
+    expect(
+      (await handleApi(big, consoleEnv, { verify: signedIn })).status
+    ).toBe(413)
+  })
+
+  it('refuses other methods', async () => {
+    const res = await handleApi(write({ method: 'PATCH' }), consoleEnv, {
       verify: signedIn,
     })
     expect(res.status).toBe(405)
+  })
+
+  it('answers 404 to a good write no route owns', async () => {
+    const res = await handleApi(write({}), consoleEnv, { verify: signedIn })
+    expect(res.status).toBe(404)
   })
 
   it('answers 404 for an unknown route', async () => {

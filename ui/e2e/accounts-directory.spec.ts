@@ -1,0 +1,130 @@
+import { expect, test } from '@playwright/test'
+import { KeycloakDirectory } from '../worker/keycloak'
+import { SECRET, useConsoleAccounts } from './accounts'
+import {
+  KC,
+  admin,
+  createUser,
+  freshPage,
+  lastMailLink,
+  useArcforgeBrowserFlow,
+} from './keycloak'
+
+// The console Worker's AccountsDirectory (worker/keycloak.ts) against the
+// real Keycloak, with the console-accounts key that accounts.spec.ts sets up
+// as tofu/keycloak makes it. No Access here: the test calls Keycloak
+// directly, so the Access service token headers are dummies.
+
+function directory() {
+  return new KeycloakDirectory({
+    KEYCLOAK_ADMIN_ORIGIN: KC,
+    KEYCLOAK_ISSUER: `${KC}/realms/arcforge`,
+    KEYCLOAK_CLIENT_ID: 'console-accounts',
+    KEYCLOAK_CLIENT_SECRET: SECRET,
+    KEYCLOAK_ACCESS_CLIENT_ID: 'unused-in-test',
+    KEYCLOAK_ACCESS_CLIENT_SECRET: 'unused-in-test',
+    CONSOLE_ORIGIN: 'http://localhost:4173/',
+  })
+}
+
+async function uidOf(username: string) {
+  const [u] = (await (
+    await admin(`/users?exact=true&username=${username}`)
+  ).json()) as { id: string }[]
+  return u.id
+}
+
+// The invite mail's link, then "Click here to proceed". The link itself
+// proves the email; Keycloak adds the member.
+async function accept(page: import('@playwright/test').Page, link: string) {
+  await page.goto(link)
+  await expect(page.getByRole('heading', { level: 1 })).toContainText(
+    'You are about to join'
+  )
+  await page.getByText('Click here to proceed').click()
+  await page.waitForURL((u) => !u.href.includes('action-token'))
+}
+
+test.beforeAll(async () => {
+  await useArcforgeBrowserFlow()
+  await useConsoleAccounts()
+})
+
+test('a new account, its Owner, an Admin and a box user', async ({
+  browser,
+}) => {
+  test.skip(test.info().project.name !== 'desktop', 'one run is enough')
+  const dir = directory()
+  const owner = await createUser([])
+  const ownerId = await uidOf(owner.username)
+
+  const made = await test.step('make the account; a repeat returns it', async () => {
+    const first = await dir.createAccount(ownerId, 'Acme')
+    expect(first.pending).toBe(true)
+    // A second press sends the same invite again; the newest link works.
+    expect(first.id).toMatch(/^c[0-9a-hjkmnp-tv-z]{5}$/)
+    const again = await dir.createAccount(ownerId, 'Acme')
+    expect(again.id).toBe(first.id)
+    expect(await dir.roleOf(first.id, ownerId)).toBeNull()
+    return first
+  })
+
+  await test.step('the creator confirms by email and becomes the Owner', async () => {
+    const page = await freshPage(browser)
+    await accept(page, await lastMailLink(`${owner.username}@example.test`))
+    expect(await dir.roleOf(made.id, ownerId)).toBe('owner')
+    expect(await dir.accountsOf(ownerId)).toEqual([
+      { id: made.id, name: made.name, role: 'owner' },
+    ])
+  })
+
+  const teammate = await createUser([])
+  const teammateId = await uidOf(teammate.username)
+
+  await test.step('an invited person joins as a User', async () => {
+    await dir.invite(made.id, `${teammate.username}@example.test`)
+    const page = await freshPage(browser)
+    await accept(page, await lastMailLink(`${teammate.username}@example.test`))
+    expect(await dir.roleOf(made.id, teammateId)).toBe('member')
+  })
+
+  await test.step('roles change; the last Owner stays', async () => {
+    await dir.setRole(made.id, teammateId, 'admin')
+    expect(await dir.roleOf(made.id, teammateId)).toBe('admin')
+    await expect(dir.setRole(made.id, ownerId, 'member')).rejects.toThrow(
+      'an account keeps one Owner'
+    )
+    const members = await dir.members(made.id)
+    expect(members.map((m) => [m.uid, m.role]).sort()).toEqual(
+      [
+        [ownerId, 'owner'],
+        [teammateId, 'admin'],
+      ].sort()
+    )
+    await dir.setRole(made.id, teammateId, 'member')
+    expect(await dir.roleOf(made.id, teammateId)).toBe('member')
+  })
+
+  await test.step('box users: set, change level, clear', async () => {
+    const box = 'b0test'
+    expect(await dir.boxUsers(made.id, box)).toEqual([])
+    await dir.setBoxUser(made.id, box, teammateId, 'operate')
+    expect(await dir.boxUsers(made.id, box)).toEqual([
+      { uid: teammateId, email: `${teammate.username}@example.test`, level: 'operate' },
+    ])
+    await dir.setBoxUser(made.id, box, teammateId, 'administer')
+    expect((await dir.boxUsers(made.id, box)).map((u) => u.level)).toEqual([
+      'administer',
+    ])
+    await dir.setBoxUser(made.id, box, teammateId, null)
+    expect(await dir.boxUsers(made.id, box)).toEqual([])
+  })
+
+  await test.step('an outsider is not a member of the account', async () => {
+    const outsider = await uidOf((await createUser([])).username)
+    expect(await dir.roleOf(made.id, outsider)).toBeNull()
+    await expect(
+      dir.setBoxUser(made.id, 'b0test', outsider, 'operate')
+    ).rejects.toThrow('not a member')
+  })
+})

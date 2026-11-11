@@ -112,3 +112,40 @@ run "worker_from_the_real_release" {
     error_message = "The Worker runs the release's own Worker code and serves its pages."
   }
 }
+
+run "account_routes_only_with_every_value" {
+  command = plan
+
+  variables {
+    console_bundle_dir     = "tests/fixtures/bundle"
+    keycloak_admin_origin  = "https://accounts-admin.arcforge.au"
+    keycloak_client_secret = "test-client-secret"
+  }
+
+  assert {
+    condition     = !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "KEYCLOAK_ADMIN_ORIGIN")
+    error_message = "Half the values: no account bindings at all."
+  }
+}
+
+run "account_routes_with_their_bindings" {
+  command = plan
+
+  variables {
+    console_bundle_dir            = "tests/fixtures/bundle"
+    keycloak_admin_origin         = "https://accounts-admin.arcforge.au"
+    keycloak_client_secret        = "test-client-secret"
+    keycloak_access_client_id     = "test-id.access"
+    keycloak_access_client_secret = "test-access-secret"
+  }
+
+  assert {
+    condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name if b.type == "secret_text"]) == toset(["KEYCLOAK_CLIENT_SECRET", "KEYCLOAK_ACCESS_CLIENT_ID", "KEYCLOAK_ACCESS_CLIENT_SECRET"])
+    error_message = "The three keys go to the Worker as secrets, never as plain text."
+  }
+
+  assert {
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "CONSOLE_ORIGIN"]) == "https://platform.arcforge.au" && one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "KEYCLOAK_CLIENT_ID"]) == "console-accounts"
+    error_message = "Writes must come from the console address; the key is console-accounts."
+  }
+}

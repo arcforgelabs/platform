@@ -82,6 +82,7 @@ secrets. This folder holds no secrets and no customer data.
 | Worker name   | `arcforge-console`                                                                                                                                                                                                        |
 | KV binding    | `CLAWS`, key `claws`: JSON array of claw records                                                                                                                                                                          |
 | Vars          | `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, `ACCOUNTS_URL` (optional)                                                                                                                                                             |
+| Accounts      | All or none (`worker/keycloak.ts`): vars `KEYCLOAK_ADMIN_ORIGIN`, `KEYCLOAK_ISSUER`, `KEYCLOAK_CLIENT_ID`, `CONSOLE_ORIGIN`; secrets `KEYCLOAK_CLIENT_SECRET`, `KEYCLOAK_ACCESS_CLIENT_ID`, `KEYCLOAK_ACCESS_CLIENT_SECRET`. Without them the account routes answer 404. |
 | Routing       | Every path runs the Worker first: `/api/*` answers JSON, public checkout endpoints handle test purchases; remaining paths serve assets with SPA fallback, and all get the security headers (CSP, no framing, no referrer) |
 
 Bundle: `scripts/console/check-bundle.sh --write` (from the repository root)

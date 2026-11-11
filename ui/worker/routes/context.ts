@@ -1,0 +1,29 @@
+// What every account route gets. index.ts builds it once per request; each
+// part of the account model keeps its routes in its own file.
+import type { Identity } from '../access'
+import type { AccountsDirectory } from '../keycloak'
+
+export type RouteContext = {
+  url: URL
+  identity: Identity
+  // Null until the Keycloak bindings exist: routes then answer 404.
+  dir: AccountsDirectory | null
+  // The audit helper lands with the audit table (0003_account_audit.sql).
+  db?: D1Database
+}
+
+// A route answers with a Response, or null when the path is not its own.
+export type Route = (
+  request: Request,
+  ctx: RouteContext
+) => Promise<Response | null>
+
+const headers = {
+  'content-type': 'application/json; charset=utf-8',
+  'cache-control': 'no-store',
+  'x-content-type-options': 'nosniff',
+}
+
+export function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers })
+}

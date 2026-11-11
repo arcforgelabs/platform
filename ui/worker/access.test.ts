@@ -35,7 +35,12 @@ describe('verifyAccess', () => {
       req(await sign({ email: 'Jordan@Acme.example' })),
       { teamDomain, audience, keys }
     )
-    expect(id).toEqual({ email: 'jordan@acme.example', name: 'jordan' })
+    expect(id).toEqual({
+      email: 'jordan@acme.example',
+      name: 'jordan',
+      uid: '',
+      orgs: [],
+    })
   })
 
   it('refuses a request with no token', async () => {
@@ -94,5 +99,30 @@ describe('verifyAccess', () => {
     await expect(
       verifyAccess(req(token), { teamDomain, audience: '', keys })
     ).rejects.toBeInstanceOf(AccessError)
+  })
+
+  it('reads uid and the flat organization claim that Access passes', async () => {
+    const { keys, sign } = await setup()
+    const uid = '154503e8-c46d-48e2-80f3-a6e05ee4278b'
+    const id = await verifyAccess(
+      req(
+        await sign({
+          email: 'a@b.example',
+          custom: { uid, organization: ['c7k2mq', 'c0test', 'Not An ID'] },
+        })
+      ),
+      { teamDomain, audience, keys }
+    )
+    expect(id.uid).toBe(uid)
+    expect(id.orgs).toEqual(['c0test', 'c7k2mq'])
+  })
+
+  it('drops a uid that is not a Keycloak user ID', async () => {
+    const { keys, sign } = await setup()
+    const id = await verifyAccess(
+      req(await sign({ email: 'a@b.example', uid: '../admin' })),
+      { teamDomain, audience, keys }
+    )
+    expect(id.uid).toBe('')
   })
 })

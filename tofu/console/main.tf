@@ -118,7 +118,7 @@ resource "cloudflare_workers_script" "console" {
 
   # ASSETS: the Worker hands every path it does not own back to the static
   # assets.
-  bindings = [
+  bindings = concat([
     { type = "assets", name = "ASSETS" },
     { type = "kv_namespace", name = "CLAWS", namespace_id = cloudflare_workers_kv_namespace.claws.id },
     { type = "plain_text", name = "ACCESS_TEAM_DOMAIN", text = "https://${var.team_name}.cloudflareaccess.com" },
@@ -126,7 +126,7 @@ resource "cloudflare_workers_script" "console" {
     # The person's account pages at the sign-in service: the console's
     # "Sign-in and security" page opens Signing in there.
     { type = "plain_text", name = "ACCOUNTS_URL", text = var.accounts_url },
-  ]
+  ], local.account_bindings)
 }
 
 data "cloudflare_zone" "site" {

@@ -6,6 +6,24 @@ import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose'
 export type Identity = {
   email: string
   name: string
+  // The Keycloak user ID (claim uid) and the account IDs the person is in
+  // (claim organization). Hints for finding the person only: roles are read
+  // live from Keycloak (authz.ts). Empty for a sign-in without them.
+  uid: string
+  orgs: string[]
+}
+
+// An account ID: the Organization alias and the customer file name.
+export const ACCOUNT_ID = /^c[0-9a-hjkmnp-tv-z]{5}$/
+const UID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+// Access puts the OIDC claims of its login method under "custom"; accept
+// them at the top level as well.
+function claim(payload: Record<string, unknown>, name: string): unknown {
+  const custom = payload.custom
+  if (custom && typeof custom === 'object' && name in custom)
+    return (custom as Record<string, unknown>)[name]
+  return payload[name]
 }
 
 export class AccessError extends Error {}
@@ -49,5 +67,14 @@ export async function verifyAccess(
   const email =
     typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : ''
   if (!email) throw new AccessError('Access token has no email')
-  return { email, name: email.split('@')[0] }
+  const uid = claim(payload, 'uid')
+  const orgs = claim(payload, 'organization')
+  return {
+    email,
+    name: email.split('@')[0],
+    uid: typeof uid === 'string' && UID.test(uid) ? uid : '',
+    orgs: (Array.isArray(orgs) ? orgs : typeof orgs === 'string' ? [orgs] : [])
+      .filter((o): o is string => typeof o === 'string' && ACCOUNT_ID.test(o))
+      .sort(),
+  }
 }
