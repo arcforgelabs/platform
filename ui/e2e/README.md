@@ -41,6 +41,11 @@ default, passkey, recovery codes) and passkey settings. Differences:
   turns fine-grained admin permissions on (`adminPermissionsEnabled`).
 - `useArcforgeBrowserFlow` drops the built-in organization step, as
   `tofu/keycloak` does.
+- Self sign-up is off, as `tofu/keycloak` has it by default.
+  `e2e/sign-up.spec.ts` turns it on through the admin API
+  (`useSelfSignUp` in `keycloak.ts`) as `self_registration_enabled = true`
+  sets it, with the `profile.tf` rule that only admins edit email and
+  username, and puts the realm back after.
 
 When `tofu/keycloak` changes, change this file in the same way.
 

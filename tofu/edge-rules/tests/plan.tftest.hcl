@@ -46,6 +46,14 @@ run "accounts_rules" {
   }
 
   assert {
+    condition = one([for r in cloudflare_ruleset.custom.rules :
+      r.enabled && r.action == "managed_challenge" && alltrue([for p in ["/realms/*/login-actions/registration", "/realms/*/protocol/openid-connect/registrations"] : strcontains(r.expression, p)]) && !strcontains(r.expression, "http.request.method")
+      if r.ref == "accounts_challenge_sign_up"
+    ])
+    error_message = "The sign-up form and its direct link get a managed challenge, for every method."
+  }
+
+  assert {
     condition     = alltrue([for r in cloudflare_ruleset.custom.rules : !strcontains(r.expression, " matches ")])
     error_message = "No regex: the Free plan has no matches operator."
   }

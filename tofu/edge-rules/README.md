@@ -13,7 +13,7 @@ hand or in a second stack: the next apply removes it.
 
 | Resource | Phase | Rules |
 |---|---|---|
-| `cloudflare_ruleset.custom` | `http_request_firewall_custom` | `accounts_block_master_realm`: block `/realms/master*` on the sign-in host (administrators sign in on the tailnet admin host). `accounts_block_odd_methods`: on the sign-in host, block every method except GET, HEAD, POST and OPTIONS. |
+| `cloudflare_ruleset.custom` | `http_request_firewall_custom` | `accounts_block_master_realm`: block `/realms/master*` on the sign-in host (administrators sign in on the tailnet admin host). `accounts_block_odd_methods`: on the sign-in host, block every method except GET, HEAD, POST and OPTIONS. `accounts_challenge_sign_up`: managed challenge on `/realms/*/login-actions/registration` and `/realms/*/protocol/openid-connect/registrations` (self sign-up, `tofu/keycloak` `self_registration_enabled`); apply it before sign-up is turned on. |
 | `cloudflare_ruleset.rate_limit` | `http_ratelimit` | `accounts_login_rate`: POST to `/realms/*/login-actions/*` or `/realms/*/protocol/openid-connect/token`, counted per IP in each data centre; above the limit, block. |
 
 The defaults fit the Free plan: five custom rules, one rate-limit rule, path

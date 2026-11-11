@@ -20,6 +20,15 @@ locals {
     "http.request.uri.path wildcard r\"/realms/*/login-actions/*\"",
     "http.request.uri.path wildcard r\"/realms/*/protocol/openid-connect/token\"",
   ])
+
+  # Keycloak's sign-up form (login-actions/registration) and the direct link
+  # to it (openid-connect/registrations). Every method: a browser that passed
+  # the challenge on the form keeps the clearance cookie for its post, and a
+  # bot that posts straight to the form gets the challenge.
+  registration_paths = join(" or ", [
+    "http.request.uri.path wildcard r\"/realms/*/login-actions/registration\"",
+    "http.request.uri.path wildcard r\"/realms/*/protocol/openid-connect/registrations\"",
+  ])
 }
 
 resource "cloudflare_ruleset" "custom" {
@@ -46,6 +55,16 @@ resource "cloudflare_ruleset" "custom" {
       description = "accounts: allow only GET, HEAD, POST and OPTIONS"
       expression  = "${local.accounts} and not http.request.method in {\"GET\" \"HEAD\" \"POST\" \"OPTIONS\"}"
       action      = "block"
+      enabled     = true
+    },
+    {
+      # Self sign-up (tofu/keycloak self_registration_enabled). Cloudflare's
+      # own challenge, not Keycloak's reCAPTCHA (Google, a new supplier). Apply
+      # this before sign-up is turned on.
+      ref         = "accounts_challenge_sign_up"
+      description = "accounts: managed challenge on the sign-up pages"
+      expression  = "${local.accounts} and (${local.registration_paths})"
+      action      = "managed_challenge"
       enabled     = true
     },
   ]

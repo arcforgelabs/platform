@@ -31,8 +31,8 @@ run "one_realm_with_organizations_and_no_self_sign_up" {
   }
 
   assert {
-    condition     = !keycloak_realm.arcforge.registration_allowed && keycloak_realm.arcforge.verify_email && !keycloak_realm.arcforge.duplicate_emails_allowed
-    error_message = "Accounts start from zero: nobody may register themselves."
+    condition     = !keycloak_realm.arcforge.registration_allowed && !keycloak_realm.arcforge.registration_email_as_username && keycloak_realm.arcforge.verify_email && !keycloak_realm.arcforge.duplicate_emails_allowed
+    error_message = "Self sign-up is off by default: only a Deploy record turns it on."
   }
 
   assert {
@@ -53,6 +53,24 @@ run "one_realm_with_organizations_and_no_self_sign_up" {
   assert {
     condition     = keycloak_realm.arcforge.smtp_server[0].from == "noreply@accounts.arcforge.au" && cloudflare_email_sending_subdomain.signin.name == "accounts.arcforge.au"
     error_message = "Mail comes from the sign-in host, and that host is the onboarded sending subdomain."
+  }
+}
+
+run "self_sign_up_when_turned_on" {
+  command = plan
+
+  variables {
+    self_registration_enabled = true
+  }
+
+  assert {
+    condition     = keycloak_realm.arcforge.registration_allowed && keycloak_realm.arcforge.registration_email_as_username
+    error_message = "With the switch on, a person registers with their email as the username."
+  }
+
+  assert {
+    condition     = keycloak_realm.arcforge.verify_email && !keycloak_realm.arcforge.duplicate_emails_allowed && !keycloak_realm.arcforge.edit_username_allowed
+    error_message = "Sign-up keeps the email check and one person per email."
   }
 }
 

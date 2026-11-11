@@ -27,12 +27,15 @@ State:
 | Land on the console after sign-in    | console `/`                              | `e2e/sign-in.spec.ts`, `e2e/passkey.spec.ts`                                            | Live¹               |
 | Reset a forgotten password (asks for the code too) | `pages/LoginResetPassword.tsx`  | `e2e/account-security.spec.ts` (Mailpit catches the email)                              | Live¹               |
 | Check email                          | `pages/LoginVerifyEmail.tsx`             | `e2e/app-actions.spec.ts` (asks before it sends); the email itself needs a mail catcher | Live¹               |
+| Create an account (self sign-up)     | `pages/Register.tsx`, then Keycloak's set-password and email check | `e2e/sign-up.spec.ts` (Mailpit catches the email) | Planned²            |
 | Choose an organisation               | `pages/SelectOrganization.tsx`           | none yet: needs an organisation in the test realm                                       | Live¹               |
 | Change password, add or remove code apps, passkeys, recovery codes | Keycloak's own account page, Signing in (steps use this theme) | `e2e/account-security.spec.ts`                                     | Live¹               |
 | Turn two-step sign-in off (their choice) | Keycloak's own account page, Delete      | `e2e/account-security.spec.ts`                                                          | Live¹               |
 | Account pages (profile, sessions)    | Keycloak's own account console           | none                                                                                    | Live¹ (stock theme) |
 
 ¹ Live once `prod-keycloak` runs with this theme (arcforgelabs/platform#171).
+² Off until a Deploy record sets `self_registration_enabled` in `tofu/keycloak`,
+after `tofu/edge-rules` puts a managed challenge on the sign-up pages.
 The sign-in tests run on a real Keycloak 26.8.1 with a realm that copies
 `tofu/keycloak` (see `e2e/README.md`).
 

@@ -97,6 +97,46 @@ export async function useArcforgeBrowserFlow() {
   await admin('', { method: 'PUT', body: JSON.stringify({ browserFlow: name }) })
 }
 
+// Self sign-up as tofu/keycloak sets it when self_registration_enabled is
+// true: registration on, email as the username, the email check on. Also
+// the user profile rule of tofu/keycloak/profile.tf (email and username
+// editable by admins only), to prove sign-up still takes the typed email.
+// Returns a function that puts the realm back as realm-arcforge.json has it.
+export async function useSelfSignUp() {
+  const realm = (await (await admin('')).json()) as Record<string, unknown>
+  const profile = (await (await admin('/users/profile')).json()) as {
+    attributes: { name: string; permissions?: { edit: string[] } }[]
+  }
+  const before = {
+    registrationAllowed: realm.registrationAllowed,
+    registrationEmailAsUsername: realm.registrationEmailAsUsername,
+    verifyEmail: realm.verifyEmail,
+  }
+  const adminOnly = structuredClone(profile)
+  for (const a of adminOnly.attributes)
+    if (['email', 'username'].includes(a.name) && a.permissions)
+      a.permissions.edit = ['admin']
+  await admin('/users/profile', {
+    method: 'PUT',
+    body: JSON.stringify(adminOnly),
+  })
+  await admin('', {
+    method: 'PUT',
+    body: JSON.stringify({
+      registrationAllowed: true,
+      registrationEmailAsUsername: true,
+      verifyEmail: true,
+    }),
+  })
+  return async () => {
+    await admin('', { method: 'PUT', body: JSON.stringify(before) })
+    await admin('/users/profile', {
+      method: 'PUT',
+      body: JSON.stringify(profile),
+    })
+  }
+}
+
 export type TestUser = { username: string; password: string }
 
 // A new person for each test, as Arc Forge makes them: no self sign-up.
