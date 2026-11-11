@@ -88,7 +88,7 @@ Use the unchanged `openclaw-testing` skill for OpenClaw work.
 - Fix new failures within task scope. Record an external owner when repair needs separate authority.
   Do not start unrelated test campaigns or credential changes.
 - Never rerun jobs or push only to chase green. Never use a local full suite for CI repair.
-- Preserve required `context`, `static`, `plan`, `role-test`, `box-policy` and `secret-scan` checks.
+- Preserve the one required `platform/ci-gate` check.
   Read current protection before landing. A skipped or failed required check is not success.
   [Platform landing](../../../docs/github-alignment/platform-landing.md) owns protected merge and uncertain-effect recovery.
   No inherited-CI exception is qualified for Platform. Do not copy OpenClaw’s bypass procedure.

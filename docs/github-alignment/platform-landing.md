@@ -59,9 +59,8 @@ Private reads use the documented caller-authenticated fallback, not the public r
 The relay holds no publication credential.
 
 Effective branch rules name repository ruleset `24701994`.
-Its required checks bind GitHub Actions App `15368`:
-`context`, `static`, `plan`, `role-test`, `box-policy`, `secret-scan`.
-Strict required checks remain enabled. Approval count is zero.
+Its one required check is `platform/ci-gate` from GitHub Actions
+(`tofu/github/main.tf`). Strict required checks are off. Approval count is zero.
 Independent source review remains a separate requirement.
 
 Owners: [`tofu/github/main.tf`](../../tofu/github/main.tf),
@@ -182,7 +181,7 @@ Do not rerun CI only to obtain green.
 
 OpenClaw's delegated exception requires its native evidence verifier and a
 CI-only rule for `openclaw/ci-gate`, with the named publisher and live bypass authority.
-Platform instead has six checks in a mixed repository ruleset.
+Platform has `platform/ci-gate` in a mixed repository ruleset.
 The protected CLI also refuses `gh pr merge --admin` under active rewrite rules.
 Neither an admin capability nor a scoped land instruction supplies the missing verifier.
 

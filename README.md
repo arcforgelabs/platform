@@ -4,7 +4,7 @@ All Arc Forge infrastructure as code, and the tracker for building it. Deploymen
 
 ## Status
 
-Building (4 Nov 2026): 22 of 28 steps of the [master build order](https://github.com/arcforgelabs/platform/issues/215) are done. Live from this repo: prod-forge-gateway, OpenBao (prod-forge-openbao) with its unseal box being started, the staff Keycloak, the customer sign-in at `accounts.arcforge.au` (step 5.1), wazuh-1, and the tailnet policy. The gateway workflow validates and plans only (`.github/workflows/plan.yml`). Every deployment is a separate explicit gateway operation for reviewed main source, a selected target and a Deploy record; retain the existing authority, queue and admission gates ([docs/gateway-access.md](docs/gateway-access.md#manual-deployment-cuts)). Dated state: [docs/handover/state.md](docs/handover/state.md).
+Building (4 Nov 2026): 22 of 28 steps of the [master build order](https://github.com/arcforgelabs/platform/issues/215) are done. Live from this repo: prod-forge-gateway, OpenBao (prod-forge-openbao) with its unseal box being started, the staff Keycloak, the customer sign-in at `accounts.arcforge.au` (step 5.1), wazuh-1, and the tailnet policy. No workflow plans or applies; operators plan by hand on the gateway with `sudo -n platform-tofu plan`. Every deployment is a separate explicit gateway operation for reviewed main source, a selected target and a Deploy record; retain the existing authority, queue and admission gates ([docs/gateway-access.md](docs/gateway-access.md#manual-deployment-cuts)). Dated state: [docs/handover/state.md](docs/handover/state.md).
 
 **New agent?** Start at [docs/handover/README.md](docs/handover/README.md).
 
