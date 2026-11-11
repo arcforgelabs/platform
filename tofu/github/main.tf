@@ -87,6 +87,13 @@ resource "github_repository_ruleset" "main" {
 # only red is an attributed pre-existing failure, while ruleset "main" still
 # applies (docs/github-alignment/platform-landing.md, inherited CI). A failed or
 # missing check stays a block for everyone else.
+# Ruleset "ci-gate" was made in the GitHub UI on 11 November 2026 (Deploy
+# #990), with the same settings as below. This import brings it under this stack.
+import {
+  to = github_repository_ruleset.ci_gate
+  id = "platform:27005264"
+}
+
 resource "github_repository_ruleset" "ci_gate" {
   name        = "ci-gate"
   repository  = "platform"

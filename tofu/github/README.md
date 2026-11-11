@@ -112,7 +112,7 @@ Ruleset `main` (id `24701994`, imported in `main.tf`) retains:
   not deployed-byte provenance.
 - Existing organization/repository administrator bypass limited to PRs.
 
-Ruleset `ci-gate` (made by `main.tf`) holds only the check, as upstream keeps
+Ruleset `ci-gate` (id `27005264`, imported in `main.tf`) holds only the check, as upstream keeps
 `openclaw/ci-gate` in a CI-only rule:
 
 - One GitHub Actions app 15368 check, `platform/ci-gate` from
@@ -122,8 +122,6 @@ Ruleset `ci-gate` (made by `main.tf`) holds only the check, as upstream keeps
   the [inherited CI exception](../../docs/github-alignment/platform-landing.md#p18p20-inherited-ci-exception).
   Add no other bypass actor without Samuel's approval.
 
-Apply order: OpenTofu creates `ci-gate` before it removes the check from
-`main`, so `platform/ci-gate` is required at every point of the change.
 
 Keep the local deletion/force-push rules until organization activation is
 verified. Their overlap during cutover is intentional: removing them before
