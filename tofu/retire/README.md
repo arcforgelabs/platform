@@ -48,7 +48,10 @@ Write on that zone, R2 item write on the state bucket). Each mint is a
 `--job-approval` sign-in that Samuel approves. It sets `apply/retire.env` aside
 and puts it back at the end. It applies only a plan that is exactly the two
 imports, then two plans that are each exactly one delete (custom domain, then
-Worker). Any other change stops it. The Deploy record lists the two keys
+Worker). Any other change stops it. The zone id must be 32 lower-case hex;
+the custom domain id is a plain string in the API (letters, digits and
+hyphens, 16 to 64), checked by the import's postcondition. A refusal names
+the field and its shape, never the value. The Deploy record lists the two keys
 (`platform-retire-<name>-read-<stamp>` and `platform-retire-<name>-<stamp>`)
 for revoke; both also expire. Step 5 below stays a check.
 

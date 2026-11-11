@@ -7,6 +7,7 @@ the two imports and the two single deletes, and apply/retire.env is put back.
 """
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -76,6 +77,45 @@ class PlanChecks(unittest.TestCase):
                      ["hooks", SHA.upper()], ["hooks", SHA, "--target=x"], ["tofu/retire", SHA]):
             with self.subTest(argv=argv), self.assertRaises(SystemExit):
                 rw.main(argv)
+
+
+class FindDomain(unittest.TestCase):
+    def lookup(self, rows):
+        body = json.dumps({"result": rows}).encode()
+
+        class Reply:
+            def __enter__(self):
+                return io.BytesIO(body)
+
+            def __exit__(self, *exc):
+                return False
+        with patch.object(rw.urllib.request, "urlopen", return_value=Reply()):
+            return rw.find_domain("synthetic", rw.TARGETS["hooks"])
+
+    def row(self, **over):
+        return {"id": "a" * 40, "zone_id": ZONE, "hostname": "hooks.arcforge.au",
+                "service": "arcforge-sentry-clickup", **over}
+
+    def test_live_domain_ids_need_not_be_32_hex(self):
+        for domain in ("a" * 40, "0123456789abcdef0123456789abcdef", "AbC-0123456789abcdef"):
+            with self.subTest(domain=domain):
+                self.assertEqual(self.lookup([self.row(id=domain)]), (domain, ZONE))
+
+    def test_unsafe_ids_are_refused_by_field_without_the_value(self):
+        for over, field in (({"id": 'x"]-0123456789abcd'}, "custom domain id"), ({"id": "short"}, "custom domain id"),
+                            ({"id": None}, "custom domain id"), ({"zone_id": "AB" * 16}, "zone id"),
+                            ({"zone_id": "2" * 31}, "zone id")):
+            with self.subTest(over=over), self.assertRaises(rw.Refused) as caught:
+                self.lookup([self.row(**over)])
+            self.assertIn(field, str(caught.exception))
+            for value in over.values():
+                if value:
+                    self.assertNotIn(value, str(caught.exception))
+
+    def test_needs_exactly_one_matching_row(self):
+        for rows in ([], [self.row(), self.row()], [self.row(service="other")]):
+            with self.subTest(rows=rows), self.assertRaises(rw.Refused):
+                self.lookup(rows)
 
 
 class Run(unittest.TestCase):
@@ -152,6 +192,18 @@ class Run(unittest.TestCase):
             with self.assertRaises(rw.Refused):
                 rw.run("hooks", SHA, self.root)
         self.assertNotIn("apply", self.calls)
+        with open(self.env) as f:
+            self.assertEqual(f.read(), "OLD=kept\n")
+        self.assertEqual(sorted(os.listdir(os.path.dirname(self.env))), ["retire.env"])
+
+    def test_env_write_failure_puts_the_old_file_back(self):
+        with patch.object(rw.subprocess, "run", side_effect=self.fake_mint), \
+             patch.object(rw, "find_domain", return_value=(DOMAIN, ZONE)), \
+             patch.object(rw, "write_env", side_effect=OSError("disk")), \
+             patch.object(rw, "tofu") as tofu:
+            with self.assertRaises(OSError):
+                rw.run("hooks", SHA, self.root)
+        tofu.assert_not_called()
         with open(self.env) as f:
             self.assertEqual(f.read(), "OLD=kept\n")
         self.assertEqual(sorted(os.listdir(os.path.dirname(self.env))), ["retire.env"])

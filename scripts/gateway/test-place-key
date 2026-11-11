@@ -332,6 +332,11 @@ class PlaceKeyTests(unittest.TestCase):
                                    ("apply/retire.env", ident + "\nX=1")):
             code, _, _ = self.run_main([destination, "TF_VAR_hooks_zone_id", "--replace"], value)
             self.assertEqual(code, 1, (destination, value))
+        # A custom domain id is not always 32 hex; only safe characters pass.
+        for value, code in (("0123456789abcdef0123456789abcdef01234567", 0), ("AbC-0123456789abcdef", 0),
+                            ("short", 1), ("a" * 65, 1), ("abc def 0123456789", 1), ('abc"]0123456789xx', 1)):
+            got, _, err = self.run_main(["apply/retire.env", "TF_VAR_hooks_custom_domain_id", "--replace"], value)
+            self.assertEqual(got, code, (value, err))
 
     def test_refuses_an_open_file(self):
         os.chmod(self.env, 0o644)

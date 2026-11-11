@@ -99,11 +99,14 @@ VALUE_RES = {
     # One OpenSSH ed25519 public key line, with an optional comment.
     "TF_VAR_operator_ssh_public_key": re.compile(r"^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5[A-Za-z0-9+/]{48,52}={0,2}( [A-Za-z0-9@._-]{1,64})?$"),
 }
-# Cloudflare account, zone and Worker custom domain ids: 32 lower-case hex.
+# Cloudflare account and zone ids: 32 lower-case hex. A Worker custom domain
+# id is a plain string in the API schema (live ids are not 32 hex): letters,
+# digits and hyphens only; the stack's postcondition checks the identity.
 RETIRE_CLOUDFLARE_NAMES = ("TF_VAR_cloudflare_account_id", "TF_VAR_hooks_zone_id", "TF_VAR_hooks_custom_domain_id",
                            "TF_VAR_xero_connect_custom_domain_id")
 for _name in RETIRE_CLOUDFLARE_NAMES:
-    VALUE_RES[_name] = re.compile(r"^[0-9a-f]{32}$")
+    VALUE_RES[_name] = (re.compile(r"^[A-Za-z0-9-]{16,64}$") if _name.endswith("_custom_domain_id")
+                        else re.compile(r"^[0-9a-f]{32}$"))
 RETIRE_ENV_FILES = ("plan/retire.env", "apply/retire.env")
 PEM_RE = re.compile(r"^-----BEGIN (RSA )?PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+-----END (RSA )?PRIVATE KEY-----\n?$")
 MAX_INPUT = 8192
