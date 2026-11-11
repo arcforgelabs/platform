@@ -140,6 +140,18 @@ options, shell syntax, extra whitespace, paths, env or SSH arguments are admitte
 | wazuh-agent-gateway | platform-wazuh agents prod-forge-gateway SHA |
 | wazuh-agent-keycloak | platform-wazuh agents prod-keycloak SHA |
 
+### Read-only many-boxes checks (#1066)
+
+The same route adds `tofu-plan-customers SHA` and `tofu-plan-estate SHA`
+(`platform-reviewed-plan tofu/(customers|estate) SHA`, the same sandbox and
+locks as below), and `1066 customer-check-c0test SHA`, which runs only
+`platform-customer-gateway check c0test SHA`: the test box, check mode, a full
+SHA. Haven/Arc only; Aegis is refused. No apply, `users`, `restore-test`,
+other box, `main` alias or option is admitted. Activation is the checklist
+below: a Deploy record, `role-run SHA`, then the three read-only requests.
+They change nothing; a plan that shows a change for `c0test` is reported, not
+applied.
+
 ### Bounded read-only Console and Keycloak plans (#1020)
 
 Source adds exactly `tofu-plan-console SHA` and `tofu-plan-keycloak SHA`
