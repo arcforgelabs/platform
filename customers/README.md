@@ -87,9 +87,11 @@ boxes:
   `allowUsers` on that box, from the box's user list in Keycloak (Organization
   groups `/boxes/<box id>/operate` and `/boxes/<box id>/administer`).
 
-Version 2 is being built in steps. `tofu/customers` and `tofu/estate` read
-it now. The host role, the gateway job and the console follow. Do not add a
-version 2 file or a `login: arcforge` file until they are merged.
+Version 2 is being built in steps. `tofu/customers`, `tofu/estate`, the host
+role and `platform-customer-gateway <mode> <box id>` read it now. An
+`arcforge` box's user list comes from Keycloak at each run. The console and
+the Keycloak account roles (Part 2) follow. Do not add a version 2 file or a
+`login: arcforge` file until they are live.
 
 | Field | Goes to |
 |---|---|
