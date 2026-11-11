@@ -80,6 +80,6 @@ This skill is a renamed copy of upstream [`openclaw-pr-maintainer`](https://gith
 
 - Upstream tooling is not in Platform: `scripts/pr`, `pnpm` test commands, `scripts/watch-pr-ci.mjs`, `ghx`, Gitcrawl, Testbox and the stale lifecycle engine. Use `gh` reads. Land with the non-main route shape: completed review, exact-head `platform/ci-gate` green, then `gh pr merge <pr> --squash --match-head-commit <verified-sha>`. Attributed inherited CI: [Platform landing P18–P20](../../../docs/github-alignment/platform-landing.md#p18p20-inherited-ci-exception).
 - Links to upstream-only docs point at the pinned upstream source.
-- Platform has no automatic inactivity closure and no Barnacle reason labels. Close only with an authorized manual comment and close.
+- Platform has no automatic inactivity closure. Barnacle (`.github/workflows/auto-response.yml`) runs upstream reason-label and candidate rules for outside authors only. Otherwise close only with an authorized manual comment and close.
 - Platform is private, so hosted ClawSweeper refuses it. Use the upstream local route: local ClawSweeper `--local-range` on the committed range (gateway runner, through Arc), else local autoreview (`--engine claude` in Claude threads). Reviews are optional, never a merge requirement. Record the tool, range and outcome in the PR Evidence.
 - Releases, Team updates and Night Watch are upstream-only.

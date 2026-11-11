@@ -49,6 +49,7 @@ opens the Hermit Discord bot, not this GitHub bot. In Platform, the
 | Workflow | Without an App | With the Apps |
 | --- | --- | --- |
 | `labeler.yml` | Labels with `GITHUB_TOKEN`. Labels cannot start other workflows. | Labels as `arcforge-platform-bot[bot]`, as upstream. A future workflow can react to a label. |
+| `auto-response.yml` | Does not run: the job needs `GH_APP_ID`. | Runs upstream Barnacle rules as `arcforge-platform-bot[bot]` for outside authors. |
 | `real-behavior-proof.yml` | Skips the maintainer-team lookup. Owners, members and collaborators are skipped anyway by the job condition. | Reads `arcforgelabs/maintainer` team membership, as upstream. |
 
 Minimum function: nothing breaks without the Apps. Each token step is skipped
