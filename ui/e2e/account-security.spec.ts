@@ -168,19 +168,15 @@ test('the account page changes the password, code apps and recovery codes', asyn
   })
 })
 
-test('with no second step left, the next sign-in sets one up again', async ({
-  page,
-  browser,
-}) => {
+test('a person may turn two-step sign-in off', async ({ page, browser }) => {
   const user = await createUser(['CONFIGURE_TOTP'])
   await withCode(page, user)
   // The person removed their only code app on the account page (Delete,
-  // then Confirm deletion, as in the test above).
+  // then Confirm deletion, as in the test above). Their choice (Samuel,
+  // 11 Nov 2026): the password alone signs them in.
   await removeCredentials(user.username, 'otp')
 
   const p = await freshPage(browser)
   await password(p, user.username, user.password)
-  await expect(
-    p.getByRole('heading', { name: 'Set up two-step sign-in' })
-  ).toBeVisible()
+  await expectConsole(p)
 })

@@ -36,8 +36,8 @@ run "one_realm_with_organizations_and_no_self_sign_up" {
   }
 
   assert {
-    condition     = keycloak_required_action.configure_totp.enabled && keycloak_required_action.configure_totp.default_action
-    error_message = "Every new account must set up a second factor."
+    condition     = keycloak_required_action.configure_totp.enabled && !keycloak_required_action.configure_totp.default_action
+    error_message = "Two-step sign-in is offered, not forced (Samuel, 11 Nov 2026)."
   }
 
   assert {
@@ -103,17 +103,12 @@ run "recovery_codes_are_offered_not_forced" {
   }
 }
 
-run "self_service_never_skips_the_second_step" {
+run "self_service_reset_keeps_the_second_step" {
   command = plan
 
   assert {
     condition     = keycloak_required_action.update_password.enabled && keycloak_required_action.delete_credential.enabled && !keycloak_required_action.update_password.default_action && !keycloak_required_action.delete_credential.default_action
     error_message = "The account page can change the password and remove a credential; neither is forced."
-  }
-
-  assert {
-    condition     = keycloak_authentication_subflow.browser_second_step_setup.requirement == "CONDITIONAL" && keycloak_authentication_execution_config.browser_second_step_setup_not_done.config["flow_to_check"] == "arcforge browser second step" && keycloak_authentication_execution_config.browser_second_step_setup_not_done.config["check_result"] == "not-executed" && keycloak_authentication_execution_config.browser_second_step_setup_not_passkey.config["credentials"] == "webauthn-passwordless" && keycloak_authentication_execution.browser_second_step_setup_otp.requirement == "REQUIRED"
-    error_message = "A password sign-in with no second factor left must set up a code app; only a passkey sign-in skips it."
   }
 
   assert {

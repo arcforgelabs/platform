@@ -27,7 +27,7 @@ default, passkey, recovery codes) and passkey settings. Differences:
 - `sslRequired` is `none` and the passkey relying party is `localhost`.
 - A public `console` client with a `localhost:4173` redirect stands in for
   Cloudflare Access, which the test cannot run.
-- The `arcforge browser` flow (with its "set up second step" sub-flow) and the
+- The `arcforge browser` flow and the
   `arcforge reset credentials` flow are made in test set-up through the admin
   API (`useArcforgeBrowserFlow` and `useArcforgeResetFlow` in `keycloak.ts`),
   because a realm import cannot copy a built-in flow.

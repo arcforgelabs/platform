@@ -1,1 +1,0 @@
-import{n as e}from"./reports-WRBfMz4l.js";var t=e;export{t as component};

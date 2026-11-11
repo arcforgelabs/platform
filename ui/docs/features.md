@@ -29,7 +29,7 @@ State:
 | Check email                          | `pages/LoginVerifyEmail.tsx`             | `e2e/app-actions.spec.ts` (asks before it sends); the email itself needs a mail catcher | Live¹               |
 | Choose an organisation               | `pages/SelectOrganization.tsx`           | none yet: needs an organisation in the test realm                                       | Live¹               |
 | Change password, add or remove code apps, passkeys, recovery codes | Keycloak's own account page, Signing in (steps use this theme) | `e2e/account-security.spec.ts`                                     | Live¹               |
-| No second step left: set one up again | `pages/LoginConfigTotp.tsx`              | `e2e/account-security.spec.ts`                                                          | Live¹               |
+| Turn two-step sign-in off (their choice) | Keycloak's own account page, Delete      | `e2e/account-security.spec.ts`                                                          | Live¹               |
 | Account pages (profile, sessions)    | Keycloak's own account console           | none                                                                                    | Live¹ (stock theme) |
 
 ¹ Live once `prod-keycloak` runs with this theme (arcforgelabs/platform#171).
@@ -57,6 +57,7 @@ The sign-in tests run on a real Keycloak 26.8.1 with a realm that copies
 | Preview who pays for model use          | Billing, `/billing` → Model settings | `/api/model-settings` read; demo writes only | `src/features/billing/model-settings.test.tsx`       | Demo    |
 | "Not connected yet" for a missing route | every Demo page                      | 404 from the Worker                  | `src/components/page.test.tsx`                              | Live    |
 | Open sign-in and security settings      | Sign-in and security, `/settings/security` | `/api/me` `accountsUrl` (`ACCOUNTS_URL`) | `src/features/settings/security/index.test.tsx`        | Live    |
+| Suggest two-step sign-in, with Skip      | Claws, `/`                           | `/api/me` `accountsUrl`              | `src/features/claws/index.test.tsx`                         | Live    |
 | Change theme and font on this device    | Appearance, `/settings/appearance`   | none (browser only)                  | none                                                        | Live    |
 | Preview reports and delivery opt-in      | `/reports`, `/reports/<period>`       | `/api/reports`, `/api/report-preferences` reads; demo writes | `src/features/reports/index.test.tsx`, `e2e/demo-reports.browser.ts` | Demo |
 | Sign out                                | profile menu                         | `/cdn-cgi/access/logout`             | none                                                        | Live    |

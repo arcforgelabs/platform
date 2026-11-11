@@ -65,13 +65,6 @@ export async function useArcforgeBrowserFlow() {
   }
   const path = `/authentication/flows/${encodeURIComponent(name)}/executions`
   const all = (await (await admin(path)).json()) as Execution[]
-  const setup = 'arcforge browser set up second step'
-  // Made by an earlier run: only bind it.
-  if (all.some((e) => e.displayName === setup))
-    return admin('', {
-      method: 'PUT',
-      body: JSON.stringify({ browserFlow: name }),
-    })
   const second = [
     'auth-otp-form',
     'webauthn-authenticator',
@@ -95,62 +88,6 @@ export async function useArcforgeBrowserFlow() {
       config: { credentials: 'webauthn-passwordless', included: 'false' },
     }),
   })
-  // A person with no second factor left (they removed the last one on the
-  // account page) is asked to set up a one-time code at the next password
-  // sign-in, never let in with the password alone. The same as the
-  // "set up second step" sub-flow in tofu/keycloak.
-  const forms = all.find((e) => e.displayName === 'arcforge browser forms')
-  const twoFactor = all.find((e) => e.displayName?.endsWith('Conditional 2FA'))
-  if (!forms || !twoFactor?.displayName)
-    throw new Error('browser flow has no forms or second step')
-  {
-    await admin(
-      `/authentication/flows/${encodeURIComponent(forms.displayName!)}/executions/flow`,
-      { method: 'POST', body: JSON.stringify({ alias: setup, type: 'basic-flow' }) }
-    )
-    const add = (provider: string) =>
-      admin(
-        `/authentication/flows/${encodeURIComponent(setup)}/executions/execution`,
-        { method: 'POST', body: JSON.stringify({ provider }) }
-      )
-    await add('conditional-sub-flow-executed')
-    await add('conditional-credential')
-    await add('auth-otp-form')
-    const sub = (await (
-      await admin(
-        `/authentication/flows/${encodeURIComponent(setup)}/executions`
-      )
-    ).json()) as Execution[]
-    for (const e of sub)
-      await admin(
-        `/authentication/flows/${encodeURIComponent(setup)}/executions`,
-        { method: 'PUT', body: JSON.stringify({ ...e, requirement: 'REQUIRED' }) }
-      )
-    const config = {
-      'conditional-sub-flow-executed': {
-        alias: 'arcforge-second-step-not-done',
-        config: { flow_to_check: twoFactor.displayName, check_result: 'not-executed' },
-      },
-      'conditional-credential': {
-        alias: 'arcforge-setup-not-passkey',
-        config: { credentials: 'webauthn-passwordless', included: 'false' },
-      },
-    } as Record<string, unknown>
-    for (const e of sub)
-      if (config[e.providerId ?? ''])
-        await admin(`/authentication/executions/${e.id}/config`, {
-          method: 'POST',
-          body: JSON.stringify(config[e.providerId!]),
-        })
-    const top = (await (await admin(path)).json()) as (Execution & {
-      displayName?: string
-    })[]
-    const flow = top.find((e) => e.displayName === setup)!
-    await admin(path, {
-      method: 'PUT',
-      body: JSON.stringify({ ...flow, requirement: 'CONDITIONAL' }),
-    })
-  }
   await admin('', { method: 'PUT', body: JSON.stringify({ browserFlow: name }) })
 }
 
@@ -176,8 +113,8 @@ export async function createUser(
       credentials: [{ type: 'password', value: password, temporary: false }],
     }),
   })
-  // Keycloak adds the realm's default actions (the one-time code set-up) to
-  // a new person. Set exactly the actions this test asks for.
+  // Keycloak adds the realm's default actions to a new person. Set exactly
+  // the actions this test asks for.
   const id = res.headers.get('location')?.split('/').pop()
   await admin(`/users/${id}`, {
     method: 'PUT',

@@ -17,43 +17,20 @@ export function SettingsSecurity() {
   return (
     <ContentSection
       title='Sign-in and security'
-      desc='Change your password, two-step sign-in, passkeys and recovery codes.'
+      desc='Password, two-step sign-in and passkeys.'
     >
-      <div className='space-y-6'>
-        {accountsUrl ? (
-          <Button asChild>
-            <a href={signingInUrl(accountsUrl)}>
-              <ExternalLink />
-              Manage sign-in
-            </a>
-          </Button>
-        ) : (
-          <p className='text-sm text-muted-foreground'>
-            Sign-in settings are not connected yet. It comes in a later release.
-          </p>
-        )}
-
-        <details className='text-sm'>
-          <summary className='cursor-pointer font-medium'>
-            Can't sign in?
-          </summary>
-          <ul className='mt-2 list-disc space-y-1 ps-5 text-muted-foreground'>
-            <li>
-              Forgot your password: on the sign-in page, choose{' '}
-              <em>Forgot password?</em>. You still need your code app, passkey
-              or a recovery code.
-            </li>
-            <li>
-              Lost your phone: choose <em>Try another way</em>, then{' '}
-              <em>Recovery code</em>. Then make a new sheet of codes here.
-            </li>
-            <li>
-              No codes left: ask your organisation admin. They check who you
-              are, then you set up two-step sign-in again.
-            </li>
-          </ul>
-        </details>
-      </div>
+      {accountsUrl ? (
+        <Button asChild>
+          <a href={signingInUrl(accountsUrl)}>
+            <ExternalLink />
+            Manage sign-in
+          </a>
+        </Button>
+      ) : (
+        <p className='text-sm text-muted-foreground'>
+          Sign-in settings are not connected yet.
+        </p>
+      )}
     </ContentSection>
   )
 }
