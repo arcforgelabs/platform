@@ -16,7 +16,9 @@ staff-setup root token. A separate ssh-operators engine holds a generated Ed2551
 it never leaves OpenBao. Setup reuses the existing CA and refuses a partial/wrong-type mount rather
 than regenerating trust. [The role](../scripts/openbao/operator-ssh-role.json) signs user certificates
 for only arc-platform-operator, maximum five minutes, with no host certificates, caller-selected
-extensions or critical options. No svc-* mount or gateway self-administration grant is introduced.
+extensions or critical options. The certificate expires at most five minutes after signing;
+OpenBao's default `not_before_duration` (30 seconds, for clock skew) starts its window 30 seconds
+earlier, so `ssh-keygen -L` shows 330 seconds. The backdate adds no time after signing. No svc-* mount or gateway self-administration grant is introduced.
 
 [arc-read](../scripts/openbao/policies/arc-read.hcl) permits Haven's existing machine identity to
 submit a PUBLIC key to only ssh-operators/sign/openclaw and read the public CA. It cannot administer
