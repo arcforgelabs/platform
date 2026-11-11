@@ -12,7 +12,7 @@ selects the transport. Platform owns its checks and this qualification.
 
 | Choice | Platform result | Boundary |
 | --- | --- | --- |
-| P18: inherited CI | No supported exception qualified | Keep failed required checks blocked |
+| P18: inherited CI | Upstream decision policy; head-pinned REST squash by a writer with bypass on CI-only ruleset `ci-gate` | Active after the `tofu/github` apply; [inherited CI](#p18p20-inherited-ci-exception) |
 | P19: review and security | Independent review and all required checks remain | CI attribution never waives these gates |
 | P20: authority | Local caller is `IAMSamuelRodda`; repository reports admin capability | Capability does not supply task authority |
 | P21: preparation | Existing Git, local review, Platform CI and protected CLI | No native review/preparation receipt is claimed |
@@ -172,24 +172,66 @@ Protected auto-cancellation is not qualified by this installed route.
 If retirement requires an unsupported command, stop for the existing route owner.
 Do not replace cancellation with immediate merge.
 
-## P18–P20: inherited CI does not create a Platform bypass
+## P18–P20: inherited CI exception
 
-Preserve concrete baseline evidence when a failure is unrelated.
-Record the head, failed run and attempt, failed jobs, baseline and source comparison.
-Unknown or PR-caused failures need investigation and repair.
-Do not rerun CI only to obtain green.
+Upstream lets a maintainer land a PR whose only red is a failure that main
+already has. Platform uses the same decision policy
+([landing](../../.agents/skills/platform-pr-maintainer/references/landing.md#authorized-pre-existing-failures))
+with the same three parts, in Platform's shape:
 
-OpenClaw's delegated exception requires its native evidence verifier and a
-CI-only rule for `openclaw/ci-gate`, with the named publisher and live bypass authority.
-Platform has `platform/ci-gate` in a mixed repository ruleset.
-The protected CLI also refuses `gh pr merge --admin` under active rewrite rules.
-Neither an admin capability nor a scoped land instruction supplies the missing verifier.
+| Upstream part | Platform part |
+| --- | --- |
+| `pr-failure-report` job and its table in the `openclaw/ci-gate` summary | The same job and scripts in `.github/workflows/ci.yml`; table in the `platform/ci-gate` summary. Baseline: newest completed push run on main (every lane runs on each main push) |
+| Known-main-red allowance in the gate (Vitest, tsgo and oxlint signatures only) | Not copied: no Platform lane makes those signatures, so the allowance can never fire |
+| CI-only ruleset with only `openclaw/ci-gate`, and a live pull-request bypass | Ruleset `ci-gate` in `tofu/github/main.tf`: only `platform/ci-gate` (app 15368); bypass for the existing administrators, pull requests only |
+| `scripts/pr merge-run --admin-evidence --confirmed-operator-admin` | No engine copy. Evidence comment, then one head-pinned REST squash merge (below) |
 
-No Platform inherited-CI exception is qualified here.
-Keep failed required checks blocked and report the unsupported capability.
-Do not rename `openclaw/ci-gate`, fabricate `security-fast`, copy an evidence schema,
-substitute credentials or widen grants.
-Product findings, required review and security remain non-waivable.
+### When the exception applies
+
+All of these must be true. Otherwise keep the PR blocked.
+
+1. **Authority.** A scoped maintainer instruction to merge despite unrelated
+   CI, or a standing land scope once every failure is attributed. Do not ask
+   for magic words or a second approval. A readiness question is not land authority.
+2. **Attribution.** Every failed job is attributed to main:
+   - `pre-existing` in the classification table: Platform lanes have no
+     signature parser, so each row says "job name only". Compare the failing
+     step and test names with the cited main run and job first.
+   - Or a maintainer's concrete attribution of the named failures and why they
+     are unrelated, consistent with the PR's changed paths.
+   - `new` or `unknown`: the failure is the PR's until shown otherwise. Fix it.
+     A PR-caused lint, type or test failure never qualifies.
+3. **Other gates.** `security-fast` passed on the exact head. Independent
+   review is complete. No required thread is open. Never waive these.
+4. **Capability.** The writer can bypass ruleset `ci-gate`
+   (`current_user_can_bypass` is `always` or `pull_requests_only`). Bypass is a
+   capability, not approval. Never add grants, change permissions or swap credentials.
+
+### Record, then merge once
+
+Before the merge, post one PR comment that records: the authority (link to
+the instruction), the reviewed head SHA, the failed run ID and attempt, each
+failed job with its main run and job ID and the reason it is unrelated, and
+the `security-fast` result. Do not call failed CI green.
+
+```sh
+octopool gh api "repos/arcforgelabs/platform/rulesets?includes_parents=false" \
+  --jq '.[] | select(.name=="ci-gate") | .id'
+octopool gh api "repos/arcforgelabs/platform/rulesets/$CI_GATE_RULESET_ID" \
+  --jq '{name, enforcement, current_user_can_bypass}'
+octopool gh api -X PUT "repos/arcforgelabs/platform/pulls/$PR/merge" \
+  -f sha="$REVIEWED_HEAD" -f merge_method=squash \
+  -f commit_title="$INSPECTED_SUBJECT" -F commit_message=@"$ABSOLUTE_BODY_FILE"
+```
+
+The `sha` field pins the merge to the reviewed head, as upstream's protected
+REST merge does. Do not use `gh pr merge --admin`; the protected client
+refuses it. A refusal stays a refusal: retain it and use P43, never a retry
+through another route. Verify the merge as in [ordinary landing](#ordinary-protected-landing).
+Repairing main stays a separate job; it is not a landing prerequisite.
+
+Until the `tofu/github` apply creates ruleset `ci-gate`, no writer has the
+capability above. Keep failed required checks blocked until then.
 
 ## P43: reconcile the original uncertain effect
 
@@ -240,6 +282,7 @@ This is new qualification, not a repaired production defect; no red-base bug cla
 This source installs no client, plugin, service, scheduler, policy, credential or setting.
 It copies no OpenClaw engine and grants no authority.
 Existing deployment holds remain in force, including paused Crabbox repair validation.
-No live inherited-CI bypass, auto-merge completion or uncertain network mutation was exercised.
+No live inherited-CI merge, auto-merge completion or uncertain network mutation was exercised yet.
+The first real inherited-CI landing proves P18 live; record it on its PR.
 The delivering PR records real exact-head CI and ordinary merge evidence separately.
-Full P18–P22 acceptance remains open until each unsupported branch has an approved owner and proof.
+Full P21–P22 acceptance remains open until each unsupported branch has an approved owner and proof.

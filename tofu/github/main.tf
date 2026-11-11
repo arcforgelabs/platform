@@ -14,7 +14,8 @@ locals {
   # .github/workflows/. 15368 is the GitHub Actions app, so no other app or
   # token can post a status with the same name.
   github_actions_app_id = 15368
-  # One required check, as upstream openclaw/openclaw requires openclaw/ci-gate.
+  # One required check, as upstream openclaw/openclaw requires openclaw/ci-gate,
+  # in the CI-only ruleset "ci-gate" below.
   # platform/ci-gate (.github/workflows/ci.yml) passes when every lane that the
   # preflight job selected passed. A new lane needs no ruleset change.
   required_checks = [
@@ -60,7 +61,46 @@ resource "github_repository_ruleset" "main" {
       required_review_thread_resolution = false
       allowed_merge_methods             = ["squash"]
     }
+  }
 
+  # The required check lives in its own CI-only ruleset below, as upstream
+  # requires for its inherited-CI route: a CI-only bypass grant then never
+  # covers these rules. Create it first, so the check is never missing.
+  depends_on = [github_repository_ruleset.ci_gate]
+
+  # Keep the existing admin bypass limited to pull requests and audited.
+  bypass_actors {
+    actor_type  = "OrganizationAdmin"
+    bypass_mode = "pull_request"
+  }
+
+  bypass_actors {
+    actor_id    = 5 # the repository admin role
+    actor_type  = "RepositoryRole"
+    bypass_mode = "pull_request"
+  }
+}
+
+# CI-only ruleset, as upstream openclaw/openclaw keeps openclaw/ci-gate: one
+# rule, the platform/ci-gate check from GitHub Actions (app 15368), and nothing
+# else. A maintainer with pull-request bypass on this ruleset can land a PR whose
+# only red is an attributed pre-existing failure, while ruleset "main" still
+# applies (docs/github-alignment/platform-landing.md, inherited CI). A failed or
+# missing check stays a block for everyone else.
+resource "github_repository_ruleset" "ci_gate" {
+  name        = "ci-gate"
+  repository  = "platform"
+  target      = "branch"
+  enforcement = "active"
+
+  conditions {
+    ref_name {
+      include = ["~DEFAULT_BRANCH"]
+      exclude = []
+    }
+  }
+
+  rules {
     required_status_checks {
       strict_required_status_checks_policy = false
       do_not_enforce_on_create             = false
@@ -75,8 +115,8 @@ resource "github_repository_ruleset" "main" {
     }
   }
 
-  # Keep the existing admin bypass limited to pull requests and audited.
-  # Ordinary merges still require the checks above, not an approval bypass.
+  # The same administrators as ruleset "main", pull requests only. No new
+  # grant: add a dedicated CI-bypass team here only with Samuel's approval.
   bypass_actors {
     actor_type  = "OrganizationAdmin"
     bypass_mode = "pull_request"
