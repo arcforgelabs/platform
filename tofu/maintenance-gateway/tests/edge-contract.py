@@ -74,4 +74,18 @@ expected = {
 source = (stack.parent / "modules/customer-gateway/edge.tf").read_text()
 moves = dict(re.findall(r"moved\s*\{\s*from\s*=\s*(\S+)\s+to\s*=\s*(\S+)\s*\}", source))
 assert moves == {old: "module.edge." + old for old in expected}, "Every former customer edge address must move, never recreate"
-print("PASS: maintenance edge assembly, sensitive/narrow handoff and 9 customer state moves")
+
+# Many boxes per account (customers/README.md, version 2): every box of an
+# Arc Forge sign-in account admits the account by its organization claim, and
+# a version 1 email_code file keeps its address list.
+v2_plan = next(e["test_plan"] for e in customer_events if e.get("type") == "test_plan" and e.get("@testrun") == "version_2_file_plans_one_gateway_per_box")
+v2_rows = {r["address"]: r["values"] for r in resources(v2_plan["planned_values"]["root_module"])}
+for box in ("cqrs00", "b4x9tz"):
+    include = v2_rows[f'module.gateway["{box}"].module.edge.cloudflare_zero_trust_access_group.staff']["include"]
+    assert [(i["oidc"]["claim_name"], i["oidc"]["claim_value"], i["oidc"]["identity_provider_id"]) for i in include] == [("organization", "cqrs00", "idp-arcforge")], box
+    assert v2_rows[f'module.gateway["{box}"].module.edge.cloudflare_zero_trust_access_application.gateway']["allowed_idps"] == ["idp-arcforge"], box
+v1_include = v2_rows['module.gateway["cacme0"].module.edge.cloudflare_zero_trust_access_group.staff']["include"]
+assert [i["email"]["email"] for i in v1_include] == ["ann@acme.example", "bob@acme.example"] and all(i["oidc"] is None for i in v1_include)
+assert sorted(v2_rows['module.gateway["b4x9tz"].module.host.linode_instance.gateway']["tags"]) == ["box:b4x9tz", "client:cqrs00", "customer", "env:prod", "role:gw"]
+assert sorted(v2_rows['module.gateway["cacme0"].module.host.linode_instance.gateway']["tags"]) == ["client:cacme0", "customer", "env:prod", "role:gw"], "A first box keeps its tags"
+print("PASS: maintenance edge assembly, sensitive/narrow handoff, 9 customer state moves and the version 2 account claim rule")

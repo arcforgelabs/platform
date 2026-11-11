@@ -33,6 +33,25 @@ class ClientId(unittest.TestCase):
         finally:
             tool.secrets.choice = real
 
+    def test_new_box_id_has_the_shape_and_is_unused(self):
+        (self.dir / "cqrs00.yaml").write_text(
+            "id: cqrs00\nlogin: arcforge\nboxes:\n  cqrs00:\n    agent_name: Quarry\n  b4x9tz:  # sales\n    agent_name: Sales\n")
+        self.assertEqual(tool.boxes(self.dir), {"c7k2mq": ["c7k2mq"], "cqrs00": ["cqrs00", "b4x9tz"]})
+        draws = iter("4x9tz" + "4x9tw")
+        real = tool.secrets.choice
+        tool.secrets.choice = lambda _: next(draws)
+        try:
+            self.assertEqual(tool.new(self.dir, "b"), "b4x9tw")
+        finally:
+            tool.secrets.choice = real
+        for _ in range(200):
+            self.assertRegex(tool.new(self.dir, "b"), r"^b[0-9abcdefghjkmnpqrstvwxyz]{5}$")
+
+    def test_whois_by_box_id(self):
+        (self.dir / "cqrs00.yaml").write_text(
+            "id: cqrs00\nlogin: arcforge\nboxes:\n  cqrs00:\n    agent_name: Quarry\n  b4x9tz:\n    agent_name: Sales\n")
+        self.assertEqual(tool.whois(self.dir, "b4x9tz"), [("cqrs00", "")])
+
     def test_whois_by_id_and_by_name(self):
         self.assertEqual(tool.whois(self.dir, "c7k2mq"), [("c7k2mq", "Acme Pty Ltd")])
         self.assertEqual(tool.whois(self.dir, "acme"), [("c7k2mq", "Acme Pty Ltd")])

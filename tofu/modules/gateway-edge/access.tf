@@ -5,10 +5,21 @@ locals {
   support_open = var.support_until == "always" || (var.support_until != null && try(timecmp(var.support_until, plantimestamp()) > 0, false))
 
   # One rule per address, or one for the domain.
-  staff_include = concat(
+  staff_emails_include = concat(
     var.staff_email_domain == "" ? [] : [{ email_domain = { domain = var.staff_email_domain } }],
     [for e in var.staff_emails : { email = { email = e } }],
   )
+
+  # Or one claim rule for an Arc Forge sign-in account: the same for all its
+  # boxes, never one per person. Who may use a given box is OpenClaw's
+  # allowUsers on that box (design review, Part 3, Two gates).
+  staff_include = var.account_claim == "" ? local.staff_emails_include : [{
+    oidc = {
+      claim_name           = "organization"
+      claim_value          = var.account_claim
+      identity_provider_id = var.identity_provider_id
+    }
+  }]
 }
 
 resource "cloudflare_zero_trust_access_group" "staff" {
@@ -20,6 +31,10 @@ resource "cloudflare_zero_trust_access_group" "staff" {
     precondition {
       condition     = length(local.staff_include) > 0
       error_message = "Set staff_email_domain or staff_emails: an empty group would let nobody in."
+    }
+    precondition {
+      condition     = var.account_claim == "" || length(local.staff_emails_include) == 0
+      error_message = "An account claim admits the account's members. Do not add staff addresses to it."
     }
   }
 }

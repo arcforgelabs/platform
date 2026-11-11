@@ -52,14 +52,54 @@ agent_name: Acme
 #   record: "#1234"            # the issue or Deploy record that holds their written OK
 ```
 
+## Many boxes per account (version 2)
+
+One account can hold many boxes (account model, design review Part 3). A
+version 2 file lists them under `boxes`. A file without `boxes` is version 1:
+one box named by its `id`, as above. `c0test.yaml` is version 1 and stays so.
+
+```yaml
+# customers/c7k2mq.yaml  (version 2)
+id: c7k2mq                     # the account ID = the Keycloak Organization alias
+login: arcforge                # Arc Forge sign-in: the account's members, no staff list
+support_email: support@arcforge.au
+boxes:
+  c7k2mq:                      # the first box keeps the account ID: no name moves
+    agent_name: Acme
+  b4x9tz:                      # a new box: scripts/customers/client-id new --box
+    agent_name: Sales
+    # instance, backup_prefix, support_access: per box, same meaning as above
+```
+
+- Box ID: the account ID (the first box only) or `b` and five characters
+  from the same alphabet. Make one with `scripts/customers/client-id new --box`.
+  No box ID is used twice in this folder.
+- Every name in the Names table takes the **box** ID: `<box id>.arcforge.space`,
+  tunnel `<box id>-gw`, bucket `<box id>-gw-backups`, host
+  `prod-gw-<box id>-<instance>`. Linode tags keep `client:<client id>` (the
+  account) and add `box:<box id>` for a `b` box.
+- `agent_name`, `instance`, `backup_prefix` and `support_access` go in each
+  box, never at the top of a version 2 file. A grant opens one box only.
+- With `login: arcforge` the file has **no** `staff` block, and
+  `display_name` is optional (the name is in the Keycloak Organization). Access
+  admits a person whose `organization` claim holds the account ID: one rule
+  per account, the same for all its boxes. Who may use each box is OpenClaw's
+  `allowUsers` on that box, from the box's user list in Keycloak (Organization
+  groups `/boxes/<box id>/operate` and `/boxes/<box id>/administer`).
+
+Version 2 is being built in steps. `tofu/customers` and `tofu/estate` read
+it now. The host role, the gateway job and the console follow. Do not add a
+version 2 file or a `login: arcforge` file until they are merged.
+
 | Field | Goes to |
 |---|---|
-| `id` | Every resource name and both host names |
-| `display_name` | Nothing outside this folder. The name we use for the client. Must be unique |
+| `id` | Every resource name and both host names (version 2: the account ID; names take the box ID) |
+| `boxes` | Version 2 only: one Gateway per entry, keyed by box ID |
+| `display_name` | Nothing outside this folder. The name we use for the client. Must be unique. Optional with `login: arcforge` |
 | `legal_name` | Nothing outside this folder. Optional: the registered company name, when it differs |
 | `instance` | The host name. Optional, two digits, default `01` |
 | `login` | The only login method on the Access app |
-| `staff.email_domain` or `staff.emails` | The `<client id> staff` Access group. `staff.emails` is also OpenClaw's `allowUsers` |
+| `staff.email_domain` or `staff.emails` | `email_code` only. The `<client id> staff` Access group. `staff.emails` is also OpenClaw's `allowUsers`. Refused with `login: arcforge` |
 | `support_email` | The shared `Arc Forge support (customers)` Access group (on the SSH app only while `support_access` is open), OpenClaw's `identityScopes` (admin), and the only certificate name sshd accepts as `arcforge` |
 | `agent_name` | `openclaw onboard --agent-name` |
 | `backup_prefix` | Optional. The backup folder in `<client id>-gw-backups`, default `openclaw`. Set a new one only when the old backups cannot be read (their passphrase is lost), so the host can start clean. The old objects stay in the bucket |

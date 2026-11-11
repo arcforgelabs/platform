@@ -65,3 +65,13 @@ output "support_open" {
 output "support_ssh_expiry" {
   value = module.edge.support_ssh_expiry
 }
+
+output "box_id" {
+  description = "The box ID. Every name above takes it."
+  value       = local.box_id
+}
+
+output "account" {
+  description = "The account (client) ID: the customer file this box comes from."
+  value       = var.client_id
+}

@@ -243,3 +243,37 @@ run "short_tunnel_secret_is_refused" {
   }
   expect_failures = [var.tunnel_secret]
 }
+
+# An Arc Forge sign-in account: one claim rule, the account ID in the
+# person's organization claim (customers/README.md, version 2).
+run "account_claim_admits_the_account" {
+  command = plan
+
+  variables {
+    staff_emails         = []
+    account_claim        = "cqrs00"
+    identity_provider_id = "idp-arcforge"
+  }
+
+  assert {
+    condition = (
+      length(cloudflare_zero_trust_access_group.staff.include) == 1 &&
+      cloudflare_zero_trust_access_group.staff.include[0].oidc.claim_name == "organization" &&
+      cloudflare_zero_trust_access_group.staff.include[0].oidc.claim_value == "cqrs00" &&
+      cloudflare_zero_trust_access_group.staff.include[0].oidc.identity_provider_id == "idp-arcforge" &&
+      cloudflare_zero_trust_access_group.staff.include[0].email == null
+    )
+    error_message = "One organization claim rule for the account, on the Arc Forge sign-in."
+  }
+}
+
+run "account_claim_with_staff_addresses_is_refused" {
+  command = plan
+
+  variables {
+    account_claim        = "cqrs00"
+    identity_provider_id = "idp-arcforge"
+  }
+
+  expect_failures = [cloudflare_zero_trust_access_group.staff]
+}

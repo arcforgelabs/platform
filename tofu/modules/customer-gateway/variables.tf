@@ -8,6 +8,17 @@ variable "client_id" {
   }
 }
 
+variable "box_id" {
+  type        = string
+  description = "The box ID: one Gateway of the account (customers/README.md, version 2). Null: the account's first box, which keeps the client ID, so no name moves. A new box is b and five characters, made by scripts/customers/client-id new --box."
+  default     = null
+
+  validation {
+    condition     = var.box_id == null || can(regex("^b[0-9abcdefghjkmnpqrstvwxyz]{5}$", var.box_id)) || var.box_id == var.client_id
+    error_message = "A box ID is the client ID (the first box) or b and five characters from 0-9 and a-z without i, l, o and u. Make one with scripts/customers/client-id new --box."
+  }
+}
+
 variable "instance" {
   type        = string
   description = "Two digits. A replacement Gateway is built as the next instance beside the old one, which is deleted after its restore test (platform#486)."
@@ -31,14 +42,24 @@ variable "login" {
 
 variable "staff_email_domain" {
   type        = string
-  description = "Staff email domain, for example acme.com.au. Empty when staff_emails is used."
+  description = "Staff email domain, for example acme.com.au. Empty when staff_emails is used. Only for email_code: an arcforge account admits its Keycloak Organization members."
   default     = ""
+
+  validation {
+    condition     = var.login != "arcforge" || var.staff_email_domain == ""
+    error_message = "An arcforge customer file has no staff list: the account's members come from Keycloak (customers/README.md, version 2)."
+  }
 }
 
 variable "staff_emails" {
   type        = list(string)
-  description = "Staff email addresses. Also OpenClaw's allowUsers list."
+  description = "Staff email addresses. Also OpenClaw's allowUsers list. Only for email_code: an arcforge account admits its Keycloak Organization members."
   default     = []
+
+  validation {
+    condition     = var.login != "arcforge" || length(var.staff_emails) == 0
+    error_message = "An arcforge customer file has no staff list: the account's members come from Keycloak (customers/README.md, version 2)."
+  }
 }
 
 variable "agent_name" {

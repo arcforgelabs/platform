@@ -1,6 +1,7 @@
-# customers: one customer OpenClaw Gateway for each customers/<client id>.yaml
-# (platform#117). Adding a file adds a Gateway; this file never changes for a
-# new customer. The reference build is prod-golden, made by hand on
+# customers: one customer OpenClaw Gateway for each box in
+# customers/<client id>.yaml (platform#117). A version 1 file is one box; a
+# version 2 file lists its boxes (customers/README.md). Adding a file or a box
+# adds a Gateway; this file never changes for a new customer. The reference build is prod-golden, made by hand on
 # 18 October 2026 (New Customer Gateway page, Test build tab).
 
 locals {
@@ -11,6 +12,18 @@ locals {
     trimsuffix(f, ".yaml") => yamldecode(file("${var.customers_dir}/${f}"))
   }
 
+  # One entry per box, keyed by the box ID. A version 1 file (no boxes) is
+  # one box that keeps the client ID, so its addresses do not move. A box
+  # takes the file's fields, then its own: agent_name, instance,
+  # backup_prefix and support_access are per box.
+  boxes_by_file = {
+    for k, c in local.customers : k => {
+      for b, box in try(c.boxes, { (k) = {} }) :
+      b => merge({ for f, v in c : f => v if f != "boxes" }, box, { account = k })
+    }
+  }
+  boxes = merge(values(local.boxes_by_file)...)
+
   # Every customer's support address joins the one shared group.
   support_emails = sort(distinct([for c in local.customers : c.support_email]))
 
@@ -18,7 +31,7 @@ locals {
   # their written OK is recorded (platform#986). The support_grants check
   # below reports a bad grant; this keeps it closed meanwhile.
   grant_ok = {
-    for k, c in local.customers : k => try(
+    for k, c in local.boxes : k => try(
       can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}($|T00:00:00Z$)", tostring(c.support_access.until))) &&
       trimspace(try(c.support_access.granted_by, "")) != "" &&
       can(regex("^#[0-9]+$", try(c.support_access.record, ""))),
@@ -75,9 +88,10 @@ resource "cloudflare_zero_trust_access_service_token" "build" {
 
 module "gateway" {
   source   = "../modules/customer-gateway"
-  for_each = local.customers
+  for_each = local.boxes
 
-  client_id          = each.key
+  client_id          = each.value.account
+  box_id             = each.key == each.value.account ? null : each.key
   instance           = try(each.value.instance, "01")
   login              = each.value.login
   staff_email_domain = try(each.value.staff.email_domain, "")
@@ -103,7 +117,7 @@ module "gateway" {
 # A grant names who made it and where it is recorded (platform#986).
 check "support_grants" {
   assert {
-    condition     = alltrue([for k, c in local.customers : try(c.support_access, null) == null || local.grant_ok[k]])
+    condition     = alltrue([for k, c in local.boxes : try(c.support_access, null) == null || local.grant_ok[k]])
     error_message = "support_access needs until (YYYY-MM-DD), granted_by and record (#<issue>)."
   }
 }
@@ -113,8 +127,35 @@ check "file_names" {
     condition     = alltrue([for k, c in local.customers : try(c.id, k) == k])
     error_message = "A customer file's id field differs from its file name."
   }
+  # An arcforge account keeps its name in its Keycloak Organization, so its
+  # file may leave display_name out. A name that is set is unique.
   assert {
-    condition     = alltrue([for c in local.customers : trimspace(try(c.display_name, "")) != ""]) && length(distinct([for c in local.customers : lower(trimspace(try(c.display_name, "")))])) == length(local.customers)
-    error_message = "Each customer file needs its own display_name."
+    condition = alltrue([for c in local.customers : try(c.login, "") == "arcforge" || trimspace(try(c.display_name, "")) != ""]) && length(distinct([
+      for c in local.customers : lower(trimspace(c.display_name)) if trimspace(try(c.display_name, "")) != ""
+    ])) == length([for c in local.customers : 1 if trimspace(try(c.display_name, "")) != ""])
+    error_message = "Each email_code customer file needs a display_name, and no two files share one."
+  }
+}
+
+# Box IDs are made by scripts/customers/client-id new --box. Only the first
+# box may keep the client ID, and no box ID is used twice in the folder.
+check "box_ids" {
+  assert {
+    condition = alltrue(flatten([
+      for k, bs in local.boxes_by_file : [
+        for b in keys(bs) : b == k || can(regex("^b[0-9abcdefghjkmnpqrstvwxyz]{5}$", b))
+      ]
+    ]))
+    error_message = "A box ID is the file's client ID or b and five characters. Make one with scripts/customers/client-id new --box."
+  }
+  assert {
+    condition     = length(local.boxes) == sum(concat([0], [for bs in local.boxes_by_file : length(bs)]))
+    error_message = "A box ID is used in two customer files."
+  }
+  assert {
+    condition = alltrue([for c in local.customers : try(c.boxes, null) == null || (
+      try(length(c.boxes), 0) > 0 && length(setintersection(keys(c), ["agent_name", "instance", "backup_prefix", "support_access"])) == 0
+    )])
+    error_message = "A version 2 file lists at least one box. agent_name, instance, backup_prefix and support_access go in each box, not at the top."
   }
 }

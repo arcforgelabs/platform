@@ -2,7 +2,8 @@
 """Client IDs for customer files (platform#514).
 
     scripts/customers/client-id new            print a new, unused client ID
-    scripts/customers/client-id whois <text>   find a client by ID or by part of its name
+    scripts/customers/client-id new --box      print a new, unused box ID (customers/README.md, version 2)
+    scripts/customers/client-id whois <text>   find a client by client ID, box ID or part of its name
 
 A client ID is c and five Crockford base 32 characters (0-9 and a-z without
 i, l, o and u), for example c7k2mq. It is random, so a box name, address or
@@ -18,6 +19,8 @@ import sys
 
 ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"
 ID = re.compile(r"c[0-9abcdefghjkmnpqrstvwxyz]{5}")
+# A box ID: b and the same five characters. An account's first box keeps the client ID.
+BOX_KEY = re.compile(r"^\s+([bc][0-9abcdefghjkmnpqrstvwxyz]{5}):\s*(#.*)?$")
 # c0test is the recommended setup rebuild test host (scripts/recommended-setup-rebuild); never a client.
 RESERVED = {"c0test"}
 CUSTOMERS = pathlib.Path(__file__).resolve().parents[2] / "customers"
@@ -35,18 +38,37 @@ def files(folder: pathlib.Path) -> dict:
             for path in sorted(folder.glob("*.yaml"))}
 
 
-def new(folder: pathlib.Path) -> str:
-    used = set(files(folder)) | RESERVED
+def boxes(folder: pathlib.Path) -> dict:
+    """{client id: [box id, ...]} from the customer files. A version 1 file is one box."""
+    out = {}
+    for path in sorted(folder.glob("*.yaml")):
+        lines = path.read_text().splitlines()
+        start = next((i for i, line in enumerate(lines) if re.match(r"boxes:\s*(#.*)?$", line)), None)
+        found = []
+        if start is not None:
+            for line in lines[start + 1:]:
+                if line.strip() and not line[0].isspace():
+                    break
+                m = BOX_KEY.match(line)
+                if m and len(line) - len(line.lstrip()) == 2:
+                    found.append(m.group(1))
+        out[path.stem] = found or [path.stem]
+    return out
+
+
+def new(folder: pathlib.Path, prefix: str = "c") -> str:
+    used = set(files(folder)) | RESERVED | {b for bs in boxes(folder).values() for b in bs}
     while True:
-        cid = "c" + "".join(secrets.choice(ALPHABET) for _ in range(5))
+        cid = prefix + "".join(secrets.choice(ALPHABET) for _ in range(5))
         if cid not in used:
             return cid
 
 
 def whois(folder: pathlib.Path, text: str) -> list:
     text = text.strip().lower()
+    by_box = boxes(folder)
     return [(cid, name) for cid, (name, legal) in files(folder).items()
-            if text == cid or (text and (text in name.lower() or text in legal.lower()))]
+            if text == cid or text in by_box.get(cid, []) or (text and (text in name.lower() or text in legal.lower()))]
 
 
 def main(argv: list) -> int:
@@ -56,14 +78,19 @@ def main(argv: list) -> int:
     if argv == ["new"]:
         print(new(folder))
         return 0
+    if argv == ["new", "--box"]:
+        print(new(folder, "b"))
+        return 0
     if len(argv) == 2 and argv[0] == "whois":
         hits = whois(folder, argv[1])
+        by_box = boxes(folder)
         for cid, name in hits:
-            print(f"{cid}  {name or '(no display_name)'}  host prod-gw-{cid}-<instance>  https://{cid}.arcforge.space/")
+            for box in by_box.get(cid, [cid]):
+                print(f"{cid}  {name or '(no display_name)'}  box {box}  host prod-gw-{box}-<instance>  https://{box}.arcforge.space/")
         if not hits:
             print(f"No customer file matches {argv[1]!r}. The files are in {folder}.", file=sys.stderr)
         return 0 if hits else 1
-    print("usage: scripts/customers/client-id new | whois <client id or part of a name>", file=sys.stderr)
+    print("usage: scripts/customers/client-id new [--box] | whois <client id, box id or part of a name>", file=sys.stderr)
     return 2
 
 
