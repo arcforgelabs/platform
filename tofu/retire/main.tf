@@ -154,7 +154,9 @@ variable "hooks_custom_domain_id" {
 }
 
 locals {
-  hooks_worker = var.cloudflare_account_id == "" ? toset([]) : toset(["arcforge-sentry-clickup"])
+  # Both need the domain id, so a later connect.arcforge.au run with the
+  # hooks id removed does not try to import a deleted Worker.
+  hooks_worker = var.cloudflare_account_id == "" || var.hooks_custom_domain_id == "" ? toset([]) : toset(["arcforge-sentry-clickup"])
   hooks_domain = var.cloudflare_account_id == "" || var.hooks_custom_domain_id == "" ? toset([]) : toset([var.hooks_custom_domain_id])
 }
 
@@ -192,6 +194,12 @@ resource "cloudflare_workers_custom_domain" "hooks" {
 
   lifecycle {
     ignore_changes = all
+    # The imported id must be this domain and this Worker, or the plan stops
+    # before anything can be deleted.
+    postcondition {
+      condition     = self.hostname == "hooks.arcforge.au" && self.service == "arcforge-sentry-clickup" && self.zone_id == var.hooks_zone_id
+      error_message = "hooks_custom_domain_id is not the hooks.arcforge.au domain of arcforge-sentry-clickup in the arcforge.au zone."
+    }
   }
 }
 
@@ -244,5 +252,9 @@ resource "cloudflare_workers_custom_domain" "xero_connect" {
 
   lifecycle {
     ignore_changes = all
+    postcondition {
+      condition     = self.hostname == "connect.arcforge.au" && self.service == "arcforge-xero-connect" && self.zone_id == var.hooks_zone_id
+      error_message = "xero_connect_custom_domain_id is not the connect.arcforge.au domain of arcforge-xero-connect in the arcforge.au zone."
+    }
   }
 }
