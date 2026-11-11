@@ -12,10 +12,22 @@ variable "tags" {
 }
 variable "tailnet_tag" {
   type        = string
-  description = "The caller's authorized join tag, already defined by the tailnet policy."
+  description = "The caller's authorized join tag, already defined by the tailnet policy. Null: the host never installs Tailscale or joins the tailnet (customer Gateways, platform#986)."
+  default     = null
   validation {
-    condition     = can(regex("^tag:[a-z][a-z0-9-]*$", var.tailnet_tag))
+    condition     = var.tailnet_tag == null || can(regex("^tag:[a-z][a-z0-9-]*$", var.tailnet_tag))
     error_message = "Use one tailnet tag."
+  }
+}
+
+variable "tunnel_token" {
+  type        = string
+  description = "Cloudflare tunnel token, written root-only at first boot and used by cloudflared from then on. Required when tailnet_tag is null, because the tunnel is then the only way in."
+  default     = null
+  sensitive   = true
+  validation {
+    condition     = var.tunnel_token == null || (can(regex("^[A-Za-z0-9+/=_-]+$", var.tunnel_token)) && length(coalesce(var.tunnel_token, "")) >= 20)
+    error_message = "The tunnel token has an unexpected shape."
   }
 }
 variable "gateway_ssh_public_key" {

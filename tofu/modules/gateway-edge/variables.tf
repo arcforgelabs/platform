@@ -44,3 +44,32 @@ variable "staff_emails" {
   type    = list(string)
   default = []
 }
+
+# SSH through the tunnel (platform#986). Empty: no SSH route (internal hosts,
+# which the gateway reaches over the tailnet).
+variable "ssh_hostname" {
+  type    = string
+  default = ""
+  validation {
+    condition     = var.ssh_hostname == "" || !contains([var.hostname, var.widget_hostname], var.ssh_hostname)
+    error_message = "The SSH route needs its own hostname."
+  }
+}
+# The shared Access service token that lets the gateway's build runs in.
+variable "build_service_token_id" {
+  type    = string
+  default = ""
+}
+
+# The customer's support grant (platform#986): the RFC 3339 time it ends.
+# While it is in the future, Access lets support reach the SSH route (the
+# host itself refuses support after this time). Null: no grant. Internal
+# callers set "always": support also on the UI, as before.
+variable "support_until" {
+  type    = string
+  default = null
+  validation {
+    condition     = var.support_until == null || var.support_until == "always" || can(timecmp(var.support_until, "2026-01-01T00:00:00Z"))
+    error_message = "support_until is null, \"always\" (internal hosts only) or an RFC 3339 time."
+  }
+}

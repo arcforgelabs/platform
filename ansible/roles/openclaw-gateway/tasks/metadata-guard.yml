@@ -1,0 +1,59 @@
+---
+# Only root may reach the Linode metadata service (platform#986). A customer
+# host's first-boot user data holds its tunnel token, and the metadata
+# service gives it to any local process. cloud-init installs this guard at
+# first boot; this keeps it on every run, before OpenClaw is installed.
+# One source: tofu/modules/gateway-host (metadata-guard.nft and the unit).
+- name: Install nftables
+  ansible.builtin.apt:
+    name: nftables
+    state: present
+
+- name: Make /etc/arcforge
+  ansible.builtin.file:
+    path: /etc/arcforge
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Write the metadata guard rules
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../../../tofu/modules/gateway-host/metadata-guard.nft"
+    dest: /etc/arcforge/metadata-guard.nft
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/nft -c -f %s
+  register: openclaw_gateway_guard_rules
+
+- name: Install the metadata guard unit
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../../../tofu/modules/gateway-host/arcforge-metadata-guard.service"
+    dest: /etc/systemd/system/arcforge-metadata-guard.service
+    owner: root
+    group: root
+    mode: "0644"
+  register: openclaw_gateway_guard_unit
+
+- name: Turn the metadata guard on
+  ansible.builtin.systemd_service:
+    name: arcforge-metadata-guard.service
+    enabled: true
+    daemon_reload: true
+    state: "{{ 'restarted' if (openclaw_gateway_guard_rules is changed or openclaw_gateway_guard_unit is changed) else 'started' }}"
+
+- name: Read the loaded metadata guard
+  ansible.builtin.command: /usr/sbin/nft list table inet arcforge_metadata
+  register: openclaw_gateway_guard_table
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Check that the guard blocks the metadata service for non-root users
+  ansible.builtin.assert:
+    that:
+      - "'ip daddr 169.254.169.254 meta skuid != 0' in openclaw_gateway_guard_table.stdout"
+      - "'ip6 daddr fd00:a9fe:a9fe::1 meta skuid != 0' in openclaw_gateway_guard_table.stdout"
+    fail_msg: "The metadata guard is not loaded; the tunnel token could leak to non-root processes."
+    quiet: true
+  when: not ansible_check_mode

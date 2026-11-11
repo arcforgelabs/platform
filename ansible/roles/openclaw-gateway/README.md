@@ -7,8 +7,10 @@ Customer Gateway page, phases 2 to 6). `tofu/customers` builds the host
 first.
 
 Run it on prod-forge-gateway from a copy of a merged commit. It reaches each
-host over the tailnet as `arcforge`, port 2222 (tailnet grant `tag:gateway`
-to `tag:customer` tcp:2222):
+host's sshd through the host's own Cloudflare tunnel as `arcforge`
+(`<client id>-ssh.arcforge.space`, `cloudflared access ssh` with the build
+service token that `platform-customer-gateway` puts in the run's environment).
+Customer hosts are not on the tailnet (platform#986):
 
 ```bash
 cd ansible
@@ -24,7 +26,10 @@ ansible-playbook playbooks/openclaw-gateway.yml --diff
 | `golden.yml` | The golden settings (`templates/golden.json.j2`) merged into the config in one write with the Gateway stopped, then `config validate` and mode 600. Every chat runs its shell in its own Docker sandbox with the agent folder writable and no network; the Gateway-side tools that sandboxed chats may call are in `tools.sandbox.tools.alsoAllow` (platform#569). Memory search is added once a person has put the OpenAI key in the secrets file |
 | `backups.yml` | `storage init offsite`, `storage test offsite`, then once `backup enable --to offsite --every 6h --keep-daily 7 --keep-weekly 4 --keep-monthly 12` |
 | `cloudflared.yml` | `/etc/cloudflared/token` (root only), `cloudflared.service` with `tunnel run --token-file` |
-| `checks.yml` | `gateway status --deep --require-rpc`; `security audit --json` with no critical finding and at most three warnings; `sandbox explain` for the main chat, a new chat and a scheduled job's run (platform#569); no listener outside loopback except sshd and tailscaled. With `openclaw_gateway_sandbox_test` (`platform-customer-gateway sandbox-test`): a Gateway restart so it applies the saved model sign-in, then a real chat turn through the signed-in model: a shell probe that must see no secrets file and no network. With `openclaw_gateway_restore_test` (`platform-customer-gateway restore-test`), the restore gate (platform#486): `files/restore-test.py` (installed as `/usr/local/bin/openclaw-restore-test`) makes a verified offsite backup, restores the newest one into a fresh folder, starts it as a throwaway Gateway on loopback port 19789 with channels and automations off, needs `gateway status --require-rpc` and the same agent ids as the live config, then stops it and removes the folder. It prints counts only |
+| `no-tailnet.yml` | Customer profile only (platform#986): if Tailscale is on the host, `tailscale logout`, then purge the package, its source and its key. The run comes through the tunnel, so this does not cut it off |
+| `support-ssh.yml` | Customer profile with an SSH route (platform#986): sshd trusts the Access short-lived certificate CA (`openclaw_gateway_ssh_ca`, from the customers stack outputs), and as `arcforge` accepts only the support address's name. The principals line carries OpenSSH `expiry-time` from `openclaw_gateway_support_expiry` (UTC), so the host refuses support certificates after the grant ends with no run. No open grant: the principals file is empty |
+| `metadata-guard.yml` | Customer profile only (platform#986), before OpenClaw is installed: only root may reach the Linode metadata service, which holds the first-boot user data with the tunnel token. Rules and unit come from `tofu/modules/gateway-host` (one source with cloud-init); the run checks that the table is loaded |
+| `checks.yml` | `gateway status --deep --require-rpc`; `security audit --json` with no critical finding and at most three warnings; `sandbox explain` for the main chat, a new chat and a scheduled job's run (platform#569); no listener outside loopback except sshd (and tailscaled on internal hosts). With `openclaw_gateway_sandbox_test` (`platform-customer-gateway sandbox-test`): a Gateway restart so it applies the saved model sign-in, then a real chat turn through the signed-in model: a shell probe that must see no secrets file and no network. With `openclaw_gateway_restore_test` (`platform-customer-gateway restore-test`), the restore gate (platform#486): `files/restore-test.py` (installed as `/usr/local/bin/openclaw-restore-test`) makes a verified offsite backup, restores the newest one into a fresh folder, starts it as a throwaway Gateway on loopback port 19789 with channels and automations off, needs `gateway status --require-rpc` and the same agent ids as the live config, then stops it and removes the folder. It prints counts only |
 
 The playbook also checks from the gateway that the address answers 302 to
 the Access login.

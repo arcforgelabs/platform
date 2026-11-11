@@ -1,8 +1,12 @@
 ---
 # Customer OpenClaw Gateways, one per customers/<client id>.yaml (platform#117).
 # Run on prod-forge-gateway from a copy of a merged commit, after
-# tofu/customers has built the host. It reaches each host over the tailnet
-# as arcforge on port 2222, with the gateway's root-only customers-deploy key.
+# tofu/customers has built the host. Customer hosts are not on the tailnet
+# (platform#986): it reaches each host's sshd through the host's own
+# Cloudflare tunnel at <client id>-ssh.arcforge.space, as arcforge, with the
+# gateway's root-only customers-deploy key. cloudflared takes the build
+# service token from TUNNEL_SERVICE_TOKEN_ID and TUNNEL_SERVICE_TOKEN_SECRET,
+# which platform-customer-gateway sets for the run.
 #   cd ansible
 #   ansible-playbook playbooks/openclaw-gateway.yml --check --diff
 #   ansible-playbook playbooks/openclaw-gateway.yml --diff
@@ -23,8 +27,9 @@
       ansible.builtin.add_host:
         name: "prod-gw-{{ item.id }}-{{ item.instance | default('01') }}"
         groups: [customer_gateways]
+        ansible_host: "{{ item.id }}-ssh.arcforge.space"
+        ansible_ssh_common_args: "-o ProxyCommand='cloudflared access ssh --hostname %h'"
         ansible_user: arcforge
-        ansible_port: 2222
         ansible_ssh_private_key_file: /root/.ssh/customers-deploy
         ansible_become: true
         openclaw_gateway_customer: "{{ item }}"

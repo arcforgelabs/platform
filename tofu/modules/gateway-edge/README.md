@@ -26,6 +26,18 @@ The owner creates:
   worker or API bypass. Host runtime configuration must keep both services
   bound to loopback and set the matching public origins.
 - Private Oceania R2 backup bucket with prevent_destroy. No backup API key.
+- Optional SSH route (`ssh_hostname`, customer Gateways, platform#986): its
+  own self-hosted Access app whose only policy admits the caller's build
+  service token (non-identity, 1 h), a tunnel ingress to `ssh://localhost:2222`
+  before the catch-all 404, a third CNAME and an Access short-lived SSH
+  certificate CA (public key output).
+- Support access (`support_until`): internal callers pass `"always"`, and
+  the support policy is on the UI and SSH apps. Customer callers pass the
+  end of the customer's grant (RFC 3339): the support policy is on the SSH
+  app only, never the UI, and only while the grant runs (checked against the
+  plan time, so Access drops it at the next plan and apply after the end).
+  The `support_ssh_expiry` output gives the end as OpenSSH `expiry-time`, so
+  the host refuses support certificates after it with no plan or run.
 
 The separate widget origin follows the upstream [dashboard sandbox contract](https://docs.openclaw.ai/web/dashboard-architecture):
 the public shell contains no widget documents, credentials or view tickets.

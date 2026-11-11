@@ -1,0 +1,10 @@
+id: cacme0
+display_name: Acme Pty Ltd
+instance: "02"
+login: email_code
+staff:
+  emails: [ann@acme.example, bob@acme.example]
+support_email: support@arcforge.example
+agent_name: Acme
+support_access:
+  until: 2999-01-01

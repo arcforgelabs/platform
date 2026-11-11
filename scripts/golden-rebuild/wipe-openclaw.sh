@@ -7,10 +7,10 @@
 #
 # Removed: the openclaw service user with its home and data, its linger and
 # user services, Node and the NodeSource repo, the installer cache, the
-# sandbox image, the cloudflared unit and token, and the swap file the role
-# makes.
-# Kept: Ubuntu, sshd on 2222, the arcforge user, Docker, Tailscale and the
-# cloudflared package (cloud-init installed it; the role does not).
+# sandbox image, and the swap file the role makes.
+# Kept: Ubuntu, sshd on 2222, the arcforge user, Docker, and cloudflared with
+# its unit and token. The host is not on the tailnet (platform#986): this
+# run and the rebuild come through that tunnel, so it must stay up.
 #
 # The test host holds no customer data. The script stops unless the host's
 # own name is the one given and is the test host prod-gw-c0test-01.
@@ -39,10 +39,6 @@ rm -rf /home/openclaw
 
 docker image rm -f openclaw-sandbox:bookworm-slim >/dev/null 2>&1 || true
 
-systemctl disable --now cloudflared.service 2>/dev/null || true
-rm -f /etc/systemd/system/cloudflared.service
-rm -rf /etc/cloudflared
-systemctl daemon-reload
 
 DEBIAN_FRONTEND=noninteractive apt-get -qq purge -y nodejs >/dev/null 2>&1 || true
 rm -f /etc/apt/sources.list.d/nodesource.sources /etc/apt/sources.list.d/nodesource.list

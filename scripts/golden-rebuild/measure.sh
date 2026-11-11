@@ -4,28 +4,33 @@
 # Gateway, so tuning a legacy host can be compared with a clean build. It
 # changes nothing on the host. Run it from prod-forge-gateway:
 #
-#   scripts/golden-rebuild/measure.sh <host> [--user arcforge] [--port 2222] [--runs 5] [--out DIR]
+#   scripts/golden-rebuild/measure.sh <host> [--user arcforge] [--port 2222] [--tunnel] [--runs 5] [--out DIR]
+#
+# --tunnel: a customer host, reached through its own tunnel at
+# <client id>-ssh.arcforge.space (platform#986), with the build service token
+# in TUNNEL_SERVICE_TOKEN_ID and TUNNEL_SERVICE_TOKEN_SECRET.
 #
 # Run it on a host another manager owns only with that owner's yes.
 # Writes DIR/<host>-<UTC time>.json.
 set -euo pipefail
 
-host="${1:-}"; [ -n "$host" ] && shift || { sed -n '2,11p' "$0" >&2; exit 2; }
-user=arcforge; port=2222; runs=5; out="${HOME}/golden-rebuild-results"
+host="${1:-}"; [ -n "$host" ] && shift || { sed -n '2,15p' "$0" >&2; exit 2; }
+user=arcforge; port=2222; runs=5; out="${HOME}/golden-rebuild-results"; proxy=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --user) user="$2"; shift 2 ;;
     --port) port="$2"; shift 2 ;;
     --runs) runs="$2"; shift 2 ;;
+    --tunnel) proxy=(-o "ProxyCommand=cloudflared access ssh --hostname %h"); shift ;;
     --out) out="$2"; shift 2 ;;
-    *) sed -n '2,11p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,15p' "$0" >&2; exit 2 ;;
   esac
 done
 mkdir -p "$out"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 
 # One SSH session. Every line is "key value"; nothing is written on the host.
-ssh -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=accept-new "${user}@${host}" \
+ssh -p "$port" "${proxy[@]}" -o BatchMode=yes -o StrictHostKeyChecking=accept-new "${user}@${host}" \
   "sudo bash -s -- $runs" >"$out/.$host.raw" <<'REMOTE'
 set -u
 runs="$1"

@@ -3,12 +3,18 @@ locals {
   host            = "prod-gw-${var.client_id}-${var.instance}"
   hostname        = "${var.client_id}.${var.zone_name}"
   widget_hostname = "${var.client_id}-widgets.${var.zone_name}"
+  ssh_hostname    = "${var.client_id}-ssh.${var.zone_name}"
 }
 module "edge" {
-  source               = "../gateway-edge"
-  name                 = var.client_id
-  hostname             = local.hostname
-  widget_hostname      = local.widget_hostname
+  source          = "../gateway-edge"
+  name            = var.client_id
+  hostname        = local.hostname
+  widget_hostname = local.widget_hostname
+  ssh_hostname    = local.ssh_hostname
+  # The gateway's build runs reach sshd through the tunnel (platform#986).
+  build_service_token_id = var.build_service_token_id
+  # Only the customer's grant opens support access (platform#986).
+  support_until        = var.support_until
   tunnel_name          = "${var.client_id}-gw"
   backup_bucket        = "${var.client_id}-gw-backups"
   dns_comment          = "${var.client_id} OpenClaw, tofu/customers"

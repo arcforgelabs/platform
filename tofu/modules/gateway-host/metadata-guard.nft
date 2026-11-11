@@ -1,0 +1,22 @@
+#!/usr/sbin/nft -f
+# Only root may reach the Linode metadata service (platform#986). The
+# first-boot user data holds the host's tunnel token, and the metadata
+# service gives it to any local process that asks. The OpenClaw Gateway, its
+# agents and every container run as other users or behind the forward hook,
+# so they cannot read it. cloud-init runs as root and still can.
+# One source: cloud-init (gateway-host) and the openclaw-gateway role both
+# install this file.
+table inet arcforge_metadata
+delete table inet arcforge_metadata
+table inet arcforge_metadata {
+  chain output {
+    type filter hook output priority filter; policy accept;
+    ip daddr 169.254.169.254 meta skuid != 0 reject
+    ip6 daddr fd00:a9fe:a9fe::1 meta skuid != 0 reject
+  }
+  chain forward {
+    type filter hook forward priority filter; policy accept;
+    ip daddr 169.254.169.254 reject
+    ip6 daddr fd00:a9fe:a9fe::1 reject
+  }
+}

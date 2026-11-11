@@ -34,15 +34,17 @@ resource "cloudflare_zero_trust_access_group" "support" {
   }
 }
 module "edge" {
-  source               = "../modules/gateway-edge"
-  name                 = "aegis"
-  hostname             = var.hostname
-  widget_hostname      = var.widget_hostname
-  tunnel_name          = "aegis-gw"
-  backup_bucket        = "arcforge-aegis-backups"
-  dns_comment          = "Aegis OpenClaw, tofu/maintenance-gateway"
-  staff_emails         = var.staff.emails
-  support_group_id     = cloudflare_zero_trust_access_group.support.id
+  source           = "../modules/gateway-edge"
+  name             = "aegis"
+  hostname         = var.hostname
+  widget_hostname  = var.widget_hostname
+  tunnel_name      = "aegis-gw"
+  backup_bucket    = "arcforge-aegis-backups"
+  dns_comment      = "Aegis OpenClaw, tofu/maintenance-gateway"
+  staff_emails     = var.staff.emails
+  support_group_id = cloudflare_zero_trust_access_group.support.id
+  # Internal host: our own staff, no customer grant (platform#986).
+  support_until        = "always"
   account_id           = var.account_id
   zone_id              = data.cloudflare_zone.gateway.zone_id
   team_name            = var.team_name

@@ -1,4 +1,9 @@
 locals {
+  # Support access exists only while a grant is open (platform#986). The
+  # check uses the plan time, so an expired grant closes at the next plan
+  # and apply.
+  support_open = var.support_until == "always" || (var.support_until != null && try(timecmp(var.support_until, plantimestamp()) > 0, false))
+
   # One rule per address, or one for the domain.
   staff_include = concat(
     var.staff_email_domain == "" ? [] : [{ email_domain = { domain = var.staff_email_domain } }],
@@ -55,8 +60,66 @@ resource "cloudflare_zero_trust_access_application" "gateway" {
   http_only_cookie_attribute = true
   session_duration           = "24h"
 
-  policies = [
-    { id = cloudflare_zero_trust_access_policy.staff.id, precedence = 1 },
-    { id = cloudflare_zero_trust_access_policy.support.id, precedence = 2 },
-  ]
+  # Support on the UI only for internal hosts. On a customer Gateway support
+  # works over SSH, which the host itself closes at the grant's end
+  # (platform#986, openclaw-gateway support-ssh.yml); an Access policy only
+  # closes at the next apply.
+  policies = concat(
+    [{ id = cloudflare_zero_trust_access_policy.staff.id, precedence = 1 }],
+    var.support_until == "always" ? [{ id = cloudflare_zero_trust_access_policy.support.id, precedence = 2 }] : [],
+  )
+}
+
+# SSH through the tunnel (platform#986): the gateway's build runs with the
+# shared service token, and Arc Forge support only while the customer's grant
+# is open. People get a short-lived certificate from Access for each session.
+resource "cloudflare_zero_trust_access_policy" "build" {
+  count = var.ssh_hostname == "" ? 0 : 1
+
+  account_id       = var.account_id
+  name             = "${var.name} gateway build"
+  decision         = "non_identity"
+  session_duration = "1h"
+  include          = [{ service_token = { token_id = var.build_service_token_id } }]
+
+  lifecycle {
+    precondition {
+      condition     = var.build_service_token_id != ""
+      error_message = "An SSH route needs build_service_token_id."
+    }
+  }
+}
+
+resource "cloudflare_zero_trust_access_application" "ssh" {
+  count = var.ssh_hostname == "" ? 0 : 1
+
+  account_id = var.account_id
+  type       = "self_hosted"
+  name       = "${var.name} SSH"
+  domain     = var.ssh_hostname
+  destinations = [{
+    type = "public"
+    uri  = var.ssh_hostname
+  }]
+
+  # The same single login method as the UI app. The build service token does
+  # not use it; a support person must sign in with it.
+  allowed_idps         = [var.identity_provider_id]
+  app_launcher_visible = false
+  session_duration     = "1h"
+
+  policies = concat(
+    [{ id = cloudflare_zero_trust_access_policy.build[0].id, precedence = 1 }],
+    local.support_open ? [{ id = cloudflare_zero_trust_access_policy.support.id, precedence = 2 }] : [],
+  )
+}
+
+# Access signs a short-lived SSH certificate for each support session. sshd
+# trusts this CA (openclaw-gateway role, sshd drop-in); no long-lived staff
+# key is ever on the host.
+resource "cloudflare_zero_trust_access_short_lived_certificate" "ssh" {
+  count = var.ssh_hostname == "" ? 0 : 1
+
+  account_id = var.account_id
+  app_id     = cloudflare_zero_trust_access_application.ssh[0].id
 }

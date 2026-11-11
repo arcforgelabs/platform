@@ -25,7 +25,13 @@ customers stack's host_secrets output (`platform-tofu output`, root, no
 terminal), and the backup key pair from <client id>-backup.env, which
 mint-token wrote (tofu/customers README, Backup key). They reach Ansible in
 a 0600 file that is deleted after the run. A secret is never in argv and
-never printed. Internal writers and recovery passphrases come from fixed
+never printed.
+
+Customer hosts are not on the tailnet (platform#986). SSH goes through each
+host's own Cloudflare tunnel (<client id>-ssh.arcforge.space) with
+`cloudflared access ssh`. The Access service token for that comes from the
+same stack's build_service_token output and reaches cloudflared only in the
+environment of the one ssh or ansible-playbook process. Internal writers and recovery passphrases come from fixed
 OpenBao paths using the gateway certificate; keys may initialize custody once.
 Internal runtime delivery uses /run and is removed on success or failure.
 """
@@ -48,13 +54,14 @@ SECRETS = "/etc/arcforge/secrets/customers"
 PLATFORM_TOFU = "/usr/local/sbin/platform-tofu"
 REF = re.compile(r"main|[0-9a-f]{40}")
 CLIENT_ID = re.compile(r"c[a-z0-9]{5}")
-INSTANCE = re.compile(r'^instance:\s*"?([0-9]{2})"?\s*$', re.M)
 MODES = ("check", "apply", "sandbox-test", "restore-test", "model-login")
 DEPLOY_KEY = "/root/.ssh/customers-deploy"
 # Fixed: no argument of the operator reaches the host's shell.
 MODEL_LOGIN = ("sudo -n -u openclaw -H bash -lc 'export XDG_RUNTIME_DIR=/run/user/$(id -u);"
                " exec openclaw models auth login --provider openai --method device-code --set-default'")
 VALUE = re.compile(r"[\x21-\x7e]{1,4096}")
+SSH_ZONE = "arcforge.space"
+PROXY = "ProxyCommand=cloudflared access ssh --hostname %h"
 BACKUP_NAMES = ("r2_access_key_id", "r2_secret_access_key")
 MAINTENANCE_HOST = "prod-arc-maint-01"
 MAINTENANCE_DEPLOY_KEY = "/root/.ssh/maintenance-deploy"
@@ -86,15 +93,56 @@ def parse(argv: list[str]) -> tuple[str, str, str]:
     raise SystemExit(__doc__.split("\n\n")[1])
 
 
-def tunnel_token(dest: str, client: str, env: dict) -> str:
+def customer_outputs(dest: str, env: dict) -> dict:
     out = subprocess.run([PLATFORM_TOFU, "output", "tofu/customers"], cwd=dest, env=env, stdout=subprocess.PIPE)
     if out.returncode:
         raise ValueError("platform-tofu could not read tofu/customers' outputs")
-    hosts = (json.loads(out.stdout).get("host_secrets") or {}).get("value") or {}
+    return json.loads(out.stdout)
+
+
+def tunnel_token(outputs: dict, client: str) -> str:
+    hosts = (outputs.get("host_secrets") or {}).get("value") or {}
     value = (hosts.get(client) or {}).get("tunnel_token")
     if not isinstance(value, str) or not VALUE.fullmatch(value):
         raise ValueError(f"tofu/customers has no tunnel token for {client}; apply tofu/customers first")
     return value
+
+
+SSH_CA = re.compile(r"(ecdsa-sha2-nistp256|ssh-ed25519|ssh-rsa) [A-Za-z0-9+/=]{16,4096}( [\x20-\x7e]{0,200})?")
+
+
+def ssh_ca_key(outputs: dict, client: str) -> str:
+    """The Access short-lived certificate CA for this host (public), or ""."""
+    gateway = ((outputs.get("gateways") or {}).get("value") or {}).get(client) or {}
+    value = gateway.get("ssh_ca_key")
+    if value in (None, ""):
+        return ""
+    if not isinstance(value, str) or not SSH_CA.fullmatch(value.strip()):
+        raise ValueError(f"tofu/customers has an invalid SSH CA key for {client}")
+    return value.strip()
+
+
+EXPIRY = re.compile(r"[0-9]{14}")
+
+
+def support_expiry(outputs: dict, client: str) -> str:
+    """When the customer's support grant ends (OpenSSH expiry-time, UTC), or "" with no open grant."""
+    gateway = ((outputs.get("gateways") or {}).get("value") or {}).get(client) or {}
+    value = gateway.get("support_expiry")
+    if value in (None, ""):
+        return ""
+    if not isinstance(value, str) or not EXPIRY.fullmatch(value):
+        raise ValueError(f"tofu/customers has an invalid support grant end for {client}")
+    return value
+
+
+def ssh_env(outputs: dict, env: dict) -> dict:
+    """The run's environment plus the build service token, for cloudflared only."""
+    token = (outputs.get("build_service_token") or {}).get("value") or {}
+    pair = (token.get("client_id"), token.get("client_secret"))
+    if any(not isinstance(v, str) or not VALUE.fullmatch(v) for v in pair):
+        raise ValueError("tofu/customers has no build service token; apply tofu/customers first")
+    return {**env, "TUNNEL_SERVICE_TOKEN_ID": pair[0], "TUNNEL_SERVICE_TOKEN_SECRET": pair[1]}
 
 
 def backup_keys(client: str) -> dict:
@@ -186,20 +234,19 @@ def internal_backup(client: str, initialize: bool = False) -> dict:
         request("POST", "auth/token/revoke-self", {}, token=token)
 
 
-def model_login(dest: str, client: str, maintenance: bool = False, team: bool = False) -> int:
+def model_login(dest: str, client: str, maintenance: bool = False, team: bool = False, env: dict | None = None) -> int:
+    proxy = []
     if team:
         host, key = TEAM_HOST, TEAM_DEPLOY_KEY
     elif maintenance:
         host, key = MAINTENANCE_HOST, MAINTENANCE_DEPLOY_KEY
     else:
-        with open(os.path.join(dest, "customers", f"{client}.yaml")) as f:
-            found = INSTANCE.search(f.read())
-        host = f"prod-gw-{client}-{found.group(1) if found else '01'}"
-        key = DEPLOY_KEY
-    cmd = ["ssh", "-t", "-i", key, "-p", "2222", "-o", "BatchMode=yes",
+        # Through the customer host's own tunnel (platform#986).
+        host, key, proxy = f"{client}-ssh.{SSH_ZONE}", DEPLOY_KEY, ["-o", PROXY]
+    cmd = ["ssh", "-t", "-i", key, "-p", "2222", "-o", "BatchMode=yes", *proxy,
            "-o", "StrictHostKeyChecking=accept-new", f"arcforge@{host}", MODEL_LOGIN.replace('exec openclaw ',
                'exec /usr/local/libexec/openclaw-team-cli ') if team else MODEL_LOGIN]
-    return subprocess.run(cmd).returncode
+    return subprocess.run(cmd, env=env).returncode if env is not None else subprocess.run(cmd).returncode
 
 
 def maintenance_inputs(dest: str, env: dict, team: bool = False) -> tuple[dict, dict]:
@@ -323,16 +370,25 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
             return team_layout(dest, env)
         if mode == "model-login":
             print(f"platform-customer-gateway: model-login {client}", file=sys.stderr)
-            return model_login(dest, client, maintenance, team)
+            if maintenance or team:
+                return model_login(dest, client, maintenance, team)
+            return model_login(dest, client, env=ssh_env(customer_outputs(dest, env), env))
         if mode == "keys":
             internal_backup(client, initialize=True)
             print("platform-customer-gateway: independent backup custody ready", file=sys.stderr)
             return 0
         internal_identity = None
+        run_env = env
+        ssh_ca = ""
+        expiry = ""
         if maintenance or team:
             secrets, internal_identity = maintenance_inputs(dest, env, team=team)
         else:
-            secrets = {"tunnel_token": tunnel_token(dest, client, env), **backup_keys(client)}
+            outputs = customer_outputs(dest, env)
+            secrets = {"tunnel_token": tunnel_token(outputs, client), **backup_keys(client)}
+            run_env = ssh_env(outputs, env)
+            ssh_ca = ssh_ca_key(outputs, client)
+            expiry = support_expiry(outputs, client)
     except rs.Refused as reason:
         print(f"platform-customer-gateway: refused: {reason}", file=sys.stderr)
         return 1
@@ -353,6 +409,11 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
             extra["openclaw_gateway_internal"] = internal_identity
         else:
             extra["customer"] = client
+            if ssh_ca:
+                # Public key: sshd trusts it for granted support sessions.
+                extra["openclaw_gateway_ssh_ca"] = ssh_ca
+                # Empty: no open grant, so sshd accepts no support certificate.
+                extra["openclaw_gateway_support_expiry"] = expiry
         if mode == "sandbox-test":
             extra["openclaw_gateway_sandbox_test"] = True
         if mode == "restore-test":
@@ -361,7 +422,7 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
         cmd = ["ansible-playbook", playbook, "--extra-vars", json.dumps(extra)]
         if mode == "check":
             cmd += ["--check", "--diff"]
-        return subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=env).returncode
+        return subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=run_env).returncode
     finally:
         os.unlink(secrets_file)
 

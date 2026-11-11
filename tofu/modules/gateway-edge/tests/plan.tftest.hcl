@@ -88,3 +88,129 @@ run "shared_origin_is_refused" {
   }
   expect_failures = [var.widget_hostname]
 }
+
+run "no_ssh_route_by_default" {
+  command = plan
+  assert {
+    condition = (
+      length(cloudflare_zero_trust_access_application.ssh) == 0 &&
+      length(cloudflare_zero_trust_access_policy.build) == 0 &&
+      length(cloudflare_dns_record.gateway) == 2
+    )
+    error_message = "Internal callers get no SSH route through the tunnel."
+  }
+}
+
+run "ssh_route_for_build_only" {
+  command = plan
+  variables {
+    ssh_hostname           = "cacme0-ssh.arcforge.space"
+    build_service_token_id = "svc-token-build"
+  }
+  assert {
+    condition     = cloudflare_zero_trust_access_application.ssh[0].domain == "cacme0-ssh.arcforge.space" && length(cloudflare_zero_trust_access_application.ssh[0].policies) == 1
+    error_message = "SSH app on its own hostname, one policy."
+  }
+  assert {
+    condition     = cloudflare_zero_trust_access_application.ssh[0].allowed_idps == toset(["idp-otp"])
+    error_message = "The SSH app allows only the customer's one login method."
+  }
+  assert {
+    condition     = cloudflare_zero_trust_access_policy.build[0].decision == "non_identity"
+    error_message = "Build policy is a service-token (non-identity) policy."
+  }
+  assert {
+    condition     = [for i in cloudflare_zero_trust_access_policy.build[0].include : i.service_token.token_id] == ["svc-token-build"]
+    error_message = "Build policy admits only the build service token."
+  }
+  assert {
+    condition = (
+      length(cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress) == 4 &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[2].hostname == "cacme0-ssh.arcforge.space" &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[2].service == "ssh://localhost:2222" &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[3].service == "http_status:404"
+    )
+    error_message = "SSH ingress before the catch-all 404."
+  }
+  assert {
+    condition     = contains(keys(cloudflare_dns_record.gateway), "cacme0-ssh.arcforge.space")
+    error_message = "SSH hostname has its CNAME."
+  }
+}
+
+run "ssh_route_without_service_token_is_refused" {
+  command = plan
+  variables {
+    ssh_hostname = "cacme0-ssh.arcforge.space"
+  }
+  expect_failures = [cloudflare_zero_trust_access_policy.build]
+}
+
+run "ssh_route_on_ui_hostname_is_refused" {
+  command = plan
+  variables {
+    ssh_hostname           = "cacme0.arcforge.space"
+    build_service_token_id = "svc-token-build"
+  }
+  expect_failures = [var.ssh_hostname]
+}
+
+run "support_closed_without_a_grant" {
+  command = plan
+  assert {
+    condition     = length(cloudflare_zero_trust_access_application.gateway.policies) == 1
+    error_message = "No grant: only the customer's staff policy is on the UI app."
+  }
+}
+
+run "support_open_while_the_grant_runs" {
+  command = plan
+  variables {
+    ssh_hostname           = "cacme0-ssh.arcforge.space"
+    build_service_token_id = "svc-token-build"
+    support_until          = "2999-01-01T00:00:00Z"
+  }
+  assert {
+    condition = (
+      length(cloudflare_zero_trust_access_application.gateway.policies) == 1 &&
+      length(cloudflare_zero_trust_access_application.ssh[0].policies) == 2 &&
+      length(cloudflare_zero_trust_access_short_lived_certificate.ssh) == 1
+    )
+    error_message = "Open grant: support on the SSH app only (never the customer UI); SSH sessions get short-lived certificates."
+  }
+  assert {
+    condition     = output.support_ssh_expiry == "29990101000000"
+    error_message = "The host gets the grant end as an OpenSSH expiry-time."
+  }
+}
+
+run "support_closed_after_the_grant_ends" {
+  command = plan
+  variables {
+    ssh_hostname           = "cacme0-ssh.arcforge.space"
+    build_service_token_id = "svc-token-build"
+    support_until          = "2026-01-02T00:00:00Z"
+  }
+  assert {
+    condition = (
+      length(cloudflare_zero_trust_access_application.gateway.policies) == 1 &&
+      length(cloudflare_zero_trust_access_application.ssh[0].policies) == 1
+    )
+    error_message = "Ended grant: support is off both apps at the next plan."
+  }
+  assert {
+    condition     = output.support_ssh_expiry == ""
+    error_message = "Ended grant: no support name on the host."
+  }
+}
+
+run "internal_host_keeps_support" {
+  command = plan
+  variables {
+    support_until = "always"
+  }
+  assert {
+    condition     = length(cloudflare_zero_trust_access_application.gateway.policies) == 2
+    error_message = "Internal hosts keep the support policy."
+  }
+}

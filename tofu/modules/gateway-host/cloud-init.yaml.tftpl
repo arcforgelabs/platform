@@ -1,8 +1,12 @@
 #cloud-config
 # First boot only: the host name, the arcforge admin user, sshd on port 2222
-# with root login off, Tailscale (joined with the caller's tag) and cloudflared
-# (installed, not started). Everything else is the openclaw-gateway role,
-# which Ansible runs from the gateway over the tailnet to port 2222.
+# with root login off, and cloudflared. With a tailnet tag: Tailscale joins
+# with that tag and cloudflared is installed but not started; Ansible runs from
+# the gateway over the tailnet to port 2222. Without one (customer Gateways,
+# platform#986): no Tailscale; only root may reach the metadata service;
+# cloudflared starts with the tunnel token, and Ansible reaches port 2222
+# through the tunnel. Everything else is the
+# openclaw-gateway role.
 hostname: ${hostname}
 preserve_hostname: false
 # Ubuntu already has an "operator" group, so the admin user is "arcforge".
@@ -34,10 +38,48 @@ write_files:
       ListenStream=
       ListenStream=0.0.0.0:2222
       ListenStream=[::]:2222
+%{ if tailnet_tag != null ~}
   - path: /run/tailscale-join.key
     permissions: "0600"
     owner: root:root
     content: ${authkey}
+%{ endif ~}
+%{ if tunnel_token != null ~}
+  # This user data holds the tunnel token, and the metadata service gives it
+  # to any local process. Only root may reach that service (metadata-guard.nft;
+  # the openclaw-gateway role keeps the same file and unit).
+  - path: /etc/arcforge/metadata-guard.nft
+    permissions: "0644"
+    owner: root:root
+    content: |
+      ${indent(6, metadata_guard)}
+  - path: /etc/systemd/system/arcforge-metadata-guard.service
+    permissions: "0644"
+    owner: root:root
+    content: |
+      ${indent(6, metadata_guard_unit)}
+  # The same file and unit the openclaw-gateway role manages (cloudflared.yml).
+  - path: /etc/cloudflared/token
+    permissions: "0600"
+    owner: root:root
+    content: ${tunnel_token}
+  - path: /etc/systemd/system/cloudflared.service
+    permissions: "0644"
+    owner: root:root
+    content: |
+      [Unit]
+      Description=Cloudflare Tunnel connector
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      ExecStart=/usr/bin/cloudflared --no-autoupdate tunnel run --token-file /etc/cloudflared/token
+      Restart=on-failure
+      RestartSec=5
+
+      [Install]
+      WantedBy=multi-user.target
+%{ endif ~}
   - path: /run/arcforge-firstboot.sh
     permissions: "0700"
     owner: root:root
@@ -58,7 +100,7 @@ write_files:
         rm -rf "$GNUPGHOME"
         if [ "$pubs" != 1 ] || [ "$got" != "$2" ]; then
           echo "apt key mismatch for $1: got $got ($pubs keys), want $2" >&2
-          rm -f "$key" /run/tailscale-join.key
+          rm -f "$key" /run/tailscale-join.key /etc/cloudflared/token
           exit 1
         fi
         gpg --dearmor <"$key" >"$3" 2>/dev/null || install -m 0644 "$key" "$3"
@@ -67,12 +109,20 @@ write_files:
       }
 
       systemctl daemon-reload
+%{ if tunnel_token != null ~}
+      # Before anything else: apt or a later step must not run with the
+      # metadata service open to other users.
+      command -v nft >/dev/null || { apt-get update; apt-get install -y nftables; }
+      systemctl enable --now arcforge-metadata-guard.service
+%{ endif ~}
       systemctl restart ssh.socket
 
+%{ if tailnet_tag != null ~}
       trust_key https://pkgs.tailscale.com/stable/ubuntu/resolute.noarmor.gpg \
         ${tailscale_apt_key_fpr} /usr/share/keyrings/tailscale-archive-keyring.gpg
       echo 'deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/ubuntu resolute main' \
         >/etc/apt/sources.list.d/tailscale.list
+%{ endif ~}
 
       trust_key https://pkg.cloudflare.com/cloudflare-public-v2.gpg \
         ${cloudflare_apt_key_fpr} /usr/share/keyrings/cloudflare-public-v2.gpg
@@ -80,10 +130,19 @@ write_files:
         >/etc/apt/sources.list.d/cloudflared.list
 
       apt-get update
+%{ if tailnet_tag != null ~}
       apt-get install -y "tailscale=${tailscale_version}" cloudflared
       apt-mark hold tailscale
       tailscale up --auth-key=file:/run/tailscale-join.key --hostname=${hostname} \
         --advertise-tags=${tailnet_tag}
       rm -f /run/tailscale-join.key
+%{ else ~}
+      apt-get install -y cloudflared
+%{ endif ~}
+%{ if tunnel_token != null ~}
+      chmod 0700 /etc/cloudflared
+      systemctl daemon-reload
+      systemctl enable --now cloudflared.service
+%{ endif ~}
 runcmd:
   - [bash, /run/arcforge-firstboot.sh]

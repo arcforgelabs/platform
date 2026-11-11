@@ -19,12 +19,14 @@
   notify: Restart cloudflared
 
 # The token is read from the file, so it never shows in the process list.
+# Byte for byte the unit cloud-init writes (tofu/modules/gateway-host), so
+# the first run on a host reached through this tunnel does not restart it.
 - name: Install the cloudflared service
   ansible.builtin.copy:
     dest: /etc/systemd/system/cloudflared.service
     content: |
       [Unit]
-      Description=Cloudflare Tunnel connector for {{ openclaw_gateway_hostname }}
+      Description=Cloudflare Tunnel connector
       After=network-online.target
       Wants=network-online.target
 

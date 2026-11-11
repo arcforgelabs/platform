@@ -7,8 +7,13 @@ output "widget_hostname" {
 }
 
 output "host" {
-  description = "Linode label, OS host name and tailnet machine name. Ansible reaches it as this name over MagicDNS, port 2222."
+  description = "Linode label and OS host name. The host is not on the tailnet (platform#986)."
   value       = module.host.hostname
+}
+
+output "ssh_hostname" {
+  description = "Ansible reaches sshd through the tunnel at this name (cloudflared access ssh, build service token)."
+  value       = local.ssh_hostname
 }
 
 output "linode_id" {
@@ -46,4 +51,17 @@ output "host_secrets" {
   value = {
     tunnel_token = module.edge.host_secrets.tunnel_token
   }
+}
+
+output "ssh_ca_public_key" {
+  description = "Not secret. The openclaw-gateway role makes sshd trust it."
+  value       = module.edge.ssh_ca_public_key
+}
+
+output "support_open" {
+  value = module.edge.support_open
+}
+
+output "support_ssh_expiry" {
+  value = module.edge.support_ssh_expiry
 }
