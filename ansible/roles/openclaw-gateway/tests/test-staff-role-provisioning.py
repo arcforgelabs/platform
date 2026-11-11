@@ -29,6 +29,13 @@ class StaffRoles(unittest.TestCase):
             'member-id': 'member', 'admin-id': 'administrator', 'former-id': 'unassigned',
         })
 
+    def test_console_box_administrators_get_the_administrator_role(self):
+        # The staff list from the console (Keycloak box groups) names its administrators.
+        identity = IDENTITY | {'administrators': ['member@arcforge.au']}
+        self.assertEqual(owner.assignments(identity, PROFILES), {
+            'member-id': 'administrator', 'admin-id': 'administrator', 'former-id': 'unassigned',
+        })
+
     def test_private_rpc_never_puts_owner_credential_in_argv_or_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp); state = home / '.openclaw'; state.mkdir()

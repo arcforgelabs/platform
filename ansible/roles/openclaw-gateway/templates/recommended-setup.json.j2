@@ -121,7 +121,8 @@
 {%- set staff_scopes = ['operator.read', 'operator.write', 'operator.approvals', 'operator.questions'] -%}
 {%- set identity_scopes = {} -%}
 {%- for email in c.staff.emails -%}
-{%- set _ = identity_scopes.update({email: ['operator.admin'] if email == c.support_email else staff_scopes}) -%}
+{#- administrators: the box's administer group in Keycloak, when the staff list comes from the console (platform-customer-gateway). -#}
+{%- set _ = identity_scopes.update({email: ['operator.admin'] if email == c.support_email or email in c.administrators | default([]) else staff_scopes}) -%}
 {%- endfor -%}
 {%- set _ = setup.gateway.auth.update({'identityScopes': identity_scopes}) -%}
 {# Recommended settings are recursively merged: explicitly retire the old observer

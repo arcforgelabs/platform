@@ -66,6 +66,12 @@ class InternalProfile(unittest.TestCase):
                         'admin@arcforge.au': ['operator.admin'],
                     })
                     self.assertNotIn('assignments', roles)  # Stock has no by-email role assignment.
+                    # A box administrator from the console gets the same scope as support.
+                    values['openclaw_gateway_identity'] = values['openclaw_gateway_identity'] | {'administrators': ['staff@arcforge.au']}
+                    console = json.loads(Templar(loader=DataLoader(), variables=values).template(template))
+                    self.assertEqual(console['gateway']['auth']['identityScopes'], {
+                        'staff@arcforge.au': ['operator.admin'], 'admin@arcforge.au': ['operator.admin'],
+                    })
 
                 else:
                     self.assertEqual(config['gateway']['roles'], {

@@ -25,7 +25,8 @@ def assignments(identity, profiles):
         if len(found) != 1 or found[0]['id'] == 'gateway-owner':
             raise ValueError('staff sign-in must first establish one non-owner verified profile')
         profile_id = found[0]['id']
-        role = 'administrator' if email == support else 'member'
+        # administrators: the box's administer group, when the list is from the console.
+        role = 'administrator' if email == support or email in identity.get('administrators', []) else 'member'
         if profile_id in selected:
             raise ValueError('distinct staff emails must resolve to distinct profiles')
         selected[profile_id] = role

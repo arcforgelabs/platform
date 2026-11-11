@@ -181,3 +181,22 @@ run "wildcard_is_not_an_individual_staff_identity" {
   }
   expect_failures = [var.staff]
 }
+
+run "account_access_admits_the_arc_forge_account" {
+  command = plan
+  variables { account_access = true }
+
+  assert {
+    condition     = length(output.gateway_config.staff.emails) == 0 && output.gateway_config.box.account == "c235hc" && output.gateway_config.box.id == "bhkbde"
+    error_message = "The run reads the user list from the box's Keycloak groups, not from this stack."
+  }
+}
+
+run "explicit_staff_list_by_default" {
+  command = plan
+
+  assert {
+    condition     = !contains(keys(output.gateway_config), "box") && output.gateway_config.staff.emails == tolist(["operator@arcforge.au", "member@arcforge.au"])
+    error_message = "Off by default: the explicit staff list, with no box."
+  }
+}

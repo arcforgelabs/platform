@@ -88,4 +88,11 @@ v1_include = v2_rows['module.gateway["cacme0"].module.edge.cloudflare_zero_trust
 assert [i["email"]["email"] for i in v1_include] == ["ann@acme.example", "bob@acme.example"] and all(i["oidc"] is None for i in v1_include)
 assert sorted(v2_rows['module.gateway["b4x9tz"].module.host.linode_instance.gateway']["tags"]) == ["box:b4x9tz", "client:cqrs00", "customer", "env:prod", "role:gw"]
 assert sorted(v2_rows['module.gateway["cacme0"].module.host.linode_instance.gateway']["tags"]) == ["client:cacme0", "customer", "env:prod", "role:gw"], "A first box keeps its tags"
+# Console-driven access: one organization claim rule for the Arc Forge
+# account, and no address rule. Support keeps its own group.
+account_plan = next(e["test_plan"] for e in events if e.get("type") == "test_plan" and e.get("@testrun") == "account_access_admits_the_arc_forge_account")
+account_rows = {r["address"]: r["values"] for r in resources(account_plan["planned_values"]["root_module"])}
+account_include = account_rows["module.edge.cloudflare_zero_trust_access_group.staff"]["include"]
+assert [(i["oidc"]["claim_name"], i["oidc"]["claim_value"], i["oidc"]["identity_provider_id"]) for i in account_include] == [("organization", "c235hc", "idp-arcforge")]
+assert all(i["email"] is None and i["email_domain"] is None for i in account_include)
 print("PASS: maintenance edge assembly, sensitive/narrow handoff, 9 customer state moves and the version 2 account claim rule")

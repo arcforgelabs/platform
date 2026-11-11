@@ -59,4 +59,11 @@ token_reads = [r for r in edge_call['module']['resources']
 assert len(token_reads) == 1
 assert token_reads[0]['count_expression']['references'] == ['var.token_from_secret']
 assert plan['output_changes']['host_secrets']['after_unknown'] == {'tunnel_token': True}
+# Console-driven access: one organization claim rule for the Arc Forge
+# account, and no address rule. Support keeps its own group.
+account_plan = next(e['test_plan'] for e in events if e.get('type') == 'test_plan' and e.get('@testrun') == 'account_access_admits_the_arc_forge_account')
+account_rows = {r['address']: r['values'] for r in resources(account_plan['planned_values']['root_module'])}
+account_include = account_rows['module.edge.cloudflare_zero_trust_access_group.staff']['include']
+assert [(i['oidc']['claim_name'], i['oidc']['claim_value'], i['oidc']['identity_provider_id']) for i in account_include] == [('organization', 'c235hc', 'idp-arcforge')]
+assert all(i['email'] is None and i['email_domain'] is None for i in account_include)
 print('PASS: team shared edge, exact staff admission and narrow private controller handoff')
