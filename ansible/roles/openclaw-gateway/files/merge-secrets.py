@@ -1,10 +1,11 @@
 """Merge provider secrets into ~/.openclaw/secrets.json, mode 0600.
 
 Reads a JSON object on stdin: {"tunnel_token", "r2_access_key_id",
-"r2_secret_access_key", "backup_passphrase"}. Makes the Gateway password
-once. The backup passphrase comes from OpenBao custody on the gateway, for
-customer and internal hosts alike, so a rebuilt host reads its old backups.
-A differing value already on the host is refused, never rotated.
+"r2_secret_access_key", "backup_passphrase", "backup_prefix"}. Makes the
+Gateway password once. The backup passphrase comes from OpenBao custody on the
+gateway, for customer and internal hosts alike, so a rebuilt host reads its old
+backups. A differing value already on the host is refused, never rotated,
+unless this run moves backups to a new folder (see below).
 Keeps every other value already in the file
 (for example the OpenAI key, which a person adds). Prints one JSON line with
 "changed" and the names of the keys present, never a value.
@@ -32,11 +33,31 @@ offsite = data.setdefault("storage", {}).setdefault("offsite", {})
 phrase = given.get("backup_passphrase")
 if not isinstance(phrase, str) or not phrase:
     raise SystemExit("no independent backup passphrase; it must come from OpenBao custody")
+
+
+def live_prefix():
+    """The backup folder the host's current config writes to, or None.
+
+    This task runs before the new config is written, so openclaw.json still
+    names the folder the old passphrase encrypted."""
+    try:
+        with open(os.path.expanduser("~/.openclaw/openclaw.json")) as f:
+            prefix = json.load(f)["storage"]["locations"]["offsite"]["settings"]["prefix"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return prefix if isinstance(prefix, str) and prefix else None
+
+
 # A host made its own passphrase before custody existed (customer hosts before
-# 11 Nov 2026). Custody created in this run may replace it once; the host's
-# old backup folder then needs a new backup_prefix (customers/README.md).
-if "passphrase" in offsite and offsite["passphrase"] != phrase and not given.get("backup_passphrase_created"):
-    raise SystemExit("target backup passphrase differs from independent custody; refusing rotation")
+# 11 Nov 2026). The custody passphrase may replace it only when this run also
+# moves backups to a new folder (backup_prefix, customers/README.md): the old
+# folder keeps its marker and objects, and the new folder starts clean. This
+# holds on a retry after an interrupted run, because the old config stays
+# until the run gets past this task.
+if "passphrase" in offsite and offsite["passphrase"] != phrase:
+    target, old = given.get("backup_prefix"), live_prefix()
+    if not (isinstance(target, str) and target and old and old != target):
+        raise SystemExit("target backup passphrase differs from independent custody; refusing rotation")
 offsite["passphrase"] = phrase
 offsite["accessKeyId"] = given["r2_access_key_id"]
 offsite["secretAccessKey"] = given["r2_secret_access_key"]

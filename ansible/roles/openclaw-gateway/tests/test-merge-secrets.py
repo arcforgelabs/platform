@@ -52,16 +52,40 @@ class MergeSecretsTests(unittest.TestCase):
             self.assertEqual(self.merge(home, {**given, "r2_secret_access_key": "synthetic-new-writer"}).returncode, 0)
             self.assertEqual(json.loads(path.read_text())["memory"], data["memory"])
 
-    def test_new_custody_replaces_a_host_made_passphrase_once(self):
+    def test_custody_replaces_a_host_made_passphrase_only_with_a_new_folder(self):
+        def host(home, prefix):
+            root = Path(home) / ".openclaw"
+            root.mkdir(exist_ok=True)
+            (root / "secrets.json").write_text(json.dumps({"storage": {"offsite": {"passphrase": "synthetic-host-made"}}}))
+            if prefix:
+                (root / "openclaw.json").write_text(json.dumps(
+                    {"storage": {"locations": {"offsite": {"settings": {"prefix": prefix}}}}}))
+            return root / "secrets.json"
+
+        given = {**PROVIDER, "backup_passphrase": "synthetic-custody"}
+        for prefix, target in (("openclaw-2", "openclaw-2"), (None, "openclaw-3"), ("openclaw-2", None)):
+            with tempfile.TemporaryDirectory() as home:
+                path = host(home, prefix)
+                before = path.read_bytes()
+                result = self.merge(home, {**given, **({"backup_prefix": target} if target else {})})
+                self.assertNotEqual(result.returncode, 0)  # same folder, or folder unknown: refuse
+                self.assertIn("refusing rotation", result.stderr)
+                self.assertEqual(path.read_bytes(), before)
+
+        # c0test: custody exists from an earlier interrupted run; the host still
+        # has its own passphrase and the old config. Every retry may migrate.
         with tempfile.TemporaryDirectory() as home:
-            path = Path(home) / ".openclaw/secrets.json"
-            path.parent.mkdir()
-            path.write_text(json.dumps({"storage": {"offsite": {"passphrase": "synthetic-host-made"}}}))
-            given = {**PROVIDER, "backup_passphrase": "synthetic-custody"}
-            self.assertNotEqual(self.merge(home, given).returncode, 0)  # custody already existed: refuse
-            result = self.merge(home, {**given, "backup_passphrase_created": True})
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(json.loads(path.read_text())["storage"]["offsite"]["passphrase"], "synthetic-custody")
+            path = host(home, "openclaw-2")
+            moving = {**given, "backup_prefix": "openclaw-3"}
+            for _ in range(2):
+                result = self.merge(home, moving)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(path.read_text())["storage"]["offsite"]["passphrase"], "synthetic-custody")
+            # Once the new config is live, the new folder is bound to custody.
+            (Path(home) / ".openclaw/openclaw.json").write_text(json.dumps(
+                {"storage": {"locations": {"offsite": {"settings": {"prefix": "openclaw-3"}}}}}))
+            self.assertNotEqual(self.merge(home, {**moving, "backup_passphrase": "synthetic-other"}).returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
