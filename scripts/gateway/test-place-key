@@ -235,6 +235,21 @@ class PlaceKeyTests(unittest.TestCase):
         code, _, _ = self.run_main(["apply/tailscale.env", "TF_VAR_application_staff"], value)
         self.assertEqual(code, 1)
 
+    def test_internal_account_owner_is_one_staff_email_for_keycloak(self):
+        path = os.path.join(self.dir, "apply", "keycloak.env")
+        with open(path, "w") as target:
+            target.write(self.read(self.env))
+        os.chmod(path, 0o600)
+        code, _, err = self.run_main(["apply/keycloak.env", "TF_VAR_internal_account_owner"], "ops.person@arcforge.au")
+        self.assertEqual(code, 0, err)
+        before = self.read(path)
+        for bad in ["identity@arcforge.au", "person@example.com", "ops.person@arcforge.au\nINJECT=1"]:
+            code, _, _ = self.run_main(["apply/keycloak.env", "TF_VAR_internal_account_owner", "--replace"], bad)
+            self.assertEqual(code, 1)
+            self.assertEqual(self.read(path), before)
+        code, _, _ = self.run_main(["apply/tailscale.env", "TF_VAR_internal_account_owner"], "ops.person@arcforge.au")
+        self.assertEqual(code, 1)
+
     def test_operator_ssh_public_key(self):
         key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKAmqotUI93x9SXSqUWALNpOV8RbhY0ldbXo/m9to8zq ops@example"
         code, _, _ = self.run_main(["apply/tailscale.env", "TF_VAR_operator_ssh_public_key"], key + "\n")

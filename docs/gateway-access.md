@@ -279,6 +279,8 @@ Send one value on stdin through the authenticated operator connection.
 - `TF_VAR_application_staff` belongs only to `plan|apply/keycloak.env`.
   It takes the existing roster schema: email keys with first_name, last_name
   and enabled fields. It cannot set passwords or assert email verification.
+- `TF_VAR_internal_account_owner` also belongs only to `plan|apply/keycloak.env`:
+  one roster email, the Owner of the Arc Forge account (`tofu/keycloak` internal.tf).
 - These files must already exist with protected credentials.
   The command preserves unrelated fields and requires `--replace` for an existing input.
 - For work-gateway, use team.arcforge.space for TF_VAR_hostname. The required
