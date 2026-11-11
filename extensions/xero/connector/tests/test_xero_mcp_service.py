@@ -280,6 +280,14 @@ def cached_names(path):
     return [t["name"] for t in json.loads(Path(path).read_text())["backends"]["fake"]]
 
 
+def cache_holds(path, names):
+    """True once the cache file holds exactly these names (it may not exist yet)."""
+    try:
+        return cached_names(path) == names
+    except (OSError, ValueError, KeyError):
+        return False
+
+
 class CatalogCacheTests(unittest.TestCase):
     """initialize and tools/list never wait for the backend chain."""
 
@@ -334,7 +342,7 @@ class CatalogCacheTests(unittest.TestCase):
         svc = self.start()
         xero_mcp._ensure_started()  # what serve_http does before serving
         svc.wait_until(lambda: svc.backend.status == "up")
-        self.assertEqual(cached_names(svc.catalog_path), ["echo", "crash"])
+        svc.wait_until(lambda: cache_holds(svc.catalog_path, ["echo", "crash"]))
         self.assertEqual(svc.backend.restarts, 0)
 
     def test_cache_from_another_release_is_ignored(self):
@@ -343,6 +351,8 @@ class CatalogCacheTests(unittest.TestCase):
         session = svc.initialize()
         self.assertNotIn("retired-tool", svc.list_tools(session))
         svc.wait_until(lambda: svc.backend.status == "up")
+        # status turns "up" before _on_backend_up writes the cache, so wait for the write.
+        svc.wait_until(lambda: cache_holds(svc.catalog_path, ["echo", "crash"]))
         self.assertEqual(cached_names(svc.catalog_path), ["echo", "crash"], "rewritten for this release")
 
     def test_cache_refreshes_after_backend_restart(self):
