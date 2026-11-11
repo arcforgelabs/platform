@@ -21100,14 +21100,14 @@ function parseClaws(raw) {
   );
 }
 __name(parseClaws, "parseClaws");
-function clawsFor(email, records) {
+function clawsFor(email, records, on = []) {
   const address = email.trim().toLowerCase();
   const at = address.lastIndexOf("@");
   if (at < 1) return [];
   const domain = address.slice(at + 1);
   return records.filter(
-    (c) => (c.emails ?? []).some((e) => e.toLowerCase() === address) || (c.email_domains ?? []).some((d) => d.toLowerCase() === domain)
-  ).map((c) => ({
+    (c) => !c.account && ((c.emails ?? []).some((e) => e.toLowerCase() === address) || (c.email_domains ?? []).some((d) => d.toLowerCase() === domain))
+  ).concat(on).map((c) => ({
     name: c.name,
     label: c.label || c.name,
     url: `https://${c.hostname}/`,
@@ -21519,8 +21519,14 @@ __name(randomBytes, "randomBytes");
 // worker/routes/accounts.ts
 var handleAccounts = /* @__PURE__ */ __name(async () => null, "handleAccounts");
 
-// worker/routes/boxes.ts
-var handleBoxes = /* @__PURE__ */ __name(async () => null, "handleBoxes");
+// worker/audit.ts
+async function audit(ctx, accountId, action, target) {
+  if (!ctx.db) return;
+  await ctx.db.prepare(
+    "INSERT INTO account_audit (account_id, actor_uid, action, target, at) VALUES (?, ?, ?, ?, ?)"
+  ).bind(accountId, ctx.identity.uid ?? "", action, target, Date.now()).run();
+}
+__name(audit, "audit");
 
 // worker/routes/context.ts
 var headers = {
@@ -21533,24 +21539,116 @@ function json2(body2, status2 = 200) {
 }
 __name(json2, "json");
 
-// worker/audit.ts
-async function audit(ctx, accountId, action, target) {
-  if (!ctx.db) return;
-  await ctx.db.prepare(
-    "INSERT INTO account_audit (account_id, actor_uid, action, target, at) VALUES (?, ?, ?, ?, ?)"
-  ).bind(accountId, ctx.identity.uid ?? "", action, target, Date.now()).run();
+// worker/routes/boxes.ts
+var ACCOUNT = "(c[0-9a-hjkmnp-tv-z]{5})";
+var BOX = "([bc][0-9a-hjkmnp-tv-z]{5})";
+var UID2 = "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})";
+var LIST = new RegExp(`^/api/accounts/${ACCOUNT}/boxes$`);
+var USER = new RegExp(`^/api/accounts/${ACCOUNT}/boxes/${BOX}/users/${UID2}$`);
+var LEVELS = ["operate", "administer"];
+async function accountBoxes(ctx, accountId) {
+  const records = parseClaws(await ctx.claws.get("claws"));
+  return records.filter((r) => r.account === accountId).sort((a, b) => (a.label || a.name).localeCompare(b.label || b.name));
 }
-__name(audit, "audit");
+__name(accountBoxes, "accountBoxes");
+async function boxesOn(dir, uid, records) {
+  const accounts = new Set((await dir.accountsOf(uid)).map((a) => a.id));
+  const mine = records.filter((r) => r.account && accounts.has(r.account));
+  const lists = await Promise.all(
+    mine.map((r) => dir.boxUsers(r.account, r.name))
+  );
+  return mine.filter((_, i) => lists[i].some((u) => u.uid === uid));
+}
+__name(boxesOn, "boxesOn");
+function view(r, users) {
+  return {
+    id: r.name,
+    label: r.label || r.name,
+    url: `https://${r.hostname}/`,
+    ...r.status ? { status: r.status } : {},
+    ...users ? { users } : {}
+  };
+}
+__name(view, "view");
+async function readLevel(request) {
+  let body2;
+  try {
+    body2 = await request.json();
+  } catch {
+    throw new BadRequest('send {"level": "operate" | "administer"}');
+  }
+  const level = body2?.level;
+  if (typeof body2 !== "object" || body2 === null || Object.keys(body2).some((k) => k !== "level") || !LEVELS.includes(level))
+    throw new BadRequest('send {"level": "operate" | "administer"}');
+  return level;
+}
+__name(readLevel, "readLevel");
+var BadRequest = class extends Error {
+  static {
+    __name(this, "BadRequest");
+  }
+};
+var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
+  const path = ctx.url.pathname;
+  const list = LIST.exec(path);
+  const user = list ? null : USER.exec(path);
+  if (!list && !user) return null;
+  if (!ctx.dir) return json2({ error: "not connected" }, 404);
+  const dir = ctx.dir;
+  try {
+    if (list) {
+      if (request.method !== "GET")
+        return json2({ error: "method not allowed" }, 405);
+      const accountId2 = list[1];
+      const role = await authorize(dir, ctx.identity, accountId2, "boxes.read");
+      const records = await accountBoxes(ctx, accountId2);
+      const lists = await Promise.all(
+        records.map((r) => dir.boxUsers(accountId2, r.name))
+      );
+      if (role === "owner" || role === "admin")
+        return json2({ boxes: records.map((r, i) => view(r, lists[i])) });
+      return json2({
+        boxes: records.filter((_, i) => lists[i].some((u) => u.uid === ctx.identity.uid)).map((r) => view(r))
+      });
+    }
+    const [, accountId, boxId, uid] = user;
+    if (request.method !== "PUT" && request.method !== "DELETE")
+      return json2({ error: "method not allowed" }, 405);
+    await authorize(dir, ctx.identity, accountId, "boxes.users.manage");
+    if (!(await accountBoxes(ctx, accountId)).some((r) => r.name === boxId))
+      throw new HttpError(404, "not found");
+    const level = request.method === "PUT" ? await readLevel(request) : null;
+    await dir.setBoxUser(accountId, boxId, uid, level);
+    await audit(
+      ctx,
+      accountId,
+      level ? `box.user.${level}` : "box.user.remove",
+      `${boxId}/${uid}`
+    );
+    await ctx.queue?.send({
+      schema_version: 1,
+      source: "console",
+      kind: "box.users",
+      account_id: accountId,
+      box_id: boxId,
+      request_id: crypto.randomUUID()
+    });
+    return json2({ box: boxId, uid, level, applied: false });
+  } catch (e) {
+    if (e instanceof BadRequest) return json2({ error: e.message }, 400);
+    throw e;
+  }
+}, "handleBoxes");
 
 // worker/routes/team.ts
-var UID2 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+var UID3 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 var PATHS = {
   team: new RegExp("^/api/accounts/([a-z0-9]{6})/team$"),
   invites: new RegExp("^/api/accounts/([a-z0-9]{6})/invites$"),
-  invite: new RegExp(`^/api/accounts/([a-z0-9]{6})/invites/(${UID2})$`),
-  resend: new RegExp(`^/api/accounts/([a-z0-9]{6})/invites/(${UID2})/resend$`),
-  role: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID2})/role$`),
-  member: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID2})$`)
+  invite: new RegExp(`^/api/accounts/([a-z0-9]{6})/invites/(${UID3})$`),
+  resend: new RegExp(`^/api/accounts/([a-z0-9]{6})/invites/(${UID3})/resend$`),
+  role: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID3})/role$`),
+  member: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID3})$`)
 };
 var EMAIL = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/;
 var ROLES = ["owner", "admin", "member"];
@@ -21740,7 +21838,8 @@ async function builtIn(url, env, ctx) {
       });
     case "/api/me/claws": {
       const records = parseClaws(await env.CLAWS.get("claws"));
-      return json2({ claws: clawsFor(identity.email, records) });
+      const on = dir && identity.uid ? await boxesOn(dir, identity.uid, records) : [];
+      return json2({ claws: clawsFor(identity.email, records, on) });
     }
     default:
       return json2({ error: "not found" }, 404);

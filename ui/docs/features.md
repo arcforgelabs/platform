@@ -91,4 +91,7 @@ Every write passes the write guard: the console's own origin, JSON, at most
 
 | Feature | Page and route | Data route (Worker) | Owner test | State |
 | ------- | -------------- | ------------------- | ---------- | ----- |
+| See the account's boxes; Owner and Admin also see each box's users | none yet | `GET /api/accounts/:id/boxes` (KV `claws` + Keycloak box groups) | `worker/routes/boxes.test.ts` | Built, not live |
+| Let a person use or administer a box, or take it away | none yet | `PUT`, `DELETE /api/accounts/:id/boxes/:boxId/users/:uid` | `worker/routes/boxes.test.ts` | Built, not live |
+| See and open the Arc Forge sign-in boxes I am on | Claws, `/` | `/api/me/claws` (KV `claws` + Keycloak box groups) | `worker/index.test.ts` | Built, not live |
 
