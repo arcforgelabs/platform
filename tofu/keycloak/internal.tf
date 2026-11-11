@@ -42,8 +42,9 @@ resource "keycloak_organization" "arcforge" {
   enabled      = true
   redirect_url = local.console_url == "" ? null : local.console_url
 
-  # created_by is the Worker's owner rule; internal marks the account that
-  # this stack owns, so the console can refuse member changes to it.
+  # created_by is the Worker's owner rule. internal is a label for people
+  # only: console-accounts can write Organization attributes, so no code may
+  # trust it. The authority is the fixed ID (STAFF_ACCOUNT_ID).
   attributes = {
     created_by = keycloak_user.application_staff[var.internal_account_owner].id
     internal   = "true"
