@@ -64,6 +64,42 @@ describe('handleApi', () => {
     expect(body.claws.map((c) => c.name)).toEqual(['acme'])
   })
 
+  it('adds the Arc Forge sign-in boxes the person is on', async () => {
+    const claws = JSON.stringify([
+      {
+        name: 'c7k2mq',
+        label: 'Main',
+        hostname: 'c7k2mq.arcforge.space',
+        account: 'c7k2mq',
+      },
+      {
+        name: 'b23456',
+        label: 'Sales',
+        hostname: 'b23456.arcforge.space',
+        account: 'c7k2mq',
+      },
+      {
+        name: 'b99999',
+        label: 'Elsewhere',
+        hostname: 'b99999.arcforge.space',
+        account: 'c9zzzz',
+      },
+    ])
+    const directory = {
+      accountsOf: async () => [{ id: 'c7k2mq', name: 'Acme', role: 'member' }],
+      boxUsers: async (_account: string, box: string) =>
+        box === 'b23456'
+          ? [{ uid: UID, email: 'a@acme.example', level: 'operate' }]
+          : [],
+    } as unknown as AccountsDirectory
+    const res = await handleApi(get('/api/me/claws'), env(claws), {
+      verify: signedIn,
+      directory,
+    })
+    const body = (await res.json()) as { claws: { name: string }[] }
+    expect(body.claws.map((c) => c.name)).toEqual(['b23456'])
+  })
+
   it('lists accounts with live roles from the directory', async () => {
     const directory = {
       accountsOf: async (uid: string) =>

@@ -1,7 +1,11 @@
 // The claw list. The private platform deploy writes it to the CLAWS KV
 // namespace (key "claws") from customers/*.yaml. It holds no secrets.
 export type ClawRecord = {
+  // The box ID (customers/README.md, version 2).
   name: string
+  // The account (client) ID of an Arc Forge sign-in box. Such a record has
+  // no emails: its user list is in Keycloak (routes/boxes.ts).
+  account?: string
   label: string
   hostname: string
   emails?: string[]
@@ -36,7 +40,12 @@ export function parseClaws(raw: string | null): ClawRecord[] {
 }
 
 // A person sees a claw when their email is listed, or their email domain is.
-export function clawsFor(email: string, records: ClawRecord[]): Claw[] {
+// The boxes in `on` (Arc Forge sign-in boxes they are on) are added.
+export function clawsFor(
+  email: string,
+  records: ClawRecord[],
+  on: ClawRecord[] = []
+): Claw[] {
   const address = email.trim().toLowerCase()
   const at = address.lastIndexOf('@')
   if (at < 1) return []
@@ -45,9 +54,11 @@ export function clawsFor(email: string, records: ClawRecord[]): Claw[] {
   return records
     .filter(
       (c) =>
-        (c.emails ?? []).some((e) => e.toLowerCase() === address) ||
-        (c.email_domains ?? []).some((d) => d.toLowerCase() === domain)
+        !c.account &&
+        ((c.emails ?? []).some((e) => e.toLowerCase() === address) ||
+          (c.email_domains ?? []).some((d) => d.toLowerCase() === domain))
     )
+    .concat(on)
     .map((c) => ({
       name: c.name,
       label: c.label || c.name,

@@ -40,10 +40,11 @@ run "claw_list_from_customer_files" {
 
   assert {
     condition = jsondecode(cloudflare_workers_kv.claws.value) == [
-      { name = "acme", label = "Acme", hostname = "acme.arcforge.space", emails = [], email_domains = ["acme.example"], groups = ["claw:acme"] },
+      { name = "acme", label = "Acme", hostname = "acme.arcforge.space", account = "acme", groups = ["claw:acme"] },
+      { name = "b23456", label = "Acme sales", hostname = "b23456.arcforge.space", account = "acme", groups = ["claw:b23456"] },
       { name = "beta", label = "Beta", hostname = "beta.arcforge.space", emails = ["ann@beta.example"], email_domains = [], groups = ["claw:beta"] },
     ]
-    error_message = "The claw list holds each customer file's name, address, staff and group."
+    error_message = "The claw list holds one record per box: name, address, group, and the account or the staff."
   }
 
   assert {
