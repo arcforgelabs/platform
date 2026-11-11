@@ -5,9 +5,9 @@ name: Auto response
 # scripts/github/barnacle-auto-response.mjs from a sparse checkout of
 # openclaw/openclaw at that same commit, so a Dependabot submodule bump also
 # moves the Barnacle rules. Platform differences:
-# - The App ids come from the repository variables GH_APP_ID and
-#   GH_APP_ID_FALLBACK (the arcforge-platform-bot pair), as in labeler.yml.
-#   Without a token the job skips the run.
+# - The App ids come from the org variables GH_APP_ID and GH_APP_ID_FALLBACK
+#   (the arcforgelabs-barnacle pair), as in labeler.yml. Without a token the job
+#   skips the run.
 # - Upstream's scripts/github/barnacle-state.mjs names only the openclaw App
 #   pair. Before the run, the job adds this App and its bot user id to that
 #   in-memory map. No upstream file changes. Delete this step when upstream
