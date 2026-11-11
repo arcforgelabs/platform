@@ -87,7 +87,7 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(sent[0]["audience"], "private:samuel-fixture")
             self.assertIn(uri, sent[0]["message"])
             self.assertIn("kv-admin/data/cloudflare/master", sent[0]["message"])
-            self.assertIn("Compare code SYNTHETIC", sent[0]["message"])
+            self.assertIn("page shows code SYNTHETIC", sent[0]["message"])
 
             self.assertNotIn("SYNTHETIC", output.getvalue() + json.dumps(receipt))
             with patch.object(client, "request") as request:

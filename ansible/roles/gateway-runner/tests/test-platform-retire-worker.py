@@ -139,9 +139,12 @@ class Run(unittest.TestCase):
     def fake_mint(self, argv, **kwargs):
         path = argv[argv.index("--env-file") + 1]
         with open(path, "w") as f:
-            f.write("CLOUDFLARE_API_TOKEN=cf-synthetic\n")
-            if "--bucket" in argv:
-                f.write("AWS_ACCESS_KEY_ID=id\nAWS_SECRET_ACCESS_KEY=secret\n")
+            n = len(self.mints)
+            fields = argv[argv.index("--fields") + 1].split(",")
+            if "cf" in fields:
+                f.write(f"CLOUDFLARE_API_TOKEN=cf-synthetic-{n}\n")
+            if "s3" in fields:
+                f.write(f"AWS_ACCESS_KEY_ID=id-{n}\nAWS_SECRET_ACCESS_KEY=secret-{n}\n")
         self.mints.append(argv)
         return subprocess.CompletedProcess(argv, 0)
 
@@ -172,14 +175,25 @@ class Run(unittest.TestCase):
         with open(self.env) as f:
             self.assertEqual(f.read(), "OLD=kept\n")
         self.assertEqual(sorted(os.listdir(os.path.dirname(self.env))), ["retire.env"])
-        read, write = self.mints
+        state, read, write = self.mints
+        # The state key is its own R2-only token (the S3 endpoint refused a mixed one).
+        self.assertEqual(state[state.index("--fields") + 1], "s3")
+        self.assertEqual(state[state.index("--ttl") + 1], "1d")
+        self.assertEqual(state[state.index("--bucket") + 1], "arcforge-platform-tfstate-retire")
+        self.assertEqual([state[i + 1] for i, a in enumerate(state) if a == "--perm"],
+                         ["Workers R2 Storage Bucket Item Write"])
+        self.assertNotIn("--zone", state)
+        self.assertIn("AWS_ACCESS_KEY_ID=id-0\nAWS_SECRET_ACCESS_KEY=secret-0\n", self.seen_env)
+        self.assertIn("CLOUDFLARE_API_TOKEN=cf-synthetic-2\n", self.seen_env)
+        self.assertEqual(read[read.index("--fields") + 1], "cf")
         self.assertEqual(read[read.index("--ttl") + 1], "1h")
         self.assertEqual([read[i + 1] for i, a in enumerate(read) if a == "--perm"], ["Workers Scripts Read"])
         self.assertEqual(write[write.index("--ttl") + 1], "1d")
+        self.assertEqual(write[write.index("--fields") + 1], "cf")
         self.assertEqual(write[write.index("--zone") + 1], ZONE)
-        self.assertEqual(write[write.index("--bucket") + 1], "arcforge-platform-tfstate-retire")
+        self.assertNotIn("--bucket", write)
         self.assertEqual([write[i + 1] for i, a in enumerate(write) if a == "--perm"],
-                         ["Workers Scripts Write", "Workers Routes Write", "Workers R2 Storage Bucket Item Write"])
+                         ["Workers Scripts Write", "Workers Routes Write"])
         for argv in self.mints:
             self.assertIn("--job-approval", argv)
             self.assertEqual(argv[argv.index("--allow-ip") + 1], "194.195.127.214/32")
@@ -215,7 +229,7 @@ class Run(unittest.TestCase):
             with self.assertRaises(rw.Refused):
                 rw.run("connect", SHA, self.root)
         tofu.assert_not_called()
-        self.assertEqual(len(self.mints), 1)  # no write key without the lookup
+        self.assertEqual(len(self.mints), 2)  # state and read keys; no write key without the lookup
         self.assertEqual(sorted(os.listdir(os.path.dirname(self.env))), ["retire.env"])
 
 

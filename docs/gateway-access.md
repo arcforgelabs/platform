@@ -96,7 +96,9 @@ Its root routes are additions that must be reviewed with this PR:
   PID only; no caller-supplied file/path. This deliberately gives the certificate
   operator a private sign-in link and comparable code, not a staff token.
   Never send stdout to job/CI logs. Native delivery requires the verified private
-  audience and expected parent path. Compare the code on the Keycloak page.
+  audience and expected parent path. Compare the code on the Keycloak page;
+  the page shows only the code (and the client name when Keycloak shows
+  consent), not the job or parent path, which stay in the private message.
   Where a consent screen is shown, check the vendor-parent client name
   before granting access; deny any other client. Do not treat consent_required
   as a guarantee: Keycloak may reuse a prior grant or skip undisplayed scopes.
@@ -116,8 +118,8 @@ sandbox, never direct platform-tofu sudo. They add no apply permission or
 secret grant to Arc or Aegis; see the [bounded plan activation checklist](gateway-operator-route.md#bounded-read-only-console-and-keycloak-plans-1020).
 The separate Arc-only `1047 retire-worker-hooks SHA` and
 `1047 retire-worker-connect SHA` run root-owned platform-retire-worker for
-that one retired Worker and its custom domain in `tofu/retire`: two
-`--job-approval` mints that Samuel approves, then a plan that must be exactly
+that one retired Worker and its custom domain in `tofu/retire`: three
+`--job-approval` mints (state, read, write) that Samuel approves, then a plan that must be exactly
 the two imports and two plans that must each be exactly one delete. No other
 stack, address, option or Tofu command is admitted; see the
 [tofu/retire runbook](../tofu/retire/README.md#fixed-retire-job-arc).
