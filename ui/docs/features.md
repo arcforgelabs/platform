@@ -78,6 +78,8 @@ Every write passes the write guard: the console's own origin, JSON, at most
 
 | Feature | Page and route | Data route (Worker) | Owner test | State |
 | ------- | -------------- | ------------------- | ---------- | ----- |
+| Name my first account (after sign-up) | every page, while I have no account (`features/onboarding`) | `POST /api/accounts` (Keycloak Organization; Owner after the email link) | `worker/routes/accounts.test.ts`, `src/features/onboarding/index.test.tsx` | Built, not live |
+| Buy a box for my account (Owner only) | `/accounts/$account/buy` | `GET`/`POST /api/accounts/:id/orders` (Stripe test checkout, order names the account and buyer) | `worker/routes/accounts.test.ts`, `worker/checkout.test.ts`, `src/features/onboarding/buy-box.test.tsx` | Built, not live |
 
 #### Team (Part 2, `worker/routes/team.ts`)
 

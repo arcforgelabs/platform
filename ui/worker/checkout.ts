@@ -30,8 +30,9 @@ type Order = {
   created_at: number
   origin: string
   session_id: string | null
+  account_id?: string | null
 }
-class Rejection extends Error {
+export class Rejection extends Error {
   constructor(
     public status: number,
     message: string
@@ -176,7 +177,11 @@ async function verifyHuman(request: Request, env: CheckoutEnv, token: unknown) {
   )
     reject(400, 'Security check failed. Try again.')
 }
-async function createSession(order: Order, env: CheckoutEnv) {
+async function createSession(
+  order: Order,
+  env: CheckoutEnv,
+  returnPath = '/buy/status'
+) {
   const { db, stripe } = configured(env)
   if (order.session_id) {
     const session = await stripe.checkout.sessions.retrieve(order.session_id)
@@ -194,8 +199,8 @@ async function createSession(order: Order, env: CheckoutEnv) {
       client_reference_id: order.id,
       metadata: { order_id: order.id },
       subscription_data: { metadata: { order_id: order.id } },
-      success_url: order.origin + '/buy/status',
-      cancel_url: order.origin + '/buy/status',
+      success_url: order.origin + returnPath,
+      cancel_url: order.origin + returnPath,
     },
     { idempotencyKey: 'checkout-v1-' + order.id }
   )
@@ -364,7 +369,7 @@ async function webhook(request: Request, env: CheckoutEnv) {
     .bind(orderId!)
     .first()
   if (!order) reject(400, 'Unknown order')
-  await db.batch([
+  const writes = [
     db
       .prepare(
         'INSERT INTO stripe_events(event_id, order_id, subscription_id, received_at) VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING'
@@ -375,7 +380,18 @@ async function webhook(request: Request, env: CheckoutEnv) {
         'INSERT INTO checkout_outbox(event_id) VALUES (?) ON CONFLICT(event_id) DO NOTHING'
       )
       .bind(event.id),
-  ])
+  ]
+  // The first paid invoice marks the order paid. It only counts toward the
+  // "one account with no paid box" limit; the build still re-reads Stripe.
+  if (event.type === 'invoice.paid')
+    writes.push(
+      db
+        .prepare(
+          'UPDATE checkout_orders SET paid_at = ? WHERE id = ? AND paid_at IS NULL'
+        )
+        .bind(Date.now(), orderId!)
+    )
+  await db.batch(writes)
   // Failure after commit returns 503: Stripe retry or scheduled replay drains SAME queue.
   await flushCheckoutOutbox(env)
   return json({ received: true })
@@ -463,4 +479,102 @@ export async function handleCheckout(
     // Never echo Stripe errors, tokens, payloads or customer data.
     return json({ error: 'Checkout unavailable. Retry this order later.' }, 503)
   }
+}
+
+// Orders bound to an account (account model Part 1, PR 1.5). The console
+// route (routes/accounts.ts) checks that the caller is the account's Owner
+// first; these functions trust only that check, never the queue.
+export type AccountOrderInput = {
+  accountId: string
+  uid: string
+  sku: string
+  agentName: string
+}
+
+export async function createAccountOrder(
+  env: CheckoutEnv,
+  input: AccountOrderInput
+): Promise<{ order_id: string; url: string }> {
+  const { db, stripe } = configured(env)
+  if (!env.CHECKOUT_LIMITER) reject(503, 'Checkout protection unavailable')
+  if (
+    !(
+      await env.CHECKOUT_LIMITER!.limit({ key: await hash('uid:' + input.uid) })
+    ).success
+  )
+    reject(429, 'Too many requests. Try again later.')
+  const product = catalogue(env).find((p) => p.sku === input.sku)
+  if (!product) reject(400, 'Select an available product')
+  const price = await stripe.prices.retrieve(product!.price_id)
+  if (price.livemode || !price.active || price.type !== 'recurring')
+    reject(503, 'Test subscription price unavailable')
+  const order: Order = {
+    id: crypto.randomUUID(),
+    // No capability cookie: the signed-in Owner is the authority. The hash
+    // of a random value no one holds keeps the column's meaning.
+    capability_hash: await hash(crypto.randomUUID()),
+    sku: product!.sku,
+    price_id: product!.price_id,
+    created_at: Date.now(),
+    origin: env.CHECKOUT_ORIGIN!,
+    session_id: null,
+    account_id: input.accountId,
+  }
+  await db
+    .prepare(
+      'INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    )
+    .bind(
+      order.id,
+      order.capability_hash,
+      order.sku,
+      order.price_id,
+      order.created_at,
+      order.origin,
+      input.accountId,
+      input.uid,
+      input.agentName
+    )
+    .run()
+  const session = await createSession(order, env, '/?order=' + order.id)
+  if (
+    !session.url ||
+    new URL(session.url).origin !== 'https://checkout.stripe.com'
+  )
+    reject(409, 'Checkout is closed. Check payment status.')
+  return { order_id: order.id, url: session.url! }
+}
+
+export async function accountOrderStatus(
+  env: CheckoutEnv,
+  accountId: string,
+  orderId: string
+) {
+  const { db, stripe } = configured(env)
+  const order = await db
+    .prepare('SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?')
+    .bind(orderId, accountId)
+    .first<Order>()
+  if (!order) reject(404, 'Order not found')
+  return status(order!, stripe)
+}
+
+export async function paidAccounts(
+  env: CheckoutEnv,
+  ids: string[]
+): Promise<Set<string>> {
+  if (!ids.length) return new Set()
+  if (!env.CHECKOUT_DB) reject(503, 'Orders unavailable')
+  const rows = await env
+    .CHECKOUT_DB!.prepare(
+      `SELECT DISTINCT account_id FROM checkout_orders WHERE paid_at IS NOT NULL AND account_id IN (${ids.map(() => '?').join(', ')})`
+    )
+    .bind(...ids)
+    .all<{ account_id: string }>()
+  return new Set(rows.results.map((r) => r.account_id))
+}
+
+export function accountProducts(env: CheckoutEnv) {
+  configured(env)
+  return catalogue(env).map(({ sku, label }) => ({ sku, label }))
 }

@@ -276,16 +276,18 @@ beforeAll(async () => {
       })
     )
   db = await mf.getD1Database('CHECKOUT_DB', 'checkout')
-  const migration = readFileSync(
-    'worker/migrations/0001_checkout.sql',
-    'utf8'
-  ).replace(/^--.*$/gm, '')
-  await db.batch(
-    migration
-      .split(';')
-      .filter((sql) => sql.trim())
-      .map((sql) => db.prepare(sql))
-  )
+  for (const file of ['0001_checkout.sql', '0002_order_account.sql']) {
+    const migration = readFileSync(`worker/migrations/${file}`, 'utf8').replace(
+      /^--.*$/gm,
+      ''
+    )
+    await db.batch(
+      migration
+        .split(';')
+        .filter((sql) => sql.trim())
+        .map((sql) => db.prepare(sql))
+    )
+  }
 }, 90000)
 afterAll(async () => {
   await mf?.dispose()
@@ -526,6 +528,51 @@ describe.sequential(
       ).toBe(200)
       providerState = 'confirmed'
       expect(await (await getStatus()).json()).toEqual({ status: 'confirmed' })
+    })
+    it('marks the order paid on the first paid invoice, once', async () => {
+      const paidAt = () =>
+        db
+          .prepare(
+            'SELECT paid_at, account_id FROM checkout_orders WHERE id = ?'
+          )
+          .bind(orderId)
+          .first<{ paid_at: number | null; account_id: string | null }>()
+      // An anonymous /buy order belongs to no account.
+      expect(await paidAt()).toEqual({ paid_at: null, account_id: null })
+      const invoice = async (id: string) => {
+        const payload = JSON.stringify({
+          id,
+          object: 'event',
+          type: 'invoice.paid',
+          livemode: false,
+          data: {
+            object: {
+              id: 'in_synthetic',
+              livemode: false,
+              parent: {
+                subscription_details: {
+                  metadata: { order_id: orderId },
+                  subscription: 'sub_synthetic',
+                },
+              },
+            },
+          },
+        })
+        const signature = await Stripe.webhooks.generateTestHeaderStringAsync({
+          payload,
+          secret,
+        })
+        return mf.dispatchFetch(origin + '/webhooks/stripe', {
+          method: 'POST',
+          headers: { 'stripe-signature': signature },
+          body: payload,
+        })
+      }
+      expect((await invoice('evt_paid_1')).status).toBe(200)
+      const first = (await paidAt())!.paid_at
+      expect(first).toBeTypeOf('number')
+      expect((await invoice('evt_paid_2')).status).toBe(200)
+      expect((await paidAt())!.paid_at).toBe(first)
     })
     it('fails closed without a limiter or with live keys and enforces the native rate limit', async () => {
       await reconfigure({ ratelimits: {} })
