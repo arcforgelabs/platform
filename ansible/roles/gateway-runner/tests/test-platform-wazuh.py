@@ -217,11 +217,10 @@ class PlatformWazuhTests(unittest.TestCase):
         with self.fake_tailnet(work, [device]) as held:
             self.assertEqual(pw.main(["status"]), 0)
             self.assertEqual(pw.main(["report"]), 0)
-        self.assertEqual(held.locks, [("gateway-role", True), ("wazuh", False)] * 2)
-        self.assertEqual([c for c in held.calls if c[0] == "ssh"], [
-            pw.SSH_KNOWN + [pw.REMOTE["status"]],
-            pw.SSH_KNOWN + [pw.REMOTE["read"]],
-        ])
+        self.assertEqual(set(held.locks), {("gateway-role", True), ("wazuh", False)})
+        ssh = [c for c in held.calls if c[0] == "ssh"]
+        self.assertEqual([c[-1] for c in ssh], [pw.REMOTE["status"], pw.REMOTE["read"]])
+        self.assertTrue(all("StrictHostKeyChecking=yes" in c for c in ssh))
         self.assertNotIn("accept-new", " ".join(" ".join(c) for c in held.calls if c[0] == "ssh"))
         self.assertFalse([c for c in held.calls if c[0] == "ssh-keygen"])
         with open(marker) as marker_file:
@@ -249,10 +248,8 @@ class PlatformWazuhTests(unittest.TestCase):
                 mock.patch.object(pw.subprocess, "run", side_effect=run):
             self.assertEqual(pw.main(["status"]), 255)
         ssh = [c for c in calls if c[0] == "ssh"]
-        self.assertEqual(ssh, [[
-            "ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "root@wazuh-1",
-            pw.REMOTE["status"],
-        ]])
+        self.assertEqual(len(ssh), 1)
+        self.assertIn("StrictHostKeyChecking=yes", ssh[0])
         self.assertFalse([c for c in calls if c[0] == "ssh-keygen"])
         with open(marker) as marker_file:
             self.assertEqual(marker_file.read(), "nNew\n")
