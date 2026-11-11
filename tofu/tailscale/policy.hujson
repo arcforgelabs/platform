@@ -235,6 +235,16 @@
       "ip": ["tcp:8200"],
     },
     {
+      // Arc on Haven reaches only the gateway's OpenSSH (#781 Stage A). sshd
+      // admits Haven only as arc-operator, with a five-minute OpenBao-signed
+      // certificate and a fixed command list (gateway-operator-route.md).
+      // The network path alone grants no account or command.
+      // Rollback: delete this grant object.
+      "src": ["tag:openclaw-gateway"],
+      "dst": ["tag:gateway"],
+      "ip": ["tcp:2222"],
+    },
+    {
       // prod-forge-gateway runs the openbao-agent playbook on Haven over
       // OpenSSH 2222, as it does for customer hosts (platform#220). Ends when
       // Haven moves to a customer file with tag:customer (#127).
@@ -347,7 +357,7 @@
       // Haven reaches only Crabbox lease SSH on the workstations.
       "src": "tag:openclaw-gateway",
       "accept": ["tag:workstation:2222"],
-      "deny": ["tag:workstation:22", "tag:workstation:1666", "tag:workstation:11434", "tag:gateway:2222"],
+      "deny": ["tag:workstation:22", "tag:workstation:1666", "tag:workstation:11434"],
     },
     {
       "src": "kayla@arcforge.au",
@@ -448,9 +458,10 @@
       "deny": ["tag:openbao:8200", "tag:openbao:22", "tag:gateway:22", "tag:gateway:2222", "tag:wazuh:1514", "tag:workstation:22"],
     },
     {
+      // Haven: the OpenBao API and the gateway's OpenSSH 2222 only (#781).
       "src": "tag:openclaw-gateway",
-      "accept": ["tag:openbao:8200"],
-      "deny": ["tag:openbao:22", "tag:openbao:8201", "tag:gateway:22", "tag:gateway:2222"],
+      "accept": ["tag:openbao:8200", "tag:gateway:2222"],
+      "deny": ["tag:openbao:22", "tag:openbao:8201", "tag:gateway:22", "tag:gateway:8443", "tag:gateway:19090"],
     },
     {
       "src": "tag:gateway",

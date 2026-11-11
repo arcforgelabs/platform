@@ -51,6 +51,22 @@ class PolicyTests(unittest.TestCase):
             ("tag:gateway", "tcp:2222"),
         })
 
+    def test_haven_egress_is_only_machine_api_lease_ssh_and_operator_ssh(self) -> None:
+        # #781 Stage A: Arc on Haven reaches the gateway only on OpenSSH 2222,
+        # where sshd admits it only as the certificate-only arc-operator.
+        outbound = {
+            (dst, port)
+            for grant in policy()["grants"]
+            if "tag:openclaw-gateway" in grant["src"] or "*" in grant["src"]
+            for dst in grant["dst"]
+            for port in grant.get("ip", [])
+        }
+        self.assertEqual(outbound, {
+            ("tag:openbao", "tcp:8200"),
+            ("tag:workstation", "tcp:2222"),
+            ("tag:gateway", "tcp:2222"),
+        })
+
     def test_no_agent_tag_joins_the_tailnet(self) -> None:
         # Agents work through pull requests and the support jump host; they
         # do not join the tailnet (platform#194). operator-agent-1 was removed

@@ -1,6 +1,8 @@
 # OpenClaw certificate-only gateway operator (#781)
 
-**Source implementation; not installed or live-proved. Queue #775 remains paused.**
+**Source implementation; not installed or live-proved.** Stage A (tailnet grant,
+CA ceremony, inventory enable, role run, Haven test) turns it on; see
+[Stage A](#stage-a-activation-order).
 Samuel's 5 Nov direction supersedes the paired-workstation/Bitwarden proposal at local commit
 672b73a. Preserve that history; do not activate it. OpenClaw gets its own gateway login, short-lived
 OpenBao-signed SSH certificates, fixed sudo/commands and reviewed main. No shared samuel account,
@@ -101,11 +103,32 @@ Merged reviewed source, required checks, the staff-setup YubiKey ceremony,
 controller installation, separate first enrollment and live private-route
 acceptance remain activation gates owned by the delivery coordinator.
 
+## Stage A activation order
+
+Stage A gives Arc on Haven a working route to the fixed commands below. Each
+live step has its own Deploy record and runs from reviewed main.
+
+1. **Tailnet grant.** `tag:openclaw-gateway` to `tag:gateway` TCP 2222 only
+   ([policy](../tofu/tailscale/policy.hujson)). Operator apply of `tofu/tailscale`.
+2. **CA ceremony.** `scripts/openbao/staff-ceremony.sh <main SHA>` on
+   workstation-01 with Samuel's YubiKey runs configure-staff.sh, which makes
+   the ssh-operators CA and role once. Record the public CA fingerprint.
+3. **Enable.** A pull request sets `platform_openclaw_operator_enabled: true`
+   and the verified PUBLIC CA in inventory. One `platform-role-self` run at
+   that main installs the account.
+4. **Haven test.** Arc signs a five-minute certificate and runs one read-only
+   job (`wazuh-status`). Check that plain keys, other principals, a shell, a
+   PTY and forwarding are refused, and that ordinary operators still sign in.
+
+Stage A does not turn on `--job-approval` (the phone sign-in for new
+credentials). That waits for Samuel's decision on the residual risk on #781.
+
 ## Fixed command protocol
 
 [platform-operator-command](../ansible/roles/gateway-runner/files/platform-operator-command) accepts
-SHA-bound queue execution only when SSH_ORIGINAL_COMMAND matches exactly three space-separated identifiers.
-The first is literal 775, the second one job below, the third a full lowercase 40-character main SHA. No main alias,
+SHA-bound execution only when SSH_ORIGINAL_COMMAND matches exactly two space-separated identifiers:
+one job below, then a full lowercase 40-character reviewed main SHA. The job is not tied to a queue
+number; its gate is the Deploy record and reviewed main (decision framework case C). No main alias,
 options, shell syntax, extra whitespace, paths, env or SSH arguments are admitted.
 
 | Job | Installed owner invoked with the validated literal SHA |
@@ -117,7 +140,7 @@ options, shell syntax, extra whitespace, paths, env or SSH arguments are admitte
 
 ### Final Wazuh status
 
-The separate literal request is `775 wazuh-status`.
+The separate literal request is `wazuh-status`.
 It invokes only `sudo -n /usr/local/sbin/platform-wazuh status`.
 It accepts no SHA, host, query, option or extra whitespace.
 The existing dedicated sudo rule already permits this command.
@@ -179,8 +202,8 @@ reconciliation, never automatic retry. An SSH certificate's expiry does not term
 
 This server-side admission is NOT a queue approval verifier or exactly-once scheduler. The existing
 queue-check still owns fresh go, job fingerprint, latest-main/changed-path check, predecessor
-results; the code locks decide what runs together. SHA-pinned command text differs from queue #775's existing main text and
-requires a fresh fingerprinted record/go before use. Do not infer queue go from successful SSH login.
+results where a queue is used; the code locks decide what runs together. Do not infer a go
+from a successful SSH login.
 
 ## Remaining approved work, not new permission questions
 

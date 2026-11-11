@@ -157,7 +157,7 @@ class CertificateTests(unittest.TestCase):
                     module.request("846 team-check " + "a" * 40, dict(config, machine_identity=sibling))
                 self.assertEqual(error.exception.code, 403)
                 with self.assertRaises(module.Refused):
-                    module.request("775 role-run " + "a" * 40, dict(config, machine_identity="other"))
+                    module.request("role-run " + "a" * 40, dict(config, machine_identity="other"))
         for token, role, principal in [(self.aegis_token, "openclaw", "arc-platform-operator"),
                                        (self.token, "aegis", "aegis-platform-operator")]:
             with self.subTest(role=role), self.assertRaises(urllib.error.HTTPError) as error:
@@ -197,15 +197,15 @@ class CommandTests(unittest.TestCase):
 
     def test_account_attribution_comes_from_os_not_environment(self):
         for account, expected in [("arc-operator", 0), ("aegis-operator", 0), ("samuel", 2)]:
-            with self.subTest(account=account), patch.object(command.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": "775 role-run " + "a" * 40, "USER": "arc-operator"}), patch.object(command.sys, "argv", ["selector"]), patch.object(command.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+            with self.subTest(account=account), patch.object(command.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": "role-run " + "a" * 40, "USER": "arc-operator"}), patch.object(command.sys, "argv", ["selector"]), patch.object(command.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
                 self.assertEqual(command.main(), expected)
                 self.assertEqual(run.call_count, int(expected == 0))
 
     def test_invalid_commands_never_reach_sudo(self):
-        for value in ["", "id", "775 role-run main", "775 role-run " + "a" * 39,
-                      "775 role-run " + "A" * 40, "775 role-run " + "a" * 40 + ";id",
-                      "775 role-run " + "a" * 40 + "\n", "776 role-run " + "a" * 40,
-                      "775 wazuh-agent-other " + "a" * 40, "781 device-pickup 0",
+        for value in ["", "id", "role-run main", "role-run " + "a" * 39,
+                      "role-run " + "A" * 40, "role-run " + "a" * 40 + ";id",
+                      "role-run " + "a" * 40 + "\n", "775 role-run " + "a" * 40,
+                      "wazuh-agent-other " + "a" * 40, "781 device-pickup 0",
                       "781 device-pickup 4194305", "781 device-pickup ../1", "781 device-pickup 123;id"]:
             with self.subTest(value=value), patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": value}),                     patch.object(command.sys, "argv", ["platform-operator-command"]),                     patch.object(command.subprocess, "run") as run:
                 self.assertEqual(command.main(), 2)
@@ -220,8 +220,8 @@ class CommandTests(unittest.TestCase):
             "wazuh-agent-keycloak": [["/usr/local/sbin/platform-wazuh", "agents", "prod-keycloak", "a" * 40]],
         }
         for job, rows in expected.items():
-            self.assertEqual([list(row) for row in command.commands("775 " + job + " " + "a" * 40)], rows)
-        with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": "775 wazuh-manager " + "a" * 40, "BAO_TOKEN": "do-not-forward"}),                 patch.object(command.sys, "argv", ["platform-operator-command"]),                 patch.object(command.subprocess, "run", return_value=subprocess.CompletedProcess([], 7)) as run:
+            self.assertEqual([list(row) for row in command.commands(job + " " + "a" * 40)], rows)
+        with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": "wazuh-manager " + "a" * 40, "BAO_TOKEN": "do-not-forward"}),                 patch.object(command.sys, "argv", ["platform-operator-command"]),                 patch.object(command.subprocess, "run", return_value=subprocess.CompletedProcess([], 7)) as run:
             self.assertEqual(command.main(), 7)
             self.assertEqual(run.call_count, 1)
             self.assertNotIn("BAO_TOKEN", run.call_args.kwargs["env"])
