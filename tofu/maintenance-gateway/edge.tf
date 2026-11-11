@@ -41,7 +41,8 @@ module "edge" {
   tunnel_name      = "aegis-gw"
   backup_bucket    = "arcforge-aegis-backups"
   dns_comment      = "Aegis OpenClaw, tofu/maintenance-gateway"
-  staff_emails     = var.staff.emails
+  staff_emails     = var.account_access ? [] : var.staff.emails
+  account_claim    = var.account_access ? local.box.account : ""
   support_group_id = cloudflare_zero_trust_access_group.support.id
   # Internal host: our own staff, no customer grant (platform#986).
   support_until        = "always"

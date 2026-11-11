@@ -261,3 +261,28 @@ The collector test still observes the Linux runner’s firmware, mdstat and by-i
 links (no disk opens); it is not a hermetic filesystem test. Initialization
 downloads pinned providers. G0 proves source, not a paid build, cloud-init boot,
 real operator plan, runtime deployment or restore.
+
+## Console-driven access (account_access)
+
+RoboForge is box `bvmb6e` of the Arc Forge account `c235hc` (tofu/keycloak
+internal.tf). The Platform console lists it under that account
+(tofu/console internal.tf), and the account's Owner and Admins set its user
+list there: Keycloak groups `/boxes/bvmb6e/operate` and `/administer`.
+
+`account_access` (default `false`) moves this box from the explicit staff
+list to that list:
+
+| | `account_access = false` | `account_access = true` |
+|---|---|---|
+| Cloudflare Access admits | each address in `staff.emails` | members of account `c235hc`, by the `organization` claim |
+| OpenClaw `allowUsers` | `staff.emails` | the box's Keycloak groups, read by `platform-customer-gateway` at each run |
+| Administrator role | `support_email` | `support_email` and the `administer` group |
+| `gateway_config` | `staff = { emails }` | `staff = { emails = [] }` and `box = { account, id }` |
+
+The run fails closed: no Keycloak answer, an empty list, an address outside
+arcforge.au, or `support_email` not on the list means no write. So set the
+box's user list in the console first, with `support_email` on it, then turn
+`account_access` on in a pull request and apply this stack, then run the
+Gateway. `staff` stays a required input until that change is live and proven;
+it is not used while `account_access` is on. A change of the list in the
+console reaches prod-arc-haven-02 at the next Gateway run.

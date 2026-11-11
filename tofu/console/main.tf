@@ -100,7 +100,8 @@ resource "cloudflare_workers_kv" "claws" {
   account_id   = var.account_id
   namespace_id = cloudflare_workers_kv_namespace.claws.id
   key_name     = "claws"
-  value        = jsonencode(local.claws)
+  # Customer boxes, then Arc Forge's own boxes (internal.tf).
+  value = jsonencode(concat(local.claws, local.internal_claws))
 }
 
 # The console Worker, from a reviewed build of ui/. The build runs on a

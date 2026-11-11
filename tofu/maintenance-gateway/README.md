@@ -202,3 +202,28 @@ Back up the Lossless database and the complete Knowledge store with consistent s
 Restore both to an isolated target before acceptance.
 Do not copy Haven history, credentials or private vaults into the fresh hosts.
 Model sign-in and these live checks remain open until deployment.
+
+## Console-driven access (account_access)
+
+Aegis is box `bhkbde` of the Arc Forge account `c235hc` (tofu/keycloak
+internal.tf). The Platform console lists it under that account
+(tofu/console internal.tf), and the account's Owner and Admins set its user
+list there: Keycloak groups `/boxes/bhkbde/operate` and `/administer`.
+
+`account_access` (default `false`) moves this box from the explicit staff
+list to that list:
+
+| | `account_access = false` | `account_access = true` |
+|---|---|---|
+| Cloudflare Access admits | each address in `staff.emails` | members of account `c235hc`, by the `organization` claim |
+| OpenClaw `allowUsers` | `staff.emails` | the box's Keycloak groups, read by `platform-customer-gateway` at each run |
+| Administrator role | `support_email` | `support_email` and the `administer` group |
+| `gateway_config` | `staff = { emails }` | `staff = { emails = [] }` and `box = { account, id }` |
+
+The run fails closed: no Keycloak answer, an empty list, an address outside
+arcforge.au, or `support_email` not on the list means no write. So set the
+box's user list in the console first, with `support_email` on it, then turn
+`account_access` on in a pull request and apply this stack, then run the
+Gateway. `staff` stays a required input until that change is live and proven;
+it is not used while `account_access` is on. A change of the list in the
+console reaches prod-arc-maint-01 at the next Gateway run.

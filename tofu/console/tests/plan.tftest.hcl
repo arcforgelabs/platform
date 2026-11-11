@@ -43,6 +43,8 @@ run "claw_list_from_customer_files" {
       { name = "acme", label = "Acme", hostname = "acme.arcforge.space", account = "acme", groups = ["claw:acme"] },
       { name = "b23456", label = "Acme sales", hostname = "b23456.arcforge.space", account = "acme", groups = ["claw:b23456"] },
       { name = "beta", label = "Beta", hostname = "beta.arcforge.space", emails = ["ann@beta.example"], email_domains = [], groups = ["claw:beta"] },
+      { name = "bvmb6e", label = "RoboForge", hostname = "team.arcforge.space", groups = ["claw:bvmb6e"], account = "c235hc" },
+      { name = "bhkbde", label = "Aegis", hostname = "aegis.arcforge.au", groups = ["claw:bhkbde"], account = "c235hc" },
     ]
     error_message = "The claw list holds one record per box: name, address, group, and the account or the staff."
   }
@@ -173,3 +175,12 @@ run "staff_account_is_an_account_id" {
   expect_failures = [var.staff_account_id]
 }
 
+run "no_internal_boxes_without_the_arc_forge_account" {
+  command = plan
+  variables { staff_account_id = "" }
+
+  assert {
+    condition     = !strcontains(cloudflare_workers_kv.claws.value, "bvmb6e") && !strcontains(cloudflare_workers_kv.claws.value, "team.arcforge.space")
+    error_message = "With no Arc Forge account, the console lists none of our own boxes."
+  }
+}

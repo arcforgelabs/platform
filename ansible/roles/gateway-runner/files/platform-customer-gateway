@@ -26,7 +26,13 @@ run reads the box's user list from Keycloak over the tailnet: the members of
 the account's Organization groups /boxes/<box id>/operate and /administer,
 with the console-accounts client from OpenBao
 secret/keycloak-customer/console-accounts-client. The list reaches Ansible
-in a 0600 file. No answer, or an empty list, means no run. Only root holds the customers-deploy key that signs
+in a 0600 file. No answer, or an empty list, means no run.
+
+Arc Forge's own boxes (the team and maintenance hosts) do the same when their
+stack's account_access is on: gateway_config then names the box of the Arc
+Forge account, and its Keycloak groups are the whole staff list.
+
+Only root holds the customers-deploy key that signs
 in to customer hosts, and an operator on prod-forge-gateway has no root shell
 (platform#117). This fetches the commit the way platform-workstation does and
 runs one fixed command. No other argument, option or path reaches Ansible.
@@ -99,6 +105,11 @@ KEYCLOAK = "https://prod-keycloak.tail652898.ts.net"
 KEYCLOAK_REALM = "arcforge"
 KEYCLOAK_CLIENT_PATH = "keycloak-customer/console-accounts-client"
 BOX_LEVELS = ("operate", "administer")
+# Our own boxes of the Arc Forge account (tofu/keycloak internal.tf; the box
+# IDs are tofu/work-gateway and tofu/maintenance-gateway local.box).
+STAFF_ACCOUNT = "c235hc"
+TEAM_BOX = "bvmb6e"
+MAINTENANCE_BOX = "bhkbde"
 EMAIL = re.compile(r"[a-z0-9][a-z0-9._+-]*@[a-z0-9.-]+[.][a-z]{2,}")
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 GATEWAY_CERT = "/etc/arcforge/secrets/openbao/gateway-client.crt"
@@ -433,6 +444,8 @@ def maintenance_inputs(dest: str, env: dict, team: bool = False) -> tuple[dict, 
     token = secret.get("tunnel_token")
     if not isinstance(token, str) or not VALUE.fullmatch(token):
         raise ValueError("maintenance tunnel token is absent or invalid")
+    # box: only with the stack's account_access (console-driven access).
+    box = config.pop("box", None)
     if set(config) != {"hostname", "widget_hostname", "staff", "support_email"}:
         raise ValueError("maintenance config must contain only its fixed edge settings")
     for name in ("hostname", "widget_hostname"):
@@ -446,6 +459,19 @@ def maintenance_inputs(dest: str, env: dict, team: bool = False) -> tuple[dict, 
     staff = config["staff"]
     if not isinstance(staff, dict) or set(staff) != {"emails"} or not isinstance(staff["emails"], list):
         raise ValueError("maintenance staff allowlist is invalid")
+    administrators = []
+    if box is not None:
+        # Our own box of the Arc Forge account: the staff list is the box's
+        # user list in Keycloak, set in the Platform console, read at each
+        # run. Never a list from the stack as well. Fail closed, as for a
+        # customer box.
+        if box != {"account": STAFF_ACCOUNT, "id": TEAM_BOX if team else MAINTENANCE_BOX} or staff["emails"]:
+            raise ValueError("maintenance box is not this host's Arc Forge account box")
+        lists = keycloak_box_users(box["account"], box["id"])
+        administrators = lists["administrators"]
+        staff = config["staff"] = {"emails": sorted(lists["users"] + administrators)}
+        if any(not re.fullmatch(r"[a-z0-9][a-z0-9._+-]*@arcforge[.]au", email) or email == "identity@arcforge.au" for email in staff["emails"]):
+            raise ValueError("an internal box admits Arc Forge staff addresses only; correct the box's user list in the console")
     if not staff["emails"] or any(not isinstance(email, str) or not re.fullmatch(r"[A-Za-z0-9_.+%-]+@[A-Za-z0-9.-]+", email) for email in staff["emails"]):
         raise ValueError("maintenance staff allowlist is empty or invalid")
     if config["support_email"] not in staff["emails"]:
@@ -454,6 +480,9 @@ def maintenance_inputs(dest: str, env: dict, team: bool = False) -> tuple[dict, 
         raise ValueError("team staff must be explicit lowercase Arc Forge addresses")
     if team and (len(set(staff["emails"])) != len(staff["emails"]) or "identity@arcforge.au" in staff["emails"]):
         raise ValueError("team staff must be unique human addresses")
+    if administrators:
+        # Box administrators get the administrator role, like support_email.
+        config["administrators"] = administrators
     identity = dict(config, agent_id="roboforge" if team else "aegis",
                     agent_name="RoboForge" if team else "Aegis",
                     backup_bucket="arcforge-team-backups" if team else "arcforge-aegis-backups")

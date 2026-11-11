@@ -309,6 +309,9 @@ next apply, and `enabled = false` takes a person out. Its Owner is
 roster); the console Worker makes that person Owner at their first call
 (`created_by`). Unset owner: no account. The console reads
 `internal_account_id` as `STAFF_ACCOUNT_ID`: a member of this account is staff.
+Its boxes are Arc Forge's own boxes (tofu/console `internal_boxes`); each box's
+stack takes its user list from this account's box groups when its
+`account_access` is on (tofu/work-gateway and tofu/maintenance-gateway READMEs).
 
 ## Public staff lifecycle and identity ownership (#727/#848)
 

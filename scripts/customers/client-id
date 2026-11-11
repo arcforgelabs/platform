@@ -22,7 +22,8 @@ ID = re.compile(r"c[0-9abcdefghjkmnpqrstvwxyz]{5}")
 # A box ID: b and the same five characters. An account's first box keeps the client ID.
 BOX_KEY = re.compile(r"^\s+([bc][0-9abcdefghjkmnpqrstvwxyz]{5}):\s*(#.*)?$")
 # c0test is the recommended setup rebuild test host (scripts/recommended-setup-rebuild); never a client.
-RESERVED = {"c0test"}
+# bvmb6e and bhkbde are Arc Forge's own boxes (tofu/console internal.tf); never a customer box.
+RESERVED = {"c0test", "bvmb6e", "bhkbde"}
 CUSTOMERS = pathlib.Path(__file__).resolve().parents[2] / "customers"
 
 

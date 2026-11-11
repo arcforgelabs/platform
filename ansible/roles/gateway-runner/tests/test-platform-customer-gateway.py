@@ -433,6 +433,41 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                 self.assertEqual(pcg.run_gateway('check', pcg.TEAM_HOST, 'main', team=True), 0 if mutation is None else 1)
             if seen: self.assertFalse(os.path.exists(seen['path']))
 
+    def test_internal_box_takes_its_staff_list_from_keycloak(self):
+        # Console-driven access: with a box, the stack gives no staff list and
+        # the box's Keycloak groups are the whole list. Fail closed.
+        team_box = {'account': 'c235hc', 'id': pcg.TEAM_BOX}
+        lists = {'users': ['member@arcforge.au'], 'administrators': ['admin@arcforge.au']}
+        cases = [
+            (True, team_box, [], lists, None),
+            (False, {'account': 'c235hc', 'id': pcg.MAINTENANCE_BOX}, [], lists, None),
+            (True, {'account': 'c235hc', 'id': pcg.MAINTENANCE_BOX}, [], lists, 'another host box'),
+            (True, {'account': 'cqrs00', 'id': pcg.TEAM_BOX}, [], lists, 'another account'),
+            (True, team_box, ['admin@arcforge.au'], lists, 'a stack list as well'),
+            (True, team_box, [], {'users': ['guest@example.com'], 'administrators': ['admin@arcforge.au']}, 'a guest'),
+            (True, team_box, [], {'users': ['member@arcforge.au'], 'administrators': []}, 'no administrator'),
+            (True, team_box, [], ValueError('the box user list is empty'), 'no Keycloak answer'),
+        ]
+        for team, box, emails, answer, refused in cases:
+            host = 'team.arcforge.space' if team else 'aegis.arcforge.au'
+            widget = 'synthetic-team-widgets.arcforge.space' if team else 'aegis-widgets.arcforge.au'
+            config = {'hostname': host, 'widget_hostname': widget, 'staff': {'emails': emails},
+                      'support_email': 'admin@arcforge.au', 'box': box}
+            outputs = {'host_secrets': {'value': {'tunnel_token': 'SYNTHETIC-TUNNEL'}}, 'gateway_config': {'value': config}}
+            done = types.SimpleNamespace(returncode=0, stdout=json.dumps(outputs).encode())
+            with mock.patch.object(pcg.subprocess, 'run', return_value=done), \
+                    mock.patch.object(pcg, 'internal_backup', return_value=INTERNAL_SECRETS), \
+                    mock.patch.object(pcg, 'keycloak_box_users', side_effect=[answer]) as kc:
+                if refused:
+                    with self.assertRaises(ValueError, msg=refused):
+                        pcg.maintenance_inputs('/nonexistent', {}, team=team)
+                    continue
+                _, identity = pcg.maintenance_inputs('/nonexistent', {}, team=team)
+            kc.assert_called_once_with('c235hc', box['id'])
+            self.assertEqual(identity['staff'], {'emails': ['admin@arcforge.au', 'member@arcforge.au']})
+            self.assertEqual(identity['administrators'], ['admin@arcforge.au'])
+            self.assertNotIn('box', identity)
+
     def test_team_layout_checks_pinned_bytes_and_retains_only_private_evidence(self):
         import hashlib
         for same_bytes in [False, True]:

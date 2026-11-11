@@ -150,3 +150,21 @@ variable "support_email" {
     error_message = "The team support operator must already be in staff.emails."
   }
 }
+
+# Console-driven access (thread "Use Platform console for our own boxes").
+# RoboForge is a box of the Arc Forge account (tofu/keycloak internal.tf). On:
+# Cloudflare Access admits the members of that account by their organization
+# claim, and the box's user list is its Keycloak box groups, which an Owner
+# or Admin sets in the Platform console. The staff list above is then not
+# used. Off: the explicit staff list, as before.
+variable "account_access" {
+  type        = bool
+  description = "Admit the Arc Forge account's members and take the user list from the console. Turn on only after the box's user list is set in the console: an empty list stops the Gateway run."
+  default     = false
+}
+locals {
+  # Fixed for ever. The account is tofu/keycloak local.internal_account_id;
+  # the box ID is from scripts/customers/client-id new --box and is reserved
+  # there and listed in tofu/console internal.tf.
+  box = { account = "c235hc", id = "bvmb6e" }
+}
