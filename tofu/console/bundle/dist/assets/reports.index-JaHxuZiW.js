@@ -1,0 +1,1 @@
+import{n as e}from"./reports-BlKEqcHn.js";var t=e;export{t as component};

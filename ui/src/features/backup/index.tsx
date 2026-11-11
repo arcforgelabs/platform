@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from '@tanstack/react-router'
-import { Check, Copy, Download, ExternalLink, KeyRound } from 'lucide-react'
+import { Copy, Download, ExternalLink, KeyRound } from 'lucide-react'
 import { toast } from 'sonner'
 import { type Claw, useClaws } from '@/lib/api'
 import {
@@ -18,9 +18,6 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
-import { Checkbox } from '@/components/ui/checkbox'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { Page, QueryView } from '@/components/page'
 
 // The customer holds the backup passphrase (Samuel, 11 Nov 2026). This page
@@ -64,18 +61,10 @@ function copy(text: string, what: string) {
 function Steps({ claw }: { claw: Claw }) {
   const host = new URL(claw.url).host
   const [passphrase, setPassphrase] = useState<string | null>(null)
-  const [saved, setSaved] = useState(false)
-  const [check, setCheck] = useState('')
   useEffect(() => () => setPassphrase(null), [])
-
-  const lastGroup = passphrase?.split('-').slice(-1)[0] ?? ''
-  const checked =
-    passphrase !== null && saved && check.trim().toUpperCase() === lastGroup
 
   function make() {
     setPassphrase(makePassphrase())
-    setSaved(false)
-    setCheck('')
   }
 
   function download() {
@@ -111,7 +100,7 @@ function Steps({ claw }: { claw: Claw }) {
           <CardTitle>1. Make the passphrase</CardTitle>
           <CardDescription>
             Your browser makes it. It does not go to Arc Forge. Already have one
-            for this claw? Go to step 4 and use that one.
+            for this claw? Go to step 3 and use that one.
           </CardDescription>
         </CardHeader>
         <CardContent className='grid gap-3'>
@@ -152,50 +141,16 @@ function Steps({ claw }: { claw: Claw }) {
               <Download /> Download sheet
             </Button>
           </div>
-          <div className='flex items-center gap-2'>
-            <Checkbox
-              id='saved'
-              disabled={!passphrase}
-              checked={saved}
-              onCheckedChange={(v) => setSaved(v === true)}
-            />
-            <Label htmlFor='saved'>I saved it in a safe place</Label>
-          </div>
-        </CardContent>
-      </Card>
-
-      <Card aria-disabled={!saved}>
-        <CardHeader>
-          <CardTitle>3. Check it</CardTitle>
-          <CardDescription>
-            Type the last 5 characters from your saved copy, not from this page.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className='grid max-w-xs gap-2'>
-          <Label htmlFor='check'>Last 5 characters</Label>
-          <Input
-            id='check'
-            autoComplete='off'
-            spellCheck={false}
-            disabled={!saved}
-            value={check}
-            onChange={(e) => setCheck(e.target.value)}
-            className='font-mono uppercase'
-          />
-          {checked && (
-            <p className='flex items-center gap-1 text-sm text-emerald-600'>
-              <Check className='size-4' /> Correct
-            </p>
-          )}
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader>
-          <CardTitle>4. Put it in your claw</CardTitle>
+          <CardTitle>3. Put it in your claw</CardTitle>
           <CardDescription>
             A claw admin does this once. Do it again with the same passphrase
-            after a rebuild.
+            after a rebuild. The claw tests the passphrase itself and starts
+            backups only when it works.
           </CardDescription>
         </CardHeader>
         <CardContent className='grid gap-3'>
@@ -220,7 +175,6 @@ function Steps({ claw }: { claw: Claw }) {
             {passphrase && (
               <Button
                 variant='outline'
-                disabled={!checked}
                 onClick={() => copy(passphrase, 'Passphrase')}
               >
                 <Copy /> Copy passphrase
