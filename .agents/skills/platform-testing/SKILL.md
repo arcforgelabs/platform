@@ -27,6 +27,7 @@ Use the unchanged `openclaw-testing` skill for OpenClaw work.
   Keep unavailable device, OS or live proof pending.
   The [Crabbox hold](https://github.com/arcforgelabs/platform/issues/699) remains in force until explicit test resumption.
   Do not allocate workers to satisfy this skill.
+- **No test-line ratio or coverage target.** Coverage is information, not proof of behavior.
 - **Never rerun or re-push just for green.** Fix real failures or record their exact evidence and uncertainty.
 - Prove the changed contract, complete required gates, then finish.
   Broaden or repeat only for changed inputs, failures or a named unresolved risk.
@@ -88,7 +89,7 @@ Use the unchanged `openclaw-testing` skill for OpenClaw work.
 - Fix new failures within task scope. Record an external owner when repair needs separate authority.
   Do not start unrelated test campaigns or credential changes.
 - Never rerun jobs or push only to chase green. Never use a local full suite for CI repair.
-- Preserve required `context`, `static`, `plan`, `role-test`, `box-policy` and `secret-scan` checks.
+- Preserve the one required `platform/ci-gate` check.
   Read current protection before landing. A skipped or failed required check is not success.
   [Platform landing](../../../docs/github-alignment/platform-landing.md) owns protected merge and uncertain-effect recovery.
   No inherited-CI exception is qualified for Platform. Do not copy OpenClaw’s bypass procedure.

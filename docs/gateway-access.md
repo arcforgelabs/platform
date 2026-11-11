@@ -26,8 +26,8 @@ of waiting at a prompt.
 ## Manual deployment cuts
 
 Merge is source publication, not a deployment trigger (Platform #960).
-The Plan workflow keeps static checks and read-only plans; it has no apply
-or automatic Deploy-record job. No dispatch workflow replaces those jobs.
+CI (`.github/workflows/ci.yml`) runs checks only. No workflow plans, applies
+or writes a Deploy record (see **No runner route** below).
 
 For each cut, the operator must name the reviewed main commit, target and
 Deploy record before running an existing gateway command. Keep independent

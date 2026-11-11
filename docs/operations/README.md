@@ -92,8 +92,8 @@ not directions to resume obsolete work. Track remaining gaps in Platform #872.
 
 ## Delivery effects
 
-Merge publishes source; it does not deploy. The Plan workflow validates and
-plans only. Cut each deployment explicitly through the existing
+Merge publishes source; it does not deploy. CI runs checks
+only; plans are hand steps on the gateway. Cut each deployment explicitly through the existing
 [manual gateway route](../gateway-access.md#manual-deployment-cuts), with selected
 reviewed main source, a named target and a Deploy record. Preserve required
 checks, runtime admission and existing holds. Verify each actual deployment
