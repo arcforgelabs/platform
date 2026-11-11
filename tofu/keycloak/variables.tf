@@ -68,7 +68,7 @@ variable "mail_token" {
 
 variable "console_hostname" {
   type        = string
-  description = "The customer console address, for example console.arcforge.au. Empty: no console client is made."
+  description = "The Platform console address, for example platform.arcforge.au. Empty: no console client is made."
   default     = ""
 }
 

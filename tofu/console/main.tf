@@ -1,4 +1,4 @@
-# console: the customer console at console.arcforge.au (platform#170). The
+# console: the Platform console at platform.arcforge.au (platform#170). The
 # console code is in ui/ (moved from arcforgelabs/console); this stack holds the parts
 # that need our keys or customer data:
 #
@@ -42,7 +42,7 @@ locals {
 
 resource "cloudflare_zero_trust_access_policy" "signed_in" {
   account_id       = var.account_id
-  name             = "Customer console: signed in with Arc Forge sign-in"
+  name             = "Platform console: signed in with Arc Forge sign-in"
   decision         = "allow"
   session_duration = "8h"
   include          = [{ login_method = { id = local.sign_in } }]
@@ -59,7 +59,7 @@ resource "cloudflare_zero_trust_access_policy" "signed_in" {
 resource "cloudflare_zero_trust_access_application" "console" {
   account_id = var.account_id
   type       = "self_hosted"
-  name       = "Customer console"
+  name       = "Platform console"
   domain     = var.hostname
   destinations = [{
     type = "public"

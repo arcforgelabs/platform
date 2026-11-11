@@ -1,12 +1,12 @@
 # Console stack
 
-The customer console at `console.arcforge.au` (platform#170, design
+The Platform console at `platform.arcforge.au` (platform#170, design
 platform#172). The console code is in [`ui/`](../../ui/README.md); it moved
 from `arcforgelabs/console` on 11 Nov 2026. This stack holds the parts that
 need our keys or customer data.
 
 ```text
-person -> Cloudflare Access app "Customer console"
+person -> Cloudflare Access app "Platform console"
           (login method Arc Forge sign-in, from tofu/keycloak)
        -> Worker arcforge-console: checks Cf-Access-Jwt-Assertion
           against ACCESS_TEAM_DOMAIN/cdn-cgi/access/certs and ACCESS_AUD
@@ -16,7 +16,7 @@ person -> Cloudflare Access app "Customer console"
 | Resource | What it is |
 |---|---|
 | `cloudflare_zero_trust_access_policy.signed_in` | Allows anyone who signed in through `Arc Forge sign-in`. Nobody can register in the Keycloak realm, and the Worker shows each person only their own claws. |
-| `cloudflare_zero_trust_access_application.console` | `console.arcforge.au`, that login method only, no chooser, 8 h. Keycloak cannot push removals to Access (no outbound SCIM), so a short session makes a removed role take effect at the next sign-in (platform#175). It exists before the address, so the console is never open. |
+| `cloudflare_zero_trust_access_application.console` | `platform.arcforge.au`, that login method only, no chooser, 8 h. Keycloak cannot push removals to Access (no outbound SCIM), so a short session makes a removed role take effect at the next sign-in (platform#175). It exists before the address, so the console is never open. |
 | `cloudflare_workers_kv_namespace.claws`, `cloudflare_workers_kv.claws` | Key `claws`: a JSON list of `{name, label, hostname, emails, email_domains, groups}`, one per `customers/*.yaml`. Names and staff addresses only; no secret, and no Arc Forge support address. |
 
 ## The Worker contract (v1)

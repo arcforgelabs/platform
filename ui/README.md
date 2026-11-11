@@ -1,6 +1,7 @@
-# Arc Forge Console
+# Arc Forge Platform console
 
-The customer console for Arc Forge. A customer signs in once and sees every
+The Platform console for Arc Forge (upstream OpenClaw Enterprise uses the same
+name for its web app that manages many Agents). A customer signs in once and sees every
 claw (OpenClaw gateway) they can use, as cards.
 
 This folder came from the `arcforgelabs/console` repo on 11 November 2026
@@ -8,13 +9,13 @@ This folder came from the `arcforgelabs/console` repo on 11 November 2026
 stay in that repo. The root [AGENTS.md](../AGENTS.md) rules apply here, and
 `tofu/console` deploys this code.
 
-Address: `console.arcforge.au`. Account pages live at `accounts.arcforge.au`
+Address: `platform.arcforge.au`. Account pages live at `accounts.arcforge.au`
 (the self-hosted Keycloak sign-in service).
 
 ## How sign-in works
 
 ```
-browser ──► Cloudflare Access ──► console Worker (worker/)
+browser ──► Cloudflare Access ──► Platform console Worker (worker/)
                │  (Keycloak is the sign-in provider)
                └─ one Access session also opens each claw
 ```

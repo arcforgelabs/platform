@@ -65,7 +65,7 @@
   "clients": [
     {
       "clientId": "console",
-      "name": "Customer console",
+      "name": "Platform console",
       "enabled": true,
       "publicClient": true,
       "standardFlowEnabled": true,

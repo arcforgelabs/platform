@@ -30,7 +30,7 @@ export function AppTitle() {
               <span className='grid'>
                 <span className='truncate font-bold'>Arc Forge</span>
                 <span className='truncate text-xs text-muted-foreground'>
-                  Console
+                  Platform console
                 </span>
               </span>
             </Link>

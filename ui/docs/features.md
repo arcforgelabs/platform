@@ -34,7 +34,7 @@ State:
 The sign-in tests run on a real Keycloak 26.8.1 with a realm that copies
 `tofu/keycloak` (see `e2e/README.md`).
 
-## Console (console.arcforge.au)
+## Platform console (platform.arcforge.au)
 
 | Feature                                 | Page and route                       | Data route (Worker)                  | Owner test                                                  | State   |
 | --------------------------------------- | ------------------------------------ | ------------------------------------ | ----------------------------------------------------------- | ------- |

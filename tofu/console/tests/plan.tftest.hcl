@@ -25,7 +25,7 @@ run "console_behind_arc_forge_sign_in" {
   command = plan
 
   assert {
-    condition     = cloudflare_zero_trust_access_application.console.domain == "console.arcforge.au" && cloudflare_zero_trust_access_application.console.allowed_idps == toset(["idp-arcforge"]) && cloudflare_zero_trust_access_application.console.auto_redirect_to_identity
+    condition     = cloudflare_zero_trust_access_application.console.domain == "platform.arcforge.au" && cloudflare_zero_trust_access_application.console.allowed_idps == toset(["idp-arcforge"]) && cloudflare_zero_trust_access_application.console.auto_redirect_to_identity
     error_message = "The console signs in only through Arc Forge sign-in, with no chooser."
   }
 
@@ -93,8 +93,8 @@ run "serve_the_console_address" {
   }
 
   assert {
-    condition     = cloudflare_workers_custom_domain.console["console"].hostname == "console.arcforge.au"
-    error_message = "The Worker serves console.arcforge.au."
+    condition     = cloudflare_workers_custom_domain.console["console"].hostname == "platform.arcforge.au"
+    error_message = "The Worker serves platform.arcforge.au."
   }
 }
 

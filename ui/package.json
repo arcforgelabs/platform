@@ -102,7 +102,7 @@
     "wrangler": "^4.40.0"
   },
   "license": "MIT",
-  "description": "Arc Forge customer console: claws, care plans, support, seats, usage and billing.",
+  "description": "Arc Forge Platform console: claws, care plans, support, seats, usage and billing.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/arcforgelabs/platform.git",

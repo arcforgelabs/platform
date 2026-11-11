@@ -35,7 +35,7 @@ updates:
     commit-message:
       prefix: chore(deps)
 
-  # The customer console front end (ui/), one pnpm workspace with ui/theme.
+  # The Platform console front end (ui/), one pnpm workspace with ui/theme.
   - package-ecosystem: npm
     directory: /ui
     schedule:

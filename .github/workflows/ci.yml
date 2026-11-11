@@ -298,7 +298,7 @@ jobs:
         tofu -chdir=tofu/console validate
         tofu -chdir=tofu/console test
   checks-ui:
-    # The customer console front end (ui/, moved from arcforgelabs/console).
+    # The Platform console front end (ui/, moved from arcforgelabs/console).
     # Steps copied from that repo's ci.yml, run in ui/.
     needs: preflight
     if: needs.preflight.outputs.checks_ui == 'true'
