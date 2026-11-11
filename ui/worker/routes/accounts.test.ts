@@ -11,13 +11,10 @@ import {
 } from './accounts'
 import type { RouteContext } from './context'
 
-// An in-memory directory with the parts this route uses. It keeps the
-// contract of keycloak.ts: create is safe to repeat.
-function fakeDirectory({ pending = false } = {}) {
+// An in-memory directory with the parts this route uses.
+function fakeDirectory() {
   const accounts: { id: string; name: string; members: Map<string, Role> }[] =
     []
-  const made: string[] = []
-  let n = 0
   const dir = {
     async roleOf(id: string, uid: string) {
       return accounts.find((a) => a.id === id)?.members.get(uid) ?? null
@@ -27,23 +24,14 @@ function fakeDirectory({ pending = false } = {}) {
         .filter((a) => a.members.has(uid))
         .map((a) => ({ id: a.id, name: a.name, role: a.members.get(uid)! }))
     },
-    async createAccount(uid: string, name: string) {
-      if (pending && made.length) return { id: made[0], name, pending: true }
-      const id = `c${'abcde'.slice(0, 4)}${'fghjk'[n++]}`
-      made.push(id)
-      if (!pending)
-        accounts.push({ id, name, members: new Map([[uid, 'owner']]) })
-      return { id, name, pending }
-    },
   } as unknown as AccountsDirectory
-  return { dir, accounts, made }
+  return { dir, accounts }
 }
 
 const ORDER = '0b0e7d3c-1111-4222-8333-444455556666'
-function fakeOrders(paid: string[] = []) {
+function fakeOrders() {
   const created: unknown[] = []
   const orders: OrdersPort = {
-    paidAccounts: async (ids) => new Set(ids.filter((id) => paid.includes(id))),
     products: async () => [{ sku: 'personal', label: 'Personal' }],
     async create(input) {
       created.push(input)
@@ -52,6 +40,11 @@ function fakeOrders(paid: string[] = []) {
     async status(_accountId, orderId) {
       if (orderId !== ORDER) throw new Rejection(404, 'Order not found')
       return { status: 'pending' }
+    },
+    async firstStatus(uid, orderId) {
+      if (uid !== 'u-1' || orderId !== ORDER)
+        throw new Rejection(404, 'Order not found')
+      return { status: 'paid', account_id: 'c7k2mq' }
     },
   }
   return { orders, created }
@@ -88,134 +81,125 @@ async function call(
   }
 }
 
-describe('POST /api/accounts', () => {
-  it('makes an account with the caller as owner', async () => {
+describe('a first box (its account is made when it is paid)', () => {
+  const buy = {
+    sku: 'personal',
+    agent_name: ' Acme helper ',
+    account_name: ' Acme  Pty ',
+  }
+
+  it('lists products and starts checkout with the account name, and makes no account yet', async () => {
     const { dir, accounts } = fakeDirectory()
-    const res = await call(dir, fakeOrders().orders, '/api/accounts', 'POST', {
-      name: ' Acme  Pty ',
+    const { orders, created } = fakeOrders()
+    const list = await call(dir, orders, '/api/orders', 'GET')
+    expect(await list?.json()).toEqual({
+      products: [{ sku: 'personal', label: 'Personal' }],
     })
+    const res = await call(dir, orders, '/api/orders', 'POST', buy)
     expect(res?.status).toBe(201)
     expect(await res?.json()).toEqual({
-      id: 'cabcdf',
-      name: 'Acme Pty',
-      role: 'owner',
+      order_id: ORDER,
+      url: 'https://checkout.stripe.com/c/x',
     })
-    expect(accounts[0].members.get('u-1')).toBe('owner')
+    expect(created).toEqual([
+      {
+        accountId: null,
+        accountName: 'Acme Pty',
+        uid: 'u-1',
+        sku: 'personal',
+        agentName: 'Acme helper',
+      },
+    ])
+    expect(accounts).toHaveLength(0)
     expect(res?.headers.get('cache-control')).toBe('no-store')
   })
 
-  it('answers 202 pending while Keycloak waits for the email link, and a repeat makes no second account', async () => {
-    const { dir, made } = fakeDirectory({ pending: true })
-    for (let i = 0; i < 2; i++) {
-      const res = await call(
-        dir,
-        fakeOrders().orders,
-        '/api/accounts',
-        'POST',
-        {
-          name: 'Acme',
-        }
-      )
-      expect(res?.status).toBe(202)
-      expect(await res?.json()).toEqual({
-        id: 'cabcdf',
-        name: 'Acme',
-        role: 'owner',
-        pending: true,
-      })
-    }
-    expect(made).toHaveLength(1)
-  })
-
-  it('returns the same account when the same create is repeated', async () => {
-    const { dir, accounts } = fakeDirectory()
-    const { orders } = fakeOrders()
-    await call(dir, orders, '/api/accounts', 'POST', { name: 'Acme' })
-    const again = await call(dir, orders, '/api/accounts', 'POST', {
-      name: 'Acme',
-    })
-    expect(again?.status).toBe(200)
-    expect(accounts).toHaveLength(1)
-  })
-
-  it('allows only one account with no paid box', async () => {
+  it('shows the buyer the order and its new account', async () => {
     const { dir } = fakeDirectory()
-    const { orders } = fakeOrders()
-    await call(dir, orders, '/api/accounts', 'POST', { name: 'First' })
-    const res = await call(dir, orders, '/api/accounts', 'POST', {
-      name: 'Second',
-    })
-    expect(res?.status).toBe(409)
+    const res = await call(
+      dir,
+      fakeOrders().orders,
+      `/api/orders/${ORDER}`,
+      'GET'
+    )
+    expect(await res?.json()).toEqual({ status: 'paid', account_id: 'c7k2mq' })
+    expect(
+      (await call(dir, fakeOrders().orders, '/api/orders/not-an-id', 'GET'))
+        ?.status
+    ).toBe(404)
   })
 
-  it('allows new accounts once the others have a paid box, up to the limit', async () => {
+  it(`refuses a person who owns ${MAX_OWNED} accounts already`, async () => {
     const { dir, accounts } = fakeDirectory()
-    const { orders } = fakeOrders([
-      'cabcdf',
-      'cabcdg',
-      'cabcdh',
-      'cabcdj',
-      'cabcdk',
-    ])
-    for (let i = 1; i <= MAX_OWNED; i++)
-      expect(
-        (await call(dir, orders, '/api/accounts', 'POST', { name: `A ${i}` }))
-          ?.status
-      ).toBe(201)
-    const res = await call(dir, orders, '/api/accounts', 'POST', {
-      name: 'More',
+    for (let i = 0; i < MAX_OWNED; i++)
+      accounts.push({
+        id: `cown0${i}`,
+        name: `A ${i}`,
+        members: new Map([['u-1', 'owner']]),
+      })
+    accounts.push({
+      id: 'cteam0',
+      name: 'Team',
+      members: new Map([['u-2', 'owner']]),
     })
-    expect(res?.status).toBe(409)
-    expect(accounts).toHaveLength(MAX_OWNED)
+    const { orders, created } = fakeOrders()
+    expect((await call(dir, orders, '/api/orders', 'POST', buy))?.status).toBe(
+      409
+    )
+    expect(created).toHaveLength(0)
   })
 
   it('does not count accounts the caller only belongs to', async () => {
     const { dir, accounts } = fakeDirectory()
-    accounts.push({
-      id: 'czzzzz',
-      name: 'Team',
-      members: new Map([['u-1', 'member']]),
-    })
-    const res = await call(dir, fakeOrders().orders, '/api/accounts', 'POST', {
-      name: 'Mine',
-    })
+    for (let i = 0; i < MAX_OWNED; i++)
+      accounts.push({
+        id: `cmem0${i}`,
+        name: `A ${i}`,
+        members: new Map([['u-1', 'member']]),
+      })
+    const res = await call(dir, fakeOrders().orders, '/api/orders', 'POST', buy)
     expect(res?.status).toBe(201)
   })
 
   it.each([
-    [{}],
-    [{ name: '' }],
-    [{ name: 'x'.repeat(61) }],
-    [{ name: '<script>' }],
-    [{ name: '-dash' }],
-    [{ name: 'Acme', id: 'cabcdf' }],
+    [{ sku: 'personal', agent_name: 'Acme' }],
+    [{ sku: 'personal', agent_name: 'Acme', account_name: '' }],
+    [{ sku: 'personal', agent_name: 'Acme', account_name: 'x'.repeat(61) }],
+    [{ sku: 'personal', agent_name: 'Acme', account_name: '<script>' }],
+    [{ sku: 'personal', agent_name: 'bad;name', account_name: 'Acme' }],
+    [{ agent_name: 'Acme', account_name: 'Acme' }],
+    [{ ...{ sku: 'personal', agent_name: 'A', account_name: 'A' }, id: 'c1' }],
     [['Acme']],
   ])('refuses %j', async (input) => {
-    const { dir, accounts } = fakeDirectory()
-    const res = await call(
-      dir,
-      fakeOrders().orders,
-      '/api/accounts',
-      'POST',
-      input
-    )
+    const { dir } = fakeDirectory()
+    const { orders, created } = fakeOrders()
+    const res = await call(dir, orders, '/api/orders', 'POST', input)
     expect(res?.status).toBe(400)
-    expect(accounts).toHaveLength(0)
+    expect(created).toHaveLength(0)
   })
 
   it('answers 404 "not connected" without the Keycloak directory', async () => {
-    const res = await call(null, fakeOrders().orders, '/api/accounts', 'POST', {
-      name: 'Acme',
-    })
+    const res = await call(
+      null,
+      fakeOrders().orders,
+      '/api/orders',
+      'POST',
+      buy
+    )
     expect(res?.status).toBe(404)
     expect(await res?.json()).toEqual({ error: 'not connected' })
   })
 
-  it('answers 405 for another method, and leaves other paths alone', async () => {
+  it('has no route that makes only an account, and leaves other paths alone', async () => {
     const { dir } = fakeDirectory()
     const { orders } = fakeOrders()
-    expect((await call(dir, orders, '/api/accounts', 'GET'))?.status).toBe(405)
+    expect(
+      await call(dir, orders, '/api/accounts', 'POST', { name: 'Acme' })
+    ).toBeNull()
     expect(await call(dir, orders, '/api/team', 'GET')).toBeNull()
+    expect((await call(dir, orders, '/api/orders', 'PUT', buy))?.status).toBe(
+      405
+    )
   })
 })
 

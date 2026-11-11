@@ -38,9 +38,10 @@ export default function Register(props: Props) {
       i18n={i18n}
       doUseDefaultCss={doUseDefaultCss}
       classes={classes}
-      headerNode='Create your account'
+      headerNode='Make your sign-in'
       displayMessage={messagesPerField.exists('global')}
     >
+      <p className='mb-4'>Next, you choose your box.</p>
       <form
         id='kc-register-form'
         action={url.registrationAction}
@@ -59,12 +60,12 @@ export default function Register(props: Props) {
           disabled={!submittable}
           className={`${primaryButton} mt-2`}
         >
-          Create account
+          Continue
         </button>
       </form>
       <p className='mt-4 text-center'>
         <a href={url.loginUrl} className={quietLink}>
-          I have an account
+          I have a sign-in
         </a>
       </p>
     </Template>

@@ -306,7 +306,54 @@ export async function flushCheckoutOutbox(env: CheckoutEnv) {
       .run()
   }
 }
-async function webhook(request: Request, env: CheckoutEnv) {
+// What the webhook needs from the accounts directory (keycloak.ts).
+export interface AccountMaker {
+  createAccount(uid: string, name: string): Promise<{ id: string }>
+}
+
+// An account is made on purchase of its first box (Samuel, 11 Nov 2026),
+// never on its own. The first paid invoice makes it and invites the buyer,
+// who becomes Owner through the email link. If Keycloak fails, the webhook
+// answers 503 and Stripe sends the event again: createAccount returns the
+// buyer's open account, so a retry never makes a second one.
+export async function openAccount(
+  db: D1Database,
+  orderId: string,
+  accounts: AccountMaker | undefined
+) {
+  const row = await db
+    .prepare(
+      'SELECT created_by, account_name FROM checkout_orders WHERE id = ? AND account_id IS NULL AND account_name IS NOT NULL'
+    )
+    .bind(orderId)
+    .first<{ created_by: string; account_name: string }>()
+  if (!row) return
+  if (!accounts) reject(503, 'Accounts unavailable')
+  let made: { id: string }
+  try {
+    made = await accounts!.createAccount(row.created_by, row.account_name)
+  } catch {
+    return reject(503, 'Account not made yet')
+  }
+  await db.batch([
+    db
+      .prepare(
+        'UPDATE checkout_orders SET account_id = ? WHERE id = ? AND account_id IS NULL'
+      )
+      .bind(made.id, orderId),
+    db
+      .prepare(
+        'INSERT INTO account_audit (account_id, actor_uid, action, target, at) VALUES (?, ?, ?, ?, ?)'
+      )
+      .bind(made.id, row.created_by, 'account.create', orderId, Date.now()),
+  ])
+}
+
+async function webhook(
+  request: Request,
+  env: CheckoutEnv,
+  accounts: AccountMaker | undefined
+) {
   const { db, stripe } = configured(env)
   if (!env.STRIPE_WEBHOOK_SECRET || !env.PROVISIONING_QUEUE)
     reject(503, 'Webhook not configured')
@@ -381,8 +428,8 @@ async function webhook(request: Request, env: CheckoutEnv) {
       )
       .bind(event.id),
   ]
-  // The first paid invoice marks the order paid. It only counts toward the
-  // "one account with no paid box" limit; the build still re-reads Stripe.
+  // The first paid invoice marks the order paid (a record only: the build
+  // still re-reads Stripe).
   if (event.type === 'invoice.paid')
     writes.push(
       db
@@ -392,19 +439,21 @@ async function webhook(request: Request, env: CheckoutEnv) {
         .bind(Date.now(), orderId!)
     )
   await db.batch(writes)
+  if (event.type === 'invoice.paid') await openAccount(db, orderId!, accounts)
   // Failure after commit returns 503: Stripe retry or scheduled replay drains SAME queue.
   await flushCheckoutOutbox(env)
   return json({ received: true })
 }
 export async function handleCheckout(
   request: Request,
-  env: CheckoutEnv
+  env: CheckoutEnv,
+  accounts?: AccountMaker
 ): Promise<Response> {
   try {
     const path = new URL(request.url).pathname
     if (path === '/webhooks/stripe') {
       if (request.method !== 'POST') reject(405, 'Method not allowed')
-      return await webhook(request, env)
+      return await webhook(request, env, accounts)
     }
     if (path === '/checkout/catalogue' && request.method === 'GET') {
       return json({
@@ -485,7 +534,10 @@ export async function handleCheckout(
 // route (routes/accounts.ts) checks that the caller is the account's Owner
 // first; these functions trust only that check, never the queue.
 export type AccountOrderInput = {
-  accountId: string
+  // null for a first box: its account is made when the first invoice is
+  // paid (openAccount below), named accountName.
+  accountId: string | null
+  accountName?: string
   uid: string
   sku: string
   agentName: string
@@ -522,7 +574,7 @@ export async function createAccountOrder(
   }
   await db
     .prepare(
-      'INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     )
     .bind(
       order.id,
@@ -533,7 +585,8 @@ export async function createAccountOrder(
       order.origin,
       input.accountId,
       input.uid,
-      input.agentName
+      input.agentName,
+      input.accountId ? null : (input.accountName ?? null)
     )
     .run()
   const session = await createSession(order, env, '/?order=' + order.id)
@@ -559,19 +612,20 @@ export async function accountOrderStatus(
   return status(order!, stripe)
 }
 
-export async function paidAccounts(
+// A first box's order, read by its buyer. account_id is set once the first
+// invoice is paid and the account is made.
+export async function firstBoxStatus(
   env: CheckoutEnv,
-  ids: string[]
-): Promise<Set<string>> {
-  if (!ids.length) return new Set()
-  if (!env.CHECKOUT_DB) reject(503, 'Orders unavailable')
-  const rows = await env
-    .CHECKOUT_DB!.prepare(
-      `SELECT DISTINCT account_id FROM checkout_orders WHERE paid_at IS NOT NULL AND account_id IN (${ids.map(() => '?').join(', ')})`
-    )
-    .bind(...ids)
-    .all<{ account_id: string }>()
-  return new Set(rows.results.map((r) => r.account_id))
+  uid: string,
+  orderId: string
+) {
+  const { db, stripe } = configured(env)
+  const order = await db
+    .prepare('SELECT * FROM checkout_orders WHERE id = ? AND created_by = ?')
+    .bind(orderId, uid)
+    .first<Order>()
+  if (!order) reject(404, 'Order not found')
+  return { ...(await status(order!, stripe)), account_id: order!.account_id }
 }
 
 export function accountProducts(env: CheckoutEnv) {

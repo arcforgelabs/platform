@@ -1,0 +1,1 @@
+import{x as e}from"./index-Bk5LxDum.js";var t=e;export{t as component};

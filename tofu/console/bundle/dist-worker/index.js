@@ -1643,7 +1643,7 @@ var PlatformFunctions = class {
    * Creates an HTTP client which uses the Node `http` and `https` packages
    * to issue requests.
    */
-  createNodeHttpClient(agent) {
+  createNodeHttpClient(agent2) {
     throw new Error("createNodeHttpClient not implemented.");
   }
   /**
@@ -20277,7 +20277,7 @@ var Stripe = class _Stripe {
     this.on = this._emitter.on.bind(this._emitter);
     this.once = this._emitter.once.bind(this._emitter);
     this.off = this._emitter.removeListener.bind(this._emitter);
-    const agent = props.httpAgent || null;
+    const agent2 = props.httpAgent || null;
     this._api = {
       host: props.host || DEFAULT_HOST,
       port: props.port || DEFAULT_PORT,
@@ -20286,8 +20286,8 @@ var Stripe = class _Stripe {
       version: props.apiVersion || DEFAULT_API_VERSION,
       timeout: validateInteger("timeout", props.timeout, DEFAULT_TIMEOUT),
       maxNetworkRetries: validateInteger("maxNetworkRetries", props.maxNetworkRetries, this._platformFunctions.getDefaultMaxNetworkRetries()),
-      agent,
-      httpClient: props.httpClient || (agent ? this._platformFunctions.createNodeHttpClient(agent) : this._platformFunctions.createDefaultHttpClient()),
+      agent: agent2,
+      httpClient: props.httpClient || (agent2 ? this._platformFunctions.createNodeHttpClient(agent2) : this._platformFunctions.createDefaultHttpClient()),
       dev: false,
       stripeAccount: props.stripeAccount || null,
       stripeContext: props.stripeContext || null
@@ -20960,7 +20960,29 @@ async function flushCheckoutOutbox(env) {
   }
 }
 __name(flushCheckoutOutbox, "flushCheckoutOutbox");
-async function webhook(request, env) {
+async function openAccount(db, orderId, accounts) {
+  const row = await db.prepare(
+    "SELECT created_by, account_name FROM checkout_orders WHERE id = ? AND account_id IS NULL AND account_name IS NOT NULL"
+  ).bind(orderId).first();
+  if (!row) return;
+  if (!accounts) reject(503, "Accounts unavailable");
+  let made;
+  try {
+    made = await accounts.createAccount(row.created_by, row.account_name);
+  } catch {
+    return reject(503, "Account not made yet");
+  }
+  await db.batch([
+    db.prepare(
+      "UPDATE checkout_orders SET account_id = ? WHERE id = ? AND account_id IS NULL"
+    ).bind(made.id, orderId),
+    db.prepare(
+      "INSERT INTO account_audit (account_id, actor_uid, action, target, at) VALUES (?, ?, ?, ?, ?)"
+    ).bind(made.id, row.created_by, "account.create", orderId, Date.now())
+  ]);
+}
+__name(openAccount, "openAccount");
+async function webhook(request, env, accounts) {
   const { db, stripe } = configured(env);
   if (!env.STRIPE_WEBHOOK_SECRET || !env.PROVISIONING_QUEUE)
     reject(503, "Webhook not configured");
@@ -21025,16 +21047,17 @@ async function webhook(request, env) {
       ).bind(Date.now(), orderId)
     );
   await db.batch(writes);
+  if (event.type === "invoice.paid") await openAccount(db, orderId, accounts);
   await flushCheckoutOutbox(env);
   return json({ received: true });
 }
 __name(webhook, "webhook");
-async function handleCheckout(request, env) {
+async function handleCheckout(request, env, accounts) {
   try {
     const path = new URL(request.url).pathname;
     if (path === "/webhooks/stripe") {
       if (request.method !== "POST") reject(405, "Method not allowed");
-      return await webhook(request, env);
+      return await webhook(request, env, accounts);
     }
     if (path === "/checkout/catalogue" && request.method === "GET") {
       return json({
@@ -21118,7 +21141,7 @@ async function createAccountOrder(env, input2) {
     account_id: input2.accountId
   };
   await db.prepare(
-    "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
   ).bind(
     order.id,
     order.capability_hash,
@@ -21128,7 +21151,8 @@ async function createAccountOrder(env, input2) {
     order.origin,
     input2.accountId,
     input2.uid,
-    input2.agentName
+    input2.agentName,
+    input2.accountId ? null : input2.accountName ?? null
   ).run();
   const session = await createSession(order, env, "/?order=" + order.id);
   if (!session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
@@ -21143,15 +21167,13 @@ async function accountOrderStatus(env, accountId, orderId) {
   return status(order, stripe);
 }
 __name(accountOrderStatus, "accountOrderStatus");
-async function paidAccounts(env, ids) {
-  if (!ids.length) return /* @__PURE__ */ new Set();
-  if (!env.CHECKOUT_DB) reject(503, "Orders unavailable");
-  const rows = await env.CHECKOUT_DB.prepare(
-    `SELECT DISTINCT account_id FROM checkout_orders WHERE paid_at IS NOT NULL AND account_id IN (${ids.map(() => "?").join(", ")})`
-  ).bind(...ids).all();
-  return new Set(rows.results.map((r) => r.account_id));
+async function firstBoxStatus(env, uid, orderId) {
+  const { db, stripe } = configured(env);
+  const order = await db.prepare("SELECT * FROM checkout_orders WHERE id = ? AND created_by = ?").bind(orderId, uid).first();
+  if (!order) reject(404, "Order not found");
+  return { ...await status(order, stripe), account_id: order.account_id };
 }
-__name(paidAccounts, "paidAccounts");
+__name(firstBoxStatus, "firstBoxStatus");
 function accountProducts(env) {
   configured(env);
   return catalogue(env).map(({ sku, label }) => ({ sku, label }));
@@ -21619,10 +21641,10 @@ function accountName(raw) {
 __name(accountName, "accountName");
 function ordersFrom(env) {
   return {
-    paidAccounts: /* @__PURE__ */ __name((ids) => paidAccounts(env, ids), "paidAccounts"),
     products: /* @__PURE__ */ __name(async () => accountProducts(env), "products"),
     create: /* @__PURE__ */ __name((input2) => createAccountOrder(env, input2), "create"),
-    status: /* @__PURE__ */ __name((accountId, orderId) => accountOrderStatus(env, accountId, orderId), "status")
+    status: /* @__PURE__ */ __name((accountId, orderId) => accountOrderStatus(env, accountId, orderId), "status"),
+    firstStatus: /* @__PURE__ */ __name((uid, orderId) => firstBoxStatus(env, uid, orderId), "firstStatus")
   };
 }
 __name(ordersFrom, "ordersFrom");
@@ -21640,15 +21662,14 @@ function accountsRoute(orders) {
   const route = /* @__PURE__ */ __name(async (request, ctx) => {
     const path = ctx.url.pathname;
     const order = path.match(/^\/api\/accounts\/([^/]+)\/orders(?:\/([^/]+))?$/);
-    if (!order && path !== "/api/accounts") return null;
+    const first = path.match(/^\/api\/orders(?:\/([^/]+))?$/);
+    if (!order && !first) return null;
     if (!ctx.dir || !ctx.identity.uid)
       return json2({ error: "not connected" }, 404);
     try {
       if (order)
         return await orderRoute(request, ctx, orders(ctx), order[1], order[2]);
-      if (request.method !== "POST")
-        return json2({ error: "method not allowed" }, 405);
-      return await create(request, ctx, orders(ctx));
+      return await firstBox(request, ctx, orders(ctx), first[1]);
     } catch (e) {
       if (e instanceof Rejection) return json2({ error: e.message }, e.status);
       throw e;
@@ -21657,42 +21678,64 @@ function accountsRoute(orders) {
   return route;
 }
 __name(accountsRoute, "accountsRoute");
-async function create(request, ctx, orders) {
-  const dir = ctx.dir;
+async function firstBox(request, ctx, orders, orderId) {
   const uid = ctx.identity.uid;
+  if (orderId !== void 0) {
+    if (request.method !== "GET")
+      return json2({ error: "method not allowed" }, 405);
+    if (!ORDER_ID.test(orderId)) return json2({ error: "Order not found" }, 404);
+    return json2(await orders.firstStatus(uid, orderId));
+  }
+  if (request.method === "GET")
+    return json2({ products: await orders.products() });
+  if (request.method !== "POST")
+    return json2({ error: "method not allowed" }, 405);
   const input2 = await body(request);
-  if (Object.keys(input2).some((k) => k !== "name"))
-    return json2({ error: "Only a name is accepted" }, 400);
-  const name = accountName(input2.name);
-  if (!name)
+  if (Object.keys(input2).some(
+    (k) => !["sku", "agent_name", "account_name"].includes(k)
+  ))
     return json2(
-      { error: "Use 1 to 60 letters, digits, spaces or simple punctuation" },
+      { error: "Only a product, an agent name and an account name" },
       400
     );
-  const owned = (await dir.accountsOf(uid)).filter((a) => a.role === "owner");
-  const same = owned.find((a) => a.name === name);
-  if (same) return json2({ id: same.id, name: same.name, role: "owner" });
+  const name = accountName(input2.account_name);
+  if (!name)
+    return json2(
+      {
+        error: "Name the account with 1 to 60 letters, digits, spaces or simple punctuation"
+      },
+      400
+    );
+  const agentName = agent(input2);
+  if (typeof input2.sku !== "string" || !input2.sku)
+    return json2({ error: "Select an available product" }, 400);
+  if (!agentName) return json2({ error: AGENT_ERROR }, 400);
+  const owned = (await ctx.dir.accountsOf(uid)).filter(
+    (a) => a.role === "owner"
+  );
   if (owned.length >= MAX_OWNED)
     return json2(
       { error: `You own ${MAX_OWNED} accounts, the most allowed` },
       409
     );
-  const paid = await orders.paidAccounts(owned.map((a) => a.id));
-  if (owned.some((a) => !paid.has(a.id)))
-    return json2({ error: "You have an account with no box. Use it first" }, 409);
-  const made = await dir.createAccount(uid, name);
-  await audit(ctx, made.id, "account.create", uid);
   return json2(
-    {
-      id: made.id,
-      name: made.name,
-      role: "owner",
-      ...made.pending ? { pending: true } : {}
-    },
-    made.pending ? 202 : 201
+    await orders.create({
+      accountId: null,
+      accountName: name,
+      uid,
+      sku: input2.sku,
+      agentName
+    }),
+    201
   );
 }
-__name(create, "create");
+__name(firstBox, "firstBox");
+var AGENT_ERROR = "Name the agent with 1 to 40 letters, digits, spaces or dashes";
+function agent(input2) {
+  const name = typeof input2.agent_name === "string" ? input2.agent_name.trim() : "";
+  return AGENT.test(name) ? name : null;
+}
+__name(agent, "agent");
 async function orderRoute(request, ctx, orders, accountId, orderId) {
   if (!ACCOUNT_ID3.test(accountId)) throw new HttpError(404, "not found");
   const dir = ctx.dir;
@@ -21713,14 +21756,8 @@ async function orderRoute(request, ctx, orders, accountId, orderId) {
     return json2({ error: "Only a product and an agent name are accepted" }, 400);
   if (typeof input2.sku !== "string" || !input2.sku)
     return json2({ error: "Select an available product" }, 400);
-  const agentName = typeof input2.agent_name === "string" ? input2.agent_name.trim() : "";
-  if (!AGENT.test(agentName))
-    return json2(
-      {
-        error: "Name the agent with 1 to 40 letters, digits, spaces or dashes"
-      },
-      400
-    );
+  const agentName = agent(input2);
+  if (!agentName) return json2({ error: AGENT_ERROR }, 400);
   const made = await orders.create({
     accountId,
     uid: ctx.identity.uid,
@@ -22059,7 +22096,7 @@ var security = {
 var index_default = {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const res = url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(request, env) : await env.ASSETS.fetch(request);
+    const res = url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(request, env, directoryFrom(env) ?? void 0) : await env.ASSETS.fetch(request);
     const out = new Response(res.body, res);
     for (const [k, v] of Object.entries(security)) out.headers.set(k, v);
     if (url.pathname === "/buy" || url.pathname === "/buy/" || url.pathname === "/buy/status") {

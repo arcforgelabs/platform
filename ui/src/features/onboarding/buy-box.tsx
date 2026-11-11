@@ -6,12 +6,15 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
-// The Owner buys a box for one account. One choice, one name, one button.
-// Payment is Stripe's own page; the order names this account and the buyer.
-export function BuyBox({ account }: { account: string }) {
+// The Owner buys a box for one account. With no account, this is the first
+// box, and the person names the account too: the account is made when the
+// first payment lands (an account is never made on its own). Payment is
+// Stripe's own page; the order names the account and the buyer.
+export function BuyBox({ account }: { account?: string }) {
   const products = useProducts(account)
   const [sku, setSku] = useState('')
   const [agent, setAgent] = useState('')
+  const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -20,7 +23,12 @@ export function BuyBox({ account }: { account: string }) {
     setError('')
     setBusy(true)
     try {
-      const { url } = await startOrder(account, { sku, agent_name: agent })
+      const { url } = await startOrder(
+        account,
+        account
+          ? { sku, agent_name: agent }
+          : { sku, agent_name: agent, account_name: name }
+      )
       leave.to(url)
     } catch (err) {
       setError(
@@ -71,6 +79,19 @@ export function BuyBox({ account }: { account: string }) {
                 </label>
               ))}
             </fieldset>
+            {!account && (
+              <div className='flex flex-col gap-2'>
+                <Label htmlFor='account-name'>Account name</Label>
+                <Input
+                  id='account-name'
+                  value={name}
+                  maxLength={60}
+                  required
+                  placeholder='Your company or your name'
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </div>
+            )}
             <div className='flex flex-col gap-2'>
               <Label htmlFor='agent-name'>Agent name</Label>
               <Input
@@ -86,7 +107,12 @@ export function BuyBox({ account }: { account: string }) {
                 {error}
               </p>
             )}
-            <Button type='submit' disabled={busy || !sku || !agent.trim()}>
+            <Button
+              type='submit'
+              disabled={
+                busy || !sku || !agent.trim() || (!account && !name.trim())
+              }
+            >
               Continue to payment
             </Button>
           </>

@@ -27,7 +27,7 @@ State:
 | Land on the console after sign-in    | console `/`                              | `e2e/sign-in.spec.ts`, `e2e/passkey.spec.ts`                                            | Live¹               |
 | Reset a forgotten password (asks for the code too) | `pages/LoginResetPassword.tsx`  | `e2e/account-security.spec.ts` (Mailpit catches the email)                              | Live¹               |
 | Check email                          | `pages/LoginVerifyEmail.tsx`             | `e2e/app-actions.spec.ts` (asks before it sends); the email itself needs a mail catcher | Live¹               |
-| Create an account (self sign-up)     | `pages/Register.tsx`, then Keycloak's set-password and email check | `e2e/sign-up.spec.ts` (Mailpit catches the email) | Planned²            |
+| Make a sign-in (self sign-up, "Buy a box" link) | `pages/Register.tsx`, then Keycloak's set-password and email check | `e2e/sign-up.spec.ts` (Mailpit catches the email) | Planned²            |
 | Choose an organisation               | `pages/SelectOrganization.tsx`           | none yet: needs an organisation in the test realm                                       | Live¹               |
 | Change password, add or remove code apps, passkeys, recovery codes | Keycloak's own account page, Signing in (steps use this theme) | `e2e/account-security.spec.ts`                                     | Live¹               |
 | Turn two-step sign-in off (their choice) | Keycloak's own account page, Delete      | `e2e/account-security.spec.ts`                                                          | Live¹               |
@@ -78,7 +78,7 @@ Every write passes the write guard: the console's own origin, JSON, at most
 
 | Feature | Page and route | Data route (Worker) | Owner test | State |
 | ------- | -------------- | ------------------- | ---------- | ----- |
-| Name my first account (after sign-up) | every page, while I have no account (`features/onboarding`) | `POST /api/accounts` (Keycloak Organization; Owner after the email link) | `worker/routes/accounts.test.ts`, `src/features/onboarding/index.test.tsx` | Built, not live |
+| Buy my first box, which makes my account (no account is made on its own) | every page, while I have no account (`features/onboarding`) | `GET`/`POST /api/orders`, `GET /api/orders/:id`; the first paid invoice makes the Keycloak Organization (Owner after the email link) | `worker/routes/accounts.test.ts`, `worker/checkout.test.ts`, `src/features/onboarding/index.test.tsx` | Built, not live |
 | Buy a box for my account (Owner only) | `/accounts/$account/buy` | `GET`/`POST /api/accounts/:id/orders` (Stripe test checkout, order names the account and buyer) | `worker/routes/accounts.test.ts`, `worker/checkout.test.ts`, `src/features/onboarding/buy-box.test.tsx` | Built, not live |
 
 #### Team (Part 2, `worker/routes/team.ts`)

@@ -20,8 +20,8 @@ const { useI18n, ofTypeI18n } = i18nBuilder
       // Self sign-up: the link under the sign-in form, and the first
       // password of a new person (staff or sign-up).
       noAccount: 'New to Arc Forge?',
-      doRegister: 'Create an account',
-      updatePasswordMessage: 'Choose a password for your account.',
+      doRegister: 'Buy a box',
+      updatePasswordMessage: 'Choose a password for your sign-in.',
       configureTotpMessage:
         'Your account needs two-step sign-in. It takes about a minute.',
     },

@@ -1,101 +1,108 @@
 import { renderRoute } from '@/test/render-route'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { leave } from '@/lib/leave'
 
 const base = {
   email: 'jordan@acme.example',
   name: 'jordan',
   accountsUrl: null,
 }
+const products = { products: [{ sku: 'personal', label: 'Personal' }] }
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 
-describe('Name your account (first visit after sign-up)', () => {
-  it('asks a person with no account to name one, and sends the name', async () => {
-    const calls: { url: string; body: unknown }[] = []
+// An account is made on purchase of a box, never on its own.
+describe('First box (a person with no account)', () => {
+  it('asks for a plan, an agent name and an account name, then opens Stripe', async () => {
+    const sent: unknown[] = []
+    const assign = vi.spyOn(leave, 'to').mockImplementation(() => {})
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
-        calls.push({ url, body: JSON.parse(String(init?.body ?? 'null')) })
+        if (init?.method !== 'POST') return Response.json(products)
+        sent.push({ url, body: JSON.parse(String(init?.body)) })
         return Response.json(
-          { id: 'c7k2mq', name: 'Acme', role: 'owner' },
+          { order_id: 'o-1', url: 'https://checkout.stripe.com/c/x' },
           { status: 201 }
         )
       })
     )
     const s = await renderRoute('/', { me: { ...base, accounts: [] } })
     await expect
-      .element(s.getByRole('heading', { name: 'Name your account' }))
+      .element(s.getByRole('heading', { name: 'Buy a box' }))
       .toBeVisible()
-    const create = s.getByRole('button', { name: 'Create account' })
-    await expect.element(create).toBeDisabled()
+    await expect
+      .element(s.getByRole('heading', { name: 'Name your account' }))
+      .not.toBeInTheDocument()
+    const pay = s.getByRole('button', { name: 'Continue to payment' })
+    await s.getByRole('radio', { name: 'Personal' }).click()
+    await s.getByLabelText('Agent name').fill('Helper')
+    await expect.element(pay).toBeDisabled()
     await s.getByLabelText('Account name').fill('Acme')
-    await create.click()
+    await pay.click()
     await vi.waitFor(() =>
-      expect(calls).toContainEqual({
-        url: '/api/accounts',
-        body: { name: 'Acme' },
-      })
+      expect(assign).toHaveBeenCalledWith('https://checkout.stripe.com/c/x')
     )
+    expect(sent).toEqual([
+      {
+        url: '/api/orders',
+        body: { sku: 'personal', agent_name: 'Helper', account_name: 'Acme' },
+      },
+    ])
   })
 
-  it('asks the person to open the email link when Keycloak waits for it', async () => {
+  it('after payment, asks the person to open the email link', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (url: string) =>
-        url === '/api/me'
-          ? Response.json({ ...base, accounts: [] })
-          : Response.json(
-              { id: 'c7k2mq', name: 'Acme', role: 'owner', pending: true },
-              { status: 202 }
-            )
-      )
+      vi.fn(async () => Response.json({ status: 'paid', account_id: 'c7k2mq' }))
     )
-    const s = await renderRoute('/', { me: { ...base, accounts: [] } })
-    await s.getByLabelText('Account name').fill('Acme')
-    await s.getByRole('button', { name: 'Create account' }).click()
+    const s = await renderRoute('/?order=o-1', {
+      me: { ...base, accounts: [] },
+    })
     await expect
       .element(s.getByRole('status'))
-      .toHaveTextContent('Open the link we sent to your email to finish.')
+      .toHaveTextContent(
+        'Payment received. Open the link we sent to your email to finish your account.'
+      )
   })
 
-  it('goes on to Buy a box once the account is made', async () => {
+  it('waits while the payment is not in yet', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (url: string) =>
-        url === '/api/accounts'
-          ? Response.json(
-              { id: 'c7k2mq', name: 'Acme', role: 'owner' },
-              { status: 201 }
-            )
-          : Response.json({
-              products: [{ sku: 'personal', label: 'Personal' }],
-            })
-      )
+      vi.fn(async () => Response.json({ status: 'pending', account_id: null }))
     )
-    const s = await renderRoute('/', { me: { ...base, accounts: [] } })
-    await s.getByLabelText('Account name').fill('Acme')
-    await s.getByRole('button', { name: 'Create account' }).click()
-    await vi.waitFor(() =>
-      expect(s.router.state.location.pathname).toBe('/accounts/c7k2mq/buy')
-    )
+    const s = await renderRoute('/?order=o-1', {
+      me: { ...base, accounts: [] },
+    })
+    await expect
+      .element(s.getByRole('status'))
+      .toHaveTextContent('Waiting for the payment to finish.')
   })
 
   it("shows the Worker's reason when it refuses", async () => {
+    vi.spyOn(leave, 'to').mockImplementation(() => {})
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        Response.json(
-          { error: 'You have an account with no box. Use it first' },
-          { status: 409 }
-        )
+      vi.fn(async (_url: string, init?: RequestInit) =>
+        init?.method !== 'POST'
+          ? Response.json(products)
+          : Response.json(
+              { error: 'You own 5 accounts, the most allowed' },
+              { status: 409 }
+            )
       )
     )
     const s = await renderRoute('/', { me: { ...base, accounts: [] } })
-    await s.getByLabelText('Account name').fill('Second')
-    await s.getByRole('button', { name: 'Create account' }).click()
+    await s.getByRole('radio', { name: 'Personal' }).click()
+    await s.getByLabelText('Agent name').fill('Helper')
+    await s.getByLabelText('Account name').fill('Acme')
+    await s.getByRole('button', { name: 'Continue to payment' }).click()
     await expect
       .element(s.getByRole('alert'))
-      .toHaveTextContent('You have an account with no box. Use it first')
+      .toHaveTextContent('You own 5 accounts, the most allowed')
   })
 
   it('does not show for a person who has an account', async () => {
@@ -110,7 +117,7 @@ describe('Name your account (first visit after sign-up)', () => {
       .element(s.getByRole('heading', { name: /^Agents/ }))
       .toBeVisible()
     await expect
-      .element(s.getByRole('heading', { name: 'Name your account' }))
+      .element(s.getByRole('heading', { name: 'Buy a box' }))
       .not.toBeInTheDocument()
   })
 

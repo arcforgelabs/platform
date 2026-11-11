@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { ApiError, getJson, useMe, type Me } from './api'
 
 // Accounts (account model Part 1). /api/me lists the person's accounts with
@@ -34,40 +34,41 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
   return (await res.json()) as T
 }
 
-// pending: Keycloak sent the person a link to confirm they join their new
-// account; it is theirs once they open it.
-export const createAccount = (name: string) =>
-  postJson<AccountSummary & { pending?: boolean }>('/api/accounts', { name })
-
 export type Product = { sku: string; label: string }
 
-export function useProducts(account: string) {
+// No account: a first box, whose account is made when it is paid. An
+// account is never made on its own (Samuel, 11 Nov 2026).
+const ordersPath = (account?: string) =>
+  account
+    ? `/api/accounts/${encodeURIComponent(account)}/orders`
+    : '/api/orders'
+
+export function useProducts(account?: string) {
   return useQuery({
-    queryKey: ['products', account],
+    queryKey: ['products', account ?? null],
     queryFn: async () =>
-      (
-        await getJson<{ products: Product[] }>(
-          `/api/accounts/${encodeURIComponent(account)}/orders`
-        )
-      ).products,
+      (await getJson<{ products: Product[] }>(ordersPath(account))).products,
   })
 }
 
-// The order names its account and the buyer (the Owner). The answer is
-// Stripe's hosted checkout page.
+// The order names its account (or, for a first box, the new account's name)
+// and the buyer. The answer is Stripe's hosted checkout page.
 export const startOrder = (
-  account: string,
-  order: { sku: string; agent_name: string }
-) =>
-  postJson<{ order_id: string; url: string }>(
-    `/api/accounts/${encodeURIComponent(account)}/orders`,
-    order
-  )
+  account: string | undefined,
+  order: { sku: string; agent_name: string; account_name?: string }
+) => postJson<{ order_id: string; url: string }>(ordersPath(account), order)
 
-export function useCreateAccount() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: createAccount,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['me'] }),
+export type FirstOrder = { status: string; account_id?: string | null }
+
+// After Stripe, until the first payment lands and the account is made.
+export function useFirstOrder(order: string) {
+  return useQuery({
+    queryKey: ['order', order],
+    queryFn: () =>
+      getJson<FirstOrder>(`/api/orders/${encodeURIComponent(order)}`),
+    refetchInterval: (q) =>
+      q.state.data?.account_id || q.state.data?.status === 'failure'
+        ? false
+        : 5000,
   })
 }

@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import Stripe from 'stripe'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { openAccount } from './checkout'
 
 const origin = 'https://console.example'
 const secret = 'whsec_synthetic'
@@ -276,7 +277,11 @@ beforeAll(async () => {
       })
     )
   db = await mf.getD1Database('CHECKOUT_DB', 'checkout')
-  for (const file of ['0001_checkout.sql', '0002_order_account.sql']) {
+  for (const file of [
+    '0001_checkout.sql',
+    '0002_order_account.sql',
+    '0003_account_audit.sql',
+  ]) {
     const migration = readFileSync(`worker/migrations/${file}`, 'utf8').replace(
       /^--.*$/gm,
       ''
@@ -573,6 +578,57 @@ describe.sequential(
       expect(first).toBeTypeOf('number')
       expect((await invoice('evt_paid_2')).status).toBe(200)
       expect((await paidAt())!.paid_at).toBe(first)
+    })
+    it('makes the account of a first box when it is paid, once, and fails closed without Keycloak', async () => {
+      const first = crypto.randomUUID()
+      await db
+        .prepare(
+          "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, created_by, agent_name, account_name) VALUES (?, 'h', 'personal', 'price_x', 1, ?, 'u-1', 'Helper', 'Acme')"
+        )
+        .bind(first, origin)
+        .run()
+      const accountOf = async () =>
+        (
+          await db
+            .prepare('SELECT account_id FROM checkout_orders WHERE id = ?')
+            .bind(first)
+            .first<{ account_id: string | null }>()
+        )?.account_id
+      const calls: string[][] = []
+      const maker = {
+        async createAccount(uid: string, name: string) {
+          calls.push([uid, name])
+          return { id: 'c7k2mq' }
+        },
+      }
+      // No directory, or Keycloak fails: 503 so Stripe retries; no account.
+      await expect(openAccount(db, first, undefined)).rejects.toMatchObject({
+        status: 503,
+      })
+      await expect(
+        openAccount(db, first, {
+          createAccount: async () => {
+            throw new Error('down')
+          },
+        })
+      ).rejects.toMatchObject({ status: 503 })
+      expect(await accountOf()).toBeNull()
+      await openAccount(db, first, maker)
+      await openAccount(db, first, maker)
+      expect(calls).toEqual([['u-1', 'Acme']])
+      expect(await accountOf()).toBe('c7k2mq')
+      const log = await db
+        .prepare(
+          'SELECT actor_uid, action, target FROM account_audit WHERE account_id = ?'
+        )
+        .bind('c7k2mq')
+        .all()
+      expect(log.results).toEqual([
+        { actor_uid: 'u-1', action: 'account.create', target: first },
+      ])
+      // An anonymous /buy order or an order of an account makes none.
+      await openAccount(db, orderId, maker)
+      expect(calls).toHaveLength(1)
     })
     it('fails closed without a limiter or with live keys and enforces the native rate limit', async () => {
       await reconfigure({ ratelimits: {} })

@@ -160,7 +160,7 @@ export default {
       ? await handleApi(request, env)
       : url.pathname.startsWith('/checkout/') ||
           url.pathname === '/webhooks/stripe'
-        ? await handleCheckout(request, env)
+        ? await handleCheckout(request, env, directoryFrom(env) ?? undefined)
         : await env.ASSETS.fetch(request)
     const out = new Response(res.body, res)
     for (const [k, v] of Object.entries(security)) out.headers.set(k, v)
