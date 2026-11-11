@@ -78,6 +78,7 @@ class ReviewedPlanTests(unittest.TestCase):
             def exec_module(self, module):
                 super().exec_module(module)
                 module.CONFIG, module.LOCK_DIR = str(owner.config), str(owner.locks)
+                module.LOCK_WAIT = 0  # a held lock stops at once here; waiting is tested in test-role-self
                 def github(method, path, token):
                     owner.api.append(path)
                     return {"status": owner.status}

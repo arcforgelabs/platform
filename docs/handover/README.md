@@ -68,7 +68,7 @@ Details and exact commands: [gateway-access.md, "One go for a queue"](../gateway
 
 ### Locks on the gateway
 
-- The host lock is in code. A role run (`platform-role-self`) holds `/run/platform-tofu/gateway-role.lock` alone. Every other job holds it shared, plus a lock for its own stack or target. A taken lock refuses at once; nothing waits ([gateway-access.md, "Locks and merges"](../gateway-access.md#locks-and-merges)).
+- The host lock is in code. A role run (`platform-role-self`) holds `/run/platform-tofu/gateway-role.lock` alone. Every other job holds it shared, plus a lock for its own stack or target. A job that meets a taken lock waits in line (up to an hour), then runs; jobs on other targets do not wait ([gateway-access.md, "Locks and merges"](../gateway-access.md#locks-and-merges)).
 - There is no separate slot. Jobs with no shared lock may run at the same time. A short API-only read takes no lock.
 
 ### Merges to platform main during a queue

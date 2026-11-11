@@ -157,6 +157,14 @@ out="$(cd /root/copy && platform-tofu output tofu/bootstrap </dev/null 2>/dev/nu
 out="$(cd /root/copy && platform-tofu tofu tofu/bootstrap output -json </dev/null 2>&1)" && fail "tofu mode ran with no terminal" ||
   { grep -q 'is interactive' <<<"$out" && pass "the tofu mode still needs a terminal" || fail "tofu mode: $out"; }
 (cd /root/copy && platform-tofu output tofu/bootstrap extra </dev/null >/dev/null 2>&1) && fail "output with an extra argument ran" || pass "output refuses an extra argument"
+# A run that meets a taken stack lock waits in line, says so, then runs.
+flock /run/platform-tofu/bootstrap.lock sleep 2 & holder=$!
+sleep 0.5
+rm -f /tmp/tofu.args
+err="$(cd /root/copy && platform-tofu output tofu/bootstrap </dev/null 2>&1 >/dev/null)"; code=$?
+wait "$holder"
+[ "$code" = 0 ] && grep -q 'waiting: another run on this stack holds' <<<"$err" && grep -q '^got ' <<<"$err" && grep -q 'output -json' /tmp/tofu.args &&
+  pass "a run waits for a taken stack lock, then runs" || fail "lock wait ($code): $err"
 rm -f /usr/local/bin/tofu /tmp/tofu.args
 
 echo "== 7. list-outputs: an operator reads outputs with each sensitive one hidden, and nothing more (#634)"

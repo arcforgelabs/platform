@@ -114,7 +114,7 @@ def main(argv):
     rs = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(rs)
     # Hold handles for the complete provider job. Same stack lock as platform-tofu.
-    locks = [rs.host_lock(rs.ROLE_LOCK, shared=True), rs.host_lock("octopool")]
+    locks = [rs.host_lock("octopool"), rs.host_lock(rs.ROLE_LOCK, shared=True)]  # target first
     with open(rs.CONFIG) as stream:
         repo = json.load(stream)["repo"]
     tt = rs.load("platform_github_token", rs.LIBEXEC + "/platform-github-token")

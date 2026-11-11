@@ -108,8 +108,9 @@ required gate, separate from actual gateway installation and live acceptance.
    `platform-testbox` hold it shared, plus a lock for their own target
    (stack, `openbao`, `wazuh`, `workstation-<device>`, `customer-<client id>`,
    `staff-keycloak`, `testbox`). Jobs on different targets run side by side; no
-   job overlaps a role run. A taken lock refuses at once, so no job waits
-   (platform#527).
+   job overlaps a role run (platform#527). A job that meets a taken lock waits
+   in line for up to an hour and prints `waiting: ...`, then runs; if the lock
+   is still held after that, it stops with nothing done.
 
 ## Explicit deployment cuts
 

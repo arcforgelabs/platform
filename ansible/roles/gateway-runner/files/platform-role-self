@@ -26,8 +26,13 @@ sent only to GitHub's API.
 A role run changes the tools every other gateway job uses, so it holds the
 host lock /run/platform-tofu/gateway-role.lock alone (exclusive). Every other
 job (platform-tofu, platform-openbao, platform-wazuh, platform-workstation)
-holds it shared, plus its own target's lock (platform#527). Nothing waits:
-a lock that is taken refuses the run at once.
+holds it shared, plus its own target's lock (platform#527). A job takes its
+target's lock first and the role lock second, so a job that waits in line
+for its target holds no role lock and a role run waits only for jobs that
+really run (a role run takes no target lock, so no deadlock). A job that meets
+a taken lock waits for it, up to LOCK_WAIT seconds, and says what it waits
+for. Then it runs, or stops with nothing done. Jobs whose locks do not clash
+run side by side; nobody has to decide the order by hand.
 """
 import fcntl
 import json
@@ -38,6 +43,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import time
 
 LIBEXEC = "/usr/local/libexec/platform-runner"
 CONFIG = "/etc/arcforge/platform/runner.json"
@@ -48,6 +54,8 @@ REF = re.compile(r"main|[0-9a-f]{40}")
 HOST = re.compile(r"[a-z][a-z0-9-]{0,62}")
 LOCK_DIR = "/run/platform-tofu"
 ROLE_LOCK = "gateway-role"
+LOCK_WAIT = 3600  # seconds a job waits for a taken lock before it stops
+LOCK_POLL = 5
 PATH = "/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 
@@ -84,23 +92,47 @@ def resolve(github, repo: str, token: str, ref: str) -> str:
     return sha
 
 
-def host_lock(name: str, shared: bool = False, lock_dir: str = LOCK_DIR) -> int:
-    """Take <lock_dir>/<name>.lock without waiting, and hold it until this
-    process ends. The folder must be ours and closed to others (tmpfiles.d
-    makes it root:root 0700), so no other user can plant or hold a lock."""
+def host_lock(name: str, shared: bool = False, lock_dir: str = LOCK_DIR, wait: float | None = None) -> int:
+    """Take <lock_dir>/<name>.lock and hold it until this process ends. If
+    another job holds it, wait in line (up to LOCK_WAIT seconds) and say so,
+    then stop with nothing done if it is still held. The folder must be ours
+    and closed to others (tmpfiles.d makes it root:root 0700), so no other
+    user can plant or hold a lock."""
+    wait = LOCK_WAIT if wait is None else wait
     os.makedirs(lock_dir, mode=0o700, exist_ok=True)
     st = os.lstat(lock_dir)
     if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077:
         raise Refused(f"{lock_dir} is not a folder only this user can open")
     path = os.path.join(lock_dir, f"{name}.lock")
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    what = "a gateway role run" if name == ROLE_LOCK and shared else "another job"
+    start = time.monotonic()
+    told = False
+    while True:
+        try:
+            fcntl.flock(fd, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+        except BlockingIOError:
+            waited = time.monotonic() - start
+            if waited >= wait:
+                os.close(fd)
+                raise Refused(f"{what} still holds {path} after {int(waited)} s; nothing ran, run again") from None
+            if not told:
+                say(f"waiting: {what} holds {path}; this job starts when it ends (up to {int(wait)} s)")
+                told = True
+            time.sleep(min(LOCK_POLL, wait - waited))
+            continue
+        if told:
+            say(f"got {path} after {int(time.monotonic() - start)} s; starting")
+        return fd
+
+
+def say(line: str) -> None:
+    """A status line on stderr. A caller that went away does not stop the
+    job: like an expired SSH certificate, it leaves an established job running."""
     try:
-        fcntl.flock(fd, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
-    except BlockingIOError:
-        os.close(fd)
-        what = "a gateway role run" if name == ROLE_LOCK and shared else "another job"
-        raise Refused(f"{what} holds {path}; run again when it ends") from None
-    return fd
+        print(line, file=sys.stderr, flush=True)
+    except OSError:
+        pass
 
 
 def unpack(stream, dest: str, tops) -> None:
