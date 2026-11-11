@@ -189,15 +189,22 @@ watch = ["bot_names"]
 [[area]]
 id = "proof"
 title = "Live proof bot"
-upstream = "Mantis proves changes in real channels."
-ours = "Evidence written by hand."
+upstream = "Mantis proves changes in real channels. Upstream now moves to agent proof skills on Crabbox or Testbox."
+ours = "Evidence written by hand, with the upstream proof skills from vendor/openclaw."
 status = "gap"
 score = [0, 0, 2]
 phase = "Phase 4"
 reason = "order"
 decided = 2026-10-27
-recheck_trigger = "Master step 5.2 customer gateways run."
+recheck_trigger = "Master step 5.2 customer gateways run, or upstream retires or restarts Mantis."
 watch = ["bot_names", "bot_app_keys"]
+notes = """Samuel, 11 Nov 2026: upstream moves away from Mantis; Crabbox with agent \
+proof skills is the replacement pattern. Checked 11 Nov 2026: no upstream Mantis \
+proof run since 11 Oct 2026, but its code still gets fixes (#193079, #194388). \
+openclaw/openclaw#131715 added telegram-e2e-userbot and deleted 3 Mantis Telegram \
+workflows. Do not build Mantis or its App here. Close this gap with the proof \
+skills (telegram-e2e-userbot, discord-e2e, slack-e2e, control-ui-e2e, \
+proof-video) on Crabbox."""
 
 [[area]]
 id = "docs"
