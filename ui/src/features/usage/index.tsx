@@ -94,7 +94,7 @@ function UsageView({ usage }: { usage: UsageData }) {
                 stroke='var(--muted-foreground)'
               />
               <Tooltip
-                cursor={{ fill: 'var(--muted)' }}
+                cursor={{ fill: 'var(--bg-muted)' }}
                 formatter={(v) => cur(Number(v))}
                 labelFormatter={(v) => day(String(v))}
                 contentStyle={{

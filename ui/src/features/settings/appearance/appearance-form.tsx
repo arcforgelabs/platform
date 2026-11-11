@@ -1,38 +1,68 @@
-import { Monitor, Moon, Sun } from 'lucide-react'
+import { Check } from 'lucide-react'
+import { BUILTIN_THEMES, type ThemeMode } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 import { useTheme } from '@/context/theme-provider'
-import { Label } from '@/components/ui/label'
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
-const themes = [
-  { value: 'light', label: 'Light', icon: Sun },
-  { value: 'dark', label: 'Dark', icon: Moon },
-  { value: 'system', label: 'System', icon: Monitor },
-] as const
+const modes: { value: ThemeMode; label: string }[] = [
+  { value: 'system', label: 'System' },
+  { value: 'light', label: 'Light' },
+  { value: 'dark', label: 'Dark' },
+]
 
-// One choice. It applies at once and stays on this device.
+// The OpenClaw Control UI appearance section: a colour mode, then one card
+// per theme family. Both apply at once and stay on this device.
 export function AppearanceForm() {
-  const { theme, setTheme } = useTheme()
+  const { theme, mode, setTheme, setMode } = useTheme()
   return (
-    <RadioGroup
-      aria-label='Theme'
-      value={theme}
-      onValueChange={(v) => setTheme(v as (typeof themes)[number]['value'])}
-      className='grid max-w-md grid-cols-3 gap-3'
-    >
-      {themes.map(({ value, label, icon: Icon }) => (
-        <Label
-          key={value}
-          className={cn(
-            'flex min-h-11 cursor-pointer flex-col items-center gap-2 rounded-md border p-3 font-normal hover:bg-accent',
-            theme === value && 'border-primary'
-          )}
-        >
-          <RadioGroupItem value={value} className='sr-only' />
-          <Icon aria-hidden className='size-5' />
-          {label}
-        </Label>
-      ))}
-    </RadioGroup>
+    <div className='grid gap-6'>
+      <div className='flex flex-wrap items-center justify-between gap-3'>
+        <span id='color-mode' className='text-sm font-medium'>
+          Colour mode
+        </span>
+        <Tabs value={mode} onValueChange={(v) => setMode(v as ThemeMode)}>
+          <TabsList aria-labelledby='color-mode'>
+            {modes.map((m) => (
+              <TabsTrigger key={m.value} value={m.value}>
+                {m.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+      </div>
+      <div className='settings-theme-grid' role='group' aria-label='Theme'>
+        {BUILTIN_THEMES.map((t) => (
+          <button
+            key={t.id}
+            type='button'
+            className={cn(
+              'settings-theme-card',
+              `settings-theme-card--${t.id}`,
+              t.id === theme && 'settings-theme-card--active'
+            )}
+            aria-pressed={t.id === theme}
+            title={t.description}
+            onClick={() => setTheme(t.id)}
+          >
+            <span className='settings-theme-card__swatch' aria-hidden>
+              <span className='settings-theme-card__palette'>
+                <span className='settings-theme-card__line' />
+                <span className='settings-theme-card__line settings-theme-card__line--short' />
+                <span className='settings-theme-card__chips'>
+                  <span className='settings-theme-card__chip settings-theme-card__chip--accent' />
+                  <span className='settings-theme-card__chip settings-theme-card__chip--accent-2' />
+                </span>
+              </span>
+              {t.id === theme && (
+                <span className='settings-theme-card__check'>
+                  <Check />
+                </span>
+              )}
+            </span>
+            <span className='settings-theme-card__label'>{t.name}</span>
+          </button>
+        ))}
+      </div>
+    </div>
   )
 }

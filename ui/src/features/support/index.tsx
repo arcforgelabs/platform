@@ -40,9 +40,8 @@ export function Support() {
         search={search}
         onSearch={setSearch}
         label='Search requests'
-      >
-        <NewRequest />
-      </CollectionToolbar>
+        action={<NewRequest />}
+      />
       <QueryView query={query} what='The support list'>
         {(requests) => <SupportView requests={requests} search={search} />}
       </QueryView>

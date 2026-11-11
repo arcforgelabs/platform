@@ -2,7 +2,8 @@
 @import 'tw-animate-css';
 @import './theme.css';
 
-@custom-variant dark (&:is(.dark *));
+/* Dark follows the theme engine's resolved mode. */
+@custom-variant dark (&:where([data-theme-mode='dark'], [data-theme-mode='dark'] *));
 
 @layer base {
   * {
@@ -14,7 +15,16 @@
     @apply overflow-x-hidden;
   }
   body {
-    @apply min-h-svh w-full bg-background text-foreground has-[div[data-variant='inset']]:bg-sidebar;
+    @apply min-h-svh w-full bg-background font-sans text-foreground has-[div[data-variant='inset']]:bg-sidebar;
+    /* Upstream body type: 14px, tight tracking, smooth. */
+    letter-spacing: -0.01em;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  h1,
+  h2,
+  h3 {
+    color: var(--text-strong);
   }
 
   /* Override Radix scroll locking for sticky headers */
@@ -108,4 +118,34 @@
   to {
     height: 0;
   }
+}
+
+/* The phone header pill holds icon buttons only, 39 by 39 pixels, as in the
+   OpenClaw Control UI floating header. Unlayered, so it wins over the button
+   utilities. The label stays as the accessible name. */
+[data-header-actions] :is(a, button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  width: 39px;
+  min-width: 39px;
+  height: 39px;
+  min-height: 39px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  font-size: 0;
+}
+[data-header-actions] :is(a, button):focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: -4px;
+}
+[data-header-actions] :is(a, button) svg {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.75;
 }

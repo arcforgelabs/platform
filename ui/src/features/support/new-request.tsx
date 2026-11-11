@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Plus } from 'lucide-react'
 import { demo, useClaws } from '@/lib/api'
 import { useCreateSupport } from '@/lib/support-api'
 import { Button } from '@/components/ui/button'
@@ -22,7 +23,9 @@ export function NewRequest() {
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
-        <Button>New request</Button>
+        <Button>
+          <Plus /> New request
+        </Button>
       </SheetTrigger>
       <SheetContent className='w-full overflow-y-auto sm:max-w-md'>
         <SheetHeader>

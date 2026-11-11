@@ -1,7 +1,9 @@
+import { useState } from 'react'
 import { ApiError, demo } from '@/lib/api'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Header } from '@/components/layout/header'
+import { HeaderActionsSlot } from '@/components/layout/header-actions'
 import { Main } from '@/components/layout/main'
 
 type PageProps = {
@@ -12,24 +14,30 @@ type PageProps = {
 }
 
 export function Page({ title, description, actions, children }: PageProps) {
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null)
   return (
     <>
       {/* The account menu and theme live in the sidebar, once. */}
-      <Header />
+      <Header title={title} actionsRef={setSlot} />
       <Main>
-        <div className='mb-6 flex flex-wrap items-end justify-between gap-4'>
+        <div className='mb-4 flex flex-wrap items-end justify-between gap-4 md:mb-6'>
           <div className='min-w-0'>
-            <h1 className='flex items-center gap-2 text-2xl font-bold tracking-tight'>
-              {title}
+            <div className='flex items-center gap-2'>
+              {/* Phones show the title in the header; it stays for screen readers. */}
+              <h1 className='text-2xl font-bold tracking-tight max-md:sr-only'>
+                {title}
+              </h1>
               {demo && <Badge variant='outline'>Demo data</Badge>}
-            </h1>
+            </div>
             {description && (
-              <p className='text-muted-foreground'>{description}</p>
+              <p className='text-muted-foreground max-md:text-sm'>
+                {description}
+              </p>
             )}
           </div>
           {actions && <div className='flex gap-2'>{actions}</div>}
         </div>
-        {children}
+        <HeaderActionsSlot value={slot}>{children}</HeaderActionsSlot>
       </Main>
     </>
   )

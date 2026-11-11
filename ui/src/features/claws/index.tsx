@@ -43,6 +43,13 @@ export function Claws() {
         search={search}
         onSearch={setSearch}
         label='Search agents by name or address'
+        action={
+          <Button asChild>
+            <Link to='/buy'>
+              <Plus /> Create agent
+            </Link>
+          </Button>
+        }
       >
         <Tabs value={view} onValueChange={pick}>
           <TabsList aria-label='View'>
@@ -54,11 +61,6 @@ export function Claws() {
             </TabsTrigger>
           </TabsList>
         </Tabs>
-        <Button asChild>
-          <Link to='/buy'>
-            <Plus /> Create agent
-          </Link>
-        </Button>
       </CollectionToolbar>
       <QueryView query={query} what='The agent list'>
         {(claws) => <Agents claws={claws} search={search} view={view} />}

@@ -39,9 +39,8 @@ export function Team() {
         search={search}
         onSearch={setSearch}
         label='Search people by name or email'
-      >
-        {team && <Invite team={team} />}
-      </CollectionToolbar>
+        action={team && <Invite team={team} />}
+      />
       <QueryView query={query} what='The team list'>
         {(data) => (
           <People key={data.members.length} team={data} search={search} />

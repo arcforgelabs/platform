@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
+import { UserPlus } from 'lucide-react'
 import { demo } from '@/lib/api'
 import { type Team, useInvite } from '@/lib/team-api'
 import { Button } from '@/components/ui/button'
@@ -20,7 +21,9 @@ export function Invite({ team }: { team: Team }) {
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
-        <Button>Invite</Button>
+        <Button>
+          <UserPlus /> Invite
+        </Button>
       </SheetTrigger>
       <SheetContent className='w-full overflow-y-auto sm:max-w-md'>
         <SheetHeader>

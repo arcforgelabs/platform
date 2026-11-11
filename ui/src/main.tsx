@@ -3,8 +3,6 @@ import ReactDOM from 'react-dom/client'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createRouter } from '@tanstack/react-router'
 // Styles
-import '@fontsource-variable/geist'
-import '@fontsource-variable/jetbrains-mono'
 import { toast } from 'sonner'
 import { createQueryClient } from '@/lib/session'
 import { DirectionProvider } from './context/direction-provider'
