@@ -5,6 +5,28 @@ not the built-in `GITHUB_TOKEN`. Platform copies two of those workflows
 (`labeler.yml`, `real-behavior-proof.yml`). This page names the Apps they use,
 what each one does, and how to make the Platform counterparts.
 
+## Live setup — 11 November 2026
+
+[Deploy #979](https://github.com/arcforgelabs/platform/issues/979) records the two Apps.
+Samuel approved a one-time browser setup exception to the gateway-only write rule.
+This does not authorize future settings writes outside the gateway route.
+
+| App | App ID | Installation ID | Repository |
+| --- | --- | --- | --- |
+| `arcforge-platform-bot` | `5705983` | `180725674` | `arcforgelabs/platform` only |
+| `arcforge-platform-bot-fallback` | `5706025` | `180726213` | `arcforgelabs/platform` only |
+
+Both Apps have the permissions below, with webhooks off and no event subscriptions.
+Both Actions ID variables and private-key secrets are set.
+Each App minted a scoped token and read active `maintainer` team membership.
+Each token listed only `arcforgelabs/platform`; both test tokens were then revoked.
+Temporary private-key downloads and transfer copies were removed.
+The next PR must verify App-token use in the real Labeler workflow.
+
+Upstream runs these token steps on GitHub Actions runners.
+Its public workflow source does not establish how maintainers registered the Apps.
+The local gateway-only rule governs privileged provider writes, not every GitHub action.
+
 ## Upstream Apps (openclaw/openclaw main d8bc345)
 
 | Upstream App | Private key secret | Used by | What it does | Platform |
@@ -16,7 +38,7 @@ what each one does, and how to make the Platform counterparts.
 
 ## What the Platform Apps change
 
-| Workflow | Without an App (today) | With the Apps |
+| Workflow | Without an App | With the Apps |
 | --- | --- | --- |
 | `labeler.yml` | Labels with `GITHUB_TOKEN`. Labels cannot start other workflows. | Labels as `arcforge-platform-bot[bot]`, as upstream. A future workflow can react to a label. |
 | `real-behavior-proof.yml` | Skips the maintainer-team lookup. Owners, members and collaborators are skipped anyway by the job condition. | Reads `arcforgelabs/maintainer` team membership, as upstream. |
@@ -25,7 +47,10 @@ Minimum function: nothing breaks without the Apps. Each token step is skipped
 while its repository variable is empty, and each workflow falls back as the
 table says. The Apps bring the two workflows to the upstream behaviour.
 
-## Handover: create the two Apps
+## Setup reference
+
+The Apps above already exist. Do not repeat creation.
+The one-time exception is not standing authority for this procedure.
 
 Do the same steps twice: first for `arcforge-platform-bot`, then for
 `arcforge-platform-bot-fallback`. Values for the fallback App are in brackets.
