@@ -1,5 +1,5 @@
 ---
-# Customer OpenClaw Gateways, one per customers/<client id>.yaml (platform#117).
+# Customer OpenClaw Gateways, one per box in customers/<client id>.yaml (platform#117).
 # Run on prod-forge-gateway from a copy of a merged commit, after
 # tofu/customers has built the host. Customer hosts are not on the tailnet
 # (platform#986): it reaches each host's sshd through the host's own
@@ -22,8 +22,26 @@
           {{ query('ansible.builtin.file', *query('ansible.builtin.fileglob', playbook_dir ~ '/../../customers/*.yaml'))
              | map('from_yaml') | list }}
 
-    # -e customer=<client id> limits the run to one customer.
-    - name: Add one host for each customer file
+    # One entry for each box (customers/README.md, version 2). A version 1
+    # file is one box with its client ID. A box takes the file's fields,
+    # then its own; id is the box ID and account the client ID.
+    - name: One entry for each box
+      ansible.builtin.set_fact:
+        customer_boxes: >-
+          {%- set out = [] -%}
+          {%- for f in customer_files -%}
+          {%- for b, box in (f.boxes | default({f.id: {}})).items() -%}
+          {%- set _ = out.append((f | dict2items | rejectattr('key', 'equalto', 'boxes') | items2dict)
+                | combine(box | default({}, true), {'id': b, 'account': f.id})) -%}
+          {%- endfor -%}
+          {%- endfor -%}
+          {{ out }}
+
+    # -e customer=<box id> limits the run to one box. For an arcforge box,
+    # platform-customer-gateway also passes -e '{"box_users": {"users": [...],
+    # "administrators": [...]}}', read from the box's Keycloak groups. Without
+    # it the role refuses an arcforge box: no list, no write.
+    - name: Add one host for each box
       ansible.builtin.add_host:
         name: "prod-gw-{{ item.id }}-{{ item.instance | default('01') }}"
         groups: [customer_gateways]
@@ -33,7 +51,8 @@
         ansible_ssh_private_key_file: /root/.ssh/customers-deploy
         ansible_become: true
         openclaw_gateway_customer: "{{ item }}"
-      loop: "{{ customer_files if customer is not defined else customer_files | selectattr('id', 'equalto', customer) | list }}"
+        openclaw_gateway_box_users: "{{ box_users if (box_users is defined and customer is defined and item.id == customer) else {} }}"
+      loop: "{{ customer_boxes if customer is not defined else customer_boxes | selectattr('id', 'equalto', customer) | list }}"
       loop_control:
         label: "{{ item.id }}"
 

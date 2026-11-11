@@ -10,11 +10,33 @@
 - name: Check the customer identity
   ansible.builtin.assert:
     that:
-      - openclaw_gateway_customer.id is match('^c[0-9abcdefghjkmnpqrstvwxyz]{5}$')
+      - openclaw_gateway_customer.id is match('^[bc][0-9abcdefghjkmnpqrstvwxyz]{5}$')
+      - (openclaw_gateway_customer.account | default(openclaw_gateway_customer.id)) is match('^c[0-9abcdefghjkmnpqrstvwxyz]{5}$')
+      - openclaw_gateway_customer.id is match('^b') or openclaw_gateway_customer.id == (openclaw_gateway_customer.account | default(openclaw_gateway_customer.id))
       - inventory_hostname == 'prod-gw-' ~ openclaw_gateway_customer.id ~ '-' ~ (openclaw_gateway_customer.instance | default('01'))
-      - openclaw_gateway_customer.login == 'email_code'
+      - openclaw_gateway_customer.login in ['email_code', 'arcforge']
     quiet: true
   when: openclaw_gateway_profile == 'customer'
+
+# An arcforge box (customers/README.md, version 2): the file has no staff
+# list; the box's user list comes from its Keycloak groups through
+# platform-customer-gateway. No list means no write (fail closed).
+- name: Check the box user list of an Arc Forge sign-in box
+  vars:
+    openclaw_gateway_box_emails: >-
+      {{ (openclaw_gateway_box_users.users | default([])) + (openclaw_gateway_box_users.administrators | default([])) }}
+  ansible.builtin.assert:
+    that:
+      - openclaw_gateway_customer.staff is not defined
+      - openclaw_gateway_box_users.users | default([]) is sequence
+      - openclaw_gateway_box_users.users | default([]) is not string
+      - openclaw_gateway_box_users.administrators | default([]) is sequence
+      - openclaw_gateway_box_users.administrators | default([]) is not string
+      - openclaw_gateway_box_emails | length > 0
+      - openclaw_gateway_box_emails | select('match', '^[a-z0-9][a-z0-9._+-]*@[a-z0-9.-]+[.][a-z]{2,}$') | list | length == openclaw_gateway_box_emails | length
+    quiet: true
+    fail_msg: An arcforge box needs its user list from Keycloak (platform-customer-gateway users <box id>), lowercase emails only, and no staff block in the file.
+  when: openclaw_gateway_profile == 'customer' and openclaw_gateway_customer.login == 'arcforge'
 
 # This is the complete maintenance allowlist, not a domain or guest grant.
 # Stock role assignment is a separate durable-profile operation (users.setRole).

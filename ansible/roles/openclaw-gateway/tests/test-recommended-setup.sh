@@ -50,4 +50,22 @@ for openai in false true; do
     fail=1
   fi
 done
+
+# An Arc Forge sign-in box (customers/README.md, version 2): exact allowUsers,
+# box administrators and member as the default role must pass the release too.
+home="$work/home-arcforge"
+mkdir -p "$home/.openclaw"
+ANSIBLE_LOCALHOST_WARNING=false ansible localhost -c local -i localhost, \
+  -m ansible.builtin.copy \
+  -a "dest=$home/.openclaw/openclaw.json content={{ lookup('ansible.builtin.template', '$role/templates/recommended-setup.json.j2') }}" \
+  -e "@$role/tests/recommended-setup-vars.yml" \
+  -e '{"openclaw_gateway_identity": {"id": "b4x9tz", "login": "arcforge", "agent_name": "Test", "support_email": "support@example.com"}, "openclaw_gateway_box_users": {"users": ["ann@example.com"], "administrators": ["bob@example.com"]}}' \
+  -e ansible_python_interpreter=auto_silent >/dev/null
+if HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" "${openclaw[@]}" config validate >"$work/out" 2>&1; then
+  echo "PASS arcforge box"
+else
+  echo "FAIL arcforge box"
+  grep -v -i 'experimentalwarning\|trace-warnings' "$work/out" || true
+  fail=1
+fi
 exit "$fail"
