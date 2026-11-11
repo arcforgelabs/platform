@@ -1,4 +1,4 @@
-# Golden workstation: wipe and rebuild
+# Recommended workstation: wipe and rebuild
 
 Asked by Samuel, 26 Oct 2026 (platform#201): if a workstation crashes, its hardware dies or it is compromised, we wipe it and build it again from code. Every workstation follows one standard. The hardware sets only the differences.
 
@@ -8,10 +8,10 @@ Status: **plan and code, not run on a real machine.** Every live step below need
 
 | Part | File |
 |---|---|
-| The standard: 21 controls, each with the fact to read and the value it must have | [`workstations/golden.yaml`](../workstations/golden.yaml) |
+| The standard: 21 controls, each with the fact to read and the value it must have | [`workstations/recommended-setup.yaml`](../workstations/recommended-setup.yaml) |
 | Each device: login account, hardware, install disk, allowed listeners, dated exceptions, and push or local apply | [`workstations/devices.yaml`](../workstations/devices.yaml); tailnet tags and pushed jobs in [`tofu/tailscale/devices.yaml`](../tofu/tailscale/devices.yaml) |
 | Read-only audit, no sudo needed | [`scripts/workstation/audit-linux`](../scripts/workstation/audit-linux), [`audit-windows.ps1`](../scripts/workstation/audit-windows.ps1) |
-| Compare audit with standard; exit 1 on a failed "must" | [`scripts/workstation/golden-check.py`](../scripts/workstation/golden-check.py) |
+| Compare audit with standard; exit 1 on a failed "must" | [`scripts/workstation/setup-check.py`](../scripts/workstation/setup-check.py) |
 | Nightly drift check from the forge server | [`ansible/playbooks/workstation-audit.yml`](../ansible/playbooks/workstation-audit.yml) |
 | Install file: Ubuntu 26.04, LUKS2 on LVM, OpenSSH keys only | [`workstations/autoinstall/user-data.template.yaml`](../workstations/autoinstall/user-data.template.yaml), filled by [`scripts/workstation/make-autoinstall`](../scripts/workstation/make-autoinstall) |
 | Disk keys: chip + PIN and two YubiKeys, no recovery key | [`scripts/workstation/enrol-disk-keys`](../scripts/workstation/enrol-disk-keys) |
@@ -29,7 +29,7 @@ There is **no recovery key, paper code or stored passphrase** (Samuel's rule, 26
 
 **The trade-off, accepted by Samuel:** if the chip and both YubiKeys are lost (one key goes offsite), the disk cannot be opened. The machine is then wiped and rebuilt from code (below), and the home folder comes back from the R2 backup. What is lost: files changed since the last nightly backup, and the content of data disks, which is not backed up (media, samples, virtual machine images). Put anything on a data disk that must survive into git or the backup.
 
-## Rebuild (wipe to golden)
+## Rebuild (wipe to the recommended setup)
 
 Time it. The laptop is the pilot.
 
@@ -48,8 +48,8 @@ Time it. The laptop is the pilot.
 
 | Device | Disk today | Target | Machine-only limits |
 |---|---|---|---|
-| samuel-laptop (Framework) | Not read yet (offline) | Full golden standard. Pilot. | Leaves the desk: never an unlock without PIN or YubiKey. i915 display fix in its dotfiles. |
-| workstation-01-x-forge | 0 of 5 drives encrypted, Secure Boot off, Ubuntu 24.04.5 | Full golden standard after a planned reinstall. Exceptions until 18 Dec 2026. | RTX 4090 by vfio: check the NVIDIA and vfio modules load with Secure Boot on. 4 data disks get key files. A reboot needs a PIN at the desk. |
+| samuel-laptop (Framework) | Not read yet (offline) | Full recommended setup. Pilot. | Leaves the desk: never an unlock without PIN or YubiKey. i915 display fix in its dotfiles. |
+| workstation-01-x-forge | 0 of 5 drives encrypted, Secure Boot off, Ubuntu 24.04.5 | Full recommended setup after a planned reinstall. Exceptions until 18 Dec 2026. | RTX 4090 by vfio: check the NVIDIA and vfio modules load with Secure Boot on. 4 data disks get key files. A reboot needs a PIN at the desk. |
 | xforge-windows | D, G, H not encrypted on purpose (shared) | BitLocker on its own C: (chip + PIN). D, G, H: see X Forge below. | Same machine as workstation-01. |
 | win11-gpu | Image on the host disk | Covered by the host's LUKS2 when workstation-01 is rebuilt. | A libvirt guest; OVMF Secure Boot and swtpm already. |
 

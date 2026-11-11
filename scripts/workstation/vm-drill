@@ -3,7 +3,7 @@
 
     python3 -I scripts/workstation/vm-drill WORK_DIR
 
-Runs the wipe-to-golden runbook (docs/workstation-rebuild.md) for the laptop,
+Runs the wipe-to-recommended-setup runbook (docs/workstation-rebuild.md) for the laptop,
 samuel-laptop, in a KVM virtual machine with Secure Boot (OVMF, Microsoft
 keys) and a software trusted platform chip (swtpm), and times each step:
 
@@ -11,8 +11,8 @@ keys) and a software trusted platform chip (swtpm), and times each step:
   2. first boot unlock with the one-time install passphrase
   3. disk keys  enrol-disk-keys: chip + PIN, then `boot`
   4. chip boot  unlock with the PIN only
-  5. apply      the workstation role's golden jobs, twice
-  6. prove      audit-linux and golden-check
+  5. apply      the workstation role's recommended setup jobs, twice
+  6. prove      audit-linux and standard-check
 
 A virtual machine has no YubiKey, so the two YubiKeys and `finish` are not
 drilled, and disk-unlock stays FAIL. Every value is a throwaway made for the
@@ -317,16 +317,16 @@ pub=ansible/roles/workstation/files/workstation-deploy.pub
 sudo scripts/workstation/bootstrap-linux >&2
 sudo -u platform-deploy sudo -n true && echo "OK: platform-deploy has sudo" >&2
 sudo python3 -I scripts/workstation/audit-linux --home /home/samuelrodda > /tmp/audit-before.json
-sudo GOLDEN_TEST_THROWAWAY=yes ansible/roles/workstation/tests/test-local.sh >&2
+sudo WORKSTATION_TEST_THROWAWAY=yes ansible/roles/workstation/tests/test-local.sh >&2
 sudo python3 -I scripts/workstation/audit-linux --home /home/samuelrodda > /tmp/audit.json
-python3 -I scripts/workstation/golden-check.py --json --device samuel-laptop /tmp/audit.json > /tmp/check.json || true
-python3 -I scripts/workstation/golden-check.py --device samuel-laptop /tmp/audit.json > /tmp/check.txt || true
+python3 -I scripts/workstation/setup-check.py --json --device samuel-laptop /tmp/audit.json > /tmp/check.json || true
+python3 -I scripts/workstation/setup-check.py --device samuel-laptop /tmp/audit.json > /tmp/check.txt || true
 python3 -c 'import json; print(json.dumps({k: json.load(open("/tmp/" + k + ".json")) for k in ("audit-before", "audit", "check")} | {"table": open("/tmp/check.txt").read()}))'
 """
     r = ssh(work, "bash -s", stdin=script, check_rc=False, timeout=3600)
     sys.stderr.write(r.stderr[-6000:])
     check("bootstrap: platform-deploy login with sudo (sudo-rs)", "OK: platform-deploy has sudo" in r.stderr)
-    check("role applied twice, second run changed nothing", r.returncode == 0 and "OK: golden jobs applied" in r.stderr)
+    check("role applied twice, second run changed nothing", r.returncode == 0 and "OK: recommended setup jobs applied" in r.stderr)
     if r.returncode != 0:
         raise SystemExit("vm-drill: the role run failed")
     return json.loads(r.stdout.strip().splitlines()[-1])
@@ -344,8 +344,8 @@ def prove(work, result):
             "ssh-no-passwords", "ssh-no-root", "firewall", "auto-updates", "listeners", "dotfiles"]
     bad = {c: rows[c] for c in want if rows[c] != "PASS"}
     # Claude and Codex use the explicit user step scripts/workstation/install-coding-clis.
-    golden = yaml.safe_load((ROOT / "workstations/golden.yaml").read_text())
-    tools = next(c for c in golden["controls"] if c["id"] == "toolchain")["expect"]["includes"]
+    standard = yaml.safe_load((ROOT / "workstations/recommended-setup.yaml").read_text())
+    tools = next(c for c in standard["controls"] if c["id"] == "toolchain")["expect"]["includes"]
     missing = sorted(set(tools) - set(a["tools_present"] or []) - {"claude", "codex"})
     if missing:
         bad["toolchain"] = missing
@@ -354,13 +354,13 @@ def prove(work, result):
 
 
 def summary(work, table):
-    lines = ["## Golden workstation rebuild drill (virtual machine)", "", f"Image: `{ISO}`. Device: `{DEVICE}`.", "",
+    lines = ["## Recommended workstation rebuild drill (virtual machine)", "", f"Image: `{ISO}`. Device: `{DEVICE}`.", "",
              "| Step | Seconds |", "|---|---|"]
     lines += [f"| {k} | {v} |" for k, v in times.items()]
     lines += [f"| **total** | **{sum(times.values())}** |", "", "| Check | Result |", "|---|---|"]
     lines += [f"| {k} | {'PASS' if v['ok'] else 'FAIL'} {v['detail'][:120]} |" for k, v in checks.items()]
     lines += ["", "Not drilled: two YubiKeys and `finish` (no YubiKey in a virtual machine), Tailscale sign-in, "
-              "the R2 backup restore, the security agents.", "", "```", table or "(no golden check)", "```"]
+              "the R2 backup restore, the security agents.", "", "```", table or "(no setup check)", "```"]
     text = "\n".join(lines) + "\n"
     (work / "drill.md").write_text(text)
     (work / "drill.json").write_text(json.dumps({"times": times, "checks": checks, "pcr7": pcr7}, indent=2))

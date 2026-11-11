@@ -8,5 +8,5 @@ openclaw_gateway_internal:
   agent_name: Aegis
   backup_bucket: arcforge-aegis-backups
 
-# Required by the internal golden template: Lossless context + Knowledge memory.
+# Required by the internal recommended setup template: Lossless context + Knowledge memory.
 # Package installation uses the reviewed role version; no existing vault is copied.

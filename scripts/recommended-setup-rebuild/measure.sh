@@ -4,7 +4,7 @@
 # Gateway, so tuning a legacy host can be compared with a clean build. It
 # changes nothing on the host. Run it from prod-forge-gateway:
 #
-#   scripts/golden-rebuild/measure.sh <host> [--user arcforge] [--port 2222] [--tunnel] [--runs 5] [--out DIR]
+#   scripts/recommended-setup-rebuild/measure.sh <host> [--user arcforge] [--port 2222] [--tunnel] [--runs 5] [--out DIR]
 #
 # --tunnel: a customer host, reached through its own tunnel at
 # <client id>-ssh.arcforge.space (platform#986), with the build service token
@@ -15,7 +15,7 @@
 set -euo pipefail
 
 host="${1:-}"; [ -n "$host" ] && shift || { sed -n '2,15p' "$0" >&2; exit 2; }
-user=arcforge; port=2222; runs=5; out="${HOME}/golden-rebuild-results"; proxy=()
+user=arcforge; port=2222; runs=5; out="${HOME}/recommended-setup-rebuild-results"; proxy=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --user) user="$2"; shift 2 ;;

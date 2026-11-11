@@ -22,14 +22,14 @@ IDENTITY = {'agent_id': 'roboforge', 'agent_name': 'RoboForge',
 
 class TeamProfile(unittest.TestCase):
     def test_team_render_uses_stock_worktree_root_and_notes_only_internal_policy(self):
-        values = yaml.safe_load((ROLE / 'defaults/main.yml').read_text()) | yaml.safe_load((ROLE / 'tests/golden-vars.yml').read_text()) | {
+        values = yaml.safe_load((ROLE / 'defaults/main.yml').read_text()) | yaml.safe_load((ROLE / 'tests/recommended-setup-vars.yml').read_text()) | {
             'openclaw_gateway_profile': 'team', 'openclaw_gateway_identity': IDENTITY,
             'openclaw_gateway_hostname': IDENTITY['hostname'],
             'openclaw_gateway_widget_hostname': IDENTITY['widget_hostname'],
             'openclaw_gateway_agent_id': 'roboforge', 'openclaw_gateway_update_channel': 'dev',
             'openclaw_gateway_has_openai_key': True,
         }
-        config = json.loads(Templar(loader=DataLoader(), variables=values).template(trust_as_template((ROLE / 'templates/golden.json.j2').read_text())))
+        config = json.loads(Templar(loader=DataLoader(), variables=values).template(trust_as_template((ROLE / 'templates/recommended-setup.json.j2').read_text())))
         self.assertEqual(config['gateway']['publicOrigin'], 'https://team.arcforge.space')
         self.assertEqual(config['mcp']['apps']['sandboxOrigin'], 'https://synthetic-team-widgets.arcforge.space')
         self.assertEqual(config['worktreeRoot'], '/srv/openclaw-worktrees')

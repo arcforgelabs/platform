@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Managed by arcforgelabs/platform ansible/roles/workstation (platform#201).
 # Backs up {{ workstation_home }} to the restic repository in
-# /etc/arc-forge/backup.env, then marks success for the golden check.
+# /etc/arc-forge/backup.env, then marks success for the setup check.
 set -euo pipefail
 set -a; . /etc/arc-forge/backup.env; set +a
 export RESTIC_PASSWORD_FILE=/etc/arc-forge/backup.pass

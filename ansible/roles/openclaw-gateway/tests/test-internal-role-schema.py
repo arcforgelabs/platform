@@ -27,7 +27,7 @@ for module in (package / 'dist').glob('zod-schema-*.mjs'):
         break
 else:
     raise AssertionError('Pinned package does not expose its core schema')
-values = yaml.safe_load((ROLE / 'defaults/main.yml').read_text()) | yaml.safe_load((ROLE / 'tests/golden-vars.yml').read_text()) | {
+values = yaml.safe_load((ROLE / 'defaults/main.yml').read_text()) | yaml.safe_load((ROLE / 'tests/recommended-setup-vars.yml').read_text()) | {
     'openclaw_gateway_profile': 'maintenance', 'openclaw_gateway_update_channel': 'beta',
     'openclaw_gateway_agent_id': 'aegis',
     'openclaw_gateway_identity': {'agent_name': 'Aegis', 'support_email': 'admin@arcforge.au',
@@ -37,8 +37,8 @@ configs = []
 for key in [False, True]:
     values['openclaw_gateway_has_openai_key'] = key
     config = json.loads(Templar(loader=DataLoader(), variables=values).template(
-        trust_as_template((ROLE / 'templates/golden.json.j2').read_text())))
-    # golden.json is a patch: onboarding supplies the agent roster in production.
+        trust_as_template((ROLE / 'templates/recommended-setup.json.j2').read_text())))
+    # recommended-setup.json is a patch: onboarding supplies the agent roster in production.
     config['agents']['entries'] = {'aegis': {'name': 'Aegis'}}
     configs.append(config)
 program = """

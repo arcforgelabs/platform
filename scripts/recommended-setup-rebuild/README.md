@@ -1,6 +1,6 @@
-# golden-rebuild
+# recommended-setup-rebuild
 
-Rebuild the golden OpenClaw Gateway setup on one warm test Linode and time
+Rebuild the recommended OpenClaw Gateway setup on one warm test Linode and time
 it (platform#122). Each run removes the OpenClaw layer and installs it again
 with the `openclaw-gateway` role, so no new Linode is made and no new Linode
 hour is billed.
@@ -34,11 +34,11 @@ Both scripts refuse every other host. prod-golden is never touched.
 ## Run
 
 ```bash
-scripts/golden-rebuild/rebuild.sh                 # wipe, then rebuild
-scripts/golden-rebuild/rebuild.sh --no-wipe       # rerun on what is there
+scripts/recommended-setup-rebuild/rebuild.sh                 # wipe, then rebuild
+scripts/recommended-setup-rebuild/rebuild.sh --no-wipe       # rerun on what is there
 ```
 
-The result is `~/golden-rebuild-results/<UTC time>.json`:
+The result is `~/recommended-setup-rebuild-results/<UTC time>.json`:
 
 - `seconds`: `wipe`, `playbook`, `tunnel_after_playbook`, `total`
 - `slowest_tasks`: the ten slowest role tasks (Ansible `profile_tasks`)
@@ -66,6 +66,6 @@ each passing rebuild, so the fresh control box and a legacy host (for
 example prod-arc-haven, with its owner's yes) give the same numbers.
 
 ```bash
-scripts/golden-rebuild/measure.sh c0test-ssh.arcforge.space --tunnel
-scripts/golden-rebuild/measure.sh <legacy host> --user <admin> --port 22
+scripts/recommended-setup-rebuild/measure.sh c0test-ssh.arcforge.space --tunnel
+scripts/recommended-setup-rebuild/measure.sh <legacy host> --user <admin> --port 22
 ```

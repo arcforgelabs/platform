@@ -1,35 +1,35 @@
 ---
-- name: Build the golden settings
+- name: Build the recommended settings
   ansible.builtin.set_fact:
-    openclaw_gateway_golden: "{{ lookup('ansible.builtin.template', 'golden.json.j2') | from_json }}"
+    openclaw_gateway_recommended_setup: "{{ lookup('ansible.builtin.template', 'recommended-setup.json.j2') | from_json }}"
 
 - name: Read the current config
   ansible.builtin.slurp:
     src: "{{ openclaw_gateway_home }}/.openclaw/openclaw.json"
   register: openclaw_gateway_config_raw
 
-- name: Merge the golden settings into it
+- name: Merge the recommended settings into it
   ansible.builtin.set_fact:
     openclaw_gateway_config_now: "{{ openclaw_gateway_config_raw.content | b64decode | from_json }}"
     # gateway.auth is replaced whole, not merged: onboarding writes a token,
     # and trusted-proxy refuses to start while a token is also set.
     openclaw_gateway_config_want: >-
       {%- set merged = (openclaw_gateway_config_raw.content | b64decode | from_json)
-         | combine(openclaw_gateway_golden, recursive=True, list_merge='replace') -%}
-      {{ merged | combine({'gateway': merged.gateway | combine({'auth': openclaw_gateway_golden.gateway.auth})}) }}
+         | combine(openclaw_gateway_recommended_setup, recursive=True, list_merge='replace') -%}
+      {{ merged | combine({'gateway': merged.gateway | combine({'auth': openclaw_gateway_recommended_setup.gateway.auth})}) }}
 
 # Internal role policy has one owner: remove old custom definitions/GitHub
 # assignments rather than retaining a privilege beside the reviewed roster.
 - name: Replace internal role policy without retaining legacy grants
   ansible.builtin.set_fact:
-    openclaw_gateway_config_want: "{{ openclaw_gateway_config_want | combine({'gateway': openclaw_gateway_config_want.gateway | combine({'roles': openclaw_gateway_golden.gateway.roles})}) }}"
+    openclaw_gateway_config_want: "{{ openclaw_gateway_config_want | combine({'gateway': openclaw_gateway_config_want.gateway | combine({'roles': openclaw_gateway_recommended_setup.gateway.roles})}) }}"
   when: openclaw_gateway_profile != 'customer'
 
 # Recursive merge must not retain an old embedding key or session index when
 # Knowledge owns memory. Other plugin entries and unrelated config stay intact.
 - name: Replace legacy search settings for internal Knowledge memory
   ansible.builtin.set_fact:
-    openclaw_gateway_config_want: "{{ openclaw_gateway_config_want | combine({'memory': openclaw_gateway_golden.memory}) }}"
+    openclaw_gateway_config_want: "{{ openclaw_gateway_config_want | combine({'memory': openclaw_gateway_recommended_setup.memory}) }}"
   when: openclaw_gateway_profile != 'customer'
 
 - name: Check merged memory scope before stopping or writing the Gateway
@@ -48,7 +48,7 @@
   when: openclaw_gateway_config_want != openclaw_gateway_config_now
   changed_when: true
 
-- name: Write the golden config in one write (mode 0600)
+- name: Write the recommended setup in one write (mode 0600)
   ansible.builtin.copy:
     dest: "{{ openclaw_gateway_home }}/.openclaw/openclaw.json"
     content: "{{ openclaw_gateway_config_want | to_nice_json(indent=2) }}\n"

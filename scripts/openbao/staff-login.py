@@ -40,8 +40,14 @@ def post(op, issuer, path, fields):
             return error.code, {}
 
 
+# Under sudo, PATH has no /opt/platform-tools/bin; use the gateway's pinned bao
+# there, as mint-token does, and the workstation's PATH bao elsewhere.
+TOOLS_BAO = "/opt/platform-tools/bin/bao"
+
+
 def bao(args, payload, env):
-    result = subprocess.run(["bao", *args], input=payload, capture_output=True, env=env, timeout=30)
+    exe = TOOLS_BAO if os.access(TOOLS_BAO, os.X_OK) else "bao"
+    result = subprocess.run([exe, *args], input=payload, capture_output=True, env=env, timeout=30)
     if result.returncode:
         # A child or server error can contain a token. Do not echo it.
         sys.exit("OpenBao sign-in failed. Check the address, trust certificates, role and public pins; then try again.")

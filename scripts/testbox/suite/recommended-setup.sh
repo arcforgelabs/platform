@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Golden Config layer: the rendered golden.json must pass the pinned
+# Recommended setup layer: the rendered recommended-setup.json must pass the pinned
 # OpenClaw's own checks on this box, and a sandbox container (the image the
-# Golden Config builds, network none) must start fast.
+# Recommended setup builds, network none) must start fast.
 set -euo pipefail
 here="$TESTBOX_HERE"
-out="$TESTBOX_OUT/golden"
+out="$TESTBOX_OUT/recommended-setup"
 mkdir -p "$out"
 pin="$(jq -r .openclaw_pin "$here/context.json")"
 npm install --prefix /opt/oc-pin --no-audit --no-fund --ignore-scripts --silent "openclaw@$pin"
 oc=(node /opt/oc-pin/node_modules/openclaw/openclaw.mjs)
 home="$(mktemp -d)"
 mkdir -p "$home/.openclaw"
-cp "$here/golden.json" "$home/.openclaw/openclaw.json"
+cp "$here/recommended-setup.json" "$home/.openclaw/openclaw.json"
 HOME="$home" "${oc[@]}" config validate >"$out/config-validate.txt" 2>&1
 HOME="$home" "${oc[@]}" sandbox explain --json >"$out/sandbox-explain.json"
 jq -e '.sandbox.sessionIsSandboxed and .sandbox.workspaceAccess == "rw"' "$out/sandbox-explain.json" >/dev/null

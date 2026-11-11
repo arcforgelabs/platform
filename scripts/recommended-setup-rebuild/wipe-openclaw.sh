@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Remove the OpenClaw layer from the golden TEST host, so the openclaw-gateway
+# Remove the OpenClaw layer from the recommended setup TEST host, so the openclaw-gateway
 # role can install it again from scratch (platform#122). It runs ON the test
 # host as root; rebuild.sh pipes it over SSH.
 #
@@ -19,7 +19,7 @@ set -euo pipefail
 want="${1:-}"
 [ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 1; }
 [ -n "$want" ] || { echo "usage: wipe-openclaw.sh <expected-hostname>" >&2; exit 2; }
-case "$want" in prod-gw-c0test-01) ;; *) echo "refusing: $want is not a golden test host" >&2; exit 1 ;; esac
+case "$want" in prod-gw-c0test-01) ;; *) echo "refusing: $want is not a recommended setup test host" >&2; exit 1 ;; esac
 [ "$(hostname -s)" = "$want" ] || { echo "refusing: this host is $(hostname -s), not $want" >&2; exit 1; }
 
 if id openclaw >/dev/null 2>&1; then

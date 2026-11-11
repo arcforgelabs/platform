@@ -1,10 +1,10 @@
-# Read-only audit of a Windows workstation against the golden standard (platform#201).
+# Read-only audit of a Windows workstation against the recommended setup (platform#201).
 #
 #   powershell -NoProfile -File scripts\workstation\audit-windows.ps1 > audit.json
 #
 # It changes nothing. As a normal user it reads what that user can read; facts
 # that need an administrator (TPM) are null. Prints one JSON object for
-# scripts/workstation/golden-check.py. It never prints a key, a recovery
+# scripts/workstation/setup-check.py. It never prints a key, a recovery
 # password or a serial number.
 $ErrorActionPreference = 'SilentlyContinue'
 

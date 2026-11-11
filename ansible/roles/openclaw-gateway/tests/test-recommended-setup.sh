@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The golden config must pass `openclaw config validate` on the pinned
+# The recommended setup must pass `openclaw config validate` on the pinned
 # OpenClaw release, with and without the OpenAI memory key. A key that the
 # release does not know stops the Gateway, so a version bump runs this first.
 # Needs: ansible, Node 24 or later, npm. Synthetic customer only.
@@ -21,8 +21,8 @@ for openai in false true; do
   mkdir -p "$home/.openclaw"
   ANSIBLE_LOCALHOST_WARNING=false ansible localhost -c local -i localhost, \
     -m ansible.builtin.copy \
-    -a "dest=$home/.openclaw/openclaw.json content={{ lookup('ansible.builtin.template', '$role/templates/golden.json.j2') }}" \
-    -e "@$role/tests/golden-vars.yml" -e "openclaw_gateway_has_openai_key=$openai" -e ansible_python_interpreter=auto_silent >/dev/null
+    -a "dest=$home/.openclaw/openclaw.json content={{ lookup('ansible.builtin.template', '$role/templates/recommended-setup.json.j2') }}" \
+    -e "@$role/tests/recommended-setup-vars.yml" -e "openclaw_gateway_has_openai_key=$openai" -e ansible_python_interpreter=auto_silent >/dev/null
   if HOME="$home" OPENCLAW_STATE_DIR="$home/.openclaw" OPENCLAW_CONFIG_PATH="$home/.openclaw/openclaw.json" "${openclaw[@]}" config validate >"$work/out" 2>&1; then
     echo "PASS openai_key=$openai"
   else

@@ -37,7 +37,7 @@ jobs:
       checks_ui: ${{ steps.scope.outputs.checks_ui }}
       checks_crabbox_coordinator: ${{ steps.scope.outputs.checks_crabbox_coordinator }}
       checks_customers_tofu_test: ${{ steps.scope.outputs.checks_customers_tofu_test }}
-      checks_customers_golden_config: ${{ steps.scope.outputs.checks_customers_golden_config }}
+      checks_customers_recommended_setup: ${{ steps.scope.outputs.checks_customers_recommended_setup }}
       checks_docs_site: ${{ steps.scope.outputs.checks_docs_site }}
       checks_edge_logs: ${{ steps.scope.outputs.checks_edge_logs }}
       checks_edge_rules: ${{ steps.scope.outputs.checks_edge_rules }}
@@ -63,7 +63,7 @@ jobs:
           ["tofu/console/**", "customers/**", "scripts/console/**"], "checks-ui": ["ui/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
           "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**",
           "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**", "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml",
-          "ansible/playbooks/maintenance-gateway.yml"], "checks-customers-golden-config": ["versions.yaml", "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**",
+          "ansible/playbooks/maintenance-gateway.yml"], "checks-customers-recommended-setup": ["versions.yaml", "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**",
           "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**", "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**",
           "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml", "ansible/playbooks/maintenance-gateway.yml"], "checks-docs-site": ["tofu/docs-site/**"], "checks-edge-logs": ["tofu/edge-logs/**"],
           "checks-edge-rules": ["tofu/edge-rules/**"], "checks-estate-tofu-test": ["customers/**", "tofu/estate/**", "tofu/prod-forge-gateway/**", "tofu/prod-forge-openbao/**", "tofu/work-gateway/**", "tofu/vultr-identities/**",
@@ -389,9 +389,9 @@ jobs:
         python3 -I tofu/maintenance-gateway/tests/edge-contract.py \
           "$RUNNER_TEMP/maintenance-gateway-mock-plan.jsonl" \
           "$RUNNER_TEMP/customers-mock-plan.jsonl"
-  checks-customers-golden-config:
+  checks-customers-recommended-setup:
     needs: preflight
-    if: needs.preflight.outputs.checks_customers_golden_config == 'true'
+    if: needs.preflight.outputs.checks_customers_recommended_setup == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -401,11 +401,11 @@ jobs:
     - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
       with:
         node-version: '24'
-    - name: Golden config passes the pinned OpenClaw release
+    - name: Recommended setup passes the pinned OpenClaw release
       run: |
         sudo apt-get install -y -qq python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib
         python3 scripts/install-ansible "$RUNNER_TEMP/venv"
-        PATH="$RUNNER_TEMP/venv/bin:$PATH" bash ansible/roles/openclaw-gateway/tests/test-golden-config.sh
+        PATH="$RUNNER_TEMP/venv/bin:$PATH" bash ansible/roles/openclaw-gateway/tests/test-recommended-setup.sh
     - name: Internal profile guards and beta schema
       run: |
         export PATH="$RUNNER_TEMP/venv/bin:$PATH"
@@ -753,14 +753,14 @@ jobs:
         persist-credentials: false
     - name: Device list, inventory and policy agree
       run: python3 -I tofu/tailscale/test-devices.py
-    - name: Golden standard, check and autoinstall files
+    - name: Recommended setup, check and autoinstall files
       env:
         SUBIQUITY_SCHEMA: ${{ runner.temp }}/autoinstall-schema.json
       run: |
         curl -fsSL -o "$SUBIQUITY_SCHEMA" \
           https://raw.githubusercontent.com/canonical/subiquity/5aad030a6727ebf173093ef2af4132e8dd074b4c/autoinstall-schema.json
         sudo apt-get install -y -qq python3-jsonschema >/dev/null
-        python3 -I scripts/workstation/test-golden.py
+        python3 -I scripts/workstation/test-recommended-setup.py
     - name: Disk key script against a LUKS2 image file
       run: |
         sudo apt-get install -y -qq cryptsetup-bin >/dev/null
@@ -770,15 +770,15 @@ jobs:
         # No recovery codes (Samuel's rule): enrol refuses one, status shows one.
         if sudo PASSWORD=install-pass "$e" enrol "$img" --only recovery; then exit 1; fi
         sudo PASSWORD=install-pass systemd-cryptenroll --recovery-key "$img" > /dev/null 2>&1
-        sudo "$e" status "$img" | grep -qx 'recovery codes:   1 (golden: 0)'
+        sudo "$e" status "$img" | grep -qx 'recovery codes:   1 (recommended: 0)'
         # finish must refuse while the chip and YubiKeys are missing.
         if sudo PASSWORD=install-pass "$e" finish "$img"; then exit 1; fi
-        sudo "$e" status "$img" | grep -qx 'passphrase slots: 1 (golden: 0 after finish)'
-    - name: Golden Linux jobs applied to the runner, twice, then audited
+        sudo "$e" status "$img" | grep -qx 'passphrase slots: 1 (recommended: 0 after finish)'
+    - name: Recommended setup jobs applied to the runner, twice, then audited
       run: |
         sudo apt-get install -y -qq python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib
         python3 scripts/install-ansible "$RUNNER_TEMP/venv"
-        sudo env PATH="$RUNNER_TEMP/venv/bin:$PATH" GOLDEN_TEST_THROWAWAY=yes ansible/roles/workstation/tests/test-local.sh
+        sudo env PATH="$RUNNER_TEMP/venv/bin:$PATH" WORKSTATION_TEST_THROWAWAY=yes ansible/roles/workstation/tests/test-local.sh
         echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
     - name: Playbooks parse
       working-directory: ansible
@@ -862,7 +862,7 @@ jobs:
     - checks-ui
     - checks-crabbox-coordinator
     - checks-customers-tofu-test
-    - checks-customers-golden-config
+    - checks-customers-recommended-setup
     - checks-docs-site
     - checks-edge-logs
     - checks-edge-rules
@@ -918,7 +918,7 @@ jobs:
     - checks-ui
     - checks-crabbox-coordinator
     - checks-customers-tofu-test
-    - checks-customers-golden-config
+    - checks-customers-recommended-setup
     - checks-docs-site
     - checks-edge-logs
     - checks-edge-rules

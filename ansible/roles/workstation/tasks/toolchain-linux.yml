@@ -1,6 +1,6 @@
 ---
 # Apt toolchain only. Vendor user installers and sign-in stay explicit:
-# scripts/workstation/install-coding-clis; the golden check reports them.
+# scripts/workstation/install-coding-clis; the setup check reports them.
 - name: Toolchain packages
   ansible.builtin.apt:
     name: "{{ workstation_toolchain_apt }}"

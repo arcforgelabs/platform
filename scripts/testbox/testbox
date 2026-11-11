@@ -31,7 +31,7 @@ import time
 REPO = pathlib.Path(__file__).resolve().parents[2]
 PLANS = REPO / "testboxes"
 SUITE = REPO / "scripts" / "testbox" / "suite"
-GOLDEN_ROLE = REPO / "ansible" / "roles" / "openclaw-gateway"
+GATEWAY_ROLE = REPO / "ansible" / "roles" / "openclaw-gateway"
 ENV_FILE = pathlib.Path("/etc/arcforge/secrets/platform/apply/testbox.env")
 RESULTS = pathlib.Path("/var/lib/arcforge/testbox")
 BEGIN, END = "=== TESTBOX-MANIFEST BEGIN ===", "=== TESTBOX-MANIFEST END ==="
@@ -205,20 +205,20 @@ def read_env(path: pathlib.Path) -> dict:
     return env
 
 
-def render_golden(dest: pathlib.Path) -> None:
-    """The Golden Config with the role's synthetic test values, no OpenAI key."""
-    tmpl = GOLDEN_ROLE / "templates" / "golden.json.j2"
+def render_recommended_setup(dest: pathlib.Path) -> None:
+    """The Recommended setup with the role's synthetic test values, no OpenAI key."""
+    tmpl = GATEWAY_ROLE / "templates" / "recommended-setup.json.j2"
     subprocess.run(
         ["ansible", "localhost", "-c", "local", "-i", "localhost,", "-m", "ansible.builtin.copy",
          "-a", f"dest={dest} content={{{{ lookup('ansible.builtin.template', '{tmpl}') }}}}",
-         "-e", f"@{GOLDEN_ROLE / 'tests' / 'golden-vars.yml'}", "-e", "openclaw_gateway_has_openai_key=false",
+         "-e", f"@{GATEWAY_ROLE / 'tests' / 'recommended-setup-vars.yml'}", "-e", "openclaw_gateway_has_openai_key=false",
          "-e", "ansible_python_interpreter=auto_silent"],
         check=True, stdout=subprocess.DEVNULL, env={**os.environ, "ANSIBLE_LOCALHOST_WARNING": "false"})
 
 
 def openclaw_pin() -> str:
-    """The OpenClaw release the Golden Config pins (the role's defaults own it)."""
-    m = re.search(r"^openclaw_gateway_version:\s*\"?([0-9.]+)", (GOLDEN_ROLE / "defaults" / "main.yml").read_text(), re.M)
+    """The OpenClaw release the Recommended setup pins (the role's defaults own it)."""
+    m = re.search(r"^openclaw_gateway_version:\s*\"?([0-9.]+)", (GATEWAY_ROLE / "defaults" / "main.yml").read_text(), re.M)
     if not m:
         raise Bad("no openclaw_gateway_version in the openclaw-gateway role")
     return m.group(1)
@@ -257,8 +257,8 @@ def sweep(args) -> int:
     out_dir.mkdir(parents=True, mode=0o755)
     stage = out_dir / "suite"
     shutil.copytree(SUITE, stage)
-    render_golden(stage / "golden.json")
-    (stage / "sandbox.Dockerfile").write_bytes((GOLDEN_ROLE / "files" / "sandbox.Dockerfile").read_bytes())
+    render_recommended_setup(stage / "recommended-setup.json")
+    (stage / "sandbox.Dockerfile").write_bytes((GATEWAY_ROLE / "files" / "sandbox.Dockerfile").read_bytes())
     (stage / "context.json").write_text(json.dumps({
         "run": run_id, "deploy": args.deploy, "platform_commit": commit(), "openclaw_pin": openclaw_pin()}))
     failed = 0

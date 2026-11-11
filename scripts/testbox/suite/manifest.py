@@ -12,7 +12,7 @@ import sys
 import time
 
 BEGIN, END = "=== TESTBOX-MANIFEST BEGIN ===", "=== TESTBOX-MANIFEST END ==="
-LAYERS = ("setup", "machine", "golden", "openclaw")
+LAYERS = ("setup", "machine", "recommended-setup", "openclaw")
 
 
 def read_json(path):
@@ -56,7 +56,7 @@ def build(here, out, started):
     for n, st in status.items():
         if st is not None:
             st["log_tail"] = tail(out / f"{n}.log")
-    m_dir, g_dir, o_dir = out / "machine", out / "golden", out / "openclaw"
+    m_dir, g_dir, o_dir = out / "machine", out / "recommended-setup", out / "openclaw"
     box = read_json(m_dir / "box.json") or {}
     cpus = box.get("cpus")
     sandbox = read_json(g_dir / "sandbox.json") or {}
@@ -85,7 +85,7 @@ def build(here, out, started):
             "fio_randread": fio(m_dir / "fio-randread.json", "read"),
             "7z_total_mips": grab(m_dir / "7z.txt", r"Tot:\s+\d+\s+\d+\s+(\d+)", int),
         },
-        "golden": {
+        "recommended-setup": {
             "image_build_ms": sandbox.get("image_build_ms"),
             "container_start_ms_median": median(sandbox.get("container_start_ms", [])),
             "container_start_ms_max": max(sandbox.get("container_start_ms", []) or [None]),

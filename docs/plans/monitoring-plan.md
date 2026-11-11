@@ -37,7 +37,7 @@ Data loss: Grafana Cloud holds only data since 21 Oct 2026 (about 5 days). The 3
 
 | Job | Part | Runs on | Replaces |
 |---|---|---|---|
-| Host metrics and logs | Grafana Alloy, push only, nothing listens | each internal box (fresh forge server, OpenBao, each new one-job box), from the golden build | node-exporter, cAdvisor, scrape tiers, `tag:monitoring` grants |
+| Host metrics and logs | Grafana Alloy, push only, nothing listens | each internal box (fresh forge server, OpenBao, each new one-job box), from the recommended setup | node-exporter, cAdvisor, scrape tiers, `tag:monitoring` grants |
 | Customer box metrics | Stock OpenClaw `diagnostics-otel`, config only, opt in (infrastructure#429) | customer box, sends straight to Grafana Cloud | node-exporter, cAdvisor, gateway federation |
 | Outside checks | Grafana Cloud Synthetic Monitoring: `/readyz`, public sites, ping | Grafana probes (Sydney) | blackbox exporter |
 | Store, dashboards, rules | Grafana Cloud stack `arcforgelabs`; stock integration dashboards; few rules | Grafana Cloud | Prometheus, Grafana, Alertmanager, 71 hand rules |
@@ -54,11 +54,11 @@ Known risk: GitHub can start scheduled runs late under load. The urgent rule wai
 
 1. Samuel answers the decision cards. RustDesk: done (tailnet only, no relay). Plan and delete: open.
    Set up RustDesk on Samuel's devices (`docs/remote-desktop.md`) before `prod-monitoring` goes.
-2. Code, one pull request each: `tofu/grafana` stack (rules, synthetic checks, read token); `alert-sync.yml` in `arcforgelabs/alerts`; Ansible role `monitoring-agent` (Alloy) for the golden build.
+2. Code, one pull request each: `tofu/grafana` stack (rules, synthetic checks, read token); `alert-sync.yml` in `arcforgelabs/alerts`; Ansible role `monitoring-agent` (Alloy) for the recommended setup.
 3. Apply `tofu/grafana` from the forge server. Synthetic checks and rules go live. No box is needed for this step.
 4. Gate test: a test alert opens an issue; an urgent test alert is assigned to Samuel; a paused sync opens the stale-heartbeat issue. This closes the gate of platform#7.
 5. Remove the old parts: `tag:monitoring` grants (pull request, merge applies), stop `alert-receiver` and the gateway metrics stack, delete the GitHub App, destroy `prod-monitoring` and its volume through the Linode API from the forge server with a deploy record, delete the old Cloud rules and revoke the old Cloud token.
-6. The fresh forge server (platform#150) and each new box get Alloy from the golden build.
+6. The fresh forge server (platform#150) and each new box get Alloy from the recommended setup.
 7. Remove the old config from arcforgelabs/infrastructure.
 
 ## Roadmap links
@@ -67,7 +67,7 @@ Known risk: GitHub can start scheduled runs late under load. The urgent rule wai
 - infrastructure#429: customer OpenClaw metrics by `diagnostics-otel`. Kept as is.
 - platform#7: alerts off the workstation. Its gate test moves to step 4.
 - platform#58: "call me at any time" protocol. Not changed.
-- platform#150 / #151: fresh forge server. Alloy joins its golden build; `alert-receiver` is not rebuilt.
+- platform#150 / #151: fresh forge server. Alloy joins its recommended setup; `alert-receiver` is not rebuilt.
 
 ## Not checked
 

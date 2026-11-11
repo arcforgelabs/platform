@@ -65,6 +65,6 @@ openclaw_gateway_update_channel: ""
 openclaw_gateway_source_revision: ""
 openclaw_gateway_source_dir: "{{ openclaw_gateway_home }}/openclaw"
 
-# Internal golden setup. Knowledge ships with the pinned OpenClaw package.
+# Internal recommended setup. Knowledge ships with the pinned OpenClaw package.
 # Lossless is an external package; source review owns version changes.
 openclaw_gateway_lossless_version: "1.2.0"

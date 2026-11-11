@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Compare workstation audits with the golden standard (platform#201).
+"""Compare workstation audits with the recommended setup (platform#201).
 
-    python3 -I scripts/workstation/golden-check.py AUDIT.json [AUDIT.json ...]
-    python3 -I scripts/workstation/golden-check.py --json AUDIT.json
+    python3 -I scripts/workstation/setup-check.py AUDIT.json [AUDIT.json ...]
+    python3 -I scripts/workstation/setup-check.py --json AUDIT.json
 
 Each audit comes from scripts/workstation/audit-linux or audit-windows.ps1.
 The device is the audit's host name, or --device NAME for a single audit.
-Controls are in workstations/golden.yaml; each device's allowed listeners and
+Controls are in workstations/recommended-setup.yaml; each device's allowed listeners and
 dated exceptions are in workstations/devices.yaml, and its tailnet tags in
 tofu/tailscale/devices.yaml (none for a device that is not there).
 
@@ -24,13 +24,13 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-GOLDEN = ROOT / "workstations/golden.yaml"
+STANDARD = ROOT / "workstations/recommended-setup.yaml"
 WORKSTATIONS = ROOT / "workstations/devices.yaml"
 TAILNET = ROOT / "tofu/tailscale/devices.yaml"
 
 
 def load_devices():
-    """Each workstation's golden fields, with its tailnet tags added."""
+    """Each workstation's recommended setup fields, with its tailnet tags added."""
     tailnet = yaml.safe_load(TAILNET.read_text())["devices"]
     out = {}
     for name, d in yaml.safe_load(WORKSTATIONS.read_text())["workstations"].items():
@@ -67,13 +67,13 @@ def evaluate(expect, value, device, name):
     raise ValueError(f"unknown expect: {op}")
 
 
-def check(audit, device_name, golden, devices, today):
+def check(audit, device_name, standard, devices, today):
     device = devices.get(device_name)
     if device is None:
         raise SystemExit(f"{device_name}: not in workstations/devices.yaml")
     exceptions = {e["control"]: e for e in device.get("exceptions") or []}
     rows = []
-    for c in golden["controls"]:
+    for c in standard["controls"]:
         if audit.get("os") not in c["os"]:
             rows.append({"control": c["id"], "level": c["level"], "result": "N/A", "value": None, "note": ""})
             continue
@@ -108,7 +108,7 @@ def main():
     ap.add_argument("--today", default=datetime.date.today().isoformat(), help=argparse.SUPPRESS)
     args = ap.parse_args()
 
-    golden = yaml.safe_load(GOLDEN.read_text())
+    standard = yaml.safe_load(STANDARD.read_text())
     devices = load_devices()
     today = datetime.date.fromisoformat(args.today)
     if args.device and len(args.audits) != 1:
@@ -118,7 +118,7 @@ def main():
     for path in args.audits:
         audit = json.loads(path.read_text(encoding="utf-8-sig"))
         name = args.device or audit["hostname"].lower()
-        rows = check(audit, name, golden, devices, today)
+        rows = check(audit, name, standard, devices, today)
         report[name] = rows
         failed |= any(r["result"] == "FAIL" and r["level"] == "must" for r in rows)
 

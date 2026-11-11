@@ -187,8 +187,8 @@ complete the team-server delivery goal.
 
 ## Required memory setup
 
-The internal golden setup selects Lossless for context and Knowledge for memory.
-The role installs the reviewed Lossless package through OpenClaw before the golden write.
+The internal recommended setup selects Lossless for context and Knowledge for memory.
+The role installs the reviewed Lossless package through OpenClaw before the recommended setup write.
 Knowledge ships with the pinned OpenClaw release.
 The template enables both plugins and grants the Lossless conversation hook.
 It disables memory-core for these internal hosts.
