@@ -51,3 +51,32 @@ resource "cloudflare_zero_trust_access_application" "a2a" {
     { id = cloudflare_zero_trust_access_policy.peer.id, precedence = 1 },
   ]
 }
+
+# Xero sign-in for Haven's own Xero app (platform#1051). Xero's browser
+# redirect has no Access session, so this one exact path is open. The Xero
+# plugin's route (auth "plugin") accepts only a state that a pending
+# `xero auth login` wrote on Haven, and the code is useless without that
+# login's PKCE verifier. Every other path stays behind the main app.
+resource "cloudflare_zero_trust_access_policy" "xero_callback" {
+  account_id = var.account_id
+  name       = "Haven Xero OAuth callback: bypass"
+  decision   = "bypass"
+  include    = [{ everyone = {} }]
+}
+
+resource "cloudflare_zero_trust_access_application" "xero_callback" {
+  account_id = var.account_id
+  type       = "self_hosted"
+  name       = "Haven Xero OAuth callback"
+  domain     = "${var.hostname}/xero/oauth/callback"
+  destinations = [{
+    type = "public"
+    uri  = "${var.hostname}/xero/oauth/callback"
+  }]
+
+  app_launcher_visible = false
+
+  policies = [
+    { id = cloudflare_zero_trust_access_policy.xero_callback.id, precedence = 1 },
+  ]
+}
