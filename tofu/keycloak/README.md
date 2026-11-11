@@ -75,6 +75,34 @@ Register row `keycloak-console-accounts-client`.
 Keycloak cannot push removals to Access (no outbound SCIM), so the console
 session is 8 h: a removed person loses access at their next sign-in.
 
+### Self sign-up
+
+`self_registration_enabled` (`registration.tf`, default `false`) turns on
+the realm's own registration: "New to Arc Forge? Buy a box" on the sign-in
+page, email as the username, then choose a password, then verify the email.
+This makes a sign-in only. An account is made on purchase of its first box,
+never on its own (Samuel, 11 Nov 2026): the console's Stripe webhook makes it
+when the first invoice is paid. The arcforge theme has the Register page. The edge rule `accounts_challenge_sign_up`
+(`tofu/edge-rules`) puts a managed challenge on the two registration paths.
+
+Turn it on in this order, each a Deploy record that names the reviewed main
+commit:
+
+1. `tofu/edge-rules` apply: the challenge is live before the page exists.
+2. A theme JAR release with the Register page, and the Keycloak host role
+   run that installs it (`keycloak_theme_release`, role `keycloak`).
+3. `tofu/console` apply: the console with "Buy a box". Buying needs the
+   checkout bindings (D1 `CHECKOUT_DB` with `ui/worker/migrations`, Stripe
+   test keys), which this stack does not bind yet (platform#814); until then
+   the page says "Buying is not connected yet."
+4. A pull request that sets the default to `true`, then
+   `sudo -n platform-keycloak realm main`. Check: "Buy a box" shows on the
+   sign-in page, a test person gets the mail, signs in, and sees "Buy a box"
+   in the console.
+
+Undo: a pull request back to `false`, then the same realm apply. People who
+already signed up keep their sign-in.
+
 ## Recovery
 
 Two-step sign-in is the person's choice. Once set up, no path skips it (the
