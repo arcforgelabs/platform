@@ -7,8 +7,9 @@
 #          -> KV CLAWS, key "claws": the claws each person may open
 #
 # The Worker filters claws per person, so the Access app lets in anyone who
-# signed in through Arc Forge sign-in. Nobody can register in the Keycloak
-# realm: Arc Forge makes every account.
+# signed in through Arc Forge sign-in. People may make their own sign-in
+# when tofu/keycloak turns self sign-up on (self_registration_enabled); a new
+# person sees no claw until an account gives them one.
 
 locals {
   files = fileset(var.customers_dir, "*.yaml")
