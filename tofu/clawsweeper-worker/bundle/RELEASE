@@ -1,0 +1,10 @@
+# The ClawSweeper Worker (upstream dashboard/), built from the Arc Forge fork
+# at this commit, which is on the fork's main branch:
+#   pnpm install --frozen-lockfile --ignore-scripts
+#   pnpm exec wrangler deploy --dry-run --config dashboard/wrangler.toml --outdir <dir>
+# entry.js is that build (wrangler from the fork's pnpm-lock.yaml). The
+# config is upstream's own; it only names the entry module here. CI rebuilds
+# and compares with scripts/clawsweeper/check-bundle.sh.
+repo=arcforgelabs/clawsweeper
+commit=d1cde60cc0e3acab715e14aac9e68b513d42969d
+sha256=75cb97faeb756c4cd4a9c88e885013e49224dfaa7ab4f1adb0aa7466daaede76

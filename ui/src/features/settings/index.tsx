@@ -1,11 +1,16 @@
 import { Outlet } from '@tanstack/react-router'
-import { Palette } from 'lucide-react'
+import { Palette, ShieldCheck } from 'lucide-react'
 import { Separator } from '@/components/ui/separator'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { SidebarNav } from './components/sidebar-nav'
 
 const sidebarNavItems = [
+  {
+    title: 'Sign-in and security',
+    href: '/settings/security',
+    icon: <ShieldCheck size={18} />,
+  },
   {
     title: 'Appearance',
     href: '/settings/appearance',
@@ -25,7 +30,7 @@ export function Settings() {
             Settings
           </h1>
           <p className='text-muted-foreground max-md:text-sm'>
-            How the console looks on this device.
+            Sign-in and appearance.
           </p>
         </div>
         <Separator className='my-4 lg:my-6' />

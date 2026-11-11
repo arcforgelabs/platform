@@ -63,4 +63,25 @@ describe('Agents page', () => {
       .element(s.getByText('Nothing matches “nothing here”.'))
       .toBeVisible()
   })
+
+  it('suggests two-step sign-in once, and Skip hides it', async () => {
+    localStorage.removeItem('two-step-nudge')
+    const me = {
+      email: 'jordan@acme.example',
+      name: 'jordan',
+      accountsUrl: 'https://accounts.example.test/realms/arcforge/account',
+    }
+    const s = await renderRoute('/', { claws, me })
+    await expect
+      .element(s.getByRole('link', { name: 'Set up' }))
+      .toHaveAttribute(
+        'href',
+        'https://accounts.example.test/realms/arcforge/account/account-security/signing-in'
+      )
+    await s.getByRole('button', { name: 'Skip' }).click()
+    await expect
+      .element(s.getByText('Turn on two-step sign-in.'))
+      .not.toBeInTheDocument()
+    expect(localStorage.getItem('two-step-nudge')).toBe('done')
+  })
 })

@@ -36,8 +36,8 @@ run "one_realm_with_organizations_and_no_self_sign_up" {
   }
 
   assert {
-    condition     = keycloak_required_action.configure_totp.enabled && keycloak_required_action.configure_totp.default_action
-    error_message = "Every new account must set up a second factor."
+    condition     = keycloak_required_action.configure_totp.enabled && !keycloak_required_action.configure_totp.default_action
+    error_message = "Two-step sign-in is offered, not forced (Samuel, 11 Nov 2026)."
   }
 
   assert {
@@ -103,6 +103,30 @@ run "recovery_codes_are_offered_not_forced" {
   }
 }
 
+run "self_service_reset_keeps_the_second_step" {
+  command = plan
+
+  assert {
+    condition     = keycloak_required_action.update_password.enabled && keycloak_required_action.delete_credential.enabled && !keycloak_required_action.update_password.default_action && !keycloak_required_action.delete_credential.default_action
+    error_message = "The account page can change the password and remove a credential; neither is forced."
+  }
+
+  assert {
+    condition     = keycloak_authentication_bindings.arcforge.reset_credentials_flow == "arcforge reset credentials"
+    error_message = "A forgotten password goes through the arcforge reset flow, not the built-in one that replaces the one-time code."
+  }
+
+  assert {
+    condition     = keycloak_authentication_execution.reset_email.priority < keycloak_authentication_subflow.reset_second_step.priority && keycloak_authentication_subflow.reset_second_step.priority < keycloak_authentication_execution.reset_password.priority
+    error_message = "Email link, then the second step, then the new password."
+  }
+
+  assert {
+    condition     = alltrue([for e in keycloak_authentication_execution.reset_second_step : e.requirement == "ALTERNATIVE" && e.authenticator != "reset-otp"]) && keycloak_authentication_execution.reset_second_step["otp"].authenticator == "auth-otp-form" && keycloak_authentication_execution.reset_second_step["recovery_code"].authenticator == "auth-recovery-authn-code-form"
+    error_message = "The reset asks for the person's own code, passkey or recovery code; it never resets the code app."
+  }
+}
+
 run "recovery_codes_can_be_turned_off" {
   command = plan
 
@@ -118,6 +142,11 @@ run "recovery_codes_can_be_turned_off" {
   assert {
     condition     = !contains(keys(keycloak_authentication_execution.browser_second_step), "recovery_code")
     error_message = "With codes off, sign-in does not offer a recovery code."
+  }
+
+  assert {
+    condition     = !contains(keys(keycloak_authentication_execution.reset_second_step), "recovery_code")
+    error_message = "With codes off, a password reset does not offer a recovery code."
   }
 }
 

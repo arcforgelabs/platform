@@ -9,6 +9,7 @@ import { CollectionToolbar, NoMatch } from '@/components/collection-toolbar'
 import { Page, QueryView } from '@/components/page'
 import { ClawCard } from './claw-card'
 import { ClawTable } from './claw-table'
+import { TwoStepNudge } from './two-step-nudge'
 
 type View = 'cards' | 'list'
 const VIEW_KEY = 'agents-view'
@@ -39,6 +40,7 @@ export function Claws() {
 
   return (
     <Page title='Agents' description='Open an agent to start. No new password.'>
+      <TwoStepNudge />
       <CollectionToolbar
         search={search}
         onSearch={setSearch}

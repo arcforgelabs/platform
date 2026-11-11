@@ -10,6 +10,12 @@
   "editUsernameAllowed": false,
   "verifyEmail": false,
   "resetPasswordAllowed": true,
+  "smtpServer": {
+    "host": "mailpit",
+    "port": "1025",
+    "from": "noreply@accounts.example.test",
+    "fromDisplayName": "Arc Forge"
+  },
   "rememberMe": false,
   "sslRequired": "none",
   "passwordPolicy": "length(12) and notUsername and notEmail and passwordHistory(3)",
@@ -34,7 +40,7 @@
       "name": "Configure OTP",
       "providerId": "CONFIGURE_TOTP",
       "enabled": true,
-      "defaultAction": true,
+      "defaultAction": false,
       "priority": 10
     },
     {
@@ -52,6 +58,30 @@
       "enabled": true,
       "defaultAction": false,
       "priority": 120
+    },
+    {
+      "alias": "UPDATE_PASSWORD",
+      "name": "Update Password",
+      "providerId": "UPDATE_PASSWORD",
+      "enabled": true,
+      "defaultAction": false,
+      "priority": 30
+    },
+    {
+      "alias": "delete_credential",
+      "name": "Delete Credential",
+      "providerId": "delete_credential",
+      "enabled": true,
+      "defaultAction": false,
+      "priority": 100
+    },
+    {
+      "alias": "webauthn-register",
+      "name": "Webauthn Register",
+      "providerId": "webauthn-register",
+      "enabled": true,
+      "defaultAction": false,
+      "priority": 70
     },
     {
       "alias": "VERIFY_EMAIL",

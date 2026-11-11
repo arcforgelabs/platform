@@ -39,6 +39,7 @@ async function admin(path: string, init: RequestInit = {}) {
 
 type Execution = {
   id: string
+  displayName?: string
   providerId?: string
   requirement: string
   level: number
@@ -76,7 +77,8 @@ export async function useArcforgeBrowserFlow() {
       body: JSON.stringify({ ...e, requirement: 'ALTERNATIVE' }),
     })
   }
-  const check = all.find((e) => e.providerId === 'conditional-credential')
+  const at = all.findIndex((e) => e.providerId === 'conditional-credential')
+  const check = all[at]
   if (!check?.authenticationConfig)
     throw new Error('second step has no credential check')
   await admin(`/authentication/config/${check.authenticationConfig}`, {
@@ -111,8 +113,8 @@ export async function createUser(
       credentials: [{ type: 'password', value: password, temporary: false }],
     }),
   })
-  // Keycloak adds the realm's default actions (the one-time code set-up) to
-  // a new person. Set exactly the actions this test asks for.
+  // Keycloak adds the realm's default actions to a new person. Set exactly
+  // the actions this test asks for.
   const id = res.headers.get('location')?.split('/').pop()
   await admin(`/users/${id}`, {
     method: 'PUT',
@@ -130,6 +132,19 @@ export async function credentials(username: string, type: string) {
     await admin(`/users/${user.id}/credentials`)
   ).json()) as { type: string; userLabel?: string }[]
   return all.filter((c) => c.type === type)
+}
+
+// Remove the person's credentials of one type, as Delete on the account
+// page does.
+export async function removeCredentials(username: string, type: string) {
+  const [user] = (await (
+    await admin(`/users?exact=true&username=${username}`)
+  ).json()) as { id: string }[]
+  const all = (await (
+    await admin(`/users/${user.id}/credentials`)
+  ).json()) as { id: string; type: string }[]
+  for (const c of all.filter((c) => c.type === type))
+    await admin(`/users/${user.id}/credentials/${c.id}`, { method: 'DELETE' })
 }
 
 // The console's sign-in request, as the console client in tofu/keycloak
@@ -180,6 +195,50 @@ export async function freshPage(browser: Browser) {
   return context.newPage()
 }
 
+// A person who finished first sign-in with a one-time code. Returns the
+// app's setup key.
+export async function withCode(page: Page, user: TestUser) {
+  await password(page, user.username, user.password)
+  await page.getByText("Can't scan? Use a setup key").click()
+  const key = (await page.locator('#kc-totp-secret-key').innerText()).trim()
+  await page.getByLabel('Code from the app').fill(await nextCode(key))
+  await page.getByRole('button', { name: 'Verify' }).click()
+  await expectConsole(page)
+  return key
+}
+
+// Keycloak refuses a code twice and accepts the one before and after the
+// current one, so each step takes a code not used yet, and waits for the
+// next 30 seconds when all three are used.
+const used = new Set<string>()
+export async function nextCode(key: string) {
+  for (;;) {
+    for (const k of [-1, 0, 1]) {
+      const code = totp(key, Date.now() + k * 30_000)
+      if (!used.has(`${key}:${code}`)) {
+        used.add(`${key}:${code}`)
+        return code
+      }
+    }
+    await new Promise((r) => setTimeout(r, 2_000))
+  }
+}
+
+// A normal sign-in with the password and the code app, optionally with an
+// account step the app asks for.
+export async function codeSignIn(
+  page: Page,
+  user: TestUser,
+  key: string,
+  kcAction?: string
+) {
+  await password(page, user.username, user.password, kcAction)
+  await page
+    .getByLabel('Code from your authenticator app')
+    .fill(await nextCode(key))
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+}
+
 function base32(s: string) {
   const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
   let bits = ''
@@ -198,4 +257,91 @@ export function totp(key: string, now = Date.now()) {
   const h = createHmac('sha1', base32(key)).update(counter).digest()
   const o = h[19] & 15
   return String((h.readUInt32BE(o) & 0x7fffffff) % 1_000_000).padStart(6, '0')
+}
+
+// tofu/keycloak binds its own "arcforge reset credentials" flow: the email
+// link, then the person's second step (one-time code, passkey or recovery
+// code), then a new password. Keycloak's built-in reset flow instead removes
+// the one-time code and asks for a new one, so the email alone would replace
+// both factors. A realm import cannot copy a built-in flow, so the test makes
+// the same flow through the admin API and binds it.
+export async function useArcforgeResetFlow() {
+  const name = 'arcforge reset credentials'
+  const second = 'arcforge reset credentials second step'
+  const flows = (await (await admin('/authentication/flows')).json()) as {
+    alias: string
+  }[]
+  if (!flows.some((f) => f.alias === name)) {
+    await admin('/authentication/flows', {
+      method: 'POST',
+      body: JSON.stringify({
+        alias: name,
+        providerId: 'basic-flow',
+        topLevel: true,
+        builtIn: false,
+      }),
+    })
+    const add = (flow: string, provider: string) =>
+      admin(
+        `/authentication/flows/${encodeURIComponent(flow)}/executions/execution`,
+        { method: 'POST', body: JSON.stringify({ provider }) }
+      )
+    await add(name, 'reset-credentials-choose-user')
+    await add(name, 'reset-credential-email')
+    await admin(
+      `/authentication/flows/${encodeURIComponent(name)}/executions/flow`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ alias: second, type: 'basic-flow' }),
+      }
+    )
+    await add(second, 'conditional-user-configured')
+    await add(second, 'auth-otp-form')
+    await add(second, 'webauthn-authenticator-passwordless')
+    await add(second, 'auth-recovery-authn-code-form')
+    await add(name, 'reset-password')
+  }
+  const path = `/authentication/flows/${encodeURIComponent(name)}/executions`
+  const all = (await (await admin(path)).json()) as (Execution & {
+    displayName?: string
+  })[]
+  for (const e of all) {
+    const want =
+      e.displayName === second
+        ? 'CONDITIONAL'
+        : e.level === 1 && e.providerId !== 'conditional-user-configured'
+          ? 'ALTERNATIVE'
+          : 'REQUIRED'
+    if (e.requirement === want) continue
+    await admin(path, {
+      method: 'PUT',
+      body: JSON.stringify({ ...e, requirement: want }),
+    })
+  }
+  await admin('', {
+    method: 'PUT',
+    body: JSON.stringify({ resetCredentialsFlow: name }),
+  })
+}
+
+// The newest email Keycloak sent to this person, from the test's mail
+// catcher (Mailpit, see e2e/README.md).
+export const MAIL = process.env.MAIL_URL ?? 'http://localhost:8025'
+
+export async function lastMailLink(to: string) {
+  for (let i = 0; i < 20; i++) {
+    const q = encodeURIComponent(`to:${to}`)
+    const found = (await (
+      await fetch(`${MAIL}/api/v1/search?query=${q}`)
+    ).json()) as { messages: { ID: string }[] }
+    if (found.messages.length) {
+      const m = (await (
+        await fetch(`${MAIL}/api/v1/message/${found.messages[0].ID}`)
+      ).json()) as { Text: string }
+      const link = m.Text.match(/https?:\/\/\S+\/action-token\?\S+/)?.[0]
+      if (link) return link
+    }
+    await new Promise((r) => setTimeout(r, 250))
+  }
+  throw new Error(`no email with a link to ${to}`)
 }

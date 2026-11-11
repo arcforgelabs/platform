@@ -37,6 +37,7 @@ jobs:
       checks_ui: ${{ steps.scope.outputs.checks_ui }}
       checks_extensions: ${{ steps.scope.outputs.checks_extensions }}
       checks_ui_sign_in: ${{ steps.scope.outputs.checks_ui_sign_in }}
+      checks_clawsweeper_worker: ${{ steps.scope.outputs.checks_clawsweeper_worker }}
       checks_crabbox_coordinator: ${{ steps.scope.outputs.checks_crabbox_coordinator }}
       checks_customers_tofu_test: ${{ steps.scope.outputs.checks_customers_tofu_test }}
       checks_customers_recommended_setup: ${{ steps.scope.outputs.checks_customers_recommended_setup }}
@@ -62,7 +63,7 @@ jobs:
         HEAD: ${{ github.event.pull_request.head.sha }}
         SCOPES: '{"check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
           "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "versions.yaml"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-console":
-          ["tofu/console/**", "customers/**", "scripts/console/**"], "checks-ui": ["ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-extensions": ["extensions/**"], "checks-ui-sign-in": ["ui/theme/**", "ui/e2e/**", "ui/pnpm-lock.yaml", "tofu/keycloak/**", "ansible/roles/keycloak/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
+          ["tofu/console/**", "customers/**", "scripts/console/**"], "checks-ui": ["ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-extensions": ["extensions/**"], "checks-ui-sign-in": ["ui/theme/**", "ui/e2e/**", "ui/pnpm-lock.yaml", "tofu/keycloak/**", "ansible/roles/keycloak/**"], "checks-clawsweeper-worker": ["tofu/clawsweeper-worker/**", "scripts/clawsweeper/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
           "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**",
           "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**", "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml",
           "ansible/playbooks/maintenance-gateway.yml"], "checks-customers-recommended-setup": ["versions.yaml", "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**",
@@ -392,10 +393,15 @@ jobs:
         node-version: 22
     - run: pnpm install --frozen-lockfile
     - run: pnpm --filter @arcforgelabs/accounts-theme build:jar
-    - name: Start Keycloak (the ansible/roles/keycloak image) with the theme and the test realm
+    - name: Start Keycloak (the ansible/roles/keycloak image) with the theme, the test realm and a mail catcher
       run: |
         image="$(yq -r '.keycloak_image' ../ansible/roles/keycloak/defaults/main.yml)"
-        docker run -d --name keycloak -p 8089:8080 -p 9000:9000 \
+        # Mailpit catches the sign-in emails (password reset) on its own
+        # network with Keycloak; the test reads them on port 8025.
+        docker network create kc
+        docker run -d --name mailpit --network kc -p 8025:8025 \
+          axllent/mailpit:v1.27@sha256:e22dce5b36f93c77082e204a3942fb6b283b7896e057458400a4c88344c3df68
+        docker run -d --name keycloak --network kc -p 8089:8080 -p 9000:9000 \
           -e KC_BOOTSTRAP_ADMIN_USERNAME=admin \
           -e KC_BOOTSTRAP_ADMIN_PASSWORD="$KC_ADMIN_PASSWORD" \
           -v "$PWD/theme/dist_keycloak/arcforge-keycloak-theme.jar:/opt/keycloak/providers/arcforge-keycloak-theme.jar:ro" \
@@ -414,6 +420,34 @@ jobs:
     - run: pnpm test:sign-in
     - if: failure()
       run: docker logs keycloak
+  checks-clawsweeper-worker:
+    needs: preflight
+    if: needs.preflight.outputs.checks_clawsweeper_worker == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - name: Install OpenTofu from versions.yaml, by checksum
+      run: |
+        url="$(yq -r '.tools.tofu.url' versions.yaml)"
+        sum="$(yq -r '.tools.tofu.sha256' versions.yaml)"
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/tofu.tar.gz" "$url"
+        echo "$sum  $RUNNER_TEMP/tofu.tar.gz" | sha256sum -c --quiet -
+        mkdir -p "$RUNNER_TEMP/bin"
+        tar -xzf "$RUNNER_TEMP/tofu.tar.gz" -C "$RUNNER_TEMP/bin" tofu
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+    - run: corepack enable
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: 24
+    - name: The bundle is the fork build that RELEASE names
+      run: scripts/clawsweeper/check-bundle.sh tofu/clawsweeper-worker/bundle
+    - name: Validate
+      run: |
+        tofu -chdir=tofu/clawsweeper-worker init -backend=false -input=false -lockfile=readonly
+        tofu -chdir=tofu/clawsweeper-worker validate
   checks-crabbox-coordinator:
     needs: preflight
     if: needs.preflight.outputs.checks_crabbox_coordinator == 'true'
@@ -949,6 +983,7 @@ jobs:
     - checks-ui
     - checks-extensions
     - checks-ui-sign-in
+    - checks-clawsweeper-worker
     - checks-crabbox-coordinator
     - checks-customers-tofu-test
     - checks-customers-recommended-setup
@@ -1006,6 +1041,7 @@ jobs:
     - checks-console
     - checks-ui
     - checks-ui-sign-in
+    - checks-clawsweeper-worker
     - checks-crabbox-coordinator
     - checks-customers-tofu-test
     - checks-customers-recommended-setup

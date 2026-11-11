@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { ExternalLink, LogOut, Palette } from 'lucide-react'
+import { ExternalLink, LogOut, Palette, ShieldCheck } from 'lucide-react'
 import { type Me } from '@/lib/api'
 import {
   DropdownMenuGroup,
@@ -26,6 +26,12 @@ export function UserMenuItems({
             </a>
           </DropdownMenuItem>
         )}
+        <DropdownMenuItem asChild>
+          <Link to='/settings/security'>
+            <ShieldCheck />
+            Sign-in and security
+          </Link>
+        </DropdownMenuItem>
         <DropdownMenuItem asChild>
           <Link to='/settings/appearance'>
             <Palette />
