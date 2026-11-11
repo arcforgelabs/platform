@@ -33,7 +33,28 @@ npm run build
 ## Release
 
 ClawHub is the only public channel. Package names, plugin IDs and skill names
-stay as published, so installed Gateways keep updating. The release workflow,
-in the shape of upstream's `plugin-clawhub-release.yml`, comes in a later pull
-request; until then `scripts/stage-release.py` in each folder stages a payload
-and does not publish it.
+stay as published, so installed Gateways keep updating.
+
+[`plugin-clawhub-release.yml`](../.github/workflows/plugin-clawhub-release.yml)
+publishes one plugin. It has upstream's workflow name, and it calls ClawHub's
+official reusable workflow for plugin monorepos (`openclaw/clawhub`
+`package-publish.yml`, pinned by commit).
+
+1. `pack`: `npm ci`, `npm test`, `npm run build`, then
+   `scripts/stage-release.py` (payload, leak and symlink checks), then
+   `clawhub package pack` makes the ClawPack.
+2. `publish`: ClawHub validates and publishes the ClawPack with
+   `source_path: extensions/<name>`.
+
+Run it from Actions with `dry_run` on (the default) first. A real publish is a
+release: it needs Samuel's go each time.
+
+Auth is GitHub OIDC through ClawHub trusted publishing, so no token is stored.
+Before the first real publish from this repo, a ClawHub maintainer of the
+`arcforgelabs` publisher sets it once per package:
+
+```bash
+clawhub package trusted-publisher set @arcforgelabs/openclaw-<name> \
+  --repository arcforgelabs/platform \
+  --workflow-filename plugin-clawhub-release.yml
+```
