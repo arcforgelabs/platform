@@ -418,7 +418,7 @@ resource "keycloak_openid_client" "console" {
 
   realm_id  = keycloak_realm.arcforge.id
   client_id = "console"
-  name      = "Customer console"
+  name      = "Platform console"
   enabled   = true
 
   access_type                  = "CONFIDENTIAL"

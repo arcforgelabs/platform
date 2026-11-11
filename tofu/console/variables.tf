@@ -23,8 +23,8 @@ variable "team_name" {
 
 variable "hostname" {
   type        = string
-  description = "The customer console address (Samuel, 26 Oct 2026)."
-  default     = "console.arcforge.au"
+  description = "The Platform console address (Samuel, 11 Nov 2026; was console.arcforge.au)."
+  default     = "platform.arcforge.au"
 }
 
 variable "claw_zone_name" {
@@ -53,6 +53,6 @@ variable "console_bundle_dir" {
 
 variable "serve_hostname" {
   type        = bool
-  description = "Attach the Worker to console.arcforge.au. Keep false until the Worker passes its test on the Access app."
+  description = "Attach the Worker to the console address. Keep false until the Worker passes its test on the Access app."
   default     = false
 }

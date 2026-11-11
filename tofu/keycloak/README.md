@@ -10,7 +10,7 @@ person -> https://accounts.arcforge.au/realms/arcforge
           (password plus one-time code, and a passkey if they add one)
        -> Cloudflare Access login method "Arc Forge sign-in" (OIDC, PKCE)
        -> each claw gate (tofu/customers, login: arcforge)
-       -> the customer console (tofu/console)
+       -> the Platform console (tofu/console)
 ```
 
 One realm, `arcforge`, holds staff and every customer. Each customer is a

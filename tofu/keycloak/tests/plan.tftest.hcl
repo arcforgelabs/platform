@@ -178,11 +178,11 @@ run "console_client_when_it_has_an_address" {
   command = plan
 
   variables {
-    console_hostname = "console.arcforge.au"
+    console_hostname = "platform.arcforge.au"
   }
 
   assert {
-    condition     = keycloak_openid_client.console[0].valid_redirect_uris == toset(["https://console.arcforge.au/auth/callback"])
+    condition     = keycloak_openid_client.console[0].valid_redirect_uris == toset(["https://platform.arcforge.au/auth/callback"])
     error_message = "The console client returns only to the console's callback."
   }
 }
