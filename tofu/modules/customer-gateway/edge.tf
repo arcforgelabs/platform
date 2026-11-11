@@ -5,12 +5,22 @@ locals {
   widget_hostname = "${var.client_id}-widgets.${var.zone_name}"
   ssh_hostname    = "${var.client_id}-ssh.${var.zone_name}"
 }
+# The tunnel secret, made here so the token is built in code and a read-only
+# plan never reads it from Cloudflare (platform#633). It is in the encrypted
+# state only. Setting it replaces a tunnel made before, once.
+resource "random_bytes" "tunnel_secret" {
+  length = 32
+}
+
 module "edge" {
   source          = "../gateway-edge"
   name            = var.client_id
   hostname        = local.hostname
   widget_hostname = local.widget_hostname
   ssh_hostname    = local.ssh_hostname
+  # The token is built from this secret, never read (platform#633).
+  token_from_secret = true
+  tunnel_secret     = random_bytes.tunnel_secret.base64
   # The gateway's build runs reach sshd through the tunnel (platform#986).
   build_service_token_id = var.build_service_token_id
   # Only the customer's grant opens support access (platform#986).

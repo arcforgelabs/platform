@@ -9,7 +9,7 @@ The stack also makes the one Access group that every Gateway shares,
 
 ## State and class
 
-Its state holds secrets: tunnel tokens and the build service token (customer hosts have no tailnet join key since platform#986). So
+Its state holds secrets: each customer's tunnel secret (the token is built from it, so a read-only plan never reads one from Cloudflare, platform#633) and the build service token (customer hosts have no tailnet join key since platform#986). So
 its code is planned only from `main`. It is a `pull_request_data` stack
 (#119; gateway-runner README, Which job may plan which stack): a pull request
 that changes only `customers/<client id>.yaml` files gets a plan of main's code

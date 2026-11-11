@@ -73,3 +73,22 @@ variable "support_until" {
     error_message = "support_until is null, \"always\" (internal hosts only) or an RFC 3339 time."
   }
 }
+
+# The tunnel secret (base64, at least 32 bytes). Set: the token is built in
+# code and never read from the API, so a read-only plan works (platform#633).
+# Null: the tunnel keeps a Cloudflare-made secret and the token is read.
+# Known at plan time (the secret itself may not be): true builds the token
+# from tunnel_secret, false reads it from the API.
+variable "token_from_secret" {
+  type    = bool
+  default = false
+}
+variable "tunnel_secret" {
+  type      = string
+  default   = null
+  sensitive = true
+  validation {
+    condition     = var.token_from_secret ? try(length(var.tunnel_secret) >= 44 && can(regex("^[A-Za-z0-9+/]+=*$", var.tunnel_secret)), false) : var.tunnel_secret == null
+    error_message = "With token_from_secret, tunnel_secret is base64 of at least 32 bytes; without it, leave tunnel_secret unset."
+  }
+}

@@ -214,3 +214,32 @@ run "internal_host_keeps_support" {
     error_message = "Internal hosts keep the support policy."
   }
 }
+
+run "token_built_in_code_with_a_tunnel_secret" {
+  command = plan
+  variables {
+    token_from_secret = true
+    tunnel_secret     = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY="
+  }
+  assert {
+    condition     = length(data.cloudflare_zero_trust_tunnel_cloudflared_token.gateway) == 0
+    error_message = "With a tunnel secret, a plan never reads the token from Cloudflare (platform#633)."
+  }
+  assert {
+    condition = nonsensitive(jsondecode(base64decode(output.host_secrets.tunnel_token))) == {
+      a = "acct0000000000000000000000000000"
+      t = "11111111-2222-3333-4444-555555555555"
+      s = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY="
+    }
+    error_message = "The token is Cloudflare's format: base64 of account, tunnel id and secret."
+  }
+}
+
+run "short_tunnel_secret_is_refused" {
+  command = plan
+  variables {
+    token_from_secret = true
+    tunnel_secret     = "c2hvcnQ="
+  }
+  expect_failures = [var.tunnel_secret]
+}
