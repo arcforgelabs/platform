@@ -209,5 +209,16 @@ out="$(new_key)"
 grep -q 'passphrase: ENC\[test\]' <<<"$out" && ! grep -q WARNING <<<"$out" && pass "complete recipients: encrypted with no warning" || fail "complete: $out"
 cmp -s /tmp/sops-config-used /root/sk/.sops.yaml && pass "sops got the checkout's rules unchanged" || fail "rules given to sops differ"
 
+echo "== destroy-target address check (#996)"
+addr() { (cd /tmp && platform-tofu destroy-target tofu/customers "$1" </dev/null 2>&1); }
+for a in 'linode_instance.monitoring' 'module.gateway["c0test"].module.host.linode_instance.gateway' 'module.edge.cloudflare_dns_record.gateway["x.arcforge.space"]'; do
+  out="$(addr "$a")"
+  grep -q 'the address must look like' <<<"$out" && fail "valid address refused: $a" || pass "address accepted: $a"
+done
+for a in 'module.gateway[*].linode_instance.gateway' 'module..x.y' 'linode_instance.gateway; id' 'module.gateway["c0test"]' '-target=x.y'; do
+  out="$(addr "$a")"
+  grep -q 'the address must look like' <<<"$out" && pass "address refused: $a" || fail "bad address passed the check: $a ($out)"
+done
+
 echo
 [ "$fails" = 0 ] && echo "ALL PASS" || { echo "$fails FAILED"; exit 1; }
