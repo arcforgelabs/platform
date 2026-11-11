@@ -7,14 +7,14 @@ Decided by Samuel, 26 Oct 2026 (platform#173): adding a workstation is a pull re
 | Part | Owner | Runs |
 |---|---|---|
 | Device list: name, OS, tags, jobs | [`tofu/tailscale/devices.yaml`](../tofu/tailscale/devices.yaml) | |
-| Golden fields per device: login, hardware, install disk, listeners, exceptions, push or local apply | [`workstations/devices.yaml`](../workstations/devices.yaml) (platform#201) | |
+| Recommended setup fields per device: login, hardware, install disk, listeners, exceptions, push or local apply | [`workstations/devices.yaml`](../workstations/devices.yaml) (platform#201) | |
 | Tags on each device | [`tofu/tailscale/devices.tf`](../tofu/tailscale/devices.tf) | On merge, from the forge server runner, with the other tailnet changes |
 | SSH from the forge server, `tcp:22` only | `tag:gateway` to `tag:workstation` grant in [`policy.hujson`](../tofu/tailscale/policy.hujson) | On merge |
 | Settings on each device | [`ansible/roles/workstation`](../ansible/roles/workstation), [`playbooks/workstation.yml`](../ansible/playbooks/workstation.yml), group `workstations` in the inventory | As root on the forge server, from a copy of a merged commit, like the other playbooks |
 | Login on each device | `platform-deploy`: key only, from tailnet addresses only. Sudo on Linux, an administrator on Windows | Made once by the bootstrap |
 | Checks | [`test-devices.py`](../tofu/tailscale/test-devices.py) and `.github/workflows/workstation-test.yml` | Each pull request |
 
-Jobs today: `remote-desktop`, the RustDesk baseline of [remote-desktop.md](remote-desktop.md). The golden workstation (platform#201) adds `baseline`, `toolchain`, `dotfiles` and `backup` on Linux, a read-only audit (`playbooks/workstation-audit.yml`), and the wipe and rebuild runbook: [workstation-rebuild.md](workstation-rebuild.md).
+Jobs today: `remote-desktop`, the RustDesk baseline of [remote-desktop.md](remote-desktop.md). The recommended workstation (platform#201) adds `baseline`, `toolchain`, `dotfiles` and `backup` on Linux, a read-only audit (`playbooks/workstation-audit.yml`), and the wipe and rebuild runbook: [workstation-rebuild.md](workstation-rebuild.md).
 
 The risk that Samuel accepted: if the forge server is broken into, the workstations are too. In return, no agent holds Samuel's sudo password.
 

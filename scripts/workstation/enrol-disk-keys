@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Enrol the golden unlock methods on a LUKS2 disk (platform#201).
+# Enrol the recommended unlock methods on a LUKS2 disk (platform#201).
 #
 #   sudo enrol-disk-keys status DEVICE
 #   sudo enrol-disk-keys enrol  DEVICE [--only tpm2|fido2]
@@ -10,7 +10,7 @@
 # Run on the device, by Samuel, after the first boot of an autoinstall. Every
 # step needs his hands: the install passphrase, a new PIN, YubiKey touches.
 #
-# The golden unlock (workstations/golden.yaml, disk-unlock):
+# The recommended unlock (workstations/recommended-setup.yaml, disk-unlock):
 #   tpm2      the trusted platform chip, bound to the Secure Boot state
 #             (PCR 7), with a PIN. Daily unlock.
 #   fido2     two YubiKeys (FIDO2, PIN and touch). The second way in, and the
@@ -54,9 +54,9 @@ status() {
   cryptsetup isLuks --type luks2 "$dev" || die "$dev is not LUKS2"
   printf 'device:           %s\n' "$dev"
   printf 'tpm2 (chip+PIN):  %s\n' "$(count tpm2)"
-  printf 'fido2 (YubiKeys): %s (golden: 2)\n' "$(count fido2)"
-  printf 'recovery codes:   %s (golden: 0)\n' "$(count recovery)"
-  printf 'passphrase slots: %s (golden: 0 after finish)\n' "$(passphrase_slots)"
+  printf 'fido2 (YubiKeys): %s (recommended: 2)\n' "$(count fido2)"
+  printf 'recovery codes:   %s (recommended: 0)\n' "$(count recovery)"
+  printf 'passphrase slots: %s (recommended: 0 after finish)\n' "$(passphrase_slots)"
 }
 
 enrol() {

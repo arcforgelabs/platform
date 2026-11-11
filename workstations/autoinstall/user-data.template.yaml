@@ -1,5 +1,5 @@
 #cloud-config
-# Ubuntu 26.04 Desktop autoinstall for a golden workstation (platform#201).
+# Ubuntu 26.04 Desktop autoinstall for a recommended workstation (platform#201).
 # Do not edit a copy by hand: scripts/workstation/make-autoinstall fills the
 # placeholder values for one device and writes the result to a USB drive, never
 # to git. Reference: canonical-subiquity.readthedocs-hosted.com, Autoinstall
@@ -76,6 +76,6 @@ autoinstall:
         WantedBy=multi-user.target
         UNIT
         systemctl enable arc-forge-first-boot.service
-    # The golden check reads this to know which standard built the machine.
+    # The setup check reads this to know which standard built the machine.
     - curtin in-target -- sh -c 'mkdir -p /etc/arc-forge && echo "@@COMMIT@@" > /etc/arc-forge/installed-from'
   shutdown: reboot

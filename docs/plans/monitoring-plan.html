@@ -592,7 +592,7 @@ window.EX = {
   "e.scrape": {"t": "Scrape", "l": "ARROW", "d": "Prometheus pulls metrics from each host over the tailnet.", "x": ["Each pull needs a tag:monitoring rule in the tailnet policy."]},
   "e.alert": {"t": "Alerts on port 9097", "l": "ARROW", "d": "Alertmanager posts each alert to alert-receiver.", "x": ["Until 14 October 99.6% of these sends failed."]},
 
-  "n.int": {"t": "Internal boxes", "l": "BOXES", "d": "Our own one-job boxes, such as the fresh forge server and OpenBao.", "x": ["Each one runs Grafana Alloy from the golden build.", "Alloy pushes out over HTTPS, so nothing listens.", "No tailnet rule is needed for monitoring."]},
+  "n.int": {"t": "Internal boxes", "l": "BOXES", "d": "Our own one-job boxes, such as the fresh forge server and OpenBao.", "x": ["Each one runs Grafana Alloy from the recommended setup.", "Alloy pushes out over HTTPS, so nothing listens.", "No tailnet rule is needed for monitoring."]},
   "n.cust": {"t": "Customer boxes", "l": "BOXES", "d": "Stock OpenClaw servers for customers.", "x": ["They send metrics with the stock diagnostics-otel plugin, by config only.", "The customer opts in and can turn it off.", "No extra process runs on the box."]},
   "n.sites": {"t": "Public sites and /readyz", "l": "BOXES", "d": "The addresses that outside checks call.", "x": ["Each customer Gateway health page is one check."]},
   "n.git": {"t": "Git: tofu/grafana", "l": "BOXES", "d": "The OpenTofu stack that defines the Grafana Cloud setup.", "x": ["It holds the rules, checks, folders and the read token.", "A merge applies it from the forge server runner."]},
@@ -621,7 +621,7 @@ window.EX = {
   "o.3": {"t": "Apply Grafana", "l": "STEP", "d": "The forge server applies tofu/grafana.", "x": ["Checks and rules go live with no box."]},
   "o.4": {"t": "Gate test", "l": "STEP", "d": "Three test alerts prove the new path.", "x": ["A test alert opens an issue.", "An urgent test alert is assigned to Samuel.", "A paused sync opens the stale-heartbeat issue.", "This closes the gate of platform#7."]},
   "o.5": {"t": "Delete the old", "l": "STEP", "d": "Remove every old part in the table above.", "x": ["Each live delete has a deploy record."]},
-  "o.6": {"t": "Agents on new boxes", "l": "STEP", "d": "Each new box gets Alloy from the golden build.", "x": ["The fresh forge server is first (platform#150)."]},
+  "o.6": {"t": "Agents on new boxes", "l": "STEP", "d": "Each new box gets Alloy from the recommended setup.", "x": ["The fresh forge server is first (platform#150)."]},
   "o.7": {"t": "Clean the repo", "l": "STEP", "d": "Remove the old monitoring config from arcforgelabs/infrastructure.", "x": ["The docs move to this plan."]},
 
   "s.infra": {"t": "infrastructure repo", "l": "SOURCE", "d": "The old monitoring config and host notes.", "x": ["Read at commit 5f380ee."]},
@@ -709,7 +709,7 @@ ExCharts.table(document.getElementById('tbl-order'), {
     {ex: 'o.3', cells: ['3 · Apply Grafana', 'Forge server', 'No']},
     {ex: 'o.4', cells: ['4 · Gate test', 'Agent', 'No']},
     {ex: 'o.5', cells: ['5 · Delete the old', 'Forge server', 'Yes given in step 1']},
-    {ex: 'o.6', cells: ['6 · Agents on new boxes', 'Golden build', 'No']},
+    {ex: 'o.6', cells: ['6 · Agents on new boxes', 'Recommended setup', 'No']},
     {ex: 'o.7', cells: ['7 · Clean the repo', 'Agent', 'No']}
   ]
 });

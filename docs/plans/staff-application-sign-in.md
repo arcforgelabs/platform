@@ -94,7 +94,7 @@ Resolve the beta again before installation. Record the installed version.
 Device enrollment limits and identityScopes do not govern all HTTP access.
 The beta starts with trusted-client scopes when x-openclaw-scopes is absent.
 It then applies applyHttpOperatorRoleScopeCeiling to those scopes.
-The internal golden profile now configures an unassigned zero-scope default;
+The internal recommended profile now configures an unassigned zero-scope default;
 customer profiles retain their existing observer contract deliberately. Staff get
 explicit WS identityScopes but require durable profile roles for HTTP and WS.
 Thus neither a missing scope header nor an email allowlist establishes a role.

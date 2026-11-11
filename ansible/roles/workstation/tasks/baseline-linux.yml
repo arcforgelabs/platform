@@ -1,5 +1,5 @@
 ---
-# The golden baseline (workstations/golden.yaml, owner "role (baseline)").
+# The recommended baseline (workstations/recommended-setup.yaml, owner "role (baseline)").
 # Each task only adds or sets; none resets a firewall or removes a user rule.
 - name: Host name is the device name
   ansible.builtin.hostname:
@@ -75,7 +75,7 @@
   changed_when: true
 
 # The desktop's mDNS responder (avahi, udp/5353) answers anyone on the LAN.
-# Nothing on a golden workstation needs LAN discovery: off and masked.
+# Nothing on a recommended workstation needs LAN discovery: off and masked.
 - name: Is the mDNS responder installed?
   ansible.builtin.command: systemctl list-unit-files --no-legend avahi-daemon.service avahi-daemon.socket
   register: workstation_avahi

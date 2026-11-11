@@ -19,11 +19,11 @@ exec > >(tee "$out/kova.log") 2>&1
 git clone -q https://github.com/openclaw/Kova.git /opt/kova
 git -C /opt/kova checkout -q "$KOVA_COMMIT"
 (cd /opt/kova && npm ci --no-audit --no-fund --silent) || exit 1
-# Our state: the Golden runtime subset on top of a fresh OpenClaw home.
+# Our state: the recommended runtime subset on top of a fresh OpenClaw home.
 # The kova-* files sit at the suite's top level: Crabbox's directory sync
 # brought no file from a subfolder to the box (Linode run 20261105T230527Z).
-sed "s|@GOLDEN@|$here/golden.json|; s|@APPLY@|$here/kova-arcforge-apply-golden.mjs|" \
-  "$here/kova-arcforge-golden.json" >/opt/kova/states/arcforge-golden.json
+sed "s|@SETUP@|$here/recommended-setup.json|; s|@APPLY@|$here/kova-arcforge-apply-recommended-setup.mjs|" \
+  "$here/kova-arcforge-recommended-setup.json" >/opt/kova/states/arcforge-recommended-setup.json
 kova=(node /opt/kova/bin/kova.mjs)
 
 while read -r scenario state repeat; do

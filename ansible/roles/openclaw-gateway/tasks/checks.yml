@@ -18,7 +18,7 @@
 # (302 to Access, the tunnel health, a restore) run from the gateway in
 # playbooks/openclaw-gateway.yml.
 # Without --require-rpc, status exits 0 even when the Gateway is down. A
-# Gateway that golden.yml just started needs some seconds to answer.
+# Gateway that recommended-setup.yml just started needs some seconds to answer.
 - name: Gateway status
   ansible.builtin.command:
     argv: "{{ openclaw_gateway_cli + ['gateway', 'status', '--deep', '--require-rpc'] }}"
@@ -49,7 +49,7 @@
     findings: "{{ (openclaw_gateway_audit.stdout | from_json).findings | default([]) }}"
   ansible.builtin.assert:
     # OpenClaw rates trusted-proxy auth itself as critical. Trusted-proxy
-    # behind Cloudflare Access is the golden design (option B, platform#594),
+    # behind Cloudflare Access is the recommended design (option B, platform#594),
     # so that one finding is allowed by its id; any other critical fails.
     that:
       - findings | selectattr('severity', 'equalto', 'critical')
@@ -70,11 +70,11 @@
   check_mode: false
   tags: [checks]
 
-# The golden sandbox (option B, platform#569): even the main chat runs its
+# The recommended sandbox (option B, platform#569): even the main chat runs its
 # shell in a Docker sandbox, one per session, with the agent folder mounted,
 # no elevated escape, and the also-allow list's Gateway-side tools, but not
 # the gateway tool, which changes and restarts the Gateway itself.
-- name: The main chat is sandboxed as the golden config says
+- name: The main chat is sandboxed as the recommended setup says
   vars:
     explain: "{{ openclaw_gateway_sandbox.stdout | from_json }}"
     box: "{{ explain.sandbox }}"

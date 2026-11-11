@@ -10,7 +10,7 @@ access, resume held tests or delete backup data.
 
 - Resources and access: [OpenTofu](../../tofu/), [gateway route](../gateway-access.md) and [secret register](../secrets/README.md).
 - Arc safeguards: [draft additions for Arc's workspace AGENTS.md](agent-safeguards.md). Source only; nothing is installed.
-- OpenClaw setup: [golden Gateway role](../../ansible/roles/openclaw-gateway/README.md),
+- OpenClaw setup: [recommended Gateway role](../../ansible/roles/openclaw-gateway/README.md),
   [team plan](../plans/team-gateway.md), [maintenance #848](https://github.com/arcforgelabs/platform/issues/848).
 - Support, backup and recovery: [maintenance runbook](openclaw-maintenance.md).
 - Monitoring: [Grafana stack](../../tofu/grafana/), Alloy in
@@ -61,14 +61,14 @@ Moved/adapted:
   headers and shell-quoted header arguments, with a real `/proc` regression.
   Result SHA-256 `ebee94523b186869b00dc24fa057b520b70fe0d77c33da5e07f531ac79508865`.
 - `openclaw-deploy/profiles/gateway-baseline.md` → existing
-  `ansible/roles/openclaw-gateway/templates/golden.json.j2`: stock ten-minute
+  `ansible/roles/openclaw-gateway/templates/recommended-setup.json.j2`: stock ten-minute
   `mcp.sessionIdleTtlMs`, protected in the existing rendered-profile test.
 - `openclaw-deploy/support/{managed-updates,plugin-changes}.md` and host-operations
   recovery lessons → [maintenance runbook](openclaw-maintenance.md), with obsolete
   blanket customer/enrollment claims, runtime commands and contribution authority removed.
 
 Retained, not duplicated: all existing Platform OpenBao, Wazuh, Grafana/Alloy,
-golden Gateway, workstation and recovery code/tests. The legacy Prometheus,
+recommended Gateway, workstation and recovery code/tests. The legacy Prometheus,
 Alertmanager, monitoring deploy scripts and retired backup-vault configuration
 are not imported: Platform #155 and #751 document the newer owner/deletion lane.
 Do not treat predecessor README claims that prod-monitoring still exists as proof.

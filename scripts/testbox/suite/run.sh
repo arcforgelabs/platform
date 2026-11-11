@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The Internal test-box suite (platform#804). Crabbox syncs this folder to a
 # new box and runs `bash run.sh` as root; scripts/testbox/testbox adds
-# plan.json, context.json, golden.json and sandbox.Dockerfile first.
+# plan.json, context.json, recommended-setup.json and sandbox.Dockerfile first.
 # Synthetic data only: no customer, no secret, no model key (Kova uses mock auth).
 #
 # Layers run in order, each with its own time limit, so one box costs one
@@ -26,7 +26,7 @@ layer() {  # layer <name> <seconds>: run <name>.sh, record its exit and time
 
 layer setup 600
 layer machine 600
-layer golden 600
+layer recommended-setup 600
 # A 4 CPU Vultr box took 1795 s here (run 20261105T234532Z); 1 and 2 CPU boxes need more.
 layer openclaw 3600
 

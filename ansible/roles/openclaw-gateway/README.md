@@ -1,7 +1,7 @@
 # openclaw-gateway
 
 The inside of one customer OpenClaw Gateway host (platform#117): stock
-OpenClaw from upstream, set to the golden standard, behind Cloudflare Access.
+OpenClaw from upstream, set to the recommended setup, behind Cloudflare Access.
 It copies the hand-built reference, prod-golden (18 October 2026, New
 Customer Gateway page, phases 2 to 6). `tofu/customers` builds the host
 first.
@@ -23,7 +23,7 @@ ansible-playbook playbooks/openclaw-gateway.yml --diff
 | `base.yml` | `arcforge` admin (key only, passwordless sudo), `openclaw` service user (docker group, linger), Docker from Ubuntu, 2 GB swap, unattended upgrades, sshd on 2222 only with root login off (`ssh.socket` drop-in, daemon-reload and socket restart) |
 | `openclaw.yml` | Node 24 from NodeSource as root (key checked by fingerprint), then as `openclaw`: `install.sh --no-onboard --version 2026.10.9 --verify`, `openclaw onboard --non-interactive --accept-risk --auth-choice skip --install-daemon --agent-name <agent>`, and the upstream sandbox image `openclaw-sandbox:bookworm-slim` from its inline Dockerfile (`files/sandbox.Dockerfile`) |
 | `secrets.yml` | `~/.openclaw/secrets.json`, mode 600: the Gateway password and backup passphrase (made once on the host), the R2 key pair (from the gateway's store). Values go in on stdin with `no_log`, never in argv |
-| `golden.yml` | The golden settings (`templates/golden.json.j2`) merged into the config in one write with the Gateway stopped, then `config validate` and mode 600. Every chat runs its shell in its own Docker sandbox with the agent folder writable and no network; the Gateway-side tools that sandboxed chats may call are in `tools.sandbox.tools.alsoAllow` (platform#569). Memory search is added once a person has put the OpenAI key in the secrets file |
+| `recommended-setup.yml` | The recommended settings (`templates/recommended-setup.json.j2`) merged into the config in one write with the Gateway stopped, then `config validate` and mode 600. Every chat runs its shell in its own Docker sandbox with the agent folder writable and no network; the Gateway-side tools that sandboxed chats may call are in `tools.sandbox.tools.alsoAllow` (platform#569). Memory search is added once a person has put the OpenAI key in the secrets file |
 | `backups.yml` | `storage init offsite`, `storage test offsite`, then once `backup enable --to offsite --every 6h --keep-daily 7 --keep-weekly 4 --keep-monthly 12` |
 | `cloudflared.yml` | `/etc/cloudflared/token` (root only), `cloudflared.service` with `tunnel run --token-file` |
 | `no-tailnet.yml` | Customer profile only (platform#986): if Tailscale is on the host, `tailscale logout`, then purge the package, its source and its key. The run comes through the tunnel, so this does not cut it off |
@@ -37,7 +37,7 @@ the Access login.
 The role rejects explicit or cross-conversation-implied session sources with cold
 storage (platform#791), including per-agent/default recall and binding isolation.
 Retired agents.list rosters fail closed for migration. It checks the merged target before
-any golden stop/write, then reads the saved config in checks.yml. The focused
+any setup stop/write, then reads the saved config in checks.yml. The focused
 memory-scope tag is read-only and makes no Gateway call. Session-memory defaults
 remain unchanged when cold storage is off. Haven's separate notes-only patch is
 owned by [hosts/prod-arc-haven/memory](../../../hosts/prod-arc-haven/memory/README.md);
@@ -45,7 +45,7 @@ this customer role must not be applied to Haven.
 
 ## Shared support baseline
 
-The golden config sets stock `mcp.sessionIdleTtlMs: 600000`, transferred from
+The recommended setup sets stock `mcp.sessionIdleTtlMs: 600000`, transferred from
 `openclaw-deploy/profiles/gateway-baseline.md` at
 `1dcbb948d15a8fab463b77fe67110f4d4eb947cb`. Idle session MCP children are
 released after ten minutes; active leases remain protected by upstream. The next
@@ -96,7 +96,7 @@ code. The nightly job itself is open in platform#117 (#21).
 ## Not proven yet
 
 This role has passed `ansible-lint` (production profile) and a syntax check.
-`tests/test-golden-config.sh` checks the golden config with `openclaw config
+`tests/test-recommended-setup.sh` checks the recommended setup with `openclaw config
 validate` on the pinned release. The role has not run on a host. Upstream
 names the first live run must confirm: `openclaw gateway stop` and `start`,
 the config file being plain JSON, and the `security audit --json` finding
