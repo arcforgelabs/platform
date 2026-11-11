@@ -75,7 +75,7 @@ The original 6 November maintenance-first direction now uses Haven, not a new Li
 
 1. **Reviewed Haven route (#848).** Land the bounded client, forced-command and
    sudo repair after independent exact-head review and required CI. Install from
-   merged main through the existing Deploy/slot route, then prove live certificate
+   merged main through the existing Deploy and lock route, then prove live certificate
    admission. Do not share Aegis's account/token or add provider/mint/keys/model-login
    privileges to the certificate route. This source-only stage is not a new human hold.
 2. **Haven deploys the team box (#846).** Use fixed team lifecycle operations
@@ -214,7 +214,7 @@ when requested. Arc and Cato stay on Haven; no new Aegis runtime is required.
 Use Haven's own short-lived certificate identity to prod-forge-gateway's fixed
 team dispatcher. The selector permits only check/layout/apply/sandbox-test/restore-test
 with a full reviewed main SHA; no caller target, shell, forwarding, provider keys,
-mint, keys or model-login. Coordinator queue/job/Deploy/slot admission remains
+mint, keys or model-login. Queue/job/Deploy/lock admission remains
 separate. UNKNOWN outcomes require reconciliation, not automatic resubmission.
 A hard provider reboot still belongs to the existing gateway provider owner.
 

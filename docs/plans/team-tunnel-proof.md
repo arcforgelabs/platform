@@ -24,7 +24,7 @@ References inspected:
 ## Custody and effects
 
 Only prod-forge-gateway executes this operation after reviewed merge, the
-parent's Deploy/admission and coordinator slot. Only the Cloudflare field in
+parent's Deploy/admission and the code locks. Only the Cloudflare field in
 root-owned 0600 apply/work-gateway.env is read. No parent read, mint, plan
 credential, DNS, Access, R2, customer, host or paid compute operation occurs.
 Account is fixed to fdc03af65091401927c0557d895df743; tunnel name is fixed to
@@ -48,7 +48,7 @@ can inform its review; #890 is not a prerequisite for this operation.
    this PR does not install/download it. Missing binary/version is a blocker,
    to resolve through its reviewed package owner, never an ad-hoc download.
 2. With the parent's approved disposable create/rotate/delete scope, private
-   effect admission, fresh fingerprint and slot, use ordinary operator:
+   effect admission, fresh fingerprint and locks, use ordinary operator:
       sudo -n platform-team-gateway tunnel-proof <full-merged-main-SHA>
       Or the existing certificate transport's literal command:
       846 team-tunnel-proof <full-merged-main-SHA>

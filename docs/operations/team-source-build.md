@@ -34,7 +34,7 @@ remain required, rather than silently selecting beta instead.
 
 ## Initial installation
 
-Through the existing merged-main/Deploy/slot route, the role invokes the stock
+Through the existing merged-main/Deploy/lock route, the role invokes the stock
 installer as the service user, with no onboarding or prompts:
 
     bash /var/cache/openclaw-gateway/install.sh --no-onboard --no-prompt \
