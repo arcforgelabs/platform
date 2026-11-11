@@ -334,7 +334,8 @@ export async function useArcforgeResetFlow() {
 // catcher (Mailpit, see e2e/README.md).
 export const MAIL = process.env.MAIL_URL ?? 'http://localhost:8025'
 
-export async function lastMailLink(to: string) {
+// The newest email to this address that holds an action link.
+export async function lastMail(to: string) {
   for (let i = 0; i < 20; i++) {
     const q = encodeURIComponent(`to:${to}`)
     const found = (await (
@@ -343,11 +344,15 @@ export async function lastMailLink(to: string) {
     if (found.messages.length) {
       const m = (await (
         await fetch(`${MAIL}/api/v1/message/${found.messages[0].ID}`)
-      ).json()) as { Text: string }
+      ).json()) as { Subject: string; Text: string; HTML: string }
       const link = m.Text.match(/https?:\/\/\S+\/action-token\?\S+/)?.[0]
-      if (link) return link
+      if (link) return { ...m, link }
     }
     await new Promise((r) => setTimeout(r, 250))
   }
   throw new Error(`no email with a link to ${to}`)
+}
+
+export async function lastMailLink(to: string) {
+  return (await lastMail(to)).link
 }
