@@ -2,6 +2,10 @@ terraform {
   required_version = "1.13.1"
 
   required_providers {
+    cloudflare = {
+      source  = "cloudflare/cloudflare"
+      version = "5.27.0"
+    }
     linode = {
       source  = "linode/linode"
       version = "4.7.0"
@@ -64,3 +68,9 @@ variable "linode_retire_token" {
   sensitive = true
   default   = ""
 }
+
+# CLOUDFLARE_API_TOKEN from apply/retire.env (platform-tofu allowlist): a
+# short-lived token from mint-token with Workers Scripts Edit on the account
+# and Workers Routes Edit on arcforge.au. Only a run that retires a Worker
+# needs it.
+provider "cloudflare" {}
