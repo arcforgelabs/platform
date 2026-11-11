@@ -26,6 +26,9 @@ CI). The issuer is `https://accounts.arcforge.au/realms/arcforge`.
 | `keycloak_realm_events.application` | Application sign-in/admin events, 90 days to `jboss-logging`. The existing private `platform-keycloak master-events` operation owns master audit policy; its non-destructive state handoff retains it. |
 | `keycloak_required_action.configure_totp` | Default action: every account sets up a one-time code at first sign-in, and the browser flow asks for it each time. |
 | `keycloak_required_action.register_passkey` | Enabled, not forced: a person can add a passkey. |
+| `keycloak_required_action.update_password`, `.delete_credential` | Enabled, not forced: on Keycloak's account page (Account, Signing in; the console's Sign-in and security page links there) a person changes the password and removes a code app, passkey or recovery sheet. |
+| `keycloak_authentication_subflow.browser_second_step_setup` | Part of the `arcforge browser` flow. When the second step did not run (the person removed every second factor) and the sign-in was not a passkey, the one-time code form is required, so Keycloak asks the person to set up a code app. The password alone never signs in. |
+| `keycloak_authentication_flow.reset_credentials` | `arcforge reset credentials`, bound as the reset flow: email link, then the person's own second step (one-time code, passkey or recovery code), then the new password. Keycloak's built-in reset flow instead ends with "Reset OTP", which lets the email link alone replace the code app. |
 | `keycloak_role.role` | `claw.admin`, `claw.user`, `support`. |
 | `keycloak_openid_client_scope.groups` + mapper | Legacy flat `groups` compatibility claim, not safe for new authorization. The companion `group_paths` scope/mapper supplies full namespace-safe paths. |
 | `keycloak_openid_client.cloudflare_access` | Confidential, code flow with PKCE S256, no password grant, no implicit flow, returns only to the Zero Trust callback. Default scopes `basic`, `profile`, `email`, `groups`, `group_paths`, `organization`. |
@@ -51,8 +54,9 @@ default `true`). This is the same pattern as Cloudflare, GitHub and Google:
 |---|---|
 | Set up | The person opens Account, Signing in, Recovery codes, and saves or prints the sheet. Keycloak shows the codes once only. Each code works once. |
 | Use | At sign-in, when the authenticator is lost, the person picks "Recovery code" in place of the one-time code. |
+| Forgot password | "Forgot password?" sends a link. The link then asks for the one-time code, passkey or a recovery code before the new password, so the email alone never opens the account. |
 | Rotate | The person makes a new sheet in the same place. The old sheet stops working. Do this after any code is used or a sheet may be seen. |
-| Lost everything | The organisation admin (or Arc Forge support, at the organisation admin's request) checks who the person is out of band, then removes the person's one-time code and recovery codes, so the person sets them up again at next sign-in. Nobody reads or resets a code for them. This is the admin reset that Okta and Microsoft Entra use. |
+| Lost everything | Keycloak does not check identity documents; that would need an extra identity-check provider and is not planned. The organisation admin (or Arc Forge support, at the organisation admin's request) checks who the person is out of band, then removes the person's one-time code and recovery codes, so the person sets them up again at next sign-in. Nobody reads or resets a code for them. This is the admin reset that Okta and Microsoft Entra use. |
 | Turn off | Set `recovery_codes_enabled = false` and apply by Deploy record. Nobody can set up new codes. Remove existing ones per person, as above. |
 
 Arc Forge never sees, keeps or prints a customer's recovery codes. Codes are

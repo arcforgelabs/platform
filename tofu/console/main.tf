@@ -123,6 +123,9 @@ resource "cloudflare_workers_script" "console" {
     { type = "kv_namespace", name = "CLAWS", namespace_id = cloudflare_workers_kv_namespace.claws.id },
     { type = "plain_text", name = "ACCESS_TEAM_DOMAIN", text = "https://${var.team_name}.cloudflareaccess.com" },
     { type = "plain_text", name = "ACCESS_AUD", text = cloudflare_zero_trust_access_application.console.aud },
+    # The person's account pages at the sign-in service: the console's
+    # "Sign-in and security" page opens Signing in there.
+    { type = "plain_text", name = "ACCOUNTS_URL", text = var.accounts_url },
   ]
 }
 

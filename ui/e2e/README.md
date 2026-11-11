@@ -3,8 +3,10 @@
 A real Keycloak 26.8.1 with the `arcforge` theme from this commit signs a new
 person in, then lands them on the console demo build. It covers password,
 one-time code set-up and sign-in, recovery codes, passkeys on two devices
-(through Chromium's virtual authenticator), and account steps an app asks
-for (Cancel, the email check), at desktop and phone width.
+(through Chromium's virtual authenticator), account steps an app asks for
+(Cancel, the email check), the forgotten-password email, and the account
+page's Signing in (change the password, add and remove code apps, make
+recovery codes), at desktop and phone width.
 
 This is the release tier of the proof standard (Rule 6). In platform CI the
 lane `checks-ui-sign-in` runs it when `ui/theme/`, `ui/e2e/`, the ui lockfile,
@@ -18,14 +20,20 @@ image pinned in `ansible/roles/keycloak/defaults/main.yml`.
 policy, brute-force limits, organisations, required actions (one-time code by
 default, passkey, recovery codes) and passkey settings. Differences:
 
-- No SMTP server, and email check off at sign-in: the test has no mail
-  catcher. The email check stays on as an action an app can ask for.
+- Mail goes to a Mailpit mail catcher (`mailpit:1025` on the test's Docker
+  network; the test reads it on port 8025), not Cloudflare Email Service.
+  The email check is off at sign-in; it stays on as an action an app can ask
+  for.
 - `sslRequired` is `none` and the passkey relying party is `localhost`.
 - A public `console` client with a `localhost:4173` redirect stands in for
   Cloudflare Access, which the test cannot run.
-- The `arcforge browser` flow is made in test set-up through the admin API
-  (`useArcforgeBrowserFlow` in `keycloak.ts`), because a realm import cannot
-  copy a built-in flow.
+- The `arcforge browser` flow (with its "set up second step" sub-flow) and the
+  `arcforge reset credentials` flow are made in test set-up through the admin
+  API (`useArcforgeBrowserFlow` and `useArcforgeResetFlow` in `keycloak.ts`),
+  because a realm import cannot copy a built-in flow.
+- Required actions list the stock ones `tofu/keycloak` relies on
+  (`UPDATE_PASSWORD`, `delete_credential`, `webauthn-register`), because a
+  realm import with a list keeps only what it lists.
 
 When `tofu/keycloak` changes, change this file in the same way.
 
@@ -33,7 +41,9 @@ When `tofu/keycloak` changes, change this file in the same way.
 
 ```sh
 pnpm --filter @arcforgelabs/accounts-theme build:jar
-docker run -d --name keycloak -p 8089:8080 -p 9000:9000 \
+docker network create kc
+docker run -d --name mailpit --network kc -p 8025:8025 axllent/mailpit:v1.27
+docker run -d --name keycloak --network kc -p 8089:8080 -p 9000:9000 \
   -e KC_BOOTSTRAP_ADMIN_USERNAME=admin \
   -e KC_BOOTSTRAP_ADMIN_PASSWORD=local-test-only \
   -v "$PWD/theme/dist_keycloak/arcforge-keycloak-theme.jar:/opt/keycloak/providers/arcforge-keycloak-theme.jar:ro" \

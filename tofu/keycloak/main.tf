@@ -148,6 +148,24 @@ resource "keycloak_required_action" "register_passkey" {
   default_action = false
 }
 
+# Self-service on Keycloak's account page (Account, Signing in): change the
+# password and remove a code app, passkey or recovery sheet. Both are on in a
+# new realm; they are written here so the console's Security page cannot lose
+# them without a review.
+resource "keycloak_required_action" "update_password" {
+  realm_id       = keycloak_realm.arcforge.id
+  alias          = "UPDATE_PASSWORD"
+  enabled        = true
+  default_action = false
+}
+
+resource "keycloak_required_action" "delete_credential" {
+  realm_id       = keycloak_realm.arcforge.id
+  alias          = "delete_credential"
+  enabled        = true
+  default_action = false
+}
+
 # Recovery codes: a person may set up a sheet of one-time codes, and make a
 # new sheet at any time (the old one stops working). Offered, not forced, and
 # off with recovery_codes_enabled = false (Samuel, 26 Oct 2026). Arc Forge
@@ -163,7 +181,8 @@ resource "keycloak_required_action" "recovery_codes" {
 # "browser" flow leaves the recovery code form DISABLED, so codes could be
 # made but never used (found by the console sign-in test, 27 Oct 2026). The
 # second step accepts a one-time code, a security key or a recovery code;
-# CONFIGURE_TOTP still makes every account set up a one-time code.
+# CONFIGURE_TOTP makes every account set up a one-time code, and the set-up
+# sub-flow below asks again when a person has removed every second factor.
 resource "keycloak_authentication_flow" "browser" {
   realm_id    = keycloak_realm.arcforge.id
   alias       = "arcforge browser"
@@ -297,9 +316,148 @@ resource "keycloak_authentication_execution" "browser_second_step" {
   priority          = each.value.priority
 }
 
-resource "keycloak_authentication_bindings" "arcforge" {
+# A person who removed their last second factor on the account page (Delete
+# on Signing in) skips the second step above, because it runs only for people
+# who have one. This sub-flow catches them: when the second step did not run
+# and the sign-in was not a passkey, the one-time code form is required, and
+# Keycloak asks the person to set up a code app before they get in. Without
+# it the password alone signed them in (sign-in test, 11 Nov 2026).
+resource "keycloak_authentication_subflow" "browser_second_step_setup" {
+  realm_id          = keycloak_realm.arcforge.id
+  parent_flow_alias = keycloak_authentication_subflow.browser_forms.alias
+  alias             = "arcforge browser set up second step"
+  requirement       = "CONDITIONAL"
+  priority          = 30
+}
+
+resource "keycloak_authentication_execution" "browser_second_step_setup_not_done" {
+  realm_id          = keycloak_realm.arcforge.id
+  parent_flow_alias = keycloak_authentication_subflow.browser_second_step_setup.alias
+  authenticator     = "conditional-sub-flow-executed"
+  requirement       = "REQUIRED"
+  priority          = 10
+}
+
+resource "keycloak_authentication_execution_config" "browser_second_step_setup_not_done" {
   realm_id     = keycloak_realm.arcforge.id
-  browser_flow = keycloak_authentication_flow.browser.alias
+  execution_id = keycloak_authentication_execution.browser_second_step_setup_not_done.id
+  alias        = "arcforge-second-step-not-done"
+  config = {
+    flow_to_check = keycloak_authentication_subflow.browser_second_step.alias
+    check_result  = "not-executed"
+  }
+}
+
+resource "keycloak_authentication_execution" "browser_second_step_setup_not_passkey" {
+  realm_id          = keycloak_realm.arcforge.id
+  parent_flow_alias = keycloak_authentication_subflow.browser_second_step_setup.alias
+  authenticator     = "conditional-credential"
+  requirement       = "REQUIRED"
+  priority          = 20
+}
+
+resource "keycloak_authentication_execution_config" "browser_second_step_setup_not_passkey" {
+  realm_id     = keycloak_realm.arcforge.id
+  execution_id = keycloak_authentication_execution.browser_second_step_setup_not_passkey.id
+  alias        = "arcforge-setup-not-passkey"
+  config = {
+    credentials = "webauthn-passwordless"
+    included    = "false"
+  }
+}
+
+resource "keycloak_authentication_execution" "browser_second_step_setup_otp" {
+  realm_id          = keycloak_realm.arcforge.id
+  parent_flow_alias = keycloak_authentication_subflow.browser_second_step_setup.alias
+  authenticator     = "auth-otp-form"
+  requirement       = "REQUIRED"
+  priority          = 30
+}
+
+# The forgotten-password flow. Keycloak's built-in "reset credentials" flow
+# ends with "Reset OTP": it removes the person's one-time code and asks for a
+# new one, so the email link alone replaces both the password and the second
+# factor (found by the console sign-in test, 11 Nov 2026). Here the email link
+# is followed by the person's own second step, then the new password. A person
+# who lost the second factor too uses a recovery code; with no codes, the
+# admin reset in README, Recovery.
+resource "keycloak_authentication_flow" "reset_credentials" {
+  realm_id    = keycloak_realm.arcforge.id
+  alias       = "arcforge reset credentials"
+  description = "Email link, then the second step, then a new password."
+}
+
+resource "keycloak_authentication_execution" "reset_choose_user" {
+  realm_id          = keycloak_realm.arcforge.id
+  parent_flow_alias = keycloak_authentication_flow.reset_credentials.alias
+  authenticator     = "reset-credentials-choose-user"
+  requirement       = "REQUIRED"
+  priority          = 10
+}
+
+resource "keycloak_authentication_execution" "reset_email" {
+  realm_id          = keycloak_realm.arcforge.id
+  parent_flow_alias = keycloak_authentication_flow.reset_credentials.alias
+  authenticator     = "reset-credential-email"
+  requirement       = "REQUIRED"
+  priority          = 20
+}
+
+# Conditional on "user configured", unlike the sign-in second step: a person
+# invited but not yet signed in has no second factor, and sets one up at the
+# first sign-in (CONFIGURE_TOTP).
+resource "keycloak_authentication_subflow" "reset_second_step" {
+  realm_id          = keycloak_realm.arcforge.id
+  parent_flow_alias = keycloak_authentication_flow.reset_credentials.alias
+  alias             = "arcforge reset credentials second step"
+  requirement       = "CONDITIONAL"
+  priority          = 30
+}
+
+resource "keycloak_authentication_execution" "reset_second_step_condition" {
+  realm_id          = keycloak_realm.arcforge.id
+  parent_flow_alias = keycloak_authentication_subflow.reset_second_step.alias
+  authenticator     = "conditional-user-configured"
+  requirement       = "REQUIRED"
+  priority          = 10
+}
+
+locals {
+  # The reset second step: the sign-in forms, with a passkey in place of the
+  # security key form, because a passkey does not sign in by itself here.
+  reset_second_step = merge(
+    {
+      otp     = { authenticator = "auth-otp-form", priority = 20 }
+      passkey = { authenticator = "webauthn-authenticator-passwordless", priority = 30 }
+    },
+    var.recovery_codes_enabled ? {
+      recovery_code = { authenticator = "auth-recovery-authn-code-form", priority = 40 }
+    } : {},
+  )
+}
+
+resource "keycloak_authentication_execution" "reset_second_step" {
+  for_each = local.reset_second_step
+
+  realm_id          = keycloak_realm.arcforge.id
+  parent_flow_alias = keycloak_authentication_subflow.reset_second_step.alias
+  authenticator     = each.value.authenticator
+  requirement       = "ALTERNATIVE"
+  priority          = each.value.priority
+}
+
+resource "keycloak_authentication_execution" "reset_password" {
+  realm_id          = keycloak_realm.arcforge.id
+  parent_flow_alias = keycloak_authentication_flow.reset_credentials.alias
+  authenticator     = "reset-password"
+  requirement       = "REQUIRED"
+  priority          = 40
+}
+
+resource "keycloak_authentication_bindings" "arcforge" {
+  realm_id               = keycloak_realm.arcforge.id
+  browser_flow           = keycloak_authentication_flow.browser.alias
+  reset_credentials_flow = keycloak_authentication_flow.reset_credentials.alias
 
   depends_on = [
     keycloak_authentication_execution.browser_cookie,
@@ -307,9 +465,17 @@ resource "keycloak_authentication_bindings" "arcforge" {
     keycloak_authentication_execution.browser_organization_condition,
     keycloak_authentication_execution.browser_organization_login,
     keycloak_authentication_execution.browser_password,
-    keycloak_authentication_execution.browser_second_step_condition,
     keycloak_authentication_execution_config.browser_second_step_not_passkey,
+    keycloak_authentication_execution.browser_second_step_condition,
     keycloak_authentication_execution.browser_second_step,
+    keycloak_authentication_execution_config.browser_second_step_setup_not_done,
+    keycloak_authentication_execution_config.browser_second_step_setup_not_passkey,
+    keycloak_authentication_execution.browser_second_step_setup_otp,
+    keycloak_authentication_execution.reset_choose_user,
+    keycloak_authentication_execution.reset_email,
+    keycloak_authentication_execution.reset_second_step_condition,
+    keycloak_authentication_execution.reset_second_step,
+    keycloak_authentication_execution.reset_password,
   ]
 }
 
