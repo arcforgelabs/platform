@@ -15,6 +15,7 @@ Samuel chose "Delete both now" on 26 Oct 2026 14:33:
 | prod-forge-gateway (old) | Linode | Swap step 7 (#150): replaced by prod-forge-gateway-next. `destroy-target` on `linode_instance.unknown["<id>"]` after Deploy record #292 and Samuel's go |
 | prod-forge-work | Vultr | Deleted 2 Nov 2026 (#511, Deploy #513). Its Vultr code is removed from this stack |
 | prod-monitoring and its 100 GB volume | Linode | Deleted 4 Nov 2026 (#155, Deploy #654). Its code is removed from this stack |
+| hooks.arcforge.au (Worker `arcforge-sentry-clickup`, its custom domain and Durable Object records) | Cloudflare | Hand deploy from the retired Tools repo. No route is in an approved platform build (audit 11 Nov 2026). Samuel chose "Delete all now" on 11 Nov 2026. `destroy-target` on the domain, then the Worker, after its Deploy record. Cloudflare deletes the Durable Object data with the Worker |
 
 Not here: prod-golden's DNS records and Access app (Cloudflare, thread "Plan
 Cloudflare edge for accounts system", #191), and any Linode image or snapshot
@@ -33,6 +34,23 @@ From a root shell on prod-forge-gateway, in a checkout of main:
 
 The `ignore_changes` settings make sure an import never turns into an
 update or a replacement of the item being deleted.
+
+## hooks.arcforge.au
+
+From a root shell on prod-forge-gateway, in a checkout of main, after the
+Deploy record and Samuel's go. Sentry stops calling the Worker first (Deploy
+record step 1), so no event is lost in between.
+
+| # | Step |
+|---|---|
+| 1 | Find the ids, read only: the arcforge.au zone id and the id of the `hooks.arcforge.au` Worker custom domain |
+| 2 | `apply/retire.env` (root 0600): R2 state keys, `CLOUDFLARE_API_TOKEN` (mint-token, 1 day: Workers Scripts Edit on the account, Workers Routes Edit on arcforge.au), `TF_VAR_cloudflare_account_id`, `TF_VAR_hooks_zone_id`, `TF_VAR_hooks_custom_domain_id`. Nothing here is printed |
+| 3 | `platform-tofu plan tofu/retire`, then `apply`. The plan must show the two imports and no add, update or destroy. If the state still holds `b2_bucket.hub`, the plan also shows it leaves the state (no remote delete, see below); record that in the Deploy record |
+| 4 | `sudo platform-tofu destroy-target tofu/retire 'cloudflare_workers_custom_domain.hooks["<id>"]'`, then `'cloudflare_workers_script.hooks["arcforge-sentry-clickup"]'` |
+| 5 | Check: `hooks.arcforge.au` has no DNS answer and the Worker is not in the account list. Revoke the mint-token key |
+
+If Cloudflare refuses the Worker delete because of its Durable Object, stop
+and note the error in the Deploy record. Do not retry with other flags.
 
 ## Former backup bucket
 
