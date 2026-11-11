@@ -218,7 +218,8 @@ run "internal_host_keeps_support" {
 run "token_built_in_code_with_a_tunnel_secret" {
   command = plan
   variables {
-    tunnel_secret = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY="
+    token_from_secret = true
+    tunnel_secret     = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY="
   }
   assert {
     condition     = length(data.cloudflare_zero_trust_tunnel_cloudflared_token.gateway) == 0
@@ -237,7 +238,8 @@ run "token_built_in_code_with_a_tunnel_secret" {
 run "short_tunnel_secret_is_refused" {
   command = plan
   variables {
-    tunnel_secret = "c2hvcnQ="
+    token_from_secret = true
+    tunnel_secret     = "c2hvcnQ="
   }
   expect_failures = [var.tunnel_secret]
 }
