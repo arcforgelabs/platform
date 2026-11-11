@@ -32,7 +32,10 @@ export function Team() {
     <Page
       title='Team'
       description={
-        team && `${team.members.length} of ${team.seatsIncluded} seats used.`
+        team &&
+        (team.seatsIncluded === null
+          ? `${team.members.length} ${team.members.length === 1 ? 'person' : 'people'}.`
+          : `${team.members.length} of ${team.seatsIncluded} seats used.`)
       }
     >
       <CollectionToolbar
@@ -51,6 +54,10 @@ export function Team() {
 }
 
 // One row per person. A tap on the name shows which agents they can open.
+// No role opens an agent by itself, not even Owner: each person is on an
+// agent's list or not.
+const keyOf = (m: TeamMember) => m.uid ?? m.inviteId ?? m.email
+
 function People({ team, search }: { team: TeamData; search: string }) {
   const [members, setMembers] = useState(team.members)
   const [openRow, setOpenRow] = useState<string | null>(null)
@@ -58,7 +65,7 @@ function People({ team, search }: { team: TeamData; search: string }) {
   function toggle(member: TeamMember, claw: string, on: boolean) {
     setMembers((all) =>
       all.map((m) =>
-        m.email !== member.email
+        keyOf(m) !== keyOf(member)
           ? m
           : {
               ...m,
@@ -87,15 +94,15 @@ function People({ team, search }: { team: TeamData; search: string }) {
         </TableHeader>
         <TableBody>
           {shown.map((m) => {
-            const open = openRow === m.email
+            const open = openRow === keyOf(m)
             return (
-              <Fragment key={m.email}>
+              <Fragment key={keyOf(m)}>
                 <TableRow className={cn(open && 'border-b-0')}>
                   <TableCell className='ps-4'>
                     <button
                       type='button'
                       aria-expanded={open}
-                      onClick={() => setOpenRow(open ? null : m.email)}
+                      onClick={() => setOpenRow(open ? null : keyOf(m))}
                       className='flex min-h-11 cursor-pointer items-center gap-3 rounded-sm text-start outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50'
                     >
                       <span className='flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold'>
@@ -134,7 +141,6 @@ function People({ team, search }: { team: TeamData; search: string }) {
                             <Switch
                               aria-label={`${m.name} can open ${c.label}`}
                               checked={m.claws.includes(c.name)}
-                              disabled={m.role === 'owner'}
                               onCheckedChange={(v) => toggle(m, c.name, v)}
                             />
                           </label>

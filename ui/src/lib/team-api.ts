@@ -30,7 +30,10 @@ export function useInvite() {
         throw new Error(
           'This person is already on the team. Use another email.'
         )
-      if (team.members.length >= team.seatsIncluded)
+      if (
+        team.seatsIncluded !== null &&
+        team.members.length >= team.seatsIncluded
+      )
         throw new Error('No seats are free. View billing before you try again.')
       if (
         !input.claws.length ||

@@ -4,6 +4,8 @@ export type Me = {
   email: string
   name: string
   accountsUrl: string | null
+  // The customer accounts the person is in, with their live role.
+  accounts?: { id: string; name: string; role: 'owner' | 'admin' | 'member' }[]
 }
 
 export type Claw = {
