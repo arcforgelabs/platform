@@ -15,8 +15,8 @@ org pair and moves every repository to it.
 
 | App | App ID | Repositories | State |
 | --- | --- | --- | --- |
-| `arc-forge-barnacle` | `5116230` | Selected: Platform and each repository with a bot job | Live |
-| `arc-forge-barnacle-fallback` | `5711023` | The same | Planned |
+| `arcforgelabs-barnacle` | `5116230` | Selected: Platform and each repository with a bot job | Live |
+| `arcforgelabs-barnacle-fallback` | `5711023` | The same | Planned |
 | `arcforge-platform-bot` | `5705983` | `arcforgelabs/platform` only | Retire in #1022 Phase B |
 | `arcforge-platform-bot-fallback` | `5706025` | `arcforgelabs/platform` only | Retire in #1022 Phase B |
 
@@ -34,8 +34,8 @@ The local gateway-only rule governs privileged provider writes, not every GitHub
 
 | Upstream App | Private key secret | Used by | What it does | Platform |
 | --- | --- | --- | --- | --- |
-| App 2729701 (main bot, `openclaw-barnacle[bot]`) | `GH_APP_PRIVATE_KEY` | 14 workflows, among them `labeler.yml` and `real-behavior-proof.yml` | Mints a 1-hour token that adds labels and comments and reads team membership. A label added with an App token starts other workflows; a label added with `GITHUB_TOKEN` does not. | `arc-forge-barnacle` |
-| App 2971289 (fallback bot) | `GH_APP_PRIVATE_KEY_FALLBACK` | 9 workflows, the same two among them | Runs only when the main App cannot mint a token (rate limit, revoked key, outage). | `arc-forge-barnacle-fallback` |
+| App 2729701 (main bot, `openclaw-barnacle[bot]`) | `GH_APP_PRIVATE_KEY` | 14 workflows, among them `labeler.yml` and `real-behavior-proof.yml` | Mints a 1-hour token that adds labels and comments and reads team membership. A label added with an App token starts other workflows; a label added with `GITHUB_TOKEN` does not. | `arcforgelabs-barnacle` |
+| App 2971289 (fallback bot) | `GH_APP_PRIVATE_KEY_FALLBACK` | 9 workflows, the same two among them | Runs only when the main App cannot mint a token (rate limit, revoked key, outage). | `arcforgelabs-barnacle-fallback` |
 | Mantis App | `MANTIS_GITHUB_APP_PRIVATE_KEY` | 6 `mantis-*.yml` workflows | Live-proof bot for chat channels (Discord, Slack, web chat). | Not needed: Platform has no Mantis workflows. |
 | ClawSweeper App | `CLAWSWEEPER_APP_PRIVATE_KEY` | `clawsweeper-dispatch.yml` and 3 release workflows | Review and sweep dispatch, release pushes. | Not needed while Platform is private: hosted admission refuses private repositories. Platform uses local review (`.agents/skills/platform-pr-maintainer/SKILL.md#platform-differences`). |
 
@@ -46,14 +46,14 @@ service: it is the workflow code in `openclaw/openclaw` (`auto-response.yml`,
 App 2971289 to user 264559031). The `openclaw/barnacle` repository address
 opens the Hermit Discord bot, not this GitHub bot. Each repository owns its
 own `auto-response.yml` and Barnacle rules; the App pair is shared. The
-Arc Forge counterpart is the `arc-forge-barnacle` pair.
+Arc Forge counterpart is the `arcforgelabs-barnacle` pair.
 
 ## What the Platform Apps change
 
 | Workflow | Without an App | With the Apps |
 | --- | --- | --- |
-| `labeler.yml` | Labels with `GITHUB_TOKEN`. Labels cannot start other workflows. | Labels as `arc-forge-barnacle[bot]`, as upstream. A future workflow can react to a label. |
-| `auto-response.yml` | Does not run: the job needs `GH_APP_ID`. | Runs upstream Barnacle rules as `arc-forge-barnacle[bot]` for outside authors. |
+| `labeler.yml` | Labels with `GITHUB_TOKEN`. Labels cannot start other workflows. | Labels as `arcforgelabs-barnacle[bot]`, as upstream. A future workflow can react to a label. |
+| `auto-response.yml` | Does not run: the job needs `GH_APP_ID`. | Runs upstream Barnacle rules as `arcforgelabs-barnacle[bot]` for outside authors. |
 | `real-behavior-proof.yml` | Skips the maintainer-team lookup. Owners, members and collaborators are skipped anyway by the job condition. | Reads `arcforgelabs/maintainer` team membership, as upstream. |
 
 Minimum function: nothing breaks without the Apps. Each token step is skipped
@@ -63,7 +63,7 @@ table says. The Apps bring the two workflows to the upstream behaviour.
 ## Setup reference
 
 #1022 holds the steps for the pair: create the fallback App with the same
-permissions as `arc-forge-barnacle`, install both on the selected
+permissions as `arcforgelabs-barnacle`, install both on the selected
 repositories, and set the four org Actions values. Permissions, everything
 else **No access**:
 
@@ -82,4 +82,4 @@ If a key is lost, generate a new one on the App page and replace the secret.
 - In `docs/secrets/register.toml`, row `barnacle-fallback-app-key` changes to
   `state = "live"` with `made` and `rotate_by` (at most 366 days).
 - Readback: the next Platform Labeler run shows the `app-token` step passed
-  and its labels come from `arc-forge-barnacle[bot]`.
+  and its labels come from `arcforgelabs-barnacle[bot]`.
