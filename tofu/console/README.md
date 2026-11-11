@@ -1,9 +1,9 @@
 # Console stack
 
 The customer console at `console.arcforge.au` (platform#170, design
-platform#172). The console code is public, in
-[arcforgelabs/console](https://github.com/arcforgelabs/console). This stack
-holds the parts that need our keys or customer data.
+platform#172). The console code is in [`ui/`](../../ui/README.md); it moved
+from `arcforgelabs/console` on 11 Nov 2026. This stack holds the parts that
+need our keys or customer data.
 
 ```text
 person -> Cloudflare Access app "Customer console"

@@ -34,6 +34,7 @@ jobs:
       check_docs: ${{ steps.scope.outputs.check_docs }}
       checks_arc_a2a: ${{ steps.scope.outputs.checks_arc_a2a }}
       checks_console: ${{ steps.scope.outputs.checks_console }}
+      checks_ui: ${{ steps.scope.outputs.checks_ui }}
       checks_crabbox_coordinator: ${{ steps.scope.outputs.checks_crabbox_coordinator }}
       checks_customers_tofu_test: ${{ steps.scope.outputs.checks_customers_tofu_test }}
       checks_customers_golden_config: ${{ steps.scope.outputs.checks_customers_golden_config }}
@@ -59,7 +60,7 @@ jobs:
         HEAD: ${{ github.event.pull_request.head.sha }}
         SCOPES: '{"check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
           "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "versions.yaml"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-console":
-          ["tofu/console/**", "customers/**", "scripts/console/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
+          ["tofu/console/**", "customers/**", "scripts/console/**"], "checks-ui": ["ui/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
           "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**",
           "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**", "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml",
           "ansible/playbooks/maintenance-gateway.yml"], "checks-customers-golden-config": ["versions.yaml", "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**",
@@ -296,6 +297,38 @@ jobs:
         tofu -chdir=tofu/console init -backend=false -input=false -lockfile=readonly
         tofu -chdir=tofu/console validate
         tofu -chdir=tofu/console test
+  checks-ui:
+    # The customer console front end (ui/, moved from arcforgelabs/console).
+    # Steps copied from that repo's ci.yml, run in ui/.
+    needs: preflight
+    if: needs.preflight.outputs.checks_ui == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - run: corepack enable
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: 22
+        cache: pnpm
+        cache-dependency-path: ui/pnpm-lock.yaml
+    - run: pnpm install --frozen-lockfile
+    - run: pnpm lint
+    - run: pnpm format:check
+    - run: pnpm test:worker
+    - run: pnpm test:browser:install
+    - run: pnpm test:ui
+    - run: pnpm test:demo-state
+    - run: pnpm test:demo-reports
+    - run: pnpm build
+    - run: pnpm build:worker
+    - name: Keycloak sign-in theme JAR (Java and Maven are on the runner)
+      run: pnpm --filter @arcforgelabs/accounts-theme build:jar
   checks-crabbox-coordinator:
     needs: preflight
     if: needs.preflight.outputs.checks_crabbox_coordinator == 'true'
@@ -828,6 +861,7 @@ jobs:
     - check-docs
     - checks-arc-a2a
     - checks-console
+    - checks-ui
     - checks-crabbox-coordinator
     - checks-customers-tofu-test
     - checks-customers-golden-config
@@ -883,6 +917,7 @@ jobs:
     - check-docs
     - checks-arc-a2a
     - checks-console
+    - checks-ui
     - checks-crabbox-coordinator
     - checks-customers-tofu-test
     - checks-customers-golden-config

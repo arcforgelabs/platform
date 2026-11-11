@@ -1,5 +1,5 @@
 # console: the customer console at console.arcforge.au (platform#170). The
-# console code is public, in arcforgelabs/console; this stack holds the parts
+# console code is in ui/ (moved from arcforgelabs/console); this stack holds the parts
 # that need our keys or customer data:
 #
 #   person -> Cloudflare Access (Arc Forge sign-in, tofu/keycloak)
