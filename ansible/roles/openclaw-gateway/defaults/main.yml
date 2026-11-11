@@ -40,6 +40,10 @@ openclaw_gateway_sandbox_image: openclaw-sandbox:bookworm-slim
 openclaw_gateway_dreaming_timezone: Australia/Adelaide
 
 # Backups to the customer's own R2 bucket (phase 5).
+# The folder in the bucket. A customer file may set backup_prefix to start
+# clean beside backups that can no longer be read (Deploy #996: the old
+# c0test box took its passphrase with it). Old objects stay where they are.
+openclaw_gateway_backup_prefix: "{{ (openclaw_gateway_customer | default({})).backup_prefix | default('openclaw') }}"
 openclaw_gateway_backup_args: [--to, offsite, --every, 6h, --keep-daily, "7", --keep-weekly, "4", --keep-monthly, "12"]
 
 # The audit warnings upstream expects behind Cloudflare Access. Any more,
