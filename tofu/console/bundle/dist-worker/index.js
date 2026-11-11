@@ -20377,8 +20377,8 @@ var Stripe = class _Stripe {
       return accum;
     }, {});
   }
-  setClientId(clientId) {
-    this._clientId = clientId;
+  setClientId(clientId2) {
+    this._clientId = clientId2;
   }
   getClientId() {
     return this._clientId;
@@ -20658,9 +20658,9 @@ var Stripe = class _Stripe {
       emitter: this._emitter,
       prevRequestMetrics: this._prevRequestMetrics
     });
-    const clientId = this.getClientId();
-    if (clientId) {
-      client.setClientId(clientId);
+    const clientId2 = this.getClientId();
+    if (clientId2) {
+      client.setClientId(clientId2);
     }
     return client;
   }
@@ -21056,10 +21056,40 @@ function clawsFor(email, records) {
     label: c.label || c.name,
     url: `https://${c.hostname}/`,
     status: c.status,
-    version: c.version
+    version: c.version,
+    addresses: addressesOf(c)
   })).sort((a, b) => a.label.localeCompare(b.label));
 }
 __name(clawsFor, "clawsFor");
+function addressesOf(c) {
+  if (!c.id_hostname || !hostnamePattern.test(c.id_hostname)) return void 0;
+  const permanent = c.id_hostname;
+  return {
+    permanent,
+    chosenName: c.chosen_name ?? "",
+    domains: (c.domains ?? []).filter((d) => hostnamePattern.test(d)).map((hostname) => ({ hostname, cnameTarget: permanent }))
+  };
+}
+__name(addressesOf, "addressesOf");
+
+// worker/names.ts
+var shape = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
+var clientId = /^c[0-9abcdefghjkmnpqrstvwxyz]{5}$/;
+function parseTaken(raw) {
+  if (!raw) return /* @__PURE__ */ new Set();
+  const value = JSON.parse(raw);
+  if (!Array.isArray(value)) throw new Error("taken_names must be a JSON array");
+  return new Set(value.filter((n) => typeof n === "string"));
+}
+__name(parseTaken, "parseTaken");
+function checkName(name, taken) {
+  const n = name.trim().toLowerCase();
+  if (!shape.test(n) || n.includes("--") || n.endsWith("-widgets") || clientId.test(n))
+    return { available: false, reason: "shape" };
+  if (taken.has(n)) return { available: false, reason: "taken" };
+  return { available: true };
+}
+__name(checkName, "checkName");
 
 // worker/index.ts
 var headers = {
@@ -21091,6 +21121,11 @@ async function handleApi(request, env, deps = {}) {
     case "/api/me/claws": {
       const records = parseClaws(await env.CLAWS.get("claws"));
       return json2({ claws: clawsFor(identity.email, records) });
+    }
+    case "/api/names/check": {
+      const name = url.searchParams.get("name") ?? "";
+      const taken = parseTaken(await env.CLAWS.get("taken_names"));
+      return json2(checkName(name, taken));
     }
     default:
       return json2({ error: "not found" }, 404);

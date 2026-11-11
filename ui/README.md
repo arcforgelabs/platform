@@ -32,14 +32,14 @@ The Worker never trusts a header without checking the token.
 
 ## Layout
 
-| Path               | What it holds                                                                  |
-| ------------------ | ------------------------------------------------------------------------------ |
-| `src/`             | React app (shadcn/ui, TanStack Router, Tailwind 4)                             |
-| `worker/`          | Cloudflare Worker: Access check, `/api/me`, `/api/me/claws`                    |
-| `theme/`           | Keycloak sign-in theme for accounts.arcforge.au (see `theme/README.md`)        |
-| `e2e/`             | Sign-in test on a real Keycloak, CI lane `checks-ui-sign-in` (`e2e/README.md`) |
-| `docs/features.md` | Feature checklist: each feature, its page, data route and owner test           |
-| `wrangler.jsonc`   | Worker config for local runs (deploy config lives in the platform repo)        |
+| Path               | What it holds                                                                   |
+| ------------------ | ------------------------------------------------------------------------------- |
+| `src/`             | React app (shadcn/ui, TanStack Router, Tailwind 4)                              |
+| `worker/`          | Cloudflare Worker: Access check, `/api/me`, `/api/me/claws`, `/api/names/check` |
+| `theme/`           | Keycloak sign-in theme for accounts.arcforge.au (see `theme/README.md`)         |
+| `e2e/`             | Sign-in test on a real Keycloak, CI lane `checks-ui-sign-in` (`e2e/README.md`)  |
+| `docs/features.md` | Feature checklist: each feature, its page, data route and owner test            |
+| `wrangler.jsonc`   | Worker config for local runs (deploy config lives in the platform repo)         |
 
 ## Run it
 
@@ -80,7 +80,7 @@ secrets. This folder holds no secrets and no customer data.
 | Static assets | `./dist`                                                                                                                                                                                                                  |
 | Worker bundle | `dist-worker/index.js`                                                                                                                                                                                                    |
 | Worker name   | `arcforge-console`                                                                                                                                                                                                        |
-| KV binding    | `CLAWS`, key `claws`: JSON array of claw records                                                                                                                                                                          |
+| KV binding    | `CLAWS`, key `claws`: JSON array of claw records (with `id_hostname`, `chosen_name` and `domains` for the Address page); key `taken_names`: JSON array of names nobody can pick                                           |
 | Vars          | `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, `ACCOUNTS_URL` (optional)                                                                                                                                                             |
 | Routing       | Every path runs the Worker first: `/api/*` answers JSON, public checkout endpoints handle test purchases; remaining paths serve assets with SPA fallback, and all get the security headers (CSP, no framing, no referrer) |
 
