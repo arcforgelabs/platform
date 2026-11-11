@@ -3608,7 +3608,7 @@ def test_plugin_mcp_json_resolves_repo_local_entrypoints_without_developer_crede
         assert server["command"] == "bash"
         assert server["args"] == [
             "-lc",
-            'exec "$HOME/repos/arc-forge-tools/extensions/xero/connector/mcp/xero-mcp" run',
+            'exec "$HOME/repos/platform/extensions/xero/connector/mcp/xero-mcp" run',
         ]
         env = server.get("env") or {}
         assert "XERO_TOKEN_STORE" not in env
