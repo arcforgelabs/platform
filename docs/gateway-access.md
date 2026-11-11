@@ -86,7 +86,8 @@ samuel login and not an entry in platform_operators. Its own owner files are
 operator-cert.yml and openclaw-operator-{sudoers,sshd}.j2 under gateway-runner.
 Its root routes are additions that must be reviewed with this PR:
 
-- Exact queue 775 job plus full 40-character lowercase main SHA: only
+- Exact fixed job plus full 40-character lowercase reviewed main SHA, for
+  example `role-run SHA`: only
   platform-role-self, Wazuh manager/status, and agents on prod-forge-gateway or
   prod-keycloak. Sudo argument regex independently excludes main aliases and
   optional flags. The forced command admits no shell, PTY or forwarding.
@@ -156,13 +157,13 @@ These are reviewed main-only stages of the approved827goal, not extra typed-go
 requests. Preserve the code locks, required review/checks and each
 worker-owned Deploy; actual YubiKey/PIN ceremonies remain necessary.
 
-### Queue 775 dry runs
+### Wazuh dry runs
 
 After the reviewed role run, the certificate route accepts these fixed checks:
 
-- 775 wazuh-manager-check SHA
-- 775 wazuh-agent-gateway-check SHA
-- 775 wazuh-agent-keycloak-check SHA
+- wazuh-manager-check SHA
+- wazuh-agent-gateway-check SHA
+- wazuh-agent-keycloak-check SHA
 
 Each check uses the same host, source validation and locks as its live job.
 It adds only --check --diff to the existing playbook command.

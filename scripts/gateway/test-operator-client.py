@@ -166,7 +166,7 @@ class IntegrationTests(unittest.TestCase):
                     return contextlib.closing(reply)
             selftest = self
             with patch.object(client, "capture", side_effect=boundary), patch.object(client.urllib.request, "build_opener", return_value=Opener()):
-                self.assertEqual(client.request("775 role-run " + "a" * 40, cfg), b"synthetic-result")
+                self.assertEqual(client.request("role-run " + "a" * 40, cfg), b"synthetic-result")
             self.assertEqual(len(seen), 1)
             self.assertFalse(keydirs[0].exists())
 
@@ -175,10 +175,10 @@ class IntegrationTests(unittest.TestCase):
         for job, args in (("wazuh-manager-check", ["manager", sha, "--check"]),
                           ("wazuh-agent-gateway-check", ["agents", "prod-forge-gateway", sha, "--check"]),
                           ("wazuh-agent-keycloak-check", ["agents", "prod-keycloak", sha, "--check"])):
-            self.assertEqual([list(row) for row in forced.commands("775 " + job + " " + sha)],
+            self.assertEqual([list(row) for row in forced.commands(job + " " + sha)],
                              [["/usr/local/sbin/platform-wazuh", *args]])
-        for wire in ("775 role-run-check " + sha, "775 wazuh-agent-other-check " + sha,
-                     "775 wazuh-manager-check main", "775 wazuh-manager-check " + sha + " --limit all"):
+        for wire in ("role-run-check " + sha, "wazuh-agent-other-check " + sha, "775 wazuh-manager-check " + sha,
+                     "wazuh-manager-check main", "wazuh-manager-check " + sha + " --limit all"):
             with self.assertRaises(ValueError):
                 forced.commands(wire)
             with patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
@@ -186,7 +186,7 @@ class IntegrationTests(unittest.TestCase):
             read.assert_not_called()
 
     def test_wazuh_status_uses_only_the_fixed_existing_owner(self):
-        wire = "775 wazuh-status"
+        wire = "wazuh-status"
         cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example",
                "known_hosts": "/unused-fixture", "machine_token_file": "/unused-token"}
         # Stop at the credential boundary. No certificate, SSH or native fixture runs.
@@ -207,8 +207,8 @@ class IntegrationTests(unittest.TestCase):
                     self.assertEqual(run.call_args.kwargs["stdin"], subprocess.DEVNULL)
                     self.assertEqual(set(run.call_args.kwargs["env"]), {"PATH", "LANG"})
         for bad in (wire + " prod-keycloak", wire + " " + "a" * 40, wire + " --check",
-                    wire + " --query up", wire + ";id", wire + "\n", "775 status",
-                    "775 wazuh-status ", "775  wazuh-status", "776 wazuh-status"):
+                    wire + " --query up", wire + ";id", wire + "\n", "status",
+                    "wazuh-status ", " wazuh-status", "775 wazuh-status"):
             with self.subTest(wire=bad), patch.object(client, "trusted_file") as read:
                 with self.assertRaises(client.Refused):
                     client.request(bad, cfg)

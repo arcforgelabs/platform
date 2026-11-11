@@ -250,7 +250,7 @@ transient-secret owner. The certificate route admits only check, layout, apply,
 sandbox-test and restore-test with a full lowercase main SHA, for Haven's
 arc-operator and Aegis's distinct aegis-operator. It grants no keys/model-login
 or provider/mint commands. Public application login conveys no private effect
-authority; coordinator queue/Deploy/slot admission remains separate. Haven
+authority; the Deploy record and the code locks remain separate. Haven
 performs maintenance under revised #848; the separate Aegis host stays off.
 
 model-login uses only prod-arc-haven-02 and the distinct team-deploy key,
