@@ -35,6 +35,7 @@ jobs:
       checks_arc_a2a: ${{ steps.scope.outputs.checks_arc_a2a }}
       checks_console: ${{ steps.scope.outputs.checks_console }}
       checks_ui: ${{ steps.scope.outputs.checks_ui }}
+      checks_extensions: ${{ steps.scope.outputs.checks_extensions }}
       checks_ui_sign_in: ${{ steps.scope.outputs.checks_ui_sign_in }}
       checks_crabbox_coordinator: ${{ steps.scope.outputs.checks_crabbox_coordinator }}
       checks_customers_tofu_test: ${{ steps.scope.outputs.checks_customers_tofu_test }}
@@ -61,7 +62,7 @@ jobs:
         HEAD: ${{ github.event.pull_request.head.sha }}
         SCOPES: '{"check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
           "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "versions.yaml"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-console":
-          ["tofu/console/**", "customers/**", "scripts/console/**"], "checks-ui": ["ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-ui-sign-in": ["ui/theme/**", "ui/e2e/**", "ui/pnpm-lock.yaml", "tofu/keycloak/**", "ansible/roles/keycloak/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
+          ["tofu/console/**", "customers/**", "scripts/console/**"], "checks-ui": ["ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-extensions": ["extensions/**"], "checks-ui-sign-in": ["ui/theme/**", "ui/e2e/**", "ui/pnpm-lock.yaml", "tofu/keycloak/**", "ansible/roles/keycloak/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
           "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**",
           "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**", "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml",
           "ansible/playbooks/maintenance-gateway.yml"], "checks-customers-recommended-setup": ["versions.yaml", "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**",
@@ -329,6 +330,29 @@ jobs:
     - name: The tofu/console bundle is a build of ui/
       working-directory: .
       run: scripts/console/check-bundle.sh tofu/console/bundle
+  checks-extensions:
+    # Arc Forge OpenClaw plugins (extensions/<name>, moved from arcforgelabs/tools).
+    needs: preflight
+    if: needs.preflight.outputs.checks_extensions == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        plugin: [deputy, fergus, field, hubspot]
+    defaults:
+      run:
+        working-directory: extensions/${{ matrix.plugin }}
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: 24
+    - run: npm ci --no-audit --no-fund
+    - run: npm test
+    - run: npm run build
   checks-ui-sign-in:
     # The real sign-in test (moved from arcforgelabs/console sign-in-test.yml):
     # Keycloak with the arcforge theme built from this commit, the realm in
@@ -907,6 +931,7 @@ jobs:
     - checks-arc-a2a
     - checks-console
     - checks-ui
+    - checks-extensions
     - checks-ui-sign-in
     - checks-crabbox-coordinator
     - checks-customers-tofu-test

@@ -50,6 +50,22 @@ updates:
     commit-message:
       prefix: chore(deps)
 
+  # Arc Forge OpenClaw plugins, one npm package per extensions/ folder.
+  - package-ecosystem: npm
+    directories:
+      - /extensions/*
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Australia/Sydney
+    cooldown:
+      default-days: 7
+    groups:
+      minor-and-patch:
+        update-types: ["minor", "patch"]
+    commit-message:
+      prefix: chore(deps)
+
   # Upstream OpenClaw skills: .agents/skills links unchanged skills into this
   # submodule, so a bump pull request brings in upstream skill changes.
   - package-ecosystem: gitsubmodule
