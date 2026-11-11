@@ -61,3 +61,7 @@ output "ssh_ca_public_key" {
 output "support_open" {
   value = module.edge.support_open
 }
+
+output "support_ssh_expiry" {
+  value = module.edge.support_ssh_expiry
+}

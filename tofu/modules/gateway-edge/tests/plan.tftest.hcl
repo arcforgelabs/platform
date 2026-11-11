@@ -168,11 +168,15 @@ run "support_open_while_the_grant_runs" {
   }
   assert {
     condition = (
-      length(cloudflare_zero_trust_access_application.gateway.policies) == 2 &&
+      length(cloudflare_zero_trust_access_application.gateway.policies) == 1 &&
       length(cloudflare_zero_trust_access_application.ssh[0].policies) == 2 &&
       length(cloudflare_zero_trust_access_short_lived_certificate.ssh) == 1
     )
-    error_message = "Open grant: support on the UI and SSH apps; SSH sessions get short-lived certificates."
+    error_message = "Open grant: support on the SSH app only (never the customer UI); SSH sessions get short-lived certificates."
+  }
+  assert {
+    condition     = output.support_ssh_expiry == "29990101000000"
+    error_message = "The host gets the grant end as an OpenSSH expiry-time."
   }
 }
 
@@ -189,6 +193,10 @@ run "support_closed_after_the_grant_ends" {
       length(cloudflare_zero_trust_access_application.ssh[0].policies) == 1
     )
     error_message = "Ended grant: support is off both apps at the next plan."
+  }
+  assert {
+    condition     = output.support_ssh_expiry == ""
+    error_message = "Ended grant: no support name on the host."
   }
 }
 

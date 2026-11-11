@@ -6,6 +6,10 @@
 - name: Base setup
   ansible.builtin.import_tasks: base.yml
 
+- name: Only root may reach the metadata service on customer hosts (platform#986)
+  ansible.builtin.import_tasks: metadata-guard.yml
+  when: openclaw_gateway_profile == 'customer'
+
 - name: Install the team service storage guard before runtime activation
   ansible.builtin.import_tasks: team-service.yml
   when: openclaw_gateway_profile == 'team'

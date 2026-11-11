@@ -5,10 +5,19 @@
 # for the support address's name only. The gateway's own key still uses
 # authorized_keys. platform-customer-gateway passes the CA from the
 # customers stack's outputs; it is a public key, not a secret.
+# The host also enforces the grant end itself: the principals line carries
+# OpenSSH expiry-time (UTC), so sshd refuses support certificates after the
+# grant ends even if no plan or run happens. No open grant: an empty file.
 - name: Check the Access SSH CA key
   ansible.builtin.assert:
     that: openclaw_gateway_ssh_ca is match('^(ecdsa-sha2-nistp256|ssh-ed25519|ssh-rsa) [A-Za-z0-9+/=]+( .*)?$')
     fail_msg: "openclaw_gateway_ssh_ca is not an SSH public key."
+    quiet: true
+
+- name: Check the support grant end
+  ansible.builtin.assert:
+    that: openclaw_gateway_support_expiry | default('') is match('^([0-9]{14})?$')
+    fail_msg: "openclaw_gateway_support_expiry must be YYYYMMDDhhmmss (UTC) or empty."
     quiet: true
 
 - name: Trust the Access SSH CA
@@ -29,13 +38,18 @@
     mode: "0755"
 
 # Access puts the user part of the signed-in email in the certificate.
-- name: Allow only the support address's name as arcforge
+- name: Allow only the support address's name as arcforge, until the grant ends
   ansible.builtin.copy:
     dest: /etc/ssh/arcforge-principals/arcforge
-    content: "{{ openclaw_gateway_customer.support_email.split('@')[0] }}\n"
+    content: "{{ (support_line ~ '\n') if support_line | length > 0 else '' }}"
     owner: root
     group: root
     mode: "0644"
+  vars:
+    support_line: >-
+      {{ ('expiry-time="' ~ openclaw_gateway_support_expiry ~ 'Z" '
+          ~ openclaw_gateway_customer.support_email.split('@')[0])
+         if openclaw_gateway_support_expiry | default('') | length > 0 else '' }}
 
 - name: Point sshd at the CA and the principals
   ansible.builtin.copy:

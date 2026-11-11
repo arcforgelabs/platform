@@ -26,7 +26,8 @@ SHA = "a" * 40
 INTERNAL_SECRETS = {"r2_access_key_id": "SYNTHETIC-ID", "r2_secret_access_key": "SYNTHETIC-SECRET", "backup_passphrase": "SYNTHETIC-RECOVERY"}
 OUTPUTS = {"host_secrets": {"value": {"c0test": {"tunnel_token": "tun-1"}}},
            "build_service_token": {"value": {"client_id": "svc-id-1.access", "client_secret": "svc-secret-1"}},
-           "gateways": {"value": {"c0test": {"ssh_ca_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTY= open-ssh-ca@cloudflareaccess.org"}}}}
+           "gateways": {"value": {"c0test": {"ssh_ca_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTY= open-ssh-ca@cloudflareaccess.org",
+                                              "support_expiry": "20271112000000"}}}}
 
 
 class PlatformCustomerGatewayTests(unittest.TestCase):
@@ -87,6 +88,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         self.assertEqual(seen["cmd"][4:], ["--check", "--diff"])
         self.assertEqual(seen["extra"]["customer"], "c0test")
         self.assertTrue(seen["extra"]["openclaw_gateway_ssh_ca"].startswith("ecdsa-sha2-nistp256 "))
+        self.assertEqual(seen["extra"]["openclaw_gateway_support_expiry"], "20271112000000")
         self.assertEqual(seen["cwd"], os.path.join(work, "c0test", SHA, "ansible"))
         self.assertEqual(seen["mode"], 0o600)
         self.assertEqual(seen["secrets"], {"tunnel_token": "tun-1", "r2_access_key_id": "id-1",
@@ -158,17 +160,37 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         self.assertNotIn("svc-secret-1", " ".join(cmd))
         self.assertIn(("customer-c0test", False), rs.locks)
 
-    def test_refused_with_a_malformed_ssh_ca(self):
-        outputs = {**OUTPUTS, "gateways": {"value": {"c0test": {"ssh_ca_key": "not a key; rm -rf /"}}}}
+    def test_refused_with_a_malformed_ssh_ca_or_grant_end(self):
+        ca = OUTPUTS["gateways"]["value"]["c0test"]["ssh_ca_key"]
+        for gateway in ({"ssh_ca_key": "not a key; rm -rf /"},
+                        {"ssh_ca_key": ca, "support_expiry": "2027-11-12\" name"},
+                        {"ssh_ca_key": ca, "support_expiry": 20271112000000}):
+            outputs = {**OUTPUTS, "gateways": {"value": {"c0test": gateway}}}
+            rs, work, secrets = self.fake()
+
+            def run(cmd, **kw):
+                if cmd[0] != pcg.PLATFORM_TOFU:
+                    raise AssertionError("Ansible ran with a malformed CA or grant end")
+                return types.SimpleNamespace(returncode=0, stdout=json.dumps(outputs).encode())
+
+            with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
+                self.assertEqual(pcg.main(["apply", "c0test", SHA]), 1, gateway)
+
+    def test_no_open_grant_passes_an_empty_grant_end(self):
+        ca = OUTPUTS["gateways"]["value"]["c0test"]["ssh_ca_key"]
+        outputs = {**OUTPUTS, "gateways": {"value": {"c0test": {"ssh_ca_key": ca, "support_expiry": ""}}}}
         rs, work, secrets = self.fake()
+        seen = {}
 
         def run(cmd, **kw):
-            if cmd[0] != pcg.PLATFORM_TOFU:
-                raise AssertionError("Ansible ran with a malformed CA")
-            return types.SimpleNamespace(returncode=0, stdout=json.dumps(outputs).encode())
+            if cmd[0] == pcg.PLATFORM_TOFU:
+                return types.SimpleNamespace(returncode=0, stdout=json.dumps(outputs).encode())
+            seen["extra"] = json.loads(cmd[3])
+            return types.SimpleNamespace(returncode=0)
 
         with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
-            self.assertEqual(pcg.main(["apply", "c0test", SHA]), 1)
+            self.assertEqual(pcg.main(["apply", "c0test", SHA]), 0)
+        self.assertEqual(seen["extra"]["openclaw_gateway_support_expiry"], "")
 
     def test_refused_without_the_build_service_token(self):
         outputs = {"host_secrets": OUTPUTS["host_secrets"]}

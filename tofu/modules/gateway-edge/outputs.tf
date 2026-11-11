@@ -35,3 +35,8 @@ output "ssh_ca_public_key" {
 output "support_open" {
   value = local.support_open
 }
+
+output "support_ssh_expiry" {
+  description = "The grant end as OpenSSH expiry-time (YYYYMMDDhhmmss, UTC) while the grant is open; empty otherwise. The host refuses support certificates after it, with no run needed."
+  value       = local.support_open && var.support_until != "always" ? formatdate("YYYYMMDDhhmmss", var.support_until) : ""
+}

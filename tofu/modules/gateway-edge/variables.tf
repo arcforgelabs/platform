@@ -61,9 +61,10 @@ variable "build_service_token_id" {
   default = ""
 }
 
-# The customer's support grant (platform#986): Arc Forge support may sign in
-# (UI and SSH) only while this RFC 3339 time is in the future. Null: no
-# grant, so support has no access. Internal callers set "always".
+# The customer's support grant (platform#986): the RFC 3339 time it ends.
+# While it is in the future, Access lets support reach the SSH route (the
+# host itself refuses support after this time). Null: no grant. Internal
+# callers set "always": support also on the UI, as before.
 variable "support_until" {
   type    = string
   default = null

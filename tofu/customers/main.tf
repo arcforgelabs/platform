@@ -80,9 +80,10 @@ module "gateway" {
   identity_provider_id   = local.idp_by_login[each.value.login]
   gateway_ssh_public_key = var.gateway_ssh_public_key
   build_service_token_id = cloudflare_zero_trust_access_service_token.build.id
-  # The customer grants support access; the date is the end (platform#986).
-  # yamldecode turns an unquoted date into an RFC 3339 time; keep the day.
-  support_until = try("${substr(tostring(each.value.support_access.until), 0, 10)}T00:00:00Z", null)
+  # The customer grants support access through the end of the until day,
+  # UTC (platform#986). yamldecode turns an unquoted date into an RFC 3339
+  # time; keep the day, and end at 00:00 UTC on the next one.
+  support_until = try(timeadd("${substr(tostring(each.value.support_access.until), 0, 10)}T00:00:00Z", "24h"), null)
 }
 
 # The file name is the client ID, so they can never disagree. The display

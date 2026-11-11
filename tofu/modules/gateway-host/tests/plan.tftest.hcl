@@ -28,6 +28,21 @@ run "customer_host_contract" {
     )
     error_message = "Customer host: no Tailscale, tunnel up at first boot."
   }
+  # The user data holds the tunnel token: only root may reach the metadata
+  # service, and the guard is on before cloudflared or apt runs.
+  assert {
+    condition = (
+      [for f in yamldecode(base64decode(linode_instance.gateway.metadata[0].user_data)).write_files :
+      f.content if f.path == "/etc/arcforge/metadata-guard.nft"] == ["${trimspace(file("metadata-guard.nft"))}\n"] &&
+      length([for f in yamldecode(base64decode(linode_instance.gateway.metadata[0].user_data)).write_files :
+      f if f.path == "/etc/systemd/system/arcforge-metadata-guard.service" && strcontains(f.content, "ExecStart=/usr/sbin/nft -f /etc/arcforge/metadata-guard.nft")]) == 1 &&
+      length(split("apt-get update\n      apt-get install -y cloudflared",
+      split("systemctl enable --now arcforge-metadata-guard.service", base64decode(linode_instance.gateway.metadata[0].user_data))[1])) == 2 &&
+      length(split("systemctl enable --now cloudflared.service",
+      split("systemctl enable --now arcforge-metadata-guard.service", base64decode(linode_instance.gateway.metadata[0].user_data))[1])) == 2
+    )
+    error_message = "Customer host: the metadata guard is written whole and starts before apt and cloudflared."
+  }
   assert {
     condition = (
       linode_instance.gateway.type == "g6-standard-2" &&
@@ -61,6 +76,7 @@ run "maintenance_host_contract" {
       tailscale_tailnet_key.join[0].preauthorized == true &&
       tailscale_tailnet_key.join[0].tags == toset(["tag:maint-gateway"]) &&
       !strcontains(base64decode(linode_instance.gateway.metadata[0].user_data), "path: /etc/cloudflared/token") &&
+      !strcontains(base64decode(linode_instance.gateway.metadata[0].user_data), "arcforge-metadata-guard") &&
       strcontains(base64decode(linode_instance.gateway.metadata[0].user_data), "--advertise-tags=tag:maint-gateway") &&
       strcontains(base64decode(linode_instance.gateway.metadata[0].user_data), "PermitRootLogin no")
     )

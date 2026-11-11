@@ -9,6 +9,7 @@ output "gateways" {
       ssh_hostname    = g.ssh_hostname
       ssh_ca_key      = g.ssh_ca_public_key
       support_open    = g.support_open
+      support_expiry  = g.support_ssh_expiry
       linode_id       = g.linode_id
       public_ips      = g.public_ips
       tunnel_id       = g.tunnel_id

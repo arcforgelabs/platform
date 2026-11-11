@@ -1,0 +1,16 @@
+[Unit]
+Description=Only root may reach the Linode metadata service (platform#986)
+DefaultDependencies=no
+Wants=network-pre.target
+# After nftables.service: its stock /etc/nftables.conf flushes every table.
+After=local-fs.target nftables.service
+Before=network-pre.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/arcforge/metadata-guard.nft
+
+[Install]
+WantedBy=sysinit.target

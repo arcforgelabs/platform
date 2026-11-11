@@ -61,6 +61,9 @@ resource "linode_instance" "gateway" {
       # Set for a host without the tailnet: the tunnel starts at first boot,
       # so the gateway can reach sshd through it before Ansible runs.
       tunnel_token = var.tunnel_token
+      # One source with the openclaw-gateway role (tasks/metadata-guard.yml).
+      metadata_guard      = trimspace(file("${path.module}/metadata-guard.nft"))
+      metadata_guard_unit = trimspace(file("${path.module}/arcforge-metadata-guard.service"))
     }))
   }
 

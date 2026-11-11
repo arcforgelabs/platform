@@ -60,9 +60,13 @@ resource "cloudflare_zero_trust_access_application" "gateway" {
   http_only_cookie_attribute = true
   session_duration           = "24h"
 
+  # Support on the UI only for internal hosts. On a customer Gateway support
+  # works over SSH, which the host itself closes at the grant's end
+  # (platform#986, openclaw-gateway support-ssh.yml); an Access policy only
+  # closes at the next apply.
   policies = concat(
     [{ id = cloudflare_zero_trust_access_policy.staff.id, precedence = 1 }],
-    local.support_open ? [{ id = cloudflare_zero_trust_access_policy.support.id, precedence = 2 }] : [],
+    var.support_until == "always" ? [{ id = cloudflare_zero_trust_access_policy.support.id, precedence = 2 }] : [],
   )
 }
 

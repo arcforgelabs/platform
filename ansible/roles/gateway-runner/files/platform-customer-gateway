@@ -122,6 +122,20 @@ def ssh_ca_key(outputs: dict, client: str) -> str:
     return value.strip()
 
 
+EXPIRY = re.compile(r"[0-9]{14}")
+
+
+def support_expiry(outputs: dict, client: str) -> str:
+    """When the customer's support grant ends (OpenSSH expiry-time, UTC), or "" with no open grant."""
+    gateway = ((outputs.get("gateways") or {}).get("value") or {}).get(client) or {}
+    value = gateway.get("support_expiry")
+    if value in (None, ""):
+        return ""
+    if not isinstance(value, str) or not EXPIRY.fullmatch(value):
+        raise ValueError(f"tofu/customers has an invalid support grant end for {client}")
+    return value
+
+
 def ssh_env(outputs: dict, env: dict) -> dict:
     """The run's environment plus the build service token, for cloudflared only."""
     token = (outputs.get("build_service_token") or {}).get("value") or {}
@@ -366,6 +380,7 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
         internal_identity = None
         run_env = env
         ssh_ca = ""
+        expiry = ""
         if maintenance or team:
             secrets, internal_identity = maintenance_inputs(dest, env, team=team)
         else:
@@ -373,6 +388,7 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
             secrets = {"tunnel_token": tunnel_token(outputs, client), **backup_keys(client)}
             run_env = ssh_env(outputs, env)
             ssh_ca = ssh_ca_key(outputs, client)
+            expiry = support_expiry(outputs, client)
     except rs.Refused as reason:
         print(f"platform-customer-gateway: refused: {reason}", file=sys.stderr)
         return 1
@@ -396,6 +412,8 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
             if ssh_ca:
                 # Public key: sshd trusts it for granted support sessions.
                 extra["openclaw_gateway_ssh_ca"] = ssh_ca
+                # Empty: no open grant, so sshd accepts no support certificate.
+                extra["openclaw_gateway_support_expiry"] = expiry
         if mode == "sandbox-test":
             extra["openclaw_gateway_sandbox_test"] = True
         if mode == "restore-test":

@@ -3,8 +3,9 @@
 # with root login off, and cloudflared. With a tailnet tag: Tailscale joins
 # with that tag and cloudflared is installed but not started; Ansible runs from
 # the gateway over the tailnet to port 2222. Without one (customer Gateways,
-# platform#986): no Tailscale; cloudflared starts with the tunnel token, and
-# Ansible reaches port 2222 through the tunnel. Everything else is the
+# platform#986): no Tailscale; only root may reach the metadata service;
+# cloudflared starts with the tunnel token, and Ansible reaches port 2222
+# through the tunnel. Everything else is the
 # openclaw-gateway role.
 hostname: ${hostname}
 preserve_hostname: false
@@ -44,6 +45,19 @@ write_files:
     content: ${authkey}
 %{ endif ~}
 %{ if tunnel_token != null ~}
+  # This user data holds the tunnel token, and the metadata service gives it
+  # to any local process. Only root may reach that service (metadata-guard.nft;
+  # the openclaw-gateway role keeps the same file and unit).
+  - path: /etc/arcforge/metadata-guard.nft
+    permissions: "0644"
+    owner: root:root
+    content: |
+      ${indent(6, metadata_guard)}
+  - path: /etc/systemd/system/arcforge-metadata-guard.service
+    permissions: "0644"
+    owner: root:root
+    content: |
+      ${indent(6, metadata_guard_unit)}
   # The same file and unit the openclaw-gateway role manages (cloudflared.yml).
   - path: /etc/cloudflared/token
     permissions: "0600"
@@ -95,6 +109,12 @@ write_files:
       }
 
       systemctl daemon-reload
+%{ if tunnel_token != null ~}
+      # Before anything else: apt or a later step must not run with the
+      # metadata service open to other users.
+      command -v nft >/dev/null || { apt-get update; apt-get install -y nftables; }
+      systemctl enable --now arcforge-metadata-guard.service
+%{ endif ~}
       systemctl restart ssh.socket
 
 %{ if tailnet_tag != null ~}
