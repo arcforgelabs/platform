@@ -1,8 +1,9 @@
 import { defineConfig, devices } from '@playwright/test'
 
 // Release-tier sign-in test (proof standard Rule 6): a real Keycloak with
-// the arcforge theme, then the console. It runs before each release and on
-// demand, not on every pull request. See e2e/README.md.
+// the arcforge theme, then the console. The platform CI lane
+// checks-ui-sign-in runs it when the theme, the test or the realm changes.
+// See e2e/README.md.
 export default defineConfig({
   testDir: '.',
   timeout: 60_000,
