@@ -43,7 +43,7 @@ From 4 Nov 2026 13:22 UTC (Samuel): **OpenClaw agents do all platform build work
 | 4.2 | Staff sign-in link and control groups ([#220](https://github.com/arcforgelabs/platform/issues/220)) | Live since 2 Nov. One real staff sign-in with Samuel's YubiKey (`staff-login.py`), and Arc's vault plugin on `/run/openbao-agent/token` |
 | 5.2 | Customer Gateways from customer files ([#117](https://github.com/arcforgelabs/platform/issues/117)) | c0test passes 53 of 54 checks. A rerun with the #715 fix, then the Horizon and Embark rebuilds |
 | 5.3 | Tailnet lock, flow logs, one tag per box ([#194](https://github.com/arcforgelabs/platform/issues/194)) | Not started. Waits on 5.2 |
-| 5.4 | Golden workstation; workstation-01 rebuild ([#201](https://github.com/arcforgelabs/platform/issues/201), [#699](https://github.com/arcforgelabs/platform/issues/699)) | The encrypted X Forge rebuild, which needs Samuel's separate wipe approval |
+| 5.4 | Recommended workstation; workstation-01 rebuild ([#201](https://github.com/arcforgelabs/platform/issues/201), [#699](https://github.com/arcforgelabs/platform/issues/699)) | The encrypted X Forge rebuild, which needs Samuel's separate wipe approval |
 
 The 13-line clean-up list at the end of #215 is also open.
 

@@ -1,10 +1,10 @@
-# The golden workstation (platform#201). One standard for every Arc Forge
+# The recommended workstation (platform#201). One standard for every Arc Forge
 # workstation, so a dead or compromised machine is wiped and built again
 # from code. Each control names the fact that the audit reads
 # (scripts/workstation/audit-linux, audit-windows.ps1) and what that fact
-# must be. scripts/workstation/golden-check.py compares the two.
+# must be. scripts/workstation/setup-check.py compares the two.
 #
-# level:   must   = the machine is not golden until it passes, or has a dated
+# level:   must   = the machine is not at the recommended setup until it passes, or has a dated
 #                   exception in tofu/tailscale/devices.yaml.
 #          should = a target. The check reports it, but it does not fail.
 # os:      the OS families the control applies to.
@@ -24,7 +24,7 @@
 #          role (ansible/roles/workstation, job in brackets), samuel (a hand
 #          step), or another role.
 
-schema: arc-forge-golden-workstation/v1
+schema: arc-forge-recommended-workstation/v1
 latest_ubuntu: "26.04"
 
 controls:

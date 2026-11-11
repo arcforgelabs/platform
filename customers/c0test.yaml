@@ -1,4 +1,4 @@
-# Golden rebuild test host (platform#122, scripts/golden-rebuild). Never a client.
+# Recommended setup rebuild test host (platform#122, scripts/recommended-setup-rebuild). Never a client.
 id: c0test
 display_name: Arc Forge golden test
 login: email_code

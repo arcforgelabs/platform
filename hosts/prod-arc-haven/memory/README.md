@@ -67,7 +67,7 @@ is separate). This patch does not install a second deployment system.
    Until that gate is cleared, label notes retrieval unavailable rather than
    restored. Home owns this gate and the following 24-hour validation path.
 
-The existing customer Ansible role is NOT a Haven apply route. Its golden.yml
+The existing customer Ansible role is NOT a Haven apply route. Its recommended-setup.yml
 stops/writes/starts a Gateway and sets unrelated customer sandbox/auth settings.
 Do not point platform-customer-gateway at Haven, run the full role here, or edit
 ~/.openclaw/openclaw.json by hand. This task does not grant protected merge,
@@ -78,7 +78,7 @@ platform apply, restart, or break-glass authority.
 The customer role keeps session-memory defaults when cold storage is off.
 A shared assertion rejects cold storage with global or per-agent session
 sources, including those implied by rememberAcrossConversations and its personal
-DM-scope default. It runs before a golden write and in read-only checks.yml;
+DM-scope default. It runs before a recommended setup write and in read-only checks.yml;
 legacy agents.list configurations fail closed for migration rather than bypassing
 per-agent checks.
 Its memory-scope tag reads only the saved config, without calling OpenClaw.

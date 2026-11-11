@@ -22,8 +22,8 @@ ROLE = Path(__file__).resolve().parents[1]
 class InternalProfile(unittest.TestCase):
     def test_rendered_beta_profile_and_unchanged_customer_policy(self):
         defaults = yaml.safe_load((ROLE / 'defaults/main.yml').read_text())
-        customer = yaml.safe_load((ROLE / 'tests/golden-vars.yml').read_text())
-        template = trust_as_template((ROLE / 'templates/golden.json.j2').read_text())
+        customer = yaml.safe_load((ROLE / 'tests/recommended-setup-vars.yml').read_text())
+        template = trust_as_template((ROLE / 'templates/recommended-setup.json.j2').read_text())
         for profile, key in [('customer', False), ('customer', True), ('maintenance', False), ('maintenance', True)]:
             with self.subTest(profile=profile, memory_key=key):
                 values = defaults | customer | {
@@ -86,8 +86,8 @@ class InternalProfile(unittest.TestCase):
 
     def test_internal_write_removes_legacy_embedding_key_and_keeps_other_plugins(self):
         defaults = yaml.safe_load((ROLE / 'defaults/main.yml').read_text())
-        customer = yaml.safe_load((ROLE / 'tests/golden-vars.yml').read_text())
-        with tempfile.TemporaryDirectory(prefix='knowledge-golden-') as tmp:
+        customer = yaml.safe_load((ROLE / 'tests/recommended-setup-vars.yml').read_text())
+        with tempfile.TemporaryDirectory(prefix='knowledge-setup-') as tmp:
             root = Path(tmp);state = root / '.openclaw';state.mkdir()
             config = state / 'openclaw.json'
             config.write_text(json.dumps({
@@ -112,9 +112,9 @@ class InternalProfile(unittest.TestCase):
                 'openclaw_gateway_identity': {'agent_id': 'aegis', 'agent_name': 'Aegis',
                     'staff': {'emails': ['staff@arcforge.au']}, 'support_email': 'staff@arcforge.au'},
             }
-            play = root / 'golden.json'
+            play = root / 'recommended-setup.json'
             play.write_text(json.dumps([{'hosts': 'localhost', 'connection': 'local', 'gather_facts': False,
-                'vars': values, 'tasks': [{'ansible.builtin.include_role': {'name': str(ROLE), 'tasks_from': 'golden'}}]}]))
+                'vars': values, 'tasks': [{'ansible.builtin.include_role': {'name': str(ROLE), 'tasks_from': 'recommended-setup'}}]}]))
             result = subprocess.run([shutil.which('ansible-playbook'), '-i', 'localhost,', str(play)],
                 text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30,
                 env=dict(os.environ, ANSIBLE_ROLES_PATH=str(ROLE.parent)))

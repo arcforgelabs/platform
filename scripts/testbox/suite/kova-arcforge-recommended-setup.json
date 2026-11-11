@@ -1,0 +1,24 @@
+{
+  "id": "arcforge-recommended-setup",
+  "title": "Arc Forge Recommended setup",
+  "objective": "A fresh OpenClaw home with the runtime part of the Arc Forge Recommended setup: every chat in a Docker sandbox with no network, the Gateway-side tool list, per-channel-peer sessions, Skill Workshop off and memory-core dreaming. Gateway auth, bind, secrets and storage stay Kova's, so its checks still reach the Gateway.",
+  "tags": ["arcforge", "recommended-setup", "sandbox"],
+  "setup": [
+    {
+      "id": "apply-arcforge-recommended-setup",
+      "title": "Apply The Recommended Runtime Settings",
+      "intent": "Merge the sandbox, tools, session, skills and memory-core settings from the rendered recommended-setup.json into the env's openclaw.json before the Gateway starts.",
+      "afterPhases": ["env-create", "provision", "baseline", "gateway", "start", "clone"],
+      "commands": [
+        "ocm env exec {env} -- node @APPLY@ --setup @SETUP@"
+      ],
+      "evidence": ["openclaw.json holds the recommended runtime settings"],
+      "collectionIntent": "service-only"
+    }
+  ],
+  "traits": ["config-state", "onboarded-user"],
+  "riskArea": "recommended-setup",
+  "ownerArea": "runtime-startup",
+  "setupEvidence": ["openclaw.json holds the recommended runtime settings"],
+  "cleanupGuarantees": ["disposable env cleanup removes state fixture files"]
+}

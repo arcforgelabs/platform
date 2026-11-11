@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Time one golden rebuild on the warm test host (platform#122): wipe the
+# Time one recommended setup rebuild on the warm test host (platform#122): wipe the
 # OpenClaw layer, run the openclaw-gateway playbook, and wait for the address
 # to answer 302 to Cloudflare Access. Run it on prod-forge-gateway from a copy
 # of a merged commit, as the user that runs the openclaw-gateway playbook:
 #
-#   scripts/golden-rebuild/rebuild.sh [--no-wipe] [--out DIR]
+#   scripts/recommended-setup-rebuild/rebuild.sh [--no-wipe] [--out DIR]
 #
 # The test host is client ID c0test, which scripts/customers/client-id never
 # hands out (platform#514): host prod-gw-c0test-01, file customers/c0test.yaml.
@@ -21,7 +21,7 @@ set -euo pipefail
 
 customer=c0test
 wipe=1
-out="${HOME}/golden-rebuild-results"
+out="${HOME}/recommended-setup-rebuild-results"
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-wipe) wipe=0; shift ;;

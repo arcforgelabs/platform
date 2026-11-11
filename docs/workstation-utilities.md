@@ -4,7 +4,7 @@ Platform now retains source for the installed X Forge utilities audited on
 7 November 2026. This is source custody, not a reinstall or service activation.
 The [manifest](workstation-utilities-manifest.json) names every source blob and
 result SHA-256 from infrastructure `f482c7a76c2096ced9c491773a547d4e217314d0`.
-Use the existing [workstation owner](workstations.md), not a second golden build.
+Use the existing [workstation owner](workstations.md), not a second recommended setup.
 
 ## Verified consumers
 
@@ -28,7 +28,7 @@ Use the existing [workstation owner](workstations.md), not a second golden build
   difference. Codex unit is retained only as the remote-control installer's
   required source dependency; Codex service activity was not established here.
   `install-agent-remote-control.sh` enables units but does not start/restart them;
-  it is an explicit operator step, not a golden-role auto-run.
+  it is an explicit operator step, not a workstation-role auto-run.
 - Bitwarden apt hook matches. The corresponding executable was not verified;
   retain its small installer dependency without claiming activation or equality.
 

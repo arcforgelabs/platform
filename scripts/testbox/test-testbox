@@ -101,7 +101,7 @@ class Sweep(unittest.TestCase):
 
         with mock.patch.object(tb, "RESULTS", results), \
                 mock.patch.object(tb, "read_env", return_value={"VULTR_API_KEY": KEY, "LINODE_TOKEN": KEY}), \
-                mock.patch.object(tb, "render_golden", lambda dest: dest.write_text("{}")), \
+                mock.patch.object(tb, "render_recommended_setup", lambda dest: dest.write_text("{}")), \
                 mock.patch.object(tb.os, "geteuid", return_value=0), \
                 mock.patch.object(tb.subprocess, "run", side_effect=run), \
                 contextlib.redirect_stdout(io.StringIO()):
@@ -141,7 +141,7 @@ class VultrSweep(unittest.TestCase):
 
         with mock.patch.object(tb, "RESULTS", results), \
                 mock.patch.object(tb, "read_env", return_value={"VULTR_API_KEY": KEY, "LINODE_TOKEN": KEY}), \
-                mock.patch.object(tb, "render_golden", lambda dest: dest.write_text("{}")), \
+                mock.patch.object(tb, "render_recommended_setup", lambda dest: dest.write_text("{}")), \
                 mock.patch.object(tb.os, "geteuid", return_value=0), \
                 mock.patch.object(tb.subprocess, "run", side_effect=run), \
                 contextlib.redirect_stdout(io.StringIO()):
@@ -161,7 +161,7 @@ class Manifest(unittest.TestCase):
         here = pathlib.Path(tempfile.mkdtemp())
         out = here / "out"
         (out / "machine").mkdir(parents=True)
-        for name, rc in (("setup", 0), ("machine", 0), ("golden", 0)):
+        for name, rc in (("setup", 0), ("machine", 0), ("recommended-setup", 0)):
             (out / f"{name}.status.json").write_text(json.dumps({"exit": rc, "seconds": 1, "limit": 600}))
         (out / "machine" / "sysbench-cpu-1.txt").write_text("    events per second:  1234.56\n")
         (out / "machine" / "box.json").write_text(json.dumps({"gate": "pass", "cpus": 4}))

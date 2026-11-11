@@ -1,4 +1,4 @@
-# Synthetic customer for test-golden-config.sh. No real names or keys.
+# Synthetic customer for test-recommended-setup.sh. No real names or keys.
 openclaw_gateway_identity:
   id: c0test
   agent_name: Test

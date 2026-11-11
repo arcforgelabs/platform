@@ -1,7 +1,7 @@
 ---
 galaxy_info:
   author: Arc Forge Labs
-  description: Stock OpenClaw Gateway for one customer, set to the golden standard, behind Cloudflare Access
+  description: Stock OpenClaw Gateway for one customer, set to the recommended setup, behind Cloudflare Access
   license: proprietary
   min_ansible_version: "2.16"
   platforms:

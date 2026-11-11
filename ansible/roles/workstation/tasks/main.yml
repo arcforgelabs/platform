@@ -1,8 +1,8 @@
 ---
-# Jobs come from tofu/tailscale/devices.yaml (pushed) or workstations/devices.yaml (local). The golden workstation jobs
+# Jobs come from tofu/tailscale/devices.yaml (pushed) or workstations/devices.yaml (local). The recommended workstation jobs
 # (platform#201) are Linux only for now; Windows gets the audit and the plan
 # in docs/workstation-rebuild.md.
-- name: Golden baseline (Linux)
+- name: Recommended baseline (Linux)
   ansible.builtin.include_tasks: baseline-linux.yml
   when:
     - "'baseline' in workstation_jobs"

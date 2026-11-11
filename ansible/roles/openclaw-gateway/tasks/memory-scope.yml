@@ -22,7 +22,7 @@
       - not (cold_enabled and item.get('memory', {}).get('search', {}).get('rememberAcrossConversations', global_remember))
     fail_msg: >-
       Refusing transcript indexing with cold storage; use saved notes with cross-conversation recall off.
-      Migrate retired agents.list rosters before applying the golden config (platform#791).
+      Migrate retired agents.list rosters before applying the recommended setup (platform#791).
     quiet: true
   loop: "{{ source_owners }}"
   loop_control:

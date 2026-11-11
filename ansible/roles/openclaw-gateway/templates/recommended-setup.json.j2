@@ -1,4 +1,4 @@
-{#- The golden standard (New Customer Gateway, phase 5). Only stock settings;
+{#- The recommended setup (New Customer Gateway, phase 5). Only stock settings;
     every secret is a file SecretRef into ~/.openclaw/secrets.json. -#}
 {%- set c = openclaw_gateway_identity -%}
 {%- set agent_id = openclaw_gateway_agent_id -%}
@@ -15,7 +15,7 @@
 {%- if c.staff.emails | default([]) | length > 0 -%}
 {%- set _ = trusted_proxy.update({'allowUsers': c.staff.emails}) -%}
 {%- endif -%}
-{%- set golden = {
+{%- set setup = {
   'secrets': {'providers': {'main': {'source': 'file', 'path': '~/.openclaw/secrets.json', 'mode': 'json'}}},
   'gateway': {
     'mode': 'local',
@@ -79,12 +79,12 @@
     Never combine cold storage with sessions or cross-conversation recall,
     which adds sessions to indexed sources even with a notes-only array.
     Stock 2026.10.10 memory catch-up fully restores cold chats (platform#791).
-    golden.yml rejects the merged combination before any stop/write. -#}
+    recommended-setup.yml rejects the merged combination before any stop/write. -#}
 {%- if openclaw_gateway_update_channel | default('') | length > 0 -%}
-{%- set _ = golden.update({'update': {'channel': openclaw_gateway_update_channel}}) -%}
+{%- set _ = setup.update({'update': {'channel': openclaw_gateway_update_channel}}) -%}
 {%- endif -%}
 {%- if openclaw_gateway_has_openai_key | bool -%}
-{%- set _ = golden.update({'memory': {'search': {
+{%- set _ = setup.update({'memory': {'search': {
   'provider': 'openai-compatible',
   'model': 'text-embedding-3-small',
   'sources': ['memory', 'sessions'],
@@ -103,11 +103,11 @@
 {%- for email in c.staff.emails -%}
 {%- set _ = identity_scopes.update({email: ['operator.admin'] if email == c.support_email else staff_scopes}) -%}
 {%- endfor -%}
-{%- set _ = golden.gateway.auth.update({'identityScopes': identity_scopes}) -%}
-{# Golden settings are recursively merged: explicitly retire the old observer
+{%- set _ = setup.gateway.auth.update({'identityScopes': identity_scopes}) -%}
+{# Recommended settings are recursively merged: explicitly retire the old observer
    grant too, so a saved observer assignment cannot retain cross-session read. #}
 {%- set denied_role = {'sessions': {'others': 'none'}, 'agents': [], 'scopes': []} -%}
-{%- set _ = golden.gateway.update({'roles': {
+{%- set _ = setup.gateway.update({'roles': {
   'default': 'unassigned',
   'definitions': {
     'unassigned': denied_role,
@@ -118,7 +118,7 @@
 }}) -%}
 {# Internal hosts use Knowledge, not the embedding-based memory-core provider.
    Lossless owns conversational context. Both stores start empty on a fresh host. #}
-{%- set _ = golden.update({'plugins': {
+{%- set _ = setup.update({'plugins': {
   'slots': {'contextEngine': 'lossless-claw', 'memory': 'knowledge'},
   'entries': {
     'lossless-claw': {'enabled': true, 'hooks': {'allowConversationAccess': true}},
@@ -127,9 +127,9 @@
   },
 }}) -%}
 {%- set notes_policy = {'sources': ['memory'], 'rememberAcrossConversations': false} -%}
-{%- set _ = golden.update({'memory': {'search': notes_policy}}) -%}
+{%- set _ = setup.update({'memory': {'search': notes_policy}}) -%}
 {%- endif -%}
 {%- if openclaw_gateway_profile | default('customer') == 'team' -%}
-{%- set _ = golden.update({'worktreeRoot': '/srv/openclaw-worktrees'}) -%}
+{%- set _ = setup.update({'worktreeRoot': '/srv/openclaw-worktrees'}) -%}
 {%- endif -%}
-{{ golden | to_json }}
+{{ setup | to_json }}

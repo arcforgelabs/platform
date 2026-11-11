@@ -1,6 +1,6 @@
-# Golden workstation fields per device (platform#201, workstations/golden.yaml).
+# Recommended workstation fields per device (platform#201, workstations/recommended-setup.yaml).
 # The tailnet name, tags and pushed jobs stay in tofu/tailscale/devices.yaml;
-# this file holds only what the golden standard and the rebuild need.
+# this file holds only what the recommended setup and the rebuild need.
 #
 #   apply:              push  the forge server applies the role (playbooks/workstation.yml)
 #                       local Samuel applies it on the device (playbooks/workstation-local.yml)
@@ -10,7 +10,7 @@
 #   install:            make-autoinstall: the root disk match, and the NVIDIA driver.
 #   allowed_listeners:  ports that may listen on a non-tailnet address.
 #   dotfiles:           device-only files, [{path, content}], path from home.
-#   exceptions:         a golden control this device does not meet yet. Each has a
+#   exceptions:         a recommended setup control this device does not meet yet. Each has a
 #                       reason, an owner and an end date; the check fails after it.
 workstations:
   workstation-01-x-forge:

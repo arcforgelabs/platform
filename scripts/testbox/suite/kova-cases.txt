@@ -1,7 +1,7 @@
 # scenario                state                   repeat on the pin
 fresh-install             fresh                   3
-gateway-performance       arcforge-golden         3
+gateway-performance       arcforge-recommended-setup         3
 gateway-performance       many-bundled-plugins    3
-bundled-plugin-startup    arcforge-golden         3
+bundled-plugin-startup    arcforge-recommended-setup         3
 agent-cold-warm-message   mock-openai-provider    3
-agent-cold-warm-message   arcforge-golden         3
+agent-cold-warm-message   arcforge-recommended-setup         3

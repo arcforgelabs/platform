@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Tests for the golden workstation standard and its check (platform#201).
+"""Tests for the recommended workstation standard and its check (platform#201).
 
-    python3 -I scripts/workstation/test-golden.py
+    python3 -I scripts/workstation/test-recommended-setup.py
 """
 import datetime
 import importlib.util
@@ -18,10 +18,10 @@ import yaml
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 DATA = HERE / "testdata"
-CHECK = HERE / "golden-check.py"
-GOLDEN = yaml.safe_load((ROOT / "workstations/golden.yaml").read_text())
+CHECK = HERE / "setup-check.py"
+STANDARD = yaml.safe_load((ROOT / "workstations/recommended-setup.yaml").read_text())
 
-spec = importlib.util.spec_from_file_location("golden_check", CHECK)
+spec = importlib.util.spec_from_file_location("setup_check", CHECK)
 gc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gc)
 DEVICES = gc.load_devices()
@@ -29,16 +29,16 @@ DEVICES = gc.load_devices()
 
 def results(fixture, today="2026-10-26", device=None):
     audit = json.loads((DATA / fixture).read_text())
-    rows = gc.check(audit, device or audit["hostname"], GOLDEN, DEVICES, datetime.date.fromisoformat(today))
+    rows = gc.check(audit, device or audit["hostname"], STANDARD, DEVICES, datetime.date.fromisoformat(today))
     return {r["control"]: r["result"] for r in rows}
 
 
-class GoldenFileTests(unittest.TestCase):
+class RecommendedSetupFileTests(unittest.TestCase):
     def test_controls_are_well_formed(self) -> None:
-        ids = [c["id"] for c in GOLDEN["controls"]]
+        ids = [c["id"] for c in STANDARD["controls"]]
         self.assertEqual(len(ids), len(set(ids)), "duplicate control id")
         ops = {"equals", "empty", "at_least", "includes", "excludes", "equals_device", "within_device"}
-        for c in GOLDEN["controls"]:
+        for c in STANDARD["controls"]:
             self.assertIn(c["level"], ("must", "should"), c["id"])
             self.assertLessEqual(set(c["os"]), {"linux", "windows"}, c["id"])
             self.assertEqual(len(c["expect"]), 1, c["id"])
@@ -46,9 +46,9 @@ class GoldenFileTests(unittest.TestCase):
             self.assertTrue(c["why"].strip() and c["owner"].strip(), c["id"])
 
     def test_device_fields_have_the_right_shape(self) -> None:
-        # Each exception names a golden control and has a reason, an owner
+        # Each exception names a recommended setup control and has a reason, an owner
         # and an end date, so it cannot stay forever.
-        controls = {c["id"] for c in GOLDEN["controls"]}
+        controls = {c["id"] for c in STANDARD["controls"]}
         tailnet = yaml.safe_load((ROOT / "tofu/tailscale/devices.yaml").read_text())["devices"]
         for name, d in DEVICES.items():
             self.assertIn(d["os"], ("linux", "windows"), name)
@@ -62,26 +62,26 @@ class GoldenFileTests(unittest.TestCase):
                 self.assertIsInstance(e["until"], datetime.date, f"{name}: until must be a date (YYYY-MM-DD)")
 
     def test_latest_ubuntu_matches_the_os_control(self) -> None:
-        os_latest = next(c for c in GOLDEN["controls"] if c["id"] == "os-latest")
-        self.assertEqual(os_latest["expect"]["at_least"], GOLDEN["latest_ubuntu"])
+        os_latest = next(c for c in STANDARD["controls"] if c["id"] == "os-latest")
+        self.assertEqual(os_latest["expect"]["at_least"], STANDARD["latest_ubuntu"])
 
     def test_the_audit_reads_every_linux_fact(self) -> None:
         # Each fact a Linux control needs is a key the audit writes.
         source = (HERE / "audit-linux").read_text()
-        for c in GOLDEN["controls"]:
+        for c in STANDARD["controls"]:
             if "linux" in c["os"]:
                 self.assertIn(f'"{c["fact"]}":', source, c["id"])
 
     def test_the_windows_audit_reads_every_windows_fact(self) -> None:
         source = (HERE / "audit-windows.ps1").read_text()
-        for c in GOLDEN["controls"]:
+        for c in STANDARD["controls"]:
             if "windows" in c["os"] and c["fact"] != "hostname":
                 self.assertRegex(source, rf"\b{c['fact']}\s*=", c["id"])
 
 
 class CheckTests(unittest.TestCase):
-    def test_a_golden_laptop_passes_every_control(self) -> None:
-        r = results("laptop-golden.json")
+    def test_a_recommended_setup_laptop_passes_every_control(self) -> None:
+        r = results("laptop-recommended-setup.json")
         self.assertEqual({k for k, v in r.items() if v != "PASS"}, set())
 
     def test_workstation_01_today_shows_its_gaps(self) -> None:
@@ -96,9 +96,9 @@ class CheckTests(unittest.TestCase):
 
     def test_a_recovery_key_fails_the_standard(self) -> None:
         # Samuel's rule (26 Oct 2026): no code that bypasses the YubiKeys.
-        audit = json.loads((DATA / "laptop-golden.json").read_text())
+        audit = json.loads((DATA / "laptop-recommended-setup.json").read_text())
         audit["luks_unlock"] = ["fido2", "recovery", "tpm2"]
-        rows = {r["control"]: r["result"] for r in gc.check(audit, "samuel-laptop", GOLDEN, DEVICES, datetime.date(2026, 10, 26))}
+        rows = {r["control"]: r["result"] for r in gc.check(audit, "samuel-laptop", STANDARD, DEVICES, datetime.date(2026, 10, 26))}
         self.assertEqual(rows["disk-no-recovery-code"], "FAIL")
         self.assertEqual(rows["disk-unlock"], "PASS")
 
@@ -114,14 +114,14 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(r["tailscale"], "FAIL")           # untagged until devices.tf applies
 
     def test_exit_code_fails_on_a_must_control(self) -> None:
-        ok = subprocess.run([sys.executable, "-I", str(CHECK), str(DATA / "laptop-golden.json"), "--today", "2026-10-26"], capture_output=True, text=True)
+        ok = subprocess.run([sys.executable, "-I", str(CHECK), str(DATA / "laptop-recommended-setup.json"), "--today", "2026-10-26"], capture_output=True, text=True)
         self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
         bad = subprocess.run([sys.executable, "-I", str(CHECK), str(DATA / "workstation-01-today.json"), "--today", "2026-10-26"], capture_output=True, text=True)
         self.assertEqual(bad.returncode, 1)
         self.assertIn("FAIL      must   backup", bad.stdout)
 
     def test_an_unknown_device_is_refused(self) -> None:
-        r = subprocess.run([sys.executable, "-I", str(CHECK), "--device", "nope", str(DATA / "laptop-golden.json")], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, "-I", str(CHECK), "--device", "nope", str(DATA / "laptop-recommended-setup.json")], capture_output=True, text=True)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("not in workstations/devices.yaml", r.stderr)
 

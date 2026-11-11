@@ -52,11 +52,11 @@ standalone/customer defaults remain the existing PATH command. The team-only,
 root-owned /usr/local/libexec/openclaw-team-cli entry is rendered from this same
 selector for the fixed operator model-login route; it never discovers a package
 through PATH. This is a command binding, not another updater or privilege grant.
-The golden config selects update.channel: dev. Existing installations are not
+The recommended setup selects update.channel: dev. Existing installations are not
 silently converted or reset by a role rerun: source drift fails closed.
 
 Before opening ingress, qualify this exact checkout in isolation: full UI/core
-build, golden configuration with Lossless/Knowledge, CLI/schema, readiness,
+build, recommended setup with Lossless/Knowledge, CLI/schema, readiness,
 staff/admin sign-in and guest denial, widget rendering, a persisted real turn,
 and the storage/backup/restore gates in the team plan. Record repository origin,
 full SHA, package/Node/pnpm/plugin versions, installer hash, installed CLI and

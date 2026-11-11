@@ -1,12 +1,12 @@
 ---
-# The golden Linux jobs on the machine this runs on, for a device with
+# The recommended setup Linux jobs on the machine this runs on, for a device with
 # `apply: local` in workstations/devices.yaml (the laptop: nothing deploys to
 # it, platform#194). Samuel runs it on the device, from a merged commit:
 #   cd ansible && sudo ansible-playbook playbooks/workstation-local.yml -e device=samuel-laptop --check --diff
 #   cd ansible && sudo ansible-playbook playbooks/workstation-local.yml -e device=samuel-laptop
 # Then: sudo python3 -I ../scripts/workstation/audit-linux > /tmp/audit.json &&
-#       python3 -I ../scripts/workstation/golden-check.py /tmp/audit.json
-- name: Golden jobs on this machine
+#       python3 -I ../scripts/workstation/setup-check.py /tmp/audit.json
+- name: Recommended setup jobs on this machine
   hosts: localhost
   connection: local
   gather_facts: false

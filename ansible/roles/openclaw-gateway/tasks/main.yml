@@ -24,8 +24,8 @@
 - name: Secrets file
   ansible.builtin.import_tasks: secrets.yml
 
-- name: Golden configuration
-  ansible.builtin.import_tasks: golden.yml
+- name: Recommended setup
+  ansible.builtin.import_tasks: recommended-setup.yml
 
 - name: Backups to R2
   ansible.builtin.import_tasks: backups.yml
