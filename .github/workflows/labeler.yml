@@ -45,7 +45,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.sha }}
+          # Use the workflow revision. An older event can carry a stale base SHA.
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
           sparse-checkout: |
             /.github/labeler.yml
@@ -131,7 +132,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.sha }}
+          # Use the workflow revision. An older event can carry a stale base SHA.
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
           sparse-checkout: /scripts/github/labeler-labels.mjs
           sparse-checkout-cone-mode: false
@@ -201,7 +203,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ github.sha }}
+          # Use the workflow revision. An older event can carry a stale base SHA.
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
           sparse-checkout: /scripts/github/labeler-labels.mjs
           sparse-checkout-cone-mode: false
