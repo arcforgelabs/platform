@@ -36,6 +36,22 @@ From a root shell on prod-forge-gateway, in a checkout of main:
 The `ignore_changes` settings make sure an import never turns into an
 update or a replacement of the item being deleted.
 
+## Fixed retire job (Arc)
+
+Arc's certificate operator runs steps 1 to 4 below as one fixed job, with
+no hand step but the two approvals: `1047 retire-worker-hooks <main SHA>`
+(or `retire-worker-connect`, after its own Deploy record and go). The
+installed `platform-retire-worker` takes only the target name and a full main
+SHA. It mints a 1-hour read key and finds the custom domain and zone ids, then
+mints a 1-day write key (Workers Scripts Write on the account, Workers Routes
+Write on that zone, R2 item write on the state bucket). Each mint is a
+`--job-approval` sign-in that Samuel approves. It sets `apply/retire.env` aside
+and puts it back at the end. It applies only a plan that is exactly the two
+imports, then two plans that are each exactly one delete (custom domain, then
+Worker). Any other change stops it. The Deploy record lists the two keys
+(`platform-retire-<name>-read-<stamp>` and `platform-retire-<name>-<stamp>`)
+for revoke; both also expire. Step 5 below stays a check.
+
 ## hooks.arcforge.au
 
 As an operator on prod-forge-gateway (no root shell; `docs/gateway-access.md`),

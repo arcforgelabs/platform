@@ -205,6 +205,10 @@ class ReviewedPlanTests(unittest.TestCase):
                 for ref in (SHA, "main", "A" * 40, SHA + " --target=x"):
                     self.assertEqual(bool(allowed("/usr/local/sbin/platform-reviewed-plan", "tofu/" + stack + " " + ref)),
                                      account == "arc-operator" and stack in ("console", "keycloak") and ref == SHA)
+            for target in ("hooks", "connect", "other", "hooks connect"):
+                for ref in (SHA, "main", "A" * 40, SHA + " --target=x"):
+                    self.assertEqual(bool(allowed("/usr/local/sbin/platform-retire-worker", target + " " + ref)),
+                                     account == "arc-operator" and target in ("hooks", "connect") and ref == SHA)
             self.assertFalse(any(path == "/usr/local/sbin/platform-tofu" for path, args in grants))
 
 
