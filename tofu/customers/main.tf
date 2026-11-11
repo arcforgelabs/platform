@@ -80,10 +80,25 @@ module "gateway" {
   identity_provider_id   = local.idp_by_login[each.value.login]
   gateway_ssh_public_key = var.gateway_ssh_public_key
   build_service_token_id = cloudflare_zero_trust_access_service_token.build.id
+  # The customer grants support access; the date is the end (platform#986).
+  # yamldecode turns an unquoted date into an RFC 3339 time; keep the day.
+  support_until = try("${substr(tostring(each.value.support_access.until), 0, 10)}T00:00:00Z", null)
 }
 
 # The file name is the client ID, so they can never disagree. The display
 # name is the only place the client's real name is written (platform#514).
+# A grant names who made it and where it is recorded (platform#986).
+check "support_grants" {
+  assert {
+    condition = alltrue([for c in local.customers : try(c.support_access, null) == null || (
+      can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}($|T00:00:00Z$)", tostring(c.support_access.until))) &&
+      trimspace(try(c.support_access.granted_by, "")) != "" &&
+      can(regex("^#[0-9]+$", try(c.support_access.record, "")))
+    )])
+    error_message = "support_access needs until (YYYY-MM-DD), granted_by and record (#<issue>)."
+  }
+}
+
 check "file_names" {
   assert {
     condition     = alltrue([for k, c in local.customers : try(c.id, k) == k])

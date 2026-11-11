@@ -7,6 +7,8 @@ output "gateways" {
       widget_hostname = g.widget_hostname
       host            = g.host
       ssh_hostname    = g.ssh_hostname
+      ssh_ca_key      = g.ssh_ca_public_key
+      support_open    = g.support_open
       linode_id       = g.linode_id
       public_ips      = g.public_ips
       tunnel_id       = g.tunnel_id

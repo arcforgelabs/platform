@@ -108,6 +108,20 @@ def tunnel_token(outputs: dict, client: str) -> str:
     return value
 
 
+SSH_CA = re.compile(r"(ecdsa-sha2-nistp256|ssh-ed25519|ssh-rsa) [A-Za-z0-9+/=]{16,4096}( [\x20-\x7e]{0,200})?")
+
+
+def ssh_ca_key(outputs: dict, client: str) -> str:
+    """The Access short-lived certificate CA for this host (public), or ""."""
+    gateway = ((outputs.get("gateways") or {}).get("value") or {}).get(client) or {}
+    value = gateway.get("ssh_ca_key")
+    if value in (None, ""):
+        return ""
+    if not isinstance(value, str) or not SSH_CA.fullmatch(value.strip()):
+        raise ValueError(f"tofu/customers has an invalid SSH CA key for {client}")
+    return value.strip()
+
+
 def ssh_env(outputs: dict, env: dict) -> dict:
     """The run's environment plus the build service token, for cloudflared only."""
     token = (outputs.get("build_service_token") or {}).get("value") or {}
@@ -351,12 +365,14 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
             return 0
         internal_identity = None
         run_env = env
+        ssh_ca = ""
         if maintenance or team:
             secrets, internal_identity = maintenance_inputs(dest, env, team=team)
         else:
             outputs = customer_outputs(dest, env)
             secrets = {"tunnel_token": tunnel_token(outputs, client), **backup_keys(client)}
             run_env = ssh_env(outputs, env)
+            ssh_ca = ssh_ca_key(outputs, client)
     except rs.Refused as reason:
         print(f"platform-customer-gateway: refused: {reason}", file=sys.stderr)
         return 1
@@ -377,6 +393,9 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
             extra["openclaw_gateway_internal"] = internal_identity
         else:
             extra["customer"] = client
+            if ssh_ca:
+                # Public key: sshd trusts it for granted support sessions.
+                extra["openclaw_gateway_ssh_ca"] = ssh_ca
         if mode == "sandbox-test":
             extra["openclaw_gateway_sandbox_test"] = True
         if mode == "restore-test":

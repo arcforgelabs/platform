@@ -13,16 +13,18 @@ module "edge" {
   ssh_hostname    = local.ssh_hostname
   # The gateway's build runs reach sshd through the tunnel (platform#986).
   build_service_token_id = var.build_service_token_id
-  tunnel_name            = "${var.client_id}-gw"
-  backup_bucket          = "${var.client_id}-gw-backups"
-  dns_comment            = "${var.client_id} OpenClaw, tofu/customers"
-  staff_email_domain     = var.staff_email_domain
-  staff_emails           = var.staff_emails
-  support_group_id       = var.support_group_id
-  account_id             = var.account_id
-  zone_id                = var.zone_id
-  team_name              = var.team_name
-  identity_provider_id   = var.identity_provider_id
+  # Only the customer's grant opens support access (platform#986).
+  support_until        = var.support_until
+  tunnel_name          = "${var.client_id}-gw"
+  backup_bucket        = "${var.client_id}-gw-backups"
+  dns_comment          = "${var.client_id} OpenClaw, tofu/customers"
+  staff_email_domain   = var.staff_email_domain
+  staff_emails         = var.staff_emails
+  support_group_id     = var.support_group_id
+  account_id           = var.account_id
+  zone_id              = var.zone_id
+  team_name            = var.team_name
+  identity_provider_id = var.identity_provider_id
 }
 
 # Preserve existing state, including both keyed DNS records and the token data.

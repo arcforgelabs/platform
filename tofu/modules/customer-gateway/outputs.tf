@@ -52,3 +52,12 @@ output "host_secrets" {
     tunnel_token = module.edge.host_secrets.tunnel_token
   }
 }
+
+output "ssh_ca_public_key" {
+  description = "Not secret. The openclaw-gateway role makes sshd trust it."
+  value       = module.edge.ssh_ca_public_key
+}
+
+output "support_open" {
+  value = module.edge.support_open
+}

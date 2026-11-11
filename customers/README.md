@@ -45,6 +45,10 @@ staff:
 support_email: support@example.com  # Arc Forge support: administrator in OpenClaw, 8 h in Access
 agent_name: Acme
 # instance: "02"               # only for a replacement; default 01
+# support_access:              # only when the customer grants it (platform#986)
+#   until: 2027-11-11          # support access ends at the first plan after this day
+#   granted_by: Jo Admin       # the customer's admin who granted it
+#   record: "#1234"            # the issue or Deploy record that holds their written OK
 ```
 
 | Field | Goes to |
@@ -55,8 +59,9 @@ agent_name: Acme
 | `instance` | The host name. Optional, two digits, default `01` |
 | `login` | The only login method on the Access app |
 | `staff.email_domain` or `staff.emails` | The `<client id> staff` Access group. `staff.emails` is also OpenClaw's `allowUsers` |
-| `support_email` | The shared `Arc Forge support (customers)` Access group, and OpenClaw's `identityScopes` (admin) |
+| `support_email` | The shared `Arc Forge support (customers)` Access group (used only while `support_access` is open), OpenClaw's `identityScopes` (admin), and the only certificate name sshd accepts as `arcforge` |
 | `agent_name` | `openclaw onboard --agent-name` |
+| `support_access` | Optional. The customer's grant: while `until` is in the future, the support policy is on the UI app and the SSH app, and Access signs a short-lived SSH certificate for each support session. No grant: Arc Forge support has no access. Later the console writes this field when a customer admin presses the grant button (platform#986) |
 
 No secret goes in this folder. Staff addresses are personal information:
 list only the people the customer named.

@@ -37,5 +37,9 @@
   ansible.builtin.import_tasks: no-tailnet.yml
   when: openclaw_gateway_profile == 'customer'
 
+- name: Support sessions with Access short-lived certificates (platform#986)
+  ansible.builtin.import_tasks: support-ssh.yml
+  when: openclaw_gateway_profile == 'customer' and openclaw_gateway_ssh_ca | default('') | length > 0
+
 - name: Acceptance checks
   ansible.builtin.import_tasks: checks.yml

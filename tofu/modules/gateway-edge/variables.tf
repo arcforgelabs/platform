@@ -60,3 +60,15 @@ variable "build_service_token_id" {
   type    = string
   default = ""
 }
+
+# The customer's support grant (platform#986): Arc Forge support may sign in
+# (UI and SSH) only while this RFC 3339 time is in the future. Null: no
+# grant, so support has no access. Internal callers set "always".
+variable "support_until" {
+  type    = string
+  default = null
+  validation {
+    condition     = var.support_until == null || var.support_until == "always" || can(timecmp(var.support_until, "2026-01-01T00:00:00Z"))
+    error_message = "support_until is null, \"always\" (internal hosts only) or an RFC 3339 time."
+  }
+}

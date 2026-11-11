@@ -72,6 +72,12 @@ run "two_customers" {
     error_message = "One shared build service token, 90 days (code-mint limit)."
   }
 
+  # Support access only with the customer's grant (platform#986).
+  assert {
+    condition     = output.gateways["czed00"].support_open == true && output.gateways["cacme0"].support_open == false
+    error_message = "Support opens only for a customer file with a running grant."
+  }
+
   # Host
   assert {
     condition     = module.gateway["czed00"].host == "prod-gw-czed00-01" && module.gateway["cacme0"].host == "prod-gw-cacme0-02"
@@ -172,4 +178,14 @@ run "display_name_is_required" {
   }
 
   expect_failures = [check.file_names]
+}
+
+run "grant_without_who_and_record_is_refused" {
+  command = plan
+
+  variables {
+    customers_dir = "tests/fixtures/bad-grant"
+  }
+
+  expect_failures = [check.support_grants]
 }

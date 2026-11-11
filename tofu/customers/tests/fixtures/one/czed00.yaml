@@ -5,3 +5,7 @@ staff:
   email_domain: zed.example
 support_email: support@arcforge.example
 agent_name: Zed
+support_access:
+  until: 2999-01-01
+  granted_by: Zed admin (synthetic)
+  record: "#986"

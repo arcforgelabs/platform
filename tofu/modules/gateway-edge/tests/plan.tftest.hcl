@@ -150,3 +150,55 @@ run "ssh_route_on_ui_hostname_is_refused" {
   }
   expect_failures = [var.ssh_hostname]
 }
+
+run "support_closed_without_a_grant" {
+  command = plan
+  assert {
+    condition     = length(cloudflare_zero_trust_access_application.gateway.policies) == 1
+    error_message = "No grant: only the customer's staff policy is on the UI app."
+  }
+}
+
+run "support_open_while_the_grant_runs" {
+  command = plan
+  variables {
+    ssh_hostname           = "cacme0-ssh.arcforge.space"
+    build_service_token_id = "svc-token-build"
+    support_until          = "2999-01-01T00:00:00Z"
+  }
+  assert {
+    condition = (
+      length(cloudflare_zero_trust_access_application.gateway.policies) == 2 &&
+      length(cloudflare_zero_trust_access_application.ssh[0].policies) == 2 &&
+      length(cloudflare_zero_trust_access_short_lived_certificate.ssh) == 1
+    )
+    error_message = "Open grant: support on the UI and SSH apps; SSH sessions get short-lived certificates."
+  }
+}
+
+run "support_closed_after_the_grant_ends" {
+  command = plan
+  variables {
+    ssh_hostname           = "cacme0-ssh.arcforge.space"
+    build_service_token_id = "svc-token-build"
+    support_until          = "2026-01-02T00:00:00Z"
+  }
+  assert {
+    condition = (
+      length(cloudflare_zero_trust_access_application.gateway.policies) == 1 &&
+      length(cloudflare_zero_trust_access_application.ssh[0].policies) == 1
+    )
+    error_message = "Ended grant: support is off both apps at the next plan."
+  }
+}
+
+run "internal_host_keeps_support" {
+  command = plan
+  variables {
+    support_until = "always"
+  }
+  assert {
+    condition     = length(cloudflare_zero_trust_access_application.gateway.policies) == 2
+    error_message = "Internal hosts keep the support policy."
+  }
+}

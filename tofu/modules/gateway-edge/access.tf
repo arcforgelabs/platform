@@ -1,4 +1,9 @@
 locals {
+  # Support access exists only while a grant is open (platform#986). The
+  # check uses the plan time, so an expired grant closes at the next plan
+  # and apply.
+  support_open = var.support_until == "always" || (var.support_until != null && try(timecmp(var.support_until, plantimestamp()) > 0, false))
+
   # One rule per address, or one for the domain.
   staff_include = concat(
     var.staff_email_domain == "" ? [] : [{ email_domain = { domain = var.staff_email_domain } }],
@@ -55,15 +60,15 @@ resource "cloudflare_zero_trust_access_application" "gateway" {
   http_only_cookie_attribute = true
   session_duration           = "24h"
 
-  policies = [
-    { id = cloudflare_zero_trust_access_policy.staff.id, precedence = 1 },
-    { id = cloudflare_zero_trust_access_policy.support.id, precedence = 2 },
-  ]
+  policies = concat(
+    [{ id = cloudflare_zero_trust_access_policy.staff.id, precedence = 1 }],
+    local.support_open ? [{ id = cloudflare_zero_trust_access_policy.support.id, precedence = 2 }] : [],
+  )
 }
 
-# SSH through the tunnel (platform#986): the gateway's build runs only, with
-# the shared service token. No person gets in by this route yet; support
-# access comes from a grant that the customer makes (platform#986 design).
+# SSH through the tunnel (platform#986): the gateway's build runs with the
+# shared service token, and Arc Forge support only while the customer's grant
+# is open. People get a short-lived certificate from Access for each session.
 resource "cloudflare_zero_trust_access_policy" "build" {
   count = var.ssh_hostname == "" ? 0 : 1
 
@@ -96,7 +101,18 @@ resource "cloudflare_zero_trust_access_application" "ssh" {
   app_launcher_visible = false
   session_duration     = "1h"
 
-  policies = [
-    { id = cloudflare_zero_trust_access_policy.build[0].id, precedence = 1 },
-  ]
+  policies = concat(
+    [{ id = cloudflare_zero_trust_access_policy.build[0].id, precedence = 1 }],
+    local.support_open ? [{ id = cloudflare_zero_trust_access_policy.support.id, precedence = 2 }] : [],
+  )
+}
+
+# Access signs a short-lived SSH certificate for each support session. sshd
+# trusts this CA (openclaw-gateway role, sshd drop-in); no long-lived staff
+# key is ever on the host.
+resource "cloudflare_zero_trust_access_short_lived_certificate" "ssh" {
+  count = var.ssh_hostname == "" ? 0 : 1
+
+  account_id = var.account_id
+  app_id     = cloudflare_zero_trust_access_application.ssh[0].id
 }

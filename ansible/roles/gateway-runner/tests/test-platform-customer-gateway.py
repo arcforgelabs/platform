@@ -25,7 +25,8 @@ pcg = load("platform_customer_gateway", os.path.join(FILES, "platform-customer-g
 SHA = "a" * 40
 INTERNAL_SECRETS = {"r2_access_key_id": "SYNTHETIC-ID", "r2_secret_access_key": "SYNTHETIC-SECRET", "backup_passphrase": "SYNTHETIC-RECOVERY"}
 OUTPUTS = {"host_secrets": {"value": {"c0test": {"tunnel_token": "tun-1"}}},
-           "build_service_token": {"value": {"client_id": "svc-id-1.access", "client_secret": "svc-secret-1"}}}
+           "build_service_token": {"value": {"client_id": "svc-id-1.access", "client_secret": "svc-secret-1"}},
+           "gateways": {"value": {"c0test": {"ssh_ca_key": "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTY= open-ssh-ca@cloudflareaccess.org"}}}}
 
 
 class PlatformCustomerGatewayTests(unittest.TestCase):
@@ -85,6 +86,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         self.assertEqual(seen["cmd"][:3], ["ansible-playbook", "playbooks/openclaw-gateway.yml", "--extra-vars"])
         self.assertEqual(seen["cmd"][4:], ["--check", "--diff"])
         self.assertEqual(seen["extra"]["customer"], "c0test")
+        self.assertTrue(seen["extra"]["openclaw_gateway_ssh_ca"].startswith("ecdsa-sha2-nistp256 "))
         self.assertEqual(seen["cwd"], os.path.join(work, "c0test", SHA, "ansible"))
         self.assertEqual(seen["mode"], 0o600)
         self.assertEqual(seen["secrets"], {"tunnel_token": "tun-1", "r2_access_key_id": "id-1",
@@ -155,6 +157,18 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         self.assertEqual(kw["env"]["TUNNEL_SERVICE_TOKEN_SECRET"], "svc-secret-1")
         self.assertNotIn("svc-secret-1", " ".join(cmd))
         self.assertIn(("customer-c0test", False), rs.locks)
+
+    def test_refused_with_a_malformed_ssh_ca(self):
+        outputs = {**OUTPUTS, "gateways": {"value": {"c0test": {"ssh_ca_key": "not a key; rm -rf /"}}}}
+        rs, work, secrets = self.fake()
+
+        def run(cmd, **kw):
+            if cmd[0] != pcg.PLATFORM_TOFU:
+                raise AssertionError("Ansible ran with a malformed CA")
+            return types.SimpleNamespace(returncode=0, stdout=json.dumps(outputs).encode())
+
+        with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
+            self.assertEqual(pcg.main(["apply", "c0test", SHA]), 1)
 
     def test_refused_without_the_build_service_token(self):
         outputs = {"host_secrets": OUTPUTS["host_secrets"]}

@@ -29,8 +29,12 @@ The owner creates:
 - Optional SSH route (`ssh_hostname`, customer Gateways, platform#986): its
   own self-hosted Access app whose only policy admits the caller's build
   service token (non-identity, 1 h), a tunnel ingress to `ssh://localhost:2222`
-  before the catch-all 404, and a third CNAME. No person reaches sshd by this
-  route; staff support access is a separate, customer-granted policy.
+  before the catch-all 404, a third CNAME and an Access short-lived SSH
+  certificate CA (public key output).
+- Support access (`support_until`): the support policy is on the UI and SSH
+  apps only while the grant runs (checked against the plan time, so it closes
+  at the next plan and apply after the end). Customer callers pass the
+  customer's grant; internal callers pass `"always"`.
 
 The separate widget origin follows the upstream [dashboard sandbox contract](https://docs.openclaw.ai/web/dashboard-architecture):
 the public shell contains no widget documents, credentials or view tickets.
