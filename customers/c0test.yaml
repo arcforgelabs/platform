@@ -6,3 +6,7 @@ staff:
   emails: [samuel@arcforge.au]
 support_email: samuel@arcforge.au
 agent_name: Golden Test
+support_access:
+  until: 2026-11-11
+  granted_by: "Samuel Rodda"
+  record: "#996"
