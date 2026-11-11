@@ -30,7 +30,7 @@ variable "vultr_api_key" {
 
 variable "customers_dir" {
   type        = string
-  description = "Customer files. Each customers/<client id>.yaml builds the Linode prod-gw-<client id>-<instance> (tofu/customers)."
+  description = "Customer files. Each box in customers/<client id>.yaml builds the Linode prod-gw-<box id>-<instance> (tofu/customers)."
   default     = "../../customers"
 }
 
@@ -47,11 +47,18 @@ data "vultr_instances" "all" {
 locals {
   register = yamldecode(file("${path.module}/register.yaml")).servers
 
-  # prod-gw-<client id>-<instance>, as tofu/modules/customer-gateway names it (platform#514).
-  customer_labels = toset([
+  # prod-gw-<box id>-<instance>, as tofu/modules/customer-gateway names it
+  # (platform#514). A version 1 file is one box named by its client ID; a
+  # version 2 file lists its boxes (customers/README.md).
+  customer_files = {
     for f in fileset(var.customers_dir, "*.yaml") :
-    "prod-gw-${trimsuffix(f, ".yaml")}-${try(yamldecode(file("${var.customers_dir}/${f}")).instance, "01")}"
-  ])
+    trimsuffix(f, ".yaml") => yamldecode(file("${var.customers_dir}/${f}"))
+  }
+  customer_labels = toset(flatten([
+    for k, c in local.customer_files : [
+      for b, box in try(c.boxes, { (k) = c }) : "prod-gw-${b}-${try(box.instance, "01")}"
+    ]
+  ]))
 }
 
 module "classify" {

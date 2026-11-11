@@ -1,9 +1,11 @@
-# Customer names remain unchanged; the shared edge has no customer ID.
+# Every name takes the box ID. The first box of an account keeps the client
+# ID, so a version 1 customer file names the same things as before.
 locals {
-  host            = "prod-gw-${var.client_id}-${var.instance}"
-  hostname        = "${var.client_id}.${var.zone_name}"
-  widget_hostname = "${var.client_id}-widgets.${var.zone_name}"
-  ssh_hostname    = "${var.client_id}-ssh.${var.zone_name}"
+  box_id          = coalesce(var.box_id, var.client_id)
+  host            = "prod-gw-${local.box_id}-${var.instance}"
+  hostname        = "${local.box_id}.${var.zone_name}"
+  widget_hostname = "${local.box_id}-widgets.${var.zone_name}"
+  ssh_hostname    = "${local.box_id}-ssh.${var.zone_name}"
 }
 # The tunnel secret, made here so the token is built in code and a read-only
 # plan never reads it from Cloudflare (platform#633). It is in the encrypted
@@ -15,7 +17,7 @@ resource "random_bytes" "tunnel_secret" {
 
 module "edge" {
   source          = "../gateway-edge"
-  name            = var.client_id
+  name            = local.box_id
   hostname        = local.hostname
   widget_hostname = local.widget_hostname
   ssh_hostname    = local.ssh_hostname
@@ -25,12 +27,15 @@ module "edge" {
   # The gateway's build runs reach sshd through the tunnel (platform#986).
   build_service_token_id = var.build_service_token_id
   # Only the customer's grant opens support access (platform#986).
-  support_until        = var.support_until
-  tunnel_name          = "${var.client_id}-gw"
-  backup_bucket        = "${var.client_id}-gw-backups"
-  dns_comment          = "${var.client_id} OpenClaw, tofu/customers"
-  staff_email_domain   = var.staff_email_domain
-  staff_emails         = var.staff_emails
+  support_until      = var.support_until
+  tunnel_name        = "${local.box_id}-gw"
+  backup_bucket      = "${local.box_id}-gw-backups"
+  dns_comment        = "${local.box_id} OpenClaw, tofu/customers"
+  staff_email_domain = var.staff_email_domain
+  staff_emails       = var.staff_emails
+  # Arc Forge sign-in: the account's members, by the organization claim.
+  # The file holds no staff list (customers/README.md, version 2).
+  account_claim        = var.login == "arcforge" ? var.client_id : ""
   support_group_id     = var.support_group_id
   account_id           = var.account_id
   zone_id              = var.zone_id

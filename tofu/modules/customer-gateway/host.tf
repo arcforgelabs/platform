@@ -3,9 +3,11 @@
 # customers and for the gateway's build runs alike. An existing host keeps
 # its first-boot data (gateway-host ignores metadata changes).
 module "host" {
-  source                 = "../gateway-host"
-  hostname               = local.host
-  tags                   = ["customer", "env:prod", "role:gw", "client:${var.client_id}"]
+  source   = "../gateway-host"
+  hostname = local.host
+  # client: is the account. A second box of the account adds box:, so the
+  # tags of a first box stay as they were.
+  tags                   = concat(["customer", "env:prod", "role:gw", "client:${var.client_id}"], local.box_id == var.client_id ? [] : ["box:${local.box_id}"])
   tunnel_token           = module.edge.host_secrets.tunnel_token
   gateway_ssh_public_key = var.gateway_ssh_public_key
   region                 = var.region

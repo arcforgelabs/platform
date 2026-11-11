@@ -102,13 +102,38 @@ names the first live run must confirm: `openclaw gateway stop` and `start`,
 the config file being plain JSON, and the `security audit --json` finding
 shape.
 
+## Many boxes per account
+
+The playbook makes one host per box (customers/README.md, version 2). A
+version 1 file is one box with its client ID. `openclaw_gateway_customer` is
+the box: the file's fields, then the box's own, with `id` = box ID and
+`account` = client ID. Every name takes the box ID.
+
+An Arc Forge sign-in box (`login: arcforge`) has no staff list in git. The
+role needs `openclaw_gateway_box_users` = `{users: [email], administrators:
+[email]}`, which `platform-customer-gateway` reads from the box's Keycloak
+groups (`/boxes/<box id>/operate` and `/administer`) and passes as
+`-e '{"box_users": ...}'` with `-e customer=<box id>`. No list, an empty list,
+or a staff block stops the run before any host change. The rendered setup:
+
+| Setting | Arc Forge sign-in box | Version 1 `email_code` box |
+|---|---|---|
+| `trustedProxy.allowUsers` | exactly the box's users and administrators | `staff.emails`, or none for a domain |
+| `identityScopes` | support and each box administrator: `operator.admin` | support only |
+| `roles.default` | `member` (the list is always exact) | `observer` |
+
+Open spike (c0test, before a real arcforge box): prove that the
+`identityScopes` grant makes a box administrator an OpenClaw administrator
+before their first sign-in. If it does not, the user sync sets the role with
+`users.setRole` once the profile exists.
+
 ## Stays manual
 
 The model OAuth sign-in: a person approves OpenAI's one-time code that
 `sudo -n platform-customer-gateway model-login <client id> <commit>` shows
 (stock `openclaw models auth login --provider openai --method device-code`).
-The customer's OpenAI embeddings key and each person's first sign-in and role
-(`users.setRole`).
+The customer's OpenAI embeddings key and, on a version 1 `email_code` box,
+each person's first sign-in and role (`users.setRole`).
 
 ## Backup passphrase
 

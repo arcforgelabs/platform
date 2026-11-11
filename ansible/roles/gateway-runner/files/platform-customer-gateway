@@ -1,10 +1,12 @@
 #!/usr/bin/python3 -I
 """Run the OpenClaw Gateway playbook on one customer host, from a commit on main. Root only.
 
-    sudo platform-customer-gateway check|apply|sandbox-test|restore-test|model-login <client id> main|<40-character commit on main>
+    sudo platform-customer-gateway check|apply|users|sandbox-test|restore-test|model-login <box id> main|<40-character commit on main>
 
-check         ansible-playbook playbooks/openclaw-gateway.yml -e customer=<client id> --check --diff
+check         ansible-playbook playbooks/openclaw-gateway.yml -e customer=<box id> --check --diff
 apply         the same without --check
+users         the same as apply; the run a box user list change needs
+              (customers/README.md, version 2)
 sandbox-test  apply, plus the real chat turns of the sandbox checks (platform#569)
 restore-test  apply, plus the restore gate (platform#486): a fresh offsite
               backup restores and answers as a throwaway Gateway on the host,
@@ -14,8 +16,17 @@ model-login   stock `openclaw models auth login --provider openai --method
               shows OpenAI's link and a one-time code; the sign-in stays in
               OpenClaw's own files on the host.
 
-customers/<client id>.yaml must be on main at that commit, and tofu/customers
-must have built the host. Only root holds the customers-deploy key that signs
+A box ID is the client ID of a version 1 file or of an account's first box,
+or b and five characters for another box of a version 2 file. The file that
+holds the box must be on main at that commit, and tofu/customers must have
+built the host.
+
+An Arc Forge sign-in box (login: arcforge) has no staff list in git. Every
+run reads the box's user list from Keycloak over the tailnet: the members of
+the account's Organization groups /boxes/<box id>/operate and /administer,
+with the console-accounts client from OpenBao
+secret/keycloak-customer/console-accounts-client. The list reaches Ansible
+in a 0600 file. No answer, or an empty list, means no run. Only root holds the customers-deploy key that signs
 in to customer hosts, and an operator on prod-forge-gateway has no root shell
 (platform#117). This fetches the commit the way platform-workstation does and
 runs one fixed command. No other argument, option or path reaches Ansible.
@@ -38,6 +49,7 @@ platform/customers/<client id>/backup-recovery: the first run that is not a
 check makes it once, so a rebuilt host reads its old backups.
 Internal runtime delivery uses /run and is removed on success or failure.
 """
+import contextlib
 import importlib.machinery
 import importlib.util
 import http.client
@@ -50,6 +62,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 
 ROLE_SELF = "/usr/local/sbin/platform-role-self"
 WORK = "/var/lib/platform-customer-gateway"
@@ -57,7 +70,9 @@ SECRETS = "/etc/arcforge/secrets/customers"
 PLATFORM_TOFU = "/usr/local/sbin/platform-tofu"
 REF = re.compile(r"main|[0-9a-f]{40}")
 CLIENT_ID = re.compile(r"c[a-z0-9]{5}")
-MODES = ("check", "apply", "sandbox-test", "restore-test", "model-login")
+# A box: the account's client ID (version 1, or the first box) or b + 5.
+BOX_ID = re.compile(r"[bc][0-9abcdefghjkmnpqrstvwxyz]{5}")
+MODES = ("check", "apply", "users", "sandbox-test", "restore-test", "model-login")
 DEPLOY_KEY = "/root/.ssh/customers-deploy"
 # Fixed: no argument of the operator reaches the host's shell.
 MODEL_LOGIN = ("sudo -n -u openclaw -H bash -lc 'export XDG_RUNTIME_DIR=/run/user/$(id -u);"
@@ -78,6 +93,14 @@ INTERNAL_BACKUP = {
     MAINTENANCE_HOST: ("platform/maintenance/host-backup", "platform/maintenance/backup-recovery"),
     TEAM_HOST: ("platform/team/host-backup", "platform/team/backup-recovery"),
 }
+# The customer realm's admin API on the tailnet, and the console's own narrow
+# machine client (manage-organizations; tofu/keycloak accounts.tf).
+KEYCLOAK = "https://prod-keycloak.tail652898.ts.net"
+KEYCLOAK_REALM = "arcforge"
+KEYCLOAK_CLIENT_PATH = "keycloak-customer/console-accounts-client"
+BOX_LEVELS = ("operate", "administer")
+EMAIL = re.compile(r"[a-z0-9][a-z0-9._+-]*@[a-z0-9.-]+[.][a-z]{2,}")
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 GATEWAY_CERT = "/etc/arcforge/secrets/openbao/gateway-client.crt"
 GATEWAY_KEY = "/etc/arcforge/secrets/openbao/gateway-client.key"
 
@@ -91,7 +114,7 @@ def load_role_self(path: str = ROLE_SELF):
 
 
 def parse(argv: list[str]) -> tuple[str, str, str]:
-    if len(argv) == 3 and argv[0] in MODES and CLIENT_ID.fullmatch(argv[1]) and REF.fullmatch(argv[2]):
+    if len(argv) == 3 and argv[0] in MODES and BOX_ID.fullmatch(argv[1]) and REF.fullmatch(argv[2]):
         return argv[0], argv[1], argv[2]
     raise SystemExit(__doc__.split("\n\n")[1])
 
@@ -176,19 +199,20 @@ def customer_backup(client: str, initialize: bool) -> dict:
     Backups must just work and survive a rebuild, so the passphrase lives off
     the host. The first run that is not a check makes it (CAS=0); every later
     run and every rebuilt instance reads the same one. The R2 writer stays in
-    <client id>-backup.env (mint-token).
+    <box id>-backup.env (mint-token). A box ID keeps a version 1 file's path.
     """
-    if not CLIENT_ID.fullmatch(client):
-        raise ValueError("invalid client id")
+    if not BOX_ID.fullmatch(client):
+        raise ValueError("invalid box id")
     return backup_custody(None, f"platform/customers/{client}/backup-recovery", initialize)
 
 
-def backup_custody(writer, recovery: str, initialize: bool) -> dict:
-    """Read the recovery passphrase (and the R2 writer when it is in OpenBao).
+@contextlib.contextmanager
+def openbao():
+    """A gateway certificate session: yields request(method, path, body, missing).
 
-    Reuse the gateway certificate identity and KV-v2 CAS=0 contract.
     HTTP status distinguishes missing from denied/unreachable. Direct HTTPS
-    neither uses ambient proxies nor follows redirects with a token.
+    neither uses ambient proxies nor follows redirects with a token. The token
+    is revoked on the way out; a failed revocation also refuses the run.
     """
     result = subprocess.run(["tailscale", "status", "--json"], capture_output=True, timeout=30)
     suffix = json.loads(result.stdout or b"{}").get("MagicDNSSuffix") if not result.returncode else None
@@ -220,40 +244,164 @@ def backup_custody(writer, recovery: str, initialize: bool) -> dict:
         finally:
             connection.close()
 
-    def kv_data(reply):
-        outer = reply.get("data")
-        data = outer.get("data") if isinstance(outer, dict) else None
-        if not isinstance(data, dict):
-            raise ValueError("OpenBao custody has an invalid shape")
-        return data
-
     login = request("POST", "auth/cert/login", {"name": "prod-forge-gateway"})
     auth = login.get("auth")
     token = auth.get("client_token") if isinstance(auth, dict) else None
     if not isinstance(token, str) or not VALUE.fullmatch(token):
         raise ValueError("OpenBao certificate login returned no token")
     try:
+        yield lambda method, path, body=None, missing=False: request(method, path, body, token, missing)
+    finally:
+        request("POST", "auth/token/revoke-self", {}, token=token)
+
+
+def kv_data(reply):
+    outer = reply.get("data")
+    data = outer.get("data") if isinstance(outer, dict) else None
+    if not isinstance(data, dict):
+        raise ValueError("OpenBao custody has an invalid shape")
+    return data
+
+
+def backup_custody(writer, recovery: str, initialize: bool) -> dict:
+    """Read the recovery passphrase (and the R2 writer when it is in OpenBao).
+
+    Reuse the gateway certificate identity and KV-v2 CAS=0 contract.
+    """
+    with openbao() as request:
         pair = {}
         if writer is not None:
-            pair = kv_data(request("GET", "secret/data/" + writer, token=token))
+            pair = kv_data(request("GET", "secret/data/" + writer))
             if any(not isinstance(pair.get(k), str) or not VALUE.fullmatch(pair[k]) for k in BACKUP_NAMES):
                 raise ValueError("OpenBao scoped backup writer is missing or invalid")
-        stored = request("GET", "secret/data/" + recovery, token=token, missing=True)
+        stored = request("GET", "secret/data/" + recovery, missing=True)
         if stored is None:
             if not initialize:
                 raise ValueError("OpenBao recovery custody is absent; run the fixed keys operation first")
             # Deleted KV versions are not permission to rotate: CAS=0 rejects
             # them, as it does another initializer winning the race.
             request("POST", "secret/data/" + recovery,
-                    {"options": {"cas": 0}, "data": {"passphrase": random_secrets.token_urlsafe(32)}}, token=token)
-            stored = request("GET", "secret/data/" + recovery, token=token)
+                    {"options": {"cas": 0}, "data": {"passphrase": random_secrets.token_urlsafe(32)}})
+            stored = request("GET", "secret/data/" + recovery)
         phrase = kv_data(stored).get("passphrase")
         if not isinstance(phrase, str) or not VALUE.fullmatch(phrase):
             raise ValueError("OpenBao recovery passphrase is invalid")
         return {**{k: pair[k] for k in BACKUP_NAMES if k in pair}, "backup_passphrase": phrase}
-    finally:
-        # Failed revocation also refuses deployment, never silently leaves a lease.
-        request("POST", "auth/token/revoke-self", {}, token=token)
+
+
+def box_file(dest: str, box: str) -> tuple[str, str]:
+    """(client id, file text) of the customer file that holds this box.
+
+    A version 1 file or an account's first box: customers/<box id>.yaml. A b
+    box: the one version 2 file that lists it at two spaces under boxes:.
+    Plain text only: this runs before Ansible and needs no YAML library.
+    """
+    folder = os.path.join(dest, "customers")
+    own = os.path.join(folder, f"{box}.yaml")
+    if box.startswith("c"):
+        if not os.path.isfile(own):
+            raise ValueError("the box's customer file is not on main at this commit")
+        with open(own) as f:
+            return box, f.read()
+    hits = []
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if not name.endswith(".yaml") or not CLIENT_ID.fullmatch(name[:-5]):
+            continue
+        with open(os.path.join(folder, name)) as f:
+            text = f.read()
+        lines = text.splitlines()
+        start = next((i for i, line in enumerate(lines) if re.fullmatch(r"boxes:\s*(#.*)?", line)), None)
+        if start is None:
+            continue
+        for line in lines[start + 1:]:
+            if line.strip() and not line[0].isspace():
+                break
+            if re.fullmatch(rf"  {box}:\s*(#.*)?", line):
+                hits.append((name[:-5], text))
+    if len(hits) != 1:
+        raise ValueError("the box's customer file is not on main at this commit")
+    return hits[0]
+
+
+def file_login(text: str) -> str:
+    """The top-level login: value of a customer file."""
+    found = [m.group(1) for m in (re.fullmatch(r"login:\s*([a-z_]+)\s*(#.*)?", line) for line in text.splitlines()) if m]
+    if len(found) != 1:
+        raise ValueError("the customer file has no single login")
+    return found[0]
+
+
+def keycloak_box_users(account: str, box: str) -> dict:
+    """{users, administrators}: the box's Keycloak lists, or ValueError (fail closed).
+
+    The account is the Keycloak Organization with that alias (q=alias:<id>,
+    proven on Keycloak 26.8.1; the alias is checked again). Only enabled
+    people with a verified email count. Nothing is written in Keycloak.
+    """
+    if not CLIENT_ID.fullmatch(account) or not BOX_ID.fullmatch(box):
+        raise ValueError("invalid account or box id")
+    with openbao() as request:
+        creds = kv_data(request("GET", "secret/data/" + KEYCLOAK_CLIENT_PATH))
+    pair = (creds.get("client_id"), creds.get("client_secret"))
+    if any(not isinstance(v, str) or not VALUE.fullmatch(v) for v in pair):
+        raise ValueError("OpenBao has no console-accounts client")
+    context = ssl.create_default_context()
+    host = KEYCLOAK.removeprefix("https://")
+
+    def call(method, path, body=None, headers=None, missing=False):
+        connection = http.client.HTTPSConnection(host, 443, context=context, timeout=30)
+        try:
+            connection.request(method, path, body=body, headers=headers or {})
+            response = connection.getresponse()
+            raw = response.read()
+            if missing and response.status == 404:
+                return None
+            if response.status != 200:
+                raise ValueError(f"Keycloak answered {response.status}")
+            return json.loads(raw)
+        except (OSError, http.client.HTTPException, ValueError):
+            # Never echo a reply or a token.
+            raise ValueError("Keycloak box user read failed; nothing deployed") from None
+        finally:
+            connection.close()
+
+    form = "grant_type=client_credentials&" + "&".join(
+        f"{k}={urllib.parse.quote(v, safe='')}" for k, v in (("client_id", pair[0]), ("client_secret", pair[1])))
+    token = call("POST", f"/realms/{KEYCLOAK_REALM}/protocol/openid-connect/token", form.encode(),
+                 {"Content-Type": "application/x-www-form-urlencoded"}).get("access_token")
+    if not isinstance(token, str) or not VALUE.fullmatch(token):
+        raise ValueError("Keycloak gave no token")
+    auth = {"Authorization": "Bearer " + token}
+    admin = f"/admin/realms/{KEYCLOAK_REALM}/organizations"
+    query = urllib.parse.urlencode({"q": f"alias:{account}", "briefRepresentation": "true", "max": "2"})
+    orgs = [o for o in call("GET", f"{admin}?{query}", headers=auth) or []
+            if isinstance(o, dict) and o.get("alias") == account and o.get("enabled") is True]
+    if len(orgs) != 1 or not isinstance(orgs[0].get("id"), str) or not UUID.fullmatch(orgs[0]["id"]):
+        raise ValueError(f"no single enabled Keycloak Organization for {account}")
+    org = orgs[0]["id"]
+    lists = {}
+    for level in BOX_LEVELS:
+        group = call("GET", f"{admin}/{org}/groups/group-by-path/boxes/{box}/{level}", headers=auth, missing=True)
+        if not isinstance(group, dict) or not isinstance(group.get("id"), str) or not UUID.fullmatch(group["id"]):
+            raise ValueError(f"the box groups of {box} are missing in Keycloak")
+        emails, first = [], 0
+        while True:
+            page = call("GET", f"{admin}/{org}/groups/{group['id']}/members?first={first}&max=100&briefRepresentation=true", headers=auth)
+            if not isinstance(page, list):
+                raise ValueError("Keycloak member list has an invalid shape")
+            for m in page:
+                email = m.get("email") if isinstance(m, dict) else None
+                if m.get("enabled") is True and m.get("emailVerified") is True and isinstance(email, str) and EMAIL.fullmatch(email.lower()):
+                    emails.append(email.lower())
+            if len(page) < 100:
+                break
+            first += 100
+        lists[level] = sorted(set(emails))
+    administrators = lists["administer"]
+    users = [e for e in lists["operate"] if e not in administrators]
+    if not users and not administrators:
+        raise ValueError(f"the box user list of {box} is empty; nothing deployed")
+    return {"users": users, "administrators": administrators}
 
 
 def model_login(dest: str, client: str, maintenance: bool = False, team: bool = False, env: dict | None = None) -> int:
@@ -351,7 +499,7 @@ def main(argv: list[str]) -> int:
 
 
 def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, team: bool = False) -> int:
-    valid_target = client == TEAM_HOST if team else client == MAINTENANCE_HOST if maintenance else CLIENT_ID.fullmatch(client)
+    valid_target = client == TEAM_HOST if team else client == MAINTENANCE_HOST if maintenance else BOX_ID.fullmatch(client)
     modes = (*MODES, "layout", "keys", "tunnel-proof", "tunnel-proof-cleanup") if team else (*MODES, "keys") if maintenance else MODES
     if maintenance and team or not valid_target or mode not in modes or not REF.fullmatch(sha):
         raise SystemExit("invalid Gateway deployment request")
@@ -380,9 +528,17 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
         with plan_source.tarball(repo, token, sha) as stream:
             base = repo.replace("/", "-")
             rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
-        manifest = os.path.join(dest, "hosts", client, "gateway.yml") if maintenance or team else os.path.join(dest, "customers", f"{client}.yaml")
-        if not os.path.isfile(manifest):
-            raise ValueError(f"the host profile is not on main at {sha[:12]}")
+        account, login = None, None
+        if maintenance or team:
+            manifest = os.path.join(dest, "hosts", client, "gateway.yml")
+            if not os.path.isfile(manifest):
+                raise ValueError(f"the host profile is not on main at {sha[:12]}")
+        else:
+            try:
+                account, text = box_file(dest, client)
+            except ValueError:
+                raise ValueError(f"the host profile is not on main at {sha[:12]}") from None
+            login = file_login(text)
         if team and mode in ("tunnel-proof", "tunnel-proof-cleanup"):
             # Existing main-only owner and locks, no stack apply/output.
             return subprocess.run(["/usr/bin/python3", "-I", "scripts/cloudflare/team-tunnel-proof.py",
@@ -400,6 +556,7 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
             print("platform-customer-gateway: independent backup custody ready", file=sys.stderr)
             return 0
         internal_identity = None
+        box_users = None
         run_env = env
         ssh_ca = ""
         expiry = ""
@@ -407,6 +564,11 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
             secrets, internal_identity = maintenance_inputs(dest, env, team=team)
         else:
             outputs = customer_outputs(dest, env)
+            built = ((outputs.get("gateways") or {}).get("value") or {}).get(client) or {}
+            if built.get("account", account) != account:
+                raise ValueError(f"tofu/customers built {client} for another account; apply tofu/customers first")
+            if login == "arcforge":
+                box_users = keycloak_box_users(account, client)
             secrets = {"tunnel_token": tunnel_token(outputs, client), **backup_keys(client),
                        **customer_backup(client, initialize=mode != "check")}
             run_env = ssh_env(outputs, env)
@@ -428,6 +590,13 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
         with os.fdopen(fd, "w") as f:
             json.dump(secrets, f)
         extra = {"openclaw_gateway_controller_secrets": secrets_file}
+        users_args = []
+        if box_users is not None:
+            # People's addresses: a 0600 file in the 0700 checkout, not argv.
+            users_file = os.path.join(dest, "box-users.json")
+            with os.fdopen(os.open(users_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+                json.dump({"box_users": box_users}, f)
+            users_args = ["--extra-vars", "@" + users_file]
         if maintenance or team:
             extra["openclaw_gateway_internal"] = internal_identity
         else:
@@ -442,12 +611,14 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
         if mode == "restore-test":
             extra["openclaw_gateway_restore_test"] = True
         playbook = "playbooks/team-gateway.yml" if team else "playbooks/maintenance-gateway.yml" if maintenance else "playbooks/openclaw-gateway.yml"
-        cmd = ["ansible-playbook", playbook, "--extra-vars", json.dumps(extra)]
+        cmd = ["ansible-playbook", playbook, "--extra-vars", json.dumps(extra), *users_args]
         if mode == "check":
             cmd += ["--check", "--diff"]
         return subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=run_env).returncode
     finally:
         os.unlink(secrets_file)
+        if box_users is not None and os.path.exists(os.path.join(dest, "box-users.json")):
+            os.unlink(os.path.join(dest, "box-users.json"))
 
 
 if __name__ == "__main__":

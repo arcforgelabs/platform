@@ -1,0 +1,6 @@
+id: cqrs00
+login: arcforge
+support_email: support@arcforge.example
+boxes:
+  b4x9tz:
+    agent_name: Quarry

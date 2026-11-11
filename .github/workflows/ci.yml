@@ -68,7 +68,7 @@ jobs:
           "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**", "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml",
           "ansible/playbooks/maintenance-gateway.yml"], "checks-customers-recommended-setup": ["versions.yaml", "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**",
           "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**", "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**",
-          "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml", "ansible/playbooks/maintenance-gateway.yml"], "checks-docs-site": ["tofu/docs-site/**"], "checks-edge-logs": ["tofu/edge-logs/**"],
+          "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml", "ansible/playbooks/maintenance-gateway.yml", "ansible/playbooks/openclaw-gateway.yml"], "checks-docs-site": ["tofu/docs-site/**"], "checks-edge-logs": ["tofu/edge-logs/**"],
           "checks-edge-rules": ["tofu/edge-rules/**"], "checks-estate-tofu-test": ["customers/**", "tofu/estate/**", "tofu/prod-forge-gateway/**", "tofu/prod-forge-openbao/**", "tofu/work-gateway/**", "tofu/vultr-identities/**",
           "tofu/retire/**", "scripts/vultr/**", "scripts/linode/**", "scripts/gateway/**", "scripts/yubikey-roundtrip", "scripts/test-yubikey-roundtrip", "scripts/wazuh/**", "scripts/yubikey-pin-window",
           "scripts/test-yubikey-pin-window"], "checks-keycloak": ["tofu/keycloak/**", "tofu/keycloak-host/**", "scripts/keycloak/**", "ansible/roles/gateway-runner/files/platform-keycloak", "ansible/roles/gateway-runner/tests/test-platform-keycloak.py"],
@@ -534,6 +534,7 @@ jobs:
         python3 -I ansible/roles/openclaw-gateway/tests/test-internal-profile.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-team-profile.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-staff-role-provisioning.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-box-profile.py
         bash ansible/roles/openclaw-gateway/tests/test-beta-config.sh
   checks-docs-site:
     needs: preflight

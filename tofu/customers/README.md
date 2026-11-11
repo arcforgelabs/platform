@@ -1,8 +1,13 @@
 # customers
 
-One customer OpenClaw Gateway for each `customers/<client id>.yaml`
+One customer OpenClaw Gateway for each box in `customers/<client id>.yaml`
 (platform#117), through [`modules/customer-gateway`](../modules/customer-gateway/README.md).
-A new customer is one new file; this stack does not change.
+A version 1 file is one box; a version 2 file lists its boxes
+([customers README](../../customers/README.md#many-boxes-per-account-version-2)).
+Module instances and the `gateways` output are keyed by box ID, and each
+entry names its `account`. A version 1 file keeps its client ID as box ID, so
+no address moves. A new customer or box is a file change; this stack does
+not change.
 
 The stack also makes the one Access group that every Gateway shares,
 `Arc Forge support (customers)`, from every file's `support_email`.
@@ -57,7 +62,13 @@ They check what a customer file turns into: names, the Access app settings,
 policy lengths, the ingress rules, the bucket, the join key, the Linode and
 the firewall. They also check that an empty staff list, a login method that
 is not built yet and a file whose `id` differs, or that has no `display_name`, or a client name used as the ID, from its file name are
-refused. They do not prove that Cloudflare, Linode or Tailscale accept the
+refused. For version 2 they check one Gateway per box with box-ID names, a
+version 1 file beside it with its old names, the per-box grant, and that a
+box ID used twice, a per-box field at the top of a version 2 file, another
+account's client ID as a box ID and a staff list with `login: arcforge` are
+refused. `tofu/maintenance-gateway/tests/edge-contract.py` checks the mock
+plan: every box of an `arcforge` account has the one `organization` claim
+rule. They do not prove that Cloudflare, Linode or Tailscale accept the
 values; only a live plan does.
 
 ## Host key

@@ -1,8 +1,9 @@
-# Ids and host names only. The Ansible inventory for the openclaw-gateway
-# role reads this list.
+# Ids and host names only, keyed by box ID. The Ansible inventory for the
+# openclaw-gateway role reads this list. account is the customer file.
 output "gateways" {
   value = {
     for k, g in module.gateway : k => {
+      account         = g.account
       hostname        = g.hostname
       widget_hostname = g.widget_hostname
       host            = g.host

@@ -12,6 +12,7 @@ mock_provider "cloudflare" {
       result = [
         { id = "idp-google", type = "google", name = "Google", config = { apps_domain = null, attributes = null, auth_url = null, authorization_server_id = null, centrify_account = null, centrify_app_id = null, certs_url = null, claims = null, client_id = null, client_secret = null, conditional_access_enabled = null, directory_id = null, email_attribute_name = null, email_claim_name = null, enable_encryption = null, force_authn = null, header_attributes = null, idp_public_certs = null, issuer_url = null, max_sso_url_length = null, okta_account = null, onelogin_account = null, ping_env_id = null, pkce_enabled = null, prompt = null, redirect_url = null, restrict_to_account_members = null, scopes = null, sign_request = null, sso_target_url = null, support_groups = null, token_url = null, use_login_hint = null }, read_only = false, saml_certificate_set = null, saml_certificate_set_id = null, scim_config = { enabled = null, identity_update_behavior = null, scim_base_url = null, seat_deprovision = null, secret = null, user_deprovision = null } },
         { id = "idp-otp", type = "onetimepin", name = "One-time PIN", config = { apps_domain = null, attributes = null, auth_url = null, authorization_server_id = null, centrify_account = null, centrify_app_id = null, certs_url = null, claims = null, client_id = null, client_secret = null, conditional_access_enabled = null, directory_id = null, email_attribute_name = null, email_claim_name = null, enable_encryption = null, force_authn = null, header_attributes = null, idp_public_certs = null, issuer_url = null, max_sso_url_length = null, okta_account = null, onelogin_account = null, ping_env_id = null, pkce_enabled = null, prompt = null, redirect_url = null, restrict_to_account_members = null, scopes = null, sign_request = null, sso_target_url = null, support_groups = null, token_url = null, use_login_hint = null }, read_only = false, saml_certificate_set = null, saml_certificate_set_id = null, scim_config = { enabled = null, identity_update_behavior = null, scim_base_url = null, seat_deprovision = null, secret = null, user_deprovision = null } },
+        { id = "idp-arcforge", type = "oidc", name = "Arc Forge sign-in", config = { apps_domain = null, attributes = null, auth_url = null, authorization_server_id = null, centrify_account = null, centrify_app_id = null, certs_url = null, claims = null, client_id = null, client_secret = null, conditional_access_enabled = null, directory_id = null, email_attribute_name = null, email_claim_name = null, enable_encryption = null, force_authn = null, header_attributes = null, idp_public_certs = null, issuer_url = null, max_sso_url_length = null, okta_account = null, onelogin_account = null, ping_env_id = null, pkce_enabled = null, prompt = null, redirect_url = null, restrict_to_account_members = null, scopes = null, sign_request = null, sso_target_url = null, support_groups = null, token_url = null, use_login_hint = null }, read_only = false, saml_certificate_set = null, saml_certificate_set_id = null, scim_config = { enabled = null, identity_update_behavior = null, scim_base_url = null, seat_deprovision = null, secret = null, user_deprovision = null } },
       ]
     }
   }
@@ -129,7 +130,6 @@ run "arcforge_login_is_accepted" {
   variables {
     client_id              = "cacme0"
     login                  = "arcforge"
-    staff_emails           = ["ann@acme.example"]
     agent_name             = "Acme"
     support_group_id       = "grp-support"
     account_id             = "acct0000000000000000000000000000"
@@ -144,6 +144,34 @@ run "arcforge_login_is_accepted" {
     condition     = output.hostname == "cacme0.arcforge.space" && output.backup_bucket == "cacme0-gw-backups"
     error_message = "An arcforge customer remains accepted with the unchanged public edge outputs."
   }
+  assert {
+    condition     = output.access_app_id != null
+    error_message = "An arcforge customer gets its Access app."
+  }
+}
+
+run "arcforge_login_with_staff_addresses_is_refused" {
+  command = plan
+
+  module {
+    source = "../modules/customer-gateway"
+  }
+
+  variables {
+    client_id              = "cacme0"
+    login                  = "arcforge"
+    staff_emails           = ["ann@acme.example"]
+    agent_name             = "Acme"
+    support_group_id       = "grp-support"
+    account_id             = "acct0000000000000000000000000000"
+    zone_id                = "zone0000000000000000000000000000"
+    zone_name              = "arcforge.space"
+    team_name              = "steep-queen-0096"
+    identity_provider_id   = "idp-arcforge"
+    build_service_token_id = "svc-token-build"
+  }
+
+  expect_failures = [var.staff_emails]
 }
 
 run "client_name_as_id_is_refused" {
@@ -194,4 +222,98 @@ run "grant_without_who_and_record_is_refused" {
     condition     = module.gateway["cacme0"].support_ssh_expiry == ""
     error_message = "A grant without granted_by and record must not open support access."
   }
+}
+
+# Version 2 (many boxes per account): a box per entry, keyed by the box ID.
+run "version_2_file_plans_one_gateway_per_box" {
+  command = plan
+
+  variables {
+    customers_dir = "tests/fixtures/two-boxes"
+  }
+
+  assert {
+    condition     = toset(keys(module.gateway)) == toset(["cacme0", "cqrs00", "b4x9tz"])
+    error_message = "One Gateway per box: a version 1 file is one box, a version 2 file one per entry."
+  }
+
+  # A version 1 file names the same things as before version 2.
+  assert {
+    condition     = module.gateway["cacme0"].host == "prod-gw-cacme0-02" && module.gateway["cacme0"].hostname == "cacme0.arcforge.space" && module.gateway["cacme0"].backup_bucket == "cacme0-gw-backups"
+    error_message = "A version 1 file keeps its names."
+  }
+  assert {
+    condition     = module.gateway["cacme0"].box_id == "cacme0" && module.gateway["cacme0"].account == "cacme0"
+    error_message = "A version 1 file is one box that keeps the client ID."
+  }
+
+  # The first box keeps the client ID; a b box takes its own names.
+  assert {
+    condition     = module.gateway["cqrs00"].host == "prod-gw-cqrs00-01" && module.gateway["cqrs00"].hostname == "cqrs00.arcforge.space"
+    error_message = "The first box keeps the client ID."
+  }
+  assert {
+    condition = (
+      module.gateway["b4x9tz"].host == "prod-gw-b4x9tz-02" &&
+      module.gateway["b4x9tz"].hostname == "b4x9tz.arcforge.space" &&
+      module.gateway["b4x9tz"].widget_hostname == "b4x9tz-widgets.arcforge.space" &&
+      module.gateway["b4x9tz"].ssh_hostname == "b4x9tz-ssh.arcforge.space" &&
+      module.gateway["b4x9tz"].backup_bucket == "b4x9tz-gw-backups"
+    )
+    error_message = "A b box: every name takes the box ID."
+  }
+  assert {
+    condition     = output.gateways["b4x9tz"].account == "cqrs00" && output.gateways["cqrs00"].account == "cqrs00" && output.gateways["cacme0"].account == "cacme0"
+    error_message = "The gateways output names each box's account."
+  }
+
+  # A grant is per box.
+  assert {
+    condition     = output.gateways["b4x9tz"].support_open == true && output.gateways["cqrs00"].support_open == false
+    error_message = "Support access opens only on the box that has the grant."
+  }
+}
+
+run "box_id_in_two_files_is_refused" {
+  command = plan
+
+  variables {
+    customers_dir = "tests/fixtures/box-id-twice"
+  }
+
+  expect_failures = [check.box_ids]
+}
+
+run "box_field_at_the_top_of_a_version_2_file_is_refused" {
+  command = plan
+
+  variables {
+    customers_dir = "tests/fixtures/top-level-box-field"
+  }
+
+  expect_failures = [check.box_ids]
+}
+
+run "another_accounts_client_id_as_box_id_is_refused" {
+  command = plan
+
+  module {
+    source = "../modules/customer-gateway"
+  }
+
+  variables {
+    client_id              = "cqrs00"
+    box_id                 = "cacme0"
+    login                  = "arcforge"
+    agent_name             = "Acme"
+    support_group_id       = "grp-support"
+    account_id             = "acct0000000000000000000000000000"
+    zone_id                = "zone0000000000000000000000000000"
+    zone_name              = "arcforge.space"
+    team_name              = "steep-queen-0096"
+    identity_provider_id   = "idp-arcforge"
+    build_service_token_id = "svc-token-build"
+  }
+
+  expect_failures = [var.box_id]
 }

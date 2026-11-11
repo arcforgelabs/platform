@@ -15,6 +15,16 @@
 {%- if c.staff.emails | default([]) | length > 0 -%}
 {%- set _ = trusted_proxy.update({'allowUsers': c.staff.emails}) -%}
 {%- endif -%}
+{#- An Arc Forge sign-in box (customers/README.md, version 2): allowUsers is
+    exactly the box's user list from Keycloak, so every listed person may use
+    the box and everyone else of the account is refused here. Box
+    administrators get operator.admin like Arc Forge support. -#}
+{%- set box_users = openclaw_gateway_box_users | default({}) -%}
+{%- set arcforge_box = openclaw_gateway_profile | default('customer') == 'customer' and c.login | default('') == 'arcforge' -%}
+{%- set box_admins = box_users.administrators | default([]) | map('lower') | unique | list -%}
+{%- if arcforge_box -%}
+{%- set _ = trusted_proxy.update({'allowUsers': (box_users.users | default([]) | map('lower') | list + box_admins) | unique | sort}) -%}
+{%- endif -%}
 {%- set setup = {
   'secrets': {'providers': {'main': {'source': 'file', 'path': '~/.openclaw/secrets.json', 'mode': 'json'}}},
   'gateway': {
@@ -63,6 +73,16 @@
     'encryption': {'passphrase': main_ref | combine({'id': '/storage/offsite/passphrase'})},
   }}},
 } -%}
+{%- if arcforge_box -%}
+{%- set admin_scopes = {c.support_email: ['operator.admin']} -%}
+{%- for email in box_admins -%}
+{%- set _ = admin_scopes.update({email: ['operator.admin']}) -%}
+{%- endfor -%}
+{%- set _ = setup.gateway.auth.update({'identityScopes': admin_scopes}) -%}
+{#- allowUsers is always the exact list here, so a listed person starts as
+    member, not observer. A domain-wide version 1 list keeps observer. -#}
+{%- set _ = setup.gateway.roles.update({'default': 'member'}) -%}
+{%- endif -%}
 {#- Sandbox (platform#569, option B chosen 2 Nov 2026): every chat runs its
     shell and file tools in its own container with no network, so no chat can
     read ~/.openclaw/secrets.json. 'rw' mounts the agent folder, because memory

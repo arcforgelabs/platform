@@ -1,0 +1,9 @@
+# Version 1: one box, named by the file. Plans as before version 2.
+id: cacme0
+display_name: Acme Pty Ltd
+instance: "02"
+login: email_code
+staff:
+  emails: [ann@acme.example, bob@acme.example]
+support_email: support@arcforge.example
+agent_name: Acme

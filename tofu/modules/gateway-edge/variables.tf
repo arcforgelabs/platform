@@ -45,6 +45,14 @@ variable "staff_emails" {
   default = []
 }
 
+# An Arc Forge sign-in account (customers/README.md, version 2): admit
+# everyone whose organization claim holds this account ID. The claim is the
+# flat list of the person's Keycloak Organizations. Empty: admit by email.
+variable "account_claim" {
+  type    = string
+  default = ""
+}
+
 # SSH through the tunnel (platform#986). Empty: no SSH route (internal hosts,
 # which the gateway reaches over the tailnet).
 variable "ssh_hostname" {
