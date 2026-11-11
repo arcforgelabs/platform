@@ -1,0 +1,73 @@
+# The Arc Forge account: Arc Forge's own account in the Platform console
+# (staff sign-in, thread "Use Platform console for our own boxes"). It is an
+# ordinary account, the same Keycloak Organization a customer gets (accounts.tf),
+# so staff use the console exactly as a customer does. Two things differ, and
+# both are code:
+#
+# - It is made here, not by a purchase, so it has no price and no checkout.
+# - Its members are the enabled application staff roster (staff.tf). Staff
+#   join and leave by the roster, never by a console invite: this stack owns
+#   the member list and puts it back at each apply.
+#
+# The console Worker reads the account like any other. Its Owner is the
+# roster person in internal_account_owner: the Worker's own first-call heal
+# (ui/worker/keycloak.ts) makes the created_by member the Owner of an account
+# with no Owner. Unset owner: no account.
+
+locals {
+  # The account ID is a client ID like any other (customers/README.md, Names),
+  # made with scripts/customers/client-id new. Never change it.
+  internal_account_id = "c235hc"
+
+  internal_staff = sort([for email, person in var.application_staff : email if person.enabled])
+}
+
+variable "internal_account_owner" {
+  type        = string
+  default     = ""
+  description = "The application staff email (a key of application_staff) who owns the Arc Forge account. Empty: the account is not made. A protected operator input, like the roster."
+
+  validation {
+    condition     = var.internal_account_owner == "" || contains(keys(var.application_staff), var.internal_account_owner)
+    error_message = "The Arc Forge account owner must be a person in application_staff."
+  }
+}
+
+resource "keycloak_organization" "arcforge" {
+  count = var.internal_account_owner == "" ? 0 : 1
+
+  realm        = keycloak_realm.arcforge.realm
+  name         = "Arc Forge (${local.internal_account_id})"
+  alias        = local.internal_account_id
+  enabled      = true
+  redirect_url = local.console_url == "" ? null : local.console_url
+
+  # created_by is the Worker's owner rule; internal marks the account that
+  # this stack owns, so the console can refuse member changes to it.
+  attributes = {
+    created_by = keycloak_user.application_staff[var.internal_account_owner].id
+    internal   = "true"
+  }
+
+  lifecycle {
+    precondition {
+      condition     = var.application_staff[var.internal_account_owner].enabled
+      error_message = "The Arc Forge account owner must be an enabled staff member."
+    }
+  }
+}
+
+# Authoritative: a person added by hand or by a console invite is removed at
+# the next apply, and a revoked staff member (enabled = false) leaves.
+resource "keycloak_organization_memberships" "arcforge" {
+  count = var.internal_account_owner == "" ? 0 : 1
+
+  realm_id        = keycloak_realm.arcforge.id
+  organization_id = keycloak_organization.arcforge[0].id
+  members         = [for email in local.internal_staff : keycloak_user.application_staff[email].username]
+}
+
+output "internal_account_id" {
+  description = "The Arc Forge account ID, once internal_account_owner is set. The console's STAFF_ACCOUNT_ID. Not secret."
+  value       = var.internal_account_owner == "" ? null : local.internal_account_id
+}

@@ -21936,6 +21936,11 @@ async function team(ctx, id) {
   });
 }
 __name(team, "team");
+function staffRoster(ctx, id) {
+  if (ctx.staffAccount && id === ctx.staffAccount)
+    throw new ConflictError("Staff join and leave by the staff roster");
+}
+__name(staffRoster, "staffRoster");
 var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
   const path = ctx.url.pathname;
   if (!path.startsWith("/api/accounts/")) return null;
@@ -21952,6 +21957,7 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
       return team(ctx, id);
     case "POST invites": {
       await authorize(dir, me, id, "members.invite");
+      staffRoster(ctx, id);
       const email = String((await body2(request)).email ?? "").trim().toLowerCase();
       if (!EMAIL.test(email)) throw new HttpError(400, "enter a valid email");
       await dir.invite(id, email);
@@ -21981,6 +21987,7 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
     }
     case "DELETE member": {
       const caller = await authorize(dir, me, id, "members.remove");
+      staffRoster(ctx, id);
       const target = await dir.roleOf(id, m[2]);
       if (!target) throw new HttpError(404, "not found");
       if (!mayRemove(caller, target)) throw new HttpError(403, "forbidden");
@@ -22034,7 +22041,8 @@ async function handleApi(request, env, deps = {}) {
     db: env.CHECKOUT_DB,
     claws: env.CLAWS,
     queue: env.PROVISIONING_QUEUE,
-    checkout: env
+    checkout: env,
+    staffAccount: env.STAFF_ACCOUNT_ID || void 0
   };
   try {
     for (const route of routes) {
@@ -22058,15 +22066,22 @@ __name(handleApi, "handleApi");
 async function builtIn(url, env, ctx) {
   const { identity, dir } = ctx;
   switch (url.pathname) {
-    case "/api/me":
+    case "/api/me": {
+      const accounts = dir && identity.uid ? await dir.accountsOf(identity.uid) : [];
+      const staff = !!ctx.staffAccount && accounts.some((a) => a.id === ctx.staffAccount);
+      if (staff)
+        accounts.sort(
+          (a, b) => Number(b.id === ctx.staffAccount) - Number(a.id === ctx.staffAccount)
+        );
       return json2({
         email: identity.email,
         name: identity.name,
         uid: identity.uid,
         accountsUrl: env.ACCOUNTS_URL || null,
-        // Live roles, never from the token.
-        accounts: dir && identity.uid ? await dir.accountsOf(identity.uid) : []
+        staff,
+        accounts
       });
+    }
     case "/api/me/claws": {
       const records = parseClaws(await env.CLAWS.get("claws"));
       const on = dir && identity.uid ? await boxesOn(dir, identity.uid, records) : [];

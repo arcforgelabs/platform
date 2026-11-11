@@ -38,7 +38,10 @@ export function NavUser() {
                 </Avatar>
                 <div className='grid flex-1 text-start text-sm leading-tight'>
                   <span className='truncate font-semibold'>{me?.name}</span>
-                  <span className='truncate text-xs'>{me?.email}</span>
+                  <span className='truncate text-xs'>
+                    {me?.staff ? 'Arc Forge staff · ' : ''}
+                    {me?.email}
+                  </span>
                 </div>
                 <ChevronsUpDown className='ms-auto size-4' />
               </SidebarMenuButton>

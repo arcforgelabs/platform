@@ -32,6 +32,8 @@ export interface Env extends CheckoutEnv, KeycloakEnv {
   ACCESS_TEAM_DOMAIN: string
   ACCESS_AUD: string
   ACCOUNTS_URL?: string
+  // The Arc Forge account: its members are staff (tofu/keycloak internal.tf).
+  STAFF_ACCOUNT_ID?: string
 }
 
 // Each part of the account model owns one file; this list only joins them.
@@ -90,6 +92,7 @@ export async function handleApi(
     claws: env.CLAWS,
     queue: env.PROVISIONING_QUEUE as Queue<unknown> | undefined,
     checkout: env,
+    staffAccount: env.STAFF_ACCOUNT_ID || undefined,
   }
   try {
     for (const route of routes) {
@@ -113,15 +116,30 @@ export async function handleApi(
 async function builtIn(url: URL, env: Env, ctx: RouteContext) {
   const { identity, dir } = ctx
   switch (url.pathname) {
-    case '/api/me':
+    case '/api/me': {
+      // Live roles, never from the token.
+      const accounts =
+        dir && identity.uid ? await dir.accountsOf(identity.uid) : []
+      // Staff = a member of the Arc Forge account, read live like any
+      // other account. Its account goes first, so pages that open the
+      // first account open Arc Forge's for staff.
+      const staff =
+        !!ctx.staffAccount && accounts.some((a) => a.id === ctx.staffAccount)
+      if (staff)
+        accounts.sort(
+          (a, b) =>
+            Number(b.id === ctx.staffAccount) -
+            Number(a.id === ctx.staffAccount)
+        )
       return json({
         email: identity.email,
         name: identity.name,
         uid: identity.uid,
         accountsUrl: env.ACCOUNTS_URL || null,
-        // Live roles, never from the token.
-        accounts: dir && identity.uid ? await dir.accountsOf(identity.uid) : [],
+        staff,
+        accounts,
       })
+    }
     case '/api/me/claws': {
       const records = parseClaws(await env.CLAWS.get('claws'))
       const on =

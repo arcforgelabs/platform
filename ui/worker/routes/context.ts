@@ -17,6 +17,9 @@ export type RouteContext = {
   queue?: Queue<unknown>
   // Stripe and order bindings, for the order routes (Part 1).
   checkout?: CheckoutEnv
+  // The Arc Forge account ID (tofu/keycloak output internal_account_id).
+  // Its members are staff; the staff roster owns its member list.
+  staffAccount?: string
 }
 
 // A route answers with a Response, or null when the path is not its own.

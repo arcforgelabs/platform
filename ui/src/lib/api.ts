@@ -4,6 +4,8 @@ export type Me = {
   email: string
   name: string
   accountsUrl: string | null
+  // A member of the Arc Forge account (STAFF_ACCOUNT_ID), read live.
+  staff?: boolean
   // The customer accounts the person is in, with their live role.
   accounts?: { id: string; name: string; role: 'owner' | 'admin' | 'member' }[]
 }

@@ -150,3 +150,26 @@ run "account_routes_with_their_bindings" {
     error_message = "Writes must come from the console address; the key is console-accounts."
   }
 }
+
+run "staff_account_only_with_the_account_routes" {
+  command = plan
+  variables {
+    console_bundle_dir            = "tests/fixtures/bundle"
+    keycloak_admin_origin         = "https://accounts-admin.arcforge.au"
+    keycloak_client_secret        = "synthetic"
+    keycloak_access_client_id     = "synthetic"
+    keycloak_access_client_secret = "synthetic"
+    staff_account_id              = "c235hc"
+  }
+  assert {
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "STAFF_ACCOUNT_ID"]) == "c235hc"
+    error_message = "The Worker learns the Arc Forge account ID from staff_account_id."
+  }
+}
+
+run "staff_account_is_an_account_id" {
+  command = plan
+  variables { staff_account_id = "arcforge" }
+  expect_failures = [var.staff_account_id]
+}
+

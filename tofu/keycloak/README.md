@@ -298,6 +298,18 @@ actions and the `arcforge browser` flow. It covers a password, a one-time
 code, a recovery code and a passkey. When you change any of those here,
 change that file in the same pull request; the lane runs on both.
 
+## The Arc Forge account (internal.tf)
+
+Arc Forge runs its own boxes in the Platform console as an ordinary account:
+Keycloak Organization `c235hc`, the same kind a purchase makes. It is made
+here, so it has no price. Its members are the enabled `application_staff`
+roster, authoritatively: a console invite or a hand change is put back at the
+next apply, and `enabled = false` takes a person out. Its Owner is
+`internal_account_owner` (a roster email, a protected operator input like the
+roster); the console Worker makes that person Owner at their first call
+(`created_by`). Unset owner: no account. The console reads
+`internal_account_id` as `STAFF_ACCOUNT_ID`: a member of this account is staff.
+
 ## Public staff lifecycle and identity ownership (#727/#848)
 
 The public realm is ordinary application identity, including staff. It grants no
