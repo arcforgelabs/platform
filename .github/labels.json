@@ -275,6 +275,36 @@
       "name": "stack: maintenance-gateway",
       "color": "c2e0c6",
       "description": "Aegis maintenance Linode stack"
+    },
+    {
+      "name": "size: XS",
+      "color": "8c959f",
+      "description": "Under 50 changed lines, excluding docs and lockfiles"
+    },
+    {
+      "name": "size: S",
+      "color": "8c959f",
+      "description": "50 to 199 changed lines, excluding docs and lockfiles"
+    },
+    {
+      "name": "size: M",
+      "color": "8c959f",
+      "description": "200 to 499 changed lines, excluding docs and lockfiles"
+    },
+    {
+      "name": "size: L",
+      "color": "8c959f",
+      "description": "500 to 999 changed lines, excluding docs and lockfiles"
+    },
+    {
+      "name": "size: XL",
+      "color": "8c959f",
+      "description": "1000 changed lines or more, excluding docs and lockfiles"
+    },
+    {
+      "name": "maintainer",
+      "color": "ffd700",
+      "description": "Maintainer-authored issue or pull request"
     }
   ]
 }

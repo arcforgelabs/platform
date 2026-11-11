@@ -151,6 +151,8 @@ jobs:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
         persist-credentials: false
+    - name: Labeler size and cap
+      run: node --test scripts/github/labeler-labels.test.mjs
     - name: Install the versions.yaml Ansible core by checksum
       run: |
         sudo apt-get install -y -qq python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib

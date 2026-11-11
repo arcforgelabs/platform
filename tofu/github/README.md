@@ -185,8 +185,10 @@ not only plan counts (Deploy #81); do not widen permissions to hide the noise.
 ## Labels and rollback
 
 `.github/labels.json` remains the label owner; `.github/labeler.yml` maps paths.
-Existing hand-made labels are imported. Removing a label schedules its deletion;
-this adoption changes no labels. Roll back through a reviewed PR and the same
+The labeler workflow applies path, size and maintainer labels, but it does not
+create labels. Adding a label here schedules its creation on the next gateway
+apply. Existing hand-made labels are imported. Removing a label schedules its
+deletion. This source change does not apply the new labels. Roll back through a reviewed PR and the same
 plain gateway apply with a Deploy record, not a manual settings edit or state
 removal. Disabling an already-active organization resource schedules its destroy:
 review and authorize that effect explicitly rather than toggling it casually.

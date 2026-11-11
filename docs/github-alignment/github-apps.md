@@ -18,7 +18,7 @@ what each one does, and how to make the Platform counterparts.
 
 | Workflow | Without an App (today) | With the Apps |
 | --- | --- | --- |
-| `labeler.yml` | Labels with `GITHUB_TOKEN`. Labels cannot start other workflows. | Labels as `arcforge-platform-bot[bot]`, as upstream. A future workflow can react to a label. |
+| `labeler.yml` | Applies path, size and maintainer labels with `GITHUB_TOKEN` while the App variables are empty. Those labels cannot start other workflows. Team membership is skipped when the token cannot read it. | Labels as `arcforge-platform-bot[bot]`, as upstream. A future workflow can react to a label, and the maintainer check can read the team. |
 | `real-behavior-proof.yml` | Skips the maintainer-team lookup. Owners, members and collaborators are skipped anyway by the job condition. | Reads `arcforgelabs/maintainer` team membership, as upstream. |
 
 Minimum function: nothing breaks without the Apps. Each token step is skipped

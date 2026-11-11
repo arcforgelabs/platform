@@ -63,7 +63,7 @@ notes = "Samuel 10 Nov 2026: Tools is retired; its shared safeguards moved into 
 id = "labels"
 title = "Labels and path rules"
 upstream = "195 path rules, triage, size, stale and advisory labels."
-ours = "48 labels in tofu/github from .github/labels.json (applied 27 Oct 2026, Deploy #302) and path rules in .github/labeler.yml, applied to each pull request by the labeler workflow (GITHUB_TOKEN until phase 2 gives it a bot App). Console labels, size labels and the label cap still to come."
+ours = "Path rules in .github/labeler.yml. The labeler workflow also applies upstream size bands and the maintainer label, with the 100-label cap. Size and maintainer definitions are in .github/labels.json. Live creation waits for the tofu/github apply, and the workflow skips a missing label. Console labels remain absent. Beta-blocker titles and the 20-PR limit are not Platform behaviour."
 status = "partial"
 score = [2, 3, 3]
 phase = "Phase 0 code, phase 1 apply"
@@ -71,6 +71,7 @@ reason = "none"
 decided = 2026-10-27
 recheck_trigger = "A new stack or repository."
 watch = ["labeler_rules"]
+notes = "Samuel's alignment task, 11 Nov 2026: compare current upstream labeler behaviour and align Platform. App setup stays on its own task. The workflow uses GH_APP_ID when set, otherwise GITHUB_TOKEN."
 
 [[area]]
 id = "rules"

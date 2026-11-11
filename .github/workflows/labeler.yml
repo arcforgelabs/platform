@@ -1,36 +1,55 @@
 name: Labeler
 
-# Adds the path labels in .github/labeler.yml to each pull request
-# (platform#250, register row `labels`). Same shape as upstream openclaw's
-# labeler workflow: pull_request_target with a trusted base checkout of the
-# rules file only, so no pull request code runs. Like upstream, it labels
-# with a GitHub App token, so labels can start other workflows. Platform
-# difference: the App ids come from the repository variables GH_APP_ID and
-# GH_APP_ID_FALLBACK; while both are empty it uses GITHUB_TOKEN. Setup:
-# docs/github-alignment/github-apps.md.
+# Adds path, size and maintainer labels (platform#250, register row `labels`).
+# Same shape as upstream openclaw's labeler workflow: pull_request_target
+# checks out the trusted base only, so no pull request code runs. The size
+# bands and 100-label cap match upstream openclaw at e28721f864b4. Platform
+# does not copy beta-blocker titles or the 20-PR limit. .github/labels.json
+# owns label creation through tofu/github, so this workflow never creates one.
+# It uses the platform bot App when its variable is set, otherwise
+# GITHUB_TOKEN. Setup: docs/github-alignment/github-apps.md.
 
 on:
-  pull_request_target: # zizmor: ignore[dangerous-triggers] base checkout of .github/labeler.yml only; no pull request code runs
+  pull_request_target: # zizmor: ignore[dangerous-triggers] trusted base checkout only; no pull request code runs
     types: [opened, synchronize, reopened]
+  issues:
+    types: [opened]
+  workflow_dispatch:
+    inputs:
+      max_prs:
+        description: "Maximum number of open PRs to process (0 = all)"
+        required: false
+        default: "200"
+      per_page:
+        description: "PRs per page (1-100)"
+        required: false
+        default: "50"
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 permissions: {}
 
 jobs:
   label:
+    if: github.event_name == 'pull_request_target'
     concurrency:
       group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
       cancel-in-progress: true
     permissions:
       contents: read
+      issues: write
       pull-requests: write
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: |
             /.github/labeler.yml
+            /scripts/github/labeler-labels.mjs
           sparse-checkout-cone-mode: false
       - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
         id: app-token
@@ -60,3 +79,219 @@ jobs:
           repo-token: ${{ steps.app-token.outputs.token || steps.app-token-fallback.outputs.token || github.token }}
           configuration-path: .github/labeler.yml
           sync-labels: true
+      - name: Apply PR size and maintainer labels
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          github-token: ${{ steps.app-token.outputs.token || steps.app-token-fallback.outputs.token || github.token }}
+          script: |
+            const pullRequest = context.payload.pull_request;
+            if (!pullRequest) return;
+            const { pathToFileURL } = require("node:url");
+            const { applySizeLabel, addLabelsWithinCap } = await import(
+              pathToFileURL(`${process.env.GITHUB_WORKSPACE}/scripts/github/labeler-labels.mjs`).href
+            );
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const issueNumber = pullRequest.number;
+            const currentLabels = await github.paginate(github.rest.issues.listLabelsOnIssue, {
+              owner, repo, issue_number: issueNumber, per_page: 100,
+            });
+            const labelNames = new Set(currentLabels.map((label) => label.name));
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner, repo, pull_number: issueNumber, per_page: 100,
+            });
+            await applySizeLabel({ github, core, owner, repo, issueNumber, files, labelNames });
+            const login = pullRequest.user?.login;
+            if (!login || labelNames.has("maintainer")) return;
+            try {
+              const membership = await github.rest.teams.getMembershipForUserInOrg({
+                org: owner, team_slug: "maintainer", username: login,
+              });
+              if (membership?.data?.state !== "active") return;
+            } catch (error) {
+              if (error?.status === 404) return;
+              if (error?.status === 401 || error?.status === 403) {
+                core.info("Skipping maintainer label because this token cannot read team membership.");
+                return;
+              }
+              throw error;
+            }
+            await addLabelsWithinCap({ github, core, owner, repo, issueNumber, labels: ["maintainer"] });
+
+  label-issues:
+    if: github.event_name == 'issues'
+    concurrency:
+      group: ${{ github.workflow }}-issue-${{ github.event.issue.number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: /scripts/github/labeler-labels.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
+        id: app-token
+        if: vars.GH_APP_ID != ''
+        continue-on-error: true
+        with:
+          app-id: ${{ vars.GH_APP_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          permission-contents: read
+          permission-issues: write
+          permission-members: read
+          permission-metadata: read
+      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
+        id: app-token-fallback
+        if: steps.app-token.outcome == 'failure' && vars.GH_APP_ID_FALLBACK != ''
+        with:
+          app-id: ${{ vars.GH_APP_ID_FALLBACK }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY_FALLBACK }}
+          permission-contents: read
+          permission-issues: write
+          permission-members: read
+          permission-metadata: read
+      - name: Apply maintainer label
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          github-token: ${{ steps.app-token.outputs.token || steps.app-token-fallback.outputs.token || github.token }}
+          script: |
+            const issue = context.payload.issue;
+            const login = issue?.user?.login;
+            if (!issue || issue.pull_request || !login) return;
+            const { pathToFileURL } = require("node:url");
+            const { addLabelsWithinCap } = await import(
+              pathToFileURL(`${process.env.GITHUB_WORKSPACE}/scripts/github/labeler-labels.mjs`).href
+            );
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            try {
+              const membership = await github.rest.teams.getMembershipForUserInOrg({
+                org: owner, team_slug: "maintainer", username: login,
+              });
+              if (membership?.data?.state !== "active") return;
+            } catch (error) {
+              if (error?.status === 404) return;
+              if (error?.status === 401 || error?.status === 403) {
+                core.info("Skipping maintainer label because this token cannot read team membership.");
+                return;
+              }
+              throw error;
+            }
+            await addLabelsWithinCap({
+              github, core, owner, repo, issueNumber: issue.number, labels: ["maintainer"],
+            });
+
+  backfill-pr-labels:
+    if: github.event_name == 'workflow_dispatch'
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: /scripts/github/labeler-labels.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
+        id: app-token
+        if: vars.GH_APP_ID != ''
+        continue-on-error: true
+        with:
+          app-id: ${{ vars.GH_APP_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          permission-contents: read
+          permission-issues: write
+          permission-members: read
+          permission-metadata: read
+          permission-pull-requests: write
+      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
+        id: app-token-fallback
+        if: steps.app-token.outcome == 'failure' && vars.GH_APP_ID_FALLBACK != ''
+        with:
+          app-id: ${{ vars.GH_APP_ID_FALLBACK }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY_FALLBACK }}
+          permission-contents: read
+          permission-issues: write
+          permission-members: read
+          permission-metadata: read
+          permission-pull-requests: write
+      - name: Backfill PR labels
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          github-token: ${{ steps.app-token.outputs.token || steps.app-token-fallback.outputs.token || github.token }}
+          script: |
+            const { pathToFileURL } = require("node:url");
+            const { applySizeLabel, addLabelsWithinCap } = await import(
+              pathToFileURL(`${process.env.GITHUB_WORKSPACE}/scripts/github/labeler-labels.mjs`).href
+            );
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const inputs = context.payload.inputs ?? {};
+            const parsedMax = Number.parseInt(inputs.max_prs ?? "200", 10);
+            const parsedPage = Number.parseInt(inputs.per_page ?? "50", 10);
+            const maxPrs = Number.isFinite(parsedMax) ? parsedMax : 200;
+            const perPage = Number.isFinite(parsedPage) ? Math.min(100, Math.max(1, parsedPage)) : 50;
+            const processAll = maxPrs <= 0;
+            const maxCount = processAll ? Number.POSITIVE_INFINITY : Math.max(1, maxPrs);
+            const maintainerCache = new Map();
+            let page = 1;
+            let processed = 0;
+            while (processed < maxCount) {
+              const pageSize = processAll ? perPage : Math.min(perPage, maxCount - processed);
+              const { data: pullRequests } = await github.rest.pulls.list({
+                owner, repo, state: "open", per_page: pageSize, page,
+              });
+              if (pullRequests.length === 0) break;
+              for (const pullRequest of pullRequests) {
+                if (!processAll && processed >= maxCount) break;
+                const currentLabels = await github.paginate(github.rest.issues.listLabelsOnIssue, {
+                  owner, repo, issue_number: pullRequest.number, per_page: 100,
+                });
+                const labelNames = new Set(currentLabels.map((label) => label.name));
+                const files = await github.paginate(github.rest.pulls.listFiles, {
+                  owner, repo, pull_number: pullRequest.number, per_page: 100,
+                });
+                await applySizeLabel({
+                  github, core, owner, repo, issueNumber: pullRequest.number, files, labelNames,
+                });
+                const login = pullRequest.user?.login;
+                if (login && !labelNames.has("maintainer")) {
+                  let state = maintainerCache.get(login);
+                  if (!state) {
+                    try {
+                      const membership = await github.rest.teams.getMembershipForUserInOrg({
+                        org: owner, team_slug: "maintainer", username: login,
+                      });
+                      state = membership?.data?.state === "active" ? "active" : "absent";
+                    } catch (error) {
+                      if (error?.status === 404) state = "absent";
+                      else if (error?.status === 401 || error?.status === 403) state = "unavailable";
+                      else throw error;
+                    }
+                    maintainerCache.set(login, state);
+                  }
+                  if (state === "active") {
+                    await addLabelsWithinCap({
+                      github, core, owner, repo, issueNumber: pullRequest.number, labels: ["maintainer"],
+                    });
+                  }
+                }
+                processed += 1;
+              }
+              if (pullRequests.length < pageSize) break;
+              page += 1;
+            }
+            core.info(`Processed ${processed} pull requests.`);
