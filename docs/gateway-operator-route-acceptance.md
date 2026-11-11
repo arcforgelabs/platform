@@ -94,7 +94,8 @@ delivery; do not replace technical gates with another generic go ask.
    source tests are not this proof.
 6. Bind Haven gateway hostname/port to existing authoritative host-key record.
    No keyscan/accept-new-as-authority. Bind actual native private delivery. Compare
-   expected parent path and user code on the Keycloak page. Capture the
+   the user code on the Keycloak page (the page shows the code, not the job
+   or parent path; those are in the private message for the record). Capture the
    synthetic consent screen naming the vendor-parent client after YubiKey
    authentication and before token release; prove Deny releases no token.
    Confirm an attached scope is displayed and repeat sign-in as the same user:

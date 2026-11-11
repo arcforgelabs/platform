@@ -96,7 +96,9 @@ Its root routes are additions that must be reviewed with this PR:
   PID only; no caller-supplied file/path. This deliberately gives the certificate
   operator a private sign-in link and comparable code, not a staff token.
   Never send stdout to job/CI logs. Native delivery requires the verified private
-  audience and expected parent path. Compare the code on the Keycloak page.
+  audience and expected parent path. Compare the code on the Keycloak page;
+  the page shows only the code (and the client name when Keycloak shows
+  consent), not the job or parent path, which stay in the private message.
   Where a consent screen is shown, check the vendor-parent client name
   before granting access; deny any other client. Do not treat consent_required
   as a guarantee: Keycloak may reuse a prior grant or skip undisplayed scopes.

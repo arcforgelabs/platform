@@ -149,9 +149,9 @@ def deliver_approval(pid, config, send_private, *, audience, expected_path):
             or target.path != issuer.path.rstrip("/") + "/device" or target.fragment:
         raise Refused("pickup does not match expected parent and comparable code")
     try:
-        receipt = send_private(audience=audience, message="Approve gateway job " + str(pid) +
-                               " read " + expected_path + ". Compare code " + code +
-                               " on the Keycloak page; client must say vendor-parent approval. " + uri)
+        receipt = send_private(audience=audience, message="Gateway job " + str(pid) + " asks to read " + expected_path +
+                               " (for your record; the Keycloak page does not show it). Approve only if the page shows code " +
+                               code + ". If a consent screen shows, the client must say vendor-parent approval. " + uri)
     except Exception:
         raise Refused("private delivery failed; outcome unconfirmed, reconcile") from None
     if not isinstance(receipt, dict) or receipt.get("accepted") is not True or not isinstance(receipt.get("id"), str) or not re.fullmatch(r"[A-Za-z0-9:_-]{1,256}", receipt["id"]):
