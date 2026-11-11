@@ -48,3 +48,27 @@ run "minimal_organization_contract" {
     error_message = "The organization must not acquire a blanket PR/check/signature policy or bypass."
   }
 }
+
+run "platform_ci_gate_is_its_own_ruleset" {
+  command = plan
+  plan_options {
+    # Ruleset main is imported, and a test cannot plan an import.
+    target = [github_repository_ruleset.ci_gate]
+  }
+  assert {
+    condition = (
+      length(github_repository_ruleset.ci_gate.rules[0].required_status_checks) == 1 &&
+      github_repository_ruleset.ci_gate.rules[0].required_status_checks[0].strict_required_status_checks_policy == false &&
+      [for c in github_repository_ruleset.ci_gate.rules[0].required_status_checks[0].required_check : [c.context, c.integration_id]] == [["platform/ci-gate", 15368]] &&
+      alltrue([for name, value in github_repository_ruleset.ci_gate.rules[0] :
+        name == "required_status_checks" ||
+        value == null || value == false || try(length(value) == 0, false)
+      ])
+    )
+    error_message = "Ruleset ci-gate must hold only the platform/ci-gate check from GitHub Actions, as upstream's CI-only rule."
+  }
+  assert {
+    condition     = alltrue([for b in github_repository_ruleset.ci_gate.bypass_actors : b.bypass_mode == "pull_request"]) && length(github_repository_ruleset.ci_gate.bypass_actors) == 2
+    error_message = "Only the existing administrators may bypass the CI gate, and only on a pull request."
+  }
+}

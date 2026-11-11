@@ -107,13 +107,23 @@ Ruleset `main` (id `24701994`, imported in `main.tf`) retains:
 
 - PRs with zero required approvals; no mandatory code-owner or last-push
   approval. Independent review remains part of delivery; CODEOWNERS routes it.
-- One GitHub Actions app 15368 check, `platform/ci-gate` from
-  `.github/workflows/ci.yml`, as upstream requires `openclaw/ci-gate`.
-  No strict freshness: main moving on alone does not stale a pull request.
 - Squash-only merges, linear history, no deletion or force push. Individual PR
   commit signatures are not required. GitHub's signed squash integration is
   not deployed-byte provenance.
 - Existing organization/repository administrator bypass limited to PRs.
+
+Ruleset `ci-gate` (made by `main.tf`) holds only the check, as upstream keeps
+`openclaw/ci-gate` in a CI-only rule:
+
+- One GitHub Actions app 15368 check, `platform/ci-gate` from
+  `.github/workflows/ci.yml`. No strict freshness: main moving on alone does
+  not stale a pull request.
+- The same administrator bypass, pull requests only. It is the capability for
+  the [inherited CI exception](../../docs/github-alignment/platform-landing.md#p18p20-inherited-ci-exception).
+  Add no other bypass actor without Samuel's approval.
+
+Apply order: OpenTofu creates `ci-gate` before it removes the check from
+`main`, so `platform/ci-gate` is required at every point of the change.
 
 Keep the local deletion/force-push rules until organization activation is
 verified. Their overlap during cutover is intentional: removing them before

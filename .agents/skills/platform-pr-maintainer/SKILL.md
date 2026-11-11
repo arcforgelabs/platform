@@ -78,7 +78,7 @@ ghx issue view <issue> --repo arcforgelabs/platform \
 
 This skill is a renamed copy of upstream [`openclaw-pr-maintainer`](https://github.com/openclaw/openclaw/tree/5fecd066ad5fd78ffe3a38cf25cc2cae73e71f21/.agents/skills/openclaw-pr-maintainer). Only names, paths and the lines below differ. Root `AGENTS.md` Platform safeguards win where they differ.
 
-- Upstream tooling is not in Platform: `scripts/pr`, `pnpm` test commands, `scripts/watch-pr-ci.mjs`, `ghx`, Gitcrawl, Testbox and the stale lifecycle engine. Use `gh` reads. Land with the non-main route shape: completed review, exact-head `platform/ci-gate` green, then `gh pr merge <pr> --squash --match-head-commit <verified-sha>`.
+- Upstream tooling is not in Platform: `scripts/pr`, `pnpm` test commands, `scripts/watch-pr-ci.mjs`, `ghx`, Gitcrawl, Testbox and the stale lifecycle engine. Use `gh` reads. Land with the non-main route shape: completed review, exact-head `platform/ci-gate` green, then `gh pr merge <pr> --squash --match-head-commit <verified-sha>`. Attributed inherited CI: [Platform landing P18–P20](../../../docs/github-alignment/platform-landing.md#p18p20-inherited-ci-exception).
 - Links to upstream-only docs point at the pinned upstream source.
 - Platform has no automatic inactivity closure and no Barnacle reason labels. Close only with an authorized manual comment and close.
 - Releases, Team updates and Night Watch are upstream-only.
