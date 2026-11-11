@@ -1,16 +1,21 @@
 @import 'tailwindcss';
 @import '../../../src/styles/theme.css';
+/* Sign-in uses the console default, Knot, and its faces, bundled here
+   because Keycloak serves only this theme's own files. */
+@import '../../../public/themes/knot.css';
+@import '../../../public/fonts/geist.css';
+@import '../../../public/fonts/jetbrains-mono.css';
 
 /* Pages from Keycloakify carry their own markup; these rules style the
    plain elements inside the card so every page matches. */
-@custom-variant dark (&:is(.dark *));
+@custom-variant dark (&:where([data-theme-mode='dark'], [data-theme-mode='dark'] *));
 
 @layer base {
   * {
     @apply border-border outline-ring/50;
   }
   body {
-    @apply bg-background font-geist text-foreground antialiased;
+    @apply bg-background font-sans text-foreground antialiased;
   }
   #kc-content a {
     @apply text-foreground underline-offset-4 hover:underline;
