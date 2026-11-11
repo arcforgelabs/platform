@@ -1,0 +1,11 @@
+# Written by platform-order-runner (account model 3.6). Change it only by a new order or a reviewed pull request.
+id: c7k2mq
+login: arcforge
+support_email: "support@arcforge.au"
+boxes:
+  c7k2mq:
+    agent_name: "Acme's Bot"
+    order: "11111111-1111-4111-8111-111111111111"
+  b4x9tz:
+    agent_name: "Sales"
+    order: "22222222-2222-4222-8222-222222222222"

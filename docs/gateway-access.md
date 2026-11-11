@@ -58,6 +58,23 @@ are not revoked by a source merge: reconcile pending or uncertain effects
 under their existing Deploy before restoring the read-only workflow after
 the separate #960 emergency stop.
 
+### The order runner (not live)
+
+Samuel's one named exception (account model design review Q1, 11 November
+2026): a paid order is the go for one fixed job,
+[`platform-order-runner`](../ansible/roles/gateway-runner/files/platform-order-runner).
+It may change only `customers/<account>.yaml` (by a one-file pull request
+that the required check merges), apply only an exact one-box plan of
+`tofu/customers` and one new record in `tofu/console`, and run only the fixed
+customer jobs. It opens and closes its own Deploy record per order, and any
+surprise leaves the record open and halts every later order.
+
+It is not installed and nothing runs it. Its preflight lists what is still
+missing: the activation Deploy record, the console runner API and its Access
+service token, a read-only Stripe key, `platform-tofu` admission, the
+standing backup-key minter (platform#812) and the stages after the preflight.
+Until then every box is a manual cut, as above.
+
 ## What an operator can run
 
 At the time of writing (check the owner files above):

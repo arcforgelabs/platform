@@ -1,0 +1,358 @@
+#!/usr/bin/python3 -I
+"""Build a paid box with no person: the order runner (account model, Part 3.6). Root only.
+
+    platform-order-runner preflight|run|status|halt
+
+Samuel's rule (design review Q1, 11 November 2026): one fixed gateway job may
+build a paid box and sync its users with no operator, as the one named
+exception to the manual cut. It may change only customers/<account>.yaml,
+apply only an exact one-box plan, and run only the fixed customer jobs. It
+opens and closes its own Deploy record per order. Any surprise stops it and
+leaves the record open for Samuel.
+
+NOT LIVE. This file is the runner's checks and its preflight. It is not
+installed (not in platform_mint_scripts) and no timer runs it. `run` stops
+after the preflight until every gate below holds; the stages after the
+preflight come with the activation pull request and its Deploy record.
+
+Stages of one order (the order ID, a UUID, is the idempotency key):
+0. Gates: enabled marker, no halt latch, the shared role lock, preflight.
+1. Verify: the order from the console's runner API, then Stripe and
+   Keycloak again (the queue message is only a hint and never trusted).
+2. Deploy record: find or open the issue marked order-runner:<order id>.
+3. Desired state: if a box with this order is on main, use it. Otherwise
+   render the file (render_file), open a one-file pull request, wait for
+   platform/ci-gate and squash-merge it at the expected head. The merge
+   commit must change exactly that file, to exactly the rendered bytes
+   (check_merge).
+4. tofu/customers at that commit: saved plan, check_customers_plan, apply
+   the saved plan, then a plan that must be empty.
+5. tofu/console at that commit: check_console_plan (one new KV record).
+6. Keycloak: the box's two groups, the buyer in /boxes/<box>/administer.
+7. The box's backup key (needs the standing minter, platform#812 Route A).
+8. platform-customer-gateway apply, then restore-test.
+9. Close the Deploy record with the commit, plan addresses and test result.
+
+A surprise at any stage writes the stage and the error type (never a value)
+on the Deploy record, leaves it open, and sets the halt latch: no order runs
+until Samuel removes it (`halt` sets it by hand). A taken lock or a check that
+is still running is not a surprise: the next tick tries again.
+
+A customer types only agent_name. It must match AGENT_NAME, and the file is
+written by this script's own emitter, never by a shell or a template.
+"""
+import json
+import os
+import re
+import sys
+
+CUSTOMERS = "customers"
+STATE = "/var/lib/platform-order-runner"
+HALT = STATE + "/HALT"
+ENABLED = "/etc/arcforge/platform/order-runner.enabled"
+SECRETS = "/etc/arcforge/secrets/platform"
+RUNNER_API_TOKEN = SECRETS + "/order-runner/runner-api-token.json"
+STRIPE_KEY = SECRETS + "/order-runner/stripe-restricted-key"
+TOFU = "/usr/local/sbin/platform-tofu"
+CATALOGUE = "catalogue/boxes.json"
+SUPPORT_EMAIL = "support@arcforge.au"
+MARKER = "# Written by platform-order-runner (account model 3.6). Change it only by a new order or a reviewed pull request."
+
+ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"
+ACCOUNT_ID = re.compile(r"c[0-9a-hjkmnp-tv-z]{5}")
+BOX_ID = re.compile(r"[bc][0-9a-hjkmnp-tv-z]{5}")
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+AGENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 .'-]{0,38}[A-Za-z0-9.]|[A-Za-z0-9]")
+SKU = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+
+# What one new box adds in tofu/customers, under module.gateway["<box>"].
+# A plan that creates any other type, or changes anything outside the box,
+# is refused (the shared support group, another box, a stack resource).
+BOX_TYPES = {
+    "cloudflare_dns_record",
+    "cloudflare_r2_bucket",
+    "cloudflare_zero_trust_access_application",
+    "cloudflare_zero_trust_access_group",
+    "cloudflare_zero_trust_access_policy",
+    "cloudflare_zero_trust_access_short_lived_certificate",
+    "cloudflare_zero_trust_tunnel_cloudflared",
+    "cloudflare_zero_trust_tunnel_cloudflared_config",
+    "cloudflare_zero_trust_tunnel_cloudflared_token",
+    "linode_firewall",
+    "linode_instance",
+    "random_bytes",
+}
+CLAWS_KV = "cloudflare_workers_kv.claws"
+
+
+class Refused(Exception):
+    """A surprise: stop, leave the Deploy record open, set the halt latch."""
+
+
+# ---- Stage 1: the order ----------------------------------------------------
+
+def check_order(order: dict, catalogue: dict, test_accounts: set) -> dict:
+    """The order's fields, checked; or Refused. Nothing in it is trusted yet.
+
+    order: the console's row, already cross-checked with Stripe and Keycloak
+    by the caller: order_id, account_id, buyer_uid, sku, agent_name, paid,
+    livemode. A test-mode payment is free, so it builds a box only for an
+    account on the repository's test list.
+    """
+    expected = {"order_id", "account_id", "buyer_uid", "sku", "agent_name", "paid", "livemode"}
+    if not isinstance(order, dict) or set(order) != expected:
+        raise Refused("the order does not have exactly the expected fields")
+    if not isinstance(order["order_id"], str) or not UUID.fullmatch(order["order_id"]):
+        raise Refused("invalid order id")
+    if not isinstance(order["account_id"], str) or not ACCOUNT_ID.fullmatch(order["account_id"]):
+        raise Refused("invalid account id")
+    if not isinstance(order["buyer_uid"], str) or not UUID.fullmatch(order["buyer_uid"]):
+        raise Refused("invalid buyer id")
+    if not isinstance(order["agent_name"], str) or not AGENT_NAME.fullmatch(order["agent_name"]):
+        raise Refused("the agent name does not match the allowed pattern")
+    if not isinstance(order["sku"], str) or not SKU.fullmatch(order["sku"]) or order["sku"] not in catalogue:
+        raise Refused("the order's product is not in the catalogue on main")
+    if order["paid"] is not True:
+        raise Refused("the order is not paid")
+    if order["livemode"] is not True and order["account_id"] not in test_accounts:
+        raise Refused("a test-mode order for an account that is not on the test list")
+    return order
+
+
+# ---- Stage 3: the customer file --------------------------------------------
+
+def q(value: str) -> str:
+    """A YAML double-quoted scalar. Only for values our patterns allow."""
+    return json.dumps(value, ensure_ascii=True)
+
+
+def emit(account: str, boxes: dict) -> str:
+    """The canonical text of a runner-written version 2 file."""
+    lines = [
+        MARKER,
+        f"id: {account}",
+        "login: arcforge",
+        f"support_email: {q(SUPPORT_EMAIL)}",
+        "boxes:",
+    ]
+    for box in sorted(boxes, key=lambda b: (b != account, b)):
+        lines.append(f"  {box}:")
+        lines.append(f"    agent_name: {q(boxes[box]['agent_name'])}")
+        lines.append(f"    order: {q(boxes[box]['order'])}")
+    return "\n".join(lines) + "\n"
+
+
+def parse(text: str, account: str) -> dict:
+    """{box: {agent_name, order}} of a runner-written file, or Refused.
+
+    Only the exact canonical form is read. A file a person wrote or changed
+    (a version 1 file, an email_code file, a staff list, comments) is refused:
+    the runner never edits it.
+    """
+    boxes = {}
+    lines = text.split("\n")
+    if lines[-1] != "":
+        raise Refused("the customer file is not in the runner's form")
+    head = [MARKER, f"id: {account}", "login: arcforge", f"support_email: {q(SUPPORT_EMAIL)}", "boxes:"]
+    if lines[:5] != head:
+        raise Refused("the customer file is not in the runner's form")
+    body = lines[5:-1]
+    if len(body) % 3:
+        raise Refused("the customer file is not in the runner's form")
+    for i in range(0, len(body), 3):
+        m_box = re.fullmatch(r"  ([bc][0-9a-hjkmnp-tv-z]{5}):", body[i])
+        m_name = re.fullmatch(r'    agent_name: "([^"\\]*)"', body[i + 1])
+        m_order = re.fullmatch(r'    order: "([^"\\]*)"', body[i + 2])
+        if not (m_box and m_name and m_order):
+            raise Refused("the customer file is not in the runner's form")
+        box, name, order = m_box.group(1), m_name.group(1), m_order.group(1)
+        if box in boxes or not AGENT_NAME.fullmatch(name) or not UUID.fullmatch(order):
+            raise Refused("the customer file is not in the runner's form")
+        if box.startswith("c") and box != account:
+            raise Refused("the customer file is not in the runner's form")
+        boxes[box] = {"agent_name": name, "order": order}
+    if account not in boxes:
+        raise Refused("the customer file is not in the runner's form")
+    if emit(account, boxes) != text:
+        raise Refused("the customer file is not in the runner's form")
+    return boxes
+
+
+def used_box_ids(folder: str) -> set:
+    """Every file name and every box key in the folder (text scan, no YAML)."""
+    used = set()
+    for name in os.listdir(folder) if os.path.isdir(folder) else []:
+        if not name.endswith(".yaml"):
+            continue
+        used.add(name[:-5])
+        with open(os.path.join(folder, name)) as f:
+            for line in f:
+                m = re.fullmatch(r"  ([bc][0-9a-hjkmnp-tv-z]{5}):\s*(#.*)?\n?", line)
+                if m:
+                    used.add(m.group(1))
+    return used
+
+
+def render_file(order: dict, existing: str | None, used: set, choose) -> tuple[str, str, bool]:
+    """(box id, new file text, new) for this order.
+
+    existing: the text of customers/<account>.yaml on main, or None.
+    used: every ID in use (used_box_ids). choose(): five random characters.
+    An order already in the file is that box again (new is False): a replay
+    never builds a second box.
+    """
+    account = order["account_id"]
+    boxes = {} if existing is None else parse(existing, account)
+    for box, entry in boxes.items():
+        if entry["order"] == order["order_id"]:
+            return box, existing, False
+    if existing is None:
+        if account in used:
+            raise Refused("the account ID is already used in the customers folder")
+        box = account
+    else:
+        for _ in range(20):
+            box = "b" + choose()
+            if BOX_ID.fullmatch(box) and box not in used and box not in boxes:
+                break
+        else:
+            raise Refused("no free box ID")
+    boxes[box] = {"agent_name": order["agent_name"], "order": order["order_id"]}
+    return box, emit(account, boxes), True
+
+
+def check_merge(changed: list, path: str, blob: bytes, rendered: str) -> None:
+    """The squash merge changed exactly the one file, to exactly the bytes."""
+    if changed != [path]:
+        raise Refused("the merge commit changes other files than the customer file")
+    if blob != rendered.encode():
+        raise Refused("the merged customer file is not the rendered file")
+
+
+# ---- Stages 4 and 5: the plans ---------------------------------------------
+
+def changes(plan: dict) -> list:
+    return [c for c in plan.get("resource_changes", []) if c["change"]["actions"] not in (["no-op"], ["read"])]
+
+
+def check_customers_plan(plan: dict, box: str) -> list:
+    """The addresses a one-box plan creates, or Refused.
+
+    Every change is a create under module.gateway["<box>"] of a known type,
+    and the box's host is one of them. Nothing else changes: not the shared
+    support group, not another box, not a stack resource.
+    """
+    if not BOX_ID.fullmatch(box):
+        raise Refused("invalid box id")
+    prefix = f'module.gateway["{box}"].'
+    made, other = [], []
+    for c in changes(plan):
+        address, actions = c["address"], c["change"]["actions"]
+        if address.startswith(prefix) and actions == ["create"] and c.get("type") in BOX_TYPES:
+            made.append(address)
+        else:
+            other.append((address, actions))
+    if other:
+        raise Refused(f"the plan changes more than the new box: {len(other)} other changes")
+    if not any(a.endswith(".linode_instance.gateway") for a in made):
+        raise Refused("the plan does not make the box's host")
+    return sorted(made)
+
+
+def check_console_plan(plan: dict, box: str, account: str) -> None:
+    """Exactly one change: the claws KV list gains this box's record."""
+    found = changes(plan)
+    if [(c["address"], c["change"]["actions"]) for c in found] != [(CLAWS_KV, ["update"])]:
+        raise Refused("the console plan is not exactly one update of the box list")
+    try:
+        before = json.loads(found[0]["change"]["before"]["value"])
+        after = json.loads(found[0]["change"]["after"]["value"])
+    except (KeyError, TypeError, ValueError):
+        raise Refused("the console plan's box list cannot be read")
+    if not isinstance(before, list) or not isinstance(after, list):
+        raise Refused("the console plan's box list cannot be read")
+    added = [r for r in after if r not in before]
+    if [r for r in before if r not in after] or len(after) != len(before) + 1 or len(added) != 1:
+        raise Refused("the console plan does not add exactly one record")
+    if not isinstance(added[0], dict) or added[0].get("name") != box or added[0].get("account") != account:
+        raise Refused("the console plan adds another record than the new box")
+
+
+# ---- Stage 2 and 9: the Deploy record --------------------------------------
+
+def record_marker(order_id: str) -> str:
+    return f"<!-- order-runner:{order_id} -->"
+
+
+def record_body(order: dict, box: str) -> str:
+    """The Deploy record of one order. IDs only: no name, address or secret."""
+    return "\n".join([
+        record_marker(order["order_id"]),
+        f"Order runner: build box `{box}` for account `{order['account_id']}`.",
+        "",
+        "Authority: a paid order (design review Q1, 11 November 2026). The runner may",
+        f"change only `customers/{order['account_id']}.yaml`, apply only an exact",
+        "one-box plan and run only the fixed customer jobs.",
+        "",
+        "Each stage adds a comment. A surprise leaves this record open and sets the",
+        "halt latch on prod-forge-gateway; Samuel decides the next step.",
+    ])
+
+
+# ---- Gates -------------------------------------------------------------------
+
+def preflight(root: str = "/") -> list:
+    """The reasons the runner cannot run now. Empty means every gate holds."""
+    def at(path):
+        return os.path.join(root, path.lstrip("/"))
+
+    blocked = []
+    if not os.path.exists(at(ENABLED)):
+        blocked.append("not enabled: no activation Deploy record has made " + ENABLED)
+    if os.path.exists(at(HALT)):
+        blocked.append("halted: a surprise or a person set " + HALT)
+    if not os.path.isfile(at(RUNNER_API_TOKEN)):
+        blocked.append("no Access service token for the console runner API")
+    if not os.path.isfile(at(STRIPE_KEY)):
+        blocked.append("no read-only Stripe key for re-checking a payment")
+    try:
+        with open(at(TOFU)) as f:
+            admitted = "PLATFORM_TOFU_JOB=order-runner" in f.read()
+    except OSError:
+        admitted = False
+    if not admitted:
+        blocked.append("platform-tofu does not admit the order-runner job")
+    blocked.append("no standing backup-key minter (platform#812 Route A)")
+    blocked.append("the stages after the preflight are not built (activation pull request)")
+    return blocked
+
+
+def main(argv: list) -> int:
+    if len(argv) != 2 or argv[1] not in ("preflight", "run", "status", "halt"):
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        return 2
+    if os.geteuid() != 0:
+        print("platform-order-runner: root only", file=sys.stderr)
+        return 2
+    mode = argv[1]
+    if mode == "halt":
+        os.makedirs(STATE, mode=0o700, exist_ok=True)
+        with open(HALT, "a"):
+            pass
+        print("halted: no order runs until a person removes " + HALT)
+        return 0
+    if mode == "status":
+        names = sorted(n for n in os.listdir(STATE) if n.endswith(".json")) if os.path.isdir(STATE) else []
+        print(json.dumps({"halted": os.path.exists(HALT), "orders": [n[:-5] for n in names]}))
+        return 0
+    blocked = preflight()
+    for reason in blocked:
+        print("blocked: " + reason)
+    if blocked:
+        return 3
+    print("preflight: every gate holds")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

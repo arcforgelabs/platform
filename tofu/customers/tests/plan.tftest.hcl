@@ -317,3 +317,18 @@ run "another_accounts_client_id_as_box_id_is_refused" {
 
   expect_failures = [var.box_id]
 }
+
+# A file written by the order runner (platform-order-runner emit): double-
+# quoted values and an order field per box. It plans like any version 2 file.
+run "order_runner_file" {
+  command = plan
+
+  variables {
+    customers_dir = "tests/fixtures/runner-file"
+  }
+
+  assert {
+    condition     = toset(keys(module.gateway)) == toset(["c7k2mq", "b4x9tz"]) && module.gateway["b4x9tz"].account == "c7k2mq"
+    error_message = "A runner-written file plans one Gateway per box of its account."
+  }
+}
