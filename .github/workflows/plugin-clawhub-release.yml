@@ -1,0 +1,73 @@
+# Publish one Arc Forge OpenClaw plugin (extensions/<name>) to ClawHub.
+# Same name as upstream openclaw/openclaw's workflow; the publish itself is
+# ClawHub's official reusable workflow for plugin monorepos
+# (openclaw/clawhub package-publish.yml, pinned below), as its README advises.
+# Manual only. dry_run defaults to true; a real publish is a release and
+# needs Samuel's go each time. Auth is GitHub OIDC through ClawHub trusted
+# publishing (extensions/README.md, "Release"); no token is stored here.
+name: Plugin ClawHub Release
+run-name: "plugin-clawhub-release.yml [${{ inputs.plugin }}] ${{ inputs.dry_run && 'validation' || 'publish' }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      plugin:
+        description: Folder under extensions/ to publish
+        required: true
+        type: choice
+        options: [deputy, fergus, field, hubspot]
+      dry_run:
+        description: Validate the ClawPack and the publish without publishing
+        required: false
+        default: true
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: plugin-clawhub-release-${{ inputs.plugin }}
+  cancel-in-progress: false
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: extensions/${{ inputs.plugin }}
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: 24
+    - run: npm ci --no-audit --no-fund
+    - run: npm test
+    - run: npm run build
+    - name: Stage the self-contained payload (leak and symlink checks)
+      run: python3 scripts/stage-release.py --output "$RUNNER_TEMP/stage"
+    - name: Build the ClawPack
+      run: npx --yes clawhub@0.23.3 package pack "$RUNNER_TEMP/stage" --pack-destination "$RUNNER_TEMP/clawpack" --json
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: clawpack-${{ inputs.plugin }}
+        path: ${{ runner.temp }}/clawpack/*.tgz
+        if-no-files-found: error
+        retention-days: 7
+
+  publish:
+    needs: pack
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    uses: openclaw/clawhub/.github/workflows/package-publish.yml@9df44b87850c142bee56db44d86417be0c0f0efd
+    with:
+      dry_run: ${{ inputs.dry_run }}
+      package_artifact_name: clawpack-${{ inputs.plugin }}
+      source_path: extensions/${{ inputs.plugin }}
+      inspector_artifact_name: plugin-inspector-${{ inputs.plugin }}
+      publish_json_artifact_name: clawhub-publish-${{ inputs.plugin }}
