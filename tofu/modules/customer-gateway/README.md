@@ -8,8 +8,8 @@ itself (platform#117). Names follow `customers/README.md` (platform#514). `tofu/
 | File | Resources |
 |---|---|
 | `edge.tf` | Shared ../gateway-edge owner; preserves the customer staff/support Access policies, remotely managed UI/widget tunnel, two proxied DNS records and private backup bucket through moved blocks |
-| `host.tf` | Shared ../gateway-host module, with moved blocks for existing addresses. Single-use, pre-approved `tag:customer` tailnet key; Cloud Firewall (drop all inbound, allow outbound); Linode `prod-gw-<client id>-<instance>` (g6-standard-2, ap-southeast, Ubuntu 26.04, Backup Service, the gateway's `customers-deploy` key only, no stored root password, tags `customer`, `env:prod`, `role:gw`, `client:<client id>`) |
-| `../gateway-host/cloud-init.yaml.tftpl` | First boot: user `arcforge` (key only, passwordless sudo), sshd on 2222 with root login off (`ssh.socket` drop-in, `daemon-reload`, socket restart), Tailscale and cloudflared from their package repos after a fingerprint check, `tailscale up` with the key |
+| `host.tf` | Shared ../gateway-host module, with moved blocks for existing addresses. No tailnet (platform#986): the tunnel token goes in at first boot and cloudflared starts, so the tunnel is the only way in. Cloud Firewall (drop all inbound, allow outbound); Linode `prod-gw-<client id>-<instance>` (g6-standard-2, ap-southeast, Ubuntu 26.04, Backup Service, the gateway's `customers-deploy` key only, no stored root password, tags `customer`, `env:prod`, `role:gw`, `client:<client id>`) |
+| `../gateway-host/cloud-init.yaml.tftpl` | First boot: user `arcforge` (key only, passwordless sudo), sshd on 2222 with root login off (`ssh.socket` drop-in, `daemon-reload`, socket restart), cloudflared from its package repo after a fingerprint check, the tunnel token (root only) and `cloudflared.service` started. No Tailscale |
 
 ## Outputs
 

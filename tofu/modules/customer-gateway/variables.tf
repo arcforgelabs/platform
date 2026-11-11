@@ -99,8 +99,7 @@ variable "image" {
   default     = "linode/ubuntu26.04"
 }
 
-variable "tailscale_version" {
+variable "build_service_token_id" {
   type        = string
-  description = "Tailscale package installed at first boot."
-  default     = "1.104.4"
+  description = "The shared Access service token (made once by the root stack) that admits the gateway's build runs to sshd through the tunnel."
 }

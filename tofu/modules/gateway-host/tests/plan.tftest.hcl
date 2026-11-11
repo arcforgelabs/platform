@@ -11,18 +11,22 @@ mock_provider "tailscale" {
 variables {
   hostname               = "prod-gw-cacme0-01"
   tags                   = ["customer", "env:prod", "role:gw", "client:cacme0"]
-  tailnet_tag            = "tag:customer"
+  tunnel_token           = "eyJhIjoic3ludGhldGljLXR1bm5lbC10b2tlbiJ9"
   gateway_ssh_public_key = "ssh-ed25519 AAAATEST gateway"
 }
 run "customer_host_contract" {
   command = plan
+  # platform#986: a customer host never installs Tailscale or joins the
+  # tailnet; the tunnel starts at first boot and is the only way in.
   assert {
     condition = (
-      tailscale_tailnet_key.join.reusable == false &&
-      tailscale_tailnet_key.join.preauthorized == true &&
-      tailscale_tailnet_key.join.tags == toset(["tag:customer"])
+      length(tailscale_tailnet_key.join) == 0 &&
+      !strcontains(base64decode(linode_instance.gateway.metadata[0].user_data), "tailscale up") &&
+      !strcontains(base64decode(linode_instance.gateway.metadata[0].user_data), "pkgs.tailscale.com") &&
+      strcontains(base64decode(linode_instance.gateway.metadata[0].user_data), "path: /etc/cloudflared/token") &&
+      strcontains(base64decode(linode_instance.gateway.metadata[0].user_data), "systemctl enable --now cloudflared.service")
     )
-    error_message = "Single-use, pre-approved tag:customer key."
+    error_message = "Customer host: no Tailscale, tunnel up at first boot."
   }
   assert {
     condition = (
@@ -44,15 +48,19 @@ run "customer_host_contract" {
 run "maintenance_host_contract" {
   command = plan
   variables {
-    hostname    = "prod-arc-maint-01"
-    tags        = ["internal", "env:prod", "role:maint"]
-    tailnet_tag = "tag:maint-gateway"
+    hostname     = "prod-arc-maint-01"
+    tags         = ["internal", "env:prod", "role:maint"]
+    tailnet_tag  = "tag:maint-gateway"
+    tunnel_token = null
   }
   assert {
     condition = (
       linode_instance.gateway.label == "prod-arc-maint-01" &&
       linode_instance.gateway.tags == toset(["internal", "env:prod", "role:maint"]) &&
-      tailscale_tailnet_key.join.tags == toset(["tag:maint-gateway"]) &&
+      tailscale_tailnet_key.join[0].reusable == false &&
+      tailscale_tailnet_key.join[0].preauthorized == true &&
+      tailscale_tailnet_key.join[0].tags == toset(["tag:maint-gateway"]) &&
+      !strcontains(base64decode(linode_instance.gateway.metadata[0].user_data), "path: /etc/cloudflared/token") &&
       strcontains(base64decode(linode_instance.gateway.metadata[0].user_data), "--advertise-tags=tag:maint-gateway") &&
       strcontains(base64decode(linode_instance.gateway.metadata[0].user_data), "PermitRootLogin no")
     )
@@ -68,4 +76,9 @@ run "unsafe_tag_is_refused" {
   command = plan
   variables { tailnet_tag = "tag:maint;id" }
   expect_failures = [var.tailnet_tag]
+}
+run "host_without_any_way_in_is_refused" {
+  command = plan
+  variables { tunnel_token = null }
+  expect_failures = [linode_instance.gateway]
 }

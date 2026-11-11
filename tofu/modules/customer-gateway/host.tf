@@ -1,14 +1,16 @@
-# Preserve the existing customer names, sizes, tags and first-boot behavior.
+# Preserve the existing customer names, sizes and tags. No tailnet
+# (platform#986): the tunnel starts at first boot and is the only way in, for
+# customers and for the gateway's build runs alike. An existing host keeps
+# its first-boot data (gateway-host ignores metadata changes).
 module "host" {
   source                 = "../gateway-host"
   hostname               = local.host
   tags                   = ["customer", "env:prod", "role:gw", "client:${var.client_id}"]
-  tailnet_tag            = "tag:customer"
+  tunnel_token           = module.edge.host_secrets.tunnel_token
   gateway_ssh_public_key = var.gateway_ssh_public_key
   region                 = var.region
   instance_type          = var.instance_type
   image                  = var.image
-  tailscale_version      = var.tailscale_version
 }
 
 # Preserve existing state addresses. Do not recreate customer hosts or keys.

@@ -6,6 +6,7 @@ output "gateways" {
       hostname        = g.hostname
       widget_hostname = g.widget_hostname
       host            = g.host
+      ssh_hostname    = g.ssh_hostname
       linode_id       = g.linode_id
       public_ips      = g.public_ips
       tunnel_id       = g.tunnel_id
@@ -20,4 +21,14 @@ output "gateways" {
 output "host_secrets" {
   sensitive = true
   value     = { for k, g in module.gateway : k => g.host_secrets }
+}
+
+# Never printed. platform-customer-gateway gives it to cloudflared through
+# the environment of one Ansible run (platform#986).
+output "build_service_token" {
+  sensitive = true
+  value = {
+    client_id     = cloudflare_zero_trust_access_service_token.build.client_id
+    client_secret = cloudflare_zero_trust_access_service_token.build.client_secret
+  }
 }

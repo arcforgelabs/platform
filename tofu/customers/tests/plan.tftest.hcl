@@ -21,6 +21,12 @@ mock_provider "cloudflare" {
   mock_resource "cloudflare_zero_trust_access_application" {
     defaults = { aud = "aud-tag-for-test" }
   }
+  mock_resource "cloudflare_zero_trust_access_service_token" {
+    defaults = { id = "svc-token-build" }
+  }
+  mock_data "cloudflare_zero_trust_tunnel_cloudflared_token" {
+    defaults = { token = "eyJhIjoic3ludGhldGljLXR1bm5lbC10b2tlbiJ9" }
+  }
 }
 
 mock_provider "linode" {
@@ -56,6 +62,16 @@ run "two_customers" {
     error_message = "One shared support group, with the support address once."
   }
 
+  # No tailnet (platform#986): SSH through the tunnel, build token only.
+  assert {
+    condition     = module.gateway["cacme0"].ssh_hostname == "cacme0-ssh.arcforge.space" && output.gateways["cacme0"].ssh_hostname == "cacme0-ssh.arcforge.space"
+    error_message = "Customer host: SSH through its tunnel at <client id>-ssh."
+  }
+  assert {
+    condition     = cloudflare_zero_trust_access_service_token.build.name == "Arc Forge gateway build (customers)" && cloudflare_zero_trust_access_service_token.build.duration == "2160h"
+    error_message = "One shared build service token, 90 days (code-mint limit)."
+  }
+
   # Host
   assert {
     condition     = module.gateway["czed00"].host == "prod-gw-czed00-01" && module.gateway["cacme0"].host == "prod-gw-cacme0-02"
@@ -71,16 +87,17 @@ run "login_not_built_yet_is_refused" {
   }
 
   variables {
-    client_id            = "cacme0"
-    login                = "google"
-    staff_emails         = ["ann@acme.example"]
-    agent_name           = "Acme"
-    support_group_id     = "grp-support"
-    account_id           = "acct0000000000000000000000000000"
-    zone_id              = "zone0000000000000000000000000000"
-    zone_name            = "arcforge.space"
-    team_name            = "steep-queen-0096"
-    identity_provider_id = "idp-google"
+    client_id              = "cacme0"
+    login                  = "google"
+    staff_emails           = ["ann@acme.example"]
+    agent_name             = "Acme"
+    support_group_id       = "grp-support"
+    account_id             = "acct0000000000000000000000000000"
+    zone_id                = "zone0000000000000000000000000000"
+    zone_name              = "arcforge.space"
+    team_name              = "steep-queen-0096"
+    identity_provider_id   = "idp-google"
+    build_service_token_id = "svc-token-build"
   }
 
   expect_failures = [var.login]
@@ -104,16 +121,17 @@ run "arcforge_login_is_accepted" {
   }
 
   variables {
-    client_id            = "cacme0"
-    login                = "arcforge"
-    staff_emails         = ["ann@acme.example"]
-    agent_name           = "Acme"
-    support_group_id     = "grp-support"
-    account_id           = "acct0000000000000000000000000000"
-    zone_id              = "zone0000000000000000000000000000"
-    zone_name            = "arcforge.space"
-    team_name            = "steep-queen-0096"
-    identity_provider_id = "idp-arcforge"
+    client_id              = "cacme0"
+    login                  = "arcforge"
+    staff_emails           = ["ann@acme.example"]
+    agent_name             = "Acme"
+    support_group_id       = "grp-support"
+    account_id             = "acct0000000000000000000000000000"
+    zone_id                = "zone0000000000000000000000000000"
+    zone_name              = "arcforge.space"
+    team_name              = "steep-queen-0096"
+    identity_provider_id   = "idp-arcforge"
+    build_service_token_id = "svc-token-build"
   }
 
   assert {
@@ -130,16 +148,17 @@ run "client_name_as_id_is_refused" {
   }
 
   variables {
-    client_id            = "horizon"
-    login                = "email_code"
-    staff_emails         = ["ann@acme.example"]
-    agent_name           = "Acme"
-    support_group_id     = "grp-support"
-    account_id           = "acct0000000000000000000000000000"
-    zone_id              = "zone0000000000000000000000000000"
-    zone_name            = "arcforge.space"
-    team_name            = "steep-queen-0096"
-    identity_provider_id = "idp-otp"
+    client_id              = "horizon"
+    login                  = "email_code"
+    staff_emails           = ["ann@acme.example"]
+    agent_name             = "Acme"
+    support_group_id       = "grp-support"
+    account_id             = "acct0000000000000000000000000000"
+    zone_id                = "zone0000000000000000000000000000"
+    zone_name              = "arcforge.space"
+    team_name              = "steep-queen-0096"
+    identity_provider_id   = "idp-otp"
+    build_service_token_id = "svc-token-build"
   }
 
   expect_failures = [var.client_id]

@@ -44,3 +44,19 @@ variable "staff_emails" {
   type    = list(string)
   default = []
 }
+
+# SSH through the tunnel (platform#986). Empty: no SSH route (internal hosts,
+# which the gateway reaches over the tailnet).
+variable "ssh_hostname" {
+  type    = string
+  default = ""
+  validation {
+    condition     = var.ssh_hostname == "" || !contains([var.hostname, var.widget_hostname], var.ssh_hostname)
+    error_message = "The SSH route needs its own hostname."
+  }
+}
+# The shared Access service token that lets the gateway's build runs in.
+variable "build_service_token_id" {
+  type    = string
+  default = ""
+}

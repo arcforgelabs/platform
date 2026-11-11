@@ -1,6 +1,9 @@
 # Shared Linode bootstrap. Runtime configuration belongs to Ansible.
 
+# Only for hosts that join the tailnet. Customer Gateways do not: the gateway
+# reaches them through their own Cloudflare tunnel (platform#986).
 resource "tailscale_tailnet_key" "join" {
+  count               = var.tailnet_tag == null ? 0 : 1
   reusable            = false
   ephemeral           = false
   preauthorized       = true
@@ -10,7 +13,12 @@ resource "tailscale_tailnet_key" "join" {
   recreate_if_invalid = "never"
 }
 
-# Inbound: drop everything. cloudflared and Tailscale both dial out.
+moved {
+  from = tailscale_tailnet_key.join
+  to   = tailscale_tailnet_key.join[0]
+}
+
+# Inbound: drop everything. cloudflared (and Tailscale, where used) dial out.
 resource "linode_firewall" "gateway" {
   label           = "${var.hostname}-fw"
   tags            = var.tags
@@ -49,13 +57,20 @@ resource "linode_instance" "gateway" {
       # and pkg.cloudflare.com (cloudflare-public-v2.gpg).
       tailscale_apt_key_fpr  = "2596A99EAAB33821893C0A79458CA832957F5868" # gitleaks:allow (public key fingerprint)
       cloudflare_apt_key_fpr = "CC94B39C77AE7342A68B89628A682D308D4E5E73" # gitleaks:allow (public key fingerprint)
-      authkey                = tailscale_tailnet_key.join.key
+      authkey                = one(tailscale_tailnet_key.join[*].key)
+      # Set for a host without the tailnet: the tunnel starts at first boot,
+      # so the gateway can reach sshd through it before Ansible runs.
+      tunnel_token = var.tunnel_token
     }))
   }
 
   lifecycle {
-    # The join key is spent after first boot. A new key must never replace
-    # the host and its OpenClaw state.
+    precondition {
+      condition     = var.tailnet_tag != null || var.tunnel_token != null
+      error_message = "A host without the tailnet needs tunnel_token: the tunnel is its only way in."
+    }
+    # The join key and the first-boot tunnel token are read once. A new value
+    # must never replace the host and its OpenClaw state.
     ignore_changes = [metadata]
   }
 }

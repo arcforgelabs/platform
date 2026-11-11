@@ -21,3 +21,8 @@ output "host_secrets" {
     tunnel_token = data.cloudflare_zero_trust_tunnel_cloudflared_token.gateway.token
   }
 }
+
+output "ssh_hostname" {
+  description = "Empty when the host has no SSH route through the tunnel."
+  value       = var.ssh_hostname
+}

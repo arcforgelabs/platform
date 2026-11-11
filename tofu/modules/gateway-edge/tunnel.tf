@@ -12,7 +12,7 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "gateway" {
   tunnel_id  = cloudflare_zero_trust_tunnel_cloudflared.gateway.id
 
   config = {
-    ingress = [
+    ingress = concat([
       {
         # cloudflared itself rejects a request without a valid Access token
         # for this app. OpenClaw checks only that the headers are present.
@@ -32,11 +32,21 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "gateway" {
         hostname = var.widget_hostname
         service  = "http://localhost:18790"
       },
+      ], var.ssh_hostname == "" ? [] : [
+      {
+        # sshd on the host. Access (the SSH app) admits the request first.
+        hostname = var.ssh_hostname
+        service  = "ssh://localhost:2222"
+      },
+      ], [
       {
         service = "http_status:404"
       },
-    ]
+    ])
   }
+
+  # The SSH address is protected before it routes.
+  depends_on = [cloudflare_zero_trust_access_application.ssh]
 }
 
 # The token the connector runs with. It is in the encrypted state only, and

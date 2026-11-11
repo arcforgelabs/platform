@@ -23,4 +23,5 @@ ends it.
 |---|---|---|---|---|
 | `tag:database-client` | prod-arc-haven (hand-built) still holds it. It has no grant since prod-forge-postgres was deleted (Deploy record #327). | Remove the tag from prod-arc-haven, then its tag owner. | 2026-11-30 | #194, #215 |
 | `tag:openclaw-gateway` | prod-arc-haven is hand-built. The Cloud claws project owns it. | Move Haven to a customer file with `tag:customer`. | 2026-12-31 | #117, #194 |
+| `tag:customer` | Customer Gateways no longer join the tailnet (platform#986), so no code joins with it. Hosts built before that change still hold it until their next role run, which logs them out and removes Tailscale. | After every customer host has left (role run over the tunnel), remove the tag, its grants and its SSH rules from `tofu/tailscale/policy.hujson`. | 2026-12-31 | #986, #782 |
 | `tag:keycloak` | The customer Keycloak box code is in pull request #171, not merged. | Merge #171. | 2026-11-30 | #171 |

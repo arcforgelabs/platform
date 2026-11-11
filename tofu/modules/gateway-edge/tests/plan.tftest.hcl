@@ -88,3 +88,65 @@ run "shared_origin_is_refused" {
   }
   expect_failures = [var.widget_hostname]
 }
+
+run "no_ssh_route_by_default" {
+  command = plan
+  assert {
+    condition = (
+      length(cloudflare_zero_trust_access_application.ssh) == 0 &&
+      length(cloudflare_zero_trust_access_policy.build) == 0 &&
+      length(cloudflare_dns_record.gateway) == 2
+    )
+    error_message = "Internal callers get no SSH route through the tunnel."
+  }
+}
+
+run "ssh_route_for_build_only" {
+  command = plan
+  variables {
+    ssh_hostname           = "cacme0-ssh.arcforge.space"
+    build_service_token_id = "svc-token-build"
+  }
+  assert {
+    condition     = cloudflare_zero_trust_access_application.ssh[0].domain == "cacme0-ssh.arcforge.space" && length(cloudflare_zero_trust_access_application.ssh[0].policies) == 1
+    error_message = "SSH app on its own hostname, one policy."
+  }
+  assert {
+    condition     = cloudflare_zero_trust_access_policy.build[0].decision == "non_identity"
+    error_message = "Build policy is a service-token (non-identity) policy."
+  }
+  assert {
+    condition     = [for i in cloudflare_zero_trust_access_policy.build[0].include : i.service_token.token_id] == ["svc-token-build"]
+    error_message = "Build policy admits only the build service token."
+  }
+  assert {
+    condition = (
+      length(cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress) == 4 &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[2].hostname == "cacme0-ssh.arcforge.space" &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[2].service == "ssh://localhost:2222" &&
+      cloudflare_zero_trust_tunnel_cloudflared_config.gateway.config.ingress[3].service == "http_status:404"
+    )
+    error_message = "SSH ingress before the catch-all 404."
+  }
+  assert {
+    condition     = contains(keys(cloudflare_dns_record.gateway), "cacme0-ssh.arcforge.space")
+    error_message = "SSH hostname has its CNAME."
+  }
+}
+
+run "ssh_route_without_service_token_is_refused" {
+  command = plan
+  variables {
+    ssh_hostname = "cacme0-ssh.arcforge.space"
+  }
+  expect_failures = [cloudflare_zero_trust_access_policy.build]
+}
+
+run "ssh_route_on_ui_hostname_is_refused" {
+  command = plan
+  variables {
+    ssh_hostname           = "cacme0.arcforge.space"
+    build_service_token_id = "svc-token-build"
+  }
+  expect_failures = [var.ssh_hostname]
+}

@@ -7,8 +7,13 @@ output "widget_hostname" {
 }
 
 output "host" {
-  description = "Linode label, OS host name and tailnet machine name. Ansible reaches it as this name over MagicDNS, port 2222."
+  description = "Linode label and OS host name. The host is not on the tailnet (platform#986)."
   value       = module.host.hostname
+}
+
+output "ssh_hostname" {
+  description = "Ansible reaches sshd through the tunnel at this name (cloudflared access ssh, build service token)."
+  value       = local.ssh_hostname
 }
 
 output "linode_id" {

@@ -51,6 +51,16 @@ resource "cloudflare_zero_trust_access_group" "support" {
   }
 }
 
+# One token for the gateway's build runs to every customer host's sshd,
+# through each host's tunnel (platform#986). Only the gateway holds its
+# secret: platform-customer-gateway reads it from the sensitive output below.
+# Register row: docs/secrets/register.toml (customers-build-service-token).
+resource "cloudflare_zero_trust_access_service_token" "build" {
+  account_id = var.account_id
+  name       = "Arc Forge gateway build (customers)"
+  duration   = "2160h"
+}
+
 module "gateway" {
   source   = "../modules/customer-gateway"
   for_each = local.customers
@@ -69,6 +79,7 @@ module "gateway" {
   team_name              = var.team_name
   identity_provider_id   = local.idp_by_login[each.value.login]
   gateway_ssh_public_key = var.gateway_ssh_public_key
+  build_service_token_id = cloudflare_zero_trust_access_service_token.build.id
 }
 
 # The file name is the client ID, so they can never disagree. The display

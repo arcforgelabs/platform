@@ -3,22 +3,26 @@ locals {
   host            = "prod-gw-${var.client_id}-${var.instance}"
   hostname        = "${var.client_id}.${var.zone_name}"
   widget_hostname = "${var.client_id}-widgets.${var.zone_name}"
+  ssh_hostname    = "${var.client_id}-ssh.${var.zone_name}"
 }
 module "edge" {
-  source               = "../gateway-edge"
-  name                 = var.client_id
-  hostname             = local.hostname
-  widget_hostname      = local.widget_hostname
-  tunnel_name          = "${var.client_id}-gw"
-  backup_bucket        = "${var.client_id}-gw-backups"
-  dns_comment          = "${var.client_id} OpenClaw, tofu/customers"
-  staff_email_domain   = var.staff_email_domain
-  staff_emails         = var.staff_emails
-  support_group_id     = var.support_group_id
-  account_id           = var.account_id
-  zone_id              = var.zone_id
-  team_name            = var.team_name
-  identity_provider_id = var.identity_provider_id
+  source          = "../gateway-edge"
+  name            = var.client_id
+  hostname        = local.hostname
+  widget_hostname = local.widget_hostname
+  ssh_hostname    = local.ssh_hostname
+  # The gateway's build runs reach sshd through the tunnel (platform#986).
+  build_service_token_id = var.build_service_token_id
+  tunnel_name            = "${var.client_id}-gw"
+  backup_bucket          = "${var.client_id}-gw-backups"
+  dns_comment            = "${var.client_id} OpenClaw, tofu/customers"
+  staff_email_domain     = var.staff_email_domain
+  staff_emails           = var.staff_emails
+  support_group_id       = var.support_group_id
+  account_id             = var.account_id
+  zone_id                = var.zone_id
+  team_name              = var.team_name
+  identity_provider_id   = var.identity_provider_id
 }
 
 # Preserve existing state, including both keyed DNS records and the token data.

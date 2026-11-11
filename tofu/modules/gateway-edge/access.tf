@@ -60,3 +60,43 @@ resource "cloudflare_zero_trust_access_application" "gateway" {
     { id = cloudflare_zero_trust_access_policy.support.id, precedence = 2 },
   ]
 }
+
+# SSH through the tunnel (platform#986): the gateway's build runs only, with
+# the shared service token. No person gets in by this route yet; support
+# access comes from a grant that the customer makes (platform#986 design).
+resource "cloudflare_zero_trust_access_policy" "build" {
+  count = var.ssh_hostname == "" ? 0 : 1
+
+  account_id       = var.account_id
+  name             = "${var.name} gateway build"
+  decision         = "non_identity"
+  session_duration = "1h"
+  include          = [{ service_token = { token_id = var.build_service_token_id } }]
+
+  lifecycle {
+    precondition {
+      condition     = var.build_service_token_id != ""
+      error_message = "An SSH route needs build_service_token_id."
+    }
+  }
+}
+
+resource "cloudflare_zero_trust_access_application" "ssh" {
+  count = var.ssh_hostname == "" ? 0 : 1
+
+  account_id = var.account_id
+  type       = "self_hosted"
+  name       = "${var.name} SSH"
+  domain     = var.ssh_hostname
+  destinations = [{
+    type = "public"
+    uri  = var.ssh_hostname
+  }]
+
+  app_launcher_visible = false
+  session_duration     = "1h"
+
+  policies = [
+    { id = cloudflare_zero_trust_access_policy.build[0].id, precedence = 1 },
+  ]
+}

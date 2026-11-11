@@ -24,7 +24,8 @@ def load(name, path):
 pcg = load("platform_customer_gateway", os.path.join(FILES, "platform-customer-gateway"))
 SHA = "a" * 40
 INTERNAL_SECRETS = {"r2_access_key_id": "SYNTHETIC-ID", "r2_secret_access_key": "SYNTHETIC-SECRET", "backup_passphrase": "SYNTHETIC-RECOVERY"}
-OUTPUTS = {"host_secrets": {"value": {"c0test": {"tunnel_token": "tun-1"}}}}
+OUTPUTS = {"host_secrets": {"value": {"c0test": {"tunnel_token": "tun-1"}}},
+           "build_service_token": {"value": {"client_id": "svc-id-1.access", "client_secret": "svc-secret-1"}}}
 
 
 class PlatformCustomerGatewayTests(unittest.TestCase):
@@ -74,7 +75,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                 return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS).encode())
             extra = json.loads(cmd[3])
             path = extra["openclaw_gateway_controller_secrets"]
-            seen.update(cmd=cmd, extra=extra, path=path, cwd=kw["cwd"], mode=os.stat(path).st_mode & 0o777)
+            seen.update(cmd=cmd, extra=extra, path=path, cwd=kw["cwd"], mode=os.stat(path).st_mode & 0o777, env=kw["env"])
             with open(path) as f:
                 seen["secrets"] = json.load(f)
             return types.SimpleNamespace(returncode=0)
@@ -90,6 +91,12 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
                                            "r2_secret_access_key": "sec-1"})
         self.assertNotIn("sec-1", " ".join(seen["cmd"]))
         self.assertNotIn("tun-1", " ".join(seen["cmd"]))
+        # platform#986: the build service token reaches cloudflared only
+        # through the run's environment, never argv or the secrets file.
+        self.assertEqual(seen["env"]["TUNNEL_SERVICE_TOKEN_ID"], "svc-id-1.access")
+        self.assertEqual(seen["env"]["TUNNEL_SERVICE_TOKEN_SECRET"], "svc-secret-1")
+        self.assertNotIn("svc-secret-1", " ".join(seen["cmd"]))
+        self.assertNotIn("svc-secret-1", json.dumps(seen["secrets"]))
         self.assertFalse(os.path.exists(seen["path"]), "the secrets file outlived the run")
         self.assertIn(("customer-c0test", False), rs.locks)
         self.assertIn(("gateway-role", True), rs.locks)
@@ -128,22 +135,39 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         self.assertIs(extra["openclaw_gateway_restore_test"], True)
         self.assertNotIn("openclaw_gateway_sandbox_test", extra)
 
-    def test_model_login_runs_one_fixed_command_on_the_host_with_no_secrets(self):
+    def test_model_login_runs_one_fixed_command_through_the_tunnel(self):
         rs, work, secrets = self.fake(backup=None)
         calls = []
 
         def run(cmd, **kw):
-            calls.append(cmd)
+            calls.append((cmd, kw))
+            if cmd[0] == pcg.PLATFORM_TOFU:
+                return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS).encode())
             return types.SimpleNamespace(returncode=0)
 
         with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
             self.assertEqual(pcg.main(["model-login", "c0test", SHA]), 0)
-        self.assertEqual(len(calls), 1, "model-login read secrets or ran Ansible")
-        cmd = calls[0]
-        self.assertEqual(cmd[0], "ssh")
-        self.assertIn("arcforge@prod-gw-c0test-01", cmd)
+        self.assertEqual([c[0][0] for c in calls], [pcg.PLATFORM_TOFU, "ssh"], "model-login ran Ansible or more")
+        cmd, kw = calls[1]
+        self.assertIn("arcforge@c0test-ssh.arcforge.space", cmd)
+        self.assertIn(pcg.PROXY, cmd)
         self.assertEqual(cmd[-1], pcg.MODEL_LOGIN)
+        self.assertEqual(kw["env"]["TUNNEL_SERVICE_TOKEN_SECRET"], "svc-secret-1")
+        self.assertNotIn("svc-secret-1", " ".join(cmd))
         self.assertIn(("customer-c0test", False), rs.locks)
+
+    def test_refused_without_the_build_service_token(self):
+        outputs = {"host_secrets": OUTPUTS["host_secrets"]}
+        for mode in ("apply", "model-login"):
+            rs, work, secrets = self.fake()
+
+            def run(cmd, **kw):
+                if cmd[0] != pcg.PLATFORM_TOFU:
+                    raise AssertionError("ssh or Ansible ran without the build service token")
+                return types.SimpleNamespace(returncode=0, stdout=json.dumps(outputs).encode())
+
+            with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
+                self.assertEqual(pcg.main([mode, "c0test", SHA]), 1, mode)
 
     def test_maintenance_rejects_host_ref_and_argument_injection(self):
         for mode, host, ref in [('apply', 'prod-arc-haven', SHA), ('run', pcg.MAINTENANCE_HOST, SHA),

@@ -2,7 +2,7 @@
 
 One file per customer OpenClaw Gateway, `<client id>.yaml`. A pull request
 that adds a file is the whole request for a new Gateway (platform#117):
-`tofu/customers` builds the Cloudflare, R2, Tailscale and Linode side, and
+`tofu/customers` builds the Cloudflare, R2 and Linode side (no Tailscale: customer hosts are reached through their own tunnel, platform#986), and
 `ansible/playbooks/openclaw-gateway.yml` sets up the host.
 
 ## Names (platform#514)
@@ -15,9 +15,9 @@ holds the client's real names (`display_name` and `legal_name`):
 
 | Thing | Name |
 |---|---|
-| Linode, OS host name, tailnet name | `prod-gw-<client id>-<instance>`, for example `prod-gw-c7k2mq-01` |
+| Linode, OS host name | `prod-gw-<client id>-<instance>`, for example `prod-gw-c7k2mq-01` |
 | Firewall | `prod-gw-<client id>-<instance>-fw` |
-| Addresses | `<client id>.arcforge.space`, `<client id>-widgets.arcforge.space` |
+| Addresses | `<client id>.arcforge.space`, `<client id>-widgets.arcforge.space`, `<client id>-ssh.arcforge.space` (SSH through the tunnel, build service token only) |
 | Access | group and policy `<client id> staff`, app `<client id> OpenClaw` |
 | Tunnel | `<client id>-gw` |
 | Backup bucket | `<client id>-gw-backups` |
