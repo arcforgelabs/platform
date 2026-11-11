@@ -24,6 +24,9 @@
         name: tailscale
         state: absent
         purge: true
+        # First boot held the package (apt-mark hold); apt refuses to remove
+        # a held package without this.
+        allow_change_held_packages: true
 
     - name: Remove the Tailscale package source and key
       ansible.builtin.file:
