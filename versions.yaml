@@ -1,6 +1,6 @@
 # Every tool the platform runs, with its version and checksum.
 #
-# - `tools`: the gateway runner (ansible/roles/gateway-runner) downloads each
+# - `tools`: the gateway-runner role (ansible/roles/gateway-runner) downloads each
 #   `url`, refuses it unless the SHA-256 matches, and installs `files` from it
 #   into /opt/platform-tools/bin. CI reads the same file.
 # - `packages`: gateway host packages, checksum-verified before apt installs
@@ -108,12 +108,6 @@ tools:
     url: https://github.com/arcforgelabs/crabbox/releases/download/arcforge-22f70b8/crabbox_arcforge-22f70b8_linux_amd64.tar.gz
     sha256: 7b4cf2b56ec822203a60bed60624f030b08aa61e9e4eb344932011f9fb6af738
     files: [crabbox]
-
-runner:
-  actions-runner:
-    version: 2.338.0
-    url: https://github.com/actions/runner/releases/download/v2.338.0/actions-runner-linux-x64-2.338.0.tar.gz
-    sha256: af4b794c1bc41d73d40535e3fe092a39f9679cd8d965954c2aca25a05ca41d32
 
 # Wheel SHA-256 from PyPI. scripts/install-ansible verifies the core wheel.
 # Ubuntu supplies its signed Python runtime libraries.

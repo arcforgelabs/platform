@@ -20,8 +20,9 @@ overwrites a console edit.
 ## Change the tailnet
 
 1. Edit `policy.hujson` or `main.tf` on a branch and open a pull request.
-2. The `plan` check plans this stack on the gateway runner. Read the diff in
-   the job output. The `static` check also runs `test-policy.py`: one SSH
+2. An operator plans this stack on the gateway
+   (`sudo -n platform-tofu plan tofu/tailscale`). Read the diff. The
+   `check-shard` lane also runs `test-policy.py`: one SSH
    door per box (`docs/ssh-exceptions.md`), one role tag per box
    (`docs/tag-exceptions.md`), and no agent tag on the tailnet.
 3. After review, required checks and merge, open a Deploy record for the
@@ -55,22 +56,16 @@ all three to be harmless if they leak:
   settings, which are in git. It cannot change the tailnet or mint keys.
   **It can list the devices:** Tailscale requires `devices:core:read` and
   `devices:posture_attributes:read` with `policy_file:read` (Tailscale
-  docs, Trust credentials, scopes table). So a pull request's code could
-  read the device list: names, tailnet addresses, tags, operating system,
-  posture attributes. No key. Keeping the class `pull_request` accepts
-  that, because only people who can push to this private repo can open a
-  pull request. Otherwise the stack becomes `main` and loses its plan
-  before review (Samuel's decision, platform#18).
+  docs, Trust credentials, scopes table). So code planned with these keys
+  could read the device list: names, tailnet addresses, tags, operating
+  system, posture attributes. No key.
 - **Write keys** (the OAuth client that can change the tailnet) are only in
-  `apply/tailscale.env`, read by the explicit operator apply. The retained
-  legacy `apply-merged` gate has no current workflow caller. No pull
-  request plan gets write keys; preserve the manual source boundary and
+  `apply/tailscale.env`, read by the explicit operator apply. No plan gets
+  write keys; preserve the manual source boundary and
   its documented binding gap in the gateway runbook.
 
-So the class is `pull_request`, and every policy change gets its plan on the
-pull request, before review. If this stack ever manages auth keys, OAuth
-clients or anything whose value is secret, it lands in state and the stack
-becomes `main`.
+If this stack ever manages auth keys, OAuth clients or anything whose value
+is secret, it lands in state: then plan only reviewed main.
 
 ## Credentials
 

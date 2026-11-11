@@ -12,7 +12,7 @@
 # Replaced by the customer file when Haven moves onto the platform (#127).
 
 # The A2A peer bearer token. Arc checks it; it lives in this stack's
-# encrypted state, so the stack is `main` in platform_plan_stacks.
+# encrypted state, so only reviewed code is planned with this stack's keys.
 resource "random_password" "peer_token" {
   length  = 48
   special = false

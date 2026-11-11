@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # Run OpenTofu for one platform stack on prod-forge-gateway. Root only.
 #
-#   sudo platform-tofu plan tofu/<stack> < token   the runner, from its
-#                                             checkout, with its OIDC token
-#   sudo platform-tofu apply-merged tofu/<stack> < token
-#                                             the runner's apply job, on a
-#                                             push to main, with its OIDC token
-#   platform-tofu plan  tofu/<stack>          root, from any checkout
+#   platform-tofu plan  tofu/<stack>          root or an operator, from any
+#                                             checkout
 #   platform-tofu apply tofu/<stack>          root, from a copy of merged main
 #   platform-tofu tofu  tofu/<stack> <args>   root: any tofu command, write keys
 #   platform-tofu output tofu/<stack>         root, from a script too: init, then
@@ -24,43 +20,18 @@
 #
 # plan treats the checkout as untrusted: a pull request can change any file,
 # and `tofu plan` runs provider code from it. So OpenTofu runs in a throwaway
-# systemd unit as a dynamic user that owns nothing on this host. Root never
-# reads the checkout: the runner user packs it with tar, and the unit unpacks
-# that stream from stdin. The unit cannot see /etc/arcforge, sees an empty
-# read-only /run (only its credentials and the DNS stub's resolv.conf are
-# bound in), may open only IPv4, IPv6 and Unix sockets (OpenTofu talks to
-# each provider over a Unix socket in the unit's private /tmp), cannot
-# connect to loopback, private networks or this host's own addresses, and gets two systemd credentials: the stack's
-# read-only keys (plan/<stack>.env) and that stack's own state passphrase. A
-# plan never gets a write key.
-#
-# A plan from the runner first passes platform-plan-gate (platform#56). The
-# job pipes its GitHub OIDC token to stdin; the gate checks GitHub's signature
-# and that the job runs main's .github/workflows/plan.yml, is the plan job
-# running now on this runner, and may plan this stack under the root-owned
-# policy /etc/arcforge/platform/plan-stacks. Only then does root decrypt the
-# passphrase. A branch that edits the workflow, or this script in the repo
-# (only the copy the role installs from main runs), gets nothing. A stack
-# whose state holds a secret is "main" in that policy, so pull-request code
-# never gets its passphrase or keys. A "pull_request_data" stack is "main" for
-# its code: for a pull request the gate names main's commit, and
-# platform-plan-source builds the source as root from GitHub, main's code
-# with only the pull request's data files. The checkout is not read then.
+# systemd unit as a dynamic user that owns nothing on this host. The checkout
+# goes to the unit as a tar stream on stdin; nothing is bound by path. The
+# unit cannot see /etc/arcforge, sees an empty read-only /run (only its
+# credentials and the DNS stub's resolv.conf are bound in), may open only
+# IPv4, IPv6 and Unix sockets (OpenTofu talks to each provider over a Unix
+# socket in the unit's private /tmp), cannot connect to loopback, private
+# networks or this host's own addresses, and gets two systemd credentials:
+# the stack's read-only keys (plan/<stack>.env) and that stack's own state
+# passphrase. A plan never gets a write key.
 #
 # apply and tofu use the stack's write keys (apply/<stack>.env). They run only
 # as root from a root shell.
-#
-# apply-merged is the apply on merge (platform#18). The runner's apply job
-# runs it on a push to main, for each stack in APPLY_STACKS. platform-plan-gate
-# --apply first checks the job's OIDC token: main's workflow, the apply job
-# running now on this runner, a push to main whose commit is main's head now,
-# and a stack listed in the root-owned /etc/arcforge/platform/apply-stacks.
-# OpenTofu then runs in the same throwaway unit as a plan, with the stack's
-# write keys: it plans, applies that plan only when it changes something, and
-# plans again, which must show no changes. The code is the job's checkout of
-# main's head, which rests on the same runner properties as a "main" plan
-# (platform-plan-gate's docstring). The runner's sudo rule allows `plan` and
-# `apply-merged`, nothing else.
 #
 # Credentials, root:root 0600 in /etc/arcforge/secrets/platform/:
 #   plan/<stack>.env, apply/<stack>.env   KEY=value lines, names in the
@@ -80,19 +51,13 @@ SECRETS=/etc/arcforge/secrets/platform
 SOPS_KEY=/etc/arcforge/secrets/sops/platform.agekey
 CONFIG=/etc/arcforge/platform
 LIBEXEC=/usr/local/libexec/platform-runner
-RUNNER_USER=platform-runner
-RUNNER_WORK=/var/lib/platform-runner/runner/_work
 # Root-only (0700, made by tmpfiles.d): no job can pre-create a lock or plant
 # a link that root then writes through.
 LOCK_DIR=/run/platform-tofu
-# The last commit that apply-merged applied to each stack, one file per stack
-# (<stack>.applied), root:root 0700, made by the role. The deploy record lists
-# every pull request merged since. Kept across reboots.
-APPLIED_DIR=/var/lib/platform-tofu
 ALLOWED='^(CLOUDFLARE_API_TOKEN|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|GITHUB_OWNER|TAILSCALE_OAUTH_CLIENT_ID|TAILSCALE_OAUTH_CLIENT_SECRET|VULTR_API_KEY|KEYCLOAK_CLIENT_ID|KEYCLOAK_CLIENT_SECRET|KEYCLOAK_ACCESS_TOKEN|GRAFANA_AUTH|GRAFANA_CLOUD_ACCESS_POLICY_TOKEN|TF_VAR_[a-z0-9_]+)$'
 
 die() { echo "platform-tofu: $*" >&2; exit 1; }
-usage() { sed -n '2,23p' "$0" >&2; exit 2; }
+usage() { sed -n '2,19p' "$0" >&2; exit 2; }
 
 [ "$(id -u)" = 0 ] || die "run as root"
 
@@ -124,8 +89,6 @@ check_path() {
 }
 check_path
 mode="${1:-}"
-from_runner=false
-[ "${SUDO_USER:-}" = "$RUNNER_USER" ] && from_runner=true
 
 tmp="$(mktemp -d /run/platform-tofu.XXXXXX)"
 trap 'rm -rf "$tmp"' EXIT
@@ -175,9 +138,7 @@ stack_name() { # tofu/<a>[/<b>] -> <a>[-<b>]
 
 # Write the checkout as a tar stream to stdout, without .git.
 pack() { # <dir>
-  local who=()
-  $from_runner && who=(setpriv "--reuid=$RUNNER_USER" "--regid=$RUNNER_USER" --clear-groups --)
-  "${who[@]}" tar -C "$1" --exclude=./.git -cf - .
+  tar -C "$1" --exclude=./.git -cf - .
 }
 
 # The deny list for the plan unit, as address prefixes only. The role's
@@ -203,24 +164,17 @@ deny_prefixes() {
 
 # Global, so the EXIT trap can still read it after plan() returns.
 unit=""
-# A tar file that platform-plan-source built, used in place of the checkout.
-source_tar=""
 
-source_stream() { # <checkout>
-  if [ -n "$source_tar" ]; then cat -- "$source_tar"; else pack "$1"; fi
-}
-
-# Start OpenTofu for one stack in a throwaway unit, with the credentials in
-# $tmp. <what> is plan or apply; the sandbox does the rest.
-sandbox() { # <plan|apply> <stack> <stack name> <checkout>
+# Start a plan of one stack in a throwaway unit, with the credentials in
+# $tmp; the sandbox does the rest.
+sandbox() { # <plan> <stack> <stack name> <checkout>
   local what="$1" stack="$2" name="$3" src="$4" deny
   deny="$(deny_prefixes)"
   unit="platform-$what-$name-$(date +%s)-$$"
   trap 'if [ -n "$unit" ]; then systemctl stop "$unit" 2>/dev/null || true; fi; rm -rf "$tmp"' EXIT
   # No path goes to systemd, so nothing can change between a check and a
-  # bind. From the runner, tar runs as the runner user and reads only what
-  # that user can read; root never opens a file in the checkout.
-  source_stream "$src" | systemd-run --quiet --wait --pipe --collect --service-type=exec \
+  # bind. tar keeps a symlink as a link and never follows it.
+  pack "$src" | systemd-run --quiet --wait --pipe --collect --service-type=exec \
     --unit="$unit" \
     -p DynamicUser=yes \
     -p LoadCredential="provider:$tmp/provider.env" \
@@ -244,66 +198,18 @@ sandbox() { # <plan|apply> <stack> <stack name> <checkout>
 
 plan() {
   [ $# -eq 1 ] || usage
-  local stack="$1" name src how code
+  local stack="$1" name src
   name="$(stack_name "$stack")"
   src="$(pwd -P)"
-  if $from_runner; then
-    case "$src/" in "$RUNNER_WORK"/*) ;; *) die "the runner may plan only inside $RUNNER_WORK" ;; esac
-    # Before any secret is read. stdin is the job's OIDC token. The gate
-    # prints `checkout` (plan the checkout) or which source to build; any
-    # other output, none included, plans nothing.
-    trusted "$LIBEXEC/platform-plan-gate"
-    how="$("$LIBEXEC/platform-plan-gate" "$name")" || die "plan of $stack refused"
-    if [ "$how" != checkout ]; then
-      [[ "$how" =~ ^main-code\ ([0-9a-f]{40})\ ([0-9a-f]{40})\ ([a-z][a-z0-9-]*)$ ]] ||
-        die "the gate gave no source for $stack"
-      trusted "$LIBEXEC/platform-plan-source"
-      code=0
-      "$LIBEXEC/platform-plan-source" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "$tmp/source.tar" || code=$?
-      case "$code" in
-        0) source_tar="$tmp/source.tar" ;;
-        3)
-          echo "platform-tofu: nothing to plan for $stack in this pull request." >&2
-          return 0
-          ;;
-        *) die "plan of $stack refused" ;;
-      esac
-    fi
-  fi
   role_shared # plans share a stack, but never overlap a role run
   state_passphrase "$name" "$tmp/state-passphrase"
   credentials plan "$name" "$tmp/provider.env"
   sandbox plan "$stack" "$name" "$src"
 }
 
-# The apply on merge, from the runner's apply job only (see the header).
-apply_merged() {
-  [ $# -eq 1 ] || usage
-  local stack="$1" name src sha
-  name="$(stack_name "$stack")"
-  $from_runner || die "apply-merged is the runner's apply on a push to main; from a root shell, use apply"
-  src="$(pwd -P)"
-  case "$src/" in "$RUNNER_WORK"/*) ;; *) die "the runner may apply only inside $RUNNER_WORK" ;; esac
-  # Before any secret is read. stdin is the job's OIDC token. The gate prints
-  # the commit it checked: main's head.
-  trusted "$LIBEXEC/platform-plan-gate"
-  sha="$("$LIBEXEC/platform-plan-gate" --apply "$name")" || die "apply of $stack refused"
-  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "the gate gave no commit for $stack"
-  root_dir "$APPLIED_DIR"
-  lock "$name"
-  echo "platform-tofu: last applied commit for $name: $(last_applied "$name")" >&2
-  state_passphrase "$name" "$tmp/state-passphrase"
-  credentials apply "$name" "$tmp/provider.env"
-  sandbox apply "$stack" "$name" "$src"
-  record_applied "$name" "$sha"
-  echo "platform-tofu: applied commit for $name: $sha" >&2
-}
-
-# Root, interactive, in a copy of merged main. Never from the runner.
+# Root or an operator, interactive, in a copy of merged main.
 root_only() {
-  $from_runner && die "the runner may only plan"
   [ -t 0 ] || die "$mode is interactive: run it from a root shell on the gateway"
-  case "$(pwd -P)/" in /var/lib/platform-runner/*) die "never $mode from the runner's checkout" ;; esac
 }
 
 load_env() { # <plan|apply> <stack name>
@@ -328,7 +234,7 @@ root_dir() { # <dir>: a real directory, root:root 0700
 }
 
 # An apply unit outlives a platform-tofu that was killed (a cancelled job, a
-# runner crash): systemd-run --wait does not take its unit down with it, and
+# lost session): systemd-run --wait does not take its unit down with it, and
 # the EXIT trap does not run on SIGKILL. The host lock goes with the killed
 # process, so without this check the next run could write a stack while the
 # old unit still does. A running apply unit for this stack stops every write
@@ -359,20 +265,6 @@ lock() { # one OpenTofu run per stack on this host
   role_shared
   exec 9>"$LOCK_DIR/$1.lock"
   flock -n 9 || die "another run on this stack holds $LOCK_DIR/$1.lock"
-}
-
-last_applied() { # <stack name>
-  local file="$APPLIED_DIR/$1.applied" sha=none
-  if [ -f "$file" ] && [ ! -L "$file" ]; then
-    sha="$(<"$file")"
-    [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || sha=none
-  fi
-  echo "$sha"
-}
-
-record_applied() { # <stack name> <commit>
-  printf '%s\n' "$2" >"$APPLIED_DIR/.$1.applied.new"
-  mv -f -- "$APPLIED_DIR/.$1.applied.new" "$APPLIED_DIR/$1.applied"
 }
 
 apply() {
@@ -439,8 +331,6 @@ output() {
   [ $# -eq 1 ] || usage
   local stack="$1" name
   name="$(stack_name "$stack")"
-  $from_runner && die "the runner may only plan"
-  case "$(pwd -P)/" in /var/lib/platform-runner/*) die "never output from the runner's checkout" ;; esac
   lock "$name"
   load_env apply "$name"
   cd "$stack"
@@ -460,8 +350,6 @@ list_outputs() {
   [ $# -eq 1 ] || usage
   local stack="$1" name
   name="$(stack_name "$stack")"
-  $from_runner && die "the runner may only plan"
-  case "$(pwd -P)/" in /var/lib/platform-runner/*) die "never list-outputs from the runner's checkout" ;; esac
   role_shared
   load_env plan "$name"
   cd "$stack"
@@ -482,7 +370,6 @@ new_state_key() {
   local name config placeholders
   [ $# -eq 1 ] || usage
   name="$(stack_name "$1")"
-  $from_runner && die "the runner may only plan"
   role_shared
   config="$(pwd -P)/.sops.yaml"
   [ -f "$config" ] || die "run from the root of a platform checkout"
@@ -498,7 +385,6 @@ new_state_key() {
 shift || true
 case "$mode" in
   plan) plan "$@" ;;
-  apply-merged) apply_merged "$@" ;;
   apply) apply "$@" ;;
   tofu) raw "$@" ;;
   output) output "$@" ;;

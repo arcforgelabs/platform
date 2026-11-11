@@ -5,7 +5,7 @@
     platform-github-token administration=read,metadata=read
     platform-github-token docs:secrets=write
 
-The App and its key are the runner's: github-app.json (app_id,
+The App and its key are the gateway's: github-app.json (app_id,
 installation_id; not secret) and github-app.pem (the private key), both
 root:root 0600 in /etc/arcforge/secrets/platform/. The token is limited to one
 repo and to the permissions asked for, and expires within an hour. The repo is

@@ -27,9 +27,8 @@ The state is in its own R2 bucket, `arcforge-platform-tfstate-prod-forge-openbao
 (made by `tofu/bootstrap`, #216). OpenTofu encrypts the state and every saved
 plan (`pbkdf2` and `aes_gcm`, `enforced = true`) with this stack's own
 passphrase, `secrets/tofu-state/prod-forge-openbao.sops.yaml`. The state holds
-the one-off tailnet join key, so the stack is class `main` in
-`platform_plan_stacks`: no pull request's code is ever planned with its keys.
-It is not in `platform_apply_stacks`: it is applied from a root shell only.
+the one-off tailnet join key, so only reviewed code is planned with its keys.
+It is applied by an operator only.
 
 ## Running it
 

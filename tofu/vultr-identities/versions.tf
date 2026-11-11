@@ -30,7 +30,7 @@ terraform {
   }
 
   # The state holds every identity's API key and password, so it is
-  # encrypted, and the stack is never planned from the runner (README.md).
+  # encrypted, and the stack has no plan keys (README.md).
   encryption {
     key_provider "pbkdf2" "state" {
       passphrase = var.state_passphrase

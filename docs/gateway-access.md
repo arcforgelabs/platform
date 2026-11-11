@@ -48,15 +48,13 @@ plan. A revert also requires its own explicit cut.
   [PR #484](https://github.com/arcforgelabs/platform/pull/484) already owns
   the operator source-binding repair; this change does not duplicate it or
   claim that gap is closed. Do not substitute an untrusted checkout.
-- **Runner admission:** retained `apply-merged`/OIDC code admits only the
-  legacy push-to-main apply job. It rejects `workflow_dispatch`; changing
-  the workflow event alone is not a supported manual deployment route.
-  The current workflow has no caller for that legacy effect path.
+- **No runner route:** the GitHub Actions runner, its OIDC plan gate and
+  `apply-merged` are removed. No workflow plans or applies on the gateway.
 
 This source change installs nothing and verifies no live command version.
 If the installed wrapper, credentials or target admission cannot perform a
 requested cut, stop and record that capability gap. Do not use a root shell,
-weaken OIDC, or invent a new controller to get around it. Old workflow runs
+widen a sudo rule, or invent a new controller to get around it. Old workflow runs
 are not revoked by a source merge: reconcile pending or uncertain effects
 under their existing Deploy before restoring the read-only workflow after
 the separate #960 emergency stop.
@@ -216,34 +214,6 @@ The root-only deployment key stays on prod-forge-gateway.
 The certificate dispatcher must explicitly admit its reviewed operations before Aegis can use them.
 Installing this wrapper does not grant that dispatcher access or enroll a new principal.
 
-## Fixed Clownfish retirement source (#906)
-
-After independent review, required checks and merge, the ordinary operator on
-prod-forge-gateway installs the fixed wrapper through the existing registry:
-
-```sh
-sudo -n platform-role-self <merged-Platform-main-SHA>
-sudo -n platform-clownfish-retire inspect <Clownfish-main-SHA>
-sudo -n platform-clownfish-retire stop <same-Clownfish-main-SHA>
-```
-
-Keep the Deploy record, coordinator slot and existing locks. Stop requires the
-immutable expected main tree to contain only validate.yml in .github/workflows
-and the README retirement notice. It checks settled work before disabling
-Actions, then checks again before deleting only observed allowlisted repository
-secret copies and variables. Unreviewed CLOWNFISH variable names or incomplete
-inventories refuse; no jobs are cancelled. Inspect does not require the
-source-stop precondition.
-
-The existing App must already support Clownfish: contents/actions read and
-administration/secrets/variables write for stop (all read for inspect). Missing
-permissions refuse, never create a grant or fall back to a personal token.
-Only names leave custody; GitHub variable values are discarded and error bodies
-are not logged. Repository copy removal is not underlying key revocation.
-Archive is not implemented: final notice SHA, caller removal, audit retention
-and dedicated-key disposition remain with the retirement coordinator. No
-certificate dispatch, shared-key revoke or history-deletion route is added.
-
 ## When a step needs something off the list
 
 Put the change in code. Do not ask for a password.
@@ -370,8 +340,8 @@ While a queue is open, merge to platform `main` only what the queue owner
 allows. A merge that changes a path in a job's `files` makes
 `queue-check job` stop that job (exit 3). Check the change against the approved
 scope; ask Samuel again only if it goes outside it.
-Merges do not start an apply. Plans still use the gateway runner and its
-shared role lock; coordinate them with an exclusive role run. Every manual
+Merges do not start an apply. An operator plan takes the shared role lock;
+coordinate it with an exclusive role run. Every manual
 deployment is a gateway job and needs its own slot. Open pull requests at
 any time; ask the queue owner before a merge, and merge in queue order.
 

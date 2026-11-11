@@ -14,7 +14,7 @@
 #
 # Hostname: exact match against one line in the fixed path
 #   /etc/arcforge/tailscale/export-expected-hostname
-# That file must be root-owned and not writable by the runner (mode not
+# That file must be root-owned and not writable by an operator (mode not
 # group/world-writable). Open item: Samuel confirms hostname -f and writes it.
 # No --host-file / env override of that path.
 #

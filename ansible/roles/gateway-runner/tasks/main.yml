@@ -9,8 +9,8 @@
 - name: Name the host and its tailnet device
   ansible.builtin.include_tasks: host-name.yml
 
-- name: Make the runner account
-  ansible.builtin.include_tasks: user.yml
+- name: Remove the retired GitHub Actions runner
+  ansible.builtin.include_tasks: retire-runner.yml
 
 # unzip unpacks tflint; libpcsclite1 is the one library age-plugin-yubikey
 # needs, even to encrypt; platform-plan-source parses data files with
@@ -23,7 +23,7 @@
 
 # Ubuntu 26.04 makes sudo-rs the sudo. It refuses this role's rules: it has
 # no requiretty setting and allows no wildcard in a command's arguments, so
-# the runner and operator rules could only widen to "any arguments". Classic
+# the operator rules could only widen to "any arguments". Classic
 # sudo (sudo.ws, installed beside it) keeps them as narrow as they are. On a
 # host with no alternatives for sudo (Ubuntu 24.04), nothing changes.
 - name: Look for classic sudo and the sudo alternative
@@ -64,8 +64,8 @@
 - name: Install the pinned disposable connector binary, without a tunnel
   ansible.builtin.import_tasks: cloudflared.yml
 
-- name: Install the runner, its scripts and its credentials layout
-  ansible.builtin.include_tasks: runner.yml
+- name: Install the root scripts and the credentials layout
+  ansible.builtin.include_tasks: scripts.yml
 
 - name: Make the operator accounts and their sudo rule
   ansible.builtin.include_tasks: operators.yml

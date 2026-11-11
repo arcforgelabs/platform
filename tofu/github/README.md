@@ -49,7 +49,7 @@ were observed at `4b760dd5305e36b2933bea9c34ff50beec15243f` and
 `organization_baseline_enabled` defaults to **false**. This is a concrete
 custody blocker, not a demand for renewed task approval: the installed
 `platform-github-token` helper mints tokens limited to one repository from
-the runner App. Its current Administration/Issues permissions do not establish
+the gateway's GitHub App (`github-app.pem`). Its current Administration/Issues permissions do not establish
 organization ruleset authority. No permissions or token scopes change here.
 On 7 November 2026, `GET /orgs/arcforgelabs` returned
 `plan.name = "enterprise"`. GitHub documents organization repository rulesets
@@ -134,10 +134,9 @@ State bucket: `arcforge-platform-tfstate-github`; encryption key source:
 `secrets/tofu-state/github.sops.yaml`. No credential or entitlement change is
 included in this adoption.
 
-Changing `.github/workflows/plan.yml` prevents trusted gateway planning for
-that PR (platform#56). With no mandatory approval gate, a branch's workflow
-can still falsely report green: independent review must verify the real plan.
-This change leaves that workflow and the gateway's admission checks untouched.
+A pull request gets no gateway plan: an operator plans this stack by hand on
+the gateway (`sudo -n platform-tofu plan tofu/github`). With no mandatory
+approval gate, independent review must verify that real plan.
 
 ## Completed approval-policy repair
 

@@ -1,0 +1,108 @@
+---
+- name: Make the script and config directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ platform_libexec_dir }}"
+    - "{{ platform_config_dir }}"
+
+# Credentials, root only. Names only in git; values come from the secret path
+# at the gateway egress (see the role README).
+- name: Make the credentials directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - "{{ platform_secrets_dir }}"
+    - "{{ platform_secrets_dir }}/plan"
+    - "{{ platform_secrets_dir }}/apply"
+    # Each customer Gateway's backup key (tofu/customers README, Backup key)
+    # and secrets file (openclaw-gateway role README, Inputs).
+    - "{{ platform_secrets_dir | dirname }}/customers"
+    # The staff Keycloak backup writer key (tofu/staff-keycloak-host README,
+    # Off-box copy); platform-staff-keycloak reads it.
+    - "{{ platform_secrets_dir | dirname }}/staff-keycloak"
+
+- name: Install the root scripts
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {src: platform-github-token, dest: "{{ platform_libexec_dir }}/platform-github-token", mode: "0700"}
+    - {src: platform-plan-source, dest: "{{ platform_libexec_dir }}/platform-plan-source", mode: "0700"}
+    - {src: platform-tofu-sandbox, dest: "{{ platform_libexec_dir }}/platform-tofu-sandbox", mode: "0755"}
+    - {src: platform-tofu, dest: /usr/local/sbin/platform-tofu, mode: "0755"}
+
+# The repo and the credentials folder, for platform-github-token,
+# platform-role-self and the job scripts. The name stays from the retired
+# runner, so that no reader changes.
+- name: Write the gateway settings
+  ansible.builtin.template:
+    src: runner.json.j2
+    dest: "{{ platform_config_dir }}/runner.json"
+    owner: root
+    group: root
+    mode: "0644"
+
+# The OpenTofu state passphrases, encrypted, one file per stack. platform-tofu
+# decrypts only the planned stack's file, at job time, with the gateway's
+# SOPS key (/etc/arcforge/secrets/sops/platform.agekey, made by hand once,
+# see the README; this role never makes or reads it).
+# They exist after the state key step (tofu/bootstrap/README.md).
+- name: Make the state key directory
+  ansible.builtin.file:
+    path: "{{ platform_config_dir }}/tofu-state"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Install the encrypted state passphrases
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ platform_config_dir }}/tofu-state/{{ item | basename }}"
+    owner: root
+    group: root
+    mode: "0600"
+  with_fileglob:
+    - "{{ platform_repo_root }}/secrets/tofu-state/*.sops.yaml"
+
+# The fixed list plus every address this host has, IPv4 and IPv6, from facts:
+# its public addresses and the Docker, WireGuard and tailnet interfaces.
+- name: Add this host's own addresses to the deny list
+  ansible.builtin.set_fact:
+    # Facts list the host's addresses in a different order on each run, so
+    # they are sorted: a re-run with the same addresses changes nothing.
+    platform_ip_deny_all: >-
+      {{ (platform_ip_deny
+          + ((ansible_facts.all_ipv4_addresses | map('regex_replace', '$', '/32') | list)
+             + (ansible_facts.all_ipv6_addresses | reject('match', '^fe80:') | map('regex_replace', '$', '/128') | list))
+            | sort)
+         | unique }}
+
+- name: Make the root-only lock directory, now and at each boot
+  ansible.builtin.copy:
+    content: "d /run/platform-tofu 0700 root root -\n"
+    dest: /etc/tmpfiles.d/platform-tofu.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Create tmpfiles
+
+- name: Write the addresses that plans may not reach
+  ansible.builtin.copy:
+    content: "{{ platform_ip_deny_all | join(' ') }}\n"
+    dest: "{{ platform_config_dir }}/ip-deny"
+    owner: root
+    group: root
+    mode: "0644"

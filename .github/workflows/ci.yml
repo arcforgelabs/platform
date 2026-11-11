@@ -58,7 +58,7 @@ jobs:
         BASE: ${{ github.event.pull_request.base.sha }}
         HEAD: ${{ github.event.pull_request.head.sha }}
         SCOPES: '{"check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
-          "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "versions.yaml", ".github/workflows/plan.yml"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-console":
+          "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "versions.yaml"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-console":
           ["tofu/console/**", "customers/**", "scripts/console/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
           "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**",
           "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**", "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml",
@@ -97,15 +97,14 @@ jobs:
       run: python3 -I tofu/tailscale/test-policy.py
     - name: Validate each stack
       run: |
-        for stack in $PLAN_STACKS $PLAN_STACKS_MAIN; do
+        for stack in $STACKS; do
           echo "::group::$stack"
           tofu -chdir="$stack" init -backend=false -input=false -lockfile=readonly
           tofu -chdir="$stack" validate
           echo "::endgroup::"
         done
     env:
-      PLAN_STACKS: tofu/bootstrap tofu/customers tofu/github tofu/tailscale
-      PLAN_STACKS_MAIN: tofu/docs-site
+      STACKS: tofu/bootstrap tofu/customers tofu/docs-site tofu/github tofu/tailscale
   security-fast:
     needs: preflight
     if: needs.preflight.outputs.security_fast == 'true'
@@ -157,14 +156,10 @@ jobs:
         sudo apt-get install -y -qq python3-venv python3-yaml python3-jinja2 python3-cryptography python3-packaging python3-resolvelib
         python3 scripts/install-ansible "$RUNNER_TEMP/venv"
         echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
-    - name: Fixed Clownfish retirement preserves accepted work and history
-      run: python3 -I ansible/roles/gateway-runner/tests/test-platform-clownfish-retire.py
     - name: platform-role-self takes one commit on main and runs a fixed command
       run: python3 -I ansible/roles/gateway-runner/tests/test-role-self.py
-    - name: Frozen release source inspection binds C=Q and independent P without effect authority
-      run: python3 -I ansible/roles/gateway-runner/tests/test-plan-gate-release-source.py
-    - name: Dormant exact PR source binds head base merge tree without admitting a plan
-      run: python3 -I ansible/roles/gateway-runner/tests/test-plan-source-exact-pr.py
+    - name: platform-plan-source follows only GitHub's redirect for this repo and commit
+      run: python3 -I ansible/roles/gateway-runner/tests/test-platform-plan-source.py
     - name: platform-openbao takes one known step and one commit on main
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-openbao.py
     - name: OpenBao transit check rejects missing renewal evidence and redacts token fields
@@ -234,19 +229,12 @@ jobs:
       run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/openbao/tests/test-r2-audit.py'
     - name: Failed container setup stops before attack verdicts
       run: python3 -I ansible/roles/gateway-runner/tests/test-container-dependencies.py
-    - name: Attacks on platform-runner-prepare, platform-tofu and the sudo rule
+    - name: Attacks on platform-tofu and the operator sudo rule
       run: |
         docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
           --mount type=bind,src=/etc/ssl/certs/ca-certificates.crt,dst=/run/fixture-ca.pem,readonly \
           ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b \
           /role/tests/symlink-attack.sh
-    - name: A branch's workflow cannot get a stack's passphrase (platform#56)
-      run: |
-        docker run --rm -v "$PWD/ansible/roles/gateway-runner:/role:ro" \
-          --mount type=bind,src=/etc/ssl/certs/ca-certificates.crt,dst=/run/fixture-ca.pem,readonly \
-          -v "$PWD/.github/workflows:/workflows:ro" \
-          ubuntu@sha256:c4a8d5503dfb2a3eb8ab5f807da5bc69a85730fb49b5cfca2330194ebcc41c7b \
-          /role/tests/plan-gate-attack.sh
   check-docs:
     needs: preflight
     if: needs.preflight.outputs.check_docs == 'true'
