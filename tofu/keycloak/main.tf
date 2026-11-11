@@ -8,8 +8,9 @@
 #             one-time code)
 #          -> Cloudflare Access "Arc Forge sign-in" -> each claw, the console
 #
-# Accounts start from zero: nobody can register themselves. Arc Forge makes
-# each customer's organisation and first admin.
+# Self sign-up is off until a Deploy record turns it on (registration.tf). With
+# it on, a person registers here and the console makes their account (a
+# Keycloak Organization) on the first visit.
 
 locals {
   issuer      = "https://${var.issuer_host}/realms/${keycloak_realm.arcforge.realm}"
@@ -48,13 +49,14 @@ resource "keycloak_realm" "arcforge" {
   login_theme = "arcforge"
   email_theme = "arcforge"
 
-  registration_allowed     = false
-  login_with_email_allowed = true
-  duplicate_emails_allowed = false
-  edit_username_allowed    = false
-  verify_email             = true
-  reset_password_allowed   = true
-  remember_me              = false
+  registration_allowed           = var.self_registration_enabled
+  registration_email_as_username = var.self_registration_enabled
+  login_with_email_allowed       = true
+  duplicate_emails_allowed       = false
+  edit_username_allowed          = false
+  verify_email                   = true
+  reset_password_allowed         = true
+  remember_me                    = false
 
   # TLS ends at Cloudflare and at tailscale serve; both send the proxy
   # headers, so Keycloak sees https on every outside request.

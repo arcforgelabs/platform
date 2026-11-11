@@ -15,6 +15,7 @@ const LoginRecoveryAuthnCodeInput = lazy(
 )
 const LoginResetPassword = lazy(() => import('./pages/LoginResetPassword'))
 const LoginVerifyEmail = lazy(() => import('./pages/LoginVerifyEmail'))
+const Register = lazy(() => import('./pages/Register'))
 const SelectAuthenticator = lazy(() => import('./pages/SelectAuthenticator'))
 const SelectOrganization = lazy(() => import('./pages/SelectOrganization'))
 const WebauthnRegister = lazy(() => import('./pages/WebauthnRegister'))
@@ -54,6 +55,14 @@ export default function KcPage({ kcContext }: { kcContext: KcContext }) {
             return <LoginResetPassword kcContext={kcContext} {...common} />
           case 'login-verify-email.ftl':
             return <LoginVerifyEmail kcContext={kcContext} {...common} />
+          case 'register.ftl':
+            return (
+              <Register
+                kcContext={kcContext}
+                {...common}
+                UserProfileFormFields={UserProfileFormFields}
+              />
+            )
           case 'select-authenticator.ftl':
             return <SelectAuthenticator kcContext={kcContext} {...common} />
           case 'select-organization.ftl':
