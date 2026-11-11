@@ -32,6 +32,7 @@ import { Route as AuthenticatedReportsPeriodRouteImport } from './routes/_authen
 import { Route as AuthenticatedSettingsIndexRouteImport } from './routes/_authenticated/settings/index'
 import { Route as AuthenticatedSettingsAppearanceRouteImport } from './routes/_authenticated/settings/appearance'
 import { Route as AuthenticatedSettingsSecurityRouteImport } from './routes/_authenticated/settings/security'
+import { Route as AuthenticatedAccountsAccountBuyRouteImport } from './routes/_authenticated/accounts.$account.buy'
 
 const AuthenticatedRouteRoute = AuthenticatedRouteRouteImport.update({
   id: '/_authenticated',
@@ -154,6 +155,12 @@ const AuthenticatedSettingsSecurityRoute =
     path: '/security',
     getParentRoute: () => AuthenticatedSettingsRouteRoute,
   } as any)
+const AuthenticatedAccountsAccountBuyRoute =
+  AuthenticatedAccountsAccountBuyRouteImport.update({
+    id: '/accounts/$account/buy',
+    path: '/accounts/$account/buy',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AuthenticatedIndexRoute
@@ -178,6 +185,7 @@ export interface FileRoutesByFullPath {
   '/settings/security': typeof AuthenticatedSettingsSecurityRoute
   '/reports/': typeof AuthenticatedReportsIndexRoute
   '/settings/': typeof AuthenticatedSettingsIndexRoute
+  '/accounts/$account/buy': typeof AuthenticatedAccountsAccountBuyRoute
 }
 export interface FileRoutesByTo {
   '/401': typeof errors401Route
@@ -200,6 +208,7 @@ export interface FileRoutesByTo {
   '/settings/security': typeof AuthenticatedSettingsSecurityRoute
   '/reports': typeof AuthenticatedReportsIndexRoute
   '/settings': typeof AuthenticatedSettingsIndexRoute
+  '/accounts/$account/buy': typeof AuthenticatedAccountsAccountBuyRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -226,6 +235,7 @@ export interface FileRoutesById {
   '/_authenticated/settings/security': typeof AuthenticatedSettingsSecurityRoute
   '/_authenticated/reports/': typeof AuthenticatedReportsIndexRoute
   '/_authenticated/settings/': typeof AuthenticatedSettingsIndexRoute
+  '/_authenticated/accounts/$account/buy': typeof AuthenticatedAccountsAccountBuyRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -252,6 +262,7 @@ export interface FileRouteTypes {
     | '/settings/security'
     | '/reports/'
     | '/settings/'
+    | '/accounts/$account/buy'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/401'
@@ -274,6 +285,7 @@ export interface FileRouteTypes {
     | '/settings/security'
     | '/reports'
     | '/settings'
+    | '/accounts/$account/buy'
   id:
     | '__root__'
     | '/_authenticated'
@@ -299,6 +311,7 @@ export interface FileRouteTypes {
     | '/_authenticated/settings/security'
     | '/_authenticated/reports/'
     | '/_authenticated/settings/'
+    | '/_authenticated/accounts/$account/buy'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -474,6 +487,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedSettingsSecurityRouteImport
       parentRoute: typeof AuthenticatedSettingsRouteRoute
     }
+    '/_authenticated/accounts/$account/buy': {
+      id: '/_authenticated/accounts/$account/buy'
+      path: '/accounts/$account/buy'
+      fullPath: '/accounts/$account/buy'
+      preLoaderRoute: typeof AuthenticatedAccountsAccountBuyRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
   }
 }
 
@@ -507,6 +527,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedErrorsErrorRoute: typeof AuthenticatedErrorsErrorRoute
   AuthenticatedReportsPeriodRoute: typeof AuthenticatedReportsPeriodRoute
   AuthenticatedReportsIndexRoute: typeof AuthenticatedReportsIndexRoute
+  AuthenticatedAccountsAccountBuyRoute: typeof AuthenticatedAccountsAccountBuyRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
@@ -521,6 +542,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedErrorsErrorRoute: AuthenticatedErrorsErrorRoute,
   AuthenticatedReportsPeriodRoute: AuthenticatedReportsPeriodRoute,
   AuthenticatedReportsIndexRoute: AuthenticatedReportsIndexRoute,
+  AuthenticatedAccountsAccountBuyRoute: AuthenticatedAccountsAccountBuyRoute,
 }
 
 const AuthenticatedRouteRouteWithChildren =

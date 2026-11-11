@@ -1,0 +1,123 @@
+import { useState } from 'react'
+import { AccountError, startOrder, useProducts } from '@/lib/accounts-api'
+import { ApiError } from '@/lib/api'
+import { leave } from '@/lib/leave'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+
+// The Owner buys a box for one account. With no account, this is the first
+// box, and the person names the account too: the account is made when the
+// first payment lands (an account is never made on its own). Payment is
+// Stripe's own page; the order names the account and the buyer.
+export function BuyBox({ account }: { account?: string }) {
+  const products = useProducts(account)
+  const [sku, setSku] = useState('')
+  const [agent, setAgent] = useState('')
+  const [name, setName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function pay(e: React.FormEvent) {
+    e.preventDefault()
+    setError('')
+    setBusy(true)
+    try {
+      const { url } = await startOrder(
+        account,
+        account
+          ? { sku, agent_name: agent }
+          : { sku, agent_name: agent, account_name: name }
+      )
+      leave.to(url)
+    } catch (err) {
+      setError(
+        err instanceof AccountError
+          ? err.message
+          : 'Could not start the payment. Try again.'
+      )
+      setBusy(false)
+    }
+  }
+
+  const list = products.data ?? []
+  const notConnected =
+    products.error instanceof ApiError && products.error.status === 404
+
+  return (
+    <main id='content' className='flex flex-1 justify-center p-4 sm:p-8'>
+      <form className='flex w-full max-w-sm flex-col gap-4' onSubmit={pay}>
+        <h1 className='text-xl font-semibold'>Buy a box</h1>
+        {notConnected ? (
+          <p className='text-sm text-muted-foreground'>
+            Buying is not connected yet.
+          </p>
+        ) : products.error ? (
+          <p className='text-sm text-destructive' role='alert'>
+            {products.error instanceof ApiError && products.error.status === 403
+              ? 'Only the account owner can buy a box.'
+              : 'Could not load the plans. Try again.'}
+          </p>
+        ) : (
+          <>
+            <fieldset className='flex flex-col gap-2'>
+              <legend className='mb-2 text-sm font-medium'>Plan</legend>
+              {list.map((p) => (
+                <label
+                  key={p.sku}
+                  className='flex cursor-pointer items-center gap-3 rounded-md border p-3 text-sm has-checked:border-primary'
+                >
+                  <input
+                    type='radio'
+                    name='sku'
+                    value={p.sku}
+                    checked={sku === p.sku}
+                    onChange={() => setSku(p.sku)}
+                    className='accent-primary'
+                  />
+                  {p.label}
+                </label>
+              ))}
+            </fieldset>
+            {!account && (
+              <div className='flex flex-col gap-2'>
+                <Label htmlFor='account-name'>Account name</Label>
+                <Input
+                  id='account-name'
+                  value={name}
+                  maxLength={60}
+                  required
+                  placeholder='Your company or your name'
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </div>
+            )}
+            <div className='flex flex-col gap-2'>
+              <Label htmlFor='agent-name'>Agent name</Label>
+              <Input
+                id='agent-name'
+                value={agent}
+                maxLength={40}
+                required
+                onChange={(e) => setAgent(e.target.value)}
+              />
+            </div>
+            {error && (
+              <p className='text-sm text-destructive' role='alert'>
+                {error}
+              </p>
+            )}
+            <Button
+              type='submit'
+              disabled={
+                busy || !sku || !agent.trim() || (!account && !name.trim())
+              }
+            >
+              Continue to payment
+            </Button>
+          </>
+        )}
+      </form>
+    </main>
+  )
+}

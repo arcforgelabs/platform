@@ -20,7 +20,7 @@ test('the sign-in page has no sign-up link while sign-up is off', async ({
     page.getByRole('heading', { name: 'Sign in to Arc Forge' })
   ).toBeVisible()
   await expect(
-    page.getByRole('link', { name: 'Create an account' })
+    page.getByRole('link', { name: 'Buy a box' })
   ).toBeHidden()
 })
 
@@ -40,9 +40,9 @@ test.describe('with sign-up on', () => {
 
     await test.step('the sign-in page links to sign-up', async () => {
       await page.goto(signInUrl())
-      await page.getByRole('link', { name: 'Create an account' }).click()
+      await page.getByRole('link', { name: 'Buy a box' }).click()
       await expect(
-        page.getByRole('heading', { name: 'Create your account' })
+        page.getByRole('heading', { name: 'Make your sign-in' })
       ).toBeVisible()
     })
 
@@ -51,7 +51,7 @@ test.describe('with sign-up on', () => {
       // check is sent, so the form has neither box.
       await expect(page.getByLabel('Username')).toHaveCount(0)
       await expect(page.locator('input[type=password]')).toHaveCount(0)
-      const create = page.getByRole('button', { name: 'Create account' })
+      const create = page.getByRole('button', { name: 'Continue' })
       await expect(create).toBeDisabled()
       // profile.tf lets only admins edit email; sign-up still takes it.
       await page.getByLabel('Email').fill(email)
@@ -62,7 +62,7 @@ test.describe('with sign-up on', () => {
 
     await test.step('then a password', async () => {
       await expect(
-        page.getByText('Choose a password for your account.')
+        page.getByText('Choose a password for your sign-in.')
       ).toBeVisible()
       await page.getByLabel('New Password').fill(pw)
       await page.getByLabel('Confirm password').fill(pw)
@@ -90,11 +90,11 @@ test.describe('with sign-up on', () => {
     await test.step('the same email cannot register twice', async () => {
       const p = await freshPage(browser)
       await p.goto(signInUrl())
-      await p.getByRole('link', { name: 'Create an account' }).click()
+      await p.getByRole('link', { name: 'Buy a box' }).click()
       await p.getByLabel('Email').fill(email)
       await p.getByLabel('First name').fill('Other')
       await p.getByLabel('Last name').fill('Person')
-      await p.getByRole('button', { name: 'Create account' }).click()
+      await p.getByRole('button', { name: 'Continue' }).click()
       await expect(p.getByText('Email already exists.')).toBeVisible()
     })
   })

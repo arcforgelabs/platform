@@ -1,5 +1,213 @@
-// Account model, Part 1 (self sign-up): POST /api/accounts, orders.
-// Empty in the foundation (PR 2.3); each part fills its own file.
-import type { Route } from './context'
+// Account model, Part 1 (self sign-up): buy a box. An account is made on
+// purchase of its first box, never on its own (Samuel, 11 Nov 2026), so
+// there is no route that makes only an account.
+//   GET  /api/orders -> {products: [{sku, label}]} (signed in)
+//   POST /api/orders {sku, agent_name, account_name} -> 201 {order_id, url}:
+//        a first box; the first paid invoice makes the account (checkout.ts)
+//   GET  /api/orders/:orderId -> {status, account_id} (its buyer)
+//   GET  /api/accounts/:id/orders -> {products: [{sku, label}]} (Owner)
+//   POST /api/accounts/:id/orders {sku, agent_name} -> 201 {order_id, url}
+//   GET  /api/accounts/:id/orders/:orderId -> {status} (any member)
+// index.ts runs the write guard (Origin, JSON, 8 KB) and maps HttpError,
+// ConflictError and KeycloakError. With no directory every route is 404.
+import { audit } from '../audit'
+import { authorize, HttpError } from '../authz'
+import {
+  Rejection,
+  accountOrderStatus,
+  accountProducts,
+  createAccountOrder,
+  firstBoxStatus,
+  type CheckoutEnv,
+} from '../checkout'
+import { json, type Route, type RouteContext } from './context'
 
-export const handleAccounts: Route = async () => null
+// A person may own five accounts (design review Part 1, Security).
+export const MAX_OWNED = 5
+
+// Letters, digits, spaces and plain punctuation; 1 to 60 characters. The
+// name shows in the console and Keycloak only, never in a host name.
+const NAME = /^[\p{L}\p{N}][\p{L}\p{N} .,'&()+-]{0,59}$/u
+// The agent's name goes into the box's OpenClaw setup and the order: a
+// short plain pattern (design review Part 3, Security).
+const AGENT = /^[A-Za-z0-9][A-Za-z0-9 -]{0,39}$/
+const ACCOUNT_ID = /^c[0-9a-hjkmnp-tv-z]{5}$/
+const ORDER_ID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+export function accountName(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const name = raw.normalize('NFC').trim().replace(/\s+/g, ' ')
+  return NAME.test(name) ? name : null
+}
+
+// checkout.ts, behind one seam so the route tests need no Stripe or D1.
+// Each throws a Rejection (status and message) that the route passes on.
+export interface OrdersPort {
+  products(): Promise<{ sku: string; label: string }[]>
+  create(input: {
+    accountId: string | null
+    accountName?: string
+    uid: string
+    sku: string
+    agentName: string
+  }): Promise<{ order_id: string; url: string }>
+  status(accountId: string, orderId: string): Promise<{ status: string }>
+  firstStatus(
+    uid: string,
+    orderId: string
+  ): Promise<{ status: string; account_id?: string | null }>
+}
+
+export function ordersFrom(env: CheckoutEnv): OrdersPort {
+  return {
+    products: async () => accountProducts(env),
+    create: (input) => createAccountOrder(env, input),
+    status: (accountId, orderId) => accountOrderStatus(env, accountId, orderId),
+    firstStatus: (uid, orderId) => firstBoxStatus(env, uid, orderId),
+  }
+}
+
+async function body(request: Request): Promise<Record<string, unknown>> {
+  try {
+    const value: unknown = await request.json()
+    if (value && typeof value === 'object' && !Array.isArray(value))
+      return value as Record<string, unknown>
+  } catch {
+    // Fall through.
+  }
+  return {}
+}
+
+export function accountsRoute(orders: (ctx: RouteContext) => OrdersPort) {
+  const route: Route = async (request, ctx) => {
+    const path = ctx.url.pathname
+    const order = path.match(/^\/api\/accounts\/([^/]+)\/orders(?:\/([^/]+))?$/)
+    const first = path.match(/^\/api\/orders(?:\/([^/]+))?$/)
+    if (!order && !first) return null
+    if (!ctx.dir || !ctx.identity.uid)
+      return json({ error: 'not connected' }, 404)
+    try {
+      if (order)
+        return await orderRoute(request, ctx, orders(ctx), order[1], order[2])
+      return await firstBox(request, ctx, orders(ctx), first![1])
+    } catch (e) {
+      if (e instanceof Rejection) return json({ error: e.message }, e.status)
+      throw e
+    }
+  }
+  return route
+}
+
+// A first box, for a person who will own its new account.
+async function firstBox(
+  request: Request,
+  ctx: RouteContext,
+  orders: OrdersPort,
+  orderId: string | undefined
+) {
+  const uid = ctx.identity.uid
+  if (orderId !== undefined) {
+    if (request.method !== 'GET')
+      return json({ error: 'method not allowed' }, 405)
+    if (!ORDER_ID.test(orderId)) return json({ error: 'Order not found' }, 404)
+    return json(await orders.firstStatus(uid, orderId))
+  }
+  if (request.method === 'GET')
+    return json({ products: await orders.products() })
+  if (request.method !== 'POST')
+    return json({ error: 'method not allowed' }, 405)
+  const input = await body(request)
+  if (
+    Object.keys(input).some(
+      (k) => !['sku', 'agent_name', 'account_name'].includes(k)
+    )
+  )
+    return json(
+      { error: 'Only a product, an agent name and an account name' },
+      400
+    )
+  const name = accountName(input.account_name)
+  if (!name)
+    return json(
+      {
+        error:
+          'Name the account with 1 to 60 letters, digits, spaces or simple punctuation',
+      },
+      400
+    )
+  const agentName = agent(input)
+  if (typeof input.sku !== 'string' || !input.sku)
+    return json({ error: 'Select an available product' }, 400)
+  if (!agentName) return json({ error: AGENT_ERROR }, 400)
+  const owned = (await ctx.dir!.accountsOf(uid)).filter(
+    (a) => a.role === 'owner'
+  )
+  if (owned.length >= MAX_OWNED)
+    return json(
+      { error: `You own ${MAX_OWNED} accounts, the most allowed` },
+      409
+    )
+  return json(
+    await orders.create({
+      accountId: null,
+      accountName: name,
+      uid,
+      sku: input.sku,
+      agentName,
+    }),
+    201
+  )
+}
+
+const AGENT_ERROR =
+  'Name the agent with 1 to 40 letters, digits, spaces or dashes'
+
+function agent(input: Record<string, unknown>): string | null {
+  const name =
+    typeof input.agent_name === 'string' ? input.agent_name.trim() : ''
+  return AGENT.test(name) ? name : null
+}
+
+async function orderRoute(
+  request: Request,
+  ctx: RouteContext,
+  orders: OrdersPort,
+  accountId: string,
+  orderId: string | undefined
+) {
+  if (!ACCOUNT_ID.test(accountId)) throw new HttpError(404, 'not found')
+  const dir = ctx.dir!
+  if (orderId !== undefined) {
+    if (request.method !== 'GET')
+      return json({ error: 'method not allowed' }, 405)
+    await authorize(dir, ctx.identity, accountId, 'account.read')
+    if (!ORDER_ID.test(orderId)) return json({ error: 'Order not found' }, 404)
+    return json(await orders.status(accountId, orderId))
+  }
+  if (request.method !== 'GET' && request.method !== 'POST')
+    return json({ error: 'method not allowed' }, 405)
+  // Buying is the Owner's alone (the role table, authz.ts).
+  await authorize(dir, ctx.identity, accountId, 'boxes.buy')
+  if (request.method === 'GET')
+    return json({ products: await orders.products() })
+  const input = await body(request)
+  if (Object.keys(input).some((k) => !['sku', 'agent_name'].includes(k)))
+    return json({ error: 'Only a product and an agent name are accepted' }, 400)
+  if (typeof input.sku !== 'string' || !input.sku)
+    return json({ error: 'Select an available product' }, 400)
+  const agentName = agent(input)
+  if (!agentName) return json({ error: AGENT_ERROR }, 400)
+  const made = await orders.create({
+    accountId,
+    uid: ctx.identity.uid,
+    sku: input.sku,
+    agentName,
+  })
+  await audit(ctx, accountId, 'order.create', made.order_id)
+  return json(made, 201)
+}
+
+// index.ts joins this. Orders read Stripe and D1 from the Worker's env.
+export const handleAccounts: Route = (request, ctx) =>
+  accountsRoute((c) => ordersFrom(c.checkout ?? {}))(request, ctx)
