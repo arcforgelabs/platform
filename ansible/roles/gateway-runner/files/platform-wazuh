@@ -45,11 +45,14 @@ the gateway cannot decrypt the sealed file. No other argument, option or path
 reaches SSH, SOPS or Ansible.
 
 A rebuilt wazuh-1 has new SSH host keys, and root's known_hosts still holds
-the old ones. Before each step on wazuh-1, the tailnet device named wazuh-1
-(exactly one, tagged tag:wazuh) is compared with the device recorded at the
-last step. When it is a new device, the old host keys are dropped and the
-new box's keys are trusted on first contact, over the tailnet only. The same
-device with a changed key still fails.
+the old ones. status and report never drop those keys or rewrite the recorded
+tailnet device: they refuse when wazuh-1.node is missing or names another
+device, and SSH requires the key already in known_hosts. Manager enrollment
+(and the other wazuh-1 steps, not agents) still compares the one tailnet
+device named wazuh-1, tagged tag:wazuh, with that record. When it is a new
+device, the old host keys are dropped and the new box's keys are trusted on
+first contact, over the tailnet only. The same device with a changed key
+still fails.
 """
 import importlib.machinery
 import importlib.util
@@ -73,6 +76,8 @@ LINE = re.compile(r"The password for (?:Wazuh API )?user (admin|wazuh-wui) is (\
 TAILNET_NAME = "wazuh-1.tail652898.ts.net"
 KNOWN_HOSTS = "/root/.ssh/known_hosts"
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "root@wazuh-1"]
+# status and report must not accept a first-contact key.
+SSH_KNOWN = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "root@wazuh-1"]
 REMOTE = {
     # cloud-init-output.log never holds a password: the first-boot script
     # sends the installer's output to install.log. From that log and the
@@ -187,6 +192,21 @@ def tailnet_device() -> dict:
     return peers[0]
 
 
+def require_recorded_host() -> None:
+    """Refuse a missing or changed wazuh-1 tailnet marker. Do not write it or drop keys."""
+    path = os.path.join(WORK, "wazuh-1.node")
+    try:
+        with open(path) as f:
+            known = f.read().strip()
+    except FileNotFoundError:
+        known = ""
+    if not known:
+        raise Refused("no recorded wazuh-1 tailnet device; not trusting a new host")
+    device = tailnet_device()
+    if known != device["ID"]:
+        raise Refused("wazuh-1 tailnet device changed; not dropping host keys")
+
+
 def trust_rebuilt_host() -> None:
     """Drop wazuh-1's old host keys once, when the tailnet device is new."""
     device = tailnet_device()
@@ -231,7 +251,12 @@ def hide(text: str) -> str:
 
 
 def report() -> int:
-    got = subprocess.run(SSH + [REMOTE["read"]], capture_output=True, text=True)
+    got = subprocess.run(SSH_KNOWN + [REMOTE["read"]], capture_output=True, text=True)
+    # 255 is SSH's own refusal (unknown key or no connection). The remote
+    # cat exits 1 when the password file is absent. Never print SSH text.
+    if got.returncode == 255:
+        print("platform-wazuh: refused: SSH to wazuh-1 failed", file=sys.stderr)
+        return 255
     if got.returncode != 0:
         print("platform-wazuh: no first-boot password file on wazuh-1", file=sys.stderr)
         return 1
@@ -281,23 +306,24 @@ def main(argv: list[str]) -> int:
     step, sha = parse(argv)
     if os.geteuid() != 0:
         raise SystemExit("run as root")
-    if step not in ("status", "report"):
-        # A role run alone; one wazuh step at a time (platform#527).
-        rs = load_role_self()
-        try:
-            rs.host_lock(rs.ROLE_LOCK, shared=True)
-            rs.host_lock("wazuh")
-        except rs.Refused as reason:
-            print(f"platform-wazuh: refused: {reason}", file=sys.stderr)
-            return 1
-    if step != "agents":
-        try:
+    # A role run alone; one wazuh step at a time (platform#527).
+    rs = load_role_self()
+    try:
+        rs.host_lock(rs.ROLE_LOCK, shared=True)
+        rs.host_lock("wazuh")
+    except rs.Refused as reason:
+        print(f"platform-wazuh: refused: {reason}", file=sys.stderr)
+        return 1
+    try:
+        if step in ("status", "report"):
+            require_recorded_host()
+        elif step != "agents":
             trust_rebuilt_host()
-        except (Refused, ValueError, OSError) as reason:
-            print(f"platform-wazuh: refused: {reason}", file=sys.stderr)
-            return 1
+    except (Refused, ValueError, OSError) as reason:
+        print(f"platform-wazuh: refused: {reason}", file=sys.stderr)
+        return 1
     if step == "status":
-        return subprocess.run(SSH + [REMOTE["status"]]).returncode
+        return subprocess.run(SSH_KNOWN + [REMOTE["status"]]).returncode
     if step == "report":
         return report()
     if step == "shred":
