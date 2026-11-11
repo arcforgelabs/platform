@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Fixed Octopool jobs: sudo -n platform-octopool state-key|configure|migrate|register-identity main|<main SHA>|<release tag>.
+"""Fixed Octopool jobs: sudo -n platform-octopool state-key|configure|migrate|register-identity main|<main SHA>.
 
 Uses the existing root-owned main resolver, source unpacker and gateway locks.
 No caller SQL, path, account, credential, shell or provider operation is admitted.
@@ -106,7 +106,7 @@ def register_identity(dest, env):
 
 
 def main(argv):
-    if len(argv) != 2 or argv[0] not in ("state-key", "configure", "migrate", "register-identity") or not re.fullmatch(r"main|[0-9a-f]{40}|v[0-9]{4}\.[1-9][0-9]?\.[1-9][0-9]?(?:-beta\.[1-9][0-9]{0,2})?", argv[1]):
+    if len(argv) != 2 or argv[0] not in ("state-key", "configure", "migrate", "register-identity") or not re.fullmatch(r"main|[0-9a-f]{40}", argv[1]):
         raise SystemExit(__doc__)
     if os.geteuid() != 0:
         raise SystemExit("run as root")

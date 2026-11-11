@@ -124,38 +124,6 @@ class RoleSelfTests(unittest.TestCase):
         with self.assertRaises(rs.Refused):
             rs.resolve(lambda *a: {"sha": "main"}, "o/r", "t", "main")
 
-    def test_resolve_reads_a_release_tag_to_a_commit_on_its_branch(self):
-        TAGOBJ = "c" * 40
-        def github(calls, ref_obj, compare):
-            def call(method, path, token):
-                calls.append(path)
-                if path == "/repos/o/r/git/ref/tags/v2026.11.1-beta.2":
-                    return {"object": ref_obj}
-                if path == f"/repos/o/r/git/tags/{TAGOBJ}":
-                    return {"object": {"type": "commit", "sha": SHA}}
-                if path.startswith("/repos/o/r/compare/"):
-                    return {"status": compare}
-                raise AssertionError(path)
-            return call
-        calls = []
-        self.assertEqual(rs.resolve(github(calls, {"type": "tag", "sha": TAGOBJ}, "identical"), "o/r", "t", "v2026.11.1-beta.2"), SHA)
-        self.assertEqual(calls[-1], f"/repos/o/r/compare/{SHA}...release/2026.11.1?per_page=1")
-        calls = []
-        self.assertEqual(rs.resolve(github(calls, {"type": "commit", "sha": SHA}, "ahead"), "o/r", "t", "v2026.11.1-beta.2"), SHA)
-        for ref_obj, compare in (({"type": "commit", "sha": SHA}, "diverged"),
-                                 ({"type": "commit", "sha": SHA}, "behind"),
-                                 ({"type": "tree", "sha": SHA}, "identical"),
-                                 ({"type": "commit", "sha": "main"}, "identical")):
-            with self.assertRaises(rs.Refused):
-                rs.resolve(github([], ref_obj, compare), "o/r", "t", "v2026.11.1-beta.2")
-
-    def test_ref_takes_main_a_commit_or_a_release_tag_only(self):
-        for ok in ("main", SHA, "v2026.11.1", "v2026.11.12-beta.3", "v2026.1.1-beta.10"):
-            self.assertTrue(rs.REF.fullmatch(ok), ok)
-        for bad in ("v2026.11.1-rc.1", "v2026.011.1", "v2026.11.0", "2026.11.1", "v2026.11.1-beta.0",
-                    "v2026.11.1-1", "release/2026.11.1", "v2026.11.1-beta.1 ", "refs/tags/v2026.11.1"):
-            self.assertFalse(rs.REF.fullmatch(bad), bad)
-
     def test_root_only(self):
         with mock.patch.object(rs.os, "geteuid", return_value=1000):
             with self.assertRaises(SystemExit):

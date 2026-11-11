@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Run the workstation playbook on one device, from a commit on main. Root only.
 
-    sudo platform-workstation check|apply <device> main|<40-character commit on main>|<release tag> [<job>...]
+    sudo platform-workstation check|apply <device> main|<40-character commit on main> [<job>...]
 
 check   ansible-playbook playbooks/workstation.yml --check --diff --limit <device>
 apply   the same without --check
@@ -31,7 +31,7 @@ import sys
 
 ROLE_SELF = "/usr/local/sbin/platform-role-self"
 WORK = "/var/lib/platform-workstation"
-REF = re.compile(r"main|[0-9a-f]{40}|v[0-9]{4}\.[1-9][0-9]?\.[1-9][0-9]?(?:-beta\.[1-9][0-9]{0,2})?")
+REF = re.compile(r"main|[0-9a-f]{40}")
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 PLATFORM_TOFU = "/usr/local/sbin/platform-tofu"
 # job: (stack, Ansible variable, {env name: stack output})

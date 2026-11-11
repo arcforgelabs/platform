@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Run one OpenBao install step on this host, from a commit on main. Root only.
 
-    sudo platform-openbao <step> main|<40-character commit on main>|<release tag>
+    sudo platform-openbao <step> main|<40-character commit on main>
 
 Steps (tofu/prod-forge-openbao/README.md, "Install day", platform#219):
 
@@ -83,7 +83,7 @@ import sys
 ROLE_SELF = "/usr/local/sbin/platform-role-self"
 WORK = "/var/lib/platform-openbao"
 SOPS_KEY = "/etc/arcforge/secrets/sops/platform.agekey"
-REF = re.compile(r"main|[0-9a-f]{40}|v[0-9]{4}\.[1-9][0-9]?\.[1-9][0-9]?(?:-beta\.[1-9][0-9]{0,2})?")
+REF = re.compile(r"main|[0-9a-f]{40}")
 SOPS = re.compile(rb'^sops:|"sops":', re.M)
 STEPS = {
     "bootstrap": ("", ["scripts/openbao/gateway-bootstrap.sh"]),

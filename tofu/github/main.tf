@@ -90,9 +90,9 @@ resource "github_repository_ruleset" "main" {
 }
 
 # Release channels (docs/releasing.md), as upstream openclaw/openclaw: main is
-# dev; release/YYYY.M.N carries one train's beta and stable tags. A release
-# branch takes fixes only, as cherry-pick pull requests with the same check as
-# main, because the gateway job scripts run a release tag's code as root.
+# dev; release/YYYY.M.N carries one train's beta and stable tags for outside
+# users. A release branch takes fixes only, as cherry-pick pull requests with
+# the same check as main.
 resource "github_repository_ruleset" "release_branches" {
   name        = "release branches"
   repository  = "platform"

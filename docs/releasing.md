@@ -11,18 +11,32 @@ on 10 November 2026:
 - [Release preparation](https://github.com/openclaw/openclaw/blob/5fecd066ad5fd78ffe3a38cf25cc2cae73e71f21/.agents/skills/release-openclaw-maintainer/references/preparation.md)
   and [backports](https://github.com/openclaw/openclaw/blob/5fecd066ad5fd78ffe3a38cf25cc2cae73e71f21/.agents/skills/release-openclaw-maintainer/SKILL.md#backports-and-new-fixes)
 
-A merge never deploys and never releases. Every deploy stays a manual operator
-cut with a Deploy record ([tracking](tracking.md), [gateway access](gateway-access.md#manual-deployment-cuts)).
+A merge never deploys and never releases.
+
+## Who uses which channel
+
+Samuel decided on 11 November 2026:
+
+| Who | Channel |
+| --- | --- |
+| Arc Forge's own infrastructure: the gateway, sign-in, payments, maintenance and every other Platform deploy | **Dev**: a chosen `main` commit. |
+| Customers who sign in to Arc Forge services | Whatever Arc Forge deploys, so dev. |
+| Outside users of this repository, when it is open source | Beta or stable tags, by their choice. |
+
+Beta and stable tags are for outside users. Arc Forge cuts them by hand, when
+the features deserve one. Arc Forge does not deploy its own infrastructure
+from them.
+
+The OpenClaw update channel on a customer box is a separate thing. A new
+customer box installs OpenClaw stable by default. The customer may change it.
 
 ## Release channels
 
-| Channel | Source | Who takes it |
+| Channel | Source | Cut |
 | --- | --- | --- |
-| Dev | The moving head of `main`. Not a release. | Test boxes, by hand, for proof. |
-| Beta | Tag `vYYYY.M.N-beta.K` on branch `release/YYYY.M.N`. | The beta ring, first. |
-| Stable | Tag `vYYYY.M.N` on the same branch. | The stable ring, after beta. |
-
-The boxes in each ring are listed in [Rings](#rings).
+| Dev | A `main` commit. Not a release. | Whenever Arc Forge deploys: name the commit on the Deploy record. |
+| Beta | Tag `vYYYY.M.N-beta.K` on branch `release/YYYY.M.N`. | By hand, when new features deserve a beta. |
+| Stable | Tag `vYYYY.M.N` on the same branch. | By hand, when a beta has proved itself. |
 
 ## Version naming
 
@@ -42,21 +56,20 @@ The boxes in each ring are listed in [Rings](#rings).
 - Tags are annotated, never moved and never deleted. A fix always gets a new version.
 - Dev has no version. Name a dev build by its full commit.
 
-## Cadence
+## Dev deploys
 
-Upstream sets no fixed cadence. In October 2026 a beta train started about once
-a week, and stable followed 5 to 18 days after the first beta of its train.
-Platform uses the same rhythm as a target, not as a timer:
+Every Platform deploy is a dev deploy: an operator picks a reviewed `main`
+commit and runs the existing gateway command with a Deploy record
+([tracking](tracking.md), [gateway access](gateway-access.md#manual-deployment-cuts)).
+A weekly dev deploy may be automated later. That needs its own decision,
+because no merge may start a deploy.
 
-1. Cut a new train from `main` about once a week, when `main` has changes for users.
-2. Promote to stable after about one week on the beta ring with no open blocker.
-
-## Cut a train
+## Cut a beta
 
 1. Pick one `main` commit with a green `platform/ci-gate`.
 2. Create `release/YYYY.M.N` at that commit.
 3. Tag the same commit `vYYYY.M.N-beta.1` (annotated, `git tag -a`).
-4. Deploy the tag to the beta ring: one Deploy record per job, with the tag and its commit.
+4. Make a GitHub pre-release for the tag.
 
 After the cut, the branch base never moves. To take newer `main` features, cut the next train.
 
@@ -70,37 +83,19 @@ features stay on `main` for the next train.
 3. When it merges, tag `vYYYY.M.N-beta.K+1` (before stable) or the next free stable number (after stable).
 
 Upstream pushes cherry-picks to the release branch directly. Platform keeps a
-pull request and `platform/ci-gate` on release branches, because the gateway
-job scripts run the tagged code as root. An urgent fix may land on the release
-branch first; it then needs a forward-port pull request to `main` in the same day.
+pull request and `platform/ci-gate` on release branches, so a tag never holds
+code that skipped the required check.
 
 ## Promote to stable
 
-Tag the last good beta commit `vYYYY.M.N`, then deploy it to the stable ring.
+Tag the last good beta commit `vYYYY.M.N` and make a GitHub release for it.
 Do not change the code between the last beta and stable.
 
-## Deploy a release
+## Cadence
 
-Every gateway job script takes `main`, a 40-character commit on `main`, or a
-release tag:
-
-    sudo -n platform-role-self v2026.11.1-beta.1
-
-The script reads the tag's commit once and refuses it unless
-`release/YYYY.M.N` holds that commit. It prints the commit; record the tag and
-the commit on the Deploy record.
-
-## Rings
-
-Proposed; Samuel decides the lists.
-
-| Ring | Boxes |
-| --- | --- |
-| Beta | Internal: prod-arc-haven, prod-arc-haven-02 (the team server) and test boxes. |
-| Stable | prod-forge-gateway and every other gateway job target: Work, Family and customer boxes. |
-
-The OpenClaw update channel on a box (`update.channel` in its golden config) is
-a separate choice from this Platform release channel.
+Upstream sets no fixed cadence. In October 2026 a beta train started about once
+a week, and stable followed 5 to 18 days after the first beta of its train.
+Platform cuts beta and stable when the features deserve it, with no timer.
 
 ## Protection
 
