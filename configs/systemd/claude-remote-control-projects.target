@@ -1,7 +1,6 @@
 [Unit]
 Description=Claude Code Remote Control servers for active workstation projects
 Documentation=https://code.claude.com/docs/en/remote-control
-Wants=claude-remote-control@arc-forge-tools.service
 Wants=claude-remote-control@arc-forge-one-thing.service
 Wants=claude-remote-control@arc-forge-commercial.service
 Wants=claude-remote-control@arc-forge-financials.service

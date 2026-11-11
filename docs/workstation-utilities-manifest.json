@@ -11,8 +11,8 @@
     {
       "path": "configs/systemd/claude-remote-control-projects.target",
       "sourceBlob": "d82a46aac845cef1502ce925559146e3f416fee1",
-      "sha256": "ae744e36ab7340afacbb3639c1ceb63cbe4164e13279716eea507229509f1c10",
-      "changed": false
+      "sha256": "d6266e858f14c87fc4ae2162db3c8a4732ca27dbe89174b9b062b825af639bfe",
+      "changed": true
     },
     {
       "path": "configs/systemd/claude-remote-control.service",
