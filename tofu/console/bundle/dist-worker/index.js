@@ -21548,7 +21548,8 @@ async function handleApi(request, env, deps = {}) {
     dir,
     db: env.CHECKOUT_DB,
     claws: env.CLAWS,
-    queue: env.PROVISIONING_QUEUE
+    queue: env.PROVISIONING_QUEUE,
+    checkout: env
   };
   try {
     for (const route of routes) {

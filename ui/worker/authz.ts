@@ -40,7 +40,7 @@ export function allowed(role: Role, permission: Permission): boolean {
 
 export class HttpError extends Error {
   constructor(
-    readonly status: 403 | 404,
+    readonly status: 400 | 403 | 404,
     message: string
   ) {
     super(message)

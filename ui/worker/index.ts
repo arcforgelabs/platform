@@ -89,6 +89,7 @@ export async function handleApi(
     db: env.CHECKOUT_DB,
     claws: env.CLAWS,
     queue: env.PROVISIONING_QUEUE as Queue<unknown> | undefined,
+    checkout: env,
   }
   try {
     for (const route of routes) {

@@ -1,6 +1,7 @@
 // What every account route gets. index.ts builds it once per request; each
 // part of the account model keeps its routes in its own file.
 import type { Identity } from '../access'
+import type { CheckoutEnv } from '../checkout'
 import type { AccountsDirectory } from '../keycloak'
 
 export type RouteContext = {
@@ -8,12 +9,14 @@ export type RouteContext = {
   identity: Identity
   // Null until the Keycloak bindings exist: routes then answer 404.
   dir: AccountsDirectory | null
-  // The audit helper lands with the audit table (0003_account_audit.sql).
+  // The account audit table (0003_account_audit.sql); audit.ts writes it.
   db?: D1Database
   // The box list (KV key "claws", written by tofu/console).
   claws: KVNamespace
   // Hints for the gateway jobs (box.users, box.build, box.destroy).
   queue?: Queue<unknown>
+  // Stripe and order bindings, for the order routes (Part 1).
+  checkout?: CheckoutEnv
 }
 
 // A route answers with a Response, or null when the path is not its own.
