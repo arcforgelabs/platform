@@ -1,0 +1,19 @@
+{
+  "schema_version": 2,
+  "_note": "Template only. Copy into the org's PRIVATE profile pack (e.g. arc-forge-finances/accounting/orgs/<key>/ap-policy.json) and fill in. Never commit a real org's policy to arc-forge-tools.",
+  "_terms_note": "Payment terms are now sourced from Xero (contact PaymentTerms → org-default PaymentTerms → built-in net-14). Remove any legacy 'payment_terms' block from v1 files.",
+  "_frozen_note": "Frozen-period enforcement uses Xero's PeriodLockDate/EndOfYearLockDate from the org snapshot. 'frozen_before' here is a fallback ONLY for orgs with no lock date configured in Xero.",
+  "frozen_before": null,
+  "approval": {
+    "auto_approve_below": 100,
+    "approver": "owner-name",
+    "require_attachment": true
+  },
+  "tax_defaults": {
+    "au_supplier": "INPUT",
+    "overseas_saas": "EXEMPTEXPENSES",
+    "bank_fee": "EXEMPTEXPENSES",
+    "government": "BASEXCLUDED",
+    "default": "INPUT"
+  }
+}

@@ -15,7 +15,7 @@ on:
         description: Folder under extensions/ to publish
         required: true
         type: choice
-        options: [deputy, fergus, field, hubspot]
+        options: [deputy, fergus, field, hubspot, xero]
       dry_run:
         description: Validate the ClawPack and the publish without publishing
         required: false
@@ -46,7 +46,7 @@ jobs:
         node-version: 24
     - run: npm ci --no-audit --no-fund
     - run: npm test
-    - run: npm run build
+    - run: npm run build --if-present
     - name: Stage the self-contained payload (leak and symlink checks)
       run: python3 scripts/stage-release.py --output "$RUNNER_TEMP/stage"
     - name: Build the ClawPack
