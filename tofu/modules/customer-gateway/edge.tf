@@ -37,7 +37,7 @@ module "edge" {
   identity_provider_id = var.identity_provider_id
 }
 
-# Preserve existing state, including both keyed DNS records.
+# Preserve existing state, including both keyed DNS records and the token data.
 moved {
   from = cloudflare_zero_trust_access_group.staff
   to   = module.edge.cloudflare_zero_trust_access_group.staff
@@ -61,6 +61,10 @@ moved {
 moved {
   from = cloudflare_zero_trust_tunnel_cloudflared_config.gateway
   to   = module.edge.cloudflare_zero_trust_tunnel_cloudflared_config.gateway
+}
+moved {
+  from = data.cloudflare_zero_trust_tunnel_cloudflared_token.gateway
+  to   = module.edge.data.cloudflare_zero_trust_tunnel_cloudflared_token.gateway
 }
 moved {
   from = cloudflare_dns_record.gateway
