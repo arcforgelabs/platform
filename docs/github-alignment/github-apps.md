@@ -16,7 +16,7 @@ org pair and moves every repository to it.
 | App | App ID | Repositories | State |
 | --- | --- | --- | --- |
 | `arc-forge-barnacle` | `5116230` | Selected: Platform and each repository with a bot job | Live |
-| `arc-forge-barnacle-fallback` | set by #1022 Phase A | The same | Planned |
+| `arc-forge-barnacle-fallback` | `5711023` | The same | Planned |
 | `arcforge-platform-bot` | `5705983` | `arcforgelabs/platform` only | Retire in #1022 Phase B |
 | `arcforge-platform-bot-fallback` | `5706025` | `arcforgelabs/platform` only | Retire in #1022 Phase B |
 
@@ -73,8 +73,9 @@ else **No access**:
 - Organization: Members **Read-only**.
 - Webhook off, no event subscriptions, installable only on this account.
 
-Never report or copy a key. Bitwarden holds each key; the org secret is the
-only Actions copy.
+Never report or copy a key. Each key goes from the download straight into its
+org Actions secret, and the download is deleted: the secret is the only copy.
+If a key is lost, generate a new one on the App page and replace the secret.
 
 ## After setup
 
