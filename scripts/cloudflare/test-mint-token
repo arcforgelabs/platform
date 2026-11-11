@@ -45,6 +45,7 @@ GROUPS = [
     {"id": "g-item-read", "name": "Workers R2 Storage Bucket Item Read", "scopes": ["com.cloudflare.edge.r2.bucket"]},
     {"id": "g-dns-write", "name": "DNS Write", "scopes": ["com.cloudflare.api.account.zone"]},
     {"id": "g-both", "name": "Account and Zone Read", "scopes": ["com.cloudflare.api.account", "com.cloudflare.api.account.zone"]},
+    {"id": "g-svc-write", "name": "Access: Service Tokens Write", "scopes": ["com.cloudflare.api.account"]},
 ]
 
 FAKE_CURL = r'''#!/usr/bin/env python3
@@ -436,6 +437,49 @@ class MintTokenTest(unittest.TestCase):
         self.assertEqual(len(report["rotated"]), 2)
         with self.assertRaises(SystemExit):
             self.run_cli(["rotate", "--plan", self.plan])
+        self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
+        self.assertEqual(self.deleted(), [])
+
+    def test_rotate_add_perms_only_rotates_the_named_stem_and_adds_the_group(self):
+        # Deploy #996: the customers apply key lacked Access: Service Tokens Write.
+        self.rotation_setup()
+        with open(self.plan, "a") as f:
+            f.write('[add_perms]\n"platform-console-plan" = ["Access: Service Tokens Write"]\n')
+        dry = json.loads(self.run_cli(["rotate", "--plan", self.plan, "--only", "platform-console-plan", "--dry-run"]))
+        self.assertEqual([(r["new"], r["added"]) for r in dry["rotated"]],
+                         [("platform-console-plan-20261015", ["Access: Service Tokens Write"])])
+        self.assertIn("platform-tailscale-plan-20261027", dry["not_selected"])
+        out = self.run_cli(["rotate", "--plan", self.plan, "--only", "platform-console-plan"])
+        self.assert_no_secret_leak(out)
+        body = json.loads(read(os.path.join(self.state, "post.json")))
+        self.assertEqual(body["policies"][0]["permission_groups"], [{"id": "g-item-read"}])
+        self.assertEqual(body["policies"][1], {"effect": "allow", "resources": {f"com.cloudflare.api.account.{mt.ACCOUNT_ID}": "*"},
+                                               "permission_groups": [{"id": "g-svc-write"}]})
+        self.assertEqual(body["condition"], {"request_ip": {"in": ["194.195.127.214/32"]}})
+        self.assertEqual(read(self.console).splitlines()[0], f"CLOUDFLARE_API_TOKEN={MINTED}")
+        self.assertEqual(self.deleted(), ["tok-cf"])
+
+    def test_rotate_add_perms_is_not_due_once_the_token_has_the_group(self):
+        self.rotation_setup()
+        tokens = json.load(open(os.path.join(self.state, "existing.json")))
+        for t in tokens:
+            if t["id"] == "tok-cf":
+                t["expires_on"] = "2027-02-01T00:00:00Z"
+                t["policies"] = t["policies"] + [{"id": "p2", "effect": "allow", "resources": {},
+                                                  "permission_groups": [{"id": "g-svc-write", "name": "Access: Service Tokens Write"}]}]
+        self.existing(tokens)
+        with open(self.plan, "a") as f:
+            f.write('[add_perms]\n"platform-console-plan" = ["Access: Service Tokens Write"]\n')
+        report = json.loads(self.run_cli(["rotate", "--plan", self.plan, "--only", "platform-console-plan", "--dry-run"]))
+        self.assertEqual(report["rotated"], [])
+        self.assertEqual([r["name"] for r in report["not_due"]], ["platform-console-plan-20261027"])
+
+    def test_rotate_add_perms_refuses_an_unknown_or_zone_group(self):
+        self.rotation_setup()
+        with open(self.plan, "a") as f:
+            f.write('[add_perms]\n"platform-console-plan" = ["DNS Write"]\n')
+        with self.assertRaises(SystemExit):
+            self.run_cli(["rotate", "--plan", self.plan, "--only", "platform-console-plan"])
         self.assertFalse(os.path.exists(os.path.join(self.state, "post.json")))
         self.assertEqual(self.deleted(), [])
 
