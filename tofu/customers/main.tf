@@ -13,6 +13,18 @@ locals {
 
   # Every customer's support address joins the one shared group.
   support_emails = sort(distinct([for c in local.customers : c.support_email]))
+
+  # A grant opens access only when it names its end, who granted it and where
+  # their written OK is recorded (platform#986). The support_grants check
+  # below reports a bad grant; this keeps it closed meanwhile.
+  grant_ok = {
+    for k, c in local.customers : k => try(
+      can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}($|T00:00:00Z$)", tostring(c.support_access.until))) &&
+      trimspace(try(c.support_access.granted_by, "")) != "" &&
+      can(regex("^#[0-9]+$", try(c.support_access.record, ""))),
+      false
+    )
+  }
 }
 
 data "cloudflare_zone" "space" {
@@ -83,7 +95,7 @@ module "gateway" {
   # The customer grants support access through the end of the until day,
   # UTC (platform#986). yamldecode turns an unquoted date into an RFC 3339
   # time; keep the day, and end at 00:00 UTC on the next one.
-  support_until = try(timeadd("${substr(tostring(each.value.support_access.until), 0, 10)}T00:00:00Z", "24h"), null)
+  support_until = local.grant_ok[each.key] ? timeadd("${substr(tostring(each.value.support_access.until), 0, 10)}T00:00:00Z", "24h") : null
 }
 
 # The file name is the client ID, so they can never disagree. The display
@@ -91,11 +103,7 @@ module "gateway" {
 # A grant names who made it and where it is recorded (platform#986).
 check "support_grants" {
   assert {
-    condition = alltrue([for c in local.customers : try(c.support_access, null) == null || (
-      can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}($|T00:00:00Z$)", tostring(c.support_access.until))) &&
-      trimspace(try(c.support_access.granted_by, "")) != "" &&
-      can(regex("^#[0-9]+$", try(c.support_access.record, "")))
-    )])
+    condition = alltrue([for k, c in local.customers : try(c.support_access, null) == null || local.grant_ok[k]])
     error_message = "support_access needs until (YYYY-MM-DD), granted_by and record (#<issue>)."
   }
 }

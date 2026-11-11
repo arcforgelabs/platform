@@ -112,6 +112,10 @@ run "ssh_route_for_build_only" {
     error_message = "SSH app on its own hostname, one policy."
   }
   assert {
+    condition     = cloudflare_zero_trust_access_application.ssh[0].allowed_idps == toset(["idp-otp"])
+    error_message = "The SSH app allows only the customer's one login method."
+  }
+  assert {
     condition     = cloudflare_zero_trust_access_policy.build[0].decision == "non_identity"
     error_message = "Build policy is a service-token (non-identity) policy."
   }

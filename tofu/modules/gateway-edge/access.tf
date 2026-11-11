@@ -102,6 +102,9 @@ resource "cloudflare_zero_trust_access_application" "ssh" {
     uri  = var.ssh_hostname
   }]
 
+  # The same single login method as the UI app. The build service token does
+  # not use it; a support person must sign in with it.
+  allowed_idps         = [var.identity_provider_id]
   app_launcher_visible = false
   session_duration     = "1h"
 

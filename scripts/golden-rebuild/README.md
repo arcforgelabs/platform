@@ -13,7 +13,7 @@ nothing more per rebuild.
 | File | Runs on | What |
 |---|---|---|
 | `rebuild.sh` | prod-forge-gateway | Wipe, playbook, wait for the 302 to Access, write a JSON result |
-| `wipe-openclaw.sh` | the test host, as root (piped by `rebuild.sh`) | Remove the OpenClaw user and data, Node, the sandbox image, the cloudflared unit and token, the swap file |
+| `wipe-openclaw.sh` | the test host, as root (piped by `rebuild.sh`) | Remove the OpenClaw user and data, Node, the sandbox image, the swap file. cloudflared stays: the run comes through its tunnel |
 
 The test host is client ID `c0test` (host `prod-gw-c0test-01`). The ID is
 reserved: `scripts/customers/client-id new` never hands it out (platform#514).
@@ -26,6 +26,10 @@ Both scripts refuse every other host. prod-golden is never touched.
    Access app and R2 bucket.
 2. `/etc/arcforge/secrets/customers/c0test.json` on the gateway (see the
    role's README).
+3. The build service token in `TUNNEL_SERVICE_TOKEN_ID` and
+   `TUNNEL_SERVICE_TOKEN_SECRET`. The host is not on the tailnet
+   (platform#986): SSH and the playbook reach it through its own tunnel at
+   `c0test-ssh.arcforge.space`.
 
 ## Run
 
@@ -62,6 +66,6 @@ each passing rebuild, so the fresh control box and a legacy host (for
 example prod-arc-haven, with its owner's yes) give the same numbers.
 
 ```bash
-scripts/golden-rebuild/measure.sh prod-gw-c0test-01
+scripts/golden-rebuild/measure.sh c0test-ssh.arcforge.space --tunnel
 scripts/golden-rebuild/measure.sh <legacy host> --user <admin> --port 22
 ```

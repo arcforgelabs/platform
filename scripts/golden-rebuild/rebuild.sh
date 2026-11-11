@@ -8,6 +8,10 @@
 #
 # The test host is client ID c0test, which scripts/customers/client-id never
 # hands out (platform#514): host prod-gw-c0test-01, file customers/c0test.yaml.
+# Customer hosts are not on the tailnet (platform#986): SSH and the playbook
+# go through the host's own tunnel (c0test-ssh.arcforge.space), so the run
+# needs the build service token in TUNNEL_SERVICE_TOKEN_ID and
+# TUNNEL_SERVICE_TOKEN_SECRET, as platform-customer-gateway sets them.
 #
 # No Linode is made or deleted, so a rebuild adds no Linode hour. It writes
 # DIR/<UTC time>.json (phase times, the ten slowest tasks, peak memory, peak
@@ -26,6 +30,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 host="prod-gw-${customer}-01"
+ssh_host="${customer}-ssh.arcforge.space"
+[ -n "${TUNNEL_SERVICE_TOKEN_ID:-}" ] && [ -n "${TUNNEL_SERVICE_TOKEN_SECRET:-}" ] || {
+  echo "set TUNNEL_SERVICE_TOKEN_ID and TUNNEL_SERVICE_TOKEN_SECRET (build service token, platform#986)" >&2; exit 1; }
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
@@ -34,7 +41,8 @@ mkdir -p "$out"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 log="$out/$stamp.log"
 samples="$(mktemp)"
-ssh_cmd=(ssh -p 2222 -o BatchMode=yes -o StrictHostKeyChecking=accept-new "arcforge@${host}")
+ssh_cmd=(ssh -o "ProxyCommand=cloudflared access ssh --hostname %h" -o BatchMode=yes
+  -o StrictHostKeyChecking=accept-new "arcforge@${ssh_host}")
 now() { date +%s.%N; }
 since() { awk -v a="$1" -v b="$(now)" 'BEGIN{printf "%.1f", b-a}'; }
 
@@ -118,7 +126,7 @@ print(json.dumps({
 PY
 
 # The same read-only snapshot a legacy Gateway gets, for comparison.
-[ "$rc" = 0 ] && "$here/measure.sh" "$host" --out "$out" >/dev/null || true
+[ "$rc" = 0 ] && "$here/measure.sh" "$ssh_host" --tunnel --out "$out" >/dev/null || true
 
 echo "result: $out/$stamp.json"
 cat "$out/$stamp.json"

@@ -188,4 +188,10 @@ run "grant_without_who_and_record_is_refused" {
   }
 
   expect_failures = [check.support_grants]
+
+  # A check only warns, so the grant itself must stay closed.
+  assert {
+    condition     = module.gateway["cacme0"].support_ssh_expiry == ""
+    error_message = "A grant without granted_by and record must not open support access."
+  }
 }
