@@ -36,6 +36,22 @@ Audited source snapshots (7 November 2026):
 | openclaw-deploy | `1dcbb948d15a8fab463b77fe67110f4d4eb947cb` | Transfer supported baseline and reusable maintenance safety, not a second installer |
 | openclaw-host-operations | `aeefab332aada6302814ba6f1e96e479f22f3bbf` | Preserve PR1 reference; do not install incident scripts or old system-unit updater |
 | arc-forge-runtime | `cc73aa1c592eba0ffd55d506c708b80aef34f665` | Leave trial platform, old model broker, NetBird/WireGuard installers and obsolete provider code behind |
+| tools | `61337db` (11 November 2026) | Sunset (Samuel, 11 November): recovery playbook → [platform-gateway-recovery](../../.agents/skills/platform-gateway-recovery/SKILL.md); product items → their product repositories; generic tools → upstream or official vendor tools; business items → business; personal items → Samuel's account; the rest is left in Git history |
+| marketplace | `2de899a` (11 November 2026) | Sunset with tools: Field payload → field; third-party payloads → official vendor servers; explainer catalogue → business with the private plugin |
+
+Sunset of tools, infrastructure and marketplace (Samuel, 11 November 2026):
+the sort and its order are on the
+[sunset plan page](https://claude.ai/artifact/A3EnjpHAHXyR5hr9rVRMn2).
+Workstation setups (X Forge and the Framework laptop) go to Samuel's personal
+account, not Platform (Samuel's card, 11 November). The Platform workstation
+role and its utility copies leave in a later pull request, after the personal
+repository holds them. Archive happens only after the edges below are cleared
+and Samuel's typed go; no repository is hard-deleted.
+
+Live edges still on tools: the `hooks.arcforge.au` and `connect.arcforge.au`
+Cloudflare Workers deploy from it (each delete needs a Deploy record), the
+arcforge-private Claude plugin is built from it, and Arc reads its
+`arcforge-pr-maintainer` skill by pointer.
 
 Moved/adapted:
 
