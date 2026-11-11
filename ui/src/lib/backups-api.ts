@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { demo } from './api'
 import { type ClawBackups } from './console-api'
 
-// Turn on and restore. The Worker routes come later (platform#1050 plan):
+// Turn on and restore. The Worker routes come later (platform#1052):
 // the console records the request, the gateway runs it on the claw. Until
 // then only demo mode answers.
 function notConnected(): never {

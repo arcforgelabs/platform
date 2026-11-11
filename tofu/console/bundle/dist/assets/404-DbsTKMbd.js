@@ -1,0 +1,1 @@
+import{n as e}from"./index-Bpjnhc5s.js";var t=e;export{t as component};
