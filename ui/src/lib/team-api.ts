@@ -84,3 +84,24 @@ export function useInviteAction() {
     },
   })
 }
+
+// Change a person's role. Owner only, and the last Owner stays; the Worker
+// checks both and its refusal is shown as it is.
+export function useSetRole() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async (input: {
+      accountId: string
+      uid: string
+      role: 'owner' | 'admin' | 'member'
+    }) => {
+      await sendJson(
+        'PUT',
+        `/api/accounts/${input.accountId}/members/${input.uid}/role`,
+        { role: input.role }
+      )
+      await client.invalidateQueries({ queryKey: ['team'] })
+      return input.role
+    },
+  })
+}
