@@ -1,0 +1,64 @@
+#!/usr/bin/python3 -I
+"""Plan only tofu/console|tofu/keycloak at a full reviewed main SHA. Root only.
+
+Reuses the installed source owner and platform-tofu plan sandbox. No caller
+checkout, mode, options or environment reaches OpenTofu. No apply credentials.
+"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+ROLE_SELF = "/usr/local/sbin/platform-role-self"
+TOFU = "/usr/local/sbin/platform-tofu"
+REPO = "arcforgelabs/platform"
+
+
+def main(argv):
+    if len(argv) != 2 or argv[0] not in ("tofu/console", "tofu/keycloak") or not re.fullmatch(r"[0-9a-f]{40}", argv[1]):
+        raise SystemExit(__doc__)
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    stack, sha = argv
+    loader = importlib.machinery.SourceFileLoader("platform_role_self", ROLE_SELF)
+    rs = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(rs)
+    lock = None
+    try:
+        # Shared through source preparation AND the sandbox job. Its existing
+        # owner validates this root-only directory before we create anything.
+        lock = rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=rs.LOCK_DIR)
+        with open(rs.CONFIG) as source:
+            repo = json.load(source)["repo"]
+        if repo != REPO:
+            raise rs.Refused("unexpected source repository")
+        token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
+        plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
+        token = token_tool.installation_token({"contents": "read"})
+        rs.resolve(token_tool.github, repo, token, sha)
+        # A fresh private root-owned tree: no caller cwd, mutable cache or
+        # concurrent checkout reuse. Only installed owners execute as root.
+        with tempfile.TemporaryDirectory(prefix="reviewed-plan-", dir=rs.LOCK_DIR) as dest:
+            with plan_source.tarball(repo, token, sha) as stream:
+                base = repo.replace("/", "-")
+                rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+            print(f"platform-reviewed-plan: {stack} main source {sha}", file=sys.stderr)
+            env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
+            return subprocess.run([TOFU, "plan", stack], cwd=dest, env=env,
+                                  stdin=subprocess.DEVNULL).returncode
+    except Exception as error:
+        # Source/transport errors can contain URLs or credential-bearing
+        # responses. Never echo them through the operator capture. No retry.
+        print(f"platform-reviewed-plan: refused or outcome unknown ({type(error).__name__}); reconcile before retry", file=sys.stderr)
+        return 1
+    finally:
+        if lock is not None:
+            os.close(lock)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

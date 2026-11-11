@@ -165,6 +165,10 @@ jobs:
       run: python3 -I ansible/roles/gateway-runner/tests/test-role-self.py
     - name: platform-plan-source follows only GitHub's redirect for this repo and commit
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-plan-source.py
+    - name: Bounded reviewed-main plan route (offline)
+      run: |
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-reviewed-plan.py
+        python3 -I scripts/gateway/test-operator-client.py
     - name: platform-openbao takes one known step and one commit on main
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-openbao.py
     - name: OpenBao transit check rejects missing renewal evidence and redacts token fields

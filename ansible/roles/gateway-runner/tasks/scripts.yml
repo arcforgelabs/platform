@@ -42,6 +42,7 @@
     - {src: platform-plan-source, dest: "{{ platform_libexec_dir }}/platform-plan-source", mode: "0700"}
     - {src: platform-tofu-sandbox, dest: "{{ platform_libexec_dir }}/platform-tofu-sandbox", mode: "0755"}
     - {src: platform-tofu, dest: /usr/local/sbin/platform-tofu, mode: "0755"}
+    - {src: platform-reviewed-plan, dest: /usr/local/sbin/platform-reviewed-plan, mode: "0755"}
 
 # The repo and the credentials folder, for platform-github-token,
 # platform-role-self and the job scripts. The name stays from the retired
