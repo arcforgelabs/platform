@@ -38,16 +38,16 @@ update or a replacement of the item being deleted.
 
 ## hooks.arcforge.au
 
-From a root shell on prod-forge-gateway, in a checkout of main, after the
-Deploy record and Samuel's go. Sentry stops calling the Worker first (Deploy
+As an operator on prod-forge-gateway (no root shell; `docs/gateway-access.md`),
+after the Deploy record and Samuel's go. Sentry stops calling the Worker first (Deploy
 record step 1), so no event is lost in between.
 
 | # | Step |
 |---|---|
 | 1 | Find the ids, read only: the arcforge.au zone id and the id of the `hooks.arcforge.au` Worker custom domain |
-| 2 | `apply/retire.env` (root 0600): R2 state keys, `CLOUDFLARE_API_TOKEN` (mint-token, 1 day: Workers Scripts Edit on the account, Workers Routes Edit on arcforge.au), `TF_VAR_cloudflare_account_id`, `TF_VAR_hooks_zone_id`, `TF_VAR_hooks_custom_domain_id`. Nothing here is printed |
-| 3 | `platform-tofu plan tofu/retire`, then `apply`. The plan must show the two imports and no add, update or destroy. If the state still holds `b2_bucket.hub`, the plan also shows it leaves the state (no remote delete, see below); record that in the Deploy record |
-| 4 | `sudo platform-tofu destroy-target tofu/retire 'cloudflare_workers_custom_domain.hooks["<id>"]'`, then `'cloudflare_workers_script.hooks["arcforge-sentry-clickup"]'` |
+| 2 | `plan/retire.env` and `apply/retire.env` (root 0600): R2 state keys and `CLOUDFLARE_API_TOKEN` (mint-token, 1 day: read in the plan file; Workers Scripts Edit on the account and Workers Routes Edit on arcforge.au in the apply file). The three ids, one line each, with `printf '%s\n' <id> \| sudo -n place-key <plan\|apply>/retire.env <NAME>` for `TF_VAR_cloudflare_account_id`, `TF_VAR_hooks_zone_id` and `TF_VAR_hooks_custom_domain_id` (32 lower-case hex; place-key takes these names only for the retire files). Nothing secret is printed |
+| 3 | `sudo -n platform-tofu plan tofu/retire`, then `sudo -n platform-tofu apply tofu/retire`. The plan must show the two imports and no add, update or destroy. The custom domain's postcondition stops the plan if the imported id is not `hooks.arcforge.au` on `arcforge-sentry-clickup` in the arcforge.au zone. If the state still holds `b2_bucket.hub`, the plan also shows it leaves the state (no remote delete, see below); record that in the Deploy record |
+| 4 | `sudo -n platform-tofu destroy-target tofu/retire 'cloudflare_workers_custom_domain.hooks["<id>"]'`, then `'cloudflare_workers_script.hooks["arcforge-sentry-clickup"]'` |
 | 5 | Check: `hooks.arcforge.au` has no DNS answer and the Worker is not in the account list. Revoke the mint-token key |
 
 If Cloudflare refuses the Worker delete because of its Durable Object, stop
@@ -62,9 +62,9 @@ each one moves to its own Xero app first (`xero auth configure-app`).
 | # | Step |
 |---|---|
 | 1 | Find the id, read only: the id of the `connect.arcforge.au` Worker custom domain |
-| 2 | `apply/retire.env`: as for hooks, plus `TF_VAR_xero_connect_custom_domain_id`. Nothing here is printed |
-| 3 | `platform-tofu plan tofu/retire`, then `apply`. The plan must show the two connect imports (and the hooks imports only if those still exist) and no add, update or destroy |
-| 4 | `sudo platform-tofu destroy-target tofu/retire 'cloudflare_workers_custom_domain.xero_connect["<id>"]'`, then `'cloudflare_workers_script.xero_connect["arcforge-xero-connect"]'` |
+| 2 | `plan/retire.env` and `apply/retire.env`: as for hooks, plus `TF_VAR_xero_connect_custom_domain_id` (place-key). Remove `TF_VAR_hooks_custom_domain_id` (`sudo -n place-key --remove`) once hooks.arcforge.au is deleted, so hooks is not imported again. Nothing secret is printed |
+| 3 | `sudo -n platform-tofu plan tofu/retire`, then `sudo -n platform-tofu apply tofu/retire`. The plan must show the two connect imports and no add, update or destroy. The domain's postcondition checks the imported id as for hooks |
+| 4 | `sudo -n platform-tofu destroy-target tofu/retire 'cloudflare_workers_custom_domain.xero_connect["<id>"]'`, then `'cloudflare_workers_script.xero_connect["arcforge-xero-connect"]'` |
 | 5 | Check: `connect.arcforge.au` has no DNS answer and the Worker is not in the account list. Revoke the mint-token key. Then Samuel deletes the shared app in the Xero developer portal |
 
 ## Former backup bucket

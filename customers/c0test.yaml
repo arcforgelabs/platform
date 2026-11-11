@@ -7,9 +7,10 @@ staff:
 support_email: samuel@arcforge.au
 agent_name: Golden Test
 # Deploy #996: the old box's backups under openclaw/ use a passphrase that
-# was lost with it. Start clean here; the old objects stay untouched.
-backup_prefix: openclaw-2
+# was lost with it. openclaw-2 used a passphrase the box made itself; #1050
+# moves it to OpenBao custody, so start clean again. Old objects stay untouched.
+backup_prefix: openclaw-3
 support_access:
-  until: 2026-11-14
+  until: 2026-11-10
   granted_by: "Samuel Rodda"
   record: "#996"

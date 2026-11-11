@@ -33,6 +33,9 @@ host's own Cloudflare tunnel (<client id>-ssh.arcforge.space) with
 same stack's build_service_token output and reaches cloudflared only in the
 environment of the one ssh or ansible-playbook process. Internal writers and recovery passphrases come from fixed
 OpenBao paths using the gateway certificate; keys may initialize custody once.
+A customer's backup passphrase is in OpenBao at
+platform/customers/<client id>/backup-recovery: the first run that is not a
+check makes it once, so a rebuilt host reads its old backups.
 Internal runtime delivery uses /run and is removed on success or failure.
 """
 import importlib.machinery
@@ -162,13 +165,31 @@ def backup_keys(client: str) -> dict:
 
 
 def internal_backup(client: str, initialize: bool = False) -> dict:
-    """Read independent custody; only the fixed keys operation may create it.
+    """Read independent custody; only the fixed keys operation may create it."""
+    writer, recovery = INTERNAL_BACKUP[client]
+    return backup_custody(writer, recovery, initialize)
+
+
+def customer_backup(client: str, initialize: bool) -> dict:
+    """A customer's backup passphrase, held by Arc Forge in OpenBao (Samuel, 11 Nov 2026).
+
+    Backups must just work and survive a rebuild, so the passphrase lives off
+    the host. The first run that is not a check makes it (CAS=0); every later
+    run and every rebuilt instance reads the same one. The R2 writer stays in
+    <client id>-backup.env (mint-token).
+    """
+    if not CLIENT_ID.fullmatch(client):
+        raise ValueError("invalid client id")
+    return backup_custody(None, f"platform/customers/{client}/backup-recovery", initialize)
+
+
+def backup_custody(writer, recovery: str, initialize: bool) -> dict:
+    """Read the recovery passphrase (and the R2 writer when it is in OpenBao).
 
     Reuse the gateway certificate identity and KV-v2 CAS=0 contract.
     HTTP status distinguishes missing from denied/unreachable. Direct HTTPS
     neither uses ambient proxies nor follows redirects with a token.
     """
-    writer, recovery = INTERNAL_BACKUP[client]
     result = subprocess.run(["tailscale", "status", "--json"], capture_output=True, timeout=30)
     suffix = json.loads(result.stdout or b"{}").get("MagicDNSSuffix") if not result.returncode else None
     if not isinstance(suffix, str) or not re.fullmatch(r"[a-z0-9.-]+[.]ts[.]net", suffix):
@@ -212,11 +233,13 @@ def internal_backup(client: str, initialize: bool = False) -> dict:
     if not isinstance(token, str) or not VALUE.fullmatch(token):
         raise ValueError("OpenBao certificate login returned no token")
     try:
-        pair = request("GET", "secret/data/" + writer, token=token)
-        pair = kv_data(pair)
-        if any(not isinstance(pair.get(k), str) or not VALUE.fullmatch(pair[k]) for k in BACKUP_NAMES):
-            raise ValueError("OpenBao scoped backup writer is missing or invalid")
+        pair = {}
+        if writer is not None:
+            pair = kv_data(request("GET", "secret/data/" + writer, token=token))
+            if any(not isinstance(pair.get(k), str) or not VALUE.fullmatch(pair[k]) for k in BACKUP_NAMES):
+                raise ValueError("OpenBao scoped backup writer is missing or invalid")
         stored = request("GET", "secret/data/" + recovery, token=token, missing=True)
+        created = stored is None
         if stored is None:
             if not initialize:
                 raise ValueError("OpenBao recovery custody is absent; run the fixed keys operation first")
@@ -228,7 +251,12 @@ def internal_backup(client: str, initialize: bool = False) -> dict:
         phrase = kv_data(stored).get("passphrase")
         if not isinstance(phrase, str) or not VALUE.fullmatch(phrase):
             raise ValueError("OpenBao recovery passphrase is invalid")
-        return {**{k: pair[k] for k in BACKUP_NAMES}, "backup_passphrase": phrase}
+        result = {**{k: pair[k] for k in BACKUP_NAMES if k in pair}, "backup_passphrase": phrase}
+        if writer is None and created:
+            # Only for a customer whose host made its own passphrase before
+            # custody existed (c0test): merge-secrets may then replace it once.
+            result["backup_passphrase_created"] = True
+        return result
     finally:
         # Failed revocation also refuses deployment, never silently leaves a lease.
         request("POST", "auth/token/revoke-self", {}, token=token)
@@ -385,7 +413,8 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
             secrets, internal_identity = maintenance_inputs(dest, env, team=team)
         else:
             outputs = customer_outputs(dest, env)
-            secrets = {"tunnel_token": tunnel_token(outputs, client), **backup_keys(client)}
+            secrets = {"tunnel_token": tunnel_token(outputs, client), **backup_keys(client),
+                       **customer_backup(client, initialize=mode != "check")}
             run_env = ssh_env(outputs, env)
             ssh_ca = ssh_ca_key(outputs, client)
             expiry = support_expiry(outputs, client)

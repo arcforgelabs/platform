@@ -310,6 +310,29 @@ class PlaceKeyTests(unittest.TestCase):
             code, _, _ = self.run_main([destination, name], data)
             self.assertEqual(code, 1)
 
+    def test_retire_cloudflare_ids_go_only_in_the_retire_env_files(self):
+        # #1047: the hooks.arcforge.au Worker ids for tofu/retire.
+        ident = "0123456789abcdef0123456789abcdef"
+        for env in ("plan", "apply"):
+            target = os.path.join(self.dir, env, "retire.env")
+            os.makedirs(os.path.dirname(target), 0o700, exist_ok=True)
+            with open(target, "w") as stream:
+                stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+            os.chmod(target, 0o600)
+            for name in pk.RETIRE_CLOUDFLARE_NAMES:
+                code, _, err = self.run_main([f"{env}/retire.env", name], ident + "\n")
+                self.assertEqual(code, 0, err)
+            text = self.read(target)
+            self.assertTrue(text.startswith("AWS_ACCESS_KEY_ID=preserved\n"))
+            for name in pk.RETIRE_CLOUDFLARE_NAMES:
+                self.assertIn(f"{name}={ident}\n", text)
+        for destination, value in (("apply/tailscale.env", ident),
+                                   ("apply/retire.env", ident.upper()),
+                                   ("apply/retire.env", ident[:-1]),
+                                   ("apply/retire.env", ident + "\nX=1")):
+            code, _, _ = self.run_main([destination, "TF_VAR_hooks_zone_id", "--replace"], value)
+            self.assertEqual(code, 1, (destination, value))
+
     def test_refuses_an_open_file(self):
         os.chmod(self.env, 0o644)
         code, _, err = self.run_main(["apply/tailscale.env", "TF_VAR_linode_token"], "a" * 64)
