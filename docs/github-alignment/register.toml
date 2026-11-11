@@ -177,12 +177,12 @@ watch = ["bot_names", "workflows"]
 id = "cmds"
 title = "Commands and auto response"
 upstream = "Slash commands with reactions; replies to outside items."
-ours = "Decision cards in Claude only."
-status = "gap"
-score = [0, 0, 2]
+ours = "Barnacle auto-response.yml runs upstream's unchanged script from the vendor/openclaw commit with the platform bot App pair (11 Nov 2026). Outside authors only, as upstream. No slash-command reactions yet."
+status = "partial"
+score = [1, 2, 2]
 phase = "Phase 2"
 reason = "scale"
-decided = 2026-10-27
+decided = 2026-11-11
 recheck_trigger = "The first outside contributor."
 watch = ["bot_names"]
 
