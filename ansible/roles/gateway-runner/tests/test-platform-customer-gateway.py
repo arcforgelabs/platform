@@ -47,7 +47,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         run.assert_not_called()
 
     def test_refused_off_main_or_for_a_customer_without_a_file(self):
-        for argv, on_main in ((["apply", "c0test", SHA], "behind"), (["apply", "cother", SHA], "identical")):
+        for argv, on_main in ((["apply", "c0test", SHA], "behind"), (["apply", "cxthr0", SHA], "identical")):
             rs, work, secrets = self.fake(on_main)
             with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run") as run:
                 self.assertEqual(pcg.main(argv), 1, argv)
@@ -546,6 +546,170 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
 
     # Helpers
 
+    # Many boxes per account (customers/README.md, version 2).
+    V2 = ("id: cqrs00\nlogin: arcforge\nsupport_email: s@arcforge.example\nboxes:\n"
+          "  cqrs00:\n    agent_name: Quarry\n  b4x9tz:  # sales\n    agent_name: Sales\n")
+    V2_OUTPUTS = {"host_secrets": {"value": {"b4x9tz": {"tunnel_token": "tun-2"}}},
+                  "build_service_token": OUTPUTS["build_service_token"],
+                  "gateways": {"value": {"b4x9tz": {"account": "cqrs00", "ssh_ca_key": "", "support_expiry": ""}}}}
+
+    def test_box_file_finds_the_one_version_2_file_that_lists_a_box(self):
+        dest = tempfile.mkdtemp()
+        os.makedirs(os.path.join(dest, "customers"))
+        with open(os.path.join(dest, "customers", "cqrs00.yaml"), "w") as f:
+            f.write(self.V2)
+        with open(os.path.join(dest, "customers", "cacme0.yaml"), "w") as f:
+            f.write("id: cacme0\nlogin: email_code\nagent_name: b4x9tz\n")
+        self.assertEqual(pcg.box_file(dest, "b4x9tz")[0], "cqrs00")
+        self.assertEqual(pcg.box_file(dest, "cqrs00")[0], "cqrs00")
+        self.assertEqual(pcg.file_login(pcg.box_file(dest, "b4x9tz")[1]), "arcforge")
+        for box in ("b0none", "cxthr0"):
+            with self.assertRaises(ValueError, msg=box):
+                pcg.box_file(dest, box)
+        # A box listed in two files is refused.
+        with open(os.path.join(dest, "customers", "czed00.yaml"), "w") as f:
+            f.write(self.V2.replace("cqrs00", "czed00"))
+        with self.assertRaises(ValueError):
+            pcg.box_file(dest, "b4x9tz")
+
+    def run_v2(self, mode, outputs=None, users=None):
+        rs, work, secrets = self.fake()
+        with open(os.path.join(secrets, "b4x9tz-backup.env"), "w") as f:
+            f.write("r2_access_key_id=id-2\nr2_secret_access_key=sec-2\n")
+        unpack = rs.unpack
+
+        def unpack_v2(stream, dest, tops):
+            unpack(stream, dest, tops)
+            with open(os.path.join(dest, "customers", "cqrs00.yaml"), "w") as f:
+                f.write(self.V2)
+        rs.unpack = unpack_v2
+        seen = {}
+
+        def run(cmd, **kw):
+            if cmd[0] == pcg.PLATFORM_TOFU:
+                return types.SimpleNamespace(returncode=0, stdout=json.dumps(outputs or self.V2_OUTPUTS).encode())
+            seen["cmd"] = cmd
+            users_file = cmd[5].removeprefix("@")
+            seen["mode"] = os.stat(users_file).st_mode & 0o777
+            with open(users_file) as f:
+                seen["users"] = json.load(f)
+            seen["users_file"] = users_file
+            return types.SimpleNamespace(returncode=0)
+
+        lists = users if users is not None else {"users": ["ann@quarry.example"], "administrators": ["bob@quarry.example"]}
+        with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run), \
+                mock.patch.object(pcg, "keycloak_box_users", return_value=lists) as kc:
+            code = pcg.main([mode, "b4x9tz", SHA])
+        return code, seen, kc, rs
+
+    def test_arcforge_box_gets_its_keycloak_list_in_a_private_file(self):
+        for mode in ("apply", "users", "check"):
+            code, seen, kc, rs = self.run_v2(mode)
+            self.assertEqual(code, 0, mode)
+            kc.assert_called_once_with("cqrs00", "b4x9tz")
+            self.assertEqual(json.loads(seen["cmd"][3])["customer"], "b4x9tz")
+            self.assertEqual(seen["cmd"][4], "--extra-vars")
+            self.assertEqual(seen["users"], {"box_users": {"users": ["ann@quarry.example"], "administrators": ["bob@quarry.example"]}})
+            self.assertEqual(seen["mode"], 0o600)
+            self.assertNotIn("ann@quarry.example", " ".join(seen["cmd"]))
+            self.assertFalse(os.path.exists(seen["users_file"]), "the user list outlived the run")
+            self.assertIn(("customer-b4x9tz", False), rs.locks)
+        self.assertEqual(seen["cmd"][6:], ["--check", "--diff"])
+
+    def test_box_built_for_another_account_is_refused(self):
+        outputs = json.loads(json.dumps(self.V2_OUTPUTS))
+        outputs["gateways"]["value"]["b4x9tz"]["account"] = "czed00"
+        code, seen, kc, _ = self.run_v2("apply", outputs=outputs)
+        self.assertEqual(code, 1)
+        self.assertNotIn("cmd", seen)
+        kc.assert_not_called()
+
+    def test_email_code_box_never_reads_keycloak(self):
+        rs, work, secrets = self.fake()
+
+        def run(cmd, **kw):
+            if cmd[0] == pcg.PLATFORM_TOFU:
+                return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS).encode())
+            self.assertEqual(len(cmd), 4)
+            return types.SimpleNamespace(returncode=0)
+
+        with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run), \
+                mock.patch.object(pcg, "keycloak_box_users") as kc:
+            self.assertEqual(pcg.main(["apply", "c0test", SHA]), 0)
+        kc.assert_not_called()
+
+    def keycloak(self, replies):
+        """Fake the OpenBao read and the Keycloak HTTPS calls; return the paths asked."""
+        asked = []
+
+        class Response:
+            def __init__(self, status, body):
+                self.status, self.body = status, body
+
+            def read(self):
+                return json.dumps(self.body).encode()
+
+        class Connection:
+            def __init__(self, host, port, context=None, timeout=None):
+                assert host == "prod-keycloak.tail652898.ts.net" and port == 443
+
+            def request(self, method, path, body=None, headers=None):
+                asked.append((method, path))
+                self.reply = next((r for prefix, r in replies if path.startswith(prefix)), (404, {}))
+
+            def getresponse(self):
+                return Response(*self.reply)
+
+            def close(self):
+                pass
+
+        @contextlib.contextmanager
+        def openbao():
+            yield lambda method, path, body=None, missing=False: {"data": {"data": {"client_id": "console-accounts", "client_secret": "kc-secret"}}}
+
+        return asked, mock.patch.object(pcg, "openbao", openbao), mock.patch.object(pcg.http.client, "HTTPSConnection", Connection)
+
+    ORG = "11111111-2222-3333-4444-555555555555"
+    OPERATE = "22222222-2222-3333-4444-555555555555"
+    ADMIN = "33333333-2222-3333-4444-555555555555"
+
+    def replies(self, orgs=None, operate=None, admins=None):
+        org = f"/admin/realms/arcforge/organizations/{self.ORG}"
+        return [
+            ("/realms/arcforge/protocol/openid-connect/token", (200, {"access_token": "kc-token"})),
+            ("/admin/realms/arcforge/organizations?", (200, orgs if orgs is not None else [{"id": self.ORG, "alias": "cqrs00", "enabled": True}])),
+            (f"{org}/groups/group-by-path/boxes/b4x9tz/operate", (200, {"id": self.OPERATE})),
+            (f"{org}/groups/group-by-path/boxes/b4x9tz/administer", (200, {"id": self.ADMIN})),
+            (f"{org}/groups/{self.OPERATE}/members", (200, operate if operate is not None else [
+                {"email": "Ann@Quarry.example", "enabled": True, "emailVerified": True},
+                {"email": "bob@quarry.example", "enabled": True, "emailVerified": True},
+                {"email": "off@quarry.example", "enabled": False, "emailVerified": True},
+                {"email": "new@quarry.example", "enabled": True, "emailVerified": False}])),
+            (f"{org}/groups/{self.ADMIN}/members", (200, admins if admins is not None else [
+                {"email": "bob@quarry.example", "enabled": True, "emailVerified": True}])),
+        ]
+
+    def test_keycloak_box_users_reads_the_two_box_groups(self):
+        asked, bao, https = self.keycloak(self.replies())
+        with bao, https:
+            lists = pcg.keycloak_box_users("cqrs00", "b4x9tz")
+        self.assertEqual(lists, {"users": ["ann@quarry.example"], "administrators": ["bob@quarry.example"]})
+        self.assertIn(("GET", "/admin/realms/arcforge/organizations?q=account_id%3Acqrs00&exact=true&briefRepresentation=true&max=2"), asked)
+        self.assertTrue(all(m == "GET" for m, p in asked if p.startswith("/admin/")), "the sync never writes Keycloak")
+
+    def test_keycloak_box_users_fails_closed(self):
+        for name, replies in [
+            ("no organization", self.replies(orgs=[])),
+            ("alias differs", self.replies(orgs=[{"id": self.ORG, "alias": "czed00", "enabled": True}])),
+            ("disabled organization", self.replies(orgs=[{"id": self.ORG, "alias": "cqrs00", "enabled": False}])),
+            ("empty lists", self.replies(operate=[], admins=[])),
+            ("no box groups", [r for r in self.replies() if "group-by-path" not in r[0]]),
+            ("Keycloak refuses", [(p, (403, {})) if "members" in p else (p, r) for p, r in self.replies()]),
+        ]:
+            asked, bao, https = self.keycloak(replies)
+            with self.subTest(name), bao, https, self.assertRaises(ValueError):
+                pcg.keycloak_box_users("cqrs00", "b4x9tz")
+
     def fake(self, on_main_status="identical", backup="r2_access_key_id=id-1\nr2_secret_access_key=sec-1\n"):
         work = tempfile.mkdtemp()
         secrets = tempfile.mkdtemp()
@@ -567,7 +731,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
             os.makedirs(os.path.join(dest, "ansible"), exist_ok=True)
             os.makedirs(os.path.join(dest, "customers"), exist_ok=True)
             with open(os.path.join(dest, "customers", "c0test.yaml"), "w") as f:
-                f.write("id: c0test\n")
+                f.write("id: c0test\nlogin: email_code\n")
 
         tools = types.SimpleNamespace(
             installation_token=lambda perms: "t",
