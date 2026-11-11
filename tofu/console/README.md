@@ -39,7 +39,7 @@ Customer accounts (platform#821, `accounts.tf`) add, all or none:
 | `KEYCLOAK_CLIENT_SECRET` | secret | `TF_VAR_keycloak_client_secret` from OpenBao `secret/keycloak-customer/console-accounts-client`. |
 | `KEYCLOAK_ACCESS_CLIENT_ID`, `KEYCLOAK_ACCESS_CLIENT_SECRET` | secrets | `TF_VAR_keycloak_access_client_id` and `_secret` from OpenBao `secret/keycloak-customer/admin-api-token`. |
 
-| `STAFF_ACCOUNT_ID` | plain var | `staff_account_id`: `tofu/keycloak` output `internal_account_id`, the Arc Forge account. Only with the account values. Its live members get `staff: true` on `/api/me`, and that account comes first. Invites and removals on it answer 409: the staff roster owns its members. |
+| `STAFF_ACCOUNT_ID` | plain var | `staff_account_id` (default `c235hc`, the same as `tofu/keycloak` output `internal_account_id`): the Arc Forge account. Only with the account values. Its live members get `staff: true` on `/api/me`, and that account comes first. Invites and removals on it answer 409: the staff roster owns its members. |
 
 The three secrets go into `apply/console.env` by the existing place step and
 live in this stack's encrypted state. Until all are set, the Worker gets

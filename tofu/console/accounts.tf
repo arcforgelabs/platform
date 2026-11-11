@@ -44,8 +44,8 @@ variable "keycloak_access_client_secret" {
 
 variable "staff_account_id" {
   type        = string
-  description = "tofu/keycloak output internal_account_id: the Arc Forge account, whose members are staff. Empty: nobody is staff."
-  default     = ""
+  description = "tofu/keycloak output internal_account_id: the Arc Forge account, whose members are staff. Not secret, fixed for ever, so it is the default. Empty: nobody is staff."
+  default     = "c235hc"
 
   validation {
     condition     = var.staff_account_id == "" || can(regex("^c[0-9a-hjkmnp-tv-z]{5}$", var.staff_account_id))
