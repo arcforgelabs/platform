@@ -1,7 +1,21 @@
 import { useState } from 'react'
-import { ArchiveRestore, ShieldCheck } from 'lucide-react'
+import {
+  ArchiveRestore,
+  Download,
+  EllipsisVertical,
+  PowerOff,
+  Save,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react'
 import { toast } from 'sonner'
-import { useRestore, useTurnOnBackups } from '@/lib/backups-api'
+import {
+  useBackUpNow,
+  useDeleteBackups,
+  useDownloadBackup,
+  useRestore,
+  useSetBackups,
+} from '@/lib/backups-api'
 import {
   type BackupPoint,
   type ClawBackups,
@@ -23,24 +37,30 @@ import {
   Card,
   CardContent,
   CardDescription,
+  CardFooter,
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { More } from '@/components/more'
 import { Page, QueryView } from '@/components/page'
 
-// Backups just work (Samuel, 11 Nov 2026): the customer turns them on and
-// picks a point to restore. Arc Forge holds the encryption key in OpenBao,
-// so there is no key or secret for the customer to keep.
+// Backups just work (Samuel, 11 Nov 2026): every plan has them, on by
+// default; the plan sets how long they are kept. The customer may turn them
+// off, restore, delete or download. Arc Forge holds the encryption key in
+// OpenBao, so there is no key for the customer to keep. Keep the page brief:
+// details belong in the docs, not here.
 export function Backups() {
   const query = useBackups()
   return (
-    <Page
-      title='Backups'
-      description='Encrypted copies of each claw. Restore one when you need it.'
-    >
+    <Page title='Backups' description='Encrypted copies of each claw.'>
       <QueryView query={query} what='Backups'>
         {(items) => (
           <div className='grid max-w-3xl gap-4'>
@@ -60,10 +80,39 @@ const when = (iso: string) =>
     timeStyle: 'short',
   })
 
+type Ask =
+  | { kind: 'restore'; point: BackupPoint }
+  | { kind: 'delete'; point?: BackupPoint }
+
+const done = (message: string, after?: () => void) => ({
+  onSuccess: () => {
+    toast.success(message)
+    after?.()
+  },
+  onError: (e: Error) => toast.error(e.message),
+})
+
 function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
-  const turnOn = useTurnOnBackups()
-  const [restoring, setRestoring] = useState<BackupPoint | null>(null)
+  const set = useSetBackups()
+  const now = useBackUpNow()
+  const download = useDownloadBackup()
+  const [ask, setAsk] = useState<Ask | null>(null)
+  const close = () => setAsk(null)
   const latest = b.points[0]
+  const row = (p: BackupPoint) => (
+    <PointRow
+      key={p.id}
+      point={p}
+      onRestore={() => setAsk({ kind: 'restore', point: p })}
+      onDownload={() =>
+        download.mutate(
+          { claw: b.claw, point: p.id },
+          done(`Download of ${when(p.at)} started`)
+        )
+      }
+      onDelete={() => setAsk({ kind: 'delete', point: p })}
+    />
+  )
 
   return (
     <Card>
@@ -72,8 +121,8 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
           <CardTitle>{b.label}</CardTitle>
           <CardDescription>
             {b.state === 'on'
-              ? `Every ${b.every}. Keeps ${b.keeps}.`
-              : 'No backups yet.'}
+              ? `Every ${b.every} · kept ${b.keeps}`
+              : 'Turned off'}
           </CardDescription>
         </div>
         <Badge
@@ -85,25 +134,18 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
       </CardHeader>
       <CardContent className='grid gap-3'>
         {b.state === 'off' ? (
-          <div className='flex flex-wrap items-center gap-3'>
+          <div>
             <Button
-              disabled={turnOn.isPending}
+              disabled={set.isPending}
               onClick={() =>
-                turnOn.mutate(b.claw, {
-                  onSuccess: () =>
-                    toast.success(`Backups are on for ${b.label}`),
-                  onError: (e) => toast.error(e.message),
-                })
+                set.mutate(
+                  { claw: b.claw, on: true },
+                  done(`Backups are on for ${b.label}`)
+                )
               }
             >
-              <ShieldCheck />
-              {b.included ? 'Turn on backups' : 'Add backups to my plan'}
+              <ShieldCheck /> Turn on backups
             </Button>
-            <span className='text-sm text-muted-foreground'>
-              {b.included
-                ? 'Included in your plan.'
-                : 'Added to your next invoice. The first backup starts at once.'}
-            </span>
           </div>
         ) : (
           <>
@@ -115,7 +157,7 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
               </p>
             )}
             {latest ? (
-              <PointRow point={latest} onRestore={() => setRestoring(latest)} />
+              row(latest)
             ) : (
               <p className='text-sm text-muted-foreground'>
                 The first backup is running.
@@ -123,26 +165,61 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
             )}
             {b.points.length > 1 && (
               <More label={`Older backups (${b.points.length - 1})`}>
-                <div className='grid gap-2'>
-                  {b.points.slice(1).map((p) => (
-                    <PointRow
-                      key={p.id}
-                      point={p}
-                      onRestore={() => setRestoring(p)}
-                    />
-                  ))}
-                </div>
+                <div className='grid gap-2'>{b.points.slice(1).map(row)}</div>
               </More>
             )}
+            <div className='flex flex-wrap gap-2'>
+              <Button
+                variant='outline'
+                size='sm'
+                disabled={now.isPending}
+                onClick={() =>
+                  now.mutate(b.claw, done(`Backup of ${b.label} started`))
+                }
+              >
+                <Save /> Back up now
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant='ghost'
+                    size='icon'
+                    aria-label={`More for ${b.label}`}
+                  >
+                    <EllipsisVertical />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align='start'>
+                  <DropdownMenuItem
+                    onSelect={() =>
+                      set.mutate(
+                        { claw: b.claw, on: false },
+                        done(`Backups are off for ${b.label}`)
+                      )
+                    }
+                  >
+                    <PowerOff /> Turn off backups
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    variant='destructive'
+                    onSelect={() => setAsk({ kind: 'delete' })}
+                  >
+                    <Trash2 /> Delete all backups
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
           </>
         )}
       </CardContent>
-      {restoring && (
-        <RestoreDialog
-          backups={b}
-          point={restoring}
-          close={() => setRestoring(null)}
-        />
+      <CardFooter className='text-xs text-muted-foreground'>
+        Deleted with the claw if the plan ends.
+      </CardFooter>
+      {ask?.kind === 'restore' && (
+        <RestoreDialog backups={b} point={ask.point} close={close} />
+      )}
+      {ask?.kind === 'delete' && (
+        <DeleteDialog backups={b} point={ask.point} close={close} />
       )}
     </Card>
   )
@@ -151,26 +228,47 @@ function ClawBackupCard({ backups: b }: { backups: ClawBackups }) {
 function PointRow({
   point,
   onRestore,
+  onDownload,
+  onDelete,
 }: {
   point: BackupPoint
   onRestore: () => void
+  onDownload: () => void
+  onDelete: () => void
 }) {
+  const at = when(point.at)
   return (
-    <div className='flex flex-wrap items-center gap-3 text-sm'>
-      <span className='font-medium tabular-nums'>{when(point.at)}</span>
+    <div className='flex flex-wrap items-center gap-2 text-sm'>
+      <span className='font-medium tabular-nums'>{at}</span>
       <span className='text-muted-foreground'>
         {since(point.at)}
         {point.kind === 'before-restore' && ' · made before a restore'}
+        {point.kind === 'manual' && ' · made by you'}
       </span>
       <Button
         variant='outline'
         size='sm'
         className='ms-auto'
         onClick={onRestore}
-        aria-label={`Restore ${when(point.at)}`}
+        aria-label={`Restore ${at}`}
       >
         <ArchiveRestore /> Restore
       </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant='ghost' size='icon' aria-label={`More for ${at}`}>
+            <EllipsisVertical />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align='end'>
+          <DropdownMenuItem onSelect={onDownload}>
+            <Download /> Download
+          </DropdownMenuItem>
+          <DropdownMenuItem variant='destructive' onSelect={onDelete}>
+            <Trash2 /> Delete
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   )
 }
@@ -196,9 +294,8 @@ function RestoreDialog({
             Restore {b.label} to {when(point.at)}?
           </AlertDialogTitle>
           <AlertDialogDescription>
-            The claw goes back to this backup. Chats, memory and settings made
-            after it are replaced. First, a new backup of the claw as it is now
-            is made, so you can go back.
+            Changes made after it are replaced. A backup of the claw as it is
+            now is made first.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <div className='grid gap-2'>
@@ -218,17 +315,57 @@ function RestoreDialog({
             onClick={() =>
               restore.mutate(
                 { claw: b.claw, point: point.id },
-                {
-                  onSuccess: () => {
-                    toast.success(`Restore of ${b.label} started`)
-                    close()
-                  },
-                  onError: (e) => toast.error(e.message),
-                }
+                done(`Restore of ${b.label} started`, close)
               )
             }
           >
             Restore
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}
+
+// One backup, or all of them. Deleted backups cannot come back.
+function DeleteDialog({
+  backups: b,
+  point,
+  close,
+}: {
+  backups: ClawBackups
+  point?: BackupPoint
+  close: () => void
+}) {
+  const del = useDeleteBackups()
+  return (
+    <AlertDialog open onOpenChange={(open) => !open && close()}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {point
+              ? `Delete the backup from ${when(point.at)}?`
+              : `Delete all backups of ${b.label}?`}
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {point
+              ? 'This cannot be undone.'
+              : 'This cannot be undone. Backups turn off.'}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <Button
+            variant='destructive'
+            disabled={del.isPending}
+            onClick={() =>
+              del.mutate(
+                { claw: b.claw, point: point?.id },
+                done(point ? 'Backup deleted' : 'All backups deleted', close)
+              )
+            }
+          >
+            Delete
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>
