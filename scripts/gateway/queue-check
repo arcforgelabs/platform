@@ -11,7 +11,7 @@
 in a checkout of this repo; it reads no key and changes nothing.
 
 The record's `mode` is the switch:
-  queue   (default) go line `go queue <n> [with deletes <name> ...]`. At its slot a job
+  queue   (default) go line `go queue <n> [with deletes <name> ...]`. A job
           runs at the newest main only when `git diff` from the go's base commit to that
           main touches none of the job's `files`, and its plan counts equal `plan`.
   window  go line `go window <n> for <hours>h [with deletes <name> ...]`. A job runs at
@@ -154,7 +154,7 @@ def changed_files(base: str, head: str, paths: list) -> list:
 
 
 def job(rec: dict, jid: str, approval: dict, head: str, plan, now: datetime.datetime, diff=changed_files):
-    """(exit code, reason) for one job at its slot."""
+    """(exit code, reason) for one job before it runs."""
     j = next((x for x in rec["job"] if x["id"] == jid), None)
     if j is None:
         return STOP, f"job {jid} is not on queue {rec['queue']}"

@@ -31,9 +31,8 @@ or writes a Deploy record (see **No runner route** below).
 
 For each cut, the operator must name the reviewed main commit, target and
 Deploy record before running an existing gateway command. Keep independent
-review, required checks, the coordinator slot, queue admission, locks and
-secret custody. Record the actual source and result; verify the post-apply
-plan. A revert also requires its own explicit cut.
+review, required checks, queue admission, the code locks and secret custody.
+Record the actual source and result; verify the post-apply plan. A revert also requires its own explicit cut.
 
 - **Host installation:** the existing admitted
   `sudo -n platform-role-self <full-reviewed-main-SHA>` fetches that main
@@ -105,14 +104,14 @@ Its root routes are additions that must be reviewed with this PR:
 Haven and Aegis each have the source-defined `846 team-MODE SHA` lifecycle
 scope: check/layout/apply/sandbox-test/restore-test via fixed platform-team-gateway.
 Haven uses its own arc-operator account; Aegis retains aegis-operator.
-Scope 846 is not approval: the existing coordinator's
-actual queue/job, fresh fingerprint, worker Deploy, private effect admission and
-slot remain prerequisites, not checked by this selector. See the exact protocol
+Scope 846 is not approval: the actual queue/job, fresh fingerprint, worker
+Deploy, private effect admission and the code locks remain prerequisites, not
+checked by this selector. See the exact protocol
 and activation limits in [operator route](gateway-operator-route.md#team-lifecycle-scope-846).
 No Tofu, mint, destroy, keys, model-login or arbitrary target is admitted.
 The separate fixed `846 team-tunnel-proof SHA` and
 `846 team-tunnel-proof-cleanup SHA` operations admit only the disposable
-Cloudflare registration drill under the same parent Deploy/slot gates; see
+Cloudflare registration drill under the same parent Deploy and lock gates; see
 [the proof runbook](plans/team-tunnel-proof.md). They grant no production
 tunnel, DNS, Access, customer or paid compute mutation.
 
@@ -154,7 +153,7 @@ established privileged job or rotate/delete the CA. The tracked acceptance
 runbook gateway-operator-route-acceptance.md gives the ordered gates and source
 proof; real login/ordinary-user checks remain a live Deploy requirement.
 These are reviewed main-only stages of the approved827goal, not extra typed-go
-requests. Preserve coordinator slot, locks, required review/checks and each
+requests. Preserve the code locks, required review/checks and each
 worker-owned Deploy; actual YubiKey/PIN ceremonies remain necessary.
 
 ### Queue 775 dry runs
@@ -167,7 +166,7 @@ After the reviewed role run, the certificate route accepts these fixed checks:
 
 Each check uses the same host, source validation and locks as its live job.
 It adds only --check --diff to the existing playbook command.
-Use the parent queue job fingerprint and exclusive slot before each check.
+Use the parent queue job fingerprint before each check; the job's locks apply.
 The selector admits no other target, option or shell.
 
 Ordinary operators can append --check to platform-wazuh manager or agents.
@@ -282,7 +281,7 @@ typed yes when the task authority already covers the step: the
 Use a queue go only where the [decision framework](decision-framework.md)
 asks for one, for example a production change outside the approved scope
 (case D). Then one go covers every job on a Deploy queue issue (platform#696).
-The go names no commit; each job checks itself at its slot. Steps:
+The go names no commit; each job checks itself when it runs. Steps:
 
 1. Open a **Deploy queue** issue (`.github/ISSUE_TEMPLATE/deploy_queue.yml`).
    Its TOML lists each job: Deploy record, commands, own files, expected
@@ -298,8 +297,7 @@ The go names no commit; each job checks itself at its slot. Steps:
    the record, and no other.
 4. Run `queue-check go <record> "<his line>" --main <main now>` and post its
    JSON on the issue. It holds the base commit and a fingerprint of each job.
-5. At each job's slot (the coordinator still gives the slot, one job at a
-   time), run `queue-check job <record> <id> --approval <json> --head <newest main>`,
+5. Before each job, run `queue-check job <record> <id> --approval <json> --head <newest main>`,
    with `--plan ADD,CHANGE,DESTROY` for a plan job. Exit 0: run the job at
    that main. Exit 3: the job's files or its table changed; check the change
    against the approved scope, and ask again only if it goes outside it. Exit 4: stop; nothing runs.
@@ -332,17 +330,17 @@ tools every other job uses. Every other job (`platform-tofu`,
 plus a lock for its own stack or target (platform#527). A taken lock refuses
 the run at once; nothing waits.
 
-The process rule is wider. The coordinator gives the slot to one gateway job at
-a time. A short API-only read that takes no lock and installs nothing may run
-beside it.
+The locks are the only rule for which jobs run together. There is no separate
+slot: jobs with no shared lock may run at the same time, and a job that meets a
+taken lock stops and runs again later. A short API-only read takes no lock.
 
 While a queue is open, merge to platform `main` only what the queue owner
 allows. A merge that changes a path in a job's `files` makes
 `queue-check job` stop that job (exit 3). Check the change against the approved
 scope; ask Samuel again only if it goes outside it.
 Merges do not start an apply. An operator plan takes the shared role lock;
-coordinate it with an exclusive role run. Every manual
-deployment is a gateway job and needs its own slot. Open pull requests at
+an exclusive role run refuses it, and it refuses an exclusive role run. Every
+manual deployment is a gateway job with its own Deploy record. Open pull requests at
 any time; ask the queue owner before a merge, and merge in queue order.
 
 ### One sign-in for a batch of mints

@@ -155,9 +155,9 @@ They are not lifecycle operations on the team host or authority over existing
 production tunnels, DNS, Access, customers or paid compute.
 
 **846 is a linked protocol scope, not a queue approval or Deploy ID.** This
-selector does not enforce approval: the existing coordinator must first admit
+selector does not enforce approval: queue-check must first admit
 the actual queue/job, fresh fingerprint, reviewed source, private effect approval,
-worker-owned Deploy and exclusive slot. A syntactically valid request can run
+worker-owned Deploy, and the job's code locks apply. A syntactically valid request can run
 without an approval artifact at this boundary; never advertise this as an
 approval verifier. Source merge is not activation. Reviewed controller/account
 installation, default-off CA trust activation, actual queue/private admission
@@ -178,8 +178,8 @@ Nonzero stops follow-ups; caller timeout/disconnect is an UNKNOWN remote outcome
 reconciliation, never automatic retry. An SSH certificate's expiry does not terminate an established job.
 
 This server-side admission is NOT a queue approval verifier or exactly-once scheduler. The existing
-coordinator/queue-check still owns fresh go, job fingerprint, latest-main/changed-path check, predecessor
-results and one-job slot. SHA-pinned command text differs from queue #775's existing main text and
+queue-check still owns fresh go, job fingerprint, latest-main/changed-path check, predecessor
+results; the code locks decide what runs together. SHA-pinned command text differs from queue #775's existing main text and
 requires a fresh fingerprinted record/go before use. Do not infer queue go from successful SSH login.
 
 ## Remaining approved work, not new permission questions
@@ -246,8 +246,7 @@ to public CI logs. All remaining transport/delivery work stays within the approv
 An ordinary PR triggers credentialed gateway plans. The maintenance freeze was released for the
 approved goal's normal delivery stages; an older coordinator-derived source-only statement is not
 an independent human publication hold. A distinct hold requires its actual human source. Publication
-still requires working supported publisher binding, required checks, and coordination with the active
-gateway slot. Source/review alone does not constitute installation or live acceptance.
+still requires working supported publisher binding, required checks, and the gateway's code locks. Source/review alone does not constitute installation or live acceptance.
 One Platform owner continues sequentially after this checkpoint; #804 and customer refreshes retain their
 existing owners/order. Do not fan out or repeat the superseded Bitwarden-account approval question.
 

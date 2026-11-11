@@ -112,7 +112,7 @@ read-only plans without automatic apply, publish or installation effects.
 Do not add or restore such effects as part of ordinary source delivery.
 Every deployment is a separate explicit [manual gateway cut](../gateway-access.md#manual-deployment-cuts)
 from selected reviewed main source, with a named target and Deploy record.
-Preserve runtime admission, coordinator slots, locks and existing holds;
+Preserve runtime admission, locks and existing holds;
 source review, CI or merge authority alone does not authorize that cut.
 
 ## Ordinary protected landing

@@ -49,7 +49,7 @@ restriction and make these negative cases fail at the intended boundary.
 3. Haven integration holds its ephemeral private key locally and signs only its public key. Verify
    strict gateway host trust, exact principal/account, certificate expiry, plain/wrong/expired/host-cert
    denial, no shell/PTY/forwarding, and the narrowly allowed direct network path.
-4. Queue/go/source/slot checks precede execution. A successful login/zero exit is not a verified Deploy;
+4. Queue/go/source/lock checks precede execution. A successful login/zero exit is not a verified Deploy;
    reconcile role/Wazuh task-specific receipts and any UNKNOWN interrupted result before retrying.
 5. The integrated device flow still needs real phone Keycloak reachability plus NFC WebAuthn/YubiKey
    acceptance. Private link delivery, pending/slow-down/denial/expiry/cancellation and token cleanup must
@@ -73,7 +73,7 @@ native delivery receipt remain runtime acceptance gates.
 ## Ordered activation and explicit off-switch (review5795415512)
 
 No live step was performed by this source repair. Each stage uses reviewed main,
-gateway slot/locks and worker-owned Deploy. The approved827goal covers normal
+gateway locks and worker-owned Deploy. The approved827goal covers normal
 delivery; do not replace technical gates with another generic go ask.
 
 1. Land repaired source only after current-head independent/GitHub review and
@@ -103,12 +103,12 @@ delivery; do not replace technical gates with another generic go ask.
    A matching agent-displayed code is not origin binding. Record Samuel's
    explicit decision on the false-link residual risk on #781 before enabling;
    never approve a general staff sign-in from a relayed job link.
-7. Refresh queue/source/go fingerprint and slot for a real job, retaining exact
+7. Refresh queue/source/go fingerprint and locks for a real job, retaining exact
    path, one unwrap, revocation and UNKNOWN reconciliation. Phone/NFC/YubiKey
    acceptance and real private receipt remain live proof, not fixture inference.
 
 **Off-switch:** reconcile active jobs, commit inventory enabled=false/revoke=true,
-run installed platform-role-self from reviewed main in its Deploy/slot. This
+run installed platform-role-self from reviewed main in its Deploy, under its lock. This
 replaces the operator drop-in with DenyUsers arc-operator and removes its CA
 trust, sudoers, selector and root pickup helper. Full sshd syntax is checked
 before reload. Account/CA retained: no data deletion, rotation or rewind;
