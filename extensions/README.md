@@ -10,11 +10,13 @@ package with its own lockfile, tests and `openclaw.plugin.json`.
 | [`fergus`](fergus/README.md) | `@arcforgelabs/openclaw-fergus` | `arcforgelabs-fergus` | Fergus REST tools (`fergus_*`), personal access token |
 | [`field`](field/README.md) | `@arcforgelabs/openclaw-field` | `arcforgelabs-field` | Field MCP connector, OAuth |
 | [`hubspot`](hubspot/README.md) | `@arcforgelabs/openclaw-hubspot` | `arcforgelabs-hubspot` | HubSpot tools (`hs_*`) |
+| [`xero`](xero/README.md) | `@arcforgelabs/openclaw-xero` | `arcforgelabs-xero` | Xero MCP and CLI; each customer uses their own Xero app |
 
 Moved from `arcforgelabs/tools` `extensions/` at 61337db on 11 November 2026
 (Samuel's card: plugins live in `platform/extensions/<name>`; the
-`arcforgelabs/marketplace` repo closes). Xero moves in a separate pull request
-with its connector and its `connect.arcforge.au` sign-in service.
+`arcforgelabs/marketplace` repo closes). Xero followed with its connector in
+`xero/connector/`. The shared Arc Forge Xero app and its `connect.arcforge.au`
+sign-in step did not move: each customer uses their own Xero app.
 
 ## Check a plugin
 
@@ -25,10 +27,11 @@ needs Node 24 or newer.
 cd extensions/<name>
 npm ci
 npm test
-npm run build
+npm run build --if-present
 ```
 
-`lib/` is build output and is not committed.
+`xero` also runs its Python connector tests (`connector/tests/test_*.py`,
+needs the `cryptography` package). `lib/` is build output and is not committed.
 
 ## Release
 
@@ -40,7 +43,7 @@ publishes one plugin. It has upstream's workflow name, and it calls ClawHub's
 official reusable workflow for plugin monorepos (`openclaw/clawhub`
 `package-publish.yml`, pinned by commit).
 
-1. `pack`: `npm ci`, `npm test`, `npm run build`, then
+1. `pack`: `npm ci`, `npm test`, `npm run build --if-present`, then
    `scripts/stage-release.py` (payload, leak and symlink checks), then
    `clawhub package pack` makes the ClawPack.
 2. `publish`: ClawHub validates and publishes the ClawPack with

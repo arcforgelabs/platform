@@ -343,7 +343,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        plugin: [deputy, fergus, field, hubspot]
+        plugin: [deputy, fergus, field, hubspot, xero]
     defaults:
       run:
         working-directory: extensions/${{ matrix.plugin }}
@@ -356,7 +356,15 @@ jobs:
         node-version: 24
     - run: npm ci --no-audit --no-fund
     - run: npm test
-    - run: npm run build
+    - run: npm run build --if-present
+    - name: Xero connector tests
+      if: matrix.plugin == 'xero'
+      run: |
+        python3 -m venv "$RUNNER_TEMP/venv"
+        "$RUNNER_TEMP/venv/bin/pip" install --quiet cryptography==46.0.3
+        for test in connector/tests/test_*.py; do
+          "$RUNNER_TEMP/venv/bin/python" "$test"
+        done
   checks-ui-sign-in:
     # The real sign-in test (moved from arcforgelabs/console sign-in-test.yml):
     # Keycloak with the arcforge theme built from this commit, the realm in

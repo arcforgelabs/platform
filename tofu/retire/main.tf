@@ -119,8 +119,14 @@ output "retiring" {
     golden   = [for i in values(linode_instance.golden) : { id = i.id, label = i.label }]
     postgres = [for i in values(linode_instance.postgres) : { id = i.id, label = i.label }]
     unknown  = [for i in values(linode_instance.unknown) : { id = i.id, label = i.label }]
-    workers  = [for w in values(cloudflare_workers_script.hooks) : w.script_name]
-    domains  = [for d in values(cloudflare_workers_custom_domain.hooks) : d.hostname]
+    workers = concat(
+      [for w in values(cloudflare_workers_script.hooks) : w.script_name],
+      [for w in values(cloudflare_workers_script.xero_connect) : w.script_name],
+    )
+    domains = concat(
+      [for d in values(cloudflare_workers_custom_domain.hooks) : d.hostname],
+      [for d in values(cloudflare_workers_custom_domain.xero_connect) : d.hostname],
+    )
   }
 }
 
@@ -183,6 +189,58 @@ resource "cloudflare_workers_custom_domain" "hooks" {
   zone_id    = var.hooks_zone_id
   hostname   = "hooks.arcforge.au"
   service    = "arcforge-sentry-clickup"
+
+  lifecycle {
+    ignore_changes = all
+  }
+}
+
+# connect.arcforge.au (Worker arcforge-xero-connect), a hand deploy from the
+# retired Tools repo. It served only the shared Arc Forge Xero app. Samuel
+# decided on 11 Nov 2026 that each customer uses their own Xero app; the Xero
+# plugin no longer calls it (platform#1049). The delete also removes its
+# Durable Object records (installation approvals). Its own id gates the
+# import, so a hooks run with cloudflare_account_id set does not import it.
+variable "xero_connect_custom_domain_id" {
+  type        = string
+  description = "Id of the connect.arcforge.au Worker custom domain. Empty: the connect Worker is not imported."
+  default     = ""
+}
+
+locals {
+  xero_connect_worker = var.cloudflare_account_id == "" || var.xero_connect_custom_domain_id == "" ? toset([]) : toset(["arcforge-xero-connect"])
+  xero_connect_domain = var.cloudflare_account_id == "" || var.xero_connect_custom_domain_id == "" ? toset([]) : toset([var.xero_connect_custom_domain_id])
+}
+
+import {
+  for_each = local.xero_connect_worker
+  to       = cloudflare_workers_script.xero_connect[each.key]
+  id       = "${var.cloudflare_account_id}/${each.key}"
+}
+
+resource "cloudflare_workers_script" "xero_connect" {
+  for_each    = local.xero_connect_worker
+  account_id  = var.cloudflare_account_id
+  script_name = each.key
+  content     = "export default {}"
+
+  lifecycle {
+    ignore_changes = all
+  }
+}
+
+import {
+  for_each = local.xero_connect_domain
+  to       = cloudflare_workers_custom_domain.xero_connect[each.key]
+  id       = "${var.cloudflare_account_id}/${each.key}"
+}
+
+resource "cloudflare_workers_custom_domain" "xero_connect" {
+  for_each   = local.xero_connect_domain
+  account_id = var.cloudflare_account_id
+  zone_id    = var.hooks_zone_id
+  hostname   = "connect.arcforge.au"
+  service    = "arcforge-xero-connect"
 
   lifecycle {
     ignore_changes = all
