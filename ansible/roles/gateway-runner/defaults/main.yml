@@ -97,6 +97,10 @@ platform_operators: []
 
 # #781: dedicated certificate-only account; activation needs the verified PUBLIC CA.
 # False leaves existing trust untouched. Explicit revoke denies new logins and removes trust/sudo.
+# The box user sync timer (tasks/box-users-sync.yml, platform#1078). false
+# stops and disables it at the next role run.
+platform_box_users_sync_enabled: true
+
 platform_openclaw_operator_enabled: false
 platform_openclaw_operator_revoke: false
 platform_openclaw_operator_ca: ""
