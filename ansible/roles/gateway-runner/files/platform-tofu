@@ -290,8 +290,13 @@ destroy_target() {
   [ $# -eq 2 ] || usage
   local stack="$1" address="$2" name answer
   name="$(stack_name "$stack")"
-  [[ "$address" =~ ^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*(\[\"[A-Za-z0-9._-]+\"\])?$ ]] ||
-    die "the address must look like type.name or type.name[\"key\"], not '$address'"
+  # Module calls may come first, each with an optional ["key"]
+  # (module.gateway["c0test"].module.host.linode_instance.gateway, #996).
+  [[ "$address" =~ ^(module\.[a-z][a-z0-9_]*(\[\"[A-Za-z0-9._-]+\"\])?\.)*[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*(\[\"[A-Za-z0-9._-]+\"\])?$ ]] ||
+    die "the address must look like [module.name[\"key\"].]type.name[\"key\"], not '$address'"
+  # A whole module is many resources, not one target.
+  [[ ! "$address" =~ (^|\.)module\.[a-z][a-z0-9_]*(\[\"[A-Za-z0-9._-]+\"\])?$ ]] ||
+    die "the address must look like [module.name[\"key\"].]type.name[\"key\"], not '$address'"
   root_only
   lock "$name"
   load_env apply "$name"
