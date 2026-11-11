@@ -10,15 +10,11 @@ describe('Team page', () => {
     const s = await renderRoute('/team', { team: demoTeam })
     await expect.element(s.getByText('4 of 10 seats used.')).toBeVisible()
 
-<<<<<<< HEAD
     await s.getByRole('searchbox').fill('priya')
     await expect.element(s.getByText('Sam Ortiz')).not.toBeInTheDocument()
     await s.getByRole('searchbox').fill('')
 
-    // An owner can always open every claw: the switch is locked on.
-=======
-    // No role opens a claw by itself: the Owner's switch works like anyone's.
->>>>>>> 0d152ea (feat(console): team route and live Team page (#821, 2.4))
+    // No role opens an agent by itself: the Owner's switch works like anyone's.
     await userEvent.click(s.getByText('Jordan Lee'))
     const owner = s.getByRole('switch', {
       name: 'Jordan Lee can open Acme ops',

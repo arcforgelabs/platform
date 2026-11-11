@@ -53,13 +53,8 @@ The sign-in tests run on a real Keycloak 26.8.1 with a realm that copies
 | See support requests and progress       | Support, `/support`                  | `/api/support` (support relay)       | `src/features/support/index.test.tsx`                       | Demo    |
 | Preview a new support request           | Support, `/support`                  | demo cache only; relay deferred      | `src/features/support/new-request.test.tsx`                 | Demo    |
 | Add a support note                      | Support, `/support`                  | support relay                        | none                                                        | Planned |
-<<<<<<< HEAD
-| See seats and who opens which agent     | Team, `/team`                        | `/api/team` (Keycloak organisations) | `src/features/team/index.test.tsx`                          | Demo    |
+| See the team and who opens which agent  | Team, `/team`                        | `/api/accounts/:id/team` (Part 2 below) | `src/features/team/index.test.tsx` | Built, not live |
 | Preview an invite with agent access     | Team, `/team`                        | demo cache only; real grants deferred | `src/features/team/invite.test.tsx`                         | Demo    |
-=======
-| See the team and who opens which claw   | Team, `/team`                        | `/api/accounts/:id/team` (Part 2 below) | `src/features/team/index.test.tsx` | Built, not live |
-| Preview an invite with claw access      | Team, `/team`                        | demo cache only; real grants deferred | `src/features/team/invite.test.tsx`                         | Demo    |
->>>>>>> 0d152ea (feat(console): team route and live Team page (#821, 2.4))
 | See model use against the plan          | Usage, `/usage`                      | `/api/usage` (ClawRouter)            | `src/features/usage/index.test.tsx`                         | Demo    |
 | See plan, invoices; manage billing      | Billing, `/billing`                  | `/api/billing` (Stripe portal)       | `src/features/billing/index.test.tsx`                       | Demo    |
 | Preview who pays for model use          | Billing, `/billing` → Model settings | `/api/model-settings` read; demo writes only | `src/features/billing/model-settings.test.tsx`       | Demo    |

@@ -872,6 +872,22 @@ async function verifyAccess(request, options) {
 __name(verifyAccess, "verifyAccess");
 
 // worker/authz.ts
+var MATRIX = {
+  "account.read": ["owner", "admin", "member"],
+  "account.close": ["owner"],
+  "members.read": ["owner", "admin", "member"],
+  "members.invite": ["owner", "admin"],
+  "members.remove": ["owner", "admin"],
+  "admins.manage": ["owner"],
+  "owners.manage": ["owner"],
+  "boxes.read": ["owner", "admin", "member"],
+  "boxes.users.manage": ["owner", "admin"],
+  "boxes.buy": ["owner"]
+};
+function allowed(role, permission) {
+  return MATRIX[permission].includes(role);
+}
+__name(allowed, "allowed");
 var HttpError = class extends Error {
   constructor(status2, message2) {
     super(message2);
@@ -882,6 +898,18 @@ var HttpError = class extends Error {
     __name(this, "HttpError");
   }
 };
+async function authorize(dir, identity, accountId, permission) {
+  if (!identity.uid) throw new HttpError(404, "not found");
+  const role = await dir.roleOf(accountId, identity.uid);
+  if (!role) throw new HttpError(404, "not found");
+  if (!allowed(role, permission)) throw new HttpError(403, "forbidden");
+  return role;
+}
+__name(authorize, "authorize");
+function mayRemove(caller, target) {
+  return caller === "owner" || caller === "admin" && target === "member";
+}
+__name(mayRemove, "mayRemove");
 
 // node_modules/.pnpm/stripe@23.1.0_@types+node@25.9.9/node_modules/stripe/esm/Types.js
 var DEFAULT_BASE_ADDRESSES = {
@@ -1250,12 +1278,12 @@ var HttpClientResponse = class {
   toJSON() {
     throw new Error("toJSON not implemented.");
   }
-  _parseResponseBody(body) {
+  _parseResponseBody(body2) {
     try {
-      return JSON.parse(body);
+      return JSON.parse(body2);
     } catch (e) {
       if (e instanceof Error) {
-        e.rawBody = body;
+        e.rawBody = body2;
       }
       throw e;
     }
@@ -1378,11 +1406,11 @@ var FetchHttpClient = class _FetchHttpClient extends HttpClient {
     const url = new URL(`${isInsecureConnection ? "http" : "https"}://${host}${path}`);
     url.port = port;
     const methodHasPayload = method == "POST" || method == "PUT" || method == "PATCH";
-    const body = requestData || (methodHasPayload ? "" : void 0);
+    const body2 = requestData || (methodHasPayload ? "" : void 0);
     const { res, requestTimeout } = await this._fetchFn(url.toString(), {
       method,
       headers: parseHeadersForFetch(headers2),
-      body
+      body: body2
     }, timeout);
     return new FetchHttpClientResponse(res, requestTimeout);
   }
@@ -1402,12 +1430,12 @@ var FetchHttpClientResponse = class _FetchHttpClientResponse extends HttpClientR
   dispose() {
     this._requestTimeout.release();
     this._requestTimeout.abort?.();
-    const body = this._res.body;
-    if (body && typeof body.cancel === "function" && !body.locked) {
-      body.cancel().catch(() => {
+    const body2 = this._res.body;
+    if (body2 && typeof body2.cancel === "function" && !body2.locked) {
+      body2.cancel().catch(() => {
       });
-    } else if (body && typeof body.destroy === "function") {
-      body.destroy();
+    } else if (body2 && typeof body2.destroy === "function") {
+      body2.destroy();
     }
   }
   toStream(streamCompleteCallback) {
@@ -20837,8 +20865,8 @@ async function verifyHuman(request, env, token) {
       signal: AbortSignal.timeout(1e4)
     }
   );
-  const body = await result.json();
-  if (!result.ok || body.success !== true || body.hostname !== new URL(env.CHECKOUT_ORIGIN).hostname || body.action !== "checkout")
+  const body2 = await result.json();
+  if (!result.ok || body2.success !== true || body2.hostname !== new URL(env.CHECKOUT_ORIGIN).hostname || body2.action !== "checkout")
     reject(400, "Security check failed. Try again.");
 }
 __name(verifyHuman, "verifyHuman");
@@ -21015,12 +21043,12 @@ async function handleCheckout(request, env) {
     if (request.headers.get("origin") !== env.CHECKOUT_ORIGIN)
       reject(403, "Origin not allowed");
     if (path === "/checkout/orders") {
-      const body = await input(request);
-      if (!body || Object.keys(body).some((k) => !["sku", "turnstile_token"].includes(k)))
+      const body2 = await input(request);
+      if (!body2 || Object.keys(body2).some((k) => !["sku", "turnstile_token"].includes(k)))
         reject(400, "Only a catalogue selection is accepted");
-      const product = catalogue(env).find((p) => p.sku === body.sku);
+      const product = catalogue(env).find((p) => p.sku === body2.sku);
       if (!product) reject(400, "Select an available product");
-      await verifyHuman(request, env, body.turnstile_token);
+      await verifyHuman(request, env, body2.turnstile_token);
       const price = await stripe.prices.retrieve(product.price_id);
       if (price.livemode || !price.active || price.type !== "recurring")
         reject(503, "Test subscription price unavailable");
@@ -21148,16 +21176,16 @@ var KeycloakDirectory = class _KeycloakDirectory {
       }
     );
     if (!res.ok) throw new KeycloakError(res.status, "token");
-    const body = await res.json();
+    const body2 = await res.json();
     this.token = {
-      value: body.access_token,
-      until: this.now() + Math.max(0, body.expires_in - 10) * 1e3
+      value: body2.access_token,
+      until: this.now() + Math.max(0, body2.expires_in - 10) * 1e3
     };
-    return body.access_token;
+    return body2.access_token;
   }
   // One admin call on the Organizations API. Only this path family is
   // routed at the edge, so the Worker never builds any other path.
-  async call(method, path, body, form) {
+  async call(method, path, body2, form) {
     const headers2 = {
       authorization: `Bearer ${await this.accessToken()}`,
       "cf-access-client-id": this.env.KEYCLOAK_ACCESS_CLIENT_ID,
@@ -21165,9 +21193,9 @@ var KeycloakDirectory = class _KeycloakDirectory {
     };
     let payload;
     if (form) payload = new URLSearchParams(form);
-    else if (body !== void 0) {
+    else if (body2 !== void 0) {
       headers2["content-type"] = "application/json";
-      payload = JSON.stringify(body);
+      payload = JSON.stringify(body2);
     }
     return this.fetcher(
       `${this.env.KEYCLOAK_ADMIN_ORIGIN}/admin/realms/arcforge/organizations${path}`,
@@ -21500,13 +21528,141 @@ var headers = {
   "cache-control": "no-store",
   "x-content-type-options": "nosniff"
 };
-function json2(body, status2 = 200) {
-  return new Response(JSON.stringify(body), { status: status2, headers });
+function json2(body2, status2 = 200) {
+  return new Response(JSON.stringify(body2), { status: status2, headers });
 }
 __name(json2, "json");
 
+// worker/audit.ts
+async function audit(ctx, accountId, action, target) {
+  if (!ctx.db) return;
+  await ctx.db.prepare(
+    "INSERT INTO account_audit (account_id, actor_uid, action, target, at) VALUES (?, ?, ?, ?, ?)"
+  ).bind(accountId, ctx.identity.uid ?? "", action, target, Date.now()).run();
+}
+__name(audit, "audit");
+
 // worker/routes/team.ts
-var handleTeam = /* @__PURE__ */ __name(async () => null, "handleTeam");
+var UID2 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+var PATHS = {
+  team: new RegExp("^/api/accounts/([a-z0-9]{6})/team$"),
+  invites: new RegExp("^/api/accounts/([a-z0-9]{6})/invites$"),
+  invite: new RegExp(`^/api/accounts/([a-z0-9]{6})/invites/(${UID2})$`),
+  resend: new RegExp(`^/api/accounts/([a-z0-9]{6})/invites/(${UID2})/resend$`),
+  role: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID2})/role$`),
+  member: new RegExp(`^/api/accounts/([a-z0-9]{6})/members/(${UID2})$`)
+};
+var EMAIL = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,63}$/;
+var ROLES = ["owner", "admin", "member"];
+async function body(request) {
+  try {
+    const b = await request.json();
+    if (b && typeof b === "object" && !Array.isArray(b))
+      return b;
+  } catch {
+  }
+  throw new HttpError(400, "body must be a JSON object");
+}
+__name(body, "body");
+async function boxesOf(ctx, accountId) {
+  const all = parseClaws(await ctx.claws.get("claws"));
+  return all.filter((b) => b.account === accountId).map((b) => ({ id: b.name, label: b.label }));
+}
+__name(boxesOf, "boxesOf");
+async function team(ctx, id) {
+  const dir = ctx.dir;
+  const role = await authorize(dir, ctx.identity, id, "members.read");
+  const members = await dir.members(id);
+  if (role === "member") {
+    return json2({
+      role,
+      members: members.map((m) => ({ uid: m.uid, name: m.name, role: m.role })),
+      boxes: [],
+      seatsIncluded: null
+    });
+  }
+  const boxes = await boxesOf(ctx, id);
+  const onBox = /* @__PURE__ */ new Map();
+  for (const b of boxes)
+    for (const u of await dir.boxUsers(id, b.id))
+      onBox.set(u.uid, [...onBox.get(u.uid) ?? [], b.id]);
+  const invites = await dir.invitations(id);
+  return json2({
+    role,
+    members: [
+      ...members.map((m) => ({ ...m, boxes: onBox.get(m.uid) ?? [] })),
+      ...invites.map((i) => ({
+        inviteId: i.id,
+        uid: null,
+        email: i.email,
+        name: i.email,
+        role: "member",
+        boxes: [],
+        invited: true,
+        sentAt: i.sentAt
+      }))
+    ],
+    boxes,
+    seatsIncluded: null
+  });
+}
+__name(team, "team");
+var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
+  const path = ctx.url.pathname;
+  if (!path.startsWith("/api/accounts/")) return null;
+  const match = Object.entries(PATHS).map(([name2, re]) => [name2, path.match(re)]).find(([, m2]) => m2);
+  if (!match) return null;
+  const [name, m] = match;
+  const id = m[1];
+  if (!ACCOUNT_ID.test(id) || !ctx.dir) return json2({ error: "not found" }, 404);
+  const dir = ctx.dir;
+  const me = ctx.identity;
+  const key = `${request.method} ${name}`;
+  switch (key) {
+    case "GET team":
+      return team(ctx, id);
+    case "POST invites": {
+      await authorize(dir, me, id, "members.invite");
+      const email = String((await body(request)).email ?? "").trim().toLowerCase();
+      if (!EMAIL.test(email)) throw new HttpError(400, "enter a valid email");
+      await dir.invite(id, email);
+      await audit(ctx, id, "member.invite", email);
+      return json2({ ok: true }, 202);
+    }
+    case "DELETE invite": {
+      await authorize(dir, me, id, "members.invite");
+      await dir.cancelInvite(id, m[2]);
+      await audit(ctx, id, "member.invite.cancel", m[2]);
+      return json2({ ok: true });
+    }
+    case "POST resend": {
+      await authorize(dir, me, id, "members.invite");
+      await dir.resendInvite(id, m[2]);
+      await audit(ctx, id, "member.invite.resend", m[2]);
+      return json2({ ok: true }, 202);
+    }
+    case "PUT role": {
+      await authorize(dir, me, id, "owners.manage");
+      const role = (await body(request)).role;
+      if (!ROLES.includes(role))
+        throw new HttpError(400, "unknown role");
+      await dir.setRole(id, m[2], role);
+      await audit(ctx, id, "role.set", `${m[2]} ${role}`);
+      return json2({ ok: true });
+    }
+    case "DELETE member": {
+      const caller = await authorize(dir, me, id, "members.remove");
+      const target = await dir.roleOf(id, m[2]);
+      if (!target) throw new HttpError(404, "not found");
+      if (!mayRemove(caller, target)) throw new HttpError(403, "forbidden");
+      await dir.removeMember(id, m[2]);
+      await audit(ctx, id, "member.remove", m[2]);
+      return json2({ ok: true });
+    }
+    default:
+      return json2({ error: "method not allowed" }, 405);
+  }
+}, "handleTeam");
 
 // worker/index.ts
 var routes = [handleAccounts, handleTeam, handleBoxes];
