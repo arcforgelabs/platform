@@ -297,6 +297,43 @@ class IntegrationTests(unittest.TestCase):
                 self.assertEqual(forced.main(), 2)
                 run.assert_not_called()
 
+    def test_retire_worker_is_haven_only_exact_target_and_sha(self):
+        # #1047: one fixed job per retired Worker; no stack, address or option.
+        sha = "b" * 40
+        cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example",
+               "known_hosts": "/unused-fixture", "machine_token_file": "/unused-token"}
+        class CredentialBoundary(Exception):
+            pass
+        for target in ("hooks", "connect"):
+            wire = "1047 retire-worker-" + target + " " + sha
+            with patch.object(client, "trusted_file", side_effect=CredentialBoundary):
+                with self.assertRaises(CredentialBoundary):
+                    client.request(wire, cfg)
+            with patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
+                client.request(wire, dict(cfg, machine_identity="prod-arc-maint-01"))
+            read.assert_not_called()
+            for account in ("arc-operator", "aegis-operator", "samuel"):
+                with self.subTest(target=target, account=account), patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+                    self.assertEqual(forced.main(), 0 if account == "arc-operator" else 2)
+                    if account == "arc-operator":
+                        self.assertEqual(run.call_args.args[0], ["/usr/bin/sudo", "-n", "/usr/local/sbin/platform-retire-worker", target, sha])
+                        self.assertEqual(run.call_args.kwargs["stdin"], subprocess.DEVNULL)
+                    else:
+                        run.assert_not_called()
+        bad = ["retire-worker-hooks " + sha, "1047 retire-worker-other " + sha,
+               "1047 retire-worker-hooks main", "1047 retire-worker-hooks " + "B" * 40,
+               "1047 retire-worker-hooks " + sha[:-1], "1047 retire-worker-hooks " + sha + " -destroy",
+               "1047 retire-worker-hooks " + sha + ";id", "1047 retire-worker-hooks " + sha + "\n",
+               "1047 retire-worker-hooks " + sha + " connect", " 1047 retire-worker-hooks " + sha,
+               "/usr/local/sbin/platform-retire-worker hooks " + sha]
+        for wire in bad:
+            with self.subTest(wire=wire), patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
+                client.request(wire, cfg)
+            read.assert_not_called()
+            with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run") as run:
+                self.assertEqual(forced.main(), 2)
+                run.assert_not_called()
+
     def test_unknown_delivery_is_not_success_and_never_echoes_link(self):
         uri = "https://staff.example/realms/staff/device?user_code=SYNTHETIC"
         cfg = {"samuel_private_audience": "private:samuel-fixture", "staff_issuer": "https://staff.example/realms/staff"}

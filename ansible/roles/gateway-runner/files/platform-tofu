@@ -209,6 +209,12 @@ plan() {
 
 # Root or an operator, interactive, in a copy of merged main.
 root_only() {
+  # A reviewed root job with its own plan checks (platform-retire-worker,
+  # #1047) runs with no terminal. sudo's env_reset drops this name for every
+  # operator, so only root code can set it.
+  if [ "${PLATFORM_TOFU_JOB:-}" = retire-worker ] && [ "$(id -u)" = 0 ]; then
+    return 0
+  fi
   [ -t 0 ] || die "$mode is interactive: run it from a root shell on the gateway"
 }
 

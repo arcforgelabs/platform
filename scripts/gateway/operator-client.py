@@ -75,8 +75,10 @@ def request(command, config):
     job = re.fullmatch(r"(role-run|wazuh-manager|wazuh-agent-gateway|wazuh-agent-keycloak|wazuh-manager-check|wazuh-agent-gateway-check|wazuh-agent-keycloak-check) [0-9a-f]{40}", command)
     team = re.fullmatch(r"846 team-(check|layout|apply|sandbox-test|restore-test|tunnel-proof|tunnel-proof-cleanup) [0-9a-f]{40}", command)
     plan = re.fullmatch(r"tofu-plan-(console|keycloak) [0-9a-f]{40}", command)
+    # #1047: the fixed retired-Worker delete, Haven only like the plan route.
+    retire = re.fullmatch(r"1047 retire-worker-(hooks|connect) [0-9a-f]{40}", command)
     status = command == "wazuh-status"
-    if not plan and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
+    if not plan and not retire and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
         raise Refused("invalid command")
     # Owner-installed selection only: role, principal and account are inseparable.
     identities = {
@@ -86,8 +88,8 @@ def request(command, config):
     identity = config.get("machine_identity", "prod-arc-haven")
     if identity not in identities:
         raise Refused("unrecognized installed machine identity")
-    if plan and identity != "prod-arc-haven":
-        raise Refused("plan route is Haven only")
+    if (plan or retire) and identity != "prod-arc-haven":
+        raise Refused("plan and retire routes are Haven only")
     signing_role, principal, account = identities[identity]
     host = config["gateway_host"]
     if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,252}", host):

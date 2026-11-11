@@ -6,6 +6,8 @@ Defaults:{{ platform_cert_operator.account }} env_reset, !requiretty
 {% if platform_cert_operator.account == 'arc-operator' %}
 # Read-only #1020 plans; never expose platform-tofu itself to this account.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-plan ^tofu/(console|keycloak) [0-9a-f]{40}$
+# Fixed retired-Worker delete (#1047); the Deploy record and Samuel's go still apply.
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-retire-worker ^(hooks|connect) [0-9a-f]{40}$
 {% endif %}
 {% if platform_cert_operator.account in ('arc-operator', 'aegis-operator') %}
 # Scope 846 is not approval; the Deploy record and the code locks still apply.

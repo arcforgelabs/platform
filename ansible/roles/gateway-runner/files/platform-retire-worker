@@ -1,0 +1,246 @@
+#!/usr/bin/python3 -I
+"""Delete one retired Cloudflare Worker through tofu/retire. Root only.
+
+    platform-retire-worker <hooks|connect> <full reviewed main SHA>
+
+hooks deletes hooks.arcforge.au (Worker arcforge-sentry-clickup, Deploy #1047);
+connect deletes connect.arcforge.au (Worker arcforge-xero-connect). Nothing
+else is accepted: no stack, address, option or environment from the caller.
+
+Steps, each stopping the run on any surprise:
+1. The source at the SHA, as platform-reviewed-plan takes it (on main, fresh
+   private tree, the shared role lock).
+2. A mint-token job (--job-approval: a person approves the master read)
+   mints a 1-hour read key, locked to this host: Workers Scripts Read on the
+   account. A read-only call with it finds the Worker's custom domain id and
+   zone.
+3. A second mint-token job mints the 1-day write key, locked to this host:
+   Workers Scripts Write on the account, Workers Routes Write on that zone
+   only (Cloudflare needs it to remove a custom domain) and R2 item write on
+   the retire state bucket only. So a person approves two reads in one run.
+4. apply/retire.env is set aside (kept, never deleted) and a new one holds
+   the key and the ids. The old one is put back at the end.
+5. A plan must import exactly the Worker and its domain and change nothing
+   else (a forget of the retired b2_bucket.hub address is allowed). Then
+   apply. Each delete is its own plan, which must be exactly that one delete.
+
+Values are never printed. Provider errors print only their type. The keys
+expire after one hour and one day; the Deploy record lists both for revoke.
+"""
+import datetime
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import urllib.parse
+import urllib.request
+
+ROLE_SELF = "/usr/local/sbin/platform-role-self"
+TOFU = "/usr/local/sbin/platform-tofu"
+MINT = "/usr/local/sbin/mint-token"
+REPO = "arcforgelabs/platform"
+STACK = "tofu/retire"
+SECRETS = "/etc/arcforge/secrets/platform"
+ENV = SECRETS + "/apply/retire.env"
+ACCOUNT = "fdc03af65091401927c0557d895df743"
+STATE_BUCKET = "arcforge-platform-tfstate-retire"
+GATEWAY_IP = "194.195.127.214/32"
+API = "https://api.cloudflare.com/client/v4"
+HEX32 = re.compile(r"[0-9a-f]{32}")
+
+TARGETS = {
+    "hooks": {
+        "hostname": "hooks.arcforge.au",
+        "service": "arcforge-sentry-clickup",
+        "domain_var": "TF_VAR_hooks_custom_domain_id",
+        "domain": 'cloudflare_workers_custom_domain.hooks["{id}"]',
+        "script": 'cloudflare_workers_script.hooks["arcforge-sentry-clickup"]',
+    },
+    "connect": {
+        "hostname": "connect.arcforge.au",
+        "service": "arcforge-xero-connect",
+        "domain_var": "TF_VAR_xero_connect_custom_domain_id",
+        "domain": 'cloudflare_workers_custom_domain.xero_connect["{id}"]',
+        "script": 'cloudflare_workers_script.xero_connect["arcforge-xero-connect"]',
+    },
+}
+# The retired bucket address may still be in state; its removed block only
+# forgets it (tofu/retire README, Former backup bucket).
+ALLOWED_FORGET = {"b2_bucket.hub"}
+
+
+class Refused(Exception):
+    pass
+
+
+def check_import_plan(plan: dict, expected: set) -> None:
+    """Exactly the expected imports, and no change but the allowed forget."""
+    imported, changed = set(), []
+    for change in plan.get("resource_changes", []):
+        actions = change["change"]["actions"]
+        if change["change"].get("importing") is not None:
+            if actions != ["no-op"]:
+                raise Refused(f"import of {change['address']} would also change it: {actions}")
+            imported.add(change["address"])
+        elif actions == ["forget"] and change["address"] in ALLOWED_FORGET:
+            continue
+        elif actions != ["no-op"]:
+            changed.append((change["address"], actions))
+    if changed:
+        raise Refused(f"the import plan changes other resources: {changed}")
+    if imported != expected:
+        raise Refused(f"the import plan imports {sorted(imported)}, not {sorted(expected)}")
+
+
+def check_delete_plan(plan: dict, address: str) -> None:
+    changes = [(c["address"], c["change"]["actions"]) for c in plan.get("resource_changes", [])
+               if c["change"]["actions"] != ["no-op"]]
+    if changes != [(address, ["delete"])]:
+        raise Refused(f"the plan is not exactly one delete of {address}: {changes}")
+
+
+def read_env(path: str) -> dict:
+    out = {}
+    with open(path) as f:
+        for line in f:
+            key, sep, value = line.rstrip("\n").partition("=")
+            if sep:
+                out[key] = value
+    return out
+
+
+def find_domain(token: str, target: dict) -> tuple[str, str]:
+    """The custom domain id and zone id, read only."""
+    query = urllib.parse.urlencode({"hostname": target["hostname"], "service": target["service"]})
+    request = urllib.request.Request(f"{API}/accounts/{ACCOUNT}/workers/domains?{query}",
+                                     headers={"Authorization": f"Bearer {token}"})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        body = json.load(response)
+    rows = [r for r in body.get("result") or []
+            if r.get("hostname") == target["hostname"] and r.get("service") == target["service"]]
+    if len(rows) != 1:
+        raise Refused(f"expected one custom domain {target['hostname']} on {target['service']}, found {len(rows)}")
+    domain, zone = rows[0].get("id", ""), rows[0].get("zone_id", "")
+    if not (HEX32.fullmatch(domain) and HEX32.fullmatch(zone)):
+        raise Refused("the custom domain or zone id is not 32 hex")
+    return domain, zone
+
+
+def write_env(path: str, lines: dict) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write("".join(f"{k}={v}\n" for k, v in lines.items()))
+
+
+def tofu(dest: str, *args: str, out=None) -> subprocess.CompletedProcess:
+    # PLATFORM_TOFU_JOB lets platform-tofu run its root mode with no terminal.
+    env = {"PATH": RS.PATH, "HOME": "/root", "LANG": "C.UTF-8", "PLATFORM_TOFU_JOB": "retire-worker"}
+    result = subprocess.run([TOFU, "tofu", STACK, *args], cwd=dest, env=env,
+                            stdin=subprocess.DEVNULL, stdout=out)
+    if result.returncode:
+        raise Refused(f"tofu {args[0]} exited {result.returncode}")
+    return result
+
+
+def plan_json(dest: str, planfile: str) -> dict:
+    result = tofu(dest, "show", "-json", planfile, out=subprocess.PIPE)
+    return json.loads(result.stdout)
+
+
+def mint(key_name: str, path: str, ttl: str, perms: list[str]) -> dict:
+    """One mint-token job into a fresh private file; the file is gone on return."""
+    try:
+        subprocess.run([MINT, "--job-approval", "mint", key_name, *perms,
+                        "--ttl", ttl, "--allow-ip", GATEWAY_IP,
+                        "--env-file", path, "--fields", "cf,s3" if "--bucket" in perms else "cf"],
+                       check=True, stdin=subprocess.DEVNULL, env={"PATH": RS.PATH, "LANG": "C.UTF-8"})
+        print(f"platform-retire-worker: minted {key_name} (expires in {ttl})", file=sys.stderr)
+        return read_env(path)
+    finally:
+        if os.path.lexists(path):
+            os.unlink(path)
+
+
+def run(name: str, sha: str, dest: str) -> int:
+    target = TARGETS[name]
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d%H%M")
+    folder = os.path.dirname(ENV)
+    kept = f"{ENV}.kept-{stamp}"
+    read = mint(f"platform-retire-{name}-read-{stamp}", os.path.join(folder, f".retire-{name}-read-{stamp}.env"),
+                "1h", ["--perm", "Workers Scripts Read"])
+    domain, zone = find_domain(read["CLOUDFLARE_API_TOKEN"], target)
+    keys = mint(f"platform-retire-{name}-{stamp}", os.path.join(folder, f".retire-{name}-{stamp}.env"), "1d",
+                ["--perm", "Workers Scripts Write", "--perm", "Workers Routes Write", "--zone", zone,
+                 "--perm", "Workers R2 Storage Bucket Item Write", "--bucket", STATE_BUCKET])
+    lines = {k: keys[k] for k in ("CLOUDFLARE_API_TOKEN", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")}
+    lines.update({"TF_VAR_cloudflare_account_id": ACCOUNT, "TF_VAR_hooks_zone_id": zone,
+                  target["domain_var"]: domain})
+    had_env = os.path.lexists(ENV)
+    if had_env:
+        os.rename(ENV, kept)
+    try:
+        write_env(ENV, lines)
+        domain_address = target["domain"].format(id=domain)
+        tofu(dest, "init", "-input=false", "-lockfile=readonly")
+        tofu(dest, "plan", "-input=false", "-out=import.tfplan")
+        check_import_plan(plan_json(dest, "import.tfplan"), {domain_address, target["script"]})
+        tofu(dest, "apply", "-input=false", "import.tfplan")
+        print(f"platform-retire-worker: imported {target['hostname']} and {target['service']}", file=sys.stderr)
+        for address in (domain_address, target["script"]):
+            tofu(dest, "plan", "-input=false", "-destroy", f"-target={address}", "-out=delete.tfplan")
+            check_delete_plan(plan_json(dest, "delete.tfplan"), address)
+            tofu(dest, "apply", "-input=false", "delete.tfplan")
+            print(f"platform-retire-worker: deleted {address}", file=sys.stderr)
+    finally:
+        os.unlink(ENV)
+        if had_env:
+            os.rename(kept, ENV)
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    global RS
+    if len(argv) != 2 or argv[0] not in TARGETS or not re.fullmatch(r"[0-9a-f]{40}", argv[1]):
+        raise SystemExit(__doc__)
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    name, sha = argv
+    loader = importlib.machinery.SourceFileLoader("platform_role_self", ROLE_SELF)
+    RS = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(RS)
+    lock = None
+    try:
+        lock = RS.host_lock(RS.ROLE_LOCK, shared=True, lock_dir=RS.LOCK_DIR)
+        with open(RS.CONFIG) as source:
+            if json.load(source)["repo"] != REPO:
+                raise Refused("unexpected source repository")
+        token_tool = RS.load("platform_github_token", f"{RS.LIBEXEC}/platform-github-token")
+        plan_source = RS.load("platform_plan_source", f"{RS.LIBEXEC}/platform-plan-source")
+        token = token_tool.installation_token({"contents": "read"})
+        RS.resolve(token_tool.github, REPO, token, sha)
+        with tempfile.TemporaryDirectory(prefix="retire-worker-", dir=RS.LOCK_DIR) as dest:
+            with plan_source.tarball(REPO, token, sha) as stream:
+                base = REPO.replace("/", "-")
+                RS.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+            print(f"platform-retire-worker: {name} from main source {sha}", file=sys.stderr)
+            return run(name, sha, dest)
+    except Refused as refused:
+        print(f"platform-retire-worker: refused: {refused}; nothing more was changed", file=sys.stderr)
+        return 1
+    except Exception as error:
+        # Provider and transport errors can carry credentials. Type only.
+        print(f"platform-retire-worker: stopped ({type(error).__name__}); reconcile on the Deploy record before retry", file=sys.stderr)
+        return 1
+    finally:
+        if lock is not None:
+            os.close(lock)
+
+
+RS = None
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
