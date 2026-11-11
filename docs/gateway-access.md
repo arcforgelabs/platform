@@ -364,6 +364,14 @@ This batch route is the default. Only explicit `--job-approval` (#781), on eithe
 `mint-token` or `linode-mint-token`, starts sign-in inside one job instead;
 it then needs one sign-in per mint.
 
+`mint-token --job-approval approval-test [--parent cloudflare|linode]` is the
+phone acceptance job for that route. It runs the same openbao-mint device flow
+and writes the same root pickup record for the parent path, so
+`781 device-pickup <pid>` works for it, but it never signs in as the gateway,
+reads or approves a parent, or calls a provider. Grant prints
+`{"approval_test": "granted", ...}` and revokes the approve-only token; Deny or
+an expired code releases none.
+
 Never approve a read outside this script, and never more reads than the list holds.
 
 Without `--expect`, ask for the `yes`, or relay a device code, only when the window shows it: the

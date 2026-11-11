@@ -11,6 +11,7 @@ that the platform stacks need, with plain `curl`.
     sudo mint-token revoke <name> ... [--only-ip <cidr> ...] [--env-file <path>] [--dry-run]
     sudo mint-token list [--prefix <name prefix>] [--perm <text> ...]
     sudo mint-token rotate --plan <file or -> [--due-days 30] [--ttl 90d] [--dry-run]
+    sudo mint-token --job-approval approval-test [--parent cloudflare|linode]
 
 The master token comes from OpenBao kv-admin/cloudflare/master (field
 token, platform#221), its only home since 3 Nov 2026. That read
@@ -346,6 +347,21 @@ def master_from_openbao(show=None, wait: int = APPROVAL_WAIT, poll: float = 3, p
             bao(["token", "revoke", "-self"], staff)
         if accessor_file:
             pathlib.Path(accessor_file).unlink(missing_ok=True)
+
+
+def approval_test(path: str) -> None:
+    """Phone acceptance for --job-approval (#781): the real device flow, then nothing.
+
+    It uses the same openbao-mint client, root pickup record and parent path
+    as a job, so the private link reaches Samuel the same way. It never signs
+    in as the gateway, never reads or approves a parent and never calls a
+    provider. Grant gives an approve-only token, which is revoked at once;
+    Deny or an expired code gives none (staff-login stops)."""
+    staff = job_staff_login(path)
+    try:
+        print(json.dumps({"approval_test": "granted", "request_path": path, "parent_read": False}), flush=True)
+    finally:
+        bao(["token", "revoke", "-self"], staff)
 
 
 def parse_ttl(ttl: str, now: datetime) -> str:
@@ -781,6 +797,8 @@ def parser() -> argparse.ArgumentParser:
     rot.add_argument("--due-days", type=int, default=30)
     rot.add_argument("--ttl", default="90d")
     rot.add_argument("--dry-run", action="store_true")
+    t = sub.add_parser("approval-test", help="with --job-approval: device flow and private pickup only; no parent read")
+    t.add_argument("--parent", choices=["cloudflare", "linode"], default="cloudflare")
     ls = sub.add_parser("list")
     ls.add_argument("--prefix", default="")
     ls.add_argument("--perm", action="append", default=[],
@@ -797,6 +815,11 @@ def main(argv: list[str], stdin=sys.stdin, curl: str = CURL, now: datetime | Non
         return
     if a.job_approval and a.master != "openbao":
         die("job approval cannot be combined with stdin master")
+    if a.cmd == "approval-test":
+        if not a.job_approval:
+            die("approval-test needs --job-approval")
+        approval_test(MASTER_PATH if a.parent == "cloudflare" else "kv-admin/data/linode/parent")
+        return
     master = (master_from_openbao(job_approval=True) if a.job_approval else master_from_openbao()) \
         if a.master == "openbao" else stdin.readline().strip()
     api = Api(master, curl=curl)

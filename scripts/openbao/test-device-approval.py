@@ -153,6 +153,31 @@ class DeviceTests(unittest.TestCase):
                         self.assertEqual(mint.job_staff_login("kv-admin/data/cloudflare/master"), "synthetic-memory-only-staff")
                 self.assertEqual(list(Path(directory).iterdir()), [])
 
+    def test_approval_test_runs_device_flow_only_and_revokes(self):
+        for parent, path in [("cloudflare", "kv-admin/data/cloudflare/master"), ("linode", "kv-admin/data/linode/parent")]:
+            with self.subTest(parent=parent), patch.object(mint, "job_staff_login", return_value="synthetic-staff") as login, \
+                    patch.object(mint, "gateway_login") as gateway, patch.object(mint, "bao_json") as api, \
+                    patch.object(mint, "Api") as provider, \
+                    patch.object(mint, "bao", return_value=subprocess.CompletedProcess([], 0)) as bao, \
+                    patch("sys.stdout", new_callable=io.StringIO) as out:
+                mint.main(["--job-approval", "approval-test", "--parent", parent])
+                login.assert_called_once_with(path)
+                gateway.assert_not_called()
+                api.assert_not_called()
+                provider.assert_not_called()
+                self.assertEqual(bao.call_args_list[-1].args, (["token", "revoke", "-self"], "synthetic-staff"))
+                self.assertEqual(json.loads(out.getvalue()), {"approval_test": "granted", "request_path": path, "parent_read": False})
+
+    def test_approval_test_denial_and_plain_mode_release_nothing(self):
+        with patch.object(mint, "job_staff_login", side_effect=SystemExit("denied")), patch.object(mint, "bao") as bao:
+            with self.assertRaises(SystemExit):
+                mint.main(["--job-approval", "approval-test"])
+            bao.assert_not_called()
+        with patch.object(mint, "job_staff_login") as login, patch("sys.stderr", new_callable=io.StringIO):
+            with self.assertRaises(SystemExit):
+                mint.main(["approval-test"])
+            login.assert_not_called()
+
     def test_auth_denial_precedes_parent_read(self):
         with patch.object(mint, "job_staff_login", side_effect=SystemExit("denied")),                 patch.object(mint, "gateway_login") as gateway, patch.object(mint, "bao_json") as api:
             with self.assertRaises(SystemExit):
