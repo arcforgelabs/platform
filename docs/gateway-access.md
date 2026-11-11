@@ -363,12 +363,19 @@ The lock is in code. `platform-role-self` holds
 `/run/platform-tofu/gateway-role.lock` alone, because a role run changes the
 tools every other job uses. Every other job (`platform-tofu`,
 `platform-openbao`, `platform-wazuh`, `platform-workstation`) holds it shared,
-plus a lock for its own stack or target (platform#527). A taken lock refuses
-the run at once; nothing waits.
+plus a lock for its own stack or target (platform#527).
 
-The locks are the only rule for which jobs run together. There is no separate
-slot: jobs with no shared lock may run at the same time, and a job that meets a
-taken lock stops and runs again later. A short API-only read takes no lock.
+The locks are the only rule for which jobs run together, for every caller:
+an operator at a workstation, Arc or Aegis. There is no
+separate slot and no hand ordering. Jobs with no shared lock run at the same
+time. A job that meets a taken lock waits in line: it prints
+`waiting: <who> holds <lock>`, starts by itself when the lock frees and prints
+`got <lock>`. After one hour (`LOCK_WAIT`) it stops with nothing done and says
+so. A short API-only read takes no lock.
+
+The lock gives no order between jobs that wait for the same lock. If one job
+needs another job's result (a check that needs a role run first), run them in
+one session, one after the other.
 
 While a queue is open, merge to platform `main` only what the queue owner
 allows. A merge that changes a path in a job's `files` makes

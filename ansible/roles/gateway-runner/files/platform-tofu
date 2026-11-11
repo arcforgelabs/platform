@@ -259,18 +259,31 @@ no_apply_running() { # <stack name>
   fi
 }
 
+# A taken lock is a queue, not a refusal: wait for it, say so, and stop with
+# nothing done after LOCK_WAIT seconds (the same rule as platform-role-self).
+LOCK_WAIT=3600
+
+wait_lock() { # <fd> <flock mode flag> <lock file> <who holds it>
+  flock "$2" -n "$1" && return 0
+  echo "waiting: $4 holds $3; this run starts when it ends (up to $LOCK_WAIT s)" >&2
+  flock "$2" -w "$LOCK_WAIT" "$1" || die "$4 still holds $3 after $LOCK_WAIT s; nothing ran, run again"
+  echo "got $3; starting" >&2
+}
+
 role_shared() { # a gateway role run (platform-role-self) holds it alone (#527)
   root_dir "$LOCK_DIR"
   exec 8>"$LOCK_DIR/gateway-role.lock"
-  flock -s -n 8 || die "a gateway role run holds $LOCK_DIR/gateway-role.lock; run again when it ends"
+  wait_lock 8 -s "$LOCK_DIR/gateway-role.lock" "a gateway role run"
 }
 
 lock() { # one OpenTofu run per stack on this host
   root_dir "$LOCK_DIR"
-  no_apply_running "$1"
   role_shared
   exec 9>"$LOCK_DIR/$1.lock"
-  flock -n 9 || die "another run on this stack holds $LOCK_DIR/$1.lock"
+  wait_lock 9 -x "$LOCK_DIR/$1.lock" "another run on this stack"
+  # Checked with the stack lock held: the run we waited for has ended, so a
+  # running apply unit now is one a killed run left behind.
+  no_apply_running "$1"
 }
 
 apply() {

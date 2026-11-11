@@ -6,6 +6,8 @@ import io
 import os
 import tarfile
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -47,17 +49,46 @@ class RoleSelfTests(unittest.TestCase):
         locks = os.path.join(self.dest, "locks")
         held = rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=locks)
         rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=locks)  # jobs share it
-        with self.assertRaisesRegex(rs.Refused, "another job holds"):
-            rs.host_lock(rs.ROLE_LOCK, lock_dir=locks)
+        with self.assertRaisesRegex(rs.Refused, "another job still holds"):
+            rs.host_lock(rs.ROLE_LOCK, lock_dir=locks, wait=0)
         os.close(held)
 
     def test_a_job_is_refused_while_a_role_run_holds_the_lock(self):
         locks = os.path.join(self.dest, "locks")
         held = rs.host_lock(rs.ROLE_LOCK, lock_dir=locks)
-        with self.assertRaisesRegex(rs.Refused, "a gateway role run holds"):
-            rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=locks)
+        with self.assertRaisesRegex(rs.Refused, "a gateway role run still holds.*nothing ran"):
+            rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=locks, wait=0)
         os.close(held)
         os.close(rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=locks))
+
+    def test_a_job_waits_in_line_and_starts_when_the_lock_frees(self):
+        locks = os.path.join(self.dest, "locks")
+        held = rs.host_lock("c0test", lock_dir=locks)
+        threading.Timer(0.3, os.close, (held,)).start()
+        with mock.patch.object(rs, "LOCK_POLL", 0.05), mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            start = time.monotonic()
+            os.close(rs.host_lock("c0test", lock_dir=locks, wait=10))
+        self.assertGreaterEqual(time.monotonic() - start, 0.25)
+        self.assertIn("waiting: another job holds", err.getvalue())
+        self.assertIn("starting", err.getvalue())
+
+    def test_a_waiting_job_stops_with_nothing_done_after_the_limit(self):
+        locks = os.path.join(self.dest, "locks")
+        held = rs.host_lock(rs.ROLE_LOCK, lock_dir=locks)
+        with mock.patch.object(rs, "LOCK_POLL", 0.05), mock.patch("sys.stderr", new_callable=io.StringIO):
+            start = time.monotonic()
+            with self.assertRaisesRegex(rs.Refused, "still holds .* after 0 s; nothing ran"):
+                rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=locks, wait=0.2)
+        self.assertLess(time.monotonic() - start, 2)
+        os.close(held)
+
+    def test_jobs_on_other_targets_never_wait(self):
+        locks = os.path.join(self.dest, "locks")
+        role = rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=locks)
+        one = rs.host_lock("customer-c0test", lock_dir=locks, wait=0)
+        two = rs.host_lock("keycloak", lock_dir=locks, wait=0)
+        for fd in (role, one, two):
+            os.close(fd)
 
     def test_a_lock_folder_others_can_open_is_refused(self):
         locks = os.path.join(self.dest, "open")
