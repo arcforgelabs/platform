@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Run the staff Keycloak playbook on prod-staff-keycloak, from a commit on main. Root only.
 
-    sudo platform-staff-keycloak check|apply main|<40-character commit on main>
+    sudo platform-staff-keycloak check|apply main|<40-character commit on main>|<release tag>
 
 check   ansible-playbook playbooks/staff-keycloak.yml --check --diff
 apply   the same without --check
@@ -29,7 +29,7 @@ import sys
 ROLE_SELF = "/usr/local/sbin/platform-role-self"
 WORK = "/var/lib/platform-staff-keycloak"
 BACKUP_ENV = "/etc/arcforge/secrets/staff-keycloak/backup.env"
-REF = re.compile(r"main|[0-9a-f]{40}")
+REF = re.compile(r"main|[0-9a-f]{40}|v[0-9]{4}\.[1-9][0-9]?\.[1-9][0-9]?(?:-beta\.[1-9][0-9]{0,2})?")
 VALUE = re.compile(r"[\x21-\x7e]{1,4096}")
 BACKUP_NAMES = ("r2_access_key_id", "r2_secret_access_key")
 

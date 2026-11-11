@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Run one customer Keycloak deploy step on this host, from a commit on main. Root only.
 
-    sudo platform-keycloak <step> main|<40-character commit on main>
+    sudo platform-keycloak <step> main|<40-character commit on main>|<release tag>
 
 Steps (tofu/keycloak-host/README.md, "Apply", platform#170, #215 step 5.1):
 
@@ -38,7 +38,7 @@ import sys
 
 ROLE_SELF = "/usr/local/sbin/platform-role-self"
 WORK = "/var/lib/platform-keycloak"
-REF = re.compile(r"main|[0-9a-f]{40}")
+REF = re.compile(r"main|[0-9a-f]{40}|v[0-9]{4}\.[1-9][0-9]?\.[1-9][0-9]?(?:-beta\.[1-9][0-9]{0,2})?")
 STEPS = ("keys", "playbook", "realm", "migrate-management", "check-management", "retire-bootstrap", "master-events", "profile-schema", "profile-schema-bootstrap", "profile-review", "profile-adopt", "staff-status", "staff-invite")
 SCRIPT = "scripts/keycloak/gateway-deploy.sh"
 

@@ -29,14 +29,17 @@ Merge is source publication, not a deployment trigger (Platform #960).
 CI (`.github/workflows/ci.yml`) runs checks only. No workflow plans, applies
 or writes a Deploy record (see **No runner route** below).
 
-For each cut, the operator must name the reviewed main commit, target and
-Deploy record before running an existing gateway command. Keep independent
+For each cut, the operator must name the reviewed source, target and
+Deploy record before running an existing gateway command. The source is a
+release tag (`vYYYY.M.N-beta.K` or `vYYYY.M.N`, [release policy](releasing.md))
+or a reviewed main commit. Keep independent
 review, required checks, queue admission, the code locks and secret custody.
 Record the actual source and result; verify the post-apply plan. A revert also requires its own explicit cut.
 
 - **Host installation:** the existing admitted
-  `sudo -n platform-role-self <full-reviewed-main-SHA>` fetches that main
-  commit and runs the fixed gateway role under its exclusive lock. Other
+  `sudo -n platform-role-self <release tag|full-reviewed-main-SHA>` fetches
+  that commit and runs the fixed gateway role under its exclusive lock. A tag
+  must name a commit on its own `release/YYYY.M.N` branch. Other
   host jobs use only their existing installed, target-bounded wrappers.
 - **OpenTofu:** the ordinary operator form is
   `sudo -n platform-tofu apply tofu/<stack>` from a clean copy of the selected

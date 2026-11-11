@@ -50,7 +50,7 @@ If you cannot publish, say so in the step issue. The board catches up at the nex
 
 Every change to a live host, provider or cluster gets a **Deploy record** issue: what changed, where, the PR or commit, the command, the result, and how to undo it. Close it when the result is verified. Jobs that one go approves are also listed on a **Deploy queue** issue (`docs/gateway-access.md`, "One go for a queue"). No workflow creates or closes Deploy records.
 
-Merge never deploys. Open a Deploy record before each explicit operator cut, naming the reviewed main commit, target, commands, expected changes and undo route. Use the existing [manual gateway route](gateway-access.md#manual-deployment-cuts), with its authority, queue, lock and admission gates. Record the actual source and result, including the post-apply plan; close only after verification. Failed or uncertain effects stay open for reconciliation, not an automatic retry on the next merge.
+Merge never deploys. Open a Deploy record before each explicit operator cut, naming the release tag and its commit (or the reviewed main commit), target, commands, expected changes and undo route. Use the existing [manual gateway route](gateway-access.md#manual-deployment-cuts), with its authority, queue, lock and admission gates. Record the actual source and result, including the post-apply plan; close only after verification. Failed or uncertain effects stay open for reconciliation, not an automatic retry on the next merge.
 
 A manual change outside a merged PR needs a `break-glass` issue first. Within 24 hours a PR writes the change into git, or the change is reverted.
 

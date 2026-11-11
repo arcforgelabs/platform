@@ -32,6 +32,7 @@ Read `VISION.md` before starting work. `README.md` indexes the rest. This file o
 
 - **New to platform work:** [agent handover](docs/handover/README.md) (draft) and its [dated state](docs/handover/state.md).
 - **Recording work and deploys:** [tracking](docs/tracking.md).
+- **Releases and channels:** [release policy](docs/releasing.md).
 - **Gateway steps and Samuel's hand steps:** [gateway access](docs/gateway-access.md).
 - **Tests and proof:** [proof policy](.agents/skills/platform-testing/SKILL.md#proof-policy); [writing tests](vendor/openclaw/docs/help/testing/writing-tests.md) for authoring.
 - **Work cards:** [work cards](docs/work-cards.md), read before you take or change a card.

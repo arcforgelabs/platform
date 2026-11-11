@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Deploy only Aegis, from merged platform source.
 
-    sudo -n platform-maintenance-gateway keys|check|apply|sandbox-test|restore-test|model-login main|<main commit>
+    sudo -n platform-maintenance-gateway keys|check|apply|sandbox-test|restore-test|model-login main|<main commit>|<release tag>
 
 No host, path, Ansible option or shell command is accepted from the caller.
 The shared deployment owner enforces main ancestry, locks and transient secrets.

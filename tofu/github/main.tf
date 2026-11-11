@@ -89,6 +89,86 @@ resource "github_repository_ruleset" "main" {
   }
 }
 
+# Release channels (docs/releasing.md), as upstream openclaw/openclaw: main is
+# dev; release/YYYY.M.N carries one train's beta and stable tags. A release
+# branch takes fixes only, as cherry-pick pull requests with the same check as
+# main, because the gateway job scripts run a release tag's code as root.
+resource "github_repository_ruleset" "release_branches" {
+  name        = "release branches"
+  repository  = "platform"
+  target      = "branch"
+  enforcement = "active"
+
+  conditions {
+    ref_name {
+      include = ["refs/heads/release/*"]
+      exclude = []
+    }
+  }
+
+  rules {
+    deletion                = true
+    non_fast_forward        = true
+    required_linear_history = true
+    required_signatures     = false
+
+    pull_request {
+      required_approving_review_count   = 0
+      require_code_owner_review         = false
+      dismiss_stale_reviews_on_push     = true
+      require_last_push_approval        = false
+      required_review_thread_resolution = false
+      allowed_merge_methods             = ["squash"]
+    }
+
+    required_status_checks {
+      strict_required_status_checks_policy = false
+      do_not_enforce_on_create             = true
+
+      dynamic "required_check" {
+        for_each = local.required_checks
+        content {
+          context        = required_check.value
+          integration_id = local.github_actions_app_id
+        }
+      }
+    }
+  }
+
+  bypass_actors {
+    actor_type  = "OrganizationAdmin"
+    bypass_mode = "pull_request"
+  }
+
+  bypass_actors {
+    actor_id    = 5 # the repository admin role
+    actor_type  = "RepositoryRole"
+    bypass_mode = "pull_request"
+  }
+}
+
+# Release tags never move and are never deleted (upstream: "Keep tags
+# immutable: never move or reuse a tag"). A fix gets a new version. No bypass.
+resource "github_repository_ruleset" "release_tags" {
+  name        = "release tags"
+  repository  = "platform"
+  target      = "tag"
+  enforcement = "active"
+
+  conditions {
+    ref_name {
+      include = ["refs/tags/v*"]
+      exclude = []
+    }
+  }
+
+  rules {
+    deletion         = true
+    update           = true
+    non_fast_forward = true
+  }
+}
+
 # Labels on this repo, from .github/labels.json (platform#250, phase 1). The
 # path rules in .github/labeler.yml use them. A label made by hand and not in
 # the file is left alone; add it to the file to manage it. Removing a label
