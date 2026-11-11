@@ -1,12 +1,14 @@
 import { useClaws } from '@/lib/api'
 import { Page, QueryView } from '@/components/page'
 import { ClawCard } from './claw-card'
+import { TwoStepNudge } from './two-step-nudge'
 
 export function Claws() {
   const query = useClaws()
 
   return (
     <Page title='Claws' description='Open a claw to start. No new password.'>
+      <TwoStepNudge />
       <QueryView query={query} what='The claw list'>
         {(claws) =>
           claws.length === 0 ? (

@@ -74,8 +74,8 @@ run "worker_from_the_bundle" {
   }
 
   assert {
-    condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name]) == toset(["ASSETS", "CLAWS", "ACCESS_TEAM_DOMAIN", "ACCESS_AUD"])
-    error_message = "The Worker gets its static assets, the claw list and the two Access values, and nothing else: no secret in v1."
+    condition     = toset([for b in cloudflare_workers_script.console["console"].bindings : b.name]) == toset(["ASSETS", "CLAWS", "ACCESS_TEAM_DOMAIN", "ACCESS_AUD", "ACCOUNTS_URL"])
+    error_message = "The Worker gets its static assets, the claw list, the two Access values and the account page address, and nothing else: no secret in v1."
   }
 
   assert {

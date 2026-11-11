@@ -56,3 +56,9 @@ variable "serve_hostname" {
   description = "Attach the Worker to the console address. Keep false until the Worker passes its test on the Access app."
   default     = false
 }
+
+variable "accounts_url" {
+  type        = string
+  description = "Keycloak's account pages for the arcforge realm (tofu/keycloak). The console's Sign-in and security page links to Signing in there."
+  default     = "https://accounts.arcforge.au/realms/arcforge/account"
+}

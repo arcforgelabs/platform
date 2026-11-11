@@ -1,0 +1,1 @@
+import{s as e}from"./index-BAk_v4Wl.js";var t=e;export{t as component};
