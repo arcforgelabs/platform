@@ -1,0 +1,41 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "InvokeInAustraliaOnly",
+      "Effect": "Allow",
+      "Action": ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+      "Resource": [
+        "arn:aws:bedrock:ap-southeast-2:{ACCOUNT}:inference-profile/au.*",
+        "arn:aws:bedrock:ap-southeast-4:{ACCOUNT}:inference-profile/au.*",
+        "arn:aws:bedrock:ap-southeast-2::foundation-model/*",
+        "arn:aws:bedrock:ap-southeast-4::foundation-model/*"
+      ]
+    },
+    {
+      "Sid": "UseBedrockApiKey",
+      "Effect": "Allow",
+      "Action": "bedrock:CallWithBearerToken",
+      "Resource": "*"
+    },
+    {
+      "Sid": "NoOtherRegion",
+      "Effect": "Deny",
+      "Action": "bedrock:*",
+      "Resource": "*",
+      "Condition": {"StringNotEquals": {"aws:RequestedRegion": ["ap-southeast-2", "ap-southeast-4"]}}
+    },
+    {
+      "Sid": "NoProfileThatLeavesAustralia",
+      "Effect": "Deny",
+      "Action": "bedrock:*",
+      "Resource": ["arn:aws:bedrock:*:*:inference-profile/global.*", "arn:aws:bedrock:*:*:inference-profile/apac.*"]
+    },
+    {
+      "Sid": "NoRetentionChange",
+      "Effect": "Deny",
+      "Action": ["bedrock:PutAccountDataRetention", "bedrock-mantle:*"],
+      "Resource": "*"
+    }
+  ]
+}
