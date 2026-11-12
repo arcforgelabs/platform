@@ -253,3 +253,13 @@ The restore drill joins as tag:openbao-drill, separate from production voters.
 Only the gateway reaches its SSH/API; neither drill nor production voters can
 reach each other's API/cluster ports, and the drill cannot reach the unseal box.
 The original production/unseal resource addresses remain unchanged.
+
+Two limits, on purpose:
+
+- The drill keeps its old static seal and has no route to the unseal box, so
+  it cannot open a snapshot made after the seal move. The #675 follow-up
+  "Transit-sealed isolated restore drill" adds that route and seal; until
+  then the drill is not a restore proof.
+- The new drill tag changes only the drill's join key. A drill host that is
+  already running keeps `tag:openbao`. Check that no drill host runs before
+  this stack and `tofu/tailscale` are applied.
