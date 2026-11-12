@@ -398,6 +398,30 @@ class PlaceKeyTests(unittest.TestCase):
             code, _, _ = self.run_main([destination, name, "--replace"], value)
             self.assertEqual(code, 1, (destination, name))
 
+    def test_console_credit_values_have_their_form_and_files(self):
+        for env in ("plan", "apply"):
+            target = os.path.join(self.dir, env, "console.env")
+            os.makedirs(os.path.dirname(target), 0o700, exist_ok=True)
+            with open(target, "w") as stream:
+                stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+            os.chmod(target, 0o600)
+        key = "c" * 40
+        ids = ('{"rate_card_id":"00000000-0000-4000-8000-000000000001",'
+               '"credit_product_id":"00000000-0000-4000-8000-000000000002",'
+               '"credit_type_id":"00000000-0000-4000-8000-000000000003"}')
+        for destination, name, value in (("apply/console.env", "TF_VAR_metronome_api_key", key),
+                                         ("plan/console.env", "TF_VAR_metronome_config", ids),
+                                         ("apply/console.env", "TF_VAR_metronome_config", ids)):
+            code, out, err = self.run_main([destination, name], value)
+            self.assertEqual(code, 0, err)
+            self.assertNotIn(value, out + err)
+        for destination, name, value in (("plan/console.env", "TF_VAR_metronome_api_key", key),
+                                         ("apply/tailscale.env", "TF_VAR_metronome_config", ids),
+                                         ("apply/console.env", "TF_VAR_metronome_config", ids.replace("0001", "ZZZZ")),
+                                         ("apply/console.env", "TF_VAR_metronome_config", '{"rate_card_id":"x"}')):
+            code, _, _ = self.run_main([destination, name, "--replace"], value)
+            self.assertEqual(code, 1, (destination, name))
+
     def test_refuses_an_open_file(self):
         os.chmod(self.env, 0o644)
         code, _, err = self.run_main(["apply/tailscale.env", "TF_VAR_linode_token"], "a" * 64)

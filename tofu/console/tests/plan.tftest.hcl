@@ -344,3 +344,60 @@ run "only_catalogue_products_on_sale" {
   }
   expect_failures = [terraform_data.catalogue_check]
 }
+
+run "no_credits_by_default" {
+  command = plan
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+  }
+
+  assert {
+    condition     = length([for b in cloudflare_workers_script.console["console"].bindings : b if contains(["CREDITS_MODE", "CREDIT_PACKS", "METRONOME_CONFIG", "METRONOME_API_KEY"], b.name)]) == 0
+    error_message = "No credits binding until credits is true."
+  }
+}
+
+run "credits_with_every_value" {
+  command = plan
+  variables {
+    console_bundle_dir         = "tests/fixtures/bundle"
+    order_db                   = true
+    order_db_bound             = true
+    test_checkout              = true
+    checkout_price_ids         = { personal = "price_test1" }
+    stripe_test_secret_key     = "rk_test_fixture"
+    stripe_test_webhook_secret = "whsec_fixture"
+    credits                    = true
+    credit_packs               = [{ sku = "credits-50", label = "A$50 of credit", price_id = "price_test50", price_cents = 5000, commit_cents = 4545 }]
+    metronome_config           = { rate_card_id = "00000000-0000-4000-8000-000000000001", credit_product_id = "00000000-0000-4000-8000-000000000002", credit_type_id = "00000000-0000-4000-8000-000000000003" }
+    metronome_api_key          = "fixture-metronome-key"
+  }
+
+  assert {
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "CREDITS_MODE"]) == "sandbox" && jsondecode(one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "CREDIT_PACKS"])) == [{ sku = "credits-50", label = "A$50 of credit", price_id = "price_test50", price_cents = 5000, commit_cents = 4545 }]
+    error_message = "The Worker gets sandbox mode and the packs as the JSON credits.ts reads."
+  }
+
+  assert {
+    condition     = jsondecode(one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "METRONOME_CONFIG"])).credit_type_id == "00000000-0000-4000-8000-000000000003" && one([for b in cloudflare_workers_script.console["console"].bindings : b.type if b.name == "METRONOME_API_KEY"]) == "secret_text"
+    error_message = "The Metronome IDs are plain text; the Metronome key is a secret binding."
+  }
+}
+
+run "no_credits_without_checkout" {
+  command = plan
+  variables {
+    credits          = true
+    credit_packs     = [{ sku = "credits-50", label = "A$50 of credit", price_id = "price_test50", price_cents = 5000, commit_cents = 4545 }]
+    metronome_config = { rate_card_id = "00000000-0000-4000-8000-000000000001", credit_product_id = "00000000-0000-4000-8000-000000000002", credit_type_id = "00000000-0000-4000-8000-000000000003" }
+  }
+  expect_failures = [var.credits]
+}
+
+run "no_pack_with_gst_in_the_commit" {
+  command = plan
+  variables {
+    credit_packs = [{ sku = "credits-50", label = "A$50 of credit", price_id = "price_test50", price_cents = 5000, commit_cents = 5000 }]
+  }
+  expect_failures = [var.credit_packs]
+}
