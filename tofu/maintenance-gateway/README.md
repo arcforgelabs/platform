@@ -205,10 +205,10 @@ Model sign-in and these live checks remain open until deployment.
 
 ## Console-driven access (account_access)
 
-Aegis is box `bhkbde` of the Arc Forge account `c235hc` (tofu/keycloak
-internal.tf). The Platform console lists it under that account
-(tofu/console internal.tf), and the account's Owner and Admins set its user
-list there: Keycloak groups `/boxes/bhkbde/operate` and `/administer`.
+Not in use. Samuel, 12 November 2026: the maintenance host is not a box to
+set up in the console until it has a specification. So the console does not
+list it and the box user sync does not run it. The switch below exists in
+code, stays off, and reserves box ID `bhkbde` in account `c235hc`.
 
 `account_access` (default `false`) moves this box from the explicit staff
 list to that list:
@@ -225,7 +225,5 @@ arcforge.au, or `support_email` not on the list means no write. So set the
 box's user list in the console first, with `support_email` on it, then turn
 `account_access` on in a pull request and apply this stack, then run the
 Gateway. `staff` stays a required input until that change is live and proven;
-it is not used while `account_access` is on. A change of the list in the
-console reaches the box with no operator step: the gateway's box user sync
-(`platform-box-users-sync`, every 2 minutes) sees `account_access` on at the
-last role-run commit and runs `platform-maintenance-gateway apply` at that commit.
+it is not used while `account_access` is on. A change of the list would reach
+the box only at an operator's Gateway run.

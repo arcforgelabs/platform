@@ -20,12 +20,12 @@ on the box (platform#1078, design review 3.5):
 4. when the lists differ from the last lists this job applied to that box,
    `platform-customer-gateway users <box id> <commit>`.
 
-Arc Forge's own boxes (the team and maintenance hosts) are synced the same
-way, but only while their stack's account_access is on at that commit
-(tofu/work-gateway and tofu/maintenance-gateway variables.tf). Their box IDs
-and account are platform-customer-gateway's constants, and the run is that
-host's own job: `platform-team-gateway apply <commit>` or
-`platform-maintenance-gateway apply <commit>`. Off, or unreadable: no run.
+Arc Forge's own team box is synced the same way, but only while its stack's
+account_access is on at that commit (tofu/work-gateway variables.tf). Its
+box ID and account are platform-customer-gateway's constants, and the run is
+that host's own job: `platform-team-gateway apply <commit>`. Off, or
+unreadable: no run. The maintenance host is not in the console and is not
+synced.
 
 It keeps only a SHA-256 of each box's last applied lists, never an address.
 It prints box IDs and results only. A failed run is tried again with the same
@@ -105,10 +105,9 @@ def boxes_on_main(github, repo: str, token: str, sha: str) -> list[tuple[str, st
     return out
 
 
-# Arc Forge's own boxes: (stack, the box ID's name in platform-customer-gateway, the host's job).
+# Arc Forge's own boxes in the console: (stack, the box ID's name in platform-customer-gateway, the host's job).
 INTERNAL = (
     ("tofu/work-gateway", "TEAM_BOX", "/usr/local/sbin/platform-team-gateway"),
-    ("tofu/maintenance-gateway", "MAINTENANCE_BOX", "/usr/local/sbin/platform-maintenance-gateway"),
 )
 
 

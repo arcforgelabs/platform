@@ -138,13 +138,16 @@ class Internal(unittest.TestCase):
         on = 'variable "account_access" {\n  default = true\n}\n'
 
         def github(method, path, token):
-            if "maintenance-gateway" in path:
-                raise OSError("no answer")
             self.assertEqual(path, "/repos/o/r/contents/tofu/work-gateway/variables.tf?ref=" + "a" * 40)
             return {"content": base64.b64encode(on.encode()).decode()}
 
+        def no_answer(method, path, token):
+            raise OSError("no answer")
+
+        # Only the team box: the maintenance host is not in the console.
         self.assertEqual(s.internal_boxes(github, "o/r", "t", "a" * 40, pcg),
                          {"bvmb6e": ("c235hc", "/usr/local/sbin/platform-team-gateway")})
+        self.assertEqual(s.internal_boxes(no_answer, "o/r", "t", "a" * 40, pcg), {})
         self.assertEqual(s.internal_boxes(github, "o/r", "t", "a" * 40, types.SimpleNamespace()), {})
 
 

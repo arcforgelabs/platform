@@ -8,13 +8,11 @@
 variable "internal_boxes" {
   type = list(object({
     id       = string
-    label    = string
     hostname = string
   }))
-  description = "Arc Forge's own boxes, shown under the Arc Forge account. IDs from scripts/customers/client-id new --box; they are reserved there. Not secret."
+  description = "Arc Forge's own boxes, shown under the Arc Forge account. No name here: a box's name is the Owner's choice, never code, so the console shows the address until the box has a name. IDs from scripts/customers/client-id new --box; they are reserved there. Not secret."
   default = [
-    { id = "bvmb6e", label = "RoboForge", hostname = "team.arcforge.space" }, # tofu/work-gateway
-    { id = "bhkbde", label = "Aegis", hostname = "aegis.arcforge.au" },       # tofu/maintenance-gateway
+    { id = "bvmb6e", hostname = "team.arcforge.space" }, # tofu/work-gateway
   ]
 
   validation {
@@ -28,7 +26,7 @@ locals {
   internal_claws = var.staff_account_id == "" ? [] : [
     for b in var.internal_boxes : {
       name     = b.id
-      label    = b.label
+      label    = b.hostname
       hostname = b.hostname
       groups   = ["claw:${b.id}"]
       account  = var.staff_account_id

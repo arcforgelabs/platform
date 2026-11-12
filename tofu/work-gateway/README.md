@@ -264,9 +264,10 @@ real operator plan, runtime deployment or restore.
 
 ## Console-driven access (account_access)
 
-RoboForge is box `bvmb6e` of the Arc Forge account `c235hc` (tofu/keycloak
-internal.tf). The Platform console lists it under that account
-(tofu/console internal.tf), and the account's Owner and Admins set its user
+This stack's host is box `bvmb6e` of the Arc Forge account `c235hc`
+(tofu/keycloak internal.tf). RoboForge is the agent on the box, not the box.
+The Platform console lists the box under that account by its address
+(tofu/console internal.tf holds no name: a box's name is the Owner's choice), and the account's Owner and Admins set its user
 list there: Keycloak groups `/boxes/bvmb6e/operate` and `/administer`.
 
 `account_access` (default `false`) moves this box from the explicit staff
