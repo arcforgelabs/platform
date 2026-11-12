@@ -11,6 +11,19 @@
     name: alloy
     selection: hold
 
+# Another job can make /var/lib/arcforge first with umask 077 (the Keycloak
+# backup script's mkdir -p, the OpenBao recovery copy on the gateway), so it is
+# root-only and Alloy cannot reach the metrics folder: every text file metric
+# is lost (node_textfile_scrape_error 1, seen 12 Nov 2026). Group alloy may pass
+# through; no one else may list or enter it.
+- name: Alloy can pass through the arcforge folder
+  ansible.builtin.file:
+    path: /var/lib/arcforge
+    state: directory
+    owner: root
+    group: alloy
+    mode: "0710"
+
 - name: Alloy folders
   ansible.builtin.file:
     path: "{{ item.path }}"
