@@ -45,7 +45,7 @@
        Add a new operator here and in the inventory in one pull request. -->
   <rule id="100302" level="10">
     <if_sid>100300</if_sid>
-    <hostname type="pcre2">^prod-forge-gateway(-next)?$</hostname>
+    <hostname type="pcre2">^prod-forge-gateway$</hostname>
     <user type="pcre2">^samuel$</user>
     <list field="srcip" lookup="address_match_key">etc/lists/arcforge-operator-devices</list>
     <description>Operator sign-in as $(dstuser) from $(srcip) on prod-forge-gateway (operator device)</description>
@@ -54,7 +54,7 @@
 
   <rule id="100303" level="10">
     <if_sid>100300</if_sid>
-    <hostname type="pcre2">^prod-forge-gateway(-next)?$</hostname>
+    <hostname type="pcre2">^prod-forge-gateway$</hostname>
     <user type="pcre2">^arc-operator$</user>
     <match type="pcre2">: ED25519-CERT SHA256:\S+ ID .+ \(serial \d+\) CA ED25519 SHA256:C1lMn35PaW7xep4jCu4CGVD9up0l\+GYBmrHMMbrKS1I$</match>
     <description>Operator sign-in as $(dstuser) from $(srcip) on prod-forge-gateway (OpenBao certificate)</description>
