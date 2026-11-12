@@ -12,6 +12,8 @@ import re
 import shlex
 import unittest
 
+import yaml
+
 ROLE = Path(__file__).resolve().parent.parent
 FILES = ROLE / "files"
 REPO = ROLE.parents[2]
@@ -78,6 +80,10 @@ class Units(unittest.TestCase):
     def test_the_alloy_folder_lets_the_group_write(self):
         tasks = (AGENT / "tasks" / "alloy.yml").read_text()
         self.assertIn('{ path: /var/lib/arcforge/metrics, owner: alloy, mode: "0775" }', tasks)
+        # The reader and Alloy reach the folder through its parent as group alloy.
+        parent = next(t for t in yaml.safe_load(tasks) if t.get("name") == "Alloy can pass through the arcforge folder")
+        self.assertEqual(parent["ansible.builtin.file"],
+                         {"path": "/var/lib/arcforge", "state": "directory", "owner": "root", "group": "alloy", "mode": "0710"})
 
     def test_timer_is_daily_persistent_and_spread(self):
         self.assertEqual(setting(TIMER, "OnCalendar"), "daily")
