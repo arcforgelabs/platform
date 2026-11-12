@@ -9,6 +9,9 @@ locals {
   # repo is trusted. Read from pkgs.tailscale.com on 2026-10-14.
   tailscale_apt_key_fpr = "2596A99EAAB33821893C0A79458CA832957F5868" # gitleaks:allow (public key fingerprint)
 
+  # Additional voters exist only in the production default workspace.
+  raft_nodes = terraform.workspace == "default" && var.label == "prod-forge-openbao" ? toset(["prod-forge-openbao-2", "prod-forge-openbao-3"]) : toset([])
+
   # The transit unseal box exists once, for the live cluster only. The
   # restore-drill workspace (label prod-forge-openbao-drill) never makes one.
   unseal = var.label == "prod-forge-openbao" && var.unseal_box ? toset(["prod-forge-openbao-unseal"]) : toset([])
@@ -22,7 +25,7 @@ resource "tailscale_tailnet_key" "join" {
   ephemeral           = false
   preauthorized       = true
   expiry              = 3600
-  tags                = ["tag:openbao"]
+  tags                = [var.label == "prod-forge-openbao-drill" ? "tag:openbao-drill" : "tag:openbao"]
   description         = "${var.label} first boot"
   recreate_if_invalid = "never"
 }
@@ -62,7 +65,7 @@ resource "linode_instance" "openbao" {
       tailscale_apt_key_fpr  = local.tailscale_apt_key_fpr
       authkey                = tailscale_tailnet_key.join.key
       gateway_ssh_public_key = var.gateway_ssh_public_key
-      tag                    = "tag:openbao"
+      tag                    = var.label == "prod-forge-openbao-drill" ? "tag:openbao-drill" : "tag:openbao"
     }))
   }
 
@@ -138,6 +141,61 @@ resource "linode_instance" "unseal" {
 
 resource "linode_firewall" "unseal" {
   for_each = local.unseal
+
+  label           = "${each.key}-fw"
+  tags            = ["prod", "openbao", "platform"]
+  inbound_policy  = "DROP"
+  outbound_policy = "ACCEPT"
+}
+
+# Additional voters: boxes only; Ansible joins them with transit seal.
+# Existing main/unseal resource addresses stay unchanged.
+resource "tailscale_tailnet_key" "raft_node" {
+  for_each = local.raft_nodes
+
+  reusable            = false
+  ephemeral           = false
+  preauthorized       = true
+  expiry              = 3600
+  tags                = ["tag:openbao"]
+  description         = "${each.key} first boot"
+  recreate_if_invalid = "never"
+}
+
+resource "linode_instance" "raft_node" {
+  for_each = local.raft_nodes
+
+  label  = each.key
+  region = var.region
+  type   = var.instance_type
+  image  = var.image
+  tags   = ["prod", "openbao", "platform"]
+
+  swap_size       = 0
+  authorized_keys = [trimspace(var.gateway_ssh_public_key)]
+  backups_enabled = false
+  firewall_id     = linode_firewall.raft_node[each.key].id
+
+  metadata {
+    user_data = base64encode(templatefile("${path.module}/cloud-init.yaml.tftpl", {
+      hostname               = each.key
+      tailscale_version      = var.tailscale_version
+      tailscale_apt_key_fpr  = local.tailscale_apt_key_fpr
+      authkey                = tailscale_tailnet_key.raft_node[each.key].key
+      gateway_ssh_public_key = var.gateway_ssh_public_key
+      tag                    = "tag:openbao"
+    }))
+  }
+
+  lifecycle {
+    # Same reasons as the main host: a spent join key or a new deploy key
+    # must never replace the node and its Raft data.
+    ignore_changes = [metadata, authorized_keys, swap_size]
+  }
+}
+
+resource "linode_firewall" "raft_node" {
+  for_each = local.raft_nodes
 
   label           = "${each.key}-fw"
   tags            = ["prod", "openbao", "platform"]
