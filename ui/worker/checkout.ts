@@ -66,7 +66,6 @@ function configured(env: CheckoutEnv) {
   if (
     !/^(?:sk|rk)_test_.+/.test(env.STRIPE_SECRET_KEY || '') ||
     !env.CHECKOUT_DB ||
-    !env.PROVISIONING_QUEUE ||
     !env.STRIPE_WEBHOOK_SECRET ||
     !env.CHECKOUT_ORIGIN ||
     new URL(env.CHECKOUT_ORIGIN).origin !== env.CHECKOUT_ORIGIN ||
@@ -292,9 +291,12 @@ async function status(order: Order, stripe: Stripe) {
           : 'pending',
   }
 }
+// The order runner (platform-order-runner) reads paid orders from D1 through
+// the runner API (runner.ts), so the queue is optional: with none bound, the
+// outbox rows stay unsent as a record and nothing waits on them.
 export async function flushCheckoutOutbox(env: CheckoutEnv) {
-  if (!env.CHECKOUT_DB || !env.PROVISIONING_QUEUE)
-    throw new Error('Checkout outbox unavailable')
+  if (!env.CHECKOUT_DB) throw new Error('Checkout outbox unavailable')
+  if (!env.PROVISIONING_QUEUE) return
   const rows = await env.CHECKOUT_DB.prepare(
     'SELECT e.* FROM stripe_events e JOIN checkout_outbox o USING(event_id) WHERE o.sent_at IS NULL LIMIT 50'
   ).all<{ event_id: string; order_id: string; subscription_id: string }>()
@@ -362,8 +364,7 @@ async function webhook(
   accounts: AccountMaker | undefined
 ) {
   const { db, stripe } = configured(env)
-  if (!env.STRIPE_WEBHOOK_SECRET || !env.PROVISIONING_QUEUE)
-    reject(503, 'Webhook not configured')
+  if (!env.STRIPE_WEBHOOK_SECRET) reject(503, 'Webhook not configured')
   const payload = await bounded(request, 262144)
   let event: Stripe.Event
   try {

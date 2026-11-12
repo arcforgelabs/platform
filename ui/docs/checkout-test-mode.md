@@ -71,8 +71,12 @@ the event receipt and outbox atomically. A send precedes marking sent_at; crashe
 may duplicate delivery, never justify duplicate backend effects. No event ordering
 assumption is made. Unknown event types are acknowledged without provisioning.
 
-Webhook retries and the Worker's scheduled handler drain unsent rows through the
-SAME queue (50 per invocation). Platform must configure a frequent cron and an
+The order runner (platform-order-runner, platform#1078) is the backend. It reads
+paid orders from D1 through the runner API and re-fetches every Stripe fact, so
+PROVISIONING_QUEUE is optional: with no queue bound, the webhook still commits
+the receipt and outbox row, and the row stays unsent as a record.
+When a queue is bound, webhook retries and the Worker's scheduled handler drain
+unsent rows through the SAME queue (50 per invocation). Platform must configure a frequent cron and an
 alert for backlog/drain errors; there is no public replay/admin endpoint. Durable
 receipt/outbox retention and support reconciliation are activation decisions.
 

@@ -18,7 +18,9 @@ const secret = 'whsec_synthetic'
 const received: unknown[] = []
 let mf: Miniflare
 let reconfigure: (
-  override: Partial<Pick<LegacyWorkerOptions, 'bindings' | 'ratelimits'>>
+  override: Partial<
+    Pick<LegacyWorkerOptions, 'bindings' | 'ratelimits' | 'queueProducers'>
+  >
 ) => Promise<void>
 let db: Awaited<ReturnType<Miniflare['getD1Database']>>
 let orderId = ''
@@ -676,5 +678,23 @@ describe.sequential(
       expect((await getStatus({ cookie: '' })).status).toBe(429)
       await reconfigure({})
     }, 30000)
+    it('takes a paid event with no queue bound: the order runner reads D1, the outbox row stays unsent', async () => {
+      await reconfigure({ queueProducers: {} })
+      // setOptions replaces every runtime stub.
+      db = await mf.getD1Database('CHECKOUT_DB', 'checkout')
+      const before = received.length
+      expect((await event('evt_no_queue')).status).toBe(200)
+      expect(
+        await db
+          .prepare('SELECT sent_at FROM checkout_outbox WHERE event_id = ?')
+          .bind('evt_no_queue')
+          .first('sent_at')
+      ).toBeNull()
+      expect((await (await mf.getWorker('checkout')).scheduled()).outcome).toBe(
+        'ok'
+      )
+      expect(received.length).toBe(before)
+      await reconfigure({})
+    })
   }
 )
