@@ -43,8 +43,7 @@ run "claw_list_from_customer_files" {
       { name = "acme", label = "Acme", hostname = "acme.arcforge.space", account = "acme", groups = ["claw:acme"] },
       { name = "b23456", label = "Acme sales", hostname = "b23456.arcforge.space", account = "acme", groups = ["claw:b23456"] },
       { name = "beta", label = "Beta", hostname = "beta.arcforge.space", emails = ["ann@beta.example"], email_domains = [], groups = ["claw:beta"] },
-      { name = "bvmb6e", label = "RoboForge", hostname = "team.arcforge.space", groups = ["claw:bvmb6e"], account = "c235hc" },
-      { name = "bhkbde", label = "Aegis", hostname = "aegis.arcforge.au", groups = ["claw:bhkbde"], account = "c235hc" },
+      { name = "bvmb6e", label = "team.arcforge.space", hostname = "team.arcforge.space", groups = ["claw:bvmb6e"], account = "c235hc" },
     ]
     error_message = "The claw list holds one record per box: name, address, group, and the account or the staff."
   }

@@ -112,6 +112,45 @@ class Sync(unittest.TestCase):
             self.assertEqual(path.stat().st_mode & 0o077, 0)
 
 
+class Internal(unittest.TestCase):
+    """Arc Forge's own boxes are synced only while their stack says account_access is on."""
+
+    def test_only_a_plain_default_true_is_on(self):
+        on = 'variable "account_access" {\n  type    = bool\n  default = true\n}\n'
+        self.assertTrue(s.account_access_on('variable "staff" {\n  default = false\n}\n' + on))
+        for off in ("", on.replace("true", "false"), on.replace("true", "var.x"), on + on,
+                    on.replace("account_access", "other"), "# " + on):
+            self.assertFalse(s.account_access_on(off), off)
+
+    def test_the_real_stacks_are_off_and_name_the_job_boxes(self):
+        pcg = load("pcg", FILES / "platform-customer-gateway")
+        for stack, name, job in s.INTERNAL:
+            text = (REPO / stack / "variables.tf").read_text()
+            self.assertIn('variable "account_access" {', text)
+            self.assertFalse(s.account_access_on(text), "turning a stack on is its own reviewed change")
+            self.assertIn(f'id = "{getattr(pcg, name)}"', text)
+            self.assertIn(f'account = "{pcg.STAFF_ACCOUNT}"', text)
+            self.assertTrue((FILES / Path(job).name).is_file())
+
+    def test_lists_a_box_only_when_its_stack_is_on(self):
+        import base64, types
+        pcg = types.SimpleNamespace(STAFF_ACCOUNT="c235hc", TEAM_BOX="bvmb6e", MAINTENANCE_BOX="bhkbde")
+        on = 'variable "account_access" {\n  default = true\n}\n'
+
+        def github(method, path, token):
+            self.assertEqual(path, "/repos/o/r/contents/tofu/work-gateway/variables.tf?ref=" + "a" * 40)
+            return {"content": base64.b64encode(on.encode()).decode()}
+
+        def no_answer(method, path, token):
+            raise OSError("no answer")
+
+        # Only the team box: the maintenance host is not in the console.
+        self.assertEqual(s.internal_boxes(github, "o/r", "t", "a" * 40, pcg),
+                         {"bvmb6e": ("c235hc", "/usr/local/sbin/platform-team-gateway")})
+        self.assertEqual(s.internal_boxes(no_answer, "o/r", "t", "a" * 40, pcg), {})
+        self.assertEqual(s.internal_boxes(github, "o/r", "t", "a" * 40, types.SimpleNamespace()), {})
+
+
 class Commit(unittest.TestCase):
     def test_runs_only_the_role_run_commit(self):
         with tempfile.TemporaryDirectory() as d:
