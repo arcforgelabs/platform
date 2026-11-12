@@ -59,6 +59,8 @@ RUNNER_API_TOKEN = SECRETS + "/order-runner/runner-api-token.json"
 STRIPE_KEY = SECRETS + "/order-runner/stripe-restricted-key"
 TOFU = "/usr/local/sbin/platform-tofu"
 CATALOGUE = "catalogue/boxes.json"
+TEST_ACCOUNTS = "catalogue/test-accounts.json"
+PRICE_STATES = {"draft", "locked"}
 SUPPORT_EMAIL = "support@arcforge.au"
 MARKER = "# Written by platform-order-runner (account model 3.6). Change it only by a new order or a reviewed pull request."
 
@@ -132,11 +134,41 @@ def check_order(order: dict, catalogue: dict, test_accounts: set) -> dict:
     if not isinstance(order["sku"], str) or not SKU.fullmatch(order["sku"]) or order["sku"] not in catalogue:
         raise Refused("the order's product is not in the catalogue on main")
     build_of(order["sku"], catalogue)
+    if not isinstance(order["livemode"], bool):
+        raise Refused("the order's mode is not true or false")
     if order["paid"] is not True:
         raise Refused("the order is not paid")
     if order["livemode"] is not True and order["account_id"] not in test_accounts:
         raise Refused("a test-mode order for an account that is not on the test list")
+    # Samuel, 12 Nov 2026: build with draft prices now, lock them as the last
+    # step. A draft price is never sold: only a test-mode order may use it.
+    if order["livemode"] is True and catalogue[order["sku"]].get("price_state") != "locked":
+        raise Refused("a live order for a product whose price is still a draft")
     return order
+
+
+def load_catalogue(root: str) -> tuple[dict, set]:
+    """The catalogue and the test-account list from a checkout of main; or Refused."""
+    try:
+        with open(os.path.join(root, CATALOGUE)) as f:
+            catalogue = json.load(f)
+        with open(os.path.join(root, TEST_ACCOUNTS)) as f:
+            accounts = json.load(f)
+    except (OSError, ValueError, RecursionError):
+        raise Refused("the catalogue or the test-account list cannot be read")
+    if not isinstance(catalogue, dict) or not catalogue:
+        raise Refused("the catalogue is not a map of products")
+    for sku, entry in catalogue.items():
+        if not SKU.fullmatch(sku) or not isinstance(entry, dict):
+            raise Refused("a catalogue product has an invalid name or entry")
+        if set(entry) - {"label", "build", "price_state", "draft_price_aud_month"}:
+            raise Refused("a catalogue product has an unknown field")
+        if not isinstance(entry.get("price_state"), str) or entry["price_state"] not in PRICE_STATES:
+            raise Refused("a catalogue product has no price state")
+        build_of(sku, catalogue)
+    if not isinstance(accounts, list) or not all(isinstance(a, str) and ACCOUNT_ID.fullmatch(a) for a in accounts):
+        raise Refused("the test-account list is not a list of account IDs")
+    return catalogue, set(accounts)
 
 
 def build_of(sku: str, catalogue: dict) -> str:
