@@ -1,7 +1,7 @@
 <!--
-  bao-1: OpenBao audit log and configuration. Not the Raft data. The key for
-  this agent is a hand-placed file: bao-1 never reads its own monitoring keys
-  from OpenBao.
+  OpenBao boxes: the audit log and configuration. Not the Raft data. An
+  OpenBao box never reads its own monitoring keys from OpenBao: the gateway
+  brings them (tofu/grafana output, Wazuh enrolment).
 -->
 <ossec_config>
   <syscheck>

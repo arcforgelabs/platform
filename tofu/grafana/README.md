@@ -191,8 +191,8 @@ account to get past the refusal.
 | 1 | Samuel | Silence "No Wazuh alerts in Loki" in the Grafana app, with a fixed expiry of about 7 days. The rule stays. |
 | 2 | Agent | Close Deploy #975. Then finish Deploy #728 (Wazuh manager, agents and Alloy). Run #728 on a commit that contains this change, or do step 3 after it. Accept #728 only when both agents are active, Loki has `{source="wazuh"}` lines and Alloy metrics come from 3 hosts. Samuel then removes the silence. |
 | 3 | Agent | After this change merges: `sudo -n platform-wazuh manager <merge commit>`, then `sudo -n platform-wazuh agents prod-forge-gateway <merge commit>`, with a Deploy record. This puts rule 100314 on wazuh-1 and the gateway file watch on the gateway. Skip it if #728 ran on a commit that contains this change. |
-| 4 | Agent | A pull request enrols `prod-forge-openbao` and `prod-forge-openbao-unseal`: agent (`security_agents`) and Alloy (`var.alloy_hosts`). Then an apply and an agents run, with a Deploy record. Until then, 3 of the 9 critical rules are blind: "OpenBao down", "OpenBao sealed" and "OpenBao audit write failure". The unseal box has no rule at all. |
-| 5 | Agent | A pull request adds a reviewed job that stops Alloy on wazuh-1 for a fixed 15 minutes, then starts it again (for example a `platform-wazuh` subcommand). No such job exists now. Gate test 6 needs it. |
+| 4 | Agent | The code is in: the OpenBao boxes are in `security_agents` and `var.alloy_hosts`, and the tailnet lets the unseal box send agent events to wazuh-1. One Deploy record, in this order: `tofu/tailscale` apply (one grant change), `tofu/grafana` apply (new Alloy tokens only), a gateway role run (the new operator jobs), then `wazuh-agent-openbao SHA` and `wazuh-agent-openbao-unseal SHA`. Voters `-2` and `-3` get their agents run after Deploy #1118 builds them. Accept when each box shows in `agent_control -l`, `up{job="openbao"}` is 1 for it, and `free -m` on the unseal box (1 GB, no swap) leaves at least 200 MB available. Until then, 3 of the 9 critical rules are blind: "OpenBao down", "OpenBao sealed" and "OpenBao audit write failure". |
+| 5 | Agent | Done in code: `platform-wazuh alloy-pause` (Arc: `wazuh-alloy-pause`) stops Alloy on wazuh-1 for a fixed 20 minutes. wazuh-1's own timer starts it again. 20, not 15: the rule counts 15 minutes of lines, and Alloy sends the missed lines when it starts, so a 15-minute pause can end before the rule fires. Gate test 6 uses it. |
 | 6 | Agent | Run the gateway-runner role on the merge commit (`sudo -n platform-role-self <merge commit>`), with a Deploy record. This installs the new `place-key`, which accepts `TF_VAR_irm_username`. |
 | 7 | Agent | Watch the Wazuh high and critical volume by email for 24 hours. Include the gateway file watch (see below). |
 | 8 | Samuel | On the billing page of the stack, confirm that the IRM users included in Pro cover him. The expected extra cost is US$0, but this is not confirmed. Add the IRM roles above. |
@@ -246,7 +246,7 @@ Record each line on one Deploy record.
 | 3 | List the Grafana Alerting contact points, then plan again | The only receiver with an `oncall` block is `samuel-critical`, and the plan is empty. If IRM made a contact point or route of its own, import it and remove it by pull request, like `samuel-email` |
 | 4 | In-app test notification, with Do Not Disturb on | It arrives and makes a sound |
 | 5 | One safe Wazuh critical event: a reviewed sudoers change on the gateway (rule 100314) | Push in about 1 minute. Email too |
-| 6 | Stop Alloy on wazuh-1 for 15 minutes with the job from Order step 5. Do not do it by hand | "No Wazuh alerts in Loki": push and email |
+| 6 | Stop Alloy on wazuh-1 with the job from Order step 5 (`wazuh-alloy-pause`, 20 minutes). Do not do it by hand | "No Wazuh alerts in Loki": push and email, 10 to 17 minutes after the stop. "Host silent" for wazuh-1 also sends a high email. Both resolve after Alloy starts again |
 | 7 | Leave the page from test 5 unacknowledged | Phone call at about 5 minutes. Still escalating after 15 minutes, after Grafana sent "resolved". Record how many rounds the repeat step makes before IRM stops it |
 | 8 | Acknowledge in the app | The chain stops. No more push or call |
 | 9 | Do not resolve the group from test 8. Wait until the email shows "resolved". Then send the same event again | A new page arrives in a new alert group |
@@ -281,8 +281,8 @@ After the gate test, and only with Samuel's go:
 - A heartbeat for the Grafana-to-IRM hop. The Grafana Alerting integration
   type has none; it needs a separate IRM Webhook integration and an
   always-firing rule.
-- A dark-host rule for every enrolled host. The OpenBao boxes do not report
-  yet (Order, step 4).
+- A dark-host rule for every enrolled host. "Host silent" covers only a host
+  that reported once. The OpenBao boxes report after Order step 4.
 - Hand-made Grafana parts: contact point `samuel-email` and receiver `empty`.
   Import them, then remove them by code with a Deploy record.
 - The Knowledge Graph (Asserts) rules in folder `alerting-tprwygwwerdz`. They

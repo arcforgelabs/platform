@@ -271,8 +271,10 @@
     {
       // Wazuh agent events to wazuh-1. Customer hosts (tag:customer) join
       // only after Samuel's separate yes (platform#185 step 10). tag:server
-      // left with prod-forge-postgres (Deploy #327, #215 step 3.4).
-      "src": ["tag:gateway", "tag:staff-keycloak", "tag:openbao", "tag:keycloak"],
+      // left with prod-forge-postgres (Deploy #327, #215 step 3.4). The unseal
+      // box sends its agent events here too (tofu/grafana README, Order
+      // step 4): one outbound port, and wazuh-1 cannot reach it back.
+      "src": ["tag:gateway", "tag:staff-keycloak", "tag:openbao", "tag:openbao-unseal", "tag:keycloak"],
       "dst": ["tag:wazuh"],
       "ip": ["tcp:1514"],
     },
@@ -467,7 +469,8 @@
       "deny": ["tag:openbao-unseal:22", "tag:openbao-unseal:8201"],
     },
     {
-      // Nobody else reaches the unseal box, and it reaches nothing.
+      // Nobody else reaches the unseal box. It reaches only wazuh-1's agent
+      // port (its Wazuh agent).
       "src": "group:operators",
       "deny": ["tag:openbao-unseal:22", "tag:openbao-unseal:8200"],
     },
@@ -485,7 +488,8 @@
     },
     {
       "src": "tag:openbao-unseal",
-      "deny": ["tag:openbao:8200", "tag:openbao:22", "tag:gateway:22", "tag:gateway:2222", "tag:wazuh:1514", "tag:workstation:22"],
+      "accept": ["tag:wazuh:1514"],
+      "deny": ["tag:openbao:8200", "tag:openbao:22", "tag:gateway:22", "tag:gateway:2222", "tag:wazuh:22", "tag:wazuh:443", "tag:wazuh:1515", "tag:workstation:22"],
     },
     {
       // Haven: the OpenBao API and the gateway's OpenSSH 2222 only (#781).

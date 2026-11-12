@@ -139,6 +139,7 @@ options, shell syntax, extra whitespace, paths, env or SSH arguments are admitte
 | wazuh-manager | platform-wazuh manager SHA; only after success, platform-wazuh status |
 | wazuh-agent-gateway | platform-wazuh agents prod-forge-gateway SHA |
 | wazuh-agent-keycloak | platform-wazuh agents prod-keycloak SHA |
+| wazuh-agent-openbao, wazuh-agent-openbao-2, wazuh-agent-openbao-3, wazuh-agent-openbao-unseal | platform-wazuh agents prod-forge-openbao[-2\|-3\|-unseal] SHA |
 
 ### Read-only many-boxes checks (#1066)
 
@@ -212,6 +213,15 @@ It invokes only `sudo -n /usr/local/sbin/platform-wazuh status`.
 It accepts no SHA, host, query, option or extra whitespace.
 The existing dedicated sudo rule already permits this command.
 It adds no credential, principal or sudo grant.
+
+### Alloy pause for the phone gate test
+
+The literal request `wazuh-alloy-pause` invokes only
+`sudo -n /usr/local/sbin/platform-wazuh alloy-pause`: Alloy on wazuh-1 stops
+for a fixed 20 minutes, and wazuh-1's own timer starts it again (gate test 6,
+[tofu/grafana README](../tofu/grafana/README.md#gate-test)). It accepts no SHA,
+time, host or option. It pages Samuel ("No Wazuh alerts in Loki"), so run it
+only on the Deploy record of the gate test.
 
 This reads installed code, not a caller-selected source commit.
 Record the installed helper fingerprints with the shared role installation.

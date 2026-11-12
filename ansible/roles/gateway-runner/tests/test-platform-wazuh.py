@@ -312,6 +312,36 @@ class PlatformWazuhTests(unittest.TestCase):
             self.assertEqual(marker_file.read(), "nOld\n")
         self.assertFalse([c for c in held.calls if c[0] in ("ssh", "ssh-keygen")])
 
+    def test_alloy_pause_is_one_fixed_command_with_known_keys(self):
+        work = tempfile.mkdtemp()
+        device = {"ID": "nNew", "DNSName": pw.TAILNET_NAME + ".", "Tags": ["tag:wazuh"]}
+        with open(os.path.join(work, "wazuh-1.node"), "w") as f:
+            f.write("nNew\n")
+        with self.fake_tailnet(work, [device]) as held:
+            self.assertEqual(pw.main(["alloy-pause"]), 0)
+        self.assertEqual(set(held.locks), {("gateway-role", True), ("wazuh", False)})
+        ssh = [c for c in held.calls if c[0] == "ssh"]
+        self.assertEqual(ssh, [pw.SSH_KNOWN + [pw.REMOTE["alloy-pause"]]])
+        self.assertFalse([c for c in held.calls if c[0] in ("ssh-keygen", "ansible-playbook")])
+        remote = pw.REMOTE["alloy-pause"]
+        # The resume timer is made before Alloy stops, for a fixed time.
+        self.assertLess(remote.index("systemd-run"), remote.index("systemctl stop alloy.service"))
+        self.assertIn("--on-active=20min", remote)
+        self.assertIn("/usr/bin/systemctl start alloy.service", remote)
+        self.assertIn("--unit=arcforge-alloy-resume ", remote)
+
+    def test_alloy_pause_takes_no_argument_and_needs_the_recorded_host(self):
+        with mock.patch.object(pw.os, "geteuid", return_value=0):
+            for argv in (["alloy-pause", "60"], ["alloy-pause", SHA], ["alloy-pause", "--minutes", "5"]):
+                with self.assertRaises(SystemExit, msg=argv):
+                    pw.main(argv)
+        work = tempfile.mkdtemp()
+        device = {"ID": "nNew", "DNSName": pw.TAILNET_NAME + ".", "Tags": ["tag:wazuh"]}
+        with self.fake_tailnet(work, [device]) as held:
+            self.assertEqual(pw.main(["alloy-pause"]), 1)
+        self.assertFalse([c for c in held.calls if c[0] in ("ssh", "ssh-keygen")])
+        self.assertFalse(os.path.exists(os.path.join(work, "wazuh-1.node")))
+
     def test_status_refuses_when_the_wazuh_lock_is_held(self):
         rs, work = self.fake_role_self()
 
