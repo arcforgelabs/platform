@@ -1093,7 +1093,7 @@ function normalizeHeaders(obj) {
 }
 __name(normalizeHeaders, "normalizeHeaders");
 function normalizeHeader(header) {
-  return header.split("-").map((text) => text.charAt(0).toUpperCase() + text.substr(1).toLowerCase()).join("-");
+  return header.split("-").map((text2) => text2.charAt(0).toUpperCase() + text2.substr(1).toLowerCase()).join("-");
 }
 __name(normalizeHeader, "normalizeHeader");
 function pascalToCamelCase(name) {
@@ -1352,10 +1352,10 @@ var FetchHttpClient = class _FetchHttpClient extends HttpClient {
   static makeFetchWithRaceTimeout(fetchFn) {
     return async (url, init, timeout) => {
       let pendingTimeoutId;
-      const timeoutPromise = new Promise((_, reject2) => {
+      const timeoutPromise = new Promise((_, reject3) => {
         pendingTimeoutId = setTimeout(() => {
           pendingTimeoutId = null;
-          reject2(HttpClient.makeTimeoutError());
+          reject3(HttpClient.makeTimeoutError());
         }, timeout);
       });
       timeoutPromise.catch(() => {
@@ -1469,15 +1469,15 @@ var FetchHttpClientResponse = class _FetchHttpClientResponse extends HttpClientR
     return this._res.body;
   }
   async toJSON() {
-    let text;
+    let text2;
     try {
-      text = await this._requestTimeout.guard(this._res.text());
+      text2 = await this._requestTimeout.guard(this._res.text());
     } catch (e) {
       throw HttpClient.makeResponseBodyError(e);
     } finally {
       this._requestTimeout.release();
     }
-    return this._parseResponseBody(text);
+    return this._parseResponseBody(text2);
   }
   static _transformHeadersToObject(headers2) {
     const headersObj = {};
@@ -3249,7 +3249,7 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
     }
   }
   _rawRequest(method, path, params, options, usage) {
-    return new Promise((resolve, reject2) => {
+    return new Promise((resolve, reject3) => {
       try {
         const requestMethod = method.toUpperCase();
         if (requestMethod !== "POST" && params && Object.keys(params).length !== 0) {
@@ -3268,13 +3268,13 @@ ${STRIPE_NOTICE_SUPPRESSION_MESSAGE}`);
           streaming: processed.streaming
         }, usage || ["raw_request"], (err, response) => {
           if (err) {
-            reject2(err);
+            reject3(err);
           } else {
             resolve(response);
           }
         });
       } catch (err) {
-        reject2(err);
+        reject3(err);
       }
     });
   }
@@ -3764,7 +3764,7 @@ function makeAutoPagingToArray(autoPagingEach) {
     if (limit > 1e4) {
       throw Error("You cannot specify a limit of more than 10,000 items to fetch in `autoPagingToArray`; use `autoPagingEach` to iterate through longer lists.");
     }
-    const promise = new Promise((resolve, reject2) => {
+    const promise = new Promise((resolve, reject3) => {
       const items = [];
       autoPagingEach((item) => {
         items.push(item);
@@ -3775,7 +3775,7 @@ function makeAutoPagingToArray(autoPagingEach) {
         resolve(items);
       }).catch((err) => {
         attachCallSiteToError(err, callSiteStack);
-        reject2(err);
+        reject3(err);
       });
     });
     if (onDone) {
@@ -3786,7 +3786,7 @@ function makeAutoPagingToArray(autoPagingEach) {
 }
 __name(makeAutoPagingToArray, "makeAutoPagingToArray");
 function wrapAsyncIteratorWithCallback(asyncIteratorNext, onItem) {
-  return new Promise((resolve, reject2) => {
+  return new Promise((resolve, reject3) => {
     function handleIteration(iterResult) {
       if (iterResult.done) {
         resolve();
@@ -3804,7 +3804,7 @@ function wrapAsyncIteratorWithCallback(asyncIteratorNext, onItem) {
       });
     }
     __name(handleIteration, "handleIteration");
-    asyncIteratorNext().then(handleIteration).catch(reject2);
+    asyncIteratorNext().then(handleIteration).catch(reject3);
   });
 }
 __name(wrapAsyncIteratorWithCallback, "wrapAsyncIteratorWithCallback");
@@ -3862,11 +3862,11 @@ var StripeResource = class {
     const bodyData = dataInQuery ? null : data;
     const queryData = dataInQuery ? data : {};
     const callSiteStack = new Error().stack;
-    const innerPromise = new Promise((resolve, reject2) => {
+    const innerPromise = new Promise((resolve, reject3) => {
       function requestCallback(err, response) {
         if (err) {
           attachCallSiteToError(err, callSiteStack);
-          reject2(err);
+          reject3(err);
         } else {
           try {
             if (spec?.responseSchema) {
@@ -3874,7 +3874,7 @@ var StripeResource = class {
             }
             resolve(spec?.transformResponseData ? spec.transformResponseData(response) : response);
           } catch (e) {
-            reject2(e);
+            reject3(e);
           }
         }
       }
@@ -20776,6 +20776,268 @@ Stripe._requestSenderFactory = defaultRequestSenderFactory;
 Stripe.initialize(new WebPlatformFunctions());
 var stripe_esm_worker_default = Stripe;
 
+// worker/credits.ts
+var METRONOME = "https://api.metronome.com";
+var LIFE_YEARS = 2;
+var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+var reject = /* @__PURE__ */ __name((status2, message2) => {
+  throw new Rejection(status2, message2);
+}, "reject");
+function packs(env) {
+  let rows2;
+  try {
+    rows2 = JSON.parse(env.CREDIT_PACKS || "[]");
+  } catch {
+    return reject(503, "Credit packs unavailable");
+  }
+  const whole = /* @__PURE__ */ __name((n) => Number.isSafeInteger(n) && n > 0, "whole");
+  if (!Array.isArray(rows2) || rows2.some(
+    (p) => !p || typeof p.sku !== "string" || typeof p.label !== "string" || !/^price_[a-zA-Z0-9]+$/.test(p.price_id) || !whole(p.price_cents) || !whole(p.commit_cents) || p.commit_cents > p.price_cents
+  ) || new Set(rows2.map((p) => p.sku)).size !== rows2.length)
+    reject(503, "Credit packs unavailable");
+  return rows2;
+}
+__name(packs, "packs");
+function configured(env) {
+  let mc;
+  try {
+    mc = JSON.parse(env.METRONOME_CONFIG || "null");
+  } catch {
+    mc = null;
+  }
+  if (env.CREDITS_MODE !== "sandbox" || !/^(?:sk|rk)_test_.+/.test(env.STRIPE_SECRET_KEY || "") || !env.CHECKOUT_DB || !env.STRIPE_WEBHOOK_SECRET || !env.METRONOME_API_KEY || !env.CHECKOUT_ORIGIN?.startsWith("https://") || !mc || !UUID.test(mc.rate_card_id) || !UUID.test(mc.credit_product_id) || !UUID.test(mc.credit_type_id))
+    reject(503, "Credits are not configured");
+  return {
+    db: env.CHECKOUT_DB,
+    mc,
+    stripe: new stripe_esm_worker_default(env.STRIPE_SECRET_KEY, {
+      httpClient: stripe_esm_worker_default.createFetchHttpClient(),
+      maxNetworkRetries: 0,
+      timeout: 1e4
+    }),
+    metronome: metronomeClient(env.METRONOME_API_KEY)
+  };
+}
+__name(configured, "configured");
+function metronomeClient(key) {
+  return async (method, path, body4) => {
+    const res = await fetch(METRONOME + path, {
+      method,
+      headers: {
+        authorization: "Bearer " + key,
+        "content-type": "application/json"
+      },
+      body: body4 === void 0 ? void 0 : JSON.stringify(body4),
+      signal: AbortSignal.timeout(1e4)
+    });
+    const text2 = await res.text();
+    let data;
+    try {
+      data = text2 ? JSON.parse(text2) : null;
+    } catch {
+      data = null;
+    }
+    return { status: res.status, data };
+  };
+}
+__name(metronomeClient, "metronomeClient");
+var at = /* @__PURE__ */ __name((value, ...path) => path.reduce(
+  (o, k) => o && typeof o === "object" ? o[k] : void 0,
+  value
+), "at");
+var text = /* @__PURE__ */ __name((value) => typeof value === "string" && value ? value : void 0, "text");
+var rows = /* @__PURE__ */ __name((value) => Array.isArray(value) ? value : [], "rows");
+var hour = /* @__PURE__ */ __name((ms) => {
+  const d = new Date(ms);
+  d.setUTCMinutes(0, 0, 0);
+  return d;
+}, "hour");
+async function ensureContract(db, metronome, mc, accountId, now) {
+  const row = await db.prepare("SELECT * FROM credit_accounts WHERE account_id = ?").bind(accountId).first();
+  if (row?.metronome_contract_id)
+    return {
+      customer: row.metronome_customer_id,
+      contract: row.metronome_contract_id
+    };
+  let customer = row?.metronome_customer_id;
+  if (!customer) {
+    const found = await metronome(
+      "GET",
+      "/v1/customers?ingest_alias=" + encodeURIComponent(accountId)
+    );
+    if (found.status !== 200) reject(503, "Credits provider unavailable");
+    customer = text(at(found.data, "data", 0, "id"));
+    if (!customer) {
+      const made2 = await metronome("POST", "/v1/customers", {
+        name: accountId,
+        ingest_aliases: [accountId]
+      });
+      customer = made2.status === 200 ? text(at(made2.data, "data", "id")) : void 0;
+      if (!customer) reject(503, "Credits provider unavailable");
+    }
+    await db.prepare(
+      "INSERT INTO credit_accounts(account_id, metronome_customer_id) VALUES (?, ?) ON CONFLICT(account_id) DO NOTHING"
+    ).bind(accountId, customer).run();
+  }
+  let contract;
+  const made = await metronome("POST", "/v1/contracts/create", {
+    customer_id: customer,
+    rate_card_id: mc.rate_card_id,
+    starting_at: hour(now).toISOString(),
+    uniqueness_key: "credits-" + accountId
+  });
+  if (made.status === 200) contract = text(at(made.data, "data", "id"));
+  else if (made.status === 409) {
+    const list = await metronome("POST", "/v2/contracts/list", {
+      customer_id: customer
+    });
+    contract = text(
+      at(
+        rows(at(list.data, "data")).find(
+          (c) => at(c, "rate_card_id") === mc.rate_card_id
+        ),
+        "id"
+      )
+    );
+  }
+  if (!contract) reject(503, "Credits provider unavailable");
+  await db.prepare(
+    "UPDATE credit_accounts SET metronome_contract_id = ? WHERE account_id = ?"
+  ).bind(contract, accountId).run();
+  return { customer, contract };
+}
+__name(ensureContract, "ensureContract");
+async function createTopUp(env, input2) {
+  const { db, stripe } = configured(env);
+  const pack = packs(env).find((p) => p.sku === input2.sku);
+  if (!pack) reject(400, "Select an available credit pack");
+  const price = await stripe.prices.retrieve(pack.price_id);
+  if (price.livemode || !price.active || price.type !== "one_time" || price.currency !== "aud" || price.unit_amount !== pack.price_cents)
+    reject(503, "Test credit price unavailable");
+  const id = crypto.randomUUID();
+  await db.prepare(
+    "INSERT INTO credit_topups(id, account_id, created_by, sku, price_id, price_cents, commit_cents, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+  ).bind(
+    id,
+    input2.accountId,
+    input2.uid,
+    pack.sku,
+    pack.price_id,
+    pack.price_cents,
+    pack.commit_cents,
+    Date.now()
+  ).run();
+  const session = await stripe.checkout.sessions.create(
+    {
+      mode: "payment",
+      line_items: [{ price: pack.price_id, quantity: 1 }],
+      client_reference_id: id,
+      metadata: { topup_id: id, account_id: input2.accountId },
+      payment_intent_data: {
+        metadata: { topup_id: id, account_id: input2.accountId }
+      },
+      // A tax invoice for the GST collected now (cash basis, Samuel).
+      invoice_creation: { enabled: true },
+      // Adaptive pricing showed US dollars in the sandbox proof.
+      adaptive_pricing: { enabled: false },
+      success_url: env.CHECKOUT_ORIGIN + "/?topup=" + id,
+      cancel_url: env.CHECKOUT_ORIGIN + "/?topup=" + id
+    },
+    { idempotencyKey: "topup-v1-" + id }
+  );
+  if (session.livemode || !session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
+    reject(502, "Unexpected provider answer");
+  await db.prepare("UPDATE credit_topups SET session_id = ? WHERE id = ?").bind(session.id, id).run();
+  return { topup_id: id, url: session.url };
+}
+__name(createTopUp, "createTopUp");
+async function creditEvent(env, event) {
+  const { db, stripe, metronome, mc } = configured(env);
+  const session = event.data.object;
+  const topupId = session.metadata?.topup_id;
+  if (!topupId || !UUID.test(topupId)) reject(400, "Missing top-up reference");
+  const row = await db.prepare("SELECT * FROM credit_topups WHERE id = ?").bind(topupId).first();
+  if (!row || row.session_id !== session.id) reject(400, "Unknown top-up");
+  await db.prepare(
+    "INSERT INTO credit_events(event_id, topup_id, type, received_at) VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING"
+  ).bind(event.id, topupId, event.type, Date.now()).run();
+  if (row.commit_id) return;
+  const live = await stripe.checkout.sessions.retrieve(row.session_id);
+  if (live.livemode || live.mode !== "payment" || live.metadata?.topup_id !== row.id || live.currency !== "aud" || live.amount_total !== row.price_cents)
+    reject(502, "Provider top-up mismatch");
+  if (live.payment_status !== "paid") {
+    if (event.type === "checkout.session.async_payment_failed")
+      await db.prepare(
+        "UPDATE credit_topups SET failed_at = ? WHERE id = ? AND failed_at IS NULL"
+      ).bind(Date.now(), row.id).run();
+    return;
+  }
+  const paidAt = row.paid_at ?? Date.now();
+  await db.prepare(
+    "UPDATE credit_topups SET paid_at = ? WHERE id = ? AND paid_at IS NULL"
+  ).bind(paidAt, row.id).run();
+  await addCommit(db, metronome, mc, row, paidAt);
+}
+__name(creditEvent, "creditEvent");
+async function addCommit(db, metronome, mc, row, paidAt) {
+  const { customer, contract } = await ensureContract(
+    db,
+    metronome,
+    mc,
+    row.account_id,
+    paidAt
+  );
+  const start = hour(paidAt);
+  const end = new Date(start);
+  end.setUTCFullYear(end.getUTCFullYear() + LIFE_YEARS);
+  const name = "Top-up " + row.id;
+  const edit = await metronome("POST", "/v2/contracts/edit", {
+    customer_id: customer,
+    contract_id: contract,
+    uniqueness_key: "topup-" + row.id,
+    add_commits: [
+      {
+        product_id: mc.credit_product_id,
+        type: "PREPAID",
+        priority: 10,
+        name,
+        access_schedule: {
+          credit_type_id: mc.credit_type_id,
+          schedule_items: [
+            {
+              amount: row.commit_cents / 100,
+              starting_at: start.toISOString(),
+              ending_before: end.toISOString()
+            }
+          ]
+        }
+      }
+    ]
+  });
+  let commitId;
+  if (edit.status === 200)
+    commitId = text(at(edit.data, "data", "edit", "add_commits", 0, "id"));
+  else if (edit.status === 409) {
+    const got = await metronome("POST", "/v2/contracts/get", {
+      customer_id: customer,
+      contract_id: contract
+    });
+    commitId = text(
+      at(
+        rows(at(got.data, "data", "commits")).find(
+          (c) => at(c, "name") === name
+        ),
+        "id"
+      )
+    );
+  }
+  if (!commitId) reject(503, "Credit not added yet");
+  await db.prepare(
+    "UPDATE credit_topups SET commit_id = ? WHERE id = ? AND commit_id IS NULL"
+  ).bind(commitId, row.id).run();
+}
+__name(addCommit, "addCommit");
+
 // worker/checkout.ts
 var Rejection = class extends Error {
   constructor(status2, message2) {
@@ -20787,22 +21049,22 @@ var Rejection = class extends Error {
     __name(this, "Rejection");
   }
 };
-var reject = /* @__PURE__ */ __name((status2, message2) => {
+var reject2 = /* @__PURE__ */ __name((status2, message2) => {
   throw new Rejection(status2, message2);
 }, "reject");
 var json = /* @__PURE__ */ __name((data, status2 = 200) => Response.json(data, { status: status2, headers: { "cache-control": "no-store" } }), "json");
 function catalogue(env) {
-  const rows = JSON.parse(env.CHECKOUT_CATALOGUE || "[]");
-  if (!Array.isArray(rows) || rows.some(
+  const rows2 = JSON.parse(env.CHECKOUT_CATALOGUE || "[]");
+  if (!Array.isArray(rows2) || rows2.some(
     (p) => !p || typeof p.sku !== "string" || typeof p.label !== "string" || !/^price_[a-zA-Z0-9]+$/.test(p.price_id)
-  ) || new Set(rows.map((p) => p.sku)).size !== rows.length)
-    reject(503, "Catalogue unavailable");
-  return rows;
+  ) || new Set(rows2.map((p) => p.sku)).size !== rows2.length)
+    reject2(503, "Catalogue unavailable");
+  return rows2;
 }
 __name(catalogue, "catalogue");
-function configured(env) {
+function configured2(env) {
   if (!/^(?:sk|rk)_test_.+/.test(env.STRIPE_SECRET_KEY || "") || !env.CHECKOUT_DB || !env.PROVISIONING_QUEUE || !env.STRIPE_WEBHOOK_SECRET || !env.CHECKOUT_ORIGIN || new URL(env.CHECKOUT_ORIGIN).origin !== env.CHECKOUT_ORIGIN || !env.CHECKOUT_ORIGIN.startsWith("https://"))
-    reject(503, "Test checkout is not configured");
+    reject2(503, "Test checkout is not configured");
   return {
     db: env.CHECKOUT_DB,
     stripe: new stripe_esm_worker_default(env.STRIPE_SECRET_KEY, {
@@ -20812,7 +21074,7 @@ function configured(env) {
     })
   };
 }
-__name(configured, "configured");
+__name(configured2, "configured");
 async function bounded(request, max) {
   const reader = request.body?.getReader();
   if (!reader) return "";
@@ -20824,7 +21086,7 @@ async function bounded(request, max) {
     size += value.byteLength;
     if (size > max) {
       await reader.cancel();
-      reject(413, "Request too large");
+      reject2(413, "Request too large");
     }
     chunks.push(value);
   }
@@ -20844,7 +21106,7 @@ async function input(request) {
     return JSON.parse(await bounded(request, 8192));
   } catch (e) {
     if (e instanceof Rejection) throw e;
-    return reject(400, "Invalid JSON");
+    return reject2(400, "Invalid JSON");
   }
 }
 __name(input, "input");
@@ -20860,24 +21122,24 @@ __name(hash, "hash");
 async function limited(request, env) {
   const ip = request.headers.get("CF-Connecting-IP");
   if (!env.CHECKOUT_LIMITER || !ip)
-    reject(503, "Checkout protection unavailable");
+    reject2(503, "Checkout protection unavailable");
   if (!(await env.CHECKOUT_LIMITER.limit({ key: await hash(ip) })).success)
-    reject(429, "Too many requests. Try again later.");
+    reject2(429, "Too many requests. Try again later.");
 }
 __name(limited, "limited");
 async function owner(request, db) {
   const raw = request.headers.get("cookie")?.match(/(?:^|;\s*)__Host-checkout=([a-f0-9-]{36})\.([a-f0-9]{64})(?:;|$)/);
-  if (!raw) reject(404, "Order not found");
+  if (!raw) reject2(404, "Order not found");
   const order = await db.prepare(
     "SELECT * FROM checkout_orders WHERE id = ? AND capability_hash = ?"
   ).bind(raw[1], await hash(raw[2])).first();
-  if (!order) reject(404, "Order not found");
+  if (!order) reject2(404, "Order not found");
   return order;
 }
 __name(owner, "owner");
 async function verifyHuman(request, env, token) {
   if (!env.TURNSTILE_SECRET_KEY || typeof token !== "string" || !token || token.length > 2048)
-    reject(400, "Complete the security check");
+    reject2(400, "Complete the security check");
   const result = await fetch(
     "https://challenges.cloudflare.com/turnstile/v0/siteverify",
     {
@@ -20892,19 +21154,19 @@ async function verifyHuman(request, env, token) {
   );
   const body4 = await result.json();
   if (!result.ok || body4.success !== true || body4.hostname !== new URL(env.CHECKOUT_ORIGIN).hostname || body4.action !== "checkout")
-    reject(400, "Security check failed. Try again.");
+    reject2(400, "Security check failed. Try again.");
 }
 __name(verifyHuman, "verifyHuman");
 async function createSession(order, env, returnPath = "/buy/status") {
-  const { db, stripe } = configured(env);
+  const { db, stripe } = configured2(env);
   if (order.session_id) {
     const session2 = await stripe.checkout.sessions.retrieve(order.session_id);
     if (session2.livemode || session2.metadata?.order_id !== order.id)
-      reject(502, "Provider order mismatch");
+      reject2(502, "Provider order mismatch");
     return session2;
   }
   if (Date.now() - order.created_at >= 23 * 36e5)
-    reject(409, "Order expired. Contact support before starting again.");
+    reject2(409, "Order expired. Contact support before starting again.");
   const session = await stripe.checkout.sessions.create(
     {
       mode: "subscription",
@@ -20923,7 +21185,7 @@ async function createSession(order, env, returnPath = "/buy/status") {
     },
     { idempotencyKey: "checkout-v1-" + order.id }
   );
-  if (session.livemode) reject(502, "Unexpected provider mode");
+  if (session.livemode) reject2(502, "Unexpected provider mode");
   await db.prepare("UPDATE checkout_orders SET session_id = ? WHERE id = ?").bind(session.id, order.id).run();
   return session;
 }
@@ -20934,7 +21196,7 @@ async function status(order, stripe) {
     expand: ["line_items"]
   });
   if (session.livemode || session.metadata?.order_id !== order.id || session.line_items?.data.length !== 1 || session.line_items.data[0].price?.id !== order.price_id || session.line_items.data[0].quantity !== 1)
-    reject(502, "Provider order mismatch");
+    reject2(502, "Provider order mismatch");
   if (!session.subscription)
     return { status: session.status === "expired" ? "failure" : "pending" };
   const subscription = await stripe.subscriptions.retrieve(
@@ -20942,11 +21204,11 @@ async function status(order, stripe) {
     { expand: ["latest_invoice"] }
   );
   if (subscription.livemode || subscription.metadata.order_id !== order.id || subscription.items.data.length !== 1 || subscription.items.data[0].price.id !== order.price_id)
-    reject(502, "Provider subscription mismatch");
+    reject2(502, "Provider subscription mismatch");
   const invoice = subscription.latest_invoice;
   let paymentFailed = false;
   if (invoice && typeof invoice !== "string") {
-    if (invoice.livemode) reject(502, "Unexpected provider mode");
+    if (invoice.livemode) reject2(502, "Unexpected provider mode");
     paymentFailed = ["void", "uncollectible"].includes(invoice.status || "");
     if (invoice.status === "open") {
       const payments = await stripe.invoicePayments.list({
@@ -20957,7 +21219,7 @@ async function status(order, stripe) {
       const payment = payments.data.find((p) => p.is_default);
       const intent = payment?.payment.payment_intent;
       if (payment?.livemode || intent && typeof intent !== "string" && intent.livemode)
-        reject(502, "Unexpected provider mode");
+        reject2(502, "Unexpected provider mode");
       paymentFailed ||= payment?.status === "canceled" || Boolean(
         intent && typeof intent !== "string" && (intent.status === "canceled" || intent.status === "requires_payment_method" && intent.last_payment_error)
       );
@@ -20974,10 +21236,10 @@ __name(status, "status");
 async function flushCheckoutOutbox(env) {
   if (!env.CHECKOUT_DB || !env.PROVISIONING_QUEUE)
     throw new Error("Checkout outbox unavailable");
-  const rows = await env.CHECKOUT_DB.prepare(
+  const rows2 = await env.CHECKOUT_DB.prepare(
     "SELECT e.* FROM stripe_events e JOIN checkout_outbox o USING(event_id) WHERE o.sent_at IS NULL LIMIT 50"
   ).all();
-  for (const row of rows.results) {
+  for (const row of rows2.results) {
     await env.PROVISIONING_QUEUE.send({
       schema_version: 1,
       source: "stripe",
@@ -20996,12 +21258,12 @@ async function openAccount(db, orderId, accounts) {
     "SELECT created_by, account_name FROM checkout_orders WHERE id = ? AND account_id IS NULL AND account_name IS NOT NULL"
   ).bind(orderId).first();
   if (!row) return;
-  if (!accounts) reject(503, "Accounts unavailable");
+  if (!accounts) reject2(503, "Accounts unavailable");
   let made;
   try {
     made = await accounts.createAccount(row.created_by, row.account_name);
   } catch {
-    return reject(503, "Account not made yet");
+    return reject2(503, "Account not made yet");
   }
   await db.batch([
     db.prepare(
@@ -21014,9 +21276,9 @@ async function openAccount(db, orderId, accounts) {
 }
 __name(openAccount, "openAccount");
 async function webhook(request, env, accounts) {
-  const { db, stripe } = configured(env);
+  const { db, stripe } = configured2(env);
   if (!env.STRIPE_WEBHOOK_SECRET || !env.PROVISIONING_QUEUE)
-    reject(503, "Webhook not configured");
+    reject2(503, "Webhook not configured");
   const payload = await bounded(request, 262144);
   let event;
   try {
@@ -21028,10 +21290,10 @@ async function webhook(request, env, accounts) {
       stripe_esm_worker_default.createSubtleCryptoProvider()
     );
   } catch {
-    return reject(400, "Invalid Stripe signature");
+    return reject2(400, "Invalid Stripe signature");
   }
   if (event.livemode || "livemode" in event.data.object && event.data.object.livemode)
-    reject(400, "Live events are not accepted");
+    reject2(400, "Live events are not accepted");
   let orderId;
   let subscriptionId;
   switch (event.type) {
@@ -21039,8 +21301,12 @@ async function webhook(request, env, accounts) {
     case "checkout.session.async_payment_succeeded":
     case "checkout.session.async_payment_failed": {
       const session = event.data.object;
+      if (session.mode === "payment" && session.metadata?.topup_id) {
+        await creditEvent(env, event);
+        return json({ received: true });
+      }
       if (session.livemode || session.mode !== "subscription")
-        reject(400, "Invalid test subscription");
+        reject2(400, "Invalid test subscription");
       orderId = session.metadata?.order_id;
       subscriptionId = typeof session.subscription === "string" ? session.subscription : session.subscription?.id;
       break;
@@ -21060,9 +21326,9 @@ async function webhook(request, env, accounts) {
     default:
       return json({ received: true });
   }
-  if (!orderId || !subscriptionId) reject(400, "Missing order reference");
+  if (!orderId || !subscriptionId) reject2(400, "Missing order reference");
   const order = await db.prepare("SELECT id FROM checkout_orders WHERE id = ?").bind(orderId).first();
-  if (!order) reject(400, "Unknown order");
+  if (!order) reject2(400, "Unknown order");
   const writes = [
     db.prepare(
       "INSERT INTO stripe_events(event_id, order_id, subscription_id, received_at) VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING"
@@ -21087,7 +21353,7 @@ async function handleCheckout(request, env, accounts) {
   try {
     const path = new URL(request.url).pathname;
     if (path === "/webhooks/stripe") {
-      if (request.method !== "POST") reject(405, "Method not allowed");
+      if (request.method !== "POST") reject2(405, "Method not allowed");
       return await webhook(request, env, accounts);
     }
     if (path === "/checkout/catalogue" && request.method === "GET") {
@@ -21096,23 +21362,23 @@ async function handleCheckout(request, env, accounts) {
         site_key: env.TURNSTILE_SITE_KEY || null
       });
     }
-    const { db, stripe } = configured(env);
+    const { db, stripe } = configured2(env);
     await limited(request, env);
     if (request.method === "GET" && path === "/checkout/status")
       return json(await status(await owner(request, db), stripe));
-    if (request.method !== "POST") reject(405, "Method not allowed");
+    if (request.method !== "POST") reject2(405, "Method not allowed");
     if (request.headers.get("origin") !== env.CHECKOUT_ORIGIN)
-      reject(403, "Origin not allowed");
+      reject2(403, "Origin not allowed");
     if (path === "/checkout/orders") {
       const body4 = await input(request);
       if (!body4 || Object.keys(body4).some((k) => !["sku", "turnstile_token"].includes(k)))
-        reject(400, "Only a catalogue selection is accepted");
+        reject2(400, "Only a catalogue selection is accepted");
       const product = catalogue(env).find((p) => p.sku === body4.sku);
-      if (!product) reject(400, "Select an available product");
+      if (!product) reject2(400, "Select an available product");
       await verifyHuman(request, env, body4.turnstile_token);
       const price = await stripe.prices.retrieve(product.price_id);
       if (price.livemode || !price.active || price.type !== "recurring")
-        reject(503, "Test subscription price unavailable");
+        reject2(503, "Test subscription price unavailable");
       const id = crypto.randomUUID();
       const secret = Array.from(
         crypto.getRandomValues(new Uint8Array(32)),
@@ -21138,7 +21404,7 @@ async function handleCheckout(request, env, accounts) {
     if (path === "/checkout/session") {
       const session = await createSession(await owner(request, db), env);
       if (!session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
-        reject(409, "Checkout is closed. Check payment status.");
+        reject2(409, "Checkout is closed. Check payment status.");
       return json({ url: session.url });
     }
     return json({ error: "Not found" }, 404);
@@ -21150,15 +21416,15 @@ async function handleCheckout(request, env, accounts) {
 }
 __name(handleCheckout, "handleCheckout");
 async function createAccountOrder(env, input2) {
-  const { db, stripe } = configured(env);
-  if (!env.CHECKOUT_LIMITER) reject(503, "Checkout protection unavailable");
+  const { db, stripe } = configured2(env);
+  if (!env.CHECKOUT_LIMITER) reject2(503, "Checkout protection unavailable");
   if (!(await env.CHECKOUT_LIMITER.limit({ key: await hash("uid:" + input2.uid) })).success)
-    reject(429, "Too many requests. Try again later.");
+    reject2(429, "Too many requests. Try again later.");
   const product = catalogue(env).find((p) => p.sku === input2.sku);
-  if (!product) reject(400, "Select an available product");
+  if (!product) reject2(400, "Select an available product");
   const price = await stripe.prices.retrieve(product.price_id);
   if (price.livemode || !price.active || price.type !== "recurring")
-    reject(503, "Test subscription price unavailable");
+    reject2(503, "Test subscription price unavailable");
   const order = {
     id: crypto.randomUUID(),
     // No capability cookie: the signed-in Owner is the authority. The hash
@@ -21187,26 +21453,26 @@ async function createAccountOrder(env, input2) {
   ).run();
   const session = await createSession(order, env, "/?order=" + order.id);
   if (!session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
-    reject(409, "Checkout is closed. Check payment status.");
+    reject2(409, "Checkout is closed. Check payment status.");
   return { order_id: order.id, url: session.url };
 }
 __name(createAccountOrder, "createAccountOrder");
 async function accountOrderStatus(env, accountId, orderId) {
-  const { db, stripe } = configured(env);
+  const { db, stripe } = configured2(env);
   const order = await db.prepare("SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?").bind(orderId, accountId).first();
-  if (!order) reject(404, "Order not found");
+  if (!order) reject2(404, "Order not found");
   return status(order, stripe);
 }
 __name(accountOrderStatus, "accountOrderStatus");
 async function firstBoxStatus(env, uid, orderId) {
-  const { db, stripe } = configured(env);
+  const { db, stripe } = configured2(env);
   const order = await db.prepare("SELECT * FROM checkout_orders WHERE id = ? AND created_by = ?").bind(orderId, uid).first();
-  if (!order) reject(404, "Order not found");
+  if (!order) reject2(404, "Order not found");
   return { ...await status(order, stripe), account_id: order.account_id };
 }
 __name(firstBoxStatus, "firstBoxStatus");
 function accountProducts(env) {
-  configured(env);
+  configured2(env);
   return catalogue(env).map(({ sku, label }) => ({ sku, label }));
 }
 __name(accountProducts, "accountProducts");
@@ -21224,9 +21490,9 @@ function parseClaws(raw) {
 __name(parseClaws, "parseClaws");
 function clawsFor(email, records, on = []) {
   const address = email.trim().toLowerCase();
-  const at = address.lastIndexOf("@");
-  if (at < 1) return [];
-  const domain = address.slice(at + 1);
+  const at2 = address.lastIndexOf("@");
+  if (at2 < 1) return [];
+  const domain = address.slice(at2 + 1);
   return records.filter(
     (c) => !c.account && ((c.emails ?? []).some((e) => e.toLowerCase() === address) || (c.email_domains ?? []).some((d) => d.toLowerCase() === domain))
   ).concat(on).map((c) => ({
@@ -21362,15 +21628,15 @@ var KeycloakDirectory = class _KeycloakDirectory {
     const parts = path.split("/");
     let parent = null;
     for (let i = 0; i < parts.length; i++) {
-      const at = parts.slice(0, i + 1).join("/");
-      let g = await this.group(org, at);
+      const at2 = parts.slice(0, i + 1).join("/");
+      let g = await this.group(org, at2);
       if (!g) {
         const res = parent ? await this.call("POST", `/${org.id}/groups/${parent.id}/children`, {
           name: parts[i]
         }) : await this.call("POST", `/${org.id}/groups`, { name: parts[i] });
         if (!res.ok && res.status !== 409)
           throw new KeycloakError(res.status, "make group");
-        g = await this.group(org, at);
+        g = await this.group(org, at2);
         if (!g) throw new KeycloakError(500, "group missing after create");
       }
       parent = g;
@@ -21622,10 +21888,10 @@ var KeycloakDirectory = class _KeycloakDirectory {
       const path = `boxes/${boxId}/${l}`;
       const g = l === level ? await this.ensureGroup(org, path) : await this.group(org, path);
       if (!g) continue;
-      const at = `/${org.id}/groups/${g.id}/members/${encodeURIComponent(uid)}`;
-      if (l === level) await this.ok(await this.call("PUT", at), "set box user");
+      const at2 = `/${org.id}/groups/${g.id}/members/${encodeURIComponent(uid)}`;
+      if (l === level) await this.ok(await this.call("PUT", at2), "set box user");
       else if (inside.has(`/${path}`))
-        await this.ok(await this.call("DELETE", at), "unset box user");
+        await this.ok(await this.call("DELETE", at2), "unset box user");
     }
   }
 };
@@ -21902,6 +22168,61 @@ var handleBoxes = /* @__PURE__ */ __name(async (request, ctx) => {
   }
 }, "handleBoxes");
 
+// worker/routes/credits.ts
+var ACCOUNT_ID4 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
+function topUpsFrom(env) {
+  return {
+    packs: /* @__PURE__ */ __name(async () => packs(env).map(({ sku, label, price_cents }) => ({
+      sku,
+      label,
+      price_cents
+    })), "packs"),
+    create: /* @__PURE__ */ __name((input2) => createTopUp(env, input2), "create")
+  };
+}
+__name(topUpsFrom, "topUpsFrom");
+function creditsRoute(topUps) {
+  const route = /* @__PURE__ */ __name(async (request, ctx) => {
+    const m = ctx.url.pathname.match(/^\/api\/accounts\/([^/]+)\/topups$/);
+    if (!m) return null;
+    if (!ctx.dir || !ctx.identity.uid)
+      return json2({ error: "not connected" }, 404);
+    const accountId = m[1];
+    if (!ACCOUNT_ID4.test(accountId)) throw new HttpError(404, "not found");
+    if (request.method !== "GET" && request.method !== "POST")
+      return json2({ error: "method not allowed" }, 405);
+    await authorize(ctx.dir, ctx.identity, accountId, "boxes.buy");
+    try {
+      const port = topUps(ctx);
+      if (request.method === "GET") return json2({ packs: await port.packs() });
+      let input2 = null;
+      try {
+        input2 = await request.json();
+      } catch {
+        input2 = null;
+      }
+      if (!input2 || typeof input2 !== "object" || Array.isArray(input2) || Object.keys(input2).some((k) => k !== "sku") || typeof input2.sku !== "string")
+        return json2({ error: "Only a credit pack is accepted" }, 400);
+      const made = await port.create({
+        accountId,
+        uid: ctx.identity.uid,
+        sku: input2.sku
+      });
+      await audit(ctx, accountId, "topup.create", made.topup_id);
+      return json2(made, 201);
+    } catch (e) {
+      if (e instanceof Rejection) return json2({ error: e.message }, e.status);
+      throw e;
+    }
+  }, "route");
+  return route;
+}
+__name(creditsRoute, "creditsRoute");
+var handleCredits = /* @__PURE__ */ __name((request, ctx) => creditsRoute((c) => topUpsFrom(c.checkout ?? {}))(
+  request,
+  ctx
+), "handleCredits");
+
 // worker/routes/team.ts
 var UID3 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 var PATHS = {
@@ -22032,9 +22353,9 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
 }, "handleTeam");
 
 // worker/runner.ts
-var UUID = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
+var UUID2 = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
 var BOX_ID2 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
-var ORDER = new RegExp(`^/api/runner/orders/${UUID}$`);
+var ORDER = new RegExp(`^/api/runner/orders/${UUID2}$`);
 var STATES = ["building", "built", "halted"];
 var MAX_BODY = 1024;
 var PAGE = 20;
@@ -22100,7 +22421,7 @@ async function handleRunner(request, env, deps = {}) {
 }
 __name(handleRunner, "handleRunner");
 async function openOrders(db) {
-  const rows = await db.prepare(
+  const rows2 = await db.prepare(
     `SELECT o.id AS order_id, o.account_id, o.created_by AS buyer_uid,
               o.sku, o.agent_name, o.paid_at,
               (SELECT e.subscription_id FROM stripe_events e
@@ -22113,7 +22434,7 @@ async function openOrders(db) {
           AND (r.state IS NULL OR r.state != 'built')
         ORDER BY r.state = 'halted', o.paid_at, o.id LIMIT ?`
   ).bind(PAGE).all();
-  return rows.results.map((r) => ({
+  return rows2.results.map((r) => ({
     order_id: r.order_id,
     account_id: r.account_id,
     buyer_uid: r.buyer_uid,
@@ -22160,7 +22481,7 @@ async function reportOrder(db, orderId, value) {
 __name(reportOrder, "reportOrder");
 
 // worker/index.ts
-var routes = [handleAccounts, handleTeam, handleBoxes];
+var routes = [handleAccounts, handleCredits, handleTeam, handleBoxes];
 var MAX_BODY2 = 8 * 1024;
 function writeRefused(request, env) {
   if (request.method === "GET" || request.method === "HEAD") return null;
