@@ -111,6 +111,33 @@
     insertafter: "<list>etc/lists/arcforge-deploy-sources</list>"
   notify: Check and restart wazuh-manager
 
+# The gateway operator path (rule 100302): Samuel's untagged devices and
+# the tag:workstation nodes (workstation-01 holds the operator key). A new
+# device needs approval in the tailnet, and a new workstation tag needs a
+# Tailscale policy change, which the Tailscale audit rules page on.
+- name: Operator-device list (gateway rule 100302)
+  vars:
+    wazuh_manager_peers: "{{ (wazuh_manager_tailnet_status.stdout | from_json).Peer | default({}) | dict2items | map(attribute='value') }}"
+  ansible.builtin.copy:
+    dest: "{{ wazuh_manager_ossec }}/etc/lists/arcforge-operator-devices"
+    content: |
+      {% for p in wazuh_manager_peers | sort(attribute='HostName') if p.Tags is not defined or 'tag:workstation' in p.Tags %}
+      {% for ip in p.TailscaleIPs | select('match', '^[0-9.]+$') %}
+      {{ ip }}:{{ p.HostName | regex_replace('[^A-Za-z0-9_.-]', '-') }}
+      {% endfor %}
+      {% endfor %}
+    owner: wazuh
+    group: wazuh
+    mode: "0660"
+  notify: Check and restart wazuh-manager
+
+- name: Register the operator-device list
+  ansible.builtin.lineinfile:
+    path: "{{ wazuh_manager_ossec }}/etc/ossec.conf"
+    line: "    <list>etc/lists/arcforge-operator-devices</list>"
+    insertafter: "<list>etc/lists/arcforge-person-devices</list>"
+  notify: Check and restart wazuh-manager
+
 - name: Cloud audit inputs and the manager heartbeat
   ansible.builtin.blockinfile:
     path: "{{ wazuh_manager_ossec }}/etc/ossec.conf"

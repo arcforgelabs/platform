@@ -5,8 +5,9 @@ wazuh-manager 4.14 and the arcforge_*.xml rules installed:
 
     sudo python3 -I ansible/roles/wazuh-manager/tests/test-rules.py
 
-The deploy source list must hold 100.64.0.10 (the test gateway address) and
-and the person-device list 100.70.1.1. The Keycloak decoder must be installed.
+The deploy source list must hold 100.64.0.10 (the test gateway address),
+the person-device list 100.70.1.1 and the operator-device list 100.70.1.1
+and 100.70.1.2. The Keycloak decoder must be installed.
 The samples are synthetic. Field shapes follow files/cloud_audit.py;
 provider event names marked "check in a test" in the rules are guesses until
 a real record is replayed.
@@ -169,6 +170,29 @@ CASES = [
     ("ssh on the staff keycloak box, deploy path too", "/var/log/auth.log", "syslog",
      "Oct 26 05:00:00 prod-staff-keycloak sshd[1234]: Accepted publickey for root from 100.64.0.10 port 51234 ssh2: ED25519 SHA256:abc",
      "100301", 15),
+    ("gateway operator samuel from an operator device", "/var/log/auth.log", "syslog",
+     "Oct 26 05:00:00 prod-forge-gateway sshd-session[1234]: Accepted publickey for samuel from 100.70.1.2 port 51234 ssh2: ED25519 SHA256:abc",
+     "100302", 12),
+    ("gateway operator samuel from another address", "/var/log/auth.log", "syslog",
+     "Oct 26 05:00:00 prod-forge-gateway sshd-session[1234]: Accepted publickey for samuel from 100.99.1.1 port 51234 ssh2: ED25519 SHA256:abc",
+     "100300", 15),
+    ("samuel from an operator device on another box", "/var/log/auth.log", "syslog",
+     "Oct 26 05:00:00 wazuh-1 sshd[1234]: Accepted publickey for samuel from 100.70.1.2 port 51234 ssh2: ED25519 SHA256:abc",
+     "100300", 15),
+    ("other user on the gateway from an operator device", "/var/log/auth.log", "syslog",
+     "Oct 26 05:00:00 prod-forge-gateway sshd-session[1234]: Accepted publickey for root from 100.70.1.2 port 51234 ssh2: ED25519 SHA256:abc",
+     "100300", 15),
+    ("gateway arc-operator with the OpenBao certificate", "/var/log/auth.log", "syslog",
+     "Oct 26 05:00:00 prod-forge-gateway sshd-session[1234]: Accepted publickey for arc-operator from 100.99.1.1 port 51234 ssh2: "
+     "ED25519-CERT SHA256:abc ID vault-arc-0a1b (serial 42) CA ED25519 SHA256:C1lMn35PaW7xep4jCu4CGVD9up0l+GYBmrHMMbrKS1I",
+     "100303", 12),
+    ("gateway arc-operator with another CA", "/var/log/auth.log", "syslog",
+     "Oct 26 05:00:00 prod-forge-gateway sshd-session[1234]: Accepted publickey for arc-operator from 100.99.1.1 port 51234 ssh2: "
+     "ED25519-CERT SHA256:abc ID x (serial 1) CA ED25519 SHA256:C1lMn35PaW7xep4jCu4CGVD9up0l+GYBmrHMMbrKS1I (serial 2) CA ED25519 SHA256:other",
+     "100300", 15),
+    ("gateway arc-operator with a plain key", "/var/log/auth.log", "syslog",
+     "Oct 26 05:00:00 prod-forge-gateway sshd-session[1234]: Accepted publickey for arc-operator from 100.99.1.1 port 51234 ssh2: ED25519 SHA256:abc",
+     "100300", 15),
     ("ssh arcforge user", "/var/log/auth.log", "syslog",
      "Oct 26 05:00:00 gw sshd[1234]: Accepted publickey for arcforge from 100.70.1.1 port 51234 ssh2: ED25519 SHA256:abc",
      "5715", 3),
@@ -365,9 +389,16 @@ def main():
             r = call({"version": 1, "origin": {"name": "test-rules", "module": "test"},
                       "command": "log_processing", "parameters": params})
             token = (r.get("data") or {}).get("token") or token
-        rule = ((r.get("data") or {}).get("output") or {}).get("rule") or {}
+        output = (r.get("data") or {}).get("output") or {}
+        rule = output.get("rule") or {}
         got_id, got_level = rule.get("id"), rule.get("level")
         ok = got_id == want_id and got_level == want_level
+        # Grafana picks the critical route by the text arcforge_critical in
+        # the alert line: a lower level must not carry it (a child rule of
+        # a critical rule, such as 100302).
+        if want_level < 15 and "arcforge_critical" in json.dumps(output):
+            ok = False
+            got_level = f"{got_level} with arcforge_critical"
         failed += not ok
         print(f"{'ok  ' if ok else 'FAIL'} {name}: rule {got_id} level {got_level}"
               + ("" if ok else f" (want {want_id} level {want_level})"))

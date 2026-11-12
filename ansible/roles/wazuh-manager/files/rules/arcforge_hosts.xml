@@ -6,6 +6,8 @@
   etc/lists/arcforge-deploy-sources holds the tailnet address of
   prod-forge-gateway (the wazuh-manager role writes it): its root SSH over the tailnet
   is the deploy path, so it is not a page. Every other root sign-in is.
+  etc/lists/arcforge-operator-devices (also written by the role) holds the
+  devices the gateway operator path may come from (rules 100302, 100303).
 -->
 <group name="arcforge,hosts,">
 
@@ -27,6 +29,38 @@
     <list field="srcip" lookup="not_address_match_key">etc/lists/arcforge-deploy-sources</list>
     <description>SSH sign-in as $(dstuser) from $(srcip) on $(agent.name): not the arcforge user and not the deploy path</description>
     <group>arcforge_critical,authentication_success,</group>
+  </rule>
+
+  <!-- The operator path on prod-forge-gateway is high, not critical
+       (Samuel, 12 Nov 2026): each gateway job is an SSH sign-in, so a phone
+       page per job is noise. The operator key signs in with no YubiKey
+       touch, so each sign-in still sends the high email as a trail. Only two
+       shapes get this level:
+       - samuel (platform_operators in the inventory) from a device in
+         etc/lists/arcforge-operator-devices: the untagged (person) devices
+         the gateway can see and the tag:workstation nodes, which the
+         wazuh-manager role reads from the tailnet (IPv4 only: a sign-in over
+         the IPv6 tailnet address still fires 100300);
+       - arc-operator with a certificate from the OpenBao ssh-operators CA
+         (fingerprint from the inventory, platform_openclaw_operator_ca).
+       Any other user, address or key on the gateway still fires 100300.
+       Add a new operator here and in the inventory in one pull request. -->
+  <rule id="100302" level="12">
+    <if_sid>100300</if_sid>
+    <hostname type="pcre2">^prod-forge-gateway$</hostname>
+    <user type="pcre2">^samuel$</user>
+    <list field="srcip" lookup="address_match_key">etc/lists/arcforge-operator-devices</list>
+    <description>Operator sign-in as $(dstuser) from $(srcip) on prod-forge-gateway (operator device)</description>
+    <group>arcforge_high,arcforge_operator,authentication_success,</group>
+  </rule>
+
+  <rule id="100303" level="12">
+    <if_sid>100300</if_sid>
+    <hostname type="pcre2">^prod-forge-gateway$</hostname>
+    <user type="pcre2">^arc-operator$</user>
+    <match type="pcre2">: ED25519-CERT SHA256:\S+ ID .+ \(serial \d+\) CA ED25519 SHA256:C1lMn35PaW7xep4jCu4CGVD9up0l\+GYBmrHMMbrKS1I$</match>
+    <description>Operator sign-in as $(dstuser) from $(srcip) on prod-forge-gateway (OpenBao certificate)</description>
+    <group>arcforge_high,arcforge_operator,authentication_success,</group>
   </rule>
 
   <!-- ===== File integrity ===== -->
