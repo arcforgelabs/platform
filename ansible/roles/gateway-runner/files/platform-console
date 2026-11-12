@@ -1,0 +1,53 @@
+#!/usr/bin/python3 -I
+"""Fixed console job: sudo -n platform-console migrate main|<main SHA>.
+
+Applies ui/worker/migrations to the console's D1 order database from a copy
+of merged main (scripts/console/migrate.py). Uses the root-owned main
+resolver, source unpacker and gateway locks. No caller SQL, path, account,
+credential, shell or provider operation is admitted. A Deploy record remains
+an operational prerequisite.
+"""
+import importlib.machinery
+import importlib.util
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import os
+
+
+def main(argv):
+    if len(argv) != 2 or argv[0] != "migrate" or not re.fullmatch(r"main|[0-9a-f]{40}", argv[1]):
+        raise SystemExit(__doc__)
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    loader = importlib.machinery.SourceFileLoader("platform_role_self", "/usr/local/sbin/platform-role-self")
+    rs = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(rs)
+    # The same stack lock as platform-tofu, then the role lock shared: no
+    # console apply and no role run while the tables change.
+    locks = [rs.host_lock("console"), rs.host_lock(rs.ROLE_LOCK, shared=True)]
+    with open(rs.CONFIG) as stream:
+        repo = json.load(stream)["repo"]
+    tt = rs.load("platform_github_token", rs.LIBEXEC + "/platform-github-token")
+    ps = rs.load("platform_plan_source", rs.LIBEXEC + "/platform-plan-source")
+    token = tt.installation_token({"contents": "read"})
+    sha = rs.resolve(tt.github, repo, token, argv[1])
+    # A crashed transient apply can outlive its parent and host lock (#527).
+    units = subprocess.run(["/usr/bin/systemctl", "list-units", "--plain", "--no-legend", "--type=service", "--state=active,activating,deactivating,reloading", "platform-apply-console-*"], check=True, capture_output=True, text=True)
+    if re.search(r"^platform-apply-console-[0-9]+-[0-9]+\.service", units.stdout, re.MULTILINE):
+        raise ValueError("a console apply unit remains active")
+    with tempfile.TemporaryDirectory(prefix="platform-console-", dir="/run") as dest:
+        with ps.tarball(repo, token, sha) as stream:
+            base = repo.replace("/", "-")
+            rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+        print("platform-console: migrate from main at " + sha, file=sys.stderr, flush=True)
+        return subprocess.run(["/usr/bin/python3", "-I", "scripts/console/migrate.py"], cwd=dest, env={"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}, pass_fds=locks).returncode
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Exception as error:
+        raise SystemExit("platform-console refused: " + type(error).__name__)

@@ -122,7 +122,7 @@ At the time of writing (check the owner files above):
 | `sudo -n platform-tofu new-state-key tofu/<stack>` | Print a new encrypted state passphrase file |
 | `sudo -n platform-tofu list-outputs tofu/<stack>` | Read the stack's outputs (addresses, IDs). Each sensitive output shows as `<sensitive>` |
 | `sudo -n platform-testbox plan main` / `sweep <deploy record> main [<plan id> ...]` / `show <run id>` | Internal test boxes (platform#804): `plan` shows the plans, cost and Crabbox commands and calls no provider; `sweep` makes, tests and deletes one cloud box per enabled plan from main's code; `show` prints one run's manifests and the Crabbox machine lists taken after each plan |
-| `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`), staff Keycloak jobs |
+| `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`, `platform-console migrate`), staff Keycloak jobs |
 
 
 These forms are root only, and **no operator can run them**:
@@ -399,7 +399,8 @@ names. Samuel picks the mode; an agent never changes it after his go.
 The lock is in code. `platform-role-self` holds
 `/run/platform-tofu/gateway-role.lock` alone, because a role run changes the
 tools every other job uses. Every other job (`platform-tofu`,
-`platform-openbao`, `platform-wazuh`, `platform-workstation`) holds it shared,
+`platform-openbao`, `platform-wazuh`, `platform-workstation`,
+`platform-console`) holds it shared,
 plus a lock for its own stack or target (platform#527).
 
 The locks are the only rule for which jobs run together, for every caller:
