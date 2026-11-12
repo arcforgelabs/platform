@@ -763,6 +763,18 @@ class BuildBox(unittest.TestCase):
             self.assertFalse(any(c == ("tofu/customers", "plan") for c in tofu.calls))
             self.assertNotIn(("tofu/console", "apply"), tofu.calls)
 
+    def test_a_replay_checks_any_plan_that_is_not_empty(self):
+        # Stage 4 was checked before (flag set), but the plan now holds a
+        # change to another box: it is checked again and never applied.
+        extra = [change('module.gateway["c0test"].module.host.linode_instance.gateway', ["update"], "linode_instance")]
+        with tempfile.TemporaryDirectory() as d:
+            state = {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901,
+                     "customers_plan": ["x"]}
+            tofu = FakeTofu({"tofu/customers": [box_plan(self.BOX, extra)], "tofu/console": []})
+            with self.assertRaises(Refused):
+                self.run_build(d, tofu, state=state)
+            self.assertNotIn(("tofu/customers", "apply"), tofu.calls)
+
     def test_a_failed_restore_test_stops_before_built(self):
         with tempfile.TemporaryDirectory() as d:
             tofu = FakeTofu({"tofu/customers": [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})

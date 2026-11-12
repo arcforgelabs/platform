@@ -803,7 +803,8 @@ def apply_stack(tofu, dest: str, stack: str, order_id: str, check, state: dict, 
     if not changes(plan) and flag in state:
         return state[flag]
     answer = check(plan)
-    state[flag] = answer if answer is not None else True
+    if flag not in state:  # keep the first answer: stage 9 reports what was made
+        state[flag] = answer if answer is not None else True
     save()
     tofu(dest, stack, "apply", "-input=false", "-no-color", planfile)
     _, after = saved_plan(tofu, dest, stack, f"{order_id}-{stack.split('/')[1]}-after", state_dir)
@@ -986,8 +987,8 @@ def run_once() -> int:
     rs = load_module("platform_role_self", ROLE_SELF)
     try:
         own = rs.host_lock(LOCK, wait=0)  # one runner at a time
-    except Exception:
-        print("platform-order-runner: another run holds the lock; next tick")
+    except rs.Refused as refused:
+        print(f"platform-order-runner: {refused}; next tick")
         return 0
     role = None
     try:
@@ -998,11 +999,16 @@ def run_once() -> int:
         token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
         plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
         pcg = load_module("platform_customer_gateway", GATEWAY_JOB)
-        token = token_tool.installation_token(GITHUB_PERMISSIONS)
+        import time
+        minted = {"token": token_tool.installation_token(GITHUB_PERMISSIONS), "at": time.monotonic()}
+        token = minted["token"]
 
         def gh(method, path, body=None):
+            # An installation token lasts one hour; a build can take longer.
+            if time.monotonic() - minted["at"] > 40 * 60:
+                minted.update(token=token_tool.installation_token(GITHUB_PERMISSIONS), at=time.monotonic())
             try:
-                return token_tool.github(method, path, token, body)
+                return token_tool.github(method, path, minted["token"], body)
             except urllib.error.HTTPError as error:
                 raise HTTPError(error.code) from None
 
