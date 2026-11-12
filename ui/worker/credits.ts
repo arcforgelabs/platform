@@ -1,0 +1,419 @@
+// Prepaid credits, build step 3 of the credits design (12 Nov 2026):
+//   POST /api/accounts/:id/topups {sku} -> 201 {topup_id, url} (Owner)
+// A top-up is paid once in Stripe Checkout (payment mode, no saved card,
+// GST included in the price). The signed checkout event then adds one
+// prepaid commit in Metronome that lasts 2 years. Metronome holds the
+// balance and counts use; the ClawRouter budget and the claw day check stop
+// use at zero (Metronome never blocks). Sandbox only until Samuel's go.
+//
+// Contract with the deploy (all or none; missing bindings fail closed):
+//   CREDITS_MODE = "sandbox"
+//   CREDIT_PACKS = JSON [{sku, label, price_id, price_cents, commit_cents}]
+//   METRONOME_CONFIG = JSON {rate_card_id, credit_product_id, credit_type_id}
+//   secret METRONOME_API_KEY
+// plus the checkout bindings (CHECKOUT_DB, STRIPE_*), shared with checkout.ts.
+import Stripe from 'stripe'
+import { Rejection, type CheckoutEnv } from './checkout'
+
+export interface CreditsEnv extends CheckoutEnv {
+  CREDITS_MODE?: string
+  CREDIT_PACKS?: string
+  METRONOME_CONFIG?: string
+  METRONOME_API_KEY?: string
+}
+type Pack = {
+  sku: string
+  label: string
+  price_id: string
+  price_cents: number
+  commit_cents: number
+}
+type MetronomeConfig = {
+  rate_card_id: string
+  credit_product_id: string
+  credit_type_id: string
+}
+type TopUp = {
+  id: string
+  account_id: string
+  sku: string
+  price_id: string
+  price_cents: number
+  commit_cents: number
+  session_id: string | null
+  paid_at: number | null
+  commit_id: string | null
+}
+
+const METRONOME = 'https://api.metronome.com'
+// Paid credits last 2 years (Samuel, 12 Nov 2026).
+const LIFE_YEARS = 2
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+const reject = (status: number, message: string): never => {
+  throw new Rejection(status, message)
+}
+
+export function packs(env: CreditsEnv): Pack[] {
+  let rows: unknown
+  try {
+    rows = JSON.parse(env.CREDIT_PACKS || '[]')
+  } catch {
+    return reject(503, 'Credit packs unavailable')
+  }
+  const whole = (n: unknown) => Number.isSafeInteger(n) && (n as number) > 0
+  if (
+    !Array.isArray(rows) ||
+    rows.some(
+      (p) =>
+        !p ||
+        typeof p.sku !== 'string' ||
+        typeof p.label !== 'string' ||
+        !/^price_[a-zA-Z0-9]+$/.test(p.price_id) ||
+        !whole(p.price_cents) ||
+        !whole(p.commit_cents) ||
+        p.commit_cents > p.price_cents
+    ) ||
+    new Set(rows.map((p) => p.sku)).size !== rows.length
+  )
+    reject(503, 'Credit packs unavailable')
+  return rows as Pack[]
+}
+
+function configured(env: CreditsEnv) {
+  let mc: MetronomeConfig | null
+  try {
+    mc = JSON.parse(env.METRONOME_CONFIG || 'null')
+  } catch {
+    mc = null
+  }
+  if (
+    env.CREDITS_MODE !== 'sandbox' ||
+    !/^(?:sk|rk)_test_.+/.test(env.STRIPE_SECRET_KEY || '') ||
+    !env.CHECKOUT_DB ||
+    !env.STRIPE_WEBHOOK_SECRET ||
+    !env.METRONOME_API_KEY ||
+    !env.CHECKOUT_ORIGIN?.startsWith('https://') ||
+    !mc ||
+    !UUID.test(mc.rate_card_id) ||
+    !UUID.test(mc.credit_product_id) ||
+    !UUID.test(mc.credit_type_id)
+  )
+    reject(503, 'Credits are not configured')
+  return {
+    db: env.CHECKOUT_DB!,
+    mc: mc!,
+    stripe: new Stripe(env.STRIPE_SECRET_KEY!, {
+      httpClient: Stripe.createFetchHttpClient(),
+      maxNetworkRetries: 0,
+      timeout: 10000,
+    }),
+    metronome: metronomeClient(env.METRONOME_API_KEY!),
+  }
+}
+
+// A thin Metronome client: one call, no retry, never echoes the body.
+export function metronomeClient(key: string) {
+  return async (
+    method: 'GET' | 'POST',
+    path: string,
+    body?: unknown
+  ): Promise<{ status: number; data: unknown }> => {
+    const res = await fetch(METRONOME + path, {
+      method,
+      headers: {
+        authorization: 'Bearer ' + key,
+        'content-type': 'application/json',
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(10000),
+    })
+    const text = await res.text()
+    let data: unknown
+    try {
+      data = text ? JSON.parse(text) : null
+    } catch {
+      data = null
+    }
+    return { status: res.status, data }
+  }
+}
+type Metronome = ReturnType<typeof metronomeClient>
+
+// Read one field from a provider answer without trusting its shape.
+const at = (value: unknown, ...path: (string | number)[]): unknown =>
+  path.reduce<unknown>(
+    (o, k) =>
+      o && typeof o === 'object'
+        ? (o as Record<string | number, unknown>)[k]
+        : undefined,
+    value
+  )
+const text = (value: unknown) =>
+  typeof value === 'string' && value ? value : undefined
+const rows = (value: unknown) => (Array.isArray(value) ? value : [])
+
+const hour = (ms: number) => {
+  const d = new Date(ms)
+  d.setUTCMinutes(0, 0, 0)
+  return d
+}
+
+// One customer and contract for each account. The account ID is the
+// customer's ingest alias, so use events name the account. Both calls are
+// safe to repeat: a second create finds the first.
+export async function ensureContract(
+  db: D1Database,
+  metronome: Metronome,
+  mc: MetronomeConfig,
+  accountId: string,
+  now: number
+): Promise<{ customer: string; contract: string }> {
+  const row = await db
+    .prepare('SELECT * FROM credit_accounts WHERE account_id = ?')
+    .bind(accountId)
+    .first<{ metronome_customer_id: string; metronome_contract_id: string }>()
+  if (row?.metronome_contract_id)
+    return {
+      customer: row.metronome_customer_id,
+      contract: row.metronome_contract_id,
+    }
+  let customer = row?.metronome_customer_id
+  if (!customer) {
+    const found = await metronome(
+      'GET',
+      '/v1/customers?ingest_alias=' + encodeURIComponent(accountId)
+    )
+    if (found.status !== 200) reject(503, 'Credits provider unavailable')
+    customer = text(at(found.data, 'data', 0, 'id'))
+    if (!customer) {
+      const made = await metronome('POST', '/v1/customers', {
+        name: accountId,
+        ingest_aliases: [accountId],
+      })
+      customer =
+        made.status === 200 ? text(at(made.data, 'data', 'id')) : undefined
+      if (!customer) reject(503, 'Credits provider unavailable')
+    }
+    await db
+      .prepare(
+        'INSERT INTO credit_accounts(account_id, metronome_customer_id) VALUES (?, ?) ON CONFLICT(account_id) DO NOTHING'
+      )
+      .bind(accountId, customer)
+      .run()
+  }
+  let contract: string | undefined
+  const made = await metronome('POST', '/v1/contracts/create', {
+    customer_id: customer,
+    rate_card_id: mc.rate_card_id,
+    starting_at: hour(now).toISOString(),
+    uniqueness_key: 'credits-' + accountId,
+  })
+  if (made.status === 200) contract = text(at(made.data, 'data', 'id'))
+  else if (made.status === 409) {
+    const list = await metronome('POST', '/v2/contracts/list', {
+      customer_id: customer,
+    })
+    contract = text(
+      at(
+        rows(at(list.data, 'data')).find(
+          (c) => at(c, 'rate_card_id') === mc.rate_card_id
+        ),
+        'id'
+      )
+    )
+  }
+  if (!contract) reject(503, 'Credits provider unavailable')
+  await db
+    .prepare(
+      'UPDATE credit_accounts SET metronome_contract_id = ? WHERE account_id = ?'
+    )
+    .bind(contract!, accountId)
+    .run()
+  return { customer: customer!, contract: contract! }
+}
+
+// The Owner starts a top-up. The row comes first, so a lost Stripe answer
+// replays the same session (Stripe idempotency key) and never a second one.
+export async function createTopUp(
+  env: CreditsEnv,
+  input: { accountId: string; uid: string; sku: string }
+): Promise<{ topup_id: string; url: string }> {
+  const { db, stripe } = configured(env)
+  const pack = packs(env).find((p) => p.sku === input.sku)
+  if (!pack) reject(400, 'Select an available credit pack')
+  const price = await stripe.prices.retrieve(pack!.price_id)
+  if (
+    price.livemode ||
+    !price.active ||
+    price.type !== 'one_time' ||
+    price.currency !== 'aud' ||
+    price.unit_amount !== pack!.price_cents
+  )
+    reject(503, 'Test credit price unavailable')
+  const id = crypto.randomUUID()
+  await db
+    .prepare(
+      'INSERT INTO credit_topups(id, account_id, created_by, sku, price_id, price_cents, commit_cents, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    )
+    .bind(
+      id,
+      input.accountId,
+      input.uid,
+      pack!.sku,
+      pack!.price_id,
+      pack!.price_cents,
+      pack!.commit_cents,
+      Date.now()
+    )
+    .run()
+  const session = await stripe.checkout.sessions.create(
+    {
+      mode: 'payment',
+      line_items: [{ price: pack!.price_id, quantity: 1 }],
+      client_reference_id: id,
+      metadata: { topup_id: id, account_id: input.accountId },
+      payment_intent_data: {
+        metadata: { topup_id: id, account_id: input.accountId },
+      },
+      // A tax invoice for the GST collected now (cash basis, Samuel).
+      invoice_creation: { enabled: true },
+      // Adaptive pricing showed US dollars in the sandbox proof.
+      adaptive_pricing: { enabled: false },
+      success_url: env.CHECKOUT_ORIGIN + '/?topup=' + id,
+      cancel_url: env.CHECKOUT_ORIGIN + '/?topup=' + id,
+    },
+    { idempotencyKey: 'topup-v1-' + id }
+  )
+  if (
+    session.livemode ||
+    !session.url ||
+    new URL(session.url).origin !== 'https://checkout.stripe.com'
+  )
+    reject(502, 'Unexpected provider answer')
+  await db
+    .prepare('UPDATE credit_topups SET session_id = ? WHERE id = ?')
+    .bind(session.id, id)
+    .run()
+  return { topup_id: id, url: session.url! }
+}
+
+// The webhook's top-up branch. The signed event only names the top-up:
+// every fact is read again from Stripe before Metronome is told.
+export async function creditEvent(
+  env: CreditsEnv,
+  event: Stripe.Event
+): Promise<void> {
+  const { db, stripe, metronome, mc } = configured(env)
+  const session = event.data.object as Stripe.Checkout.Session
+  const topupId = session.metadata?.topup_id
+  if (!topupId || !UUID.test(topupId)) reject(400, 'Missing top-up reference')
+  const row = await db
+    .prepare('SELECT * FROM credit_topups WHERE id = ?')
+    .bind(topupId!)
+    .first<TopUp>()
+  if (!row || row.session_id !== session.id) reject(400, 'Unknown top-up')
+  await db
+    .prepare(
+      'INSERT INTO credit_events(event_id, topup_id, type, received_at) VALUES (?, ?, ?, ?) ON CONFLICT(event_id) DO NOTHING'
+    )
+    .bind(event.id, topupId!, event.type, Date.now())
+    .run()
+  if (row!.commit_id) return
+  const live = await stripe.checkout.sessions.retrieve(row!.session_id!)
+  if (
+    live.livemode ||
+    live.mode !== 'payment' ||
+    live.metadata?.topup_id !== row!.id ||
+    live.currency !== 'aud' ||
+    live.amount_total !== row!.price_cents
+  )
+    reject(502, 'Provider top-up mismatch')
+  if (live.payment_status !== 'paid') {
+    if (event.type === 'checkout.session.async_payment_failed')
+      await db
+        .prepare(
+          'UPDATE credit_topups SET failed_at = ? WHERE id = ? AND failed_at IS NULL'
+        )
+        .bind(Date.now(), row!.id)
+        .run()
+    return
+  }
+  const paidAt = row!.paid_at ?? Date.now()
+  await db
+    .prepare(
+      'UPDATE credit_topups SET paid_at = ? WHERE id = ? AND paid_at IS NULL'
+    )
+    .bind(paidAt, row!.id)
+    .run()
+  await addCommit(db, metronome, mc, row!, paidAt)
+}
+
+export async function addCommit(
+  db: D1Database,
+  metronome: Metronome,
+  mc: MetronomeConfig,
+  row: TopUp,
+  paidAt: number
+) {
+  const { customer, contract } = await ensureContract(
+    db,
+    metronome,
+    mc,
+    row.account_id,
+    paidAt
+  )
+  const start = hour(paidAt)
+  const end = new Date(start)
+  end.setUTCFullYear(end.getUTCFullYear() + LIFE_YEARS)
+  const name = 'Top-up ' + row.id
+  // No invoice schedule: Stripe Checkout took the money, so Metronome must
+  // not bill it again. The uniqueness key makes a repeat answer 409.
+  const edit = await metronome('POST', '/v2/contracts/edit', {
+    customer_id: customer,
+    contract_id: contract,
+    uniqueness_key: 'topup-' + row.id,
+    add_commits: [
+      {
+        product_id: mc.credit_product_id,
+        type: 'PREPAID',
+        priority: 10,
+        name,
+        access_schedule: {
+          credit_type_id: mc.credit_type_id,
+          schedule_items: [
+            {
+              amount: row.commit_cents / 100,
+              starting_at: start.toISOString(),
+              ending_before: end.toISOString(),
+            },
+          ],
+        },
+      },
+    ],
+  })
+  let commitId: string | undefined
+  if (edit.status === 200)
+    commitId = text(at(edit.data, 'data', 'edit', 'add_commits', 0, 'id'))
+  else if (edit.status === 409) {
+    const got = await metronome('POST', '/v2/contracts/get', {
+      customer_id: customer,
+      contract_id: contract,
+    })
+    commitId = text(
+      at(
+        rows(at(got.data, 'data', 'commits')).find(
+          (c) => at(c, 'name') === name
+        ),
+        'id'
+      )
+    )
+  }
+  if (!commitId) reject(503, 'Credit not added yet')
+  await db
+    .prepare(
+      'UPDATE credit_topups SET commit_id = ? WHERE id = ? AND commit_id IS NULL'
+    )
+    .bind(commitId!, row.id)
+    .run()
+}

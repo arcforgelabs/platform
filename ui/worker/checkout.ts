@@ -1,4 +1,5 @@
 import Stripe from 'stripe'
+import { creditEvent, type CreditsEnv } from './credits'
 
 // Optional until platform activation; missing bindings always fail closed.
 export interface CheckoutEnv {
@@ -388,6 +389,11 @@ async function webhook(
     case 'checkout.session.async_payment_succeeded':
     case 'checkout.session.async_payment_failed': {
       const session = event.data.object
+      // A credit top-up (credits.ts): payment mode, no order.
+      if (session.mode === 'payment' && session.metadata?.topup_id) {
+        await creditEvent(env as CreditsEnv, event)
+        return json({ received: true })
+      }
       if (session.livemode || session.mode !== 'subscription')
         reject(400, 'Invalid test subscription')
       orderId = session.metadata?.order_id

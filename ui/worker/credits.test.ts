@@ -1,0 +1,355 @@
+import {
+  Miniflare,
+  convertV4MiniflareOptions,
+  type LegacyWorkerOptions,
+  type Request as RuntimeRequest,
+  Response as RuntimeResponse,
+} from 'miniflare'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { resolve } from 'node:path'
+import Stripe from 'stripe'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+// The real Worker, a real D1, and the Stripe and Metronome wire boundary.
+const origin = 'https://console.example'
+const secret = 'whsec_synthetic'
+const RATE_CARD = '11111111-1111-4111-8111-111111111111'
+const PRODUCT = '22222222-2222-4222-8222-222222222222'
+const AUD = '876f700e-bb2a-48d4-85e6-aa30f23fa150'
+const TOPUP = '0b0e7d3c-1111-4222-8333-444455556666'
+let mf: Miniflare
+let options: { workers: LegacyWorkerOptions[] }
+let db: Awaited<ReturnType<Miniflare['getD1Database']>>
+// Provider state the fakes read.
+let paymentStatus = 'paid'
+let amountTotal = 5000
+let loseEditResponse = false
+type Item = { amount: number; starting_at: string; ending_before: string }
+type Edit = {
+  customer_id: string
+  contract_id: string
+  uniqueness_key: string
+  add_commits: {
+    name: string
+    type: string
+    product_id: string
+    invoice_schedule?: unknown
+    access_schedule: { credit_type_id: string; schedule_items: Item[] }
+  }[]
+}
+type Row = {
+  commit_id: string | null
+  paid_at: number | null
+  failed_at: number | null
+}
+const edits: Edit[] = []
+const commits = new Map<string, { id: string; name: string }>()
+const calls: string[] = []
+
+async function event(id: string, type = 'checkout.session.completed') {
+  const payload = JSON.stringify({
+    id,
+    object: 'event',
+    type,
+    livemode: false,
+    data: {
+      object: {
+        id: 'cs_topup',
+        object: 'checkout.session',
+        mode: 'payment',
+        livemode: false,
+        metadata: { topup_id: TOPUP, account_id: 'c7k2mq' },
+      },
+    },
+  })
+  const signature = await Stripe.webhooks.generateTestHeaderStringAsync({
+    payload,
+    secret,
+  })
+  return mf.dispatchFetch(origin + '/webhooks/stripe', {
+    method: 'POST',
+    headers: { 'stripe-signature': signature },
+    body: payload,
+  })
+}
+const topup = () =>
+  db
+    .prepare('SELECT * FROM credit_topups WHERE id = ?')
+    .bind(TOPUP)
+    .first<Row>()
+
+beforeAll(async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'credits-proof-'))
+  const config = resolve(dir, 'wrangler.json')
+  writeFileSync(
+    config,
+    JSON.stringify({
+      name: 'credits-proof',
+      main: resolve('worker/index.ts'),
+      compatibility_date: '2026-10-01',
+    })
+  )
+  execFileSync(
+    'pnpm',
+    [
+      'exec',
+      'wrangler',
+      'deploy',
+      '--dry-run',
+      '--config',
+      config,
+      '--outdir',
+      dir,
+    ],
+    { stdio: 'pipe', timeout: 60000 }
+  )
+  options = {
+    workers: [
+      {
+        name: 'credits',
+        modules: true,
+        scriptPath: resolve(dir, 'index.js'),
+        modulesRoot: dir,
+        compatibilityDate: '2026-10-01',
+        d1Databases: { CHECKOUT_DB: 'orders' },
+        kvNamespaces: ['CLAWS'],
+        queueProducers: { PROVISIONING_QUEUE: 'provisioning' },
+        serviceBindings: { ASSETS: () => new RuntimeResponse('asset') },
+        bindings: {
+          CHECKOUT_ORIGIN: origin,
+          STRIPE_SECRET_KEY: 'sk_test_synthetic',
+          STRIPE_WEBHOOK_SECRET: secret,
+          CREDITS_MODE: 'sandbox',
+          METRONOME_API_KEY: 'synthetic',
+          METRONOME_CONFIG: JSON.stringify({
+            rate_card_id: RATE_CARD,
+            credit_product_id: PRODUCT,
+            credit_type_id: AUD,
+          }),
+          CREDIT_PACKS: JSON.stringify([
+            {
+              sku: 'credits-50',
+              label: 'A$50',
+              price_id: 'price_pack50',
+              price_cents: 5000,
+              commit_cents: 4545,
+            },
+          ]),
+        },
+        outboundService: async (request: RuntimeRequest) => {
+          const url = new URL(request.url)
+          calls.push(url.hostname + url.pathname)
+          if (url.hostname === 'api.stripe.com') {
+            if (url.pathname === '/v1/checkout/sessions/cs_topup')
+              return RuntimeResponse.json({
+                id: 'cs_topup',
+                mode: 'payment',
+                livemode: false,
+                currency: 'aud',
+                amount_total: amountTotal,
+                payment_status: paymentStatus,
+                metadata: { topup_id: TOPUP, account_id: 'c7k2mq' },
+              })
+            throw new Error('Unexpected Stripe request: ' + request.url)
+          }
+          if (url.hostname !== 'api.metronome.com')
+            throw new Error('Unexpected external network: ' + url.hostname)
+          expect(request.headers.get('authorization')).toBe('Bearer synthetic')
+          if (url.pathname === '/v1/customers' && request.method === 'GET')
+            return RuntimeResponse.json({ data: [] })
+          if (url.pathname === '/v1/customers')
+            return RuntimeResponse.json({ data: { id: 'cust-1' } })
+          if (url.pathname === '/v1/contracts/create')
+            return RuntimeResponse.json({ data: { id: 'contract-1' } })
+          if (url.pathname === '/v2/contracts/edit') {
+            const body = (await request.json()) as Edit
+            edits.push(body)
+            if (commits.has(body.uniqueness_key))
+              return RuntimeResponse.json(
+                { message: 'Uniqueness key already exists' },
+                { status: 409 }
+              )
+            const made = {
+              id: 'commit-' + edits.length,
+              name: body.add_commits[0].name,
+            }
+            commits.set(body.uniqueness_key, made)
+            if (loseEditResponse) {
+              loseEditResponse = false
+              return RuntimeResponse.json({ message: 'lost' }, { status: 500 })
+            }
+            return RuntimeResponse.json({
+              data: { edit: { add_commits: [made] } },
+            })
+          }
+          if (url.pathname === '/v2/contracts/get')
+            return RuntimeResponse.json({
+              data: { commits: [...commits.values()] },
+            })
+          throw new Error('Unexpected Metronome request: ' + request.url)
+        },
+      },
+    ],
+  }
+  mf = new Miniflare(convertV4MiniflareOptions(options))
+  db = await mf.getD1Database('CHECKOUT_DB', 'credits')
+  for (const file of [
+    '0001_checkout.sql',
+    '0002_order_account.sql',
+    '0003_account_audit.sql',
+    '0004_credit_topups.sql',
+  ]) {
+    const migration = readFileSync(`worker/migrations/${file}`, 'utf8').replace(
+      /^--.*$/gm,
+      ''
+    )
+    await db.batch(
+      migration
+        .split(';')
+        .filter((sql) => sql.trim())
+        .map((sql) => db.prepare(sql))
+    )
+  }
+}, 90000)
+afterAll(async () => {
+  await mf?.dispose()
+})
+
+async function freshTopUp() {
+  await db.batch([
+    db.prepare('DELETE FROM credit_events'),
+    db.prepare('DELETE FROM credit_topups'),
+  ])
+  await db
+    .prepare(
+      "INSERT INTO credit_topups(id, account_id, created_by, sku, price_id, price_cents, commit_cents, created_at, session_id) VALUES (?, 'c7k2mq', 'u-1', 'credits-50', 'price_pack50', 5000, 4545, ?, 'cs_topup')"
+    )
+    .bind(TOPUP, Date.now())
+    .run()
+  edits.length = 0
+  commits.clear()
+  calls.length = 0
+  paymentStatus = 'paid'
+  amountTotal = 5000
+}
+
+describe.sequential(
+  'credit top-up webhook: Stripe payment to Metronome commit',
+  () => {
+    it('adds one 2-year commit of the price less GST, with no Metronome invoice', async () => {
+      await freshTopUp()
+      expect((await event('evt_paid')).status).toBe(200)
+      expect(edits).toHaveLength(1)
+      const commit = edits[0].add_commits[0]
+      expect(edits[0]).toMatchObject({
+        customer_id: 'cust-1',
+        contract_id: 'contract-1',
+        uniqueness_key: 'topup-' + TOPUP,
+      })
+      expect(commit).toMatchObject({ type: 'PREPAID', product_id: PRODUCT })
+      expect(commit.invoice_schedule).toBeUndefined()
+      const item = commit.access_schedule.schedule_items[0]
+      expect(commit.access_schedule.credit_type_id).toBe(AUD)
+      expect(item.amount).toBe(45.45)
+      const start = new Date(item.starting_at)
+      const end = new Date(item.ending_before)
+      expect(start.getUTCMinutes()).toBe(0)
+      expect(end.getUTCFullYear() - start.getUTCFullYear()).toBe(2)
+      expect(end.getUTCMonth()).toBe(start.getUTCMonth())
+      const row = (await topup())!
+      expect(row.commit_id).toBe('commit-1')
+      expect(row.paid_at).toBeTypeOf('number')
+      expect(
+        await db
+          .prepare(
+            'SELECT metronome_contract_id FROM credit_accounts WHERE account_id = ?'
+          )
+          .bind('c7k2mq')
+          .first('metronome_contract_id')
+      ).toBe('contract-1')
+    })
+
+    it('does nothing more for a repeat or a second event of the same top-up', async () => {
+      expect((await event('evt_paid')).status).toBe(200)
+      expect(
+        (await event('evt_other', 'checkout.session.async_payment_succeeded'))
+          .status
+      ).toBe(200)
+      expect(edits).toHaveLength(1)
+      expect(
+        calls.filter((c) => c.startsWith('api.metronome.com'))
+      ).toHaveLength(4)
+    })
+
+    it('recovers a lost Metronome answer by the uniqueness key, never a second commit', async () => {
+      await freshTopUp()
+      loseEditResponse = true
+      expect((await event('evt_lost')).status).toBe(503)
+      expect((await topup())!.commit_id).toBeNull()
+      expect((await event('evt_lost')).status).toBe(200)
+      expect(commits.size).toBe(1)
+      expect((await topup())!.commit_id).toBe('commit-1')
+    })
+
+    it('adds nothing while the payment is not paid, and marks a failed payment', async () => {
+      await freshTopUp()
+      paymentStatus = 'unpaid'
+      expect((await event('evt_wait')).status).toBe(200)
+      expect(
+        (await event('evt_fail', 'checkout.session.async_payment_failed'))
+          .status
+      ).toBe(200)
+      expect(edits).toHaveLength(0)
+      const row = (await topup())!
+      expect(row.commit_id).toBeNull()
+      expect(row.failed_at).toBeTypeOf('number')
+    })
+
+    it('refuses a session whose amount does not match the pack', async () => {
+      await freshTopUp()
+      amountTotal = 500
+      expect((await event('evt_cheap')).status).toBe(502)
+      expect(edits).toHaveLength(0)
+    })
+
+    it('refuses an unknown top-up and a bad signature', async () => {
+      await freshTopUp()
+      await db.prepare('DELETE FROM credit_topups').run()
+      expect((await event('evt_unknown')).status).toBe(400)
+      expect(
+        (
+          await mf.dispatchFetch(origin + '/webhooks/stripe', {
+            method: 'POST',
+            headers: { 'stripe-signature': 't=1,v1=forged' },
+            body: '{}',
+          })
+        ).status
+      ).toBe(400)
+      expect(edits).toHaveLength(0)
+    })
+
+    it('fails closed when credits are not configured', async () => {
+      await freshTopUp()
+      await mf.setOptions(
+        convertV4MiniflareOptions({
+          ...options,
+          workers: [
+            {
+              ...options.workers[0],
+              bindings: {
+                ...options.workers[0].bindings,
+                CREDITS_MODE: 'live',
+              },
+            },
+          ],
+        })
+      )
+      db = await mf.getD1Database('CHECKOUT_DB', 'credits')
+      expect((await event('evt_live_mode')).status).toBe(503)
+      expect(edits).toHaveLength(0)
+      expect((await topup())!.commit_id).toBeNull()
+    })
+  }
+)
