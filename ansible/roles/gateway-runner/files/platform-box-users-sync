@@ -20,6 +20,13 @@ on the box (platform#1078, design review 3.5):
 4. when the lists differ from the last lists this job applied to that box,
    `platform-customer-gateway users <box id> <commit>`.
 
+Arc Forge's own boxes (the team and maintenance hosts) are synced the same
+way, but only while their stack's account_access is on at that commit
+(tofu/work-gateway and tofu/maintenance-gateway variables.tf). Their box IDs
+and account are platform-customer-gateway's constants, and the run is that
+host's own job: `platform-team-gateway apply <commit>` or
+`platform-maintenance-gateway apply <commit>`. Off, or unreadable: no run.
+
 It keeps only a SHA-256 of each box's last applied lists, never an address.
 It prints box IDs and results only. A failed run is tried again with the same
 lists after RETRY seconds, so a broken box is not run on every tick. An empty
@@ -95,6 +102,44 @@ def boxes_on_main(github, repo: str, token: str, sha: str) -> list[tuple[str, st
         blob = github("GET", f"/repos/{repo}/contents/customers/{name}?ref={sha}", token)
         text = base64.b64decode(blob.get("content", "")).decode()
         out += [(name[:-5], box) for box in arcforge_boxes(name[:-5], text)]
+    return out
+
+
+# Arc Forge's own boxes: (stack, the box ID's name in platform-customer-gateway, the host's job).
+INTERNAL = (
+    ("tofu/work-gateway", "TEAM_BOX", "/usr/local/sbin/platform-team-gateway"),
+    ("tofu/maintenance-gateway", "MAINTENANCE_BOX", "/usr/local/sbin/platform-maintenance-gateway"),
+)
+
+
+def account_access_on(text: str) -> bool:
+    """True when a stack's variables.tf has account_access with default = true.
+
+    Plain text: the one variable "account_access" block, and its one default
+    line. Anything else is off.
+    """
+    blocks = re.findall(r'^variable "account_access" \{\n(.*?)^\}', text, re.S | re.M)
+    if len(blocks) != 1:
+        return False
+    return re.findall(r"^\s*default\s*=\s*(\S+)\s*$", blocks[0], re.M) == ["true"]
+
+
+def internal_boxes(github, repo: str, token: str, sha: str, pcg) -> dict:
+    """{box: (account, job)} for each of our own boxes with account_access on at the commit."""
+    import base64
+    out = {}
+    for stack, name, job in INTERNAL:
+        box, account = getattr(pcg, name, ""), getattr(pcg, "STAFF_ACCOUNT", "")
+        if not BOX_ID.fullmatch(box) or not CLIENT_ID.fullmatch(account):
+            continue
+        try:
+            blob = github("GET", f"/repos/{repo}/contents/{stack}/variables.tf?ref={sha}", token)
+            text = base64.b64decode(blob.get("content", "")).decode()
+        except Exception:  # Unreadable is off: an automatic run needs a clear yes.
+            say(f"{box}: {stack} is unreadable at the commit; not synced")
+            continue
+        if account_access_on(text):
+            out[box] = (account, job)
     return out
 
 
@@ -187,9 +232,15 @@ def main(argv: list[str]) -> int:
         return 1
     pcg = load("platform_customer_gateway", GATEWAY_JOB)
     env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
-    failed = sync(boxes, pcg.keycloak_box_users,
-                  lambda box: subprocess.run([GATEWAY_JOB, "users", box, sha], env=env).returncode,
-                  time.time())
+    internal = internal_boxes(token_tool.github, repo, token, sha, pcg)
+    # A customer file can never hold one of our box IDs (client-id reserves them).
+    boxes = [pair for pair in boxes if pair[1] not in internal] + [(account, box) for box, (account, _) in internal.items()]
+
+    def run_job(box: str) -> int:
+        cmd = [internal[box][1], "apply", sha] if box in internal else [GATEWAY_JOB, "users", box, sha]
+        return subprocess.run(cmd, env=env).returncode
+
+    failed = sync(boxes, pcg.keycloak_box_users, run_job, time.time())
     return 1 if failed else 0
 
 

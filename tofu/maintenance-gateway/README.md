@@ -226,4 +226,6 @@ box's user list in the console first, with `support_email` on it, then turn
 `account_access` on in a pull request and apply this stack, then run the
 Gateway. `staff` stays a required input until that change is live and proven;
 it is not used while `account_access` is on. A change of the list in the
-console reaches prod-arc-maint-01 at the next Gateway run.
+console reaches the box with no operator step: the gateway's box user sync
+(`platform-box-users-sync`, every 2 minutes) sees `account_access` on at the
+last role-run commit and runs `platform-maintenance-gateway apply` at that commit.
