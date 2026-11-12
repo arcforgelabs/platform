@@ -810,7 +810,8 @@ jobs:
         done
         echo '100.64.0.10:gateway' | sudo tee $o/etc/lists/arcforge-deploy-sources >/dev/null
         echo '100.70.1.1:samuel-laptop' | sudo tee $o/etc/lists/arcforge-person-devices >/dev/null
-        sudo sed -i '0,/<list>etc\/lists\/audit-keys<\/list>/s##<list>etc/lists/audit-keys</list>\n    <list>etc/lists/arcforge-deploy-sources</list>\n    <list>etc/lists/arcforge-person-devices</list>#' $o/etc/ossec.conf
+        printf '100.70.1.1:samuel-laptop\n100.70.1.2:workstation-01\n' | sudo tee $o/etc/lists/arcforge-operator-devices >/dev/null
+        sudo sed -i '0,/<list>etc\/lists\/audit-keys<\/list>/s##<list>etc/lists/audit-keys</list>\n    <list>etc/lists/arcforge-deploy-sources</list>\n    <list>etc/lists/arcforge-person-devices</list>\n    <list>etc/lists/arcforge-operator-devices</list>#' $o/etc/ossec.conf
         sudo $o/bin/wazuh-analysisd -t
         # The API line that wazuh-1's first boot and the wazuh-manager role
         # write: wazuh-apid must accept it, or the manager does not start.
