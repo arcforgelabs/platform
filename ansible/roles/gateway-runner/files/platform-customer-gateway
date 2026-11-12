@@ -346,15 +346,18 @@ def file_login(text: str) -> str:
     return found[0]
 
 
-def keycloak_box_users(account: str, box: str) -> dict:
-    """{users, administrators}: the box's Keycloak lists, or ValueError (fail closed).
+def keycloak_org(account: str):
+    """(call, org id) for one account's Keycloak Organization, or ValueError.
 
-    The account is the Keycloak Organization with that alias (q=alias:<id>,
-    proven on Keycloak 26.8.1; the alias is checked again). Only enabled
-    people with a verified email count. Nothing is written in Keycloak.
+    call(method, path, body=None, missing=False) speaks to the customer
+    realm's organizations admin API with the console-accounts client from
+    OpenBao (path is relative to .../organizations/<org id>; body is JSON).
+    The account is the Organization with that alias (q=alias:<id>, proven on
+    Keycloak 26.8.1; the alias is checked again). Fails closed; never echoes
+    a reply or a token.
     """
-    if not CLIENT_ID.fullmatch(account) or not BOX_ID.fullmatch(box):
-        raise ValueError("invalid account or box id")
+    if not CLIENT_ID.fullmatch(account):
+        raise ValueError("invalid account id")
     with openbao() as request:
         creds = kv_data(request("GET", "secret/data/" + KEYCLOAK_CLIENT_PATH))
     pair = (creds.get("client_id"), creds.get("client_secret"))
@@ -363,45 +366,68 @@ def keycloak_box_users(account: str, box: str) -> dict:
     context = ssl.create_default_context()
     host = KEYCLOAK.removeprefix("https://")
 
-    def call(method, path, body=None, headers=None, missing=False):
+    def raw(method, path, body=None, headers=None, missing=False):
         connection = http.client.HTTPSConnection(host, 443, context=context, timeout=30)
         try:
             connection.request(method, path, body=body, headers=headers or {})
             response = connection.getresponse()
-            raw = response.read()
+            data = response.read()
             if missing and response.status == 404:
                 return None
-            if response.status != 200:
+            if response.status == 409 and method == "POST":
+                return {"conflict": True}
+            if not 200 <= response.status < 300:
                 raise ValueError(f"Keycloak answered {response.status}")
-            return json.loads(raw)
+            return json.loads(data) if data else {}
         except (OSError, http.client.HTTPException, ValueError):
             # Never echo a reply or a token.
-            raise ValueError("Keycloak box user read failed; nothing deployed") from None
+            raise ValueError("Keycloak request failed; nothing deployed") from None
         finally:
             connection.close()
 
     form = "grant_type=client_credentials&" + "&".join(
         f"{k}={urllib.parse.quote(v, safe='')}" for k, v in (("client_id", pair[0]), ("client_secret", pair[1])))
-    token = call("POST", f"/realms/{KEYCLOAK_REALM}/protocol/openid-connect/token", form.encode(),
-                 {"Content-Type": "application/x-www-form-urlencoded"}).get("access_token")
+    token = raw("POST", f"/realms/{KEYCLOAK_REALM}/protocol/openid-connect/token", form.encode(),
+                {"Content-Type": "application/x-www-form-urlencoded"}).get("access_token")
     if not isinstance(token, str) or not VALUE.fullmatch(token):
         raise ValueError("Keycloak gave no token")
     auth = {"Authorization": "Bearer " + token}
     admin = f"/admin/realms/{KEYCLOAK_REALM}/organizations"
     query = urllib.parse.urlencode({"q": f"alias:{account}", "briefRepresentation": "true", "max": "2"})
-    orgs = [o for o in call("GET", f"{admin}?{query}", headers=auth) or []
+    orgs = [o for o in raw("GET", f"{admin}?{query}", headers=auth) or []
             if isinstance(o, dict) and o.get("alias") == account and o.get("enabled") is True]
     if len(orgs) != 1 or not isinstance(orgs[0].get("id"), str) or not UUID.fullmatch(orgs[0]["id"]):
         raise ValueError(f"no single enabled Keycloak Organization for {account}")
     org = orgs[0]["id"]
+
+    def call(method, path, body=None, missing=False):
+        headers = dict(auth)
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+        return raw(method, f"{admin}/{org}{path}", data, headers, missing)
+
+    return call, org
+
+
+def keycloak_box_users(account: str, box: str) -> dict:
+    """{users, administrators}: the box's Keycloak lists, or ValueError (fail closed).
+
+    Only enabled people with a verified email count. Nothing is written in
+    Keycloak.
+    """
+    if not CLIENT_ID.fullmatch(account) or not BOX_ID.fullmatch(box):
+        raise ValueError("invalid account or box id")
+    call, _ = keycloak_org(account)
     lists = {}
     for level in BOX_LEVELS:
-        group = call("GET", f"{admin}/{org}/groups/group-by-path/boxes/{box}/{level}", headers=auth, missing=True)
+        group = call("GET", f"/groups/group-by-path/boxes/{box}/{level}", missing=True)
         if not isinstance(group, dict) or not isinstance(group.get("id"), str) or not UUID.fullmatch(group["id"]):
             raise ValueError(f"the box groups of {box} are missing in Keycloak")
         emails, first = [], 0
         while True:
-            page = call("GET", f"{admin}/{org}/groups/{group['id']}/members?first={first}&max=100&briefRepresentation=true", headers=auth)
+            page = call("GET", f"/groups/{group['id']}/members?first={first}&max=100&briefRepresentation=true")
             if not isinstance(page, list):
                 raise ValueError("Keycloak member list has an invalid shape")
             for m in page:
@@ -415,6 +441,54 @@ def keycloak_box_users(account: str, box: str) -> dict:
     administrators = lists["administer"]
     users = [e for e in lists["operate"] if e not in administrators]
     return {"users": users, "administrators": administrators}
+
+
+def keycloak_is_owner(account: str, uid: str) -> bool:
+    """True only when the person is in the account's /owners group (the
+    console's Owner, ui/worker/keycloak.ts). Read only."""
+    if not UUID.fullmatch(uid):
+        return False
+    call, _ = keycloak_org(account)
+    groups = call("GET", f"/members/{urllib.parse.quote(uid, safe='')}/groups?briefRepresentation=true", missing=True)
+    if groups is None:
+        return False
+    if not isinstance(groups, list):
+        raise ValueError("Keycloak member groups have an invalid shape")
+    return any(isinstance(g, dict) and g.get("path") == "/owners" for g in groups)
+
+
+def keycloak_new_box(account: str, box: str, uid: str) -> None:
+    """A new box's two groups (/boxes/<box>/operate and /administer, made
+    when missing) and its buyer in administer. The order runner's stage 6.
+    Writes nothing else."""
+    if not CLIENT_ID.fullmatch(account) or not BOX_ID.fullmatch(box) or not UUID.fullmatch(uid):
+        raise ValueError("invalid account, box or person id")
+    call, _ = keycloak_org(account)
+
+    def group(path):
+        g = call("GET", "/groups/group-by-path/" + path, missing=True)
+        if g is not None and (not isinstance(g, dict) or not UUID.fullmatch(str(g.get("id", "")))):
+            raise ValueError("Keycloak group has an invalid shape")
+        return g
+
+    def ensure(parts):
+        parent = None
+        for i, name in enumerate(parts):
+            path = "/".join(parts[: i + 1])
+            g = group(path)
+            if g is None:
+                where = f"/groups/{parent['id']}/children" if parent else "/groups"
+                call("POST", where, {"name": name})  # 409: made at the same time
+                g = group(path)
+                if g is None:
+                    raise ValueError("Keycloak group missing after create")
+            parent = g
+        return parent
+
+    for level in BOX_LEVELS:
+        made = ensure(["boxes", box, level])
+        if level == "administer":
+            call("PUT", f"/groups/{made['id']}/members/{urllib.parse.quote(uid, safe='')}")
 
 
 def model_login(dest: str, client: str, maintenance: bool = False, team: bool = False, env: dict | None = None) -> int:

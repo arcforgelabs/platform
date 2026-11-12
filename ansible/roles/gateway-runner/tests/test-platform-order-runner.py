@@ -427,6 +427,9 @@ class FakeGitHub:
             return {"number": self.issues[-1]["number"]}
         if method == "POST" and path.endswith("/comments"):
             return {}
+        if method == "PATCH" and "/issues/" in path:
+            assert body == {"state": "closed", "state_reason": "completed"}
+            return {}
         if method == "GET" and "/pulls?state=all" in path:
             return [self.pr] if self.pr else []
         if method == "POST" and path.endswith("/git/refs"):
@@ -673,6 +676,120 @@ class Tick(unittest.TestCase):
                     "owner": OWNER, "choose": lambda: "x4k9t"}
             self.assertEqual(r.tick(deps, root, MAIN), 0)
             self.assertFalse(os.path.exists(deps["halt"]))
+
+
+
+# ---- Stages 4 to 9 -----------------------------------------------------------
+
+import contextlib
+
+
+def console_plan(box, account):
+    old = [{"name": "c0test", "hostname": "c0test.arcforge.space"}]
+    new = {"name": box, "account": account, "hostname": f"{box}.arcforge.space"}
+    return {"resource_changes": [change(r.CLAWS_KV, ["update"], "cloudflare_workers_kv",
+                                        {"value": json.dumps(old)}, {"value": json.dumps(old + [new])})]}
+
+
+class FakeTofu:
+    """Plans per stack: the first plan of each stack, then empty ones."""
+
+    def __init__(self, plans):
+        self.plans = {k: list(v) for k, v in plans.items()}
+        self.saved, self.calls = {}, []
+
+    def __call__(self, dest, stack, *args, out=False):
+        self.calls.append((stack, args[0]))
+        if args[0] == "plan":
+            path = args[-1].removeprefix("-out=")
+            queue = self.plans[stack]
+            self.saved[path] = queue.pop(0) if queue else {"resource_changes": []}
+        if args[0] == "show":
+            return json.dumps(self.saved[args[-1]]).encode()
+        return b""
+
+
+class BuildBox(unittest.TestCase):
+    BOX = "bx4k9t"
+
+    def run_build(self, state_dir, tofu, gateway=lambda mode, box, sha: 0, backup=lambda box, dest: None, state=None):
+        gh, api, kc = FakeGitHub(), FakeAPI(), []
+        gh.issues.append({"number": 901, "body": r.record_marker(ORDER_A)})
+        state = state or {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901}
+
+        @contextlib.contextmanager
+        def checkout(sha):
+            self.assertEqual(sha, MERGE, "stages 4 and 5 plan at the merge commit")
+            yield state_dir
+
+        deps = {"api": api, "gh": gh, "state": state_dir, "checkout": checkout, "tofu": tofu,
+                "keycloak_new_box": lambda *a: kc.append(a), "backup_key": backup, "gateway": gateway}
+        return r.build_box(state, deps), gh, api, kc
+
+    def test_every_stage_once_then_the_record_closes(self):
+        with tempfile.TemporaryDirectory() as d:
+            tofu = FakeTofu({"tofu/customers": [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+            ran = []
+            state, gh, api, kc = self.run_build(d, tofu, gateway=lambda mode, box, sha: ran.append((mode, box, sha)) or 0)
+            self.assertEqual(state["done"], [4, 5, 6, 7, 8, 9])
+            self.assertEqual(kc, [("c7k2mq", self.BOX, BUYER)])
+            self.assertEqual(ran, [("apply", self.BOX, MERGE), ("restore-test", self.BOX, MERGE)])
+            self.assertEqual([c for c in tofu.calls if c[1] == "apply"], [("tofu/customers", "apply"), ("tofu/console", "apply")])
+            self.assertIn(("PATCH", f"/repos/{r.REPO}/issues/901"), gh.calls)
+            self.assertEqual(api.reports[-1], (ORDER_A, "built", 9, self.BOX))
+
+    def test_a_plan_with_anything_else_is_never_applied(self):
+        extra = [change('module.gateway["c0test"].module.host.linode_instance.gateway', ["update"], "linode_instance")]
+        with tempfile.TemporaryDirectory() as d:
+            tofu = FakeTofu({"tofu/customers": [box_plan(self.BOX, extra)], "tofu/console": []})
+            with self.assertRaises(Refused):
+                self.run_build(d, tofu)
+            self.assertNotIn(("tofu/customers", "apply"), tofu.calls)
+
+    def test_a_plan_that_is_not_empty_after_the_apply(self):
+        with tempfile.TemporaryDirectory() as d:
+            tofu = FakeTofu({"tofu/customers": [box_plan(self.BOX), box_plan(self.BOX)], "tofu/console": []})
+            with self.assertRaises(Refused):
+                self.run_build(d, tofu)
+
+    def test_a_replay_goes_on_from_the_last_finished_stage(self):
+        with tempfile.TemporaryDirectory() as d:
+            state = {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901,
+                     "done": [4], "customers_plan": ["x"], "console_plan": True}
+            # Stage 5 was applied but not recorded: its first plan is empty.
+            tofu = FakeTofu({"tofu/customers": [], "tofu/console": []})
+            done, *_ = self.run_build(d, tofu, state=state)
+            self.assertEqual(done["done"], [4, 5, 6, 7, 8, 9])
+            self.assertFalse(any(c == ("tofu/customers", "plan") for c in tofu.calls))
+            self.assertNotIn(("tofu/console", "apply"), tofu.calls)
+
+    def test_a_failed_restore_test_stops_before_built(self):
+        with tempfile.TemporaryDirectory() as d:
+            tofu = FakeTofu({"tofu/customers": [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+            with self.assertRaises(Refused):
+                self.run_build(d, tofu, gateway=lambda mode, box, sha: 1 if mode == "restore-test" else 0)
+            saved = r.load_state(d, ORDER_A)
+            self.assertEqual(saved["stage"], 8)
+            self.assertNotIn(8, saved["done"])
+
+    def test_stage_7_stops_until_the_standing_minter_exists(self):
+        with tempfile.TemporaryDirectory() as d:
+            tofu = FakeTofu({"tofu/customers": [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+            with self.assertRaisesRegex(Refused, "minter"):
+                self.run_build(d, tofu, backup=r.no_backup_minter)
+
+    def test_plan_files_are_ones_platform_tofu_admits(self):
+        with tempfile.TemporaryDirectory() as d:
+            tofu = FakeTofu({"tofu/customers": [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+            calls = []
+            real = tofu.__call__
+            tofu_spy = lambda dest, stack, *args, out=False: calls.append((stack, args)) or real(dest, stack, *args, out=out)
+            self.run_build(d, tofu_spy)
+        PlatformTofuAdmitsOnlyTheRunnersCommands.setUpClass()
+        gate = PlatformTofuAdmitsOnlyTheRunnersCommands()
+        for stack, args in calls:
+            fixed = tuple(a.replace(d, r.STATE) for a in args)
+            self.assertTrue(gate.allowed(stack, *fixed), (stack, fixed))
 
 
 if __name__ == "__main__":
