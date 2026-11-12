@@ -12,3 +12,5 @@ CREATE TABLE runner_orders (
   box_id TEXT,
   updated_at INTEGER NOT NULL
 );
+-- One box is built for one order only.
+CREATE UNIQUE INDEX runner_orders_box ON runner_orders(box_id) WHERE box_id IS NOT NULL;

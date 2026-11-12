@@ -110,6 +110,9 @@ export async function verifyService(
   } catch (_e) {
     throw new AccessError('Access token is not valid')
   }
-  if (payload.common_name !== options.clientId || 'email' in payload)
+  // A person's sign-in on the runner app has an email; the service token has
+  // none (or an empty one).
+  const email = typeof payload.email === 'string' ? payload.email.trim() : ''
+  if (payload.common_name !== options.clientId || email)
     throw new AccessError('not the runner service token')
 }

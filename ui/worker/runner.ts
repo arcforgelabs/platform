@@ -97,7 +97,8 @@ export async function handleRunner(
 
 // Paid orders that name an account, a buyer and an agent name, and that the
 // runner has not built. A halted order stays, with its state: the runner
-// resumes it once Samuel removes the halt latch. The oldest first.
+// resumes it once Samuel removes the halt latch. The oldest first, halted
+// orders last, so they never hide a new paid order behind the page size.
 // subscription_id lets the runner ask Stripe again; paid is only a hint.
 async function openOrders(db: D1Database) {
   const rows = await db
@@ -112,7 +113,7 @@ async function openOrders(db: D1Database) {
         WHERE o.paid_at IS NOT NULL AND o.account_id IS NOT NULL
           AND o.created_by IS NOT NULL AND o.agent_name IS NOT NULL
           AND (r.state IS NULL OR r.state != 'built')
-        ORDER BY o.paid_at, o.id LIMIT ?`
+        ORDER BY r.state = 'halted', o.paid_at, o.id LIMIT ?`
     )
     .bind(PAGE)
     .all()
@@ -131,8 +132,9 @@ async function openOrders(db: D1Database) {
   }))
 }
 
-// The runner's report on one order. A built order stays built: a later
-// report for it is refused, so a replay cannot undo what the console shows.
+// The runner's report on one order. A built order stays built: only the
+// same built report again is accepted (a retry after a lost answer), so a
+// replay cannot undo what the console shows.
 async function reportOrder(
   db: D1Database,
   orderId: string,
@@ -156,7 +158,9 @@ async function reportOrder(
     throw new BadRequest('a built order names its box at stage 9')
   const paid = await db
     .prepare(
-      'SELECT id FROM checkout_orders WHERE id = ? AND paid_at IS NOT NULL AND account_id IS NOT NULL'
+      `SELECT id FROM checkout_orders WHERE id = ? AND paid_at IS NOT NULL
+         AND account_id IS NOT NULL AND created_by IS NOT NULL
+         AND agent_name IS NOT NULL`
     )
     .bind(orderId)
     .first()
@@ -168,7 +172,8 @@ async function reportOrder(
        VALUES (?1, ?2, ?3, ?4, ?5)
        ON CONFLICT(order_id) DO UPDATE SET
          state = ?2, stage = ?3, box_id = COALESCE(?4, box_id), updated_at = ?5
-       WHERE runner_orders.state != 'built'
+       WHERE (runner_orders.state != 'built'
+              OR (?2 = 'built' AND runner_orders.box_id = ?4))
          AND (runner_orders.box_id IS NULL OR ?4 IS NULL OR runner_orders.box_id = ?4)`
     )
     .bind(orderId, state, stage, boxId, now)

@@ -890,7 +890,8 @@ async function verifyService(request, options) {
   } catch (_e) {
     throw new AccessError("Access token is not valid");
   }
-  if (payload.common_name !== options.clientId || "email" in payload)
+  const email = typeof payload.email === "string" ? payload.email.trim() : "";
+  if (payload.common_name !== options.clientId || email)
     throw new AccessError("not the runner service token");
 }
 __name(verifyService, "verifyService");
@@ -22110,7 +22111,7 @@ async function openOrders(db) {
         WHERE o.paid_at IS NOT NULL AND o.account_id IS NOT NULL
           AND o.created_by IS NOT NULL AND o.agent_name IS NOT NULL
           AND (r.state IS NULL OR r.state != 'built')
-        ORDER BY o.paid_at, o.id LIMIT ?`
+        ORDER BY r.state = 'halted', o.paid_at, o.id LIMIT ?`
   ).bind(PAGE).all();
   return rows.results.map((r) => ({
     order_id: r.order_id,
@@ -22137,7 +22138,9 @@ async function reportOrder(db, orderId, value) {
   if (state === "built" && (boxId === null || stage !== 9))
     throw new BadRequest2("a built order names its box at stage 9");
   const paid = await db.prepare(
-    "SELECT id FROM checkout_orders WHERE id = ? AND paid_at IS NOT NULL AND account_id IS NOT NULL"
+    `SELECT id FROM checkout_orders WHERE id = ? AND paid_at IS NOT NULL
+         AND account_id IS NOT NULL AND created_by IS NOT NULL
+         AND agent_name IS NOT NULL`
   ).bind(orderId).first();
   if (!paid) return json2({ error: "not found" }, 404);
   const now = Date.now();
@@ -22146,7 +22149,8 @@ async function reportOrder(db, orderId, value) {
        VALUES (?1, ?2, ?3, ?4, ?5)
        ON CONFLICT(order_id) DO UPDATE SET
          state = ?2, stage = ?3, box_id = COALESCE(?4, box_id), updated_at = ?5
-       WHERE runner_orders.state != 'built'
+       WHERE (runner_orders.state != 'built'
+              OR (?2 = 'built' AND runner_orders.box_id = ?4))
          AND (runner_orders.box_id IS NULL OR ?4 IS NULL OR runner_orders.box_id = ?4)`
   ).bind(orderId, state, stage, boxId, now).run();
   if (!done.meta.changes)

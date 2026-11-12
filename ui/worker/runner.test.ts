@@ -159,6 +159,10 @@ describe('runner API access', () => {
       await sign({ common_name: 'runner.access', email: 'a@b.example' }),
     ])
       await expect(check(token)).rejects.toBeInstanceOf(AccessError)
+    // A service token with an empty email claim is still the runner.
+    await expect(
+      check(await sign({ common_name: 'runner.access', email: '' }))
+    ).resolves.toBeUndefined()
   })
 })
 
@@ -209,6 +213,10 @@ describe('runner orders', () => {
     }
     expect(list.orders).toEqual([])
     expect((await step({ state: 'halted', stage: 2 })).status).toBe(409)
+    // The same built report again (a retry) is fine.
+    expect(
+      (await step({ state: 'built', stage: 9, box_id: 'cqrs00' })).status
+    ).toBe(200)
   })
 
   it('refuses a bad report and an unpaid or unknown order', async () => {
