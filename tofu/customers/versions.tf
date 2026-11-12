@@ -18,6 +18,10 @@ terraform {
       source  = "tailscale/tailscale"
       version = "0.29.2"
     }
+    vultr = {
+      source  = "vultr/vultr"
+      version = "2.33.2"
+    }
   }
 
   # State in this stack's own R2 bucket. The bucket is not made yet: add
@@ -68,6 +72,13 @@ provider "cloudflare" {}
 
 provider "linode" {
   token = var.linode_token
+}
+
+# Only a team server (modules/team-server) uses Vultr. The provider needs a
+# value even when the plan holds no Vultr resource; the variable's default is
+# a placeholder, and such a plan calls no Vultr API.
+provider "vultr" {
+  api_key = var.vultr_api_key
 }
 
 # The apply client needs auth_keys write with tag:customer.

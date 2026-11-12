@@ -24,6 +24,13 @@ locals {
   }
   boxes = merge(values(local.boxes_by_file)...)
 
+  # The order runner writes build for a box that is not standard (the
+  # catalogue gives it; a person never chooses it). A team server is one bare
+  # metal host with the same edge (platform#1097). Any other value goes to
+  # module.gateway, which refuses it.
+  team_boxes     = { for k, b in local.boxes : k => b if try(b.build, "standard") == "team-server" }
+  standard_boxes = { for k, b in local.boxes : k => b if !contains(keys(local.team_boxes), k) }
+
   # Every customer's support address joins the one shared group.
   support_emails = sort(distinct([for c in local.customers : c.support_email]))
 
@@ -88,7 +95,7 @@ resource "cloudflare_zero_trust_access_service_token" "build" {
 
 module "gateway" {
   source   = "../modules/customer-gateway"
-  for_each = local.boxes
+  for_each = local.standard_boxes
 
   client_id          = each.value.account
   box_id             = each.key == each.value.account ? null : each.key
@@ -111,6 +118,31 @@ module "gateway" {
   # UTC (platform#986). yamldecode turns an unquoted date into an RFC 3339
   # time; keep the day, and end at 00:00 UTC on the next one.
   support_until = local.grant_ok[each.key] ? timeadd("${substr(tostring(each.value.support_access.until), 0, 10)}T00:00:00Z", "24h") : null
+}
+
+# A team server: the same inputs and names, one bare metal host in place of
+# the Linode. Keep this call in step with module.gateway above.
+module "team_server" {
+  source   = "../modules/team-server"
+  for_each = local.team_boxes
+
+  client_id          = each.value.account
+  box_id             = each.key == each.value.account ? null : each.key
+  instance           = try(each.value.instance, "01")
+  login              = each.value.login
+  staff_email_domain = try(each.value.staff.email_domain, "")
+  staff_emails       = try(each.value.staff.emails, [])
+  agent_name         = each.value.agent_name
+
+  support_group_id       = cloudflare_zero_trust_access_group.support.id
+  account_id             = var.account_id
+  zone_id                = data.cloudflare_zone.space.zone_id
+  zone_name              = var.zone_name
+  team_name              = var.team_name
+  identity_provider_id   = local.idp_by_login[each.value.login]
+  gateway_ssh_public_key = var.gateway_ssh_public_key
+  build_service_token_id = cloudflare_zero_trust_access_service_token.build.id
+  support_until          = local.grant_ok[each.key] ? timeadd("${substr(tostring(each.value.support_access.until), 0, 10)}T00:00:00Z", "24h") : null
 }
 
 # The file name is the client ID, so they can never disagree. The display
