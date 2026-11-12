@@ -41,6 +41,12 @@ variable "customer_labels" {
   description = "Linode labels that tofu/customers builds: prod-gw-<client id>-<instance> for each customers/<client id>.yaml."
 }
 
+variable "customer_metal_labels" {
+  type        = set(string)
+  description = "Vultr bare metal labels that tofu/customers builds: prod-gw-<box id>-<instance> for each box with build team-server (platform#1097)."
+  default     = []
+}
+
 variable "live" {
   type = list(object({
     vendor = string
@@ -52,10 +58,11 @@ variable "live" {
 locals {
   # A customer file claims its label. A register entry for the same label is
   # the old hand build, and must be renamed first (register.yaml).
-  clash = sort([for l in var.customer_labels : l if contains(keys(var.register), l)])
+  clash = sort([for l in setunion(var.customer_labels, var.customer_metal_labels) : l if contains(keys(var.register), l)])
 
   known = merge(
     { for l in var.customer_labels : l => { vendor = "linode", state = "code" } },
+    { for l in var.customer_metal_labels : l => { vendor = "vultr", state = "code" } },
     { for l, s in var.register : l => { vendor = s.vendor, state = s.state } },
   )
 

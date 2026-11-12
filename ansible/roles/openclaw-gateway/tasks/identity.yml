@@ -15,6 +15,8 @@
       - openclaw_gateway_customer.id is match('^b') or openclaw_gateway_customer.id == (openclaw_gateway_customer.account | default(openclaw_gateway_customer.id))
       - inventory_hostname == 'prod-gw-' ~ openclaw_gateway_customer.id ~ '-' ~ (openclaw_gateway_customer.instance | default('01'))
       - openclaw_gateway_customer.login in ['email_code', 'arcforge']
+      # The order runner writes build from the catalogue (platform#1097).
+      - openclaw_gateway_customer.build | default('standard') in ['standard', 'team-server']
     quiet: true
   when: openclaw_gateway_profile == 'customer'
 

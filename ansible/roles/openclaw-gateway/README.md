@@ -154,6 +154,19 @@ backups (Samuel, 11 November 2026). The customer handles no key.
   names the old folder until the run writes the new one, so a retry after an
   interrupted run also passes. The old folder stays as it was.
 
+## Team server box (source only)
+
+A customer box whose customer file entry has `build: team-server`
+(platform#1097; only the order runner writes it) keeps the customer profile:
+the same sign-in, box users, support access, no tailnet and stock package
+install. `openclaw_gateway_team_storage` adds the team storage rules to it:
+preflight refuses any host change until root is ext4 and
+`/srv/openclaw-worktrees` is a separate noatime Btrfs mount, the service
+guard and memory limits are installed, and stock `worktreeRoot` points
+there. Nothing in the role makes that mount yet: the disk layout of a Vultr
+`raid1` install is not proven, so a team server build stops at preflight
+until a layout step exists. An unknown `build` value is refused.
+
 ## Internal team profile (source only)
 
 The fixed team-gateway playbook admits only prod-arc-haven-02 / RoboForge.

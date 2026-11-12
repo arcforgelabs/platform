@@ -65,6 +65,11 @@ openclaw_gateway_restore_test_port: 19789
 # Existing customer calls keep their current version and identity.
 openclaw_gateway_profile: customer
 openclaw_gateway_internal: {}
+# Team storage: root on ext4, worktrees on a separate noatime Btrfs mount, the
+# service guard and stock worktreeRoot. On for the internal team profile and
+# for a customer box whose customer file entry has build: team-server (the
+# order runner writes it from the catalogue, platform#1097).
+openclaw_gateway_team_storage: "{{ openclaw_gateway_profile == 'team' or (openclaw_gateway_customer | default({})).build | default('standard') == 'team-server' }}"
 openclaw_gateway_update_channel: ""
 # Team only: a reviewed official main commit, built by the stock git installer.
 openclaw_gateway_source_revision: ""
