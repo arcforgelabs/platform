@@ -25,3 +25,13 @@ output "unseal" {
     ipv6        = v.ipv6
   } }
 }
+
+output "raft_nodes" {
+  description = "Additional voters by inventory hostname; public addresses are for R2 IP locks, never SSH. No join key is exposed."
+  value = { for k, v in linode_instance.raft_node : k => {
+    linode_id   = v.id
+    firewall_id = linode_firewall.raft_node[k].id
+    ipv4        = v.ipv4
+    ipv6        = v.ipv6
+  } }
+}

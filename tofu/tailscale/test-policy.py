@@ -35,6 +35,21 @@ def policy() -> dict:
 
 
 class PolicyTests(unittest.TestCase):
+    def test_raft_is_only_between_openbao_nodes(self) -> None:
+        # The provider runs the native policy tests only at apply. Guard the
+        # cluster-port grant before that too (#742).
+        grants = policy()["grants"]
+        raft = [g for g in grants if "tag:openbao" in g["dst"]
+                and any(p in ("*", "tcp:*", "tcp:8201") for p in g["ip"])]
+        self.assertEqual(len(raft), 1)
+        self.assertEqual(raft[0]["src"], ["tag:openbao"])
+        self.assertEqual(raft[0]["dst"], ["tag:openbao"])
+        self.assertEqual(set(raft[0]["ip"]), {"tcp:8200", "tcp:8201"})
+        drill = [g for g in grants if "tag:openbao-drill" in g["dst"] or "tag:openbao-drill" in g["src"]]
+        self.assertEqual(len(drill), 1)
+        self.assertEqual(drill[0]["src"], ["tag:gateway"])
+        self.assertEqual(set(drill[0]["ip"]), {"tcp:22", "tcp:8200"})
+
     def test_maintenance_egress_is_only_machine_api_and_operator_ssh(self) -> None:
         # #848: Agent admission and distinct operator consumers are merged.
         # Check the complete outbound grant set, not selected sample denials:

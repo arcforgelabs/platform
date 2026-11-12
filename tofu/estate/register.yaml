@@ -105,6 +105,20 @@ servers:
     job: The OpenBao unseal box.
     issue: 193
 
+  prod-forge-openbao-2:
+    vendor: linode
+    state: code
+    stack: tofu/prod-forge-openbao
+    job: OpenBao Raft voter 2 (not built yet; Deploy record and Samuel's go first).
+    issue: 742
+
+  prod-forge-openbao-3:
+    vendor: linode
+    state: code
+    stack: tofu/prod-forge-openbao
+    job: OpenBao Raft voter 3 (not built yet; Deploy record and Samuel's go first).
+    issue: 742
+
   prod-arc-maint-01:
     vendor: linode
     state: code
