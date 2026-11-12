@@ -87,6 +87,10 @@ NAMES = (
     # Dedicated Octopool custody; only apply/octopool.env accepts these.
     "TF_VAR_worker_secrets", "TF_VAR_oauth_client_id",
     "TF_VAR_schema_ready", "TF_VAR_serve_hostname",
+    # tofu/console test checkout (checkout.tf, #1078): the Stripe sandbox
+    # values only in apply/console.env; the price list in both console files.
+    "TF_VAR_stripe_test_secret_key", "TF_VAR_stripe_test_webhook_secret",
+    "TF_VAR_checkout_price_ids",
 )
 VALUE_RE = re.compile(r"^[A-Za-z0-9._-]{8,200}$")
 # Names whose values have their own form. A Grafana service account token is
@@ -115,6 +119,12 @@ for _name in RETIRE_CLOUDFLARE_NAMES:
     VALUE_RES[_name] = (re.compile(r"^[A-Za-z0-9-]{16,64}$") if _name.endswith("_custom_domain_id")
                         else re.compile(r"^[0-9a-f]{32}$"))
 RETIRE_ENV_FILES = ("plan/retire.env", "apply/retire.env")
+VALUE_RES["TF_VAR_stripe_test_secret_key"] = re.compile(r"^rk_test_[A-Za-z0-9]{20,200}$")
+VALUE_RES["TF_VAR_stripe_test_webhook_secret"] = re.compile(r"^whsec_[A-Za-z0-9]{20,200}$")
+# One JSON object, catalogue product name -> Stripe price ID.
+VALUE_RES["TF_VAR_checkout_price_ids"] = re.compile(r'^\{"[a-z][a-z0-9-]{0,39}":"price_[A-Za-z0-9]{8,64}"(,"[a-z][a-z0-9-]{0,39}":"price_[A-Za-z0-9]{8,64}"){0,19}\}$')
+CONSOLE_STRIPE_NAMES = ("TF_VAR_stripe_test_secret_key", "TF_VAR_stripe_test_webhook_secret")
+CONSOLE_ENV_FILES = ("plan/console.env", "apply/console.env")
 GRAFANA_ONLY_NAMES = ("TF_VAR_irm_username",)
 GRAFANA_ENV_FILES = ("plan/grafana.env", "apply/grafana.env")
 PEM_RE = re.compile(r"^-----BEGIN (RSA )?PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+-----END (RSA )?PRIVATE KEY-----\n?$")
@@ -245,6 +255,10 @@ def place_env(secrets: str, target: str, name: str, value: str, replace: bool) -
         die(f"{name} goes only in {' or '.join(RETIRE_ENV_FILES)}")
     if name in GRAFANA_ONLY_NAMES and target not in GRAFANA_ENV_FILES:
         die(f"{name} goes only in {' or '.join(GRAFANA_ENV_FILES)}")
+    if name in CONSOLE_STRIPE_NAMES and target != "apply/console.env":
+        die(f"{name} goes only in apply/console.env")
+    if name == "TF_VAR_checkout_price_ids" and target not in CONSOLE_ENV_FILES:
+        die(f"{name} goes only in {' or '.join(CONSOLE_ENV_FILES)}")
     if not activation_value(target, name, value) and not VALUE_RES.get(name, VALUE_RE).match(value):
         die(f"stdin did not hold one {name} line")
     if name == "GITHUB_APP_PERMISSIONS" and target.startswith("plan/") and "=write" in value:

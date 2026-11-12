@@ -268,3 +268,79 @@ run "no_binding_without_a_database" {
   }
   expect_failures = [var.order_db_bound]
 }
+
+run "no_public_checkout_by_default" {
+  command = plan
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+  }
+
+  assert {
+    condition     = length(cloudflare_zero_trust_access_application.checkout_public) == 0 && length(cloudflare_turnstile_widget.checkout) == 0 && !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "STRIPE_SECRET_KEY") && cloudflare_workers_script.console["console"].assets.config.run_worker_first == ["/api/*"]
+    error_message = "No public path, Turnstile widget or Stripe value until test_checkout is true."
+  }
+}
+
+run "public_checkout_with_every_value" {
+  command = plan
+  variables {
+    console_bundle_dir         = "tests/fixtures/bundle"
+    order_db                   = true
+    order_db_bound             = true
+    test_checkout              = true
+    checkout_price_ids         = { personal = "price_test1" }
+    stripe_test_secret_key     = "rk_test_fixture"
+    stripe_test_webhook_secret = "whsec_fixture"
+  }
+
+  assert {
+    condition     = cloudflare_zero_trust_access_policy.checkout_public[0].decision == "bypass" && contains([for d in cloudflare_zero_trust_access_application.checkout_public[0].destinations : d.uri], "platform.arcforge.au/webhooks/stripe") && !anytrue([for d in cloudflare_zero_trust_access_application.checkout_public[0].destinations : strcontains(d.uri, "/api")])
+    error_message = "The buy pages, checkout routes and webhook are public; no /api path is."
+  }
+
+  assert {
+    condition     = jsondecode(one([for b in cloudflare_workers_script.console["console"].bindings : b.text if b.name == "CHECKOUT_CATALOGUE"])) == [{ sku = "personal", label = "Personal claw", price_id = "price_test1" }]
+    error_message = "The catalogue binding lists each priced product with its catalogue label."
+  }
+
+  assert {
+    condition     = alltrue([for n in ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "TURNSTILE_SECRET_KEY"] : one([for b in cloudflare_workers_script.console["console"].bindings : b.type if b.name == n]) == "secret_text"]) && one([for b in cloudflare_workers_script.console["console"].bindings : b.type if b.name == "CHECKOUT_LIMITER"]) == "ratelimit"
+    error_message = "The Stripe and Turnstile secrets are secret bindings; the limiter is the native rate limit."
+  }
+
+  assert {
+    condition     = contains(cloudflare_workers_script.console["console"].assets.config.run_worker_first, "/checkout/*") && contains(cloudflare_workers_script.console["console"].assets.config.run_worker_first, "/buy")
+    error_message = "The Worker answers the checkout routes and the buy pages before the static files."
+  }
+}
+
+run "no_checkout_without_its_values" {
+  command = plan
+  variables {
+    order_db       = true
+    order_db_bound = true
+    test_checkout  = true
+  }
+  expect_failures = [var.test_checkout]
+}
+
+run "no_live_or_unrestricted_stripe_key" {
+  command = plan
+  variables {
+    stripe_test_secret_key = "sk_live_fixture"
+  }
+  expect_failures = [var.stripe_test_secret_key]
+}
+
+run "only_catalogue_products_on_sale" {
+  command = plan
+  variables {
+    order_db                   = true
+    order_db_bound             = true
+    test_checkout              = true
+    checkout_price_ids         = { unknown = "price_test1" }
+    stripe_test_secret_key     = "rk_test_fixture"
+    stripe_test_webhook_secret = "whsec_fixture"
+  }
+  expect_failures = [terraform_data.catalogue_check]
+}
