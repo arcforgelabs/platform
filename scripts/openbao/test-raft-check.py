@@ -73,5 +73,44 @@ class CeremonyTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
 
 
+class SnapshotCheckTest(unittest.TestCase):
+    """Only the leader uploads, so any voter's upload passes (platform#743)."""
+
+    def run_check(self, journals):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for host, text in journals.items():
+                (root / host).write_text(text)
+            tools = {
+                "id": "#!/bin/sh\necho 0\n",
+                # ssh [-o x] root@host journalctl ...: print that host's journal, or fail.
+                "ssh": '#!/bin/sh\nshift 2\nh="${1#root@}"\n[ -f "$J/$h" ] || exit 255\ncat "$J/$h"\n',
+            }
+            for name, source in tools.items():
+                path = root / name
+                path.write_text(source.replace("\\n", "\n"))
+                path.chmod(0o755)
+            return subprocess.run(["bash", str(HERE / "snapshot-check.sh"), "main"], text=True, capture_output=True,
+                                  env={**os.environ, "PATH": str(root) + ":" + os.environ["PATH"], "J": str(root)})
+
+    def test_an_upload_on_any_voter_passes(self):
+        standby = "standby: no snapshot upload\n"
+        up = "login ok\nuploaded prod-forge-openbao/2026/11/12/x.snap 123\n"
+        result = self.run_check({"prod-forge-openbao": standby, "prod-forge-openbao-2": up, "prod-forge-openbao-3": standby})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("prod-forge-openbao-2", result.stdout.splitlines()[-1])
+
+    def test_main_alone_before_the_new_voters_exist(self):
+        result = self.run_check({"prod-forge-openbao": "login ok\nuploaded a.snap 1\n"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("cannot read the snapshot journal on prod-forge-openbao-2", result.stdout)
+
+    def test_no_upload_anywhere_fails(self):
+        standby = "standby: no snapshot upload\n"
+        result = self.run_check({"prod-forge-openbao": standby, "prod-forge-openbao-2": standby})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no snapshot upload on any voter", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
