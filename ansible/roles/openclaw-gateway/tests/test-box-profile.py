@@ -94,6 +94,10 @@ class Identity(unittest.TestCase):
         return {'id': 'b4x9tz', 'account': 'cqrs00', 'instance': '02', 'login': 'arcforge',
                 'support_email': 'support@arcforge.example', 'agent_name': 'Sales', **kw}
 
+    def test_arcforge_box_with_no_users_is_accepted(self):
+        r = self.check('prod-gw-b4x9tz-02', self.box(), {'users': [], 'administrators': []})
+        self.assertEqual(r.returncode, 0, r.stdout)
+
     def test_arcforge_box_with_its_list_is_accepted(self):
         r = self.check('prod-gw-b4x9tz-02', self.box(), {'users': ['ann@quarry.example'], 'administrators': ['bob@quarry.example']})
         self.assertEqual(r.returncode, 0, r.stdout)
@@ -102,7 +106,7 @@ class Identity(unittest.TestCase):
         good = {'users': ['ann@quarry.example'], 'administrators': []}
         for name, host, customer, users in [
             ('no list', 'prod-gw-b4x9tz-02', self.box(), {}),
-            ('empty list', 'prod-gw-b4x9tz-02', self.box(), {'users': [], 'administrators': []}),
+            ('half a list', 'prod-gw-b4x9tz-02', self.box(), {'users': ['ann@quarry.example']}),
             ('staff block', 'prod-gw-b4x9tz-02', self.box(staff={'emails': ['ann@quarry.example']}), good),
             ('capital letters', 'prod-gw-b4x9tz-02', self.box(), {'users': ['Ann@Quarry.example']}),
             ('wrong host', 'prod-gw-cqrs00-01', self.box(), good),
@@ -128,6 +132,11 @@ class Rendered(unittest.TestCase):
         self.assertEqual(gw['auth']['trustedProxy']['allowUsers'], ['ann@quarry.example', 'bob@quarry.example'])
         self.assertEqual(gw['auth']['identityScopes'], {'support@arcforge.example': ['operator.admin'], 'bob@quarry.example': ['operator.admin']})
         self.assertEqual(gw['roles']['default'], 'member')
+
+    def test_arcforge_box_with_no_users_is_closed(self):
+        gw = self.render({'id': 'b4x9tz', 'login': 'arcforge', 'agent_name': 'Sales', 'support_email': 'support@arcforge.example'},
+                         {'users': [], 'administrators': []})
+        self.assertEqual(gw['auth']['trustedProxy']['allowUsers'], ['no-box-user@closed.invalid'])
 
     def test_version_1_email_code_box_is_unchanged(self):
         identity = yaml.safe_load((ROLE / 'tests/recommended-setup-vars.yml').read_text())['openclaw_gateway_identity']

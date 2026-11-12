@@ -20,7 +20,9 @@
 
 # An arcforge box (customers/README.md, version 2): the file has no staff
 # list; the box's user list comes from its Keycloak groups through
-# platform-customer-gateway. No list means no write (fail closed).
+# platform-customer-gateway. No list means no write (fail closed). An empty
+# list closes the box: OpenClaw reads an empty allowUsers as everyone, so the
+# template writes one address that can never sign in (RFC 2606 .invalid).
 - name: Check the box user list of an Arc Forge sign-in box
   vars:
     openclaw_gateway_box_emails: >-
@@ -32,7 +34,8 @@
       - openclaw_gateway_box_users.users | default([]) is not string
       - openclaw_gateway_box_users.administrators | default([]) is sequence
       - openclaw_gateway_box_users.administrators | default([]) is not string
-      - openclaw_gateway_box_emails | length > 0
+      - openclaw_gateway_box_users.users is defined
+      - openclaw_gateway_box_users.administrators is defined
       - openclaw_gateway_box_emails | select('match', '^[a-z0-9][a-z0-9._+-]*@[a-z0-9.-]+[.][a-z]{2,}$') | list | length == openclaw_gateway_box_emails | length
     quiet: true
     fail_msg: An arcforge box needs its user list from Keycloak (platform-customer-gateway users <box id>), lowercase emails only, and no staff block in the file.

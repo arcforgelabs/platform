@@ -84,6 +84,12 @@ class Sync(unittest.TestCase):
         self.tick(240)
         self.assertEqual(self.runs, ["b4x9tz", "b4x9tz"])
 
+    def test_removing_the_last_user_runs_the_box(self):
+        self.tick(0)
+        self.lists["b4x9tz"] = {"users": [], "administrators": []}
+        self.tick(120)
+        self.assertEqual(self.runs, ["b4x9tz", "b4x9tz"])
+
     def test_a_refused_list_runs_nothing(self):
         self.lists = {}
         self.tick(0)

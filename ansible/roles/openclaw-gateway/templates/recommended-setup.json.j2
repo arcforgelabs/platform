@@ -23,7 +23,9 @@
 {%- set arcforge_box = openclaw_gateway_profile | default('customer') == 'customer' and c.login | default('') == 'arcforge' -%}
 {%- set box_admins = box_users.administrators | default([]) | map('lower') | unique | list -%}
 {%- if arcforge_box -%}
-{%- set _ = trusted_proxy.update({'allowUsers': (box_users.users | default([]) | map('lower') | list + box_admins) | unique | sort}) -%}
+{%- set box_allow = (box_users.users | default([]) | map('lower') | list + box_admins) | unique | sort -%}
+{#- An empty allowUsers lets in everyone; a box with no users is closed. -#}
+{%- set _ = trusted_proxy.update({'allowUsers': box_allow or ['no-box-user@closed.invalid']}) -%}
 {%- endif -%}
 {%- set setup = {
   'secrets': {'providers': {'main': {'source': 'file', 'path': '~/.openclaw/secrets.json', 'mode': 'json'}}},
