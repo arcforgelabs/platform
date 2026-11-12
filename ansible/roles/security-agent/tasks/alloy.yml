@@ -147,6 +147,39 @@
         state: started
         daemon_reload: true
 
+# With no glob the box's backup job owns the metric (prod-keycloak, and
+# prod-staff-keycloak since #721). Remove an older run's age timer, so the
+# metric has one writer and a failed upload is not hidden by a fresh dump.
+- name: Look for an older backup age timer
+  ansible.builtin.stat:
+    path: /etc/systemd/system/arcforge-backup-age.timer
+  register: security_agent_backup_age_timer
+  when: security_agent_backup_glob | length == 0
+
+- name: Remove the backup age timer from a box that writes its own metric
+  when:
+    - security_agent_backup_glob | length == 0
+    - security_agent_backup_age_timer.stat.exists
+  block:
+    - name: Stop the backup age timer
+      ansible.builtin.systemd_service:
+        name: arcforge-backup-age.timer
+        enabled: false
+        state: stopped
+
+    - name: Remove the backup age script and units
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/arcforge-backup-age.timer
+        - /etc/systemd/system/arcforge-backup-age.service
+        - /usr/local/sbin/arcforge-backup-age
+
+    - name: Reload systemd after the removal
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+
 - name: Drop-in folder for alloy
   ansible.builtin.file:
     path: /etc/systemd/system/alloy.service.d

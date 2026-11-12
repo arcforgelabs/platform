@@ -70,8 +70,8 @@ variable "tailscale_version" {
 
 variable "keycloak_image" {
   type        = string
-  description = "Keycloak 26.8.1, pinned by digest (quay.io tag 26.8.1-0, 13 Oct 2026), for first boot. The running host gets updates from staff_keycloak_image in ansible/roles/staff-keycloak (README, Version update): keep both the same."
-  default     = "quay.io/keycloak/keycloak@sha256:79c623a22abacf3fe6c00a5fb30f5b7843d717b234033b80995891c06116d244"
+  description = "Keycloak 26.8.2, pinned by digest (quay.io tag 26.8.2-0, 5 Nov 2026), for first boot. The running host gets updates from staff_keycloak_image in ansible/roles/staff-keycloak (README, Version update): keep both the same."
+  default     = "quay.io/keycloak/keycloak@sha256:3879c623248408de29a5303178b5816c77e8dfef3890c361f8c0bbeaa979ba3b"
 }
 
 variable "keycloak_theme_release" {

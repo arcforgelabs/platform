@@ -7,6 +7,14 @@ set -euo pipefail
 umask 077
 
 dump="$(ls -1t /var/backups/staff-keycloak/keycloak-*.dump | head -n 1)"
+# A failed nightly dump must not look like a good copy: refuse a dump older
+# than {{ staff_keycloak_upload_max_dump_age_hours }} hours. No stamp, no metric, so the 26-hour alert fires
+# (platform#721).
+age_s=$(( $(date +%s) - $(stat -c %Y "$dump") ))
+if [ "$age_s" -gt $(( {{ staff_keycloak_upload_max_dump_age_hours }} * 3600 )) ]; then
+  echo "refused: newest dump $(basename "$dump") is $(( age_s / 3600 )) hours old" >&2
+  exit 1
+fi
 sealed="/run/staff-keycloak-upload/$(basename "$dump").age"
 install -d -m 0700 /run/staff-keycloak-upload
 trap 'rm -rf /run/staff-keycloak-upload' EXIT
@@ -21,4 +29,15 @@ printf 'user = "%s:%s"\n' "$R2_ACCESS_KEY_ID" "$R2_SECRET_ACCESS_KEY" \
       "https://{{ staff_keycloak_r2_account_id }}.r2.cloudflarestorage.com/{{ staff_keycloak_backup_bucket }}/$(basename "$sealed")"
 
 date -u +%Y-%m-%dT%H:%M:%SZ >/var/lib/staff-keycloak-upload.last
+
+# For the "backup older than 26 hours" alert (tofu/grafana/keycloak.tf): a
+# text file metric, written only after a good upload, the same as the
+# customer box. The security-agent role makes the folder (group alloy); this
+# script never makes it, because its umask 077 would lock Alloy out (#1109).
+metrics=/var/lib/arcforge/metrics
+if [ -d "$metrics" ]; then
+  printf 'keycloak_backup_last_success_timestamp_seconds %s\n' "$(date +%s)" >"$metrics/keycloak_backup.prom.tmp"
+  chmod 0644 "$metrics/keycloak_backup.prom.tmp"
+  mv "$metrics/keycloak_backup.prom.tmp" "$metrics/keycloak_backup.prom"
+fi
 echo "uploaded $(basename "$sealed")"

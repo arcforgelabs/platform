@@ -29,7 +29,8 @@ KEYS = "r2_access_key_id=id-1\nr2_secret_access_key=sec-1\n"
 class PlatformStaffKeycloakTests(unittest.TestCase):
     def test_argv_takes_only_a_mode_and_a_commit(self):
         with mock.patch.object(psk.os, "geteuid", return_value=0):
-            for argv in ([], ["check"], ["run", SHA], ["apply", SHA, "--tags=x"], ["-e", SHA]):
+            for argv in ([], ["check"], ["run", SHA], ["apply", SHA, "--tags=x"], ["-e", SHA],
+                         ["fetch-sealed", SHA], ["fetch-sealed", "--out=/tmp"]):
                 with self.assertRaises(SystemExit, msg=argv):
                     psk.main(argv)
 
@@ -62,6 +63,49 @@ class PlatformStaffKeycloakTests(unittest.TestCase):
         self.assertFalse(os.path.exists(seen["path"]), "the secrets file outlived the run")
         self.assertIn(("staff-keycloak", False), rs.locks)
         self.assertIn(("gateway-role", True), rs.locks)
+
+    def test_fetch_sealed_takes_the_newest_copy_and_refuses_an_old_one(self):
+        now = 1794484800  # 2026-11-12T12:00:00Z
+        listing = ("<Key>keycloak-20261110T163000Z.dump.age</Key>"
+                   "<Key>keycloak-20261111T163000Z.dump.age</Key><Key>other.txt</Key>")
+        self.assertEqual(psk.newest_sealed(listing, now), ("keycloak-20261111T163000Z.dump.age", 70200))
+        for bad in (listing, "<IsTruncated>true</IsTruncated>", "<Key>other.txt</Key>"):
+            with self.assertRaises(ValueError, msg=bad):
+                psk.newest_sealed(bad, now + 86400 if bad == listing else now)
+
+    def test_fetch_sealed_keeps_the_key_out_of_argv_and_leaves_a_readable_sealed_file(self):
+        env = os.path.join(tempfile.mkdtemp(), "r2-reader.env")
+        with open(env, "w") as f:
+            f.write(KEYS)
+        out = os.path.join(tempfile.mkdtemp(), "out")
+        name = "keycloak-20261111T163000Z.dump.age"
+        calls = []
+
+        def run(cmd, input=None, capture_output=None):
+            calls.append((cmd, input))
+            if "-o" in cmd:
+                with open(cmd[cmd.index("-o") + 1], "wb") as f:
+                    f.write(b"age-encryption.org/v1\n-> piv-p256 x\n")
+                return types.SimpleNamespace(returncode=0, stdout=b"")
+            return types.SimpleNamespace(returncode=0, stdout=f"<Key>{name}</Key>".encode())
+
+        with mock.patch.object(psk, "READER_ENV", env), mock.patch.object(psk, "OUT", out), \
+                mock.patch.object(psk.os, "geteuid", return_value=0), \
+                mock.patch.object(psk.time, "time", return_value=1794484800), \
+                mock.patch.object(psk.subprocess, "run", side_effect=run):
+            self.assertEqual(psk.main(["fetch-sealed"]), 0)
+        self.assertEqual(len(calls), 2)
+        for cmd, conf in calls:
+            self.assertNotIn("sec-1", " ".join(cmd))
+            self.assertIn(b"sec-1", conf)
+        self.assertEqual(os.stat(os.path.join(out, name)).st_mode & 0o777, 0o644)
+
+    def test_fetch_sealed_refuses_without_the_reader_key(self):
+        with mock.patch.object(psk, "READER_ENV", "/nonexistent/r2-reader.env"), \
+                mock.patch.object(psk.os, "geteuid", return_value=0), \
+                mock.patch.object(psk.subprocess, "run") as run:
+            self.assertEqual(psk.main(["fetch-sealed"]), 1)
+        run.assert_not_called()
 
     def fake(self, on_main_status="identical", keys=KEYS):
         work = tempfile.mkdtemp()
