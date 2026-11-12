@@ -1,0 +1,31 @@
+---
+# The order runner (platform#1078; design review Q1, 11 November 2026): a
+# paid order builds its box with no person. Root only, not in any sudo rule.
+# Two locks keep it off until the activation Deploy record: the timer runs
+# only when platform_order_runner_enabled is true, and the service only when
+# /etc/arcforge/platform/order-runner.enabled exists. Its own preflight then
+# refuses while any gate is missing (platform-order-runner preflight).
+- name: Install the order runner
+  ansible.builtin.copy:
+    src: platform-order-runner
+    dest: "{{ platform_libexec_dir }}/platform-order-runner"
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Install the order runner units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [platform-order-runner.service, platform-order-runner.timer]
+  register: platform_order_runner_units
+
+- name: Start (or stop) the order runner timer
+  ansible.builtin.systemd_service:
+    name: platform-order-runner.timer
+    enabled: "{{ platform_order_runner_enabled }}"
+    state: "{{ 'started' if platform_order_runner_enabled else 'stopped' }}"
+    daemon_reload: "{{ platform_order_runner_units is changed }}"

@@ -101,11 +101,14 @@ that file, and `apply` of that saved file, with any `TF_CLI_ARGS*`,
 refused, so the runner applies only a plan that its own checks have read. This
 guards against the runner's own mistakes; it is not a boundary against root.
 
-It is not installed and nothing runs it. Its preflight lists what is still
-missing: the activation Deploy record, the console runner API and its Access
-service token, a read-only Stripe key, the
-standing backup-key minter (platform#812) and the stages after the preflight.
-Until then every box is a manual cut, as above.
+The role installs it as a root-only file with a timer of about 60 seconds
+(`platform-order-runner.timer`), and nothing runs it: the timer stays
+stopped while `platform_order_runner_enabled` is false, and the service runs
+only when `/etc/arcforge/platform/order-runner.enabled` exists. The
+activation Deploy record sets both. Its preflight still lists what is
+missing: the enabled marker, the runner API token file, a read-only Stripe
+key and the standing backup-key minter (platform#812, stage 7). Until then
+every box is a manual cut, as above.
 
 ## What an operator can run
 
