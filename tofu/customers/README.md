@@ -71,6 +71,14 @@ plan: every box of an `arcforge` account has the one `organization` claim
 rule. They do not prove that Cloudflare, Linode or Tailscale accept the
 values; only a live plan does.
 
+`tests/team-server.tftest.hcl` and `tests/team-server-host.tftest.hcl` check
+a box with `build: team-server` (platform#1097): it is one
+`module.team_server` with the same names and edge, the standard box beside it
+stays a Linode, and the bare metal first boot has no tailnet, no inbound
+rule and the tunnel token as a root-only file. The other runs use the real
+Vultr provider with the placeholder key and no Vultr resource, so they also
+show that a plan with no team server needs no Vultr key.
+
 ## Host key
 
 Each host takes one SSH key: the gateway's `customers-deploy` key. Only the

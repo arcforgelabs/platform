@@ -88,15 +88,16 @@ BOX_TYPES = {
 }
 CLAWS_KV = "cloudflare_workers_kv.claws"
 
-# One entry per build type: the types a one-box plan may create and the host
-# it must create. A product in the catalogue names one of these
+# One entry per build type: the module of tofu/customers that holds the box,
+# the types a one-box plan may create and the host it must create. A product in the catalogue names one of these
 # ({"<sku>": {"build": "<type>"}}; no build means standard). A team server
 # (platform#1097) is the same box edge on one bare metal host: no Linode
 # resource may appear in its plan, and no bare metal in a standard plan.
 STANDARD = "standard"
 BUILDS = {
-    STANDARD: {"types": BOX_TYPES, "host": ".linode_instance.gateway"},
+    STANDARD: {"module": "gateway", "types": BOX_TYPES, "host": ".linode_instance.gateway"},
     "team-server": {
+        "module": "team_server",
         "types": (BOX_TYPES - {"linode_firewall", "linode_instance"}) | {"vultr_bare_metal_server"},
         "host": ".vultr_bare_metal_server.gateway",
     },
@@ -296,8 +297,9 @@ def changes(plan: dict) -> list:
 def check_customers_plan(plan: dict, box: str, build: str = STANDARD) -> list:
     """The addresses a one-box plan creates, or Refused.
 
-    Every change is a create under module.gateway["<box>"] of a type on the
-    build type's own list, and that build type's host is one of them. Nothing else changes: not the shared
+    Every change is a create under the build type's own module
+    (module.gateway["<box>"], or module.team_server["<box>"]) of a type on
+    its own list, and that build type's host is one of them. Nothing else changes: not the shared
     support group, not another box, not a stack resource.
     """
     if not BOX_ID.fullmatch(box):
@@ -305,7 +307,7 @@ def check_customers_plan(plan: dict, box: str, build: str = STANDARD) -> list:
     if build not in BUILDS:
         raise Refused("the product's build type is not one the runner builds")
     types, host = BUILDS[build]["types"], BUILDS[build]["host"]
-    prefix = f'module.gateway["{box}"].'
+    prefix = f'module.{BUILDS[build]["module"]}["{box}"].'
     made, other = [], []
     for c in changes(plan):
         address, actions = c["address"], c["change"]["actions"]

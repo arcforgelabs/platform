@@ -15,6 +15,13 @@ variable "linode_token" {
   description = "Linode API token. platform-tofu sets it from plan/ or apply/customers.env on the gateway."
 }
 
+variable "vultr_api_key" {
+  type        = string
+  sensitive   = true
+  default     = "unset"
+  description = "Vultr key for team servers (modules/team-server), as TF_VAR_vultr_api_key. The provider refuses an empty key even when the plan holds no Vultr resource, so the default is a placeholder that is not a key: a plan with no team server calls no Vultr API and needs nothing placed. The key placement for this stack comes with the first team server order (platform#1097)."
+}
+
 variable "tailscale_oauth_client" {
   type        = string
   sensitive   = true

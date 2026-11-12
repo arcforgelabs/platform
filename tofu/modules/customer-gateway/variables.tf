@@ -64,12 +64,12 @@ variable "staff_emails" {
 
 variable "build" {
   type        = string
-  description = "The build type of the box. A paid order's product gives it through the catalogue (platform-order-runner BUILDS); a customer never names it. standard is the Linode host below. team-server (one bare metal host, platform#1097) is refused until its host is in this module."
+  description = "The build type of the box. A paid order's product gives it through the catalogue (platform-order-runner BUILDS); a customer never names it. This module builds only standard, the Linode host. tofu/customers sends a team-server box to modules/team-server (platform#1097), so any other value here is a build type with no code."
   default     = "standard"
 
   validation {
     condition     = var.build == "standard"
-    error_message = "Only the standard build has a host today. The team-server host is not built (platform#1097)."
+    error_message = "This module builds only the standard host. A build type needs its own module and its own plan list in platform-order-runner."
   }
 }
 

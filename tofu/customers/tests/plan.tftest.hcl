@@ -333,10 +333,10 @@ run "order_runner_file" {
   }
 }
 
-# The order runner writes build for a team server (platform#1097). The stack
-# passes it per box, and the module refuses it until it has that host, so a
-# catalogue entry cannot build a box that has no code.
-run "team_server_build_is_refused_until_its_host_exists" {
+# modules/customer-gateway builds only the Linode host. A build type with no
+# module of its own is refused, so a catalogue entry cannot build a box that
+# has no code.
+run "an_unknown_build_type_is_refused" {
   command = plan
 
   module {
@@ -347,7 +347,7 @@ run "team_server_build_is_refused_until_its_host_exists" {
     client_id              = "c7k2mq"
     login                  = "arcforge"
     agent_name             = "Acme"
-    build                  = "team-server"
+    build                  = "metal"
     support_group_id       = "grp-support"
     account_id             = "acct0000000000000000000000000000"
     zone_id                = "zone0000000000000000000000000000"

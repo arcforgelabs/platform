@@ -50,8 +50,8 @@ def change(address, actions, type_=None, before=None, after=None):
     return {"address": address, "type": type_ or address.split(".")[-2], "change": body}
 
 
-def team_plan(box, extra=()):
-    p = f'module.gateway["{box}"].'
+def team_plan(box, extra=(), module="team_server"):
+    p = f'module.{module}["{box}"].'
     return {"resource_changes": [
         change(p + "vultr_bare_metal_server.gateway", ["create"], "vultr_bare_metal_server"),
         change(p + "random_bytes.tunnel_secret", ["create"], "random_bytes"),
@@ -232,9 +232,10 @@ class Plans(unittest.TestCase):
         refused = [
             (team_plan("b4x9tz"), "standard"),
             (box_plan("b4x9tz"), TEAM),
-            (team_plan("b4x9tz", [change('module.gateway["b4x9tz"].module.host.linode_instance.gateway', ["create"], "linode_instance")]), TEAM),
+            (team_plan("b4x9tz", module="gateway"), TEAM),
+            (team_plan("b4x9tz", [change('module.team_server["b4x9tz"].module.host.linode_instance.gateway', ["create"], "linode_instance")]), TEAM),
             (box_plan("b4x9tz", [change('module.gateway["b4x9tz"].vultr_bare_metal_server.gateway', ["create"], "vultr_bare_metal_server")]), "standard"),
-            (team_plan("b4x9tz", [change('module.gateway["b4x9tz"].vultr_instance.x', ["create"], "vultr_instance")]), TEAM),
+            (team_plan("b4x9tz", [change('module.team_server["b4x9tz"].vultr_instance.x', ["create"], "vultr_instance")]), TEAM),
             (team_plan("b4x9tz"), "metal"),
         ]
         for plan, build in refused:

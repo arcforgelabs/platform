@@ -1,0 +1,81 @@
+# Plans the stack against fake providers: no credential, no network. Run
+# from tofu/customers:
+#   tofu init -backend=false && tofu test
+# It proves what a customer file turns into, not that the providers accept it.
+
+mock_provider "cloudflare" {
+  mock_data "cloudflare_zone" {
+    defaults = { zone_id = "zone0000000000000000000000000000" }
+  }
+  mock_data "cloudflare_zero_trust_access_identity_providers" {
+    defaults = {
+      result = [
+        { id = "idp-google", type = "google", name = "Google", config = { apps_domain = null, attributes = null, auth_url = null, authorization_server_id = null, centrify_account = null, centrify_app_id = null, certs_url = null, claims = null, client_id = null, client_secret = null, conditional_access_enabled = null, directory_id = null, email_attribute_name = null, email_claim_name = null, enable_encryption = null, force_authn = null, header_attributes = null, idp_public_certs = null, issuer_url = null, max_sso_url_length = null, okta_account = null, onelogin_account = null, ping_env_id = null, pkce_enabled = null, prompt = null, redirect_url = null, restrict_to_account_members = null, scopes = null, sign_request = null, sso_target_url = null, support_groups = null, token_url = null, use_login_hint = null }, read_only = false, saml_certificate_set = null, saml_certificate_set_id = null, scim_config = { enabled = null, identity_update_behavior = null, scim_base_url = null, seat_deprovision = null, secret = null, user_deprovision = null } },
+        { id = "idp-otp", type = "onetimepin", name = "One-time PIN", config = { apps_domain = null, attributes = null, auth_url = null, authorization_server_id = null, centrify_account = null, centrify_app_id = null, certs_url = null, claims = null, client_id = null, client_secret = null, conditional_access_enabled = null, directory_id = null, email_attribute_name = null, email_claim_name = null, enable_encryption = null, force_authn = null, header_attributes = null, idp_public_certs = null, issuer_url = null, max_sso_url_length = null, okta_account = null, onelogin_account = null, ping_env_id = null, pkce_enabled = null, prompt = null, redirect_url = null, restrict_to_account_members = null, scopes = null, sign_request = null, sso_target_url = null, support_groups = null, token_url = null, use_login_hint = null }, read_only = false, saml_certificate_set = null, saml_certificate_set_id = null, scim_config = { enabled = null, identity_update_behavior = null, scim_base_url = null, seat_deprovision = null, secret = null, user_deprovision = null } },
+        { id = "idp-arcforge", type = "oidc", name = "Arc Forge sign-in", config = { apps_domain = null, attributes = null, auth_url = null, authorization_server_id = null, centrify_account = null, centrify_app_id = null, certs_url = null, claims = null, client_id = null, client_secret = null, conditional_access_enabled = null, directory_id = null, email_attribute_name = null, email_claim_name = null, enable_encryption = null, force_authn = null, header_attributes = null, idp_public_certs = null, issuer_url = null, max_sso_url_length = null, okta_account = null, onelogin_account = null, ping_env_id = null, pkce_enabled = null, prompt = null, redirect_url = null, restrict_to_account_members = null, scopes = null, sign_request = null, sso_target_url = null, support_groups = null, token_url = null, use_login_hint = null }, read_only = false, saml_certificate_set = null, saml_certificate_set_id = null, scim_config = { enabled = null, identity_update_behavior = null, scim_base_url = null, seat_deprovision = null, secret = null, user_deprovision = null } },
+      ]
+    }
+  }
+  mock_resource "cloudflare_zero_trust_tunnel_cloudflared" {
+    defaults = { id = "11111111-2222-3333-4444-555555555555" }
+  }
+  mock_resource "cloudflare_zero_trust_access_application" {
+    defaults = { aud = "aud-tag-for-test" }
+  }
+  mock_resource "cloudflare_zero_trust_access_service_token" {
+    defaults = { id = "svc-token-build" }
+  }
+  mock_data "cloudflare_zero_trust_tunnel_cloudflared_token" {
+    defaults = { token = "eyJhIjoic3ludGhldGljLXR1bm5lbC10b2tlbiJ9" }
+  }
+}
+
+mock_provider "linode" {
+  mock_resource "linode_firewall" {
+    defaults = { id = "212351051" }
+  }
+}
+mock_provider "tailscale" {}
+mock_provider "vultr" {
+  mock_resource "vultr_bare_metal_server" {
+    defaults = { id = "metal-0001", main_ip = "192.0.2.10" }
+  }
+}
+
+variables {
+  state_passphrase       = "test-passphrase-that-is-long-enough-000"
+  linode_token           = "test"
+  tailscale_oauth_client = "tskey-client-kTEST-notreal"
+  gateway_ssh_public_key = "ssh-ed25519 AAAATEST gateway"
+  customers_dir          = "tests/fixtures/team-server"
+}
+
+# A team server (platform#1097): the order runner writes build for it. It is
+# a customer box with the same names and edge, on one bare metal host with
+# no tailnet. The standard box beside it stays a Linode.
+run "team_server_box_is_one_bare_metal_host_with_the_customer_edge" {
+  command = plan
+
+  variables {
+    customers_dir = "tests/fixtures/team-server"
+  }
+
+  assert {
+    condition     = toset(keys(module.team_server)) == toset(["c7k2mq"]) && toset(keys(module.gateway)) == toset(["b4x9tz"])
+    error_message = "Only the box with build team-server is a team server."
+  }
+  assert {
+    condition = (
+      module.team_server["c7k2mq"].host == "prod-gw-c7k2mq-01" &&
+      module.team_server["c7k2mq"].hostname == "c7k2mq.arcforge.space" &&
+      module.team_server["c7k2mq"].ssh_hostname == "c7k2mq-ssh.arcforge.space" &&
+      module.team_server["c7k2mq"].backup_bucket == "c7k2mq-gw-backups" &&
+      module.team_server["c7k2mq"].linode_id == null
+    )
+    error_message = "A team server takes the same names as any box of the account."
+  }
+  assert {
+    condition     = toset(keys(output.gateways)) == toset(["c7k2mq", "b4x9tz"]) && output.gateways["c7k2mq"].account == "c7k2mq" && output.gateways["c7k2mq"].public_ips == ["192.0.2.10"]
+    error_message = "The gateways output lists both kinds of box."
+  }
+}
