@@ -43,6 +43,10 @@ class Refused(Exception):
     pass
 
 
+class Applied(Exception):
+    """The apply ran (or may have run) and then something was wrong."""
+
+
 def counts(plan: dict) -> tuple[int, int]:
     """(add, change) of a plan that has only creates and updates."""
     add = change = 0
@@ -87,11 +91,14 @@ def run(stack: str, want: tuple[int, int], dest: str) -> int:
     if got != want:
         raise Refused(f"the plan is {got[0]} add, {got[1]} change, 0 destroy, not {want[0]}/{want[1]}/0")
     print(f"platform-reviewed-apply: plan is {got[0]} add, {got[1]} change, 0 destroy, as expected; applying", file=sys.stderr)
-    tofu(dest, stack, "apply", "-input=false", "-no-color", PLAN)
+    try:
+        tofu(dest, stack, "apply", "-input=false", "-no-color", PLAN)
+    except Refused as refused:
+        raise Applied(f"{refused}; the apply may have changed part of the stack") from None
     print(f"platform-reviewed-apply: applied {got[0]} add, {got[1]} change, 0 destroy", file=sys.stderr)
     after = plan_counts(dest, stack)
     if after != (0, 0):
-        raise Refused(f"the second plan is not empty: {after[0]} add, {after[1]} change")
+        raise Applied(f"the second plan is not empty: {after[0]} add, {after[1]} change")
     print("platform-reviewed-apply: second plan has no changes", file=sys.stderr)
     return 0
 
@@ -126,8 +133,11 @@ def main(argv: list[str]) -> int:
                 RS.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
             print(f"platform-reviewed-apply: {stack} main source {sha}", file=sys.stderr)
             return run(stack, want, dest)
+    except Applied as applied:
+        print(f"platform-reviewed-apply: applied, then: {applied}; reconcile on the Deploy record", file=sys.stderr)
+        return 1
     except Refused as refused:
-        print(f"platform-reviewed-apply: refused: {refused}; nothing more was changed", file=sys.stderr)
+        print(f"platform-reviewed-apply: refused: {refused}; nothing was applied", file=sys.stderr)
         return 1
     except Exception as error:
         # Provider and transport errors can carry credentials. Type only.

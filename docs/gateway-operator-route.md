@@ -158,7 +158,8 @@ applied.
 stack: `tofu/prod-forge-openbao`, `tofu/grafana`, `tofu/stripe` or
 `tofu/console`. The Deploy record names the stack, the SHA and the counts, and
 Samuel's go on that record is the approval. Aegis and ordinary requests are
-refused. Dedicated sudo grants only
+refused on this certificate route (ordinary operators already have
+`platform-tofu apply`). Dedicated sudo grants only
 `platform-reviewed-apply tofu/<named stack> SHA <add> <change>`, never
 platform-tofu itself.
 
@@ -169,8 +170,10 @@ saved to `reviewed.tfplan`, `show -json` of that file and apply of that saved
 file, on the named stacks. Before the apply, the saved plan must be exactly
 `<add>` creates and `<change>` updates. Any delete, replace, import, move or
 forget, or any other count, stops the run with nothing applied. Deletes stay
-with a person (`platform-tofu destroy-target`). After the apply, a second plan
-must show no changes. Values are never printed; errors print their type.
+with a person (`platform-tofu destroy-target`). An in-place update can still
+lose data (a resize, a rule removed, a price made inactive), and any SHA on
+main is accepted, so an older SHA is a rollback: the Deploy record must name
+each update and the SHA. After the apply, a second plan must show no changes. Values are never printed; errors print their type.
 
 To add a stack: one pull request changes the four lists together
 (`platform-reviewed-apply`, platform-tofu `reviewed_apply_args`, the sudoers

@@ -114,9 +114,16 @@ class Run(unittest.TestCase):
 
     def test_a_second_plan_with_changes_is_reported(self):
         with patch.object(ra.subprocess, "run", side_effect=self.boundary([SIX, plan(row("a.b", ["update"]))])), \
-                self.assertRaises(ra.Refused) as caught:
+                self.assertRaises(ra.Applied) as caught:
             ra.run("tofu/prod-forge-openbao", (6, 0), "/unused")
         self.assertIn("second plan", str(caught.exception))
+
+    def test_a_failed_apply_says_it_may_have_changed_the_stack(self):
+        def run(argv, **kwargs):
+            out = json.dumps(SIX) if argv[3] == "show" else ""
+            return subprocess.CompletedProcess(argv, 1 if argv[3] == "apply" else 0, stdout=out)
+        with patch.object(ra.subprocess, "run", side_effect=run), self.assertRaises(ra.Applied):
+            ra.run("tofu/prod-forge-openbao", (6, 0), "/unused")
 
     def test_a_failed_tofu_command_stops_the_run(self):
         def run(argv, **kwargs):
