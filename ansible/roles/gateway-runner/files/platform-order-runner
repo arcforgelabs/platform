@@ -484,12 +484,17 @@ class RunnerAPI:
 
 # ---- Stage 1: verify the order ---------------------------------------------
 
-def verify_order(row: dict, stripe_get, catalogue: dict, test_accounts: set) -> dict:
+def verify_order(row: dict, stripe_get, is_owner, catalogue: dict, test_accounts: set) -> dict:
     """The order from the console row, with paid and livemode from Stripe.
 
     The console row is a hint. Stripe is asked again with the read-only key:
     the subscription must be active, carry this order's ID in its metadata
-    (checkout.ts sets it) and have a paid latest invoice in the same mode.
+    (checkout.ts sets it), have a paid latest invoice in the same mode, and
+    hold exactly one price whose lookup_key is the order's product (each
+    catalogue product's Stripe price has lookup_key = its sku). Keycloak is
+    asked again: is_owner(account, uid) must say the buyer is an Owner of the
+    account (its /owners group). So a console that lies about the product,
+    the account or the buyer builds nothing.
     """
     if not isinstance(row, dict):
         raise Refused("the console gave an order that is not an object")
@@ -508,10 +513,19 @@ def verify_order(row: dict, stripe_get, catalogue: dict, test_accounts: set) -> 
         and invoice.get("status") == "paid"
         and invoice.get("livemode") is livemode
     )
+    items = sub.get("items", {}).get("data") if isinstance(sub.get("items"), dict) else None
+    if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict):
+        raise Refused("the subscription does not hold exactly one price")
+    price = items[0].get("price") if isinstance(items[0].get("price"), dict) else {}
+    if price.get("lookup_key") != row.get("sku") or items[0].get("quantity") != 1:
+        raise Refused("the subscription's price is not the order's product")
     order = {k: row.get(k) for k in ("order_id", "account_id", "buyer_uid", "sku", "agent_name")}
     order["paid"] = paid
     order["livemode"] = livemode
-    return check_order(order, catalogue, test_accounts)
+    order = check_order(order, catalogue, test_accounts)
+    if is_owner(order["account_id"], order["buyer_uid"]) is not True:
+        raise Refused("Keycloak does not have the buyer as an Owner of the account")
+    return order
 
 
 def stripe_reader(key: str, call=https):
@@ -625,25 +639,45 @@ def pull_request(gh, order: dict, box: str, path: str, rendered: str, main_sha: 
         head = str(pr.get("head", {}).get("sha", "")) if isinstance(pr.get("head"), dict) else ""
         if not re.fullmatch(r"[0-9a-f]{40}", head):
             raise Refused("the order's pull request has no head commit")
+        # Before any merge: the head holds exactly the one file, with exactly
+        # the rendered bytes. A branch left by a lost state, or a push by
+        # anyone else, is refused here, while main is unchanged.
+        files = gh("GET", f"/repos/{REPO}/pulls/{pr['number']}/files?per_page=10")
+        names = [f.get("filename") for f in files] if isinstance(files, list) else None
+        check_merge(names or [], path, blob_at(gh, path, head), rendered)
         runs = gh("GET", f"/repos/{REPO}/commits/{head}/check-runs?check_name=platform/ci-gate")
         found = runs.get("check_runs") if isinstance(runs, dict) else None
-        if not isinstance(found, list) or not found or any(c.get("status") != "completed" for c in found):
+        # Only the repository's own Actions run counts; another App with
+        # checks write could post a run of the same name.
+        found = [c for c in found if isinstance(c, dict) and isinstance(c.get("app"), dict)
+                 and c["app"].get("slug") == "github-actions"] if isinstance(found, list) else []
+        if not found or any(c.get("status") != "completed" for c in found):
             raise Wait("platform/ci-gate has not finished")
         if any(c.get("conclusion") != "success" for c in found):
             raise Refused("platform/ci-gate failed on the order's pull request")
-        merged = gh("PUT", f"/repos/{REPO}/pulls/{pr['number']}/merge", {"merge_method": "squash", "sha": head})
+        try:
+            merged = gh("PUT", f"/repos/{REPO}/pulls/{pr['number']}/merge", {"merge_method": "squash", "sha": head})
+        except HTTPError as error:
+            if error.status == 405:  # GitHub has not yet worked out that it can merge
+                raise Wait("GitHub cannot merge the pull request yet") from None
+            raise
         merge_sha = str(merged.get("sha", "")) if isinstance(merged, dict) else ""
     if not re.fullmatch(r"[0-9a-f]{40}", merge_sha):
         raise Refused("GitHub gave no merge commit")
     commit = gh("GET", f"/repos/{REPO}/commits/{merge_sha}")
     changed = [f.get("filename") for f in commit.get("files", [])] if isinstance(commit, dict) else []
-    blob = gh("GET", f"/repos/{REPO}/contents/{path}?ref={merge_sha}")
-    try:
-        data = base64.b64decode(blob["content"]) if blob.get("encoding") == "base64" else b""
-    except (KeyError, TypeError, ValueError):
-        data = b""
-    check_merge(changed, path, data, rendered)
+    check_merge(changed, path, blob_at(gh, path, merge_sha), rendered)
     return merge_sha
+
+
+def blob_at(gh, path: str, ref: str) -> bytes:
+    """The file's bytes at a commit, or b"" when it cannot be read."""
+    import base64
+    try:
+        blob = gh("GET", f"/repos/{REPO}/contents/{path}?ref={ref}")
+        return base64.b64decode(blob["content"]) if blob.get("encoding") == "base64" else b""
+    except (HTTPError, KeyError, TypeError, ValueError, AttributeError):
+        return b""
 
 
 # ---- One order, stages 1 to 3 ----------------------------------------------
@@ -673,8 +707,9 @@ def load_state(state_dir: str, order_id: str) -> dict:
 def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
     """Stages 1 to 3 of one order from a checkout of main at main_sha.
 
-    deps: api (RunnerAPI), stripe (stripe_reader), gh (GitHub call),
-    state (folder), choose (five random characters). Returns the saved state:
+    deps: api (RunnerAPI), stripe (stripe_reader), owner (is_owner for
+    Keycloak), gh (GitHub call), state (folder), choose (five random
+    characters). Returns the saved state:
     order, box, build, rendered file, Deploy record and merge commit.
 
     The box and the rendered file are chosen once and kept in the state
@@ -682,7 +717,7 @@ def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
     """
     api, gh = deps["api"], deps["gh"]
     catalogue, test_accounts = load_catalogue(root)
-    order = verify_order(row, deps["stripe"], catalogue, test_accounts)
+    order = verify_order(row, deps["stripe"], deps["owner"], catalogue, test_accounts)
     api.report(order["order_id"], "building", 1)
     state = load_state(deps["state"], order["order_id"])
     path = f"{CUSTOMERS}/{order['account_id']}.yaml"
@@ -704,11 +739,14 @@ def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
     elif state.get("order") != order:
         raise Refused("the order changed since the runner started it")
     box = state["box"]
+    state["stage"] = 2
     if "record" not in state:
         state["record"] = open_record(gh, order, box)
         save_state(deps["state"], order["order_id"], state)
         comment(gh, state["record"], f"Stage 1: paid order verified with Stripe (livemode {str(order['livemode']).lower()}). Box `{box}`.")
     api.report(order["order_id"], "building", 3, box)
+    state["stage"] = 3
+    save_state(deps["state"], order["order_id"], state)
     if "merge" not in state:
         state["merge"] = pull_request(gh, order, box, path, state["rendered"], main_sha)
         save_state(deps["state"], order["order_id"], state)
@@ -730,7 +768,18 @@ def tick(deps: dict, root: str, main_sha: str) -> int:
     halted, sets the halt latch and stops: no later order runs.
     """
     api = deps["api"]
-    for row in api.orders():
+    try:
+        rows = api.orders()
+    except HTTPError as error:
+        # The console is down or busy: nothing started, try the next tick.
+        print(f"platform-order-runner: the runner API answered {error.status}; next tick")
+        return 0
+    except Exception as error:
+        halt(deps["state"], deps["halt"])
+        reason = str(error) if isinstance(error, Refused) else type(error).__name__
+        print(f"platform-order-runner: halted: {reason}")
+        return 1
+    for row in rows:
         order_id = row.get("order_id") if isinstance(row, dict) else None
         if not isinstance(order_id, str) or not UUID.fullmatch(order_id):
             halt(deps["state"], deps["halt"])
@@ -754,7 +803,7 @@ def tick(deps: dict, root: str, main_sha: str) -> int:
             try:
                 if state.get("record"):
                     comment(deps["gh"], state["record"], f"Stopped: {reason}. The halt latch is set; Samuel decides the next step.")
-                api.report(order_id, "halted", 1, state.get("box"))
+                api.report(order_id, "halted", int(state.get("stage", 1)), state.get("box"))
             except Exception:
                 pass
             print(f"platform-order-runner: {order_id}: halted: {reason}")

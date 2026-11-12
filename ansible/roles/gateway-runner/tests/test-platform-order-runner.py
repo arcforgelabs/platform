@@ -401,7 +401,8 @@ def row(**kw):
 
 def subscription(**kw):
     base = {"status": "active", "livemode": True, "metadata": {"order_id": ORDER_A},
-            "latest_invoice": {"status": "paid", "livemode": True}}
+            "latest_invoice": {"status": "paid", "livemode": True},
+            "items": {"data": [{"quantity": 1, "price": {"lookup_key": "personal"}}]}}
     base.update(kw)
     return base
 
@@ -409,11 +410,12 @@ def subscription(**kw):
 class FakeGitHub:
     """A tiny GitHub: issues, one branch, one pull request, check runs, merge."""
 
-    def __init__(self, ci="success", extra_file=None, issues=()):
-        self.ci, self.extra_file = ci, extra_file
+    def __init__(self, ci="success", extra_file=None, issues=(), app="github-actions"):
+        self.ci, self.extra_file, self.app = ci, extra_file, app
         self.issues = list(issues)
         self.files = {}  # (ref, path) -> text
         self.pr = None
+        self.merged = False
         self.calls = []
 
     def __call__(self, method, path, body=None):
@@ -431,6 +433,8 @@ class FakeGitHub:
             return {}
         if method == "GET" and "/contents/" in path:
             ref = path.split("?ref=")[1]
+            if ref == HEAD:
+                ref = self.pr["branch"]
             name = path.split("/contents/")[1].split("?")[0]
             if (ref, name) not in self.files:
                 raise r.HTTPError(404)
@@ -442,20 +446,28 @@ class FakeGitHub:
         if method == "POST" and path.endswith("/pulls"):
             self.pr = {"number": 77, "state": "open", "merged_at": None, "head": {"sha": HEAD}, "branch": body["head"]}
             return self.pr
+        if method == "GET" and path.startswith(f"/repos/{r.REPO}/pulls/77/files"):
+            names = sorted({name for (ref, name) in self.files if ref == self.pr["branch"]})
+            return [{"filename": n} for n in names + ([self.extra_file] if self.extra_file else [])]
         if "/check-runs" in path:
+            assert "check_name=platform/ci-gate" in path
+            app = {"slug": self.app}
+            if self.ci == "none":
+                return {"check_runs": []}
             if self.ci == "running":
-                return {"check_runs": [{"status": "in_progress"}]}
-            return {"check_runs": [{"status": "completed", "conclusion": self.ci}]}
+                return {"check_runs": [{"status": "in_progress", "app": app}]}
+            return {"check_runs": [{"status": "completed", "conclusion": self.ci, "app": app}]}
         if method == "PUT" and path.endswith("/merge"):
             assert body == {"merge_method": "squash", "sha": HEAD}
             for (ref, name), text in list(self.files.items()):
                 if ref == self.pr["branch"]:
                     self.files[(MERGE, name)] = text
             self.pr.update(merged_at="now", merge_commit_sha=MERGE, state="closed")
+            self.merged = True
             return {"sha": MERGE, "merged": True}
         if method == "GET" and path.endswith(f"/commits/{MERGE}"):
             names = sorted({name for (ref, name) in self.files if ref == MERGE})
-            return {"files": [{"filename": n} for n in names + ([self.extra_file] if self.extra_file else [])]}
+            return {"files": [{"filename": n} for n in names]}
         raise AssertionError(f"unexpected GitHub call {method} {path}")
 
 
@@ -479,9 +491,25 @@ def checkout(root, catalogue=None, files=None):
         Path(root, "customers", name).write_text(text)
 
 
+def OWNER(account, uid):
+    return (account, uid) == ("c7k2mq", BUYER)
+
+
 class VerifyOrder(unittest.TestCase):
+    def test_the_console_cannot_change_the_product_account_or_buyer(self):
+        team = row(sku="team-server")
+        with self.assertRaises(Refused):  # a standard price, a team-server row
+            r.verify_order(team, lambda path: subscription(), OWNER, CATALOGUE, set())
+        for bad in (row(account_id="cother"), row(buyer_uid="44444444-4444-4444-8444-444444444444")):
+            with self.assertRaises(Refused):
+                r.verify_order(bad, lambda path: subscription(), OWNER, CATALOGUE, set())
+        for items in ({"data": []}, {"data": [{"quantity": 2, "price": {"lookup_key": "personal"}}]},
+                      {"data": [{"quantity": 1, "price": {"lookup_key": "personal"}}] * 2}):
+            with self.assertRaises(Refused):
+                r.verify_order(row(), lambda path, i=items: subscription(items=i), OWNER, CATALOGUE, set())
+
     def test_a_paid_live_subscription_for_this_order(self):
-        got = r.verify_order(row(), lambda path: subscription(), CATALOGUE, set())
+        got = r.verify_order(row(), lambda path: subscription(), OWNER, CATALOGUE, set())
         self.assertEqual(got, order())
 
     def test_stripe_decides_paid_and_mode_never_the_console(self):
@@ -490,16 +518,16 @@ class VerifyOrder(unittest.TestCase):
                     subscription(latest_invoice={"status": "open", "livemode": True}),
                     subscription(latest_invoice={"status": "paid", "livemode": False})):
             with self.assertRaises(Refused):
-                r.verify_order(row(), lambda path, s=sub: s, CATALOGUE, set())
+                r.verify_order(row(), lambda path, s=sub: s, OWNER, CATALOGUE, set())
 
     def test_no_subscription_yet(self):
         for sub_id in (None, "", "cus_123", "sub_x/../../v1/customers"):
             with self.assertRaises(Refused):
-                r.verify_order(row(subscription_id=sub_id), lambda path: subscription(), CATALOGUE, set())
+                r.verify_order(row(subscription_id=sub_id), lambda path: subscription(), OWNER, CATALOGUE, set())
 
     def test_the_stripe_path_names_only_the_subscription(self):
         seen = []
-        r.verify_order(row(), lambda path: seen.append(path) or subscription(), CATALOGUE, set())
+        r.verify_order(row(), lambda path: seen.append(path) or subscription(), OWNER, CATALOGUE, set())
         self.assertEqual(seen, [f"/v1/subscriptions/{SUB}?expand[]=latest_invoice"])
 
 
@@ -564,12 +592,31 @@ class PullRequest(unittest.TestCase):
         gh = FakeGitHub(extra_file="customers/cother.yaml")
         with self.assertRaises(Refused):
             r.pull_request(gh, order(), "c7k2mq", self.path, self.text, MAIN)
+        self.assertFalse(gh.merged, "refused before the merge, while main is unchanged")
+
+    def test_a_branch_with_other_bytes_is_refused_before_the_merge(self):
+        # A state file lost after the pull request was opened: the next run
+        # renders another box, but the open pull request holds the old one.
+        gh = FakeGitHub(ci="running")
+        with self.assertRaises(r.Wait):
+            r.pull_request(gh, order(), "c7k2mq", self.path, self.text, MAIN)
+        gh.ci = "success"
+        other = r.emit("c7k2mq", {"c7k2mq": {"agent_name": "Other", "order": ORDER_A}})
+        with self.assertRaises(Refused):
+            r.pull_request(gh, order(), "c7k2mq", self.path, other, MAIN)
+        self.assertFalse(gh.merged)
+
+    def test_no_check_run_yet_or_one_from_another_app_waits(self):
+        for gh in (FakeGitHub(ci="none"), FakeGitHub(app="some-other-app")):
+            with self.assertRaises(r.Wait):
+                r.pull_request(gh, order(), "c7k2mq", self.path, self.text, MAIN)
+            self.assertFalse(gh.merged)
 
 
 class ToMerge(unittest.TestCase):
     def deps(self, state, gh, api):
         picks = iter(["x4k9t"])
-        return {"api": api, "gh": gh, "state": state, "stripe": lambda path: subscription(),
+        return {"api": api, "gh": gh, "state": state, "stripe": lambda path: subscription(), "owner": OWNER,
                 "choose": lambda: next(picks), "halt": os.path.join(state, "HALT")}
 
     def test_the_box_is_chosen_once_and_kept_across_ticks(self):
@@ -604,17 +651,26 @@ class Tick(unittest.TestCase):
             checkout(root)
             api = FakeAPI([row()])
             deps = {"api": api, "gh": FakeGitHub(), "state": state, "halt": os.path.join(state, "HALT"),
-                    "stripe": lambda path: subscription(status="canceled"), "choose": lambda: "x4k9t"}
+                    "stripe": lambda path: subscription(status="canceled"), "owner": OWNER, "choose": lambda: "x4k9t"}
             self.assertEqual(r.tick(deps, root, MAIN), 1)
             self.assertTrue(os.path.exists(deps["halt"]))
             self.assertEqual(api.reports[-1][:2], (ORDER_A, "halted"))
+
+    def test_a_console_that_is_down_is_not_a_surprise(self):
+        class Down(FakeAPI):
+            def orders(self):
+                raise r.HTTPError(503)
+        with tempfile.TemporaryDirectory() as state:
+            deps = {"api": Down(), "state": state, "halt": os.path.join(state, "HALT")}
+            self.assertEqual(r.tick(deps, state, MAIN), 0)
+            self.assertFalse(os.path.exists(deps["halt"]))
 
     def test_waiting_is_not_a_surprise(self):
         with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as state:
             checkout(root)
             deps = {"api": FakeAPI([row()]), "gh": FakeGitHub(ci="running"), "state": state,
                     "halt": os.path.join(state, "HALT"), "stripe": lambda path: subscription(),
-                    "choose": lambda: "x4k9t"}
+                    "owner": OWNER, "choose": lambda: "x4k9t"}
             self.assertEqual(r.tick(deps, root, MAIN), 0)
             self.assertFalse(os.path.exists(deps["halt"]))
 
