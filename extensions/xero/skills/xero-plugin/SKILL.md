@@ -19,7 +19,9 @@ SecretRef.
 - First check `xero auth status`; do not replace a working grant unnecessarily.
 - If `xero auth app-config --strict` reports no client ID, ask the customer to
   create an app at developer.xero.com with the printed redirect URI, then run
-  `xero auth configure-app --client-id <id>`.
+  `xero auth configure-app --client-id <id>`. On a Gateway server, add
+  `--redirect-uri https://<gateway-public-origin>/xero/oauth/callback` and put
+  that URI on the Xero app; a localhost callback never reaches a server.
 - `xero auth login --print-url` prints the Xero authorize link. Deliver that
   link exactly, preferably as **Connect Xero**. Never reconstruct it.
 - Keep that process alive for the login. Do not create multiple concurrent

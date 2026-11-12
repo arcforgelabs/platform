@@ -1042,6 +1042,40 @@ def test_auth_configure_app_writes_private_public_oauth_config() -> None:
         assert stored["redirect_uris"] == ["http://localhost:8765/callback"]
 
 
+
+def test_auth_configure_app_stores_gateway_redirect_for_login() -> None:
+    with tempfile.TemporaryDirectory() as temp_dir:
+        config_path = Path(temp_dir) / "oauth-app.json"
+        gateway_callback = "https://gandalf.example/xero/oauth/callback"
+        result = run_cli(
+            "auth",
+            "configure-app",
+            "--client-id",
+            "public-client-123456",
+            "--path",
+            str(config_path),
+            "--redirect-uri",
+            gateway_callback,
+            store=Path(temp_dir) / "tokens.json",
+        )
+        assert result.returncode == 0, result.stderr
+        assert json.loads(result.stdout)["redirect_uris"] == ["http://localhost:8765/callback", gateway_callback]
+        stored = json.loads(config_path.read_text(encoding="utf-8"))
+        assert stored["redirect_uris"] == ["http://localhost:8765/callback", gateway_callback]
+        refused = run_cli(
+            "auth",
+            "configure-app",
+            "--client-id",
+            "public-client-123456",
+            "--path",
+            str(config_path),
+            "--redirect-uri",
+            "http://gandalf.example/xero/oauth/callback",
+            store=Path(temp_dir) / "tokens.json",
+        )
+        assert refused.returncode != 0
+        assert json.loads(config_path.read_text(encoding="utf-8"))["redirect_uris"][1] == gateway_callback
+
 def test_plugin_installer_dry_run_lists_core_no_login_steps() -> None:
     result = subprocess.run(
         [str(INSTALLER), "--target", "codex", "--dry-run", "--client-id", "public-client-123456"],
@@ -5700,6 +5734,7 @@ if __name__ == "__main__":
     test_auth_app_config_strict_fails_without_client_id()
     test_auth_app_config_can_use_public_oauth_config_file()
     test_auth_configure_app_writes_private_public_oauth_config()
+    test_auth_configure_app_stores_gateway_redirect_for_login()
     test_plugin_installer_dry_run_lists_core_no_login_steps()
     test_plugin_installer_rejects_package_client_id()
     test_plugin_installer_client_id_only_writes_private_public_oauth_config()

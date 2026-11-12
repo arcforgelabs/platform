@@ -22,6 +22,8 @@ Xero app, and no Arc Forge service takes part in the login.
 
 ```sh
 xero auth configure-app --client-id <your-app-client-id>
+# On a Gateway server, also pass:
+#   --redirect-uri https://<gateway-public-origin>/xero/oauth/callback
 xero auth app-config --strict
 xero auth login --print-url
 xero tenants list --refresh
