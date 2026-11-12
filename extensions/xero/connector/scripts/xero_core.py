@@ -633,10 +633,27 @@ def public_oauth_config_paths() -> list[Path]:
     return paths
 
 
-def write_public_oauth_app_config(client_id: str, *, path: Path | None = None, port: int = DEFAULT_CALLBACK_PORT) -> Path:
+def configured_redirect_uris(port: int, redirect_uri: str | None = None) -> list[str]:
+    uris = [f"http://{DEFAULT_CALLBACK_HOST}:{int(port)}/callback"]
+    extra = (redirect_uri or "").strip()
+    if extra:
+        if not extra.startswith("https://"):
+            raise XeroCliError("--redirect-uri must be an https:// Gateway callback URL")
+        uris.append(extra)
+    return uris
+
+
+def write_public_oauth_app_config(
+    client_id: str,
+    *,
+    path: Path | None = None,
+    port: int = DEFAULT_CALLBACK_PORT,
+    redirect_uri: str | None = None,
+) -> Path:
     value = client_id.strip()
     if not value:
         raise XeroCliError("--client-id must not be empty")
+    redirect_uris = configured_redirect_uris(port, redirect_uri)
     target = (path or DEFAULT_PUBLIC_OAUTH_APP_PATH).expanduser().resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
     payload = {
@@ -644,7 +661,7 @@ def write_public_oauth_app_config(client_id: str, *, path: Path | None = None, p
         "provider": "xero",
         "app_owner": "customer",
         "client_id": value,
-        "redirect_uris": [f"http://{DEFAULT_CALLBACK_HOST}:{int(port)}/callback"],
+        "redirect_uris": redirect_uris,
         "client_secret_required": False,
     }
     tmp_path = target.with_suffix(target.suffix + ".tmp")
@@ -831,7 +848,13 @@ def build_app_config_report(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def command_auth_configure_app(args: argparse.Namespace) -> int:
-    path = write_public_oauth_app_config(args.client_id, path=Path(args.path) if args.path else None, port=args.port)
+    redirect_uri = getattr(args, "redirect_uri", None)
+    path = write_public_oauth_app_config(
+        args.client_id,
+        path=Path(args.path) if args.path else None,
+        port=args.port,
+        redirect_uri=redirect_uri,
+    )
     write_json(
         {
             "ok": True,
@@ -839,7 +862,7 @@ def command_auth_configure_app(args: argparse.Namespace) -> int:
             "path": str(path),
             "client_id": redact_value(args.client_id),
             "client_secret_required": False,
-            "redirect_uris": [f"http://{DEFAULT_CALLBACK_HOST}:{int(args.port)}/callback"],
+            "redirect_uris": configured_redirect_uris(args.port, redirect_uri),
             "next_steps": [
                 "Run `xero auth app-config --strict` to verify the configured public client id.",
                 "Run `xero auth login`, complete Xero login/MFA/consent in the browser, then select a tenant.",
@@ -6353,6 +6376,13 @@ def build_parser() -> argparse.ArgumentParser:
     configure_app.add_argument("--client-id", required=True, help="Arc Forge Xero OAuth public client id")
     configure_app.add_argument("--path", help="Override public OAuth app config path")
     configure_app.add_argument("--port", type=int, default=DEFAULT_CALLBACK_PORT, help="Localhost callback port encoded in the config")
+    configure_app.add_argument(
+        "--redirect-uri",
+        help=(
+            "Gateway HTTPS callback (https://<public-origin>/xero/oauth/callback) to store beside the localhost one. "
+            "`xero auth login` then uses it by default, so a headless Gateway login returns to the Gateway."
+        ),
+    )
     configure_app.set_defaults(func=command_auth_configure_app)
 
     login = auth_sub.add_parser("login", help="Start Xero OAuth PKCE login")

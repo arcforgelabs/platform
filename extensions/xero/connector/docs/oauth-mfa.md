@@ -47,7 +47,8 @@ and no client secret.
 On a headless OpenClaw VPS, prefer the Gateway HTTPS callback over SSH port
 forwarding. The plugin serves `GET /xero/oauth/callback` (`auth: plugin`). Put
 that exact path on the Xero app redirect list and exclude it from Cloudflare
-Access. Then `xero auth login --redirect-uri https://<public-origin>/xero/oauth/callback`.
+Access. Store it once with `xero auth configure-app --client-id <id> --redirect-uri https://<public-origin>/xero/oauth/callback`;
+`xero auth login` then uses it by default. A one-off `--redirect-uri` on `login` also works.
 
 ## Approved-user gate
 
