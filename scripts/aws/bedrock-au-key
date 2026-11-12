@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Mint a 90-day Amazon Bedrock API key for clawrouter-bedrock-au (made by
+# scripts/aws/bedrock-au-account). Run on workstation-01 in the same short
+# admin session (aws login). The key goes to stdout only when stdout is a
+# pipe, so it never shows on a screen. Pipe it straight into the ClawRouter
+# owner's place step:
+#
+#   scripts/aws/bedrock-au-key mint | <ClawRouter place step on its host>
+#   scripts/aws/bedrock-au-key list             names and dates only
+#   scripts/aws/bedrock-au-key revoke-older     delete every key but the newest
+#
+# The key acts only as clawrouter-bedrock-au: Australia-only Bedrock calls.
+# Register row: bedrock-au-api-key (docs/secrets/register.toml).
+set -euo pipefail
+umask 077
+
+USER_NAME="${USER_NAME:-clawrouter-bedrock-au}"
+SERVICE=bedrock.amazonaws.com
+DAYS="${DAYS:-90}"
+die() { printf 'bedrock-au-key: %s\n' "$*" >&2; exit 1; }
+[[ "$DAYS" =~ ^[0-9]+$ ]] && [ "$DAYS" -ge 1 ] && [ "$DAYS" -le 92 ] || die "DAYS is 1 to 92 (register rule for code-mint keys)"
+
+keys() { aws iam list-service-specific-credentials --user-name "$USER_NAME" --service-name "$SERVICE" --output json; }
+
+case "${1:-}" in
+  mint)
+    [ -t 1 ] && die "stdout is a screen: pipe the key into its place step"
+    aws iam create-service-specific-credential --user-name "$USER_NAME" --service-name "$SERVICE" \
+      --credential-age-days "$DAYS" --output json | jq -er '.ServiceSpecificCredential.ServiceCredentialSecret'
+    echo "bedrock-au-key: minted a $DAYS-day key for $USER_NAME" >&2 ;;
+  list)
+    keys | jq -r '.ServiceSpecificCredentials[] | "\(.ServiceSpecificCredentialId) \(.Status) made \(.CreateDate) expires \(.ExpirationDate // "none")"' ;;
+  revoke-older)
+    ids="$(keys | jq -r '.ServiceSpecificCredentials | sort_by(.CreateDate) | .[:-1][] | .ServiceSpecificCredentialId')"
+    for id in $ids; do
+      aws iam delete-service-specific-credential --user-name "$USER_NAME" --service-specific-credential-id "$id"
+      echo "bedrock-au-key: deleted an older key"
+    done ;;
+  *) die "usage: bedrock-au-key <mint|list|revoke-older>" ;;
+esac
