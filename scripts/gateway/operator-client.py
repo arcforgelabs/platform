@@ -77,10 +77,12 @@ def request(command, config):
     plan = re.fullmatch(r"tofu-plan-(console|keycloak|customers|estate) [0-9a-f]{40}", command)
     # #1047: the fixed retired-Worker delete, Haven only like the plan route.
     retire = re.fullmatch(r"1047 retire-worker-(hooks|connect) [0-9a-f]{40}", command)
+    # #1118: the bounded apply at the Deploy record's exact counts, Haven only.
+    apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", command)
     # #1066: the read-only check run of the test box, Haven only.
     check = re.fullmatch(r"1066 customer-check-c0test [0-9a-f]{40}", command)
     status = command == "wazuh-status"
-    if not plan and not retire and not check and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
+    if not plan and not apply and not retire and not check and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
         raise Refused("invalid command")
     # Owner-installed selection only: role, principal and account are inseparable.
     identities = {
@@ -90,8 +92,8 @@ def request(command, config):
     identity = config.get("machine_identity", "prod-arc-haven")
     if identity not in identities:
         raise Refused("unrecognized installed machine identity")
-    if (plan or retire or check) and identity != "prod-arc-haven":
-        raise Refused("plan, retire and check routes are Haven only")
+    if (plan or apply or retire or check) and identity != "prod-arc-haven":
+        raise Refused("plan, apply, retire and check routes are Haven only")
     signing_role, principal, account = identities[identity]
     host = config["gateway_host"]
     if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,252}", host):

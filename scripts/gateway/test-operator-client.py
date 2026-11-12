@@ -297,6 +297,42 @@ class IntegrationTests(unittest.TestCase):
                 self.assertEqual(forced.main(), 2)
                 run.assert_not_called()
 
+    def test_bounded_apply_is_haven_only_exact_stack_sha_and_counts(self):
+        sha = "e" * 40
+        cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example",
+               "known_hosts": "/unused-fixture", "machine_token_file": "/unused-token"}
+        class CredentialBoundary(Exception):
+            pass
+        for stack in ("prod-forge-openbao", "grafana", "stripe", "console"):
+            wire = "1118 tofu-apply-" + stack + " " + sha + " 6 0"
+            with patch.object(client, "trusted_file", side_effect=CredentialBoundary):
+                with self.assertRaises(CredentialBoundary):
+                    client.request(wire, cfg)
+            for identity in ("prod-arc-maint-01", "unknown"):
+                with patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
+                    client.request(wire, dict(cfg, machine_identity=identity))
+                read.assert_not_called()
+            for account in ("arc-operator", "aegis-operator", "samuel"):
+                with self.subTest(stack=stack, account=account), patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+                    self.assertEqual(forced.main(), 0 if account == "arc-operator" else 2)
+                    if account == "arc-operator":
+                        self.assertEqual(run.call_args.args[0], ["/usr/bin/sudo", "-n", "/usr/local/sbin/platform-reviewed-apply", "tofu/" + stack, sha, "6", "0"])
+                    else:
+                        run.assert_not_called()
+        bad = ["tofu-apply-grafana " + sha + " 6 0", "1118 tofu-apply-customers " + sha + " 6 0",
+               "1118 tofu-apply-keycloak " + sha + " 6 0", "1118 tofu-apply-grafana main 6 0",
+               "1118 tofu-apply-grafana " + sha + " 6", "1118 tofu-apply-grafana " + sha + " 6 0 0",
+               "1118 tofu-apply-grafana " + sha + " 06 0", "1118 tofu-apply-grafana " + sha + " 1000 0",
+               "1118 tofu-apply-grafana " + sha + " 6 0 -destroy", "1118 tofu-apply-grafana " + sha + " 6 0\n",
+               "1118 tofu-apply-../grafana " + sha + " 6 0", "/usr/local/sbin/platform-reviewed-apply tofu/grafana " + sha + " 6 0"]
+        for wire in bad:
+            with self.subTest(wire=wire), patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
+                client.request(wire, cfg)
+            read.assert_not_called()
+            with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run") as run:
+                self.assertEqual(forced.main(), 2)
+                run.assert_not_called()
+
     def test_retire_worker_is_haven_only_exact_target_and_sha(self):
         # #1047: one fixed job per retired Worker; no stack, address or option.
         sha = "b" * 40

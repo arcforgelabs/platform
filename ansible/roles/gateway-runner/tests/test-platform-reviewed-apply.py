@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Offline tests for platform-reviewed-apply (#1118). No credentials, sudo or provider.
+
+Gate: the job applies only the saved plan whose counts are exactly the Deploy
+record's add/change/0, refuses any delete, replace, import or move, and
+reports a second plan that is not empty. platform-tofu's gate admits only its
+four commands on its named stacks. Only the platform-tofu boundary is replaced.
+"""
+import importlib.machinery
+import importlib.util
+import json
+from pathlib import Path
+import re
+import subprocess
+import types
+import unittest
+from unittest.mock import patch
+from jinja2 import Template
+
+FILES = Path(__file__).resolve().parent.parent / "files"
+SHA = "d" * 40
+STACKS = ("prod-forge-openbao", "grafana", "stripe", "console")
+
+
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+
+
+ra = load("reviewed_apply", FILES / "platform-reviewed-apply")
+
+
+def row(address, actions, **extra):
+    body = {"actions": actions}
+    if "importing" in extra:
+        body["importing"] = extra.pop("importing")
+    return {"address": address, "change": body, **extra}
+
+
+def plan(*rows):
+    return {"resource_changes": list(rows)}
+
+
+SIX = plan(*[row(f'linode_instance.voter["{n}"]', ["create"]) for n in range(6)],
+           row("data.cloudflare_zone.this", ["read"]), row("linode_firewall.main", ["no-op"]))
+
+
+class Counts(unittest.TestCase):
+    def test_creates_and_updates_are_counted(self):
+        self.assertEqual(ra.counts(SIX), (6, 0))
+        self.assertEqual(ra.counts(plan(row("a.b", ["update"]), row("a.c", ["create"]))), (1, 1))
+        self.assertEqual(ra.counts(plan()), (0, 0))
+
+    def test_delete_replace_import_move_and_forget_are_refused(self):
+        bad = [row("a.b", ["delete"]), row("a.b", ["delete", "create"]), row("a.b", ["create", "delete"]),
+               row("a.b", ["forget"]), row("a.b", ["no-op"], importing={"id": "x"}),
+               row("a.b", ["no-op"], previous_address="a.old")]
+        for one in bad:
+            with self.subTest(row=one), self.assertRaises(ra.Refused):
+                ra.counts(plan(*SIX["resource_changes"], one))
+
+    def test_arguments_are_fixed(self):
+        for argv in ([], ["tofu/grafana", SHA, "1"], ["tofu/other", SHA, "1", "0"],
+                     ["tofu/keycloak", SHA, "1", "0"], ["tofu/customers", SHA, "1", "0"],
+                     ["tofu/../grafana", SHA, "1", "0"], ["grafana", SHA, "1", "0"],
+                     ["tofu/grafana", "main", "1", "0"], ["tofu/grafana", SHA.upper(), "1", "0"],
+                     ["tofu/grafana", SHA[:-1], "1", "0"], ["tofu/grafana", SHA, "-1", "0"],
+                     ["tofu/grafana", SHA, "01", "0"], ["tofu/grafana", SHA, "1000", "0"],
+                     ["tofu/grafana", SHA, "1", "0", "0"], ["tofu/grafana", SHA, "0", "0"],
+                     ["tofu/grafana", SHA, "1", "0 -destroy"]):
+            with self.subTest(argv=argv), patch.object(ra.subprocess, "run") as run, self.assertRaises(SystemExit):
+                ra.main(argv)
+            run.assert_not_called()
+
+
+class Run(unittest.TestCase):
+    def setUp(self):
+        ra.RS = types.SimpleNamespace(PATH="/usr/bin:/bin")
+        self.calls = []
+
+    def boundary(self, plans):
+        def run(argv, cwd, env, stdin, stdout):
+            self.assertEqual(argv[:3], ["/usr/local/sbin/platform-tofu", "tofu", "tofu/prod-forge-openbao"])
+            self.assertEqual(env["PLATFORM_TOFU_JOB"], "reviewed-apply")
+            self.assertEqual(set(env), {"PATH", "HOME", "LANG", "PLATFORM_TOFU_JOB"})
+            self.assertEqual(stdin, subprocess.DEVNULL)
+            self.calls.append(argv[3:])
+            out = json.dumps(plans.pop(0)) if argv[3] == "show" else ""
+            return subprocess.CompletedProcess(argv, 0, stdout=out)
+        return run
+
+    def test_exact_counts_apply_the_saved_plan_then_check_an_empty_plan(self):
+        with patch.object(ra.subprocess, "run", side_effect=self.boundary([SIX, plan()])):
+            self.assertEqual(ra.run("tofu/prod-forge-openbao", (6, 0), "/unused"), 0)
+        self.assertEqual(self.calls, [
+            ["init", "-input=false", "-lockfile=readonly", "-no-color"],
+            ["plan", "-input=false", "-no-color", "-out=reviewed.tfplan"],
+            ["show", "-json", "reviewed.tfplan"],
+            ["apply", "-input=false", "-no-color", "reviewed.tfplan"],
+            ["plan", "-input=false", "-no-color", "-out=reviewed.tfplan"],
+            ["show", "-json", "reviewed.tfplan"],
+        ])
+
+    def test_other_counts_or_a_delete_never_apply(self):
+        for got in (plan(*SIX["resource_changes"][:5]), plan(*SIX["resource_changes"], row("a.b", ["update"])),
+                    plan(*SIX["resource_changes"], row("a.b", ["delete"]))):
+            self.calls = []
+            with self.subTest(plan=got), patch.object(ra.subprocess, "run", side_effect=self.boundary([got])), \
+                    self.assertRaises(ra.Refused):
+                ra.run("tofu/prod-forge-openbao", (6, 0), "/unused")
+            self.assertNotIn("apply", [c[0] for c in self.calls])
+
+    def test_a_second_plan_with_changes_is_reported(self):
+        with patch.object(ra.subprocess, "run", side_effect=self.boundary([SIX, plan(row("a.b", ["update"]))])), \
+                self.assertRaises(ra.Refused) as caught:
+            ra.run("tofu/prod-forge-openbao", (6, 0), "/unused")
+        self.assertIn("second plan", str(caught.exception))
+
+    def test_a_failed_tofu_command_stops_the_run(self):
+        def run(argv, **kwargs):
+            self.calls.append(argv[3:])
+            return subprocess.CompletedProcess(argv, 1 if argv[3] == "plan" else 0, stdout="")
+        with patch.object(ra.subprocess, "run", side_effect=run), self.assertRaises(ra.Refused):
+            ra.run("tofu/prod-forge-openbao", (6, 0), "/unused")
+        self.assertEqual([c[0] for c in self.calls], ["init", "plan"])
+
+
+class PlatformTofuGate(unittest.TestCase):
+    """platform-tofu's reviewed-apply gate: four commands, named stacks."""
+
+    @classmethod
+    def setUpClass(cls):
+        text = (FILES / "platform-tofu").read_text()
+        cls.fn = text.split("# >>> reviewed-apply-args\n")[1].split("# <<< reviewed-apply-args")[0]
+
+    def allowed(self, *args):
+        return subprocess.run(["bash", "-c", self.fn + 'reviewed_apply_args "$@"', "x", *args]).returncode == 0
+
+    def test_the_four_commands_on_the_named_stacks(self):
+        for stack in STACKS:
+            for args in (["init", "-input=false", "-lockfile=readonly", "-no-color"],
+                         ["plan", "-input=false", "-no-color", "-out=reviewed.tfplan"],
+                         ["show", "-json", "reviewed.tfplan"],
+                         ["apply", "-input=false", "-no-color", "reviewed.tfplan"]):
+                with self.subTest(stack=stack, args=args):
+                    self.assertTrue(self.allowed("tofu/" + stack, *args))
+
+    def test_everything_else_is_refused(self):
+        cases = [
+            ["tofu/customers", "show", "-json", "reviewed.tfplan"],
+            ["tofu/keycloak", "show", "-json", "reviewed.tfplan"],
+            ["tofu/grafana/../customers", "show", "-json", "reviewed.tfplan"],
+            ["tofu/grafana", "apply", "-input=false", "-no-color", "-auto-approve"],
+            ["tofu/grafana", "apply", "-input=false", "-no-color", "/tmp/reviewed.tfplan"],
+            ["tofu/grafana", "apply", "-input=false", "-no-color", "reviewedXtfplan"],
+            ["tofu/grafana", "apply", "-input=false", "-no-color", "reviewed.tfplan", "-destroy"],
+            ["tofu/grafana", "plan", "-input=false", "-no-color", "-out=reviewed.tfplan", "-destroy"],
+            ["tofu/grafana", "plan", "-input=false", "-no-color", "-out=reviewed.tfplan -destroy"],
+            ["tofu/grafana", "destroy", "-auto-approve"],
+            ["tofu/grafana", "state", "rm", "x"],
+            ["tofu/grafana", "import", "a", "b"],
+            ["tofu/grafana", "output", "-json"],
+        ]
+        for args in cases:
+            with self.subTest(args=args):
+                self.assertFalse(self.allowed(*args))
+
+    def test_stack_lists_match(self):
+        text = (FILES / "platform-tofu").read_text()
+        listed = re.search(r'case "\$stack" in (tofu/prod-forge-openbao[^)]*)\)', text)[1]
+        self.assertEqual(tuple(s.strip() for s in listed.split("|")), ra.STACKS)
+        self.assertEqual(ra.STACKS, tuple("tofu/" + s for s in STACKS))
+
+
+class SudoGrant(unittest.TestCase):
+    def test_only_arc_gets_the_apply_on_named_stacks_and_counts(self):
+        template = Template((FILES.parent / "templates/openclaw-operator-sudoers.j2").read_text())
+        for account in ("arc-operator", "aegis-operator"):
+            rendered = template.render(ansible_managed="offline", platform_cert_operator={"account": account})
+            grants = []
+            for line in rendered.splitlines():
+                if "NOPASSWD:" in line:
+                    for rule in line.split("NOPASSWD:", 1)[1].split(", "):
+                        path, _, args = rule.strip().partition(" ")
+                        grants.append((path, args.strip("^$") if args.startswith("^") else args))
+            def allowed(args):
+                return any(p == "/usr/local/sbin/platform-reviewed-apply" and re.fullmatch(pattern, args)
+                           for p, pattern in grants)
+            for stack in (*STACKS, "customers", "keycloak", "other", "../grafana"):
+                for tail in (SHA + " 6 0", SHA + " 0 3", "main 6 0", SHA + " 6", SHA + " 6 0 0", SHA + " 6 0 --destroy"):
+                    good = account == "arc-operator" and stack in STACKS and tail in (SHA + " 6 0", SHA + " 0 3")
+                    with self.subTest(account=account, stack=stack, tail=tail):
+                        self.assertEqual(allowed("tofu/" + stack + " " + tail), good)
+            self.assertFalse(any(path == "/usr/local/sbin/platform-tofu" for path, args in grants))
+
+
+if __name__ == "__main__":
+    unittest.main()

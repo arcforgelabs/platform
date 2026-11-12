@@ -152,6 +152,31 @@ below: a Deploy record, `role-run SHA`, then the three read-only requests.
 They change nothing; a plan that shows a change for `c0test` is reported, not
 applied.
 
+### Bounded reviewed apply (#1118)
+
+`1118 tofu-apply-<stack> SHA <add> <change>` lets Haven/Arc apply one named
+stack: `tofu/prod-forge-openbao`, `tofu/grafana`, `tofu/stripe` or
+`tofu/console`. The Deploy record names the stack, the SHA and the counts, and
+Samuel's go on that record is the approval. Aegis and ordinary requests are
+refused. Dedicated sudo grants only
+`platform-reviewed-apply tofu/<named stack> SHA <add> <change>`, never
+platform-tofu itself.
+
+The root helper takes the source as `platform-reviewed-plan` does (main
+ancestry, fresh private tree, shared role lock). It then runs platform-tofu
+root mode as `PLATFORM_TOFU_JOB=reviewed-apply`, which admits only init, a plan
+saved to `reviewed.tfplan`, `show -json` of that file and apply of that saved
+file, on the named stacks. Before the apply, the saved plan must be exactly
+`<add>` creates and `<change>` updates. Any delete, replace, import, move or
+forget, or any other count, stops the run with nothing applied. Deletes stay
+with a person (`platform-tofu destroy-target`). After the apply, a second plan
+must show no changes. Values are never printed; errors print their type.
+
+To add a stack: one pull request changes the four lists together
+(`platform-reviewed-apply`, platform-tofu `reviewed_apply_args`, the sudoers
+template and both operator command checks), then a role run. A stack that
+needs a terminal or a YubiKey during apply cannot be added.
+
 ### Bounded read-only Console and Keycloak plans (#1020)
 
 Source adds exactly `tofu-plan-console SHA` and `tofu-plan-keycloak SHA`

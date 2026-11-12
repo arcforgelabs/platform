@@ -181,6 +181,10 @@ platform_mint_scripts:
   # (hooks.arcforge.au, connect.arcforge.au; Deploy #1047).
   - src: ansible/roles/gateway-runner/files/platform-retire-worker
     dest: platform-retire-worker
+  # Applies one named stack at a reviewed main SHA only on the Deploy
+  # record's exact counts, with no delete (Arc's bounded apply, #1118).
+  - src: ansible/roles/gateway-runner/files/platform-reviewed-apply
+    dest: platform-reviewed-apply
   # Runs playbooks/staff-keycloak.yml on prod-staff-keycloak from a commit on
   # main, over the root-only staff-keycloak-deploy key, while its door is open
   # (platform#599 step 3).

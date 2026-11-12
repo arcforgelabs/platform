@@ -229,6 +229,27 @@ order_runner_args() { # <stack> <tofu args...>: return 0 only for an allowed com
 }
 # <<< order-runner-args
 
+# platform-reviewed-apply (Arc's bounded apply, platform#1118) runs root mode
+# "tofu" with no terminal, as PLATFORM_TOFU_JOB=reviewed-apply, only for its
+# named stacks and only init, a plan saved to reviewed.tfplan in the fresh
+# source tree, show -json of that file and apply of that saved file. Its own
+# checks read the saved plan (exact counts, no delete) before it applies it.
+reviewed_apply_ok=0
+# >>> reviewed-apply-args
+reviewed_apply_args() { # <stack> <tofu args...>: return 0 only for an allowed command
+  local stack="$1" plan='reviewed\.tfplan'
+  shift
+  case "$stack" in tofu/prod-forge-openbao | tofu/grafana | tofu/stripe | tofu/console) ;; *) return 1 ;; esac
+  local a IFS=' '
+  for a in "$@"; do [[ "$a" =~ [[:space:]] ]] && return 1; done
+  [[ "$*" =~ ^init\ -input=false\ -lockfile=readonly\ -no-color$ ]] && return 0
+  [[ "$*" =~ ^plan\ -input=false\ -no-color\ -out=${plan}$ ]] && return 0
+  [[ "$*" =~ ^show\ -json\ ${plan}$ ]] && return 0
+  [[ "$*" =~ ^apply\ -input=false\ -no-color\ ${plan}$ ]] && return 0
+  return 1
+}
+# <<< reviewed-apply-args
+
 # Root or an operator, interactive, in a copy of merged main.
 root_only() {
   # A reviewed root job with its own plan checks (platform-retire-worker,
@@ -238,6 +259,9 @@ root_only() {
     return 0
   fi
   if [ "${PLATFORM_TOFU_JOB:-}" = order-runner ] && [ "$(id -u)" = 0 ] && [ "$order_runner_ok" = 1 ]; then
+    return 0
+  fi
+  if [ "${PLATFORM_TOFU_JOB:-}" = reviewed-apply ] && [ "$(id -u)" = 0 ] && [ "$reviewed_apply_ok" = 1 ]; then
     return 0
   fi
   [ -t 0 ] || die "$mode is interactive: run it from a root shell on the gateway"
@@ -373,6 +397,12 @@ raw() {
     while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep -E '^TF_CLI_ARGS' || true)
     unset TF_DATA_DIR TF_WORKSPACE TF_CLI_CONFIG_FILE TF_PLUGIN_CACHE_DIR
     order_runner_ok=1
+  fi
+  if [ "${PLATFORM_TOFU_JOB:-}" = reviewed-apply ]; then
+    reviewed_apply_args "$@" || die "the reviewed apply may not run: tofu ${*:2} in $stack"
+    while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep -E '^TF_CLI_ARGS' || true)
+    unset TF_DATA_DIR TF_WORKSPACE TF_CLI_CONFIG_FILE TF_PLUGIN_CACHE_DIR
+    reviewed_apply_ok=1
   fi
   shift
   root_only
