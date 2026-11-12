@@ -38,6 +38,10 @@ on the Deploy record, leaves it open, and sets the halt latch: no order runs
 until Samuel removes it (`halt` sets it by hand). A taken lock or a check that
 is still running is not a surprise: the next tick tries again.
 
+The build type of a box comes only from the catalogue on main (the order's
+product names one fixed build type, BUILDS). Each build type has its own
+exact plan list. The customer never names a build type or a host size.
+
 A customer types only agent_name. It must match AGENT_NAME, and the file is
 written by this script's own emitter, never by a shell or a template.
 """
@@ -84,6 +88,20 @@ BOX_TYPES = {
 }
 CLAWS_KV = "cloudflare_workers_kv.claws"
 
+# One entry per build type: the types a one-box plan may create and the host
+# it must create. A product in the catalogue names one of these
+# ({"<sku>": {"build": "<type>"}}; no build means standard). A team server
+# (platform#1097) is the same box edge on one bare metal host: no Linode
+# resource may appear in its plan, and no bare metal in a standard plan.
+STANDARD = "standard"
+BUILDS = {
+    STANDARD: {"types": BOX_TYPES, "host": ".linode_instance.gateway"},
+    "team-server": {
+        "types": (BOX_TYPES - {"linode_firewall", "linode_instance"}) | {"vultr_bare_metal_server"},
+        "host": ".vultr_bare_metal_server.gateway",
+    },
+}
+
 
 class Refused(Exception):
     """A surprise: stop, leave the Deploy record open, set the halt latch."""
@@ -112,11 +130,21 @@ def check_order(order: dict, catalogue: dict, test_accounts: set) -> dict:
         raise Refused("the agent name does not match the allowed pattern")
     if not isinstance(order["sku"], str) or not SKU.fullmatch(order["sku"]) or order["sku"] not in catalogue:
         raise Refused("the order's product is not in the catalogue on main")
+    build_of(order["sku"], catalogue)
     if order["paid"] is not True:
         raise Refused("the order is not paid")
     if order["livemode"] is not True and order["account_id"] not in test_accounts:
         raise Refused("a test-mode order for an account that is not on the test list")
     return order
+
+
+def build_of(sku: str, catalogue: dict) -> str:
+    """The one build type the catalogue on main gives this product."""
+    entry = catalogue.get(sku)
+    build = entry.get("build", STANDARD) if isinstance(entry, dict) else None
+    if not isinstance(build, str) or build not in BUILDS:
+        raise Refused("the product's build type is not one the runner builds")
+    return build
 
 
 # ---- Stage 3: the customer file --------------------------------------------
@@ -139,11 +167,14 @@ def emit(account: str, boxes: dict) -> str:
         lines.append(f"  {box}:")
         lines.append(f"    agent_name: {q(boxes[box]['agent_name'])}")
         lines.append(f"    order: {q(boxes[box]['order'])}")
+        # A standard box has no build line, so its file never changes form.
+        if boxes[box].get("build", STANDARD) != STANDARD:
+            lines.append(f"    build: {q(boxes[box]['build'])}")
     return "\n".join(lines) + "\n"
 
 
 def parse(text: str, account: str) -> dict:
-    """{box: {agent_name, order}} of a runner-written file, or Refused.
+    """{box: {agent_name, order[, build]}} of a runner-written file, or Refused.
 
     Only the exact canonical form is read. A file a person wrote or changed
     (a version 1 file, an email_code file, a staff list, comments) is refused:
@@ -157,20 +188,29 @@ def parse(text: str, account: str) -> dict:
     if lines[:5] != head:
         raise Refused("the customer file is not in the runner's form")
     body = lines[5:-1]
-    if len(body) % 3:
-        raise Refused("the customer file is not in the runner's form")
-    for i in range(0, len(body), 3):
+    i = 0
+    while i < len(body):
+        if i + 3 > len(body):
+            raise Refused("the customer file is not in the runner's form")
         m_box = re.fullmatch(r"  ([bc][0-9a-hjkmnp-tv-z]{5}):", body[i])
         m_name = re.fullmatch(r'    agent_name: "([^"\\]*)"', body[i + 1])
         m_order = re.fullmatch(r'    order: "([^"\\]*)"', body[i + 2])
         if not (m_box and m_name and m_order):
             raise Refused("the customer file is not in the runner's form")
         box, name, order = m_box.group(1), m_name.group(1), m_order.group(1)
+        i += 3
+        m_build = re.fullmatch(r'    build: "([^"\\]*)"', body[i]) if i < len(body) else None
+        if m_build:
+            i += 1
+            if m_build.group(1) not in BUILDS or m_build.group(1) == STANDARD:
+                raise Refused("the customer file is not in the runner's form")
         if box in boxes or not AGENT_NAME.fullmatch(name) or not UUID.fullmatch(order):
             raise Refused("the customer file is not in the runner's form")
         if box.startswith("c") and box != account:
             raise Refused("the customer file is not in the runner's form")
         boxes[box] = {"agent_name": name, "order": order}
+        if m_build:
+            boxes[box]["build"] = m_build.group(1)
     if account not in boxes:
         raise Refused("the customer file is not in the runner's form")
     if emit(account, boxes) != text:
@@ -193,14 +233,17 @@ def used_box_ids(folder: str) -> set:
     return used
 
 
-def render_file(order: dict, existing: str | None, used: set, choose) -> tuple[str, str, bool]:
+def render_file(order: dict, existing: str | None, used: set, choose, build: str = STANDARD) -> tuple[str, str, bool]:
     """(box id, new file text, new) for this order.
 
     existing: the text of customers/<account>.yaml on main, or None.
     used: every ID in use (used_box_ids). choose(): five random characters.
-    An order already in the file is that box again (new is False): a replay
-    never builds a second box.
+    build: build_of() for the order's product; it is written once, with the
+    box. An order already in the file is that box again (new is False): a
+    replay never builds a second box, and never changes its build type.
     """
+    if build not in BUILDS:
+        raise Refused("the product's build type is not one the runner builds")
     account = order["account_id"]
     boxes = {} if existing is None else parse(existing, account)
     for box, entry in boxes.items():
@@ -218,7 +261,22 @@ def render_file(order: dict, existing: str | None, used: set, choose) -> tuple[s
         else:
             raise Refused("no free box ID")
     boxes[box] = {"agent_name": order["agent_name"], "order": order["order_id"]}
+    if build != STANDARD:
+        boxes[box]["build"] = build
     return box, emit(account, boxes), True
+
+
+def box_build(text: str, account: str, box: str) -> str:
+    """The build type of a box, read from its file: the plan list to use.
+
+    Stage 4 takes the build type from here, never from build_of() again: a
+    catalogue change after the first run must not check a replayed box's plan
+    against another build type's list.
+    """
+    boxes = parse(text, account)
+    if box not in boxes:
+        raise Refused("the box is not in the customer file")
+    return boxes[box].get("build", STANDARD)
 
 
 def check_merge(changed: list, path: str, blob: bytes, rendered: str) -> None:
@@ -235,26 +293,29 @@ def changes(plan: dict) -> list:
     return [c for c in plan.get("resource_changes", []) if c["change"]["actions"] not in (["no-op"], ["read"])]
 
 
-def check_customers_plan(plan: dict, box: str) -> list:
+def check_customers_plan(plan: dict, box: str, build: str = STANDARD) -> list:
     """The addresses a one-box plan creates, or Refused.
 
-    Every change is a create under module.gateway["<box>"] of a known type,
-    and the box's host is one of them. Nothing else changes: not the shared
+    Every change is a create under module.gateway["<box>"] of a type on the
+    build type's own list, and that build type's host is one of them. Nothing else changes: not the shared
     support group, not another box, not a stack resource.
     """
     if not BOX_ID.fullmatch(box):
         raise Refused("invalid box id")
+    if build not in BUILDS:
+        raise Refused("the product's build type is not one the runner builds")
+    types, host = BUILDS[build]["types"], BUILDS[build]["host"]
     prefix = f'module.gateway["{box}"].'
     made, other = [], []
     for c in changes(plan):
         address, actions = c["address"], c["change"]["actions"]
-        if address.startswith(prefix) and actions == ["create"] and c.get("type") in BOX_TYPES:
+        if address.startswith(prefix) and actions == ["create"] and c.get("type") in types:
             made.append(address)
         else:
             other.append((address, actions))
     if other:
         raise Refused(f"the plan changes more than the new box: {len(other)} other changes")
-    if not any(a.endswith(".linode_instance.gateway") for a in made):
+    if not any(a.endswith(host) for a in made):
         raise Refused("the plan does not make the box's host")
     return sorted(made)
 

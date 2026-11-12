@@ -97,6 +97,7 @@ module "gateway" {
   staff_email_domain = try(each.value.staff.email_domain, "")
   staff_emails       = try(each.value.staff.emails, [])
   agent_name         = each.value.agent_name
+  build              = try(each.value.build, "standard")
 
   support_group_id       = cloudflare_zero_trust_access_group.support.id
   account_id             = var.account_id
@@ -154,8 +155,8 @@ check "box_ids" {
   }
   assert {
     condition = alltrue([for c in local.customers : try(c.boxes, null) == null || (
-      try(length(c.boxes), 0) > 0 && length(setintersection(keys(c), ["agent_name", "instance", "backup_prefix", "support_access"])) == 0
+      try(length(c.boxes), 0) > 0 && length(setintersection(keys(c), ["agent_name", "instance", "backup_prefix", "support_access", "build"])) == 0
     )])
-    error_message = "A version 2 file lists at least one box. agent_name, instance, backup_prefix and support_access go in each box, not at the top."
+    error_message = "A version 2 file lists at least one box. agent_name, instance, backup_prefix, support_access and build go in each box, not at the top."
   }
 }

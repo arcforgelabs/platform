@@ -332,3 +332,30 @@ run "order_runner_file" {
     error_message = "A runner-written file plans one Gateway per box of its account."
   }
 }
+
+# The order runner writes build for a team server (platform#1097). The stack
+# passes it per box, and the module refuses it until it has that host, so a
+# catalogue entry cannot build a box that has no code.
+run "team_server_build_is_refused_until_its_host_exists" {
+  command = plan
+
+  module {
+    source = "../modules/customer-gateway"
+  }
+
+  variables {
+    client_id              = "c7k2mq"
+    login                  = "arcforge"
+    agent_name             = "Acme"
+    build                  = "team-server"
+    support_group_id       = "grp-support"
+    account_id             = "acct0000000000000000000000000000"
+    zone_id                = "zone0000000000000000000000000000"
+    zone_name              = "arcforge.space"
+    team_name              = "steep-queen-0096"
+    identity_provider_id   = "idp-arcforge"
+    build_service_token_id = "svc-token-build"
+  }
+
+  expect_failures = [var.build]
+}
