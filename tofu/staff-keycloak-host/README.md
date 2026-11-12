@@ -47,7 +47,7 @@ internet ──X──> own network, no ingress rule ──X──> nftables (ta
    `/etc/staff-keycloak/keycloak.env` (root 0600): the database password and
    the bootstrap admin client `platform-tofu`. Keycloak starts without
    OpenBao.
-6. Keycloak 26.8.1 (pinned by digest) in Podman (Quadlet), bound to the
+6. Keycloak 26.8.2 (pinned by digest) in Podman (Quadlet), bound to the
    tailnet address only (`KC_HTTP_HOST`). The Yubico FIDO attestation
    certificates in `yubico-fido-roots.pem` are its trust store, so a key must
    prove it is a YubiKey 5 to register.
@@ -222,9 +222,43 @@ door. With Samuel's go and a Deploy record:
 5. `sudo -n platform-staff-keycloak check <commit>`, then `apply <commit>`.
 6. Close the door.
 
-Not yet: the 26-hour "no upload" alarm (needs the monitoring rebuild,
-platform#155; the host writes `/var/lib/staff-keycloak-upload.last`), and a
-restore drill from R2 (download, YubiKey tap, `pg_restore --list`).
+### No-upload alarm
+
+The upload refuses a dump older than 25 hours (a failed nightly dump), so it
+never sends an old copy that looks new. After each good upload it writes
+`keycloak_backup_last_success_timestamp_seconds` to
+`/var/lib/arcforge/metrics/keycloak_backup.prom`, the same as the customer
+box. The "Keycloak backup old" rule (`tofu/grafana/keycloak.tf`) pages when it
+is older than 26 hours. The folder comes from the security-agent role
+(`sudo -n platform-wazuh agents prod-staff-keycloak <commit>`, inside a door
+window); until that runs, Alloy is not on the box and the upload skips the
+metric. The host also still writes `/var/lib/staff-keycloak-upload.last`.
+
+### Restore drill from R2
+
+Proves a sealed copy in R2 brings back every passkey and signing key
+(platform#721). No door. With Samuel's go and a Deploy record:
+
+1. On prod-forge-gateway, a read key for one hour, for this bucket and the
+   gateway's IPv4 only (one staff-approve YubiKey approval):
+   ```bash
+   sudo -n mint-token mint staff-keycloak-r2-reader-<YYYYMMDD> \
+     --perm 'Workers R2 Storage Bucket Item Read' --bucket arcforge-staff-keycloak-backups \
+     --ttl 1h --allow-ip 194.195.127.214/32 --fields s3 \
+     --s3-names r2_access_key_id,r2_secret_access_key \
+     --env-file /etc/arcforge/secrets/staff-keycloak/r2-reader.env
+   ```
+2. `sudo -n platform-staff-keycloak fetch-sealed`: the newest sealed copy
+   (refused when older than 26 hours) into `/var/lib/platform-staff-keycloak-out/`.
+   The gateway cannot open it.
+3. On workstation-01, `scripts/staff-keycloak/restore-drill-r2`: it copies
+   that file over SSH, then Samuel enters the YubiKey PIN and touches the
+   key. The plain dump stays in tmpfs; a PostgreSQL container with no
+   network restores it and prints counts only. Pass:
+   `result PASS: <n> staff and <m> master passkeys restored`. The trap
+   shreds the folder and removes the container.
+4. `sudo -n mint-token revoke staff-keycloak-r2-reader-<YYYYMMDD> --env-file
+   /etc/arcforge/secrets/staff-keycloak/r2-reader.env` (or let the hour run out).
 
 ## Version update
 

@@ -925,7 +925,8 @@ jobs:
         bash -n scripts/workstation/bootstrap-linux
         bash -n ansible/roles/workstation/files/rustdesk-options.sh
         shellcheck scripts/workstation/bootstrap-linux scripts/workstation/enrol-disk-keys \
-          ansible/roles/workstation/files/rustdesk-options.sh ansible/roles/workstation/tests/test-local.sh
+          ansible/roles/workstation/files/rustdesk-options.sh ansible/roles/workstation/tests/test-local.sh \
+          scripts/staff-keycloak/restore-drill-r2
         python3 -I -m py_compile scripts/workstation/audit-linux scripts/workstation/make-autoinstall
         pwsh -NoProfile -Command '
           foreach ($f in "scripts/workstation/bootstrap-windows.ps1", "scripts/workstation/audit-windows.ps1", "ansible/roles/workstation/files/rustdesk-options.ps1") {
