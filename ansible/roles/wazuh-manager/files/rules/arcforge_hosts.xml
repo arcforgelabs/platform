@@ -31,10 +31,11 @@
     <group>arcforge_critical,authentication_success,</group>
   </rule>
 
-  <!-- The operator path on prod-forge-gateway is not a page (Samuel, 12 Nov
-       2026): each gateway job is an SSH sign-in, and the job itself needs
-       his YubiKey approval. Level 10 keeps the record in Loki and stays under
-       the Grafana high (12) and critical routes. Only two shapes pass:
+  <!-- The operator path on prod-forge-gateway is high, not critical
+       (Samuel, 12 Nov 2026): each gateway job is an SSH sign-in, so a phone
+       page per job is noise. The operator key signs in with no YubiKey
+       touch, so each sign-in still sends the high email as a trail. Only two
+       shapes get this level:
        - samuel (platform_operators in the inventory) from a device in
          etc/lists/arcforge-operator-devices: Samuel's untagged devices and
          the tag:workstation nodes, which the wazuh-manager role reads from
@@ -43,22 +44,22 @@
          (fingerprint from the inventory, platform_openclaw_operator_ca).
        Any other user, address or key on the gateway still fires 100300.
        Add a new operator here and in the inventory in one pull request. -->
-  <rule id="100302" level="10">
+  <rule id="100302" level="12">
     <if_sid>100300</if_sid>
     <hostname type="pcre2">^prod-forge-gateway$</hostname>
     <user type="pcre2">^samuel$</user>
     <list field="srcip" lookup="address_match_key">etc/lists/arcforge-operator-devices</list>
     <description>Operator sign-in as $(dstuser) from $(srcip) on prod-forge-gateway (operator device)</description>
-    <group>arcforge_operator,authentication_success,</group>
+    <group>arcforge_high,arcforge_operator,authentication_success,</group>
   </rule>
 
-  <rule id="100303" level="10">
+  <rule id="100303" level="12">
     <if_sid>100300</if_sid>
     <hostname type="pcre2">^prod-forge-gateway$</hostname>
     <user type="pcre2">^arc-operator$</user>
     <match type="pcre2">: ED25519-CERT SHA256:\S+ ID .+ \(serial \d+\) CA ED25519 SHA256:C1lMn35PaW7xep4jCu4CGVD9up0l\+GYBmrHMMbrKS1I$</match>
     <description>Operator sign-in as $(dstuser) from $(srcip) on prod-forge-gateway (OpenBao certificate)</description>
-    <group>arcforge_operator,authentication_success,</group>
+    <group>arcforge_high,arcforge_operator,authentication_success,</group>
   </rule>
 
   <!-- ===== File integrity ===== -->

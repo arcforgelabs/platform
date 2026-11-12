@@ -115,7 +115,7 @@ Staff box after lock-down (PR #204: no standing path from `prod-forge-gateway`):
 |---|---|---|
 | Any SSH sign-in on `prod-staff-keycloak` (the gateway key expires 2 hours after the build) | 100301 | critical |
 | SSH sign-in on any box, not `arcforge`, not from the gateway | 100300 | critical |
-| Gateway operator path: `samuel` from an operator device, or `arc-operator` with the OpenBao `ssh-operators` certificate (Samuel, 12 Nov 2026) | 100302, 100303 | evidence (10), Loki only, no page |
+| Gateway operator path: `samuel` from an operator device, or `arc-operator` with the OpenBao `ssh-operators` certificate (Samuel, 12 Nov 2026) | 100302, 100303 | high (12): email, no phone page |
 | User or client created or deleted, role or group granted, by anyone, `tofu-admin` included | 100425 | critical |
 | Sign-in flow, identity provider or realm change | 100424 | critical |
 | Other admin change by a master admin's `tofu-admin` session | 100426 | evidence (8) |
