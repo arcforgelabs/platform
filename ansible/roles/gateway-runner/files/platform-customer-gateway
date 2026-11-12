@@ -29,7 +29,8 @@ run reads the box's user list from Keycloak over the tailnet: the members of
 the account's Organization groups /boxes/<box id>/operate and /administer,
 with the console-accounts client from OpenBao
 secret/keycloak-customer/console-accounts-client. The list reaches Ansible
-in a 0600 file. No answer, or an empty list, means no run.
+in a 0600 file. No answer means no run. An empty list closes the box
+(the role's closed allowUsers), so removing the last user takes effect.
 
 Arc Forge's own boxes (the team and maintenance hosts) do the same when their
 stack's account_access is on: gateway_config then names the box of the Arc
@@ -413,8 +414,6 @@ def keycloak_box_users(account: str, box: str) -> dict:
         lists[level] = sorted(set(emails))
     administrators = lists["administer"]
     users = [e for e in lists["operate"] if e not in administrators]
-    if not users and not administrators:
-        raise ValueError(f"the box user list of {box} is empty; nothing deployed")
     return {"users": users, "administrators": administrators}
 
 

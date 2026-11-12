@@ -749,12 +749,16 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         self.assertIn(("GET", "/admin/realms/arcforge/organizations?q=alias%3Acqrs00&briefRepresentation=true&max=2"), asked)
         self.assertTrue(all(m == "GET" for m, p in asked if p.startswith("/admin/")), "the sync never writes Keycloak")
 
+    def test_no_box_users_is_an_empty_list_not_an_error(self):
+        asked, bao, https = self.keycloak(self.replies(operate=[], admins=[]))
+        with bao, https:
+            self.assertEqual(pcg.keycloak_box_users("cqrs00", "b4x9tz"), {"users": [], "administrators": []})
+
     def test_keycloak_box_users_fails_closed(self):
         for name, replies in [
             ("no organization", self.replies(orgs=[])),
             ("alias differs", self.replies(orgs=[{"id": self.ORG, "alias": "czed00", "enabled": True}])),
             ("disabled organization", self.replies(orgs=[{"id": self.ORG, "alias": "cqrs00", "enabled": False}])),
-            ("empty lists", self.replies(operate=[], admins=[])),
             ("no box groups", [r for r in self.replies() if "group-by-path" not in r[0]]),
             ("Keycloak refuses", [(p, (403, {})) if "members" in p else (p, r) for p, r in self.replies()]),
         ]:

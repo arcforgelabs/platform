@@ -73,7 +73,8 @@ change: it keeps one rule per account.
   deploys nothing). A box added after that commit is synced after the next
   role run.
 - It keeps only a SHA-256 per box, never an address, and prints box IDs and
-  results only. An empty list or a missing group runs nothing.
+  results only. Removing the last user closes the box. A missing group or
+  no Keycloak answer runs nothing.
 - A failed run waits an hour before the same list is tried again.
 - Stop it: a role run with `platform_box_users_sync_enabled: false`.
 
