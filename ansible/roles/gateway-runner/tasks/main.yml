@@ -73,6 +73,9 @@
 - name: Keep box user lists in step with the Platform console
   ansible.builtin.include_tasks: box-users-sync.yml
 
+- name: Write the secret register dates for Grafana
+  ansible.builtin.include_tasks: secret-register.yml
+
 - name: Make the deploy keys for the hosts the gateway builds
   ansible.builtin.include_tasks: deploy-keys.yml
 

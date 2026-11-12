@@ -51,7 +51,7 @@ Its owner is `IAMSamuelRodda`; its resource owner is `arcforgelabs`.
 Its only explicit permission is organization Members read.
 Repository access is public only. No private repository or write permission is granted.
 `secrets/octopool/verifier.sops.json` holds it with the same recovery recipients.
-It expires on 6 February 2027. The secret register and existing expiry watch own its dates.
+It expires on 6 February 2027. The secret register and its Grafana key alert own its dates (`docs/secrets/README.md`, Alerts).
 Arc owns rotation work; Samuel supplies GitHub sign-in when needed.
 No new timer or automatic token-renewal service is needed.
 

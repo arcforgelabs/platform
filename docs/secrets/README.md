@@ -31,19 +31,39 @@ It links to draft [arcforgelabs/platform#460](https://github.com/arcforgelabs/pl
 
 ## Alerts
 
-Every day at 07:47 Adelaide time, `scripts/secrets/expiry-watch` reads the file. For each row whose next date (`expires`, `rotate_by`, `check_by` or `retire_by`) is 30 days away or less, it opens one issue titled `Secret due: <title>`, assigned to `assignee`. It adds a comment only when the date or the overdue state changes.
+Grafana sends the reminders (Samuel's choice, 12 Nov 2026). The daily GitHub job is gone (#967).
+
+1. Each gateway-runner role run copies this file and `scripts/secrets/expiry-watch` to prod-forge-gateway, at the role run's commit. A merge alone changes nothing on the gateway: a changed row reaches Grafana only after the next role run.
+2. Once a day, the timer `platform-secret-register.timer` runs `expiry-watch --textfile`. It writes `/var/lib/arcforge/metrics/secret_register.prom`, the Alloy text file folder. The service runs as a dynamic user in the group `alloy`, with no capability and no network. It cannot see `/etc/arcforge/secrets` or the tofu state keys.
+3. Alloy sends one series per live or retire row: `arcforge_secret_next_date_timestamp_seconds`, the Unix time of the row's next date (`expires`, `rotate_by`, `check_by` or `retire_by`) at 00:00 UTC. The labels are `id`, `vendor`, `owner`, `kind`, `state`, `why` (the date field) and `date`. No title, note, scope or `lives` text leaves the gateway. Alloy also sends `arcforge_secret_register_rows` and `arcforge_secret_register_last_run_timestamp_seconds`.
+4. Grafana (`tofu/grafana/secrets.tf`, folder `arcforge-security`) sends:
+
+| Rule | Severity | Fires when |
+|---|---|---|
+| Key due within 30 days | high: email every 12 hours | A row's next date is 30 days away or less |
+| Key past its date | critical: email every hour until fixed, and a phone page once IRM is on | The next date has come (00:00 UTC on that date) |
+| Key register not read | high | No complete read for 2 days, or the gateway's Alloy reports and no register series exists |
+
+A register with a problem (`--check` fails) writes nothing. The old file stays, and "Key register not read" fires 2 days later. So keep `--check` green: it runs in CI.
+
+The alert closes when the row has a new date and a role run has copied it. Until then a key past its date sends a critical email every hour. To stop a reminder: do the work, change the row in a pull request, then run the role (`sudo -n platform-role-self <merge commit>`) with a Deploy record.
 
 Run it by hand:
 
 ```sh
 python3 -I scripts/secrets/expiry-watch --check
 python3 -I scripts/secrets/expiry-watch --dry-run
+python3 -I scripts/secrets/expiry-watch --textfile /tmp/secret_register.prom
 python3 -I scripts/secrets/test-expiry-watch
 ```
 
+`--dry-run` prints each reminder that is due within 30 days. With no mode, the script opens a `Secret due` GitHub issue for each, with `gh`. No schedule runs that mode now. Run that mode only when Samuel asks. Agents use `--check`, `--dry-run` or `--textfile`.
+
+`owner` and `vendor` are also Grafana labels. `--check` accepts only short names in them: letters, digits, space and `, . ( ) / + -`, at most 80 characters.
+
 ## Rotation
 
-Cloudflare child tokens rotate in batches (#629). When a `Secret due` issue names Cloudflare stack tokens, an agent opens a Deploy record, runs `mint-token rotate` on the gateway with [`cloudflare-rotation.toml`](cloudflare-rotation.toml), and Samuel gives one staff-approve approval for the whole batch. The run finds each token in the gateway env files, mints it again with the same scope and a 90-day expiry, proves it, swaps its lines and deletes the old one. The agent then updates `made` and `expires` here in a pull request. Its `unmapped` list shows live `platform-` tokens that sit in no env file and have no skip entry with a reason.
+Cloudflare child tokens rotate in batches (#629). When a "Key due within 30 days" alert names Cloudflare stack tokens, an agent opens a Deploy record, runs `mint-token rotate` on the gateway with [`cloudflare-rotation.toml`](cloudflare-rotation.toml), and Samuel gives one staff-approve approval for the whole batch. The run finds each token in the gateway env files, mints it again with the same scope and a 90-day expiry, proves it, swaps its lines and deletes the old one. The agent then updates `made` and `expires` here in a pull request. Its `unmapped` list shows live `platform-` tokens that sit in no env file and have no skip entry with a reason.
 
 Not automated yet: Linode children (wait for the Linode parent in OpenBao, #244), keys that also sit in SOPS or tofu state, and keys that only a console makes.
 

@@ -20,8 +20,9 @@ Deploy record ([tracking](../../docs/tracking.md)).
 | `security.tf` | Contact points, the notification tree, the security rules and the rule group for all folders |
 | `irm.tf` | Grafana IRM: integration, escalation chain, Samuel's personal rules. Off until `irm_enabled` |
 | `keycloak.tf`, `health.tf`, `synthetic.tf` | Keycloak, host health and Synthetic Monitoring rules |
+| `secrets.tf` | Key expiry rules from the secret register (Key expiry family below) |
 | `alloy.tf` | One write-only push token per host for Grafana Alloy |
-| `tests/irm.tftest.hcl` | Plan tests against a fake provider (`tofu test`, no credential) |
+| `tests/irm.tftest.hcl`, `tests/secrets.tftest.hcl` | Plan tests against a fake provider (`tofu test`, no credential) |
 
 ## Routing tree
 
@@ -58,6 +59,47 @@ Wazuh rule 100314, critical. The same change on another host is rule 100310,
 high. Every reviewed sudoers change on the gateway also pages, so batch those
 role runs with Samuel.
 
+## Key expiry family
+
+Samuel chose this route for key reminders on 12 Nov 2026 (decision card:
+Grafana emails 30 days before a key's next date and pages on the date). The
+page needs IRM (Order, step 10). Until then, critical sends email only. The
+source is
+[`docs/secrets/register.toml`](../../docs/secrets/register.toml). A daily
+timer on prod-forge-gateway (gateway-runner role) writes
+`/var/lib/arcforge/metrics/secret_register.prom`, and Alloy sends it. See
+[the secret register](../../docs/secrets/README.md#alerts).
+
+| Rule (folder `arcforge-security`) | Severity | Fires when |
+|---|---|---|
+| Key due within 30 days | high: email every 12 hours | A row's next date is 30 days away or less, and has not come |
+| Key past its date | critical: email every hour until fixed, and a page once IRM is on | The date has come (00:00 UTC on that date) |
+| Key register not read | high | The last complete read is more than 2 days old, or the gateway's Alloy reports and no register series exists |
+
+The alert text holds labels only: key id, vendor, owner, why (the date
+field) and date. The runbook is the secret register README.
+
+"Key register not read" has the no-data state OK. Its query finds a timer
+that never started. The second half of the query is 1 while the gateway's
+Alloy sends `up`. A no-data state of Alerting would also fire each time the
+gateway's Alloy is silent. "Host silent" already pages for that. It would
+also fire before Alloy runs on the gateway (Deploy #728). So a silent
+gateway pages once, and this rule waits for Alloy.
+
+A row changes in Grafana only after a gateway-runner role run copies the new
+register. A key past its date sends a critical email every hour (the
+critical route repeats each hour), and to IRM once IRM is on. This continues
+until a pull request changes the row and a role run copies it, which can
+take days.
+
+Expected at the first read:
+
+- The two `retire` rows `linode-stack-tokens` and `old-gateway-keys` have a
+  `check_by` of 10 Nov 2026. "Key past its date" fires for them, unless
+  their rows change first (Order, step 12).
+- The live row `website-replit-github-token` expires on 2 Dec 2026. "Key due
+  within 30 days" sends one high email for it. Gate test 16 can use it.
+
 ## IRM gate
 
 | Variable | Default | Use |
@@ -79,7 +121,10 @@ It has two expected changes, and no other:
 - `grafana_contact_point.samuel_high`: the email subject shows the alert's own
   severity.
 
-Put both on the Deploy record. Any other change is drift: stop and ask Samuel.
+Put both on the Deploy record. If the key expiry family (`secrets.tf`) merged
+before that plan, `grafana_rule_group.group["security"]` also gets its three
+new rules, and the other rules do not change. Any other change is drift: stop
+and ask Samuel.
 
 `irm_integration_url` is removed. The `oncall` block of `samuel-critical` now
 reads the link of the `arcforge-critical` integration. The link stays in the
@@ -153,7 +198,11 @@ account to get past the refusal.
 | 8 | Samuel | On the billing page of the stack, confirm that the IRM users included in Pro cover him. The expected extra cost is US$0, but this is not confirmed. Add the IRM roles above. |
 | 9 | Samuel | Phone hand steps below. Then place `TF_VAR_irm_username` (IRM gate above). |
 | 10 | Agent | A pull request sets `irm_enabled = true`. Plan by hand, then apply, with a Deploy record. |
-| 11 | Samuel and agent | Gate test below, on the same Deploy record. Do not call the pager live before every line passes, the OpenBao lines too. |
+| 11 | Samuel and agent | Gate tests 1 to 14 below, on the same Deploy record. Do not call the pager live before each of these lines passes, the OpenBao lines too. Gate tests 15 to 17 are for the key family (step 15). |
+| 12 | Agent | Key expiry family. Before its first apply: the rows past their date (Key expiry family above) get their work and new dates by pull request. Otherwise "Key past its date" fires at once. Steps 12 to 15 can run before step 10. Until step 10, "Key past its date" sends email only. |
+| 13 | Agent | Needs Alloy on the gateway (Deploy #728, step 2). Without it, the register series never reach Grafana and no key rule fires. |
+| 14 | Agent | After the key expiry change merges, run the gateway-runner role on the merge commit (`sudo -n platform-role-self <merge commit>`), with a Deploy record. It installs the reader, the register copy and the timer, and the first read follows in 5 to 35 minutes. Do this before step 15, or "Key register not read" fires. Each later register change also needs a role run before Grafana sees it. If Alloy's folder came after the role run, the reader skips until the next role run: that run sees no output file and restarts the timer. |
+| 15 | Agent | Plan `tofu/grafana` by hand, then apply, with a Deploy record. The plan adds the three key rules. If no `tofu/grafana` apply ran since #1101, it also has the two IRM gate changes. Any other change is drift. Then gate tests 15 to 17. |
 
 Expected high emails from the gateway file watch (rule 100312):
 
@@ -163,8 +212,17 @@ Expected high emails from the gateway file watch (rule 100312):
   `/usr/local/libexec/platform-runner`.
 - To turn the order runner on or off changes
   `/etc/arcforge/platform/order-runner.enabled`.
+- A role run that brings a register change rewrites
+  `/etc/arcforge/platform/secret-register.toml`. The first one (step 14)
+  also adds `platform-secret-register`, its two units and the
+  `timers.target.wants` link under `/etc/systemd/system`.
 
 These files are watched on purpose. Do not ignore them.
+
+Not watched: the daily register read writes only
+`/var/lib/arcforge/metrics/secret_register.prom`. No file watch covers
+`/var/lib/arcforge`, so the daily read sends no email. Its service runs as a
+dynamic user, so it adds no line to `/etc/passwd` or `/etc/group`.
 
 ## Phone hand steps (Samuel, about 10 minutes)
 
@@ -183,7 +241,7 @@ Record each line on one Deploy record.
 
 | # | Test | Pass when |
 |---|---|---|
-| 1 | `tofu test`, and a plan with `irm_enabled = false` | No IRM resource and no `oncall` block. Only the two expected changes (IRM gate) |
+| 1 | `tofu test`, and a plan with `irm_enabled = false` | No IRM resource and no `oncall` block. Only the two expected changes (IRM gate), and the three key rules if `secrets.tf` merged first |
 | 2 | After the apply with `irm_enabled = true`, read the chain `samuel-critical` and Samuel's important rules in IRM | Chain: notify Samuel (important), wait 15 minutes, repeat. Rules: critical push, wait 5 minutes, phone call. Exactly this order |
 | 3 | List the Grafana Alerting contact points, then plan again | The only receiver with an `oncall` block is `samuel-critical`, and the plan is empty. If IRM made a contact point or route of its own, import it and remove it by pull request, like `samuel-email` |
 | 4 | In-app test notification, with Do Not Disturb on | It arrives and makes a sound |
@@ -197,6 +255,9 @@ Record each line on one Deploy record.
 | 12 | A warning rule fires | One email marked `[warning]`, not `[high]` |
 | 13 | The OpenBao family, after Order step 4: one safe OpenBao critical alert. Samuel approves the method first. Never seal or stop the live OpenBao | Push and email |
 | 14 | Phone call to Samuel's Australian number (test 7) | The call arrives. If not, IRM does not cover his number: record it and ask Samuel |
+| 15 | Key family: the first register read after the role run (Order step 14). In Grafana Explore, query `arcforge_secret_register_rows` and `arcforge_secret_register_last_run_timestamp_seconds` for host `prod-forge-gateway` | The rows equal the count from `expiry-watch --check` at that commit. The last run is less than 1 hour old. `arcforge_secret_next_date_timestamp_seconds` has only the labels id, vendor, owner, kind, state, why and date (and the Alloy labels) |
+| 16 | A real row with a next date 30 days away or less. If none exists at test time, do test 17 with a date 10 days ahead first | One `[high] Key due within 30 days` email that names the key id, owner, why and date |
+| 17 | A forced near date: a pull request adds `check_by` with the day before the test to one live row that Samuel chooses (an early check of that key), then a role run. Then revert it by pull request and run the role again | "Key past its date" about 10 minutes after the first read: email, and a page once IRM is on. Samuel acknowledges the page in the app: IRM gets no resolve message. Expect a critical email each hour until the second role run. Then the alert resolves in Grafana. To keep it to email, do this test before step 10 |
 
 ## Retire after phone test
 

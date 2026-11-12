@@ -212,10 +212,12 @@ locals {
 
 # One rule group per folder, all built the same way: query A, reduce B (last
 # value), threshold C. A rule fires when B is above 0 ("gt") or below 1
-# ("lt"). Keycloak's rules are in keycloak.tf, host health in health.tf.
+# ("lt"). Keycloak's rules are in keycloak.tf, host health in health.tf and
+# the secret register in secrets.tf. An element 7, when a rule has one, adds
+# annotations or replaces the runbook.
 resource "grafana_rule_group" "group" {
   for_each = {
-    security = { folder = grafana_folder.security.uid, rules = merge(local.security_rules, local.dns_rules) }
+    security = { folder = grafana_folder.security.uid, rules = merge(local.security_rules, local.dns_rules, local.secret_rules) }
     keycloak = { folder = grafana_folder.keycloak.uid, rules = merge(local.keycloak_rules, local.public_signin_rules) }
     health   = { folder = grafana_folder.health.uid, rules = merge(local.health_rules, local.public_page_rules) }
   }
@@ -237,10 +239,10 @@ resource "grafana_rule_group" "group" {
         severity = rule.value[2]
         class    = each.key
       }
-      annotations = {
+      annotations = merge({
         summary = rule.value[5]
         runbook = "https://github.com/arcforgelabs/platform/blob/main/ansible/roles/wazuh-manager/README.md"
-      }
+      }, try(rule.value[7], {}))
 
       data {
         ref_id         = "A"

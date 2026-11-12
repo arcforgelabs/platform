@@ -95,4 +95,5 @@ The peer token and the service token come from the stack's outputs with
 ## Rotate
 
 `tofu apply -replace` on the token, then update both places above. The
-service token lasts 90 days; `secret-expiry` warns before it ends.
+service token lasts 90 days; the secret register alert in Grafana warns
+before it ends (`docs/secrets/README.md`, Alerts).
