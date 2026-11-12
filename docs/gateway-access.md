@@ -95,8 +95,10 @@ surprise leaves the record open and halts every later order.
 `platform-tofu` admits it (`PLATFORM_TOFU_JOB=order-runner`, root only, no
 terminal) for four commands on `tofu/customers` and `tofu/console` only:
 `init`, `plan` saved under `/var/lib/platform-order-runner/`, `show -json` of
-that file, and `apply` of that saved file. Every other command or stack is
-refused, so the runner applies only a plan that its own checks have read.
+that file, and `apply` of that saved file, with any `TF_CLI_ARGS*`,
+`TF_DATA_DIR` or `TF_WORKSPACE` removed. Every other raw command or stack is
+refused, so the runner applies only a plan that its own checks have read. This
+guards against the runner's own mistakes; it is not a boundary against root.
 
 It is not installed and nothing runs it. Its preflight lists what is still
 missing: the activation Deploy record, the console runner API and its Access

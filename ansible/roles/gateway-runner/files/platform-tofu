@@ -369,6 +369,9 @@ raw() {
   name="$(stack_name "$stack")"
   if [ "${PLATFORM_TOFU_JOB:-}" = order-runner ]; then
     order_runner_args "$@" || die "the order runner may not run: tofu ${*:2} in $stack"
+    # No environment may add arguments or move state behind the check.
+    while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep -E '^TF_CLI_ARGS' || true)
+    unset TF_DATA_DIR TF_WORKSPACE TF_CLI_CONFIG_FILE TF_PLUGIN_CACHE_DIR
     order_runner_ok=1
   fi
   shift
