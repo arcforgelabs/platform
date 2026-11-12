@@ -80,6 +80,7 @@ Every write passes the write guard: the console's own origin, JSON, at most
 | Feature | Page and route | Data route (Worker) | Owner test | State |
 | ------- | -------------- | ------------------- | ---------- | ----- |
 | Buy my first box, which makes my account (no account is made on its own) | every page, while I have no account (`features/onboarding`) | `GET`/`POST /api/orders`, `GET /api/orders/:id`; the first paid invoice makes the Keycloak Organization (Owner after the email link) | `worker/routes/accounts.test.ts`, `worker/checkout.test.ts`, `src/features/onboarding/index.test.tsx` | Built, not live |
+| Use a promotion code at checkout (a waived price, a deal or a promotion is a Stripe coupon; Arc Forge makes the code in Stripe) | Stripe checkout page | Stripe `allow_promotion_codes`; a fully waived order asks for no card and its A$0 first invoice is paid, so the order completes like any other | `worker/checkout.test.ts` | Built, not live |
 | Buy a box for my account (Owner only) | `/accounts/$account/buy` | `GET`/`POST /api/accounts/:id/orders` (Stripe test checkout, order names the account and buyer) | `worker/routes/accounts.test.ts`, `worker/checkout.test.ts`, `src/features/onboarding/buy-box.test.tsx` | Built, not live |
 
 #### Team (Part 2, `worker/routes/team.ts`)
