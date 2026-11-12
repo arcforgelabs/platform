@@ -162,6 +162,23 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         self.assertIs(extra["openclaw_gateway_restore_test"], True)
         self.assertNotIn("openclaw_gateway_sandbox_test", extra)
 
+    def test_backup_now_is_an_apply_with_one_fresh_backup(self):
+        rs, work, secrets = self.fake()
+        seen = {}
+
+        def run(cmd, **kw):
+            if cmd[0] == pcg.PLATFORM_TOFU:
+                return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS).encode())
+            seen.update(cmd=cmd)
+            return types.SimpleNamespace(returncode=0)
+
+        with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
+            self.assertEqual(pcg.main(["backup-now", "c0test", "main"]), 0)
+        self.assertEqual(len(seen["cmd"]), 4, "backup-now must not be a --check run")
+        extra = json.loads(seen["cmd"][3])
+        self.assertIs(extra["openclaw_gateway_backup_now"], True)
+        self.assertNotIn("openclaw_gateway_restore_test", extra)
+
     def test_model_login_runs_one_fixed_command_through_the_tunnel(self):
         rs, work, secrets = self.fake(backup=None)
         calls = []

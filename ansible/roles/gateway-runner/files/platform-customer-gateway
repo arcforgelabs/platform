@@ -1,13 +1,16 @@
 #!/usr/bin/python3 -I
 """Run the OpenClaw Gateway playbook on one customer host, from a commit on main. Root only.
 
-    sudo platform-customer-gateway check|apply|users|sandbox-test|restore-test|model-login <box id> main|<40-character commit on main>
+    sudo platform-customer-gateway check|apply|users|sandbox-test|backup-now|restore-test|model-login <box id> main|<40-character commit on main>
 
 check         ansible-playbook playbooks/openclaw-gateway.yml -e customer=<box id> --check --diff
 apply         the same without --check
 users         the same as apply; the run a box user list change needs
               (customers/README.md, version 2)
 sandbox-test  apply, plus the real chat turns of the sandbox checks (platform#569)
+backup-now    apply, plus one stock `openclaw backup create --verify --to
+              offsite`: a fresh, verified archive in the box's backup folder.
+              The Platform console's Back up now (platform#1052) uses it.
 restore-test  apply, plus the restore gate (platform#486): a fresh offsite
               backup restores and answers as a throwaway Gateway on the host,
               which is then removed. It must pass before a customer goes live.
@@ -78,7 +81,7 @@ REF = re.compile(r"main|[0-9a-f]{40}")
 CLIENT_ID = re.compile(r"c[a-z0-9]{5}")
 # A box: the account's client ID (version 1, or the first box) or b + 5.
 BOX_ID = re.compile(r"[bc][0-9abcdefghjkmnpqrstvwxyz]{5}")
-MODES = ("check", "apply", "users", "sandbox-test", "restore-test", "model-login")
+MODES = ("check", "apply", "users", "sandbox-test", "backup-now", "restore-test", "model-login")
 DEPLOY_KEY = "/root/.ssh/customers-deploy"
 # Fixed: no argument of the operator reaches the host's shell.
 MODEL_LOGIN = ("sudo -n -u openclaw -H bash -lc 'export XDG_RUNTIME_DIR=/run/user/$(id -u);"
@@ -637,6 +640,8 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
                 extra["openclaw_gateway_support_expiry"] = expiry
         if mode == "sandbox-test":
             extra["openclaw_gateway_sandbox_test"] = True
+        if mode == "backup-now":
+            extra["openclaw_gateway_backup_now"] = True
         if mode == "restore-test":
             extra["openclaw_gateway_restore_test"] = True
         playbook = "playbooks/team-gateway.yml" if team else "playbooks/maintenance-gateway.yml" if maintenance else "playbooks/openclaw-gateway.yml"
