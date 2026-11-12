@@ -444,6 +444,9 @@ describe.sequential(
       activePrice = true
       expect(params.get('line_items[0][price]')).toBe('price_synthetic')
       expect(params.get('subscription_data[metadata][order_id]')).toBe(orderId)
+      // The cost lever: Stripe promotion codes, and no card for a waived order.
+      expect(params.get('allow_promotion_codes')).toBe('true')
+      expect(params.get('payment_method_collection')).toBe('if_required')
     })
     it('never trusts a success URL or event order; status needs capability and re-fetches current payment facts', async () => {
       expect((await getStatus({ cookie: '' })).status).toBe(404)

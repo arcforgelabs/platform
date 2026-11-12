@@ -20887,6 +20887,12 @@ async function createSession(order, env, returnPath = "/buy/status") {
       client_reference_id: order.id,
       metadata: { order_id: order.id },
       subscription_data: { metadata: { order_id: order.id } },
+      // The cost lever (Samuel, 12 November 2026): a waived price, a deal or
+      // a promotion is a Stripe coupon behind a promotion code, made in
+      // Stripe, never a field of ours. The order, subscription and account
+      // are the same as any other. A fully waived order asks for no card.
+      allow_promotion_codes: true,
+      payment_method_collection: "if_required",
       success_url: order.origin + returnPath,
       cancel_url: order.origin + returnPath
     },
