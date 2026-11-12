@@ -1,0 +1,42 @@
+---
+# The box user sync (platform#1078): a person an Owner or admin puts on a box
+# in the Platform console reaches the box's allowUsers without a hand step.
+# Root only, not in any sudo rule. It needs platform-customer-gateway
+# (operators.yml installs it), the console-accounts client in OpenBao and the
+# GitHub App key, all of which the gateway already has.
+- name: Install the box user sync
+  ansible.builtin.copy:
+    src: platform-box-users-sync
+    dest: "{{ platform_libexec_dir }}/platform-box-users-sync"
+    owner: root
+    group: root
+    mode: "0700"
+
+# The code an automatic run uses is this role run's commit (platform#960: a
+# merge deploys nothing). platform-role-self unpacks main at
+# /var/lib/platform-role/<commit>; anything else (a test checkout) writes an
+# empty file, and the sync then runs nothing.
+- name: Pin the box user sync to this role run's commit
+  ansible.builtin.copy:
+    content: "{{ (platform_repo_root | realpath | basename) if (platform_repo_root | realpath | basename) is match('^[0-9a-f]{40}$') else '' }}\n"
+    dest: /etc/arcforge/platform/box-users-sync.ref
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the box user sync units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [platform-box-users-sync.service, platform-box-users-sync.timer]
+  register: platform_box_users_units
+
+- name: Start (or stop) the box user sync timer
+  ansible.builtin.systemd_service:
+    name: platform-box-users-sync.timer
+    enabled: "{{ platform_box_users_sync_enabled }}"
+    state: "{{ 'started' if platform_box_users_sync_enabled else 'stopped' }}"
+    daemon_reload: "{{ platform_box_users_units is changed }}"

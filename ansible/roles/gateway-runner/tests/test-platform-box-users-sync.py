@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""Offline tests for platform-box-users-sync (platform#1078). No credentials.
+
+Gate: a console change to a box's Keycloak lists runs that box's users job
+once; no change runs nothing; a failure is not retried on every tick; a
+refused list writes nothing; the state holds no address.
+"""
+import importlib.machinery
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+
+FILES = Path(__file__).resolve().parent.parent / "files"
+ROLE = FILES.parent
+REPO = Path(__file__).resolve().parents[4]
+
+
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+
+
+s = load("box_users_sync", FILES / "platform-box-users-sync")
+
+V2 = """# runner note
+id: c7k2mq
+login: arcforge
+boxes:
+  c7k2mq:
+    agent_name: "Acme"
+  b4x9tz:
+    agent_name: "Sales"
+region: au-mel
+"""
+ANN = {"users": ["ann@quarry.example"], "administrators": ["bob@quarry.example"]}
+
+
+class Boxes(unittest.TestCase):
+    def test_only_arcforge_files_give_boxes(self):
+        self.assertEqual(s.arcforge_boxes("c7k2mq", V2), ["c7k2mq", "b4x9tz"])
+        self.assertEqual(s.arcforge_boxes("c7k2mq", "id: c7k2mq\nlogin: arcforge\n"), ["c7k2mq"])
+        self.assertEqual(s.arcforge_boxes("c7k2mq", V2.replace("login: arcforge", "login: email_code")), [])
+        self.assertEqual(s.arcforge_boxes("c7k2mq", V2.replace("login: arcforge\n", "")), [])
+
+    def test_the_real_customer_files_parse(self):
+        for path in sorted((REPO / "customers").glob("c*.yaml")):
+            with self.subTest(path=path.name):
+                for box in s.arcforge_boxes(path.stem, path.read_text()):
+                    self.assertTrue(s.BOX_ID.fullmatch(box))
+
+
+class Sync(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.state = self.dir.name
+        self.runs = []
+        self.result = 0
+        self.lists = {"b4x9tz": ANN}
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def read(self, account, box):
+        if box not in self.lists:
+            raise ValueError(f"the box user list of {box} is empty; nothing deployed")
+        return self.lists[box]
+
+    def job(self, box):
+        self.runs.append(box)
+        return self.result
+
+    def tick(self, now):
+        return s.sync([("c7k2mq", "c7k2mq"), ("c7k2mq", "b4x9tz")], self.read, self.job, now, self.state)
+
+    def test_a_change_runs_the_box_once(self):
+        self.assertEqual(self.tick(0), 0)
+        self.assertEqual(self.runs, ["b4x9tz"])
+        self.tick(120)
+        self.assertEqual(self.runs, ["b4x9tz"])
+        self.lists["b4x9tz"] = {**ANN, "users": ["ann@quarry.example", "lee@quarry.example"]}
+        self.tick(240)
+        self.assertEqual(self.runs, ["b4x9tz", "b4x9tz"])
+
+    def test_a_refused_list_runs_nothing(self):
+        self.lists = {}
+        self.tick(0)
+        self.assertEqual(self.runs, [])
+
+    def test_a_failure_waits_for_the_retry_or_a_new_list(self):
+        self.result = 1
+        self.assertEqual(self.tick(0), 1)
+        self.tick(120)
+        self.assertEqual(self.runs, ["b4x9tz"])
+        self.tick(s.RETRY + 1)
+        self.assertEqual(self.runs, ["b4x9tz", "b4x9tz"])
+        self.lists["b4x9tz"] = {**ANN, "administrators": []}
+        self.tick(s.RETRY + 2)
+        self.assertEqual(len(self.runs), 3)
+        self.result = 0
+        self.tick(2 * s.RETRY + 5)
+        self.tick(2 * s.RETRY + 200)
+        self.assertEqual(len(self.runs), 4)
+
+    def test_the_state_holds_no_address(self):
+        self.tick(0)
+        for path in Path(self.state).iterdir():
+            text = path.read_text()
+            self.assertNotIn("@", text)
+            self.assertEqual(path.stat().st_mode & 0o077, 0)
+
+
+class Commit(unittest.TestCase):
+    def test_runs_only_the_role_run_commit(self):
+        with tempfile.TemporaryDirectory() as d:
+            ref = Path(d, "ref")
+            with self.assertRaises(ValueError):
+                s.role_commit(str(ref))
+            for bad in ("", "main\n", "a" * 39 + "\n"):
+                ref.write_text(bad)
+                with self.assertRaises(ValueError):
+                    s.role_commit(str(ref))
+            ref.write_text("a" * 40 + "\n")
+            self.assertEqual(s.role_commit(str(ref)), "a" * 40)
+
+
+class Install(unittest.TestCase):
+    def test_takes_no_argument(self):
+        with self.assertRaises(SystemExit):
+            s.main(["platform-box-users-sync", "b4x9tz"])
+
+    def test_the_timer_runs_it_and_no_operator_can(self):
+        tasks = (ROLE / "tasks" / "box-users-sync.yml").read_text()
+        self.assertIn("platform-box-users-sync.timer", tasks)
+        self.assertIn('mode: "0700"', tasks)
+        self.assertIn("box-users-sync.yml", (ROLE / "tasks" / "main.yml").read_text())
+        self.assertNotIn("platform-box-users-sync", (ROLE / "defaults" / "main.yml").read_text())
+        self.assertNotIn("platform-box-users-sync", (ROLE / "templates" / "openclaw-operator-sudoers.j2").read_text())
+        unit = (FILES / "platform-box-users-sync.service").read_text()
+        self.assertIn("ExecStart=/usr/local/libexec/platform-runner/platform-box-users-sync\n", unit)
+
+
+if __name__ == "__main__":
+    unittest.main()

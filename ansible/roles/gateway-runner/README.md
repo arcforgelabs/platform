@@ -23,6 +23,7 @@ removes what earlier role runs installed.
 | The addresses no plan may reach (`platform_ip_deny` plus every address of the host, from facts) | `/etc/arcforge/platform/ip-deny` | root |
 | Lock directory for every gateway job, `root:root 0700` | `/run/platform-tofu`, from `/etc/tmpfiles.d/platform-tofu.conf` | root |
 | Operator accounts, their sudo rule and the key mint scripts | `tasks/operators.yml`, `/usr/local/sbin/` | root |
+| The box user sync (platform#1078): a root timer that runs `platform-customer-gateway users <box id> <commit>` when a Platform console change moves a box's Keycloak user list. In no sudo rule. Pinned to this role run's commit (`/etc/arcforge/platform/box-users-sync.ref`); `platform_box_users_sync_enabled: false` stops it | `/usr/local/libexec/platform-runner/platform-box-users-sync`, `platform-box-users-sync.timer` | root |
 | No SSH login as root (`PermitRootLogin no`), and no `/root/.ssh/authorized_keys`: the first boot's `gateway-next-deploy` key is removed. The role runs on the host with `sudo platform-role-self` | `/etc/ssh/sshd_config.d/05-no-root-login.conf` | root |
 
 ## Disposable connector prerequisite (#848)

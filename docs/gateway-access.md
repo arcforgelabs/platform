@@ -58,6 +58,25 @@ are not revoked by a source merge: reconcile pending or uncertain effects
 under their existing Deploy before restoring the read-only workflow after
 the separate #960 emergency stop.
 
+### The box user sync
+
+An Owner or admin puts a person on a box, or takes them off, in the Platform
+console. The console writes only Keycloak (the account's
+`/boxes/<box id>/operate|administer` groups). A root timer on this host,
+`platform-box-users-sync.timer` (every 2 minutes), reads those lists for
+every `login: arcforge` box and runs `platform-customer-gateway users <box id>`
+when a list differs from the last one it applied. That job writes OpenClaw
+`allowUsers` and the administrators on the box. Cloudflare Access does not
+change: it keeps one rule per account.
+
+- It runs the code of the last gateway role run, never newer main (a merge
+  deploys nothing). A box added after that commit is synced after the next
+  role run.
+- It keeps only a SHA-256 per box, never an address, and prints box IDs and
+  results only. An empty list or a missing group runs nothing.
+- A failed run waits an hour before the same list is tried again.
+- Stop it: a role run with `platform_box_users_sync_enabled: false`.
+
 ### The order runner (not live)
 
 Samuel's one named exception (account model design review Q1, 11 November

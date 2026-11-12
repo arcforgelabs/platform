@@ -1,0 +1,12 @@
+# Keeps each Arc Forge sign-in box's user list in step with Keycloak
+# (platform#1078). Root, no arguments; the timer starts it.
+[Unit]
+Description=Apply Platform console box user changes to their boxes
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/platform-runner/platform-box-users-sync
+# A users job waits in the gateway lock line for up to an hour.
+TimeoutStartSec=2h
