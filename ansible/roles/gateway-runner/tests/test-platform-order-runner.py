@@ -30,7 +30,7 @@ Refused = r.Refused
 ORDER_A = "11111111-1111-4111-8111-111111111111"
 ORDER_B = "22222222-2222-4222-8222-222222222222"
 BUYER = "33333333-3333-4333-8333-333333333333"
-CATALOGUE = {"personal": {}, "team-server": {"build": "team-server"}}
+CATALOGUE = {"personal": {"price_state": "locked"}, "team-server": {"build": "team-server", "price_state": "locked"}}
 TEAM = "team-server"
 
 
@@ -101,6 +101,35 @@ class OrderChecks(unittest.TestCase):
         for entry in ({"build": "metal"}, {"build": None}, {"build": ["team-server"]}, "team-server", None):
             with self.subTest(entry=entry), self.assertRaises(Refused):
                 r.check_order(order(sku="odd"), {"odd": entry}, set())
+
+    def test_a_draft_price_is_never_sold_live(self):
+        draft = {"personal": {"price_state": "draft"}}
+        with self.assertRaises(Refused):
+            r.check_order(order(), draft, set())
+        r.check_order(order(livemode=False), draft, {"c7k2mq"})
+
+    def test_the_repository_catalogue_loads(self):
+        catalogue, accounts = r.load_catalogue(str(REPO))
+        self.assertIn("c0test", accounts)
+        for sku in catalogue:
+            r.build_of(sku, catalogue)
+
+    def test_a_bad_catalogue_is_refused(self):
+        cases = [
+            ({"personal": {"build": "standard"}}, []),
+            ({"personal": {"price_state": "final"}}, []),
+            ({"personal": {"price_state": "draft", "price": 1}}, []),
+            ({"Bad Name": {"price_state": "draft"}}, []),
+            ({}, []),
+            ({"personal": {"price_state": "draft"}}, ["not-an-id"]),
+        ]
+        for catalogue, accounts in cases:
+            with self.subTest(catalogue=catalogue, accounts=accounts), tempfile.TemporaryDirectory() as root:
+                os.makedirs(os.path.join(root, "catalogue"))
+                Path(root, r.CATALOGUE).write_text(json.dumps(catalogue))
+                Path(root, r.TEST_ACCOUNTS).write_text(json.dumps(accounts))
+                with self.assertRaises(Refused):
+                    r.load_catalogue(root)
 
     def test_a_test_mode_order_needs_the_test_list(self):
         with self.assertRaises(Refused):
