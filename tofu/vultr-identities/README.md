@@ -28,6 +28,8 @@ Samuel (console): each user's API access = the gateway's two addresses; owner ke
 | `work-gateway` | `provisioning`, `subscriptions`, `subscriptions_view`, `firewall` | `apply/work-gateway.env` as `VULTR_API_KEY` | [`tofu/work-gateway`](../work-gateway/README.md) (scaffold; not applied, arcforgelabs/platform#176) |
 | `wazuh-host` | `provisioning`, `subscriptions`, `subscriptions_view`, `firewall` | `apply/wazuh-host.env` as `VULTR_API_KEY` | `tofu/wazuh-host` (PR #189) |
 | `testbox` | `provisioning`, `subscriptions`, `subscriptions_view` | `apply/testbox.env` as `VULTR_API_KEY` | [`scripts/testbox`](../../testboxes/README.md), the Internal test-box sweep (platform#804) |
+| `customers-read` | `subscriptions_view` | `plan/customers.env` as `TF_VAR_vultr_api_key` | `tofu/customers` plans that hold a team server (platform#1097) |
+| `customers` | `provisioning`, `subscriptions`, `subscriptions_view` | `apply/customers.env` as `TF_VAR_vultr_api_key` | `tofu/customers` applies: team server bare metal hosts (`tofu/modules/team-server`). No firewall ACL: bare metal has no firewall group |
 
 ## What the code refuses
 

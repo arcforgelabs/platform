@@ -61,6 +61,22 @@ variable "identities" {
       env_file = "apply/testbox.env"
       env_name = "VULTR_API_KEY"
     }
+    # tofu/customers (platform#1097): a team server box is one bare metal
+    # host (tofu/modules/team-server). No firewall ACL: Vultr has no firewall
+    # group for bare metal. The stack reads the key as a variable, so a plan
+    # with no team server runs with no key placed.
+    customers-read = {
+      purpose  = "tofu/customers plan: read the team server hosts"
+      acl      = ["subscriptions_view"]
+      env_file = "plan/customers.env"
+      env_name = "TF_VAR_vultr_api_key"
+    }
+    customers = {
+      purpose  = "tofu/customers apply: team server bare metal hosts"
+      acl      = ["provisioning", "subscriptions", "subscriptions_view"]
+      env_file = "apply/customers.env"
+      env_name = "TF_VAR_vultr_api_key"
+    }
   }
 
   validation {

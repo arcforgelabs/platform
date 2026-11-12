@@ -19,8 +19,8 @@ run "three_service_users" {
   command = apply
 
   assert {
-    condition     = length(vultr_user.service) == 4
-    error_message = "estate-read, work-gateway, wazuh-host and testbox each get a user."
+    condition     = length(vultr_user.service) == 6
+    error_message = "estate-read, work-gateway, wazuh-host, testbox, customers-read and customers each get a user."
   }
 
   assert {
@@ -41,6 +41,17 @@ run "three_service_users" {
   assert {
     condition     = output.placement["wazuh-host"].env_file == "apply/wazuh-host.env" && output.placement["estate-read"].env_name == "TF_VAR_vultr_api_key"
     error_message = "Each key goes to its own stack's env file."
+  }
+
+  assert {
+    condition = (
+      vultr_user.service["customers-read"].acl == toset(["subscriptions_view"]) &&
+      output.placement["customers-read"].env_file == "plan/customers.env" &&
+      !contains(vultr_user.service["customers"].acl, "firewall") &&
+      output.placement["customers"].env_file == "apply/customers.env" &&
+      output.placement["customers"].env_name == "TF_VAR_vultr_api_key"
+    )
+    error_message = "tofu/customers gets a read key for plans and a build key for applies, each as TF_VAR_vultr_api_key."
   }
 
   assert {
