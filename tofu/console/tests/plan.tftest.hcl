@@ -216,3 +216,55 @@ run "runner_api_behind_its_own_service_token" {
     error_message = "The Worker gets the runner app's audience and the token's client ID, the ID as a secret."
   }
 }
+
+run "no_order_database_by_default" {
+  command = plan
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+  }
+
+  assert {
+    condition     = length(cloudflare_d1_database.orders) == 0 && output.order_database_id == null && !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "CHECKOUT_DB")
+    error_message = "No order database and no CHECKOUT_DB binding until order_db is true."
+  }
+}
+
+run "order_database_made_but_not_bound" {
+  command = plan
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+    order_db           = true
+  }
+
+  assert {
+    condition     = cloudflare_d1_database.orders[0].name == "arcforge-console-orders" && cloudflare_d1_database.orders[0].primary_location_hint == "oc"
+    error_message = "order_db makes the order database in Oceania."
+  }
+
+  assert {
+    condition     = !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "CHECKOUT_DB")
+    error_message = "The Worker gets no CHECKOUT_DB until the migrations are in and order_db_bound is true."
+  }
+}
+
+run "order_database_bound_after_migrations" {
+  command = plan
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+    order_db           = true
+    order_db_bound     = true
+  }
+
+  assert {
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.type if b.name == "CHECKOUT_DB"]) == "d1"
+    error_message = "order_db_bound gives the Worker the order database as the D1 binding CHECKOUT_DB."
+  }
+}
+
+run "no_binding_without_a_database" {
+  command = plan
+  variables {
+    order_db_bound = true
+  }
+  expect_failures = [var.order_db_bound]
+}

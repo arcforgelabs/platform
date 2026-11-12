@@ -21063,7 +21063,7 @@ function catalogue(env) {
 }
 __name(catalogue, "catalogue");
 function configured2(env) {
-  if (!/^(?:sk|rk)_test_.+/.test(env.STRIPE_SECRET_KEY || "") || !env.CHECKOUT_DB || !env.PROVISIONING_QUEUE || !env.STRIPE_WEBHOOK_SECRET || !env.CHECKOUT_ORIGIN || new URL(env.CHECKOUT_ORIGIN).origin !== env.CHECKOUT_ORIGIN || !env.CHECKOUT_ORIGIN.startsWith("https://"))
+  if (!/^(?:sk|rk)_test_.+/.test(env.STRIPE_SECRET_KEY || "") || !env.CHECKOUT_DB || !env.STRIPE_WEBHOOK_SECRET || !env.CHECKOUT_ORIGIN || new URL(env.CHECKOUT_ORIGIN).origin !== env.CHECKOUT_ORIGIN || !env.CHECKOUT_ORIGIN.startsWith("https://"))
     reject2(503, "Test checkout is not configured");
   return {
     db: env.CHECKOUT_DB,
@@ -21234,8 +21234,8 @@ async function status(order, stripe) {
 }
 __name(status, "status");
 async function flushCheckoutOutbox(env) {
-  if (!env.CHECKOUT_DB || !env.PROVISIONING_QUEUE)
-    throw new Error("Checkout outbox unavailable");
+  if (!env.CHECKOUT_DB) throw new Error("Checkout outbox unavailable");
+  if (!env.PROVISIONING_QUEUE) return;
   const rows2 = await env.CHECKOUT_DB.prepare(
     "SELECT e.* FROM stripe_events e JOIN checkout_outbox o USING(event_id) WHERE o.sent_at IS NULL LIMIT 50"
   ).all();
@@ -21277,8 +21277,7 @@ async function openAccount(db, orderId, accounts) {
 __name(openAccount, "openAccount");
 async function webhook(request, env, accounts) {
   const { db, stripe } = configured2(env);
-  if (!env.STRIPE_WEBHOOK_SECRET || !env.PROVISIONING_QUEUE)
-    reject2(503, "Webhook not configured");
+  if (!env.STRIPE_WEBHOOK_SECRET) reject2(503, "Webhook not configured");
   const payload = await bounded(request, 262144);
   let event;
   try {
