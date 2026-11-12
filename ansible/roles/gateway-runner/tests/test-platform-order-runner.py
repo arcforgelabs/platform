@@ -518,6 +518,14 @@ class VerifyOrder(unittest.TestCase):
             with self.assertRaises(Refused):
                 r.verify_order(row(), lambda path, i=items: subscription(items=i), OWNER, CATALOGUE, set())
 
+    def test_an_old_price_keeps_its_product_after_the_lookup_key_moves(self):
+        moved = {"data": [{"quantity": 1, "price": {"lookup_key": None, "metadata": {"sku": "personal"}}}]}
+        got = r.verify_order(row(), lambda path: subscription(items=moved), OWNER, CATALOGUE, set())
+        self.assertEqual(got, order())
+        other = {"data": [{"quantity": 1, "price": {"lookup_key": "personal", "metadata": {"sku": "team-server"}}}]}
+        with self.assertRaises(Refused):
+            r.verify_order(row(), lambda path: subscription(items=other), OWNER, CATALOGUE, set())
+
     def test_a_paid_live_subscription_for_this_order(self):
         got = r.verify_order(row(), lambda path: subscription(), OWNER, CATALOGUE, set())
         self.assertEqual(got, order())

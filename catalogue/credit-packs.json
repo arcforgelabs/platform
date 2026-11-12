@@ -1,0 +1,6 @@
+{
+  "credits-20": { "label": "A$20 credits", "price_state": "draft", "price_cents": 2000 },
+  "credits-50": { "label": "A$50 credits", "price_state": "draft", "price_cents": 5000 },
+  "credits-100": { "label": "A$100 credits", "price_state": "draft", "price_cents": 10000 },
+  "credits-200": { "label": "A$200 credits", "price_state": "draft", "price_cents": 20000 }
+}

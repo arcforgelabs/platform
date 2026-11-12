@@ -17,7 +17,7 @@ variable "state_stacks" {
   default = [
     "arc-a2a", "bootstrap", "clawsweeper-worker", "console", "crabbox-coordinator", "customers", "docs-site", "edge-logs", "edge-rules", "estate", "github", "grafana",
     "keycloak", "keycloak-host", "maintenance-gateway", "octopool", "prod-arc-node", "prod-forge-gateway", "prod-forge-openbao", "retire",
-    "staff-keycloak", "staff-keycloak-host", "tailscale", "vultr-identities", "wazuh-host", "work-gateway", "xforge-b2",
+    "staff-keycloak", "staff-keycloak-host", "stripe", "tailscale", "vultr-identities", "wazuh-host", "work-gateway", "xforge-b2",
     "xforge-p4-backup", "zone-security",
   ]
 }

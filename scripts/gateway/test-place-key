@@ -394,7 +394,8 @@ class PlaceKeyTests(unittest.TestCase):
                                          ("apply/console.env", "TF_VAR_stripe_test_secret_key", "sk_live_" + "a1" * 20),
                                          ("apply/console.env", "TF_VAR_stripe_test_secret_key", "sk_test_" + "a1" * 20),
                                          ("apply/console.env", "TF_VAR_checkout_price_ids", '{"personal":"prod_1AbCdEfGh"}'),
-                                         ("apply/tailscale.env", "TF_VAR_checkout_price_ids", prices)):
+                                         ("apply/tailscale.env", "TF_VAR_checkout_price_ids", prices),
+                                         ("apply/console.env", "TF_VAR_stripe_api_key", key)):
             code, _, _ = self.run_main([destination, name, "--replace"], value)
             self.assertEqual(code, 1, (destination, name))
 
