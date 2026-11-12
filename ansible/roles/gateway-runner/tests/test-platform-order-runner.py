@@ -329,9 +329,16 @@ class Gates(unittest.TestCase):
         self.assertEqual(r.main(["platform-order-runner", "run", "--order", ORDER_A]), 2)
         self.assertEqual(r.main(["platform-order-runner", "build"]), 2)
 
-    def test_not_installed_until_activation(self):
+    def test_installed_but_off_until_activation(self):
         defaults = (FILES.parent / "defaults" / "main.yml").read_text()
-        self.assertNotIn("platform-order-runner", defaults)
+        self.assertIn("platform_order_runner_enabled: false", defaults)
+        service = (FILES / "platform-order-runner.service").read_text()
+        self.assertIn(f"ConditionPathExists={r.ENABLED}", service)
+        self.assertIn("platform-order-runner run\n", service)
+        tasks = (FILES.parent / "tasks" / "order-runner.yml").read_text()
+        self.assertIn("enabled: \"{{ platform_order_runner_enabled }}\"", tasks)
+        # Root only: never in an operator's sudo list.
+        self.assertNotIn("platform-order-runner", (FILES.parent / "defaults" / "main.yml").read_text().split("platform_mint_scripts:")[1].split("\n\n")[0])
 
 
 class PlatformTofuAdmitsOnlyTheRunnersCommands(unittest.TestCase):

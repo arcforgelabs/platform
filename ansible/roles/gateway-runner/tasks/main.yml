@@ -73,6 +73,9 @@
 - name: Keep box user lists in step with the Platform console
   ansible.builtin.include_tasks: box-users-sync.yml
 
+- name: Install the order runner (off until its activation Deploy record)
+  ansible.builtin.include_tasks: order-runner.yml
+
 - name: Write the secret register dates for Grafana
   ansible.builtin.include_tasks: secret-register.yml
 

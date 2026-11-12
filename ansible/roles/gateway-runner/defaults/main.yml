@@ -101,6 +101,10 @@ platform_operators: []
 # stops and disables it at the next role run.
 platform_box_users_sync_enabled: true
 
+# The order runner timer (tasks/order-runner.yml, platform#1078). Off: only
+# the activation Deploy record turns it on, with the enabled marker.
+platform_order_runner_enabled: false
+
 # The secret register timer (tasks/secret-register.yml). false stops and
 # disables it at the next role run; Grafana's "Key register not read" then
 # fires after 2 days.

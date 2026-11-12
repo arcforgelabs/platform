@@ -1,0 +1,15 @@
+# The order runner (platform#1078): one tick over the console's paid orders.
+# Root, no arguments but "run"; the timer starts it. It runs only after the
+# activation Deploy record writes the enabled marker, and its own preflight
+# refuses while any gate is missing.
+[Unit]
+Description=Build the box of a paid Platform order (order runner)
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/arcforge/platform/order-runner.enabled
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/platform-runner/platform-order-runner run
+# Stage 4 to 8 wait in lock lines and run tofu, Ansible and a restore test.
+TimeoutStartSec=3h
