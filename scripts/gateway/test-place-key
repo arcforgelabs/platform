@@ -394,7 +394,8 @@ class PlaceKeyTests(unittest.TestCase):
                                          ("apply/console.env", "TF_VAR_stripe_test_secret_key", "sk_live_" + "a1" * 20),
                                          ("apply/console.env", "TF_VAR_stripe_test_secret_key", "sk_test_" + "a1" * 20),
                                          ("apply/console.env", "TF_VAR_checkout_price_ids", '{"personal":"prod_1AbCdEfGh"}'),
-                                         ("apply/tailscale.env", "TF_VAR_checkout_price_ids", prices)):
+                                         ("apply/tailscale.env", "TF_VAR_checkout_price_ids", prices),
+                                         ("apply/console.env", "TF_VAR_stripe_api_key", key)):
             code, _, _ = self.run_main([destination, name, "--replace"], value)
             self.assertEqual(code, 1, (destination, name))
 
@@ -421,6 +422,29 @@ class PlaceKeyTests(unittest.TestCase):
                                          ("apply/console.env", "TF_VAR_metronome_config", '{"rate_card_id":"x"}')):
             code, _, _ = self.run_main([destination, name, "--replace"], value)
             self.assertEqual(code, 1, (destination, name))
+
+    def test_credit_packs_are_one_json_line_in_the_console_files(self):
+        import json
+        for env in ("plan", "apply"):
+            target = os.path.join(self.dir, env, "console.env")
+            os.makedirs(os.path.dirname(target), 0o700, exist_ok=True)
+            with open(target, "w") as stream:
+                stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+            os.chmod(target, 0o600)
+        pack = {"sku": "credits-20", "label": "A$20 credits", "price_id": "price_1AbCdEfGh", "price_cents": 2000, "commit_cents": 1818}
+        good = json.dumps([pack], separators=(",", ":"))
+        for env in ("plan", "apply"):
+            code, _, err = self.run_main([f"{env}/console.env", "TF_VAR_credit_packs"], good)
+            self.assertEqual(code, 0, err)
+        for destination, value in (("apply/tailscale.env", good),
+                                   ("apply/console.env", json.dumps([dict(pack, commit_cents=3000)])),
+                                   ("apply/console.env", json.dumps([dict(pack, commit_cents=2000)])),
+                                   ("apply/console.env", json.dumps([dict(pack, label="x\ny")])),
+                                   ("apply/console.env", json.dumps([dict(pack, extra=1)])),
+                                   ("apply/console.env", json.dumps([])),
+                                   ("apply/console.env", json.dumps([dict(pack, price_cents="2000")]))):
+            code, _, _ = self.run_main([destination, "TF_VAR_credit_packs", "--replace"], value)
+            self.assertEqual(code, 1, value)
 
     def test_refuses_an_open_file(self):
         os.chmod(self.env, 0o644)

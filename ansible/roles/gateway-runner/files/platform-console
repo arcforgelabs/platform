@@ -1,8 +1,12 @@
 #!/usr/bin/python3 -I
-"""Fixed console job: sudo -n platform-console migrate main|<main SHA>.
+"""Fixed console jobs: sudo -n platform-console migrate|stripe-values main|<main SHA>.
 
-Applies ui/worker/migrations to the console's D1 order database from a copy
-of merged main (scripts/console/migrate.py). Uses the root-owned main
+migrate: applies ui/worker/migrations to the console's D1 order database
+from a copy of merged main (scripts/console/migrate.py).
+stripe-values: reads tofu/stripe's outputs as root and places the webhook
+signing secret (apply/console.env), the box price IDs and the credit packs
+(plan and apply)
+with place-key, so the secret never reaches an operator. Uses the root-owned main
 resolver, source unpacker and gateway locks. No caller SQL, path, account,
 credential, shell or provider operation is admitted. A Deploy record remains
 an operational prerequisite.
@@ -16,9 +20,42 @@ import sys
 import tempfile
 import os
 
+PLATFORM_TOFU = "/usr/local/sbin/platform-tofu"
+PLACE_KEY = "/usr/local/sbin/place-key"
+PRICE = re.compile(r"price_[A-Za-z0-9]{8,64}")
+SKU = re.compile(r"[a-z][a-z0-9-]{0,39}")
+
+
+def stripe_values(dest, env):
+    out = subprocess.run([PLATFORM_TOFU, "output", "tofu/stripe"], cwd=dest, env=env, stdout=subprocess.PIPE)
+    if out.returncode:
+        raise ValueError("platform-tofu could not read tofu/stripe's outputs")
+    outputs = json.loads(out.stdout)
+    secret = (outputs.get("webhook_secret") or {}).get("value")
+    prices = (outputs.get("box_price_ids") or {}).get("value")
+    if not isinstance(secret, str) or not re.fullmatch(r"whsec_[A-Za-z0-9]{20,200}", secret):
+        raise ValueError("tofu/stripe has no webhook secret; apply tofu/stripe first")
+    if not isinstance(prices, dict) or not prices or not all(
+            isinstance(k, str) and SKU.fullmatch(k) and isinstance(v, str) and PRICE.fullmatch(v) for k, v in prices.items()):
+        raise ValueError("tofu/stripe has no box price IDs")
+    compact = json.dumps(dict(sorted(prices.items())), separators=(",", ":"))
+    packs = (outputs.get("credit_packs") or {}).get("value")
+    if not isinstance(packs, list) or not packs:
+        raise ValueError("tofu/stripe has no credit packs")
+    packs_line = json.dumps(packs, separators=(",", ":"))
+    # place-key owns the format checks, atomic writes and the protected targets.
+    for target, name, value in (("apply/console.env", "TF_VAR_stripe_test_webhook_secret", secret),
+                                ("apply/console.env", "TF_VAR_checkout_price_ids", compact),
+                                ("plan/console.env", "TF_VAR_checkout_price_ids", compact),
+                                ("apply/console.env", "TF_VAR_credit_packs", packs_line),
+                                ("plan/console.env", "TF_VAR_credit_packs", packs_line)):
+        subprocess.run([PLACE_KEY, target, name, "--replace"], input=value.encode(), env=env, capture_output=True, check=True)
+    print("platform-console: webhook secret, " + str(len(prices)) + " box prices and " + str(len(packs)) + " credit packs placed; run a console apply next", flush=True)
+    return 0
+
 
 def main(argv):
-    if len(argv) != 2 or argv[0] != "migrate" or not re.fullmatch(r"main|[0-9a-f]{40}", argv[1]):
+    if len(argv) != 2 or argv[0] not in ("migrate", "stripe-values") or not re.fullmatch(r"main|[0-9a-f]{40}", argv[1]):
         raise SystemExit(__doc__)
     if os.geteuid() != 0:
         raise SystemExit("run as root")
@@ -42,7 +79,9 @@ def main(argv):
         with ps.tarball(repo, token, sha) as stream:
             base = repo.replace("/", "-")
             rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
-        print("platform-console: migrate from main at " + sha, file=sys.stderr, flush=True)
+        print("platform-console: " + argv[0] + " from main at " + sha, file=sys.stderr, flush=True)
+        if argv[0] == "stripe-values":
+            return stripe_values(dest, {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"})
         return subprocess.run(["/usr/bin/python3", "-I", "scripts/console/migrate.py"], cwd=dest, env={"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}, pass_fds=locks).returncode
 
 

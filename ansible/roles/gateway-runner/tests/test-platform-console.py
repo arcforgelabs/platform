@@ -21,7 +21,7 @@ loader.exec_module(m)
 class Job(unittest.TestCase):
     def test_unsafe_inputs_and_nonroot_never_load_owner(self):
         with patch.object(m.importlib.machinery, "SourceFileLoader") as load:
-            for argv in ([], ["migrate", "dev"], ["migrate", "main", "--sql"], ["apply", "main"], ["state-key", "main"], ["configure", "main"], ["migrate", "a" * 40 + ";id"]):
+            for argv in ([], ["migrate", "dev"], ["migrate", "main", "--sql"], ["apply", "main"], ["state-key", "main"], ["configure", "main"], ["stripe-values", "dev"], ["migrate", "a" * 40 + ";id"]):
                 with self.assertRaises(SystemExit):
                     m.main(argv)
             with patch.object(m.os, "geteuid", return_value=1000), self.assertRaises(SystemExit):
@@ -60,6 +60,45 @@ class Job(unittest.TestCase):
                 rs.resolve = lambda *args: (_ for _ in ()).throw(ValueError("off-main"))
                 with self.assertRaisesRegex(ValueError, "off-main"):
                     m.main(["migrate", "c" * 40])
+
+
+
+class StripeValues(unittest.TestCase):
+    def outputs(self, secret="whsec_" + "a1" * 20, prices=None, packs=None):
+        return json.dumps({"webhook_secret": {"sensitive": True, "value": secret},
+                           "box_price_ids": {"value": prices if prices is not None else {"team-server": "price_2AbCdEfGh", "personal": "price_1AbCdEfGh"}},
+                           "credit_packs": {"value": packs if packs is not None else [{"sku": "credits-20", "label": "A$20 credits", "price_id": "price_3AbCdEfGh", "price_cents": 2000, "commit_cents": 1818}]}}).encode()
+
+    def test_places_the_secret_on_stdin_only_and_never_prints_it(self):
+        calls = []
+        def run(cmd, **kw):
+            if cmd[0] == m.PLATFORM_TOFU:
+                self.assertEqual(cmd[1:], ["output", "tofu/stripe"])
+                return types.SimpleNamespace(returncode=0, stdout=self.outputs())
+            self.assertEqual(cmd[0], m.PLACE_KEY)
+            self.assertNotIn("whsec_", " ".join(cmd))
+            calls.append((cmd[1], cmd[2], kw["input"].decode()))
+            return types.SimpleNamespace(returncode=0)
+        with patch.object(m.subprocess, "run", side_effect=run), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(m.stripe_values("/trusted", {}), 0)
+        self.assertNotIn("whsec_", out.getvalue())
+        self.assertEqual([(t, n) for t, n, _ in calls], [("apply/console.env", "TF_VAR_stripe_test_webhook_secret"),
+                                                         ("apply/console.env", "TF_VAR_checkout_price_ids"),
+                                                         ("plan/console.env", "TF_VAR_checkout_price_ids"),
+                                                         ("apply/console.env", "TF_VAR_credit_packs"),
+                                                         ("plan/console.env", "TF_VAR_credit_packs")])
+        self.assertEqual(json.loads(calls[3][2])[0]["commit_cents"], 1818)
+        self.assertEqual(calls[1][2], '{"personal":"price_1AbCdEfGh","team-server":"price_2AbCdEfGh"}')
+
+    def test_refuses_missing_or_malformed_outputs_before_any_write(self):
+        for data in (self.outputs(secret=None), self.outputs(secret="sk_test_x"), self.outputs(prices={}),
+                     self.outputs(prices={"personal": "prod_1AbCdEfGh"}), self.outputs(prices={"Bad Key": "price_1AbCdEfGh"}), self.outputs(packs=[])):
+            def run(cmd, data=data, **kw):
+                if cmd[0] == m.PLATFORM_TOFU:
+                    return types.SimpleNamespace(returncode=0, stdout=data)
+                raise AssertionError("no write on a bad output")
+            with patch.object(m.subprocess, "run", side_effect=run), self.assertRaises(ValueError):
+                m.stripe_values("/trusted", {})
 
 
 if __name__ == "__main__":

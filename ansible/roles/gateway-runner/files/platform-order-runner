@@ -490,8 +490,8 @@ def verify_order(row: dict, stripe_get, is_owner, catalogue: dict, test_accounts
     The console row is a hint. Stripe is asked again with the read-only key:
     the subscription must be active, carry this order's ID in its metadata
     (checkout.ts sets it), have a paid latest invoice in the same mode, and
-    hold exactly one price whose lookup_key is the order's product (each
-    catalogue product's Stripe price has lookup_key = its sku). Keycloak is
+    hold exactly one price of the order's product: its metadata sku, or with
+    none its lookup_key (tofu/stripe sets both to the catalogue sku). Keycloak is
     asked again: is_owner(account, uid) must say the buyer is an Owner of the
     account (its /owners group). So a console that lies about the product,
     the account or the buyer builds nothing.
@@ -517,7 +517,12 @@ def verify_order(row: dict, stripe_get, is_owner, catalogue: dict, test_accounts
     if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict):
         raise Refused("the subscription does not hold exactly one price")
     price = items[0].get("price") if isinstance(items[0].get("price"), dict) else {}
-    if price.get("lookup_key") != row.get("sku") or items[0].get("quantity") != 1:
+    # tofu/stripe sets price metadata sku, which stays on an old price after a
+    # price change moves the lookup key to the new one; lookup_key is the
+    # rule for a price with no sku in its metadata.
+    meta = price.get("metadata") if isinstance(price.get("metadata"), dict) else {}
+    sku = meta.get("sku") if "sku" in meta else price.get("lookup_key")
+    if sku != row.get("sku") or items[0].get("quantity") != 1:
         raise Refused("the subscription's price is not the order's product")
     order = {k: row.get(k) for k in ("order_id", "account_id", "buyer_uid", "sku", "agent_name")}
     order["paid"] = paid
