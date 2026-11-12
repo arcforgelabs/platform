@@ -37,9 +37,26 @@ top-up webhook.
 - Not proven: a real paid Checkout session. Stripe's bot check blocks headless
   Checkout, so a person pays one sandbox top-up in a browser.
 
+## Step 4: the claw day charge and the stop at zero
+
+- `claw-day.ts` charges a pay-as-you-go claw one claw day for each UTC day.
+  `chargeClawDay` answers `charged`, `already` or `short`. On `short` the
+  caller pauses the claw (backup to R2, box removed); a new top-up lets it
+  start again.
+- The credit left is counted in D1, not read from Metronome, because Metronome
+  counts use some minutes late. It is the paid commits that have not ended,
+  less every `credit_usage` row (`0006_credit_usage.sql`). A row is written
+  before its event, so it counts at once, and a retry sends the same
+  transaction ID (`clawday-<claw>-<day>`), which Metronome keeps once.
+- The draft claw day is A$12 with GST, so 1091 cents against the credit. The
+  Metronome rate card must hold the same amount (A$10.91) for `claw_day`.
+- Not wired yet: the daily job that lists running pay-as-you-go claws and the
+  pause itself. Both wait for the pay-as-you-go claw in the order runner.
+
 ## Activation gates (separate Deploy records)
 
-- Apply `worker/migrations/0004_credit_topups.sql` with the checkout migrations.
+- Apply `worker/migrations/0004_credit_topups.sql` and `0006_credit_usage.sql`
+  with the checkout migrations.
 - Bindings: `CREDITS_MODE = "sandbox"`, `CREDIT_PACKS` (sku, label, price_id,
   price_cents, commit_cents; one-time AUD prices with GST included),
   `METRONOME_CONFIG` (rate_card_id, credit_product_id, credit_type_id) and the
