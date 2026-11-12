@@ -85,6 +85,28 @@ Names only, `root:root 0600` on prod-forge-gateway in
 The state holds staff addresses, so only reviewed code is planned with this
 stack's keys.
 
+`order_runner_api = true` (runner.tf, platform#1078) needs Access Service
+Tokens Read on the plan key and Write on the apply key, appended by
+`mint-token --append` under the Deploy record that turns it on.
+
+## Order runner API
+
+```text
+prod-forge-gateway: platform-order-runner (calls out only)
+  -> Access app "Platform console runner API" on <hostname>/api/runner
+     (more specific than the console app; policy non_identity, one
+     service token, row order-runner-api-service-token)
+  -> Worker arcforge-console: checks RUNNER_ACCESS_AUD and that the token's
+     common_name is RUNNER_CLIENT_ID (ui/worker/runner.ts)
+  -> D1 CHECKOUT_DB: paid orders (checkout_orders) and runner_orders
+```
+
+Off by default. With `order_runner_api = true` the stack makes the app, the
+policy and the token, gives the Worker the two values, and outputs the
+token as `order_runner_api_token` (sensitive) for the install pull request
+to place on the gateway. The routes answer 404 until the Worker also has the
+D1 order table: no D1 binding is in this stack yet.
+
 ## Apply
 
 After `tofu/keycloak` is applied (the plan fails until `Arc Forge sign-in`

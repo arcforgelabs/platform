@@ -870,6 +870,30 @@ async function verifyAccess(request, options) {
   };
 }
 __name(verifyAccess, "verifyAccess");
+async function verifyService(request, options) {
+  const token = request.headers.get("cf-access-jwt-assertion");
+  if (!token) throw new AccessError("no Access token");
+  if (!options.teamDomain || !options.audience || !options.clientId)
+    throw new AccessError("the runner API is not configured");
+  let payload;
+  try {
+    ;
+    ({ payload } = await jwtVerify(
+      token,
+      options.keys ?? teamKeys(options.teamDomain),
+      {
+        issuer: options.teamDomain,
+        audience: options.audience,
+        algorithms: ["RS256"]
+      }
+    ));
+  } catch (_e) {
+    throw new AccessError("Access token is not valid");
+  }
+  if (payload.common_name !== options.clientId || "email" in payload)
+    throw new AccessError("not the runner service token");
+}
+__name(verifyService, "verifyService");
 
 // worker/authz.ts
 var MATRIX = {
@@ -1278,12 +1302,12 @@ var HttpClientResponse = class {
   toJSON() {
     throw new Error("toJSON not implemented.");
   }
-  _parseResponseBody(body3) {
+  _parseResponseBody(body4) {
     try {
-      return JSON.parse(body3);
+      return JSON.parse(body4);
     } catch (e) {
       if (e instanceof Error) {
-        e.rawBody = body3;
+        e.rawBody = body4;
       }
       throw e;
     }
@@ -1406,11 +1430,11 @@ var FetchHttpClient = class _FetchHttpClient extends HttpClient {
     const url = new URL(`${isInsecureConnection ? "http" : "https"}://${host}${path}`);
     url.port = port;
     const methodHasPayload = method == "POST" || method == "PUT" || method == "PATCH";
-    const body3 = requestData || (methodHasPayload ? "" : void 0);
+    const body4 = requestData || (methodHasPayload ? "" : void 0);
     const { res, requestTimeout } = await this._fetchFn(url.toString(), {
       method,
       headers: parseHeadersForFetch(headers2),
-      body: body3
+      body: body4
     }, timeout);
     return new FetchHttpClientResponse(res, requestTimeout);
   }
@@ -1430,12 +1454,12 @@ var FetchHttpClientResponse = class _FetchHttpClientResponse extends HttpClientR
   dispose() {
     this._requestTimeout.release();
     this._requestTimeout.abort?.();
-    const body3 = this._res.body;
-    if (body3 && typeof body3.cancel === "function" && !body3.locked) {
-      body3.cancel().catch(() => {
+    const body4 = this._res.body;
+    if (body4 && typeof body4.cancel === "function" && !body4.locked) {
+      body4.cancel().catch(() => {
       });
-    } else if (body3 && typeof body3.destroy === "function") {
-      body3.destroy();
+    } else if (body4 && typeof body4.destroy === "function") {
+      body4.destroy();
     }
   }
   toStream(streamCompleteCallback) {
@@ -20865,8 +20889,8 @@ async function verifyHuman(request, env, token) {
       signal: AbortSignal.timeout(1e4)
     }
   );
-  const body3 = await result.json();
-  if (!result.ok || body3.success !== true || body3.hostname !== new URL(env.CHECKOUT_ORIGIN).hostname || body3.action !== "checkout")
+  const body4 = await result.json();
+  if (!result.ok || body4.success !== true || body4.hostname !== new URL(env.CHECKOUT_ORIGIN).hostname || body4.action !== "checkout")
     reject(400, "Security check failed. Try again.");
 }
 __name(verifyHuman, "verifyHuman");
@@ -21079,12 +21103,12 @@ async function handleCheckout(request, env, accounts) {
     if (request.headers.get("origin") !== env.CHECKOUT_ORIGIN)
       reject(403, "Origin not allowed");
     if (path === "/checkout/orders") {
-      const body3 = await input(request);
-      if (!body3 || Object.keys(body3).some((k) => !["sku", "turnstile_token"].includes(k)))
+      const body4 = await input(request);
+      if (!body4 || Object.keys(body4).some((k) => !["sku", "turnstile_token"].includes(k)))
         reject(400, "Only a catalogue selection is accepted");
-      const product = catalogue(env).find((p) => p.sku === body3.sku);
+      const product = catalogue(env).find((p) => p.sku === body4.sku);
       if (!product) reject(400, "Select an available product");
-      await verifyHuman(request, env, body3.turnstile_token);
+      await verifyHuman(request, env, body4.turnstile_token);
       const price = await stripe.prices.retrieve(product.price_id);
       if (price.livemode || !price.active || price.type !== "recurring")
         reject(503, "Test subscription price unavailable");
@@ -21273,16 +21297,16 @@ var KeycloakDirectory = class _KeycloakDirectory {
       }
     );
     if (!res.ok) throw new KeycloakError(res.status, "token");
-    const body3 = await res.json();
+    const body4 = await res.json();
     this.token = {
-      value: body3.access_token,
-      until: this.now() + Math.max(0, body3.expires_in - 10) * 1e3
+      value: body4.access_token,
+      until: this.now() + Math.max(0, body4.expires_in - 10) * 1e3
     };
-    return body3.access_token;
+    return body4.access_token;
   }
   // One admin call on the Organizations API. Only this path family is
   // routed at the edge, so the Worker never builds any other path.
-  async call(method, path, body3, form) {
+  async call(method, path, body4, form) {
     const headers2 = {
       authorization: `Bearer ${await this.accessToken()}`,
       "cf-access-client-id": this.env.KEYCLOAK_ACCESS_CLIENT_ID,
@@ -21290,9 +21314,9 @@ var KeycloakDirectory = class _KeycloakDirectory {
     };
     let payload;
     if (form) payload = new URLSearchParams(form);
-    else if (body3 !== void 0) {
+    else if (body4 !== void 0) {
       headers2["content-type"] = "application/json";
-      payload = JSON.stringify(body3);
+      payload = JSON.stringify(body4);
     }
     return this.fetcher(
       `${this.env.KEYCLOAK_ADMIN_ORIGIN}/admin/realms/arcforge/organizations${path}`,
@@ -21628,8 +21652,8 @@ var headers = {
   "cache-control": "no-store",
   "x-content-type-options": "nosniff"
 };
-function json2(body3, status2 = 200) {
-  return new Response(JSON.stringify(body3), { status: status2, headers });
+function json2(body4, status2 = 200) {
+  return new Response(JSON.stringify(body4), { status: status2, headers });
 }
 __name(json2, "json");
 
@@ -21808,14 +21832,14 @@ function view(r, users) {
 }
 __name(view, "view");
 async function readLevel(request) {
-  let body3;
+  let body4;
   try {
-    body3 = await request.json();
+    body4 = await request.json();
   } catch {
     throw new BadRequest('send {"level": "operate" | "administer"}');
   }
-  const level = body3?.level;
-  if (typeof body3 !== "object" || body3 === null || Object.keys(body3).some((k) => k !== "level") || !LEVELS.includes(level))
+  const level = body4?.level;
+  if (typeof body4 !== "object" || body4 === null || Object.keys(body4).some((k) => k !== "level") || !LEVELS.includes(level))
     throw new BadRequest('send {"level": "operate" | "administer"}');
   return level;
 }
@@ -22006,9 +22030,134 @@ var handleTeam = /* @__PURE__ */ __name(async (request, ctx) => {
   }
 }, "handleTeam");
 
+// worker/runner.ts
+var UUID = "([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})";
+var BOX_ID2 = /^[bc][0-9a-hjkmnp-tv-z]{5}$/;
+var ORDER = new RegExp(`^/api/runner/orders/${UUID}$`);
+var STATES = ["building", "built", "halted"];
+var MAX_BODY = 1024;
+var PAGE = 20;
+var BadRequest2 = class extends Error {
+  static {
+    __name(this, "BadRequest");
+  }
+};
+async function body3(request) {
+  const type = request.headers.get("content-type") ?? "";
+  const length = Number(request.headers.get("content-length") ?? "NaN");
+  if (!type.startsWith("application/json")) throw new BadRequest2("send JSON");
+  if (!Number.isFinite(length) || length > MAX_BODY)
+    throw new BadRequest2("too large");
+  let value;
+  try {
+    value = JSON.parse(await request.text());
+  } catch {
+    throw new BadRequest2("send JSON");
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new BadRequest2("send a JSON object");
+  return value;
+}
+__name(body3, "body");
+function only(value, keys) {
+  if (Object.keys(value).some((k) => !keys.includes(k)))
+    throw new BadRequest2("unknown field");
+}
+__name(only, "only");
+async function handleRunner(request, env, deps = {}) {
+  if (!env.RUNNER_ACCESS_AUD || !env.RUNNER_CLIENT_ID || !env.CHECKOUT_DB)
+    return json2({ error: "not found" }, 404);
+  try {
+    await (deps.verify ?? verifyService)(request, {
+      teamDomain: env.ACCESS_TEAM_DOMAIN,
+      audience: env.RUNNER_ACCESS_AUD,
+      clientId: env.RUNNER_CLIENT_ID
+    });
+  } catch (e) {
+    if (e instanceof AccessError) return json2({ error: "forbidden" }, 403);
+    throw e;
+  }
+  const db = env.CHECKOUT_DB;
+  const path = new URL(request.url).pathname;
+  try {
+    if (path === "/api/runner/orders") {
+      if (request.method !== "GET")
+        return json2({ error: "method not allowed" }, 405);
+      return json2({ orders: await openOrders(db) });
+    }
+    const order = ORDER.exec(path);
+    if (order) {
+      if (request.method !== "POST")
+        return json2({ error: "method not allowed" }, 405);
+      return await reportOrder(db, order[1], await body3(request));
+    }
+    return json2({ error: "not found" }, 404);
+  } catch (e) {
+    if (e instanceof BadRequest2) return json2({ error: e.message }, 400);
+    throw e;
+  }
+}
+__name(handleRunner, "handleRunner");
+async function openOrders(db) {
+  const rows = await db.prepare(
+    `SELECT o.id AS order_id, o.account_id, o.created_by AS buyer_uid,
+              o.sku, o.agent_name, o.paid_at,
+              (SELECT e.subscription_id FROM stripe_events e
+                 WHERE e.order_id = o.id ORDER BY e.received_at LIMIT 1)
+                AS subscription_id,
+              r.state, r.stage, r.box_id
+         FROM checkout_orders o LEFT JOIN runner_orders r ON r.order_id = o.id
+        WHERE o.paid_at IS NOT NULL AND o.account_id IS NOT NULL
+          AND o.created_by IS NOT NULL AND o.agent_name IS NOT NULL
+          AND (r.state IS NULL OR r.state != 'built')
+        ORDER BY o.paid_at, o.id LIMIT ?`
+  ).bind(PAGE).all();
+  return rows.results.map((r) => ({
+    order_id: r.order_id,
+    account_id: r.account_id,
+    buyer_uid: r.buyer_uid,
+    sku: r.sku,
+    agent_name: r.agent_name,
+    paid_at: r.paid_at,
+    subscription_id: r.subscription_id ?? null,
+    runner: r.state === null || r.state === void 0 ? null : { state: r.state, stage: r.stage, box_id: r.box_id ?? null }
+  }));
+}
+__name(openOrders, "openOrders");
+async function reportOrder(db, orderId, value) {
+  only(value, ["state", "stage", "box_id"]);
+  const { state, stage } = value;
+  const boxId = value.box_id ?? null;
+  if (!STATES.includes(state))
+    throw new BadRequest2("state is building, built or halted");
+  if (typeof stage !== "number" || !Number.isInteger(stage) || stage < 0 || stage > 9)
+    throw new BadRequest2("stage is a whole number from 0 to 9");
+  if (boxId !== null && (typeof boxId !== "string" || !BOX_ID2.test(boxId)))
+    throw new BadRequest2("invalid box id");
+  if (state === "built" && (boxId === null || stage !== 9))
+    throw new BadRequest2("a built order names its box at stage 9");
+  const paid = await db.prepare(
+    "SELECT id FROM checkout_orders WHERE id = ? AND paid_at IS NOT NULL AND account_id IS NOT NULL"
+  ).bind(orderId).first();
+  if (!paid) return json2({ error: "not found" }, 404);
+  const now = Date.now();
+  const done = await db.prepare(
+    `INSERT INTO runner_orders (order_id, state, stage, box_id, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5)
+       ON CONFLICT(order_id) DO UPDATE SET
+         state = ?2, stage = ?3, box_id = COALESCE(?4, box_id), updated_at = ?5
+       WHERE runner_orders.state != 'built'
+         AND (runner_orders.box_id IS NULL OR ?4 IS NULL OR runner_orders.box_id = ?4)`
+  ).bind(orderId, state, stage, boxId, now).run();
+  if (!done.meta.changes)
+    return json2({ error: "the order is built, or names another box" }, 409);
+  return json2({ order_id: orderId, state, stage, box_id: boxId });
+}
+__name(reportOrder, "reportOrder");
+
 // worker/index.ts
 var routes = [handleAccounts, handleTeam, handleBoxes];
-var MAX_BODY = 8 * 1024;
+var MAX_BODY2 = 8 * 1024;
 function writeRefused(request, env) {
   if (request.method === "GET" || request.method === "HEAD") return null;
   if (!["POST", "PUT", "DELETE"].includes(request.method))
@@ -22020,7 +22169,7 @@ function writeRefused(request, env) {
   const length = Number(request.headers.get("content-length") ?? "0");
   if (request.method !== "DELETE" && !type.startsWith("application/json"))
     return json2({ error: "unsupported media type" }, 415);
-  if (!Number.isFinite(length) || length > MAX_BODY)
+  if (!Number.isFinite(length) || length > MAX_BODY2)
     return json2({ error: "too large" }, 413);
   return null;
 }
@@ -22117,7 +22266,7 @@ var security = {
 var index_default = {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const res = url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(request, env, directoryFrom(env) ?? void 0) : await env.ASSETS.fetch(request);
+    const res = url.pathname.startsWith("/api/runner/") ? await handleRunner(request, env) : url.pathname.startsWith("/api/") ? await handleApi(request, env) : url.pathname.startsWith("/checkout/") || url.pathname === "/webhooks/stripe" ? await handleCheckout(request, env, directoryFrom(env) ?? void 0) : await env.ASSETS.fetch(request);
     const out = new Response(res.body, res);
     for (const [k, v] of Object.entries(security)) out.headers.set(k, v);
     if (url.pathname === "/buy" || url.pathname === "/buy/" || url.pathname === "/buy/status") {

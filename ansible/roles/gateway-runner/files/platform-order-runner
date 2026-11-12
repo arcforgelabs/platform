@@ -17,8 +17,10 @@ preflight come with the activation pull request and its Deploy record.
 
 Stages of one order (the order ID, a UUID, is the idempotency key):
 0. Gates: enabled marker, no halt latch, the shared role lock, preflight.
-1. Verify: the order from the console's runner API, then Stripe and
-   Keycloak again (the queue message is only a hint and never trusted).
+1. Verify: the order from the console's runner API (GET /api/runner/orders,
+   ui/worker/runner.ts), then Stripe and Keycloak again (the console row is
+   only a hint and never trusted). Each stage reports POST
+   /api/runner/orders/<order id> {state, stage, box_id}.
 2. Deploy record: find or open the issue marked order-runner:<order id>.
 3. Desired state: if a box with this order is on main, use it. Otherwise
    render the file (render_file), open a one-file pull request, wait for
