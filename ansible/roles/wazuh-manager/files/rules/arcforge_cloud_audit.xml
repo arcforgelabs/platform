@@ -3,9 +3,10 @@
   Input: JSON lines from files/cloud_audit.py, one object
   {"cloud_audit": {...}} per Linode, Cloudflare or Tailscale record.
 
-  Severity contract with Grafana Cloud (tofu/grafana/security.tf):
-    level 15 + group arcforge_critical  -> page now (phone push + email)
-    level 12 + group arcforge_high      -> GitHub issue + email
+  Severity contract with Grafana Cloud (tofu/grafana/README.md, Severities):
+    level 15 + group arcforge_critical  -> email now; Grafana IRM phone push
+                                           after the phone gate test
+    level 12 + group arcforge_high      -> email
     level 3                             -> dashboard only
   Ids: 100100-100199 Linode, 100200-100249 Cloudflare, 100250-100299 Tailscale.
 

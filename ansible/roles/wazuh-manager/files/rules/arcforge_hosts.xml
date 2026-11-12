@@ -37,6 +37,21 @@
     <group>arcforge_high,</group>
   </rule>
 
+  <!-- On prod-forge-gateway, sudo and the operator trust files are critical
+       (Grafana phone pager design, 12 Nov 2026). Any change, new file or
+       deleted file pages, also a reviewed role run: batch those runs with
+       Samuel so the page is expected. No automatic downgrade. Other hosts
+       keep 100310 (high). The agent name is in the event location. Wazuh
+       does not fill $(agent.name) in a file integrity description, so the
+       host name is written out here. -->
+  <rule id="100314" level="15">
+    <if_sid>100310</if_sid>
+    <location type="pcre2">^\(prod-forge-gateway\) </location>
+    <field name="file" type="pcre2">^(/etc/sudoers$|/etc/sudoers\.d/|/etc/arcforge/platform/.*authorized_keys$)</field>
+    <description>$(file) changed on prod-forge-gateway: sudo or operator trust</description>
+    <group>arcforge_critical,</group>
+  </rule>
+
   <!-- Attributes only: report_changes is off, so no value reaches Wazuh.
        An OpenBao Agent render also changes these files; the alert names
        the process when who-data is on (later). -->
@@ -58,7 +73,7 @@
 
   <rule id="100312" level="12">
     <if_group>syscheck</if_group>
-    <field name="file" type="pcre2">^(/etc/systemd/system/|/etc/cron|/etc/tailscale/|/etc/alloy/|/var/ossec/etc/)</field>
+    <field name="file" type="pcre2">^(/etc/systemd/system/|/etc/cron|/etc/tailscale/|/etc/alloy/|/var/ossec/etc/|/usr/local/sbin/|/usr/local/libexec/platform-runner/|/opt/platform-tools/|/etc/arcforge/platform/)</field>
     <description>$(file) changed on $(agent.name)</description>
     <group>arcforge_high,</group>
   </rule>

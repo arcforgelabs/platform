@@ -112,6 +112,13 @@ run "ops.person@example.org" plan/grafana.env TF_VAR_samuel_email
 run "not an address" plan/grafana.env TF_VAR_samuel_email
 [ "$code" = 1 ] && [ ! -f "$work/s/ssh.argv" ] || fail "a bad email was placed"
 
+# The IRM login: form check only, no read call. A short login passes.
+run "sam" plan/grafana.env TF_VAR_irm_username
+[ "$code" = 0 ] && [ ! -f "$work/s/curl.argv" ] && [ "$(cat "$work/s/ssh.stdin")" = sam ] || fail "the IRM login was not placed"
+grep -q 'place-key plan/grafana.env TF_VAR_irm_username$' "$work/s/ssh.argv" || fail "wrong place-key call for the IRM login"
+run "two words" plan/grafana.env TF_VAR_irm_username
+[ "$code" = 1 ] && [ ! -f "$work/s/ssh.argv" ] || fail "a bad IRM login was placed"
+
 # Bad targets and names stop before the clipboard is read.
 run "$glsa" ../grafana.env GRAFANA_AUTH
 [ "$code" = 1 ] || fail "a bad target was taken"

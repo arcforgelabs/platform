@@ -13,8 +13,9 @@ Wazuh detects. Grafana Cloud is the one pager. Everything is code in this repo.
  hosts --Wazuh agent 1514/tcp, tailnet--> wazuh-1     tofu/grafana      alert rules, contact points, Alloy tokens
    |                                        | alerts.json      ansible: wazuh-manager (this role)
    |                                        v                  ansible: security-agent (agent + Alloy)
-   +--Grafana Alloy (HTTPS out)-------> Grafana Cloud --> Samuel: phone push + email (critical)
-                                                          email + GitHub issue by alert-sync (high)
+   +--Grafana Alloy (HTTPS out)-------> Grafana Cloud --> Samuel: email (critical), phone push
+                                                          through Grafana IRM after the gate test
+                                                          email (high), daily email (warning)
  wazuh-1 --age--> R2 bucket arcforge-wazuh-archive (lock rule, 365 days)
 ```
 
@@ -28,7 +29,8 @@ Wazuh detects. Grafana Cloud is the one pager. Everything is code in this repo.
 | Wazuh agent + Alloy on each server | `ansible/roles/security-agent` | same playbook |
 | Agent keys | made on `wazuh-1` by `manage_agents`, moved in memory by the security-agent role | same playbook |
 | Grafana Alloy tokens (one per host, metrics and logs write only) | `tofu/grafana/alloy.tf` | `platform-tofu apply tofu/grafana` |
-| Alert rules, contact points, notification tree | `tofu/grafana/security.tf` | same |
+| Alert rules, contact points, notification tree | `tofu/grafana/security.tf` (routing tree and gate test: `tofu/grafana/README.md`) | same |
+| Grafana IRM phone pager (off until `irm_enabled`) | `tofu/grafana/irm.tf` | same, after Samuel's phone steps |
 | Archive bucket and lock | `tofu/bootstrap` | bootstrap apply (its token is revoked after) |
 | Tailnet access | `tofu/tailscale/policy.hujson` | explicit gateway cut with a Deploy record |
 | Poller and archive keys | `secrets/wazuh/*.sops.yaml` (SOPS: gateway + YubiKeys) | this role, from the gateway |
@@ -70,11 +72,11 @@ OpenBao: the Wazuh `admin` and `wazuh-wui` passwords, the Grafana break-glass lo
 | 5 | Agent | Gateway: the gateway-runner role makes `/root/.ssh/wazuh-deploy` once and writes its public half as `TF_VAR_gateway_ssh_public_key` into `plan/` and `apply/wazuh-host.env` (`platform_deploy_keys`; run with `sudo platform-role-self <main commit>`). Vultr key: its own service user (`tofu/vultr-identities`, placed in 2.2) |
 | 6 | Samuel | Go for the `tofu/wazuh-host` apply (decision card). Agent applies, writes a Deploy record |
 | 7 | Agent | `sudo platform-wazuh seal <main commit>` encrypts `admin` and `wazuh-wui` from `/root/wazuh-install/wazuh-passwords.txt` on `wazuh-1` to the three YubiKeys (`secrets/wazuh/break-glass/dashboard.sops.yaml`); the agent opens the pull request, then runs `sudo platform-wazuh shred`. Samuel copies nothing. `sudo platform-wazuh status` shows the first-boot state with no secrets; `sudo platform-wazuh report` shows the password tool's output with each password hidden. If first boot stopped at the password step, `sudo platform-wazuh finish <main commit>` runs `tofu/wazuh-host/wazuh-finish.sh` again |
-| 8 | Samuel | Grafana: a service account token (alerting and folders) and a Cloud access policy token (stacks read, access policies write). Each is placed from the clipboard with `scripts/gateway/place-copied apply/grafana.env GRAFANA_AUTH` and `... GRAFANA_CLOUD_ACCESS_POLICY_TOKEN`. The alert address (not secret, kept out of git) goes into both `plan/grafana.env` and `apply/grafana.env` with `place-copied <file> TF_VAR_samuel_email` |
+| 8 | Samuel | Grafana: a service account token (alerting and folders, plus the three IRM roles in [`tofu/grafana/README.md`](../../../tofu/grafana/README.md#permissions) before `irm_enabled` is true) and a Cloud access policy token (stacks read, access policies write). Each is placed from the clipboard with `scripts/gateway/place-copied apply/grafana.env GRAFANA_AUTH` and `... GRAFANA_CLOUD_ACCESS_POLICY_TOKEN`. The alert address (not secret, kept out of git) goes into both `plan/grafana.env` and `apply/grafana.env` with `place-copied <file> TF_VAR_samuel_email` |
 | 9 | Agent | Apply `tofu/grafana`; run the playbook on `wazuh-1` (`sudo platform-wazuh manager <main commit>`) and wave 1 hosts |
 | 10 | Samuel | Linode token (`account:read_only`, `events:read_only`, 90 days). Agent encrypts it into `secrets/wazuh/cloud-audit.sops.yaml` by pull request (done, #246). Tailscale client, scope `logs:configuration:read` only: `scripts/wazuh/encrypt-tailscale-audit-client` writes `secrets/wazuh/cloud-audit-tailscale.sops.yaml`, then a pull request |
 | 11 | Agent | Mint the R2 archive writer (`mint-token`, bucket only, object write, wazuh-1's address) into `secrets/wazuh/r2-archive.sops.yaml` |
-| 12 | Samuel | Grafana IRM app on his phone; agent sets `irm_integration_url` |
+| 12 | Samuel | Phone steps for the Grafana IRM app (`tofu/grafana/README.md`). Then a pull request sets `irm_enabled`, an apply with a Deploy record, and the phone gate test |
 | Later | | Cloudflare and Tailscale poller sources (handover day 4), Keycloak sign-in (step 9), customer hosts (step 10, separate yes) |
 
 ## arcforge.au DNS (platform#203)
@@ -102,7 +104,7 @@ Standard check set: platform#185 comment 6415054012. Both boxes: `prod-staff-key
 | Person-device list for rule 100417 (untagged tailnet nodes, from the gateway) | `tasks/main.yml` |
 | Journal, file watch, management-port scrape, readiness and certificate probe, backup age, unit state | `ansible/roles/security-agent` (role `keycloak`) |
 | 17 metric rules (down, not ready, server errors, slow sign-in, failed sign-in spike, certificate, heap, pool, database, services, backup, memory, disk, processor, out of memory, event log stopped) and Keycloak's two dashboards | `tofu/grafana/keycloak.tf` |
-| Release watch: one issue per new Keycloak release, assigned to Samuel when it names a security fix | `.github/workflows/keycloak-release-watch.yml` |
+| Release watch | None now. `keycloak-release-watch.yml` was deleted in #967 (10 Nov 2026), so no Keycloak security-release signal exists. A new one needs Samuel's decision |
 
 An admin event names the actor's realm and client, not the realm that changed. OpenTofu's changes (client `platform-tofu`) are level 8: evidence beside the Deploy record, not a page.
 
@@ -143,9 +145,9 @@ Refinements 4 and 5 (Bitwarden event log and canary item) wait on Samuel: they n
 
 ## Tests in this repo
 
-- `tests/test-rules.py`: 85 synthetic events through a real Wazuh 4.14.9 manager (logtest socket).
+- `tests/test-rules.py`: 106 synthetic events through a real Wazuh 4.14.9 manager (logtest socket; file integrity events through analysisd's queue socket, because logtest does not decode them).
 - `tests/test-cloud-audit.py`: the poller against fake provider replies.
-- `.github/workflows/security-monitoring-test.yml` runs both, validates the Alloy configs and the two stacks, and lints both roles.
+- The `checks-security-monitoring` job in `.github/workflows/ci.yml` runs both, validates the Alloy configs and the two stacks, runs the `tofu/grafana` tests, and lints both roles.
 
 ## Known gaps
 

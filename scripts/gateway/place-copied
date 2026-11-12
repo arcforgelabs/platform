@@ -9,6 +9,7 @@
 #               TAILSCALE_OAUTH_CLIENT_SECRET (also places
 #               TAILSCALE_OAUTH_CLIENT_ID, read from the secret),
 #               TF_VAR_samuel_email (an address, not secret),
+#               TF_VAR_irm_username (a Grafana login, not secret),
 #               TF_VAR_tailscale_oauth_client (the secret only),
 #               TF_VAR_operator_ssh_public_key (not secret), and others
 #   --copied    the key is on the clipboard already: do not wait for Enter
@@ -109,6 +110,8 @@ case "$name" in
     [[ "$key" =~ ^ssh-ed25519\ AAAAC3NzaC1lZDI1NTE5[A-Za-z0-9+/]{48,52}={0,2}(\ [A-Za-z0-9@._-]{1,64})?$ ]] || { key=""; die "the clipboard does not hold one ssh-ed25519 public key line"; } ;;
   TF_VAR_samuel_email)
     [[ "$key" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}$ ]] || { key=""; die "the clipboard does not hold an email address"; } ;;
+  TF_VAR_irm_username)
+    [[ "$key" =~ ^[A-Za-z0-9._@+-]{1,100}$ ]] || { key=""; die "the clipboard does not hold one Grafana login"; } ;;
   *) [[ "$key" =~ ^[A-Za-z0-9._-]{8,200}$ ]] || { key=""; die "the clipboard does not hold one key"; } ;;
 esac
 

@@ -1,5 +1,7 @@
 # Monitoring from scratch
 
+> **Superseded (12 Nov 2026)** by [`tofu/grafana/README.md`](../../tofu/grafana/README.md), the Grafana phone pager design. Kept as a record. alert-sync, alert-receiver and `prod-monitoring` do not run.
+
 Status: proposed, 25 Oct 2026. Waits on Samuel's decision cards in the project thread "Rebuild monitoring from scratch".
 Diagrams: [`monitoring-plan.html`](monitoring-plan.html). Tracking issue: #155.
 
