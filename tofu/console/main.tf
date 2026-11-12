@@ -125,7 +125,7 @@ resource "cloudflare_workers_script" "console" {
   assets = {
     directory = "${each.value}/dist"
     config = {
-      run_worker_first   = ["/api/*"]
+      run_worker_first   = concat(["/api/*"], local.checkout_worker_first)
       not_found_handling = "single-page-application"
     }
   }
@@ -140,7 +140,7 @@ resource "cloudflare_workers_script" "console" {
     # The person's account pages at the sign-in service: the console's
     # "Sign-in and security" page opens Signing in there.
     { type = "plain_text", name = "ACCOUNTS_URL", text = var.accounts_url },
-  ], local.account_bindings, local.runner_bindings, local.order_db_bindings)
+  ], local.account_bindings, local.runner_bindings, local.order_db_bindings, local.checkout_bindings)
 }
 
 data "cloudflare_zone" "site" {
