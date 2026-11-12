@@ -91,6 +91,9 @@ NAMES = (
     # values only in apply/console.env; the price list in both console files.
     "TF_VAR_stripe_test_secret_key", "TF_VAR_stripe_test_webhook_secret",
     "TF_VAR_checkout_price_ids",
+    # tofu/console credits (credits.tf): the Metronome key only in
+    # apply/console.env; the Metronome IDs in both console files.
+    "TF_VAR_metronome_api_key", "TF_VAR_metronome_config",
 )
 VALUE_RE = re.compile(r"^[A-Za-z0-9._-]{8,200}$")
 # Names whose values have their own form. A Grafana service account token is
@@ -123,7 +126,11 @@ VALUE_RES["TF_VAR_stripe_test_secret_key"] = re.compile(r"^rk_test_[A-Za-z0-9]{2
 VALUE_RES["TF_VAR_stripe_test_webhook_secret"] = re.compile(r"^whsec_[A-Za-z0-9]{20,200}$")
 # One JSON object, catalogue product name -> Stripe price ID.
 VALUE_RES["TF_VAR_checkout_price_ids"] = re.compile(r'^\{"[a-z][a-z0-9-]{0,39}":"price_[A-Za-z0-9]{8,64}"(,"[a-z][a-z0-9-]{0,39}":"price_[A-Za-z0-9]{8,64}"){0,19}\}$')
-CONSOLE_STRIPE_NAMES = ("TF_VAR_stripe_test_secret_key", "TF_VAR_stripe_test_webhook_secret")
+# One JSON object: the three Metronome IDs, lowercase UUIDs, in this order.
+_UUID = r'"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"'
+VALUE_RES["TF_VAR_metronome_config"] = re.compile(
+    r'^\{"rate_card_id":' + _UUID + r',"credit_product_id":' + _UUID + r',"credit_type_id":' + _UUID + r'\}$')
+CONSOLE_STRIPE_NAMES = ("TF_VAR_stripe_test_secret_key", "TF_VAR_stripe_test_webhook_secret", "TF_VAR_metronome_api_key")
 CONSOLE_ENV_FILES = ("plan/console.env", "apply/console.env")
 GRAFANA_ONLY_NAMES = ("TF_VAR_irm_username",)
 GRAFANA_ENV_FILES = ("plan/grafana.env", "apply/grafana.env")
@@ -257,7 +264,7 @@ def place_env(secrets: str, target: str, name: str, value: str, replace: bool) -
         die(f"{name} goes only in {' or '.join(GRAFANA_ENV_FILES)}")
     if name in CONSOLE_STRIPE_NAMES and target != "apply/console.env":
         die(f"{name} goes only in apply/console.env")
-    if name == "TF_VAR_checkout_price_ids" and target not in CONSOLE_ENV_FILES:
+    if name in ("TF_VAR_checkout_price_ids", "TF_VAR_metronome_config") and target not in CONSOLE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(CONSOLE_ENV_FILES)}")
     if not activation_value(target, name, value) and not VALUE_RES.get(name, VALUE_RE).match(value):
         die(f"stdin did not hold one {name} line")

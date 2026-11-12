@@ -60,8 +60,10 @@ top-up webhook.
 - Bindings: `CREDITS_MODE = "sandbox"`, `CREDIT_PACKS` (sku, label, price_id,
   price_cents, commit_cents; one-time AUD prices with GST included),
   `METRONOME_CONFIG` (rate_card_id, credit_product_id, credit_type_id) and the
-  secret `METRONOME_API_KEY`. The console key gets its own register row. Any
-  missing binding fails closed with 503.
+  secret `METRONOME_API_KEY`. `tofu/console` gives them with `credits = true`
+  (`credits.tf`, README "Prepaid credits"). The console key is the planned
+  register row `metronome-sandbox-console-key`. Any missing binding fails
+  closed with 503.
 - Live mode is not supported: the Stripe key must be a test key and
   `CREDITS_MODE` must be `sandbox`. Live needs Samuel's go and its own change.
 - Later steps: the claw day charge and check, the pause at zero, the balance

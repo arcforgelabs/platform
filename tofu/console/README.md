@@ -158,6 +158,27 @@ checkout bindings, and lets the Worker answer the checkout paths before the
 static files. The catalogue labels come from `catalogue/boxes.json`. No
 provisioning queue is bound: the order runner reads paid orders from D1.
 
+## Prepaid credits
+
+```text
+credits = true -> Worker bindings CREDITS_MODE = "sandbox", CREDIT_PACKS,
+                  METRONOME_CONFIG and the secret METRONOME_API_KEY
+               -> ui/worker/credits.ts: /api/accounts/:id/topups and the
+                  top-up branch of /webhooks/stripe (ui/docs/credits-sandbox.md)
+```
+
+Off by default. `credits = true` (credits.tf) needs `test_checkout`, at least
+one `credit_packs` entry and `metronome_config`; else the plan stops. The
+packs are draft prices until Samuel locks them: the list is the
+`credit_packs` output of `tofu/stripe`, as `TF_VAR_credit_packs` in both
+console env files. `TF_VAR_metronome_config` (both files) is compact JSON,
+no spaces:
+`{"rate_card_id":"<uuid>","credit_product_id":"<uuid>","credit_type_id":"<uuid>"}`.
+`TF_VAR_metronome_api_key` (register row `metronome-sandbox-console-key`) is
+in the apply env only, placed with `place-key`, so a hand plan shows that
+binding removed, as with the Stripe values. Without it the credits routes
+answer 503. Sandbox only: live needs Samuel's go and its own change.
+
 ## Apply
 
 After `tofu/keycloak` is applied (the plan fails until `Arc Forge sign-in`
