@@ -266,6 +266,19 @@ def render_file(order: dict, existing: str | None, used: set, choose, build: str
     return box, emit(account, boxes), True
 
 
+def box_build(text: str, account: str, box: str) -> str:
+    """The build type of a box, read from its file: the plan list to use.
+
+    Stage 4 takes the build type from here, never from build_of() again: a
+    catalogue change after the first run must not check a replayed box's plan
+    against another build type's list.
+    """
+    boxes = parse(text, account)
+    if box not in boxes:
+        raise Refused("the box is not in the customer file")
+    return boxes[box].get("build", STANDARD)
+
+
 def check_merge(changed: list, path: str, blob: bytes, rendered: str) -> None:
     """The squash merge changed exactly the one file, to exactly the bytes."""
     if changed != [path]:

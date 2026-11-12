@@ -144,6 +144,16 @@ class CustomerFile(unittest.TestCase):
         self.assertEqual(r.parse(text, "c7k2mq")[box], {"agent_name": "Acme", "order": ORDER_B})
         self.assertEqual(r.parse(text, "c7k2mq")["c7k2mq"]["build"], TEAM)
 
+    def test_the_plan_list_of_a_box_comes_from_its_file(self):
+        _, first, _ = r.render_file(order(sku=TEAM), None, set(), lambda: "aaaaa", TEAM)
+        # A replay after the catalogue changed: the file still decides.
+        box, text, _ = r.render_file(order(sku=TEAM), first, {"c7k2mq"}, lambda: "bbbbb", "standard")
+        self.assertEqual(r.box_build(text, "c7k2mq", box), TEAM)
+        box, text, _ = r.render_file(order(order_id=ORDER_B), first, {"c7k2mq"}, lambda: "4x9tz")
+        self.assertEqual(r.box_build(text, "c7k2mq", box), "standard")
+        with self.assertRaises(Refused):
+            r.box_build(text, "c7k2mq", "b5y0v1")
+
     def test_a_build_line_the_runner_would_not_write_is_refused(self):
         _, text, _ = r.render_file(order(sku=TEAM), None, set(), lambda: "aaaaa", TEAM)
         bad = [
