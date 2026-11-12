@@ -86,6 +86,33 @@ run "same_label_other_vendor_is_unknown" {
   expect_failures = [output.unknown]
 }
 
+# A team server (build team-server) is a Vultr host in code. The same label on
+# another vendor is still unknown.
+run "team_server_is_a_vultr_host_in_code" {
+  command = plan
+
+  variables {
+    customer_metal_labels = ["prod-gw-b4x9tz-01"]
+    live                  = [{ vendor = "vultr", label = "prod-gw-b4x9tz-01" }]
+  }
+
+  assert {
+    condition     = join(",", output.in_code) == "prod-gw-b4x9tz-01" && length(output.unknown) == 0
+    error_message = "A team server box is a Vultr server in code."
+  }
+}
+
+run "team_server_label_on_linode_is_unknown" {
+  command = plan
+
+  variables {
+    customer_metal_labels = ["prod-gw-b4x9tz-01"]
+    live                  = [{ vendor = "linode", label = "prod-gw-b4x9tz-01" }]
+  }
+
+  expect_failures = [output.unknown]
+}
+
 run "customer_file_over_hand_build_fails" {
   command = plan
 

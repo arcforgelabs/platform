@@ -102,6 +102,10 @@ class Identity(unittest.TestCase):
         r = self.check('prod-gw-b4x9tz-02', self.box(), {'users': ['ann@quarry.example'], 'administrators': ['bob@quarry.example']})
         self.assertEqual(r.returncode, 0, r.stdout)
 
+    def test_team_server_box_is_accepted(self):
+        r = self.check('prod-gw-b4x9tz-02', self.box(build='team-server'), {'users': ['ann@quarry.example'], 'administrators': []})
+        self.assertEqual(r.returncode, 0, r.stdout)
+
     def test_refused(self):
         good = {'users': ['ann@quarry.example'], 'administrators': []}
         for name, host, customer, users in [
@@ -111,20 +115,35 @@ class Identity(unittest.TestCase):
             ('capital letters', 'prod-gw-b4x9tz-02', self.box(), {'users': ['Ann@Quarry.example']}),
             ('wrong host', 'prod-gw-cqrs00-01', self.box(), good),
             ('another account id as box id', 'prod-gw-cacme0-02', self.box(id='cacme0'), good),
+            ('unknown build type', 'prod-gw-b4x9tz-02', self.box(build='metal'), good),
         ]:
             with self.subTest(name):
                 self.assertNotEqual(self.check(host, customer, users).returncode, 0)
 
 
 class Rendered(unittest.TestCase):
-    def render(self, identity, box_users):
+    def render(self, identity, box_users, customer=None):
+        return self.render_all(identity, box_users, customer)['gateway']
+
+    def render_all(self, identity, box_users, customer=None):
         defaults = yaml.safe_load((ROLE / 'defaults/main.yml').read_text())
         values = defaults | yaml.safe_load((ROLE / 'tests/recommended-setup-vars.yml').read_text()) | {
             'openclaw_gateway_profile': 'customer', 'openclaw_gateway_identity': identity,
-            'openclaw_gateway_box_users': box_users,
+            'openclaw_gateway_box_users': box_users, 'openclaw_gateway_customer': customer or identity,
         }
         template = trust_as_template((ROLE / 'templates/recommended-setup.json.j2').read_text())
-        return json.loads(Templar(loader=DataLoader(), variables=values).template(template))['gateway']
+        return json.loads(Templar(loader=DataLoader(), variables=values).template(template))
+
+    def test_team_server_box_is_a_customer_box_with_team_storage(self):
+        box = {'id': 'b4x9tz', 'login': 'arcforge', 'agent_name': 'Sales', 'support_email': 'support@arcforge.example'}
+        users = {'users': ['ann@quarry.example'], 'administrators': ['ann@quarry.example']}
+        standard = self.render_all(box, users)
+        team = self.render_all(box | {'build': 'team-server'}, users)
+        self.assertNotIn('worktreeRoot', standard)
+        self.assertEqual(team['worktreeRoot'], '/srv/openclaw-worktrees')
+        # Nothing else differs: the same sign-in, users and roles as any box.
+        self.assertEqual({k: v for k, v in team.items() if k != 'worktreeRoot'}, standard)
+        self.assertEqual(self.render_all(box | {'build': 'metal'}, users), standard)
 
     def test_arcforge_box(self):
         gw = self.render({'id': 'b4x9tz', 'login': 'arcforge', 'agent_name': 'Sales', 'support_email': 'support@arcforge.example'},
