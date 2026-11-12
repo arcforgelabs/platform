@@ -81,7 +81,7 @@ A$1.433 to US$1. Prices are before GST.
 | Plus | A$66.64 | A$881 | A$890 | 90.1% | A$500 |
 | Power | A$107.44 | A$1,418 | A$1,450 | 90.2% | A$1,000 |
 | Company assistant, all in | A$216.34 | A$2,851 | A$2,900 | 90.1% | A$1,200 |
-| Team server, 20 users, without credits | A$911.03 | A$11,991 | A$12,010 (base fee A$6,595 with 1 user + 19 x A$285) | 90.0% | A$5,933 (17 x A$349) |
+| Team server, one server for up to 20 users, with A$200 of credits | A$911.03 | A$11,991 | A$11,995 for each server | 90.0% | A$5,933 (17 x A$349) |
 
 Plus and Power boxes come from the #832 sweep (PR #845, one run for each plan, single user, 6 November
 2026). The shared `vhp-2c-4gb-amd` was the weakest Plus box, and `vx1-g-2c-8g` made no box in the
@@ -90,29 +90,34 @@ sweep. Two dedicated CPUs for Plus is a reading, not a result: no test ran sever
 The proposed prices are Claude's rounding up from the 90% price. Samuel sets the final prices. The
 Company assistant plan still counts one heavy plan at our A$40 cost for the whole company.
 
-### Team server: base fee, added users and credits
+### Team server: one flat price for each server, and credits
 
-Samuel (03:01 to 04:07 UTC 6 November 2026): one box priced at 90%, fixed for each team, as a base fee
-that includes 1 user; each added user priced at 90% on the costs for each user; the box is not
-repeated in the user fee. The base fee includes A$200 of model credits, then pay as you go, with a cap
-the team sets, like ad spend. The team buys credits from us; we pay the supplier for every token. A
-heavy user buys about A$220 of credits a month (DeepSeek, 80% gross margin); our supplier cost is A$44.
-A team with its own keys buys no credits. Build: #842.
+Samuel (11:16 to 11:19 UTC 12 November 2026): plans are priced for each server, not for each user.
+Users count only in two ways: as a baseline for when the team needs a new server (one server fits about
+20 users reliably), and for AI use for each user. This replaces the 6 November base fee (A$6,595 with 1
+user plus A$285 for each added user).
+
+The server fee includes A$200 of model credits, then pay as you go, with a cap the team sets, like ad
+spend. The team buys credits from us; we pay the supplier for every token. A heavy user buys about A$220
+of credits a month (DeepSeek, 80% gross margin); our supplier cost is A$44. A team with no AI or its own
+keys buys no credits and gets no included credits. Build: #842.
 
 | Part | Our cost | Price at 90% | Proposed price |
 |---|---|---|---|
-| Base fee: box, R2 and support base (A$439.03), the first user (A$21.60) and A$200 of credits (A$40 cost) | A$500.63 | A$6,591 | **A$6,595 a month, fixed for each team** |
-| Each added user: Access seat A$10.03, support A$10 (estimate), embeddings A$0.57, backup A$1 | A$21.60 | A$284 | **A$285 a month** |
+| Server fee: box, R2 and support base (A$439.03), seats for 20 users (20 x A$21.60) and A$200 of credits (A$40 cost) | A$911.03 | A$11,991 | **A$11,995 a month for each server** |
+| Server fee with no AI (no included credits) | A$871.03 | A$11,465 | **A$11,465 a month for each server** |
 | Credits past the A$200 | A$44 for each heavy user | | **about A$220 for each heavy user (80%)** |
 
-| A month, every user heavy | 15 users | 20 users |
+Each user costs us A$21.60 a month (Access seat A$10.03, support A$10 estimate, embeddings A$0.57,
+backup A$1); the server fee counts a full server of 20 users, so the price does not change with users.
+
+| A month, every user heavy, one server | 15 users | 20 users |
 |---|---|---|
-| Base fee and added users | A$10,585 | A$12,010 |
+| Server fee | A$11,995 | A$11,995 |
 | Credits past the A$200 | A$3,100 | A$4,200 |
-| **Team pays** | **A$13,685** | **A$16,210** |
-| Our cost | A$1,423 | A$1,751 |
-| Margin on the fees | 90.0% | 90.0% |
-| Margin with credits, after card fees | 87.2% | 86.8% |
+| **Team pays** | **A$15,095** | **A$16,195** |
+| Our cost | A$1,531 | A$1,751 |
+| Margin with credits, after card fees | 87.5% | 86.8% |
 
 Not in the cost yet: monitoring for each box (Grafana Cloud, Wazuh). #840 finds it.
 
