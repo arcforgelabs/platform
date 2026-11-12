@@ -173,6 +173,10 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-platform-retire-worker.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-order-runner.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-box-users-sync.py
+    - name: The secret register reader writes label-safe Alloy metrics, and no file watch covers them
+      run: |
+        python3 -I scripts/secrets/test-expiry-watch
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-secret-register.py
     - name: platform-openbao takes one known step and one commit on main
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-openbao.py
     - name: OpenBao transit check rejects missing renewal evidence and redacts token fields
@@ -259,6 +263,8 @@ jobs:
         persist-credentials: false
     - name: Committed map HTML matches a fresh build
       run: node docs/architecture/maps/build.js --check
+    - name: Secret register rows are complete, names and dates only
+      run: python3 -I scripts/secrets/expiry-watch --check
   checks-arc-a2a:
     needs: preflight
     if: needs.preflight.outputs.checks_arc_a2a == 'true'

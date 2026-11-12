@@ -1,0 +1,71 @@
+# The key expiry rules (secrets.tf) against a fake provider: no credential,
+# no network. Run from tofu/grafana:
+#   tofu init -backend=false && tofu test
+
+mock_provider "grafana" {}
+
+mock_provider "grafana" {
+  alias = "sm"
+}
+
+variables {
+  state_passphrase = "test-passphrase-that-is-long-enough-000"
+  samuel_email     = "test-address"
+}
+
+run "key_rules_email_at_30_days_and_page_on_the_date" {
+  command = plan
+
+  assert {
+    condition = {
+      for r in grafana_rule_group.group["security"].rule : r.name => r.labels.severity
+      if startswith(r.name, "Key ")
+      } == {
+      "Key due within 30 days" = "high"
+      "Key past its date"      = "critical"
+      "Key register not read"  = "high"
+    }
+    error_message = "Due within 30 days is high (email), past its date is critical (page), not read is high."
+  }
+
+  assert {
+    condition = alltrue([
+      for r in grafana_rule_group.group["security"].rule :
+      r.annotations.runbook == "https://github.com/arcforgelabs/platform/blob/main/docs/secrets/README.md" && r.labels.class == "security" && r.no_data_state == "OK"
+      if startswith(r.name, "Key ")
+    ])
+    error_message = "Each key rule is in the security class, links the secret register runbook and is OK on no data."
+  }
+
+  assert {
+    condition = alltrue([
+      for r in grafana_rule_group.group["security"].rule :
+      r.annotations.runbook == "https://github.com/arcforgelabs/platform/blob/main/ansible/roles/wazuh-manager/README.md"
+      if !startswith(r.name, "Key ")
+    ])
+    error_message = "The other security rules keep the Wazuh runbook."
+  }
+
+  assert {
+    condition = alltrue([
+      for r in grafana_rule_group.group["security"].rule :
+      length(regexall("\\{\\{", replace(join(" ", values(r.annotations)), "/\\{\\{ \\$labels\\.(id|vendor|owner|why|date) \\}\\}/", ""))) == 0
+      if startswith(r.name, "Key ")
+    ])
+    error_message = "Key alert text holds only the id, vendor, owner, why and date labels: no title, note, scope or place."
+  }
+
+  assert {
+    condition = alltrue([
+      for r in grafana_rule_group.group["security"].rule :
+      strcontains(jsondecode(r.data[0].model).expr, "arcforge_secret_") && strcontains(jsondecode(r.data[0].model).expr, "collector=\"alloy\"")
+      if startswith(r.name, "Key ")
+    ])
+    error_message = "Each key rule reads the register series that Alloy sends."
+  }
+
+  assert {
+    condition     = strcontains(one([for r in grafana_rule_group.group["security"].rule : jsondecode(r.data[0].model).expr if r.name == "Key register not read"]), "up{collector=\"alloy\",host=\"prod-forge-gateway\"}")
+    error_message = "A register that was never read fires only while the gateway's Alloy reports, so a silent gateway pages once, through Host silent."
+  }
+}
