@@ -78,3 +78,41 @@ export async function verifyAccess(
       .sort(),
   }
 }
+
+// The order runner's machine token (platform#1078): an Access service token
+// on its own Access app, so its audience is not the person app's. The token
+// has no email; common_name is the service token's client ID, and only the
+// one named token is let in.
+export async function verifyService(
+  request: Request,
+  options: {
+    teamDomain: string
+    audience: string
+    clientId: string
+    keys?: JWTVerifyGetKey
+  }
+): Promise<void> {
+  const token = request.headers.get('cf-access-jwt-assertion')
+  if (!token) throw new AccessError('no Access token')
+  if (!options.teamDomain || !options.audience || !options.clientId)
+    throw new AccessError('the runner API is not configured')
+  let payload
+  try {
+    ;({ payload } = await jwtVerify(
+      token,
+      options.keys ?? teamKeys(options.teamDomain),
+      {
+        issuer: options.teamDomain,
+        audience: options.audience,
+        algorithms: ['RS256'],
+      }
+    ))
+  } catch (_e) {
+    throw new AccessError('Access token is not valid')
+  }
+  // A person's sign-in on the runner app has an email; the service token has
+  // none (or an empty one).
+  const email = typeof payload.email === 'string' ? payload.email.trim() : ''
+  if (payload.common_name !== options.clientId || email)
+    throw new AccessError('not the runner service token')
+}

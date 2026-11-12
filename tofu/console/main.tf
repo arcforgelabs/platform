@@ -140,7 +140,7 @@ resource "cloudflare_workers_script" "console" {
     # The person's account pages at the sign-in service: the console's
     # "Sign-in and security" page opens Signing in there.
     { type = "plain_text", name = "ACCOUNTS_URL", text = var.accounts_url },
-  ], local.account_bindings)
+  ], local.account_bindings, local.runner_bindings)
 }
 
 data "cloudflare_zone" "site" {
