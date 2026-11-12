@@ -4,7 +4,8 @@
 migrate: applies ui/worker/migrations to the console's D1 order database
 from a copy of merged main (scripts/console/migrate.py).
 stripe-values: reads tofu/stripe's outputs as root and places the webhook
-signing secret (apply/console.env) and the box price IDs (plan and apply)
+signing secret (apply/console.env), the box price IDs and the credit packs
+(plan and apply)
 with place-key, so the secret never reaches an operator. Uses the root-owned main
 resolver, source unpacker and gateway locks. No caller SQL, path, account,
 credential, shell or provider operation is admitted. A Deploy record remains
@@ -38,12 +39,18 @@ def stripe_values(dest, env):
             isinstance(k, str) and SKU.fullmatch(k) and isinstance(v, str) and PRICE.fullmatch(v) for k, v in prices.items()):
         raise ValueError("tofu/stripe has no box price IDs")
     compact = json.dumps(dict(sorted(prices.items())), separators=(",", ":"))
+    packs = (outputs.get("credit_packs") or {}).get("value")
+    if not isinstance(packs, list) or not packs:
+        raise ValueError("tofu/stripe has no credit packs")
+    packs_line = json.dumps(packs, separators=(",", ":"))
     # place-key owns the format checks, atomic writes and the protected targets.
     for target, name, value in (("apply/console.env", "TF_VAR_stripe_test_webhook_secret", secret),
                                 ("apply/console.env", "TF_VAR_checkout_price_ids", compact),
-                                ("plan/console.env", "TF_VAR_checkout_price_ids", compact)):
+                                ("plan/console.env", "TF_VAR_checkout_price_ids", compact),
+                                ("apply/console.env", "TF_VAR_credit_packs", packs_line),
+                                ("plan/console.env", "TF_VAR_credit_packs", packs_line)):
         subprocess.run([PLACE_KEY, target, name, "--replace"], input=value.encode(), env=env, capture_output=True, check=True)
-    print("platform-console: webhook secret and " + str(len(prices)) + " price IDs placed; run a console apply next", flush=True)
+    print("platform-console: webhook secret, " + str(len(prices)) + " box prices and " + str(len(packs)) + " credit packs placed; run a console apply next", flush=True)
     return 0
 
 

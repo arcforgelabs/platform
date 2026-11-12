@@ -64,9 +64,10 @@ class Job(unittest.TestCase):
 
 
 class StripeValues(unittest.TestCase):
-    def outputs(self, secret="whsec_" + "a1" * 20, prices=None):
+    def outputs(self, secret="whsec_" + "a1" * 20, prices=None, packs=None):
         return json.dumps({"webhook_secret": {"sensitive": True, "value": secret},
-                           "box_price_ids": {"value": prices if prices is not None else {"team-server": "price_2AbCdEfGh", "personal": "price_1AbCdEfGh"}}}).encode()
+                           "box_price_ids": {"value": prices if prices is not None else {"team-server": "price_2AbCdEfGh", "personal": "price_1AbCdEfGh"}},
+                           "credit_packs": {"value": packs if packs is not None else [{"sku": "credits-20", "label": "A$20 credits", "price_id": "price_3AbCdEfGh", "price_cents": 2000, "commit_cents": 1818}]}}).encode()
 
     def test_places_the_secret_on_stdin_only_and_never_prints_it(self):
         calls = []
@@ -83,12 +84,15 @@ class StripeValues(unittest.TestCase):
         self.assertNotIn("whsec_", out.getvalue())
         self.assertEqual([(t, n) for t, n, _ in calls], [("apply/console.env", "TF_VAR_stripe_test_webhook_secret"),
                                                          ("apply/console.env", "TF_VAR_checkout_price_ids"),
-                                                         ("plan/console.env", "TF_VAR_checkout_price_ids")])
+                                                         ("plan/console.env", "TF_VAR_checkout_price_ids"),
+                                                         ("apply/console.env", "TF_VAR_credit_packs"),
+                                                         ("plan/console.env", "TF_VAR_credit_packs")])
+        self.assertEqual(json.loads(calls[3][2])[0]["commit_cents"], 1818)
         self.assertEqual(calls[1][2], '{"personal":"price_1AbCdEfGh","team-server":"price_2AbCdEfGh"}')
 
     def test_refuses_missing_or_malformed_outputs_before_any_write(self):
         for data in (self.outputs(secret=None), self.outputs(secret="sk_test_x"), self.outputs(prices={}),
-                     self.outputs(prices={"personal": "prod_1AbCdEfGh"}), self.outputs(prices={"Bad Key": "price_1AbCdEfGh"})):
+                     self.outputs(prices={"personal": "prod_1AbCdEfGh"}), self.outputs(prices={"Bad Key": "price_1AbCdEfGh"}), self.outputs(packs=[])):
             def run(cmd, data=data, **kw):
                 if cmd[0] == m.PLATFORM_TOFU:
                     return types.SimpleNamespace(returncode=0, stdout=data)

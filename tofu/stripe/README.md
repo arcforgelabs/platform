@@ -14,7 +14,7 @@ catalogue/credit-packs.json  -> product "Arc Forge credits" + one one-time
                                 with the 7 events ui/worker/checkout.ts handles
 
 outputs: box_price_ids  -> tofu/console TF_VAR_checkout_price_ids
-         credit_packs   -> the console CREDIT_PACKS binding (credits thread)
+         credit_packs   -> tofu/console TF_VAR_credit_packs (CREDIT_PACKS binding)
          webhook_secret -> tofu/console TF_VAR_stripe_test_webhook_secret
                            (sensitive; register row stripe-sandbox-webhook-secret)
 ```
@@ -52,8 +52,8 @@ By Deploy record from the gateway: apply `tofu/bootstrap` for the `stripe`
 state bucket, `platform-tofu new-state-key tofu/stripe`, mint the R2 keys,
 place the two Stripe keys, then `platform-tofu apply tofu/stripe`. Then
 `sudo -n platform-console stripe-values main` reads this stack's outputs as
-root and places the webhook secret (apply/console.env) and the box price IDs
-(plan and apply) with `place-key`; the secret never reaches an operator.
+root and places the webhook secret (apply/console.env), the box price IDs and
+the credit packs (`TF_VAR_credit_packs`, plan and apply) with `place-key`; the secret never reaches an operator.
 Then apply `tofu/console`. Repeat both after a price change.
 
 ## Tests
