@@ -10,10 +10,14 @@ apply only an exact one-box plan, and run only the fixed customer jobs. It
 opens and closes its own Deploy record per order. Any surprise stops it and
 leaves the record open for Samuel.
 
-NOT LIVE. This file is the runner's checks and its preflight. It is not
-installed (not in platform_mint_scripts) and no timer runs it. `run` stops
-after the preflight until every gate below holds; the stages after the
-preflight come with the activation pull request and its Deploy record.
+NOT LIVE. This file is the runner's checks, its preflight and stages 1 to 3
+(to_merge, tick). It is not installed (not in platform_mint_scripts) and no
+timer runs it. `run` stops after the preflight until every gate below holds;
+stages 4 to 9 and the wiring of `run` to tick() come in the next pull
+requests, then the activation Deploy record.
+
+One order at a time: tick() takes the oldest open order and goes no further
+until it is built, waiting or halted.
 
 Stages of one order (the order ID, a UUID, is the idempotency key):
 0. Gates: enabled marker, no halt latch, the shared role lock, preflight.
@@ -397,6 +401,365 @@ def record_body(order: dict, box: str) -> str:
         "Each stage adds a comment. A surprise leaves this record open and sets the",
         "halt latch on prod-forge-gateway; Samuel decides the next step.",
     ])
+
+
+# ---- Transport ---------------------------------------------------------------
+# One HTTPS call: JSON in, JSON out. A redirect is an error (it would carry the
+# headers to another host). An HTTP error or a body that is not JSON is raised
+# as HTTPError with its status only: provider bodies can echo secrets.
+
+class HTTPError(Exception):
+    def __init__(self, status: int):
+        super().__init__(f"HTTP {status}")
+        self.status = status
+
+
+def https(method: str, url: str, headers: dict, body=None, form: bool = False):
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+
+    data = None
+    headers = dict(headers)
+    if body is not None:
+        if form:
+            data = urllib.parse.urlencode(body).encode()
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+        else:
+            data = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+    request = urllib.request.Request(url, method=method, data=data, headers=headers)
+    try:
+        with urllib.request.build_opener(NoRedirect).open(request, timeout=30) as response:
+            raw = response.read()
+    except urllib.error.HTTPError as error:
+        raise HTTPError(error.code) from None
+    try:
+        return json.loads(raw) if raw else {}
+    except ValueError:
+        raise HTTPError(0) from None
+
+
+# ---- The console runner API (ui/worker/runner.ts) --------------------------
+
+CONSOLE = "https://platform.arcforge.au"
+STRIPE = "https://api.stripe.com"
+SUBSCRIPTION = re.compile(r"sub_[A-Za-z0-9]{8,64}")
+STATES = ("building", "built", "halted")
+
+
+class RunnerAPI:
+    """GET /api/runner/orders and POST /api/runner/orders/<id>, with the
+    order runner's Access service token (tofu/console runner.tf)."""
+
+    def __init__(self, token: dict, call=https, base: str = CONSOLE):
+        if not isinstance(token, dict) or set(token) != {"client_id", "client_secret"}:
+            raise Refused("the runner API token file is not the expected form")
+        self.headers = {
+            "CF-Access-Client-Id": token["client_id"],
+            "CF-Access-Client-Secret": token["client_secret"],
+            "User-Agent": "arcforge-platform-order-runner",
+        }
+        self.call, self.base = call, base
+
+    def orders(self) -> list:
+        answer = self.call("GET", self.base + "/api/runner/orders", self.headers)
+        rows = answer.get("orders") if isinstance(answer, dict) else None
+        if not isinstance(rows, list):
+            raise Refused("the runner API did not give a list of orders")
+        return rows
+
+    def report(self, order_id: str, state: str, stage: int, box: str | None = None) -> None:
+        if not UUID.fullmatch(order_id) or state not in STATES or not 0 <= stage <= 9:
+            raise Refused("an invalid report to the runner API")
+        body = {"state": state, "stage": stage}
+        if box is not None:
+            body["box_id"] = box
+        self.call("POST", f"{self.base}/api/runner/orders/{order_id}", self.headers, body)
+
+
+# ---- Stage 1: verify the order ---------------------------------------------
+
+def verify_order(row: dict, stripe_get, catalogue: dict, test_accounts: set) -> dict:
+    """The order from the console row, with paid and livemode from Stripe.
+
+    The console row is a hint. Stripe is asked again with the read-only key:
+    the subscription must be active, carry this order's ID in its metadata
+    (checkout.ts sets it) and have a paid latest invoice in the same mode.
+    """
+    if not isinstance(row, dict):
+        raise Refused("the console gave an order that is not an object")
+    sub_id = row.get("subscription_id")
+    if not isinstance(sub_id, str) or not SUBSCRIPTION.fullmatch(sub_id):
+        raise Refused("the order has no Stripe subscription yet")
+    sub = stripe_get(f"/v1/subscriptions/{sub_id}?expand[]=latest_invoice")
+    invoice = sub.get("latest_invoice") if isinstance(sub, dict) else None
+    if not isinstance(invoice, dict):
+        raise Refused("Stripe gave no latest invoice for the subscription")
+    metadata = sub.get("metadata") if isinstance(sub.get("metadata"), dict) else {}
+    livemode = sub.get("livemode")
+    paid = (
+        sub.get("status") == "active"
+        and metadata.get("order_id") == row.get("order_id")
+        and invoice.get("status") == "paid"
+        and invoice.get("livemode") is livemode
+    )
+    order = {k: row.get(k) for k in ("order_id", "account_id", "buyer_uid", "sku", "agent_name")}
+    order["paid"] = paid
+    order["livemode"] = livemode
+    return check_order(order, catalogue, test_accounts)
+
+
+def stripe_reader(key: str, call=https):
+    """GET on the Stripe API with the restricted read-only key."""
+    headers = {"Authorization": f"Bearer {key}", "User-Agent": "arcforge-platform-order-runner"}
+    return lambda path: call("GET", STRIPE + path, headers)
+
+
+# ---- Stage 2: the Deploy record --------------------------------------------
+
+REPO = "arcforgelabs/platform"
+LABELS = ["deploy", "order-runner"]
+
+
+def find_record(gh, order_id: str) -> int | None:
+    """The number of this order's Deploy record, open or closed, or None."""
+    marker = record_marker(order_id)
+    page = 1
+    while True:
+        issues = gh("GET", f"/repos/{REPO}/issues?labels=order-runner&state=all&per_page=100&page={page}")
+        if not isinstance(issues, list):
+            raise Refused("GitHub did not give a list of issues")
+        found = [i["number"] for i in issues if isinstance(i, dict) and str(i.get("body") or "").startswith(marker)
+                 and "pull_request" not in i]
+        if len(found) > 1:
+            raise Refused("more than one Deploy record names this order")
+        if found:
+            return found[0]
+        if len(issues) < 100:
+            return None
+        page += 1
+
+
+def open_record(gh, order: dict, box: str) -> int:
+    number = find_record(gh, order["order_id"])
+    if number is not None:
+        return number
+    made = gh("POST", f"/repos/{REPO}/issues", {
+        "title": f"Deploy: order runner — box {box} for account {order['account_id']}",
+        "body": record_body(order, box),
+        "labels": LABELS,
+    })
+    if not isinstance(made, dict) or not isinstance(made.get("number"), int):
+        raise Refused("GitHub did not open the Deploy record")
+    return made["number"]
+
+
+def comment(gh, number: int, text: str) -> None:
+    gh("POST", f"/repos/{REPO}/issues/{number}/comments", {"body": text})
+
+
+# ---- Stage 3: the one-file pull request ------------------------------------
+
+class Wait(Exception):
+    """Not a surprise: a check is still running. The next tick tries again."""
+
+
+def pull_request(gh, order: dict, box: str, path: str, rendered: str, main_sha: str) -> str:
+    """Open (or find) the order's one-file pull request, and squash-merge it
+    once platform/ci-gate passes on its head. Returns the merge commit.
+
+    The branch is order-runner/<order id> (BRANCH_PREFIX; the ci-gate lane
+    .github/scripts/order-runner-scope.py checks it). Raises Wait while the
+    check runs. The merge commit must change exactly the file, to exactly
+    the rendered bytes (check_merge).
+    """
+    import base64
+
+    branch = BRANCH_PREFIX + order["order_id"]
+    owner = REPO.split("/")[0]
+    pulls = gh("GET", f"/repos/{REPO}/pulls?state=all&head={owner}:{branch}&per_page=10")
+    if not isinstance(pulls, list):
+        raise Refused("GitHub did not give a list of pull requests")
+    if len(pulls) > 1:
+        raise Refused("more than one pull request for this order")
+    if pulls:
+        pr = pulls[0]
+        if pr.get("merged_at"):
+            merge_sha = str(pr.get("merge_commit_sha") or "")
+        elif pr.get("state") != "open":
+            raise Refused("the order's pull request was closed without a merge")
+        else:
+            merge_sha = ""
+    else:
+        try:
+            gh("POST", f"/repos/{REPO}/git/refs", {"ref": f"refs/heads/{branch}", "sha": main_sha})
+        except HTTPError as error:
+            if error.status != 422:  # 422: the branch is there from a stopped tick
+                raise
+        put = {
+            "message": f"feat(customers): box {box} for account {order['account_id']} (order runner)",
+            "content": base64.b64encode(rendered.encode()).decode(),
+            "branch": branch,
+        }
+        try:
+            current = gh("GET", f"/repos/{REPO}/contents/{path}?ref={branch}")
+            if isinstance(current, dict) and isinstance(current.get("sha"), str):
+                put["sha"] = current["sha"]
+        except HTTPError as error:
+            if error.status != 404:
+                raise
+        gh("PUT", f"/repos/{REPO}/contents/{path}", put)
+        pr = gh("POST", f"/repos/{REPO}/pulls", {
+            "title": f"feat(customers): box {box} for account {order['account_id']} (order runner)",
+            "head": branch,
+            "base": "main",
+            "body": record_marker(order["order_id"]) + "\nOrder runner: one customer file. Merged by the runner when platform/ci-gate passes.",
+        })
+        merge_sha = ""
+    if not merge_sha:
+        head = str(pr.get("head", {}).get("sha", "")) if isinstance(pr.get("head"), dict) else ""
+        if not re.fullmatch(r"[0-9a-f]{40}", head):
+            raise Refused("the order's pull request has no head commit")
+        runs = gh("GET", f"/repos/{REPO}/commits/{head}/check-runs?check_name=platform/ci-gate")
+        found = runs.get("check_runs") if isinstance(runs, dict) else None
+        if not isinstance(found, list) or not found or any(c.get("status") != "completed" for c in found):
+            raise Wait("platform/ci-gate has not finished")
+        if any(c.get("conclusion") != "success" for c in found):
+            raise Refused("platform/ci-gate failed on the order's pull request")
+        merged = gh("PUT", f"/repos/{REPO}/pulls/{pr['number']}/merge", {"merge_method": "squash", "sha": head})
+        merge_sha = str(merged.get("sha", "")) if isinstance(merged, dict) else ""
+    if not re.fullmatch(r"[0-9a-f]{40}", merge_sha):
+        raise Refused("GitHub gave no merge commit")
+    commit = gh("GET", f"/repos/{REPO}/commits/{merge_sha}")
+    changed = [f.get("filename") for f in commit.get("files", [])] if isinstance(commit, dict) else []
+    blob = gh("GET", f"/repos/{REPO}/contents/{path}?ref={merge_sha}")
+    try:
+        data = base64.b64decode(blob["content"]) if blob.get("encoding") == "base64" else b""
+    except (KeyError, TypeError, ValueError):
+        data = b""
+    check_merge(changed, path, data, rendered)
+    return merge_sha
+
+
+# ---- One order, stages 1 to 3 ----------------------------------------------
+
+def save_state(state_dir: str, order_id: str, data: dict) -> None:
+    os.makedirs(state_dir, mode=0o700, exist_ok=True)
+    path = os.path.join(state_dir, order_id + ".json")
+    tmp = path + ".tmp"
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        json.dump(data, f, sort_keys=True)
+    os.replace(tmp, path)
+
+
+def load_state(state_dir: str, order_id: str) -> dict:
+    try:
+        with open(os.path.join(state_dir, order_id + ".json")) as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        raise Refused("the runner's own state for the order cannot be read")
+    if not isinstance(data, dict):
+        raise Refused("the runner's own state for the order cannot be read")
+    return data
+
+
+def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
+    """Stages 1 to 3 of one order from a checkout of main at main_sha.
+
+    deps: api (RunnerAPI), stripe (stripe_reader), gh (GitHub call),
+    state (folder), choose (five random characters). Returns the saved state:
+    order, box, build, rendered file, Deploy record and merge commit.
+
+    The box and the rendered file are chosen once and kept in the state
+    file, so a later tick never picks another box ID for the same order.
+    """
+    api, gh = deps["api"], deps["gh"]
+    catalogue, test_accounts = load_catalogue(root)
+    order = verify_order(row, deps["stripe"], catalogue, test_accounts)
+    api.report(order["order_id"], "building", 1)
+    state = load_state(deps["state"], order["order_id"])
+    path = f"{CUSTOMERS}/{order['account_id']}.yaml"
+    if not state:
+        existing = None
+        try:
+            with open(os.path.join(root, path)) as f:
+                existing = f.read()
+        except FileNotFoundError:
+            pass
+        build = build_of(order["sku"], catalogue)
+        box, rendered, new = render_file(order, existing, used_box_ids(os.path.join(root, CUSTOMERS)),
+                                         deps["choose"], build)
+        state = {"order": order, "box": box, "build": box_build(rendered, order["account_id"], box),
+                 "rendered": rendered, "on_main": not new}
+        if not new:
+            state["merge"] = main_sha
+        save_state(deps["state"], order["order_id"], state)
+    elif state.get("order") != order:
+        raise Refused("the order changed since the runner started it")
+    box = state["box"]
+    if "record" not in state:
+        state["record"] = open_record(gh, order, box)
+        save_state(deps["state"], order["order_id"], state)
+        comment(gh, state["record"], f"Stage 1: paid order verified with Stripe (livemode {str(order['livemode']).lower()}). Box `{box}`.")
+    api.report(order["order_id"], "building", 3, box)
+    if "merge" not in state:
+        state["merge"] = pull_request(gh, order, box, path, state["rendered"], main_sha)
+        save_state(deps["state"], order["order_id"], state)
+        comment(gh, state["record"], f"Stage 3: `{path}` merged at {state['merge']}, one file, the rendered bytes.")
+    return state
+
+
+def halt(state_dir: str, halt_path: str) -> None:
+    os.makedirs(state_dir, mode=0o700, exist_ok=True)
+    with open(halt_path, "a"):
+        pass
+
+
+def tick(deps: dict, root: str, main_sha: str) -> int:
+    """One pass over the console's open orders, oldest first.
+
+    Wait leaves the order for the next tick. Refused, or any other error,
+    writes the error type on the Deploy record (when there is one), reports
+    halted, sets the halt latch and stops: no later order runs.
+    """
+    api = deps["api"]
+    for row in api.orders():
+        order_id = row.get("order_id") if isinstance(row, dict) else None
+        if not isinstance(order_id, str) or not UUID.fullmatch(order_id):
+            halt(deps["state"], deps["halt"])
+            print("platform-order-runner: refused: the console gave an invalid order id; halted")
+            return 1
+        try:
+            to_merge(row, root, main_sha, deps)
+            # Stages 4 to 9 come with the next pull request (platform#1078).
+            print(f"platform-order-runner: {order_id}: merged; stages 4 to 9 are not built")
+            return 0
+        except Wait as waiting:
+            print(f"platform-order-runner: {order_id}: waiting: {waiting}")
+            return 0
+        except Exception as error:
+            reason = str(error) if isinstance(error, Refused) else type(error).__name__
+            halt(deps["state"], deps["halt"])
+            try:
+                state = load_state(deps["state"], order_id)
+            except Refused:
+                state = {}
+            try:
+                if state.get("record"):
+                    comment(deps["gh"], state["record"], f"Stopped: {reason}. The halt latch is set; Samuel decides the next step.")
+                api.report(order_id, "halted", 1, state.get("box"))
+            except Exception:
+                pass
+            print(f"platform-order-runner: {order_id}: halted: {reason}")
+            return 1
+    return 0
 
 
 # ---- Gates -------------------------------------------------------------------
