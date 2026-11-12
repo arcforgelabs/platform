@@ -51,6 +51,9 @@ import re
 import sys
 
 CUSTOMERS = "customers"
+# Its pull request branch; .github/scripts/order-runner-scope.py fails a pull
+# request from it that changes anything but one customers/c*.yaml.
+BRANCH_PREFIX = "order-runner/"
 STATE = "/var/lib/platform-order-runner"
 HALT = STATE + "/HALT"
 ENABLED = "/etc/arcforge/platform/order-runner.enabled"

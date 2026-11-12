@@ -77,6 +77,15 @@ jobs:
           "tofu/grafana/**"], "checks-workstation": ["versions.yaml", "scripts/install-ansible", "tofu/tailscale/devices.*", "tofu/tailscale/policy.hujson", "tofu/tailscale/test-devices.py", "ansible/inventory/hosts.yml",
           "ansible/playbooks/workstation.yml", "ansible/roles/workstation/**", "ansible/playbooks/workstation-audit.yml", "scripts/workstation/**", "workstations/**"], "checks-zone-security": ["tofu/zone-security/**"]}'
       run: python3 -I .github/scripts/ci-scope.py >> "$GITHUB_OUTPUT"
+    - name: An order runner pull request changes only one customer file
+      env:
+        EVENT: ${{ github.event_name }}
+        BASE: ${{ github.event.pull_request.base.sha }}
+        HEAD: ${{ github.event.pull_request.head.sha }}
+        HEAD_REF: ${{ github.head_ref }}
+      run: |
+        python3 -I .github/scripts/test-order-runner-scope.py
+        python3 -I .github/scripts/order-runner-scope.py
   check-shard:
     needs: preflight
     if: needs.preflight.outputs.check_shard == 'true'
