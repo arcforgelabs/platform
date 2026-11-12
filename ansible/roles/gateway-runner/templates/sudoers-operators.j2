@@ -7,6 +7,6 @@
 Defaults:{{ op.name }} env_reset, !requiretty
 {% endfor %}
 {% for op in platform_operators %}
-{{ op.name }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-tofu plan tofu/*, /usr/local/sbin/platform-tofu apply tofu/*, /usr/local/sbin/platform-tofu new-state-key tofu/*, /usr/local/sbin/platform-tofu destroy-target tofu/*, /usr/local/sbin/platform-tofu list-outputs tofu/*{% for s in platform_mint_scripts %}, /usr/local/sbin/{{ s.dest }} *{% endfor %}
+{{ op.name }} ALL=(root) NOPASSWD: /usr/local/sbin/platform-tofu plan tofu/*, /usr/local/sbin/platform-tofu apply tofu/*, /usr/local/sbin/platform-tofu new-state-key tofu/*, /usr/local/sbin/platform-tofu destroy-target tofu/*, /usr/local/sbin/platform-tofu list-outputs tofu/*, /usr/local/sbin/platform-tofu ^workspace-owner (grant|check|remove|reconcile|cancel) [0-9a-f]{40} [1-9][0-9]*${% for s in platform_mint_scripts %}, /usr/local/sbin/{{ s.dest }} *{% endfor %}
 
 {% endfor %}

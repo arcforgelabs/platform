@@ -411,6 +411,10 @@ new_state_key() {
 
 shift || true
 case "$mode" in
+  workspace-owner)
+    trusted "$LIBEXEC/platform-workspace-owner"
+    trusted /opt/platform-tools/google-cloud-cli-593.0.0/google-cloud-sdk/bin/gcloud
+    "$LIBEXEC/platform-workspace-owner" "$@" ;;
   plan) plan "$@" ;;
   apply) apply "$@" ;;
   tofu) raw "$@" ;;

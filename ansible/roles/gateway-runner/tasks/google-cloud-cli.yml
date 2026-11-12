@@ -1,0 +1,37 @@
+---
+# Official self-contained SDK; no install.sh, shell rc edits, components,
+# package repositories, credentials or login. Full tree is needed by gcloud.
+- name: Cache the exact Google Cloud CLI archive
+  ansible.builtin.get_url:
+    url: "{{ platform_versions.google_cloud_cli.url }}"
+    dest: "{{ platform_tools_dir }}/google-cloud-cli-{{ platform_versions.google_cloud_cli.version }}.tar.gz"
+    checksum: "sha256:{{ platform_versions.google_cloud_cli.sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Make the pinned Google SDK directory
+  ansible.builtin.file:
+    path: "{{ platform_tools_dir }}/google-cloud-cli-{{ platform_versions.google_cloud_cli.version }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Unpack the verified Google SDK without running its installer
+  ansible.builtin.unarchive:
+    src: "{{ platform_tools_dir }}/google-cloud-cli-{{ platform_versions.google_cloud_cli.version }}.tar.gz"
+    dest: "{{ platform_tools_dir }}/google-cloud-cli-{{ platform_versions.google_cloud_cli.version }}"
+    remote_src: true
+    owner: root
+    group: root
+  when: not ansible_check_mode
+
+- name: Keep the entire Google SDK closed to other writers
+  ansible.builtin.file:
+    path: "{{ platform_tools_dir }}/google-cloud-cli-{{ platform_versions.google_cloud_cli.version }}"
+    owner: root
+    group: root
+    mode: "u=rwX,go=rX"
+    recurse: true
+  when: not ansible_check_mode

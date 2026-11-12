@@ -26,6 +26,13 @@ removes what earlier role runs installed.
 | The box user sync (platform#1078): a root timer that runs `platform-customer-gateway users <box id> <commit>` when a Platform console change moves a box's Keycloak user list. In no sudo rule. Pinned to this role run's commit (`/etc/arcforge/platform/box-users-sync.ref`); `platform_box_users_sync_enabled: false` stops it | `/usr/local/libexec/platform-runner/platform-box-users-sync`, `platform-box-users-sync.timer` | root |
 | No SSH login as root (`PermitRootLogin no`), and no `/root/.ssh/authorized_keys`: the first boot's `gateway-next-deploy` key is removed. The role runs on the host with `sudo platform-role-self` | `/etc/ssh/sshd_config.d/05-no-root-login.conf` | root |
 
+## Fixed Workspace access correction (#1084)
+
+The role installs the checksum-pinned full Google SDK archive and the
+root-only platform-workspace-owner helper. Only the new exact platform-tofu
+workspace-owner form is admitted to ordinary operators; no login or IAM
+write occurs at installation. [Cut and custody runbook](../../../docs/operations/workspace-owner-correction.md).
+
 ## Disposable connector prerequisite (#848)
 
 The role installs the exact cloudflared 2026.8.2 amd64 Debian package from

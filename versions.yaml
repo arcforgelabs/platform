@@ -22,6 +22,17 @@
 # Renovate's own, which is the newest release that was.
 schema_version: 1
 
+# Official versioned SDK archive, inspected 12 Nov 2026: VERSION=593.0.0.
+# SHA-256 computed from Google's retained object; published object metadata MD5
+# 4A67aYesmJczCfwzp4Sw0A== matched independently. The moving "latest" archive
+# has a different digest and is deliberately NOT used.
+# https://storage.googleapis.com/storage/v1/b/cloud-sdk-release/o/google-cloud-cli-593.0.0-linux-x86_64.tar.gz
+# https://docs.cloud.google.com/sdk/docs/downloads-versioned-archives
+google_cloud_cli:
+  version: 593.0.0
+  url: https://storage.googleapis.com/cloud-sdk-release/google-cloud-cli-593.0.0-linux-x86_64.tar.gz?generation=1794319788687061
+  sha256: 42c32b7553c712f71fcf6f124546c0519437f53755f47f9bd0c957998cd6b826
+
 # Host packages, installed by gateway-runner rather than the tools symlink path.
 packages:
   cloudflared:

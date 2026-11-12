@@ -64,6 +64,9 @@
 - name: Install the pinned disposable connector binary, without a tunnel
   ansible.builtin.import_tasks: cloudflared.yml
 
+- name: Install the pinned Google SDK for the fixed Workspace correction
+  ansible.builtin.import_tasks: google-cloud-cli.yml
+
 - name: Install the root scripts and the credentials layout
   ansible.builtin.include_tasks: scripts.yml
 

@@ -268,6 +268,16 @@ The root-only deployment key stays on prod-forge-gateway.
 The certificate dispatcher must explicitly admit its reviewed operations before Aegis can use them.
 Installing this wrapper does not grant that dispatcher access or enroll a new principal.
 
+## Fixed Workspace project access correction (#1084)
+
+After reviewed role installation, ordinary operators have only the exact
+platform-tofu workspace-owner phase/SHA/Deploy form described in the
+[cut runbook](operations/workspace-owner-correction.md). The official SDK login
+and credentials stay on prod-forge-gateway; a private human browser uses the
+existing fixed localhost SSH tunnel. No auth-code paste, workstation Google
+credentials, general stdin or certificate-dispatch permission is added.
+#1084 is the step, not the separate live-access Deploy.
+
 ## When a step needs something off the list
 
 Put the change in code. Do not ask for a password.
