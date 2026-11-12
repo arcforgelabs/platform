@@ -766,6 +766,56 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
             with self.subTest(name), bao, https, self.assertRaises(ValueError):
                 pcg.keycloak_box_users("cqrs00", "b4x9tz")
 
+    BUYER = "44444444-4444-4444-8444-444444444444"
+
+    def org_fake(self, groups=None, member_groups=None):
+        """A stateful fake of keycloak_org's call: groups by path."""
+        groups = dict(groups or {})
+        calls = []
+        ids = iter(f"{n:08d}-0000-4000-8000-000000000000" for n in range(1, 99))
+
+        def call(method, path, body=None, missing=False):
+            calls.append((method, path, body))
+            if path.startswith("/members/"):
+                return member_groups
+            if method == "GET" and path.startswith("/groups/group-by-path/"):
+                key = path.removeprefix("/groups/group-by-path/")
+                return groups.get(key)
+            if method == "POST":
+                parent = None if path == "/groups" else path.split("/")[2]
+                base = "" if parent is None else next(k for k, v in groups.items() if v["id"] == parent) + "/"
+                groups[base + body["name"]] = {"id": next(ids)}
+                return {}
+            if method == "PUT":
+                return {}
+            raise AssertionError(path)
+
+        return calls, groups, mock.patch.object(pcg, "keycloak_org", return_value=(call, self.ORG))
+
+    def test_owner_is_only_the_owners_group(self):
+        for groups, want in (([{"path": "/owners"}], True), ([{"path": "/admins"}], False), (None, False)):
+            _, _, patch = self.org_fake(member_groups=groups)
+            with patch:
+                self.assertIs(pcg.keycloak_is_owner("cqrs00", self.BUYER), want)
+        self.assertIs(pcg.keycloak_is_owner("cqrs00", "not-a-uid"), False)
+
+    def test_a_new_box_gets_its_two_groups_and_the_buyer_as_administrator(self):
+        calls, groups, patch = self.org_fake(groups={"boxes": {"id": "90000000-0000-4000-8000-000000000000"}})
+        with patch:
+            pcg.keycloak_new_box("cqrs00", "b4x9tz", self.BUYER)
+        self.assertEqual(sorted(groups), ["boxes", "boxes/b4x9tz", "boxes/b4x9tz/administer", "boxes/b4x9tz/operate"])
+        puts = [p for m, p, b in calls if m == "PUT"]
+        self.assertEqual(puts, [f"/groups/{groups['boxes/b4x9tz/administer']['id']}/members/{self.BUYER}"])
+        # A replay makes nothing new and puts the buyer in again (idempotent).
+        with patch:
+            pcg.keycloak_new_box("cqrs00", "b4x9tz", self.BUYER)
+        self.assertEqual(len(groups), 4)
+
+    def test_a_new_box_refuses_bad_ids(self):
+        for args in (("bad", "b4x9tz", self.BUYER), ("cqrs00", "x", self.BUYER), ("cqrs00", "b4x9tz", "x")):
+            with self.assertRaises(ValueError):
+                pcg.keycloak_new_box(*args)
+
     def fake(self, on_main_status="identical", backup="r2_access_key_id=id-1\nr2_secret_access_key=sec-1\n"):
         work = tempfile.mkdtemp()
         secrets = tempfile.mkdtemp()

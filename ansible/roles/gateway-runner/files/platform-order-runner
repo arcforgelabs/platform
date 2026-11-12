@@ -10,11 +10,11 @@ apply only an exact one-box plan, and run only the fixed customer jobs. It
 opens and closes its own Deploy record per order. Any surprise stops it and
 leaves the record open for Samuel.
 
-NOT LIVE. This file is the runner's checks, its preflight and stages 1 to 3
-(to_merge, tick). It is not installed (not in platform_mint_scripts) and no
-timer runs it. `run` stops after the preflight until every gate below holds;
-stages 4 to 9 and the wiring of `run` to tick() come in the next pull
-requests, then the activation Deploy record.
+NOT LIVE. This file holds every stage (to_merge, build_box) and the host
+wiring (run_once). It is not installed (not in platform_mint_scripts) and no
+timer runs it. `run` stops at the preflight until every gate below holds:
+the standing backup-key minter (stage 7) is still missing, then the install
+pull request and the activation Deploy record.
 
 One order at a time: tick() takes the oldest open order and goes no further
 until it is built, waiting or halted.
@@ -754,6 +754,155 @@ def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
     return state
 
 
+# ---- Stages 4 to 9 -----------------------------------------------------------
+
+GATEWAY_JOB = "/usr/local/sbin/platform-customer-gateway"
+
+
+def tofu_runner(path: str = TOFU):
+    """tofu(dest, stack, *args, out=None): one admitted platform-tofu command.
+
+    PLATFORM_TOFU_JOB=order-runner, as root, with no terminal; platform-tofu
+    admits only init, a saved plan into STATE, show -json of it and apply of
+    it, in tofu/customers or tofu/console (order_runner_args). Output goes to
+    the journal; it holds plan addresses, never a secret value (the stacks
+    mark them sensitive).
+    """
+    import subprocess
+
+    def tofu(dest, stack, *args, out=False):
+        env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root",
+               "LANG": "C.UTF-8", "PLATFORM_TOFU_JOB": "order-runner"}
+        result = subprocess.run([path, "tofu", stack, *args], cwd=dest, env=env, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE if out else None)
+        if result.returncode:
+            raise Refused(f"tofu {args[0]} in {stack} exited {result.returncode}")
+        return result.stdout
+    return tofu
+
+
+def saved_plan(tofu, dest: str, stack: str, name: str, state_dir: str = STATE) -> tuple[str, dict]:
+    planfile = os.path.join(state_dir, name + ".tfplan")
+    tofu(dest, stack, "plan", "-input=false", "-no-color", f"-out={planfile}")
+    try:
+        plan = json.loads(tofu(dest, stack, "show", "-json", planfile, out=True))
+    except (TypeError, ValueError):
+        raise Refused(f"the {stack} plan cannot be read")
+    return planfile, plan
+
+
+def apply_stack(tofu, dest: str, stack: str, order_id: str, check, state: dict, flag: str, save, state_dir: str = STATE):
+    """init, a saved plan that check() accepts, apply it, then an empty plan.
+
+    A replay after the apply (flag already in state) accepts an empty first
+    plan; any other plan is checked again. Returns check()'s answer, or the
+    one saved before.
+    """
+    tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
+    planfile, plan = saved_plan(tofu, dest, stack, f"{order_id}-{stack.split('/')[1]}", state_dir)
+    if not changes(plan) and flag in state:
+        return state[flag]
+    answer = check(plan)
+    if flag not in state:  # keep the first answer: stage 9 reports what was made
+        state[flag] = answer if answer is not None else True
+    save()
+    tofu(dest, stack, "apply", "-input=false", "-no-color", planfile)
+    _, after = saved_plan(tofu, dest, stack, f"{order_id}-{stack.split('/')[1]}-after", state_dir)
+    if changes(after):
+        raise Refused(f"{stack} is not empty after the apply")
+    return state[flag]
+
+
+def build_box(state: dict, deps: dict) -> dict:
+    """Stages 4 to 9 for one merged order. deps as for to_merge, and:
+
+    checkout(sha): a context manager giving a fresh tree of main at that
+    commit; tofu (tofu_runner); keycloak_new_box(account, box, uid);
+    backup_key(box, dest); gateway(mode, box, sha) -> exit code.
+
+    Each stage is recorded in the state file and on the Deploy record, so a
+    later tick goes on from the last finished stage.
+    """
+    order, box, build, sha = state["order"], state["box"], state["build"], state["merge"]
+    oid, account = order["order_id"], order["account_id"]
+    api, gh = deps["api"], deps["gh"]
+    state_dir = deps["state"]
+
+    def save():
+        save_state(state_dir, oid, state)
+
+    def begin(stage):
+        state["stage"] = stage
+        save()
+
+    def step(stage, text):
+        state["stage"] = stage
+        save()
+        comment(gh, state["record"], text)
+        api.report(oid, "building", stage, box)
+
+    done = set(state.get("done", []))
+    with deps["checkout"](sha) as dest:
+        if 4 not in done:
+            begin(4)
+            made = apply_stack(deps["tofu"], dest, "tofu/customers", oid,
+                               lambda plan: check_customers_plan(plan, box, build), state, "customers_plan", save, state_dir)
+            done.add(4)
+            state["done"] = sorted(done)
+            step(4, f"Stage 4: tofu/customers at {sha}: applied {len(made)} new resources of box `{box}`; the next plan is empty.")
+        if 5 not in done:
+            begin(5)
+            apply_stack(deps["tofu"], dest, "tofu/console", oid,
+                        lambda plan: check_console_plan(plan, box, account), state, "console_plan", save, state_dir)
+            done.add(5)
+            state["done"] = sorted(done)
+            step(5, f"Stage 5: tofu/console at {sha}: the box list gained `{box}`; the next plan is empty.")
+        if 6 not in done:
+            begin(6)
+            try:
+                deps["keycloak_new_box"](account, box, order["buyer_uid"])
+            except ValueError as error:
+                raise Refused(str(error)) from None
+            done.add(6)
+            state["done"] = sorted(done)
+            step(6, f"Stage 6: Keycloak groups of `{box}` made; the buyer administers it.")
+        if 7 not in done:
+            begin(7)
+            deps["backup_key"](box, dest)
+            done.add(7)
+            state["done"] = sorted(done)
+            step(7, f"Stage 7: backup key for `{box}-gw-backups` placed.")
+        if 8 not in done:
+            begin(8)
+            for mode in ("apply", "restore-test"):
+                code = deps["gateway"](mode, box, sha)
+                if code:
+                    raise Refused(f"platform-customer-gateway {mode} exited {code}")
+            done.add(8)
+            state["done"] = sorted(done)
+            step(8, f"Stage 8: platform-customer-gateway apply and restore-test passed for `{box}` at {sha}.")
+    state["stage"] = 9
+    state["done"] = sorted(done | {9})
+    save()
+    comment(gh, state["record"], "\n".join([
+        f"Stage 9: built. Box `{box}`, account `{account}`, commit {sha}.",
+        f"Created: {len(state.get('customers_plan') or [])} addresses under the box's module; one box list record.",
+        "Restore test passed. Closing this record.",
+    ]))
+    gh("PATCH", f"/repos/{REPO}/issues/{state['record']}", {"state": "closed", "state_reason": "completed"})
+    api.report(oid, "built", 9, box)
+    return state
+
+
+def no_backup_minter(box: str, dest: str) -> None:
+    """Stage 7 before the standing R2 minter exists (platform#812 Route A).
+
+    Each box's backup key is minted from the Cloudflare master, which needs a
+    person's approval: the runner stops here and Samuel decides.
+    """
+    raise Refused("no standing backup-key minter (platform#812 Route A)")
+
+
 def halt(state_dir: str, halt_path: str) -> None:
     os.makedirs(state_dir, mode=0o700, exist_ok=True)
     with open(halt_path, "a"):
@@ -786,9 +935,9 @@ def tick(deps: dict, root: str, main_sha: str) -> int:
             print("platform-order-runner: refused: the console gave an invalid order id; halted")
             return 1
         try:
-            to_merge(row, root, main_sha, deps)
-            # Stages 4 to 9 come with the next pull request (platform#1078).
-            print(f"platform-order-runner: {order_id}: merged; stages 4 to 9 are not built")
+            state = to_merge(row, root, main_sha, deps)
+            build_box(state, deps)
+            print(f"platform-order-runner: {order_id}: built box {state['box']}")
             return 0
         except Wait as waiting:
             print(f"platform-order-runner: {order_id}: waiting: {waiting}")
@@ -809,6 +958,103 @@ def tick(deps: dict, root: str, main_sha: str) -> int:
             print(f"platform-order-runner: {order_id}: halted: {reason}")
             return 1
     return 0
+
+
+# ---- The host wiring (run) ---------------------------------------------------
+
+ROLE_SELF = "/usr/local/sbin/platform-role-self"
+LOCK = "order-runner"
+GITHUB_PERMISSIONS = {"contents": "write", "pull_requests": "write", "issues": "write", "checks": "read"}
+
+
+def load_module(name: str, path: str):
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader(name, path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+
+
+def run_once() -> int:
+    """One tick on prod-forge-gateway, once every gate holds (main)."""
+    import contextlib
+    import secrets
+    import subprocess
+    import tempfile
+    import urllib.error
+
+    rs = load_module("platform_role_self", ROLE_SELF)
+    try:
+        own = rs.host_lock(LOCK, wait=0)  # one runner at a time
+    except rs.Refused as refused:
+        print(f"platform-order-runner: {refused}; next tick")
+        return 0
+    role = None
+    try:
+        role = rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=rs.LOCK_DIR)
+        with open(rs.CONFIG) as f:
+            if json.load(f)["repo"] != REPO:
+                raise Refused("unexpected source repository")
+        token_tool = rs.load("platform_github_token", f"{rs.LIBEXEC}/platform-github-token")
+        plan_source = rs.load("platform_plan_source", f"{rs.LIBEXEC}/platform-plan-source")
+        pcg = load_module("platform_customer_gateway", GATEWAY_JOB)
+        import time
+        minted = {"token": token_tool.installation_token(GITHUB_PERMISSIONS), "at": time.monotonic()}
+        token = minted["token"]
+
+        def gh(method, path, body=None):
+            # An installation token lasts one hour; a build can take longer.
+            if time.monotonic() - minted["at"] > 40 * 60:
+                minted.update(token=token_tool.installation_token(GITHUB_PERMISSIONS), at=time.monotonic())
+            try:
+                return token_tool.github(method, path, minted["token"], body)
+            except urllib.error.HTTPError as error:
+                raise HTTPError(error.code) from None
+
+        @contextlib.contextmanager
+        def checkout(sha):
+            with tempfile.TemporaryDirectory(prefix="order-runner-", dir=rs.LOCK_DIR) as dest:
+                with plan_source.tarball(REPO, token, sha) as stream:
+                    base = REPO.replace("/", "-")
+                    rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+                yield dest
+
+        with open(RUNNER_API_TOKEN) as f:
+            api = RunnerAPI(json.load(f))
+        with open(STRIPE_KEY) as f:
+            stripe = stripe_reader(f.read().strip())
+
+        def owner(account, uid):
+            try:
+                return pcg.keycloak_is_owner(account, uid)
+            except ValueError as error:
+                raise Refused(str(error)) from None
+
+        def gateway(mode, box, sha):
+            env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
+            return subprocess.run([GATEWAY_JOB, mode, box, sha], env=env, stdin=subprocess.DEVNULL).returncode
+
+        alphabet = ALPHABET
+        deps = {
+            "api": api, "gh": gh, "stripe": stripe, "owner": owner, "state": STATE, "halt": HALT,
+            "choose": lambda: "".join(secrets.choice(alphabet) for _ in range(5)),
+            "checkout": checkout, "tofu": tofu_runner(), "keycloak_new_box": pcg.keycloak_new_box,
+            "backup_key": no_backup_minter, "gateway": gateway,
+        }
+        main_sha = rs.resolve(token_tool.github, REPO, token, "main")
+        with checkout(main_sha) as root:
+            return tick(deps, root, main_sha)
+    except Exception as error:
+        # Before any order started: GitHub, the lock, a key file. No halt;
+        # the next tick tries again. Type only: errors can carry secrets.
+        reason = str(error) if isinstance(error, Refused) else type(error).__name__
+        print(f"platform-order-runner: stopped before an order: {reason}")
+        return 1
+    finally:
+        for fd in (role, own):
+            if fd is not None:
+                os.close(fd)
 
 
 # ---- Gates -------------------------------------------------------------------
@@ -834,8 +1080,8 @@ def preflight(root: str = "/") -> list:
         admitted = False
     if not admitted:
         blocked.append("platform-tofu does not admit the order-runner job")
+    # Stage 7 stops at no_backup_minter until the standing minter exists.
     blocked.append("no standing backup-key minter (platform#812 Route A)")
-    blocked.append("the stages after the preflight are not built (activation pull request)")
     return blocked
 
 
@@ -863,7 +1109,9 @@ def main(argv: list) -> int:
     if blocked:
         return 3
     print("preflight: every gate holds")
-    return 0
+    if mode == "preflight":
+        return 0
+    return run_once()
 
 
 if __name__ == "__main__":
