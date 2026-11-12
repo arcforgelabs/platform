@@ -244,6 +244,16 @@ jobs:
       run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/gateway-runner/tests/test-cloudflared-package.py'
     - name: OpenBao audit uploads use a separate R2 key and endpoint
       run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/openbao/tests/test-r2-audit.py'
+    - name: OpenBao three-voter check (offline)
+      run: python3 -I scripts/openbao/test-raft-check.py
+    - name: OpenBao Raft TLS and leader-only snapshot jobs (offline)
+      run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/openbao/tests/test-raft.py'
+    - name: OpenBao snapshot freshness after leader failover (native PromQL)
+      run: |
+        # Extract only the test tool: no package install or daemon start.
+        promtool_dir="$(mktemp -d "$RUNNER_TEMP/promtool.XXXXXX")"
+        (cd "$promtool_dir" && apt-get download promtool && dpkg-deb -x ./*.deb .)
+        PATH="$promtool_dir/usr/bin:$PATH" python3 -I scripts/openbao/test-snapshot-alert.py
     - name: Failed container setup stops before attack verdicts
       run: python3 -I ansible/roles/gateway-runner/tests/test-container-dependencies.py
     - name: Attacks on platform-tofu and the operator sudo rule

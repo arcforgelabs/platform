@@ -1,0 +1,57 @@
+# SOURCE DRAFT ONLY: zero IDs and uppercase placeholders must be replaced.
+queue = 0
+mode = "queue"
+
+[[job]]
+id = "gateway-openbao-tools"
+record = 0
+commands = ["sudo -n platform-role-self main"]
+files = ["ansible/roles/gateway-runner", "versions.yaml"]
+deletes = []
+sign_ins = 0
+hand_steps = []
+
+[[job]]
+id = "openbao-voter-boxes"
+record = 0
+commands = ["sudo -n platform-tofu plan tofu/prod-forge-openbao", "sudo -n platform-tofu apply tofu/prod-forge-openbao", "sudo -n platform-tofu list-outputs tofu/prod-forge-openbao"]
+files = ["tofu/prod-forge-openbao"]
+plan = [6, 0, 0]
+deletes = []
+resources = ["linode_instance", "linode_firewall"]
+key_scopes = ["linodes:read_write", "events:read_only", "firewall:read_write"]
+sign_ins = 0
+hand_steps = []
+
+[[job]]
+id = "openbao-voter-writers"
+record = 0
+commands = [
+  "sudo -n mint-token --master openbao mint openbao-2-r2-writer --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-openbao-snapshots --allow-ip NODE2_IPV4/32 --allow-ip NODE2_IPV6/128 --ttl 90d --fields s3 --env-file /etc/arcforge/secrets/openbao/prod-forge-openbao-2-r2-writer.env",
+  "sudo -n mint-token --master openbao mint openbao-2-audit-writer --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-platform-deploy-log --allow-ip NODE2_IPV4/32 --allow-ip NODE2_IPV6/128 --ttl 90d --fields s3 --env-file /etc/arcforge/secrets/openbao/prod-forge-openbao-2-audit-writer.env",
+  "sudo -n mint-token --master openbao mint openbao-3-r2-writer --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-openbao-snapshots --allow-ip NODE3_IPV4/32 --allow-ip NODE3_IPV6/128 --ttl 90d --fields s3 --env-file /etc/arcforge/secrets/openbao/prod-forge-openbao-3-r2-writer.env",
+  "sudo -n mint-token --master openbao mint openbao-3-audit-writer --perm 'Workers R2 Storage Bucket Item Write' --bucket arcforge-platform-deploy-log --allow-ip NODE3_IPV4/32 --allow-ip NODE3_IPV6/128 --ttl 90d --fields s3 --env-file /etc/arcforge/secrets/openbao/prod-forge-openbao-3-audit-writer.env",
+]
+files = ["scripts/cloudflare/mint-token", "scripts/openbao/staff-approve.sh", "docs/deploy-drafts/openbao-raft/queue.toml"]
+key_reads = ["kv-admin/cloudflare/master", "kv-admin/cloudflare/master", "kv-admin/cloudflare/master", "kv-admin/cloudflare/master"]
+deletes = []
+sign_ins = 1
+hand_steps = ["one staff-approve --expect reads.txt --count 4 YubiKey sign-in"]
+
+[[job]]
+id = "openbao-raft-role"
+record = 0
+commands = ["sudo -n platform-openbao raft-playbook main"]
+files = ["ansible/inventory/hosts.yml", "ansible/playbooks/openbao-raft.yml", "ansible/roles/openbao", "secrets/openbao", "scripts/openbao", "docs/deploy-drafts/openbao-raft"]
+deletes = []
+sign_ins = 0
+hand_steps = ["BLOCKED until four new encrypted writers and bootstrap/register follow-up are merged"]
+
+[[job]]
+id = "openbao-raft-identities-and-check"
+record = 0
+commands = ["scripts/openbao/staff-ceremony.sh --raft main", "sudo -n platform-openbao raft-check main"]
+files = ["scripts/openbao", "ansible/roles/gateway-runner/files/platform-openbao"]
+deletes = []
+sign_ins = 0
+hand_steps = ["recovery-kit YubiKey PIN/touch on workstation; temporary root token revoked after cert/policy setup"]

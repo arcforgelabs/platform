@@ -4,7 +4,7 @@
 #   cd ansible && SOPS_AGE_KEY_FILE=/etc/arcforge/secrets/sops/platform.agekey \
 #     ansible-playbook playbooks/openbao.yml
 - name: OpenBao host
-  hosts: openbao
+  hosts: openbao:!openbao_raft_new
   gather_facts: true
   roles:
     - openbao
