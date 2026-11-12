@@ -10,7 +10,8 @@
 For keys that only a person can make in a vendor console (a Tailscale OAuth
 client, a Linode token, a Vultr owner key, the GitHub App key; #215 step 2.1;
 the two Grafana Cloud tokens of tofu/grafana, step 3.1). It also places
-TF_VAR_samuel_email, which is not secret but is kept out of git.
+TF_VAR_samuel_email and TF_VAR_irm_username, which are not secret but are
+kept out of git.
 --copy moves one key that is on the gateway already from one env file to
 another, so an operator with no root shell can lend a stack a key for one
 run (tofu/retire borrows the svc-work-gateway key to delete prod-forge-work,
@@ -51,6 +52,10 @@ NAMES = (
     "GRAFANA_AUTH",
     "GRAFANA_CLOUD_ACCESS_POLICY_TOKEN",
     "TF_VAR_samuel_email",
+    # tofu/grafana: Samuel's Grafana login, the IRM user that critical
+    # alerts page. Not secret, but kept out of git. Only plan/grafana.env
+    # and apply/grafana.env accept it.
+    "TF_VAR_irm_username",
     # tofu/keycloak-host: the operator public key, the only SSH key on the
     # host. Not secret. (tofu/customers takes the gateway's deploy key from
     # the gateway-runner role instead.)
@@ -96,6 +101,8 @@ VALUE_RES = {
     "TF_VAR_google_access_token": re.compile(r"^ya29\.[A-Za-z0-9._-]{20,4000}$"),
     # Not a secret, but kept out of git (tofu/grafana alert email).
     "TF_VAR_samuel_email": re.compile(r"^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$"),
+    # A Grafana login: short names and email-form logins both occur.
+    "TF_VAR_irm_username": re.compile(r"^[A-Za-z0-9._@+-]{1,100}$"),
     # One OpenSSH ed25519 public key line, with an optional comment.
     "TF_VAR_operator_ssh_public_key": re.compile(r"^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5[A-Za-z0-9+/]{48,52}={0,2}( [A-Za-z0-9@._-]{1,64})?$"),
 }
@@ -108,6 +115,8 @@ for _name in RETIRE_CLOUDFLARE_NAMES:
     VALUE_RES[_name] = (re.compile(r"^[A-Za-z0-9-]{16,64}$") if _name.endswith("_custom_domain_id")
                         else re.compile(r"^[0-9a-f]{32}$"))
 RETIRE_ENV_FILES = ("plan/retire.env", "apply/retire.env")
+GRAFANA_ONLY_NAMES = ("TF_VAR_irm_username",)
+GRAFANA_ENV_FILES = ("plan/grafana.env", "apply/grafana.env")
 PEM_RE = re.compile(r"^-----BEGIN (RSA )?PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+-----END (RSA )?PRIVATE KEY-----\n?$")
 MAX_INPUT = 8192
 # Root. The tests set their own uid here.
@@ -234,6 +243,8 @@ def place_env(secrets: str, target: str, name: str, value: str, replace: bool) -
         die(f"{name} is not a name this script places: {', '.join(NAMES)}")
     if name in RETIRE_CLOUDFLARE_NAMES and target not in RETIRE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(RETIRE_ENV_FILES)}")
+    if name in GRAFANA_ONLY_NAMES and target not in GRAFANA_ENV_FILES:
+        die(f"{name} goes only in {' or '.join(GRAFANA_ENV_FILES)}")
     if not activation_value(target, name, value) and not VALUE_RES.get(name, VALUE_RE).match(value):
         die(f"stdin did not hold one {name} line")
     if name == "GITHUB_APP_PERMISSIONS" and target.startswith("plan/") and "=write" in value:

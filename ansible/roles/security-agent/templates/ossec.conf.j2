@@ -142,6 +142,6 @@
     <frequency>360</frequency>
   </localfile>
 </ossec_config>
-{% for r in security_agent_roles if r in ['docker', 'openbao', 'keycloak'] %}
+{% for r in security_agent_roles if r in ['docker', 'openbao', 'keycloak', 'gateway'] %}
 {{ lookup('ansible.builtin.file', 'ossec-roles/' ~ r ~ '.xml') }}
 {% endfor %}

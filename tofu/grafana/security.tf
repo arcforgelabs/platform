@@ -7,16 +7,20 @@
 # marks. The chain rules (7f) read Alloy's own metrics, so they still fire
 # when wazuh-1 is down.
 #
-# The existing "backup" rules in folder arcforge-monitoring are not in this
-# stack and are not changed.
+# The old hand-made "backup" rules and the arcforge-monitoring folder are
+# gone. Still outside this stack: the hand-made contact point samuel-email,
+# the receiver "empty" and the Knowledge Graph (Asserts) rules, which route
+# at rule level (README.md, Not in this stack yet). README.md has the
+# routing tree and the gate test.
 
 resource "grafana_folder" "security" {
   title = "arcforge-security"
   uid   = "arcforge-security"
 }
 
-# Critical: page now. Phone push through Grafana IRM when the integration
-# exists, and email.
+# Critical: page now. Email always. With var.irm_enabled, also a post to
+# the IRM integration (irm.tf), which pages Samuel's phone. The link comes
+# from the integration resource and stays in the encrypted state, not git.
 resource "grafana_contact_point" "samuel_critical" {
   name = "samuel-critical"
 
@@ -26,16 +30,20 @@ resource "grafana_contact_point" "samuel_critical" {
     subject      = "[CRITICAL] {{ .CommonLabels.alertname }} {{ .CommonLabels.rule_description }}"
   }
 
+  # The link lets anyone post alerts to the integration, so the plan shows
+  # it as sensitive. Grafana sends IRM no "resolved" message: an open
+  # page keeps escalating until Samuel acknowledges (irm.tf).
   dynamic "oncall" {
-    for_each = var.irm_integration_url == "" ? [] : [var.irm_integration_url]
+    for_each = range(local.irm)
     content {
-      url = oncall.value
+      url                     = sensitive(grafana_oncall_integration.arcforge_critical[0].link)
+      disable_resolve_message = true
     }
   }
 }
 
-# High: email. The monitoring plan's alert-sync (platform#155) turns each
-# firing alert into a GitHub issue by reading Grafana, so no webhook and no
+# High and warning: email only. The subject names the alert's own
+# severity, so a warning does not arrive marked high. No webhook and no
 # GitHub token live here.
 resource "grafana_contact_point" "samuel_high" {
   name = "samuel-high"
@@ -43,13 +51,14 @@ resource "grafana_contact_point" "samuel_high" {
   email {
     addresses    = [var.samuel_email]
     single_email = true
-    subject      = "[high] {{ .CommonLabels.alertname }} {{ .CommonLabels.rule_description }}"
+    subject      = "[{{ if .CommonLabels.severity }}{{ .CommonLabels.severity }}{{ else }}high{{ end }}] {{ .CommonLabels.alertname }} {{ .CommonLabels.rule_description }}"
   }
 }
 
-# The notification tree. The live tree has no routes today (root receiver
-# "empty", read 26 Oct 2026); the backup rules use rule-level routing, which
-# this tree does not change.
+# The notification tree for every rule in this stack (README.md, Routing
+# tree): critical to samuel-critical, high to samuel-high, warning to
+# samuel-high once a day. An alert with no severity label falls to the root
+# route. Rules with rule-level routing (the Asserts rules) skip this tree.
 resource "grafana_notification_policy" "root" {
   contact_point = grafana_contact_point.samuel_high.name
   group_by      = ["grafana_folder", "alertname"]
@@ -78,6 +87,20 @@ resource "grafana_notification_policy" "root" {
     group_wait      = "30s"
     group_interval  = "5m"
     repeat_interval = "12h"
+  }
+
+  # Warning: a quiet daily email (series budget, swap, CPU and the like).
+  policy {
+    matcher {
+      label = "severity"
+      match = "="
+      value = "warning"
+    }
+    contact_point   = grafana_contact_point.samuel_high.name
+    group_by        = ["alertname"]
+    group_wait      = "5m"
+    group_interval  = "24h"
+    repeat_interval = "24h"
   }
 }
 

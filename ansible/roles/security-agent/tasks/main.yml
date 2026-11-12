@@ -9,7 +9,7 @@
       - ansible_distribution in ['Ubuntu', 'Debian']
       - ansible_architecture == 'x86_64'
       - security_agent_provider in ['linode', 'vultr', 'gcp']
-      - security_agent_roles | difference(['docker', 'openbao', 'keycloak', 'wazuh-manager']) | length == 0
+      - security_agent_roles | difference(['docker', 'openbao', 'keycloak', 'wazuh-manager', 'gateway']) | length == 0
       - not (security_agent_customer | default(false)) or (security_agent_customer_approved | default(false))
     fail_msg: "Customer hosts need Samuel's separate yes (step 10): set security_agent_customer_approved in the inventory."
     quiet: true

@@ -143,6 +143,26 @@ class PlaceKeyTests(unittest.TestCase):
             code, _, _ = self.run_main(["apply/tailscale.env", "TF_VAR_samuel_email", "--replace"], value)
             self.assertEqual(code, 1, value)
 
+    def test_irm_username_goes_only_in_the_grafana_env_files(self):
+        # tofu/grafana var.irm_username: Samuel's Grafana login, not secret.
+        for env in ("plan", "apply"):
+            target = os.path.join(self.dir, env, "grafana.env")
+            os.makedirs(os.path.dirname(target), 0o700, exist_ok=True)
+            with open(target, "w") as stream:
+                stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+            os.chmod(target, 0o600)
+            code, out, err = self.run_main([f"{env}/grafana.env", "TF_VAR_irm_username"], "sam\n")
+            self.assertEqual(code, 0, err)
+            self.assertNotIn("sam", out + err)
+            self.assertIn("TF_VAR_irm_username=sam\n", self.read(target))
+        code, _, err = self.run_main(["apply/grafana.env", "TF_VAR_irm_username", "--replace"], "ops.person@example.org\n")
+        self.assertEqual(code, 0, err)
+        for destination, value in (("apply/tailscale.env", "sam"), ("apply/grafana.env", ""),
+                                   ("apply/grafana.env", "a b"), ("apply/grafana.env", "a" * 101),
+                                   ("apply/grafana.env", "sam\nX=1"), ("apply/grafana.env", 'sam"')):
+            code, _, _ = self.run_main([destination, "TF_VAR_irm_username", "--replace"], value)
+            self.assertEqual(code, 1, (destination, value))
+
     def test_internal_activation_inputs_keep_provider_keys_private(self):
         path = os.path.join(self.dir, "apply", "maintenance-gateway.env")
         original = self.read(self.env)

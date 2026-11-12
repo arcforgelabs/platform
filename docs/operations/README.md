@@ -48,10 +48,12 @@ role and its utility copies leave in a later pull request, after the personal
 repository holds them. Archive happens only after the edges below are cleared
 and Samuel's typed go; no repository is hard-deleted.
 
-Live edges still on tools: the `hooks.arcforge.au` and `connect.arcforge.au`
-Cloudflare Workers deploy from it (each delete needs a Deploy record), the
+Live edges still on tools: the `connect.arcforge.au` Cloudflare Worker deploys
+from it (its delete needs a Deploy record), the
 arcforge-private Claude plugin is built from it, and Arc reads its
-`arcforge-pr-maintainer` skill by pointer.
+`arcforge-pr-maintainer` skill by pointer. The `hooks.arcforge.au` Worker
+(Sentry to ClickUp) was deleted on 11 November 2026; its token revokes are
+still open on Deploy #1047.
 
 Moved/adapted:
 

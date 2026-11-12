@@ -10,13 +10,21 @@ and the person-device list 100.70.1.1. The Keycloak decoder must be installed.
 The samples are synthetic. Field shapes follow files/cloud_audit.py;
 provider event names marked "check in a test" in the rules are guesses until
 a real record is replayed.
+
+logtest does not run the file integrity decoder, so a case with log format
+"fim" goes another way: the event goes to analysisd's queue socket as an
+agent's file integrity message, and the case reads the new alert from
+alerts.json. Its location is the agent name.
 """
 import json
 import socket
 import struct
 import sys
+import time
 
 SOCK = "/var/ossec/queue/sockets/logtest"
+QUEUE = "/var/ossec/queue/sockets/queue"
+ALERTS = "/var/ossec/logs/alerts/alerts.json"
 
 
 def ca(source, **kw):
@@ -32,7 +40,21 @@ def bao(operation, path, ip, error=None, policies=("default", "gw")):
     return json.dumps(line)
 
 
-STAFF, CUSTOMER = "prod-staff-keycloak", "prod-keycloak"
+def fim(path, change="modified"):
+    """A file integrity event as an agent sends it (attributes only, as
+    report_changes is off)."""
+    now = int(time.time())
+    attrs = {"type": "file", "size": 10, "perm": "rw-r-----", "uid": "0", "gid": "0",
+             "user_name": "root", "group_name": "root", "inode": 1, "mtime": now,
+             "hash_md5": "0" * 32, "hash_sha1": "0" * 40, "hash_sha256": "0" * 64, "checksum": "0" * 40}
+    data = {"path": path, "version": 2.0, "mode": "realtime", "type": change, "timestamp": now, "attributes": attrs}
+    if change == "modified":
+        data["changed_attributes"] = ["size"]
+        data["old_attributes"] = dict(attrs, size=9)
+    return json.dumps({"type": "event", "data": data})
+
+
+GATEWAY, STAFF, CUSTOMER = "prod-forge-gateway", "prod-staff-keycloak", "prod-keycloak"
 
 
 def kc(host, level, body):
@@ -262,6 +284,23 @@ CASES = [
      kc_admin(STAFF, "UPDATE", "master", "platform-tofu", "REALM", ""), "100413", 8),
     ("manager heartbeat", "arcforge heartbeat", "full_command",
      "ossec: output: 'arcforge heartbeat':\nalive", "100499", 3),
+    # File integrity (location: the agent name).
+    ("sudoers change on the gateway", GATEWAY, "fim", fim("/etc/sudoers"), "100314", 15),
+    ("new sudoers.d file on the gateway", GATEWAY, "fim", fim("/etc/sudoers.d/90-platform", "added"), "100314", 15),
+    ("sudoers.d file deleted on the gateway", GATEWAY, "fim", fim("/etc/sudoers.d/91-arc", "deleted"), "100314", 15),
+    ("operator trust file change on the gateway", GATEWAY, "fim",
+     fim("/etc/arcforge/platform/arc-operator.authorized_keys"), "100314", 15),
+    ("sudoers change on another host", CUSTOMER, "fim", fim("/etc/sudoers.d/90-platform"), "100310", 12),
+    ("sudoers change on a host named like the gateway", "prod-forge-gateway-02", "fim", fim("/etc/sudoers"), "100310", 12),
+    ("sshd_config change on the gateway", GATEWAY, "fim", fim("/etc/ssh/sshd_config"), "100310", 12),
+    ("root authorized_keys change", STAFF, "fim", fim("/root/.ssh/authorized_keys"), "100310", 12),
+    ("secret file change", GATEWAY, "fim", fim("/etc/arcforge/secrets/sops/platform.agekey"), "100311", 12),
+    ("systemd unit change", CUSTOMER, "fim", fim("/etc/systemd/system/keycloak.service"), "100312", 12),
+    ("gateway job script change", GATEWAY, "fim", fim("/usr/local/libexec/platform-runner/platform-box-users-sync"), "100312", 12),
+    ("gateway mint script change", GATEWAY, "fim", fim("/usr/local/sbin/platform-mint", "added"), "100312", 12),
+    ("gateway tool change", GATEWAY, "fim", fim("/opt/platform-tools/bin/tofu"), "100312", 12),
+    ("gateway runner config change", GATEWAY, "fim", fim("/etc/arcforge/platform/runner.json"), "100312", 12),
+    ("openbao seal key change", "prod-forge-openbao", "fim", fim("/etc/openbao/seal/static.key"), "100313", 15),
 ]
 
 
@@ -277,9 +316,46 @@ def call(payload):
     return json.loads(buf)
 
 
+def fim_alert(agent, event):
+    """Send one file integrity event as agent and return the rule of the
+    alert it makes (None when no alert is written in 10 seconds)."""
+    agent_id = f"{sum(agent.encode()) % 900 + 100:03d}"
+    path = json.loads(event)["data"]["path"]
+    with open(ALERTS, "rb") as f:
+        start = f.seek(0, 2)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+        s.connect(QUEUE)
+        s.send(f"8:[{agent_id}] ({agent}) any->syscheck:{event}".encode())
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        with open(ALERTS, "rb") as f:
+            f.seek(start)
+            for line in f:
+                # analysisd may still be writing the last line: skip a
+                # part line and read it again on the next poll.
+                if not line.endswith(b"\n"):
+                    break
+                try:
+                    alert = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if (alert.get("agent") or {}).get("name") == agent and (alert.get("syscheck") or {}).get("path") == path:
+                    return alert.get("rule") or {}
+        time.sleep(0.2)
+    return None
+
+
 def main():
     failed = 0
     for name, location, fmt, event, want_id, want_level in CASES:
+        if fmt == "fim":
+            rule = fim_alert(location, event) or {}
+            got_id, got_level = rule.get("id"), rule.get("level")
+            ok = got_id == want_id and got_level == want_level
+            failed += not ok
+            print(f"{'ok  ' if ok else 'FAIL'} {name}: rule {got_id} level {got_level}"
+                  + ("" if ok else f" (want {want_id} level {want_level})"))
+            continue
         # A list is one session: frequency rules count the earlier events.
         token = None
         for one in event if isinstance(event, list) else [event]:

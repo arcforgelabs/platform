@@ -26,10 +26,16 @@ variable "samuel_email" {
   description = "Where critical and high security alerts are emailed. From apply/grafana.env (TF_VAR_samuel_email), not in git."
 }
 
-variable "irm_integration_url" {
+variable "irm_enabled" {
+  type        = bool
+  default     = false
+  description = "Grafana IRM phone push (irm.tf, README.md). False: the plan creates no IRM resource and adds no oncall block, and samuel-critical sends email only. Set true only after his phone steps and with var.irm_username set."
+}
+
+variable "irm_username" {
   type        = string
   default     = ""
-  description = "Grafana IRM integration URL for phone push (Samuel installs the IRM app and verifies his phone first). Empty: email only."
+  description = "Samuel's Grafana login name, the IRM user that critical alerts page. Not secret, but kept out of git like samuel_email: TF_VAR_irm_username in plan/grafana.env and apply/grafana.env (README.md, IRM gate). Required when irm_enabled is true."
 }
 
 variable "series_budget" {

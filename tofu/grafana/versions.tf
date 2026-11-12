@@ -49,8 +49,9 @@ terraform {
 }
 
 # GRAFANA_AUTH: a Grafana service account token for the arcforgelabs stack,
-# role limited to alerting and folders (kv/infra/grafana/tofu later; now
-# apply/grafana.env on the gateway).
+# role limited to alerting and folders, plus the three IRM roles in
+# README.md (Permissions) before irm_enabled is true
+# (kv/infra/grafana/tofu later; now apply/grafana.env on the gateway).
 # GRAFANA_CLOUD_ACCESS_POLICY_TOKEN: a Grafana Cloud access policy token with
 # stacks:read and accesspolicies:read/write/delete only, to make the
 # per-host Alloy tokens.
