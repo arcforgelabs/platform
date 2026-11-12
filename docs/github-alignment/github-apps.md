@@ -65,9 +65,10 @@ permissions as `arcforgelabs-barnacle`, install both on the selected
 repositories, and set the four org Actions values. Permissions, everything
 else **No access**:
 
-- Repository: Contents **Read-only**, Issues **Read and write**, Metadata
-  **Read-only**, Pull requests **Read and write**. A repository whose release
-  or merge job pushes needs Contents **Read and write** on the same pair.
+- Repository: Contents **Read and write**, Issues **Read and write**,
+  Metadata **Read-only**, Pull requests **Read and write**. Contents write is
+  for the Flow release closeout, low-risk merge and docs-agent jobs
+  (flow#477); set 12 November 2026 on both Apps.
 - Organization: Members **Read-only**.
 - Webhook off, no event subscriptions, installable only on this account.
 
