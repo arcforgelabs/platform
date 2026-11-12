@@ -381,5 +381,299 @@ class PlatformTofuAdmitsOnlyTheRunnersCommands(unittest.TestCase):
                 self.assertFalse(self.allowed(*args))
 
 
+
+# ---- Stages 1 to 3 -----------------------------------------------------------
+
+import base64
+
+MAIN = "a" * 40
+HEAD = "b" * 40
+MERGE = "c" * 40
+SUB = "sub_TESTabcdef12"
+
+
+def row(**kw):
+    base = {"order_id": ORDER_A, "account_id": "c7k2mq", "buyer_uid": BUYER, "sku": "personal",
+            "agent_name": "Acme", "paid_at": 1, "subscription_id": SUB, "runner": None}
+    base.update(kw)
+    return base
+
+
+def subscription(**kw):
+    base = {"status": "active", "livemode": True, "metadata": {"order_id": ORDER_A},
+            "latest_invoice": {"status": "paid", "livemode": True},
+            "items": {"data": [{"quantity": 1, "price": {"lookup_key": "personal"}}]}}
+    base.update(kw)
+    return base
+
+
+class FakeGitHub:
+    """A tiny GitHub: issues, one branch, one pull request, check runs, merge."""
+
+    def __init__(self, ci="success", extra_file=None, issues=(), app="github-actions"):
+        self.ci, self.extra_file, self.app = ci, extra_file, app
+        self.issues = list(issues)
+        self.files = {}  # (ref, path) -> text
+        self.pr = None
+        self.merged = False
+        self.calls = []
+
+    def __call__(self, method, path, body=None):
+        self.calls.append((method, path))
+        if method == "GET" and "/issues?labels=order-runner" in path:
+            return self.issues
+        if method == "POST" and path.endswith("/issues"):
+            self.issues.append({"number": 900 + len(self.issues), "body": body["body"], "labels": body["labels"]})
+            return {"number": self.issues[-1]["number"]}
+        if method == "POST" and path.endswith("/comments"):
+            return {}
+        if method == "GET" and "/pulls?state=all" in path:
+            return [self.pr] if self.pr else []
+        if method == "POST" and path.endswith("/git/refs"):
+            return {}
+        if method == "GET" and "/contents/" in path:
+            ref = path.split("?ref=")[1]
+            if ref == HEAD:
+                ref = self.pr["branch"]
+            name = path.split("/contents/")[1].split("?")[0]
+            if (ref, name) not in self.files:
+                raise r.HTTPError(404)
+            return {"sha": "blob", "encoding": "base64",
+                    "content": base64.b64encode(self.files[(ref, name)].encode()).decode()}
+        if method == "PUT" and "/contents/" in path:
+            self.files[(body["branch"], path.split("/contents/")[1])] = base64.b64decode(body["content"]).decode()
+            return {}
+        if method == "POST" and path.endswith("/pulls"):
+            self.pr = {"number": 77, "state": "open", "merged_at": None, "head": {"sha": HEAD}, "branch": body["head"]}
+            return self.pr
+        if method == "GET" and path.startswith(f"/repos/{r.REPO}/pulls/77/files"):
+            names = sorted({name for (ref, name) in self.files if ref == self.pr["branch"]})
+            return [{"filename": n} for n in names + ([self.extra_file] if self.extra_file else [])]
+        if "/check-runs" in path:
+            assert "check_name=platform/ci-gate" in path
+            app = {"slug": self.app}
+            if self.ci == "none":
+                return {"check_runs": []}
+            if self.ci == "running":
+                return {"check_runs": [{"status": "in_progress", "app": app}]}
+            return {"check_runs": [{"status": "completed", "conclusion": self.ci, "app": app}]}
+        if method == "PUT" and path.endswith("/merge"):
+            assert body == {"merge_method": "squash", "sha": HEAD}
+            for (ref, name), text in list(self.files.items()):
+                if ref == self.pr["branch"]:
+                    self.files[(MERGE, name)] = text
+            self.pr.update(merged_at="now", merge_commit_sha=MERGE, state="closed")
+            self.merged = True
+            return {"sha": MERGE, "merged": True}
+        if method == "GET" and path.endswith(f"/commits/{MERGE}"):
+            names = sorted({name for (ref, name) in self.files if ref == MERGE})
+            return {"files": [{"filename": n} for n in names]}
+        raise AssertionError(f"unexpected GitHub call {method} {path}")
+
+
+class FakeAPI:
+    def __init__(self, rows=()):
+        self.rows, self.reports = list(rows), []
+
+    def orders(self):
+        return self.rows
+
+    def report(self, order_id, state, stage, box=None):
+        self.reports.append((order_id, state, stage, box))
+
+
+def checkout(root, catalogue=None, files=None):
+    Path(root, "catalogue").mkdir()
+    Path(root, "catalogue/boxes.json").write_text(json.dumps(catalogue or CATALOGUE))
+    Path(root, "catalogue/test-accounts.json").write_text(json.dumps(["c0test"]))
+    Path(root, "customers").mkdir()
+    for name, text in (files or {}).items():
+        Path(root, "customers", name).write_text(text)
+
+
+def OWNER(account, uid):
+    return (account, uid) == ("c7k2mq", BUYER)
+
+
+class VerifyOrder(unittest.TestCase):
+    def test_the_console_cannot_change_the_product_account_or_buyer(self):
+        team = row(sku="team-server")
+        with self.assertRaises(Refused):  # a standard price, a team-server row
+            r.verify_order(team, lambda path: subscription(), OWNER, CATALOGUE, set())
+        for bad in (row(account_id="cother"), row(buyer_uid="44444444-4444-4444-8444-444444444444")):
+            with self.assertRaises(Refused):
+                r.verify_order(bad, lambda path: subscription(), OWNER, CATALOGUE, set())
+        for items in ({"data": []}, {"data": [{"quantity": 2, "price": {"lookup_key": "personal"}}]},
+                      {"data": [{"quantity": 1, "price": {"lookup_key": "personal"}}] * 2}):
+            with self.assertRaises(Refused):
+                r.verify_order(row(), lambda path, i=items: subscription(items=i), OWNER, CATALOGUE, set())
+
+    def test_a_paid_live_subscription_for_this_order(self):
+        got = r.verify_order(row(), lambda path: subscription(), OWNER, CATALOGUE, set())
+        self.assertEqual(got, order())
+
+    def test_stripe_decides_paid_and_mode_never_the_console(self):
+        for sub in (subscription(status="past_due"),
+                    subscription(metadata={"order_id": ORDER_B}),
+                    subscription(latest_invoice={"status": "open", "livemode": True}),
+                    subscription(latest_invoice={"status": "paid", "livemode": False})):
+            with self.assertRaises(Refused):
+                r.verify_order(row(), lambda path, s=sub: s, OWNER, CATALOGUE, set())
+
+    def test_no_subscription_yet(self):
+        for sub_id in (None, "", "cus_123", "sub_x/../../v1/customers"):
+            with self.assertRaises(Refused):
+                r.verify_order(row(subscription_id=sub_id), lambda path: subscription(), OWNER, CATALOGUE, set())
+
+    def test_the_stripe_path_names_only_the_subscription(self):
+        seen = []
+        r.verify_order(row(), lambda path: seen.append(path) or subscription(), OWNER, CATALOGUE, set())
+        self.assertEqual(seen, [f"/v1/subscriptions/{SUB}?expand[]=latest_invoice"])
+
+
+class RunnerAPIClient(unittest.TestCase):
+    def test_token_headers_and_report_body(self):
+        calls = []
+        api = r.RunnerAPI({"client_id": "id.access", "client_secret": "s"},
+                          call=lambda *a: calls.append(a) or {"orders": []}, base="https://c.example")
+        self.assertEqual(api.orders(), [])
+        api.report(ORDER_A, "built", 9, "c7k2mq")
+        self.assertEqual(calls[1][1], f"https://c.example/api/runner/orders/{ORDER_A}")
+        self.assertEqual(calls[1][3], {"state": "built", "stage": 9, "box_id": "c7k2mq"})
+        self.assertEqual(calls[1][2]["CF-Access-Client-Id"], "id.access")
+
+    def test_refuses_a_bad_token_file_and_a_bad_report(self):
+        with self.assertRaises(Refused):
+            r.RunnerAPI({"client_id": "x"})
+        api = r.RunnerAPI({"client_id": "a", "client_secret": "b"}, call=lambda *a: {})
+        for args in (("not-a-uuid", "building", 1), (ORDER_A, "done", 1), (ORDER_A, "building", 10)):
+            with self.assertRaises(Refused):
+                api.report(*args)
+
+
+class DeployRecord(unittest.TestCase):
+    def test_opens_once_and_finds_it_again(self):
+        gh = FakeGitHub()
+        first = r.open_record(gh, order(), "c7k2mq")
+        self.assertEqual(r.open_record(gh, order(), "c7k2mq"), first)
+        self.assertEqual(len(gh.issues), 1)
+        self.assertEqual(gh.issues[0]["labels"], ["deploy", "order-runner"])
+
+    def test_two_records_for_one_order_is_a_surprise(self):
+        body = r.record_marker(ORDER_A) + "\n"
+        gh = FakeGitHub(issues=[{"number": 1, "body": body}, {"number": 2, "body": body}])
+        with self.assertRaises(Refused):
+            r.find_record(gh, ORDER_A)
+
+
+class PullRequest(unittest.TestCase):
+    def setUp(self):
+        self.path = "customers/c7k2mq.yaml"
+        self.text = r.emit("c7k2mq", {"c7k2mq": {"agent_name": "Acme", "order": ORDER_A}})
+
+    def test_waits_for_ci_then_merges_the_one_file(self):
+        gh = FakeGitHub(ci="running")
+        with self.assertRaises(r.Wait):
+            r.pull_request(gh, order(), "c7k2mq", self.path, self.text, MAIN)
+        self.assertEqual(gh.pr["branch"], r.BRANCH_PREFIX + ORDER_A)
+        gh.ci = "success"
+        self.assertEqual(r.pull_request(gh, order(), "c7k2mq", self.path, self.text, MAIN), MERGE)
+        # A replay finds the merged pull request and opens no second one.
+        self.assertEqual(r.pull_request(gh, order(), "c7k2mq", self.path, self.text, MAIN), MERGE)
+        self.assertEqual(sum(1 for m, p in gh.calls if m == "POST" and p.endswith("/pulls")), 1)
+
+    def test_a_failed_check_a_closed_pull_request_or_an_extra_file(self):
+        gh = FakeGitHub(ci="failure")
+        with self.assertRaises(Refused):
+            r.pull_request(gh, order(), "c7k2mq", self.path, self.text, MAIN)
+        gh.pr.update(state="closed")
+        with self.assertRaises(Refused):
+            r.pull_request(gh, order(), "c7k2mq", self.path, self.text, MAIN)
+        gh = FakeGitHub(extra_file="customers/cother.yaml")
+        with self.assertRaises(Refused):
+            r.pull_request(gh, order(), "c7k2mq", self.path, self.text, MAIN)
+        self.assertFalse(gh.merged, "refused before the merge, while main is unchanged")
+
+    def test_a_branch_with_other_bytes_is_refused_before_the_merge(self):
+        # A state file lost after the pull request was opened: the next run
+        # renders another box, but the open pull request holds the old one.
+        gh = FakeGitHub(ci="running")
+        with self.assertRaises(r.Wait):
+            r.pull_request(gh, order(), "c7k2mq", self.path, self.text, MAIN)
+        gh.ci = "success"
+        other = r.emit("c7k2mq", {"c7k2mq": {"agent_name": "Other", "order": ORDER_A}})
+        with self.assertRaises(Refused):
+            r.pull_request(gh, order(), "c7k2mq", self.path, other, MAIN)
+        self.assertFalse(gh.merged)
+
+    def test_no_check_run_yet_or_one_from_another_app_waits(self):
+        for gh in (FakeGitHub(ci="none"), FakeGitHub(app="some-other-app")):
+            with self.assertRaises(r.Wait):
+                r.pull_request(gh, order(), "c7k2mq", self.path, self.text, MAIN)
+            self.assertFalse(gh.merged)
+
+
+class ToMerge(unittest.TestCase):
+    def deps(self, state, gh, api):
+        picks = iter(["x4k9t"])
+        return {"api": api, "gh": gh, "state": state, "stripe": lambda path: subscription(), "owner": OWNER,
+                "choose": lambda: next(picks), "halt": os.path.join(state, "HALT")}
+
+    def test_the_box_is_chosen_once_and_kept_across_ticks(self):
+        account = r.emit("c7k2mq", {"c7k2mq": {"agent_name": "Acme", "order": ORDER_B}})
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as state:
+            checkout(root, files={"c7k2mq.yaml": account})
+            gh, api = FakeGitHub(ci="running"), FakeAPI()
+            deps = self.deps(state, gh, api)
+            with self.assertRaises(r.Wait):
+                r.to_merge(row(), root, MAIN, deps)
+            # choose() is spent: a second pick would raise StopIteration.
+            gh.ci = "success"
+            done = r.to_merge(row(), root, MAIN, deps)
+            self.assertEqual(done["box"], "bx4k9t")
+            self.assertEqual(done["merge"], MERGE)
+            self.assertIn("bx4k9t:", gh.files[(MERGE, "customers/c7k2mq.yaml")])
+            self.assertEqual(api.reports[-1], (ORDER_A, "building", 3, "bx4k9t"))
+
+    def test_an_order_already_on_main_needs_no_pull_request(self):
+        account = r.emit("c7k2mq", {"c7k2mq": {"agent_name": "Acme", "order": ORDER_A}})
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as state:
+            checkout(root, files={"c7k2mq.yaml": account})
+            gh = FakeGitHub()
+            done = r.to_merge(row(), root, MAIN, self.deps(state, gh, FakeAPI()))
+            self.assertEqual((done["box"], done["merge"]), ("c7k2mq", MAIN))
+            self.assertFalse(any(p.endswith("/pulls") and m == "POST" for m, p in gh.calls))
+
+
+class Tick(unittest.TestCase):
+    def test_a_surprise_sets_the_halt_latch_and_reports_halted(self):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as state:
+            checkout(root)
+            api = FakeAPI([row()])
+            deps = {"api": api, "gh": FakeGitHub(), "state": state, "halt": os.path.join(state, "HALT"),
+                    "stripe": lambda path: subscription(status="canceled"), "owner": OWNER, "choose": lambda: "x4k9t"}
+            self.assertEqual(r.tick(deps, root, MAIN), 1)
+            self.assertTrue(os.path.exists(deps["halt"]))
+            self.assertEqual(api.reports[-1][:2], (ORDER_A, "halted"))
+
+    def test_a_console_that_is_down_is_not_a_surprise(self):
+        class Down(FakeAPI):
+            def orders(self):
+                raise r.HTTPError(503)
+        with tempfile.TemporaryDirectory() as state:
+            deps = {"api": Down(), "state": state, "halt": os.path.join(state, "HALT")}
+            self.assertEqual(r.tick(deps, state, MAIN), 0)
+            self.assertFalse(os.path.exists(deps["halt"]))
+
+    def test_waiting_is_not_a_surprise(self):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as state:
+            checkout(root)
+            deps = {"api": FakeAPI([row()]), "gh": FakeGitHub(ci="running"), "state": state,
+                    "halt": os.path.join(state, "HALT"), "stripe": lambda path: subscription(),
+                    "owner": OWNER, "choose": lambda: "x4k9t"}
+            self.assertEqual(r.tick(deps, root, MAIN), 0)
+            self.assertFalse(os.path.exists(deps["halt"]))
+
+
 if __name__ == "__main__":
     unittest.main()
