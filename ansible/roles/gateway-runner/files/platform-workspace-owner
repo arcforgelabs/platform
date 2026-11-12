@@ -269,8 +269,6 @@ def login(tty, journal):
                 target = urlsplit(uri)
                 if target.netloc != "accounts.google.com" or any(ord(c) < 32 for c in uri) or parse_qs(target.query).get("redirect_uri") != ["http://localhost:8085/"]:
                     raise Refused("SDK did not select the fixed localhost:8085 callback; no fallback")
-                journal["auth_exchange"] = "link-issued"
-                save(journal)
                 os.write(tty, ("Deploy #" + str(journal["deploy"]) + " / " + PROJECT + " / " + ACCOUNT + "\nOpen privately in the browser on the SSH-tunnel computer; sign in and complete MFA:\n" + uri + "\n").encode())
                 link_sent = True
         if process.wait(timeout=30) or not link_sent:
@@ -283,30 +281,20 @@ def login(tty, journal):
     accounts = json.loads(sdk("auth", "list", "--format=json"))
     if len(accounts) != 1 or accounts[0].get("account") != ACCOUNT or accounts[0].get("status") != "ACTIVE":
         raise Refused("fresh Google login is not the fixed identity account")
-    journal["auth_exchange"] = "ready"
-    save(journal)
     return sdk("auth", "print-access-token", "--account=" + ACCOUNT)
 
 
 def cleanup(journal):
-    if not AUTH.exists():
-        return
-    private_dir(AUTH)
-    try:
-        accounts = json.loads(sdk("auth", "list", "--format=json"))
-        if not accounts and journal.get("auth_exchange"):
-            raise Refused("credential exchange outcome uncertain")
-        sdk("auth", "revoke", "--all", "--quiet")
-    except Exception:
-        journal["cleanup"] = "remote-revocation-unconfirmed"
-        save(journal)
-        raise Refused("remote Google revocation unconfirmed; local credentials removed; revoke Google Cloud SDK access in identity account before continuing") from None
-    else:
-        journal["cleanup"] = "revoked"
-        journal.pop("auth_exchange", None)
-        save(journal)
-    finally:
-        shutil.rmtree(AUTH)
+    # Google token revocation can invalidate a shared SDK authorization. The
+    # approved cut allows removing transient custody, not revoking other grants.
+    if AUTH.exists():
+        private_dir(AUTH)
+        try:
+            shutil.rmtree(AUTH)
+        except OSError:
+            raise Refused("local credential cleanup incomplete; run the same cut's cancel phase") from None
+    journal["cleanup"] = "local-removed"
+    save(journal)
 
 
 @contextlib.contextmanager
@@ -335,8 +323,8 @@ def main(argv):
         loader = importlib.machinery.SourceFileLoader("platform_role_self", ROLE_SELF)
         rs = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
         loader.exec_module(rs)
-        locks.append(rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=rs.LOCK_DIR))
         locks.append(rs.host_lock("workspace-owner-1084", lock_dir=rs.LOCK_DIR))
+        locks.append(rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=rs.LOCK_DIR))
         with open(rs.CONFIG) as f:
             if json.load(f)["repo"] != "arcforgelabs/platform":
                 raise Refused("unexpected source repository")
@@ -356,17 +344,7 @@ def main(argv):
         journal = read_journal(sha, deploy)
         if phase == "cancel":
             cleanup(journal)  # No login, policy write or pending-outcome reset.
-            if journal.get("cleanup") == "remote-revocation-unconfirmed" or journal.get("auth_exchange"):
-                with private_terminal() as tty:
-                    os.write(tty, b"First revoke Google Cloud SDK access in identity@arcforge.au Google Account > Security > third-party connections.\nType REVOKED to attest completion (no token/code): ")
-                    if os.read(tty, 16).strip() != b"REVOKED":
-                        raise Refused("external revocation not confirmed")
-                journal["cleanup"] = "human-confirmed-revoked"
-                journal.pop("auth_exchange", None)
-                save(journal)
         else:
-            if journal.get("cleanup") == "remote-revocation-unconfirmed" or journal.get("auth_exchange"):
-                raise Refused("Google revocation remains unconfirmed; reconcile account grant before continuing")
             expected = {"grant": {"new"}, "check": {"granted"}, "remove": {"checked"}, "reconcile": {"grant-pending", "remove-pending"}}
             if journal["status"] not in expected[phase]:
                 raise Refused("phase/order refused before login; use reconcile for pending IAM writes")

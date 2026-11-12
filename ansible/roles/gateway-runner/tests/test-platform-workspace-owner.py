@@ -198,35 +198,28 @@ class Contracts(unittest.TestCase):
         self.assertIn("limited to prod-forge-gateway", logs.getvalue())
         self.assertFalse((w.STATE / "1084.json").exists())
 
-    def sdk_fixture(self, fail_revoke=False):
-        path = self.root / "gcloud"
-        path.write_text('''#!/usr/bin/python3
-import sys,json,os
-assert set(os.environ) <= {"PATH","LANG","HOME","CLOUDSDK_CONFIG","CLOUDSDK_CORE_DISABLE_FILE_LOGGING","CLOUDSDK_CORE_DISABLE_USAGE_REPORTING","CLOUDSDK_COMPONENT_MANAGER_DISABLE_UPDATE_CHECK","CLOUDSDK_PYTHON","LC_CTYPE"}
-assert os.environ["CLOUDSDK_CONFIG"].endswith("/auth/config")
-if sys.argv[1:3] == ["auth","list"]: print(json.dumps([{"account":"identity@arcforge.au","status":"ACTIVE"}]))
-elif sys.argv[1:3] == ["auth","revoke"]: sys.exit(FAIL_REVOKE)
-else: sys.exit(3)
-'''.replace("FAIL_REVOKE", str(int(fail_revoke))))
-        path.chmod(0o700)
-        return path
-
-    def test_transient_custody_cleanup_on_failure_and_cancel(self):
-        for fail_revoke in [False, True]:
-            with self.subTest(fail_revoke=fail_revoke), patch.object(w, "SDK", str(self.sdk_fixture(fail_revoke))):
-                with self.assertRaises(w.Refused if fail_revoke else RuntimeError):
-                    with w.session(self.journal):
-                        (w.AUTH / "config").mkdir(mode=0o700)
-                        (w.AUTH / "config/credentials.db").write_text("synthetic credential")
-                        raise RuntimeError("synthetic cancellation")
-                self.assertFalse(w.AUTH.exists())
-                self.assertEqual(self.journal["cleanup"], "remote-revocation-unconfirmed" if fail_revoke else "revoked")
-        w.private_dir(w.AUTH)
-        with self.assertRaises(w.Refused):
-            with w.session(self.journal): self.fail("orphan custody admitted")
-        with patch.object(w, "SDK", str(self.sdk_fixture())): w.cleanup(self.journal)
+    def test_transient_custody_cleanup_never_revokes_or_touches_other_credentials(self):
+        unrelated = self.root / "existing-sdk-config"
+        unrelated.mkdir()
+        credential = unrelated / "credentials.db"
+        credential.write_text("unrelated existing credential")
+        with patch.object(w.subprocess, "run", side_effect=AssertionError("cleanup must not call SDK or remote revoke")):
+            with self.assertRaises(RuntimeError):
+                with w.session(self.journal):
+                    (w.AUTH / "credentials.db").write_text("synthetic transient credential")
+                    raise RuntimeError("synthetic cancellation")
+            self.assertFalse(w.AUTH.exists())
+            self.assertEqual(self.journal["cleanup"], "local-removed")
+            w.private_dir(w.AUTH)
+            with self.assertRaises(w.Refused):
+                with w.session(self.journal): self.fail("orphan custody admitted")
+            with patch.object(w.shutil, "rmtree", side_effect=OSError("synthetic cleanup refusal")):
+                with self.assertRaises(w.Refused): w.cleanup(self.journal)
+            self.assertTrue(w.AUTH.exists())
+            w.cleanup(self.journal)  # Fixed cancel path, no provider call or state reset.
         self.assertFalse(w.AUTH.exists())
         self.assertEqual(self.journal["status"], "new")
+        self.assertEqual(credential.read_text(), "unrelated existing credential")
 
     def test_deploy_is_separate_open_and_exactly_source_bound(self):
         body = "Workspace owner cut: project=arcforge-workspace-mail source=" + SHA + " step=1084\n"
@@ -243,6 +236,8 @@ else: sys.exit(3)
         path.write_text('''#!/usr/bin/python3
 import sys,json,os
 from pathlib import Path
+assert set(os.environ) <= {"PATH","LANG","HOME","CLOUDSDK_CONFIG","CLOUDSDK_CORE_DISABLE_FILE_LOGGING","CLOUDSDK_CORE_DISABLE_USAGE_REPORTING","CLOUDSDK_COMPONENT_MANAGER_DISABLE_UPDATE_CHECK","CLOUDSDK_PYTHON","LC_CTYPE"}
+assert os.environ["CLOUDSDK_CONFIG"].endswith("/auth/config")
 config=Path(os.environ["CLOUDSDK_CONFIG"])
 if sys.argv[1:3] == ["auth","login"]:
     assert sys.argv[3:] == ["identity@arcforge.au","--force","--launch-browser"]
@@ -254,7 +249,6 @@ if sys.argv[1:3] == ["auth","login"]:
     (config/"credentials.db").write_text("synthetic private credential")
 elif sys.argv[1:3] == ["auth","list"]: print(json.dumps([{"account":ACCOUNT,"status":"ACTIVE"}]))
 elif sys.argv[1:3] == ["auth","print-access-token"]: print("synthetic-private-token")
-elif sys.argv[1:3] == ["auth","revoke"]: pass
 else: sys.exit(3)
 '''.replace("ACCOUNT", repr(account)).replace("PORT", str(port)).replace("DENY", repr(deny)))
         path.chmod(0o700)
