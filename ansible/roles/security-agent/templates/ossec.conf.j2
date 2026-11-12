@@ -104,17 +104,18 @@
     </synchronization>
   </syscheck>
 
-  <!-- System logs, from the journal only. Each event must come in once:
-       /var/log/auth.log is rsyslog's copy of the same journal lines, so
-       reading both sent every SSH and sudo event twice (seen 12 Nov 2026)
-       and doubled the counts that the burst rules use. The two blocks do
-       not overlap: sign-in and account programs by name (the name stays
-       the same in a session scope, where the unit filter missed SSH
-       session-close and PAM lines), other services by unit. -->
+  <!-- System logs, from the journal only. /var/log/auth.log is rsyslog's
+       copy of the same journal lines, so reading both sent every SSH and
+       sudo event twice (seen 12 Nov 2026) and doubled the counts that the
+       burst rules use. Wazuh merges all journald blocks into one reader and
+       sends each entry once. Sign-in and account programs come in by name,
+       because a session scope or user@.service hides their unit (the old
+       unit filter missed SSH session-close and PAM lines); other services
+       come in by unit. -->
   <localfile>
     <log_format>journald</log_format>
     <location>journald</location>
-    <filter field="SYSLOG_IDENTIFIER">^(sshd|sshd-session|sshd-auth|sudo|su|login|\(sd-pam\)|useradd|usermod|groupadd|groupdel|groupmod|userdel|passwd|chpasswd|chage|gpasswd)$</filter>
+    <filter field="SYSLOG_IDENTIFIER">^(sshd|sshd-session|sshd-auth|sudo|su|login|runuser|\(systemd\)|\(sd-pam\)|pkexec|polkitd|useradd|usermod|groupadd|groupdel|groupmod|userdel|passwd|chpasswd|chage|gpasswd|chsh|chfn|newgrp|sg)$</filter>
   </localfile>
   <localfile>
     <log_format>journald</log_format>

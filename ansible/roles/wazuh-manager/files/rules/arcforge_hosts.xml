@@ -37,9 +37,10 @@
        touch, so each sign-in still sends the high email as a trail. Only two
        shapes get this level:
        - samuel (platform_operators in the inventory) from a device in
-         etc/lists/arcforge-operator-devices: Samuel's untagged devices and
-         the tag:workstation nodes, which the wazuh-manager role reads from
-         the tailnet;
+         etc/lists/arcforge-operator-devices: the untagged (person) devices
+         the gateway can see and the tag:workstation nodes, which the
+         wazuh-manager role reads from the tailnet (IPv4 only: a sign-in over
+         the IPv6 tailnet address still fires 100300);
        - arc-operator with a certificate from the OpenBao ssh-operators CA
          (fingerprint from the inventory, platform_openclaw_operator_ca).
        Any other user, address or key on the gateway still fires 100300.
