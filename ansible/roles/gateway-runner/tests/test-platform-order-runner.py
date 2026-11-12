@@ -90,6 +90,8 @@ class OrderChecks(unittest.TestCase):
             order(agent_name=""),
             order(agent_name="x" * 41),
             {**order(), "extra": 1},
+            order(livemode=1),
+            order(livemode="true"),
         ]
         for bad in cases:
             with self.subTest(bad=bad), self.assertRaises(Refused):
@@ -118,6 +120,7 @@ class OrderChecks(unittest.TestCase):
         cases = [
             ({"personal": {"build": "standard"}}, []),
             ({"personal": {"price_state": "final"}}, []),
+            ({"personal": {"price_state": []}}, []),
             ({"personal": {"price_state": "draft", "price": 1}}, []),
             ({"Bad Name": {"price_state": "draft"}}, []),
             ({}, []),
