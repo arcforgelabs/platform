@@ -11,10 +11,15 @@ mock_provider "grafana" {
 variables {
   state_passphrase = "test-passphrase-that-is-long-enough-000"
   samuel_email     = "test-address"
+  irm_username     = "samuel-test"
 }
 
 run "irm_gate_off_is_email_only" {
   command = plan
+
+  variables {
+    irm_enabled = false
+  }
 
   assert {
     condition     = length(grafana_oncall_integration.arcforge_critical) == 0 && length(grafana_oncall_escalation_chain.samuel_critical) == 0 && length(grafana_oncall_user_notification_rule.samuel_push) == 0
@@ -75,7 +80,8 @@ run "irm_gate_on_needs_a_username" {
   command = plan
 
   variables {
-    irm_enabled = true
+    irm_enabled  = true
+    irm_username = ""
   }
 
   expect_failures = [data.grafana_oncall_user.samuel]
