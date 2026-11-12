@@ -187,9 +187,15 @@
     - { path: "{{ openbao_data_dir }}", owner: openbao, group: openbao, mode: "0700" }
     # setgid: new audit files get group {{ openbao_audit_group }}.
     - { path: "{{ openbao_audit_dir }}", owner: openbao, group: "{{ openbao_audit_group }}", mode: "2750" }
-    # Node-exporter style text files that Grafana Alloy reads.
-    - { path: /var/lib/arcforge/metrics, owner: root, group: root, mode: "0755" }
     - { path: /var/lib/openbao-backup, owner: root, group: root, mode: "0700" }
+
+# Node-exporter style text files that Grafana Alloy reads. The security-agent
+# role owns this folder's owner and mode (alloy, 0775). This role only makes it
+# when it is missing, so the two roles do not change it back and forth.
+- name: Make the metrics folder if it is missing
+  ansible.builtin.file:  # noqa: risky-file-permissions -- a mode here would undo security-agent's
+    path: /var/lib/arcforge/metrics
+    state: directory
 
 - name: Check and place the static seal key (main OpenBao host only)
   ansible.builtin.include_tasks: static-seal.yml

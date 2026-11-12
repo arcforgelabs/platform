@@ -8,6 +8,7 @@
     sudo platform-wazuh finish main|<40-character commit on main>
     sudo platform-wazuh manager main|<40-character commit on main> [--no-alloy-token] [--check]
     sudo platform-wazuh agents <host> main|<40-character commit on main> [--no-alloy-token] [--check]
+    sudo platform-wazuh alloy-pause
 
 Steps (ansible/roles/wazuh-manager/README.md, rows 7 and 9, platform#185):
 
@@ -35,6 +36,13 @@ Steps (ansible/roles/wazuh-manager/README.md, rows 7 and 9, platform#185):
                 security_agent_customer_approved). --no-alloy-token skips
                 the Grafana push token (Alloy stays off) while tofu/grafana
                 is not applied; manager takes it too
+    alloy-pause stop Grafana Alloy on wazuh-1 for a fixed 20 minutes, for the
+                phone gate test (tofu/grafana README, gate test 6). wazuh-1's
+                own systemd timer starts Alloy again, so a lost SSH session or
+                a stopped gateway cannot leave it off. A second pause while
+                one runs is refused. "No Wazuh alerts in Loki" counts 15
+                minutes of lines, and Alloy sends the missed lines when it
+                starts: a 15-minute pause can end before the rule fires.
 
 An operator on prod-forge-gateway has no root shell, and only root holds the
 wazuh-1 deploy key. Each step runs one fixed command over that key. "seal"
@@ -74,6 +82,8 @@ FINISH = "tofu/wazuh-host/wazuh-finish.sh"
 # wazuh-passwords-tool.sh -a names API users "Wazuh API user <name>".
 LINE = re.compile(r"The password for (?:Wazuh API )?user (admin|wazuh-wui) is (\S+)\s*$")
 TAILNET_NAME = "wazuh-1.tail652898.ts.net"
+PAUSE_UNIT = "arcforge-alloy-resume"
+PAUSE_MINUTES = 20
 KNOWN_HOSTS = "/root/.ssh/known_hosts"
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "root@wazuh-1"]
 # status and report must not accept a first-contact key.
@@ -121,6 +131,13 @@ REMOTE = {
               "awk '{n[$1]++; t[$1]=$2} END {for (h in n) print h, n[h], t[h]}'; "
               "free -m; df -h /",
     "read": f"cat {FILE}",
+    # The timer first: if it cannot be made (a pause already runs), Alloy is
+    # never stopped. Transient units go away after the start runs.
+    "alloy-pause": f"systemd-run --quiet --unit={PAUSE_UNIT} --on-active={PAUSE_MINUTES}min "
+                   "--timer-property=AccuracySec=1s /usr/bin/systemctl start alloy.service "
+                   "&& systemctl stop alloy.service "
+                   f"&& echo \"alloy stopped on wazuh-1; it starts again in {PAUSE_MINUTES} minutes\" "
+                   f"&& systemctl list-timers --no-pager {PAUSE_UNIT}.timer",
     "shred": f"if test -f {FILE}; then shred -u {FILE} && echo shredded; else echo 'already gone'; fi",
 }
 
@@ -137,7 +154,7 @@ def load_role_self(path: str = ROLE_SELF):
 
 
 def parse(argv: list[str]) -> tuple[str, str | None]:
-    if argv in (["status"], ["report"], ["shred"]):
+    if argv in (["status"], ["report"], ["shred"], ["alloy-pause"]):
         return argv[0], None
     if len(argv) == 2 and argv[0] in ("seal", "finish") and REF.fullmatch(argv[1]):
         return argv[0], argv[1]
@@ -315,7 +332,7 @@ def main(argv: list[str]) -> int:
         print(f"platform-wazuh: refused: {reason}", file=sys.stderr)
         return 1
     try:
-        if step in ("status", "report"):
+        if step in ("status", "report", "alloy-pause"):
             require_recorded_host()
         elif step != "agents":
             trust_rebuilt_host()
@@ -326,6 +343,8 @@ def main(argv: list[str]) -> int:
         return subprocess.run(SSH_KNOWN + [REMOTE["status"]]).returncode
     if step == "report":
         return report()
+    if step == "alloy-pause":
+        return subprocess.run(SSH_KNOWN + [REMOTE["alloy-pause"]]).returncode
     if step == "shred":
         return shred()
     rs = load_role_self()
