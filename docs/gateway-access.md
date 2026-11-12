@@ -86,7 +86,10 @@ Samuel's one named exception (account model design review Q1, 11 November
 It may change only `customers/<account>.yaml` (by a one-file pull request
 that the required check merges), apply only an exact one-box plan of
 `tofu/customers` and one new record in `tofu/console`, and run only the fixed
-customer jobs. It opens and closes its own Deploy record per order, and any
+customer jobs. The order's product gives the box its build type through the
+catalogue on main, and each build type has its own exact plan list: a
+standard box may not make bare metal, and a team server (platform#1097) may
+not make a Linode. It opens and closes its own Deploy record per order, and any
 surprise leaves the record open and halts every later order.
 
 It is not installed and nothing runs it. Its preflight lists what is still

@@ -30,7 +30,8 @@ Refused = r.Refused
 ORDER_A = "11111111-1111-4111-8111-111111111111"
 ORDER_B = "22222222-2222-4222-8222-222222222222"
 BUYER = "33333333-3333-4333-8333-333333333333"
-CATALOGUE = {"personal": {}}
+CATALOGUE = {"personal": {}, "team-server": {"build": "team-server"}}
+TEAM = "team-server"
 
 
 def order(**kw):
@@ -47,6 +48,16 @@ def change(address, actions, type_=None, before=None, after=None):
     if before is not None:
         body["before"], body["after"] = before, after
     return {"address": address, "type": type_ or address.split(".")[-2], "change": body}
+
+
+def team_plan(box, extra=()):
+    p = f'module.gateway["{box}"].'
+    return {"resource_changes": [
+        change(p + "vultr_bare_metal_server.gateway", ["create"], "vultr_bare_metal_server"),
+        change(p + "random_bytes.tunnel_secret", ["create"], "random_bytes"),
+        change(p + 'module.edge.cloudflare_r2_bucket.backups', ["create"], "cloudflare_r2_bucket"),
+        *extra,
+    ]}
 
 
 def box_plan(box, extra=()):
@@ -84,6 +95,13 @@ class OrderChecks(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(Refused):
                 r.check_order(bad, CATALOGUE, set())
 
+    def test_the_build_type_comes_only_from_the_catalogue(self):
+        self.assertEqual(r.build_of("personal", CATALOGUE), "standard")
+        self.assertEqual(r.build_of(TEAM, CATALOGUE), TEAM)
+        for entry in ({"build": "metal"}, {"build": None}, {"build": ["team-server"]}, "team-server", None):
+            with self.subTest(entry=entry), self.assertRaises(Refused):
+                r.check_order(order(sku="odd"), {"odd": entry}, set())
+
     def test_a_test_mode_order_needs_the_test_list(self):
         with self.assertRaises(Refused):
             r.check_order(order(livemode=False), CATALOGUE, set())
@@ -109,6 +127,36 @@ class CustomerFile(unittest.TestCase):
         _, first, _ = r.render_file(order(), None, set(), lambda: "aaaaa")
         box, text, new = r.render_file(order(), first, {"c7k2mq"}, lambda: "bbbbb")
         self.assertEqual((box, text, new), ("c7k2mq", first, False))
+
+    def test_a_standard_box_file_has_no_build_line(self):
+        _, text, _ = r.render_file(order(), None, set(), lambda: "aaaaa")
+        self.assertNotIn("build", text)
+        self.assertEqual(text, r.render_file(order(), None, set(), lambda: "aaaaa", "standard")[1])
+
+    def test_a_team_server_order_writes_its_build_type_once(self):
+        box, first, new = r.render_file(order(sku=TEAM), None, set(), lambda: "aaaaa", TEAM)
+        self.assertEqual((box, new), ("c7k2mq", True))
+        self.assertEqual(r.parse(first, "c7k2mq"), {"c7k2mq": {"agent_name": "Acme", "order": ORDER_A, "build": TEAM}})
+        # A replay is the same box and bytes, whatever the catalogue says now.
+        self.assertEqual(r.render_file(order(sku=TEAM), first, {"c7k2mq"}, lambda: "bbbbb"), ("c7k2mq", first, False))
+        # A later standard order leaves the team server's line as it is.
+        box, text, _ = r.render_file(order(order_id=ORDER_B), first, {"c7k2mq"}, lambda: "4x9tz")
+        self.assertEqual(r.parse(text, "c7k2mq")[box], {"agent_name": "Acme", "order": ORDER_B})
+        self.assertEqual(r.parse(text, "c7k2mq")["c7k2mq"]["build"], TEAM)
+
+    def test_a_build_line_the_runner_would_not_write_is_refused(self):
+        _, text, _ = r.render_file(order(sku=TEAM), None, set(), lambda: "aaaaa", TEAM)
+        bad = [
+            text.replace('"team-server"', '"standard"'),
+            text.replace('"team-server"', '"metal"'),
+            text.replace('    build: "team-server"\n', '    build: "team-server"\n    build: "team-server"\n'),
+            text.replace('    build: "team-server"\n', '    instance_type: "g6-dedicated-56"\n'),
+        ]
+        for changed in bad:
+            with self.subTest(changed=changed[-60:]), self.assertRaises(Refused):
+                r.parse(changed, "c7k2mq")
+        with self.assertRaises(Refused):
+            r.render_file(order(), None, set(), lambda: "aaaaa", "metal")
 
     def test_a_new_account_whose_id_is_used_is_refused(self):
         with self.assertRaises(Refused):
@@ -168,6 +216,20 @@ class Plans(unittest.TestCase):
             r.check_customers_plan({"resource_changes": []}, "b4x9tz")
         with self.assertRaises(Refused):
             r.check_customers_plan(box_plan("b5y0v1"), "b4x9tz")
+
+    def test_each_build_type_has_its_own_exact_plan_list(self):
+        self.assertEqual(len(r.check_customers_plan(team_plan("b4x9tz"), "b4x9tz", TEAM)), 3)
+        refused = [
+            (team_plan("b4x9tz"), "standard"),
+            (box_plan("b4x9tz"), TEAM),
+            (team_plan("b4x9tz", [change('module.gateway["b4x9tz"].module.host.linode_instance.gateway', ["create"], "linode_instance")]), TEAM),
+            (box_plan("b4x9tz", [change('module.gateway["b4x9tz"].vultr_bare_metal_server.gateway', ["create"], "vultr_bare_metal_server")]), "standard"),
+            (team_plan("b4x9tz", [change('module.gateway["b4x9tz"].vultr_instance.x', ["create"], "vultr_instance")]), TEAM),
+            (team_plan("b4x9tz"), "metal"),
+        ]
+        for plan, build in refused:
+            with self.subTest(build=build), self.assertRaises(Refused):
+                r.check_customers_plan(plan, "b4x9tz", build)
 
     def console(self, before, after, extra=()):
         return {"resource_changes": [

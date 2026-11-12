@@ -62,6 +62,17 @@ variable "staff_emails" {
   }
 }
 
+variable "build" {
+  type        = string
+  description = "The build type of the box. A paid order's product gives it through the catalogue (platform-order-runner BUILDS); a customer never names it. standard is the Linode host below. team-server (one bare metal host, platform#1097) is refused until its host is in this module."
+  default     = "standard"
+
+  validation {
+    condition     = var.build == "standard"
+    error_message = "Only the standard build has a host today. The team-server host is not built (platform#1097)."
+  }
+}
+
 variable "agent_name" {
   type        = string
   description = "The agent's name. Used by the Ansible role, kept here so the host record is complete."
