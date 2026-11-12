@@ -207,12 +207,37 @@ plan() {
   sandbox plan "$stack" "$name" "$src"
 }
 
+# The order runner (platform-order-runner, platform#1078) runs root mode
+# "tofu" with no terminal, as PLATFORM_TOFU_JOB=order-runner, but only for
+# tofu/customers and tofu/console and only these four commands: init, a plan
+# saved to its own state folder, show -json of that file, and apply of that
+# saved file. Its own checks read the saved plan before it applies it, so no
+# other tofu command and no other stack is open to it.
+order_runner_ok=0
+# >>> order-runner-args
+order_runner_args() { # <stack> <tofu args...>: return 0 only for an allowed command
+  local stack="$1" plan='/var/lib/platform-order-runner/[a-z0-9-]+\.tfplan'
+  shift
+  case "$stack" in tofu/customers | tofu/console) ;; *) return 1 ;; esac
+  local a IFS=' '
+  for a in "$@"; do [[ "$a" =~ [[:space:]] ]] && return 1; done
+  [[ "$*" =~ ^init\ -input=false\ -lockfile=readonly(\ -no-color)?$ ]] && return 0
+  [[ "$*" =~ ^plan\ -input=false(\ -no-color)?\ -out=${plan}$ ]] && return 0
+  [[ "$*" =~ ^show\ -json\ ${plan}$ ]] && return 0
+  [[ "$*" =~ ^apply\ -input=false(\ -no-color)?\ ${plan}$ ]] && return 0
+  return 1
+}
+# <<< order-runner-args
+
 # Root or an operator, interactive, in a copy of merged main.
 root_only() {
   # A reviewed root job with its own plan checks (platform-retire-worker,
   # #1047) runs with no terminal. sudo's env_reset drops this name for every
   # operator, so only root code can set it.
   if [ "${PLATFORM_TOFU_JOB:-}" = retire-worker ] && [ "$(id -u)" = 0 ]; then
+    return 0
+  fi
+  if [ "${PLATFORM_TOFU_JOB:-}" = order-runner ] && [ "$(id -u)" = 0 ] && [ "$order_runner_ok" = 1 ]; then
     return 0
   fi
   [ -t 0 ] || die "$mode is interactive: run it from a root shell on the gateway"
@@ -342,6 +367,13 @@ raw() {
   [ $# -ge 2 ] || usage
   local stack="$1" name
   name="$(stack_name "$stack")"
+  if [ "${PLATFORM_TOFU_JOB:-}" = order-runner ]; then
+    order_runner_args "$@" || die "the order runner may not run: tofu ${*:2} in $stack"
+    # No environment may add arguments or move state behind the check.
+    while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep -E '^TF_CLI_ARGS' || true)
+    unset TF_DATA_DIR TF_WORKSPACE TF_CLI_CONFIG_FILE TF_PLUGIN_CACHE_DIR
+    order_runner_ok=1
+  fi
   shift
   root_only
   lock "$name"

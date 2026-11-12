@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 
@@ -331,6 +332,53 @@ class Gates(unittest.TestCase):
     def test_not_installed_until_activation(self):
         defaults = (FILES.parent / "defaults" / "main.yml").read_text()
         self.assertNotIn("platform-order-runner", defaults)
+
+
+class PlatformTofuAdmitsOnlyTheRunnersCommands(unittest.TestCase):
+    """platform-tofu's order-runner gate: four tofu commands, two stacks."""
+
+    @classmethod
+    def setUpClass(cls):
+        text = (FILES / "platform-tofu").read_text()
+        cls.fn = text.split("# >>> order-runner-args\n")[1].split("# <<< order-runner-args")[0]
+
+    def allowed(self, *args):
+        return subprocess.run(["bash", "-c", self.fn + 'order_runner_args "$@"', "x", *args]).returncode == 0
+
+    def test_the_four_commands_on_the_two_stacks(self):
+        plan = "/var/lib/platform-order-runner/order-1.tfplan"
+        for stack in ("tofu/customers", "tofu/console"):
+            for args in (["init", "-input=false", "-lockfile=readonly"],
+                         ["init", "-input=false", "-lockfile=readonly", "-no-color"],
+                         ["plan", "-input=false", "-out=" + plan],
+                         ["show", "-json", plan],
+                         ["apply", "-input=false", plan],
+                         ["apply", "-input=false", "-no-color", plan]):
+                with self.subTest(stack=stack, args=args):
+                    self.assertTrue(self.allowed(stack, *args))
+
+    def test_everything_else_is_refused(self):
+        plan = "/var/lib/platform-order-runner/order-1.tfplan"
+        cases = [
+            ["tofu/estate", "show", "-json", plan],
+            ["tofu/customers/../estate", "show", "-json", plan],
+            ["tofu/customers", "apply", "-input=false", "-auto-approve"],
+            ["tofu/customers", "apply", "-input=false"],
+            ["tofu/customers", "apply", "-input=false", "/tmp/x.tfplan"],
+            ["tofu/customers", "apply", "-input=false", "/var/lib/platform-order-runner/../x.tfplan"],
+            ["tofu/customers", "destroy", "-auto-approve"],
+            ["tofu/customers", "state", "rm", "x"],
+            ["tofu/customers", "import", "a", "b"],
+            ["tofu/customers", "plan", "-input=false", "-out=" + plan, "-destroy"],
+            ["tofu/customers", "plan", "-input=false", "-out=" + plan + " -destroy"],
+            ["tofu/customers", "show", "-json", plan + "\nstate"],
+            ["tofu/customers", "output", "-json"],
+            ["tofu/customers", "init", "-input=false -lockfile=readonly"],
+            ["tofu/customers"],
+        ]
+        for args in cases:
+            with self.subTest(args=args):
+                self.assertFalse(self.allowed(*args))
 
 
 if __name__ == "__main__":

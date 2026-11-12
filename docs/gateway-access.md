@@ -92,9 +92,17 @@ standard box may not make bare metal, and a team server (platform#1097) may
 not make a Linode. It opens and closes its own Deploy record per order, and any
 surprise leaves the record open and halts every later order.
 
+`platform-tofu` admits it (`PLATFORM_TOFU_JOB=order-runner`, root only, no
+terminal) for four commands on `tofu/customers` and `tofu/console` only:
+`init`, `plan` saved under `/var/lib/platform-order-runner/`, `show -json` of
+that file, and `apply` of that saved file, with any `TF_CLI_ARGS*`,
+`TF_DATA_DIR` or `TF_WORKSPACE` removed. Every other raw command or stack is
+refused, so the runner applies only a plan that its own checks have read. This
+guards against the runner's own mistakes; it is not a boundary against root.
+
 It is not installed and nothing runs it. Its preflight lists what is still
 missing: the activation Deploy record, the console runner API and its Access
-service token, a read-only Stripe key, `platform-tofu` admission, the
+service token, a read-only Stripe key, the
 standing backup-key minter (platform#812) and the stages after the preflight.
 Until then every box is a manual cut, as above.
 
