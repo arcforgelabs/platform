@@ -84,7 +84,8 @@ Samuel's one named exception (account model design review Q1, 11 November
 2026): a paid order is the go for one fixed job,
 [`platform-order-runner`](../ansible/roles/gateway-runner/files/platform-order-runner).
 It may change only `customers/<account>.yaml` (by a one-file pull request
-that the required check merges), apply only an exact one-box plan of
+from a branch `order-runner/<order id>` that the required check merges; the
+preflight step `order-runner-scope.py` fails any other change on that branch), apply only an exact one-box plan of
 `tofu/customers` and one new record in `tofu/console`, and run only the fixed
 customer jobs. The order's product gives the box its build type through the
 catalogue on main, and each build type has its own exact plan list: a
