@@ -127,3 +127,9 @@ path "sys/raw/*" {
 path "sys/storage/raft/snapshot-force" {
   capabilities = ["deny"]
 }
+
+# Read only peer configuration for the fixed three-voter check. This endpoint
+# requires the sudo API capability, not a shell grant.
+path "sys/storage/raft/configuration" {
+  capabilities = ["read", "sudo"]
+}

@@ -1,18 +1,17 @@
 # Role: openbao
 
-Configures `prod-forge-openbao` (platform#25) and the transit unseal box
+Configures the three production Raft voters, led initially by `prod-forge-openbao` (platform#25) and the transit unseal box
 `prod-forge-openbao-unseal` (platform#675). Both hosts come from
 [`tofu/prod-forge-openbao`](../../../tofu/prod-forge-openbao/README.md).
 `openbao_seal` picks the seal: `static` (the default, the main host),
 `migrate` and then `transit` (the main host's seal move to the unseal box,
 platform#675), or `shamir` (the unseal box only; set in the inventory group
-`openbao_unseal`, run by `playbooks/openbao-unseal.yml`). The first task stops
-on any other pair.
+`openbao_unseal`, run by `playbooks/openbao-unseal.yml`). New voters -2 and -3 require transit from first start; the first task rejects static/migrate/shamir there.
 
 | Part | How |
 |---|---|
 | OpenBao | 2.7.1 from the GitHub release `.deb`, checked by sha256, held at that version. Own systemd unit: user `openbao`, no core dumps, read-only system |
-| Storage | Integrated Raft at `/var/lib/openbao/raft`, one node |
+| Storage | Integrated Raft at `/var/lib/openbao/raft`, three production voters; standalone unseal/drill |
 | Seal | `shamir` (unseal box): OpenBao's default seal, no seal stanza. Its one share is in `secrets/recovery/openbao-unseal-init-<UTC>.sops.json`, for the YubiKeys only, so after a restart it waits for `scripts/openbao/unseal-ceremony.sh`. `static` (main host, `tasks/static-seal.yml`): the 32-byte key comes from `secrets/openbao/seal-key.sops.yaml`, decrypted on the gateway and passed on stdin to `/etc/openbao/seal/<id>.key` (`root:openbao 0440`). It is never in argv, a log or a diff. The play stops if the host holds a key with another id, or a file whose sha256 differs from the SOPS key. `migrate` (main host): a fresh snapshot first, then the static stanza marked `disabled = "true"` plus `seal "transit"` (the unseal box, key `openbao-autounseal`); OpenBao restarts sealed in migration mode, and `platform-openbao seal-migrate` finishes it with the recovery key. `transit` (main host, after the move): the transit stanza only. Its token comes from `secrets/openbao/transit-token.sops.yaml` to `/etc/openbao/seal/transit.env` (`root 0600`, `BAO_TOKEN`, `tasks/transit-seal.yml`) |
 | TLS | Tailscale HTTPS certificate for the tailnet name, renewed weekly. The private key is made on the host |
 | Network | Listens on 8200. The Linode Cloud Firewall (attached at create time) drops all inbound traffic; the `openbao_guard` nftables table drops 8200 and 8201 on every interface except `lo` and `tailscale0`, and `openbao.service` requires it. The same table drops SSH (22) off the tailnet. sshd is key-only with the gateway's deploy key; Tailscale SSH stays off (security#11), and the role fails if it is on |
@@ -127,3 +126,45 @@ It also refuses a main accessor and preserves another open recovery flow.
 Its native cryptographic lifecycle takes about 13 seconds.
 A cheaper mock cannot prove actual token rejection or SOPS custody.
 This is a new operation, not a reproduced stock defect.
+
+## Three-voter production rollout (#743)
+
+The openbao inventory group owns exactly the main voter and nodes -2/-3;
+openbao_raft_new contains only the new nodes. The dedicated raft-playbook command
+checks the existing main seal is unsealed transit BEFORE any role change, then
+configures all three serially with transit. The ordinary playbook excludes openbao_raft_new, preserving #734 migration on
+main and the standalone drill. The role also rejects static on new nodes. No init on followers.
+
+TLS uses the role's existing Tailscale HTTPS certificates (public Let's Encrypt
+chain), system ca-certificates bundle and explicit peer DNS servername in each
+retry_join. It deliberately does not introduce the 4.2 machine identity CA as a
+second server-TLS owner. API joins are HTTPS on 8200; cluster_addr advertises each
+host's tailnet FQDN on 8201 (OpenBao negotiates cluster mTLS itself). The listener
+binds 8201 on all interfaces so tailnet startup order does not prevent startup;
+the create-time cloud firewall and host nft guard keep it tailnet-only.
+
+Every voter keeps its own snapshot key. raft-staff registers the new nodes’ public
+certificates through existing ephemeral-root staff setup; no new standing auth
+write capability is granted. The gateway policy gains read+sudo on the exact
+Raft configuration endpoint for raft-check, no peer mutation. Snapshot jobs first
+query local /sys/leader, fail on unknown state, skip standbys before sign-in/upload,
+and use a stable prod-forge-openbao R2 prefix. A leadership change during a running
+snapshot may visibly duplicate a snapshot once; no distributed scheduler is added.
+Audit uploads remain per-node with separate credentials. New-node R2 SOPS inputs
+are host-specific and MUST exist before the role; main's IP-locked keys are never
+shared. The snapshot freshness alert in tofu/grafana/security.tf aggregates the three
+production voters into one backup domain, independently from unseal/drill.
+
+Deploy/queue source and explicit unrun/bootstrap/restore gates:
+[docs/deploy-drafts/openbao-raft](../../../docs/deploy-drafts/openbao-raft/record.md).
+The platform#675 follow-up **Transit-sealed isolated restore drill** remains a live gate, not a claim that the old
+static-only drill works. No resources or credentials were created by this source.
+
+
+The drill role rejects production transit/migrate seals before SOPS lookups.
+The separate tag:openbao-drill grants no production/unseal route. The system CA
+bundle remains deliberate: Tailscale renews public HTTPS certificate chains; pinning
+one issuing intermediate would introduce another rotation owner and could strand
+joins. DNS servername verification and tailnet peer restrictions remain mandatory.
+Before raft-staff, raft-playbook must have pinned both new hosts using the existing
+Ansible accept-new policy; strict verification in staff setup must never be relaxed.

@@ -27,6 +27,13 @@ DRILL=prod-forge-openbao-drill
 R2_ENV=/etc/arcforge/secrets/openbao/r2-reader.env
 OPENBAO_SNAPSHOT_BUCKET=arcforge-openbao-snapshots
 
+# The static-only drill must fail before downloading, initialising or restoring
+# anything after #734. Transit restore is a separate reviewed follow-up.
+BAO_ADDR="$(bao_addr "$OPENBAO_HOST")"
+export BAO_ADDR
+seal="$(curl --fail --silent --show-error "$BAO_ADDR/v1/sys/seal-status" | jq -er .type)"
+[ "$seal" = static ] || die "restore drill supports static seal only; transit restore follow-up required; nothing done"
+
 work="$(mktemp -d /run/openbao-drill.XXXXXX)"
 trap 'rm -rf "$work"' EXIT
 READER="$work/r2-reader.curlrc"

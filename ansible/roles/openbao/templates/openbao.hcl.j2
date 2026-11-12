@@ -1,5 +1,5 @@
 # {{ ansible_managed }}
-# One node, integrated Raft storage. Seal: {{ openbao_seal }} (platform#25,
+# Integrated Raft storage. Seal: {{ openbao_seal }} (platform#25,
 # #675: the transit unseal box uses the default Shamir seal).
 ui        = false
 log_level = "info"
@@ -7,11 +7,18 @@ log_level = "info"
 # (tasks/main.yml, platform#543), so memory is never paged to disk.
 
 api_addr     = "https://{{ openbao_fqdn }}:{{ openbao_port }}"
-cluster_addr = "https://127.0.0.1:{{ openbao_cluster_port }}"
+cluster_addr = "https://{{ openbao_fqdn }}:{{ openbao_cluster_port }}"
 
 storage "raft" {
   path    = "{{ openbao_data_dir }}"
   node_id = "{{ inventory_hostname }}"
+{% for peer in openbao_raft_peers if peer != inventory_hostname %}
+  retry_join {
+    leader_api_addr       = "https://{{ peer }}.{{ openbao_fqdn.split('.', 1)[1] }}:{{ openbao_port }}"
+    leader_tls_servername = "{{ peer }}.{{ openbao_fqdn.split('.', 1)[1] }}"
+    leader_ca_cert_file   = "/etc/ssl/certs/ca-certificates.crt"
+  }
+{% endfor %}
 }
 
 # All interfaces, so a slow tailnet start cannot stop OpenBao. The Linode
@@ -19,7 +26,7 @@ storage "raft" {
 # except loopback and tailscale0.
 listener "tcp" {
   address         = "0.0.0.0:{{ openbao_port }}"
-  cluster_address = "127.0.0.1:{{ openbao_cluster_port }}"
+  cluster_address = "0.0.0.0:{{ openbao_cluster_port }}"
   tls_cert_file   = "/etc/openbao/tls/tls.crt"
   tls_key_file    = "/etc/openbao/tls/tls.key"
   tls_min_version = "tls13"
