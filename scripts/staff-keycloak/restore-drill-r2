@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Restore drill from R2 for the staff Keycloak (platform#721, build step 3.7).
+# Run on workstation-01, where Samuel's YubiKey is. Prints counts only: no
+# user name, email or key value.
+#
+#   scripts/staff-keycloak/restore-drill-r2 [<sealed file>]
+#
+# Before: on prod-forge-gateway, a one-hour read key and the newest sealed
+# copy (tofu/staff-keycloak-host README, Off-box copy, Restore drill from R2):
+#   sudo -n mint-token mint staff-keycloak-r2-reader-<date> ...
+#   sudo -n platform-staff-keycloak fetch-sealed
+# With no argument, this copies that file from the gateway over SSH (host
+# alias prod-forge-gateway). The copy is sealed, so the copy step is safe.
+#
+# Then: age-plugin-yubikey asks for the YubiKey PIN and a touch. The plain
+# dump goes only into a tmpfs folder; a throwaway PostgreSQL container with no
+# network restores it, the counts print, and the trap shreds the folder and
+# removes the container, pass or fail.
+set -euo pipefail
+umask 077
+
+PG_IMAGE=docker.io/library/postgres:18.4-trixie@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636
+GATEWAY="${STAFF_KEYCLOAK_GATEWAY:-prod-forge-gateway}"
+REMOTE_DIR=/var/lib/platform-staff-keycloak-out
+
+die() { echo "restore-drill-r2: $*" >&2; exit 1; }
+say() { echo "restore-drill-r2: $*" >&2; }
+
+for t in age age-plugin-yubikey shred; do
+  command -v "$t" >/dev/null || die "$t is missing (scripts/yubikey-setup.sh installs age and age-plugin-yubikey)"
+done
+if command -v podman >/dev/null; then ctr=podman
+elif command -v docker >/dev/null; then ctr=docker
+else die "podman or docker is needed for the throwaway PostgreSQL"; fi
+
+base="${XDG_RUNTIME_DIR:-/dev/shm}"
+[ "$(stat -f -c %T "$base")" = tmpfs ] || die "$base is not tmpfs: the plain dump must stay in memory"
+work="$(mktemp -d "$base/staff-keycloak-drill.XXXXXX")"
+name="staff-keycloak-drill-$$"
+cleanup() {
+  "$ctr" rm -f "$name" >/dev/null 2>&1 || true
+  find "$work" -type f -exec shred -u {} + 2>/dev/null || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+if [ $# -ge 1 ]; then
+  sealed="$1"
+else
+  # Exactly one file: fetch-sealed clears the folder first.
+  # shellcheck disable=SC2029 # REMOTE_DIR is a fixed path, expanded here on purpose.
+  remote="$(ssh "$GATEWAY" "ls -1 $REMOTE_DIR/keycloak-*.dump.age" | tail -n 1)"
+  [ -n "$remote" ] || die "no sealed copy on $GATEWAY; run fetch-sealed there first"
+  sealed="$work/$(basename "$remote")"
+  scp -q "$GATEWAY:$remote" "$sealed"
+fi
+[ -f "$sealed" ] || die "no file $sealed"
+head -c 21 "$sealed" | grep -q '^age-encryption.org/v1' || die "$sealed is not an age file"
+say "sealed copy $(basename "$sealed"), $(stat -c %s "$sealed") bytes"
+
+# The identity stubs only name the YubiKey slots; they hold no secret.
+age-plugin-yubikey --identity >"$work/identities.txt" 2>/dev/null \
+  || die "no YubiKey found: plug in one of the three backup YubiKeys"
+say "decrypting: enter the YubiKey PIN, then touch the key"
+age --decrypt --identity "$work/identities.txt" --output "$work/keycloak.dump" "$sealed"
+
+# Throwaway PostgreSQL: no network, data in memory, removed by the trap.
+"$ctr" run -d --name "$name" --network none --tmpfs /var/lib/postgresql:rw \
+  -e POSTGRES_PASSWORD=drill -e POSTGRES_DB=keycloak \
+  -v "$work/keycloak.dump:/drill/keycloak.dump:ro,Z" "$PG_IMAGE" >/dev/null
+# Ask over TCP: the image's first-start init server listens on the socket
+# only, so a TCP answer means the real server is up.
+ready() { "$ctr" exec "$name" pg_isready -q -h 127.0.0.1 -U postgres -d keycloak 2>/dev/null; }
+for _ in $(seq 1 60); do ready && break; sleep 1; done
+ready || die "PostgreSQL did not start"
+"$ctr" exec "$name" pg_restore -U postgres -d keycloak --no-owner --no-privileges --exit-on-error \
+  /drill/keycloak.dump >/dev/null || die "pg_restore failed"
+
+q() { "$ctr" exec "$name" psql -U postgres -d keycloak -At -F ' ' -v ON_ERROR_STOP=1 -c "$1"; }
+echo "people per realm (realm count):"
+q "SELECT r.name, count(u.id) FROM realm r LEFT JOIN user_entity u ON u.realm_id = r.id AND u.service_account_client_link IS NULL GROUP BY r.name ORDER BY 1"
+echo "credentials per realm and type (realm type count):"
+q "SELECT r.name, c.type, count(*) FROM credential c JOIN user_entity u ON u.id = c.user_id JOIN realm r ON r.id = u.realm_id GROUP BY 1, 2 ORDER BY 1, 2"
+echo "key providers per realm (realm name):"
+q "SELECT r.name, c.name FROM component c JOIN realm r ON r.id = c.realm_id WHERE c.provider_type = 'org.keycloak.keys.KeyProvider' ORDER BY 1, 2"
+staff="$(q "SELECT count(*) FROM credential c JOIN user_entity u ON u.id = c.user_id JOIN realm r ON r.id = u.realm_id WHERE r.name = 'staff' AND c.type LIKE 'webauthn%'")"
+master="$(q "SELECT count(*) FROM credential c JOIN user_entity u ON u.id = c.user_id JOIN realm r ON r.id = u.realm_id WHERE r.name = 'master' AND c.type LIKE 'webauthn%'")"
+if [ "${staff:-0}" -gt 0 ] && [ "${master:-0}" -gt 0 ]; then
+  echo "result PASS: $staff staff and $master master passkeys restored from $(basename "$sealed")"
+else
+  echo "result FAIL: staff passkeys ${staff:-0}, master passkeys ${master:-0}"
+  exit 1
+fi

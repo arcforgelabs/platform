@@ -1,0 +1,42 @@
+---
+# Dedicated production rollout after #734's seal migration. The preflight is
+# deliberately before all role changes, even to the existing main voter.
+- name: Check the production transit seal before the Raft rollout
+  hosts: localhost
+  any_errors_fatal: true
+  gather_facts: false
+  tasks:
+    - name: Read main OpenBao seal status over verified tailnet TLS
+      ansible.builtin.uri:
+        url: https://prod-forge-openbao.tail652898.ts.net:8200/v1/sys/seal-status
+        return_content: true
+      register: openbao_main_seal
+    - name: Refuse until the main voter is migrated and unsealed
+      ansible.builtin.assert:
+        that:
+          - openbao_main_seal.json.type == 'transit'
+          - not openbao_main_seal.json.sealed
+          - not (openbao_main_seal.json.migration | default(false))
+        quiet: true
+
+- name: Configure production Raft voters one at a time
+  hosts: openbao
+  serial: 1
+  any_errors_fatal: true
+  gather_facts: true
+  vars:
+    openbao_seal: transit
+  roles:
+    - openbao
+
+  post_tasks:
+    - name: Complete this voter's configuration before the next voter
+      ansible.builtin.meta: flush_handlers
+    - name: Wait for this voter to join and unseal
+      ansible.builtin.uri:
+        url: "https://{{ openbao_fqdn }}:8200/v1/sys/seal-status"
+        return_content: true
+      register: openbao_join_status
+      until: not openbao_join_status.json.sealed and openbao_join_status.json.type == 'transit'
+      retries: 30
+      delay: 2

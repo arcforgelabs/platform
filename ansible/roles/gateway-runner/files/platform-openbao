@@ -17,6 +17,12 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day", platform#219):
     drill-playbook
                 ansible-playbook -i inventory/drill.yml playbooks/openbao.yml:
                 the throwaway restore-drill host only
+    raft-playbook
+                configure the three production voters serially; main must
+                already use transit (#734). Never includes unseal/drill.
+    raft-staff  staff setup plus snapshot cert registration; recovery key
+                on stdin through staff-ceremony.sh --raft
+    raft-check  read-only list-peers; requires exactly three named voters
     init        scripts/openbao/init.sh
     staff       scripts/openbao/staff-setup.sh: staff and machine sign-in
                 (platform#220). Reads the recovery key on stdin, from
@@ -50,7 +56,8 @@ Steps (tofu/prod-forge-openbao/README.md, "Install day", platform#219):
                 for the deployed main seal token; never renews it
     snapshot-check
                 scripts/openbao/snapshot-check.sh: read-only, shows that
-                the main host's hourly snapshot uploaded in the last 2 hours
+                one voter (the leader) uploaded its hourly snapshot in the
+                last 2 hours
     publish     no script: makes the SOPS files that an earlier step left in
                 out/<commit>-*/ readable to the operator (folders 0755,
                 SOPS files 0644). Every step does this at its end too.
@@ -89,7 +96,10 @@ STEPS = {
     "bootstrap": ("", ["scripts/openbao/gateway-bootstrap.sh"]),
     "playbook": ("ansible", ["ansible-playbook", "playbooks/openbao.yml"]),
     "drill-playbook": ("ansible", ["ansible-playbook", "-i", "inventory/drill.yml", "playbooks/openbao.yml"]),
+    "raft-playbook": ("ansible", ["ansible-playbook", "playbooks/openbao-raft.yml"]),
+    "raft-check": ("", ["scripts/openbao/raft-check.sh"]),
     "init": ("", ["scripts/openbao/init.sh"]),
+    "raft-staff": ("", ["scripts/openbao/staff-setup.sh"]),
     "staff": ("", ["scripts/openbao/staff-setup.sh"]),
     "drill-token-mint": ("", ["scripts/openbao/staff-setup.sh", "--drill-token-mint"]),
     "drill-token-revoke": ("", ["scripts/openbao/staff-setup.sh", "--drill-token-revoke"]),
@@ -228,6 +238,8 @@ def main(argv: list[str]) -> int:
     # file with it (playbooks/openbao.yml); the scripts default to it too.
     env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1",
            "PLATFORM_OPENBAO_OUT": out, "SOPS_AGE_KEY_FILE": SOPS_KEY}
+    if step == "raft-staff":
+        env["OPENBAO_REGISTER_RAFT_CERTS"] = "1"
     if step in DRILL_HOST:
         return drill_host(step, dest, env)
     cwd, cmd = STEPS[step]

@@ -84,7 +84,8 @@ Samuel's one named exception (account model design review Q1, 11 November
 2026): a paid order is the go for one fixed job,
 [`platform-order-runner`](../ansible/roles/gateway-runner/files/platform-order-runner).
 It may change only `customers/<account>.yaml` (by a one-file pull request
-that the required check merges), apply only an exact one-box plan of
+from a branch `order-runner/<order id>` that the required check merges; the
+preflight step `order-runner-scope.py` fails any other change on that branch), apply only an exact one-box plan of
 `tofu/customers` and one new record in `tofu/console`, and run only the fixed
 customer jobs. The order's product gives the box its build type through the
 catalogue on main, and each build type has its own exact plan list: a
@@ -92,9 +93,17 @@ standard box may not make bare metal, and a team server (platform#1097) may
 not make a Linode. It opens and closes its own Deploy record per order, and any
 surprise leaves the record open and halts every later order.
 
+`platform-tofu` admits it (`PLATFORM_TOFU_JOB=order-runner`, root only, no
+terminal) for four commands on `tofu/customers` and `tofu/console` only:
+`init`, `plan` saved under `/var/lib/platform-order-runner/`, `show -json` of
+that file, and `apply` of that saved file, with any `TF_CLI_ARGS*`,
+`TF_DATA_DIR` or `TF_WORKSPACE` removed. Every other raw command or stack is
+refused, so the runner applies only a plan that its own checks have read. This
+guards against the runner's own mistakes; it is not a boundary against root.
+
 It is not installed and nothing runs it. Its preflight lists what is still
 missing: the activation Deploy record, the console runner API and its Access
-service token, a read-only Stripe key, `platform-tofu` admission, the
+service token, a read-only Stripe key, the
 standing backup-key minter (platform#812) and the stages after the preflight.
 Until then every box is a manual cut, as above.
 
@@ -460,3 +469,21 @@ script has printed every path and waits at `Approve these N reads? Type yes:`,
 or the job has printed its code. A `yes` typed before that goes to the wrong
 prompt and does not count, and a device code expires while it waits. Post such
 an ask at once, as a live-timer ask, with the time it expires.
+
+### OpenBao Raft commands (#743)
+
+OpenBao-only additions to the existing fixed platform-openbao dispatcher:
+- sudo -n platform-openbao raft-playbook main: preflight main's unsealed
+  transit seal, then serial role on the three production voters, never drill/unseal.
+- scripts/openbao/staff-ceremony.sh --raft main: workstation recovery-kit
+  PIN/touch; pipes only the recovery key to fixed raft-staff on the gateway.
+  Applies reviewed policies and registers host-local snapshot public certificates,
+  then revokes ephemeral root. No arbitrary flags/hosts/files reach the dispatcher.
+- sudo -n platform-openbao raft-check main: read-only Raft peer table; succeeds
+  only for exactly the three named voters with one leader. No token output.
+
+These are source interfaces, not installed commands or live approval. Each needs
+reviewed merged main, a Deploy record, coordinator slot and Samuel's own typed go.
+Drafts and remaining gates: deploy-drafts/openbao-raft/record.md. Customer commands,
+runtime secret-delivery changes (#756/#758) and bootstrap/logging (#748) have
+separate owners; this section changes none of their command contracts.

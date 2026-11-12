@@ -35,7 +35,8 @@ security_agent_keycloak_management_scheme: http
 security_agent_keycloak_cert_url: "https://{{ inventory_hostname }}.tail652898.ts.net/"   # set per box
 # A box whose own backup job writes no age metric: the newest file that
 # matches is the last backup (keycloak_backup_last_success_timestamp_seconds).
-# Empty: the box writes the metric itself (prod-keycloak).
+# Empty: the box writes the metric itself (prod-keycloak, and
+# prod-staff-keycloak since #721), and an older age timer is removed.
 security_agent_backup_glob: ""
 
 # Where Grafana push tokens come from: the tofu/grafana stack's sensitive

@@ -1,0 +1,14 @@
+{
+  "personal": {
+    "label": "Personal claw",
+    "build": "standard",
+    "price_state": "draft",
+    "draft_price_aud_month": 865
+  },
+  "team-server": {
+    "label": "Team server",
+    "build": "team-server",
+    "price_state": "draft",
+    "draft_price_aud_month": 11465
+  }
+}

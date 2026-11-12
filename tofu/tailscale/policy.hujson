@@ -54,6 +54,9 @@
     // tag:openbao owns it so that the stack's join client, made for
     // tag:openbao, can make the box's join key without a new client.
     "tag:openbao-unseal": ["autogroup:owner", "tag:openbao"],
+    // The OpenBao restore drill (#742): kept apart from the production
+    // voters. tag:openbao owns it for the same join-client reason.
+    "tag:openbao-drill": ["autogroup:owner", "tag:openbao"],
     "tag:keycloak": ["autogroup:owner"],
   },
 
@@ -204,6 +207,19 @@
       "src": ["tag:gateway"],
       "dst": ["tag:openbao-unseal"],
       "ip": ["tcp:22", "tcp:8200"],
+    },
+    {
+      // The restore drill (#742): only the gateway installs and checks it.
+      "src": ["tag:gateway"],
+      "dst": ["tag:openbao-drill"],
+      "ip": ["tcp:22", "tcp:8200"],
+    },
+    {
+      // Raft (#742, #743): the three production voters reach each other's
+      // API and cluster port, never SSH.
+      "src": ["tag:openbao"],
+      "dst": ["tag:openbao"],
+      "ip": ["tcp:8200", "tcp:8201"],
     },
     {
       // The OpenBao nodes' transit seal: encrypt and decrypt only.
@@ -418,13 +434,27 @@
       "deny": ["tag:openbao:8201"],
     },
     {
-      // Nothing else reaches OpenBao. It reaches only wazuh-1's agent port.
+      // Voters reach each other's API and Raft port, never another host's SSH.
       "src": "tag:openbao",
-      "deny": ["tag:gateway:22", "tag:gateway:2222", "tag:customer:2222", "tag:staff-keycloak:22", "tag:staff-keycloak:8443", "tag:workstation:22"],
+      "accept": ["tag:openbao:8200", "tag:openbao:8201"],
+      "deny": ["tag:openbao:22", "tag:gateway:22", "tag:gateway:2222", "tag:customer:2222", "tag:staff-keycloak:22", "tag:staff-keycloak:8443", "tag:workstation:22"],
     },
     {
       "src": "tag:customer",
-      "deny": ["tag:openbao:8200", "tag:openbao:22"],
+      "deny": ["tag:openbao:8200", "tag:openbao:8201", "tag:openbao:22"],
+    },
+    {
+      "src": "tag:openbao-drill",
+      "deny": ["tag:openbao:22", "tag:openbao:8200", "tag:openbao:8201", "tag:openbao-unseal:8200"],
+    },
+    {
+      "src": "tag:openbao",
+      "deny": ["tag:openbao-drill:22", "tag:openbao-drill:8200", "tag:openbao-drill:8201"],
+    },
+    {
+      "src": "tag:gateway",
+      "accept": ["tag:openbao-drill:22", "tag:openbao-drill:8200"],
+      "deny": ["tag:openbao-drill:8201"],
     },
     {
       "src": "tag:gateway",

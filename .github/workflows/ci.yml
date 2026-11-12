@@ -62,7 +62,7 @@ jobs:
         BASE: ${{ github.event.pull_request.base.sha }}
         HEAD: ${{ github.event.pull_request.head.sha }}
         SCOPES: '{"check-shard": ["tofu/**", "versions.yaml", "docs/ssh-exceptions.md", "docs/tag-exceptions.md"], "security-fast": ["**"], "checks-box-policy": ["tofu/**", "ansible/**", "scripts/policy/**",
-          "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "versions.yaml"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-console":
+          "docs/box-exceptions.md"], "checks-roles": ["ansible/**", "scripts/**", "versions.yaml", "catalogue/**"], "check-docs": ["docs/**"], "checks-arc-a2a": ["tofu/arc-a2a/**"], "checks-console":
           ["tofu/console/**", "customers/**", "scripts/console/**"], "checks-ui": ["ui/**", "tofu/console/bundle/**", "scripts/console/**"], "checks-extensions": ["extensions/**"], "checks-ui-sign-in": ["ui/theme/**", "ui/e2e/**", "ui/pnpm-lock.yaml", "tofu/keycloak/**", "ansible/roles/keycloak/**"], "checks-clawsweeper-worker": ["tofu/clawsweeper-worker/**", "scripts/clawsweeper/**"], "checks-crabbox-coordinator": ["tofu/crabbox-coordinator/**", "scripts/crabbox/**"], "checks-customers-tofu-test": ["versions.yaml",
           "scripts/install-ansible", "customers/**", "tofu/customers/**", "tofu/bootstrap/**", "tofu/modules/customer-gateway/**", "tofu/modules/team-server/**", "tofu/modules/gateway-host/**", "tofu/modules/gateway-edge/**", "tofu/maintenance-gateway/**",
           "scripts/customers/**", "ansible/roles/openclaw-gateway/**", "hosts/prod-arc-haven/memory/**", "hosts/prod-arc-maint-01/**", "hosts/prod-arc-haven-02/**", "ansible/playbooks/team-gateway.yml",
@@ -77,6 +77,15 @@ jobs:
           "tofu/grafana/**"], "checks-workstation": ["versions.yaml", "scripts/install-ansible", "tofu/tailscale/devices.*", "tofu/tailscale/policy.hujson", "tofu/tailscale/test-devices.py", "ansible/inventory/hosts.yml",
           "ansible/playbooks/workstation.yml", "ansible/roles/workstation/**", "ansible/playbooks/workstation-audit.yml", "scripts/workstation/**", "workstations/**"], "checks-zone-security": ["tofu/zone-security/**"]}'
       run: python3 -I .github/scripts/ci-scope.py >> "$GITHUB_OUTPUT"
+    - name: An order runner pull request changes only one customer file
+      env:
+        EVENT: ${{ github.event_name }}
+        BASE: ${{ github.event.pull_request.base.sha }}
+        HEAD: ${{ github.event.pull_request.head.sha }}
+        HEAD_REF: ${{ github.head_ref }}
+      run: |
+        python3 -I .github/scripts/test-order-runner-scope.py
+        python3 -I .github/scripts/order-runner-scope.py
   check-shard:
     needs: preflight
     if: needs.preflight.outputs.check_shard == 'true'
@@ -244,6 +253,16 @@ jobs:
       run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/gateway-runner/tests/test-cloudflared-package.py'
     - name: OpenBao audit uploads use a separate R2 key and endpoint
       run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/openbao/tests/test-r2-audit.py'
+    - name: OpenBao three-voter check (offline)
+      run: python3 -I scripts/openbao/test-raft-check.py
+    - name: OpenBao Raft TLS and leader-only snapshot jobs (offline)
+      run: '"$RUNNER_TEMP/venv/bin/python3" -I ansible/roles/openbao/tests/test-raft.py'
+    - name: OpenBao snapshot freshness after leader failover (native PromQL)
+      run: |
+        # Extract only the test tool: no package install or daemon start.
+        promtool_dir="$(mktemp -d "$RUNNER_TEMP/promtool.XXXXXX")"
+        (cd "$promtool_dir" && apt-get download promtool && dpkg-deb -x ./*.deb .)
+        PATH="$promtool_dir/usr/bin:$PATH" python3 -I scripts/openbao/test-snapshot-alert.py
     - name: Failed container setup stops before attack verdicts
       run: python3 -I ansible/roles/gateway-runner/tests/test-container-dependencies.py
     - name: Attacks on platform-tofu and the operator sudo rule
@@ -925,7 +944,8 @@ jobs:
         bash -n scripts/workstation/bootstrap-linux
         bash -n ansible/roles/workstation/files/rustdesk-options.sh
         shellcheck scripts/workstation/bootstrap-linux scripts/workstation/enrol-disk-keys \
-          ansible/roles/workstation/files/rustdesk-options.sh ansible/roles/workstation/tests/test-local.sh
+          ansible/roles/workstation/files/rustdesk-options.sh ansible/roles/workstation/tests/test-local.sh \
+          scripts/staff-keycloak/restore-drill-r2
         python3 -I -m py_compile scripts/workstation/audit-linux scripts/workstation/make-autoinstall
         pwsh -NoProfile -Command '
           foreach ($f in "scripts/workstation/bootstrap-windows.ps1", "scripts/workstation/audit-windows.ps1", "ansible/roles/workstation/files/rustdesk-options.ps1") {

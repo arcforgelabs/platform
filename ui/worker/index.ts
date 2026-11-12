@@ -6,6 +6,8 @@
 //   KEYCLOAK_ISSUER, KEYCLOAK_CLIENT_ID, CONSOLE_ORIGIN; secrets
 //   KEYCLOAK_CLIENT_SECRET, KEYCLOAK_ACCESS_CLIENT_ID,
 //   KEYCLOAK_ACCESS_CLIENT_SECRET (keycloak.ts)
+//   order runner API (optional): var RUNNER_ACCESS_AUD, secret
+//   RUNNER_CLIENT_ID, and the D1 CHECKOUT_DB (runner.ts)
 import { AccessError, verifyAccess } from './access'
 import { HttpError } from './authz'
 import {
@@ -27,8 +29,9 @@ import { boxesOn, handleBoxes } from './routes/boxes'
 import { json, type Route, type RouteContext } from './routes/context'
 import { handleCredits } from './routes/credits'
 import { handleTeam } from './routes/team'
+import { handleRunner, type RunnerEnv } from './runner'
 
-export interface Env extends CheckoutEnv, CreditsEnv, KeycloakEnv {
+export interface Env extends CheckoutEnv, CreditsEnv, KeycloakEnv, RunnerEnv {
   ASSETS: Fetcher
   CLAWS: KVNamespace
   ACCESS_TEAM_DOMAIN: string
@@ -176,12 +179,16 @@ const security = {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url)
-    const res = url.pathname.startsWith('/api/')
-      ? await handleApi(request, env)
-      : url.pathname.startsWith('/checkout/') ||
-          url.pathname === '/webhooks/stripe'
-        ? await handleCheckout(request, env, directoryFrom(env) ?? undefined)
-        : await env.ASSETS.fetch(request)
+    // The runner API has its own Access app and token (runner.ts): it never
+    // takes a person's sign-in, and a person's route never takes the token.
+    const res = url.pathname.startsWith('/api/runner/')
+      ? await handleRunner(request, env)
+      : url.pathname.startsWith('/api/')
+        ? await handleApi(request, env)
+        : url.pathname.startsWith('/checkout/') ||
+            url.pathname === '/webhooks/stripe'
+          ? await handleCheckout(request, env, directoryFrom(env) ?? undefined)
+          : await env.ASSETS.fetch(request)
     const out = new Response(res.body, res)
     for (const [k, v] of Object.entries(security)) out.headers.set(k, v)
     if (

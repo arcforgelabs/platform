@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 
@@ -30,7 +31,7 @@ Refused = r.Refused
 ORDER_A = "11111111-1111-4111-8111-111111111111"
 ORDER_B = "22222222-2222-4222-8222-222222222222"
 BUYER = "33333333-3333-4333-8333-333333333333"
-CATALOGUE = {"personal": {}, "team-server": {"build": "team-server"}}
+CATALOGUE = {"personal": {"price_state": "locked"}, "team-server": {"build": "team-server", "price_state": "locked"}}
 TEAM = "team-server"
 
 
@@ -90,6 +91,8 @@ class OrderChecks(unittest.TestCase):
             order(agent_name=""),
             order(agent_name="x" * 41),
             {**order(), "extra": 1},
+            order(livemode=1),
+            order(livemode="true"),
         ]
         for bad in cases:
             with self.subTest(bad=bad), self.assertRaises(Refused):
@@ -101,6 +104,36 @@ class OrderChecks(unittest.TestCase):
         for entry in ({"build": "metal"}, {"build": None}, {"build": ["team-server"]}, "team-server", None):
             with self.subTest(entry=entry), self.assertRaises(Refused):
                 r.check_order(order(sku="odd"), {"odd": entry}, set())
+
+    def test_a_draft_price_is_never_sold_live(self):
+        draft = {"personal": {"price_state": "draft"}}
+        with self.assertRaises(Refused):
+            r.check_order(order(), draft, set())
+        r.check_order(order(livemode=False), draft, {"c7k2mq"})
+
+    def test_the_repository_catalogue_loads(self):
+        catalogue, accounts = r.load_catalogue(str(REPO))
+        self.assertIn("c0test", accounts)
+        for sku in catalogue:
+            r.build_of(sku, catalogue)
+
+    def test_a_bad_catalogue_is_refused(self):
+        cases = [
+            ({"personal": {"build": "standard"}}, []),
+            ({"personal": {"price_state": "final"}}, []),
+            ({"personal": {"price_state": []}}, []),
+            ({"personal": {"price_state": "draft", "price": 1}}, []),
+            ({"Bad Name": {"price_state": "draft"}}, []),
+            ({}, []),
+            ({"personal": {"price_state": "draft"}}, ["not-an-id"]),
+        ]
+        for catalogue, accounts in cases:
+            with self.subTest(catalogue=catalogue, accounts=accounts), tempfile.TemporaryDirectory() as root:
+                os.makedirs(os.path.join(root, "catalogue"))
+                Path(root, r.CATALOGUE).write_text(json.dumps(catalogue))
+                Path(root, r.TEST_ACCOUNTS).write_text(json.dumps(accounts))
+                with self.assertRaises(Refused):
+                    r.load_catalogue(root)
 
     def test_a_test_mode_order_needs_the_test_list(self):
         with self.assertRaises(Refused):
@@ -299,6 +332,53 @@ class Gates(unittest.TestCase):
     def test_not_installed_until_activation(self):
         defaults = (FILES.parent / "defaults" / "main.yml").read_text()
         self.assertNotIn("platform-order-runner", defaults)
+
+
+class PlatformTofuAdmitsOnlyTheRunnersCommands(unittest.TestCase):
+    """platform-tofu's order-runner gate: four tofu commands, two stacks."""
+
+    @classmethod
+    def setUpClass(cls):
+        text = (FILES / "platform-tofu").read_text()
+        cls.fn = text.split("# >>> order-runner-args\n")[1].split("# <<< order-runner-args")[0]
+
+    def allowed(self, *args):
+        return subprocess.run(["bash", "-c", self.fn + 'order_runner_args "$@"', "x", *args]).returncode == 0
+
+    def test_the_four_commands_on_the_two_stacks(self):
+        plan = "/var/lib/platform-order-runner/order-1.tfplan"
+        for stack in ("tofu/customers", "tofu/console"):
+            for args in (["init", "-input=false", "-lockfile=readonly"],
+                         ["init", "-input=false", "-lockfile=readonly", "-no-color"],
+                         ["plan", "-input=false", "-out=" + plan],
+                         ["show", "-json", plan],
+                         ["apply", "-input=false", plan],
+                         ["apply", "-input=false", "-no-color", plan]):
+                with self.subTest(stack=stack, args=args):
+                    self.assertTrue(self.allowed(stack, *args))
+
+    def test_everything_else_is_refused(self):
+        plan = "/var/lib/platform-order-runner/order-1.tfplan"
+        cases = [
+            ["tofu/estate", "show", "-json", plan],
+            ["tofu/customers/../estate", "show", "-json", plan],
+            ["tofu/customers", "apply", "-input=false", "-auto-approve"],
+            ["tofu/customers", "apply", "-input=false"],
+            ["tofu/customers", "apply", "-input=false", "/tmp/x.tfplan"],
+            ["tofu/customers", "apply", "-input=false", "/var/lib/platform-order-runner/../x.tfplan"],
+            ["tofu/customers", "destroy", "-auto-approve"],
+            ["tofu/customers", "state", "rm", "x"],
+            ["tofu/customers", "import", "a", "b"],
+            ["tofu/customers", "plan", "-input=false", "-out=" + plan, "-destroy"],
+            ["tofu/customers", "plan", "-input=false", "-out=" + plan + " -destroy"],
+            ["tofu/customers", "show", "-json", plan + "\nstate"],
+            ["tofu/customers", "output", "-json"],
+            ["tofu/customers", "init", "-input=false -lockfile=readonly"],
+            ["tofu/customers"],
+        ]
+        for args in cases:
+            with self.subTest(args=args):
+                self.assertFalse(self.allowed(*args))
 
 
 if __name__ == "__main__":

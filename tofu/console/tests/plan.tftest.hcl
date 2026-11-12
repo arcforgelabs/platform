@@ -183,3 +183,36 @@ run "no_internal_boxes_without_the_arc_forge_account" {
     error_message = "With no Arc Forge account, the console lists none of our own boxes."
   }
 }
+
+run "no_runner_api_by_default" {
+  command = plan
+  variables { console_bundle_dir = "tests/fixtures/bundle" }
+
+  assert {
+    condition     = length(cloudflare_zero_trust_access_application.order_runner) == 0 && length(cloudflare_zero_trust_access_service_token.order_runner) == 0 && !contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "RUNNER_ACCESS_AUD")
+    error_message = "The runner API has no Access app, token or Worker value until order_runner_api is true."
+  }
+}
+
+run "runner_api_behind_its_own_service_token" {
+  command = plan
+  variables {
+    console_bundle_dir = "tests/fixtures/bundle"
+    order_runner_api   = true
+  }
+
+  assert {
+    condition     = cloudflare_zero_trust_access_application.order_runner[0].domain == "platform.arcforge.au/api/runner" && length(cloudflare_zero_trust_access_application.order_runner[0].policies) == 1
+    error_message = "The runner API is its own Access app on the console's /api/runner path, with one policy."
+  }
+
+  assert {
+    condition     = cloudflare_zero_trust_access_policy.order_runner[0].decision == "non_identity" && length(cloudflare_zero_trust_access_policy.order_runner[0].include) == 1
+    error_message = "Only the runner's service token opens the runner API: no person, no other rule."
+  }
+
+  assert {
+    condition     = one([for b in cloudflare_workers_script.console["console"].bindings : b.type if b.name == "RUNNER_CLIENT_ID"]) == "secret_text" && contains([for b in cloudflare_workers_script.console["console"].bindings : b.name], "RUNNER_ACCESS_AUD")
+    error_message = "The Worker gets the runner app's audience and the token's client ID, the ID as a secret."
+  }
+}

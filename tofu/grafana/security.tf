@@ -184,11 +184,14 @@ locals {
       "{{ $labels.host }}: OpenBao could not write its audit log",
       "gt",
     ]
+    # Production voters share one backup stream; a standby's old timestamp
+    # must not page after leadership moves. Other OpenBao hosts (unseal/drill)
+    # keep independent backup domains, including pre-cluster host-only metrics.
     "OpenBao snapshot old" = [
       local.prom,
-      "time() - max by (host) (openbao_snapshot_last_success_timestamp_seconds{collector=\"alloy\"}) > bool 7200",
+      "time() - max by (cluster) (label_replace(label_replace(openbao_snapshot_last_success_timestamp_seconds{collector=\"alloy\"}, \"cluster\", \"$1\", \"host\", \"(.*)\"), \"cluster\", \"$1\", \"host\", \"(prod-forge-openbao)(-[23])?\")) > bool 7200",
       "high", "0s", "OK",
-      "{{ $labels.host }}: no OpenBao snapshot reached R2 in 2 hours",
+      "{{ $labels.cluster }}: no OpenBao snapshot reached R2 in 2 hours",
       "gt",
     ]
     "Evidence archive stale" = [

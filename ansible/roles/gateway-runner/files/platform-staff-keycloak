@@ -2,9 +2,17 @@
 """Run the staff Keycloak playbook on prod-staff-keycloak, from a commit on main. Root only.
 
     sudo platform-staff-keycloak check|apply main|<40-character commit on main>
+    sudo platform-staff-keycloak fetch-sealed
 
 check   ansible-playbook playbooks/staff-keycloak.yml --check --diff
 apply   the same without --check
+fetch-sealed
+        download the newest sealed copy from R2 (platform#721, restore
+        drill), with the one-hour read key that mint-token wrote to
+        /etc/arcforge/secrets/staff-keycloak/r2-reader.env, into
+        /var/lib/platform-staff-keycloak-out/ for an operator to copy to
+        workstation-01. The copy is sealed to Samuel's three YubiKeys: the
+        gateway cannot open it. Refuses a copy older than 26 hours. No door.
 
 The door must be open (tofu/staff-keycloak-host/door.tf): only root holds the
 staff-keycloak-deploy key, and the host accepts it only until door_until. An
@@ -17,6 +25,7 @@ staff-keycloak/backup.env, which mint-token wrote (tofu/staff-keycloak-host
 README, Off-box copy). It reaches Ansible in a 0600 file that is deleted
 after the run. A secret is never in argv and never printed.
 """
+import datetime
 import importlib.machinery
 import importlib.util
 import json
@@ -25,6 +34,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 
 ROLE_SELF = "/usr/local/sbin/platform-role-self"
 WORK = "/var/lib/platform-staff-keycloak"
@@ -32,6 +42,11 @@ BACKUP_ENV = "/etc/arcforge/secrets/staff-keycloak/backup.env"
 REF = re.compile(r"main|[0-9a-f]{40}")
 VALUE = re.compile(r"[\x21-\x7e]{1,4096}")
 BACKUP_NAMES = ("r2_access_key_id", "r2_secret_access_key")
+READER_ENV = "/etc/arcforge/secrets/staff-keycloak/r2-reader.env"
+OUT = "/var/lib/platform-staff-keycloak-out"
+R2 = "https://fdc03af65091401927c0557d895df743.r2.cloudflarestorage.com/arcforge-staff-keycloak-backups"
+SEALED = re.compile(r"keycloak-(\d{8}T\d{6}Z)\.dump\.age")
+MAX_AGE_S = 26 * 3600
 
 
 def load_role_self(path: str = ROLE_SELF):
@@ -42,13 +57,15 @@ def load_role_self(path: str = ROLE_SELF):
 
 
 def parse(argv: list[str]) -> tuple[str, str]:
+    if argv == ["fetch-sealed"]:
+        return "fetch-sealed", ""
     if len(argv) == 2 and argv[0] in ("check", "apply") and REF.fullmatch(argv[1]):
         return argv[0], argv[1]
     raise SystemExit(__doc__.split("\n\n")[1])
 
 
-def backup_keys() -> dict:
-    path = BACKUP_ENV
+def backup_keys(path: str | None = None) -> dict:
+    path = path or BACKUP_ENV
     keys = {}
     try:
         with open(path) as f:
@@ -57,16 +74,70 @@ def backup_keys() -> dict:
                 if name in BACKUP_NAMES and VALUE.fullmatch(value):
                     keys[name] = value
     except FileNotFoundError:
-        raise ValueError(f"{path} is missing; mint the backup key first (tofu/staff-keycloak-host README, Off-box copy)")
+        raise ValueError(f"{path} is missing; mint the key first (tofu/staff-keycloak-host README, Off-box copy)")
     if set(keys) != set(BACKUP_NAMES):
         raise ValueError(f"{path} lacks {' or '.join(BACKUP_NAMES)}")
     return keys
+
+
+def curl(keys: dict, args: list[str]) -> subprocess.CompletedProcess:
+    """curl to R2 with the key pair in a config on stdin, never in argv."""
+    conf = 'user = "%s:%s"\n' % (keys["r2_access_key_id"], keys["r2_secret_access_key"])
+    # IPv4 only: the read key allows the gateway's public IPv4 alone.
+    return subprocess.run(["curl", "-fsS", "--ipv4", "--proto", "=https", "--config", "-",
+                           "--aws-sigv4", "aws:amz:auto:s3", *args],
+                          input=conf.encode(), capture_output=True)
+
+
+def newest_sealed(listing: str, now: float) -> tuple[str, int]:
+    if "<IsTruncated>true</IsTruncated>" in listing:
+        raise ValueError("the bucket listing is truncated")
+    names = sorted(n for n in re.findall(r"<Key>([^<]*)</Key>", listing) if SEALED.fullmatch(n))
+    if not names:
+        raise ValueError("no sealed copy in the bucket")
+    name = names[-1]
+    stamp = datetime.datetime.strptime(SEALED.fullmatch(name).group(1), "%Y%m%dT%H%M%SZ")
+    age = int(now - stamp.replace(tzinfo=datetime.timezone.utc).timestamp())
+    if age > MAX_AGE_S:
+        raise ValueError(f"newest sealed copy {name} is {age // 3600} hours old: the nightly upload is failing")
+    return name, age
+
+
+def fetch_sealed() -> int:
+    try:
+        keys = backup_keys(READER_ENV)
+        # Newest first by name: the dump's UTC stamp. The 35-day lock keeps
+        # about 40 objects, far below one 1000-key page.
+        got = curl(keys, [f"{R2}?list-type=2&prefix=keycloak-"])
+        if got.returncode != 0:
+            raise ValueError(f"listing failed (curl exit {got.returncode})")
+        name, age = newest_sealed(got.stdout.decode(), time.time())
+        shutil.rmtree(OUT, ignore_errors=True)
+        os.makedirs(OUT, 0o755)
+        os.chmod(OUT, 0o755)
+        dest = os.path.join(OUT, name)
+        got = curl(keys, ["-o", dest, f"{R2}/{name}"])
+        if got.returncode != 0:
+            raise ValueError(f"download failed (curl exit {got.returncode})")
+        with open(dest, "rb") as f:
+            if not f.read(64).startswith(b"age-encryption.org/v1"):
+                os.unlink(dest)
+                raise ValueError("the download is not an age file")
+        os.chmod(dest, 0o644)
+    except (ValueError, OSError) as error:
+        print(f"platform-staff-keycloak: refused: {error}", file=sys.stderr)
+        return 1
+    print(f"platform-staff-keycloak: fetched {name} ({os.path.getsize(dest)} bytes, "
+          f"{age // 3600} hours old) to {dest}", file=sys.stderr)
+    return 0
 
 
 def main(argv: list[str]) -> int:
     mode, sha = parse(argv)
     if os.geteuid() != 0:
         raise SystemExit("run as root")
+    if mode == "fetch-sealed":
+        return fetch_sealed()
     rs = load_role_self()
     env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1"}
     try:
