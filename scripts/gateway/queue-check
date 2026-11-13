@@ -29,6 +29,9 @@ preflight lists each job's hand steps and the sign-ins, and refuses a job whose 
 scopes miss a scope that its resources need (SCOPE_NEEDS). Run it before the ask.
 go prints the approval as JSON: post it on the queue issue and keep it for `job`.
 job exits 0 to run, 3 to pause (ask a new go for this job), 4 to stop (nothing runs).
+In both modes --head is the 40-character main commit checked now; exit 0 names it, and
+the job runs exactly that commit (each gateway script takes it in place of "main"), so
+merges never wait for a queue.
 A run under the go after a fix prints the changed files: write them on the Deploy record.
 reads prints the `key_reads` of the listed jobs (OpenBao paths, one per line) for
 scripts/openbao/staff-approve.sh --expect, so the queue go stands for the window's
@@ -171,12 +174,14 @@ def job(rec: dict, jid: str, approval: dict, head: str, plan, now: datetime.date
     if approval["jobs"].get(jid) != fingerprint(j):
         return PAUSE, f"job {jid} changed on the record after the go: ask a new go for it"
     files = []
+    # The job runs exactly this commit (it is pinned), so a later merge never changes
+    # a job that is checked or running, and merges need not wait for the queue.
+    if not SHA.fullmatch(head):
+        return STOP, "--head is the 40-character newest main"
     if rec["mode"] == "window":
         if approval.get("until") and now > datetime.datetime.fromisoformat(approval["until"]):
             return STOP, f"the window ended at {approval['until']}"
     else:
-        if not SHA.fullmatch(head):
-            return STOP, "--head is the 40-character newest main"
         files = diff(approval["base"], head, j["files"])
         if files and "plan" in j and plan is None:
             return PAUSE, f"job {jid}'s files changed since the go: run its plan and pass --plan"
@@ -187,10 +192,10 @@ def job(rec: dict, jid: str, approval: dict, head: str, plan, now: datetime.date
             return PAUSE, f"plan adds {plan[0]}, the record says {j['plan'][0]}: a new resource needs a new go"
         if plan[2] > len(j.get("deletes", [])):
             return STOP, f"plan destroys {plan[2]}, the go names {len(j.get('deletes', []))} deletes"
-    where = head if rec["mode"] == "queue" else "this main"
+    pin = f"; give each gateway script {head}, not main"
     if files:
-        return RUN, f"job {jid} may run at {where} under the same go; in-scope fix, write on the Deploy record: {' '.join(files)}"
-    return RUN, f"job {jid} may run at {where}"
+        return RUN, f"job {jid} may run at {head} under the same go; in-scope fix, write on the Deploy record: {' '.join(files)}{pin}"
+    return RUN, f"job {jid} may run at {head}{pin}"
 
 
 def reads(rec: dict, ids: list, approval: dict) -> list:

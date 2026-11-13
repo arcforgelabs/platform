@@ -106,6 +106,19 @@ class QueueCheckTests(unittest.TestCase):
         with self.assertRaisesRegex(qc.Refused, "1 to 12 hours"):
             qc.go(rec, "go window 700 for 13h with deletes prod-monitoring-93464052", MAIN, NOW)
 
+    def test_a_job_is_pinned_to_the_checked_commit_in_both_modes(self):
+        # The job runs exactly the checked commit, so a merge after the check cannot change it.
+        other = lambda base, head, paths: []
+        for mode, line in (("queue", "go queue 700 with deletes prod-monitoring-93464052"),
+                           ("window", "go window 700 with deletes prod-monitoring-93464052")):
+            rec = record(mode)
+            approval = qc.go(rec, line, MAIN, NOW)
+            code, reason = qc.job(rec, "unseal-playbook", approval, NEW, None, NOW, other)
+            self.assertEqual(code, qc.RUN)
+            self.assertIn(f"give each gateway script {NEW}, not main", reason)
+            # "main" is not a commit: a job can no longer run whatever main is at run time.
+            self.assertEqual(qc.job(rec, "unseal-playbook", approval, "main", None, NOW, other)[0], qc.STOP)
+
     def test_reads_lists_the_approved_key_reads_for_staff_approve(self):
         rec = record()
         approval = qc.go(rec, "go queue 700 with deletes prod-monitoring-93464052", MAIN, NOW)

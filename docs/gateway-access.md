@@ -414,13 +414,13 @@ The go names no commit; each job checks itself when it runs. Steps:
    more than its named deletes. Exit 3: the fix adds a resource, or the job's
    table changed (a new target, command, delete or plan); this is outside the
    scope (case E), so ask for a new go for that job only. Exit 4: stop; nothing runs.
-   Give each gateway script `main`, not the commit (`sudo -n platform-wazuh
-   manager main`). The script reads main's newest commit once, runs only that
-   commit, and prints its first 12 characters; check that they match the
-   `--head` you checked. So the workstation's saved allow rule for a command
-   stays the same when main moves. Accepted edge case: a merge between the
-   check and the run makes the script run the newer commit. Merges wait for
-   the queue to end, and the printed commit shows any such run.
+   Give each gateway script the commit that exit 0 names, not `main`
+   (`sudo -n platform-wazuh manager <commit>`). The job is then pinned: it
+   runs only the commit you checked, and a merge after the check cannot
+   change it. The script refuses a commit that is not on main and prints its
+   first 12 characters; write them on the Deploy record. A workstation's
+   saved allow rule for a job takes a 40-character commit
+   (`[0-9a-f]{40}`), as Arc's fixed route already does.
 6. For a job's key reads, give `staff-approve.sh` the reads from the record:
    `queue-check reads <record> <id> ... --approval <json> > reads.txt`, then
    `scripts/openbao/staff-approve.sh --expect reads.txt --count <N>`. Samuel
@@ -465,18 +465,20 @@ Arc and Aegis get a job's output when the job ends, so they see the
 `waiting:` line only then. A job that stops at the limit exits nonzero and
 nothing ran; the operator route still reports any nonzero exit as "reconcile".
 
-`queue-check job` checks newest main and the window when a job is sent. A job
-that then waits in line runs at that checked commit, even if main moves or the
-window ends while it waits. Send a queue job when its slot comes.
+`queue-check job` checks newest main and the window when a job is sent, and
+names that commit. The job runs that commit (it is pinned), so it runs the
+checked code even if main moves or the window ends while it waits in line.
+Send a queue job when its slot comes.
 
-While a queue is open, merge to platform `main` only what the queue owner
-allows. A merge that changes a path in a job's `files` is an in-scope fix:
-the job runs under the same go and `queue-check job` lists the files. Only a
-new resource, target, command or delete needs a new go (exit 3).
+Merges do not wait for a queue. A job that is checked or running keeps its
+pinned commit, so a merge cannot change it. A merge that changes a path in a
+later job's `files` is an in-scope fix: that job runs under the same go and
+`queue-check job` lists the files. Only a new resource, target, command or
+delete needs a new go (exit 3). So the merge hold is only on the jobs whose
+files a merge touches; tell the queue owner before you merge such a fix.
 Merges do not start an apply. An operator plan takes the shared role lock;
 an exclusive role run refuses it, and it refuses an exclusive role run. Every
-manual deployment is a gateway job with its own Deploy record. Open pull requests at
-any time; ask the queue owner before a merge, and merge in queue order.
+manual deployment is a gateway job with its own Deploy record.
 
 ### One sign-in for a batch of mints
 
