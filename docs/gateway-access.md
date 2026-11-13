@@ -503,6 +503,16 @@ run; while jobs keep running it can still reach its one-hour limit. A job that
 takes a second lock inside its run (a customer job's own OpenTofu stack) can
 wait for that one too, while it holds its first lock.
 
+A customer or team box has one lock, used as a read and write lock by
+`platform-customer-gateway`. `check` only reads the box, so it takes the lock
+shared, in its own temporary work folder: many checks of one box run at the
+same time. Every other mode writes and takes the lock exclusive. On a
+customer box, `users` and `backup-now` run only their part of the playbook
+(Ansible tags `preflight,config,checks` and `preflight,config,backups,checks`),
+so they hold the box for a short time. Users, model sign-in and a full set-up
+all write the same OpenClaw config file and restart the Gateway, so two writes
+to one box never run together. Writes to different boxes run at the same time.
+
 Arc and Aegis get a job's output when the job ends, so they see the
 `waiting:` line only then. A job that stops at the limit exits nonzero and
 nothing ran; the operator route still reports any nonzero exit as "reconcile".

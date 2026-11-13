@@ -113,6 +113,11 @@ required gate, separate from actual gateway installation and live acceptance.
    job overlaps a role run (platform#527). A job that meets a taken lock waits
    in line for up to an hour and prints `waiting: ...`, then runs; if the lock
    is still held after that, it stops with nothing done.
+   `platform-customer-gateway check` only reads its box, so it takes the
+   box lock shared, in its own temporary checkout: checks of one box run
+   together. Every other mode takes the box lock alone. `users` and
+   `backup-now` on a customer box run only their area of the playbook
+   (`MODE_TAGS`); team and maintenance runs always run the whole playbook.
 
 ## Explicit deployment cuts
 

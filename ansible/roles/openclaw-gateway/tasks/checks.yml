@@ -194,14 +194,15 @@
 
 # Customer hosts have no tailscaled (platform#986); internal hosts keep it.
 # A check run changes nothing, so a customer host built before that change
-# still has tailscaled until its first apply (no-tailnet.yml).
+# still has tailscaled until its first apply (no-tailnet.yml). A short job
+# (--tags without tunnel, such as users) does not run no-tailnet.yml either.
 - name: Nothing listens outside loopback except sshd on 2222 (and tailscaled on internal hosts)
   ansible.builtin.shell:
     cmd: >-
       set -o pipefail;
       ss -Htlnp
       | awk '$4 !~ /^(127\.|\[::1\]|\[::ffff:127\.)/'
-      {% if openclaw_gateway_profile != 'customer' or (ansible_check_mode and (openclaw_gateway_tailscale | default({})).get('stat', {}).get('exists', false)) %}| grep -v '"tailscaled"'{% endif %}
+      {% if openclaw_gateway_profile != 'customer' or (ansible_check_mode and (openclaw_gateway_tailscale | default({})).get('stat', {}).get('exists', false)) or ('all' not in ansible_run_tags and 'tunnel' not in ansible_run_tags) %}| grep -v '"tailscaled"'{% endif %}
       | grep -v -E ':{{ openclaw_gateway_ssh_port }} .*"(sshd|systemd)"' || true
     executable: /bin/bash
   register: openclaw_gateway_listeners
