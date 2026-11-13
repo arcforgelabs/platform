@@ -163,9 +163,25 @@ install. `openclaw_gateway_team_storage` adds the team storage rules to it:
 preflight refuses any host change until root is ext4 and
 `/srv/openclaw-worktrees` is a separate noatime Btrfs mount, the service
 guard and memory limits are installed, and stock `worktreeRoot` points
-there. Nothing in the role makes that mount yet: the disk layout of a Vultr
-`raid1` install is not proven, so a team server build stops at preflight
-until a layout step exists. An unknown `build` value is refused.
+there. An unknown `build` value is refused.
+
+The role makes that mount for a catalogue team server (`tasks/team-layout.yml`),
+before the storage check. `files/team-layout-plan.py` reads the disks and gives
+one plan. The run log shows the disks (`tasks/team-disks.yml`) and the plan.
+
+| Layout the plan finds | What the role does |
+| --- | --- |
+| The Btrfs mount exists | Nothing |
+| Our filesystem exists, not mounted | Adds the fstab line and mounts it |
+| Two or more empty disks of one size | Btrfs raid1 on them, label `openclaw-worktrees` |
+| Mirrored root uses the whole disks | A Btrfs image file on root (`/var/lib/openclaw-worktrees.img`), only when `openclaw_gateway_team_worktrees_image_gib` is above 0 and root keeps 32 GiB free |
+| Root disks have unpartitioned space | Refuses: no partition step is written |
+| Root is not on raid1, or anything else | Refuses |
+
+A refusal changes nothing on the host. `mkfs.btrfs` runs without force, so it
+refuses a device that holds a filesystem. The layout of a Vultr `raid1`
+install is not proven on a real host: the first order shows it, and the
+image size stays 0 (refuse) until Samuel approves that layout.
 
 ## Internal team profile (source only)
 
