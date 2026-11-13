@@ -432,9 +432,9 @@ takes a second lock inside its run (a customer job's own OpenTofu stack) can
 wait for that one too, while it holds its first lock.
 
 With the plain form, Arc and Aegis get a job's stdout only when the job ends,
-and never its `waiting:` line. With `job-start` (#JOBS), the job runs on after
+and never its `waiting:` line. With `job-start` (#1170), the job runs on after
 the connection closes and any session reads its full output, lock lines
-included, while it runs ([detached jobs](gateway-operator-route.md#detached-jobs-and-live-output-jobs)).
+included, while it runs ([detached jobs](gateway-operator-route.md#detached-jobs-and-live-output-1170)).
 A job that stops at the limit exits nonzero and nothing ran; the operator
 route still reports any nonzero exit as "reconcile".
 

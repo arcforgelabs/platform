@@ -83,7 +83,7 @@ work at the same time. For gateway work, a thread sends a task such as "start
 `<fixed command>` for Deploy #N at SHA, post the job id on #N". Arc starts it
 with `job-start` and answers with the job id; any later task (from this
 thread or another) can ask for `job-read <id> <offset>`
-([detached jobs](../../docs/gateway-operator-route.md#detached-jobs-and-live-output-jobs)).
+([detached jobs](../../docs/gateway-operator-route.md#detached-jobs-and-live-output-1170)).
 The door gives no approval: a peer cannot resolve an approval, and the Deploy
 record and Samuel's go still come first.
 

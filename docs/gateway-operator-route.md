@@ -234,7 +234,7 @@ review or approval: the coordinator still owns those gates and the Deploy record
    gap separately; do not infer it or add a state/write route. No apply follows
    from this approval. Retain the Deploy/issue until verified.
 
-### Detached jobs and live output (#JOBS)
+### Detached jobs and live output (#1170)
 
 Before this, a request held one SSH connection for the whole job, the client
 dropped the job's stderr (so the lock `waiting:` and `got` lines never
