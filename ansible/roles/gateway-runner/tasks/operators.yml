@@ -13,16 +13,7 @@
     - /usr/local/sbin/b2-mint-key
     - /usr/local/sbin/platform-clownfish-retire
 
-- name: Install the key mint scripts, owned by root
-  ansible.builtin.copy:
-    src: "{{ platform_repo_root }}/{{ item.src }}"
-    dest: "/usr/local/sbin/{{ item.dest }}"
-    owner: root
-    group: root
-    mode: "0755"
-  loop: "{{ platform_mint_scripts }}"
-  loop_control:
-    label: "{{ item.dest }}"
+# The key mint scripts are on the tool shelf (scripts.yml, shelf.yml).
 
 # The distro supplies bootstrap Ansible and signed runtime libraries.
 # The checked wheel owns later role runs through the existing tools PATH.
@@ -115,14 +106,3 @@
 - name: Configure the dedicated OpenClaw certificate operator
   ansible.builtin.import_tasks: operator-cert.yml
 
-
-- name: Install the job-owned staff device flow and public issuer pins
-  ansible.builtin.copy:
-    src: "{{ platform_repo_root }}/scripts/openbao/{{ item }}"
-    dest: "/usr/local/libexec/platform-runner/{{ item }}"
-    owner: root
-    group: root
-    mode: "0644"
-  loop:
-    - staff-login.py
-    - staff-jwt.json

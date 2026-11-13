@@ -4,13 +4,9 @@
 # any sudo rule. Off until its activation Deploy record writes
 # /etc/arcforge/platform/clawrouter.enabled and sets
 # platform_clawrouter_meter_enabled.
-- name: Install the ClawRouter job
-  ansible.builtin.copy:
-    src: platform-clawrouter
-    dest: "{{ platform_libexec_dir }}/platform-clawrouter"
-    owner: root
-    group: root
-    mode: "0700"
+# platform-clawrouter is on the tool shelf (shelf.yml). Its fixed path in
+# platform_libexec_dir is a link through current, so each run starts with
+# the newest shelf and keeps it to the end.
 
 - name: Install the ClawRouter meter units
   ansible.builtin.copy:

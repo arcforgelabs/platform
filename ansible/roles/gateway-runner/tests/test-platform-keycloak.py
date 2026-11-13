@@ -62,8 +62,10 @@ class PlatformKeycloakTests(unittest.TestCase):
             self.assertEqual(cmd, ["scripts/keycloak/gateway-deploy.sh", step])
             self.assertEqual(kw["cwd"], os.path.join(work, SHA))
             # A clean environment: nothing from the caller (BAO_TOKEN,
-            # KEYCLOAK_KV, PLATFORM_TOFU ...) reaches the step.
-            self.assertEqual(sorted(kw["env"]), ["ANSIBLE_NOCOLOR", "HOME", "LANG", "PATH"])
+            # KEYCLOAK_KV, PLATFORM_TOFU ...) reaches the step. PLATFORM_TOFU
+            # is the job's own shelf's platform-tofu.
+            self.assertEqual(sorted(kw["env"]), ["ANSIBLE_NOCOLOR", "HOME", "LANG", "PATH", "PLATFORM_TOFU"])
+            self.assertEqual(kw["env"]["PLATFORM_TOFU"], f"{pk.TOOLS}/sbin/platform-tofu")
 
     def test_the_fetched_tree_is_root_only(self):
         rs, work = self.fake_role_self()

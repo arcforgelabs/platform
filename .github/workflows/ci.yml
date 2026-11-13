@@ -173,6 +173,9 @@ jobs:
         echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
     - name: platform-role-self takes one commit on main and runs a fixed command
       run: python3 -I ansible/roles/gateway-runner/tests/test-role-self.py
+    - name: Each role run fills its own tool shelf before it moves current
+      # Root, because the shelf tasks make root-owned files; only in a temporary folder.
+      run: sudo env "PATH=$PATH" PLATFORM_TEST_NO_SKIP=1 python3 -I ansible/roles/gateway-runner/tests/test-tool-shelf.py
     - name: platform-plan-source follows only GitHub's redirect for this repo and commit
       run: python3 -I ansible/roles/gateway-runner/tests/test-platform-plan-source.py
     - name: Bounded reviewed-main plan route (offline)

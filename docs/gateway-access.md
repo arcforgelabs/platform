@@ -548,6 +548,24 @@ Merges do not start an apply. An operator plan takes the shared role lock;
 an exclusive role run refuses it, and it refuses an exclusive role run. Every
 manual deployment is a gateway job with its own Deploy record.
 
+### Tool shelves
+
+Each role run puts the gateway tools on a shelf of their own,
+`/opt/platform-tools/releases/<id>`, and then moves one link,
+`/opt/platform-tools/current`, to it. The id is a hash of the tools, so a
+role run whose tools did not change reuses its shelf and changes no file.
+`/usr/local/sbin/<tool>` and `/usr/local/libexec/platform-runner/<tool>` are
+links through `current`, so `sudo -n platform-tofu`, the sudo rules and the
+unit files keep their paths. A job finds its own shelf once when it starts.
+From then on it calls the tools of that shelf, by path and by name (its
+`PATH` has the shelf first, and repo scripts get `PLATFORM_TOFU`). So a role
+run that moves `current` does not change the tools of a job that runs.
+`platform-role-self`, `platform-github-token` and `platform-plan-source` are
+also plain files at their fixed paths, so a role run works even when
+`current` is broken. Old shelves stay; no task deletes one yet. A role run
+that changes a tool adds a full new shelf, so the gateway file watch (rule
+100312) reports each file of it.
+
 ### One sign-in for a batch of mints
 
 Plan every mint of a step together, so that Samuel signs in once (platform#690):

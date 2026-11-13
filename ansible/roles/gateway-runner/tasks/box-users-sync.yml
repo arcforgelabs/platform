@@ -2,15 +2,11 @@
 # The box user sync (platform#1078): a person an Owner or admin puts on a box
 # in the Platform console reaches the box's allowUsers without a hand step.
 # Root only, not in any sudo rule. It needs platform-customer-gateway
-# (operators.yml installs it), the console-accounts client in OpenBao and the
+# (on the tool shelf), the console-accounts client in OpenBao and the
 # GitHub App key, all of which the gateway already has.
-- name: Install the box user sync
-  ansible.builtin.copy:
-    src: platform-box-users-sync
-    dest: "{{ platform_libexec_dir }}/platform-box-users-sync"
-    owner: root
-    group: root
-    mode: "0700"
+# platform-box-users-sync is on the tool shelf (shelf.yml). Its fixed path in
+# platform_libexec_dir is a link through current, so each run starts with
+# the newest shelf and keeps it to the end.
 
 # The code an automatic run uses is this role run's commit (platform#960: a
 # merge deploys nothing). platform-role-self unpacks main at

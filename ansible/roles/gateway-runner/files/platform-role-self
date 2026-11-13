@@ -48,7 +48,7 @@ import tarfile
 import time
 
 
-# The tool shelf this file runs from (/opt/platform-tools/releases/<commit>),
+# The tool shelf this file runs from (/opt/platform-tools/releases/<id>),
 # else /usr/local. A job calls only the tools of its own shelf, so a role run
 # that fills a new shelf never changes the tools of a job that is running.
 def tools_root(path: str) -> str:
@@ -71,7 +71,10 @@ LOCK_DIR = "/run/platform-tofu"
 ROLE_LOCK = "gateway-role"
 LOCK_WAIT = 3600  # seconds a job waits for a taken lock before it stops
 LOCK_POLL = 5
-PATH = "/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+# A job's children find bare tool names (platform-tofu) on the job's own shelf
+# first; on no shelf this is the plain /usr/local list.
+PATH = ":".join(dict.fromkeys(["/opt/platform-tools/bin", f"{TOOLS}/sbin", "/usr/local/sbin",
+                               "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"]))
 
 
 class Refused(Exception):

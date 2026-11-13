@@ -37,7 +37,7 @@ import subprocess
 import sys
 
 
-# The tool shelf this file runs from (/opt/platform-tools/releases/<commit>),
+# The tool shelf this file runs from (/opt/platform-tools/releases/<id>),
 # else /usr/local. A job calls only the tools of its own shelf, so a role run
 # that fills a new shelf never changes the tools of a job that is running.
 def tools_root(path: str) -> str:
@@ -102,7 +102,8 @@ def main(argv: list[str]) -> int:
         print(f"platform-keycloak: refused: {type(error).__name__}: {error}", file=sys.stderr)
         return 1
     print(f"platform-keycloak: {step} from main's code at {sha[:12]}", file=sys.stderr)
-    env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1"}
+    env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1",
+           "PLATFORM_TOFU": f"{TOOLS}/sbin/platform-tofu"}
     return subprocess.run([SCRIPT, step], cwd=dest, env=env).returncode
 
 
