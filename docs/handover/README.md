@@ -53,7 +53,7 @@ code PR ──merge──▶ main
  ask only per the framework: go queue <n> [with deletes <a> <b>]
                     │  queue-check go → approval JSON on the issue
                     ▼
- queue-check job <id> --head <newest main>
+ git fetch; queue-check job <id> --head <newest main>
                     │  then the job's code locks: a taken lock refuses it
           exit 0 ───┼─── exit 3: files changed → check the scope; ask only if outside
                     │    exit 4: stop, nothing runs
@@ -73,7 +73,7 @@ Details and exact commands: [gateway-access.md, "One go for a queue"](../gateway
 
 ### Merges to platform main during a queue
 
-- A merge moves main. A checked or running job keeps its pinned commit, so the merge cannot change it. When the merge changes a path in a later job's `files`, the next `queue-check job` lists it as an in-scope fix, or pauses the job (exit 3) if it adds a resource, target, command or delete.
+- A merge moves main. A checked or running job keeps its pinned commit, so the merge cannot change it. When the merge changes a path in a later job's `files`, the next `queue-check job` lists it as an in-scope fix; a plan that adds a resource, or a changed job table on the record, pauses the job (exit 3). In window mode merges still wait for the queue owner.
 - Merge does not deploy. The workflow validates and plans only. Every deployment needs an explicit [manual cut](../gateway-access.md#manual-deployment-cuts); gateway plans still share the role lock and must not overlap an exclusive role run.
 - So: open and merge PRs at any time. Tell the queue owner before you merge a change to a queued job's `files`.
 

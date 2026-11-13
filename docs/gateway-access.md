@@ -414,13 +414,18 @@ The go names no commit; each job checks itself when it runs. Steps:
    more than its named deletes. Exit 3: the fix adds a resource, or the job's
    table changed (a new target, command, delete or plan); this is outside the
    scope (case E), so ask for a new go for that job only. Exit 4: stop; nothing runs.
-   Give each gateway script the commit that exit 0 names, not `main`
-   (`sudo -n platform-wazuh manager <commit>`). The job is then pinned: it
-   runs only the commit you checked, and a merge after the check cannot
-   change it. The script refuses a commit that is not on main and prints its
-   first 12 characters; write them on the Deploy record. A workstation's
-   saved allow rule for a job takes a 40-character commit
-   (`[0-9a-f]{40}`), as Arc's fixed route already does.
+   Run `git fetch origin main` first: `--head` must be the go's base or later,
+   and on main, or the job stops (exit 4). Give each gateway script the
+   commit that exit 0 names, not `main` (`sudo -n platform-wazuh manager
+   <commit>`). The job is then pinned: it runs only the commit you checked,
+   and a merge after the check cannot change it. The script refuses a commit
+   that is not on main and prints its first 12 characters; write them on the
+   Deploy record. `platform-tofu` takes no commit: it runs your checkout, so
+   run it from a clean checkout at that commit (`git rev-parse HEAD` is the
+   commit, `git status --porcelain` is empty). A workstation's saved allow
+   rule for a job takes a 40-character commit (`[0-9a-f]{40}`), as Arc's
+   fixed route already does. A job that merges a pull request inside its own
+   steps runs `queue-check job` again after that merge and uses the new commit.
 6. For a job's key reads, give `staff-approve.sh` the reads from the record:
    `queue-check reads <record> <id> ... --approval <json> > reads.txt`, then
    `scripts/openbao/staff-approve.sh --expect reads.txt --count <N>`. Samuel
@@ -470,12 +475,19 @@ names that commit. The job runs that commit (it is pinned), so it runs the
 checked code even if main moves or the window ends while it waits in line.
 Send a queue job when its slot comes.
 
-Merges do not wait for a queue. A job that is checked or running keeps its
-pinned commit, so a merge cannot change it. A merge that changes a path in a
-later job's `files` is an in-scope fix: that job runs under the same go and
-`queue-check job` lists the files. Only a new resource, target, command or
-delete needs a new go (exit 3). So the merge hold is only on the jobs whose
-files a merge touches; tell the queue owner before you merge such a fix.
+In queue mode, merges do not wait for the queue. A job that is checked or
+running keeps its pinned commit, so a merge cannot change it. A merge that
+changes a path in a later job's `files` is an in-scope fix: that job runs
+under the same go and `queue-check job` lists the files for the Deploy
+record. A plan job with such a fix must show its plan, and a plan that adds a
+resource pauses for a new go (exit 3); so does a change to the job's table on
+the record (a new target, command, delete or plan). queue-check sees only the
+`files` on the record, so list every path the job runs (playbook, roles,
+inventory, stack). Tell the queue owner before you merge a change to a queued
+job's `files`; the owner checks it against the approved scope.
+
+In window mode there is no files check, so merges still wait: merge to
+platform `main` only what the queue owner allows until the queue issue closes.
 Merges do not start an apply. An operator plan takes the shared role lock;
 an exclusive role run refuses it, and it refuses an exclusive role run. Every
 manual deployment is a gateway job with its own Deploy record.
@@ -519,13 +531,13 @@ an ask at once, as a live-timer ask, with the time it expires.
 ### OpenBao Raft commands (#743)
 
 OpenBao-only additions to the existing fixed platform-openbao dispatcher:
-- sudo -n platform-openbao raft-playbook main: preflight main's unsealed
+- sudo -n platform-openbao raft-playbook <commit>: preflight main's unsealed
   transit seal, then serial role on the three production voters, never drill/unseal.
-- scripts/openbao/staff-ceremony.sh --raft main: workstation recovery-kit
+- scripts/openbao/staff-ceremony.sh --raft <commit>: workstation recovery-kit
   PIN/touch; pipes only the recovery key to fixed raft-staff on the gateway.
   Applies reviewed policies and registers host-local snapshot public certificates,
   then revokes ephemeral root. No arbitrary flags/hosts/files reach the dispatcher.
-- sudo -n platform-openbao raft-check main: read-only Raft peer table; succeeds
+- sudo -n platform-openbao raft-check <commit>: read-only Raft peer table; succeeds
   only for exactly the three named voters with one leader. No token output.
 
 These are source interfaces, not installed commands or live approval. Each needs
