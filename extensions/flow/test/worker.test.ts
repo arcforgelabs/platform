@@ -41,3 +41,28 @@ it("two workers on one file see each other's committed writes", async () => {
   expect((await a.sourceCheck({ provider: "xero", key: "k1", sha256: sha("p") })).state).toBe("unchanged");
   await Promise.all([a.close(), b.close()]);
 });
+
+it("the plugin operations write to and read from the book of record through the worker", async () => {
+  const { handlers } = (await import(path.join(root, "dist/index.js"))) as typeof import("../src/index.js");
+  const { FlowStore } = (await import(path.join(root, "dist/storage/store.js"))) as typeof import("../src/storage/store.js");
+  const state = temp.make();
+  const store = new FlowStore(() => state);
+  const empty = { status: async () => ({ connected: false }), invoices: async () => [] };
+  const h = handlers(empty, store);
+  await expect(h["source.check"]({ source: { provider: "xero", key: "x", sha256: sha("x") } })).rejects.toThrow("No organisation");
+  const org = await h["organisation.add"]({ label: "Sample Org", xeroTenantId: "tenant-1" });
+  expect((await h.organisations()).organisations).toEqual([{ ...org, state: "ready" }]);
+  const ref = { provider: "xero", key: "inv-1", sha256: sha("inv-1 v1") };
+  expect(await h["source.check"]({ source: ref })).toEqual({ state: "missing", workItemId: null });
+  const receipt = await h["work.write"](
+    { requestId: "sync-00000200", items: [{ kind: "invoice", state: "awaiting", amountCents: 5000, currency: "AUD", source: ref }] },
+    { source: "tool" },
+  );
+  const id = receipt.outcomes[0]!.id;
+  const read = await h["work.get"]({ id });
+  expect(read.item).toMatchObject({ id, kind: "invoice", amountCents: 5000 });
+  expect(read.history[0]).toMatchObject({ actor: "agent", requestId: "sync-00000200" });
+  await h["work.write"]({ requestId: "sync-00000201", items: [{ kind: "invoice", state: "paid", source: { ...ref, sha256: sha("inv-1 v2") } }] });
+  expect((await h.inbox({})).open).toEqual([expect.objectContaining({ key: "inv-1", workItemId: id })]);
+  await store.close();
+});

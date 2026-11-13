@@ -26,9 +26,139 @@ const View = Type.Union([
   Type.Literal("void"),
 ]);
 
+
+const OrgId = Type.Optional(
+  Type.String({ pattern: "^[0-9a-f-]{36}$", description: "Organisation ID. Leave out to use the first connected organisation." }),
+);
+const RecordId = Type.String({ pattern: "^[0-9a-f-]{36}$", description: "Hidden record ID (UUID v7). It never changes." });
+const Organisation = Type.Object({
+  orgId: Type.String(),
+  label: Type.String(),
+  xeroTenantId: Type.Union([Type.String(), Type.Null()]),
+  state: Type.Union([Type.Literal("initializing"), Type.Literal("ready")]),
+});
+const Kind = Type.Union([
+  Type.Literal("job"),
+  Type.Literal("invoice"),
+  Type.Literal("bill"),
+  Type.Literal("payment"),
+  Type.Literal("credit_note"),
+  Type.Literal("status_update"),
+]);
+const Source = Type.Object(
+  {
+    provider: Type.String({ pattern: "^[a-z][a-z0-9-]{0,39}$", description: "Where the record came from, such as xero." }),
+    key: Type.String({ minLength: 1, maxLength: 300, description: "The record's ID in that system, such as a Xero InvoiceID." }),
+    sha256: Type.String({ pattern: "^[a-f0-9]{64}$", description: "SHA-256 of the source record as read." }),
+  },
+  { additionalProperties: false },
+);
+const NewItem = Type.Object(
+  {
+    kind: Kind,
+    state: Type.String({ minLength: 1, maxLength: 40 }),
+    displayRef: Type.Optional(Type.String({ minLength: 1, maxLength: 80, description: "Optional display number, such as INV-0042. May repeat." })),
+    currency: Type.Optional(Type.String({ pattern: "^[A-Z]{3}$" })),
+    amountCents: Type.Optional(Type.Integer({ description: "Whole cents." })),
+    source: Type.Optional(Source),
+  },
+  { additionalProperties: false },
+);
+const WorkItem = Type.Object({
+  id: Type.String(),
+  kind: Kind,
+  displayRef: Type.Union([Type.String(), Type.Null()]),
+  state: Type.String(),
+  currency: Type.Union([Type.String(), Type.Null()]),
+  amountCents: Type.Union([Type.Integer(), Type.Null()]),
+  revision: Type.Integer(),
+  createdAt: Type.String(),
+  updatedAt: Type.String(),
+});
+const Outcome = Type.Union([
+  Type.Object({ outcome: Type.Literal("created"), id: Type.String() }),
+  Type.Object({ outcome: Type.Literal("unchanged"), id: Type.String() }),
+  Type.Object({ outcome: Type.Literal("held"), id: Type.String(), inbox: Type.Integer() }),
+]);
+
 export const contract = defineFeatureContract({
   pluginId: "arcforgelabs-flow",
   operations: {
+    organisations: {
+      kind: "query",
+      description: "List the organisations Flow keeps books for.",
+      input: Type.Object({}, { additionalProperties: false }),
+      output: Type.Object({ organisations: Type.Array(Organisation, { maxItems: 100 }) }),
+      tool: { name: "flow_organisations", label: "List organisations" },
+    },
+    "organisation.add": {
+      kind: "action",
+      description: "Start a book of record for one organisation. Give the Xero tenant ID when the organisation is a Xero organisation.",
+      input: Type.Object(
+        {
+          label: Type.String({ minLength: 1, maxLength: 80 }),
+          xeroTenantId: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+        },
+        { additionalProperties: false },
+      ),
+      output: Organisation,
+      tool: { name: "flow_add_organisation", label: "Add organisation" },
+    },
+    "source.check": {
+      kind: "query",
+      description:
+        "Before writing a record read from another system, check it: missing (new), unchanged (same hash, nothing to write) or changed (send it to Flow; it goes to the inbox).",
+      input: Type.Object({ orgId: OrgId, source: Source }, { additionalProperties: false }),
+      output: Type.Object({
+        state: Type.Union([Type.Literal("missing"), Type.Literal("unchanged"), Type.Literal("changed")]),
+        workItemId: Type.Union([Type.String(), Type.Null()]),
+      }),
+      tool: { name: "flow_source_check", label: "Check a source record" },
+    },
+    "work.write": {
+      kind: "action",
+      description:
+        "Write work items (jobs, invoices, bills, payments) to Flow's book of record, all or nothing. Reusing a request ID returns the first receipt. A changed source record never overwrites Flow's copy; it goes to the inbox.",
+      input: Type.Object(
+        {
+          orgId: OrgId,
+          requestId: Type.String({ pattern: "^[A-Za-z0-9_-]{8,96}$", description: "Your own ID for this batch, so a retry is safe." }),
+          items: Type.Array(NewItem, { minItems: 1, maxItems: 500 }),
+        },
+        { additionalProperties: false },
+      ),
+      output: Type.Object({
+        requestId: Type.String(),
+        outcomes: Type.Array(Outcome, { maxItems: 500 }),
+        duplicateDisplayRefs: Type.Array(Type.String(), { maxItems: 500 }),
+      }),
+      tool: { name: "flow_write_work_items", label: "Write work items" },
+    },
+    "work.get": {
+      kind: "query",
+      description: "Read one work item and its history by its hidden ID.",
+      input: Type.Object({ orgId: OrgId, id: RecordId }, { additionalProperties: false }),
+      output: Type.Object({
+        item: Type.Union([WorkItem, Type.Null()]),
+        history: Type.Array(
+          Type.Object({ at: Type.String(), actor: Type.String(), requestId: Type.String(), change: Type.Unknown() }),
+          { maxItems: 1000 },
+        ),
+      }),
+      tool: { name: "flow_get_work_item", label: "Read a work item" },
+    },
+    inbox: {
+      kind: "query",
+      description: "List source records that changed in the other system and wait for a rule or a person.",
+      input: Type.Object({ orgId: OrgId }, { additionalProperties: false }),
+      output: Type.Object({
+        open: Type.Array(
+          Type.Object({ sequence: Type.Integer(), provider: Type.String(), key: Type.String(), workItemId: Type.String() }),
+          { maxItems: 1000 },
+        ),
+      }),
+      tool: { name: "flow_source_inbox", label: "Source inbox" },
+    },
     summary: {
       kind: "query",
       description:

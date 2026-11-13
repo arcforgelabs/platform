@@ -1,0 +1,63 @@
+import { mkdirSync } from "node:fs";
+import { Books } from "./books.js";
+import { BooksClient } from "./client.js";
+import { Registry, type Organisation } from "./registry.js";
+
+/** No organisation is connected yet, or the one asked for does not exist. */
+export class NoOrganisation extends Error {}
+
+/**
+ * Flow's storage for one Gateway: the registry and one books worker per
+ * organisation, started on first use and stopped with the plugin service.
+ */
+export class FlowStore {
+  private registry: Registry | undefined;
+  private readonly workers = new Map<string, Promise<BooksClient>>();
+
+  constructor(private readonly stateDir: () => string) {}
+
+  private open(): Registry {
+    if (!this.registry) {
+      mkdirSync(this.stateDir(), { recursive: true });
+      this.registry = Registry.open(this.stateDir());
+    }
+    return this.registry;
+  }
+
+  organisations(): Organisation[] {
+    return this.open().organisations();
+  }
+
+  /** Add an organisation and create its books file, then mark it ready. */
+  addOrganisation(label: string, xeroTenantId?: string): Organisation {
+    const registry = this.open();
+    const org = registry.addOrganisation(label, xeroTenantId ?? null);
+    Books.open(org.booksFile).close();
+    registry.markReady(org.orgId);
+    return { ...org, state: "ready" };
+  }
+
+  /** The books worker for an organisation; with no ID, the only (or first) ready one. */
+  books(orgId?: string): Promise<BooksClient> {
+    const ready = this.organisations().filter((o) => o.state === "ready");
+    const org = orgId ? ready.find((o) => o.orgId === orgId) : ready[0];
+    if (!org) {
+      return Promise.reject(new NoOrganisation(orgId ? `No organisation ${orgId}.` : "No organisation is connected yet."));
+    }
+    let worker = this.workers.get(org.orgId);
+    if (!worker) {
+      worker = BooksClient.start(org.booksFile);
+      worker.catch(() => this.workers.delete(org.orgId));
+      this.workers.set(org.orgId, worker);
+    }
+    return worker;
+  }
+
+  async close(): Promise<void> {
+    const workers = [...this.workers.values()];
+    this.workers.clear();
+    await Promise.all(workers.map(async (w) => (await w.catch(() => undefined))?.close()));
+    this.registry?.close();
+    this.registry = undefined;
+  }
+}

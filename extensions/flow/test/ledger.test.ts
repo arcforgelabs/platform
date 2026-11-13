@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { handlers } from "../src/index.js";
+import { FlowStore } from "../src/storage/store.js";
+
+const noStore = new FlowStore(() => { throw new Error("not used"); });
 import { listView, summarise, todayIn, viewsOf, type Invoice } from "../src/ledger.js";
 
 const base: Invoice = {
@@ -61,14 +64,14 @@ describe("todayIn", () => {
 
 describe("handlers", () => {
   it("reports no source before one is set up", async () => {
-    const h = handlers({ status: async () => ({ connected: false }), invoices: async () => [] }, () => new Date("2026-11-13T00:00:00Z"), "UTC");
+    const h = handlers({ status: async () => ({ connected: false }), invoices: async () => [] }, noStore, () => new Date("2026-11-13T00:00:00Z"), "UTC");
     const s = await h.summary();
     expect(s.connected).toBe(false);
     expect(s.counts.awaiting).toBe(0);
     expect(s.today).toBe("2026-11-13");
   });
   it("lists a view from the source", async () => {
-    const h = handlers({ status: async () => ({ connected: true }), invoices: async () => [inv({ dueDate: "2026-11-01" })] }, () => new Date("2026-11-13T00:00:00Z"), "UTC");
+    const h = handlers({ status: async () => ({ connected: true }), invoices: async () => [inv({ dueDate: "2026-11-01" })] }, noStore, () => new Date("2026-11-13T00:00:00Z"), "UTC");
     expect((await h.invoices({ view: "overdue" })).invoices).toHaveLength(1);
   });
 });

@@ -1,7 +1,7 @@
 {
   "id": "arcforgelabs-flow",
   "name": "Flow by Arc Forge",
-  "description": "Accounts dashboard: invoices, money owed and overdue, managed by talking to your agent.",
+  "description": "Accounts and work: Flow's own book of record, kept in sync with Xero, managed by talking to your agent.",
   "version": "0.1.0",
   "backupResources": [
     {
@@ -27,15 +27,21 @@
     "productivity"
   ],
   "controlUi": {
-    "entry": "dist/control-ui/c0829267b621e3db8175e8a8e3ea436c28fce0d72ed3bedca88af7ffedb66eda/index.js",
+    "entry": "dist/control-ui/77d9e779a8786904e95899d514c5f7a1bf458828ff421b0a034b84d063ac1d48/index.js",
     "styles": [
-      "dist/control-ui/c0829267b621e3db8175e8a8e3ea436c28fce0d72ed3bedca88af7ffedb66eda/index.css"
+      "dist/control-ui/77d9e779a8786904e95899d514c5f7a1bf458828ff421b0a034b84d063ac1d48/index.css"
     ]
   },
   "contracts": {
     "tools": [
+      "flow_source_inbox",
       "flow_list_invoices",
-      "flow_summary"
+      "flow_add_organisation",
+      "flow_organisations",
+      "flow_source_check",
+      "flow_summary",
+      "flow_get_work_item",
+      "flow_write_work_items"
     ]
   }
 }
