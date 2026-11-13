@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Offline proof through status.sh's SSH entry point. No host or key access.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
+mkdir -p "$t/bin"
+cat >"$t/bin/id" <<'X'
+#!/bin/sh
+echo 0
+X
+cat >"$t/bin/ssh" <<'X'
+#!/bin/sh
+exec bash -s
+X
+cat >"$t/bin/systemctl" <<'X'
+#!/bin/sh
+case "$1" in
+  is-active) echo inactive ;;
+  show) printf 'Result=exit-code
+ExecMainStatus=22
+NRestarts=0
+' ;;
+  *) echo "unexpected mutation: $*" >&2; exit 99 ;;
+esac
+X
+cat >"$t/bin/journalctl" <<'X'
+#!/bin/sh
+case "$*" in
+  *staff-keycloak-upload.service*)
+    printf 'curl: (22) HTTP 403
+R2_SECRET_ACCESS_KEY=fixture-private
+password: fixture-private
+' ;;
+  *staff-keycloak-dump.service*) echo 'Finished staff dump fixture.' ;;
+esac
+X
+for c in cloud-init tail free df; do
+  printf '#!/bin/sh
+exit 0
+' >"$t/bin/$c"
+done
+chmod +x "$t/bin/"*
+PATH="$t/bin:$PATH" bash "$here/status.sh" >"$t/output"
+grep -q 'curl: (22) HTTP 403' "$t/output" || { echo 'FAIL: upload error absent'; exit 1; }
+grep -q 'Finished staff dump fixture.' "$t/output" || { echo 'FAIL: dump journal absent'; exit 1; }
+grep -q 'ExecMainStatus=22' "$t/output" || { echo 'FAIL: service exit status absent'; exit 1; }
+if grep -q fixture-private "$t/output"; then echo 'FAIL: credential line visible'; exit 1; fi
+echo 'PASS: backup status, both journals, and credential filtering'
