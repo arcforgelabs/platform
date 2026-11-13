@@ -60,6 +60,7 @@ test("native plugin registers only operator.read Gateway bindings", () => {
   assert.ok(api.gatewayMethods.every(({ options }) => options.scope === "operator.read"));
   assert.deepEqual(api.tools.map(({ name }) => name), [
     "xero_status",
+    "xero_changes",
     "xero_evidence_attachments",
     "xero_evidence_audit",
   ]);
@@ -87,6 +88,7 @@ test("manifest exposes one native MCP server and no dashboard writes", async () 
   const manifest = JSON.parse(await readFile(path.join(ROOT, "openclaw.plugin.json"), "utf8"));
   assert.deepEqual(manifest.contracts.tools, [
     "xero_status",
+    "xero_changes",
     "xero_evidence_attachments",
     "xero_evidence_audit",
   ]);
@@ -112,7 +114,7 @@ test("manifest exposes one native MCP server and no dashboard writes", async () 
 test("evidence tools declare read-only tool policy now that they write no host files", async () => {
   const manifest = JSON.parse(await readFile(path.join(ROOT, "openclaw.plugin.json"), "utf8"));
   assert.deepEqual(Object.keys(manifest.toolMetadata), manifest.contracts.tools);
-  for (const name of ["xero_evidence_attachments", "xero_evidence_audit"]) {
+  for (const name of ["xero_changes", "xero_evidence_attachments", "xero_evidence_audit"]) {
     assert.deepEqual(manifest.toolMetadata[name], { replaySafe: true, sideEffecting: false, profiles: ["coding", "full"] });
   }
 });
@@ -412,4 +414,14 @@ test("every Xero manifest carries the one YYYY.M.PATCH release version", async (
   for (const file of ["openclaw.plugin.json", "plugin.json", ".codex-plugin/plugin.json", "package-lock.json"]) {
     assert.equal(await read(file), version, file);
   }
+});
+
+test("xero_changes checks its input before running the connector", async () => {
+  const { runChanges } = await import("../core.js");
+  assert.deepEqual(await runChanges({}, { kind: "journals" }), {
+    ok: false,
+    error: "kind must be one of invoices, bills, payments, contacts, credit-notes, bank-transactions.",
+  });
+  assert.equal((await runChanges({}, { kind: "invoices", page: 0 })).ok, false);
+  assert.equal((await runChanges({}, { kind: "invoices", since: "yesterday" })).ok, false);
 });

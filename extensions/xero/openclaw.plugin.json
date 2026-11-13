@@ -72,6 +72,7 @@
   "contracts": {
     "tools": [
       "xero_status",
+      "xero_changes",
       "xero_evidence_attachments",
       "xero_evidence_audit"
     ]
@@ -83,6 +84,14 @@
       "profiles": [
         "coding",
         "messaging",
+        "full"
+      ]
+    },
+    "xero_changes": {
+      "replaySafe": true,
+      "sideEffecting": false,
+      "profiles": [
+        "coding",
         "full"
       ]
     },

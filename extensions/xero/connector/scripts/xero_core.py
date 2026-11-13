@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import base64
 import calendar
+import datetime as dt
 import hashlib
 import http.server
 import json
@@ -3092,6 +3093,86 @@ def xero_object_iso_date(obj: dict[str, Any]) -> str | None:
         if match:
             return time.strftime("%Y-%m-%d", time.gmtime(int(match.group(1)) / 1000))
     return None
+
+
+# Change feed for sync clients such as Flow: one page of records changed since a
+# cursor, read with If-Modified-Since so unchanged data costs no transfer. Each
+# record carries a SHA-256 of its canonical JSON, so a client can skip records it
+# already holds without another Xero call.
+CHANGE_KINDS: dict[str, tuple[str, str, str, str]] = {
+    # kind: (endpoint, root key, id field, extra where clause)
+    "invoices": ("Invoices", "Invoices", "InvoiceID", 'Type=="ACCREC"'),
+    "bills": ("Invoices", "Invoices", "InvoiceID", 'Type=="ACCPAY"'),
+    "payments": ("Payments", "Payments", "PaymentID", ""),
+    "contacts": ("Contacts", "Contacts", "ContactID", ""),
+    "credit-notes": ("CreditNotes", "CreditNotes", "CreditNoteID", ""),
+    "bank-transactions": ("BankTransactions", "BankTransactions", "BankTransactionID", ""),
+}
+CHANGE_PAGE_SIZE = 100
+
+
+def xero_date_to_iso(value: Any) -> str | None:
+    """Turn Xero's /Date(1573755038314+0000)/ form into ISO 8601 UTC."""
+    match = re.match(r"^/Date\((-?\d+)(?:[+-]\d{4})?\)/$", str(value or ""))
+    if not match:
+        return None
+    millis = int(match.group(1))
+    return dt.datetime.fromtimestamp(millis / 1000, tz=dt.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def changes_page(headers: dict[str, str], kind: str, since: str, page: int) -> dict[str, Any]:
+    endpoint, root_key, id_field, where = CHANGE_KINDS[kind]
+    query = {"page": str(page), "order": "UpdatedDateUTC ASC"}
+    if where:
+        query["where"] = where
+    url = f"{ACCOUNTING_API_BASE}/{endpoint}?" + urllib.parse.urlencode(query)
+    request_headers = dict(headers)
+    if since:
+        stamp = dt.datetime.fromisoformat(since.replace("Z", "+00:00")).astimezone(dt.timezone.utc)
+        request_headers["If-Modified-Since"] = stamp.strftime("%Y-%m-%dT%H:%M:%S")
+    try:
+        response = http_get_json(url, request_headers)
+    except XeroCliError as exc:
+        if "Xero HTTP 304" in str(exc):
+            response = {root_key: []}
+        else:
+            raise
+    batch = response.get(root_key) if isinstance(response, dict) else None
+    batch = batch if isinstance(batch, list) else []
+    records = []
+    newest = None
+    for record in batch:
+        updated = xero_date_to_iso(record.get("UpdatedDateUTC"))
+        canonical = json.dumps(record, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        records.append({
+            "id": record.get(id_field),
+            "updated_at": updated,
+            "sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+            "record": record,
+        })
+        if updated and (newest is None or updated > newest):
+            newest = updated
+    return {
+        "ok": True,
+        "kind": kind,
+        "since": since or None,
+        "page": page,
+        "count": len(records),
+        "next_page": page + 1 if len(batch) >= CHANGE_PAGE_SIZE else None,
+        "newest_updated_at": newest,
+        "records": records,
+    }
+
+
+def command_changes(args: argparse.Namespace) -> int:
+    if args.kind not in CHANGE_KINDS:
+        raise XeroCliError(f"Unknown change kind: {args.kind}")
+    if args.page < 1 or args.page > 1000:
+        raise XeroCliError("--page must be between 1 and 1000")
+    payload, tenant_id = resolve_active_auth(args)
+    result = changes_page(accounting_headers(payload, tenant_id), args.kind, args.since or "", args.page)
+    write_json({**result, "tenant_id": tenant_id})
+    return 0
 
 
 def paged_accounting_get(
@@ -6432,6 +6513,13 @@ def build_parser() -> argparse.ArgumentParser:
     tenants_use = tenants_sub.add_parser("use", help="Set active tenant")
     tenants_use.add_argument("tenant_id")
     tenants_use.set_defaults(func=command_tenants_use)
+
+    changes = sub.add_parser("changes", help="Read one page of records changed since a time (If-Modified-Since), with a SHA-256 per record")
+    changes.add_argument("--kind", required=True, choices=sorted(CHANGE_KINDS), help="Record kind")
+    changes.add_argument("--since", help="ISO 8601 time; only records changed after it. Leave out for a full read.")
+    changes.add_argument("--page", type=int, default=1, help="Page number, 100 records a page, oldest change first")
+    changes.add_argument("--tenant-id", help="Assert the pinned organisation id; any other id is refused")
+    changes.set_defaults(func=command_changes)
 
     smoke = sub.add_parser("smoke", help="Read-only Xero smoke checks")
     smoke_sub = smoke.add_subparsers(dest="smoke_command", required=True)

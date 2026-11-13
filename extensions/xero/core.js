@@ -245,6 +245,22 @@ export async function runCliJson(config = {}, args = []) {
   return execJson(paths.cli, args, { cwd: paths.root, timeoutMs });
 }
 
+export const CHANGE_KINDS = ["invoices", "bills", "payments", "contacts", "credit-notes", "bank-transactions"];
+
+/** One page of records changed since a time, each with a SHA-256, for sync clients such as Flow. */
+export async function runChanges(config = {}, params = {}) {
+  const kind = params.kind;
+  if (!CHANGE_KINDS.includes(kind)) return { ok: false, error: `kind must be one of ${CHANGE_KINDS.join(", ")}.` };
+  const page = Number.isInteger(params.page) ? params.page : 1;
+  if (page < 1 || page > 1000) return { ok: false, error: "page must be between 1 and 1000." };
+  const args = ["changes", "--kind", kind, "--page", String(page)];
+  if (params.since !== undefined) {
+    if (Number.isNaN(Date.parse(params.since))) return { ok: false, error: "since must be an ISO 8601 time." };
+    args.push("--since", new Date(params.since).toISOString());
+  }
+  return runCliJson({ ...config, commandTimeoutMs: config.commandTimeoutMs || 120000 }, args);
+}
+
 function rejectHostPaths(params) {
   const named = HOST_PATH_PARAMS.filter((name) => params[name] !== undefined);
   if (!named.length) return null;
