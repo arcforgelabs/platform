@@ -36,7 +36,7 @@ box. No upstream request for a smaller admin token now.
   the Access sign-in.
 - The sign-in that first adds a security key carries only `["pwd"]`. The
   dashboard refuses that one sign-in; the next sign-in passes. This is safe.
-- #1187 must be applied before this stack, or the people door admits nobody
+- Deploy #1191 (the #1187 apply) must be verified before this stack, or the people door admits nobody
   (the gateway door still works).
 - Hand-built Access apps on the same host may exist (platform#1173). They must
   be imported or removed in the same Deploy record, so that no older app opens

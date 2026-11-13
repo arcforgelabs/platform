@@ -20,8 +20,8 @@ the new service token (#1167 reads it).
 1. #1173 read posted: every Access app and policy on the host, names and IDs
    only. Each hand-built app on a people or admin path is listed with its fate:
    import into this stack, or delete in this record. No app on /v1 model paths.
-2. #1187 (tofu/keycloak access levels) is applied, with Samuel in
-   `var.clawrouter_admins`. Proved names (Keycloak 26.8.1): group path
+2. Deploy #1191 (tofu/keycloak access levels, #1187 and #1190) is applied
+   and verified, with Samuel in `var.clawrouter_admins`. Proved names (Keycloak 26.8.1): group path
    `/clawrouter-admins` in `group_paths`; `amr` contains `hwk` after a security
    key sign-in. The first sign-in that adds a key carries only `pwd` and is
    refused once.
