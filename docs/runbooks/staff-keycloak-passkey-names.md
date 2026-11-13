@@ -1,6 +1,7 @@
 # Distinguish staff and admin passkeys
 
-Related: [platform#1142](https://github.com/arcforgelabs/platform/issues/1142).
+Related: [platform#1114](https://github.com/arcforgelabs/platform/issues/1114),
+[platform#1142](https://github.com/arcforgelabs/platform/issues/1142).
 This records the 13 November 2026 repair and its safety checks, not a new
 authorization to access realms or change a key.
 
