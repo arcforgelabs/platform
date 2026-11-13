@@ -5,6 +5,8 @@ import xeroCore, {
   DEFAULT_AUDIT_RECORDS,
   MAX_AUDIT_RECORDS,
   readStatus,
+  runChanges,
+  CHANGE_KINDS,
   runEvidenceAttachments,
   runEvidenceAudit,
 } from "./core.js";
@@ -41,6 +43,20 @@ const plugin = defineToolPlugin({
       description: "Read local Xero connector, OAuth, pinned-organisation, rate-limit, lock, and MCP readiness without network access or mutation.",
       parameters: Type.Object({}, { additionalProperties: false }),
       execute: async (_params, config) => readStatus(config),
+    }),
+    tool({
+      name: "xero_changes",
+      label: "Xero changes",
+      description: "Read one page (100) of invoices, bills, payments, contacts, credit notes or bank transactions changed since a time, oldest change first, using Xero's If-Modified-Since. Each record has its Xero ID, updated_at and a SHA-256 of its JSON, so a sync can skip records it already holds. Follow next_page until it is null; keep newest_updated_at as the next since. Read-only.",
+      parameters: Type.Object(
+        {
+          kind: Type.Union(CHANGE_KINDS.map((kind) => Type.Literal(kind))),
+          since: Type.Optional(Type.String({ description: "ISO 8601 time. Leave out for a full read." })),
+          page: Type.Optional(Type.Integer({ minimum: 1, maximum: 1000, default: 1 })),
+        },
+        { additionalProperties: false },
+      ),
+      execute: async (params, config) => runChanges(config, params),
     }),
     tool({
       name: "xero_evidence_attachments",

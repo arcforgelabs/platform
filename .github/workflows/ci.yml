@@ -380,7 +380,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        plugin: [deputy, fergus, field, hubspot, xero]
+        plugin: [deputy, fergus, field, flow, hubspot, xero]
     defaults:
       run:
         working-directory: extensions/${{ matrix.plugin }}

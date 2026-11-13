@@ -95,7 +95,7 @@ for any remaining stdio MCP servers, set `mcp.sessionIdleTtlMs` (for example
 ## Tool policy
 
 `xero_status` is read-only and joins the `coding`, `messaging` and `full`
-profiles. `xero_evidence_attachments` and `xero_evidence_audit` are read-only,
+profiles. `xero_changes`, `xero_evidence_attachments` and `xero_evidence_audit` are read-only,
 return their results inline, and join the `coding` and `full` profiles. A host
 with a restrictive
 `tools.allow` list grants the plugin by id rather than listing every tool:
@@ -113,11 +113,19 @@ with `xero_status` in a fresh session.
 
 - Native MCP server: `xero` (shared streamable HTTP, loopback)
 - Read-only local tool: `xero_status`
+- Read-only change feed: `xero_changes` (one page of invoices, bills,
+  payments, contacts, credit notes or bank transactions changed since a time,
+  read with If-Modified-Since, oldest change first, each record with a SHA-256
+  so a sync client such as Flow skips records it already holds)
 - Read-only Xero tools: `xero_evidence_attachments` (list, or download a
   bill's original upload as base64) and `xero_evidence_audit` (bills or
   invoices with no source document)
 - Read-only Gateway bindings: `xero.status`, `xero.oauth.contract`,
-  `xero.tenants.local`
+  `xero.connection`, `xero.tenants.local`. `xero.connection` runs one local
+  `auth status` call and returns one plain state: `ready`, `needs-sign-in`,
+  `needs-approval`, `no-organisation`, `choose-organisation` or
+  `unavailable`. `plugins.inspect` cannot report this sign-in, because the
+  connector keeps its own approved-identity token store.
 - CLI command: `openclaw xero ...`
 
 ## Host files
