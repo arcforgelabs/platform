@@ -26,10 +26,9 @@ The data read used the admitted plan sandbox and existing read credentials.
 The wider Keycloak plan failed on its unrelated token read with 401.
 No apply occurred. Do not apply that probe copy.
 
-Signed public Access metadata confirms the existing chat audience and team.
-Its JWKS signature and issue time passed verification.
-The candidate rule requires that audience only on the chat hostname.
-The installed connector parser accepts the configuration and all three route matches.
+The existing edge Access policy stays unchanged.
+This repair adds no origin authentication rule.
+The connector parser must accept the exact source and all three route matches.
 Do not convert credentials or change tunnel management mode here.
 
 The native config batch dry run exited zero without a write.

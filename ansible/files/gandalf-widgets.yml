@@ -2,12 +2,6 @@
 ingress:
   - hostname: gandalf.arcforge.au
     service: http://127.0.0.1:19189
-    originRequest:
-      access:
-        required: true
-        teamName: steep-queen-0096
-        audTag:
-          - 5c70e26b8e2167e1dfaba413be3140b2f2e8c6f88faef99603bfab2a565765bd
   - hostname: gandalf-widgets.arcforge.au
     service: http://127.0.0.1:19190
   - service: http_status:404

@@ -119,9 +119,6 @@
       ansible.builtin.assert:
         that:
           - gandalf_live_after.version == -1
-          - gandalf_live_after.config.ingress[0].originRequest.access.required
-          - gandalf_live_after.config.ingress[0].originRequest.access.teamName == 'steep-queen-0096'
-          - gandalf_live_after.config.ingress[0].originRequest.access.audTag == ['5c70e26b8e2167e1dfaba413be3140b2f2e8c6f88faef99603bfab2a565765bd']
           - >-
             gandalf_live_after.config.ingress | map(attribute='hostname') | list ==
             ['gandalf.arcforge.au', 'gandalf-widgets.arcforge.au', '']
