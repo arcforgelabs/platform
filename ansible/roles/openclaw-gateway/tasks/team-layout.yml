@@ -1,0 +1,82 @@
+---
+# A team server from the catalogue (build: team-server, platform#1097) gets its
+# worktree filesystem here, before the storage check. Nobody runs a command by
+# hand on a customer box. files/team-layout-plan.py reads the disks and gives
+# one plan; a layout it does not know is refused and the host stays unchanged.
+- name: Plan the team worktree filesystem
+  ansible.builtin.script:
+    cmd: "team-layout-plan.py --image-gib {{ openclaw_gateway_team_worktrees_image_gib | int }}"
+    executable: python3
+  register: team_layout_run
+  changed_when: false
+  check_mode: false
+
+- name: Show the team worktree plan
+  ansible.builtin.debug:
+    msg: "{{ team_layout_run.stdout | from_json }}"
+
+- name: Refuse a disk layout with no reviewed step
+  ansible.builtin.assert:
+    that: (team_layout_run.stdout | from_json).action != 'refuse'
+    fail_msg: "No team worktree filesystem was made: {{ (team_layout_run.stdout | from_json).reason }}."
+    quiet: true
+
+- name: Make and mount the team worktree filesystem
+  vars:
+    team_layout: "{{ team_layout_run.stdout | from_json }}"
+  when: team_layout.action in ['make', 'mount']
+  block:
+    - name: Install the Btrfs tools
+      ansible.builtin.apt:
+        name: btrfs-progs
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    # The image gets its final name only after mkfs, so a file with that name
+    # always holds a filesystem. fallocate reserves the space on root now.
+    - name: Reserve the worktree image on mirrored root
+      ansible.builtin.command:
+        argv: [fallocate, --length, "{{ team_layout.image.bytes }}", "{{ team_layout.image.path }}.new"]
+      when: team_layout.action == 'make' and team_layout.image is defined
+      changed_when: true
+
+    - name: Keep the worktree image private to root
+      ansible.builtin.file:
+        path: "{{ team_layout.image.path }}.new"
+        owner: root
+        group: root
+        mode: "0600"
+      when: team_layout.action == 'make' and team_layout.image is defined
+
+    # No --force: mkfs.btrfs refuses a device that holds any filesystem.
+    - name: Make the Btrfs worktree filesystem
+      ansible.builtin.command:
+        argv: "{{ team_layout.mkfs }}"
+      when: team_layout.action == 'make'
+      changed_when: true
+
+    - name: Give the worktree image its final name
+      ansible.builtin.command:
+        argv: [mv, --no-clobber, "{{ team_layout.image.path }}.new", "{{ team_layout.image.path }}"]
+      when: team_layout.action == 'make' and team_layout.image is defined
+      changed_when: true
+
+    - name: Make the worktree mount point
+      ansible.builtin.file:
+        path: /srv/openclaw-worktrees
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Mount the worktree filesystem at every boot
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        regexp: '^\S+\s+/srv/openclaw-worktrees\s'
+        line: "{{ team_layout.fstab }}"
+
+    - name: Mount the worktree filesystem now
+      ansible.builtin.command:
+        argv: [mount, /srv/openclaw-worktrees]
+      changed_when: true
