@@ -26,6 +26,17 @@ body:
     validations:
       required: true
   - type: textarea
+    id: rehearsal
+    attributes:
+      label: Rehearsal
+      description: |
+        What ran before the ask, so the first live run is not the first test (docs/gateway-access.md, "Rehearsal before the ask").
+        One line each, with its result: the plan (add, change, destroy), the dry run (`check`, `--check` or a `*-check` step),
+        the route check (`admit <job>` on Arc's route), and the key scopes (`queue-check preflight`).
+        For a part that has no rehearsal, write `none:` and the reason.
+    validations:
+      required: true
+  - type: textarea
     id: how
     attributes:
       label: How it was applied
