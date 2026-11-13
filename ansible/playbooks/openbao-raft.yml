@@ -32,11 +32,16 @@
   post_tasks:
     - name: Complete this voter's configuration before the next voter
       ansible.builtin.meta: flush_handlers
+    # Right after the restart the listener can refuse the connection or answer
+    # without JSON. Such a try has no `json` key: wait again, do not fail.
     - name: Wait for this voter to join and unseal
       ansible.builtin.uri:
         url: "https://{{ openbao_fqdn }}:8200/v1/sys/seal-status"
         return_content: true
       register: openbao_join_status
-      until: not openbao_join_status.json.sealed and openbao_join_status.json.type == 'transit'
-      retries: 30
+      until: >-
+        openbao_join_status.json is defined
+        and not openbao_join_status.json.sealed
+        and openbao_join_status.json.type == 'transit'
+      retries: 60
       delay: 2
