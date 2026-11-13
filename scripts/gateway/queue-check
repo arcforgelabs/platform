@@ -11,19 +11,25 @@
 in a checkout of this repo; it reads no key and changes nothing.
 
 The record's `mode` is the switch:
-  queue   (default) go line `go queue <n> [with deletes <name> ...]`. A job
-          runs at the newest main only when `git diff` from the go's base commit to that
-          main touches none of the job's `files`, and its plan counts equal `plan`.
-  window  go line `go window <n> for <hours>h [with deletes <name> ...]`. A job runs at
-          any main until the window ends, with no files check. A plan may not destroy
-          more than the deletes the job names.
-In both modes every delete on the record must be named in the line, and a job whose
-table changed after the go needs a new go.
+  queue   (default) go line `go queue <n> [with deletes <name> ...]`. A job runs at
+          the newest main. When `git diff` from the go's base commit to that main
+          touches none of the job's `files`, its plan counts must equal `plan`. When
+          it touches them (a fix in the job's own files), the job still runs under
+          the same go: the fix is in scope (docs/decision-framework.md). A plan job
+          then needs --plan, and the plan may add no more than `plan` adds (no new
+          cost) and destroy no more than the deletes the job names.
+  window  go line `go window <n> [for <hours>h] [with deletes <name> ...]`. A job runs
+          at any main, with no files check, until the queue issue closes, or until
+          the hours end when the line names them. A plan may not destroy more than
+          the deletes the job names.
+In both modes every delete on the record must be named in the line. A job whose
+table changed after the go (a new target, command, delete or plan) needs a new go.
 
 preflight lists each job's hand steps and the sign-ins, and refuses a job whose key
 scopes miss a scope that its resources need (SCOPE_NEEDS). Run it before the ask.
 go prints the approval as JSON: post it on the queue issue and keep it for `job`.
 job exits 0 to run, 3 to pause (ask a new go for this job), 4 to stop (nothing runs).
+A run under the go after a fix prints the changed files: write them on the Deploy record.
 reads prints the `key_reads` of the listed jobs (OpenBao paths, one per line) for
 scripts/openbao/staff-approve.sh --expect, so the queue go stands for the window's
 typed yes. It refuses a job that changed on the record after the go.
@@ -132,13 +138,15 @@ def go(rec: dict, line: str, main: str, now: datetime.datetime) -> dict:
             raise Refused(f"this record is in queue mode: the line is `go queue {q} ...`")
         until = None
     else:
-        m = re.fullmatch(r"(\d{1,2})h", words[4]) if len(words) == 5 else None
-        if words[:4] != ["go", "window", q, "for"] or not m:
-            raise Refused(f"this record is in window mode: the line is `go window {q} for <hours>h ...`")
-        hours = int(m.group(1))
-        if not 1 <= hours <= MAX_WINDOW_HOURS:
-            raise Refused(f"a window is 1 to {MAX_WINDOW_HOURS} hours")
-        until = (now + datetime.timedelta(hours=hours)).isoformat()
+        m = re.fullmatch(r"(\d{1,2})h", words[4]) if len(words) == 5 and words[3] == "for" else None
+        if words[:3] != ["go", "window", q] or len(words) not in (3, 5) or len(words) == 5 and not m:
+            raise Refused(f"this record is in window mode: the line is `go window {q} [for <hours>h] ...`")
+        until = None
+        if m:
+            hours = int(m.group(1))
+            if not 1 <= hours <= MAX_WINDOW_HOURS:
+                raise Refused(f"a window is 1 to {MAX_WINDOW_HOURS} hours")
+            until = (now + datetime.timedelta(hours=hours)).isoformat()
     if sorted(named) != deletes(rec):
         raise Refused(f"the line must name every delete on the record, and no other: {' '.join(deletes(rec)) or 'none'}")
     return {"queue": rec["queue"], "mode": rec["mode"], "line": line, "base": main, "at": now.isoformat(),
@@ -162,21 +170,27 @@ def job(rec: dict, jid: str, approval: dict, head: str, plan, now: datetime.date
         return STOP, "the approval is for another queue or mode"
     if approval["jobs"].get(jid) != fingerprint(j):
         return PAUSE, f"job {jid} changed on the record after the go: ask a new go for it"
+    files = []
     if rec["mode"] == "window":
-        if now > datetime.datetime.fromisoformat(approval["until"]):
+        if approval.get("until") and now > datetime.datetime.fromisoformat(approval["until"]):
             return STOP, f"the window ended at {approval['until']}"
     else:
         if not SHA.fullmatch(head):
             return STOP, "--head is the 40-character newest main"
         files = diff(approval["base"], head, j["files"])
-        if files:
-            return PAUSE, f"job {jid}'s files changed since the go: {' '.join(files)}"
+        if files and "plan" in j and plan is None:
+            return PAUSE, f"job {jid}'s files changed since the go: run its plan and pass --plan"
     if plan is not None:
-        if rec["mode"] == "queue" and "plan" in j and list(plan) != j["plan"]:
+        if rec["mode"] == "queue" and "plan" in j and not files and list(plan) != j["plan"]:
             return STOP, f"plan is {plan}, the record says {j['plan']}"
+        if rec["mode"] == "queue" and "plan" in j and files and plan[0] > j["plan"][0]:
+            return PAUSE, f"plan adds {plan[0]}, the record says {j['plan'][0]}: a new resource needs a new go"
         if plan[2] > len(j.get("deletes", [])):
             return STOP, f"plan destroys {plan[2]}, the go names {len(j.get('deletes', []))} deletes"
-    return RUN, f"job {jid} may run at {head if rec['mode'] == 'queue' else 'this main'}"
+    where = head if rec["mode"] == "queue" else "this main"
+    if files:
+        return RUN, f"job {jid} may run at {where} under the same go; in-scope fix, write on the Deploy record: {' '.join(files)}"
+    return RUN, f"job {jid} may run at {where}"
 
 
 def reads(rec: dict, ids: list, approval: dict) -> list:

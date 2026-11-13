@@ -21,7 +21,7 @@ owns queue slot and merge order. Never run branch code privileged.
 ### How it was applied
 NOT RUN. Source only. Jobs and fixed commands are in queue.toml. Before any live
 job: Deploy issues, actual provider plan, queue-check preflight with real issue
-numbers, own job preflights, Samuel's own typed go, and coordinator slot. A
+numbers, own job preflights and one go for the queue (docs/gateway-access.md). A
 successful source queue preflight proves neither authority nor provider state.
 
 Order:
