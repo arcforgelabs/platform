@@ -3,6 +3,7 @@
 
     queue-check preflight <record>
     queue-check go <record> "<typed line>" --main <40-character main commit>
+    queue-check auto <record> --main <40-character main commit>
     queue-check job <record> <job id> --approval <go output> --head <newest main> [--plan ADD,CHANGE,DESTROY]
     queue-check reads <record> <job id> [<job id> ...] --approval <go output>
 
@@ -25,6 +26,12 @@ The record's `mode` is the switch:
 In both modes every delete on the record must be named in the line. A job whose
 table changed after the go (a new target, command, delete or plan) needs a new go.
 
+Each job may name its `type`, a row of scripts/gateway/lanes.toml (deploy gate step 3).
+preflight prints each job's lane; a job with no type counts as named-go, and an unknown
+type is refused. auto is the approval for a record whose jobs are all in the no-stop lane,
+with no deletes: it needs no typed line. A record with any one-sitting or named-go job
+still needs `go`.
+
 preflight lists each job's hand steps and the sign-ins, and refuses a job whose key
 scopes miss a scope that its resources need (SCOPE_NEEDS). Run it before the ask.
 go prints the approval as JSON: post it on the queue issue and keep it for `job`.
@@ -45,6 +52,7 @@ import json
 import re
 import subprocess
 import sys
+import os
 import tomllib
 
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -60,8 +68,31 @@ SCOPE_NEEDS = {
 }
 
 
+LANES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lanes.toml")
+LANES = ("no-stop", "one-sitting", "named-go")
+
+
 class Refused(Exception):
     pass
+
+
+def load_lanes(path: str = LANES_FILE) -> dict:
+    with open(path, "rb") as f:
+        rows = tomllib.load(f).get("job", {})
+    for name, row in rows.items():
+        if not isinstance(row, dict) or row.get("lane") not in LANES:
+            raise Refused(f"lanes.toml: {name} needs lane = one of {', '.join(LANES)}")
+    return rows
+
+
+def lane(job: dict, lanes: dict) -> str:
+    """The job's lane. No type: named-go. A delete always makes it named-go."""
+    t = job.get("type")
+    if t is None:
+        return "named-go"
+    if t not in lanes:
+        raise Refused(f"job {job['id']}: type {t!r} is not in lanes.toml")
+    return "named-go" if job.get("deletes") else lanes[t]["lane"]
 
 
 def load(path: str) -> dict:
@@ -112,11 +143,12 @@ def missing_scopes(job: dict) -> list:
     return sorted(need - have)
 
 
-def preflight(rec: dict) -> list:
+def preflight(rec: dict, lanes=None) -> list:
+    lanes = load_lanes() if lanes is None else lanes
     lines, gaps = [f"queue {rec['queue']}, mode {rec['mode']}, {len(rec['job'])} jobs"], []
     for j in rec["job"]:
         steps = ", ".join(j.get("hand_steps", [])) or "none"
-        lines.append(f"  {j['id']} (#{j['record']}): {j.get('sign_ins', 0)} sign-ins; hand steps: {steps}")
+        lines.append(f"  {j['id']} (#{j['record']}): lane {lane(j, lanes)}; {j.get('sign_ins', 0)} sign-ins; hand steps: {steps}")
         if missing_scopes(j):
             gaps.append(f"job {j['id']}: key scopes miss {', '.join(missing_scopes(j))} for {', '.join(j['resources'])}")
     lines.append(f"total sign-ins: {sum(j.get('sign_ins', 0) for j in rec['job'])}")
@@ -156,6 +188,20 @@ def go(rec: dict, line: str, main: str, now: datetime.datetime) -> dict:
         raise Refused(f"the line must name every delete on the record, and no other: {' '.join(deletes(rec)) or 'none'}")
     return {"queue": rec["queue"], "mode": rec["mode"], "line": line, "base": main, "at": now.isoformat(),
             "until": until, "jobs": {j["id"]: fingerprint(j) for j in rec["job"]}}
+
+
+def auto(rec: dict, main: str, now: datetime.datetime, lanes=None) -> dict:
+    """The approval for a record of no-stop jobs only: no typed line."""
+    lanes = load_lanes() if lanes is None else lanes
+    if not SHA.fullmatch(main):
+        raise Refused("--main is the 40-character main commit now")
+    held = [f"{j['id']} ({lane(j, lanes)})" for j in rec["job"] if lane(j, lanes) != "no-stop"]
+    if held:
+        raise Refused("these jobs need Samuel's go: " + ", ".join(held))
+    if rec["mode"] != "queue":
+        raise Refused("a no-stop record uses queue mode, so each job has its files check")
+    return {"queue": rec["queue"], "mode": rec["mode"], "line": "no-stop lane (lanes.toml)", "base": main,
+            "at": now.isoformat(), "until": None, "jobs": {j["id"]: fingerprint(j) for j in rec["job"]}}
 
 
 def changed_files(base: str, head: str, paths: list) -> list:
@@ -251,6 +297,9 @@ def main(argv: list, now=None) -> int:
             return 0
         if len(argv) == 5 and argv[0] == "go" and argv[3] == "--main":
             print(json.dumps(go(load(argv[1]), argv[2], argv[4], now), indent=2))
+            return 0
+        if len(argv) == 4 and argv[0] == "auto" and argv[2] == "--main":
+            print(json.dumps(auto(load(argv[1]), argv[3], now), indent=2))
             return 0
         if len(argv) >= 5 and argv[0] == "reads" and argv[-2] == "--approval":
             with open(argv[-1], encoding="utf-8") as f:

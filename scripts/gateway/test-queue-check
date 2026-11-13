@@ -197,6 +197,37 @@ class QueueCheckTests(unittest.TestCase):
                 json.dump(qc.go(qc.load(rp), "go queue 700 with deletes prod-monitoring-93464052", MAIN, NOW), f)
             self.assertEqual(qc.main(["job", rp, "unseal-playbook", "--approval", ap, "--head", "main"], NOW), qc.STOP)
 
+    def test_lanes_file_is_valid_and_every_lane_is_known(self):
+        lanes = qc.load_lanes()
+        self.assertIn("customer-gateway.users", lanes)
+        self.assertEqual(lanes["tofu.destroy-target"]["lane"], "named-go")
+        self.assertTrue(all(r["lane"] in qc.LANES for r in lanes.values()))
+
+    def test_auto_approves_only_a_record_of_no_stop_jobs(self):
+        lanes = {"customer-gateway.users": {"lane": "no-stop"}, "mint-token.batch": {"lane": "one-sitting"}}
+        rec = record()
+        del rec["job"][0]
+        rec["job"][0]["type"] = "customer-gateway.users"
+        approval = qc.auto(rec, MAIN, NOW, lanes)
+        self.assertEqual(approval["line"], "no-stop lane (lanes.toml)")
+        own = lambda base, head, paths: []
+        self.assertEqual(job(rec, "unseal-playbook", approval, NEW, None, NOW, own)[0], qc.RUN)
+        self.assertIn("lane no-stop", qc.preflight(rec, lanes)[1])
+        rec["job"][0]["type"] = "mint-token.batch"
+        with self.assertRaisesRegex(qc.Refused, "need Samuel's go"):
+            qc.auto(rec, MAIN, NOW, lanes)
+        del rec["job"][0]["type"]  # no type: named-go
+        with self.assertRaisesRegex(qc.Refused, "named-go"):
+            qc.auto(rec, MAIN, NOW, lanes)
+        rec["job"][0]["type"] = "not-a-job"
+        with self.assertRaisesRegex(qc.Refused, "not in lanes.toml"):
+            qc.preflight(rec, lanes)
+        full = record()  # a delete is always named-go, whatever the type's lane
+        full["job"][0]["type"] = "customer-gateway.users"
+        full["job"][1]["type"] = "customer-gateway.users"
+        with self.assertRaisesRegex(qc.Refused, "delete-monitoring"):
+            qc.auto(full, MAIN, NOW, lanes)
+
     def test_reads_lists_the_approved_key_reads_for_staff_approve(self):
         rec = record()
         approval = qc.go(rec, "go queue 700 with deletes prod-monitoring-93464052", MAIN, NOW)

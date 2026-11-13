@@ -12,14 +12,15 @@ variable "state_passphrase" {
 variable "stripe_api_key" {
   type        = string
   sensitive   = true
-  description = "A restricted Stripe sandbox key (rk_test_). From the stack's env file; never typed."
+  description = "A restricted live Stripe key (rk_live_). From the stack's env file; never typed."
   default     = ""
 
-  # Sandbox only. Live mode is its own state key, keys and Deploy record
-  # (platform#815), after Samuel locks the prices.
+  # Live (Samuel, 13 Nov 2026: skip the sandbox; go-live drips in one
+  # account at a time through staff grants, D1 account_grants). A sandbox, if
+  # one comes back, is its own stack with its own state, never this one.
   validation {
-    condition     = var.stripe_api_key == "" || startswith(var.stripe_api_key, "rk_test_")
-    error_message = "Only a restricted sandbox key (rk_test_) is accepted."
+    condition     = var.stripe_api_key == "" || startswith(var.stripe_api_key, "rk_live_")
+    error_message = "Only a restricted live key (rk_live_) is accepted."
   }
 }
 

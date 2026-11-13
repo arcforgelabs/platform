@@ -21056,16 +21056,49 @@ var json = /* @__PURE__ */ __name((data, status2 = 200) => Response.json(data, {
 function catalogue(env) {
   const rows2 = JSON.parse(env.CHECKOUT_CATALOGUE || "[]");
   if (!Array.isArray(rows2) || rows2.some(
-    (p) => !p || typeof p.sku !== "string" || typeof p.label !== "string" || !/^price_[a-zA-Z0-9]+$/.test(p.price_id)
+    (p) => !p || typeof p.sku !== "string" || typeof p.label !== "string" || !["draft", "locked", void 0].includes(p.price_state) || !/^price_[a-zA-Z0-9]+$/.test(p.price_id)
   ) || new Set(rows2.map((p) => p.sku)).size !== rows2.length)
     reject2(503, "Catalogue unavailable");
   return rows2;
 }
 __name(catalogue, "catalogue");
+function keyMode(key) {
+  if (/^(?:sk|rk)_test_.+/.test(key || "")) return false;
+  if (/^rk_live_.+/.test(key || "")) return true;
+  return null;
+}
+__name(keyMode, "keyMode");
+function coupons(env) {
+  let rows2;
+  try {
+    rows2 = JSON.parse(env.CHECKOUT_COUPONS || "{}");
+  } catch {
+    return reject2(503, "Checkout is not configured");
+  }
+  if (!rows2 || typeof rows2 !== "object" || Array.isArray(rows2) || Object.values(rows2).some(
+    (c) => !c || !/^[A-Za-z0-9_-]{1,64}$/.test(c.coupon) || !Array.isArray(c.products) || c.products.some((p) => typeof p !== "string")
+  ))
+    reject2(503, "Checkout is not configured");
+  return rows2;
+}
+__name(coupons, "coupons");
+async function admit(env, db, live, product, accountId) {
+  const grant = accountId ? await db.prepare(
+    "SELECT promotion FROM account_grants WHERE account_id = ? AND sku = ?"
+  ).bind(accountId, product.sku).first() : null;
+  const known = grant ? coupons(env)[grant.promotion] : void 0;
+  const coupon = known && known.products.includes(product.sku) ? known.coupon : null;
+  if (live && product.price_state !== "locked" && !coupon)
+    reject2(403, "This product is not on sale yet");
+  return coupon;
+}
+__name(admit, "admit");
 function configured2(env) {
-  if (!/^(?:sk|rk)_test_.+/.test(env.STRIPE_SECRET_KEY || "") || !env.CHECKOUT_DB || !env.STRIPE_WEBHOOK_SECRET || !env.CHECKOUT_ORIGIN || new URL(env.CHECKOUT_ORIGIN).origin !== env.CHECKOUT_ORIGIN || !env.CHECKOUT_ORIGIN.startsWith("https://"))
-    reject2(503, "Test checkout is not configured");
+  const live = keyMode(env.STRIPE_SECRET_KEY);
+  if (live === null || !env.CHECKOUT_DB || !env.STRIPE_WEBHOOK_SECRET || !env.CHECKOUT_ORIGIN || new URL(env.CHECKOUT_ORIGIN).origin !== env.CHECKOUT_ORIGIN || !env.CHECKOUT_ORIGIN.startsWith("https://"))
+    reject2(503, "Checkout is not configured");
   return {
+    live,
     db: env.CHECKOUT_DB,
     stripe: new stripe_esm_worker_default(env.STRIPE_SECRET_KEY, {
       httpClient: stripe_esm_worker_default.createFetchHttpClient(),
@@ -21158,10 +21191,10 @@ async function verifyHuman(request, env, token) {
 }
 __name(verifyHuman, "verifyHuman");
 async function createSession(order, env, returnPath = "/buy/status") {
-  const { db, stripe } = configured2(env);
+  const { db, stripe, live } = configured2(env);
   if (order.session_id) {
     const session2 = await stripe.checkout.sessions.retrieve(order.session_id);
-    if (session2.livemode || session2.metadata?.order_id !== order.id)
+    if (session2.livemode !== live || session2.metadata?.order_id !== order.id)
       reject2(502, "Provider order mismatch");
     return session2;
   }
@@ -21174,28 +21207,29 @@ async function createSession(order, env, returnPath = "/buy/status") {
       client_reference_id: order.id,
       metadata: { order_id: order.id },
       subscription_data: { metadata: { order_id: order.id } },
-      // The cost lever (Samuel, 12 November 2026): a waived price, a deal or
-      // a promotion is a Stripe coupon behind a promotion code, made in
-      // Stripe, never a field of ours. The order, subscription and account
-      // are the same as any other. A fully waived order asks for no card.
-      allow_promotion_codes: true,
+      // The cost lever (Samuel, 12 and 13 November 2026): a waived price or
+      // a deal is a Stripe coupon that the account's grant names. We put it
+      // on the session; no person types a code. The order, subscription and
+      // account are the same as any other. A fully waived order asks for
+      // no card.
+      ...order.coupon ? { discounts: [{ coupon: order.coupon }] } : {},
       payment_method_collection: "if_required",
       success_url: order.origin + returnPath,
       cancel_url: order.origin + returnPath
     },
     { idempotencyKey: "checkout-v1-" + order.id }
   );
-  if (session.livemode) reject2(502, "Unexpected provider mode");
+  if (session.livemode !== live) reject2(502, "Unexpected provider mode");
   await db.prepare("UPDATE checkout_orders SET session_id = ? WHERE id = ?").bind(session.id, order.id).run();
   return session;
 }
 __name(createSession, "createSession");
-async function status(order, stripe) {
+async function status(order, stripe, live) {
   if (!order.session_id) return { status: "pending" };
   const session = await stripe.checkout.sessions.retrieve(order.session_id, {
     expand: ["line_items"]
   });
-  if (session.livemode || session.metadata?.order_id !== order.id || session.line_items?.data.length !== 1 || session.line_items.data[0].price?.id !== order.price_id || session.line_items.data[0].quantity !== 1)
+  if (session.livemode !== live || session.metadata?.order_id !== order.id || session.line_items?.data.length !== 1 || session.line_items.data[0].price?.id !== order.price_id || session.line_items.data[0].quantity !== 1)
     reject2(502, "Provider order mismatch");
   if (!session.subscription)
     return { status: session.status === "expired" ? "failure" : "pending" };
@@ -21203,12 +21237,12 @@ async function status(order, stripe) {
     typeof session.subscription === "string" ? session.subscription : session.subscription.id,
     { expand: ["latest_invoice"] }
   );
-  if (subscription.livemode || subscription.metadata.order_id !== order.id || subscription.items.data.length !== 1 || subscription.items.data[0].price.id !== order.price_id)
+  if (subscription.livemode !== live || subscription.metadata.order_id !== order.id || subscription.items.data.length !== 1 || subscription.items.data[0].price.id !== order.price_id)
     reject2(502, "Provider subscription mismatch");
   const invoice = subscription.latest_invoice;
   let paymentFailed = false;
   if (invoice && typeof invoice !== "string") {
-    if (invoice.livemode) reject2(502, "Unexpected provider mode");
+    if (invoice.livemode !== live) reject2(502, "Unexpected provider mode");
     paymentFailed = ["void", "uncollectible"].includes(invoice.status || "");
     if (invoice.status === "open") {
       const payments = await stripe.invoicePayments.list({
@@ -21218,14 +21252,14 @@ async function status(order, stripe) {
       });
       const payment = payments.data.find((p) => p.is_default);
       const intent = payment?.payment.payment_intent;
-      if (payment?.livemode || intent && typeof intent !== "string" && intent.livemode)
+      if (payment && payment.livemode !== live || intent && typeof intent !== "string" && intent.livemode !== live)
         reject2(502, "Unexpected provider mode");
       paymentFailed ||= payment?.status === "canceled" || Boolean(
         intent && typeof intent !== "string" && (intent.status === "canceled" || intent.status === "requires_payment_method" && intent.last_payment_error)
       );
     }
   }
-  const paid = invoice && typeof invoice !== "string" && !invoice.livemode && invoice.status === "paid";
+  const paid = invoice && typeof invoice !== "string" && invoice.livemode === live && invoice.status === "paid";
   return {
     status: paid && subscription.status === "active" ? "confirmed" : paymentFailed || ["past_due", "unpaid", "canceled", "incomplete_expired"].includes(
       subscription.status
@@ -21276,7 +21310,7 @@ async function openAccount(db, orderId, accounts) {
 }
 __name(openAccount, "openAccount");
 async function webhook(request, env, accounts) {
-  const { db, stripe } = configured2(env);
+  const { db, stripe, live } = configured2(env);
   if (!env.STRIPE_WEBHOOK_SECRET) reject2(503, "Webhook not configured");
   const payload = await bounded(request, 262144);
   let event;
@@ -21291,8 +21325,8 @@ async function webhook(request, env, accounts) {
   } catch {
     return reject2(400, "Invalid Stripe signature");
   }
-  if (event.livemode || "livemode" in event.data.object && event.data.object.livemode)
-    reject2(400, "Live events are not accepted");
+  if (event.livemode !== live || "livemode" in event.data.object && event.data.object.livemode !== live)
+    reject2(400, "Events from the other Stripe mode are not accepted");
   let orderId;
   let subscriptionId;
   switch (event.type) {
@@ -21304,8 +21338,8 @@ async function webhook(request, env, accounts) {
         await creditEvent(env, event);
         return json({ received: true });
       }
-      if (session.livemode || session.mode !== "subscription")
-        reject2(400, "Invalid test subscription");
+      if (session.livemode !== live || session.mode !== "subscription")
+        reject2(400, "Invalid subscription");
       orderId = session.metadata?.order_id;
       subscriptionId = typeof session.subscription === "string" ? session.subscription : session.subscription?.id;
       break;
@@ -21361,10 +21395,10 @@ async function handleCheckout(request, env, accounts) {
         site_key: env.TURNSTILE_SITE_KEY || null
       });
     }
-    const { db, stripe } = configured2(env);
+    const { db, stripe, live } = configured2(env);
     await limited(request, env);
     if (request.method === "GET" && path === "/checkout/status")
-      return json(await status(await owner(request, db), stripe));
+      return json(await status(await owner(request, db), stripe, live));
     if (request.method !== "POST") reject2(405, "Method not allowed");
     if (request.headers.get("origin") !== env.CHECKOUT_ORIGIN)
       reject2(403, "Origin not allowed");
@@ -21374,10 +21408,11 @@ async function handleCheckout(request, env, accounts) {
         reject2(400, "Only a catalogue selection is accepted");
       const product = catalogue(env).find((p) => p.sku === body4.sku);
       if (!product) reject2(400, "Select an available product");
+      await admit(env, db, live, product, null);
       await verifyHuman(request, env, body4.turnstile_token);
       const price = await stripe.prices.retrieve(product.price_id);
-      if (price.livemode || !price.active || price.type !== "recurring")
-        reject2(503, "Test subscription price unavailable");
+      if (price.livemode !== live || !price.active || price.type !== "recurring")
+        reject2(503, "Subscription price unavailable");
       const id = crypto.randomUUID();
       const secret = Array.from(
         crypto.getRandomValues(new Uint8Array(32)),
@@ -21415,15 +21450,16 @@ async function handleCheckout(request, env, accounts) {
 }
 __name(handleCheckout, "handleCheckout");
 async function createAccountOrder(env, input2) {
-  const { db, stripe } = configured2(env);
+  const { db, stripe, live } = configured2(env);
   if (!env.CHECKOUT_LIMITER) reject2(503, "Checkout protection unavailable");
   if (!(await env.CHECKOUT_LIMITER.limit({ key: await hash("uid:" + input2.uid) })).success)
     reject2(429, "Too many requests. Try again later.");
   const product = catalogue(env).find((p) => p.sku === input2.sku);
   if (!product) reject2(400, "Select an available product");
+  const coupon = await admit(env, db, live, product, input2.accountId);
   const price = await stripe.prices.retrieve(product.price_id);
-  if (price.livemode || !price.active || price.type !== "recurring")
-    reject2(503, "Test subscription price unavailable");
+  if (price.livemode !== live || !price.active || price.type !== "recurring")
+    reject2(503, "Subscription price unavailable");
   const order = {
     id: crypto.randomUUID(),
     // No capability cookie: the signed-in Owner is the authority. The hash
@@ -21434,10 +21470,11 @@ async function createAccountOrder(env, input2) {
     created_at: Date.now(),
     origin: env.CHECKOUT_ORIGIN,
     session_id: null,
-    account_id: input2.accountId
+    account_id: input2.accountId,
+    coupon
   };
   await db.prepare(
-    "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
   ).bind(
     order.id,
     order.capability_hash,
@@ -21448,7 +21485,8 @@ async function createAccountOrder(env, input2) {
     input2.accountId,
     input2.uid,
     input2.agentName,
-    input2.accountId ? null : input2.accountName ?? null
+    input2.accountId ? null : input2.accountName ?? null,
+    coupon
   ).run();
   const session = await createSession(order, env, "/?order=" + order.id);
   if (!session.url || new URL(session.url).origin !== "https://checkout.stripe.com")
@@ -21457,17 +21495,20 @@ async function createAccountOrder(env, input2) {
 }
 __name(createAccountOrder, "createAccountOrder");
 async function accountOrderStatus(env, accountId, orderId) {
-  const { db, stripe } = configured2(env);
+  const { db, stripe, live } = configured2(env);
   const order = await db.prepare("SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?").bind(orderId, accountId).first();
   if (!order) reject2(404, "Order not found");
-  return status(order, stripe);
+  return status(order, stripe, live);
 }
 __name(accountOrderStatus, "accountOrderStatus");
 async function firstBoxStatus(env, uid, orderId) {
-  const { db, stripe } = configured2(env);
+  const { db, stripe, live } = configured2(env);
   const order = await db.prepare("SELECT * FROM checkout_orders WHERE id = ? AND created_by = ?").bind(orderId, uid).first();
   if (!order) reject2(404, "Order not found");
-  return { ...await status(order, stripe), account_id: order.account_id };
+  return {
+    ...await status(order, stripe, live),
+    account_id: order.account_id
+  };
 }
 __name(firstBoxStatus, "firstBoxStatus");
 function accountProducts(env) {
@@ -22222,6 +22263,54 @@ var handleCredits = /* @__PURE__ */ __name((request, ctx) => creditsRoute((c) =>
   ctx
 ), "handleCredits");
 
+// worker/routes/grants.ts
+var ACCOUNT_ID5 = /^c[0-9a-hjkmnp-tv-z]{5}$/;
+var NAME2 = /^[a-z][a-z0-9-]{0,39}$/;
+var handleGrants = /* @__PURE__ */ __name(async (request, ctx) => {
+  const match = /^\/api\/staff\/accounts\/([^/]+)\/grants(?:\/([^/]+))?$/.exec(
+    ctx.url.pathname
+  );
+  if (!match) return null;
+  const [, accountId, sku] = match;
+  if (!ctx.dir || !ctx.staffAccount || !ctx.db)
+    return json2({ error: "not found" }, 404);
+  await authorize(ctx.dir, ctx.identity, ctx.staffAccount, "owners.manage");
+  if (!ACCOUNT_ID5.test(accountId)) throw new HttpError(404, "not found");
+  if (sku === void 0) {
+    if (request.method !== "GET")
+      return json2({ error: "method not allowed" }, 405);
+    const rows2 = await ctx.db.prepare(
+      "SELECT sku, promotion, granted_by, granted_at FROM account_grants WHERE account_id = ? ORDER BY sku"
+    ).bind(accountId).all();
+    return json2({ grants: rows2.results });
+  }
+  if (!NAME2.test(sku)) throw new HttpError(404, "not found");
+  if (request.method === "DELETE") {
+    await ctx.db.prepare("DELETE FROM account_grants WHERE account_id = ? AND sku = ?").bind(accountId, sku).run();
+    await audit(ctx, accountId, "grant.remove", sku);
+    return json2({ ok: true });
+  }
+  if (request.method !== "PUT")
+    return json2({ error: "method not allowed" }, 405);
+  let input2;
+  try {
+    input2 = await request.json();
+  } catch {
+    input2 = null;
+  }
+  const promotion = input2 && typeof input2 === "object" ? input2.promotion : null;
+  if (typeof promotion !== "string" || !NAME2.test(promotion) || Object.keys(input2).length !== 1)
+    throw new HttpError(400, "Give one promotion name");
+  const known = coupons(ctx.checkout ?? {})[promotion];
+  if (!known || !known.products.includes(sku))
+    throw new HttpError(400, "That promotion does not cover this product");
+  await ctx.db.prepare(
+    "INSERT INTO account_grants (account_id, sku, promotion, granted_by, granted_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(account_id, sku) DO UPDATE SET promotion = excluded.promotion, granted_by = excluded.granted_by, granted_at = excluded.granted_at"
+  ).bind(accountId, sku, promotion, ctx.identity.uid ?? "", Date.now()).run();
+  await audit(ctx, accountId, "grant.set", sku + " " + promotion);
+  return json2({ ok: true });
+}, "handleGrants");
+
 // worker/routes/team.ts
 var UID3 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 var PATHS = {
@@ -22480,7 +22569,13 @@ async function reportOrder(db, orderId, value) {
 __name(reportOrder, "reportOrder");
 
 // worker/index.ts
-var routes = [handleAccounts, handleCredits, handleTeam, handleBoxes];
+var routes = [
+  handleAccounts,
+  handleCredits,
+  handleGrants,
+  handleTeam,
+  handleBoxes
+];
 var MAX_BODY2 = 8 * 1024;
 function writeRefused(request, env) {
   if (request.method === "GET" || request.method === "HEAD") return null;

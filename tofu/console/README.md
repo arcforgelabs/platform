@@ -92,12 +92,13 @@ Tokens Read on the plan key and Write on the apply key, appended by
 `order_db = true` (d1.tf) needs D1 Read on the plan key and D1 Write on the
 apply key, appended the same way. The migrate job uses the apply key.
 
-`test_checkout = true` (checkout.tf) needs Turnstile Sites Read on the plan
+`checkout_open = true` (checkout.tf) needs Turnstile Sites Read on the plan
 key and Write on the apply key, appended the same way. The apply env also
-holds `TF_VAR_stripe_test_secret_key` (register row
-`stripe-sandbox-checkout-key`), `TF_VAR_stripe_test_webhook_secret`
-(`stripe-sandbox-webhook-secret`) and `TF_VAR_checkout_price_ids`, placed with
-`place-key`.
+holds `TF_VAR_stripe_secret_key` (register row
+`stripe-live-checkout-key`), `TF_VAR_stripe_webhook_secret`
+(`stripe-live-webhook-secret`), `TF_VAR_checkout_price_ids` and
+`TF_VAR_checkout_coupons`, placed with `place-key`
+(`platform-console stripe-values` places all but the Stripe key).
 
 ## Order runner API
 
@@ -136,18 +137,21 @@ prefix. A new migration adds its line to `SHA256SUMS`; then run the job again
 before the Worker release that reads the new table. The database has
 `prevent_destroy`: it holds orders and payments.
 
-## Public test checkout
+## Checkout
 
 ```text
 buyer (no sign-in) -> Access app "Platform console checkout (public)", bypass:
                       /buy /checkout /webhooks/stripe and the SPA's static files
                    -> Worker: exact Origin, Turnstile, rate limit 10/min per IP,
-                      Stripe signature; sandbox keys and events only
+                      Stripe signature. The Stripe key sets the mode
+                      (rk_live_ live, rk_test_ sandbox). Live: a locked price
+                      sells to all; a draft price only with a staff grant
+                      (D1 account_grants), whose coupon the Worker applies
 everyone else      -> the console Access app (every /api/* route)
 ```
 
-Off by default. `test_checkout = true` needs `order_db_bound`, at least one
-`checkout_price_ids` entry (catalogue product name to its Stripe test price,
+Off by default. `checkout_open = true` needs `order_db_bound`, at least one
+`checkout_price_ids` entry (catalogue product name to its Stripe price,
 whose `lookup_key` is that name); else the plan stops. The two Stripe values
 are in the apply env only. So a hand plan with the plan env shows the two
 Stripe bindings removed: that line is expected, and every other binding is
@@ -155,7 +159,11 @@ shown as it is. Without them the checkout answers 503.
 `TF_VAR_checkout_price_ids` is compact JSON, no spaces:
 `{"personal":"price_..."}` (the form `place-key` takes). It makes the Turnstile widget, the bypass app, and the Worker's
 checkout bindings, and lets the Worker answer the checkout paths before the
-static files. The catalogue labels come from `catalogue/boxes.json`. No
+static files. The catalogue labels and price states come from
+`catalogue/boxes.json`; `TF_VAR_checkout_coupons` (tofu/stripe output
+`promotion_coupons`) gives the coupon of each promotion a grant can name
+(tofu/stripe README, Grants and coupons). Credits stay sandbox only: with a
+live Stripe key the credit routes answer 503, so keep `credits = false`. No
 provisioning queue is bound: the order runner reads paid orders from D1.
 
 ## Prepaid credits
@@ -167,7 +175,7 @@ credits = true -> Worker bindings CREDITS_MODE = "sandbox", CREDIT_PACKS,
                   top-up branch of /webhooks/stripe (ui/docs/credits-sandbox.md)
 ```
 
-Off by default. `credits = true` (credits.tf) needs `test_checkout`, at least
+Off by default. `credits = true` (credits.tf) needs `checkout_open`, at least
 one `credit_packs` entry and `metronome_config`; else the plan stops. The
 packs are draft prices until Samuel locks them: the list is the
 `credit_packs` output of `tofu/stripe`, as `TF_VAR_credit_packs` in both

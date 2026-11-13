@@ -3,7 +3,7 @@
 # Off until credits is true. Sandbox only: the Worker refuses any mode but
 # "sandbox" and any Stripe key that is not a test key.
 #
-# Needs test_checkout (the D1 order database, the Stripe sandbox key and the
+# Needs checkout_open (the D1 order database, the Stripe sandbox key and the
 # webhook secret, and the public /webhooks/stripe path). The packs are draft
 # prices until Samuel locks them; they come from tofu/stripe (output
 # credit_packs). The Metronome values come from the apply env.
@@ -14,8 +14,8 @@ variable "credits" {
   default     = false
 
   validation {
-    condition     = !var.credits || (var.test_checkout && length(var.credit_packs) > 0 && var.metronome_config != null)
-    error_message = "credits needs test_checkout, at least one credit pack and metronome_config."
+    condition     = !var.credits || (var.checkout_open && length(var.credit_packs) > 0 && var.metronome_config != null)
+    error_message = "credits needs checkout_open, at least one credit pack and metronome_config."
   }
 }
 

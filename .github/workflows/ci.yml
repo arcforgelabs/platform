@@ -183,6 +183,7 @@ jobs:
         python3 -I ansible/roles/gateway-runner/tests/test-platform-retire-worker.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-order-runner.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-box-users-sync.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-clawrouter.py
     - name: The secret register reader writes label-safe Alloy metrics, and no file watch covers them
       run: |
         python3 -I scripts/secrets/test-expiry-watch
@@ -568,6 +569,7 @@ jobs:
         python3 -I ansible/roles/openclaw-gateway/tests/test-merge-secrets.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-internal-profile.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-team-profile.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-team-layout.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-staff-role-provisioning.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-box-profile.py
         bash ansible/roles/openclaw-gateway/tests/test-beta-config.sh
