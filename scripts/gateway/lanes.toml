@@ -1,0 +1,256 @@
+# The lane of each gateway job type (deploy gate step 3).
+#
+# Samuel approves this list once, in its pull request. A change to it is a new
+# pull request that he approves. scripts/gateway/queue-check reads it: every job
+# on a Deploy queue names its `type`, and an unknown type is refused.
+#
+# Lanes:
+#   no-stop      runs with no go when it is reviewed main, its rehearsal passed
+#                (docs/gateway-access.md, "Rehearsal before the ask") and it
+#                has a Deploy record. It deletes nothing and adds no cost.
+#   one-sitting  needs Samuel at his hardware key (a YubiKey sign-in, a PIN,
+#                a recovery-kit ceremony or a console click). The jobs of a
+#                queue share one sitting. No typed go.
+#   named-go     needs Samuel's typed go that names it: a delete or replace,
+#                a new cost, a new supplier, customer data, or a first run.
+#
+# A job that would do more than its lane allows (a plan that destroys, a new
+# resource with a cost) goes to named-go, whatever its row says.
+# Each row is a table, so a later field (for example `footprint`) does not
+# change the parser. Keys are "<script>.<mode>".
+
+[job."role-self.run"]
+lane = "no-stop"
+why = "installs reviewed gateway tools; holds the role lock alone"
+
+[job."tofu.plan"]
+lane = "no-stop"
+why = "read-only plan"
+
+[job."reviewed-plan.plan"]
+lane = "no-stop"
+why = "read-only plan on Arc's route"
+
+[job."reviewed-apply.apply"]
+lane = "no-stop"
+why = "apply at the record's exact add and change counts, with no delete; an add with a cost goes to named-go"
+
+[job."tofu.apply"]
+lane = "named-go"
+why = "a hand apply has no count check in code"
+
+[job."tofu.destroy-target"]
+lane = "named-go"
+why = "delete"
+
+[job."tofu.new-state-key"]
+lane = "no-stop"
+why = "makes an encryption key for a new state; no provider change"
+
+[job."tofu.list-outputs"]
+lane = "no-stop"
+why = "read-only"
+
+[job."customer-gateway.check"]
+lane = "no-stop"
+why = "dry run"
+
+[job."customer-gateway.apply"]
+lane = "no-stop"
+why = "box set-up at reviewed main"
+
+[job."customer-gateway.users"]
+lane = "no-stop"
+why = "box user list from the sign-in server"
+
+[job."customer-gateway.sandbox-test"]
+lane = "no-stop"
+why = "apply plus sandbox chat checks"
+
+[job."customer-gateway.backup-now"]
+lane = "no-stop"
+why = "apply plus one verified offsite backup"
+
+[job."customer-gateway.restore-test"]
+lane = "no-stop"
+why = "restore into a throwaway gateway on the host, then removed"
+
+[job."customer-gateway.model-login"]
+lane = "one-sitting"
+why = "a person types the provider's one-time code"
+
+[job."team-gateway.check"]
+lane = "no-stop"
+why = "dry run"
+
+[job."team-gateway.apply"]
+lane = "no-stop"
+why = "team server set-up at reviewed main"
+
+[job."team-gateway.layout"]
+lane = "no-stop"
+why = "team storage layout at reviewed main"
+
+[job."maintenance-gateway.check"]
+lane = "no-stop"
+why = "dry run"
+
+[job."maintenance-gateway.apply"]
+lane = "no-stop"
+why = "maintenance host set-up at reviewed main"
+
+[job."maintenance-gateway.keys"]
+lane = "one-sitting"
+why = "key placement for the maintenance host"
+
+[job."wazuh.status"]
+lane = "no-stop"
+why = "read-only"
+
+[job."wazuh.manager-check"]
+lane = "no-stop"
+why = "dry run"
+
+[job."wazuh.manager"]
+lane = "no-stop"
+why = "security manager set-up at reviewed main"
+
+[job."wazuh.agents-check"]
+lane = "no-stop"
+why = "dry run"
+
+[job."wazuh.agents"]
+lane = "no-stop"
+why = "security agent on one fixed host"
+
+[job."staff-keycloak.check"]
+lane = "no-stop"
+why = "dry run"
+
+[job."staff-keycloak.apply"]
+lane = "no-stop"
+why = "staff sign-in server set-up at reviewed main"
+
+[job."workstation.check"]
+lane = "no-stop"
+why = "dry run"
+
+[job."workstation.apply"]
+lane = "no-stop"
+why = "workstation set-up at reviewed main"
+
+[job."openbao.playbook-check"]
+lane = "no-stop"
+why = "dry run"
+
+[job."openbao.raft-playbook-check"]
+lane = "no-stop"
+why = "dry run"
+
+[job."openbao.unseal-playbook-check"]
+lane = "no-stop"
+why = "dry run"
+
+[job."openbao.agent-check"]
+lane = "no-stop"
+why = "dry run"
+
+[job."openbao.playbook"]
+lane = "no-stop"
+why = "secret-store set-up at reviewed main"
+
+[job."openbao.raft-playbook"]
+lane = "no-stop"
+why = "secret-store cluster set-up, one voter at a time"
+
+[job."openbao.agent"]
+lane = "no-stop"
+why = "certificate sign-in agent on each machine"
+
+[job."openbao.unseal-playbook"]
+lane = "no-stop"
+why = "unseal box set-up at reviewed main"
+
+[job."openbao.raft-check"]
+lane = "no-stop"
+why = "read-only peer list"
+
+[job."openbao.snapshot-check"]
+lane = "no-stop"
+why = "read-only"
+
+[job."openbao.transit-check"]
+lane = "no-stop"
+why = "read-only"
+
+[job."openbao.gate"]
+lane = "no-stop"
+why = "read-only audit"
+
+[job."openbao.raft-staff"]
+lane = "one-sitting"
+why = "recovery key from the hardware key ceremony"
+
+[job."openbao.staff"]
+lane = "one-sitting"
+why = "recovery key from the hardware key ceremony"
+
+[job."openbao.unseal-open"]
+lane = "one-sitting"
+why = "unseal share from the hardware key ceremony"
+
+[job."openbao.seal-migrate"]
+lane = "one-sitting"
+why = "recovery key from the hardware key ceremony"
+
+[job."openbao.arc-keys"]
+lane = "one-sitting"
+why = "writes Arc's keys; staff sign-in"
+
+[job."openbao.drill"]
+lane = "no-stop"
+why = "restore drill on the throwaway host"
+
+[job."openbao.drill-host-up"]
+lane = "named-go"
+why = "new host, new cost"
+
+[job."openbao.drill-host-down"]
+lane = "named-go"
+why = "delete"
+
+[job."openbao.init"]
+lane = "named-go"
+why = "first run; makes the recovery kit"
+
+[job."openbao.unseal-init"]
+lane = "named-go"
+why = "first run; makes the transit key"
+
+[job."openbao.unseal-reset"]
+lane = "named-go"
+why = "moves Raft data aside"
+
+[job."openbao.bootstrap"]
+lane = "named-go"
+why = "first run; makes the seal key"
+
+[job."mint-token.batch"]
+lane = "one-sitting"
+why = "a provider key read with Samuel's staff sign-in"
+
+[job."place-key.place"]
+lane = "one-sitting"
+why = "a copied key placed from Samuel's session"
+
+[job."retire-worker.delete"]
+lane = "named-go"
+why = "delete"
+
+[job."order-runner.enable"]
+lane = "named-go"
+why = "first run of builds with no person"
+
+[job."break-glass.any"]
+lane = "named-go"
+why = "outside the fixed jobs"

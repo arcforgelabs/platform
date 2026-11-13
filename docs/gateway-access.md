@@ -434,6 +434,23 @@ main, with no files check, until the queue issue closes. The window has no
 clock by default; Samuel can add one with `for <hours>h` (1 to 12 hours). Deletes are still named, and a plan may not destroy more than its job
 names. Samuel picks the mode; an agent never changes it after his go.
 
+### Lanes
+
+[`scripts/gateway/lanes.toml`](../scripts/gateway/lanes.toml) gives each job
+type one lane. Samuel approves the list in its pull request; a change to it is
+a new pull request.
+
+- **no-stop:** runs with no go when it is reviewed main, its rehearsal passed
+  and it has a Deploy record. Give each job its `type` on the queue record and
+  run `queue-check auto <record> --main <main>` in place of `go`. It refuses a
+  record that holds any other lane, a delete or window mode.
+- **one-sitting:** Samuel at his hardware key, once for the queue. No typed go.
+- **named-go:** Samuel's typed go that names it (`go queue <n> ...`): a
+  delete, a new cost, a new supplier, customer data or a first run. A job with
+  no `type`, or with a delete, is in this lane.
+
+`queue-check job` still checks each job before it runs, in every lane.
+
 ### Locks and merges
 
 The lock is in code. `platform-role-self` holds
