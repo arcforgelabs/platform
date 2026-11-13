@@ -12,6 +12,7 @@ arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^tofu/
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^check c0test [0-9a-f]{40}$
 # Fixed retired-Worker delete (#1047); the Deploy record and Samuel's go still apply.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-retire-worker ^(hooks|connect) [0-9a-f]{40}$
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-gateway-widgets ^(state-key|bootstrap|mint|plan|apply) [0-9a-f]{40}$
 {% endif %}
 {% if platform_cert_operator.account in ('arc-operator', 'aegis-operator') %}
 # Scope 846 is not approval; the Deploy record and the code locks still apply.

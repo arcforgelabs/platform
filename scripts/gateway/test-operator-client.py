@@ -401,6 +401,52 @@ class IntegrationTests(unittest.TestCase):
                 self.assertEqual(forced.main(), 2)
                 run.assert_not_called()
 
+    def test_only_numeric_widget_approval_progress_streams_before_completion(self):
+        with tempfile.TemporaryDirectory() as work:
+            ack = Path(work) / "observed"
+            class Display(io.StringIO):
+                def write(self, text):
+                    result = super().write(text)
+                    if self.getvalue().endswith("approval process 123\n"):
+                        ack.touch()
+                    return result
+            output = Display()
+            script = ("import os,sys,time; os.write(2,b'platform-gateway-widgets: approval pro'); "
+                      "os.write(2,b'cess 123\\nprivate-link-and-token\\n'); "
+                      "end=time.monotonic()+2; "
+                      "exec('while not os.path.exists(sys.argv[1]) and time.monotonic()<end: time.sleep(.01)'); "
+                      "assert os.path.exists(sys.argv[1]); os.write(1,b'receipt')")
+            with contextlib.redirect_stderr(output):
+                self.assertEqual(client.capture(["/usr/bin/python3", "-c", script, str(ack)], {"PATH": "/usr/bin:/bin"}), b"receipt")
+            self.assertEqual(output.getvalue(), "platform-gateway-widgets: approval process 123\n")
+
+    def test_gandalf_widgets_are_fixed_and_arc_only_before_credentials_or_sudo(self):
+        sha = "b" * 40
+        for mode in ("state-key", "bootstrap", "mint", "plan", "apply"):
+            wire = "1184 widgets-" + mode + " " + sha
+            self.assertEqual(forced.commands(wire), [("/usr/local/sbin/platform-gateway-widgets", mode, sha)])
+            for account, machine, allowed in (("arc-operator", "prod-arc-haven", True),
+                    ("aegis-operator", "prod-arc-maint-01", False), ("samuel", "prod-arc-haven", False)):
+                with patch.object(client, "trusted_file", side_effect=RuntimeError("credentials reached")) as read:
+                    with self.assertRaises(RuntimeError if machine == "prod-arc-haven" else client.Refused):
+                        client.request(wire, {"machine_identity": machine, "gateway_host": "gateway.example",
+                                             "openbao_addr": "https://bao.example", "known_hosts": "/pins"})
+                    self.assertEqual(read.called, machine == "prod-arc-haven")
+                with patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), \
+                     patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), \
+                     patch.object(forced.sys, "argv", ["selector"]), \
+                     patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as sudo:
+                    self.assertEqual(forced.main(), 0 if allowed else 2)
+                    self.assertEqual(sudo.called, allowed)
+        for tail in ("apply main", "apply " + sha + " 1 0", "apply " + sha + " --target=x",
+                     "mint " + sha + " /tmp/key", "wit " + sha, "../apply " + sha, "plan " + sha + "\n"):
+            wire = "1184 widgets-" + tail
+            with self.subTest(wire=wire), self.assertRaises(ValueError):
+                forced.commands(wire)
+            with self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:
+                client.request(wire, {})
+            read.assert_not_called()
+
     def test_customer_check_is_haven_only_test_box_and_sha(self):
         # #1066: the read-only check run of c0test; no other box, mode or ref.
         sha = "c" * 40

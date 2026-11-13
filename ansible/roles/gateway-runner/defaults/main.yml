@@ -194,6 +194,9 @@ platform_mint_scripts:
   # Fixed internal team lifecycle; reuses the shared deployment owner.
   - src: ansible/roles/gateway-runner/files/platform-team-gateway
     dest: platform-team-gateway
+  # Fixed Gandalf widget state/bootstrap/mint/DNS job (Deploy #1184).
+  - src: ansible/roles/gateway-runner/files/platform-gateway-widgets
+    dest: platform-gateway-widgets
   # Fixed delete of one retired Cloudflare Worker through tofu/retire
   # (hooks.arcforge.au, connect.arcforge.au; Deploy #1047).
   - src: ansible/roles/gateway-runner/files/platform-retire-worker

@@ -196,6 +196,16 @@ root-owned platform-reviewed-apply for `tofu/prod-forge-openbao`,
 only when it is exactly the Deploy record's creates and updates, with no
 delete, replace, import or move, then checks that a second plan is empty; see
 [bounded reviewed apply](gateway-operator-route.md#bounded-reviewed-apply-1118).
+The separate Arc-only 1184 widgets-state-key|bootstrap|mint|plan|apply SHA
+route runs only platform-gateway-widgets for Gandalf #1164. Bootstrap admits
+ONLY the exact gateway-widgets bucket create in the full refreshed plan;
+DNS admits ONLY its fixed CNAME create. It grants no arbitrary stack, target,
+flags, path, counts, shared samuel login, Aegis or Wit operation. State-key
+returns encrypted-only, repeat-stable custody for a later reviewed ciphertext
+PR and role install. Four separately scoped state/DNS tokens retain attended
+secret approvals; bootstrap's broad one-hour token is revoked after every run.
+Source support is NOT a live go. See the [ordered setup and uncertainty
+contract](../tofu/gateway-widgets/README.md#first-setup).
 The separate Arc-only `1047 retire-worker-hooks SHA` and
 `1047 retire-worker-connect SHA` run root-owned platform-retire-worker for
 that one retired Worker and its custom domain in `tofu/retire`: three
