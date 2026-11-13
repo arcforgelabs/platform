@@ -66,7 +66,9 @@ it("the plugin operations write to and read from the book of record through the 
   expect((await h.inbox({})).open).toEqual([expect.objectContaining({ key: "inv-1", workItemId: id })]);
   expect(await h["rules.decide"]({ id })).toMatchObject({ verdict: "proceed", hits: [] });
   const rule = { name: "Over $40", conditions: [{ field: "amount", test: "more_than", value: 40 }], action: { kind: "hold" as const } };
-  const saved = await h["rule.save"]({ requestId: "rule-00000200", rule }, { source: "tool" });
+  // An agent may not change rules on its own; a person in Flow's screens may.
+  await expect(h["rule.save"]({ requestId: "rule-00000199", rule }, { source: "tool" })).rejects.toMatchObject({ name: "NeedsPerson" });
+  const saved = await h["rule.save"]({ requestId: "rule-00000200", rule }, { source: "session-action" });
   expect((await h.rules({})).rules.map((r) => r.name)).toContain("Over $40");
   expect(await h["rules.decide"]({ id })).toMatchObject({ verdict: "hold", hits: [{ ruleId: saved.id }] });
   await expect(h["rule.save"]({ requestId: "rule-00000201", id: saved.id, revision: 9, rule })).rejects.toMatchObject({ name: "StaleRule" });
@@ -106,5 +108,56 @@ it("the hook asks a person before an agent applies a held change; deny or no hoo
   expect(refreshes).toBe(3); // two writes and one applied change; refused calls send nothing
   expect((await h.changes({})).changes).toEqual([]);
   expect(await gate({ toolName: "flow_rules", params: {} })).toBeUndefined();
+  await store.close();
+});
+
+it("an agent can neither keep Flow's record nor turn a rule off without a person", async () => {
+  const { handlers, changeGate } = (await import(path.join(root, "dist/index.js"))) as typeof import("../src/index.js");
+  const { FlowStore } = (await import(path.join(root, "dist/storage/store.js"))) as typeof import("../src/storage/store.js");
+  const { Grants } = (await import(path.join(root, "dist/rules/gate.js"))) as typeof import("../src/rules/gate.js");
+  const store = new FlowStore(() => temp.make());
+  const grants = new Grants();
+  const h = handlers({ status: async () => ({ connected: false }), invoices: async () => [] }, store, undefined, undefined, grants);
+  const gate = changeGate(store, grants);
+  await h["organisation.add"]({ label: "Sample Org" });
+  const ref = { provider: "xero", key: "inv-5", sha256: sha("v1") };
+  const write = (requestId: string, extra: object) =>
+    h["work.write"]({ requestId, items: [{ kind: "invoice" as const, state: "awaiting", amountCents: 5000, currency: "AUD", source: ref, ...extra }] });
+  await write("sync-00000400", {});
+  await write("sync-00000401", { state: "paid", source: { ...ref, sha256: sha("v2") } });
+  const sequence = (await h.inbox({})).open[0]!.sequence;
+
+  // Keep (dismiss) is gated like apply, and an approval for one does not cover the other.
+  const keep = { toolName: "flow_dismiss_change", params: { sequence, requestId: "chg-00000400" } };
+  await expect(h["change.dismiss"](keep.params, { source: "tool" })).rejects.toMatchObject({ name: "NeedsPerson" });
+  (await gate({ toolName: "flow_apply_change", params: { sequence, requestId: "chg-00000401" } }))!.requireApproval!.onResolution("allow-once");
+  await expect(h["change.dismiss"](keep.params, { source: "tool" })).rejects.toMatchObject({ name: "NeedsPerson" });
+  const asked = await gate(keep);
+  expect(asked?.requireApproval?.title).toBe("Keep Flow's invoice and drop the xero change");
+
+  // Turning the hold rule off first does not help: the rule save itself asks a person.
+  const [starter] = (await h.rules({})).rules.filter((r) => r.name === "Changed in Xero");
+  const { id, revision, position: _p, updatedAt: _u, ...body } = starter!;
+  const off = { requestId: "rule-00000400", id, revision, rule: { ...body, enabled: false } };
+  await expect(h["rule.save"](off, { source: "tool" })).rejects.toMatchObject({ name: "NeedsPerson" });
+  const ask = await gate({ toolName: "flow_save_rule", params: off });
+  expect(ask?.requireApproval?.title).toBe('Change the money rule "Changed in Xero"');
+  // An approval covers only those exact bytes.
+  ask!.requireApproval!.onResolution("allow-once");
+  await expect(h["rule.save"]({ ...off, rule: { ...body, enabled: false, name: "Other" } }, { source: "tool" })).rejects.toMatchObject({ name: "NeedsPerson" });
+  ask!.requireApproval!.onResolution("allow-once");
+  await expect(h["rule.save"](off, { source: "tool" })).resolves.toMatchObject({ enabled: false });
+  await store.close();
+});
+
+it("a books worker that stopped is replaced on the next call", async () => {
+  const { FlowStore } = (await import(path.join(root, "dist/storage/store.js"))) as typeof import("../src/storage/store.js");
+  const store = new FlowStore(() => temp.make());
+  store.addOrganisation("Sample Org");
+  const first = await store.books();
+  await first.close(); // as if the worker had crashed
+  const second = await store.books();
+  expect(second).not.toBe(first);
+  expect(await second.counts()).toMatchObject({ openChanges: 0 });
   await store.close();
 });

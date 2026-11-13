@@ -79,6 +79,12 @@ const Outcome = Type.Union([
   Type.Object({ outcome: Type.Literal("created"), id: Type.String() }),
   Type.Object({ outcome: Type.Literal("unchanged"), id: Type.String() }),
   Type.Object({ outcome: Type.Literal("held"), id: Type.String(), inbox: Type.Integer() }),
+  Type.Object({
+    outcome: Type.Literal("settled"),
+    id: Type.String(),
+    inbox: Type.Integer(),
+    state: Type.Union([Type.Literal("applied"), Type.Literal("dismissed")]),
+  }),
 ]);
 
 const Trigger = Type.Union([Type.Literal("item_ready"), Type.Literal("source_changed")], {

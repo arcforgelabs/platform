@@ -17,6 +17,11 @@ export class BooksClient {
   private readonly pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: unknown) => void }>();
   private closed = false;
 
+  /** True once the worker has stopped, by close() or by a crash. */
+  get isClosed(): boolean {
+    return this.closed;
+  }
+
   private constructor(private readonly worker: Worker) {
     worker.on("message", (message: FromWorker | { ready: true }) => {
       if ("ready" in message) return;

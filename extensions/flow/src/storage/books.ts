@@ -124,7 +124,8 @@ export type BatchInput = { requestId: string; actor: string; items: NewItem[] };
 export type ItemOutcome =
   | { outcome: "created"; id: string }
   | { outcome: "unchanged"; id: string }
-  | { outcome: "held"; id: string; inbox: number };
+  | { outcome: "held"; id: string; inbox: number }
+  | { outcome: "settled"; id: string; inbox: number; state: "applied" | "dismissed" };
 export type BatchReceipt = { requestId: string; outcomes: ItemOutcome[]; duplicateDisplayRefs: string[] };
 
 export type WorkItem = {
@@ -256,10 +257,18 @@ export class Books {
         if (check.state === "changed") {
           const result = this.db
             .prepare(
-              "INSERT INTO source_inbox (provider, key, sha256, work_item_id, proposed, state, at) VALUES (?,?,?,?,?,'open',?) ON CONFLICT(provider, key, sha256) DO UPDATE SET at=at RETURNING sequence",
+              "INSERT INTO source_inbox (provider, key, sha256, work_item_id, proposed, state, at) VALUES (?,?,?,?,?,'open',?) ON CONFLICT(provider, key, sha256) DO UPDATE SET at=at RETURNING sequence, state",
             )
-            .get(item.source!.provider, item.source!.key, item.source!.sha256, check.workItemId!, JSON.stringify(item), at) as { sequence: number };
-          outcomes.push({ outcome: "held", id: check.workItemId!, inbox: result.sequence });
+            .get(item.source!.provider, item.source!.key, item.source!.sha256, check.workItemId!, JSON.stringify(item), at) as {
+            sequence: number;
+            state: InboxEntry["state"];
+          };
+          // A version a person already settled stays settled: say so, do not report it as waiting.
+          outcomes.push(
+            result.state === "open"
+              ? { outcome: "held", id: check.workItemId!, inbox: result.sequence }
+              : { outcome: "settled", id: check.workItemId!, inbox: result.sequence, state: result.state },
+          );
           continue;
         }
         const id = newRecordId(Date.parse(at));
@@ -385,7 +394,16 @@ export class Books {
   /** What the source_changed rules say about one inbox entry. */
   decideChange(sequence: number): Decision & { change: InboxEntry } {
     const change = this.change(sequence);
-    return { change, ...decide(this.rules(), change.item, "source_changed", { now: this.now(), sourceProvider: change.provider }) };
+    // Rules test the record as it would be after the change, so "amount more than" sees the new amount.
+    const p = change.proposed;
+    const after: WorkItem = {
+      ...change.item,
+      state: p.state,
+      amountCents: p.amountCents ?? null,
+      currency: p.currency ?? change.item.currency,
+      displayRef: p.displayRef ?? change.item.displayRef,
+    };
+    return { change, ...decide(this.rules(), after, "source_changed", { now: this.now(), sourceProvider: change.provider }) };
   }
 
   /**
@@ -412,6 +430,11 @@ export class Books {
       if (entry.state !== "open") throw new BatchRejected(`Inbox entry ${input.sequence} is already ${entry.state}.`);
       // The caller decided on these exact bytes; a newer change needs its own decision.
       if (entry.sha256 !== input.sha256) throw new BatchRejected(`Inbox entry ${input.sequence} is not the change that was checked.`);
+      // Changes for one record settle newest first, so an older version never overwrites a newer one.
+      const newer = this.db
+        .prepare("SELECT sequence FROM source_inbox WHERE provider=? AND key=? AND state='open' AND sequence>? ORDER BY sequence DESC LIMIT 1")
+        .get(entry.provider, entry.key, entry.sequence) as { sequence: number } | undefined;
+      if (newer) throw new BatchRejected(`A newer change for this record waits (inbox entry ${newer.sequence}). Settle that one.`);
       if (input.apply) {
         const p = entry.proposed;
         const after = { state: p.state, amountCents: p.amountCents ?? null, currency: p.currency ?? null, displayRef: p.displayRef ?? null };
@@ -429,6 +452,16 @@ export class Books {
           .run(entry.item.id, at, input.actor, input.requestId, JSON.stringify({ op: "dismiss_source_change", inbox: entry.sequence }));
       }
       this.db.prepare("UPDATE source_inbox SET state=? WHERE sequence=?").run(input.apply ? "applied" : "dismissed", entry.sequence);
+      // Older open versions of the same record are out of date now: close them, and say why in history.
+      const older = this.db
+        .prepare("SELECT sequence FROM source_inbox WHERE provider=? AND key=? AND state='open' AND sequence<?")
+        .all(entry.provider, entry.key, entry.sequence) as { sequence: number }[];
+      for (const o of older) {
+        this.db.prepare("UPDATE source_inbox SET state='dismissed' WHERE sequence=?").run(o.sequence);
+        this.db
+          .prepare("INSERT INTO history (work_item_id, at, actor, request_id, change) VALUES (?,?,?,?,?)")
+          .run(entry.item.id, at, input.actor, input.requestId, JSON.stringify({ op: "superseded_source_change", inbox: o.sequence, by: entry.sequence }));
+      }
       const settled = this.change(entry.sequence);
       this.db.prepare("INSERT INTO requests (request_id, intent, receipt, at) VALUES (?,?,?,?)").run(input.requestId, intent, JSON.stringify(settled), at);
       this.db.exec("COMMIT");

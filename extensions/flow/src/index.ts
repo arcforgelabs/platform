@@ -1,7 +1,7 @@
 import { defineFeaturePlugin } from "openclaw/plugin-sdk/feature-plugin";
 import { contract } from "./contract.js";
 import { listView, summarise, todayIn } from "./ledger.js";
-import { checkApply, describeChange, Grants } from "./rules/gate.js";
+import { checkRuleSave, checkSettle, describeChange, describeRule, Grants } from "./rules/gate.js";
 import { emptySource, type LedgerSource } from "./source.js";
 import type { WorkItemKind } from "./storage/books.js";
 import { FlowStore } from "./storage/store.js";
@@ -28,7 +28,7 @@ export function handlers(
     const books = await store.books(orgId);
     const decision = await books.decideChange(input.sequence);
     const actor = actorOf(context);
-    if (apply) checkApply(decision, actor, () => grants.take(Grants.key(orgId, decision.change)));
+    checkSettle(decision, actor, () => grants.take(Grants.key(orgId, decision.change, apply)));
     return wrote(await books.settleChange({ requestId: input.requestId, actor, sequence: input.sequence, sha256: decision.change.sha256, apply }));
   };
   return {
@@ -63,16 +63,20 @@ export function handlers(
     "rule.save": async (
       input: { orgId?: string; requestId: string; id?: string; revision?: number; rule: unknown },
       context?: Ctx,
-    ) =>
-      wrote(
-        await (await store.books(input.orgId)).saveRule({
+    ) => {
+      const orgId = store.orgFor(input.orgId).orgId;
+      const actor = actorOf(context);
+      checkRuleSave(actor, () => grants.take(Grants.ruleKey(orgId, input)));
+      return wrote(
+        await (await store.books(orgId)).saveRule({
           requestId: input.requestId,
-          actor: actorOf(context),
+          actor,
           id: input.id,
           revision: input.revision,
           rule: input.rule,
         }),
-      ),
+      );
+    },
     "rules.decide": async ({ orgId, id, trigger }: { orgId?: string; id: string; trigger?: "item_ready" | "source_changed" }) =>
       (await store.books(orgId)).decide({ id, trigger: trigger ?? "item_ready" }),
     "work.counts": async ({ orgId }: { orgId?: string }) => (await store.books(orgId)).counts(),
@@ -92,12 +96,36 @@ export function handlers(
 
 /**
  * before_tool_call: when the rules hold a change, ask the person through
- * OpenClaw's plugin approval; when they skip it, block the call. An approval
- * leaves a one-time grant that the operation itself takes (src/rules/gate.ts).
+ * OpenClaw's plugin approval before an agent applies it or keeps Flow's
+ * record; when they skip it, block the call. Every rule change an agent
+ * proposes asks the person too. An approval leaves a one-time grant that the
+ * operation itself takes (src/rules/gate.ts).
  */
 export function changeGate(store: FlowStore, grants: Grants) {
+  const ask = (text: { title: string; description: string }, key: string) => ({
+    requireApproval: {
+      ...text,
+      severity: "warning" as const,
+      allowedDecisions: ["allow-once" as const, "deny" as const],
+      timeoutMs: 600_000,
+      onResolution: (resolution: string) => {
+        if (resolution === "allow-once") grants.add(key);
+      },
+    },
+  });
   return async (event: { toolName: string; params: Record<string, unknown> }) => {
-    if (event.toolName !== "flow_apply_change") return undefined;
+    if (event.toolName === "flow_save_rule") {
+      const params = event.params as { orgId?: string; id?: string; revision?: number; rule?: unknown };
+      let org: string;
+      try {
+        org = store.orgFor(params.orgId).orgId;
+      } catch {
+        return undefined; // the operation reports the real error
+      }
+      return ask(describeRule({ id: params.id, rule: params.rule }), Grants.ruleKey(org, { id: params.id, revision: params.revision, rule: params.rule }));
+    }
+    const apply = event.toolName === "flow_apply_change";
+    if (!apply && event.toolName !== "flow_dismiss_change") return undefined;
     const { orgId, sequence } = event.params as { orgId?: string; sequence?: unknown };
     if (typeof sequence !== "number") return undefined; // the operation's own input check refuses it
     let decision;
@@ -112,18 +140,7 @@ export function changeGate(store: FlowStore, grants: Grants) {
       return { block: true, blockReason: `Rule "${decision.hits[0]!.name}": automations never act on this change. A person settles it in Flow.` };
     }
     if (decision.verdict === "proceed" || decision.change.state !== "open") return undefined;
-    const key = Grants.key(org, decision.change);
-    return {
-      requireApproval: {
-        ...describeChange(decision),
-        severity: "warning" as const,
-        allowedDecisions: ["allow-once" as const, "deny" as const],
-        timeoutMs: 600_000,
-        onResolution: (resolution: string) => {
-          if (resolution === "allow-once") grants.add(key);
-        },
-      },
-    };
+    return ask(describeChange(decision, apply), Grants.key(org, decision.change, apply));
   };
 }
 

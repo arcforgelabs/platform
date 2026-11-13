@@ -53,12 +53,24 @@ export class FlowStore {
     } catch (error) {
       return Promise.reject(error);
     }
-    let worker = this.workers.get(org.orgId);
-    if (!worker) {
-      worker = BooksClient.start(org.booksFile);
-      worker.catch(() => this.workers.delete(org.orgId));
-      this.workers.set(org.orgId, worker);
+    const cached = this.workers.get(org.orgId);
+    // A worker that stopped (a crash) is replaced on the next call, so one failure does not lock the books.
+    if (cached) {
+      return cached.then((client) => {
+        if (!client.isClosed) return client;
+        const current = this.workers.get(org.orgId);
+        return current && current !== cached ? current : this.start(org);
+      });
     }
+    return this.start(org);
+  }
+
+  private start(org: Organisation): Promise<BooksClient> {
+    const worker = BooksClient.start(org.booksFile);
+    worker.catch(() => {
+      if (this.workers.get(org.orgId) === worker) this.workers.delete(org.orgId);
+    });
+    this.workers.set(org.orgId, worker);
     return worker;
   }
 

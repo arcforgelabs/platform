@@ -7,12 +7,20 @@
  * held change only with a one-time grant that a person's approval created in
  * this process. A path that skips the hook (or a forged parameter) finds no
  * grant and is refused. A person in Flow's own screens (operator) is the
- * approval.
+ * approval. Rules are gated the same way: an agent may propose a rule
+ * change, and it takes effect only after a person approves those exact bytes.
+ *
+ * Who counts as a person: a Gateway client with operator write access that
+ * calls Flow's screens (a session action). The Gateway gives no stronger
+ * proof of a human than that sign-in. An agent with a shell on the Gateway
+ * host is outside what any plugin gate can stop; keep such tools off agents
+ * that work on the books.
  *
  * Lobster's SDK resume token is plain base64 JSON with the items inside and
  * no signature, so Flow never trusts items carried in a token: it re-reads
  * the book and binds each grant to the exact inbox entry and its hash.
  */
+import { createHash } from "node:crypto";
 import type { InboxEntry } from "../storage/books.js";
 import type { Decision } from "./engine.js";
 
@@ -23,8 +31,15 @@ export class Grants {
   private readonly grants = new Map<string, number>();
   constructor(private readonly now: () => number = Date.now) {}
 
-  static key(orgId: string, change: Pick<InboxEntry, "sequence" | "sha256">): string {
-    return `${orgId}:${change.sequence}:${change.sha256}`;
+  /** A grant for one decision (apply or keep) on one exact change. */
+  static key(orgId: string, change: Pick<InboxEntry, "sequence" | "sha256">, apply: boolean): string {
+    return `${orgId}:${apply ? "apply" : "keep"}:${change.sequence}:${change.sha256}`;
+  }
+
+  /** A grant for one exact rule save: the rule id, the revision read and the body. */
+  static ruleKey(orgId: string, save: { id?: string; revision?: number; rule: unknown }): string {
+    const body = canonical({ id: save.id ?? null, revision: save.revision ?? null, rule: save.rule });
+    return `${orgId}:rule:${createHash("sha256").update(body).digest("hex")}`;
   }
 
   add(key: string): void {
@@ -39,6 +54,16 @@ export class Grants {
   }
 }
 
+/** JSON with sorted keys and no undefined values, so the hook and the operation hash the same bytes. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+
 /** The change needs a person, and no approval was given. */
 export class NeedsPerson extends Error {
   override name = "NeedsPerson";
@@ -48,7 +73,7 @@ const money = (cents: number | null | undefined, currency: string | null | undef
   cents === null || cents === undefined ? "no amount" : `${(cents / 100).toFixed(2)}${currency ? ` ${currency}` : ""}`;
 
 /** Plain words for the approval prompt: what changes and which rules ask. No secrets or customer details beyond the record number. */
-export function describeChange(decision: Decision & { change: InboxEntry }): { title: string; description: string } {
+export function describeChange(decision: Decision & { change: InboxEntry }, apply: boolean): { title: string; description: string } {
   const { item, proposed, provider } = decision.change;
   const ref = item.displayRef ?? item.kind;
   const parts = [
@@ -56,11 +81,25 @@ export function describeChange(decision: Decision & { change: InboxEntry }): { t
     `${money(item.amountCents, item.currency)} → ${money(proposed.amountCents, proposed.currency ?? item.currency)}`,
     ...decision.hits.map((h) => `Rule "${h.name}"${h.note ? `: ${h.note}` : ""}`),
   ];
-  return { title: `Apply a ${provider} change to ${ref}`.slice(0, 80), description: parts.join(". ").slice(0, 512) };
+  const title = apply ? `Apply a ${provider} change to ${ref}` : `Keep Flow's ${ref} and drop the ${provider} change`;
+  return { title: title.slice(0, 80), description: parts.join(". ").slice(0, 512) };
 }
 
-/** Whether the rules let this actor settle the change now. Throws NeedsPerson when not. */
-export function checkApply(
+/** Plain words for a rule change an agent proposes. */
+export function describeRule(save: { id?: string; rule: unknown }): { title: string; description: string } {
+  const rule = (save.rule ?? {}) as { name?: unknown; enabled?: unknown; action?: { kind?: unknown } };
+  const name = typeof rule.name === "string" ? rule.name : "a rule";
+  const what = save.id ? "Change" : "Add";
+  const state = rule.enabled === false ? "off" : "on";
+  const then = typeof rule.action?.kind === "string" ? rule.action.kind : "unknown";
+  return {
+    title: `${what} the money rule "${name}"`.slice(0, 80),
+    description: `An agent asks to ${what.toLowerCase()} rule "${name}": ${state}, then ${then}. Rules decide which changes need a person.`.slice(0, 512),
+  };
+}
+
+/** Whether the rules let this actor settle (apply or keep) the change now. Throws NeedsPerson when not. */
+export function checkSettle(
   decision: Decision & { change: InboxEntry },
   actor: string,
   takeGrant: () => boolean,
@@ -72,4 +111,10 @@ export function checkApply(
   }
   if (decision.verdict === "proceed" || actor === "operator") return;
   if (!takeGrant()) throw new NeedsPerson(`${why}: this change needs a person's approval.`);
+}
+
+/** Only a person changes rules; an agent's rule change needs a person's approval of those exact bytes. */
+export function checkRuleSave(actor: string, takeGrant: () => boolean): void {
+  if (actor === "operator") return;
+  if (!takeGrant()) throw new NeedsPerson("Rules decide which changes need a person, so a person approves every rule change.");
 }
