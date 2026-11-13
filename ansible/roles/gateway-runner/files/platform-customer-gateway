@@ -77,10 +77,23 @@ import sys
 import tempfile
 import urllib.parse
 
-ROLE_SELF = "/usr/local/sbin/platform-role-self"
+
+# The tool shelf this file runs from (/opt/platform-tools/releases/<commit>),
+# else /usr/local. A job calls only the tools of its own shelf, so a role run
+# that fills a new shelf never changes the tools of a job that is running.
+def tools_root(path: str) -> str:
+    parts = os.path.realpath(path).split("/")
+    shelf = (len(parts) > 5 and parts[1:4] == ["opt", "platform-tools", "releases"]
+             and len(parts[4]) == 40 and set(parts[4]) <= set("0123456789abcdef"))
+    return "/".join(parts[:5]) if shelf else "/usr/local"
+
+
+TOOLS = tools_root(__file__)
+
+ROLE_SELF = f"{TOOLS}/sbin/platform-role-self"
 WORK = "/var/lib/platform-customer-gateway"
 SECRETS = "/etc/arcforge/secrets/customers"
-PLATFORM_TOFU = "/usr/local/sbin/platform-tofu"
+PLATFORM_TOFU = f"{TOOLS}/sbin/platform-tofu"
 REF = re.compile(r"main|[0-9a-f]{40}")
 CLIENT_ID = re.compile(r"c[a-z0-9]{5}")
 # A box: the account's client ID (version 1, or the first box) or b + 5.
@@ -121,7 +134,6 @@ EMAIL = re.compile(r"[a-z0-9][a-z0-9._+-]*@[a-z0-9.-]+[.][a-z]{2,}")
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 GATEWAY_CERT = "/etc/arcforge/secrets/openbao/gateway-client.crt"
 GATEWAY_KEY = "/etc/arcforge/secrets/openbao/gateway-client.key"
-
 
 
 def load_role_self(path: str = ROLE_SELF):

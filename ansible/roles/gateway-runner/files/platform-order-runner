@@ -73,6 +73,19 @@ import re
 import sys
 import time
 
+
+# The tool shelf this file runs from (/opt/platform-tools/releases/<commit>),
+# else /usr/local. A job calls only the tools of its own shelf, so a role run
+# that fills a new shelf never changes the tools of a job that is running.
+def tools_root(path: str) -> str:
+    parts = os.path.realpath(path).split("/")
+    shelf = (len(parts) > 5 and parts[1:4] == ["opt", "platform-tools", "releases"]
+             and len(parts[4]) == 40 and set(parts[4]) <= set("0123456789abcdef"))
+    return "/".join(parts[:5]) if shelf else "/usr/local"
+
+
+TOOLS = tools_root(__file__)
+
 CUSTOMERS = "customers"
 # Its pull request branch; .github/scripts/order-runner-scope.py fails a pull
 # request from it that changes anything but one customers/c*.yaml.
@@ -91,7 +104,7 @@ SECRETS = "/etc/arcforge/secrets/platform"
 BACKUP_ENV = "/etc/arcforge/secrets/customers/{box}-backup.env"
 RUNNER_API_TOKEN = SECRETS + "/order-runner/runner-api-token.json"
 STRIPE_KEY = SECRETS + "/order-runner/stripe-restricted-key"
-TOFU = "/usr/local/sbin/platform-tofu"
+TOFU = f"{TOOLS}/sbin/platform-tofu"
 CATALOGUE = "catalogue/boxes.json"
 TEST_ACCOUNTS = "catalogue/test-accounts.json"
 PROMOTIONS = "catalogue/promotions.json"
@@ -916,8 +929,8 @@ def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
 
 # ---- Stages 4 to 9 -----------------------------------------------------------
 
-GATEWAY_JOB = "/usr/local/sbin/platform-customer-gateway"
-CLAWROUTER_JOB = "/usr/local/libexec/platform-runner/platform-clawrouter"
+GATEWAY_JOB = f"{TOOLS}/sbin/platform-customer-gateway"
+CLAWROUTER_JOB = f"{TOOLS}/libexec/platform-runner/platform-clawrouter"
 CLAWROUTER_ENABLED = "/etc/arcforge/platform/clawrouter.enabled"
 
 
@@ -1322,7 +1335,7 @@ def tick(deps: dict, root, main_sha: str) -> int:
 
 # ---- The host wiring (run) ---------------------------------------------------
 
-ROLE_SELF = "/usr/local/sbin/platform-role-self"
+ROLE_SELF = f"{TOOLS}/sbin/platform-role-self"
 # Host locks of the workers, in platform-role-self's lock folder: one lease
 # for each order and account in work (leases), and one for stage 5.
 CONSOLE_LOCK = "order-runner-console"
