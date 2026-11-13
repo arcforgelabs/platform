@@ -6,46 +6,43 @@ hand-deployed by upstream's wrangler route; this stack holds only its locks.
 Read-only check of the live rules first: platform#1173.
 
 ```text
-person  -> Access app "ClawRouter dashboard"
-           /dashboard, /v1/session, /v1/playground, /v1/oauth/callback
-           Arc Forge sign-in, AND group /clawrouter-admins, AND amr contains hwk
-gateway -> Access app "ClawRouter admin interface", /v1/admin
-           the gateway service token (precedence 1), or the same person rule (2)
-           then the router's own admin token
-box     -> no Access app: every other /v1 path; the router checks the box's
+staff    -> staff Keycloak + security key -> prod-forge-gateway (tailnet)
+gateway  -> Access apps "ClawRouter dashboard" and "ClawRouter admin interface"
+           /dashboard, /v1/session, /v1/playground, /v1/oauth/callback, /v1/admin
+           only the staff gateway's service token; then the router's admin token
+box      -> no Access app: every other /v1 path; the router checks the box's
            own router key, policy and budget
 ```
 
-Samuel, 13 November 2026: all staff use a second step, and the factor for
-each access level is a policy that the organisation owner sets. The router
-admin level needs a hardware security key. Model calls use one router key per
-box. No upstream request for a smaller admin token now.
+Samuel, 13 November 2026: only the high-level admin sign-in (the staff
+Keycloak) and its security gateways may reach router admin and ownership. The
+team server is a customer account, with the same tooling as any customer and
+no infrastructure access. Every owner role, and every admin role on a serious
+server, needs a YubiKey. Model calls use one router key per box. No upstream
+request for a smaller admin token now.
+
+No person signs in to these apps from the internet, and the public customer
+sign-in ("Arc Forge sign-in") is not used here. Staff reach router admin only
+through gateway jobs, after their staff Keycloak sign-in with a security key.
 
 | Resource | What it is |
 |---|---|
-| `cloudflare_zero_trust_access_policy.admins` | Allow: Arc Forge sign-in, and both require rules: the admin group path in `group_paths`, and `hwk` in `amr`. Session 1 hour. |
 | `cloudflare_zero_trust_access_service_token.gateway`, `..._policy.gateway` | The one service token that `platform-clawrouter` on prod-forge-gateway sends (#1167). 90 days. |
-| `cloudflare_zero_trust_access_application.people` | The four upstream people paths. Only Arc Forge sign-in, no chooser. |
-| `cloudflare_zero_trust_access_application.admin` | `/v1/admin`: the gateway token first, then the admins rule, because the dashboard calls the admin interface in the browser. |
+| `cloudflare_zero_trust_access_application.people` | The four upstream dashboard paths: gateway token only. |
+| `cloudflare_zero_trust_access_application.admin` | `/v1/admin`: gateway token only. |
+| `data.cloudflare_zero_trust_access_applications.all` | Read only: every Access app on the host (output `access_apps_on_host`; check `no_hand_built_app_on_host`). |
 
-## Proved, and still open
+## Still open
 
-- Proved on Keycloak 26.8.1 (#1187): members of `var.clawrouter_admins` in
-  `tofu/keycloak` are in `/clawrouter-admins` (claim `group_paths`), and a
-  security key sign-in carries `amr` = `["pwd", "hwk"]` in the ID token and
-  the Access sign-in.
-- The sign-in that first adds a security key carries only `["pwd"]`. The
-  dashboard refuses that one sign-in; the next sign-in passes. This is safe.
-- Deploy #1191 (the #1187 apply) must be verified before this stack, or the people door admits nobody
-  (the gateway door still works).
 - Hand-built Access apps are on the same host: Arc's anonymous read
   (platform#1173) shows an Access login on `/dashboard/home` and
-  `/v1/admin/policies`. The plan lists every app on the host (output
-  `access_apps_on_host`) and warns (check `no_hand_built_app_on_host`) for each
-  app this stack does not own. Each one is imported or removed in the same
-  Deploy record, so that no older app opens a path more widely than this stack.
+  `/v1/admin/policies`. The plan lists every app on the host and warns for
+  each app this stack does not own. Each one is imported or removed in the
+  same Deploy record, so that no older app opens a path more widely.
 - The router checks Access tokens against its configured audience. After the
   apply, the router owner sets the new `people_aud` and `admin_aud` values.
+- A staff browser sign-in through the staff Keycloak is possible later, as its
+  own decision; it needs Cloudflare to reach that Keycloak's token address.
 
 ## Apply
 
@@ -59,9 +56,9 @@ line:
 3. `sudo -n platform-tofu apply tofu/clawrouter-access`.
 4. Write `gateway_access_client_id` and `gateway_access_client_secret` into
    `/etc/arcforge/secrets/platform/clawrouter/admin.json` (root only).
-5. Proof on each door: a box key is refused on `/v1/admin`; a sign-in with a
-   code app (no security key) is refused on `/dashboard`; the gateway job
-   reads `/v1/admin/policies`; a box model call still works.
+5. Proof on each door: a box key is refused on `/v1/admin`; a browser with no
+   token is refused on `/dashboard`; the gateway job reads
+   `/v1/admin/policies`; a box model call still works.
 
 ## Test
 

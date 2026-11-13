@@ -10,9 +10,10 @@ Cloudflare Access apps on clawrouter.arcforge.au. No box, no customer host. The
 router Worker is unchanged.
 
 ### Change
-Two Access apps and three Access objects as code: the dashboard paths admit only
-Arc Forge sign-in members of the router admin group who used a hardware security
-key; /v1/admin admits the gateway service token or that rule. Model calls keep
+Two Access apps and two Access objects as code: the dashboard paths and
+/v1/admin admit only the staff gateway's service token. No person signs in
+from the internet (Samuel, 13 Nov: only the staff Keycloak and its security
+gateways reach router admin). Model calls keep
 the per-box router key and get no Access app. Then the gateway's admin.json gets
 the new service token (#1167 reads it).
 
@@ -26,15 +27,7 @@ the new service token (#1167 reads it).
    This gate is met at step 4: each app in that list gets its fate here, an `import`
    block in this stack, or a delete in step 7. No app may stay on a /v1 model
    path.
-2. Deploy #1191 (tofu/keycloak access levels, #1187 and #1190) is applied
-   and verified, with Samuel in `var.clawrouter_admins`. Proved names (Keycloak 26.8.1): group path
-   `/clawrouter-admins` in `group_paths`; `amr` contains `hwk` after a security
-   key sign-in. The first sign-in that adds a key carries only `pwd` and is
-   refused once.
-3. Proof with a test person: a code app sign-in is refused, a security key
-   sign-in in the group is admitted, a security key sign-in outside the group
-   is refused (Access "Test" or a staging app on another path).
-4. The router's configured Access audience for the new apps is known (its
+2. The router's configured Access audience for the new apps is known (its
    owner sets PEOPLE_AUD and ADMIN_AUD after step 5).
 
 ### How it will be applied
@@ -46,8 +39,8 @@ NOT RUN. Order, one gateway job at a time:
    `--ttl 90d` and the gateway's addresses (register row
    `clawrouter-access-stack`). YUBIKEY: one staff-approve sign-in, batched with
    other morning mints.
-4. `sudo -n platform-tofu plan tofu/clawrouter-access`: exactly 5 adds (policy
-   admins, service token gateway, policy gateway, app people, app admin), plus
+4. `sudo -n platform-tofu plan tofu/clawrouter-access`: exactly 4 adds (service
+   token gateway, policy gateway, app people, app admin), plus
    any imports named in gate 1; 0 change, 0 destroy. Copy the
    `access_apps_on_host` list (names and IDs only) into this record. If check
    `no_hand_built_app_on_host` warns, stop: add the import blocks or delete
@@ -62,10 +55,8 @@ NOT RUN. Order, one gateway job at a time:
    gate 1.
 
 ### Proof
-- No key: /dashboard redirects to Arc Forge sign-in; /v1/admin is refused.
+- No token: /dashboard and /v1/admin are refused, with no sign-in page.
 - A box router key on /v1/admin: refused by Access.
-- Code app sign-in on /dashboard: refused. Security key sign-in in the group:
-  admitted, dashboard loads.
 - `platform-clawrouter` reads /v1/admin/policies with admin.json: 200.
 - A box model call on /v1 with its router key: unchanged.
 

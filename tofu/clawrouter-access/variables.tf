@@ -36,37 +36,3 @@ variable "people_paths" {
     error_message = "Never put the whole host or all of /v1 behind the people door: boxes call models there with their router key."
   }
 }
-
-variable "group_claim" {
-  type        = string
-  description = "The Arc Forge sign-in claim with the person's full group paths (tofu/keycloak groups.tf)."
-  default     = "group_paths"
-}
-
-variable "admin_group_path" {
-  type        = string
-  description = "The full path of the router admin group in Arc Forge sign-in (tofu/keycloak var.clawrouter_admins, #1187; proved on Keycloak 26.8.1)."
-  default     = "/clawrouter-admins"
-
-  validation {
-    condition     = startswith(var.admin_group_path, "/") && length(var.admin_group_path) > 1
-    error_message = "Give the full group path, for example /clawrouter-admins."
-  }
-}
-
-variable "factor_claim" {
-  type        = string
-  description = "The claim that names the sign-in factor (Keycloak's authentication method reference mapper; a security key sign-in gives [\"pwd\", \"hwk\"], #1187)."
-  default     = "amr"
-}
-
-variable "factor_value" {
-  type        = string
-  description = "The factor value the router admin level needs: hwk = a hardware security key (Samuel, 13 November 2026)."
-  default     = "hwk"
-
-  validation {
-    condition     = var.factor_value == "hwk"
-    error_message = "The router admin level needs a hardware security key (hwk). A change of level is a policy decision for Samuel."
-  }
-}
