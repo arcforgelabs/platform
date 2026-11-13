@@ -87,12 +87,16 @@ It may change only `customers/<account>.yaml` (by a one-file pull request
 from a branch `order-runner/<order id>` that the required check merges; the
 preflight step `order-runner-scope.py` fails any other change on that branch), apply only an exact one-box plan in
 that box's own state of `tofu/customers` (`tofu/customers@box-<box id>`) and
-one new record in `tofu/console`, and run only the fixed
+new box records in `tofu/console` (the box list may only gain records, and
+the order's box is one of them), and run only the fixed
 customer jobs. The order's product gives the box its build type through the
 catalogue on main, and each build type has its own exact plan list: a
 standard box may not make bare metal, and a team server (platform#1097) may
-not make a Linode. It opens and closes its own Deploy record per order, and any
-surprise leaves the record open and halts every later order.
+not make a Linode. It opens and closes its own Deploy record per order. A
+surprise leaves the record open and stops that order; other orders go on. The
+third stopped order, bad data from the console or `platform-order-runner halt`
+sets the halt latch, and then no order runs. A reviewed pull request
+(`platform_order_runner_resume`) and a role run resume one order or the latch.
 
 `platform-tofu` admits it (`PLATFORM_TOFU_JOB=order-runner`, root only, no
 terminal) for four commands on the own state of one box
@@ -104,9 +108,15 @@ that file, and `apply` of that saved file, with any `TF_CLI_ARGS*`,
 refused, so the runner applies only a plan that its own checks have read. This
 guards against the runner's own mistakes; it is not a boundary against root.
 
-The role installs it as a root-only file with a timer of about 60 seconds
-(`platform-order-runner.timer`), and nothing runs it: the timer stays
-stopped while `platform_order_runner_enabled` is false, and the service runs
+The role installs it as a root-only file with a pool of worker timers of
+about 60 seconds (`platform-order-runner@<n>.timer`, three by default:
+`platform_order_runner_workers`). Each worker takes a lease on one order, so
+several orders build at the same time: each box has its own OpenTofu state
+and lock, two orders of one account run one after the other, and only the
+`tofu/console` stage runs one order at a time (an order that finds it busy
+goes on at a later pass; a worker never waits for it under the role lock).
+Nothing runs it: the timers stay
+stopped while `platform_order_runner_enabled` is false, and each service runs
 only when `/etc/arcforge/platform/order-runner.enabled` exists. The
 activation Deploy record sets both. Its preflight still lists what is
 missing: the enabled marker, the runner API token file and a read-only Stripe
@@ -186,6 +196,17 @@ root-owned platform-reviewed-apply for `tofu/prod-forge-openbao`,
 only when it is exactly the Deploy record's creates and updates, with no
 delete, replace, import or move, then checks that a second plan is empty; see
 [bounded reviewed apply](gateway-operator-route.md#bounded-reviewed-apply-1118).
+The separate Arc-only 1184 widgets-state-key|bootstrap-plan|bootstrap|mint|plan|apply SHA
+route runs only platform-gateway-widgets for Gandalf #1164. The bootstrap-plan
+mode shows its full refreshed plan without apply before the live go. Bootstrap admits
+ONLY the exact gateway-widgets bucket create in the full refreshed plan;
+DNS admits ONLY its fixed CNAME create. It grants no arbitrary stack, target,
+flags, path, counts, shared samuel login, Aegis or Wit operation. State-key
+returns encrypted-only, repeat-stable custody for a later reviewed ciphertext
+PR and role install. Four separately scoped state/DNS tokens retain attended
+secret approvals; bootstrap's broad one-hour token is revoked after every run.
+Source support is NOT a live go. See the [ordered setup and uncertainty
+contract](../tofu/gateway-widgets/README.md#first-setup).
 The separate Arc-only `1047 retire-worker-hooks SHA` and
 `1047 retire-worker-connect SHA` run root-owned platform-retire-worker for
 that one retired Worker and its custom domain in `tofu/retire`: three
@@ -489,13 +510,32 @@ one session, one after the other.
 
 A job takes its target's lock first and the role lock second, so a job that
 waits in line holds no role lock. A role run waits only for jobs that really
-run; while jobs keep running it can still reach its one-hour limit. A job that
-takes a second lock inside its run (a customer job's own OpenTofu stack) can
-wait for that one too, while it holds its first lock.
+run. While it waits it holds a marker (`gateway-role.intent`). A new job
+checks the marker before its first lock, while it holds nothing, and waits
+behind it, so new jobs cannot keep a waiting role run out. A step inside a
+running job (a box job's `platform-tofu output`, an order runner tick's
+OpenTofu run) does not check it, because the role run already waits for that
+job. Only jobs that were already running delay it; one that runs for more
+than an hour (a customer build) can still make it reach its one-hour limit.
+A job that takes a second lock inside its run (a customer job's own OpenTofu
+stack) can wait for that one too, while it holds its first lock.
 
-Arc and Aegis get a job's output when the job ends, so they see the
-`waiting:` line only then. A job that stops at the limit exits nonzero and
-nothing ran; the operator route still reports any nonzero exit as "reconcile".
+A customer or team box has one lock, used as a read and write lock by
+`platform-customer-gateway`. `check` only reads the box, so it takes the lock
+shared, in its own temporary work folder: many checks of one box run at the
+same time. Every other mode writes and takes the lock exclusive. On a
+customer box, `users` and `backup-now` run only their part of the playbook
+(Ansible tags `preflight,config,checks` and `preflight,config,backups,checks`),
+so they hold the box for a short time. Users, model sign-in and a full set-up
+all write the same OpenClaw config file and restart the Gateway, so two writes
+to one box never run together. Writes to different boxes run at the same time.
+
+With the plain form, Arc and Aegis get a job's stdout only when the job ends,
+and never its `waiting:` line. With `job-start` (#1170), the job runs on after
+the connection closes and any session reads its full output, lock lines
+included, while it runs ([detached jobs](gateway-operator-route.md#detached-jobs-and-live-output-1170)).
+A job that stops at the limit exits nonzero and nothing ran; the operator
+route still reports any nonzero exit as "reconcile".
 
 `queue-check job` checks newest main and the window when a job is sent, and
 names that commit. The job runs that commit (it is pinned), so it runs the

@@ -1,49 +1,65 @@
 ---
+# Tags name the area each part changes (side-by-side step C). A short job runs only
+# its area: platform-customer-gateway users runs preflight,config,checks and
+# backup-now runs preflight,backups,checks. Tasks that only set facts every area
+# needs are tagged always. A full set-up runs every tag.
 - name: Check deployment inputs before host changes
   ansible.builtin.import_tasks: preflight.yml
   tags: [preflight]
 
 - name: Base setup
   ansible.builtin.import_tasks: base.yml
+  tags: [base]
 
 - name: Only root may reach the metadata service on customer hosts (platform#986)
   ansible.builtin.import_tasks: metadata-guard.yml
   when: openclaw_gateway_profile == 'customer'
+  tags: [base]
 
 - name: Install the team service storage guard before runtime activation
   ansible.builtin.import_tasks: team-service.yml
   when: openclaw_gateway_team_storage | bool
+  tags: [base]
 
 - name: Node and stock OpenClaw
   ansible.builtin.import_tasks: openclaw.yml
+  tags: [openclaw]
 
 - name: Internal memory plugins
   ansible.builtin.import_tasks: plugins.yml
   when: openclaw_gateway_profile != 'customer'
+  tags: [config]
 
 - name: Secrets file
   ansible.builtin.import_tasks: secrets.yml
+  tags: [config]
 
 - name: Recommended setup
   ansible.builtin.import_tasks: recommended-setup.yml
+  tags: [config]
 
 - name: Backups to R2
   ansible.builtin.import_tasks: backups.yml
+  tags: [backups]
 
 - name: Cloudflare Tunnel connector
   ansible.builtin.import_tasks: cloudflared.yml
+  tags: [tunnel]
 
 - name: Internal staff role assignments
   ansible.builtin.import_tasks: staff-roles.yml
   when: openclaw_gateway_profile != 'customer'
+  tags: [config]
 
 - name: Customer hosts leave the tailnet (platform#986)
   ansible.builtin.import_tasks: no-tailnet.yml
   when: openclaw_gateway_profile == 'customer'
+  tags: [tunnel]
 
 - name: Support sessions with Access short-lived certificates (platform#986)
   ansible.builtin.import_tasks: support-ssh.yml
   when: openclaw_gateway_profile == 'customer' and openclaw_gateway_ssh_ca | default('') | length > 0
+  tags: [tunnel]
 
 - name: Acceptance checks
   ansible.builtin.import_tasks: checks.yml

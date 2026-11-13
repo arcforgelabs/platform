@@ -11,12 +11,20 @@ import ssl
 import stat
 import subprocess
 import tempfile
+import time
 import urllib.request
 from urllib.parse import urlsplit, parse_qs
 
 
 class Refused(Exception):
     pass
+
+
+class FollowBroken(Refused):
+    """A read failed while following; the job itself is not changed. Read again from offset."""
+    def __init__(self, job, offset):
+        super().__init__("job read failed; read " + job + " again from offset " + str(offset))
+        self.job, self.offset = job, offset
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -69,22 +77,35 @@ def capture(argv, env):
         return bytes(chunks["out"])
 
 
+JOB_ID = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}"
+
+
 def request(command, config):
     # Config is an owner-installed, non-secret mapping, NOT chat-supplied overrides.
+    # #1170: job-start wraps one fixed command (never the private pickup);
+    # job-read and job-list take only a job id and an offset, and run no owner.
+    started = re.fullmatch(r"job-start (\S.*)", command)
+    reads = bool(re.fullmatch(r"job-read " + JOB_ID + r" (0|[1-9][0-9]{0,11})", command)) or command == "job-list"
+    if started and started[1].startswith("781 "):
+        raise Refused("the private pickup cannot run as a job")
     # "admit <job>" asks the gateway if it would admit <job>, and runs nothing (deploy gate step 2).
-    inner = command[len("admit "):] if command.startswith("admit ") else command
-    pickup = re.fullmatch(r"781 device-pickup ([1-9][0-9]{0,6})", inner)
-    job = re.fullmatch(r"(role-run|wazuh-manager|wazuh-agent-(?:gateway|keycloak|openbao|openbao-2|openbao-3|openbao-unseal)|wazuh-manager-check|wazuh-agent-(?:gateway|keycloak|openbao|openbao-2|openbao-3|openbao-unseal)-check) [0-9a-f]{40}", inner)
-    team = re.fullmatch(r"846 team-(check|layout|apply|sandbox-test|restore-test|tunnel-proof|tunnel-proof-cleanup) [0-9a-f]{40}", inner)
-    plan = re.fullmatch(r"tofu-plan-(console|keycloak|customers|estate) [0-9a-f]{40}", inner)
+    command_checked = started[1] if started else command
+    if not started and command_checked.startswith("admit "):
+        command_checked = command_checked[len("admit "):]
+    pickup = re.fullmatch(r"781 device-pickup ([1-9][0-9]{0,6})", command_checked)
+    job = re.fullmatch(r"(role-run|wazuh-manager|wazuh-agent-(?:gateway|keycloak|openbao|openbao-2|openbao-3|openbao-unseal)|wazuh-manager-check|wazuh-agent-(?:gateway|keycloak|openbao|openbao-2|openbao-3|openbao-unseal)-check) [0-9a-f]{40}", command_checked)
+    team = re.fullmatch(r"846 team-(check|layout|apply|sandbox-test|restore-test|tunnel-proof|tunnel-proof-cleanup) [0-9a-f]{40}", command_checked)
+    plan = re.fullmatch(r"tofu-plan-(console|keycloak|customers|estate) [0-9a-f]{40}", command_checked)
+    # #1184: Gandalf only; no caller stack, path, target or counts.
+    widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|plan|apply) [0-9a-f]{40}", command_checked)
     # #1047: the fixed retired-Worker delete, Haven only like the plan route.
-    retire = re.fullmatch(r"1047 retire-worker-(hooks|connect) [0-9a-f]{40}", inner)
+    retire = re.fullmatch(r"1047 retire-worker-(hooks|connect) [0-9a-f]{40}", command_checked)
     # #1118: the bounded apply at the Deploy record's exact counts, Haven only.
-    apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", inner)
+    apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", command_checked)
     # #1066: the read-only check run of the test box, Haven only.
-    check = re.fullmatch(r"1066 customer-check-c0test [0-9a-f]{40}", inner)
-    status = inner in ("wazuh-status", "wazuh-alloy-pause")
-    if not plan and not apply and not retire and not check and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
+    check = re.fullmatch(r"1066 customer-check-c0test [0-9a-f]{40}", command_checked)
+    status = command_checked in ("wazuh-status", "wazuh-alloy-pause")
+    if not reads and not widgets and not plan and not apply and not retire and not check and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
         raise Refused("invalid command")
     # Owner-installed selection only: role, principal and account are inseparable.
     identities = {
@@ -94,8 +115,8 @@ def request(command, config):
     identity = config.get("machine_identity", "prod-arc-haven")
     if identity not in identities:
         raise Refused("unrecognized installed machine identity")
-    if (plan or apply or retire or check) and identity != "prod-arc-haven":
-        raise Refused("plan, apply, retire and check routes are Haven only")
+    if (widgets or plan or apply or retire or check) and identity != "prod-arc-haven":
+        raise Refused("plan, apply, retire, widgets and check routes are Haven only")
     signing_role, principal, account = identities[identity]
     host = config["gateway_host"]
     if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,252}", host):
@@ -129,6 +150,51 @@ def request(command, config):
         for option in ["BatchMode=yes", "IdentitiesOnly=yes", "IdentityAgent=none", "StrictHostKeyChecking=yes", "GlobalKnownHostsFile=/dev/null", "UserKnownHostsFile=" + known, "KnownHostsCommand=none", "ForwardAgent=no", "ClearAllForwardings=yes", "PermitLocalCommand=no", "ControlMaster=no", "ControlPath=none", "ControlPersist=no", "ConnectTimeout=15", "ServerAliveInterval=15", "ServerAliveCountMax=2", "PreferredAuthentications=publickey", "PasswordAuthentication=no", "KbdInteractiveAuthentication=no"]:
             ssh += ["-o", option]
         return capture(ssh + [account + "@" + host, command], env)
+
+
+def start(command, config):
+    """Start one fixed command as a detached gateway job. Returns its job id at once."""
+    answer = json.loads(request("job-start " + command, config))
+    if not re.fullmatch(JOB_ID, answer.get("job", "")):
+        raise Refused("unexpected job-start answer")
+    return answer["job"]
+
+
+def read(job, offset, config):
+    """New output of a job from offset, and its state: starting, running, done or lost."""
+    if not re.fullmatch(JOB_ID, job) or not isinstance(offset, int) or offset < 0:
+        raise Refused("invalid job read")
+    answer = json.loads(request("job-read " + job + " " + str(offset), config))
+    if answer.get("job") != job or answer.get("state") not in ("starting", "running", "done", "lost"):
+        raise Refused("unexpected job-read answer")
+    return answer
+
+
+def jobs(config):
+    """The newest 50 jobs of this machine's account, any session."""
+    return json.loads(request("job-list", config))["jobs"]
+
+
+def follow(job, config, on_output, *, offset=0, poll=10, sleep=time.sleep):
+    """Give each new piece of output to on_output while the job runs; return the last read.
+
+    A transport failure here does not change the job: it keeps running on the
+    gateway. FollowBroken carries the offset to read again from; never start the
+    job again blindly.
+    """
+    while True:
+        try:
+            answer = read(job, offset, config)
+        except Refused:
+            raise FollowBroken(job, offset) from None
+        if answer["text"]:
+            on_output(answer["text"])
+        offset = answer["next"]
+        if answer["more"]:
+            continue
+        if answer["state"] in ("done", "lost"):
+            return answer
+        sleep(poll)
 
 
 def deliver_approval(pid, config, send_private, *, audience, expected_path):

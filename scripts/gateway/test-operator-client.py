@@ -401,6 +401,34 @@ class IntegrationTests(unittest.TestCase):
                 self.assertEqual(forced.main(), 2)
                 run.assert_not_called()
 
+    def test_gandalf_widgets_are_fixed_and_arc_only_before_credentials_or_sudo(self):
+        sha = "b" * 40
+        for mode in ("state-key", "bootstrap-plan", "bootstrap", "mint", "plan", "apply"):
+            wire = "1184 widgets-" + mode + " " + sha
+            self.assertEqual(forced.commands(wire), [("/usr/local/sbin/platform-gateway-widgets", mode, sha)])
+            for account, machine, allowed in (("arc-operator", "prod-arc-haven", True),
+                    ("aegis-operator", "prod-arc-maint-01", False), ("samuel", "prod-arc-haven", False)):
+                for request in (wire, "job-start " + wire):
+                    with patch.object(client, "trusted_file", side_effect=RuntimeError("credentials reached")) as read:
+                        with self.assertRaises(RuntimeError if machine == "prod-arc-haven" else client.Refused):
+                            client.request(request, {"machine_identity": machine, "gateway_host": "gateway.example",
+                                                    "openbao_addr": "https://bao.example", "known_hosts": "/pins"})
+                        self.assertEqual(read.called, machine == "prod-arc-haven")
+                with patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), \
+                     patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), \
+                     patch.object(forced.sys, "argv", ["selector"]), \
+                     patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as sudo:
+                    self.assertEqual(forced.main(), 0 if allowed else 2)
+                    self.assertEqual(sudo.called, allowed)
+        for tail in ("apply main", "apply " + sha + " 1 0", "apply " + sha + " --target=x",
+                     "mint " + sha + " /tmp/key", "wit " + sha, "../apply " + sha, "plan " + sha + "\n"):
+            wire = "1184 widgets-" + tail
+            with self.subTest(wire=wire), self.assertRaises(ValueError):
+                forced.commands(wire)
+            with self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:
+                client.request(wire, {})
+            read.assert_not_called()
+
     def test_customer_check_is_haven_only_test_box_and_sha(self):
         # #1066: the read-only check run of c0test; no other box, mode or ref.
         sha = "c" * 40

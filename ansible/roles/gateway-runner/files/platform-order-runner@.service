@@ -1,0 +1,17 @@
+# The order runner (platform#1078): one worker's tick over the console's paid
+# orders. The role starts a pool of these (platform-order-runner@<n>.timer,
+# platform_order_runner_workers). Each worker takes a lease on one order, so
+# several orders build at the same time and no order is built twice. Root, no
+# arguments but "run". It runs only after the activation Deploy record writes
+# the enabled marker, and its own preflight refuses while any gate is missing.
+[Unit]
+Description=Build the box of a paid Platform order (order runner, worker %i)
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/arcforge/platform/order-runner.enabled
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/platform-runner/platform-order-runner run
+# Stage 4 to 8 wait in lock lines and run tofu, Ansible and a restore test.
+TimeoutStartSec=3h

@@ -198,6 +198,7 @@ def write(path: str, text: str) -> None:
 ACTIVATION_NAMES = {"TF_VAR_hostname", "TF_VAR_widget_hostname", "TF_VAR_staff",
                     "TF_VAR_support_email", "TF_VAR_staff_identity_provider_id",
                     "TF_VAR_application_staff", "TF_VAR_internal_account_owner"}
+KEYCLOAK_INPUTS = ("TF_VAR_application_staff", "TF_VAR_internal_account_owner")
 STAFF_EMAIL = re.compile(r"[a-z0-9][a-z0-9._+-]*@arcforge[.]au")
 
 
@@ -222,7 +223,7 @@ def activation_value(target: str, name: str, value: str) -> bool:
         return True
     if name not in ACTIVATION_NAMES:
         return False
-    stacks = ("keycloak",) if name in ("TF_VAR_application_staff", "TF_VAR_internal_account_owner") else ("maintenance-gateway", "work-gateway")
+    stacks = ("keycloak",) if name in KEYCLOAK_INPUTS else ("maintenance-gateway", "work-gateway")
     if target.split("/", 1)[1] not in tuple(stack + ".env" for stack in stacks):
         die("this activation input belongs only to its internal stack")
     # Match every separator used by later env-file splitlines() reads.

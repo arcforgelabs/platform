@@ -4,12 +4,14 @@
     sudo platform-customer-gateway check|apply|users|sandbox-test|backup-now|restore-test|model-login <box id> main|<40-character commit on main>
 
 check         ansible-playbook playbooks/openclaw-gateway.yml -e customer=<box id> --check --diff
+              (read-only: it takes the box lock shared, so checks on one box run together)
 apply         the same without --check
-users         the same as apply; the run a box user list change needs
-              (customers/README.md, version 2)
+users         a short apply: only the preflight, config and checks tags, the run a
+              box user list change needs (customers/README.md, version 2)
 sandbox-test  apply, plus the real chat turns of the sandbox checks (platform#569)
-backup-now    apply, plus one stock `openclaw backup create --verify --to
-              offsite`: a fresh, verified archive in the box's backup folder.
+backup-now    a short apply (preflight, backups and checks tags), plus one stock
+              `openclaw backup create --verify --to offsite`: a fresh, verified
+              archive in the box's backup folder.
               The Platform console's Back up now (platform#1052) uses it.
 restore-test  apply, plus the restore gate (platform#486): a fresh offsite
               backup restores and answers as a throwaway Gateway on the host,
@@ -60,6 +62,7 @@ check makes it once, so a rebuilt host reads its old backups.
 Internal runtime delivery uses /run and is removed on success or failure.
 """
 import contextlib
+import glob
 import importlib.machinery
 import importlib.util
 import http.client
@@ -74,10 +77,23 @@ import sys
 import tempfile
 import urllib.parse
 
-ROLE_SELF = "/usr/local/sbin/platform-role-self"
+
+# The tool shelf this file runs from (/opt/platform-tools/releases/<commit>),
+# else /usr/local. A job calls only the tools of its own shelf, so a role run
+# that fills a new shelf never changes the tools of a job that is running.
+def tools_root(path: str) -> str:
+    parts = os.path.realpath(path).split("/")
+    shelf = (len(parts) > 5 and parts[1:4] == ["opt", "platform-tools", "releases"]
+             and len(parts[4]) == 40 and set(parts[4]) <= set("0123456789abcdef"))
+    return "/".join(parts[:5]) if shelf else "/usr/local"
+
+
+TOOLS = tools_root(__file__)
+
+ROLE_SELF = f"{TOOLS}/sbin/platform-role-self"
 WORK = "/var/lib/platform-customer-gateway"
 SECRETS = "/etc/arcforge/secrets/customers"
-PLATFORM_TOFU = "/usr/local/sbin/platform-tofu"
+PLATFORM_TOFU = f"{TOOLS}/sbin/platform-tofu"
 REF = re.compile(r"main|[0-9a-f]{40}")
 CLIENT_ID = re.compile(r"c[a-z0-9]{5}")
 # A box: the account's client ID (version 1, or the first box) or b + 5.
@@ -118,7 +134,6 @@ EMAIL = re.compile(r"[a-z0-9][a-z0-9._+-]*@[a-z0-9.-]+[.][a-z]{2,}")
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 GATEWAY_CERT = "/etc/arcforge/secrets/openbao/gateway-client.crt"
 GATEWAY_KEY = "/etc/arcforge/secrets/openbao/gateway-client.key"
-
 
 
 def load_role_self(path: str = ROLE_SELF):
@@ -622,7 +637,28 @@ def main(argv: list[str]) -> int:
     return run_gateway(*parse(argv))
 
 
+# A short job (platform side-by-side step C): a mode that changes one area runs only the
+# role tags of that area, not the whole set-up. preflight and the `always` tasks give it
+# the identity and service facts; checks prove the box after the change. backup-now also
+# runs config, so a rotated storage key or a new backup folder is in place before the
+# backup. Every other writing mode, and every team or maintenance run (their release and
+# source drift checks are in the openclaw area), runs the whole playbook.
+MODE_TAGS = {"users": "preflight,config,checks", "backup-now": "preflight,config,backups,checks"}
+# A read-only mode takes its box lock shared, so read-only runs on one box run together.
+# Every other mode writes and takes it alone.
+READ_MODES = ("check",)
+
+
 def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, team: bool = False) -> int:
+    made = []
+    try:
+        return _run_gateway(mode, client, sha, maintenance, team, made)
+    finally:
+        for folder in made:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def _run_gateway(mode: str, client: str, sha: str, maintenance: bool, team: bool, made: list) -> int:
     valid_target = client == TEAM_HOST if team else client == MAINTENANCE_HOST if maintenance else BOX_ID.fullmatch(client)
     modes = (*MODES, "layout", "keys", "tunnel-proof", "tunnel-proof-cleanup") if team else (*MODES, "keys") if maintenance else MODES
     if maintenance and team or not valid_target or mode not in modes or not REF.fullmatch(sha):
@@ -632,8 +668,9 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
     rs = load_role_self()
     env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "ANSIBLE_NOCOLOR": "1"}
     try:
-        # A role run alone; one run per customer (platform#527).
-        rs.host_lock(f"team-{client}" if team else f"maintenance-{client}" if maintenance else f"customer-{client}")  # target first: a waiter holds no role lock
+        # A role run alone; one writing run per box (platform#527), read-only runs together.
+        rs.host_lock(f"team-{client}" if team else f"maintenance-{client}" if maintenance else f"customer-{client}",
+                     shared=mode in READ_MODES)  # target first: a waiter holds no role lock
         rs.host_lock(rs.ROLE_LOCK, shared=True)
         with open(rs.CONFIG) as f:
             repo = json.load(f)["repo"]
@@ -646,9 +683,18 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
         # A maintenance run cannot remove a customer's concurrent checkout.
         target_work = os.path.join(WORK, client)
         os.makedirs(target_work, mode=0o700, exist_ok=True)
-        dest = os.path.join(target_work, sha)
-        shutil.rmtree(dest, ignore_errors=True)
-        os.makedirs(dest, 0o700)
+        if mode in READ_MODES:
+            # Read-only runs share the box lock, so each gets its own checkout, removed at the end.
+            dest = tempfile.mkdtemp(prefix=f"{sha}.read-", dir=target_work)
+            made.append(dest)
+        else:
+            # Alone on the box: no read-only run is live, so remove any checkout a killed
+            # read-only run left (it holds the box's secrets file).
+            for left in glob.glob(os.path.join(target_work, "*.read-*")):
+                shutil.rmtree(left, ignore_errors=True)
+            dest = os.path.join(target_work, sha)
+            shutil.rmtree(dest, ignore_errors=True)
+            os.makedirs(dest, 0o700)
         with plan_source.tarball(repo, token, sha) as stream:
             base = repo.replace("/", "-")
             rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
@@ -740,6 +786,8 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
         cmd = ["ansible-playbook", playbook, "--extra-vars", json.dumps(extra), *users_args]
         if mode == "check":
             cmd += ["--check", "--diff"]
+        if mode in MODE_TAGS and not (maintenance or team):
+            cmd += ["--tags", MODE_TAGS[mode]]
         return subprocess.run(cmd, cwd=os.path.join(dest, "ansible"), env=run_env).returncode
     finally:
         os.unlink(secrets_file)

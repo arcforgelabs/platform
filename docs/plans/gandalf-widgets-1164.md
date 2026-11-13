@@ -71,7 +71,9 @@ Give Samuel the actual cut time before this step.
 
 Apply DNS only after the connected three-rule check passes.
 Do not accept a plan with a chat change, replacement, import or delete.
-Use the admitted gateway plan and apply commands.
+Use the fixed #1184 widgets-plan and widgets-apply route after its
+[ordered custody/bootstrap setup](../../tofu/gateway-widgets/README.md#first-setup).
+Source approval is not Samuel's live go.
 Record the source, command, exact plan and result on the Deploy issue.
 
 ## OpenClaw cut
