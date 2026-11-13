@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { decide, readRule, starterRules, type Decision, type Rule, type RuleBody, type Trigger } from "../rules/engine.js";
 import { newRecordId } from "./ids.js";
 import { configure, ensureSchema, tableExists, type FlowSchema } from "./schema.js";
 
@@ -68,6 +69,37 @@ export const booksSchema: FlowSchema = {
           at TEXT NOT NULL
         ) STRICT;`),
     },
+    {
+      // Fixed money rules (src/rules/engine.ts), seeded once with the starter rules.
+      version: 2,
+      apply: (db) => {
+        db.exec(`
+        CREATE TABLE rules (
+          id TEXT PRIMARY KEY,
+          position INTEGER NOT NULL,
+          body TEXT NOT NULL CHECK(json_valid(body)),
+          revision INTEGER NOT NULL DEFAULT 1,
+          updated_at TEXT NOT NULL
+        ) STRICT;
+        CREATE TABLE rule_history (
+          sequence INTEGER PRIMARY KEY,
+          rule_id TEXT NOT NULL,
+          at TEXT NOT NULL,
+          actor TEXT NOT NULL,
+          request_id TEXT NOT NULL,
+          body TEXT NOT NULL
+        ) STRICT;
+        CREATE TRIGGER rule_history_no_update BEFORE UPDATE ON rule_history BEGIN SELECT RAISE(ABORT, 'rule history is append-only'); END;
+        CREATE TRIGGER rule_history_no_delete BEFORE DELETE ON rule_history BEGIN SELECT RAISE(ABORT, 'rule history is append-only'); END;
+        CREATE TRIGGER rules_no_delete BEFORE DELETE ON rules BEGIN SELECT RAISE(ABORT, 'turn a rule off instead of deleting it'); END;`);
+        const at = new Date().toISOString();
+        starterRules().forEach((body, position) => {
+          const id = newRecordId();
+          db.prepare("INSERT INTO rules (id, position, body, updated_at) VALUES (?,?,?,?)").run(id, position, JSON.stringify(body), at);
+          db.prepare("INSERT INTO rule_history (rule_id, at, actor, request_id, body) VALUES (?,?,?,?,?)").run(id, at, "flow", "starter-rules", JSON.stringify(body));
+        });
+      },
+    },
   ],
   detect: (db) => {
     const present = BOOKS_TABLES.filter((name) => tableExists(db, name)).length;
@@ -106,6 +138,11 @@ export type WorkItem = {
   createdAt: string;
   updatedAt: string;
 };
+
+export type SaveRuleInput = { requestId: string; actor: string; id?: string; revision?: number; rule: unknown };
+export type SavedRule = Rule & { position: number; revision: number; updatedAt: string };
+/** The rule changed since the caller read it. Read it again and retry. */
+export class StaleRule extends Error {}
 
 /** A batch that cannot be accepted. Nothing in it was written. */
 export class BatchRejected extends Error {}
@@ -263,6 +300,69 @@ export class Books {
         at: string; actor: string; request_id: string; change: string;
       }[]
     ).map((r) => ({ at: r.at, actor: r.actor, requestId: r.request_id, change: JSON.parse(r.change) }));
+  }
+
+  rules(): SavedRule[] {
+    return (
+      this.db.prepare("SELECT id, position, body, revision, updated_at FROM rules ORDER BY position, id").all() as {
+        id: string; position: number; body: string; revision: number; updated_at: string;
+      }[]
+    ).map((r) => ({ ...(JSON.parse(r.body) as RuleBody), id: r.id, position: r.position, revision: r.revision, updatedAt: r.updated_at }));
+  }
+
+  /**
+   * Add a rule (no id) or change one (id and the revision the caller read).
+   * Every save is checked by readRule, kept in the append-only rule history,
+   * and safe to retry with the same request ID. Rules are never deleted:
+   * turn one off with enabled false.
+   */
+  saveRule(input: SaveRuleInput): SavedRule {
+    if (!/^[A-Za-z0-9_-]{8,96}$/.test(input.requestId)) throw new BatchRejected("requestId must be 8 to 96 letters, digits, - or _.");
+    const body = readRule(input.rule);
+    const intent = JSON.stringify({ op: "rule", actor: input.actor, id: input.id ?? null, revision: input.revision ?? null, body });
+    const at = this.now().toISOString();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const prior = this.db.prepare("SELECT intent, receipt FROM requests WHERE request_id=?").get(input.requestId) as
+        | { intent: string; receipt: string }
+        | undefined;
+      if (prior) {
+        this.db.exec("ROLLBACK");
+        if (prior.intent !== intent) throw new RequestConflict(`Request ${input.requestId} was already used for a different change.`);
+        return JSON.parse(prior.receipt) as SavedRule;
+      }
+      let id = input.id;
+      if (id) {
+        const row = this.db.prepare("SELECT revision FROM rules WHERE id=?").get(id) as { revision: number } | undefined;
+        if (!row) throw new BatchRejected(`No rule ${id}.`);
+        if (input.revision !== row.revision) throw new StaleRule(`Rule ${id} is at revision ${row.revision}; read it again.`);
+        this.db.prepare("UPDATE rules SET body=?, revision=revision+1, updated_at=? WHERE id=?").run(JSON.stringify(body), at, id);
+      } else {
+        const count = (this.db.prepare("SELECT count(*) AS n FROM rules").get() as { n: number }).n;
+        if (count >= 100) throw new BatchRejected("A book holds at most 100 rules.");
+        id = newRecordId(Date.parse(at));
+        const position = (this.db.prepare("SELECT coalesce(max(position), -1) + 1 AS p FROM rules").get() as { p: number }).p;
+        this.db.prepare("INSERT INTO rules (id, position, body, updated_at) VALUES (?,?,?,?)").run(id, position, JSON.stringify(body), at);
+      }
+      this.db
+        .prepare("INSERT INTO rule_history (rule_id, at, actor, request_id, body) VALUES (?,?,?,?,?)")
+        .run(id, at, input.actor, input.requestId, JSON.stringify(body));
+      const saved = this.rules().find((r) => r.id === id)!;
+      this.db.prepare("INSERT INTO requests (request_id, intent, receipt, at) VALUES (?,?,?,?)").run(input.requestId, intent, JSON.stringify(saved), at);
+      this.db.exec("COMMIT");
+      return saved;
+    } catch (error) {
+      if (this.db.isTransaction) this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  /** What the rules say about one work item now. Reads only; a gate acts on the answer. */
+  decide(input: { id: string; trigger: Trigger }): Decision & { item: WorkItem } {
+    const item = this.getWorkItem(input.id);
+    if (!item) throw new BatchRejected(`No work item ${input.id}.`);
+    const source = this.db.prepare("SELECT provider FROM sources WHERE work_item_id=? LIMIT 1").get(input.id) as { provider: string } | undefined;
+    return { item, ...decide(this.rules(), item, input.trigger, { now: this.now(), sourceProvider: source?.provider ?? null }) };
   }
 
   openInbox(): { sequence: number; provider: string; key: string; workItemId: string }[] {

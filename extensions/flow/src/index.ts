@@ -37,6 +37,20 @@ export function handlers(source: LedgerSource, store: FlowStore, now: () => Date
       const [item, history] = await Promise.all([books.getWorkItem(id), books.history(id)]);
       return { item, history: history.slice(-1000) };
     },
+    rules: async ({ orgId }: { orgId?: string }) => ({ rules: await (await store.books(orgId)).rules() }),
+    "rule.save": async (
+      input: { orgId?: string; requestId: string; id?: string; revision?: number; rule: unknown },
+      context?: Ctx,
+    ) =>
+      (await store.books(input.orgId)).saveRule({
+        requestId: input.requestId,
+        actor: actorOf(context),
+        id: input.id,
+        revision: input.revision,
+        rule: input.rule,
+      }),
+    "rules.decide": async ({ orgId, id, trigger }: { orgId?: string; id: string; trigger?: "item_ready" | "source_changed" }) =>
+      (await store.books(orgId)).decide({ id, trigger: trigger ?? "item_ready" }),
     inbox: async ({ orgId }: { orgId?: string }) => ({ open: (await (await store.books(orgId)).openInbox()).slice(0, 1000) }),
   };
 }

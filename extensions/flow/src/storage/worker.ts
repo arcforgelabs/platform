@@ -1,7 +1,8 @@
 // Worker-thread entry. All of one organisation's SQLite work runs here, so it
 // never blocks the Gateway's main thread (the Knowledge pattern).
 import { parentPort, workerData } from "node:worker_threads";
-import { Books, type BatchInput, type SourceRef } from "./books.js";
+import type { Trigger } from "../rules/engine.js";
+import { Books, type BatchInput, type SaveRuleInput, type SourceRef } from "./books.js";
 import type { BooksOp, FromWorker, ToWorker } from "./protocol.js";
 
 const { file } = workerData as { file: string };
@@ -14,6 +15,9 @@ const operations: Record<BooksOp, (input: never) => unknown> = {
   getWorkItem: (input: { id: string }) => books.getWorkItem(input.id),
   history: (input: { id: string }) => books.history(input.id),
   openInbox: () => books.openInbox(),
+  rules: () => books.rules(),
+  saveRule: (input: SaveRuleInput) => books.saveRule(input),
+  decide: (input: { id: string; trigger: Trigger }) => books.decide(input),
 };
 
 parentPort!.on("message", (message: ToWorker | { close: true }) => {

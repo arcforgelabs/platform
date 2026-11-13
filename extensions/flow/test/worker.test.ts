@@ -64,5 +64,11 @@ it("the plugin operations write to and read from the book of record through the 
   expect(read.history[0]).toMatchObject({ actor: "agent", requestId: "sync-00000200" });
   await h["work.write"]({ requestId: "sync-00000201", items: [{ kind: "invoice", state: "paid", source: { ...ref, sha256: sha("inv-1 v2") } }] });
   expect((await h.inbox({})).open).toEqual([expect.objectContaining({ key: "inv-1", workItemId: id })]);
+  expect(await h["rules.decide"]({ id })).toMatchObject({ verdict: "proceed", hits: [] });
+  const rule = { name: "Over $40", conditions: [{ field: "amount", test: "more_than", value: 40 }], action: { kind: "hold" as const } };
+  const saved = await h["rule.save"]({ requestId: "rule-00000200", rule }, { source: "tool" });
+  expect((await h.rules({})).rules.map((r) => r.name)).toContain("Over $40");
+  expect(await h["rules.decide"]({ id })).toMatchObject({ verdict: "hold", hits: [{ ruleId: saved.id }] });
+  await expect(h["rule.save"]({ requestId: "rule-00000201", id: saved.id, revision: 9, rule })).rejects.toMatchObject({ name: "StaleRule" });
   await store.close();
 });

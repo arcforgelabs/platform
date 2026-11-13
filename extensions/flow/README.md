@@ -5,8 +5,9 @@ inspired by [Flow](https://github.com/arcforgelabs/flow). The owner sees money
 owed, money overdue and invoices by status on a native **Accounts** page and
 side panel, and asks the agent to do the work.
 
-Status: stage 1, storage. Flow keeps its own book of record. Xero sync, rules
-and the new screens come next, so the page still shows zeros.
+Status: stage 1. Flow keeps its own book of record, has a no-model Xero sync
+script (`automations/xero-sync.js`) and fixed money rules. Approval flows and
+the new screens come next, so the page still shows zeros.
 
 ## Storage
 
@@ -24,6 +25,19 @@ plain `node:sqlite` so it uses no private plugin SDK subpath.
 - `sourceCheck` answers missing, unchanged or changed for a source record (provider, key, SHA-256). An unchanged record costs no write. A changed record never overwrites Flow's copy: it goes to the source inbox for a rule or a person.
 - Batches are all or nothing, and a replayed request ID returns its first receipt.
 - `backupResources` includes the `flow` folder, so OpenClaw backups take verified SQLite snapshots.
+
+## Fixed money rules
+
+Ledgers need the same answer every time, so Flow's rules are data checked by
+pure functions (`src/rules/engine.ts`), in live Flow's When, If, Then shape.
+No model takes part.
+
+- **When**: `item_ready` (ready for its next step) or `source_changed` (the other system changed a record Flow holds).
+- **If**: every condition matches a field (kind, state, amount, currency, age_days, display_ref, source), a test and a value.
+- **Then**: `hold` (a person decides), `skip` (automations never act), `flag` (goes on, with a note), `no_charge` (kept, never billed).
+- A matching `no_charge` wins over every `hold` and over `skip` rules below it; `skip` wins over `hold`.
+- A new book starts with three starter rules. Rules are never deleted (turn one off), every save is kept in an append-only rule history, and a change needs the revision the caller read.
+- The engine has no timer, queue or approvals. An OpenClaw automation or a tool asks it (`flow_decide`); a Lobster or plugin approval gates what it holds.
 
 ## What it adds
 

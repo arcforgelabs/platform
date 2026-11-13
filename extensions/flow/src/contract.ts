@@ -81,6 +81,48 @@ const Outcome = Type.Union([
   Type.Object({ outcome: Type.Literal("held"), id: Type.String(), inbox: Type.Integer() }),
 ]);
 
+const Trigger = Type.Union([Type.Literal("item_ready"), Type.Literal("source_changed")], {
+  description: "When: item_ready (ready for its next step) or source_changed (the other system changed it).",
+});
+const ActionKind = Type.Union([Type.Literal("hold"), Type.Literal("skip"), Type.Literal("flag"), Type.Literal("no_charge")]);
+const RuleBody = Type.Object(
+  {
+    name: Type.String({ minLength: 1, maxLength: 120 }),
+    enabled: Type.Optional(Type.Boolean()),
+    trigger: Type.Optional(Trigger),
+    kinds: Type.Optional(Type.Array(Kind, { minItems: 1, maxItems: 6, description: "Leave out to match every kind." })),
+    conditions: Type.Array(
+      Type.Object(
+        {
+          field: Type.String({ description: "kind, state, amount, currency, age_days, display_ref or source." }),
+          test: Type.String({ description: "more_than, at_most, is, is_not, is_one_of, is_not_one_of, contains, does_not_contain, starts_with, is_empty, is_not_empty." }),
+          value: Type.Optional(Type.Union([Type.String(), Type.Number(), Type.Array(Type.String(), { maxItems: 50 })])),
+        },
+        { additionalProperties: false },
+      ),
+      { minItems: 1, maxItems: 10 },
+    ),
+    action: Type.Object(
+      { kind: ActionKind, note: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })) },
+      { additionalProperties: false },
+    ),
+  },
+  { additionalProperties: false },
+);
+const SavedRule = Type.Object({
+  id: Type.String(),
+  position: Type.Integer(),
+  revision: Type.Integer(),
+  updatedAt: Type.String(),
+  name: Type.String(),
+  enabled: Type.Boolean(),
+  trigger: Trigger,
+  kinds: Type.Optional(Type.Array(Kind)),
+  conditions: Type.Array(Type.Unknown()),
+  action: Type.Object({ kind: ActionKind, note: Type.Optional(Type.String()) }),
+});
+const RuleHit = Type.Object({ ruleId: Type.String(), name: Type.String(), action: ActionKind, note: Type.Union([Type.String(), Type.Null()]) });
+
 export const contract = defineFeatureContract({
   pluginId: "arcforgelabs-flow",
   operations: {
@@ -158,6 +200,43 @@ export const contract = defineFeatureContract({
         ),
       }),
       tool: { name: "flow_source_inbox", label: "Source inbox" },
+    },
+    rules: {
+      kind: "query",
+      description: "List the book's fixed money rules (When, If, Then) in order.",
+      input: Type.Object({ orgId: OrgId }, { additionalProperties: false }),
+      output: Type.Object({ rules: Type.Array(SavedRule, { maxItems: 100 }) }),
+      tool: { name: "flow_rules", label: "List rules" },
+    },
+    "rule.save": {
+      kind: "action",
+      description:
+        "Add a fixed money rule, or change one (give its id and the revision you read). Then: hold (a person decides), skip (automations never act), flag (goes on, with a note), no_charge (kept, never billed). Rules are never deleted; set enabled false.",
+      input: Type.Object(
+        {
+          orgId: OrgId,
+          requestId: Type.String({ pattern: "^[A-Za-z0-9_-]{8,96}$", description: "Your own ID for this change, so a retry is safe." }),
+          id: Type.Optional(RecordId),
+          revision: Type.Optional(Type.Integer({ minimum: 1 })),
+          rule: RuleBody,
+        },
+        { additionalProperties: false },
+      ),
+      output: SavedRule,
+      tool: { name: "flow_save_rule", label: "Save a rule" },
+    },
+    "rules.decide": {
+      kind: "query",
+      description:
+        "Ask the rules about one work item: proceed, hold, skip or no_charge, with the rules that matched and any flag notes. Reads only; it changes nothing.",
+      input: Type.Object({ orgId: OrgId, id: RecordId, trigger: Type.Optional(Trigger) }, { additionalProperties: false }),
+      output: Type.Object({
+        verdict: Type.Union([Type.Literal("proceed"), Type.Literal("hold"), Type.Literal("skip"), Type.Literal("no_charge")]),
+        hits: Type.Array(RuleHit, { maxItems: 100 }),
+        flags: Type.Array(RuleHit, { maxItems: 100 }),
+        item: WorkItem,
+      }),
+      tool: { name: "flow_decide", label: "Check the rules" },
     },
     summary: {
       kind: "query",
