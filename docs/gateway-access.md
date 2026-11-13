@@ -106,9 +106,12 @@ The role installs it as a root-only file with a timer of about 60 seconds
 stopped while `platform_order_runner_enabled` is false, and the service runs
 only when `/etc/arcforge/platform/order-runner.enabled` exists. The
 activation Deploy record sets both. Its preflight still lists what is
-missing: the enabled marker, the runner API token file, a read-only Stripe
-key and the standing backup-key minter (platform#812, stage 7). Until then
-every box is a manual cut, as above.
+missing: the enabled marker, the runner API token file and a read-only Stripe
+key. Until the standing backup-key minter exists (platform#812), stage 7 of
+each order waits: the runner asks once on the order's Deploy record for one
+attended `mint-token mint <box>-gw-backups ...` (the line is in the comment)
+and goes on at its next tick once the key file is there. Each stage's time is
+on the closing comment of the record.
 
 ## What an operator can run
 

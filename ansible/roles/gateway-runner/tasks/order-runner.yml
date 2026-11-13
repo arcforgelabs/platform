@@ -23,6 +23,26 @@
   loop: [platform-order-runner.service, platform-order-runner.timer]
   register: platform_order_runner_units
 
+# The halt latch (platform-order-runner halt()) holds the tag of what stopped
+# first. A reviewed pull request names that tag; this run then removes the
+# latch, and the order goes on from its last finished stage. Any other tag
+# (a newer stop) stays. No shell, no operator command.
+- name: Read the order runner halt latch
+  ansible.builtin.slurp:
+    src: /var/lib/platform-order-runner/HALT
+  register: platform_order_runner_halt
+  failed_when: false
+  when: platform_order_runner_resume | length > 0
+
+- name: Remove the halt latch the reviewed resume names
+  ansible.builtin.file:
+    path: /var/lib/platform-order-runner/HALT
+    state: absent
+  when:
+    - platform_order_runner_resume | length > 0
+    - platform_order_runner_halt.content is defined
+    - (platform_order_runner_halt.content | b64decode | trim) == platform_order_runner_resume
+
 - name: Start (or stop) the order runner timer
   ansible.builtin.systemd_service:
     name: platform-order-runner.timer

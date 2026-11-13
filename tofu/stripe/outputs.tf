@@ -22,3 +22,13 @@ output "webhook_secret" {
   sensitive   = true
   value       = stripe_webhook_endpoint.console.secret
 }
+
+# Sandbox promotion codes the checkout takes (catalogue/promotions.json).
+output "promotion_codes" {
+  description = "catalogue/promotions.json name -> {code, coupon ID, promotion code ID} (sandbox)."
+  value = { for k, p in stripe_promotion_code.promo : k => {
+    code              = p.code
+    coupon_id         = stripe_coupon.promo[k].id
+    promotion_code_id = p.id
+  } }
+}

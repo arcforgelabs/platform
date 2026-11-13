@@ -5,6 +5,9 @@ mock_provider "stripe" {
   mock_resource "stripe_price" {
     defaults = { id = "price_mock" }
   }
+  mock_resource "stripe_product" {
+    defaults = { id = "prod_mock" }
+  }
 }
 
 variables {
@@ -65,4 +68,23 @@ run "no_live_or_unrestricted_key" {
     stripe_api_key = "sk_live_fixture"
   }
   expect_failures = [var.stripe_api_key]
+}
+
+run "the_team_server_code_waives_only_the_team_server" {
+  command = apply
+
+  assert {
+    condition     = stripe_coupon.promo["arcforge-team-server"].percent_off == 100 && stripe_coupon.promo["arcforge-team-server"].duration == "forever" && length(stripe_coupon.promo["arcforge-team-server"].applies_to[0].products) == 1 && stripe_coupon.promo["arcforge-team-server"].applies_to[0].products[0] == stripe_product.box["team-server"].id
+    error_message = "Our team server code is 100% off, for good, on the team server product only."
+  }
+
+  assert {
+    condition     = alltrue([for k, p in stripe_promotion_code.promo : p.promotion[0].type == "coupon" && p.max_redemptions == stripe_coupon.promo[k].max_redemptions])
+    error_message = "Each code is one coupon, with the same redemption limit."
+  }
+
+  assert {
+    condition     = output.promotion_codes["arcforge-team-server"].code == "ARCFORGE-TEAM-100"
+    error_message = "The output gives the code the checkout takes."
+  }
 }
