@@ -17,7 +17,7 @@ prometheus.exporter.unix "host" {
 	}
 
 	systemd {
-		unit_include = "(keycloak|keycloak-backup|staff-keycloak-dump|postgresql|postgresql@.+|docker|tailscaled|alloy|wazuh-agent|wazuh-manager|wazuh-indexer|wazuh-dashboard|openbao|cloud-audit|wazuh-archive)\\.service"
+		unit_include = "(keycloak|keycloak-backup|staff-keycloak-dump|staff-keycloak-upload|postgresql|postgresql@.+|docker|tailscaled|alloy|wazuh-agent|wazuh-manager|wazuh-indexer|wazuh-dashboard|openbao|cloud-audit|wazuh-archive)\\.service"
 	}
 }
 
