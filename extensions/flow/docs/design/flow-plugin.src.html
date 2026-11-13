@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flow inside OpenClaw</title>
+<meta name="ex-theme" content="arc-forge">
+<link rel="stylesheet" href="kit/tokens.css">
+<link rel="stylesheet" href="kit/explainer.css">
+</head>
+<body class="ex-page">
+<nav class="ex-rail" aria-label="Sections"></nav>
+<div class="ex-shell">
+<section class="ex-section" style="padding-top:0">
+  <div class="ex-title"><h1>Flow inside OpenClaw</h1><p>A new accounts core, built as a native OpenClaw plugin with Flow as the blueprint. The owner sees the dashboard on a phone and talks to the agent to manage it.</p><div class="ex-meta">Build plan · 13 November 2026 · version 2 · design picked: new core with sockets</div></div>
+</section>
+
+<section class="ex-section" id="hero">
+  <div class="ex-head"><span class="ex-n">01</span><h2>One phone, one agent, one plugin</h2><p>The Flow plugin lives inside the OpenClaw Gateway with its own core and store. Xero joins later through a socket in the Xero plugin.</p></div>
+  <div id="fig-hero"></div>
+  <details class="ex-facts" data-def="The Flow plugin is an OpenClaw plugin that gives an agent and its owner an accounts dashboard, with Xero as the first connection."></details>
+</section>
+
+<section class="ex-section" id="ways">
+  <div class="ex-head"><span class="ex-n">02</span><h2>Three ways to build it</h2><p>A way to build is a path from today's Flow web app to a plugin. Samuel picked the native core with sockets on 13 November. The full comparison is on the architecture page.</p></div>
+  <div id="fig-ways"></div>
+  <details class="ex-facts" data-def="The three ways differ in where Flow runs and how native the screens are."></details>
+</section>
+
+<section class="ex-section" id="inside">
+  <div class="ex-head"><span class="ex-n">03</span><h2>Inside the plugin</h2><p>The plugin is one npm package with a back end in the Gateway and native screens in the dashboard. It copies the Workboard plugin's shape.</p></div>
+  <div id="fig-inside"></div>
+  <details class="ex-facts" data-def="The plugin parts are the screens, the agent tools, the back-end operations, the store and the Xero connector."></details>
+</section>
+
+<section class="ex-section" id="stages">
+  <div class="ex-head"><span class="ex-n">04</span><h2>Smallest first: the stages</h2><p>A stage is one step that gives a thing you can see. Red discs are the steps that need Samuel.</p></div>
+  <div id="fig-stages"></div>
+  <details class="ex-facts" data-def="The stages go from an empty plugin to a published ClawHub listing with all Flow features."></details>
+</section>
+
+<section class="ex-section" id="video">
+  <div class="ex-head"><span class="ex-n">05</span><h2>What the video shows</h2><p>The video shows a solution to one business problem: invoices that go out late and money that comes in late. It shows the setup at work, not a product name.</p></div>
+  <div id="fig-video"></div>
+</section>
+
+<section class="ex-section" id="unknowns">
+  <div class="ex-head"><span class="ex-n">06</span><h2>What we must still find out</h2><p>An unknown is a question the build must answer before the stage that needs it. Dashed boxes are not checked yet.</p></div>
+  <div id="fig-unknowns"></div>
+</section>
+</div>
+
+<script src="kit/themes.js"></script>
+<script src="kit/charts.js"></script>
+<script src="kit/draw.js"></script>
+<script src="kit/canvas.js"></script>
+<script>
+var XERO = 'data:image/svg+xml;base64,PHN2ZyByb2xlPSJpbWciIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU+WGVybzwvdGl0bGU+PHBhdGggZD0iTTEyIDBDNS4zNzMgMCAwIDUuMzczIDAgMTJzNS4zNzMgMTIgMTIgMTIgMTItNS4zNzMgMTItMTJTMTguNjI3IDAgMTIgMHptNi41ODUgMTQuNjU1Yy0xLjQ4NSAwLTIuNjktMS4yMDYtMi42OS0yLjY4OSAwLTEuNDg1IDEuMjA3LTIuNjkxIDIuNjktMi42OTEgMS40ODUgMCAyLjY5IDEuMjA3IDIuNjkgMi42OTFzLTEuMjA3IDIuNjg5LTIuNjkgMi42ODl6TTcuNTMgMTQuNjQ0Yy0uMDk5IDAtLjE5Mi0uMDQxLS4yNjctLjExNmwtMi4wNDMtMi4wNC0yLjA1MiAyLjA0N2MtLjA2OS4wNjgtLjE2LjEwOC0uMjU4LjEwOC0uMjAyIDAtLjM2OC0uMTY2LS4zNjgtLjM2OCAwLS4wOTkuMDQtLjE5MS4xMTEtLjI2M2wyLjA0LTIuMDUtMi4wMzgtMi4wNDdjLS4wNzUtLjA2OS0uMTEzLS4xNjItLjExMy0uMjYxIDAtLjIwMy4xNjYtLjM2Ni4zNjgtLjM2Ni4wOTggMCAuMTg4LjAzNy4yNTguMTA1bDIuMDU1IDIuMDQ4IDIuMDQ4LTIuMDQ1Yy4wNjktLjA3MS4xNjItLjEwOC4yNi0uMTA4LjIxMSAwIC4zNzUuMTY1LjM3NS4zNjYgMCAuMDk4LS4wMjkuMTg4LS4xMDQuMjU4bC0yLjA1NiAyLjA1NSAyLjA1NSAyLjA1MWMuMDY4LjA2OS4xMDQuMTYuMTA0LjI1OCAwIC4yMDItLjE2NS4zNjgtLjM2NS4zNjhoLS4wMXptOC4wMTctNC41OTFjLS43OTYuMTAxLS44ODIuNDc2LS44ODIgMS40MDR2Mi43ODdjMCAuMjAyLS4xNjUuMzY2LS4zNjYuMzY2LS4yMDMgMC0uMzY3LS4xNjUtLjM2OC0uMzY2di00LjUzYzAtLjIwNC4xNi0uMzY2LjM2Mi0uMzY2LjE2NiAwIC4zMTYuMTI1LjM0Ni4yODkuMjctLjIwOS42LS4zMTcuOTMtLjMxN2guMTA1Yy4xOTUgMCAuMzU5LjE2NS4zNTkuMzY4IDAgLjIwMS0uMTY0LjM1Mi0uMzc1LjM1OSAwIDAtLjA5IDAtLjE2NC4wMDhsLjA1My0uMDAyem0tMy4wOTEgMi4yMDVIOC42MjVjMCAuMDE5LjAwMy4wMzcuMDA2LjA1Ny4wMi4xMDUuMDQ1LjIxMS4wODMuMzEuMTk0LjUzMS43NjUgMS4yNzUgMS44MjkgMS4yOS4zMy0uMDAzLjYzMS0uMDg2LjktLjIyOS4yMS0uMTIuMzkxLS4yNzEuNTI1LS40MjguMDQ1LS4wNTguMDktLjExMi4xMi0uMTY4LjE4LS4yMjkuNDA1LS4xODYuNTQtLjA4My4xNjQuMTM1LjE4LjM5MS4wNDUuNTdsLS4wMTYuMDE2Yy0uMjEuMjctLjQzNS40OTUtLjY4OS42Ni0uMjU1LjE2NC0uNTI1LjI4NC0uODExLjM0NS0uMzMuMDktLjY0NS4xMDQtLjk3NS4wNi0xLjA5NS0uMTM1LTIuMDEtLjkzLTIuMjgtMi4wMS0uMDYtLjIxLS4wOS0uNDItLjA5LS42NDUgMC0uODU1LjQyMS0xLjY5NSAxLjEyNS0yLjIwNS44ODUtLjYxNSAyLjA4NS0uNjYgMy0uMDc1LjYzLjQwNSAxLjAzNSAxLjAyMSAxLjE4NSAxLjc3MS4wNzUuNDE5LS4yMS43OTQtLjczNC44MWwuMDY4LS4wNDZ6bTYuMTI5LTIuMjIzYy0xLjA2NCAwLTEuOTMxLjg2NS0xLjkzMSAxLjkzMSAwIDEuMDY0Ljg2NiAxLjkzMSAxLjkzMSAxLjkzMXMxLjkzMS0uODY3IDEuOTMxLTEuOTMxYzAtMS4wNjUtLjg2Ni0xLjkzMy0xLjkzMS0xLjkzM3YuMDAyem0wIDIuNTk1Yy0uMzY3IDAtLjY2Ni0uMjk3LS42NjYtLjY2NiAwLS4zNjcuMy0uNjY1LjY2Ni0uNjY1LjM2NyAwIC42NjcuMjk5LjY2Ny42NjUgMCAuMzY5LS4zLjY2Ny0uNjY3LjY2NnptLTguMDQtMi42MDNjLS45MSAwLTEuNjcyLjYyMy0xLjg4NiAxLjQ2NnYuMDNoMy43NzZjLS4yMDMtLjg1NS0uOTczLTEuNDk0LTEuODkxLTEuNDk0di0uMDAyeiIvPjwvc3ZnPg==';
+window.EX = {
+  "phone": {"t": "Owner's phone", "l": "Screen", "d": "The owner's phone is where the owner sees the Flow dashboard and talks to the agent.", "x": [
+    "The phone opens the OpenClaw dashboard in its web browser.",
+    "The Flow page shows invoice counts, money owed and items that need a person.",
+    "The chat sits beside the page, so one screen does both jobs.",
+    "The OpenClaw iPhone app has a fixed sidebar today, so plugin pages open in the phone browser first.",
+    "Numbers on the drawn screen are samples, not real data."
+  ]},
+  "agent": {"t": "OpenClaw agent", "l": "Gateway", "d": "The OpenClaw agent is the owner's assistant that runs on their Gateway.", "x": [
+    "The agent reads the owner's words and calls Flow tools.",
+    "The agent asks the owner before it sends or voids an invoice.",
+    "The first install is on Arc, the main Arc Forge agent.",
+    "Customer agents get the same plugin from ClawHub later.",
+    "The agent never sees the Xero tokens. The connector keeps them."
+  ]},
+  "plugin": {"t": "Flow plugin", "l": "Plugin", "d": "The Flow plugin is the OpenClaw package that holds Flow's rules, screens and tools.", "x": [
+    "It is a native plugin, not a website in a frame.",
+    "It registers a page, a sidebar entry, a side panel, agent tools and dashboard data bindings.",
+    "It keeps its data in its own store inside the Gateway.",
+    "It installs with one command or one click in the Plugins page.",
+    "People and access come from OpenClaw: the Gateway sign-in behind Cloudflare Access. There is no Clerk.",
+    "The core works with nothing connected: contacts, price list and invoices live in the plugin.",
+    "It goes in arcforgelabs/platform under extensions/flow, next to the Xero plugin.",
+    "It publishes to ClawHub, the only public channel for Arc Forge plugins."
+  ]},
+  "store": {"t": "Flow store", "l": "Plugin", "d": "The Flow store is the plugin's own database inside the Gateway.", "x": [
+    "It holds the copy of invoices, contacts and payments, plus Flow's own rules and notes.",
+    "It uses SQLite by default, like the Workboard plugin.",
+    "OpenClaw can move a plugin store family to PostgreSQL later.",
+    "Gateway backups include it when the manifest names it.",
+    "It never holds Xero tokens.",
+    "There is no PostgreSQL server, Clerk or Replit to run."
+  ]},
+  "xero": {"t": "Xero", "l": "Connection", "d": "Xero is the accounting system that is the first Flow connection.", "x": [
+    "Xero is not part of the core. It joins through a socket, by way of the Arc Forge Xero plugin.",
+    "Each owner uses their own Xero app, with sign-in by code and proof key, and no client secret.",
+    "One installation connects to one Xero organisation.",
+    "The first connection is Samuel's own Xero organisation, on Arc.",
+    "The video can use the Xero demo company, so no real figures show."
+  ]},
+  "work": {"t": "Other connections", "l": "Connection", "d": "Other connections are the systems an owner can add after Xero.", "x": [
+    "Flow stops being a dental lab app. Seazona becomes one optional connection.",
+    "Each connection is an adapter that the owner turns on.",
+    "Flow already has an adapter port for this (docs/INTEGRATIONS.md in the Flow repository).",
+    "No other connection is in the first video."
+  ]},
+  "e.talk": {"t": "Talk", "l": "Link", "d": "Talk is the owner's message to the agent.", "x": ["The owner types or speaks.", "Example: send all ready invoices.", "The agent answers in the same chat."]},
+  "e.tools": {"t": "Tool calls", "l": "Link", "d": "Tool calls are the agent's requests to the Flow plugin.", "x": ["Each tool has a fixed input shape.", "Write tools need the owner's yes in chat.", "Every call writes one activity line."]},
+  "e.page": {"t": "Live page", "l": "Link", "d": "The live page is the Flow screen that updates when data changes.", "x": ["The plugin sends an event when the store changes.", "The page asks for a fresh copy. It does not poll.", "So the owner sees the change while the agent works."]},
+  "e.sync": {"t": "Sync", "l": "Link", "d": "Sync is the read and write path between the store and Xero.", "x": ["Reads fill the store copy.", "Writes go to Xero first, then to the store.", "Xero stays the source of truth for money."]},
+
+  "w.native": {"t": "Native core with sockets", "l": "Picked", "d": "This way builds a new native core with its own store and one port for connections, with Flow as the blueprint.", "x": [
+    "Picked by Samuel on 13 November 2026.",
+    "Architecture page: https://claude.ai/artifact/6q89R5aKDgwiWvxePWFH3X",
+    "It is the only way that gives a true native install from ClawHub.",
+    "Screens use the OpenClaw dashboard parts, so they work on a phone.",
+    "Flow's rule documents and tests are the specification. No Flow code is ported.",
+    "28 of Flow's 38 core files read PostgreSQL, and sign-in is Clerk, so a port carries the wrong base.",
+    "Estimate: about 6 agent build days to the video demo.",
+    "The estimate is a guess. No part is built yet."
+  ]},
+  "w.embed": {"t": "Flow in a frame", "l": "Way B", "d": "Way B runs today's Flow web app beside the Gateway and shows it in a plugin page frame.", "x": [
+    "It shows all Flow features on day one.",
+    "It needs PostgreSQL and the Clerk sign-in on every customer box.",
+    "The screens stay the dental lab screens.",
+    "It is a website in a frame, which is the thing Samuel wants to get away from.",
+    "Estimate: about 4 agent build days to the video demo."
+  ]},
+  "w.thin": {"t": "Thin client", "l": "Way C", "d": "Way C adds native screens that call a Flow app hosted somewhere else.", "x": [
+    "Flow already has an agent key and a skill that do this.",
+    "It is the fastest demo.",
+    "Each customer still needs a hosted Flow, so it is not a one-step install.",
+    "Estimate: about 3 agent build days to the video demo."
+  ]},
+
+  "i.page": {"t": "Flow page", "l": "Screen", "d": "The Flow page is the full dashboard screen with a sidebar entry.", "x": [
+    "It registers with registerPage and registerNavigation.",
+    "Tabs follow Flow: Draft, Awaiting payment, Paid, Overdue, Void.",
+    "Top cards show money owed, money overdue and items that need a person.",
+    "Built with Solid, the OpenClaw dashboard toolkit."
+  ]},
+  "i.panel": {"t": "Side panel", "l": "Screen", "d": "The side panel is a small Flow view that opens beside the chat.", "x": [
+    "It registers with registerPanel and has its own icon.",
+    "The panel icon shows in the phone launcher too.",
+    "It is the main view in the video."
+  ]},
+  "i.chat": {"t": "Chat", "l": "Screen", "d": "The chat is the normal OpenClaw conversation with the agent.", "x": [
+    "No change in OpenClaw is needed for it.",
+    "Agent replies can show a Flow inline view of an invoice."
+  ]},
+  "i.tools": {"t": "Agent tools", "l": "Back end", "d": "Agent tools are the Flow actions the agent can call.", "x": [
+    "First set: list invoices, show one, draft, send, void, chase overdue, sync now.",
+    "Send and void ask the owner first.",
+    "Names start with flow_ so they do not clash."
+  ]},
+  "i.ops": {"t": "Back-end operations", "l": "Back end", "d": "Back-end operations are the plugin's typed queries and actions that the screens call.", "x": [
+    "They use the OpenClaw feature contract, with checked inputs and outputs.",
+    "They send change events, so screens update with no polling.",
+    "The same operations feed dashboard widgets through data bindings."
+  ]},
+  "i.store": {"t": "Flow store", "l": "Back end", "d": "The Flow store is the plugin's own SQLite database.", "x": [
+    "Schema version and migrations follow the Workboard plugin.",
+    "Gateway backups include it.",
+    "A PostgreSQL port is possible later."
+  ]},
+  "i.xero": {"t": "Port", "l": "Connection", "d": "The port is the one fixed contract through which an outside system joins the core.", "x": [
+    "The core works with nothing in the port.",
+    "Xero is the first socket, through the Arc Forge Xero plugin.",
+    "A hosted Flow can be a later socket, through its agent key.",
+    "OpenClaw has no direct import between plugins.",
+    "Not proved yet: the core calling the Xero plugin's local service for background sync. The fallback is a Xero adapter inside the core package."
+  ]},
+  "i.cron": {"t": "Sync job", "l": "Back end", "d": "The sync job is a timed run that refreshes the store from Xero.", "x": [
+    "It runs as an OpenClaw automation, so the owner can see it.",
+    "A cheaper model can run it, or no model at all."
+  ]}
+};
+
+/* 01 hero */
+function phoneScreen(D, dx, dy) {
+  var b = D.box('phone', 30 + dx, 24 + dy, 210, 392, {rx: 28, ex: 'phone'});
+  b += D.t(135 + dx, 62 + dy, 'Flow', 'ex-t', 'middle');
+  b += D.t(135 + dx, 80 + dy, 'SAMPLE DATA', 'ex-tm', 'middle');
+  [['Owed', '$18,420'], ['Overdue', '$3,150'], ['Ready to send', '12'], ['Needs a person', '2']].forEach(function (r, i) {
+    var y = 96 + i * 46 + dy;
+    b += '<rect class="ex-box ex-box--off" x="' + (48 + dx) + '" y="' + y + '" width="174" height="38" rx="8"/>';
+    b += D.t(60 + dx, y + 24, r[0], 'ex-ts') + D.t(212 + dx, y + 24, r[1], i === 1 ? 'ex-ta' : 'ex-tl', 'end');
+  });
+  b += '<rect class="ex-box ex-box--key" x="' + (48 + dx) + '" y="' + (292 + dy) + '" width="174" height="56" rx="12"/>';
+  b += D.t(60 + dx, 314 + dy, 'Send all ready', 'ex-t') + D.t(60 + dx, 334 + dy, 'invoices, please', 'ex-ts');
+  return b;
+}
+function live(el, fn) {
+  fn(); var w = el.clientWidth;
+  if (window.ResizeObserver) new ResizeObserver(function () { if (Math.abs(el.clientWidth - w) > 1) { w = el.clientWidth; fn(); } }).observe(el);
+}
+live(document.getElementById('fig-hero'), function () {
+  var D = ExDraw, b = '', el = document.getElementById('fig-hero');
+  if ((el.clientWidth || 999) < 940) {
+    var W = Math.floor(el.clientWidth || 350), dx = Math.round((W - 210) / 2) - 30;
+    b += phoneScreen(D, dx, -14);
+    b += D.badge(W - 60, 470, {icon: 'agent', title: 'Agent', sub: 'on Arc first', ex: 'agent'});
+    b += D.link('phone', 'agent', {id: 'n-talk', tone: 'key', from: 'bottom', to: 'top'});
+    b += D.dots('n-talk', 3, 2.4, 'key');
+    b += '<rect class="ex-box ex-box--off" x="6" y="580" width="' + (W - 12) + '" height="190" rx="16"/>' + D.t(20, 602, 'GATEWAY', 'ex-tm');
+    b += D.badge(70, 655, {icon: 'box', tone: 'key', title: 'Flow plugin', ex: 'plugin', r: 32});
+    b += D.box('store', W - 124, 700, 106, 44, {icon: 'database', title: 'Store', ex: 'store'});
+    b += D.link('agent', 'plugin', {id: 'n-tools', from: 'left', to: 'top'});
+    b += D.link('plugin', 'store', {from: 'right', to: 'top'});
+    b += D.logo(60, 860, {src: XERO, title: 'Xero', sub: 'own organisation', ex: 'xero'});
+    b += D.badge(W - 60, 860, {icon: 'gear', tone: 'off', title: 'More', sub: 'later', ex: 'work'});
+    b += D.link('store', 'xero', {from: 'bottom'});
+    b += D.link('store', 'work', {from: 'bottom', dashed: true});
+    D.svg(el, W, 940, b, 'Phone talks to the agent; the Flow plugin in the Gateway keeps a store and syncs with Xero');
+    return;
+  }
+  b += D.box('phone', 30, 24, 210, 392, {rx: 28, ex: 'phone'});
+  b += D.t(135, 62, 'Flow', 'ex-t', 'middle');
+  b += D.t(135, 80, 'SAMPLE DATA', 'ex-tm', 'middle');
+  var rows = [['Owed', '$18,420'], ['Overdue', '$3,150'], ['Ready to send', '12'], ['Needs a person', '2']];
+  rows.forEach(function (r, i) {
+    var y = 96 + i * 46;
+    b += '<rect class="ex-box ex-box--off" x="48" y="' + y + '" width="174" height="38" rx="8"/>';
+    b += D.t(60, y + 24, r[0], 'ex-ts') + D.t(212, y + 24, r[1], i === 1 ? 'ex-ta' : 'ex-tl', 'end');
+  });
+  b += '<rect class="ex-box ex-box--key" x="48" y="292" width="174" height="56" rx="12"/>';
+  b += D.t(60, 314, 'Send all ready', 'ex-t') + D.t(60, 334, 'invoices, please', 'ex-ts');
+  b += D.badge(400, 220, {icon: 'agent', title: 'OpenClaw agent', sub: 'on Arc first', ex: 'agent'});
+  b += '<rect class="ex-box ex-box--off" x="480" y="120" width="230" height="250" rx="16"/>';
+  b += D.t(496, 144, 'GATEWAY', 'ex-tm');
+  b += D.badge(560, 200, {icon: 'box', tone: 'key', title: 'Flow plugin', ex: 'plugin', r: 32});
+  b += D.box('store', 590, 290, 110, 44, {icon: 'database', title: 'Store', ex: 'store'});
+  b += D.logo(860, 130, {src: XERO, title: 'Xero', sub: 'own organisation', ex: 'xero'});
+  b += D.badge(860, 330, {icon: 'gear', tone: 'off', title: 'More connections', sub: 'later', ex: 'work'});
+  b += D.link('phone', 'agent', {id: 'h-talk', tone: 'key', from: 'right', fromAt: 0.5});
+  b += D.dots('h-talk', 3, 2.4, 'key');
+  b += D.t(300, 210, 'talk', 'ex-tl', 'middle');
+  b += D.link('agent', 'plugin', {id: 'h-tools'});
+  b += D.dots('h-tools', 2, 2.4);
+  b += D.link('plugin', 'phone', {id: 'h-page', curve: true, from: 'top', to: 'right', toAt: 0.12});
+  b += D.t(430, 92, 'live page', 'ex-tl', 'middle');
+  b += D.link('plugin', 'store', {from: 'right', to: 'top'});
+  b += D.link('plugin', 'xero', {id: 'h-sync'});
+  b += D.t(735, 140, 'sync', 'ex-tl', 'middle');
+  b += D.link('plugin', 'work', {dashed: true});
+  b += D.hit('e.talk', '<rect x="270" y="196" width="60" height="20" fill="transparent"/>');
+  b += D.stamp(560, 440, 'PROPOSAL, NOT APPROVED');
+  D.svg(el, 980, 460, b, 'Phone talks to the agent; the Flow plugin in the Gateway keeps a store and syncs with Xero');
+});
+
+/* 02 ways */
+ExCharts.views(document.getElementById('fig-ways'), {label: 'Ways to build', views: [
+  {id: 'chart', label: 'Chart', draw: function (b) { ExCharts.bars(b, {label: 'Estimated agent build days to the video demo', unit: ' days', max: 8, rows: [
+    {label: 'Native core (picked)', value: 6, layer: 'key', ex: 'w.native'},
+    {label: 'B · Flow in a frame', value: 4, ex: 'w.embed'},
+    {label: 'C · Thin client', value: 3, ex: 'w.thin'}
+  ]}); }},
+  {id: 'table', label: 'Table', draw: function (b) { ExCharts.table(b, {cols: ['Way', 'Native screens', 'One-step install', 'All Flow features at demo', 'Days (guess)'], rows: [
+    {cells: ['Native core (picked)', 'Yes', 'Yes', 'No, core first', '6'], ex: 'w.native'},
+    {cells: ['B · Flow in a frame', 'No', 'No, needs PostgreSQL and Clerk', 'Yes', '4'], ex: 'w.embed'},
+    {cells: ['C · Thin client', 'Yes', 'No, needs a hosted Flow', 'Some', '3'], ex: 'w.thin'}
+  ]}); }}
+]});
+
+/* 03 inside */
+ExCharts.views(document.getElementById('fig-inside'), {label: 'Plugin parts', views: [
+  {id: 'diagram', label: 'Diagram', draw: function (b) { ExCharts.connection(b, {label: 'Inside the Flow plugin', cols: ['Screens', 'Plugin back end', 'Connection'],
+    nodes: [
+      {id: 'page', col: 0, row: 0, title: 'Flow page', sub: 'sidebar entry', ex: 'i.page'},
+      {id: 'panel', col: 0, row: 1, title: 'Side panel', sub: 'beside chat', layer: 'key', ex: 'i.panel'},
+      {id: 'chat', col: 0, row: 2, title: 'Chat', sub: 'agent', ex: 'i.chat'},
+      {id: 'ops', col: 1, row: 0, title: 'Operations', sub: 'typed, with events', ex: 'i.ops'},
+      {id: 'store', col: 1, row: 1, title: 'Flow store', sub: 'SQLite', ex: 'i.store'},
+      {id: 'tools', col: 1, row: 2, title: 'Agent tools', sub: 'flow_*', ex: 'i.tools'},
+      {id: 'xero', col: 2, row: 0, title: 'Port', sub: 'Xero socket first', layer: 'off', ex: 'i.xero'},
+      {id: 'cron', col: 2, row: 1, title: 'Sync job', sub: 'automation', ex: 'i.cron'}
+    ],
+    edges: [
+      {from: 'page', to: 'ops', label: 'reads'},
+      {from: 'panel', to: 'ops', label: 'reads'},
+      {from: 'chat', to: 'tools', label: 'asks'},
+      {from: 'tools', to: 'store', label: 'acts'},
+      {from: 'ops', to: 'store', label: 'queries'},
+      {from: 'xero', to: 'ops', label: 'links'},
+      {from: 'cron', to: 'store', label: 'fills'}
+    ]}); }},
+  {id: 'table', label: 'Table', draw: function (b) { ExCharts.table(b, {cols: ['Part', 'OpenClaw surface', 'Model to copy'], rows: [
+    {cells: ['Flow page', 'registerPage, registerNavigation', 'Workboard'], ex: 'i.page'},
+    {cells: ['Side panel', 'registerPanel', 'Workboard'], ex: 'i.panel'},
+    {cells: ['Agent tools', 'registerTool', 'Xero plugin'], ex: 'i.tools'},
+    {cells: ['Operations', 'Feature contract', 'Workboard'], ex: 'i.ops'},
+    {cells: ['Flow store', 'Plugin store family', 'Workboard'], ex: 'i.store'},
+    {cells: ['Port', 'Fixed contract', 'Flow integrations document'], ex: 'i.xero'},
+    {cells: ['Sync job', 'Automation', 'Cron jobs'], ex: 'i.cron'}
+  ]}); }}
+]});
+
+/* 04 stages */
+var STAGES = [
+  {k: 's0', t: 'Skeleton', s: 'page + panel', who: 0, d: 'The skeleton is the Flow plugin with its page, panel and read tools, and no data.', x: ['Done: draft pull request 1145, all checks green.', 'Proved on a test Gateway at desktop and phone widths.']},
+  {k: 's1', t: 'Core', s: 'store + port', who: 0, d: 'Core is the stage where Flow keeps its own contacts and invoices, with nothing connected.', x: ['Records live in the Gateway plugin state.', 'Invoice life: draft, approved, sent, paid, void.', 'The port contract is fixed here.']},
+  {k: 's2', t: 'Xero socket', s: 'through Xero plugin', who: 0, d: 'Xero socket is the stage that joins the core to Xero through the Xero plugin.', x: ['Proves or rejects the local service join for background sync.', 'Tested on the Xero demo company.']},
+  {k: 's3', t: 'Dashboard', s: 'tools + screens', who: 0, d: 'Dashboard is the stage that finishes the screens and agent tools for the video.', x: ['Tools: draft, approve, send, void, chase, with a yes from the owner.', 'Proof: a phone-size recording on a test Gateway.']},
+  {k: 's4', t: 'On Arc', s: 'Samuel\'s Xero', who: 1, d: 'On Arc is the stage where Arc gets the plugin and links Samuel\'s own Xero organisation.', x: ['Arc installs it under a Deploy record.', 'Needs Samuel\'s go on the Deploy record.', 'Samuel signs in to Xero once.']},
+  {k: 's5', t: 'Video', s: 'phone demo', who: 1, d: 'Video is the stage where the marketing video is recorded on a phone.', x: ['Recorded on demo data, so no real figures show.', 'Samuel records or approves the take.']},
+  {k: 's6', t: 'ClawHub', s: 'public listing', who: 1, d: 'ClawHub is the stage where the plugin is published for anyone to install.', x: ['A release needs Samuel\'s approval.', 'More sockets follow, one at a time.']}
+];
+STAGES.forEach(function (s) { EX[s.k] = {t: s.t, l: s.who ? 'Stage, needs Samuel' : 'Stage', d: s.d, x: s.x}; });
+ExCharts.views(document.getElementById('fig-stages'), {label: 'Stages', views: [
+  {id: 'path', label: 'Path', draw: function (b) {
+    var D = ExDraw, s = '';
+    if ((b.clientWidth || 999) < 1020) {
+      var W = Math.floor(b.clientWidth || 340);
+      STAGES.forEach(function (st, i) {
+        s += D.box(st.k, 8, 16 + i * 84, W - 16, 58, {icon: ['box', 'cloud', 'gauge', 'agent', 'eye', 'globe', 'branch'][i], tone: st.who ? 'key' : '', title: i + ' · ' + st.t, sub: st.s, ex: st.k});
+        if (i) s += D.link(STAGES[i - 1].k, st.k, {from: 'bottom', to: 'top'});
+      });
+      s += D.t(8, 16 + 7 * 84 + 10, 'FIRST VIDEO = STAGES 0 TO 5', 'ex-ta');
+      D.svg(b, W, 16 + 7 * 84 + 24, s, 'Seven stages from skeleton to all of Flow');
+      return;
+    }
+    STAGES.forEach(function (st, i) {
+      var x = 75 + i * 150, y = 80;
+      s += D.badge(x, y, {icon: ['box', 'cloud', 'gauge', 'agent', 'eye', 'globe', 'branch'][i], tone: st.who ? 'key' : '', title: (i) + ' · ' + st.t, sub: st.s, ex: st.k, r: 30});
+    });
+    for (var i = 0; i < 6; i++) s += D.link(STAGES[i].k, STAGES[i + 1].k, {});
+    s += D.t(20, 190, 'FIRST VIDEO = STAGES 0 TO 5', 'ex-ta');
+    D.svg(b, 1060, 210, s, 'Seven stages from skeleton to all of Flow');
+  }},
+  {id: 'table', label: 'Table', draw: function (b) { ExCharts.table(b, {cols: ['Stage', 'Gives', 'Needs Samuel'], rows: STAGES.map(function (st, i) { return {cells: [i + ' · ' + st.t, st.s, st.who ? 'Yes' : 'No'], ex: st.k}; })}); }}
+]});
+
+/* 05 video */
+live(document.getElementById('fig-video'), function () {
+  var D = ExDraw, b = '', P = [
+    ['eye', 'Open', 'dashboard on phone', 'v1', 'The owner opens the Flow panel on the phone.', ['Money owed and overdue show at the top.', 'Two items need a person.']],
+    ['chat', 'Ask', '"who owes me?"', 'v2', 'The owner asks the agent a plain question.', ['The agent answers from the Flow store.', 'The overdue list opens in the panel.']],
+    ['mail', 'Act', '"chase them"', 'v3', 'The owner tells the agent to chase the overdue invoices.', ['The agent drafts each reminder.', 'The owner says yes once.']],
+    ['check', 'Send', '"send all ready"', 'v4', 'The agent sends the ready invoices to Xero.', ['The panel counts move while the agent works.', 'Each send writes an activity line.']],
+    ['coin', 'Done', 'Xero matches', 'v5', 'The last shot shows the same invoices in Xero.', ['It proves the plugin does real work.', 'The close names the problem solved, not the plugin or the model.', 'The same setup can copy to other offers, to test which one sells best.']]
+  ];
+  var el = document.getElementById('fig-video');
+  P.forEach(function (p) { EX[p[3]] = {t: p[1], l: 'Video shot', d: p[4], x: p[5]}; });
+  if ((el.clientWidth || 999) < 940) {
+    var W = Math.floor(el.clientWidth || 340);
+    P.forEach(function (p, i) {
+      b += D.box(p[3], 8, 16 + i * 84, W - 16, 58, {icon: p[0], tone: i === 3 ? 'key' : '', title: (i + 1) + ' · ' + p[1], sub: p[2], ex: p[3]});
+      if (i) b += D.link(P[i - 1][3], p[3], {from: 'bottom', to: 'top'});
+    });
+    b += D.stamp(14, 16 + 5 * 84 + 20, 'PROPOSAL, NOT APPROVED');
+    D.svg(el, W, 16 + 5 * 84 + 40, b, 'Five video shots from opening the dashboard to Xero');
+    return;
+  }
+  P.forEach(function (p, i) {
+    b += D.box(p[3], 10 + i * 194, 40, 168, 110, {ex: p[3], tone: i === 3 ? 'key' : ''});
+    b += D.icon(p[0], 26 + i * 194, 56, 24, i === 3 ? 'key' : '');
+    b += D.t(26 + i * 194, 108, p[1], 'ex-t') + D.t(26 + i * 194, 130, p[2], 'ex-ts');
+    if (i) b += D.link(P[i - 1][3], p[3], {});
+  });
+  b += D.stamp(16, 196, 'PROPOSAL, NOT APPROVED');
+  D.svg(el, 980, 210, b, 'Five video shots from opening the dashboard to Xero');
+});
+
+/* 06 unknowns */
+ExCharts.tree(document.getElementById('fig-unknowns'), {label: 'Unknowns', cols: ['GOAL', 'QUESTION', 'HOW WE ANSWER'],
+  root: {title: 'Native Flow plugin', sub: 'on ClawHub', layer: 'key', ex: {t: 'Native Flow plugin', l: 'Goal', d: 'The goal is a Flow plugin that anyone installs from ClawHub.', x: ['Each question below blocks one stage.', 'None of them blocks the skeleton.']},
+    children: [
+      {title: 'Xero sign-in path', sub: 'on a box with no tailnet', layer: 'off', ex: {t: 'Xero sign-in path', l: 'Question', d: 'The question is how Xero sends the owner back to a Gateway after sign-in.', x: ['The Xero plugin names a Gateway callback route, but the route is not built yet.', 'Customer boxes are off the tailnet.', 'Blocks stage 4.']},
+        children: [{title: 'Test on a test box', sub: 'stage 2', layer: 'off', ex: {t: 'Test on a test box', l: 'Answer', d: 'A test Gateway proves the sign-in path with the Xero demo company.', x: ['No real data.']}}]},
+      {title: 'Plugin to plugin', sub: 'Xero socket join', layer: 'off', ex: {t: 'Plugin to plugin', l: 'Question', d: 'The question is how the core reaches the Xero plugin for background sync.', x: ['OpenClaw has no direct import between plugins.', 'A Gateway call from one plugin to another is open only to bundled or trusted official plugins.', 'The Xero plugin runs a local service on this Gateway.', 'Blocks stage 2.']},
+        children: [{title: 'Prove the local join', sub: 'stage 2', layer: 'off', ex: {t: 'Prove the local join', l: 'Answer', d: 'Stage 2 tests the core calling the Xero plugin local service.', x: ['If it fails, the core package gets its own Xero adapter.']}}]},
+      {title: 'Owner-only rules', sub: 'inside the core', layer: 'off', ex: {t: 'Owner-only rules', l: 'Question', d: 'The question is how the core stops a non-owner from an owner action.', x: ['The Gateway gives read and write scopes only.', 'The core must check the owner itself.']},
+        children: [{title: 'Core check', sub: 'stage 1', layer: 'off', ex: {t: 'Core check', l: 'Answer', d: 'Stage 1 adds an owner check inside the core for owner actions.', x: ['Write actions still need the write scope first.']}}]},
+      {title: 'Phone app', sub: 'plugin pages', layer: 'off', ex: {t: 'Phone app', l: 'Question', d: 'The question is when the OpenClaw iPhone app shows plugin pages in its sidebar.', x: ['Today its sidebar has a fixed list.', 'The phone browser works now.', 'A change upstream needs Samuel\'s approval first.']},
+        children: [{title: 'Phone browser first', sub: 'stage 4', ex: {t: 'Phone browser first', l: 'Answer', d: 'The video uses the OpenClaw dashboard in the phone browser.', x: ['The side panel and its icon work on phone widths.']}}]}
+    ]}
+});
+</script>
+<script src="kit/explainer.js"></script>
+</body>
+</html>

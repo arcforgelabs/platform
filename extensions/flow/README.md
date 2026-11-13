@@ -93,3 +93,7 @@ with `openclaw config set gateway.controlUi.experimental.customPlugins true`,
 then reload the Control UI. Later releases turn them on by default.
 
 Install only on a test Gateway until the plugin has a release.
+
+## Design record
+
+Pages, screenshots and decisions: [`docs/design/`](docs/design/README.md).

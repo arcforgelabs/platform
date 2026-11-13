@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flow on OpenClaw</title>
+<meta name="ex-theme" content="harbour">
+<link rel="stylesheet" href="kit/tokens.css">
+<link rel="stylesheet" href="kit/explainer.css">
+<style>
+.shot { display: grid; gap: 8px; justify-items: center; min-width: 0; max-width: 100%; overflow: hidden; }
+.shot img { max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: var(--radius-md, 10px); }
+.shot img.phone { width: min(300px, 100%); max-width: 100%; }
+</style>
+</head>
+<body class="ex-page">
+<nav class="ex-rail" aria-label="Sections"></nav>
+<div class="ex-shell">
+<section class="ex-section" style="padding-top:0">
+  <div class="ex-title"><h1>Flow on OpenClaw</h1><p>Flow keeps its own book of record and keeps it in step with Xero. Fixed rules decide each change, and a person approves what the rules hold.</p><div class="ex-meta">Design review · 13 November 2026 · version 6: what is built and tested</div></div>
+</section>
+
+<section class="ex-section" id="path">
+  <div class="ex-head"><span class="ex-n">01</span><h2>The path of one change</h2><p>A change is a record that Xero edits after Flow has a copy. Plain code carries it in. The rules decide. A person settles what the rules hold.</p></div>
+  <div class="ex-figure" id="fig-path"></div>
+</section>
+
+<section class="ex-section" id="book">
+  <div class="ex-head"><span class="ex-n">02</span><h2>Flow's own book of record</h2><p>The book of record is one SQLite file for each organisation, kept in the Gateway state folder. Nothing in it is deleted. A change from Xero never writes over Flow's copy.</p></div>
+  <div id="fig-book"></div>
+</section>
+
+<section class="ex-section" id="rules">
+  <div class="ex-head"><span class="ex-n">03</span><h2>Fixed rules decide</h2><p>A rule is When, If and Then, kept as data and checked by plain code. The same item always gets the same answer. No model takes part.</p></div>
+  <div id="fig-rules"></div>
+</section>
+
+<section class="ex-section" id="gate">
+  <div class="ex-head"><span class="ex-n">04</span><h2>The approval gate</h2><p>The gate stops an agent or a script from applying a held change until a person approves it. OpenClaw's own approval asks the person. Lobster's token is not used for money.</p></div>
+  <div class="ex-figure" id="fig-gate"></div>
+</section>
+
+<section class="ex-section" id="screens">
+  <div class="ex-head"><span class="ex-n">05</span><h2>The screens</h2><p>The Accounts page has four tabs over the book of record. It works on a phone and in the side panel. A person's tap is the approval.</p></div>
+  <div id="fig-screens"></div>
+</section>
+
+<section class="ex-section" id="proof">
+  <div class="ex-head"><span class="ex-n">06</span><h2>Proof</h2><p>Each part has tests on real SQLite files, and each step ran on a test Gateway. Xero itself is not connected yet.</p></div>
+  <div id="fig-proof"></div>
+</section>
+</div>
+
+<script src="kit/themes.js"></script>
+<script src="kit/charts.js"></script>
+<script src="kit/draw.js"></script>
+<script src="kit/canvas.js"></script>
+<script src="kit/logos.js"></script>
+<script>
+window.EX = {};
+var SHOT = {desk: 'data:image/jpeg;base64,@@flow-desk-changes@@', overview: 'data:image/jpeg;base64,@@tap-overview@@', rules: 'data:image/jpeg;base64,@@flow-phone-rules@@', work: 'data:image/jpeg;base64,@@flow-phone-work@@'};
+function live(el, fn) {
+  fn(); var w = el.clientWidth;
+  if (window.ResizeObserver) new ResizeObserver(function () { if (Math.abs(el.clientWidth - w) > 1) { w = el.clientWidth; fn(); } }).observe(el);
+}
+var P = function (id, t, l, d, x) { EX[id] = {t: t, l: l, d: d, x: x}; };
+
+/* ---------- 01 path ---------- */
+P('p.xero', 'Xero', 'Outside service', 'Xero is the accounting service where the business keeps its books.', ['Flow reads Xero. It does not write to Xero yet.', 'Xero allows 60 calls a minute and 5,000 a day for each organisation on paid plans.', 'Flow asks only for records that changed since its last read.']);
+P('p.xplug', 'Xero plugin', 'The one door', 'The Xero plugin is the only part that talks to Xero. It holds the sign-in and spends to a call budget.', ['New tool: xero_changes. It asks Xero for one kind of record changed since a time, oldest change first.', 'It sends If-Modified-Since, so no change costs one call and no data.', 'Each record comes back with a SHA-256 fingerprint of its content.', 'New read: xero.connection gives a plain sign-in state: ready, needs sign-in, needs approval, no organisation, choose organisation or unavailable.', 'OpenClaw\'s plugin inspect cannot see this sign-in, because the plugin keeps its own token store.']);
+P('p.script', 'Sync script', 'Automation, no model', 'The sync script is an OpenClaw automation with a script payload: plain code on a timer, with no model.', ['It runs every 15 minutes and costs no model tokens.', 'It reads invoices, bills, payments and credit notes, page by page.', 'It keeps its place in Xero in the automation state. The place moves only after a page is written.', 'A failed read stops the run. The place does not move, so nothing is skipped.', 'It stops at 180 of its 200 tool calls and goes on from the same page next run.', 'Tested live on a test Gateway: with no Xero sign-in, it stops cleanly.']);
+P('p.book', 'Book of record', 'Flow\'s own copy', 'The book of record is Flow\'s own copy of every work item: jobs, invoices, bills, payments and credit notes.', ['One SQLite file for each organisation.', 'A record seen before with the same fingerprint costs no write.', 'A new record is created with a hidden ID that never changes.', 'A changed record goes to the inbox. It never writes over Flow\'s copy.']);
+P('p.rules', 'Rules', 'Fixed rules', 'The rules are When, If, Then, stored in the book and checked by plain code.', ['The starter rule "Changed in Xero" holds every Xero change for a person.', 'A person can turn any rule off on the Rules tab.']);
+P('p.go', 'Proceed', 'Verdict', 'Proceed means no rule stops the change, so an agent or a script may apply it.', ['History still keeps the before and after.']);
+P('p.hold', 'Hold', 'Verdict', 'Hold means a person must approve before an agent or a script applies the change.', ['OpenClaw asks the person with its own approval: allow once or deny.', 'With no approval screen connected, the call is blocked.']);
+P('p.skip', 'Skip', 'Verdict', 'Skip means no agent or script may act on the change. Only a person in Flow can settle it.', ['The tool call is blocked before it runs.']);
+P('p.person', 'Person', 'Approval', 'The person is the business owner, signed in to the Gateway.', ['On the Changes tab, Apply copies the change onto Flow\'s record. Keep leaves Flow\'s copy as it is.', 'Both close the change and write to history.']);
+live(document.getElementById('fig-path'), function () {
+  var D = ExDraw, el = document.getElementById('fig-path'), W = Math.floor(Math.min(el.clientWidth || 960, 980)), b = '';
+  if (W >= 760) {
+    var y = 110, gap = (W - 140) / 4;
+    b += D.logo(50, y, {id: 'xero', ex: 'p.xero', src: LOGO.xero, r: 30}) + D.t(50, y + 50, 'Xero', 'ex-t', 'middle');
+    b += D.box('xplug', 50 + gap - 70, y - 30, 140, 60, {icon: 'door', title: 'Xero plugin', sub: 'xero_changes', ex: 'p.xplug'});
+    b += D.box('script', 50 + gap * 2 - 70, y - 30, 140, 60, {icon: 'clock', title: 'Sync script', sub: 'no model', ex: 'p.script', tone: 'key'});
+    b += D.box('book', 50 + gap * 3 - 70, y - 30, 140, 60, {icon: 'database', title: 'Book of record', sub: 'Flow\'s own copy', ex: 'p.book'});
+    b += D.box('rules', W - 150, y - 30, 140, 60, {icon: 'shield', title: 'Rules', sub: 'When, If, Then', ex: 'p.rules'});
+    b += D.link('xero', 'xplug', {from: 'right', to: 'left', id: 'l1'}) + D.dots('l1', 2, 3);
+    b += D.link('xplug', 'script', {from: 'right', to: 'left', id: 'l2'}) + D.dots('l2', 2, 3);
+    b += D.link('script', 'book', {from: 'right', to: 'left', id: 'l3', tone: 'key'}) + D.dots('l3', 2, 3, 'key');
+    b += D.link('book', 'rules', {from: 'right', to: 'left'});
+    var vy = 270, vx = [W - 430, W - 270, W - 110];
+    b += D.badge(vx[0], vy, {id: 'go', ex: 'p.go', icon: 'check', r: 24}) + D.t(vx[0] + 32, vy + 5, 'Proceed', 'ex-t');
+    b += D.badge(vx[1], vy, {id: 'hold', ex: 'p.hold', icon: 'person', r: 24, tone: 'key'}) + D.t(vx[1] + 32, vy + 5, 'Hold', 'ex-t');
+    b += D.badge(vx[2], vy, {id: 'skip', ex: 'p.skip', icon: 'no', r: 24}) + D.t(vx[2] + 32, vy + 5, 'Skip', 'ex-t');
+    b += D.link('rules', 'go', {from: 'bottom', fromAt: 0.2, to: 'top'}) + D.link('rules', 'hold', {from: 'bottom', fromAt: 0.5, to: 'top', tone: 'key'}) + D.link('rules', 'skip', {from: 'bottom', fromAt: 0.8, to: 'top'});
+    b += D.box('person', vx[1] - 110, vy + 80, 220, 60, {icon: 'phone', title: 'Person approves', sub: 'Apply or Keep on a phone', ex: 'p.person', tone: 'key'});
+    b += D.link('hold', 'person', {from: 'bottom', to: 'top', tone: 'key', dashed: true});
+    b += D.t(10, 24, 'PLAIN CODE, NO MODEL', 'ex-tm');
+    D.svg(el, W, vy + 150, b, 'A Xero change moves through the Xero plugin and the sync script into the book of record, then the rules decide');
+  } else {
+    var w = W - 20, yy = 10, h = 56, ids = [['xplug', 'door', 'Xero plugin', 'xero_changes'], ['script', 'clock', 'Sync script', 'no model'], ['book', 'database', 'Book of record', 'Flow\'s own copy'], ['rules', 'shield', 'Rules', 'When, If, Then']];
+    b += D.logo(40, yy + 28, {id: 'xero', ex: 'p.xero', src: LOGO.xero, r: 24}) + D.t(76, yy + 33, 'Xero', 'ex-t'); yy += 76;
+    ids.forEach(function (r) { b += D.box(r[0], 10, yy, w, h, {icon: r[1], title: r[2], sub: r[3], ex: 'p.' + r[0], tone: r[0] === 'script' ? 'key' : ''}); yy += h + 24; });
+    b += D.link('xero', 'xplug', {from: 'bottom', to: 'top', toAt: 30 / w});
+    b += D.link('xplug', 'script', {from: 'bottom', to: 'top'}) + D.link('script', 'book', {from: 'bottom', to: 'top', tone: 'key'}) + D.link('book', 'rules', {from: 'bottom', to: 'top'});
+    var cx = [W * 0.1, W * 0.42, W * 0.74], cy = yy + 20;
+    b += D.badge(cx[0], cy, {id: 'go', ex: 'p.go', icon: 'check', r: 20}) + D.t(cx[0] + 24, cy + 4, 'Proceed', 'ex-ts');
+    b += D.badge(cx[1], cy, {id: 'hold', ex: 'p.hold', icon: 'person', r: 20, tone: 'key'}) + D.t(cx[1] + 24, cy + 4, 'Hold', 'ex-ts');
+    b += D.badge(cx[2], cy, {id: 'skip', ex: 'p.skip', icon: 'no', r: 20}) + D.t(cx[2] + 24, cy + 4, 'Skip', 'ex-ts');
+    b += D.link('rules', 'go', {from: 'bottom', fromAt: 0.2, to: 'top'}) + D.link('rules', 'hold', {from: 'bottom', to: 'top', tone: 'key'}) + D.link('rules', 'skip', {from: 'bottom', fromAt: 0.8, to: 'top'});
+    b += D.box('person', 10, cy + 56, w, h, {icon: 'phone', title: 'Person approves', sub: 'Apply or Keep', ex: 'p.person', tone: 'key'});
+    b += D.link('hold', 'person', {from: 'bottom', to: 'top', tone: 'key', dashed: true});
+    D.svg(el, W, cy + 56 + h + 10, b, 'A Xero change moves into the book of record, then the rules decide');
+  }
+});
+
+/* ---------- 02 book ---------- */
+P('b.items', 'Work items', 'Table', 'Work items are Flow\'s records: jobs, invoices, bills, payments, credit notes and status updates.', ['Each has a hidden ID (a time-sorted UUID) that never changes.', 'A display number such as INV-0041 is optional and may repeat. Repeats are reported.', 'Money is kept in whole cents, never as a decimal number.', 'Each change adds one to its revision.']);
+P('b.sources', 'Source receipts', 'Table', 'A source receipt links a Xero record to its Flow item, with the fingerprint last seen.', ['The same fingerprint again costs no write.', 'A new fingerprint means Xero changed the record.']);
+P('b.inbox', 'Change inbox', 'Table', 'The change inbox holds each Xero change that waits for a decision.', ['It keeps the exact record Xero proposes.', 'An entry is open, applied or kept. It is never deleted.', 'The same change twice makes one entry.']);
+P('b.history', 'History', 'Table', 'History is the log of every create, apply and keep, with who did it and when.', ['The database refuses any edit or delete of a history row.', 'An apply keeps the before and the after values.']);
+P('b.requests', 'Request receipts', 'Table', 'A request receipt makes each write safe to retry.', ['The same request ID returns the first answer and writes nothing again.', 'The same ID with different content is refused.']);
+P('b.rules', 'Rules', 'Table', 'The rules table holds each When, If, Then rule as checked data.', ['A new book starts with three starter rules.', 'A rule is never deleted. A person turns it off.', 'A change needs the revision the caller read, so two people cannot overwrite each other.']);
+P('b.rulehist', 'Rule history', 'Table', 'Rule history keeps every version of every rule, with who saved it.', ['The database refuses any edit or delete of a rule history row.']);
+P('b.registry', 'Registry', 'File', 'The registry lists each organisation and its books file.', ['If it is lost while books files exist, Flow stops and asks for a restore. It never makes a new empty one over real books.']);
+P('z.money', 'Records', 'Group', 'Records are the work items and where each one came from.', ['Every write is all or nothing.']);
+P('z.decide', 'Decisions', 'Group', 'Decisions are the changes that wait, and the rules that decide them.', ['Nothing here is deleted.']);
+P('z.audit', 'Audit', 'Group', 'Audit is the part of the book that can only grow.', ['OpenClaw backups take a checked snapshot of every SQLite file in the Flow folder.']);
+ExCharts.views(document.getElementById('fig-book'), {label: 'Book of record', start: 'tables', views: [
+  {id: 'tables', label: 'Tables', draw: function (b) { ExCharts.container(b, {label: 'One organisation\'s book', zoneCols: 3, perRow: 1, itemW: 220, zones: [
+    {title: 'Records', ex: 'z.money', items: [{title: 'Work items', sub: 'hidden ID, cents', ex: 'b.items'}, {title: 'Source receipts', sub: 'Xero ID + fingerprint', ex: 'b.sources'}]},
+    {title: 'Decisions', ex: 'z.decide', items: [{title: 'Change inbox', sub: 'open, applied, kept', layer: 'key', ex: 'b.inbox'}, {title: 'Rules', sub: 'When, If, Then', ex: 'b.rules'}]},
+    {title: 'Audit', ex: 'z.audit', items: [{title: 'History', sub: 'append only', layer: 'alt', ex: 'b.history'}, {title: 'Rule history', sub: 'append only', layer: 'alt', ex: 'b.rulehist'}, {title: 'Request receipts', sub: 'safe retries', ex: 'b.requests'}]}
+  ]}); }},
+  {id: 'files', label: 'Files', draw: function (b) { ExCharts.tree(b, {label: 'Files in the Gateway state folder', cols: ['FOLDER', 'FILE', 'HOLDS'],
+    root: {title: 'flow/', sub: 'backed up', layer: 'key', ex: {t: 'Flow folder', l: 'Folder', d: 'The Flow folder is Flow\'s part of the Gateway state folder.', x: ['The plugin manifest names it for OpenClaw backups.', 'Each file has its own schema stamp. A file from a newer Flow is refused and left as it is.']}, children: [
+      {title: 'registry.sqlite', sub: 'organisations', ex: 'b.registry'},
+      {title: 'books/<id>.sqlite', sub: 'one per organisation', ex: {t: 'Books file', l: 'File', d: 'A books file is one organisation\'s book of record.', x: ['A worker thread does all its database work, so the Gateway does not slow down.', 'Schema steps only add. Step 1 made the records; step 2 added the rules.']}, children: [
+        {title: 'Records', sub: 'items, receipts', ex: 'z.money'}, {title: 'Decisions', sub: 'inbox, rules', ex: 'z.decide'}, {title: 'Audit', sub: 'histories, receipts', ex: 'z.audit'}
+      ]}
+    ]}}); }}
+]});
+
+/* ---------- 03 rules ---------- */
+P('r.when', 'When', 'Rule part', 'When is the moment a rule checks: an item is ready, or Xero changed a record.', ['item_ready: before the next step, such as draft, send or pay.', 'source_changed: when a Xero change waits in the inbox.']);
+P('r.if', 'If', 'Rule part', 'If is a list of conditions. Every one must match.', ['Fields: kind, state, amount, currency, age in days, number and source.', 'Tests: more than, at most, is, is not, is one of, contains, starts with, is empty.', 'An empty amount matches no number test.', 'Up to 10 conditions in a rule.']);
+P('r.then', 'Then', 'Rule part', 'Then is what happens when every condition matches.', ['Hold: a person decides.', 'Skip: only a person acts.', 'Flag: it goes on, with a note to fix.', 'No charge: Flow keeps it and never bills it.']);
+ExCharts.views(document.getElementById('fig-rules'), {label: 'Rules', start: 'order', views: [
+  {id: 'order', label: 'Which answer wins', draw: function (b) { ExCharts.tree(b, {label: 'Which answer wins', cols: ['ITEM', 'FIRST MATCH', 'ANSWER'],
+    root: {title: 'One item', sub: 'all rules checked', layer: 'key', ex: {t: 'One item', l: 'Check', d: 'Every turned-on rule for this moment and this kind is checked against the item.', x: ['Rules are checked in the order the person set.', 'The order of the answers is the same as in today\'s Flow invoice rules.', 'Flag rules never stop an item. They only add notes.']}, children: [
+      {title: 'Skip above No charge', sub: 'or any skip, no No charge', edge: '1', ex: {t: 'Skip first', l: 'Order', d: 'A skip rule wins when it sits above the first matching No charge rule.', x: ['With no No charge rule matched, any skip wins over hold.']}, children: [{title: 'Skip', sub: 'person only', ex: 'p.skip'}]},
+      {title: 'No charge', sub: 'beats every hold', edge: '2', ex: {t: 'No charge second', l: 'Order', d: 'A matching No charge rule beats every hold rule.', x: ['A $0 remake is never billed, so "No amount" must not hold it.', 'Same as today\'s Flow.']}, children: [{title: 'No charge', sub: 'kept, never billed', ex: 'r.then'}]},
+      {title: 'Hold', sub: 'any hold', edge: '3', ex: 'p.hold', children: [{title: 'Hold', sub: 'a person decides', layer: 'key', ex: 'p.hold'}]},
+      {title: 'Nothing matched', sub: '', edge: '4', ex: 'p.go', children: [{title: 'Proceed', sub: 'flags as notes', ex: 'p.go'}]}
+    ]}}); }},
+  {id: 'example', label: 'Worked example', draw: function (el) {
+    var D = ExDraw, W = Math.floor(Math.min(el.clientWidth || 960, 980)), b = '', h = 56, wide = W >= 700;
+    P('w.item', 'A $0 remake invoice', 'Synthetic example', 'A synthetic invoice for $0 that the business marked as a remake.', ['This is a made-up value, not a real record.']);
+    P('w.r1', 'No amount', 'Starter rule', 'When an item is ready, if amount is at most 0, then hold.', ['This rule matches.']);
+    P('w.r2', 'Remake is free', 'Example rule', 'When an item is ready, if state is remake, then no charge.', ['This rule matches too.']);
+    P('w.out', 'No charge', 'Answer', 'The answer is No charge: Flow keeps the invoice and never bills it.', ['No charge beats the hold from "No amount".', 'No person is asked.']);
+    if (wide) {
+      var cw = (W - 60) / 4;
+      b += D.box('wi', 10, 40, cw, h, {icon: 'file', title: 'Invoice $0.00', sub: 'state: remake', ex: 'w.item'});
+      b += D.box('w1', 20 + cw + 10, 4, cw, h, {icon: 'shield', title: 'No amount', sub: 'matches: hold', ex: 'w.r1'});
+      b += D.box('w2', 20 + cw + 10, 80, cw, h, {icon: 'shield', title: 'Remake is free', sub: 'matches: no charge', ex: 'w.r2', tone: 'key'});
+      b += D.box('wo', W - cw - 10, 40, cw, h, {icon: 'coin', title: 'No charge', sub: 'kept, never billed', ex: 'w.out', tone: 'key'});
+      b += D.link('wi', 'w1', {from: 'right', to: 'left'}) + D.link('wi', 'w2', {from: 'right', to: 'left'});
+      b += D.link('w1', 'wo', {from: 'right', to: 'left', dashed: true}) + D.link('w2', 'wo', {from: 'right', to: 'left', tone: 'key'});
+      b += D.stamp(W - cw - 4, 132, 'SYNTHETIC');
+      D.svg(el, W, 150, b, 'Worked example: a $0 remake invoice gets No charge');
+    } else {
+      var w = W - 20, y = 10;
+      [['wi', 'file', 'Invoice $0.00', 'state: remake', 'w.item', ''], ['w1', 'shield', 'No amount', 'matches: hold', 'w.r1', ''], ['w2', 'shield', 'Remake is free', 'matches: no charge', 'w.r2', 'key'], ['wo', 'coin', 'No charge', 'kept, never billed', 'w.out', 'key']].forEach(function (r) { b += D.box(r[0], 10, y, w, h, {icon: r[1], title: r[2], sub: r[3], ex: r[4], tone: r[5]}); y += h + 22; });
+      b += D.link('wi', 'w1', {from: 'bottom', to: 'top'}) + D.link('w1', 'w2', {from: 'bottom', to: 'top', dashed: true}) + D.link('w2', 'wo', {from: 'bottom', to: 'top', tone: 'key'});
+      b += D.stamp(16, y + 14, 'SYNTHETIC');
+      D.svg(el, W, y + 26, b, 'Worked example: a $0 remake invoice gets No charge');
+    }
+  }}
+]});
+
+/* ---------- 04 gate ---------- */
+P('g.lob', 'Lobster resume token', 'Not used for money', 'A Lobster resume token is the text that lets a paused Lobster flow go on after an approval.', ['It is plain base64 JSON. It has no signature.', 'It carries the items to act on inside it.', 'Anyone who holds the token can change the items, then resume with approved set to true.', 'It is not bound to a user or a session.', 'Flow never trusts items inside a token. Lobster stays the plan for multi-step flows only.']);
+P('g.forge', 'Changed items', 'Risk', 'A changed token resumes with items the person never saw.', ['For money, this could pay or apply the wrong amount.']);
+P('g.hook', 'Before-tool-call hook', 'Gate', 'The hook runs before every Flow tool call that applies a change, and asks the rules.', ['Hold: it asks OpenClaw to show an approval to the person.', 'Skip: it blocks the call.', 'It fires for no-model script calls too. Tested live.']);
+P('g.approval', 'OpenClaw approval', 'Gate', 'OpenClaw\'s plugin approval asks the signed-in person: allow once or deny.', ['The Gateway checks the decision. Unknown or late answers block the call.', 'It shows in the Control UI and in chat channels set up for approvals.', 'It waits up to 10 minutes. A held change stays in the inbox after that, for the Changes tab.']);
+P('g.grant', 'One-time grant', 'Gate', 'A grant is a one-time pass the approval leaves in Gateway memory for one exact change.', ['It names the organisation, the inbox entry and its fingerprint.', 'It works once and runs out after 15 minutes.', 'Nothing outside the Gateway process can make one.']);
+P('g.op', 'Apply operation', 'Gate', 'The apply operation checks the rules again by itself before it writes.', ['An agent or a script with no grant gets "needs a person".', 'So a path that skips the hook is still refused.', 'A person on the Changes tab is the approval, so no grant is needed there.']);
+live(document.getElementById('fig-gate'), function () {
+  var D = ExDraw, el = document.getElementById('fig-gate'), W = Math.floor(Math.min(el.clientWidth || 960, 980)), b = '', h = 58, wide = W >= 760;
+  if (wide) {
+    var half = (W - 40) / 2, x2 = 30 + half, cw = half - 20;
+    b += D.t(10, 22, 'LOBSTER TOKEN: NOT FOR MONEY', 'ex-tm') + D.t(x2, 22, 'FLOW\'S GATE', 'ex-tm');
+    b += D.box('lob', 10, 40, cw, h, {icon: 'file', title: 'Resume token', sub: 'base64 JSON, no signature', ex: 'g.lob'});
+    b += D.box('forge', 10, 140, cw, h, {icon: 'warn', title: 'Items changed', sub: 'then approved = true', ex: 'g.forge', tone: 'key'});
+    b += D.badge(10 + cw / 2, 260, {id: 'bad', ex: 'g.forge', icon: 'no', r: 22, tone: 'key'}) + D.t(10 + cw / 2, 298, 'Wrong items run', 'ex-ts', 'middle');
+    b += D.link('lob', 'forge', {from: 'bottom', to: 'top', dashed: true}) + D.link('forge', 'bad', {from: 'bottom', to: 'top', tone: 'key'});
+    b += D.box('hook', x2, 40, cw, h, {icon: 'shield', title: 'Hook asks the rules', sub: 'hold: ask, skip: block', ex: 'g.hook'});
+    b += D.logo(x2 + 70, 162, {id: 'appr', ex: 'g.approval', src: LOGO.openclaw, r: 22}) + D.t(x2 + 70, 204, 'OpenClaw approval', 'ex-t', 'middle') + D.t(x2 + 70, 220, 'allow once or deny', 'ex-ts', 'middle');
+    b += D.box('grant', x2 + cw / 2 + 20, 140, cw / 2 - 20, h, {icon: 'key', title: 'Grant', sub: 'one change, once', ex: 'g.grant', tone: 'key'});
+    b += D.box('op', x2, 250, cw, h, {icon: 'database', title: 'Apply checks again', sub: 'no grant: refused', ex: 'g.op'});
+    b += D.link('hook', 'appr', {from: 'bottom', fromAt: 70 / cw, to: 'top'}) + D.link('appr', 'grant', {from: 'right', to: 'left', tone: 'key'}) + D.link('grant', 'op', {from: 'bottom', to: 'top', toAt: 0.75, tone: 'key', id: 'gk'}) + D.dots('gk', 1, 3, 'key');
+    D.svg(el, W, 320, b, 'Left: a Lobster token can be changed before resume. Right: Flow\'s gate with OpenClaw approval and a one-time grant');
+  } else {
+    var w = W - 20, y = 24;
+    b += D.t(10, 16, 'FLOW\'S GATE', 'ex-tm');
+    b += D.box('hook', 10, y, w, h, {icon: 'shield', title: 'Hook asks the rules', sub: 'hold: ask, skip: block', ex: 'g.hook'}); y += h + 24;
+    b += D.logo(36, y + 24, {id: 'appr', ex: 'g.approval', src: LOGO.openclaw, r: 22}) + D.t(68, y + 20, 'OpenClaw approval', 'ex-t') + D.t(68, y + 38, 'allow once or deny', 'ex-ts'); y += 70;
+    b += D.box('grant', 10, y, w, h, {icon: 'key', title: 'Grant', sub: 'one change, once', ex: 'g.grant', tone: 'key'}); y += h + 24;
+    b += D.box('op', 10, y, w, h, {icon: 'database', title: 'Apply checks again', sub: 'no grant: refused', ex: 'g.op'}); y += h + 30;
+    b += D.link('hook', 'appr', {from: 'bottom', fromAt: 26 / w, to: 'top'}) + D.link('appr', 'grant', {from: 'bottom', to: 'top', toAt: 26 / w, tone: 'key'}) + D.link('grant', 'op', {from: 'bottom', to: 'top', tone: 'key'});
+    b += D.t(10, y, 'LOBSTER TOKEN: NOT FOR MONEY', 'ex-tm'); y += 10;
+    b += D.box('lob', 10, y, w, h, {icon: 'file', title: 'Resume token', sub: 'no signature, items inside', ex: 'g.lob'}); y += h + 24;
+    b += D.box('forge', 10, y, w, h, {icon: 'warn', title: 'Items changed', sub: 'then approved = true', ex: 'g.forge', tone: 'key'}); y += h + 10;
+    b += D.link('lob', 'forge', {from: 'bottom', to: 'top', dashed: true});
+    D.svg(el, W, y, b, 'Flow\'s gate with OpenClaw approval and a one-time grant; a Lobster token can be changed before resume');
+  }
+});
+
+/* ---------- 05 screens ---------- */
+function img(src, alt, cls, ex) { return function (b) { b.innerHTML = '<div class="shot ex-hit" data-ex="' + ex + '" tabindex="0" role="button"><img class="' + (cls || '') + '" alt="' + alt + '" src="' + src + '"></div>'; }; }
+P('s.changes', 'Changes tab', 'Screen', 'The Changes tab lists each Xero change that waits, oldest first, with what the rules say.', ['Each change shows the state and amount before and after.', 'Apply copies the change onto Flow\'s record. Keep leaves Flow\'s copy.', 'A tap here is the person\'s approval.', 'Tested live: Apply closed the change and the invoice showed as paid.']);
+P('s.overview', 'Overview tab', 'Screen', 'The Overview tab counts what needs a person and the work items of each kind.', ['Needs a person opens the Changes tab.', 'Counts come from the book of record, not from new Xero calls.']);
+P('s.work', 'Work tab', 'Screen', 'The Work tab lists the newest work items, with a filter for each kind.', ['Each row shows the number, kind, state and amount.', 'Up to 100 items show.']);
+P('s.rules', 'Rules tab', 'Screen', 'The Rules tab shows each rule in words, with an on and off switch.', ['A switch saves a new revision and keeps the old one in rule history.', 'Tested live: the switch turned Old item off.', 'A full rule editor is a later step.']);
+ExCharts.tabs(document.getElementById('fig-screens'), {label: 'Screens', tabs: [
+  {id: 'changes', label: 'Changes', draw: img(SHOT.desk, 'Changes tab on a desktop: two Xero changes, each marked Needs a person, with Apply and Keep buttons', '', 's.changes')},
+  {id: 'overview', label: 'Overview', draw: img(SHOT.overview, 'Overview tab: Needs a person 1, Invoices 4, Bills 1, Payments 1', '', 's.overview')},
+  {id: 'work', label: 'Work', draw: img(SHOT.work, 'Work tab on a phone: newest items with number, kind, state and amount', 'phone', 's.work')},
+  {id: 'rules', label: 'Rules', draw: img(SHOT.rules, 'Rules tab on a phone: three starter rules, each in words with an on and off switch', 'phone', 's.rules')}
+]});
+
+/* ---------- 06 proof ---------- */
+var T = function (t, d, x) { return {t: t, l: 'Tests', d: d, x: x}; };
+ExCharts.views(document.getElementById('fig-proof'), {label: 'Proof', start: 'tests', views: [
+  {id: 'tests', label: 'Tests', draw: function (b) { ExCharts.bars(b, {label: 'Flow plugin tests by file (64 in all, all pass)', rows: [
+    {label: 'Rules', value: 21, ex: T('Rules tests', 'The rules tests check every rule part, every order of answers and rules kept in the book.', ['9 kinds of bad rule are refused.', 'A version 1 book gains the rules and keeps its items.', 'Rules cannot be deleted, and rule history cannot change.'])},
+    {label: 'Book of record', value: 10, ex: T('Book tests', 'The book tests check writes, replays and failures on real SQLite files.', ['A failure while writing any of 4 tables leaves no half-written batch.', 'A changed record goes to the inbox, never over Flow\'s copy.'])},
+    {label: 'Ledger', value: 9, ex: T('Ledger tests', 'The ledger tests check the money views by status and due date.', [])},
+    {label: 'Storage schema', value: 8, ex: T('Schema tests', 'The schema tests check stamps, upgrades, newer files and files that are not Flow\'s.', ['A missing registry with books present stops Flow.'])},
+    {label: 'Gate', value: 7, ex: T('Gate tests', 'The gate tests check apply, keep, grants and the reads for the screens.', ['A grant works once, for one exact change, for 15 minutes.', 'Skip refuses an agent even with a grant.'])},
+    {label: 'Xero sync', value: 5, ex: T('Sync tests', 'The sync tests run the real script with stand-in tools.', ['Paging, the saved place, a failed read, the call budget and stable request IDs.'])},
+    {label: 'Worker and tools', value: 4, layer: 'key', ex: T('Worker tests', 'The worker tests build the plugin and run the tools through the worker thread.', ['One test runs the hook, a deny, an approval and the apply end to end.'])}
+  ]}); }},
+  {id: 'live', label: 'Live runs', draw: function (b) { ExCharts.timeline(b, {label: 'Runs on a test Gateway, 13 November', start: '2026-11-13T03:00:00Z', end: '2026-11-13T06:00:00Z', events: [
+    {at: '2026-11-13T03:30:00Z', title: 'Script writes', sub: '226 ms, no model', ex: {t: 'Script writes to Flow', l: 'Live', d: 'A no-model automation wrote to the book of record.', x: ['It made the registry and one books file.', 'It took 226 milliseconds.']}},
+    {at: '2026-11-13T05:20:00Z', title: 'Sync stops cleanly', sub: 'no Xero sign-in', ex: {t: 'Sync with no sign-in', l: 'Live', d: 'The sync script ran with no Xero sign-in and stopped with a clear error.', x: ['Its place in Xero did not move.']}},
+    {at: '2026-11-13T05:34:00Z', title: 'Gate blocks a script', sub: 'held, no approval route', layer: 'key', ex: {t: 'Gate blocks a script', l: 'Live', d: 'A no-model script tried to apply a held change and OpenClaw blocked it.', x: ['The rules said hold.', 'No approval screen was connected, so the call was blocked.', 'The record did not change.']}},
+    {at: '2026-11-13T05:55:00Z', title: 'Screens tapped', sub: 'Apply and a switch', ex: {t: 'Screens tapped', l: 'Live', d: 'A browser tapped Apply on a change and turned a rule off.', x: ['The change closed and the invoice showed as paid.', 'Checked on a desktop and a phone width.']}}
+  ]}); }}
+]});
+</script>
+<script src="kit/explainer.js"></script>
+</body>
+</html>

@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flow feature map</title>
+<meta name="ex-theme" content="arc-forge">
+<link rel="stylesheet" href="kit/tokens.css">
+<link rel="stylesheet" href="kit/explainer.css">
+</head>
+<body class="ex-page">
+<nav class="ex-rail" aria-label="Sections"></nav>
+<div class="ex-shell">
+<section class="ex-section" style="padding-top:0">
+  <div class="ex-title"><h1>Flow feature map</h1><p>Each Flow feature goes to one place in the OpenClaw version: the core, a socket or module, OpenClaw itself, or later.</p><div class="ex-meta">Feature review · 13 November 2026 · proposal, not approved</div></div>
+</section>
+
+<section class="ex-section" id="sieve">
+  <div class="ex-head"><span class="ex-n">01</span><h2>Where each feature goes</h2><p>The core is the part every business needs, with nothing connected. Industry and system features go to a socket or a module.</p></div>
+  <div id="fig-sieve"></div>
+  <details class="ex-facts" data-def="The feature map sorts today's Flow features into four bins for the OpenClaw plugin."></details>
+</section>
+
+<section class="ex-section" id="questions">
+  <div class="ex-head"><span class="ex-n">02</span><h2>Questions for Samuel</h2><p>A question is a feature where the bin is a choice, not a fact. Each one shows my recommendation.</p></div>
+  <div id="fig-questions"></div>
+</section>
+</div>
+
+<script src="kit/themes.js"></script>
+<script src="kit/charts.js"></script>
+<script src="kit/draw.js"></script>
+<script src="kit/canvas.js"></script>
+<script>
+var BINS = [
+  {id: 'core', t: 'Core now', s: 'in the plugin, step 1', tone: 'key', icon: 'box',
+   d: 'The core is the set of features that every business needs, and that work with nothing connected.',
+   x: ['It keeps its own copy of every record it shows.', 'It is the first build step.', 'It has no dental or lab terms.', 'Flow\'s own vision already names a core like this.'],
+   f: [
+    ['Contacts', 'Customers and suppliers, kept in Flow.', ['Xero and other systems link to them. They do not replace them.', 'Source: Flow docs/CONTACTS.md.']],
+    ['Price list', 'The business\'s own codes, names, prices and tax codes.', ['Other systems\' items link to it.', 'Flow never changes a price in another system.', 'Source: Flow docs/PRICE_LIST.md.']],
+    ['Invoices and lines', 'Sales invoices with their lines and tax.', ['Tax mode is set per invoice: tax inclusive or tax exclusive.', 'Money is kept in cents.']],
+    ['Invoice life', 'The stages of an invoice: draft, approved, sent, paid and void.', ['Flow has seven tabs today. The core keeps the stages every business uses.', 'Source: Flow docs/INVOICE_SENDING.md.']],
+    ['Payments and credits', 'Money received against an invoice, and credit notes.', ['A payment can come in from a socket, such as Xero.', 'With nothing connected, a person or the agent records it.']],
+    ['Dashboard', 'Money owed, money overdue, and tax for the period.', ['It is the Accounts page and side panel in the skeleton.', 'The tax total is for the business activity statement period.']],
+    ['Sent copy', 'The exact copy of each invoice as it was sent.', ['A customer\'s invoice can always be found again as sent.', 'Flow\'s vision makes this a rule.']],
+    ['Needs a person', 'One list of items that need a human decision.', ['It joins Flow\'s alerts and its review queue.', 'The agent can read it and explain each item.']],
+    ['Activity log', 'One line for each change, with who made it.', ['A change by the agent names the agent and the person who asked.']],
+    ['Port', 'The one contract that every socket uses to join the core.', ['Records come in, get a core identity, and become core records.', 'Core writes leave through an outbox.', 'A conflict goes to the Needs a person list.', 'Source: Flow docs/DATA_SPINE.md and docs/INTEGRATIONS.md.']]
+   ]},
+  {id: 'later', t: 'Core later', s: 'after the video', tone: '', icon: 'clock',
+   d: 'Core later is the set of core features that wait until after the first video.',
+   x: ['They are still general to every business.', 'They wait so the first build stays small.'],
+   f: [
+    ['Bills and approvals', 'Supplier bills that a person checks and approves.', ['Flow\'s vision has bills in the core.', 'The video shows sales invoices only.']],
+    ['Invoice rules', 'Checks that hold or stop an invoice, built as When, If, Then.', ['Money rules must be fixed checks, not model guesses.', 'Source: Flow docs/INVOICE_RULES.md.']]
+   ]},
+  {id: 'socket', t: 'Socket or module', s: 'own plugin or adapter', tone: 'alt', icon: 'branch',
+   d: 'A socket or module is a feature for one system or one industry, outside the core.',
+   x: ['A business installs only the ones it needs.', 'Each one uses the port. None changes the core.'],
+   f: [
+    ['Xero', 'The accounting system socket.', ['First socket. It goes through the Arc Forge Xero plugin.', 'It sends approved invoices and reads payments back.']],
+    ['Seazona', 'The dental case system socket.', ['Only dental labs need it.', 'It turns completed cases into draft invoices.']],
+    ['History import', 'Bringing old records in from a connected system.', ['Each socket brings its own history.', 'Source: Flow docs/XERO_IMPORT.md.']],
+    ['Cross-system reconcile', 'The daily check that each system agrees with Flow.', ['It compares a socket\'s copy with the core.', 'Each socket brings its own check.']],
+    ['Line mapping', 'Matching a work system\'s lines to price list items.', ['It exists because a work system names lines its own way.', 'It belongs with that work system\'s socket.']],
+    ['Jobs module', 'Jobs, the job board, custom fields, board moves and no-charge reasons.', ['Jobs are the heart of the lab version of Flow.', 'Many businesses invoice with no jobs.', 'See question 1.']]
+   ]},
+  {id: 'openclaw', t: 'OpenClaw does it', s: 'nothing to build', tone: 'off', icon: 'agent',
+   d: 'OpenClaw does it means the Gateway or the agent already gives this, so Flow drops its own copy.',
+   x: ['This is most of Flow\'s code outside the engines.', 'Dropping it is why the plugin can stay small.'],
+   f: [
+    ['People and sign-in', 'Who can open Flow and what they can change.', ['The Gateway sign-in behind Cloudflare Access replaces Clerk.', 'Owner-only actions need a check inside the core.']],
+    ['Automations', 'Routines that run on a timer.', ['OpenClaw automations run them and show each run.']],
+    ['AI and agent access', 'Flow\'s AI bots, agent key and skill.', ['The agent is the user interface for talk.', 'The plugin tools replace the agent key door.']],
+    ['Intake reader', 'Reading a photo, form or note into a proposed change.', ['The agent can read images now.', 'A person still confirms each change.']],
+    ['Screens and themes', 'Appearance, phone layout, list views and navigation pins.', ['The Control UI gives the shell. The plugin draws only its own views.']],
+    ['Hosting and updates', 'Replit, Docker, release channels and update checks.', ['The plugin installs and updates like any OpenClaw plugin.', 'There is no Flow server to host.']],
+    ['Monitoring', 'Error reports and health checks.', ['The Gateway logs and health checks cover the plugin.']]
+   ]}
+];
+window.EX = {};
+BINS.forEach(function (b) {
+  EX['bin.' + b.id] = {t: b.t, l: 'Bin', d: b.d, x: b.x.concat(['It holds ' + b.f.length + ' features.'])};
+  b.f.forEach(function (f, i) { EX[b.id + '.' + i] = {t: f[0], l: b.t, d: f[1], x: f[2]}; });
+});
+EX.flow = {t: 'Flow today', l: 'Source', d: 'Flow today is the hosted web app for dental labs, with its own database and sign-in.', x: [
+  'It is open source at arcforgelabs/flow.', 'It uses PostgreSQL, Clerk sign-in and Replit hosting.',
+  'Its screens are the largest part of its code.', 'It stays in use for its current users while the plugin grows.',
+  'This map counts 25 features. Small settings are inside the feature they serve.']};
+
+function live(el, fn) {
+  fn(); var w = el.clientWidth;
+  if (window.ResizeObserver) new ResizeObserver(function () { if (Math.abs(el.clientWidth - w) > 1) { w = el.clientWidth; fn(); } }).observe(el);
+}
+
+live(document.getElementById('fig-sieve'), function () {
+  var D = ExDraw, el = document.getElementById('fig-sieve'), W = Math.floor(Math.min(el.clientWidth || 1000, 1000)), b = '';
+  var rowH = 24, head = 54;
+  var hOf = function (bin) { return head + bin.f.length * rowH + 10; };
+  var drawBin = function (bin, x, y, w) {
+    var h = hOf(bin), out = '';
+    out += D.box(bin.id, x, y, w, h, {tone: bin.tone, rx: 12, ex: 'bin.' + bin.id});
+    out += D.icon(bin.icon, x + 12, y + 12, 20, bin.tone === 'off' ? '' : bin.tone);
+    out += D.t(x + 40, y + 27, bin.t + ' · ' + bin.f.length, 'ex-t') + D.t(x + 40, y + 44, bin.s, 'ex-ts');
+    bin.f.forEach(function (f, i) {
+      var ty = y + head + i * rowH + 16;
+      out += D.hit(bin.id + '.' + i, '<rect x="' + (x + 6) + '" y="' + (ty - 15) + '" width="' + (w - 12) + '" height="' + (rowH - 2) + '" fill="transparent"/>' + D.t(x + 14, ty, f[0], bin.id === 'core' ? 'ex-tl' : 'ex-ts'));
+    });
+    return out;
+  };
+  if (W >= 900) {
+    var bw = Math.floor((W - 20 - 3 * 14) / 4), top = 120, H = top + hOf(BINS[0]) + 14;
+    b += D.box('flow', W / 2 - 150, 10, 300, 54, {icon: 'box', title: 'Flow today', sub: '25 features, dental labs', ex: 'flow'});
+    BINS.forEach(function (bin, i) { b += drawBin(bin, 10 + i * (bw + 14), top, bw); });
+    BINS.forEach(function (bin, i) { b += D.link('flow', bin.id, {elbow: true, my: 92, fromAt: 0.2 + i * 0.2, tone: bin.tone === 'key' ? 'key' : '', dashed: bin.tone === 'off'}); });
+    D.svg(el, W, H, b, 'Flow features sorted into four bins');
+  } else {
+    var y = 84, xs = 34;
+    b += D.box('flow', 8, 10, W - 16, 54, {icon: 'box', title: 'Flow today', sub: '25 features', ex: 'flow'});
+    BINS.forEach(function (bin) { b += drawBin(bin, xs, y, W - xs - 8); y += hOf(bin) + 16; });
+    b += D.trunk('flow', BINS.map(function (bin) { return bin.id; }), 18, {});
+    D.svg(el, W, y, b, 'Flow features sorted into four bins');
+  }
+});
+
+ExCharts.tree(document.getElementById('fig-questions'), {label: 'Questions', cols: ['TOPIC', 'QUESTION', 'MY RECOMMENDATION'],
+  root: {title: 'Feature questions', sub: 'for Samuel', layer: 'key', ex: {t: 'Feature questions', l: 'Questions', d: 'The feature questions are the bins that are a choice for Samuel.', x: ['Each answer changes what step 1 builds.', 'A comment on this page reaches the build thread.']},
+    children: [
+      {title: '1 · Are jobs core?', sub: 'or a module', ex: {t: 'Are jobs core?', l: 'Question', d: 'The question is whether jobs and the job board are in the core.', x: ['Flow\'s vision calls the job link the heart of the product.', 'A general accounts tool invoices with no jobs.', 'A module keeps the core small and still serves labs.']},
+        children: [{title: 'Jobs module', sub: 'a separate plugin', ex: {t: 'Jobs module', l: 'Recommendation', d: 'Jobs go in a separate module that uses the port.', x: ['Dental labs install it with the Seazona socket.', 'The core links an invoice to an outside reference, not to a job record.']}}]},
+      {title: '2 · Bills now?', sub: 'supplier bills', ex: {t: 'Bills now?', l: 'Question', d: 'The question is whether supplier bills are in step 1.', x: ['Flow\'s vision has bills in the core.', 'The video shows sales invoices.']},
+        children: [{title: 'After the video', sub: 'core later', ex: {t: 'After the video', l: 'Recommendation', d: 'Bills join the core after the first video.', x: ['The record model leaves room for them from step 1.']}}]},
+      {title: '3 · Rules: core or agent?', sub: 'invoice rules', ex: {t: 'Rules: core or agent?', l: 'Question', d: 'The question is whether invoice rules are fixed core checks or agent instructions.', x: ['An agent can follow a written rule, but it can make mistakes.', 'Money rules need the same result every time.']},
+        children: [{title: 'Core checks, later', sub: 'agent proposes them', ex: {t: 'Core checks, later', l: 'Recommendation', d: 'Rules stay fixed core checks. The agent helps the owner write them.', x: ['They come after the video.']}}]},
+      {title: '4 · Who sends invoices?', sub: 'email', layer: 'off', ex: {t: 'Who sends invoices?', l: 'Question', d: 'The question is which part emails an invoice to the customer.', x: ['With Xero linked, Xero can send it.', 'With nothing linked, the core needs a way to send.', 'Not checked yet: an OpenClaw mail channel for this.']},
+        children: [{title: 'Xero first', sub: 'mail channel later', layer: 'off', ex: {t: 'Xero first', l: 'Recommendation', d: 'Xero sends while it is linked. A mail path for the core comes later.', x: ['This is not checked yet, so it is dashed.']}}]}
+    ]}
+});
+</script>
+<script src="kit/explainer.js"></script>
+</body>
+</html>

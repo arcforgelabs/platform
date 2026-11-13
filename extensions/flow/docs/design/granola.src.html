@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Knowledge and Granola</title>
+<meta name="ex-theme" content="arc-forge">
+<link rel="stylesheet" href="kit/tokens.css">
+<link rel="stylesheet" href="kit/explainer.css">
+</head>
+<body class="ex-page">
+<nav class="ex-rail" aria-label="Sections"></nav>
+<div class="ex-shell">
+<section class="ex-section" style="padding-top:0">
+  <div class="ex-title"><h1>Knowledge and Granola</h1><p>How the Knowledge plugin learns from Granola meetings while Granola stays a separate plugin. Read from the OpenClaw source, for the Xero door card.</p><div class="ex-meta">Source check · 13 November 2026 · openclaw extensions/knowledge and docs/plugins/knowledge/scribes.md</div></div>
+</section>
+
+<section class="ex-section" id="parts">
+  <div class="ex-head"><span class="ex-n">01</span><h2>The five parts</h2><p>Knowledge never talks to Granola. The Granola plugin holds the sign-in. A scheduled agent run moves the meetings across.</p></div>
+  <div id="fig-parts"></div>
+</section>
+
+<section class="ex-section" id="state">
+  <div class="ex-head"><span class="ex-n">02</span><h2>What the page shows</h2><p>The Scribes tab reads the Granola plugin's state from the Gateway and shows one button. Set up stays off until Granola is connected.</p></div>
+  <div id="fig-state"></div>
+</section>
+
+<section class="ex-section" id="setup">
+  <div class="ex-head"><span class="ex-n">03</span><h2>Set up, once</h2><p>Set up does not run code that imports Granola. It writes a prompt into a new conversation, and the agent makes its own timer.</p></div>
+  <div id="fig-setup"></div>
+</section>
+
+<section class="ex-section" id="run">
+  <div class="ex-head"><span class="ex-n">04</span><h2>Each run</h2><p>The model does every step. Each run costs model tokens.</p></div>
+  <div id="fig-run"></div>
+</section>
+
+<section class="ex-section" id="fit">
+  <div class="ex-head"><span class="ex-n">05</span><h2>Code or AI, task by task</h2><p>Knowledge mixes both: code for storage, checks and search, AI for judgment. Flow can do the same. Money math and sync are code. Reading, judging and writing words are AI scribes. Use the switch.</p></div>
+  <div id="fig-fit"></div>
+</section>
+</div>
+
+<script src="kit/themes.js"></script>
+<script src="kit/charts.js"></script>
+<script src="kit/draw.js"></script>
+<script src="kit/canvas.js"></script>
+<script src="kit/logos.js"></script>
+<script>
+window.EX = {};
+function live(el, fn) {
+  fn(); var w = el.clientWidth;
+  if (window.ResizeObserver) new ResizeObserver(function () { if (Math.abs(el.clientWidth - w) > 1) { w = el.clientWidth; fn(); } }).observe(el);
+}
+var P = {
+  page: ['Scribes tab', 'in the Knowledge page', 'eye', 'The Scribes tab is the part of the Knowledge page that starts scribes.', ['It checks the Granola plugin before it lets you start.', 'It reads the Knowledge store to show what was learned.']],
+  plug: ['Granola plugin', 'separate install', 'gear', 'The Granola plugin is a separate OpenClaw plugin. You install it and sign in to Granola there.', ['It talks to Granola through Granola\'s MCP server.', 'It gives the agent three tools: list_meetings, get_meetings, get_meeting_transcript.', 'Knowledge never sees or keeps the Granola key.']],
+  run: ['Scribe run', 'scheduled agent turn', 'agent', 'The scribe run is an agent turn that an OpenClaw automation starts on a timer.', ['It runs in its own conversation, "Scribe · Learn from Granola".', 'It follows the skill knowledge-meeting-ingest.', 'It uses the agent\'s default model.']],
+  store: ['Knowledge store', 'pages, claims, checkpoint', 'database', 'The Knowledge store is the agent\'s own store of pages and claims.', ['Each meeting page keeps its Granola ID, so a second run skips it.', 'A checkpoint page lets an interrupted run continue.']],
+  cloud: ['Granola', 'meeting notes service', 'cloud', 'Granola is the outside service that records the meetings.', ['Only the Granola plugin talks to it.']]
+};
+Object.keys(P).forEach(function (k) { EX['p.' + k] = {t: P[k][0], l: 'Part', d: P[k][3], x: P[k][4]}; });
+EX.gw = {t: 'Your Gateway', l: 'OpenClaw', d: 'The Gateway is your OpenClaw box. Knowledge and Granola are two plugins inside it.', x: ['Each plugin is installed and turned on by itself.', 'Neither plugin imports the other.']};
+
+live(document.getElementById('fig-parts'), function () {
+  var D = ExDraw, el = document.getElementById('fig-parts'), W = Math.floor(Math.min(el.clientWidth || 960, 980)), b = '', h = 62;
+  var bx = function (id, x, y, w, tone) { var p = P[id]; return D.box(id, x, y, w, h, {icon: p[2], title: p[0], sub: p[1], ex: 'p.' + id, tone: tone}); };
+  if (W >= 760) {
+    var zw = W - 190, cw = (zw - 50) / 3, x1 = 26, x2 = x1 + cw + 12, xp = x2 + cw + 12 + cw / 2, xc = W - 90, y1 = 90, y2 = 220, y3 = 350, zh = y3 + h + 20;
+    b += D.hit('gw', '<rect class="ex-box ex-box--off" x="10" y="10" width="' + zw + '" height="' + zh + '" rx="14"/>');
+    b += D.logo(30, 32, {id: 'oclogo', ex: 'gw', src: LOGO.openclaw, r: 15}) + D.t(54, 37, 'YOUR OPENCLAW GATEWAY', 'ex-tm');
+    b += D.t(x1, y1 - 12, 'KNOWLEDGE PLUGIN', 'ex-tm');
+    b += bx('page', x1, y1, cw) + bx('run', x2, y2, cw, 'key') + bx('store', x1, y3, cw);
+    b += D.logo(xp, y1 + 31, {id: 'plug', ex: 'p.plug', src: LOGO.granola, r: 32}) + D.t(xp, y1 - 30, 'Granola plugin', 'ex-t', 'middle') + D.t(xp, y1 - 14, 'holds the sign-in', 'ex-ts', 'middle');
+    b += D.logo(xc, y1 + 31, {id: 'cloud', ex: 'p.cloud', src: LOGO.granola, r: 32}) + D.t(xc, y1 - 30, 'Granola', 'ex-t', 'middle') + D.t(xc, y1 - 14, 'meeting service', 'ex-ts', 'middle');
+    b += D.link('page', 'plug', {from: 'right', to: 'left', dashed: true}) + D.t(x2 + cw / 2, y1 + h / 2 - 8, '1 · checks its state', 'ex-ts', 'middle');
+    b += D.link('plug', 'cloud', {from: 'right', to: 'left', id: 'pcl'}) + D.dots('pcl', 2, 3);
+    b += D.link('run', 'plug', {from: 'top', fromAt: 0.85, to: 'bottom', tone: 'key'}) + D.t(x2 + cw * 0.85 - 8, y2 - 14, '2 · model calls its tools', 'ex-ts', 'end');
+    b += D.link('run', 'store', {from: 'bottom', fromAt: 0.2, to: 'top', toAt: 0.85, tone: 'key', id: 'rst'}) + D.dots('rst', 3, 3, 'key') + D.t(x2 + cw * 0.2 + 10, y2 + h + 28, '3 · model writes pages', 'ex-ts');
+    b += D.link('store', 'page', {from: 'top', fromAt: 0.15, to: 'bottom', toAt: 0.15}) + D.t(x1 + cw * 0.15 + 10, y2 + h / 2 + 4, '4 · shows', 'ex-ts');
+    D.svg(el, W, zh + 20, b, 'The parts of Learn from Granola inside one Gateway');
+  } else {
+    var w = W - 20, y = 50, cx = W / 2;
+    b += D.logo(40, y, {id: 'cloud', ex: 'p.cloud', src: LOGO.granola, r: 28}) + D.t(80, y - 2, 'Granola', 'ex-t') + D.t(80, y + 16, 'meeting service', 'ex-ts'); y += 100;
+    b += D.logo(40, y, {id: 'plug', ex: 'p.plug', src: LOGO.granola, r: 28}) + D.t(80, y - 2, 'Granola plugin', 'ex-t') + D.t(80, y + 16, 'holds the sign-in', 'ex-ts'); y += 70;
+    b += bx('run', 10, y, w, 'key'); var yr = y; y += h + 50;
+    b += bx('store', 10, y, w); y += h + 50;
+    b += bx('page', 10, y, w); y += h;
+    b += D.link('plug', 'cloud', {from: 'top', to: 'bottom'});
+    b += D.link('run', 'plug', {from: 'top', toAt: 0.5, fromAt: 30 / w, to: 'bottom', tone: 'key'});
+    b += D.link('run', 'store', {from: 'bottom', fromAt: 0.15, to: 'top', toAt: 0.15, tone: 'key', id: 'rst'}) + D.dots('rst', 2, 3, 'key') + D.t(10 + w * 0.15 + 10, yr + h + 30, 'model writes pages', 'ex-ts');
+    b += D.link('store', 'page', {from: 'bottom', fromAt: 0.15, to: 'top', toAt: 0.15}) + D.t(10 + w * 0.15 + 10, yr + 2 * h + 80, 'shows', 'ex-ts');
+    D.svg(el, W, y + 14, b, 'The parts of Learn from Granola');
+  }
+});
+
+var ST = [
+  ['no', 'Not installed', 'Install Granola…', 'The Gateway does not know the Granola plugin.', ['The button opens the Granola plugin\'s page under Plugins.']],
+  ['unlock', 'Turned off', 'Turn on Granola…', 'The Granola plugin is installed but turned off.', ['The button opens its page, where you turn it on.']],
+  ['key', 'Not connected', 'Connect Granola…', 'The plugin is on, but its MCP sign-in to Granola is not done.', ['The page reads the sign-in state of each MCP server the plugin declares.', 'For Xero this check would say ready too early, because our Xero sign-in is not an MCP sign-in.']],
+  ['check', 'Connected', 'Set up… turns on', 'Every Granola MCP server is signed in.', ['Only now can you start the scribe.']]
+];
+ST.forEach(function (s, i) { EX['st.' + i] = {t: s[1], l: 'State', d: s[3], x: s[4].concat(['Source: scribes-state.ts, pluginReadiness, which calls the Gateway method plugins.inspect.'])}; });
+EX.inspect = {t: 'plugins.inspect', l: 'Gateway method', d: 'plugins.inspect is a Gateway method that reports a plugin\'s install, on and sign-in state.', x: ['The page calls it with the viewer\'s own read access.', 'If the page cannot read it, it shows nothing and lets you start. A run then fails and says Granola is not connected.']};
+live(document.getElementById('fig-state'), function () {
+  var D = ExDraw, el = document.getElementById('fig-state'), W = Math.floor(Math.min(el.clientWidth || 960, 980)), b = '';
+  if (W >= 760) {
+    var cw = (W - 20) / 4;
+    b += D.logo(W / 2, 80, {id: 'inspect', ex: 'inspect', src: LOGO.openclaw, r: 28}) + D.t(W / 2, 22, 'plugins.inspect', 'ex-t', 'middle') + D.t(W / 2, 40, 'Gateway read of the Granola plugin', 'ex-ts', 'middle');
+    ST.forEach(function (s, i) { var x = 10 + cw * i + cw / 2; b += D.badge(x, 190, {id: 'st' + i, ex: 'st.' + i, icon: s[0], r: 26, tone: i === 3 ? 'key' : (i === 2 ? 'alt' : ''), title: s[1], sub: s[2]}); });
+    b += D.trunk ? '' : '';
+    ST.forEach(function (s, i) { b += D.link('inspect', 'st' + i, {tone: i === 3 ? 'key' : ''}); });
+    D.svg(el, W, 272, b, 'The four Granola states on the Scribes tab');
+  } else {
+    var y = 10;
+    b += D.logo(40, y + 26, {id: 'inspect', ex: 'inspect', src: LOGO.openclaw, r: 24}) + D.t(76, y + 22, 'plugins.inspect', 'ex-t') + D.t(76, y + 40, 'Gateway read', 'ex-ts'); y += 100;
+    ST.forEach(function (s, i) { b += D.badge(44, y, {id: 'st' + i, ex: 'st.' + i, icon: s[0], r: 22, tone: i === 3 ? 'key' : (i === 2 ? 'alt' : '')}) + D.t(78, y - 2, s[1], 'ex-t') + D.t(78, y + 16, s[2], 'ex-ts'); y += 66; });
+    b += D.trunk('inspect', ST.map(function (s, i) { return 'st' + i; }), 18, {});
+    D.svg(el, W, y - 30, b, 'The four Granola states on the Scribes tab');
+  }
+});
+
+function steps(elId, list, prefix, label, keyAt) {
+  list.forEach(function (s, i) { EX[prefix + i] = {t: s[1], l: label, d: s[3], x: s[4]}; });
+  live(document.getElementById(elId), function () {
+    var D = ExDraw, el = document.getElementById(elId), W = Math.floor(Math.min(el.clientWidth || 960, 980)), b = '', n = list.length;
+    if (W >= 760) {
+      var cw = (W - 20) / n;
+      list.forEach(function (s, i) { var o = {id: prefix + 'b' + i, ex: prefix + i, r: 26, title: s[1], sub: s[2], tone: keyAt.indexOf(i) >= 0 ? 'key' : ''}; if (LOGO[s[0]]) { o.src = LOGO[s[0]]; b += D.logo(10 + cw * i + cw / 2, 46, o); } else { o.icon = s[0]; b += D.badge(10 + cw * i + cw / 2, 46, o); } });
+      for (var i = 0; i < n - 1; i++) b += D.link(prefix + 'b' + i, prefix + 'b' + (i + 1), {from: 'right', to: 'left', tone: 'key'});
+      D.svg(el, W, 132, b, label);
+    } else {
+      var y = 36;
+      list.forEach(function (s, i) { var o = {id: prefix + 'b' + i, ex: prefix + i, r: 22, tone: keyAt.indexOf(i) >= 0 ? 'key' : ''}; if (LOGO[s[0]]) { o.src = LOGO[s[0]]; b += D.logo(40, y, o); } else { o.icon = s[0]; b += D.badge(40, y, o); } b += D.t(76, y - 2, s[1], 'ex-t') + D.t(76, y + 16, s[2], 'ex-ts'); y += 70; });
+      for (var j = 0; j < n - 1; j++) b += D.link(prefix + 'b' + j, prefix + 'b' + (j + 1), {from: 'bottom', to: 'top', tone: 'key'});
+      D.svg(el, W, y - 18, b, label);
+    }
+  });
+}
+steps('fig-setup', [
+  ['granola', 'Granola ready', 'state check', 'The page checks that the Granola plugin is connected.', ['Set up stays off until it is.']],
+  ['gear', 'Pick options', 'whose, since when', 'You choose your meetings or every meeting you can read, and a start: 7 days, 30 days or today.', ['The dialog shows the full prompt it will send. You can edit it.']],
+  ['chat', 'New conversation', 'Scribe · Learn from Granola', 'Knowledge makes a conversation for the scribe and sends it the prompt.', ['No meeting content is in the prompt.', 'Starting needs write access.']],
+  ['openclaw', 'Agent makes timer', 'one automation', 'The agent adds one OpenClaw automation that targets this conversation.', ['Weekdays at 10 AM, 2 PM and 6 PM.', 'Its message is the run message, so later runs follow fixed steps.', 'It shows on the Automations page.']],
+  ['bolt', 'First run', 'from the page', 'The Scribes tab starts the first run.', ['A run started inside the setup turn would be skipped, so the page starts it.']]
+], 'su', 'Setup in five steps', [3]);
+steps('fig-run', [
+  ['clock', 'Timer', 'automation', 'The automation sends the run message to the scribe conversation.', ['The run is an agent turn. Nobody watches it.']],
+  ['shield', 'Check access', 'knowledge_status', 'The agent checks it can write to the private Knowledge store.', ['If not, it stops with Scribe status: failed.']],
+  ['granola', 'List meetings', 'list_meetings', 'The agent lists meetings since the checkpoint with the Granola tools.', ['It skips meetings already in Knowledge, by Granola ID.', 'It skips a meeting changed in the last 20 minutes, which may still be recording.']],
+  ['granola', 'Read each one', 'transcript in pages', 'The agent reads notes and the full transcript, in pages of up to 80,000 characters.', ['A meeting with no transcript is not learned.', 'All this text passes through the model, so this is where the tokens go.']],
+  ['database', 'Write pages', 'Knowledge tools', 'The agent writes the meeting page, updates people and projects, and saves decisions as claims.', ['It keeps the transcript as an original.', 'It moves the checkpoint.']],
+  ['check', 'Status line', 'on, with counts', 'The run ends with one line: Scribe status: on, with counts.', ['Two failed runs in a row send an alert.']]
+], 'rn', 'Each scheduled run in six steps', [2, 3, 4]);
+
+var SPLIT = {
+  k: {code: [
+      ['eye', 'Plugin state check', 'plugins.inspect, before setup', ['Fixed code in scribes-state.ts. No model.']],
+      ['database', 'Storage and journal', 'SQLite in a worker thread', ['Knowledge keeps registry.sqlite and one state.sqlite per store.', 'Writes go through a journal, so an interrupted save recovers.']],
+      ['spark', 'Search', 'SQLite full-text search', ['Keyword search and exact ID lookup. No embeddings.']],
+      ['clock', 'Timer and checkpoint', 'automation, checkpoint page', ['The automation and the checkpoint are fixed. Only the run is a model turn.']],
+      ['shield', 'Rules on writes', 'tool checks', ['Knowledge tools refuse bad writes, whatever the model asks.']]],
+    ai: [
+      ['mail', 'Read transcripts', 'long text', ['A model is the right tool to read a long meeting.']],
+      ['people', 'Who spoke', 'speakers on evidence', ['It matches speakers to people with a confidence. Code cannot do this well.']],
+      ['check', 'What was decided', 'claims with sources', ['It picks decisions and commitments, and cites the lines.']],
+      ['file', 'Write pages', 'notes people read', ['It writes the meeting page in plain words.']]]},
+  f: {code: [
+      ['clock', 'Xero sync', 'automation script, no model', ['An OpenClaw automation with a script payload calls the Xero plugin\'s tools, then Flow\'s save tool. No model, few calls.', 'Same timer system as the scribes, without the model turn.', 'Your answer: sync is code, to scale and to be free.']],
+      ['coin', 'Money matching', 'payments, invoices, bank lines', ['Fixed, tested rules. The model never decides a money match.']],
+      ['shield', 'Invoice and bill rules', 'When, If, Then', ['Holds, limits and approval routing are fixed checks.']],
+      ['gauge', 'Totals and tax', 'cents, GST, periods', ['Money math is code only.']],
+      ['key', 'Record IDs', 'hidden ID that never changes', ['Each record gets a long hidden ID. Display numbers are separate and can change.']]],
+    ai: [
+      ['file', 'Read bill PDFs', 'check against Xero draft', ['The model reads the supplier PDF. Code compares the totals. From our Xero plugin\'s bill work.']],
+      ['branch', 'Suggest links', 'job, contact, account code', ['The model suggests which job or account a bill or payment belongs to. A person or a rule confirms.']],
+      ['chat', 'Explain Needs a person', 'plain words, a fix to approve', ['The model explains each odd item and proposes the fix.']],
+      ['mail', 'Chase and remind', 'draft reminders', ['A scribe drafts reminders for overdue invoices in the owner\'s voice.']],
+      ['spark', 'Money summary', 'weekly, on the phone', ['A scribe writes a short weekly summary of cash, owed and bills due.']]]}
+};
+['k', 'f'].forEach(function (v) { ['code', 'ai'].forEach(function (side) { SPLIT[v][side].forEach(function (it, i) { EX[v + side + i] = {t: it[1], l: side === 'code' ? 'Code does it' : 'AI does it', d: it[1] + ': ' + it[2] + '.', x: it[3]}; }); }); });
+EX.codehead = {t: 'Code does it', l: 'Lane', d: 'Code does the work that must give the same answer every time.', x: ['No model, no token cost, fully tested.']};
+EX.aihead = {t: 'AI does it', l: 'Lane', d: 'AI does the work that needs reading or judgment, as scheduled scribes or in chat.', x: ['It calls the same tools as code, and those tools check every write.', 'Tokens are spent only here.']};
+function split(el, v) {
+  var D = ExDraw, W = Math.floor(Math.min(el.clientWidth || 960, 980)), b = '', h = 52, gy = 12, L = SPLIT[v];
+  var two = W >= 640, cw = two ? (W - 32) / 2 : W - 20, xs = [10, two ? 22 + cw : 10];
+  var y0 = 64, ycode = y0, yai = two ? y0 : y0 + L.code.length * (h + gy) + 70;
+  b += D.logo(xs[0] + 18, 26, {id: 'codehead', ex: 'codehead', src: v === 'k' ? LOGO.openclaw : LOGO.flow, r: 16}) + D.t(xs[0] + 42, 31, 'CODE DOES IT', 'ex-tm');
+  b += D.badge(xs[1] + 18, two ? 26 : yai - 38, {id: 'aihead', ex: 'aihead', icon: 'agent', r: 16, tone: 'key'}) + D.t(xs[1] + 42, (two ? 26 : yai - 38) + 5, 'AI DOES IT, AS SCRIBES', 'ex-tm');
+  L.code.forEach(function (it, i) { b += D.box(v + 'code' + i, xs[0], ycode + i * (h + gy), cw, h, {icon: it[0], title: it[1], sub: it[2], ex: v + 'code' + i}); });
+  L.ai.forEach(function (it, i) { b += D.box(v + 'ai' + i, xs[1], yai + i * (h + gy), cw, h, {icon: it[0], title: it[1], sub: it[2], ex: v + 'ai' + i, tone: i === 0 ? 'key' : ''}); });
+  var bottom = Math.max(ycode + L.code.length * (h + gy), yai + L.ai.length * (h + gy));
+  D.svg(el, W, bottom + 6, b, v === 'k' ? 'Knowledge: what code does and what AI does' : 'Flow: what code does and what AI does');
+}
+ExCharts.views(document.getElementById('fig-fit'), {label: 'Split', start: 'f', views: [
+  {id: 'k', label: 'Knowledge + Granola', draw: function (el) { split(el, 'k'); }},
+  {id: 'f', label: 'Flow + Xero (proposal)', draw: function (el) { split(el, 'f'); }}
+]});
+</script>
+<script src="kit/explainer.js"></script>
+</body>
+</html>
