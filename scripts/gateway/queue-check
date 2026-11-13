@@ -181,9 +181,9 @@ def pin_note(job: dict, head: str) -> str:
     if any("platform-tofu" in c for c in job["commands"]):
         notes.append(f"run platform-tofu from a clean checkout at {head} "
                      "(git rev-parse HEAD is it; git status --porcelain is empty)")
-    if any("platform-tofu" not in c for c in job["commands"]):
-        notes.append(f"give each gateway script {head}, not main")
-    return "; " + "; ".join(notes)
+    if any("<commit>" in c or re.search(r"\bmain\b", c) for c in job["commands"] if "platform-tofu" not in c):
+        notes.append(f"give each gateway script {head} in place of <commit>, not main")
+    return "".join("; " + n for n in notes)
 
 
 def job(rec: dict, jid: str, approval: dict, head: str, plan, now: datetime.datetime,
@@ -213,6 +213,9 @@ def job(rec: dict, jid: str, approval: dict, head: str, plan, now: datetime.date
         files = diff(approval["base"], head, j["files"])
         if files and "plan" in j and plan is None:
             return PAUSE, f"job {jid}'s files changed since the go: run its plan and pass --plan"
+    if rec["mode"] == "window" and "plan" in j and plan is None:
+        # A window has no files check, so its plan counts are the only check on new cost.
+        return PAUSE, f"job {jid} is a plan job in a window: run its plan at {head[:12]} and pass --plan"
     if plan is not None:
         if rec["mode"] == "queue" and "plan" in j and not files and list(plan) != j["plan"]:
             return STOP, f"plan is {plan}, the record says {j['plan']}"

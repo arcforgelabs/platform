@@ -75,7 +75,7 @@ Details and exact commands: [gateway-access.md, "One go for a queue"](../gateway
 
 - A merge moves main. A checked or running job keeps its pinned commit, so the merge cannot change it. When the merge changes a path in a later job's `files`, the next `queue-check job` lists it as an in-scope fix; a plan that adds a resource, or a changed job table on the record, pauses the job (exit 3). In window mode merges still wait for the queue owner.
 - Merge does not deploy. The workflow validates and plans only. Every deployment needs an explicit [manual cut](../gateway-access.md#manual-deployment-cuts); gateway plans still share the role lock and must not overlap an exclusive role run.
-- So: open and merge PRs at any time. Tell the queue owner before you merge a change to a queued job's `files`.
+- So: open PRs at any time. In queue mode, merge at any time, and tell the queue owner before you merge a change to a queued job's `files`. In window mode, merge only what the queue owner allows until the queue issue closes.
 
 ## 5. Samuel's hand steps
 

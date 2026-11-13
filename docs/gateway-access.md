@@ -414,8 +414,10 @@ The go names no commit; each job checks itself when it runs. Steps:
    more than its named deletes. Exit 3: the fix adds a resource, or the job's
    table changed (a new target, command, delete or plan); this is outside the
    scope (case E), so ask for a new go for that job only. Exit 4: stop; nothing runs.
-   Run `git fetch origin main` first: `--head` must be the go's base or later,
-   and on main, or the job stops (exit 4). Give each gateway script the
+   Run queue-check in a full clone with `origin/main` fetched (`git fetch
+   origin main`): `--head` must be the go's base or later, and on main, or
+   the job stops (exit 4). For a `platform-tofu` plan job, check out the
+   commit, run the plan there, then pass its counts as `--plan`. Give each gateway script the
    commit that exit 0 names, not `main` (`sudo -n platform-wazuh manager
    <commit>`). The job is then pinned: it runs only the commit you checked,
    and a merge after the check cannot change it. The script refuses a commit
@@ -435,9 +437,13 @@ The go names no commit; each job checks itself when it runs. Steps:
 
 **Window mode** is the switch for a faster queue: `mode = "window"` on the
 record, and the line `go window <n> with deletes ...`. A job then runs at any
-main, with no files check, until the queue issue closes. The window has no
-clock by default; Samuel can add one with `for <hours>h` (1 to 12 hours). Deletes are still named, and a plan may not destroy more than its job
-names. Samuel picks the mode; an agent never changes it after his go.
+checked main commit from the go's base on, with no files check, until the queue
+issue closes. The window has no clock by default; Samuel can add one with
+`for <hours>h` (1 to 12 hours). Deletes are still named. A plan job always
+passes `--plan`: the plan may not add more than its `plan` adds, nor destroy
+more than its job names. Because there is no files check, merges wait for the
+queue owner while a window is open ("Locks and merges"). Samuel picks the
+mode; an agent never changes it after his go.
 
 ### Locks and merges
 

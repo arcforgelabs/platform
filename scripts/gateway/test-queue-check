@@ -123,7 +123,7 @@ class QueueCheckTests(unittest.TestCase):
             approval = qc.go(rec, line, MAIN, NOW)
             code, reason = job(rec, "unseal-playbook", approval, NEW, None, NOW, other)
             self.assertEqual(code, qc.RUN)
-            self.assertIn(f"give each gateway script {NEW}, not main", reason)
+            self.assertIn(f"give each gateway script {NEW} in place of <commit>, not main", reason)
             # "main" is not a commit: a job can no longer run whatever main is at run time.
             self.assertEqual(job(rec, "unseal-playbook", approval, "main", None, NOW, other)[0], qc.STOP)
 
@@ -139,13 +139,15 @@ class QueueCheckTests(unittest.TestCase):
         own = lambda base, head, paths: ["ansible/roles/openbao-unseal/tasks/main.yml"]
         reason = job(rec, "unseal-playbook", approval, NEW, None, NOW, own)[1]
         self.assertIn("in-scope fix", reason)
-        self.assertIn(f"give each gateway script {NEW}, not main", reason)
+        self.assertIn(f"give each gateway script {NEW} in place of <commit>, not main", reason)
 
     def test_window_plan_may_not_add_a_resource(self):
         rec = record("window")
         approval = qc.go(rec, "go window 700 with deletes prod-monitoring-93464052", MAIN, NOW)
         none = lambda base, head, paths: []
         self.assertEqual(job(rec, "delete-monitoring", approval, NEW, [1, 0, 1], NOW, none)[0], qc.PAUSE)
+        # No files check in a window, so a plan job must always show its plan.
+        self.assertEqual(job(rec, "delete-monitoring", approval, NEW, None, NOW, none)[0], qc.PAUSE)
         self.assertEqual(job(rec, "delete-monitoring", approval, NEW, [0, 0, 1], NOW, none)[0], qc.RUN)
 
     def test_head_must_be_the_base_or_later_and_on_main_with_real_git(self):
@@ -155,12 +157,13 @@ class QueueCheckTests(unittest.TestCase):
             git("init", "-q", "-b", "main")
             git("config", "user.email", "t@example.invalid")
             git("config", "user.name", "t")
+            git("config", "commit.gpgsign", "false")
             commits = []
             for n in range(3):
                 git("commit", "-q", "--allow-empty", "-m", f"c{n}")
                 commits.append(git("rev-parse", "HEAD"))
             old, base, new = commits
-            git("checkout", "-q", "-b", "side", old)
+            git("checkout", "-q", "-b", "side", base)
             git("commit", "-q", "--allow-empty", "-m", "off main")
             side = git("rev-parse", "HEAD")
             git("checkout", "-q", "main")
@@ -177,8 +180,10 @@ class QueueCheckTests(unittest.TestCase):
                     self.assertEqual(run(base)[0], qc.RUN)
                     # An older commit would undo reviewed fixes under the same go.
                     self.assertEqual(run(old)[0], qc.STOP)
-                    # A commit that is not on main never runs.
-                    self.assertEqual(run(side)[0], qc.STOP)
+                    # A commit after the base but not on main never runs.
+                    code, reason = run(side)
+                    self.assertEqual(code, qc.STOP)
+                    self.assertIn("is not on main", reason)
                 finally:
                     os.chdir(here)
 
