@@ -382,8 +382,14 @@ The go names no commit; each job checks itself when it runs. Steps:
    JSON on the issue. It holds the base commit and a fingerprint of each job.
 5. Before each job, run `queue-check job <record> <id> --approval <json> --head <newest main>`,
    with `--plan ADD,CHANGE,DESTROY` for a plan job. Exit 0: run the job at
-   that main. Exit 3: the job's files or its table changed; check the change
-   against the approved scope, and ask again only if it goes outside it. Exit 4: stop; nothing runs.
+   that main. A fix merged in the job's own files after the go still runs
+   under the same go, because one go covers the scope
+   ([decision framework](decision-framework.md), case D): exit 0 lists the
+   changed files; write them on the Deploy record. A plan job with such a fix
+   must pass `--plan`; it may add no more than its `plan` adds and destroy no
+   more than its named deletes. Exit 3: the fix adds a resource, or the job's
+   table changed (a new target, command, delete or plan); this is outside the
+   scope (case E), so ask for a new go for that job only. Exit 4: stop; nothing runs.
    Give each gateway script `main`, not the commit (`sudo -n platform-wazuh
    manager main`). The script reads main's newest commit once, runs only that
    commit, and prints its first 12 characters; check that they match the
@@ -399,9 +405,9 @@ The go names no commit; each job checks itself when it runs. Steps:
    List each job's OpenBao paths as `key_reads` on the record.
 
 **Window mode** is the switch for a faster queue: `mode = "window"` on the
-record, and the line `go window <n> for <hours>h with deletes ...` (1 to 12
-hours). A job then runs at any main until the window ends, with no files
-check. Deletes are still named, and a plan may not destroy more than its job
+record, and the line `go window <n> with deletes ...`. A job then runs at any
+main, with no files check, until the queue issue closes. The window has no
+clock by default; Samuel can add one with `for <hours>h` (1 to 12 hours). Deletes are still named, and a plan may not destroy more than its job
 names. Samuel picks the mode; an agent never changes it after his go.
 
 ### Locks and merges
@@ -440,9 +446,9 @@ that then waits in line runs at that checked commit, even if main moves or the
 window ends while it waits. Send a queue job when its slot comes.
 
 While a queue is open, merge to platform `main` only what the queue owner
-allows. A merge that changes a path in a job's `files` makes
-`queue-check job` stop that job (exit 3). Check the change against the approved
-scope; ask Samuel again only if it goes outside it.
+allows. A merge that changes a path in a job's `files` is an in-scope fix:
+the job runs under the same go and `queue-check job` lists the files. Only a
+new resource, target, command or delete needs a new go (exit 3).
 Merges do not start an apply. An operator plan takes the shared role lock;
 an exclusive role run refuses it, and it refuses an exclusive role run. Every
 manual deployment is a gateway job with its own Deploy record. Open pull requests at
@@ -497,7 +503,9 @@ OpenBao-only additions to the existing fixed platform-openbao dispatcher:
   only for exactly the three named voters with one leader. No token output.
 
 These are source interfaces, not installed commands or live approval. Each needs
-reviewed merged main, a Deploy record, coordinator slot and Samuel's own typed go.
+reviewed merged main, a Deploy record and one go for the queue that holds
+them (see "One go for a queue"). The locks set the order; there is no
+coordinator slot. A fix in the job's own files runs under that go.
 Drafts and remaining gates: deploy-drafts/openbao-raft/record.md. Customer commands,
 runtime secret-delivery changes (#756/#758) and bootstrap/logging (#748) have
 separate owners; this section changes none of their command contracts.
