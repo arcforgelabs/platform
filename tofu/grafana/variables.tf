@@ -18,7 +18,11 @@ variable "stack_slug" {
 variable "alloy_hosts" {
   type        = set(string)
   description = "Hosts that get their own Alloy push token (ansible/inventory/hosts.yml). Customer hosts join only after Samuel's step 10 yes."
-  default     = ["wazuh-1", "prod-forge-gateway", "prod-staff-keycloak", "prod-keycloak"]
+  default = [
+    "wazuh-1", "prod-forge-gateway", "prod-staff-keycloak", "prod-keycloak",
+    # OpenBao (README, Order step 4). -2 and -3 report once they are built.
+    "prod-forge-openbao", "prod-forge-openbao-2", "prod-forge-openbao-3", "prod-forge-openbao-unseal",
+  ]
 }
 
 variable "samuel_email" {

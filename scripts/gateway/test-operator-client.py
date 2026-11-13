@@ -177,7 +177,13 @@ class IntegrationTests(unittest.TestCase):
                           ("wazuh-agent-keycloak-check", ["agents", "prod-keycloak", sha, "--check"])):
             self.assertEqual([list(row) for row in forced.commands(job + " " + sha)],
                              [["/usr/local/sbin/platform-wazuh", *args]])
+        for host in ("openbao", "openbao-2", "openbao-3", "openbao-unseal"):
+            for suffix, extra in (("", []), ("-check", ["--check"])):
+                self.assertEqual([list(row) for row in forced.commands("wazuh-agent-" + host + suffix + " " + sha)],
+                                 [["/usr/local/sbin/platform-wazuh", "agents", "prod-forge-" + host, sha, *extra]])
         for wire in ("role-run-check " + sha, "wazuh-agent-other-check " + sha, "775 wazuh-manager-check " + sha,
+                     "wazuh-agent-openbao-4 " + sha, "wazuh-agent-openbao-drill " + sha, "wazuh-agent-prod-forge-openbao " + sha,
+                     "wazuh-agent-openbao " + sha + " --check", "wazuh-agent-openbao main",
                      "wazuh-manager-check main", "wazuh-manager-check " + sha + " --limit all"):
             with self.assertRaises(ValueError):
                 forced.commands(wire)
@@ -209,6 +215,31 @@ class IntegrationTests(unittest.TestCase):
         for bad in (wire + " prod-keycloak", wire + " " + "a" * 40, wire + " --check",
                     wire + " --query up", wire + ";id", wire + "\n", "status",
                     "wazuh-status ", " wazuh-status", "775 wazuh-status"):
+            with self.subTest(wire=bad), patch.object(client, "trusted_file") as read:
+                with self.assertRaises(client.Refused):
+                    client.request(bad, cfg)
+                read.assert_not_called()
+            with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": bad}), patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run") as run:
+                self.assertEqual(forced.main(), 2)
+                run.assert_not_called()
+
+    def test_wazuh_alloy_pause_is_one_fixed_command(self):
+        wire = "wazuh-alloy-pause"
+        cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example",
+               "known_hosts": "/unused-fixture", "machine_token_file": "/unused-token"}
+        class CredentialBoundary(Exception):
+            pass
+        with patch.object(client, "trusted_file", side_effect=CredentialBoundary):
+            with self.assertRaises(CredentialBoundary):
+                client.request(wire, cfg)
+        for account in ("arc-operator", "aegis-operator", "samuel"):
+            with self.subTest(account=account), patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+                self.assertEqual(forced.main(), 2 if account == "samuel" else 0)
+                if account == "samuel":
+                    run.assert_not_called()
+                else:
+                    self.assertEqual(run.call_args.args[0], ["/usr/bin/sudo", "-n", "/usr/local/sbin/platform-wazuh", "alloy-pause"])
+        for bad in (wire + " 60", wire + " " + "a" * 40, wire + " --minutes 5", "alloy-pause", wire + "\n", " " + wire):
             with self.subTest(wire=bad), patch.object(client, "trusted_file") as read:
                 with self.assertRaises(client.Refused):
                     client.request(bad, cfg)

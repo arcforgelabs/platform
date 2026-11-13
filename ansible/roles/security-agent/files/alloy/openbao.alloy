@@ -1,4 +1,4 @@
-// bao-1 only: the OpenBao audit log (the OpenBao handover asks for this).
+// OpenBao boxes only: the OpenBao audit log (the OpenBao handover asks for this).
 // Request and response values are HMACs in this log, never plain secrets.
 local.file_match "openbao_audit" {
 	path_targets = [{

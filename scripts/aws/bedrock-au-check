@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Prove the Australian Bedrock route, read-only plus one short model call.
+# Run on workstation-01 in the short admin session (aws login):
+#
+#   scripts/aws/bedrock-au-check
+#
+# Passes only when: data retention is "none" in Sydney and Melbourne; the
+# Australia profile for the model routes only to Sydney and Melbourne; and
+# one call to that profile from Sydney answers. Prints no prompt and no key.
+set -euo pipefail
+
+MODEL="${MODEL:-au.anthropic.claude-sonnet-5-5}"
+die() { printf 'bedrock-au-check: FAIL %s\n' "$*" >&2; exit 1; }
+eval "$(aws configure export-credentials --format env)"
+
+# Signed call to the Bedrock control plane. The session values reach curl on
+# stdin (-K -), never in argv, so no process list shows them.
+bedrock_api() { # region curl-args...
+  local region="$1"; shift
+  {
+    printf 'user = "%s:%s"\n' "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY"
+    [ -z "${AWS_SESSION_TOKEN:-}" ] || printf 'header = "x-amz-security-token: %s"\n' "$AWS_SESSION_TOKEN"
+  } | curl -K - -sS --fail-with-body --aws-sigv4 "aws:amz:$region:bedrock" -H 'Content-Type: application/json' "$@"
+}
+for r in ap-southeast-2 ap-southeast-4; do
+  mode="$(bedrock_api "$r" "https://bedrock.$r.amazonaws.com/data-retention" | jq -r .mode)"
+  [ "$mode" = none ] || die "$r data retention is $mode, not none"
+  echo "bedrock-au-check: $r data retention none"
+done
+
+dest="$(aws bedrock get-inference-profile --region ap-southeast-2 --inference-profile-identifier "$MODEL" --output json |
+  jq -r '[.models[].modelArn | split(":")[3]] | unique | join(" ")')"
+[ "$dest" = "ap-southeast-2 ap-southeast-4" ] || [ "$dest" = ap-southeast-2 ] || [ "$dest" = ap-southeast-4 ] ||
+  die "$MODEL can route to: $dest"
+echo "bedrock-au-check: $MODEL routes to $dest only"
+
+out="$(aws bedrock-runtime converse --region ap-southeast-2 --model-id "$MODEL" \
+  --messages '[{"role":"user","content":[{"text":"Reply with the word ok."}]}]' \
+  --inference-config maxTokens=8 --output json)" || die "the test call failed"
+jq -e '.usage.outputTokens > 0' <<<"$out" >/dev/null || die "the test call gave no output"
+echo "bedrock-au-check: one call to $MODEL from Sydney answered"

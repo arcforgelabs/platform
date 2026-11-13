@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Set up the Amazon Web Services account for Claude in Australia, once
+# (Amazon Bedrock, Sydney and Melbourne only, zero data retention).
+# Run on workstation-01 in Samuel's short admin session (`aws login`, the
+# YubiKey as the root or admin second factor), in its own AWS CLI folder:
+#
+#   export AWS_CONFIG_FILE="$HOME/.aws-arcforge/config" AWS_SHARED_CREDENTIALS_FILE="$HOME/.aws-arcforge/credentials"
+#   aws login --region ap-southeast-2
+#   ACCOUNT=<12 digits> BUDGET_EMAIL=<address> scripts/aws/bedrock-au-account
+#
+# It makes, if missing, and checks:
+#   Retention: Bedrock data retention mode "none" (zero data retention) in
+#     ap-southeast-2 and ap-southeast-4, read back after the write.
+#   Caller: IAM user clawrouter-bedrock-au with one inline policy. It can
+#     call only Australia inference profiles (au.*) and models in Sydney and
+#     Melbourne, and it can use a Bedrock API key. It has no console
+#     password and no access key. scripts/aws/bedrock-au-key mints its key.
+#   Budget: BUDGET (default 100) US dollars a month, emails at 80 and 100 per
+#     cent of actual spend and 100 per cent of forecast to BUDGET_EMAIL.
+# It changes nothing else and prints no secret. Safe to run again.
+set -euo pipefail
+umask 077
+
+REGIONS=(ap-southeast-2 ap-southeast-4)
+USER_NAME="${USER_NAME:-clawrouter-bedrock-au}"
+BUDGET="${BUDGET:-100}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+die() { printf 'bedrock-au-account: %s\n' "$*" >&2; exit 1; }
+
+[[ "${ACCOUNT:-}" =~ ^[0-9]{12}$ ]] || die "set ACCOUNT to the 12-digit account id"
+[[ "${BUDGET_EMAIL:-}" == *@* ]] || die "set BUDGET_EMAIL to the address for budget emails"
+[[ "$BUDGET" =~ ^[0-9]+$ ]] || die "BUDGET is a whole number of US dollars"
+command -v aws >/dev/null || die "the AWS CLI v2 is not installed"
+command -v jq >/dev/null || die "jq is not installed"
+
+caller="$(aws sts get-caller-identity --output json)" || die "no AWS session: run aws login first"
+[ "$(jq -r .Account <<<"$caller")" = "$ACCOUNT" ] || die "the session is for another account"
+
+# Short-lived session values go to curl in its environment, never in argv.
+eval "$(aws configure export-credentials --format env)"
+[ -n "${AWS_SESSION_TOKEN:-}" ] || die "use a short sign-in session (aws login), not a long-lived access key"
+
+# Signed call to the Bedrock control plane. The session values reach curl on
+# stdin (-K -), never in argv, so no process list shows them.
+bedrock_api() { # region curl-args...
+  local region="$1"; shift
+  {
+    printf 'user = "%s:%s"\n' "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY"
+    [ -z "${AWS_SESSION_TOKEN:-}" ] || printf 'header = "x-amz-security-token: %s"\n' "$AWS_SESSION_TOKEN"
+  } | curl -K - -sS --fail-with-body --aws-sigv4 "aws:amz:$region:bedrock" -H 'Content-Type: application/json' "$@"
+}
+retention() { # region [mode]: read, or set then read, the account mode
+  if [ -n "${2:-}" ]; then
+    bedrock_api "$1" -X PUT -d "{\"mode\":\"$2\"}" "https://bedrock.$1.amazonaws.com/data-retention" >/dev/null
+  fi
+  bedrock_api "$1" "https://bedrock.$1.amazonaws.com/data-retention" | jq -r .mode
+}
+for r in "${REGIONS[@]}"; do
+  [ "$(retention "$r")" = none ] || retention "$r" none >/dev/null
+  [ "$(retention "$r")" = none ] || die "$r: data retention is not none after the write"
+  echo "bedrock-au-account: $r data retention none"
+done
+
+aws iam get-user --user-name "$USER_NAME" >/dev/null 2>&1 ||
+  aws iam create-user --user-name "$USER_NAME" --tags Key=owner,Value=platform Key=purpose,Value=bedrock-au >/dev/null
+policy="$(mktemp)"; trap 'rm -f "$policy"' EXIT
+sed "s/{ACCOUNT}/$ACCOUNT/g" "$HERE/bedrock-au-policy.json" >"$policy"
+aws iam put-user-policy --user-name "$USER_NAME" --policy-name bedrock-au-invoke --policy-document "file://$policy"
+[ "$(aws iam list-access-keys --user-name "$USER_NAME" --query 'length(AccessKeyMetadata)')" = 0 ] ||
+  die "$USER_NAME has an access key; it must use a Bedrock API key only"
+echo "bedrock-au-account: user $USER_NAME has the Australia-only policy"
+
+if ! aws budgets describe-budget --account-id "$ACCOUNT" --budget-name bedrock-au-monthly >/dev/null 2>&1; then
+  sub="[{\"SubscriptionType\":\"EMAIL\",\"Address\":\"$BUDGET_EMAIL\"}]"
+  aws budgets create-budget --account-id "$ACCOUNT" \
+    --budget "{\"BudgetName\":\"bedrock-au-monthly\",\"BudgetLimit\":{\"Amount\":\"$BUDGET\",\"Unit\":\"USD\"},\"TimeUnit\":\"MONTHLY\",\"BudgetType\":\"COST\"}" \
+    --notifications-with-subscribers \
+      "[{\"Notification\":{\"NotificationType\":\"ACTUAL\",\"ComparisonOperator\":\"GREATER_THAN\",\"Threshold\":80,\"ThresholdType\":\"PERCENTAGE\"},\"Subscribers\":$sub},
+        {\"Notification\":{\"NotificationType\":\"ACTUAL\",\"ComparisonOperator\":\"GREATER_THAN\",\"Threshold\":100,\"ThresholdType\":\"PERCENTAGE\"},\"Subscribers\":$sub},
+        {\"Notification\":{\"NotificationType\":\"FORECASTED\",\"ComparisonOperator\":\"GREATER_THAN\",\"Threshold\":100,\"ThresholdType\":\"PERCENTAGE\"},\"Subscribers\":$sub}]"
+fi
+echo "bedrock-au-account: budget bedrock-au-monthly is set"
