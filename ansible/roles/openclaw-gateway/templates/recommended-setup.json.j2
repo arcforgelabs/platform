@@ -49,7 +49,7 @@
       },
     },
   },
-  'mcp': {'sessionIdleTtlMs': 600000, 'apps': {'sandboxOrigin': 'https://' ~ openclaw_gateway_widget_hostname}},
+  'mcp': {'sessionIdleTtlMs': 600000, 'apps': {'sandboxOrigin': 'https://' ~ openclaw_gateway_widget_hostname, 'sandboxPort': 18790}},
   'agents': {'defaults': {'sandbox': {
     'mode': 'all', 'backend': 'docker', 'scope': 'session',
     'workspaceAccess': 'rw', 'docker': {'network': 'none'},
