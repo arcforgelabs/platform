@@ -192,7 +192,8 @@ resource "keycloak_required_action" "recovery_codes" {
 # "browser" flow leaves the recovery code form DISABLED, so codes could be
 # made but never used (found by the console sign-in test, 27 Oct 2026). The
 # second step accepts a one-time code, a security key or a recovery code;
-# The second step runs for every account that has a second factor.
+# The second step runs for every account that has a second factor. A sign-in
+# rule (signin-rules.tf) replaces it for the people the rule covers.
 resource "keycloak_authentication_flow" "browser" {
   realm_id    = keycloak_realm.arcforge.id
   alias       = "arcforge browser"
@@ -493,8 +494,10 @@ resource "cloudflare_zero_trust_access_identity_provider" "arcforge" {
     # two accounts gets no claim at all (Keycloak 26.8.1, proved 11 Nov 2026).
     scopes           = ["openid", "email", "profile", "organization:*"]
     email_claim_name = "email"
-    claims           = ["groups", "group_paths", "organization", "uid"]
-    pkce_enabled     = true
+    # amr: the sign-in methods, so a door can ask for a security key
+    # ("hwk"; signin-rules.tf).
+    claims       = ["groups", "group_paths", "organization", "uid", "amr"]
+    pkce_enabled = true
   }
 }
 

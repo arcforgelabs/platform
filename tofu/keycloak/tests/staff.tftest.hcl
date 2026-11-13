@@ -90,3 +90,42 @@ run "unsupported_annotation_shapes_are_not_stringified" {
   }
   expect_failures = [var.application_user_profile_json]
 }
+
+run "signin_rules" {
+  command = plan
+  variables {
+    clawrouter_admins = ["staff@arcforge.au", "revoked@arcforge.au"]
+  }
+  assert {
+    condition     = keycloak_group_memberships.staff_signin.members == toset(["staff@arcforge.au"])
+    error_message = "Every enabled staff member, and only they, gets the second-step floor."
+  }
+  assert {
+    condition     = keycloak_group_memberships.clawrouter_admins.members == toset(["staff@arcforge.au"])
+    error_message = "A revoked ClawRouter administrator keeps no security key rule membership."
+  }
+  assert {
+    condition = (keycloak_authentication_execution.browser_key.requirement == "REQUIRED" &&
+      keycloak_authentication_execution.browser_key.authenticator == "webauthn-authenticator" &&
+      keycloak_authentication_execution.browser_rule_none_yet.requirement == "REQUIRED" &&
+      keycloak_authentication_execution.browser_rule_none_yet.authenticator == "auth-otp-form" &&
+      keycloak_authentication_execution_config.browser_key_condition.config.condUserRole == "signin-security-key" &&
+    alltrue([for c in keycloak_authentication_execution_config.browser_second_step_not_rule : c.config.negate == "true"]))
+    error_message = "The security key rule needs a key; the second-step rule makes a set-up; the optional step skips rule holders."
+  }
+  assert {
+    condition = (contains(cloudflare_zero_trust_access_identity_provider.arcforge.config.claims, "amr") &&
+      keycloak_generic_protocol_mapper.cloudflare_access_amr.protocol_mapper == "oidc-amr-mapper" &&
+      keycloak_authentication_execution_config.amr["key"].config["default.reference.value"] == "hwk" &&
+    alltrue([for c in keycloak_authentication_execution_config.amr : c.config["default.reference.maxAge"] == "36000"]))
+    error_message = "Access gets amr; a security key step names hwk; every step keeps its name for the session."
+  }
+}
+
+run "clawrouter_admins_are_staff" {
+  command = plan
+  variables {
+    clawrouter_admins = ["person@example.com"]
+  }
+  expect_failures = [var.clawrouter_admins]
+}
