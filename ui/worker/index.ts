@@ -28,6 +28,7 @@ import { handleAccounts } from './routes/accounts'
 import { boxesOn, handleBoxes } from './routes/boxes'
 import { json, type Route, type RouteContext } from './routes/context'
 import { handleCredits } from './routes/credits'
+import { handleGrants } from './routes/grants'
 import { handleTeam } from './routes/team'
 import { handleRunner, type RunnerEnv } from './runner'
 
@@ -42,7 +43,13 @@ export interface Env extends CheckoutEnv, CreditsEnv, KeycloakEnv, RunnerEnv {
 }
 
 // Each part of the account model owns one file; this list only joins them.
-const routes: Route[] = [handleAccounts, handleCredits, handleTeam, handleBoxes]
+const routes: Route[] = [
+  handleAccounts,
+  handleCredits,
+  handleGrants,
+  handleTeam,
+  handleBoxes,
+]
 
 const MAX_BODY = 8 * 1024
 

@@ -359,6 +359,30 @@ typed yes when the task authority already covers the step: the
 | YubiKey sign-in in the window that `scripts/openbao/staff-approve.sh` opens (with `--expect`, no typed `yes`) | One batch of `mint-token` and `linode-mint-token` runs, at most 8: each run reads the Cloudflare master or the Linode parent from OpenBao once (platform#221, #690) |
 | A provider console click (for example **Copy** on a new Tailscale OAuth client) | Only where the provider has no API; `scripts/gateway/place-copied` then moves it with no paste |
 
+### Rehearsal before the ask
+
+Run each job's rehearsal before you ask Samuel for a go, and write the results
+in the Deploy record's **Rehearsal** section. A fault then shows before the go,
+not in the live run.
+
+1. **Plan:** `sudo -n platform-tofu plan tofu/<stack>` for a stack job; write
+   its add, change and destroy counts.
+2. **Dry run:** the job's check mode, which shows each change and makes none:
+   `platform-customer-gateway check`, `platform-team-gateway check`,
+   `platform-wazuh ... --check`, or for OpenBao `sudo -n platform-openbao
+   playbook-check|raft-playbook-check|unseal-playbook-check|agent-check main`.
+   A check step holds the same locks as the real step. A step with no check
+   mode (a script step such as `init`) writes `none:` and the reason.
+3. **Route check:** on Arc's fixed route, send `admit <job>` (for example
+   `admit wazuh-manager <main sha>`). It runs nothing. It checks the route,
+   the account and that sudo allows each command (`sudo -n -l`). Exit 0:
+   admitted; exit 3: sudo refuses a command, so a route is missing; build it
+   first (a pull request and a role run).
+4. **Key scopes:** `scripts/gateway/queue-check preflight <record>`.
+
+A fix found here goes into the job's own files and runs under the same go
+(see "One go for a queue").
+
 ### One go for a queue
 
 Use a queue go only where the [decision framework](decision-framework.md)
@@ -382,8 +406,14 @@ The go names no commit; each job checks itself when it runs. Steps:
    JSON on the issue. It holds the base commit and a fingerprint of each job.
 5. Before each job, run `queue-check job <record> <id> --approval <json> --head <newest main>`,
    with `--plan ADD,CHANGE,DESTROY` for a plan job. Exit 0: run the job at
-   that main. Exit 3: the job's files or its table changed; check the change
-   against the approved scope, and ask again only if it goes outside it. Exit 4: stop; nothing runs.
+   that main. A fix merged in the job's own files after the go still runs
+   under the same go, because one go covers the scope
+   ([decision framework](decision-framework.md), case D): exit 0 lists the
+   changed files; write them on the Deploy record. A plan job with such a fix
+   must pass `--plan`; it may add no more than its `plan` adds and destroy no
+   more than its named deletes. Exit 3: the fix adds a resource, or the job's
+   table changed (a new target, command, delete or plan); this is outside the
+   scope (case E), so ask for a new go for that job only. Exit 4: stop; nothing runs.
    Give each gateway script `main`, not the commit (`sudo -n platform-wazuh
    manager main`). The script reads main's newest commit once, runs only that
    commit, and prints its first 12 characters; check that they match the
@@ -399,10 +429,27 @@ The go names no commit; each job checks itself when it runs. Steps:
    List each job's OpenBao paths as `key_reads` on the record.
 
 **Window mode** is the switch for a faster queue: `mode = "window"` on the
-record, and the line `go window <n> for <hours>h with deletes ...` (1 to 12
-hours). A job then runs at any main until the window ends, with no files
-check. Deletes are still named, and a plan may not destroy more than its job
+record, and the line `go window <n> with deletes ...`. A job then runs at any
+main, with no files check, until the queue issue closes. The window has no
+clock by default; Samuel can add one with `for <hours>h` (1 to 12 hours). Deletes are still named, and a plan may not destroy more than its job
 names. Samuel picks the mode; an agent never changes it after his go.
+
+### Lanes
+
+[`scripts/gateway/lanes.toml`](../scripts/gateway/lanes.toml) gives each job
+type one lane. Samuel approves the list in its pull request; a change to it is
+a new pull request.
+
+- **no-stop:** runs with no go when it is reviewed main, its rehearsal passed
+  and it has a Deploy record. Give each job its `type` on the queue record and
+  run `queue-check auto <record> --main <main>` in place of `go`. It refuses a
+  record that holds any other lane, a delete or window mode.
+- **one-sitting:** Samuel at his hardware key, once for the queue. No typed go.
+- **named-go:** Samuel's typed go that names it (`go queue <n> ...`): a
+  delete, a new cost, a new supplier, customer data or a first run. A job with
+  no `type`, or with a delete, is in this lane.
+
+`queue-check job` still checks each job before it runs, in every lane.
 
 ### Locks and merges
 
@@ -440,9 +487,9 @@ that then waits in line runs at that checked commit, even if main moves or the
 window ends while it waits. Send a queue job when its slot comes.
 
 While a queue is open, merge to platform `main` only what the queue owner
-allows. A merge that changes a path in a job's `files` makes
-`queue-check job` stop that job (exit 3). Check the change against the approved
-scope; ask Samuel again only if it goes outside it.
+allows. A merge that changes a path in a job's `files` is an in-scope fix:
+the job runs under the same go and `queue-check job` lists the files. Only a
+new resource, target, command or delete needs a new go (exit 3).
 Merges do not start an apply. An operator plan takes the shared role lock;
 an exclusive role run refuses it, and it refuses an exclusive role run. Every
 manual deployment is a gateway job with its own Deploy record. Open pull requests at
@@ -497,7 +544,9 @@ OpenBao-only additions to the existing fixed platform-openbao dispatcher:
   only for exactly the three named voters with one leader. No token output.
 
 These are source interfaces, not installed commands or live approval. Each needs
-reviewed merged main, a Deploy record, coordinator slot and Samuel's own typed go.
+reviewed merged main, a Deploy record and one go for the queue that holds
+them (see "One go for a queue"). The locks set the order; there is no
+coordinator slot. A fix in the job's own files runs under that go.
 Drafts and remaining gates: deploy-drafts/openbao-raft/record.md. Customer commands,
 runtime secret-delivery changes (#756/#758) and bootstrap/logging (#748) have
 separate owners; this section changes none of their command contracts.

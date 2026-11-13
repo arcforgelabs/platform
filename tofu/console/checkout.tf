@@ -1,5 +1,5 @@
-# The public test checkout (ui/worker/checkout.ts, ui/docs/checkout-test-mode.md,
-# platform#1078). Off until test_checkout is true; then all or none.
+# The console checkout (ui/worker/checkout.ts, ui/docs/checkout-test-mode.md,
+# platform#1078). Off until checkout_open is true; then all or none.
 #
 #   /buy, /buy/status    the buy pages (the SPA shell and its static files)
 #   /checkout/*          order, status and Stripe session routes
@@ -9,32 +9,36 @@
 # than the console app, so a buyer with no Arc Forge sign-in can reach them.
 # Every /api/* route keeps the console app. The Worker guards the public
 # routes itself: exact Origin, Turnstile, the native rate limiter and the
-# Stripe signature. Test mode only: the Worker refuses a live key or event.
+# Stripe signature. The Stripe key's prefix sets the mode: rk_test_ is the
+# sandbox, rk_live_ is live. Live (Samuel, 13 Nov 2026: go-live drips in):
+# a locked price is on sale to every account; a draft price sells only to an
+# account with a staff grant (D1 account_grants), whose coupon the Worker
+# puts on the session itself. No person types a code.
 #
 # Needs order_db_bound (the D1 order database) and, on the apply key,
 # Turnstile Sites Write (README, Credentials). The Stripe values come from
-# the apply env: a restricted sandbox key and the webhook endpoint's signing
-# secret (tofu/stripe, platform#815).
+# the apply env: a restricted key and the webhook endpoint's signing secret
+# (tofu/stripe, platform#815).
 
-variable "test_checkout" {
+variable "checkout_open" {
   type        = bool
-  description = "Open the public test checkout: bindings, Turnstile, rate limiter and the public paths."
+  description = "Open the console checkout: bindings, Turnstile, rate limiter and the public paths."
   default     = false
 
   # The Stripe values are in the apply env only (a plan key holds no write
   # key), so a hand plan cannot check them: without them the Worker's
   # checkout answers 503 (fail closed), never a live charge.
   validation {
-    condition     = !var.test_checkout || (var.order_db_bound && length(var.checkout_price_ids) > 0)
-    error_message = "test_checkout needs order_db_bound and at least one price in checkout_price_ids."
+    condition     = !var.checkout_open || (var.order_db_bound && length(var.checkout_price_ids) > 0)
+    error_message = "checkout_open needs order_db_bound and at least one price in checkout_price_ids."
   }
 }
 
 # Product name (catalogue/boxes.json key, the checkout sku) to its Stripe
-# test price. Each price has lookup_key = the product name (catalogue/README.md).
+# price. Each price has lookup_key = the product name (catalogue/README.md).
 variable "checkout_price_ids" {
   type        = map(string)
-  description = "catalogue/boxes.json product name -> Stripe test price ID. Only these products are on sale."
+  description = "catalogue/boxes.json product name -> Stripe price ID (in the key's mode). Only these products are on sale."
   default     = {}
 
   validation {
@@ -49,43 +53,62 @@ variable "catalogue_file" {
   default     = "../../catalogue/boxes.json"
 }
 
-variable "stripe_test_secret_key" {
-  type        = string
-  sensitive   = true
-  description = "A restricted Stripe sandbox key (rk_test_). From the apply env; never typed."
-  default     = ""
+# tofu/stripe output promotion_coupons, placed by platform-console
+# stripe-values: the coupon a grant of each promotion applies.
+variable "checkout_coupons" {
+  type = map(object({
+    coupon   = string
+    products = list(string)
+  }))
+  description = "catalogue/promotions.json name -> {Stripe coupon ID, the products it covers}."
+  default     = {}
 
   validation {
-    condition     = var.stripe_test_secret_key == "" || startswith(var.stripe_test_secret_key, "rk_test_")
-    error_message = "Only a restricted sandbox key (rk_test_) is accepted."
+    condition = alltrue([for name, c in var.checkout_coupons :
+      can(regex("^[a-z][a-z0-9-]{0,39}$", name)) && can(regex("^[A-Za-z0-9_-]{1,64}$", c.coupon)) && length(c.products) > 0
+    ])
+    error_message = "Each coupon needs a promotion name, a Stripe coupon ID and at least one product."
   }
 }
 
-variable "stripe_test_webhook_secret" {
+variable "stripe_secret_key" {
   type        = string
   sensitive   = true
-  description = "The signing secret of the sandbox webhook endpoint for /webhooks/stripe. From the apply env."
+  description = "A restricted Stripe key: rk_live_ (live) or rk_test_ (sandbox). From the apply env; never typed."
   default     = ""
 
   validation {
-    condition     = var.stripe_test_webhook_secret == "" || startswith(var.stripe_test_webhook_secret, "whsec_")
+    condition     = var.stripe_secret_key == "" || startswith(var.stripe_secret_key, "rk_live_") || startswith(var.stripe_secret_key, "rk_test_")
+    error_message = "Only a restricted Stripe key (rk_live_ or rk_test_) is accepted."
+  }
+}
+
+variable "stripe_webhook_secret" {
+  type        = string
+  sensitive   = true
+  description = "The signing secret of the webhook endpoint for /webhooks/stripe (tofu/stripe). From the apply env."
+  default     = ""
+
+  validation {
+    condition     = var.stripe_webhook_secret == "" || startswith(var.stripe_webhook_secret, "whsec_")
     error_message = "Give the endpoint's signing secret (whsec_)."
   }
 }
 
 locals {
-  checkout  = var.test_checkout ? 1 : 0
+  checkout  = var.checkout_open ? 1 : 0
   catalogue = jsondecode(file(var.catalogue_file))
   checkout_catalogue = [for sku in sort(keys(var.checkout_price_ids)) : {
-    sku      = sku
-    label    = try(local.catalogue[sku].label, null)
-    price_id = var.checkout_price_ids[sku]
+    sku         = sku
+    label       = try(local.catalogue[sku].label, null)
+    price_id    = var.checkout_price_ids[sku]
+    price_state = try(local.catalogue[sku].price_state, "draft")
   }]
   # The SPA shell the buy pages load, plus the Worker's public routes.
   checkout_public_paths = ["buy", "checkout", "webhooks/stripe", "assets", "fonts", "themes", "theme-boot.js", "favicon.svg", "manifest.webmanifest"]
   # Paths the Worker answers before the static files: its routes and the
   # buy pages' Turnstile CSP (ui/worker/index.ts).
-  checkout_worker_first = var.test_checkout ? ["/checkout/*", "/webhooks/stripe", "/buy", "/buy/*"] : []
+  checkout_worker_first = var.checkout_open ? ["/checkout/*", "/webhooks/stripe", "/buy", "/buy/*"] : []
 }
 
 resource "terraform_data" "catalogue_check" {
@@ -143,11 +166,12 @@ locals {
     { type = "ratelimit", name = "CHECKOUT_LIMITER", namespace_id = "1078", simple = { limit = 10, period = 60 } },
     { type = "plain_text", name = "CHECKOUT_ORIGIN", text = "https://${var.hostname}" },
     { type = "plain_text", name = "CHECKOUT_CATALOGUE", text = jsonencode(local.checkout_catalogue) },
+    { type = "plain_text", name = "CHECKOUT_COUPONS", text = jsonencode(var.checkout_coupons) },
     { type = "plain_text", name = "TURNSTILE_SITE_KEY", text = one(cloudflare_turnstile_widget.checkout[*].sitekey) },
     { type = "secret_text", name = "TURNSTILE_SECRET_KEY", text = one(cloudflare_turnstile_widget.checkout[*].secret) },
-    { type = "secret_text", name = "STRIPE_SECRET_KEY", text = var.stripe_test_secret_key, set = nonsensitive(var.stripe_test_secret_key != "") },
-    { type = "secret_text", name = "STRIPE_WEBHOOK_SECRET", text = var.stripe_test_webhook_secret, set = nonsensitive(var.stripe_test_webhook_secret != "") },
+    { type = "secret_text", name = "STRIPE_SECRET_KEY", text = var.stripe_secret_key, set = nonsensitive(var.stripe_secret_key != "") },
+    { type = "secret_text", name = "STRIPE_WEBHOOK_SECRET", text = var.stripe_webhook_secret, set = nonsensitive(var.stripe_webhook_secret != "") },
     # An empty Stripe value (a hand plan: the values are in the apply env
     # only) gives no binding, never an empty one.
-  ] : { for k, v in b : k => v if k != "set" } if var.test_checkout && try(b.set, true)]
+  ] : { for k, v in b : k => v if k != "set" } if var.checkout_open && try(b.set, true)]
 }

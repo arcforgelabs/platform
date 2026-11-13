@@ -38,7 +38,7 @@ TEAM = "team-server"
 def order(**kw):
     base = {
         "order_id": ORDER_A, "account_id": "c7k2mq", "buyer_uid": BUYER, "sku": "personal",
-        "agent_name": "Acme", "paid": True, "livemode": True,
+        "agent_name": "Acme", "paid": True, "livemode": True, "free": False,
     }
     base.update(kw)
     return base
@@ -111,9 +111,73 @@ class OrderChecks(unittest.TestCase):
             r.check_order(order(), draft, set())
         r.check_order(order(livemode=False), draft, {"c7k2mq"})
 
+    def test_a_live_order_at_a_draft_price_builds_only_when_our_coupon_made_it_free(self):
+        # Samuel, 13 Nov 2026: go-live drips in through staff grants.
+        draft = {"personal": {"price_state": "draft"}}
+        r.check_order(order(free=True), draft, set())
+        with self.assertRaises(Refused):
+            r.check_order(order(free=False), draft, set())
+        with self.assertRaises(Refused):
+            r.check_order(order(free="yes"), CATALOGUE, set())
+
+    def test_stripe_decides_free_from_the_invoice_and_our_coupon(self):
+        draft = {"personal": {"price_state": "draft"}}
+        promos = {"ours": {"percent_off": 100, "products": ["personal"]},
+                  "half": {"percent_off": 50, "products": ["personal"]},
+                  "team": {"percent_off": 100, "products": ["team-server"]}}
+        zero = {"status": "paid", "livemode": True, "total": 0, "amount_paid": 0}
+        ours = {"id": "co_1", "percent_off": 100, "livemode": True,
+                "metadata": {"promotion": "ours", "catalogue": "promotions"}}
+
+        def verify(invoice=zero, discounts=({"coupon": {"id": "co_1"}},), coupon=ours, promotions=promos):
+            seen = []
+
+            def get(path):
+                seen.append(path)
+                if path.startswith("/v1/coupons/"):
+                    return coupon
+                return subscription(latest_invoice=invoice, discounts=list(discounts))
+            return r.verify_order(row(), get, OWNER, draft, set(), promotions), seen
+
+        got, seen = verify()
+        self.assertIs(got["free"], True)
+        self.assertEqual(seen[1], "/v1/coupons/co_1")
+        # Both Stripe shapes of a discount's coupon, object or ID.
+        for discount in ({"coupon": "co_1"}, {"source": {"coupon": "co_1"}}, {"source": {"coupon": {"id": "co_1"}}}):
+            self.assertIs(verify(discounts=(discount,))[0]["free"], True)
+        bad = [
+            dict(invoice={"status": "paid", "livemode": True, "total": 4500, "amount_paid": 4500}),
+            dict(invoice={"status": "paid", "livemode": True, "total": 0, "amount_paid": 1}),
+            dict(invoice={"status": "paid", "livemode": True, "total": 0.0, "amount_paid": 0}),
+            dict(invoice={"status": "paid", "livemode": True}),
+            dict(discounts=()),
+            dict(discounts=({"coupon": "co_1"}, {"coupon": "co_1"})),
+            dict(discounts=({"coupon": "co_1/../../customers"},)),
+            dict(discounts=("di_1",)),
+            dict(coupon={**ours, "percent_off": 99}),
+            dict(coupon={**ours, "livemode": False}),
+            dict(coupon={**ours, "id": "co_2"}),
+            dict(coupon={**ours, "metadata": {"promotion": "ours"}}),
+            dict(coupon={**ours, "metadata": {"promotion": "gone", "catalogue": "promotions"}}),
+            dict(coupon={**ours, "metadata": {"promotion": "half", "catalogue": "promotions"}}),
+            dict(coupon={**ours, "metadata": {"promotion": "team", "catalogue": "promotions"}}),
+            dict(coupon={**ours, "metadata": {"promotion": ["ours"], "catalogue": "promotions"}}),
+            dict(promotions=None),
+        ]
+        for case in bad:
+            with self.subTest(case=case), self.assertRaises(Refused):
+                verify(**case)
+
+    def test_a_paid_order_asks_stripe_for_no_coupon(self):
+        seen = []
+        got = r.verify_order(row(), lambda path: seen.append(path) or subscription(), OWNER, CATALOGUE, set(), {})
+        self.assertIs(got["free"], False)
+        self.assertEqual(len(seen), 1)
+
     def test_the_repository_catalogue_loads(self):
-        catalogue, accounts = r.load_catalogue(str(REPO))
+        catalogue, accounts, promotions = r.load_catalogue(str(REPO))
         self.assertIn("c0test", accounts)
+        self.assertEqual(promotions["arcforge-team-server"]["products"], ["team-server"])
         for sku in catalogue:
             r.build_of(sku, catalogue)
 
@@ -127,11 +191,13 @@ class OrderChecks(unittest.TestCase):
             ({}, []),
             ({"personal": {"price_state": "draft"}}, ["not-an-id"]),
         ]
-        for catalogue, accounts in cases:
+        for catalogue, accounts in cases + [({"personal": {"price_state": "draft"}}, "bad-promotion")]:
             with self.subTest(catalogue=catalogue, accounts=accounts), tempfile.TemporaryDirectory() as root:
                 os.makedirs(os.path.join(root, "catalogue"))
                 Path(root, r.CATALOGUE).write_text(json.dumps(catalogue))
-                Path(root, r.TEST_ACCOUNTS).write_text(json.dumps(accounts))
+                promotions = {"deal": {"products": ["not-in-catalogue"]}} if accounts == "bad-promotion" else {}
+                Path(root, r.TEST_ACCOUNTS).write_text(json.dumps([] if accounts == "bad-promotion" else accounts))
+                Path(root, r.PROMOTIONS).write_text(json.dumps(promotions))
                 with self.assertRaises(Refused):
                     r.load_catalogue(root)
 
@@ -418,7 +484,7 @@ def row(**kw):
 
 def subscription(**kw):
     base = {"status": "active", "livemode": True, "metadata": {"order_id": ORDER_A},
-            "latest_invoice": {"status": "paid", "livemode": True},
+            "latest_invoice": {"status": "paid", "livemode": True, "total": 4500, "amount_paid": 4500},
             "items": {"data": [{"quantity": 1, "price": {"lookup_key": "personal"}}]}}
     base.update(kw)
     return base
@@ -506,6 +572,7 @@ def checkout(root, catalogue=None, files=None):
     Path(root, "catalogue").mkdir()
     Path(root, "catalogue/boxes.json").write_text(json.dumps(catalogue or CATALOGUE))
     Path(root, "catalogue/test-accounts.json").write_text(json.dumps(["c0test"]))
+    Path(root, "catalogue/promotions.json").write_text(json.dumps({}))
     Path(root, "customers").mkdir()
     for name, text in (files or {}).items():
         Path(root, "customers", name).write_text(text)
@@ -556,7 +623,7 @@ class VerifyOrder(unittest.TestCase):
     def test_the_stripe_path_names_only_the_subscription(self):
         seen = []
         r.verify_order(row(), lambda path: seen.append(path) or subscription(), OWNER, CATALOGUE, set())
-        self.assertEqual(seen, [f"/v1/subscriptions/{SUB}?expand[]=latest_invoice"])
+        self.assertEqual(seen, [f"/v1/subscriptions/{SUB}?expand[]=latest_invoice&expand[]=discounts"])
 
 
 class RunnerAPIClient(unittest.TestCase):
@@ -827,6 +894,27 @@ class BuildBox(unittest.TestCase):
             state, gh, api, _ = self.run_build(d, tofu, backup=backup, state=r.load_state(d, ORDER_A))
             self.assertEqual(state["done"], [4, 5, 6, 7, 8, 9])
             self.assertEqual(api.reports[-1], (ORDER_A, "built", 9, self.BOX))
+
+    def test_stage_8_sets_the_router_policy_once_before_the_role_run(self):
+        with tempfile.TemporaryDirectory() as d:
+            tofu = FakeTofu({"tofu/customers": [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+            order_seen, ran = [], []
+            gh, api = FakeGitHub(), FakeAPI()
+            gh.issues.append({"number": 901, "body": r.record_marker(ORDER_A)})
+
+            @contextlib.contextmanager
+            def checkout(sha):
+                yield d
+
+            deps = {"api": api, "gh": gh, "state": d, "checkout": checkout, "tofu": tofu,
+                    "keycloak_new_box": lambda *a: None, "backup_key": lambda box, dest: None,
+                    "router": lambda box, account, sku, dest: order_seen.append((box, account, sku)) or "policy set",
+                    "gateway": lambda mode, box, sha: ran.append(mode) or 0}
+            state = {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901}
+            done = r.build_box(state, deps)
+            self.assertEqual(order_seen, [(self.BOX, "c7k2mq", order()["sku"])])
+            self.assertTrue(done["router_noted"])
+            self.assertEqual(ran, ["apply", "restore-test"])
 
     def test_the_mint_ask_names_only_the_box_and_no_value(self):
         ask = r.mint_ask(self.BOX)
