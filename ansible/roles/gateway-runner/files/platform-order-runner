@@ -14,11 +14,18 @@ NOT LIVE. This file holds every stage (to_merge, build_box) and the host
 wiring (run_once). It is installed off: no timer runs it until the activation
 Deploy record. `run` stops at the preflight until every gate below holds.
 
-One order at a time: tick() takes the oldest open order and goes no further
-until it is built, waiting or halted.
+Many orders at the same time: the role starts a pool of workers
+(platform-order-runner@<n>, platform_order_runner_workers). Each worker runs
+tick(): it takes a lease on the oldest open order that no other worker holds
+and whose account has no other order in work, and builds it. A waiting order
+(a check that still runs, the backup key) does not hold the line: the worker
+goes on to the next order. Each box has its own OpenTofu state and lock
+(box_state), so the builds do not wait for each other; only stage 5 runs one
+order at a time (list_box), because tofu/console is one state.
 
 Stages of one order (the order ID, a UUID, is the idempotency key):
-0. Gates: enabled marker, no halt latch, the shared role lock, preflight.
+0. Gates: enabled marker, no halt latch, the shared role lock, preflight;
+   then the lease on the order and on its account (leases).
 1. Verify: the order from the console's runner API (GET /api/runner/orders,
    ui/worker/runner.ts), then Stripe and Keycloak again (the console row is
    only a hint and never trusted). Each stage reports POST
@@ -33,7 +40,9 @@ Stages of one order (the order ID, a UUID, is the idempotency key):
    (tofu/customers@box-<box id>, box_state): saved plan,
    check_customers_plan, apply the saved plan, then a plan that must be
    empty. The shared state of that stack is never open to the runner.
-5. tofu/console at that commit: check_console_plan (one new KV record).
+5. tofu/console at the newest main, one order at a time (list_box):
+   check_console_plan (the box list only gains records, and this box is one
+   of them).
 6. Keycloak: the box's two groups, the buyer in /boxes/<box>/administer.
 7. The box's backup key. Until the standing minter exists (platform#812
    Route A), an operator mints it with `mint-token` under this order's Deploy
@@ -43,9 +52,12 @@ Stages of one order (the order ID, a UUID, is the idempotency key):
    the time of each stage (timing_lines), from the console's paid time.
 
 A surprise at any stage writes the stage and the error type (never a value)
-on the Deploy record, leaves it open, and sets the halt latch: no order runs
-until Samuel removes it (`halt` sets it by hand). A taken lock or a check that
-is still running is not a surprise: the next tick tries again.
+on the Deploy record, leaves it open, and stops that order (halt_order): no
+worker takes it again until a reviewed resume names it. Other orders go on.
+The third stopped order sets the halt latch, and so does bad data from the
+console or `halt` by hand: then no order runs until Samuel removes it. A
+taken lock or a check that is still running is not a surprise: the next tick
+tries again.
 
 The build type of a box comes only from the catalogue on main (the order's
 product names one fixed build type, BUILDS). Each build type has its own
@@ -54,6 +66,7 @@ exact plan list. The customer never names a build type or a host size.
 A customer types only agent_name. It must match AGENT_NAME, and the file is
 written by this script's own emitter, never by a shell or a template.
 """
+import contextlib
 import json
 import os
 import re
@@ -66,6 +79,11 @@ CUSTOMERS = "customers"
 BRANCH_PREFIX = "order-runner/"
 STATE = "/var/lib/platform-order-runner"
 HALT = STATE + "/HALT"
+# One empty file for each stopped order, named by the order ID (halt_order).
+HALTED = "halted"
+# This many stopped orders set the halt latch: one bad order stops itself, a
+# fault in the runner or a supplier stops every order.
+MAX_HALTED = 3
 ENABLED = "/etc/arcforge/platform/order-runner.enabled"
 SECRETS = "/etc/arcforge/secrets/platform"
 # platform-customer-gateway reads the box's backup key pair from here
@@ -386,23 +404,58 @@ def check_customers_plan(plan: dict, box: str, build: str = STANDARD) -> list:
     return sorted(made)
 
 
-def check_console_plan(plan: dict, box: str, account: str) -> None:
-    """Exactly one change: the claws KV list gains this box's record."""
+def box_list(change: dict, side: str) -> list:
+    """The console's box list on one side (before, after) of its KV change."""
+    try:
+        records = json.loads(change["change"][side]["value"])
+    except (KeyError, TypeError, ValueError):
+        raise Refused("the console plan's box list cannot be read")
+    if not isinstance(records, list):
+        raise Refused("the console plan's box list cannot be read")
+    return records
+
+
+def is_box(record, box: str, account: str) -> bool:
+    return isinstance(record, dict) and record.get("name") == box and record.get("account") == account
+
+
+def check_console_plan(plan: dict, box: str, account: str) -> int:
+    """Exactly one change: the claws KV list gains records, and this box's
+    record is one of them. Returns how many other boxes it gains.
+
+    The list is made from every customer file on main, and orders run at the
+    same time. So the plan at the newest main can also add the box of another
+    order that is merged and not yet listed (its own stage 5 then finds it
+    there: listed). No record may leave the list or change, each new record
+    is one box, and no name is in the list twice.
+    """
     found = changes(plan)
     if [(c["address"], c["change"]["actions"]) for c in found] != [(CLAWS_KV, ["update"])]:
         raise Refused("the console plan is not exactly one update of the box list")
-    try:
-        before = json.loads(found[0]["change"]["before"]["value"])
-        after = json.loads(found[0]["change"]["after"]["value"])
-    except (KeyError, TypeError, ValueError):
-        raise Refused("the console plan's box list cannot be read")
-    if not isinstance(before, list) or not isinstance(after, list):
-        raise Refused("the console plan's box list cannot be read")
+    before, after = box_list(found[0], "before"), box_list(found[0], "after")
+    if [r for r in before if r not in after]:
+        raise Refused("the console plan removes or changes a record of the box list")
     added = [r for r in after if r not in before]
-    if [r for r in before if r not in after] or len(after) != len(before) + 1 or len(added) != 1:
-        raise Refused("the console plan does not add exactly one record")
-    if not isinstance(added[0], dict) or added[0].get("name") != box or added[0].get("account") != account:
-        raise Refused("the console plan adds another record than the new box")
+    if len(after) != len(before) + len(added):
+        raise Refused("the console plan does not only add records")
+    names = [r.get("name") if isinstance(r, dict) else None for r in added]
+    if any(not isinstance(n, str) or not BOX_ID.fullmatch(n) for n in names):
+        raise Refused("the console plan adds a record that is not a box")
+    known = [r.get("name") for r in after if isinstance(r, dict)]
+    if len(set(known)) != len(known):
+        raise Refused("the console plan has a box name twice")
+    if len([r for r in added if is_box(r, box, account)]) != 1:
+        raise Refused("the console plan does not add the new box")
+    return len(added) - 1
+
+
+def listed(plan: dict, box: str, account: str) -> bool:
+    """An empty console plan whose box list already has this box's record
+    (another order's stage 5 added it, or this is a replay)."""
+    if changes(plan):
+        return False
+    same = [c for c in plan.get("resource_changes", []) if c.get("address") == CLAWS_KV]
+    return len(same) == 1 and any(is_box(r, box, account) for r in box_list(same[0], "after"))
 
 
 # ---- Stage 2 and 9: the Deploy record --------------------------------------
@@ -935,12 +988,37 @@ def apply_stack(tofu, dest: str, stack: str, order_id: str, check, state: dict, 
     return state[flag]
 
 
+def list_box(tofu, dest: str, order_id: str, box: str, account: str, state_dir: str = STATE) -> int:
+    """Stage 5: the console's box list has this box. Returns how many other
+    boxes the same apply listed.
+
+    dest is a tree of the newest main, and the caller holds the console lock:
+    the list is one value made from every customer file, so a plan at an
+    older commit would take away the box of a newer order, and two orders
+    that plan at the same time would make each other's saved plan stale.
+    """
+    stack = "tofu/console"
+    tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
+    planfile, plan = saved_plan(tofu, dest, stack, f"{order_id}-console", state_dir)
+    if listed(plan, box, account):
+        return 0
+    others = check_console_plan(plan, box, account)
+    tofu(dest, stack, "apply", "-input=false", "-no-color", planfile)
+    _, after = saved_plan(tofu, dest, stack, f"{order_id}-console-after", state_dir)
+    if not listed(after, box, account):
+        raise Refused(f"{stack} is not empty after the apply, or the box is not in the list")
+    return others
+
+
 def build_box(state: dict, deps: dict) -> dict:
     """Stages 4 to 9 for one merged order. deps as for to_merge, and:
 
     checkout(sha): a context manager giving a fresh tree of main at that
     commit; tofu (tofu_runner); keycloak_new_box(account, box, uid);
-    backup_key(box, dest); gateway(mode, box, sha) -> exit code.
+    backup_key(box, dest); gateway(mode, box, sha) -> exit code; main() ->
+    the newest commit on main, and console_lock() -> a context manager that
+    lets one order at a time run stage 5 and raises Wait when another order
+    has it (both optional: one worker, the merge commit).
 
     Each stage is recorded in the state file and on the Deploy record, so a
     later tick goes on from the last finished stage.
@@ -975,12 +1053,16 @@ def build_box(state: dict, deps: dict) -> dict:
             step(4, f"Stage 4: `{box_state(box)}` at {sha}: applied {len(made)} new resources of box `{box}` in its own state; the next plan is empty.")
         if 5 not in done:
             begin(5)
-            apply_stack(deps["tofu"], dest, "tofu/console", oid,
-                        lambda plan: check_console_plan(plan, box, account), state, "console_plan", save, state_dir)
+            with deps["console_lock"]() if "console_lock" in deps else contextlib.nullcontext():
+                newest = deps["main"]() if "main" in deps else sha
+                with deps["checkout"](newest) as tree:
+                    others = list_box(deps["tofu"], tree, oid, box, account, state_dir)
+            state["console_plan"] = True
             done.add(5)
             state["done"] = sorted(done)
             mark(state, "5", deps)
-            step(5, f"Stage 5: tofu/console at {sha}: the box list gained `{box}`; the next plan is empty.")
+            also = f" (and {others} other new on main)" if others else ""
+            step(5, f"Stage 5: tofu/console at {newest}: the box list has `{box}`{also}; the next plan is empty.")
         if 6 not in done:
             begin(6)
             try:
@@ -1071,8 +1153,9 @@ def mint_ask(box: str) -> str:
 
 
 def halt(state_dir: str, halt_path: str, tag: str = "manual") -> None:
-    """Set the halt latch. The file holds what stopped first: an order ID,
-    "console" or "manual". A role run removes it only when
+    """Set the halt latch: no worker starts an order. The file holds what
+    stopped first: "console" (bad data from the console), "orders"
+    (MAX_HALTED stopped orders) or "manual". A role run removes it only when
     platform_order_runner_resume names that same tag (a reviewed pull
     request, tasks/order-runner.yml): no shell, and a newer stop stays."""
     os.makedirs(state_dir, mode=0o700, exist_ok=True)
@@ -1084,12 +1167,84 @@ def halt(state_dir: str, halt_path: str, tag: str = "manual") -> None:
         f.write(tag + "\n")
 
 
-def tick(deps: dict, root: str, main_sha: str) -> int:
-    """One pass over the console's open orders, oldest first.
+def halted_orders(state_dir: str) -> list:
+    try:
+        return sorted(n for n in os.listdir(os.path.join(state_dir, HALTED)) if UUID.fullmatch(n))
+    except FileNotFoundError:
+        return []
 
-    Wait leaves the order for the next tick. Refused, or any other error,
-    writes the error type on the Deploy record (when there is one), reports
-    halted, sets the halt latch and stops: no later order runs.
+
+def halt_order(state_dir: str, halt_path: str, order_id: str) -> None:
+    """Stop one order: no worker takes it again. Other orders go on.
+
+    A role run removes the stop when platform_order_runner_resume names the
+    order (a reviewed pull request, tasks/order-runner.yml). MAX_HALTED
+    stopped orders set the halt latch with the tag "orders".
+    """
+    folder = os.path.join(state_dir, HALTED)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    try:
+        os.close(os.open(os.path.join(folder, order_id), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    except FileExistsError:
+        pass
+    if len(halted_orders(state_dir)) >= MAX_HALTED:
+        halt(state_dir, halt_path, "orders")
+
+
+def oldest_of_each_account(rows: list) -> dict:
+    """{account ID: the order ID of its oldest open order}, by the console's
+    paid time and then the order ID. The console lists a halted order last,
+    so the place in the list does not give the age. Only a hint, as the rows
+    are: it chooses which order may start, and stage 1 checks the order."""
+    oldest = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        account, order_id, paid = row.get("account_id"), row.get("order_id"), row.get("paid_at")
+        if not isinstance(account, str) or not ACCOUNT_ID.fullmatch(account) or not isinstance(order_id, str):
+            continue
+        age = (paid if isinstance(paid, int) and not isinstance(paid, bool) else float("inf"), order_id)
+        if account not in oldest or age < oldest[account]:
+            oldest[account] = age
+    return {account: age[1] for account, age in oldest.items()}
+
+
+def leases(deps: dict, row: dict, order_id: str):
+    """The leases of one order, or None when another worker has it.
+
+    One lease on the order, so two workers never build the same order. One
+    on its account, so two orders never change the same customer file at the
+    same time (the second waits for the first). The account ID is still only
+    the console's hint here: it is used only when it has the form of one,
+    and stage 1 checks it. deps without "lease" is one worker: no lease.
+    """
+    if "lease" not in deps:
+        return []
+    names = [f"order-{order_id}"]
+    account = row.get("account_id")
+    if isinstance(account, str) and ACCOUNT_ID.fullmatch(account):
+        names.append(f"order-account-{account}")
+    held = []
+    for name in names:
+        handle = deps["lease"](name)
+        if handle is None:
+            for h in held:
+                deps["release"](h)
+            return None
+        held.append(handle)
+    return held
+
+
+def tick(deps: dict, root: str, main_sha: str) -> int:
+    """One worker's pass over the console's open orders, oldest first.
+
+    It skips a stopped order, an order (or account) that another worker
+    holds, and every order but the oldest of one account. Wait leaves the
+    order for the next tick and goes on to the next order. Refused, or any
+    other error, writes the error type on the Deploy record (when there is
+    one), reports halted and stops that order (halt_order). The pass ends
+    after the first order it built or stopped: the next one starts from a
+    fresh main.
     """
     api = deps["api"]
     try:
@@ -1103,12 +1258,27 @@ def tick(deps: dict, root: str, main_sha: str) -> int:
         reason = str(error) if isinstance(error, Refused) else type(error).__name__
         print(f"platform-order-runner: halted: {reason}")
         return 1
+    first = oldest_of_each_account(rows)
     for row in rows:
         order_id = row.get("order_id") if isinstance(row, dict) else None
         if not isinstance(order_id, str) or not UUID.fullmatch(order_id):
             halt(deps["state"], deps["halt"], "console")
             print("platform-order-runner: refused: the console gave an invalid order id; halted")
             return 1
+        if os.path.exists(deps["halt"]):
+            print("platform-order-runner: the halt latch is set; no further order")
+            return 1
+        # One order of an account at a time, the oldest: a later order
+        # changes the same customer file, so it waits until the older one is
+        # built (also while the older one waits or is stopped).
+        account = row.get("account_id")
+        if isinstance(account, str) and first.get(account, order_id) != order_id:
+            continue
+        if order_id in halted_orders(deps["state"]):
+            continue
+        held = leases(deps, row, order_id)
+        if held is None:
+            continue  # another worker builds it, or another order of its account
         try:
             state = to_merge(row, root, main_sha, deps)
             build_box(state, deps)
@@ -1116,17 +1286,17 @@ def tick(deps: dict, root: str, main_sha: str) -> int:
             return 0
         except Wait as waiting:
             print(f"platform-order-runner: {order_id}: waiting: {waiting}")
-            return 0
+            continue
         except Exception as error:
             reason = str(error) if isinstance(error, Refused) else type(error).__name__
-            halt(deps["state"], deps["halt"], order_id)
+            halt_order(deps["state"], deps["halt"], order_id)
             try:
                 state = load_state(deps["state"], order_id)
             except Refused:
                 state = {}
             try:
                 if state.get("record"):
-                    comment(deps["gh"], state["record"], f"Stopped: {reason}. The halt latch is set for `{order_id}`; Samuel decides the next step. "
+                    comment(deps["gh"], state["record"], f"Stopped: {reason}. Order `{order_id}` is stopped; other orders go on. Samuel decides the next step. "
                             f"To go on after a fix: a pull request sets `platform_order_runner_resume: \"{order_id}\"` "
                             "in the gateway-runner role, then a role run. The order goes on from its last finished stage.")
                 api.report(order_id, "halted", int(state.get("stage", 1)), state.get("box"))
@@ -1134,13 +1304,18 @@ def tick(deps: dict, root: str, main_sha: str) -> int:
                 pass
             print(f"platform-order-runner: {order_id}: halted: {reason}")
             return 1
+        finally:
+            for handle in held:
+                deps["release"](handle)
     return 0
 
 
 # ---- The host wiring (run) ---------------------------------------------------
 
 ROLE_SELF = "/usr/local/sbin/platform-role-self"
-LOCK = "order-runner"
+# Host locks of the workers, in platform-role-self's lock folder: one lease
+# for each order and account in work (leases), and one for stage 5.
+CONSOLE_LOCK = "order-runner-console"
 GITHUB_PERMISSIONS = {"contents": "write", "pull_requests": "write", "issues": "write", "checks": "read"}
 
 
@@ -1154,19 +1329,13 @@ def load_module(name: str, path: str):
 
 
 def run_once() -> int:
-    """One tick on prod-forge-gateway, once every gate holds (main)."""
-    import contextlib
+    """One worker's tick on prod-forge-gateway, once every gate holds (main)."""
     import secrets
     import subprocess
     import tempfile
     import urllib.error
 
     rs = load_module("platform_role_self", ROLE_SELF)
-    try:
-        own = rs.host_lock(LOCK, wait=0)  # one runner at a time
-    except rs.Refused as refused:
-        print(f"platform-order-runner: {refused}; next tick")
-        return 0
     role = None
     try:
         role = rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=rs.LOCK_DIR)
@@ -1178,21 +1347,23 @@ def run_once() -> int:
         pcg = load_module("platform_customer_gateway", GATEWAY_JOB)
         import time
         minted = {"token": token_tool.installation_token(GITHUB_PERMISSIONS), "at": time.monotonic()}
-        token = minted["token"]
 
-        def gh(method, path, body=None):
+        def fresh_token():
             # An installation token lasts one hour; a build can take longer.
             if time.monotonic() - minted["at"] > 40 * 60:
                 minted.update(token=token_tool.installation_token(GITHUB_PERMISSIONS), at=time.monotonic())
+            return minted["token"]
+
+        def gh(method, path, body=None):
             try:
-                return token_tool.github(method, path, minted["token"], body)
+                return token_tool.github(method, path, fresh_token(), body)
             except urllib.error.HTTPError as error:
                 raise HTTPError(error.code) from None
 
         @contextlib.contextmanager
         def checkout(sha):
             with tempfile.TemporaryDirectory(prefix="order-runner-", dir=rs.LOCK_DIR) as dest:
-                with plan_source.tarball(REPO, token, sha) as stream:
+                with plan_source.tarball(REPO, fresh_token(), sha) as stream:
                     base = REPO.replace("/", "-")
                     rs.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
                 yield dest
@@ -1222,14 +1393,39 @@ def run_once() -> int:
             env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
             return subprocess.run([GATEWAY_JOB, mode, box, sha], env=env, stdin=subprocess.DEVNULL).returncode
 
+        def lease(name):
+            # Held by another worker: not a wait, the worker takes another order.
+            try:
+                return rs.host_lock(name, wait=0)
+            except rs.Refused:
+                return None
+
+        @contextlib.contextmanager
+        def console_lock():
+            # Never a wait: this worker holds the role lock shared, and a wait
+            # here would hold a role run back for no work. The order goes on
+            # at a later pass.
+            try:
+                fd = rs.host_lock(CONSOLE_LOCK, wait=0)
+            except rs.Refused:
+                raise Wait("another order has the tofu/console stage") from None
+            try:
+                yield
+            finally:
+                os.close(fd)
+
+        def newest_main():
+            return rs.resolve(token_tool.github, REPO, fresh_token(), "main")
+
         alphabet = ALPHABET
         deps = {
             "api": api, "gh": gh, "stripe": stripe, "owner": owner, "state": STATE, "halt": HALT,
             "choose": lambda: "".join(secrets.choice(alphabet) for _ in range(5)),
             "checkout": checkout, "tofu": tofu_runner(), "keycloak_new_box": pcg.keycloak_new_box,
             "backup_key": attended_backup_key, "gateway": gateway, "router": router,
+            "lease": lease, "release": os.close, "console_lock": console_lock, "main": newest_main,
         }
-        main_sha = rs.resolve(token_tool.github, REPO, token, "main")
+        main_sha = newest_main()
         with checkout(main_sha) as root:
             return tick(deps, root, main_sha)
     except Exception as error:
@@ -1239,9 +1435,8 @@ def run_once() -> int:
         print(f"platform-order-runner: stopped before an order: {reason}")
         return 1
     finally:
-        for fd in (role, own):
-            if fd is not None:
-                os.close(fd)
+        if role is not None:
+            os.close(role)
 
 
 # ---- Gates -------------------------------------------------------------------
@@ -1282,11 +1477,12 @@ def main(argv: list) -> int:
     mode = argv[1]
     if mode == "halt":
         halt(STATE, HALT, "manual")
-        print("halted: no order runs until a role run with platform_order_runner_resume naming the tag in " + HALT)
+        print("halted: no worker starts an order until a role run with platform_order_runner_resume naming the tag in " + HALT)
         return 0
     if mode == "status":
         names = sorted(n for n in os.listdir(STATE) if n.endswith(".json")) if os.path.isdir(STATE) else []
-        print(json.dumps({"halted": os.path.exists(HALT), "orders": [n[:-5] for n in names]}))
+        print(json.dumps({"halted": os.path.exists(HALT), "stopped_orders": halted_orders(STATE),
+                          "orders": [n[:-5] for n in names]}))
         return 0
     blocked = preflight()
     for reason in blocked:

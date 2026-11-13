@@ -87,12 +87,16 @@ It may change only `customers/<account>.yaml` (by a one-file pull request
 from a branch `order-runner/<order id>` that the required check merges; the
 preflight step `order-runner-scope.py` fails any other change on that branch), apply only an exact one-box plan in
 that box's own state of `tofu/customers` (`tofu/customers@box-<box id>`) and
-one new record in `tofu/console`, and run only the fixed
+new box records in `tofu/console` (the box list may only gain records, and
+the order's box is one of them), and run only the fixed
 customer jobs. The order's product gives the box its build type through the
 catalogue on main, and each build type has its own exact plan list: a
 standard box may not make bare metal, and a team server (platform#1097) may
-not make a Linode. It opens and closes its own Deploy record per order, and any
-surprise leaves the record open and halts every later order.
+not make a Linode. It opens and closes its own Deploy record per order. A
+surprise leaves the record open and stops that order; other orders go on. The
+third stopped order, bad data from the console or `platform-order-runner halt`
+sets the halt latch, and then no order runs. A reviewed pull request
+(`platform_order_runner_resume`) and a role run resume one order or the latch.
 
 `platform-tofu` admits it (`PLATFORM_TOFU_JOB=order-runner`, root only, no
 terminal) for four commands on the own state of one box
@@ -104,9 +108,15 @@ that file, and `apply` of that saved file, with any `TF_CLI_ARGS*`,
 refused, so the runner applies only a plan that its own checks have read. This
 guards against the runner's own mistakes; it is not a boundary against root.
 
-The role installs it as a root-only file with a timer of about 60 seconds
-(`platform-order-runner.timer`), and nothing runs it: the timer stays
-stopped while `platform_order_runner_enabled` is false, and the service runs
+The role installs it as a root-only file with a pool of worker timers of
+about 60 seconds (`platform-order-runner@<n>.timer`, three by default:
+`platform_order_runner_workers`). Each worker takes a lease on one order, so
+several orders build at the same time: each box has its own OpenTofu state
+and lock, two orders of one account run one after the other, and only the
+`tofu/console` stage runs one order at a time (an order that finds it busy
+goes on at a later pass; a worker never waits for it under the role lock).
+Nothing runs it: the timers stay
+stopped while `platform_order_runner_enabled` is false, and each service runs
 only when `/etc/arcforge/platform/order-runner.enabled` exists. The
 activation Deploy record sets both. Its preflight still lists what is
 missing: the enabled marker, the runner API token file and a read-only Stripe

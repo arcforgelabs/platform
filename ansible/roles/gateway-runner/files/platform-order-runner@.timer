@@ -1,0 +1,11 @@
+[Unit]
+Description=Look for a paid Platform order about every minute (worker %i)
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=60s
+# Spread the workers, so they do not all read the order list in one second.
+RandomizedDelaySec=30s
+
+[Install]
+WantedBy=timers.target
