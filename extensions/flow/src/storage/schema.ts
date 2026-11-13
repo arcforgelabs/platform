@@ -65,6 +65,18 @@ export function ensureSchema(db: DatabaseSync, schema: FlowSchema): void {
 
 /** Connection settings every Flow database uses. */
 export function configure(db: DatabaseSync): void {
-  // busy_timeout first, so a second connection waits instead of failing on the WAL switch.
-  db.exec("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;");
+  db.exec("PRAGMA busy_timeout=5000;");
+  // SQLite can refuse the WAL switch at once with "database is locked" while another
+  // connection opens the same file (the busy timeout does not always cover it), so try again briefly.
+  const until = Date.now() + 5000;
+  for (;;) {
+    try {
+      db.exec("PRAGMA journal_mode=WAL;");
+      break;
+    } catch (error) {
+      if ((error as { errcode?: number }).errcode !== 5 || Date.now() > until) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
+  db.exec("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;");
 }
