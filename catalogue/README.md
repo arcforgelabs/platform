@@ -6,7 +6,8 @@ The order runner (`platform-order-runner`, platform#1078) reads these two files 
 | --- | --- |
 | `boxes.json` | One entry per product name (the checkout `sku`): `label`, `build` (`standard` or `team-server`; the build types in `BUILDS` of the runner), `price_state` and `draft_price_aud_month`. |
 | `credit-packs.json` | One entry per credit pack (the top-up `sku`): `label`, `price_state` and `price_cents` (A$ cents, GST inclusive, one-time). tofu/stripe makes its price; the commit is `price_cents / 1.1`, rounded. |
-| `test-accounts.json` | The accounts for which a test-mode order may build a box. A test-mode payment is free, so no other account gets one. |
+| `promotions.json` | One entry per promotion code: `label`, `code`, `percent_off`, `duration` (`once`, `repeating` or `forever`), `products` (catalogue box names) and `max_redemptions`. tofu/stripe makes a coupon limited to those products and its promotion code. Sandbox only. |
+| `test-accounts.json` | The accounts for which a test-mode order may build a box. A test-mode payment is free, so no other account gets one. `c0test` is the golden test box; `c235hc` is Arc Forge itself, so our own team server goes through the real checkout and runner (Samuel, 13 November 2026, decision card: sandbox order with a 100% code). Each build is real spend on the provider. |
 
 ## Draft prices
 

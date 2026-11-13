@@ -7,6 +7,7 @@
 locals {
   boxes = jsondecode(file("${var.catalogue_dir}/boxes.json"))
   packs = jsondecode(file("${var.catalogue_dir}/credit-packs.json"))
+  promos = jsondecode(file("${var.catalogue_dir}/promotions.json"))
 
   # The events ui/worker/checkout.ts handles, and nothing else.
   webhook_events = [
@@ -78,4 +79,35 @@ resource "stripe_webhook_endpoint" "console" {
   # The API version of the Worker's Stripe SDK (ui/pnpm-lock.yaml).
   api_version = "2026-10-28.endive"
   description = "Platform console checkout and credit top-ups (tofu/stripe)"
+}
+
+# The cost lever (checkout.ts allow_promotion_codes): a waived or reduced box
+# is a coupon behind a promotion code, limited to named catalogue boxes.
+# Sandbox only, so a code here waives nothing that costs money: a test-mode
+# payment is free. Live codes get their own stack with the live prices.
+resource "stripe_coupon" "promo" {
+  for_each = local.promos
+
+  name            = each.value.label
+  percent_off     = each.value.percent_off
+  duration        = each.value.duration
+  max_redemptions = each.value.max_redemptions
+  metadata        = { promotion = each.key, catalogue = "promotions" }
+
+  applies_to {
+    products = [for sku in each.value.products : stripe_product.box[sku].id]
+  }
+}
+
+resource "stripe_promotion_code" "promo" {
+  for_each = local.promos
+
+  code            = each.value.code
+  max_redemptions = each.value.max_redemptions
+  metadata        = { promotion = each.key }
+
+  promotion {
+    type   = "coupon"
+    coupon = stripe_coupon.promo[each.key].id
+  }
 }

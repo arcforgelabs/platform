@@ -10,6 +10,9 @@ catalogue/boxes.json         -> one product + one monthly A$ price per box
                                 (ex GST, lookup_key = product name)
 catalogue/credit-packs.json  -> product "Arc Forge credits" + one one-time
                                 A$ price per pack (GST inclusive)
+catalogue/promotions.json    -> one coupon + one promotion code per entry,
+                                limited to the named boxes (for example
+                                ARCFORGE-TEAM-100: our own team server, 100%)
                              -> webhook endpoint https://<console>/webhooks/stripe
                                 with the 7 events ui/worker/checkout.ts handles
 
@@ -17,6 +20,8 @@ outputs: box_price_ids  -> tofu/console TF_VAR_checkout_price_ids
          credit_packs   -> tofu/console TF_VAR_credit_packs (CREDIT_PACKS binding)
          webhook_secret -> tofu/console TF_VAR_stripe_test_webhook_secret
                            (sensitive; register row stripe-sandbox-webhook-secret)
+         promotion_codes -> the codes the checkout takes (sandbox, not secret:
+                            a test-mode payment is free)
 ```
 
 ## Draft prices
@@ -40,8 +45,8 @@ Names only, `root:root 0600` on prod-forge-gateway in
 
 | File | Contents |
 |---|---|
-| `plan/stripe.env` | `TF_VAR_stripe_api_key`: restricted sandbox key, Products, Prices and Webhook Endpoints Read (row `stripe-tofu-sandbox-plan`). `AWS_*`: Item Read on `arcforge-platform-tfstate-stripe` only. |
-| `apply/stripe.env` | `TF_VAR_stripe_api_key`: restricted sandbox key, the same three Write (row `stripe-tofu-sandbox-apply`). `AWS_*`: Item Write on the state bucket only. |
+| `plan/stripe.env` | `TF_VAR_stripe_api_key`: restricted sandbox key, Products, Prices, Coupons, Promotion Codes and Webhook Endpoints Read (row `stripe-tofu-sandbox-plan`). `AWS_*`: Item Read on `arcforge-platform-tfstate-stripe` only. |
+| `apply/stripe.env` | `TF_VAR_stripe_api_key`: restricted sandbox key, the same five Write (row `stripe-tofu-sandbox-apply`). `AWS_*`: Item Write on the state bucket only. |
 
 `place-key` takes only an `rk_test_` key, and only into these two files.
 The provider refuses no live key by itself, so the stack's variable does.
@@ -55,6 +60,20 @@ place the two Stripe keys, then `platform-tofu apply tofu/stripe`. Then
 root and places the webhook secret (apply/console.env), the box price IDs and
 the credit packs (`TF_VAR_credit_packs`, plan and apply) with `place-key`; the secret never reaches an operator.
 Then apply `tofu/console`. Repeat both after a price change.
+
+## Promotion codes
+
+Samuel, 12 November 2026: a waived price, a deal or a promotion is a Stripe
+coupon behind a promotion code, never a field of ours (`ui/worker/checkout.ts`
+sets `allow_promotion_codes` and asks for no card when the total is A$0). A
+100% code makes an A$0 invoice that Stripe marks paid, so the subscription is
+active and the order runner builds the box as for any paid order.
+
+The first code is `ARCFORGE-TEAM-100` (platform#1097 step 8): Arc Forge orders
+its own team server through the real checkout. It applies to the
+`team-server` product only, and at most 5 times. The two keys above need
+Coupons and Promotion Codes added (a Stripe console step for Samuel) before
+the first apply that holds them.
 
 ## Tests
 

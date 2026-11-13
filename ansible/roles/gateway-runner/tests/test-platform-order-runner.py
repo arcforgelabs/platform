@@ -310,15 +310,12 @@ class Gates(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             reasons = r.preflight(root)
             self.assertTrue(any("not enabled" in x for x in reasons))
-            self.assertTrue(any("backup-key minter" in x for x in reasons))
             for path in (r.ENABLED, r.RUNNER_API_TOKEN, r.STRIPE_KEY, r.TOFU):
                 full = Path(root, path.lstrip("/"))
                 full.parent.mkdir(parents=True, exist_ok=True)
                 full.write_text("PLATFORM_TOFU_JOB=order-runner\n")
-            reasons = r.preflight(root)
-            self.assertFalse(any("not enabled" in x or "Stripe" in x or "platform-tofu" in x for x in reasons))
-            # Not built yet: the preflight never passes in this version.
-            self.assertTrue(reasons)
+            # Every gate holds: stage 7 waits for an attended mint, not a gate.
+            self.assertEqual(r.preflight(root), [])
             halt = Path(root, r.HALT.lstrip("/"))
             halt.parent.mkdir(parents=True, exist_ok=True)
             halt.write_text("")
@@ -799,11 +796,50 @@ class BuildBox(unittest.TestCase):
             self.assertEqual(saved["stage"], 8)
             self.assertNotIn(8, saved["done"])
 
-    def test_stage_7_stops_until_the_standing_minter_exists(self):
+    def test_stage_7_waits_for_an_attended_mint_then_goes_on(self):
+        with tempfile.TemporaryDirectory() as d:
+            key = os.path.join(d, "{box}-backup.env")
+            tofu = FakeTofu({"tofu/customers": [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+            backup = lambda box, dest: r.attended_backup_key(box, dest, key)
+            with self.assertRaises(r.Wait):
+                _, gh, _, _ = self.run_build(d, tofu, backup=backup)
+            saved = r.load_state(d, ORDER_A)
+            self.assertEqual((saved["stage"], saved["done"]), (7, [4, 5, 6]))
+            self.assertTrue(saved["asked_backup_key"])
+            # A second tick asks no second time; then the operator mints the key.
+            with self.assertRaises(r.Wait):
+                self.run_build(d, tofu, backup=backup, state=saved)
+            Path(key.format(box=self.BOX)).write_text("")
+            state, gh, api, _ = self.run_build(d, tofu, backup=backup, state=r.load_state(d, ORDER_A))
+            self.assertEqual(state["done"], [4, 5, 6, 7, 8, 9])
+            self.assertEqual(api.reports[-1], (ORDER_A, "built", 9, self.BOX))
+
+    def test_the_mint_ask_names_only_the_box_and_no_value(self):
+        ask = r.mint_ask(self.BOX)
+        self.assertIn(f"sudo mint-token mint {self.BOX}-gw-backups", ask)
+        self.assertIn(f"/etc/arcforge/secrets/customers/{self.BOX}-backup.env", ask)
+        self.assertIn("--bucket " + self.BOX + "-gw-backups", ask)
+
+    def test_the_closing_record_gives_the_time_of_each_stage(self):
         with tempfile.TemporaryDirectory() as d:
             tofu = FakeTofu({"tofu/customers": [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
-            with self.assertRaisesRegex(Refused, "minter"):
-                self.run_build(d, tofu, backup=r.no_backup_minter)
+            clock = iter(range(1_800_000_600, 1_800_090_000, 600))
+            state = {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901,
+                     "times": {"paid": 1_800_000_000, "1": 1_800_000_060, "3": 1_800_000_300}}
+            gh, api = FakeGitHub(), FakeAPI()
+            gh.issues.append({"number": 901, "body": r.record_marker(ORDER_A)})
+
+            @contextlib.contextmanager
+            def checkout(sha):
+                yield d
+
+            deps = {"api": api, "gh": gh, "state": d, "checkout": checkout, "tofu": tofu, "now": lambda: next(clock),
+                    "keycloak_new_box": lambda *a: None, "backup_key": lambda box, dest: None, "gateway": lambda *a: 0}
+            done = r.build_box(state, deps)
+            self.assertEqual(sorted(done["times"], key=lambda k: (k != "paid", k)), ["paid", "1", "3", "4", "5", "6", "7", "8", "9"])
+            lines = r.timing_lines(done["times"])
+            self.assertEqual(lines[2], "| 1. Stripe and Keycloak checked | 2027-01-15 08:01:00 UTC | 1.0 |")
+            self.assertTrue(lines[-1].startswith("| 9. built |") and lines[-1].endswith("| 60.0 |"))
 
     def test_plan_files_are_ones_platform_tofu_admits(self):
         with tempfile.TemporaryDirectory() as d:
