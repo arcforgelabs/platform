@@ -1,4 +1,26 @@
 ---
+# Nobody runs a command by hand on a customer box, so the run log must carry
+# the disk layout before a read or the check below refuses the host (the
+# worktree read fails on a host with no such mount). Device names, sizes and
+# mount points only: no secret is in this output.
+- name: Read the team disk layout for the run log
+  ansible.builtin.command:
+    argv: "{{ item }}"
+  loop:
+    - [lsblk, -o, 'NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT']
+    - [cat, /proc/mdstat]
+    - [findmnt, --json, --bytes, --target, /, --output, 'TARGET,SOURCE,FSTYPE,OPTIONS,AVAIL']
+    - [findmnt, --json, --bytes, --target, /home, --output, 'TARGET,SOURCE,FSTYPE,OPTIONS,AVAIL']
+    - [findmnt, --json, --bytes, --target, /srv, --output, 'TARGET,SOURCE,FSTYPE,OPTIONS,AVAIL']
+  register: team_disk_layout
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Show the team disk layout
+  ansible.builtin.debug:
+    msg: "{{ team_disk_layout.results | map(attribute='stdout_lines', default=[]) | list }}"
+
 - name: Read the team root mount
   ansible.builtin.command:
     argv: [findmnt, --json, --bytes, --mountpoint, /, --output, 'TARGET,SOURCE,FSTYPE,OPTIONS,MAJ:MIN,AVAIL']
