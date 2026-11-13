@@ -1015,7 +1015,7 @@ def build_box(state: dict, deps: dict) -> dict:
 
     checkout(sha): a context manager giving a fresh tree of main at that
     commit; tofu (tofu_runner); keycloak_new_box(account, box, uid);
-    backup_key(box, dest); gateway(mode, box, sha) -> exit code; main() ->
+    backup_key(box); gateway(mode, box, sha) -> exit code; main() ->
     the newest commit on main, and console_lock() -> a context manager that
     lets one order at a time run stage 5 and raises Wait when another order
     has it (both optional: one worker, the merge commit).
@@ -1042,6 +1042,25 @@ def build_box(state: dict, deps: dict) -> dict:
         api.report(oid, "building", stage, box)
 
     done = set(state.get("done", []))
+
+    def backup_key():
+        begin(7)
+        try:
+            deps["backup_key"](box)
+        except Wait:
+            if not state.get("asked_backup_key"):
+                state["asked_backup_key"] = True
+                save()
+                comment(gh, state["record"], mint_ask(box))
+            raise
+        done.add(7)
+        state["done"] = sorted(done)
+        mark(state, "7", deps)
+        step(7, f"Stage 7: backup key for `{box}-gw-backups` placed.")
+
+    if done >= {4, 5, 6} and 7 not in done:
+        # An order that waits here for hours downloads no source tree.
+        backup_key()
     with deps["checkout"](sha) as dest:
         if 4 not in done:
             begin(4)
@@ -1074,19 +1093,7 @@ def build_box(state: dict, deps: dict) -> dict:
             mark(state, "6", deps)
             step(6, f"Stage 6: Keycloak groups of `{box}` made; the buyer administers it.")
         if 7 not in done:
-            begin(7)
-            try:
-                deps["backup_key"](box, dest)
-            except Wait:
-                if not state.get("asked_backup_key"):
-                    state["asked_backup_key"] = True
-                    save()
-                    comment(gh, state["record"], mint_ask(box))
-                raise
-            done.add(7)
-            state["done"] = sorted(done)
-            mark(state, "7", deps)
-            step(7, f"Stage 7: backup key for `{box}-gw-backups` placed.")
+            backup_key()
         if 8 not in done:
             begin(8)
             # The box's router policy, budget and key before its role run
@@ -1120,7 +1127,7 @@ def build_box(state: dict, deps: dict) -> dict:
     return state
 
 
-def attended_backup_key(box: str, dest: str, path: str = BACKUP_ENV) -> None:
+def attended_backup_key(box: str, path: str = BACKUP_ENV) -> None:
     """Stage 7 before the standing R2 minter exists (platform#812 Route A).
 
     Each box's backup key is minted from the Cloudflare master, which needs a
@@ -1235,8 +1242,11 @@ def leases(deps: dict, row: dict, order_id: str):
     return held
 
 
-def tick(deps: dict, root: str, main_sha: str) -> int:
+def tick(deps: dict, root, main_sha: str) -> int:
     """One worker's pass over the console's open orders, oldest first.
+
+    root is a tree of main at main_sha, or a function that gives one: the
+    pool's workers then download the source only for an order they take.
 
     It skips a stopped order, an order (or account) that another worker
     holds, and every order but the oldest of one account. Wait leaves the
@@ -1280,7 +1290,7 @@ def tick(deps: dict, root: str, main_sha: str) -> int:
         if held is None:
             continue  # another worker builds it, or another order of its account
         try:
-            state = to_merge(row, root, main_sha, deps)
+            state = to_merge(row, root() if callable(root) else root, main_sha, deps)
             build_box(state, deps)
             print(f"platform-order-runner: {order_id}: built box {state['box']}")
             return 0
@@ -1426,7 +1436,15 @@ def run_once() -> int:
             "lease": lease, "release": os.close, "console_lock": console_lock, "main": newest_main,
         }
         main_sha = newest_main()
-        with checkout(main_sha) as root:
+        with contextlib.ExitStack() as stack:
+            tree = []
+
+            def root():
+                # Once, and only when a worker takes an order.
+                if not tree:
+                    tree.append(stack.enter_context(checkout(main_sha)))
+                return tree[0]
+
             return tick(deps, root, main_sha)
     except Exception as error:
         # Before any order started: GitHub, the lock, a key file. No halt;

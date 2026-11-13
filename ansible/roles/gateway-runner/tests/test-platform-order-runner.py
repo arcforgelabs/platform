@@ -967,6 +967,24 @@ class Tick(unittest.TestCase):
             self.assertEqual(api.reports, [])
             self.assertEqual(leases.log, [])
 
+    def test_a_worker_gets_the_source_only_for_an_order_it_takes(self):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as state:
+            checkout(root)
+            got = []
+
+            def tree():
+                got.append(root)
+                return root
+
+            held = Leases(taken={"order-" + ORDER_A})
+            self.assertEqual(r.tick(self.deps(state, FakeAPI([row()]), leases=held), tree, MAIN), 0)
+            self.assertEqual(r.tick(self.deps(state, FakeAPI([])), tree, MAIN), 0)
+            self.assertEqual(got, [])
+            api = FakeAPI([row()])
+            self.assertEqual(r.tick(self.deps(state, api), tree, MAIN), 0)
+            self.assertEqual(got, [root])
+            self.assertTrue(api.reports)
+
     def test_two_orders_of_one_account_never_run_at_the_same_time(self):
         with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as state:
             checkout(root)
@@ -1062,17 +1080,19 @@ class FakeTofu:
 class BuildBox(unittest.TestCase):
     BOX = "bx4k9t"
 
-    def run_build(self, state_dir, tofu, gateway=lambda mode, box, sha: 0, backup=lambda box, dest: None, state=None,
+    def run_build(self, state_dir, tofu, gateway=lambda mode, box, sha: 0, backup=lambda box: None, state=None,
                   console_busy=False):
         gh, api, kc = FakeGitHub(), FakeAPI(), []
         gh.issues.append({"number": 901, "body": r.record_marker(ORDER_A)})
         state = state or {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901}
         self.console_lock = []
+        self.checkouts = []
 
         @contextlib.contextmanager
         def checkout(sha):
             # Stage 4 plans at the merge commit, stage 5 at the newest main.
             self.assertIn(sha, (MERGE, NEWEST))
+            self.checkouts.append(sha)
             tree = os.path.join(state_dir, sha[:1])
             os.makedirs(tree, exist_ok=True)
             yield tree
@@ -1201,15 +1221,17 @@ class BuildBox(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             key = os.path.join(d, "{box}-backup.env")
             tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
-            backup = lambda box, dest: r.attended_backup_key(box, dest, key)
+            backup = lambda box: r.attended_backup_key(box, key)
             with self.assertRaises(r.Wait):
                 _, gh, _, _ = self.run_build(d, tofu, backup=backup)
             saved = r.load_state(d, ORDER_A)
             self.assertEqual((saved["stage"], saved["done"]), (7, [4, 5, 6]))
             self.assertTrue(saved["asked_backup_key"])
-            # A second tick asks no second time; then the operator mints the key.
+            # A second tick asks no second time and downloads no source tree;
+            # then the operator mints the key.
             with self.assertRaises(r.Wait):
                 self.run_build(d, tofu, backup=backup, state=saved)
+            self.assertEqual(self.checkouts, [])
             Path(key.format(box=self.BOX)).write_text("")
             state, gh, api, _ = self.run_build(d, tofu, backup=backup, state=r.load_state(d, ORDER_A))
             self.assertEqual(state["done"], [4, 5, 6, 7, 8, 9])
@@ -1227,7 +1249,7 @@ class BuildBox(unittest.TestCase):
                 yield d
 
             deps = {"api": api, "gh": gh, "state": d, "checkout": checkout, "tofu": tofu,
-                    "keycloak_new_box": lambda *a: None, "backup_key": lambda box, dest: None,
+                    "keycloak_new_box": lambda *a: None, "backup_key": lambda box: None,
                     "router": lambda box, account, sku, dest: order_seen.append((box, account, sku)) or "policy set",
                     "gateway": lambda mode, box, sha: ran.append(mode) or 0}
             state = {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901}
@@ -1256,7 +1278,7 @@ class BuildBox(unittest.TestCase):
                 yield d
 
             deps = {"api": api, "gh": gh, "state": d, "checkout": checkout, "tofu": tofu, "now": lambda: next(clock),
-                    "keycloak_new_box": lambda *a: None, "backup_key": lambda box, dest: None, "gateway": lambda *a: 0}
+                    "keycloak_new_box": lambda *a: None, "backup_key": lambda box: None, "gateway": lambda *a: 0}
             done = r.build_box(state, deps)
             self.assertEqual(sorted(done["times"], key=lambda k: (k != "paid", k)), ["paid", "1", "3", "4", "5", "6", "7", "8", "9"])
             lines = r.timing_lines(done["times"])
