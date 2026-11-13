@@ -22,7 +22,7 @@
  */
 import { createHash } from "node:crypto";
 import type { InboxEntry } from "../storage/books.js";
-import type { Decision } from "./engine.js";
+import { ruleSentence, type Decision, type RuleBody } from "./engine.js";
 
 const GRANT_MS = 15 * 60_000;
 
@@ -85,17 +85,13 @@ export function describeChange(decision: Decision & { change: InboxEntry }, appl
   return { title: title.slice(0, 80), description: parts.join(". ").slice(0, 512) };
 }
 
-/** Plain words for a rule change an agent proposes. */
-export function describeRule(save: { id?: string; rule: unknown }): { title: string; description: string } {
-  const rule = (save.rule ?? {}) as { name?: unknown; enabled?: unknown; action?: { kind?: unknown } };
-  const name = typeof rule.name === "string" ? rule.name : "a rule";
-  const what = save.id ? "Change" : "Add";
-  const state = rule.enabled === false ? "off" : "on";
-  const then = typeof rule.action?.kind === "string" ? rule.action.kind : "unknown";
-  return {
-    title: `${what} the money rule "${name}"`.slice(0, 80),
-    description: `An agent asks to ${what.toLowerCase()} rule "${name}": ${state}, then ${then}. Rules decide which changes need a person.`.slice(0, 512),
-  };
+/** Plain words for a rule change an agent proposes: the whole rule after the change, and before it. */
+export function describeRule(after: RuleBody, before?: RuleBody): { title: string; description: string } {
+  const title = before ? `Change the money rule "${before.name}"` : `Add the money rule "${after.name}"`;
+  const parts = [`New: ${ruleSentence(after)}`];
+  if (before) parts.push(`Now: ${ruleSentence(before)}`);
+  parts.push("Rules decide which changes need a person.");
+  return { title: title.slice(0, 80), description: parts.join(". ").slice(0, 512) };
 }
 
 /** Whether the rules let this actor settle (apply or keep) the change now. Throws NeedsPerson when not. */

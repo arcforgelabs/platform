@@ -70,6 +70,16 @@ describe("changes for one record settle in order", () => {
     books.close();
   });
 
+  it("the rules check exactly what apply writes: a field the change leaves out keeps its value", () => {
+    const { books, id } = bookWithChange();
+    const { displayRef: _d, currency: _c, ...bare } = invoice(sha("v3"), { state: "paid" });
+    books.writeBatch({ requestId: "sync-00000006", actor: "sync", items: [bare] });
+    const seq = books.openInbox().at(-1)!.sequence;
+    books.settleChange({ requestId: "chg-00000013", actor: "operator", sequence: seq, sha256: sha("v3"), apply: true });
+    expect(books.getWorkItem(id)).toMatchObject({ displayRef: "INV-7", currency: "AUD", state: "paid" });
+    books.close();
+  });
+
   it("source_changed rules test the record as it would be after the change", () => {
     const { books, sequence } = bookWithChange();
     const big = { name: "Big", trigger: "source_changed" as const, conditions: [{ field: "amount" as const, test: "more_than" as const, value: 1000 }], action: { kind: "skip" as const } };

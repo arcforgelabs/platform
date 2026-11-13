@@ -1,6 +1,7 @@
 import { defineFeaturePlugin } from "openclaw/plugin-sdk/feature-plugin";
 import { contract } from "./contract.js";
 import { listView, summarise, todayIn } from "./ledger.js";
+import { readRule, type RuleBody } from "./rules/engine.js";
 import { checkRuleSave, checkSettle, describeChange, describeRule, Grants } from "./rules/gate.js";
 import { emptySource, type LedgerSource } from "./source.js";
 import type { WorkItemKind } from "./storage/books.js";
@@ -117,12 +118,16 @@ export function changeGate(store: FlowStore, grants: Grants) {
     if (event.toolName === "flow_save_rule") {
       const params = event.params as { orgId?: string; id?: string; revision?: number; rule?: unknown };
       let org: string;
+      let after: RuleBody;
+      let before: RuleBody | undefined;
       try {
         org = store.orgFor(params.orgId).orgId;
+        after = readRule(params.rule);
+        if (params.id) before = (await (await store.books(org)).rules()).find((r) => r.id === params.id);
       } catch {
-        return undefined; // the operation reports the real error
+        return undefined; // the operation refuses it: no grant, or the real error
       }
-      return ask(describeRule({ id: params.id, rule: params.rule }), Grants.ruleKey(org, { id: params.id, revision: params.revision, rule: params.rule }));
+      return ask(describeRule(after, before), Grants.ruleKey(org, { id: params.id, revision: params.revision, rule: params.rule }));
     }
     const apply = event.toolName === "flow_apply_change";
     if (!apply && event.toolName !== "flow_dismiss_change") return undefined;
@@ -151,7 +156,7 @@ export default defineFeaturePlugin({
   setup(api, events) {
     const store = new FlowStore(() => api.runtime.state.resolveStateDir(process.env));
     const grants = new Grants();
-    api.registerService?.({ id: "flow-books", start() {}, stop: () => store.close() });
+    api.registerService?.({ id: "flow-books", start: () => store.reopen(), stop: () => store.close() });
     api.on("before_tool_call", changeGate(store, grants));
     return handlers(emptySource, store, undefined, undefined, grants, () => events.emit("changed", { at: new Date().toISOString() }));
   },

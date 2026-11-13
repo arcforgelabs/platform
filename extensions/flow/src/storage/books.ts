@@ -144,6 +144,17 @@ export type InboxEntry = {
   sequence: number; provider: string; key: string; sha256: string;
   state: "open" | "applied" | "dismissed"; item: WorkItem; proposed: NewItem;
 };
+/** Flow's record as a change would leave it. The rules check it, and apply writes exactly it; a field the change leaves out keeps its value. */
+export function afterChange(change: Pick<InboxEntry, "item" | "proposed">): WorkItem {
+  const p = change.proposed;
+  return {
+    ...change.item,
+    state: p.state,
+    amountCents: p.amountCents ?? null,
+    currency: p.currency ?? change.item.currency,
+    displayRef: p.displayRef ?? change.item.displayRef,
+  };
+}
 export type SettleInput = { requestId: string; actor: string; sequence: number; sha256: string; apply: boolean };
 export type SaveRuleInput = { requestId: string; actor: string; id?: string; revision?: number; rule: unknown };
 export type SavedRule = Rule & { position: number; revision: number; updatedAt: string };
@@ -395,14 +406,7 @@ export class Books {
   decideChange(sequence: number): Decision & { change: InboxEntry } {
     const change = this.change(sequence);
     // Rules test the record as it would be after the change, so "amount more than" sees the new amount.
-    const p = change.proposed;
-    const after: WorkItem = {
-      ...change.item,
-      state: p.state,
-      amountCents: p.amountCents ?? null,
-      currency: p.currency ?? change.item.currency,
-      displayRef: p.displayRef ?? change.item.displayRef,
-    };
+    const after = afterChange(change);
     return { change, ...decide(this.rules(), after, "source_changed", { now: this.now(), sourceProvider: change.provider }) };
   }
 
@@ -436,8 +440,8 @@ export class Books {
         .get(entry.provider, entry.key, entry.sequence) as { sequence: number } | undefined;
       if (newer) throw new BatchRejected(`A newer change for this record waits (inbox entry ${newer.sequence}). Settle that one.`);
       if (input.apply) {
-        const p = entry.proposed;
-        const after = { state: p.state, amountCents: p.amountCents ?? null, currency: p.currency ?? null, displayRef: p.displayRef ?? null };
+        const a = afterChange(entry);
+        const after = { state: a.state, amountCents: a.amountCents, currency: a.currency, displayRef: a.displayRef };
         const before = { state: entry.item.state, amountCents: entry.item.amountCents, currency: entry.item.currency, displayRef: entry.item.displayRef };
         this.db
           .prepare("UPDATE work_items SET state=?, amount_cents=?, currency=?, display_ref=?, revision=revision+1, updated_at=? WHERE id=?")

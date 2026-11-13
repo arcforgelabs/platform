@@ -13,6 +13,7 @@ export class NoOrganisation extends Error {}
 export class FlowStore {
   private registry: Registry | undefined;
   private readonly workers = new Map<string, Promise<BooksClient>>();
+  private closed = false;
 
   constructor(private readonly stateDir: () => string) {}
 
@@ -66,6 +67,7 @@ export class FlowStore {
   }
 
   private start(org: Organisation): Promise<BooksClient> {
+    if (this.closed) return Promise.reject(new Error("Flow is stopping."));
     const worker = BooksClient.start(org.booksFile);
     worker.catch(() => {
       if (this.workers.get(org.orgId) === worker) this.workers.delete(org.orgId);
@@ -74,7 +76,13 @@ export class FlowStore {
     return worker;
   }
 
+  /** Allow work again after close(), when the plugin service starts again. */
+  reopen(): void {
+    this.closed = false;
+  }
+
   async close(): Promise<void> {
+    this.closed = true;
     const workers = [...this.workers.values()];
     this.workers.clear();
     await Promise.all(workers.map(async (w) => (await w.catch(() => undefined))?.close()));

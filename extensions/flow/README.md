@@ -46,14 +46,14 @@ No model takes part.
 - `hold`: OpenClaw's plugin approval asks the person (allow once or deny), bound to the signed-in operator. With no approval screen connected, the call is blocked.
 - `skip`: the call is blocked. Only a person in Flow can settle it.
 - The operation checks again on its own. An agent or a script may settle a held change only with a one-time grant that the approval left in memory for that exact decision (apply or keep), entry and hash, so a path that skips the hook is refused.
-- Rules decide what needs a person, so every rule change from an agent (`flow_save_rule`) asks the person too, and the grant covers only those exact bytes.
+- Rules decide what needs a person, so every rule change from an agent (`flow_save_rule`) asks the person too. The prompt shows the whole rule after and before the change, and the grant covers only those exact bytes.
 - Changes for one record settle newest first. Settling the newest closes the older ones (history says which one replaced them), so an older version never overwrites a newer one.
 - `source_changed` rules test the record as it would be after the change.
 
 Limits:
 
 - A person is a Gateway client with operator write access that uses Flow's screens. The Gateway gives no stronger proof that a human is there. An agent with a shell on the Gateway host is outside what any plugin gate can stop: keep such tools off agents that work on the books.
-- The sync script and an agent both write through `flow_write_work_items`, and OpenClaw does not tell them apart. An agent could put made-up Xero values in the inbox. The person sees them in **Changes** before anything is applied; a later step reads Xero again before a change is shown.
+- The sync script and an agent both write through `flow_write_work_items`, and OpenClaw does not tell them apart. An agent could put made-up Xero values in the inbox, and a made-up newer version holds back the real one until a person settles it. The person sees them in **Changes** before anything is applied; a later step reads Xero again before a change is shown.
 
 Lobster's SDK resume token is plain base64 JSON with the items inside and no signature. Flow never trusts items carried in a token: it re-reads the book and binds each approval to the exact inbox entry and hash.
 

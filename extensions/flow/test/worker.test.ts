@@ -142,6 +142,11 @@ it("an agent can neither keep Flow's record nor turn a rule off without a person
   await expect(h["rule.save"](off, { source: "tool" })).rejects.toMatchObject({ name: "NeedsPerson" });
   const ask = await gate({ toolName: "flow_save_rule", params: off });
   expect(ask?.requireApproval?.title).toBe('Change the money rule "Changed in Xero"');
+  // The person sees the whole rule after and before, not only its name.
+  expect(ask?.requireApproval?.description).toMatch(/^New: Off, When the other system changes a record, for every kind, if source is xero, then a person decides/);
+  expect(ask?.requireApproval?.description).toMatch(/Now: On, When the other system changes a record/);
+  const quiet = { ...off, requestId: "rule-00000401", rule: { ...body, conditions: [{ field: "source", test: "is", value: "nobody" }] } };
+  expect((await gate({ toolName: "flow_save_rule", params: quiet }))?.requireApproval?.description).toMatch(/^New: On, .*if source is nobody/);
   // An approval covers only those exact bytes.
   ask!.requireApproval!.onResolution("allow-once");
   await expect(h["rule.save"]({ ...off, rule: { ...body, enabled: false, name: "Other" } }, { source: "tool" })).rejects.toMatchObject({ name: "NeedsPerson" });
@@ -152,12 +157,19 @@ it("an agent can neither keep Flow's record nor turn a rule off without a person
 
 it("a books worker that stopped is replaced on the next call", async () => {
   const { FlowStore } = (await import(path.join(root, "dist/storage/store.js"))) as typeof import("../src/storage/store.js");
-  const store = new FlowStore(() => temp.make());
+  const dir = temp.make();
+  const store = new FlowStore(() => dir);
   store.addOrganisation("Sample Org");
   const first = await store.books();
   await first.close(); // as if the worker had crashed
   const second = await store.books();
   expect(second).not.toBe(first);
   expect(await second.counts()).toMatchObject({ openChanges: 0 });
+  await second.close();
+  await store.close();
+  // After shutdown no new worker starts, until the service starts again.
+  await expect(store.books()).rejects.toThrow("Flow is stopping.");
+  store.reopen();
+  await expect(store.books()).resolves.toBeDefined();
   await store.close();
 });

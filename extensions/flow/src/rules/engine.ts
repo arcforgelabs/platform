@@ -182,3 +182,21 @@ export function starterRules(): RuleBody[] {
     { name: "Changed in Xero", enabled: true, trigger: "source_changed", conditions: [{ field: "source", test: "is", value: "xero" }], action: { kind: "hold", note: "Xero changed a record Flow holds. Check which copy is right." } },
   ];
 }
+
+const WHEN: Record<Trigger, string> = { item_ready: "an item is ready", source_changed: "the other system changes a record" };
+const THEN: Record<ActionKind, string> = { hold: "a person decides", skip: "only a person acts", flag: "add a note", no_charge: "keep it, never bill it" };
+
+/** A rule in plain words, for approval prompts: "On. When ..., for ..., if ..., then ...". */
+export function ruleSentence(rule: RuleBody): string {
+  const shown = (v: unknown): string => (Array.isArray(v) ? v.map(shown).join(", ") : String(v));
+  const ifs = rule.conditions.map(
+    (c) => `${FIELDS[c.field]?.label.toLowerCase() ?? c.field} ${c.test.replace(/_/g, " ")}${c.value === undefined ? "" : ` ${shown(c.value)}`}`,
+  );
+  return [
+    rule.enabled ? "On" : "Off",
+    `When ${WHEN[rule.trigger]}`,
+    rule.kinds?.length ? `for ${rule.kinds.join(", ")}` : "for every kind",
+    ifs.length ? `if ${ifs.join(" and ")}` : "always",
+    `then ${THEN[rule.action.kind]}${rule.action.note ? ` (${rule.action.note})` : ""}`,
+  ].join(", ");
+}
