@@ -565,6 +565,11 @@ jobs:
             exit 1
           fi
         done
+    - name: One state for each box (tofu/customers in the workspace of each tests/state folder)
+      run: |
+        for dir in tofu/customers/tests/state/*/; do
+          TF_WORKSPACE="$(basename "$dir")" tofu -chdir=tofu/customers test -test-directory="tests/state/$(basename "$dir")"
+        done
     - name: Internal edge assembly and retained customer state moves
       run: |
         python3 -I tofu/maintenance-gateway/tests/edge-contract.py \
@@ -593,6 +598,7 @@ jobs:
         python3 -I ansible/roles/openclaw-gateway/tests/test-merge-secrets.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-internal-profile.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-team-profile.py
+        python3 -I ansible/roles/openclaw-gateway/tests/test-team-layout.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-staff-role-provisioning.py
         python3 -I ansible/roles/openclaw-gateway/tests/test-box-profile.py
         bash ansible/roles/openclaw-gateway/tests/test-beta-config.sh

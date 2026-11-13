@@ -43,6 +43,10 @@ variables {
   tailscale_oauth_client = "tskey-client-kTEST-notreal"
   gateway_ssh_public_key = "ssh-ed25519 AAAATEST gateway"
   customers_dir          = "tests/fixtures/one"
+  # These runs plan the shared state (the default workspace), so every
+  # fixture box is named as a box of the shared state. tests/state plans the own
+  # state of one box.
+  shared_state_boxes = ["cacme0", "czed00", "cqrs00", "c7k2mq", "b4x9tz"]
 }
 
 run "two_customers" {
@@ -59,7 +63,7 @@ run "two_customers" {
     error_message = "Host names."
   }
   assert {
-    condition     = cloudflare_zero_trust_access_group.support.name == "Arc Forge support (customers)" && length(cloudflare_zero_trust_access_group.support.include) == 1
+    condition     = cloudflare_zero_trust_access_group.support[0].name == "Arc Forge support (customers)" && length(cloudflare_zero_trust_access_group.support[0].include) == 1
     error_message = "One shared support group, with the support address once."
   }
 
@@ -69,7 +73,7 @@ run "two_customers" {
     error_message = "Customer host: SSH through its tunnel at <client id>-ssh."
   }
   assert {
-    condition     = cloudflare_zero_trust_access_service_token.build.name == "Arc Forge gateway build (customers)" && cloudflare_zero_trust_access_service_token.build.duration == "2160h"
+    condition     = cloudflare_zero_trust_access_service_token.build[0].name == "Arc Forge gateway build (customers)" && cloudflare_zero_trust_access_service_token.build[0].duration == "2160h"
     error_message = "One shared build service token, 90 days (code-mint limit)."
   }
 
@@ -83,6 +87,26 @@ run "two_customers" {
   assert {
     condition     = module.gateway["czed00"].host == "prod-gw-czed00-01" && module.gateway["cacme0"].host == "prod-gw-cacme0-02"
     error_message = "Host label <env>-<role>-<client id>-<instance> (platform#514)."
+  }
+}
+
+# One state for each box: the shared state plans only the boxes its list
+# names. czed00 is then a box with its own state (tests/state).
+run "the_shared_state_plans_only_its_named_boxes" {
+  command = plan
+
+  variables {
+    shared_state_boxes = ["cacme0"]
+  }
+
+  assert {
+    condition     = keys(module.gateway) == ["cacme0"] && keys(output.gateways) == ["cacme0"]
+    error_message = "A box that is not named for the shared state is not planned in it."
+  }
+
+  assert {
+    condition     = length(cloudflare_zero_trust_access_group.support[0].include) == 1 && output.build_service_token != null
+    error_message = "The shared state keeps the support group, for every file, and the build token."
   }
 }
 

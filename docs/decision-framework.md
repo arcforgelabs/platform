@@ -21,5 +21,6 @@ The rule: when the task authority already covers a step, the agent continues and
 - "Verified" (case B) means the relay cites Samuel's own words. An agent's own words never grant authority.
 - One ask covers the whole scope it names (case D: "once"). Do not ask again for each job, each commit or each move of `main`.
 - A fix that stays in the job's own files, with no new delete, target, resource or cost, is inside the scope. It runs under the first ask (`scripts/gateway/queue-check job` lists its files for the Deploy record). A queue window has no clock unless the ask names one.
+- The gateway lane list (`scripts/gateway/lanes.toml`, approved by Samuel) is standing authority for its no-stop job types (case C): they need no ask. One-sitting and named-go types follow case G and case E.
 - A tool gate (case G) stays a gate. A YubiKey sign-in for a vendor-parent read (`scripts/openbao/staff-approve.sh`) is a tool gate: the agent prepares the reads, and Samuel signs in.
 - Each live change still gets a Deploy record (`docs/tracking.md`). The record is the history, not an approval step.

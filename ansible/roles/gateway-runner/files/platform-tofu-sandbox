@@ -7,17 +7,23 @@
 # noexec anyway, so the checkout, HOME and OpenTofu's providers (programs it
 # runs) all go in /tmp.
 #
-#   platform-tofu-sandbox plan tofu/<stack>    read-only keys
+#   platform-tofu-sandbox plan tofu/<stack> [box-<box id>]    read-only keys
+#
+# The third argument is the own state of one customer box (platform-tofu
+# checks its form, box-state-arg). The plan keys cannot write, so the state
+# must exist already: the order runner or an apply makes it.
 set -euo pipefail
 export PATH=/opt/platform-tools/bin:/usr/bin:/bin
 
 mode="${1:-}"
 stack="${2:-}"
+workspace="${3:-}"
 case "$mode" in plan) ;; *)
-  echo "usage: platform-tofu-sandbox plan tofu/<stack>" >&2
+  echo "usage: platform-tofu-sandbox plan tofu/<stack> [box-<box id>]" >&2
   exit 2
   ;;
 esac
+unset TF_WORKSPACE
 top="$(mktemp -d /tmp/plan.XXXXXX)"
 work="$top/src"
 mkdir "$work"
@@ -54,6 +60,7 @@ fi
 
 cd "$work/$stack"
 tofu init -input=false -lockfile=readonly -no-color
+if [ -n "$workspace" ]; then export TF_WORKSPACE="$workspace"; fi
 
 # -lock=false: a plan writes no state, and the plan keys cannot write the
 # lock. PLAN_REFRESH=false (from the stack's plan keys): compare the code

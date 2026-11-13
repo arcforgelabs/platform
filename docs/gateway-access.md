@@ -85,8 +85,9 @@ Samuel's one named exception (account model design review Q1, 11 November
 [`platform-order-runner`](../ansible/roles/gateway-runner/files/platform-order-runner).
 It may change only `customers/<account>.yaml` (by a one-file pull request
 from a branch `order-runner/<order id>` that the required check merges; the
-preflight step `order-runner-scope.py` fails any other change on that branch), apply only an exact one-box plan of
-`tofu/customers` and one new record in `tofu/console`, and run only the fixed
+preflight step `order-runner-scope.py` fails any other change on that branch), apply only an exact one-box plan in
+that box's own state of `tofu/customers` (`tofu/customers@box-<box id>`) and
+one new record in `tofu/console`, and run only the fixed
 customer jobs. The order's product gives the box its build type through the
 catalogue on main, and each build type has its own exact plan list: a
 standard box may not make bare metal, and a team server (platform#1097) may
@@ -94,10 +95,12 @@ not make a Linode. It opens and closes its own Deploy record per order, and any
 surprise leaves the record open and halts every later order.
 
 `platform-tofu` admits it (`PLATFORM_TOFU_JOB=order-runner`, root only, no
-terminal) for four commands on `tofu/customers` and `tofu/console` only:
+terminal) for four commands on the own state of one box
+(`tofu/customers@box-<box id>`) and on `tofu/console` only:
 `init`, `plan` saved under `/var/lib/platform-order-runner/`, `show -json` of
 that file, and `apply` of that saved file, with any `TF_CLI_ARGS*`,
-`TF_DATA_DIR` or `TF_WORKSPACE` removed. Every other raw command or stack is
+`TF_DATA_DIR` or `TF_WORKSPACE` removed. The shared state of `tofu/customers`
+(the support group, the build token) is closed to it. Every other raw command or stack is
 refused, so the runner applies only a plan that its own checks have read. This
 guards against the runner's own mistakes; it is not a boundary against root.
 
@@ -124,6 +127,7 @@ At the time of writing (check the owner files above):
 | `sudo -n platform-tofu destroy-target tofu/<stack> <address>` | Delete one resource; it stops unless the plan is exactly that one delete |
 | `sudo -n platform-tofu new-state-key tofu/<stack>` | Print a new encrypted state passphrase file |
 | `sudo -n platform-tofu list-outputs tofu/<stack>` | Read the stack's outputs (addresses, IDs). Each sensitive output shows as `<sensitive>` |
+| `sudo -n platform-tofu plan\|apply\|destroy-target\|list-outputs tofu/customers@box-<box id>` | The same forms on the own state of one customer box ([tofu/customers](../tofu/customers/README.md#one-state-for-each-box)). It has its own lock, so it runs beside other boxes |
 | `sudo -n platform-testbox plan main` / `sweep <deploy record> main [<plan id> ...]` / `show <run id>` | Internal test boxes (platform#804): `plan` shows the plans, cost and Crabbox commands and calls no provider; `sweep` makes, tests and deletes one cloud box per enabled plan from main's code; `show` prints one run's manifests and the Crabbox machine lists taken after each plan |
 | `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`, `platform-console migrate|stripe-values`), staff Keycloak jobs |
 
@@ -414,13 +418,20 @@ The go names no commit; each job checks itself when it runs. Steps:
    more than its named deletes. Exit 3: the fix adds a resource, or the job's
    table changed (a new target, command, delete or plan); this is outside the
    scope (case E), so ask for a new go for that job only. Exit 4: stop; nothing runs.
-   Give each gateway script `main`, not the commit (`sudo -n platform-wazuh
-   manager main`). The script reads main's newest commit once, runs only that
-   commit, and prints its first 12 characters; check that they match the
-   `--head` you checked. So the workstation's saved allow rule for a command
-   stays the same when main moves. Accepted edge case: a merge between the
-   check and the run makes the script run the newer commit. Merges wait for
-   the queue to end, and the printed commit shows any such run.
+   Run queue-check in a full clone with `origin/main` fetched (`git fetch
+   origin main`): `--head` must be the go's base or later, and on main, or
+   the job stops (exit 4). For a `platform-tofu` plan job, check out the
+   commit, run the plan there, then pass its counts as `--plan`. Give each gateway script the
+   commit that exit 0 names, not `main` (`sudo -n platform-wazuh manager
+   <commit>`). The job is then pinned: it runs only the commit you checked,
+   and a merge after the check cannot change it. The script refuses a commit
+   that is not on main and prints its first 12 characters; write them on the
+   Deploy record. `platform-tofu` takes no commit: it runs your checkout, so
+   run it from a clean checkout at that commit (`git rev-parse HEAD` is the
+   commit, `git status --porcelain` is empty). A workstation's saved allow
+   rule for a job takes a 40-character commit (`[0-9a-f]{40}`), as Arc's
+   fixed route already does. A job that merges a pull request inside its own
+   steps runs `queue-check job` again after that merge and uses the new commit.
 6. For a job's key reads, give `staff-approve.sh` the reads from the record:
    `queue-check reads <record> <id> ... --approval <json> > reads.txt`, then
    `scripts/openbao/staff-approve.sh --expect reads.txt --count <N>`. Samuel
@@ -430,9 +441,30 @@ The go names no commit; each job checks itself when it runs. Steps:
 
 **Window mode** is the switch for a faster queue: `mode = "window"` on the
 record, and the line `go window <n> with deletes ...`. A job then runs at any
-main, with no files check, until the queue issue closes. The window has no
-clock by default; Samuel can add one with `for <hours>h` (1 to 12 hours). Deletes are still named, and a plan may not destroy more than its job
-names. Samuel picks the mode; an agent never changes it after his go.
+checked main commit from the go's base on, with no files check, until the queue
+issue closes. The window has no clock by default; Samuel can add one with
+`for <hours>h` (1 to 12 hours). Deletes are still named. A plan job always
+passes `--plan`: the plan may not add more than its `plan` adds, nor destroy
+more than its job names. Because there is no files check, merges wait for the
+queue owner while a window is open ("Locks and merges"). Samuel picks the
+mode; an agent never changes it after his go.
+
+### Lanes
+
+[`scripts/gateway/lanes.toml`](../scripts/gateway/lanes.toml) gives each job
+type one lane. Samuel approves the list in its pull request; a change to it is
+a new pull request.
+
+- **no-stop:** runs with no go when it is reviewed main, its rehearsal passed
+  and it has a Deploy record. Give each job its `type` on the queue record and
+  run `queue-check auto <record> --main <main>` in place of `go`. It refuses a
+  record that holds any other lane, a delete or window mode.
+- **one-sitting:** Samuel at his hardware key, once for the queue. No typed go.
+- **named-go:** Samuel's typed go that names it (`go queue <n> ...`): a
+  delete, a new cost, a new supplier, customer data or a first run. A job with
+  no `type`, or with a delete, is in this lane.
+
+`queue-check job` still checks each job before it runs, in every lane.
 
 ### Locks and merges
 
@@ -465,18 +497,27 @@ Arc and Aegis get a job's output when the job ends, so they see the
 `waiting:` line only then. A job that stops at the limit exits nonzero and
 nothing ran; the operator route still reports any nonzero exit as "reconcile".
 
-`queue-check job` checks newest main and the window when a job is sent. A job
-that then waits in line runs at that checked commit, even if main moves or the
-window ends while it waits. Send a queue job when its slot comes.
+`queue-check job` checks newest main and the window when a job is sent, and
+names that commit. The job runs that commit (it is pinned), so it runs the
+checked code even if main moves or the window ends while it waits in line.
+Send a queue job when its slot comes.
 
-While a queue is open, merge to platform `main` only what the queue owner
-allows. A merge that changes a path in a job's `files` is an in-scope fix:
-the job runs under the same go and `queue-check job` lists the files. Only a
-new resource, target, command or delete needs a new go (exit 3).
+In queue mode, merges do not wait for the queue. A job that is checked or
+running keeps its pinned commit, so a merge cannot change it. A merge that
+changes a path in a later job's `files` is an in-scope fix: that job runs
+under the same go and `queue-check job` lists the files for the Deploy
+record. A plan job with such a fix must show its plan, and a plan that adds a
+resource pauses for a new go (exit 3); so does a change to the job's table on
+the record (a new target, command, delete or plan). queue-check sees only the
+`files` on the record, so list every path the job runs (playbook, roles,
+inventory, stack). Tell the queue owner before you merge a change to a queued
+job's `files`; the owner checks it against the approved scope.
+
+In window mode there is no files check, so merges still wait: merge to
+platform `main` only what the queue owner allows until the queue issue closes.
 Merges do not start an apply. An operator plan takes the shared role lock;
 an exclusive role run refuses it, and it refuses an exclusive role run. Every
-manual deployment is a gateway job with its own Deploy record. Open pull requests at
-any time; ask the queue owner before a merge, and merge in queue order.
+manual deployment is a gateway job with its own Deploy record.
 
 ### One sign-in for a batch of mints
 
@@ -517,13 +558,13 @@ an ask at once, as a live-timer ask, with the time it expires.
 ### OpenBao Raft commands (#743)
 
 OpenBao-only additions to the existing fixed platform-openbao dispatcher:
-- sudo -n platform-openbao raft-playbook main: preflight main's unsealed
+- sudo -n platform-openbao raft-playbook <commit>: preflight main's unsealed
   transit seal, then serial role on the three production voters, never drill/unseal.
-- scripts/openbao/staff-ceremony.sh --raft main: workstation recovery-kit
+- scripts/openbao/staff-ceremony.sh --raft <commit>: workstation recovery-kit
   PIN/touch; pipes only the recovery key to fixed raft-staff on the gateway.
   Applies reviewed policies and registers host-local snapshot public certificates,
   then revokes ephemeral root. No arbitrary flags/hosts/files reach the dispatcher.
-- sudo -n platform-openbao raft-check main: read-only Raft peer table; succeeds
+- sudo -n platform-openbao raft-check <commit>: read-only Raft peer table; succeeds
   only for exactly the three named voters with one leader. No token output.
 
 These are source interfaces, not installed commands or live approval. Each needs

@@ -87,14 +87,15 @@ NAMES = (
     # Dedicated Octopool custody; only apply/octopool.env accepts these.
     "TF_VAR_worker_secrets", "TF_VAR_oauth_client_id",
     "TF_VAR_schema_ready", "TF_VAR_serve_hostname",
-    # tofu/console test checkout (checkout.tf, #1078): the Stripe sandbox
-    # values only in apply/console.env; the price list in both console files.
-    "TF_VAR_stripe_test_secret_key", "TF_VAR_stripe_test_webhook_secret",
-    "TF_VAR_checkout_price_ids",
+    # tofu/console checkout (checkout.tf, #1078): the restricted Stripe key
+    # (live, or a sandbox key) and the webhook secret only in
+    # apply/console.env; the price list in both console files.
+    "TF_VAR_stripe_secret_key", "TF_VAR_stripe_webhook_secret",
+    "TF_VAR_checkout_price_ids", "TF_VAR_checkout_coupons",
     # tofu/console credits (credits.tf): the Metronome key only in
     # apply/console.env; the Metronome IDs in both console files.
     "TF_VAR_metronome_api_key", "TF_VAR_metronome_config",
-    # tofu/stripe: its restricted sandbox key, plan (read) and apply (write).
+    # tofu/stripe: its restricted live key, plan (read) and apply (write).
     "TF_VAR_stripe_api_key",
     # tofu/console credit packs (CREDIT_PACKS), from tofu/stripe's output by
     # platform-console stripe-values; both console files.
@@ -127,17 +128,24 @@ for _name in RETIRE_CLOUDFLARE_NAMES:
     VALUE_RES[_name] = (re.compile(r"^[A-Za-z0-9-]{16,64}$") if _name.endswith("_custom_domain_id")
                         else re.compile(r"^[0-9a-f]{32}$"))
 RETIRE_ENV_FILES = ("plan/retire.env", "apply/retire.env")
-VALUE_RES["TF_VAR_stripe_test_secret_key"] = re.compile(r"^rk_test_[A-Za-z0-9]{20,200}$")
-VALUE_RES["TF_VAR_stripe_test_webhook_secret"] = re.compile(r"^whsec_[A-Za-z0-9]{20,200}$")
+# Restricted keys only: rk_live_ (live, Samuel 13 Nov 2026) or rk_test_.
+VALUE_RES["TF_VAR_stripe_secret_key"] = re.compile(r"^rk_(live|test)_[A-Za-z0-9]{20,200}$")
+VALUE_RES["TF_VAR_stripe_webhook_secret"] = re.compile(r"^whsec_[A-Za-z0-9]{20,200}$")
 # One JSON object, catalogue product name -> Stripe price ID.
 VALUE_RES["TF_VAR_checkout_price_ids"] = re.compile(r'^\{"[a-z][a-z0-9-]{0,39}":"price_[A-Za-z0-9]{8,64}"(,"[a-z][a-z0-9-]{0,39}":"price_[A-Za-z0-9]{8,64}"){0,19}\}$')
+# One JSON object, promotion name -> {"coupon": Stripe coupon ID, "products":
+# [catalogue product names]} (tofu/stripe output promotion_coupons).
+_SKU = r'"[a-z][a-z0-9-]{0,39}"'
+_COUPON = _SKU + r':\{"coupon":"[A-Za-z0-9_-]{1,64}","products":\[' + _SKU + r'(,' + _SKU + r'){0,19}\]\}'
+VALUE_RES["TF_VAR_checkout_coupons"] = re.compile(r'^\{(' + _COUPON + r'(,' + _COUPON + r'){0,19})?\}$')
 # One JSON object: the three Metronome IDs, lowercase UUIDs, in this order.
 _UUID = r'"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"'
 VALUE_RES["TF_VAR_metronome_config"] = re.compile(
     r'^\{"rate_card_id":' + _UUID + r',"credit_product_id":' + _UUID + r',"credit_type_id":' + _UUID + r'\}$')
-CONSOLE_STRIPE_NAMES = ("TF_VAR_stripe_test_secret_key", "TF_VAR_stripe_test_webhook_secret", "TF_VAR_metronome_api_key")
+CONSOLE_STRIPE_NAMES = ("TF_VAR_stripe_secret_key", "TF_VAR_stripe_webhook_secret", "TF_VAR_metronome_api_key")
 CONSOLE_ENV_FILES = ("plan/console.env", "apply/console.env")
-VALUE_RES["TF_VAR_stripe_api_key"] = re.compile(r"^rk_test_[A-Za-z0-9]{20,200}$")
+# tofu/stripe is the live stack: a restricted live key only.
+VALUE_RES["TF_VAR_stripe_api_key"] = re.compile(r"^rk_live_[A-Za-z0-9]{20,200}$")
 STRIPE_ENV_FILES = ("plan/stripe.env", "apply/stripe.env")
 GRAFANA_ONLY_NAMES = ("TF_VAR_irm_username",)
 GRAFANA_ENV_FILES = ("plan/grafana.env", "apply/grafana.env")
@@ -289,7 +297,7 @@ def place_env(secrets: str, target: str, name: str, value: str, replace: bool) -
         die(f"{name} goes only in apply/console.env")
     if name == "TF_VAR_stripe_api_key" and target not in STRIPE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(STRIPE_ENV_FILES)}")
-    if name in ("TF_VAR_checkout_price_ids", "TF_VAR_metronome_config") and target not in CONSOLE_ENV_FILES:
+    if name in ("TF_VAR_checkout_price_ids", "TF_VAR_checkout_coupons", "TF_VAR_metronome_config") and target not in CONSOLE_ENV_FILES:
         die(f"{name} goes only in {' or '.join(CONSOLE_ENV_FILES)}")
     if name == "TF_VAR_credit_packs":
         if target not in CONSOLE_ENV_FILES:

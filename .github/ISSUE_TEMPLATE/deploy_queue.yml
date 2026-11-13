@@ -15,7 +15,7 @@ body:
       description: |
         `queue` is this issue's number. `mode` is "queue" (a files check at each job) or "window" (any main until this issue closes; `for <hours>h` on the go line adds a clock).
         A fix in a job's own files runs under the same go. Only a new resource, target, command or delete needs a new go.
-        For each job: `id`, `record` (its Deploy record), `commands`, `files` (the paths it runs; queue mode),
+        For each job: `id`, `type` (a row of scripts/gateway/lanes.toml; a record of only no-stop types uses `queue-check auto`, not a go), `record` (its Deploy record), `commands` (write `<commit>` where a script takes main's commit; queue-check names it), `files` (the paths it runs; queue mode),
         `plan` ([add, change, destroy], for a plan job), `deletes` (one word each, such as box-name-id),
         `resources` and `key_scopes` (for the scope check), `key_reads` (OpenBao paths, for `staff-approve.sh --expect`), `sign_ins` and `hand_steps`.
       render: toml

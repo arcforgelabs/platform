@@ -3,7 +3,9 @@
 import datetime
 import importlib.machinery
 import importlib.util
+import json
 import os
+import subprocess
 import tempfile
 import unittest
 
@@ -37,10 +39,16 @@ hand_steps = ["YubiKey sign-in"]
 [[job]]
 id = "unseal-playbook"
 record = 680
-commands = ["sudo -n platform-openbao unseal-playbook <main>"]
+commands = ["sudo -n platform-openbao unseal-playbook <commit>"]
 files = ["ansible/playbooks/openbao-unseal.yml", "ansible/roles/openbao-unseal/"]
 ```
 """
+
+
+def job(*args, **kw):
+    """queue-check job with git ancestry stubbed: the fake commits are base or later, on main."""
+    kw.setdefault("ancestor", lambda older, newer: True)
+    return qc.job(*args, **kw)
 
 
 def record(mode="queue"):
@@ -68,20 +76,20 @@ class QueueCheckTests(unittest.TestCase):
         approval = qc.go(rec, "go queue 700 with deletes prod-monitoring-93464052", MAIN, NOW)
         other = lambda base, head, paths: []  # main moved, but only in other files
         own = lambda base, head, paths: ["ansible/roles/openbao-unseal/tasks/main.yml"]
-        self.assertEqual(qc.job(rec, "unseal-playbook", approval, NEW, None, NOW, other)[0], qc.RUN)
+        self.assertEqual(job(rec, "unseal-playbook", approval, NEW, None, NOW, other)[0], qc.RUN)
         # A fix in the job's own files runs under the same go (decision framework, case D).
-        code, reason = qc.job(rec, "unseal-playbook", approval, NEW, None, NOW, own)
+        code, reason = job(rec, "unseal-playbook", approval, NEW, None, NOW, own)
         self.assertEqual(code, qc.RUN)
         self.assertIn("ansible/roles/openbao-unseal/tasks/main.yml", reason)
-        self.assertEqual(qc.job(rec, "delete-monitoring", approval, NEW, [0, 0, 2], NOW, other)[0], qc.STOP)
+        self.assertEqual(job(rec, "delete-monitoring", approval, NEW, [0, 0, 2], NOW, other)[0], qc.STOP)
         # A plan job with a fix: it must show its plan; no new resource, no extra delete.
         fixed = lambda base, head, paths: ["tofu/retire/main.tf"]
-        self.assertEqual(qc.job(rec, "delete-monitoring", approval, NEW, None, NOW, fixed)[0], qc.PAUSE)
-        self.assertEqual(qc.job(rec, "delete-monitoring", approval, NEW, [0, 1, 1], NOW, fixed)[0], qc.RUN)
-        self.assertEqual(qc.job(rec, "delete-monitoring", approval, NEW, [1, 0, 1], NOW, fixed)[0], qc.PAUSE)
-        self.assertEqual(qc.job(rec, "delete-monitoring", approval, NEW, [0, 0, 2], NOW, fixed)[0], qc.STOP)
+        self.assertEqual(job(rec, "delete-monitoring", approval, NEW, None, NOW, fixed)[0], qc.PAUSE)
+        self.assertEqual(job(rec, "delete-monitoring", approval, NEW, [0, 1, 1], NOW, fixed)[0], qc.RUN)
+        self.assertEqual(job(rec, "delete-monitoring", approval, NEW, [1, 0, 1], NOW, fixed)[0], qc.PAUSE)
+        self.assertEqual(job(rec, "delete-monitoring", approval, NEW, [0, 0, 2], NOW, fixed)[0], qc.STOP)
         rec["job"][1]["commands"].append("sudo -n platform-openbao unseal-init <main>")
-        self.assertEqual(qc.job(rec, "unseal-playbook", approval, NEW, None, NOW, other)[0], qc.PAUSE)
+        self.assertEqual(job(rec, "unseal-playbook", approval, NEW, None, NOW, other)[0], qc.PAUSE)
 
     def test_window_go_skips_the_files_check_and_ends_on_time(self):
         rec = record("window")
@@ -89,10 +97,10 @@ class QueueCheckTests(unittest.TestCase):
             qc.go(rec, "go queue 700 with deletes prod-monitoring-93464052", MAIN, NOW)
         approval = qc.go(rec, "go window 700 for 2h with deletes prod-monitoring-93464052", MAIN, NOW)
         own = lambda base, head, paths: ["ansible/roles/openbao-unseal/tasks/main.yml"]
-        self.assertEqual(qc.job(rec, "unseal-playbook", approval, NEW, None, NOW, own)[0], qc.RUN)
-        self.assertEqual(qc.job(rec, "delete-monitoring", approval, NEW, [0, 0, 2], NOW, own)[0], qc.STOP)
+        self.assertEqual(job(rec, "unseal-playbook", approval, NEW, None, NOW, own)[0], qc.RUN)
+        self.assertEqual(job(rec, "delete-monitoring", approval, NEW, [0, 0, 2], NOW, own)[0], qc.STOP)
         late = NOW + datetime.timedelta(hours=3)
-        self.assertEqual(qc.job(rec, "unseal-playbook", approval, NEW, None, late, own)[0], qc.STOP)
+        self.assertEqual(job(rec, "unseal-playbook", approval, NEW, None, late, own)[0], qc.STOP)
 
     def test_window_go_with_no_hours_has_no_clock(self):
         rec = record("window")
@@ -100,11 +108,125 @@ class QueueCheckTests(unittest.TestCase):
         self.assertIsNone(approval["until"])
         own = lambda base, head, paths: ["ansible/roles/openbao-unseal/tasks/main.yml"]
         later = NOW + datetime.timedelta(days=2)
-        self.assertEqual(qc.job(rec, "unseal-playbook", approval, NEW, None, later, own)[0], qc.RUN)
+        self.assertEqual(job(rec, "unseal-playbook", approval, NEW, None, later, own)[0], qc.RUN)
         with self.assertRaisesRegex(qc.Refused, "window mode"):
             qc.go(rec, "go window 700 for", MAIN, NOW)
         with self.assertRaisesRegex(qc.Refused, "1 to 12 hours"):
             qc.go(rec, "go window 700 for 13h with deletes prod-monitoring-93464052", MAIN, NOW)
+
+    def test_a_job_is_pinned_to_the_checked_commit_in_both_modes(self):
+        # The job runs exactly the checked commit, so a merge after the check cannot change it.
+        other = lambda base, head, paths: []
+        for mode, line in (("queue", "go queue 700 with deletes prod-monitoring-93464052"),
+                           ("window", "go window 700 with deletes prod-monitoring-93464052")):
+            rec = record(mode)
+            approval = qc.go(rec, line, MAIN, NOW)
+            code, reason = job(rec, "unseal-playbook", approval, NEW, None, NOW, other)
+            self.assertEqual(code, qc.RUN)
+            self.assertIn(f"give each gateway script {NEW} in place of <commit>, not main", reason)
+            # "main" is not a commit: a job can no longer run whatever main is at run time.
+            self.assertEqual(job(rec, "unseal-playbook", approval, "main", None, NOW, other)[0], qc.STOP)
+
+    def test_the_pin_note_fits_the_command(self):
+        rec = record()
+        approval = qc.go(rec, "go queue 700 with deletes prod-monitoring-93464052", MAIN, NOW)
+        other = lambda base, head, paths: []
+        # platform-tofu takes no commit: it runs the operator's checkout, which must be at the commit.
+        reason = job(rec, "delete-monitoring", approval, NEW, [0, 0, 1], NOW, other)[1]
+        self.assertIn(f"clean checkout at {NEW}", reason)
+        self.assertNotIn("give each gateway script", reason)
+        # The pin text is on the in-scope fix path too.
+        own = lambda base, head, paths: ["ansible/roles/openbao-unseal/tasks/main.yml"]
+        reason = job(rec, "unseal-playbook", approval, NEW, None, NOW, own)[1]
+        self.assertIn("in-scope fix", reason)
+        self.assertIn(f"give each gateway script {NEW} in place of <commit>, not main", reason)
+
+    def test_window_plan_may_not_add_a_resource(self):
+        rec = record("window")
+        approval = qc.go(rec, "go window 700 with deletes prod-monitoring-93464052", MAIN, NOW)
+        none = lambda base, head, paths: []
+        self.assertEqual(job(rec, "delete-monitoring", approval, NEW, [1, 0, 1], NOW, none)[0], qc.PAUSE)
+        # No files check in a window, so a plan job must always show its plan.
+        self.assertEqual(job(rec, "delete-monitoring", approval, NEW, None, NOW, none)[0], qc.PAUSE)
+        self.assertEqual(job(rec, "delete-monitoring", approval, NEW, [0, 0, 1], NOW, none)[0], qc.RUN)
+
+    def test_head_must_be_the_base_or_later_and_on_main_with_real_git(self):
+        with tempfile.TemporaryDirectory() as repo:
+            def git(*a):
+                return subprocess.run(["git", "-C", repo, *a], check=True, capture_output=True, text=True).stdout.strip()
+            git("init", "-q", "-b", "main")
+            git("config", "user.email", "t@example.invalid")
+            git("config", "user.name", "t")
+            git("config", "commit.gpgsign", "false")
+            commits = []
+            for n in range(3):
+                git("commit", "-q", "--allow-empty", "-m", f"c{n}")
+                commits.append(git("rev-parse", "HEAD"))
+            old, base, new = commits
+            git("checkout", "-q", "-b", "side", base)
+            git("commit", "-q", "--allow-empty", "-m", "off main")
+            side = git("rev-parse", "HEAD")
+            git("checkout", "-q", "main")
+            for mode, line in (("queue", "go queue 700 with deletes prod-monitoring-93464052"),
+                               ("window", "go window 700 with deletes prod-monitoring-93464052")):
+                rec = record(mode)
+                approval = qc.go(rec, line, base, NOW)
+                here = os.getcwd()
+                os.chdir(repo)
+                try:
+                    run = lambda head: qc.job(rec, "unseal-playbook", approval, head, None, NOW,
+                                              lambda b, h, p: [], main_ref="main")
+                    self.assertEqual(run(new)[0], qc.RUN)
+                    self.assertEqual(run(base)[0], qc.RUN)
+                    # An older commit would undo reviewed fixes under the same go.
+                    self.assertEqual(run(old)[0], qc.STOP)
+                    # A commit after the base but not on main never runs.
+                    code, reason = run(side)
+                    self.assertEqual(code, qc.STOP)
+                    self.assertIn("is not on main", reason)
+                finally:
+                    os.chdir(here)
+
+    def test_cli_stops_on_head_main(self):
+        rec_text = RECORD % "queue"
+        with tempfile.TemporaryDirectory() as d:
+            rp, ap = os.path.join(d, "rec.md"), os.path.join(d, "ap.json")
+            with open(rp, "w") as f:
+                f.write(rec_text)
+            with open(ap, "w") as f:
+                json.dump(qc.go(qc.load(rp), "go queue 700 with deletes prod-monitoring-93464052", MAIN, NOW), f)
+            self.assertEqual(qc.main(["job", rp, "unseal-playbook", "--approval", ap, "--head", "main"], NOW), qc.STOP)
+
+    def test_lanes_file_is_valid_and_every_lane_is_known(self):
+        lanes = qc.load_lanes()
+        self.assertIn("customer-gateway.users", lanes)
+        self.assertEqual(lanes["tofu.destroy-target"]["lane"], "named-go")
+        self.assertTrue(all(r["lane"] in qc.LANES for r in lanes.values()))
+
+    def test_auto_approves_only_a_record_of_no_stop_jobs(self):
+        lanes = {"customer-gateway.users": {"lane": "no-stop"}, "mint-token.batch": {"lane": "one-sitting"}}
+        rec = record()
+        del rec["job"][0]
+        rec["job"][0]["type"] = "customer-gateway.users"
+        approval = qc.auto(rec, MAIN, NOW, lanes)
+        self.assertEqual(approval["line"], "no-stop lane (lanes.toml)")
+        own = lambda base, head, paths: []
+        self.assertEqual(job(rec, "unseal-playbook", approval, NEW, None, NOW, own)[0], qc.RUN)
+        self.assertIn("lane no-stop", qc.preflight(rec, lanes)[1])
+        rec["job"][0]["type"] = "mint-token.batch"
+        with self.assertRaisesRegex(qc.Refused, "need Samuel's go"):
+            qc.auto(rec, MAIN, NOW, lanes)
+        del rec["job"][0]["type"]  # no type: named-go
+        with self.assertRaisesRegex(qc.Refused, "named-go"):
+            qc.auto(rec, MAIN, NOW, lanes)
+        rec["job"][0]["type"] = "not-a-job"
+        with self.assertRaisesRegex(qc.Refused, "not in lanes.toml"):
+            qc.preflight(rec, lanes)
+        full = record()  # a delete is always named-go, whatever the type's lane
+        full["job"][0]["type"] = "customer-gateway.users"
+        full["job"][1]["type"] = "customer-gateway.users"
+        with self.assertRaisesRegex(qc.Refused, "delete-monitoring"):
+            qc.auto(full, MAIN, NOW, lanes)
 
     def test_reads_lists_the_approved_key_reads_for_staff_approve(self):
         rec = record()

@@ -29,8 +29,10 @@ Stages of one order (the order ID, a UUID, is the idempotency key):
    platform/ci-gate and squash-merge it at the expected head. The merge
    commit must change exactly that file, to exactly the rendered bytes
    (check_merge).
-4. tofu/customers at that commit: saved plan, check_customers_plan, apply
-   the saved plan, then a plan that must be empty.
+4. tofu/customers at that commit, in the box's own state
+   (tofu/customers@box-<box id>, box_state): saved plan,
+   check_customers_plan, apply the saved plan, then a plan that must be
+   empty. The shared state of that stack is never open to the runner.
 5. tofu/console at that commit: check_console_plan (one new KV record).
 6. Keycloak: the box's two groups, the buyer in /boxes/<box>/administer.
 7. The box's backup key. Until the standing minter exists (platform#812
@@ -74,6 +76,7 @@ STRIPE_KEY = SECRETS + "/order-runner/stripe-restricted-key"
 TOFU = "/usr/local/sbin/platform-tofu"
 CATALOGUE = "catalogue/boxes.json"
 TEST_ACCOUNTS = "catalogue/test-accounts.json"
+PROMOTIONS = "catalogue/promotions.json"
 PRICE_STATES = {"draft", "locked"}
 SUPPORT_EMAIL = "support@arcforge.au"
 MARKER = "# Written by platform-order-runner (account model 3.6). Change it only by a new order or a reviewed pull request."
@@ -131,10 +134,12 @@ def check_order(order: dict, catalogue: dict, test_accounts: set) -> dict:
 
     order: the console's row, already cross-checked with Stripe and Keycloak
     by the caller: order_id, account_id, buyer_uid, sku, agent_name, paid,
-    livemode. A test-mode payment is free, so it builds a box only for an
-    account on the repository's test list.
+    livemode, free (Stripe says the paid invoice was A$0 through one of our
+    own 100% coupons for this product: free_by_our_coupon). A test-mode
+    payment is free, so it builds a box only for an account on the
+    repository's test list.
     """
-    expected = {"order_id", "account_id", "buyer_uid", "sku", "agent_name", "paid", "livemode"}
+    expected = {"order_id", "account_id", "buyer_uid", "sku", "agent_name", "paid", "livemode", "free"}
     if not isinstance(order, dict) or set(order) != expected:
         raise Refused("the order does not have exactly the expected fields")
     if not isinstance(order["order_id"], str) or not UUID.fullmatch(order["order_id"]):
@@ -148,28 +153,35 @@ def check_order(order: dict, catalogue: dict, test_accounts: set) -> dict:
     if not isinstance(order["sku"], str) or not SKU.fullmatch(order["sku"]) or order["sku"] not in catalogue:
         raise Refused("the order's product is not in the catalogue on main")
     build_of(order["sku"], catalogue)
-    if not isinstance(order["livemode"], bool):
-        raise Refused("the order's mode is not true or false")
+    if not isinstance(order["livemode"], bool) or not isinstance(order["free"], bool):
+        raise Refused("the order's mode or its free flag is not true or false")
     if order["paid"] is not True:
         raise Refused("the order is not paid")
     if order["livemode"] is not True and order["account_id"] not in test_accounts:
         raise Refused("a test-mode order for an account that is not on the test list")
     # Samuel, 12 Nov 2026: build with draft prices now, lock them as the last
-    # step. A draft price is never sold: only a test-mode order may use it.
-    if order["livemode"] is True and catalogue[order["sku"]].get("price_state") != "locked":
+    # step. A draft price is never sold. Samuel, 13 Nov 2026: go-live drips
+    # in. A staff grant in the console database gives an account one of our
+    # coupons (our own team server first), so a live order at a draft price
+    # builds only when Stripe shows that coupon made its invoice A$0.
+    draft = catalogue[order["sku"]].get("price_state") != "locked"
+    if order["livemode"] is True and draft and order["free"] is not True:
         raise Refused("a live order for a product whose price is still a draft")
     return order
 
 
-def load_catalogue(root: str) -> tuple[dict, set]:
-    """The catalogue and the test-account list from a checkout of main; or Refused."""
+def load_catalogue(root: str) -> tuple[dict, set, dict]:
+    """The catalogue, the test-account list and the promotions from a
+    checkout of main; or Refused."""
     try:
         with open(os.path.join(root, CATALOGUE)) as f:
             catalogue = json.load(f)
         with open(os.path.join(root, TEST_ACCOUNTS)) as f:
             accounts = json.load(f)
+        with open(os.path.join(root, PROMOTIONS)) as f:
+            promotions = json.load(f)
     except (OSError, ValueError, RecursionError):
-        raise Refused("the catalogue or the test-account list cannot be read")
+        raise Refused("the catalogue, the test-account list or the promotions cannot be read")
     if not isinstance(catalogue, dict) or not catalogue:
         raise Refused("the catalogue is not a map of products")
     for sku, entry in catalogue.items():
@@ -182,7 +194,13 @@ def load_catalogue(root: str) -> tuple[dict, set]:
         build_of(sku, catalogue)
     if not isinstance(accounts, list) or not all(isinstance(a, str) and ACCOUNT_ID.fullmatch(a) for a in accounts):
         raise Refused("the test-account list is not a list of account IDs")
-    return catalogue, set(accounts)
+    if not isinstance(promotions, dict) or not all(
+            isinstance(name, str) and SKU.fullmatch(name) and isinstance(p, dict)
+            and isinstance(p.get("products"), list) and p["products"]
+            and all(isinstance(sku, str) and sku in catalogue for sku in p["products"])
+            for name, p in promotions.items()):
+        raise Refused("a promotion does not name catalogue products")
+    return catalogue, set(accounts), promotions
 
 
 def build_of(sku: str, catalogue: dict) -> str:
@@ -489,7 +507,48 @@ class RunnerAPI:
 
 # ---- Stage 1: verify the order ---------------------------------------------
 
-def verify_order(row: dict, stripe_get, is_owner, catalogue: dict, test_accounts: set) -> dict:
+COUPON = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def free_by_our_coupon(sub: dict, invoice: dict, sku: str, promotions: dict, stripe_get) -> bool:
+    """True only when the paid invoice is A$0 because of one of our coupons.
+
+    The console applies a grant's coupon to the checkout session
+    (checkout.ts admit). Stripe is asked what the subscription really holds:
+    exactly one discount, whose coupon is 100% off, in the subscription's
+    mode, and carries the metadata tofu/stripe gives a promotion of
+    catalogue/promotions.json that covers this product. The console's key
+    cannot make or change a coupon, and each coupon has a use limit.
+    """
+    if type(invoice.get("total")) is not int or invoice["total"] != 0 or invoice.get("amount_paid") != 0:
+        return False
+    discounts = sub.get("discounts")
+    if not isinstance(discounts, list) or len(discounts) != 1 or not isinstance(discounts[0], dict):
+        return False
+    # Stripe API versions differ: the coupon is discount.coupon or
+    # discount.source.coupon, an object or an ID. Only the ID is used.
+    found = discounts[0].get("coupon")
+    if found is None and isinstance(discounts[0].get("source"), dict):
+        found = discounts[0]["source"].get("coupon")
+    coupon_id = found.get("id") if isinstance(found, dict) else found
+    if not isinstance(coupon_id, str) or not COUPON.fullmatch(coupon_id):
+        return False
+    coupon = stripe_get(f"/v1/coupons/{coupon_id}")
+    metadata = coupon.get("metadata") if isinstance(coupon, dict) and isinstance(coupon.get("metadata"), dict) else {}
+    promotion = promotions.get(metadata.get("promotion")) if isinstance(metadata.get("promotion"), str) else None
+    return (
+        coupon.get("id") == coupon_id
+        and coupon.get("percent_off") == 100
+        and coupon.get("livemode") is sub.get("livemode")
+        and metadata.get("catalogue") == "promotions"
+        and isinstance(promotion, dict)
+        and promotion.get("percent_off") == 100
+        and sku in promotion.get("products", [])
+    )
+
+
+def verify_order(row: dict, stripe_get, is_owner, catalogue: dict, test_accounts: set,
+                 promotions: dict | None = None) -> dict:
     """The order from the console row, with paid and livemode from Stripe.
 
     The console row is a hint. Stripe is asked again with the read-only key:
@@ -506,7 +565,7 @@ def verify_order(row: dict, stripe_get, is_owner, catalogue: dict, test_accounts
     sub_id = row.get("subscription_id")
     if not isinstance(sub_id, str) or not SUBSCRIPTION.fullmatch(sub_id):
         raise Refused("the order has no Stripe subscription yet")
-    sub = stripe_get(f"/v1/subscriptions/{sub_id}?expand[]=latest_invoice")
+    sub = stripe_get(f"/v1/subscriptions/{sub_id}?expand[]=latest_invoice&expand[]=discounts")
     invoice = sub.get("latest_invoice") if isinstance(sub, dict) else None
     if not isinstance(invoice, dict):
         raise Refused("Stripe gave no latest invoice for the subscription")
@@ -532,6 +591,8 @@ def verify_order(row: dict, stripe_get, is_owner, catalogue: dict, test_accounts
     order = {k: row.get(k) for k in ("order_id", "account_id", "buyer_uid", "sku", "agent_name")}
     order["paid"] = paid
     order["livemode"] = livemode
+    # A 100% coupon from a grant: Stripe marks the A$0 invoice paid.
+    order["free"] = paid and free_by_our_coupon(sub, invoice, row.get("sku"), promotions or {}, stripe_get)
     order = check_order(order, catalogue, test_accounts)
     if is_owner(order["account_id"], order["buyer_uid"]) is not True:
         raise Refused("Keycloak does not have the buyer as an Owner of the account")
@@ -757,8 +818,8 @@ def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
     file, so a later tick never picks another box ID for the same order.
     """
     api, gh = deps["api"], deps["gh"]
-    catalogue, test_accounts = load_catalogue(root)
-    order = verify_order(row, deps["stripe"], deps["owner"], catalogue, test_accounts)
+    catalogue, test_accounts, promotions = load_catalogue(root)
+    order = verify_order(row, deps["stripe"], deps["owner"], catalogue, test_accounts, promotions)
     api.report(order["order_id"], "building", 1)
     state = load_state(deps["state"], order["order_id"])
     path = f"{CUSTOMERS}/{order['account_id']}.yaml"
@@ -807,14 +868,26 @@ CLAWROUTER_JOB = "/usr/local/libexec/platform-runner/platform-clawrouter"
 CLAWROUTER_ENABLED = "/etc/arcforge/platform/clawrouter.enabled"
 
 
+def box_state(box: str) -> str:
+    """The own OpenTofu state of one box, as platform-tofu names it.
+
+    Each box has its own state and its own host lock (tofu/customers README,
+    One state for each box), so two orders build at the same time and a plan
+    here can hold no other box.
+    """
+    if not BOX_ID.fullmatch(box):
+        raise Refused("invalid box id")
+    return f"tofu/customers@box-{box}"
+
+
 def tofu_runner(path: str = TOFU):
     """tofu(dest, stack, *args, out=None): one admitted platform-tofu command.
 
     PLATFORM_TOFU_JOB=order-runner, as root, with no terminal; platform-tofu
     admits only init, a saved plan into STATE, show -json of it and apply of
-    it, in tofu/customers or tofu/console (order_runner_args). Output goes to
-    the journal; it holds plan addresses, never a secret value (the stacks
-    mark them sensitive).
+    it, in the own state of one box (box_state) or in tofu/console
+    (order_runner_args). Output goes to the journal; it holds plan addresses,
+    never a secret value (the stacks mark them sensitive).
     """
     import subprocess
 
@@ -846,8 +919,9 @@ def apply_stack(tofu, dest: str, stack: str, order_id: str, check, state: dict, 
     plan; any other plan is checked again. Returns check()'s answer, or the
     one saved before.
     """
+    name = stack.split("/")[1].split("@")[0]  # customers or console: the plan file's name
     tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
-    planfile, plan = saved_plan(tofu, dest, stack, f"{order_id}-{stack.split('/')[1]}", state_dir)
+    planfile, plan = saved_plan(tofu, dest, stack, f"{order_id}-{name}", state_dir)
     if not changes(plan) and flag in state:
         return state[flag]
     answer = check(plan)
@@ -855,7 +929,7 @@ def apply_stack(tofu, dest: str, stack: str, order_id: str, check, state: dict, 
         state[flag] = answer if answer is not None else True
     save()
     tofu(dest, stack, "apply", "-input=false", "-no-color", planfile)
-    _, after = saved_plan(tofu, dest, stack, f"{order_id}-{stack.split('/')[1]}-after", state_dir)
+    _, after = saved_plan(tofu, dest, stack, f"{order_id}-{name}-after", state_dir)
     if changes(after):
         raise Refused(f"{stack} is not empty after the apply")
     return state[flag]
@@ -893,12 +967,12 @@ def build_box(state: dict, deps: dict) -> dict:
     with deps["checkout"](sha) as dest:
         if 4 not in done:
             begin(4)
-            made = apply_stack(deps["tofu"], dest, "tofu/customers", oid,
+            made = apply_stack(deps["tofu"], dest, box_state(box), oid,
                                lambda plan: check_customers_plan(plan, box, build), state, "customers_plan", save, state_dir)
             done.add(4)
             state["done"] = sorted(done)
             mark(state, "4", deps)
-            step(4, f"Stage 4: tofu/customers at {sha}: applied {len(made)} new resources of box `{box}`; the next plan is empty.")
+            step(4, f"Stage 4: `{box_state(box)}` at {sha}: applied {len(made)} new resources of box `{box}` in its own state; the next plan is empty.")
         if 5 not in done:
             begin(5)
             apply_stack(deps["tofu"], dest, "tofu/console", oid,
@@ -981,7 +1055,7 @@ def mint_ask(box: str) -> str:
     """The one Deploy record comment that asks an operator for the backup key."""
     return "\n".join([
         f"Stage 7 waits: the backup key of `{box}` (no standing minter yet, platform#812).",
-        "Operator: read the host addresses with `sudo -n platform-tofu list-outputs tofu/customers`"
+        f"Operator: read the host addresses with `sudo -n platform-tofu list-outputs {box_state(box)}`"
         f" (`gateways` -> `{box}` -> `public_ips`), then mint the key with the YubiKey approval:",
         "",
         "```bash",
