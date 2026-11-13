@@ -499,9 +499,15 @@ one session, one after the other.
 
 A job takes its target's lock first and the role lock second, so a job that
 waits in line holds no role lock. A role run waits only for jobs that really
-run; while jobs keep running it can still reach its one-hour limit. A job that
-takes a second lock inside its run (a customer job's own OpenTofu stack) can
-wait for that one too, while it holds its first lock.
+run. While it waits it holds a marker (`gateway-role.intent`). A new job
+checks the marker before its first lock, while it holds nothing, and waits
+behind it, so new jobs cannot keep a waiting role run out. A step inside a
+running job (a box job's `platform-tofu output`, an order runner tick's
+OpenTofu run) does not check it, because the role run already waits for that
+job. Only jobs that were already running delay it; one that runs for more
+than an hour (a customer build) can still make it reach its one-hour limit.
+A job that takes a second lock inside its run (a customer job's own OpenTofu
+stack) can wait for that one too, while it holds its first lock.
 
 A customer or team box has one lock, used as a read and write lock by
 `platform-customer-gateway`. `check` only reads the box, so it takes the lock

@@ -118,7 +118,7 @@ in_tty() { script -qec "$*" /dev/null; }
 chown op /run/platform-tofu
 out="$(cd /root/copy && in_tty platform-tofu tofu tofu/bootstrap version 2>&1)"
 grep -q 'must be root:root 0700' <<<"$out" && pass "apply refuses a lock directory root does not own" || fail "lock dir owner: $out"
-chown root /run/platform-tofu && rm -f /run/platform-tofu/gateway-role.lock && rmdir /run/platform-tofu && ln -s /tmp /run/platform-tofu
+chown root /run/platform-tofu && rm -f /run/platform-tofu/gateway-role.lock /run/platform-tofu/gateway-role.intent && rmdir /run/platform-tofu && ln -s /tmp /run/platform-tofu
 out="$(cd /root/copy && in_tty platform-tofu tofu tofu/bootstrap version 2>&1)"
 grep -q 'missing or not a directory' <<<"$out" && pass "apply refuses a symlinked lock directory" || fail "lock dir symlink: $out"
 rm /run/platform-tofu && install -d -o root -g root -m 0700 /run/platform-tofu
