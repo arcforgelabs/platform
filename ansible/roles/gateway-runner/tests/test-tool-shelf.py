@@ -34,7 +34,13 @@ PLAYBOOK = """- hosts: localhost
   connection: local
   gather_facts: false
   tasks:
-    - ansible.builtin.include_role: {name: gateway-runner, tasks_from: shelf}
+    # As main.yml includes it, and run with --tags shelf as a tools-only role
+    # run does: every shelf task must carry the tag.
+    - ansible.builtin.include_role:
+        name: gateway-runner
+        tasks_from: shelf
+        apply: {tags: [shelf]}
+      tags: [shelf]
 """
 
 
@@ -56,6 +62,8 @@ class Host:
         self.tools = root / "opt/platform-tools"
         self.sbin = root / "usr/local/sbin"
         self.libexec = root / "usr/local/libexec/platform-runner"
+        self.config = root / "etc/arcforge/platform"
+        self.config.mkdir(parents=True)
         (root / "play.yml").write_text(PLAYBOOK)
 
     def checkout(self, name: str, mark: str) -> Path:
@@ -72,10 +80,11 @@ class Host:
         if ansible is None:
             skip("ansible-playbook is required")
         extra = {"platform_repo_root": str(repo), "platform_tools_dir": str(self.tools),
-                 "platform_sbin_dir": str(self.sbin), "platform_libexec_dir": str(self.libexec), **(more or {})}
+                 "platform_sbin_dir": str(self.sbin), "platform_libexec_dir": str(self.libexec),
+                 "platform_config_dir": str(self.config), **(more or {})}
         env = dict(os.environ, ANSIBLE_ROLES_PATH=str(REPO / "ansible/roles"),
                    ANSIBLE_NOCOLOR="1", ANSIBLE_RETRY_FILES_ENABLED="0")
-        out = subprocess.run([ansible, str(self.root / "play.yml"), "-e", json.dumps(extra)],
+        out = subprocess.run([ansible, str(self.root / "play.yml"), "--tags", "shelf", "-e", json.dumps(extra)],
                              capture_output=True, text=True, env=env, cwd=self.root)
         if out.returncode:
             raise AssertionError(out.stdout + out.stderr)
@@ -110,6 +119,8 @@ class ToolShelf(unittest.TestCase):
             host.fixed(item).write_text("before shelves\n")
         host.run(host.checkout(A, "A"))
         a = host.current()
+        # The box user sync runs this role run's commit, also after a tools-only run.
+        self.assertEqual((host.config / "box-users-sync.ref").read_text(), A + "\n")
         for item in SHELF:
             with self.subTest(tool=item["dest"]):
                 on_shelf = host.shelf(a, item)
@@ -158,8 +169,11 @@ class ToolShelf(unittest.TestCase):
         host = self.host
         host.run(host.checkout(A, "same"))
         a = host.current()
-        recap = host.run(host.checkout("platform", "same"))  # any checkout, not only a commit
-        self.assertRegex(recap, r"changed=0\s")
+        out = host.run(host.checkout(B, "same"))
+        # Only the box user sync's commit moves (in the config folder); no tool file.
+        changed = re.findall(r"TASK \[gateway-runner : ([^\]]+)\][^\n]*\nchanged:", out)
+        self.assertEqual(changed, ["Pin the box user sync to this role run's commit"])
+        self.assertEqual((host.config / "box-users-sync.ref").read_text(), B + "\n")
         self.assertEqual([p.name for p in (host.tools / "releases").iterdir()], [a])
 
     def test_a_changed_mode_is_a_new_shelf(self):
@@ -225,6 +239,59 @@ class ShelfList(unittest.TestCase):
                 exec(compile(source, where, "exec"), names)
                 self.assertEqual(names["PATH"].split(":")[:2], ["/opt/platform-tools/bin", first])
                 self.assertIn("/usr/local/sbin", names["PATH"].split(":"))
+
+    def test_main_includes_the_shelf_with_its_tag_and_nothing_else_has_it(self):
+        # A tools-only role run checks every task but the shelf, then runs only
+        # tag shelf: a task tagged shelf or always anywhere else would run unchecked.
+        def tasks_in(items):
+            for task in items or []:
+                yield task
+                for key in ("block", "rescue", "always"):
+                    yield from tasks_in(task.get(key))
+
+        def tags(task):
+            value = task.get("tags", [])
+            return {value} if isinstance(value, str) else set(value)
+
+        found = []
+        for path in sorted((ROLE / "tasks").glob("*.yml")):
+            for task in tasks_in(yaml.safe_load(path.read_text())):
+                if tags(task) & {"shelf", "always", "never"}:
+                    found.append((path.name, task))
+        self.assertEqual(len(found), 1, [name for name, _ in found])
+        name, task = found[0]
+        include = task["ansible.builtin.include_tasks"]
+        self.assertEqual((name, tags(task), include["file"], include["apply"]["tags"]),
+                         ("main.yml", {"shelf"}, "shelf.yml", ["shelf"]))
+
+    def test_check_mode_reads_what_it_needs_and_shows_skipped_changes(self):
+        # In check mode a command or shell task is skipped unless it says
+        # check_mode: false (a read) or has creates or removes. A skipped read
+        # breaks the tasks that use its result; a skipped change looks clean,
+        # so a debug task after it must report it in check mode.
+        def tasks_in(items):
+            for task in items or []:
+                yield task
+                for key in ("block", "rescue", "always"):
+                    yield from tasks_in(task.get(key))
+
+        for path in sorted((ROLE / "tasks").glob("*.yml")):
+            tasks = list(tasks_in(yaml.safe_load(path.read_text())))
+            for n, task in enumerate(tasks):
+                module = next((k for k in task if k in ("ansible.builtin.command", "ansible.builtin.shell")), None)
+                if module is None:
+                    continue
+                args = task[module] if isinstance(task[module], dict) else {}
+                if "creates" in args or "removes" in args or "not ansible_check_mode" in str(task.get("when", "")):
+                    continue
+                with self.subTest(tasks=path.name, task=task["name"]):
+                    if task.get("changed_when") is False:
+                        self.assertIs(task.get("check_mode"), False, "a read must run in check mode too")
+                    else:
+                        guard = tasks[n + 1] if n + 1 < len(tasks) else {}
+                        self.assertIn("ansible.builtin.debug", guard)
+                        self.assertIs(guard.get("changed_when"), True)
+                        self.assertIn("ansible_check_mode", str(guard.get("when")))
 
     def test_current_moves_only_after_every_tool_is_on_the_shelf(self):
         names = [task["name"] for task in yaml.safe_load((ROLE / "tasks/shelf.yml").read_text())]

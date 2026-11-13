@@ -81,6 +81,19 @@
   loop_control:
     label: "{{ item.dest }}"
 
+# The box user sync (box-users-sync.yml) runs this role run's commit, so a
+# tools-only role run moves it too. platform-role-self unpacks main at
+# /var/lib/platform-role/<commit>; anything else (a test checkout) writes an
+# empty file, and the sync then runs nothing (platform#960: a merge deploys
+# nothing).
+- name: Pin the box user sync to this role run's commit
+  ansible.builtin.copy:
+    content: "{{ (platform_repo_root | realpath | basename) if (platform_repo_root | realpath | basename) is match('^[0-9a-f]{40}$') else '' }}\n"
+    dest: "{{ platform_config_dir }}/box-users-sync.ref"
+    owner: root
+    group: root
+    mode: "0644"
+
 - name: Keep the role run's own tools as plain files at their fixed paths
   ansible.builtin.copy:
     src: "{{ platform_repo_root }}/{{ item.src }}"

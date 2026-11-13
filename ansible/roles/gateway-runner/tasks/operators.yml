@@ -44,6 +44,22 @@
   loop: [ansible, ansible-playbook]
   when: not ansible_check_mode
 
+# The two tasks above skip in check mode. A tools-only role run refuses when
+# its check run reports a change, so a missing pinned Ansible shows as one.
+- name: Look for the pinned Ansible in check mode
+  ansible.builtin.stat:
+    path: >-
+      {{ platform_tools_dir }}/ansible-{{ platform_versions.python['ansible-core'].version
+      }}/.pin-{{ platform_versions.python['ansible-core'].sha256 }}
+  register: platform_ansible_pin
+  when: ansible_check_mode
+
+- name: Report a missing pinned Ansible as a change in check mode
+  ansible.builtin.debug:
+    msg: The pinned Ansible is not installed; a full role run installs it.
+  changed_when: true
+  when: ansible_check_mode and not platform_ansible_pin.stat.exists
+
 - name: Write this host's inventory name for platform-role-self
   ansible.builtin.copy:
     content: "{{ platform_host_name | default(inventory_hostname) }}\n"

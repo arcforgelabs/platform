@@ -8,18 +8,6 @@
 # platform_libexec_dir is a link through current, so each run starts with
 # the newest shelf and keeps it to the end.
 
-# The code an automatic run uses is this role run's commit (platform#960: a
-# merge deploys nothing). platform-role-self unpacks main at
-# /var/lib/platform-role/<commit>; anything else (a test checkout) writes an
-# empty file, and the sync then runs nothing.
-- name: Pin the box user sync to this role run's commit
-  ansible.builtin.copy:
-    content: "{{ (platform_repo_root | realpath | basename) if (platform_repo_root | realpath | basename) is match('^[0-9a-f]{40}$') else '' }}\n"
-    dest: /etc/arcforge/platform/box-users-sync.ref
-    owner: root
-    group: root
-    mode: "0644"
-
 - name: Install the box user sync units
   ansible.builtin.copy:
     src: "{{ item }}"

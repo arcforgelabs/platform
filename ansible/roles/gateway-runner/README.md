@@ -223,6 +223,12 @@ not from `main`. So after merging a change to this role or to
 2026 the installed `platform-tofu` was still older than #119 and refused the
 Tailscale and B2 key names until the role ran (Deploy #141).
 
+When the change is only to gateway tools (the scripts in `files/`, the mint
+scripts, `platform_shelf_tools`), `sudo -n platform-role-self tools <commit>`
+installs them while other jobs run (`docs/gateway-access.md`, Tool shelves).
+It refuses, with nothing done, when a check run of the rest of the role shows
+any change; then run `sudo -n platform-role-self <commit>`.
+
 The copy of `main` must be owned by root and closed to others
 (`chown -R root:root` and `chmod -R go-w`). `platform-tofu` refuses to run
 as root from a file or folder that another account could change.

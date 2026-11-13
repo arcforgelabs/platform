@@ -566,6 +566,17 @@ also plain files at their fixed paths, so a role run works even when
 that changes a tool adds a full new shelf, so the gateway file watch (rule
 100312) reports each file of it.
 
+A commit that changes only gateway tools needs no exclusive role run.
+`sudo -n platform-role-self tools <commit>` takes the role lock shared, so
+other jobs keep running, plus its own `gateway-tools.lock`. It runs the rest
+of the role in check mode first (`--check --skip-tags shelf`). If that check
+fails or shows any change (a unit, a sudo rule, a package, the pinned
+Ansible), it stops with nothing done and says the commit needs a full role
+run. Otherwise it runs only the shelf tasks (`--tags shelf`): it fills the
+shelf, moves `current` and moves the box user sync to that commit. Jobs that
+already run keep their shelf; jobs that start later get the new one. It is a
+role run like any other: it needs its own Deploy record.
+
 ### One sign-in for a batch of mints
 
 Plan every mint of a step together, so that Samuel signs in once (platform#690):

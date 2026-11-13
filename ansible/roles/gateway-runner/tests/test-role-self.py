@@ -360,9 +360,46 @@ class RoleSelfTests(unittest.TestCase):
 
     def test_argv_takes_one_commit_only(self):
         with mock.patch.object(rs.os, "geteuid", return_value=0):
-            for argv in ([], ["Main"], [SHA[:39]], [SHA, "-e"], [SHA + "0"], ["--check"]):
-                with self.assertRaises(SystemExit):
+            for argv in ([], ["Main"], [SHA[:39]], [SHA, "-e"], [SHA + "0"], ["--check"], ["tools"],
+                         ["Tools", SHA], [SHA, "tools"], ["tools", SHA, "--check"], ["tools", "tools"]):
+                with self.subTest(argv=argv), self.assertRaises(SystemExit):
                     rs.main(argv)
+
+    def test_a_tools_run_holds_its_own_lock_and_the_role_lock_shared(self):
+        for argv, locks in ((["tools", SHA], [mock.call(rs.TOOLS_LOCK), mock.call(rs.ROLE_LOCK, shared=True)]),
+                            ([SHA], [mock.call(rs.ROLE_LOCK)])):
+            with self.subTest(argv=argv), mock.patch.object(rs.os, "geteuid", return_value=0), \
+                    mock.patch.object(rs, "host_lock") as lock, \
+                    mock.patch.object(rs, "TARGET", os.path.join(self.dest, "missing")):
+                self.assertEqual(rs.main(argv), 1)  # stops at the missing target file
+                self.assertEqual(lock.call_args_list, locks)
+
+    def test_a_tools_run_fills_the_shelf_only_after_a_clean_check(self):
+        log = os.path.join(self.dest, "argv")
+        fake = os.path.join(self.dest, "ansible-playbook")
+        with open(fake, "w") as f:
+            f.write("#!/bin/sh\necho \"$*\" >>" + log + "\nprintf '%b\\n' \"$RECAP\"\nexit \"${CODE:-0}\"\n")
+        os.chmod(fake, 0o755)
+        check = " ".join([*rs.command("gw")[1:], "--check", "--skip-tags", "shelf"])
+        fill = " ".join([*rs.command("gw")[1:], "--tags", "shelf"])
+        clean = "gw : ok=40 changed=0 unreachable=0 failed=0 skipped=9 rescued=0 ignored=0"
+        # Each count is checked on its own: the exit code is 0 in each bad case.
+        bad = [clean.replace(f"{k}=0", f"{k}=1") for k in rs.CLEAN]
+        for recap, code, ran in ((clean, "0", [check, fill]),
+                                 *((line, "0", [check]) for line in bad),
+                                 (clean.replace(" ignored=0", ""), "0", [check]),  # a count is missing
+                                 (clean + "\\n" + clean.replace("gw", "other"), "0", [check]),  # two hosts
+                                 (clean, "1", [check]),
+                                 ("no recap line", "0", [check])):
+            with self.subTest(recap=recap, code=code):
+                if os.path.exists(log):
+                    os.remove(log)
+                env = {"PATH": f"{self.dest}:/usr/bin:/bin", "RECAP": recap, "CODE": code}
+                with mock.patch("sys.stdout", new=io.StringIO()):
+                    result = rs.tools_only("gw", self.dest, env)
+                with open(log) as f:
+                    self.assertEqual(f.read().splitlines(), ran)
+                self.assertEqual(result, 0 if len(ran) == 2 else 1)
 
     def test_resolve_reads_main_once_and_checks_a_commit(self):
         calls = []

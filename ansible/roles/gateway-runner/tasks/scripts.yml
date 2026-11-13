@@ -30,10 +30,6 @@
     # Off-box copy); platform-staff-keycloak reads it.
     - "{{ platform_secrets_dir | dirname }}/staff-keycloak"
 
-# The root scripts, the job scripts and the mint scripts.
-- name: Put the gateway tools on this role run's shelf
-  ansible.builtin.include_tasks: shelf.yml
-
 # The repo and the credentials folder, for platform-github-token,
 # platform-role-self and the job scripts. The name stays from the retired
 # runner, so that no reader changes.
