@@ -70,3 +70,14 @@ resource "keycloak_openid_client" "tofu_admin" {
 
   depends_on = [keycloak_authentication_execution.admin_passkey]
 }
+
+# Keycloak 26.8.2 checks the Admin REST API audience: a token without the
+# built-in kc-admin-api scope gets HTTP 401. The upgrade adds it only to
+# admin-cli and security-admin-console (upgrading guide, "Admin REST API now
+# enforces an audience check"). The other entries are the realm's defaults
+# for a new client, kept so the token still carries the admin roles.
+resource "keycloak_openid_client_default_scopes" "tofu_admin" {
+  realm_id       = keycloak_realm.master.id
+  client_id      = keycloak_openid_client.tofu_admin.id
+  default_scopes = ["acr", "basic", "email", "profile", "roles", "web-origins", "kc-admin-api"]
+}
