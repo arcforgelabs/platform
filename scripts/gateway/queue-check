@@ -13,14 +13,14 @@ in a checkout of this repo; it reads no key and changes nothing.
 
 The record's `mode` is the switch:
   queue   (default) go line `go queue <n> [with deletes <name> ...]`. A job runs at
-          the newest main. When `git diff` from the go's base commit to that main
+          the main commit checked for it (--head). When `git diff` from the go's base commit to that main
           touches none of the job's `files`, its plan counts must equal `plan`. When
           it touches them (a fix in the job's own files), the job still runs under
           the same go: the fix is in scope (docs/decision-framework.md). A plan job
           then needs --plan, and the plan may add no more than `plan` adds (no new
           cost) and destroy no more than the deletes the job names.
   window  go line `go window <n> [for <hours>h] [with deletes <name> ...]`. A job runs
-          at any main, with no files check, until the queue issue closes, or until
+          at any checked main commit, with no files check, until the queue issue closes, or until
           the hours end when the line names them. A plan may not destroy more than
           the deletes the job names.
 In both modes every delete on the record must be named in the line. A job whose
@@ -36,6 +36,11 @@ preflight lists each job's hand steps and the sign-ins, and refuses a job whose 
 scopes miss a scope that its resources need (SCOPE_NEEDS). Run it before the ask.
 go prints the approval as JSON: post it on the queue issue and keep it for `job`.
 job exits 0 to run, 3 to pause (ask a new go for this job), 4 to stop (nothing runs).
+In both modes --head is the 40-character main commit checked now: the go's base or
+later, and on origin/main (git fetch origin main first). Exit 0 names it, and the job
+runs exactly that commit: each gateway script takes it in place of "main", and
+platform-tofu runs from a clean checkout at it. So a merge cannot change a checked or
+running job.
 A run under the go after a fix prints the changed files: write them on the Deploy record.
 reads prints the `key_reads` of the listed jobs (OpenBao paths, one per line) for
 scripts/openbao/staff-approve.sh --expect, so the queue go stands for the window's
@@ -207,7 +212,28 @@ def changed_files(base: str, head: str, paths: list) -> list:
     return out.stdout.split()
 
 
-def job(rec: dict, jid: str, approval: dict, head: str, plan, now: datetime.datetime, diff=changed_files):
+def is_ancestor(older: str, newer: str) -> bool:
+    """True when `older` is `newer` or behind it. Needs `git fetch origin main` first."""
+    out = subprocess.run(["git", "merge-base", "--is-ancestor", older, newer], capture_output=True, text=True)
+    if out.returncode not in (0, 1):
+        raise Refused(f"git merge-base failed: {out.stderr.strip()} (run git fetch origin main)")
+    return out.returncode == 0
+
+
+def pin_note(job: dict, head: str) -> str:
+    """How the job runs exactly `head`. A script that takes a commit gets it in place
+    of "main". platform-tofu takes none: it runs the operator's checkout."""
+    notes = []
+    if any("platform-tofu" in c for c in job["commands"]):
+        notes.append(f"run platform-tofu from a clean checkout at {head} "
+                     "(git rev-parse HEAD is it; git status --porcelain is empty)")
+    if any("<commit>" in c or re.search(r"\bmain\b", c) for c in job["commands"] if "platform-tofu" not in c):
+        notes.append(f"give each gateway script {head} in place of <commit>, not main")
+    return "".join("; " + n for n in notes)
+
+
+def job(rec: dict, jid: str, approval: dict, head: str, plan, now: datetime.datetime,
+        diff=changed_files, ancestor=is_ancestor, main_ref: str = "origin/main"):
     """(exit code, reason) for one job before it runs."""
     j = next((x for x in rec["job"] if x["id"] == jid), None)
     if j is None:
@@ -216,27 +242,37 @@ def job(rec: dict, jid: str, approval: dict, head: str, plan, now: datetime.date
         return STOP, "the approval is for another queue or mode"
     if approval["jobs"].get(jid) != fingerprint(j):
         return PAUSE, f"job {jid} changed on the record after the go: ask a new go for it"
+    # The job runs exactly this commit (it is pinned), so a later merge never changes a
+    # job that is checked or running. It must be the go's base or later, and on main:
+    # an older commit would undo reviewed fixes under the same go.
+    if not SHA.fullmatch(head):
+        return STOP, "--head is the 40-character newest main"
+    if not ancestor(approval["base"], head):
+        return STOP, f"--head {head[:12]} is not the go's base {approval['base'][:12]} or later"
+    if not ancestor(head, main_ref):
+        return STOP, f"--head {head[:12]} is not on {main_ref} (git fetch origin main, then check again)"
     files = []
     if rec["mode"] == "window":
         if approval.get("until") and now > datetime.datetime.fromisoformat(approval["until"]):
             return STOP, f"the window ended at {approval['until']}"
     else:
-        if not SHA.fullmatch(head):
-            return STOP, "--head is the 40-character newest main"
         files = diff(approval["base"], head, j["files"])
         if files and "plan" in j and plan is None:
             return PAUSE, f"job {jid}'s files changed since the go: run its plan and pass --plan"
+    if rec["mode"] == "window" and "plan" in j and plan is None:
+        # A window has no files check, so its plan counts are the only check on new cost.
+        return PAUSE, f"job {jid} is a plan job in a window: run its plan at {head[:12]} and pass --plan"
     if plan is not None:
         if rec["mode"] == "queue" and "plan" in j and not files and list(plan) != j["plan"]:
             return STOP, f"plan is {plan}, the record says {j['plan']}"
-        if rec["mode"] == "queue" and "plan" in j and files and plan[0] > j["plan"][0]:
+        if "plan" in j and (files or rec["mode"] == "window") and plan[0] > j["plan"][0]:
             return PAUSE, f"plan adds {plan[0]}, the record says {j['plan'][0]}: a new resource needs a new go"
         if plan[2] > len(j.get("deletes", [])):
             return STOP, f"plan destroys {plan[2]}, the go names {len(j.get('deletes', []))} deletes"
-    where = head if rec["mode"] == "queue" else "this main"
+    pin = pin_note(j, head)
     if files:
-        return RUN, f"job {jid} may run at {where} under the same go; in-scope fix, write on the Deploy record: {' '.join(files)}"
-    return RUN, f"job {jid} may run at {where}"
+        return RUN, f"job {jid} may run at {head} under the same go; in-scope fix, write on the Deploy record: {' '.join(files)}{pin}"
+    return RUN, f"job {jid} may run at {head}{pin}"
 
 
 def reads(rec: dict, ids: list, approval: dict) -> list:

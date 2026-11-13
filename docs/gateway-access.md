@@ -414,13 +414,20 @@ The go names no commit; each job checks itself when it runs. Steps:
    more than its named deletes. Exit 3: the fix adds a resource, or the job's
    table changed (a new target, command, delete or plan); this is outside the
    scope (case E), so ask for a new go for that job only. Exit 4: stop; nothing runs.
-   Give each gateway script `main`, not the commit (`sudo -n platform-wazuh
-   manager main`). The script reads main's newest commit once, runs only that
-   commit, and prints its first 12 characters; check that they match the
-   `--head` you checked. So the workstation's saved allow rule for a command
-   stays the same when main moves. Accepted edge case: a merge between the
-   check and the run makes the script run the newer commit. Merges wait for
-   the queue to end, and the printed commit shows any such run.
+   Run queue-check in a full clone with `origin/main` fetched (`git fetch
+   origin main`): `--head` must be the go's base or later, and on main, or
+   the job stops (exit 4). For a `platform-tofu` plan job, check out the
+   commit, run the plan there, then pass its counts as `--plan`. Give each gateway script the
+   commit that exit 0 names, not `main` (`sudo -n platform-wazuh manager
+   <commit>`). The job is then pinned: it runs only the commit you checked,
+   and a merge after the check cannot change it. The script refuses a commit
+   that is not on main and prints its first 12 characters; write them on the
+   Deploy record. `platform-tofu` takes no commit: it runs your checkout, so
+   run it from a clean checkout at that commit (`git rev-parse HEAD` is the
+   commit, `git status --porcelain` is empty). A workstation's saved allow
+   rule for a job takes a 40-character commit (`[0-9a-f]{40}`), as Arc's
+   fixed route already does. A job that merges a pull request inside its own
+   steps runs `queue-check job` again after that merge and uses the new commit.
 6. For a job's key reads, give `staff-approve.sh` the reads from the record:
    `queue-check reads <record> <id> ... --approval <json> > reads.txt`, then
    `scripts/openbao/staff-approve.sh --expect reads.txt --count <N>`. Samuel
@@ -430,9 +437,13 @@ The go names no commit; each job checks itself when it runs. Steps:
 
 **Window mode** is the switch for a faster queue: `mode = "window"` on the
 record, and the line `go window <n> with deletes ...`. A job then runs at any
-main, with no files check, until the queue issue closes. The window has no
-clock by default; Samuel can add one with `for <hours>h` (1 to 12 hours). Deletes are still named, and a plan may not destroy more than its job
-names. Samuel picks the mode; an agent never changes it after his go.
+checked main commit from the go's base on, with no files check, until the queue
+issue closes. The window has no clock by default; Samuel can add one with
+`for <hours>h` (1 to 12 hours). Deletes are still named. A plan job always
+passes `--plan`: the plan may not add more than its `plan` adds, nor destroy
+more than its job names. Because there is no files check, merges wait for the
+queue owner while a window is open ("Locks and merges"). Samuel picks the
+mode; an agent never changes it after his go.
 
 ### Lanes
 
@@ -482,18 +493,27 @@ Arc and Aegis get a job's output when the job ends, so they see the
 `waiting:` line only then. A job that stops at the limit exits nonzero and
 nothing ran; the operator route still reports any nonzero exit as "reconcile".
 
-`queue-check job` checks newest main and the window when a job is sent. A job
-that then waits in line runs at that checked commit, even if main moves or the
-window ends while it waits. Send a queue job when its slot comes.
+`queue-check job` checks newest main and the window when a job is sent, and
+names that commit. The job runs that commit (it is pinned), so it runs the
+checked code even if main moves or the window ends while it waits in line.
+Send a queue job when its slot comes.
 
-While a queue is open, merge to platform `main` only what the queue owner
-allows. A merge that changes a path in a job's `files` is an in-scope fix:
-the job runs under the same go and `queue-check job` lists the files. Only a
-new resource, target, command or delete needs a new go (exit 3).
+In queue mode, merges do not wait for the queue. A job that is checked or
+running keeps its pinned commit, so a merge cannot change it. A merge that
+changes a path in a later job's `files` is an in-scope fix: that job runs
+under the same go and `queue-check job` lists the files for the Deploy
+record. A plan job with such a fix must show its plan, and a plan that adds a
+resource pauses for a new go (exit 3); so does a change to the job's table on
+the record (a new target, command, delete or plan). queue-check sees only the
+`files` on the record, so list every path the job runs (playbook, roles,
+inventory, stack). Tell the queue owner before you merge a change to a queued
+job's `files`; the owner checks it against the approved scope.
+
+In window mode there is no files check, so merges still wait: merge to
+platform `main` only what the queue owner allows until the queue issue closes.
 Merges do not start an apply. An operator plan takes the shared role lock;
 an exclusive role run refuses it, and it refuses an exclusive role run. Every
-manual deployment is a gateway job with its own Deploy record. Open pull requests at
-any time; ask the queue owner before a merge, and merge in queue order.
+manual deployment is a gateway job with its own Deploy record.
 
 ### One sign-in for a batch of mints
 
@@ -534,13 +554,13 @@ an ask at once, as a live-timer ask, with the time it expires.
 ### OpenBao Raft commands (#743)
 
 OpenBao-only additions to the existing fixed platform-openbao dispatcher:
-- sudo -n platform-openbao raft-playbook main: preflight main's unsealed
+- sudo -n platform-openbao raft-playbook <commit>: preflight main's unsealed
   transit seal, then serial role on the three production voters, never drill/unseal.
-- scripts/openbao/staff-ceremony.sh --raft main: workstation recovery-kit
+- scripts/openbao/staff-ceremony.sh --raft <commit>: workstation recovery-kit
   PIN/touch; pipes only the recovery key to fixed raft-staff on the gateway.
   Applies reviewed policies and registers host-local snapshot public certificates,
   then revokes ephemeral root. No arbitrary flags/hosts/files reach the dispatcher.
-- sudo -n platform-openbao raft-check main: read-only Raft peer table; succeeds
+- sudo -n platform-openbao raft-check <commit>: read-only Raft peer table; succeeds
   only for exactly the three named voters with one leader. No token output.
 
 These are source interfaces, not installed commands or live approval. Each needs
