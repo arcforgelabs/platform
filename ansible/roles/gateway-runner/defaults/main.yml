@@ -105,6 +105,11 @@ platform_box_users_sync_enabled: true
 # the activation Deploy record turns it on, with the enabled marker.
 platform_order_runner_enabled: false
 
+# The halt latch tag (an order ID, "console" or "manual") that the next role
+# run may remove (tasks/order-runner.yml). Empty: never. Set it in a reviewed
+# pull request after the fix, and set it back to empty after the run.
+platform_order_runner_resume: ""
+
 # The secret register timer (tasks/secret-register.yml). false stops and
 # disables it at the next role run; Grafana's "Key register not read" then
 # fires after 2 days.

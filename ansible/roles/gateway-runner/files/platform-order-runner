@@ -987,10 +987,18 @@ def mint_ask(box: str) -> str:
     ])
 
 
-def halt(state_dir: str, halt_path: str) -> None:
+def halt(state_dir: str, halt_path: str, tag: str = "manual") -> None:
+    """Set the halt latch. The file holds what stopped first: an order ID,
+    "console" or "manual". A role run removes it only when
+    platform_order_runner_resume names that same tag (a reviewed pull
+    request, tasks/order-runner.yml): no shell, and a newer stop stays."""
     os.makedirs(state_dir, mode=0o700, exist_ok=True)
-    with open(halt_path, "a"):
-        pass
+    try:
+        fd = os.open(halt_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return
+    with open(fd, "w") as f:
+        f.write(tag + "\n")
 
 
 def tick(deps: dict, root: str, main_sha: str) -> int:
@@ -1008,14 +1016,14 @@ def tick(deps: dict, root: str, main_sha: str) -> int:
         print(f"platform-order-runner: the runner API answered {error.status}; next tick")
         return 0
     except Exception as error:
-        halt(deps["state"], deps["halt"])
+        halt(deps["state"], deps["halt"], "console")
         reason = str(error) if isinstance(error, Refused) else type(error).__name__
         print(f"platform-order-runner: halted: {reason}")
         return 1
     for row in rows:
         order_id = row.get("order_id") if isinstance(row, dict) else None
         if not isinstance(order_id, str) or not UUID.fullmatch(order_id):
-            halt(deps["state"], deps["halt"])
+            halt(deps["state"], deps["halt"], "console")
             print("platform-order-runner: refused: the console gave an invalid order id; halted")
             return 1
         try:
@@ -1028,14 +1036,16 @@ def tick(deps: dict, root: str, main_sha: str) -> int:
             return 0
         except Exception as error:
             reason = str(error) if isinstance(error, Refused) else type(error).__name__
-            halt(deps["state"], deps["halt"])
+            halt(deps["state"], deps["halt"], order_id)
             try:
                 state = load_state(deps["state"], order_id)
             except Refused:
                 state = {}
             try:
                 if state.get("record"):
-                    comment(deps["gh"], state["record"], f"Stopped: {reason}. The halt latch is set; Samuel decides the next step.")
+                    comment(deps["gh"], state["record"], f"Stopped: {reason}. The halt latch is set for `{order_id}`; Samuel decides the next step. "
+                            f"To go on after a fix: a pull request sets `platform_order_runner_resume: \"{order_id}\"` "
+                            "in the gateway-runner role, then a role run. The order goes on from its last finished stage.")
                 api.report(order_id, "halted", int(state.get("stage", 1)), state.get("box"))
             except Exception:
                 pass
@@ -1178,10 +1188,8 @@ def main(argv: list) -> int:
         return 2
     mode = argv[1]
     if mode == "halt":
-        os.makedirs(STATE, mode=0o700, exist_ok=True)
-        with open(HALT, "a"):
-            pass
-        print("halted: no order runs until a person removes " + HALT)
+        halt(STATE, HALT, "manual")
+        print("halted: no order runs until a role run with platform_order_runner_resume naming the tag in " + HALT)
         return 0
     if mode == "status":
         names = sorted(n for n in os.listdir(STATE) if n.endswith(".json")) if os.path.isdir(STATE) else []

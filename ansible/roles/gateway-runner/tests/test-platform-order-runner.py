@@ -321,6 +321,19 @@ class Gates(unittest.TestCase):
             halt.write_text("")
             self.assertTrue(any("halted" in x for x in r.preflight(root)))
 
+    def test_the_first_stop_keeps_its_tag(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "HALT")
+            r.halt(d, path, ORDER_A)
+            r.halt(d, path, "console")
+            self.assertEqual(Path(path).read_text(), ORDER_A + "\n")
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+
+    def test_only_a_reviewed_resume_removes_the_latch(self):
+        tasks = (FILES.parent / "tasks" / "order-runner.yml").read_text()
+        self.assertIn("== platform_order_runner_resume", tasks)
+        self.assertIn('platform_order_runner_resume: ""', (FILES.parent / "defaults" / "main.yml").read_text())
+
     def test_no_argument_but_the_four_modes(self):
         self.assertEqual(r.main(["platform-order-runner"]), 2)
         self.assertEqual(r.main(["platform-order-runner", "run", "--order", ORDER_A]), 2)
@@ -669,6 +682,7 @@ class Tick(unittest.TestCase):
                     "stripe": lambda path: subscription(status="canceled"), "owner": OWNER, "choose": lambda: "x4k9t"}
             self.assertEqual(r.tick(deps, root, MAIN), 1)
             self.assertTrue(os.path.exists(deps["halt"]))
+            self.assertEqual(Path(deps["halt"]).read_text(), ORDER_A + "\n")
             self.assertEqual(api.reports[-1][:2], (ORDER_A, "halted"))
 
     def test_a_console_that_is_down_is_not_a_surprise(self):
