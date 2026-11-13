@@ -406,7 +406,9 @@ export async function withCode(page: Page, user: TestUser) {
 const used = new Set<string>()
 export async function nextCode(key: string) {
   for (;;) {
-    for (const k of [-1, 0, 1]) {
+    // The current code first: a code from the window before fails when
+    // the clock passes a 30-second line while the page sends it.
+    for (const k of [0, 1, -1]) {
       const code = totp(key, Date.now() + k * 30_000)
       if (!used.has(`${key}:${code}`)) {
         used.add(`${key}:${code}`)
