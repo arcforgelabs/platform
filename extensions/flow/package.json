@@ -20,6 +20,7 @@
   },
   "files": [
     "dist",
+    "automations",
     "openclaw.plugin.json",
     "README.md",
     "LICENSE"
