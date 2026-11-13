@@ -251,6 +251,34 @@
   when: openclaw_gateway_backup_now | bool
   tags: [checks]
 
+# Widget cards (inline Canvas widgets and MCP Apps) load in a frame from the
+# separate widget name, never the chat name (upstream docs/start/multiplayer.md
+# step 6, docs/cli/mcp/apps.md). Run from the gateway: the public widget name
+# must route through this box's tunnel to the sandbox listener, outside Access.
+# 200 is the sandbox shell. 502 is the tunnel's answer while the listener is
+# still off: upstream starts it with the first widget. A 404 (tunnel catch-all),
+# a 302 to Access, or no DNS name means widget cards stay on "Waiting for the
+# connection".
+- name: The widget name reaches the sandbox listener, outside Access
+  ansible.builtin.uri:
+    url: "https://{{ openclaw_gateway_widget_hostname }}/mcp-app-sandbox"
+    follow_redirects: none
+    status_code: [200, 502]
+    return_content: true
+  register: openclaw_gateway_widget_route
+  delegate_to: localhost
+  become: false
+  check_mode: false
+  tags: [checks, widgets]
+
+- name: A 200 on the widget name is the sandbox shell
+  ansible.builtin.assert:
+    that: openclaw_gateway_widget_route.content is search('<html', ignorecase=true)
+    fail_msg: "https://{{ openclaw_gateway_widget_hostname }}/mcp-app-sandbox answered 200 without the sandbox shell"
+    quiet: true
+  when: openclaw_gateway_widget_route.status == 200
+  tags: [checks, widgets]
+
 # The restore gate (platform#486, #747): a fresh offsite backup restores and
 # runs as a throwaway Gateway on this host, then is removed. It writes to R2,
 # so it runs only when asked: platform-customer-gateway restore-test.

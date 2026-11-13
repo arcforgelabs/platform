@@ -32,6 +32,8 @@ class TeamProfile(unittest.TestCase):
         config = json.loads(Templar(loader=DataLoader(), variables=values).template(trust_as_template((ROLE / 'templates/recommended-setup.json.j2').read_text())))
         self.assertEqual(config['gateway']['publicOrigin'], 'https://team.arcforge.space')
         self.assertEqual(config['mcp']['apps']['sandboxOrigin'], 'https://synthetic-team-widgets.arcforge.space')
+        # The tunnel sends the widget name to 18790 (tofu/modules/gateway-edge).
+        self.assertEqual(config['mcp']['apps']['sandboxPort'], 18790)
         self.assertEqual(config['worktreeRoot'], '/srv/openclaw-worktrees')
         self.assertEqual(config['update']['channel'], 'dev')
         self.assertEqual(config['plugins']['slots'], {'contextEngine': 'lossless-claw', 'memory': 'knowledge'})

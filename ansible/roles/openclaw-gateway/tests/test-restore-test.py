@@ -40,6 +40,7 @@ FAKE = textwrap.dedent("""\
         agents = json.loads(os.environ.get("FAKE_AGENTS", '{"acme": {}}'))
         cfg = {"agents": {"entries": agents, "defaults": {"workspace": home + "/.openclaw/workspace"}},
                "secrets": {"providers": {"main": {"path": "~/.openclaw/secrets.json"}}},
+               "mcp": {"apps": {"sandboxOrigin": "https://c0test-widgets.arcforge.space", "sandboxPort": 18790}},
                "other": "~/.openclaw-other"}
         open(os.path.join(target, state, "openclaw.json"), "w").write(json.dumps(cfg))
         open(os.path.join(target, state, "secrets.json"), "w").write("{}")
@@ -112,6 +113,8 @@ class RestoreGateTests(unittest.TestCase):
         self.assertEqual(gw["config"]["agents"]["defaults"]["workspace"], state + "/workspace")
         self.assertEqual(gw["config"]["secrets"]["providers"]["main"]["path"], state + "/secrets.json")
         self.assertEqual(gw["config"]["other"], "~/.openclaw-other")
+        # The throwaway never takes the live widget port.
+        self.assertNotIn("sandboxPort", gw["config"]["mcp"]["apps"])
         with self.assertRaises(ProcessLookupError):
             os.kill(gw["pid"], 0)
         self.assertEqual(self.leftovers(), [], "the restored folder outlived the gate")
