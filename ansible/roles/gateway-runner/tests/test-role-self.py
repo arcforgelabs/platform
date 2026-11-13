@@ -5,6 +5,7 @@ import importlib.machinery
 import importlib.util
 import io
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -280,6 +281,42 @@ class RoleSelfTests(unittest.TestCase):
         os.chmod(locks, 0o755)
         with self.assertRaisesRegex(rs.Refused, "not a folder only this user"):
             rs.host_lock("openbao", lock_dir=locks)
+
+    def test_tools_root_is_the_shelf_of_this_file_or_usr_local(self):
+        sha = "0123456789abcdef" * 2 + "01234567"
+        self.assertEqual(rs.tools_root(f"/opt/platform-tools/releases/{sha}/sbin/platform-tofu"),
+                         f"/opt/platform-tools/releases/{sha}")
+        self.assertEqual(rs.tools_root(f"/opt/platform-tools/releases/{sha}/libexec/platform-runner/x"),
+                         f"/opt/platform-tools/releases/{sha}")
+        for path in ("/usr/local/sbin/platform-tofu", "/opt/platform-tools/releases/main/sbin/x",
+                     f"/opt/platform-tools/releases/{sha.upper()}/sbin/x", f"/opt/platform-tools/releases/{sha}",
+                     f"/opt/other/releases/{sha}/sbin/x", os.path.join(HERE, "..", "files", "platform-role-self")):
+            self.assertEqual(rs.tools_root(path), "/usr/local", path)
+        self.assertEqual(rs.LIBEXEC, "/usr/local/libexec/platform-runner")  # not on a shelf: as before
+
+    def test_gateway_scripts_call_the_tools_of_their_own_shelf(self):
+        # A fixed /usr/local path would call the current shelf, not the one the job started on.
+        files = os.path.join(HERE, "..", "files")
+        root = os.path.join(HERE, "..", "..", "..", "..")
+        allowed = {"platform-operator-command"}  # sudo admits fixed paths only; it holds no lock
+        with open(os.path.join(HERE, "..", "defaults", "main.yml")) as f:
+            defaults = f.read()
+        mint = defaults[defaults.index("platform_mint_scripts:"):]
+        mint = mint[:re.search(r"\n\S", mint[1:]).start() + 1]  # the list only
+        paths = [os.path.join(files, n) for n in sorted(os.listdir(files))]
+        paths += [os.path.join(root, src) for src in re.findall(r"src: (\S+)", mint)]
+        self.assertGreater(len(paths), 40)
+        for path in paths:
+            name = os.path.basename(path)
+            if name in allowed or not os.path.isfile(path) or "." in name and not name.endswith((".py", ".sh")):
+                continue
+            with open(path) as f:
+                for n, line in enumerate(f, 1):
+                    code = line.split("#", 1)[0]
+                    if "PATH" in code:
+                        continue  # a search path, not a tool
+                    with self.subTest(file=path, line=n):
+                        self.assertNotRegex(code, r"/usr/local/(sbin/|libexec/platform-runner)")
 
     def test_on_main_accepts_identical_and_ahead_only(self):
         for status in ("identical", "ahead"):

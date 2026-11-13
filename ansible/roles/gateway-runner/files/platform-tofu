@@ -55,7 +55,16 @@ export PATH=/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/us
 SECRETS=/etc/arcforge/secrets/platform
 SOPS_KEY=/etc/arcforge/secrets/sops/platform.agekey
 CONFIG=/etc/arcforge/platform
-LIBEXEC=/usr/local/libexec/platform-runner
+# The tool shelf this file runs from (/opt/platform-tools/releases/<commit>),
+# else /usr/local: a run calls only the tools of its own shelf, so a role run
+# that fills a new shelf never changes the tools of a run that is running.
+TOOLS=/usr/local
+case "$(readlink -f "${BASH_SOURCE[0]}")" in
+  /opt/platform-tools/releases/*/sbin/platform-tofu)
+    shelf="$(readlink -f "${BASH_SOURCE[0]}")"; shelf="${shelf%/sbin/platform-tofu}"
+    [[ "${shelf#/opt/platform-tools/releases/}" =~ ^[0-9a-f]{40}$ ]] && TOOLS="$shelf" ;;
+esac
+LIBEXEC="$TOOLS/libexec/platform-runner"
 # Root-only (0700, made by tmpfiles.d): no job can pre-create a lock or plant
 # a link that root then writes through.
 LOCK_DIR=/run/platform-tofu

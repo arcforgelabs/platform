@@ -20,8 +20,21 @@ import sys
 import tempfile
 import os
 
-PLATFORM_TOFU = "/usr/local/sbin/platform-tofu"
-PLACE_KEY = "/usr/local/sbin/place-key"
+
+# The tool shelf this file runs from (/opt/platform-tools/releases/<commit>),
+# else /usr/local. A job calls only the tools of its own shelf, so a role run
+# that fills a new shelf never changes the tools of a job that is running.
+def tools_root(path: str) -> str:
+    parts = os.path.realpath(path).split("/")
+    shelf = (len(parts) > 5 and parts[1:4] == ["opt", "platform-tools", "releases"]
+             and len(parts[4]) == 40 and set(parts[4]) <= set("0123456789abcdef"))
+    return "/".join(parts[:5]) if shelf else "/usr/local"
+
+
+TOOLS = tools_root(__file__)
+
+PLATFORM_TOFU = f"{TOOLS}/sbin/platform-tofu"
+PLACE_KEY = f"{TOOLS}/sbin/place-key"
 PRICE = re.compile(r"price_[A-Za-z0-9]{8,64}")
 SKU = re.compile(r"[a-z][a-z0-9-]{0,39}")
 
@@ -73,7 +86,7 @@ def main(argv):
         raise SystemExit(__doc__)
     if os.geteuid() != 0:
         raise SystemExit("run as root")
-    loader = importlib.machinery.SourceFileLoader("platform_role_self", "/usr/local/sbin/platform-role-self")
+    loader = importlib.machinery.SourceFileLoader("platform_role_self", f"{TOOLS}/sbin/platform-role-self")
     rs = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(rs)
     # The same stack lock as platform-tofu, then the role lock shared: no
