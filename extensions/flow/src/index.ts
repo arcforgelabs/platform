@@ -1,6 +1,7 @@
 import { defineFeaturePlugin } from "openclaw/plugin-sdk/feature-plugin";
 import { contract } from "./contract.js";
 import { listView, summarise, todayIn } from "./ledger.js";
+import { checkApply, describeChange, Grants } from "./rules/gate.js";
 import { emptySource, type LedgerSource } from "./source.js";
 import { FlowStore } from "./storage/store.js";
 
@@ -8,7 +9,21 @@ type Ctx = { source: string };
 const actorOf = (context?: Ctx) => (context?.source === "tool" ? "agent" : context?.source === "command" ? "command" : "operator");
 
 /** Builds the operations over one ledger source and one store; exported for tests. */
-export function handlers(source: LedgerSource, store: FlowStore, now: () => Date = () => new Date(), timeZone?: string) {
+export function handlers(
+  source: LedgerSource,
+  store: FlowStore,
+  now: () => Date = () => new Date(),
+  timeZone?: string,
+  grants: Grants = new Grants(),
+) {
+  const settle = async (input: { orgId?: string; requestId: string; sequence: number }, apply: boolean, context?: Ctx) => {
+    const orgId = store.orgFor(input.orgId).orgId;
+    const books = await store.books(orgId);
+    const decision = await books.decideChange(input.sequence);
+    const actor = actorOf(context);
+    if (apply) checkApply(decision, actor, () => grants.take(Grants.key(orgId, decision.change)));
+    return books.settleChange({ requestId: input.requestId, actor, sequence: input.sequence, sha256: decision.change.sha256, apply });
+  };
   return {
     summary: async () => {
       const today = todayIn(timeZone, now());
@@ -51,7 +66,48 @@ export function handlers(source: LedgerSource, store: FlowStore, now: () => Date
       }),
     "rules.decide": async ({ orgId, id, trigger }: { orgId?: string; id: string; trigger?: "item_ready" | "source_changed" }) =>
       (await store.books(orgId)).decide({ id, trigger: trigger ?? "item_ready" }),
+    "change.get": async ({ orgId, sequence }: { orgId?: string; sequence: number }) =>
+      (await store.books(orgId)).decideChange(sequence),
+    "change.apply": (input: { orgId?: string; requestId: string; sequence: number }, context?: Ctx) => settle(input, true, context),
+    "change.dismiss": (input: { orgId?: string; requestId: string; sequence: number }, context?: Ctx) => settle(input, false, context),
     inbox: async ({ orgId }: { orgId?: string }) => ({ open: (await (await store.books(orgId)).openInbox()).slice(0, 1000) }),
+  };
+}
+
+/**
+ * before_tool_call: when the rules hold a change, ask the person through
+ * OpenClaw's plugin approval; when they skip it, block the call. An approval
+ * leaves a one-time grant that the operation itself takes (src/rules/gate.ts).
+ */
+export function changeGate(store: FlowStore, grants: Grants) {
+  return async (event: { toolName: string; params: Record<string, unknown> }) => {
+    if (event.toolName !== "flow_apply_change") return undefined;
+    const { orgId, sequence } = event.params as { orgId?: string; sequence?: unknown };
+    if (typeof sequence !== "number") return undefined; // the operation's own input check refuses it
+    let decision;
+    let org: string;
+    try {
+      org = store.orgFor(orgId).orgId;
+      decision = await (await store.books(org)).decideChange(sequence);
+    } catch {
+      return undefined; // the operation reports the real error
+    }
+    if (decision.verdict === "skip") {
+      return { block: true, blockReason: `Rule "${decision.hits[0]!.name}": automations never act on this change. A person settles it in Flow.` };
+    }
+    if (decision.verdict === "proceed" || decision.change.state !== "open") return undefined;
+    const key = Grants.key(org, decision.change);
+    return {
+      requireApproval: {
+        ...describeChange(decision),
+        severity: "warning" as const,
+        allowedDecisions: ["allow-once" as const, "deny" as const],
+        timeoutMs: 600_000,
+        onResolution: (resolution: string) => {
+          if (resolution === "allow-once") grants.add(key);
+        },
+      },
+    };
   };
 }
 
@@ -61,8 +117,10 @@ export default defineFeaturePlugin({
   description: "Accounts and work: Flow's own book of record, kept in sync with Xero, managed by talking to your agent.",
   setup(api) {
     const store = new FlowStore(() => api.runtime.state.resolveStateDir(process.env));
+    const grants = new Grants();
     api.registerService?.({ id: "flow-books", start() {}, stop: () => store.close() });
-    return handlers(emptySource, store);
+    api.on("before_tool_call", changeGate(store, grants));
+    return handlers(emptySource, store, undefined, undefined, grants);
   },
 });
 

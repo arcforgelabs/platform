@@ -139,6 +139,11 @@ export type WorkItem = {
   updatedAt: string;
 };
 
+export type InboxEntry = {
+  sequence: number; provider: string; key: string; sha256: string;
+  state: "open" | "applied" | "dismissed"; item: WorkItem; proposed: NewItem;
+};
+export type SettleInput = { requestId: string; actor: string; sequence: number; sha256: string; apply: boolean };
 export type SaveRuleInput = { requestId: string; actor: string; id?: string; revision?: number; rule: unknown };
 export type SavedRule = Rule & { position: number; revision: number; updatedAt: string };
 /** The rule changed since the caller read it. Read it again and retry. */
@@ -363,6 +368,75 @@ export class Books {
     if (!item) throw new BatchRejected(`No work item ${input.id}.`);
     const source = this.db.prepare("SELECT provider FROM sources WHERE work_item_id=? LIMIT 1").get(input.id) as { provider: string } | undefined;
     return { item, ...decide(this.rules(), item, input.trigger, { now: this.now(), sourceProvider: source?.provider ?? null }) };
+  }
+
+  /** One source inbox entry: the change the other system proposes, beside Flow's record. */
+  change(sequence: number): InboxEntry {
+    const row = this.db.prepare("SELECT * FROM source_inbox WHERE sequence=?").get(sequence) as
+      | { sequence: number; provider: string; key: string; sha256: string; work_item_id: string; proposed: string; state: InboxEntry["state"] }
+      | undefined;
+    if (!row) throw new BatchRejected(`No inbox entry ${sequence}.`);
+    return {
+      sequence: row.sequence, provider: row.provider, key: row.key, sha256: row.sha256, state: row.state,
+      item: this.getWorkItem(row.work_item_id)!, proposed: JSON.parse(row.proposed) as NewItem,
+    };
+  }
+
+  /** What the source_changed rules say about one inbox entry. */
+  decideChange(sequence: number): Decision & { change: InboxEntry } {
+    const change = this.change(sequence);
+    return { change, ...decide(this.rules(), change.item, "source_changed", { now: this.now(), sourceProvider: change.provider }) };
+  }
+
+  /**
+   * Settle an open inbox entry. apply copies the source's state, amount,
+   * currency and number onto Flow's record (one new revision, history keeps
+   * before and after) and records the new source hash; dismiss keeps Flow's
+   * copy. Either way the entry closes. Gates run before this: see src/rules/gate.ts.
+   */
+  settleChange(input: SettleInput): InboxEntry {
+    if (!/^[A-Za-z0-9_-]{8,96}$/.test(input.requestId)) throw new BatchRejected("requestId must be 8 to 96 letters, digits, - or _.");
+    const intent = JSON.stringify({ op: input.apply ? "apply" : "dismiss", actor: input.actor, sequence: input.sequence, sha256: input.sha256 });
+    const at = this.now().toISOString();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const prior = this.db.prepare("SELECT intent, receipt FROM requests WHERE request_id=?").get(input.requestId) as
+        | { intent: string; receipt: string }
+        | undefined;
+      if (prior) {
+        this.db.exec("ROLLBACK");
+        if (prior.intent !== intent) throw new RequestConflict(`Request ${input.requestId} was already used for a different change.`);
+        return JSON.parse(prior.receipt) as InboxEntry;
+      }
+      const entry = this.change(input.sequence);
+      if (entry.state !== "open") throw new BatchRejected(`Inbox entry ${input.sequence} is already ${entry.state}.`);
+      // The caller decided on these exact bytes; a newer change needs its own decision.
+      if (entry.sha256 !== input.sha256) throw new BatchRejected(`Inbox entry ${input.sequence} is not the change that was checked.`);
+      if (input.apply) {
+        const p = entry.proposed;
+        const after = { state: p.state, amountCents: p.amountCents ?? null, currency: p.currency ?? null, displayRef: p.displayRef ?? null };
+        const before = { state: entry.item.state, amountCents: entry.item.amountCents, currency: entry.item.currency, displayRef: entry.item.displayRef };
+        this.db
+          .prepare("UPDATE work_items SET state=?, amount_cents=?, currency=?, display_ref=?, revision=revision+1, updated_at=? WHERE id=?")
+          .run(after.state, after.amountCents, after.currency, after.displayRef, at, entry.item.id);
+        this.db.prepare("UPDATE sources SET sha256=?, seen_at=? WHERE provider=? AND key=?").run(entry.sha256, at, entry.provider, entry.key);
+        this.db
+          .prepare("INSERT INTO history (work_item_id, at, actor, request_id, change) VALUES (?,?,?,?,?)")
+          .run(entry.item.id, at, input.actor, input.requestId, JSON.stringify({ op: "apply_source_change", inbox: entry.sequence, before, after }));
+      } else {
+        this.db
+          .prepare("INSERT INTO history (work_item_id, at, actor, request_id, change) VALUES (?,?,?,?,?)")
+          .run(entry.item.id, at, input.actor, input.requestId, JSON.stringify({ op: "dismiss_source_change", inbox: entry.sequence }));
+      }
+      this.db.prepare("UPDATE source_inbox SET state=? WHERE sequence=?").run(input.apply ? "applied" : "dismissed", entry.sequence);
+      const settled = this.change(entry.sequence);
+      this.db.prepare("INSERT INTO requests (request_id, intent, receipt, at) VALUES (?,?,?,?)").run(input.requestId, intent, JSON.stringify(settled), at);
+      this.db.exec("COMMIT");
+      return settled;
+    } catch (error) {
+      if (this.db.isTransaction) this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   openInbox(): { sequence: number; provider: string; key: string; workItemId: string }[] {

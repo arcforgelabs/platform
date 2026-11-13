@@ -6,8 +6,8 @@ owed, money overdue and invoices by status on a native **Accounts** page and
 side panel, and asks the agent to do the work.
 
 Status: stage 1. Flow keeps its own book of record, has a no-model Xero sync
-script (`automations/xero-sync.js`) and fixed money rules. Approval flows and
-the new screens come next, so the page still shows zeros.
+script (`automations/xero-sync.js`), fixed money rules and approval gates. The
+new screens come next, so the page still shows zeros.
 
 ## Storage
 
@@ -37,7 +37,17 @@ No model takes part.
 - **Then**: `hold` (a person decides), `skip` (automations never act), `flag` (goes on, with a note), `no_charge` (kept, never billed).
 - A matching `no_charge` wins over every `hold` and over `skip` rules below it; `skip` wins over `hold`.
 - A new book starts with three starter rules. Rules are never deleted (turn one off), every save is kept in an append-only rule history, and a change needs the revision the caller read.
-- The engine has no timer, queue or approvals. An OpenClaw automation or a tool asks it (`flow_decide`); a Lobster or plugin approval gates what it holds.
+- The engine has no timer, queue or approvals. An OpenClaw automation or a tool asks it (`flow_decide`, `flow_get_change`).
+
+### Gates
+
+`flow_apply_change` copies a change from Xero onto Flow's record (`flow_dismiss_change` keeps Flow's copy). Before an agent or a script calls it, Flow's `before_tool_call` hook asks the rules (`src/rules/gate.ts`):
+
+- `hold`: OpenClaw's plugin approval asks the person (allow once or deny), bound to the signed-in operator. With no approval screen connected, the call is blocked.
+- `skip`: the call is blocked. Only a person in Flow can settle it.
+- The operation checks again on its own. An agent or a script may settle a held change only with a one-time grant that the approval left in memory for that exact entry and hash, so a path that skips the hook is refused.
+
+Lobster's SDK resume token is plain base64 JSON with the items inside and no signature. Flow never trusts items carried in a token: it re-reads the book and binds each approval to the exact inbox entry and hash.
 
 ## What it adds
 

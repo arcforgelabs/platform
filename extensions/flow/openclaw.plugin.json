@@ -27,13 +27,16 @@
     "productivity"
   ],
   "controlUi": {
-    "entry": "dist/control-ui/ab71db138126e6a503230bb12c4c3d133754fefa323f4d908f8a447d5eb216fc/index.js",
+    "entry": "dist/control-ui/308395c801cb304d770ccc80f55661ead9927914b953d9e8628bf2d00af675ed/index.js",
     "styles": [
-      "dist/control-ui/ab71db138126e6a503230bb12c4c3d133754fefa323f4d908f8a447d5eb216fc/index.css"
+      "dist/control-ui/308395c801cb304d770ccc80f55661ead9927914b953d9e8628bf2d00af675ed/index.css"
     ]
   },
   "contracts": {
     "tools": [
+      "flow_apply_change",
+      "flow_dismiss_change",
+      "flow_get_change",
       "flow_source_inbox",
       "flow_list_invoices",
       "flow_add_organisation",

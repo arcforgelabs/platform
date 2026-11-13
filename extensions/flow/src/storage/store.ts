@@ -37,12 +37,21 @@ export class FlowStore {
     return { ...org, state: "ready" };
   }
 
-  /** The books worker for an organisation; with no ID, the only (or first) ready one. */
-  books(orgId?: string): Promise<BooksClient> {
+  /** The ready organisation with this ID; with no ID, the only (or first) ready one. */
+  orgFor(orgId?: string): Organisation {
     const ready = this.organisations().filter((o) => o.state === "ready");
     const org = orgId ? ready.find((o) => o.orgId === orgId) : ready[0];
-    if (!org) {
-      return Promise.reject(new NoOrganisation(orgId ? `No organisation ${orgId}.` : "No organisation is connected yet."));
+    if (!org) throw new NoOrganisation(orgId ? `No organisation ${orgId}.` : "No organisation is connected yet.");
+    return org;
+  }
+
+  /** The books worker for an organisation; with no ID, the only (or first) ready one. */
+  books(orgId?: string): Promise<BooksClient> {
+    let org: Organisation;
+    try {
+      org = this.orgFor(orgId);
+    } catch (error) {
+      return Promise.reject(error);
     }
     let worker = this.workers.get(org.orgId);
     if (!worker) {

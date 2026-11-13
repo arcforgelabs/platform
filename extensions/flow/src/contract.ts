@@ -123,6 +123,24 @@ const SavedRule = Type.Object({
 });
 const RuleHit = Type.Object({ ruleId: Type.String(), name: Type.String(), action: ActionKind, note: Type.Union([Type.String(), Type.Null()]) });
 
+const InboxEntry = Type.Object({
+  sequence: Type.Integer(),
+  provider: Type.String(),
+  key: Type.String(),
+  sha256: Type.String(),
+  state: Type.Union([Type.Literal("open"), Type.Literal("applied"), Type.Literal("dismissed")]),
+  item: WorkItem,
+  proposed: NewItem,
+});
+const SettleChange = Type.Object(
+  {
+    orgId: OrgId,
+    requestId: Type.String({ pattern: "^[A-Za-z0-9_-]{8,96}$", description: "Your own ID for this decision, so a retry is safe." }),
+    sequence: Type.Integer({ minimum: 1, description: "The inbox entry, from flow_source_inbox." }),
+  },
+  { additionalProperties: false },
+);
+
 export const contract = defineFeatureContract({
   pluginId: "arcforgelabs-flow",
   operations: {
@@ -237,6 +255,34 @@ export const contract = defineFeatureContract({
         item: WorkItem,
       }),
       tool: { name: "flow_decide", label: "Check the rules" },
+    },
+    "change.get": {
+      kind: "query",
+      description:
+        "Read one source inbox entry: Flow's record, the change the other system proposes, and what the source_changed rules say (proceed, hold or skip).",
+      input: Type.Object({ orgId: OrgId, sequence: Type.Integer({ minimum: 1 }) }, { additionalProperties: false }),
+      output: Type.Object({
+        verdict: Type.Union([Type.Literal("proceed"), Type.Literal("hold"), Type.Literal("skip"), Type.Literal("no_charge")]),
+        hits: Type.Array(RuleHit, { maxItems: 100 }),
+        flags: Type.Array(RuleHit, { maxItems: 100 }),
+        change: InboxEntry,
+      }),
+      tool: { name: "flow_get_change", label: "Read a change" },
+    },
+    "change.apply": {
+      kind: "action",
+      description:
+        "Apply a change from the other system to Flow's record. When a rule holds it, the person is asked to approve first; when a rule skips it, only a person can apply it in Flow.",
+      input: SettleChange,
+      output: InboxEntry,
+      tool: { name: "flow_apply_change", label: "Apply a change" },
+    },
+    "change.dismiss": {
+      kind: "action",
+      description: "Close a source inbox entry and keep Flow's record as it is. History keeps the decision.",
+      input: SettleChange,
+      output: InboxEntry,
+      tool: { name: "flow_dismiss_change", label: "Keep Flow's record" },
     },
     summary: {
       kind: "query",

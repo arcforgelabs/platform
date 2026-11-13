@@ -2,7 +2,7 @@
 // never blocks the Gateway's main thread (the Knowledge pattern).
 import { parentPort, workerData } from "node:worker_threads";
 import type { Trigger } from "../rules/engine.js";
-import { Books, type BatchInput, type SaveRuleInput, type SourceRef } from "./books.js";
+import { Books, type BatchInput, type SaveRuleInput, type SettleInput, type SourceRef } from "./books.js";
 import type { BooksOp, FromWorker, ToWorker } from "./protocol.js";
 
 const { file } = workerData as { file: string };
@@ -18,6 +18,9 @@ const operations: Record<BooksOp, (input: never) => unknown> = {
   rules: () => books.rules(),
   saveRule: (input: SaveRuleInput) => books.saveRule(input),
   decide: (input: { id: string; trigger: Trigger }) => books.decide(input),
+  change: (input: { sequence: number }) => books.change(input.sequence),
+  decideChange: (input: { sequence: number }) => books.decideChange(input.sequence),
+  settleChange: (input: SettleInput) => books.settleChange(input),
 };
 
 parentPort!.on("message", (message: ToWorker | { close: true }) => {

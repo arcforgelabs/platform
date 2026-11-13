@@ -72,3 +72,36 @@ it("the plugin operations write to and read from the book of record through the 
   await expect(h["rule.save"]({ requestId: "rule-00000201", id: saved.id, revision: 9, rule })).rejects.toMatchObject({ name: "StaleRule" });
   await store.close();
 });
+
+it("the hook asks a person before an agent applies a held change; deny or no hook means no change", async () => {
+  const { handlers, changeGate } = (await import(path.join(root, "dist/index.js"))) as typeof import("../src/index.js");
+  const { FlowStore } = (await import(path.join(root, "dist/storage/store.js"))) as typeof import("../src/storage/store.js");
+  const { Grants } = (await import(path.join(root, "dist/rules/gate.js"))) as typeof import("../src/rules/gate.js");
+  const store = new FlowStore(() => temp.make());
+  const grants = new Grants();
+  const h = handlers({ status: async () => ({ connected: false }), invoices: async () => [] }, store, undefined, undefined, grants);
+  const gate = changeGate(store, grants);
+  await h["organisation.add"]({ label: "Sample Org" });
+  const ref = { provider: "xero", key: "inv-9", sha256: sha("v1") };
+  const write = (requestId: string, extra: object) =>
+    h["work.write"]({ requestId, items: [{ kind: "invoice" as const, state: "awaiting", amountCents: 5000, currency: "AUD", source: ref, ...extra }] });
+  const id = (await write("sync-00000300", {})).outcomes[0]!.id;
+  await write("sync-00000301", { state: "paid", source: { ...ref, sha256: sha("v2") } });
+  const sequence = (await h.inbox({})).open[0]!.sequence;
+  const call = { toolName: "flow_apply_change", params: { sequence, requestId: "chg-00000300" } };
+
+  // A script or any path without the hook: refused, record unchanged.
+  await expect(h["change.apply"](call.params, { source: "tool" })).rejects.toMatchObject({ name: "NeedsPerson" });
+  // The hook asks; a deny leaves no grant.
+  const asked = await gate(call);
+  expect(asked?.requireApproval).toMatchObject({ title: "Apply a xero change to invoice", allowedDecisions: ["allow-once", "deny"] });
+  asked!.requireApproval!.onResolution("deny");
+  await expect(h["change.apply"](call.params, { source: "tool" })).rejects.toMatchObject({ name: "NeedsPerson" });
+  // An approval lets this one call through, once.
+  (await gate(call))!.requireApproval!.onResolution("allow-once");
+  await expect(h["change.apply"](call.params, { source: "tool" })).resolves.toMatchObject({ state: "applied" });
+  expect((await h["work.get"]({ id })).item).toMatchObject({ state: "paid", revision: 2 });
+  expect(await gate(call)).toBeUndefined(); // settled: nothing left to ask
+  expect(await gate({ toolName: "flow_rules", params: {} })).toBeUndefined();
+  await store.close();
+});
