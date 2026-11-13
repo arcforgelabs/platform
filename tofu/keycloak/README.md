@@ -309,12 +309,11 @@ flow enforces:
 | `signin-second-step` | A second step (code app, security key or recovery code). A person with none sets up a code app first. A passkey sign-in counts. |
 | `signin-security-key` | A security key, also after a passkey. A code app is not enough. |
 
-A person gets a rule from a group. `arcforge-staff-signin` holds every
-enabled `application_staff` person (the staff floor: a second step, not a
-security key). `clawrouter-admins` holds `var.clawrouter_admins` (a protected
-operator input; each must be in the roster). An account Owner's own choice in
-the console gives the account's members a role: that is a console change,
-not in this stack yet.
+This stack gives no rule to anyone. An account's Owner picks the rule for
+their account in the console (a console change, not built yet). The Arc
+Forge account is an account like any other: no group in this public realm
+opens infrastructure. Infrastructure admin, ClawRouter included, belongs to
+the staff Keycloak and its gateways (Samuel, 13 Nov 2026).
 
 Each step names its method in the token's `amr` claim: `pwd`, `otp` or
 `hwk` (security key). The `cloudflare-access` client has the amr mapper and
