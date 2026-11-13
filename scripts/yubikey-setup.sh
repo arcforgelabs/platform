@@ -26,7 +26,7 @@ AGE_PLUGIN_URL="https://github.com/str4d/age-plugin-yubikey/releases/download/v$
 # yubikey-manager 5.2.1-1, fido2-tools 1.14.0-1build3, pcscd 2.0.3-1build1.
 # They are not pinned to an exact package version, so that security updates
 # still apply; `install` prints what it installed.
-APT_PACKAGES=(yubikey-manager fido2-tools pcscd)
+APT_PACKAGES=(age yubikey-manager fido2-tools pcscd)
 
 KEY_NAMES=(keychain safe offsite)
 AGE_SLOT=1 # first retired PIV slot (82), as age-plugin-yubikey numbers them
@@ -73,6 +73,7 @@ cmd_install() {
   dpkg-query -W "${APT_PACKAGES[@]}"
   ykman --version
   age-plugin-yubikey --version
+  age --version
 }
 
 # Print the serial number of the one YubiKey that is plugged in.
