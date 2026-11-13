@@ -62,7 +62,7 @@ class RoleSelfTests(unittest.TestCase):
         with self.assertRaisesRegex(rs.Refused, "a gateway role run still holds.*nothing ran"):
             rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=locks, wait=0)
         os.close(held)
-        os.close(rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=locks))
+        os.close(rs.host_lock(rs.ROLE_LOCK, shared=True, lock_dir=locks, wait=0))
 
     def test_a_job_waits_in_line_and_starts_when_the_lock_frees(self):
         locks = os.path.join(self.dest, "locks")
@@ -221,6 +221,33 @@ class RoleSelfTests(unittest.TestCase):
         os.close(mark)
         out = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
         self.assertEqual((out.returncode, out.stdout.strip()), (0, "ran"), out.stderr)
+
+    def test_platform_tofu_waits_on_the_marker_before_its_stack_lock(self):
+        # lock(): the marker before fd 9, so a waiting run never holds a stack that a running job's child needs.
+        with open(os.path.join(HERE, "..", "files", "platform-tofu")) as f:
+            tofu = f.read()
+        start = tofu.index("wait_lock() {")
+        funcs = tofu[start:tofu.index("\n}\n", tofu.index("lock() { # one OpenTofu run")) + 3]
+        locks = os.path.join(self.dest, "locks")
+        os.makedirs(locks, 0o700)
+        script = ("set -e; die() { echo \"$*\" >&2; exit 1; }; root_dir() { :; }; no_apply_running() { :; }; "
+                  f"workspace=; LOCK_DIR={locks}; LOCK_WAIT=5; {funcs}\nlock console; echo ran")
+        mark = os.open(os.path.join(locks, "gateway-role.intent"), os.O_WRONLY | os.O_CREAT, 0o600)
+        fcntl.flock(mark, fcntl.LOCK_EX)  # a role run waits for the lock
+        run = subprocess.Popen(["bash", "-c", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        for _ in range(200):
+            if os.path.exists(os.path.join(locks, "console.lock")) or run.poll() is not None:
+                break
+            time.sleep(0.02)
+        time.sleep(0.3)
+        # While it waits on the marker, the stack is free.
+        stack = os.open(os.path.join(locks, "console.lock"), os.O_WRONLY | os.O_CREAT, 0o600)
+        fcntl.flock(stack, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.close(stack)
+        os.close(mark)  # the role run has the lock and ends
+        out, err = run.communicate(timeout=10)
+        self.assertEqual((run.returncode, out.strip()), (0, "ran"), err)
+        self.assertIn("waiting: a waiting gateway role run holds", err)
 
     def test_a_job_waiting_for_its_target_does_not_hold_the_role_lock(self):
         locks = os.path.join(self.dest, "locks")
