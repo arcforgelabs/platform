@@ -14,6 +14,9 @@ export interface CheckoutEnv {
   TURNSTILE_SECRET_KEY?: string
   STRIPE_SECRET_KEY?: string
   STRIPE_WEBHOOK_SECRET?: string
+  // tofu/stripe's coupons (tofu/console): {promotion: {coupon, products}}.
+  // A grant (account_grants) names a promotion; the checkout applies it.
+  CHECKOUT_COUPONS?: string
 }
 export interface ProvisioningReference {
   schema_version: 1
@@ -22,7 +25,14 @@ export interface ProvisioningReference {
   subscription_id: string
   order_id: string
 }
-type Product = { sku: string; label: string; price_id: string }
+type Product = {
+  sku: string
+  label: string
+  price_id: string
+  // The catalogue's price state. Only a locked price is on sale to everyone
+  // in live mode; a draft price sells only through a grant.
+  price_state?: string
+}
 type Order = {
   id: string
   capability_hash: string
@@ -32,6 +42,7 @@ type Order = {
   origin: string
   session_id: string | null
   account_id?: string | null
+  coupon?: string | null
 }
 export class Rejection extends Error {
   constructor(
@@ -55,6 +66,7 @@ function catalogue(env: CheckoutEnv): Product[] {
         !p ||
         typeof p.sku !== 'string' ||
         typeof p.label !== 'string' ||
+        !['draft', 'locked', undefined].includes(p.price_state) ||
         !/^price_[a-zA-Z0-9]+$/.test(p.price_id)
     ) ||
     new Set(rows.map((p) => p.sku)).size !== rows.length
@@ -62,17 +74,75 @@ function catalogue(env: CheckoutEnv): Product[] {
     reject(503, 'Catalogue unavailable')
   return rows as Product[]
 }
-function configured(env: CheckoutEnv) {
+// The key's prefix sets the mode: a sandbox key (sk_test_ or rk_test_) or a
+// restricted live key (rk_live_). An unrestricted live key is refused.
+function keyMode(key: string | undefined): boolean | null {
+  if (/^(?:sk|rk)_test_.+/.test(key || '')) return false
+  if (/^rk_live_.+/.test(key || '')) return true
+  return null
+}
+type Coupon = { coupon: string; products: string[] }
+export function coupons(env: CheckoutEnv): Record<string, Coupon> {
+  let rows: unknown
+  try {
+    rows = JSON.parse(env.CHECKOUT_COUPONS || '{}')
+  } catch {
+    return reject(503, 'Checkout is not configured')
+  }
   if (
-    !/^(?:sk|rk)_test_.+/.test(env.STRIPE_SECRET_KEY || '') ||
+    !rows ||
+    typeof rows !== 'object' ||
+    Array.isArray(rows) ||
+    Object.values(rows).some(
+      (c) =>
+        !c ||
+        !/^[A-Za-z0-9_-]{1,64}$/.test(c.coupon) ||
+        !Array.isArray(c.products) ||
+        c.products.some((p: unknown) => typeof p !== 'string')
+    )
+  )
+    reject(503, 'Checkout is not configured')
+  return rows as Record<string, Coupon>
+}
+// What the order may be sold as: the coupon of the account's grant for this
+// product, or none. In live mode a draft price sells only with a grant
+// (Samuel, 12 and 13 Nov 2026: draft prices are never sold; go-live drips
+// in). The discount is ours to apply: no person types a code.
+async function admit(
+  env: CheckoutEnv,
+  db: D1Database,
+  live: boolean,
+  product: Product,
+  accountId: string | null
+): Promise<string | null> {
+  const grant = accountId
+    ? await db
+        .prepare(
+          'SELECT promotion FROM account_grants WHERE account_id = ? AND sku = ?'
+        )
+        .bind(accountId, product.sku)
+        .first<{ promotion: string }>()
+    : null
+  const known = grant ? coupons(env)[grant.promotion] : undefined
+  const coupon =
+    known && known.products.includes(product.sku) ? known.coupon : null
+  if (live && product.price_state !== 'locked' && !coupon)
+    reject(403, 'This product is not on sale yet')
+  return coupon
+}
+function configured(env: CheckoutEnv) {
+  const live = keyMode(env.STRIPE_SECRET_KEY)
+  if (
+    live === null ||
     !env.CHECKOUT_DB ||
     !env.STRIPE_WEBHOOK_SECRET ||
     !env.CHECKOUT_ORIGIN ||
     new URL(env.CHECKOUT_ORIGIN).origin !== env.CHECKOUT_ORIGIN ||
     !env.CHECKOUT_ORIGIN.startsWith('https://')
   )
-    reject(503, 'Test checkout is not configured')
+    reject(503, 'Checkout is not configured')
   return {
+    live: live!,
     db: env.CHECKOUT_DB!,
     stripe: new Stripe(env.STRIPE_SECRET_KEY!, {
       httpClient: Stripe.createFetchHttpClient(),
@@ -182,10 +252,10 @@ async function createSession(
   env: CheckoutEnv,
   returnPath = '/buy/status'
 ) {
-  const { db, stripe } = configured(env)
+  const { db, stripe, live } = configured(env)
   if (order.session_id) {
     const session = await stripe.checkout.sessions.retrieve(order.session_id)
-    if (session.livemode || session.metadata?.order_id !== order.id)
+    if (session.livemode !== live || session.metadata?.order_id !== order.id)
       reject(502, 'Provider order mismatch')
     return session
   }
@@ -199,31 +269,32 @@ async function createSession(
       client_reference_id: order.id,
       metadata: { order_id: order.id },
       subscription_data: { metadata: { order_id: order.id } },
-      // The cost lever (Samuel, 12 November 2026): a waived price, a deal or
-      // a promotion is a Stripe coupon behind a promotion code, made in
-      // Stripe, never a field of ours. The order, subscription and account
-      // are the same as any other. A fully waived order asks for no card.
-      allow_promotion_codes: true,
+      // The cost lever (Samuel, 12 and 13 November 2026): a waived price or
+      // a deal is a Stripe coupon that the account's grant names. We put it
+      // on the session; no person types a code. The order, subscription and
+      // account are the same as any other. A fully waived order asks for
+      // no card.
+      ...(order.coupon ? { discounts: [{ coupon: order.coupon }] } : {}),
       payment_method_collection: 'if_required',
       success_url: order.origin + returnPath,
       cancel_url: order.origin + returnPath,
     },
     { idempotencyKey: 'checkout-v1-' + order.id }
   )
-  if (session.livemode) reject(502, 'Unexpected provider mode')
+  if (session.livemode !== live) reject(502, 'Unexpected provider mode')
   await db
     .prepare('UPDATE checkout_orders SET session_id = ? WHERE id = ?')
     .bind(session.id, order.id)
     .run()
   return session
 }
-async function status(order: Order, stripe: Stripe) {
+async function status(order: Order, stripe: Stripe, live: boolean) {
   if (!order.session_id) return { status: 'pending' }
   const session = await stripe.checkout.sessions.retrieve(order.session_id, {
     expand: ['line_items'],
   })
   if (
-    session.livemode ||
+    session.livemode !== live ||
     session.metadata?.order_id !== order.id ||
     session.line_items?.data.length !== 1 ||
     session.line_items.data[0].price?.id !== order.price_id ||
@@ -239,7 +310,7 @@ async function status(order: Order, stripe: Stripe) {
     { expand: ['latest_invoice'] }
   )
   if (
-    subscription.livemode ||
+    subscription.livemode !== live ||
     subscription.metadata.order_id !== order.id ||
     subscription.items.data.length !== 1 ||
     subscription.items.data[0].price.id !== order.price_id
@@ -248,7 +319,7 @@ async function status(order: Order, stripe: Stripe) {
   const invoice = subscription.latest_invoice
   let paymentFailed = false
   if (invoice && typeof invoice !== 'string') {
-    if (invoice.livemode) reject(502, 'Unexpected provider mode')
+    if (invoice.livemode !== live) reject(502, 'Unexpected provider mode')
     paymentFailed = ['void', 'uncollectible'].includes(invoice.status || '')
     if (invoice.status === 'open') {
       const payments = await stripe.invoicePayments.list({
@@ -259,8 +330,8 @@ async function status(order: Order, stripe: Stripe) {
       const payment = payments.data.find((p) => p.is_default)
       const intent = payment?.payment.payment_intent
       if (
-        payment?.livemode ||
-        (intent && typeof intent !== 'string' && intent.livemode)
+        (payment && payment.livemode !== live) ||
+        (intent && typeof intent !== 'string' && intent.livemode !== live)
       )
         reject(502, 'Unexpected provider mode')
       paymentFailed ||=
@@ -277,7 +348,7 @@ async function status(order: Order, stripe: Stripe) {
   const paid =
     invoice &&
     typeof invoice !== 'string' &&
-    !invoice.livemode &&
+    invoice.livemode === live &&
     invoice.status === 'paid'
   return {
     status:
@@ -363,7 +434,7 @@ async function webhook(
   env: CheckoutEnv,
   accounts: AccountMaker | undefined
 ) {
-  const { db, stripe } = configured(env)
+  const { db, stripe, live } = configured(env)
   if (!env.STRIPE_WEBHOOK_SECRET) reject(503, 'Webhook not configured')
   const payload = await bounded(request, 262144)
   let event: Stripe.Event
@@ -379,10 +450,10 @@ async function webhook(
     return reject(400, 'Invalid Stripe signature')
   }
   if (
-    event.livemode ||
-    ('livemode' in event.data.object && event.data.object.livemode)
+    event.livemode !== live ||
+    ('livemode' in event.data.object && event.data.object.livemode !== live)
   )
-    reject(400, 'Live events are not accepted')
+    reject(400, 'Events from the other Stripe mode are not accepted')
   let orderId: string | undefined
   let subscriptionId: string | undefined
   switch (event.type) {
@@ -395,8 +466,8 @@ async function webhook(
         await creditEvent(env as CreditsEnv, event)
         return json({ received: true })
       }
-      if (session.livemode || session.mode !== 'subscription')
-        reject(400, 'Invalid test subscription')
+      if (session.livemode !== live || session.mode !== 'subscription')
+        reject(400, 'Invalid subscription')
       orderId = session.metadata?.order_id
       subscriptionId =
         typeof session.subscription === 'string'
@@ -474,10 +545,10 @@ export async function handleCheckout(
         site_key: env.TURNSTILE_SITE_KEY || null,
       })
     }
-    const { db, stripe } = configured(env)
+    const { db, stripe, live } = configured(env)
     await limited(request, env)
     if (request.method === 'GET' && path === '/checkout/status')
-      return json(await status(await owner(request, db), stripe))
+      return json(await status(await owner(request, db), stripe, live))
     if (request.method !== 'POST') reject(405, 'Method not allowed')
     if (request.headers.get('origin') !== env.CHECKOUT_ORIGIN)
       reject(403, 'Origin not allowed')
@@ -490,12 +561,18 @@ export async function handleCheckout(
         reject(400, 'Only a catalogue selection is accepted')
       const product = catalogue(env).find((p) => p.sku === body.sku)
       if (!product) reject(400, 'Select an available product')
+      // No account yet, so no grant: in live mode only a locked price sells.
+      await admit(env, db, live, product!, null)
       await verifyHuman(request, env, body.turnstile_token)
-      // Admit a valid test price once; recovery must replay the immutable order
+      // Admit a valid price once; recovery must replay the immutable order
       // even if the price is later archived after a successful, unseen effect.
       const price = await stripe.prices.retrieve(product!.price_id)
-      if (price.livemode || !price.active || price.type !== 'recurring')
-        reject(503, 'Test subscription price unavailable')
+      if (
+        price.livemode !== live ||
+        !price.active ||
+        price.type !== 'recurring'
+      )
+        reject(503, 'Subscription price unavailable')
       const id = crypto.randomUUID()
       const secret = Array.from(
         crypto.getRandomValues(new Uint8Array(32)),
@@ -560,7 +637,7 @@ export async function createAccountOrder(
   env: CheckoutEnv,
   input: AccountOrderInput
 ): Promise<{ order_id: string; url: string }> {
-  const { db, stripe } = configured(env)
+  const { db, stripe, live } = configured(env)
   if (!env.CHECKOUT_LIMITER) reject(503, 'Checkout protection unavailable')
   if (
     !(
@@ -570,9 +647,10 @@ export async function createAccountOrder(
     reject(429, 'Too many requests. Try again later.')
   const product = catalogue(env).find((p) => p.sku === input.sku)
   if (!product) reject(400, 'Select an available product')
+  const coupon = await admit(env, db, live, product!, input.accountId)
   const price = await stripe.prices.retrieve(product!.price_id)
-  if (price.livemode || !price.active || price.type !== 'recurring')
-    reject(503, 'Test subscription price unavailable')
+  if (price.livemode !== live || !price.active || price.type !== 'recurring')
+    reject(503, 'Subscription price unavailable')
   const order: Order = {
     id: crypto.randomUUID(),
     // No capability cookie: the signed-in Owner is the authority. The hash
@@ -584,10 +662,11 @@ export async function createAccountOrder(
     origin: env.CHECKOUT_ORIGIN!,
     session_id: null,
     account_id: input.accountId,
+    coupon,
   }
   await db
     .prepare(
-      'INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO checkout_orders(id, capability_hash, sku, price_id, created_at, origin, account_id, created_by, agent_name, account_name, coupon) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     )
     .bind(
       order.id,
@@ -599,7 +678,8 @@ export async function createAccountOrder(
       input.accountId,
       input.uid,
       input.agentName,
-      input.accountId ? null : (input.accountName ?? null)
+      input.accountId ? null : (input.accountName ?? null),
+      coupon
     )
     .run()
   const session = await createSession(order, env, '/?order=' + order.id)
@@ -616,13 +696,13 @@ export async function accountOrderStatus(
   accountId: string,
   orderId: string
 ) {
-  const { db, stripe } = configured(env)
+  const { db, stripe, live } = configured(env)
   const order = await db
     .prepare('SELECT * FROM checkout_orders WHERE id = ? AND account_id = ?')
     .bind(orderId, accountId)
     .first<Order>()
   if (!order) reject(404, 'Order not found')
-  return status(order!, stripe)
+  return status(order!, stripe, live)
 }
 
 // A first box's order, read by its buyer. account_id is set once the first
@@ -632,13 +712,16 @@ export async function firstBoxStatus(
   uid: string,
   orderId: string
 ) {
-  const { db, stripe } = configured(env)
+  const { db, stripe, live } = configured(env)
   const order = await db
     .prepare('SELECT * FROM checkout_orders WHERE id = ? AND created_by = ?')
     .bind(orderId, uid)
     .first<Order>()
   if (!order) reject(404, 'Order not found')
-  return { ...(await status(order!, stripe)), account_id: order!.account_id }
+  return {
+    ...(await status(order!, stripe, live)),
+    account_id: order!.account_id,
+  }
 }
 
 export function accountProducts(env: CheckoutEnv) {

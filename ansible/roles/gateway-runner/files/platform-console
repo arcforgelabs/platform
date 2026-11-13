@@ -43,14 +43,28 @@ def stripe_values(dest, env):
     if not isinstance(packs, list) or not packs:
         raise ValueError("tofu/stripe has no credit packs")
     packs_line = json.dumps(packs, separators=(",", ":"))
+    # The coupons a staff grant may apply (checkout.ts admit). An empty map
+    # is valid: no promotion yet.
+    found = (outputs.get("promotion_coupons") or {}).get("value")
+    if not isinstance(found, dict) or not all(
+            isinstance(k, str) and SKU.fullmatch(k) and isinstance(v, dict) and set(v) == {"coupon", "products"}
+            and isinstance(v["coupon"], str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", v["coupon"])
+            and isinstance(v["products"], list) and v["products"]
+            and all(isinstance(p, str) and SKU.fullmatch(p) for p in v["products"])
+            for k, v in found.items()):
+        raise ValueError("tofu/stripe has no valid promotion coupons")
+    coupons_line = json.dumps({k: {"coupon": found[k]["coupon"], "products": found[k]["products"]} for k in sorted(found)},
+                              separators=(",", ":"))
     # place-key owns the format checks, atomic writes and the protected targets.
-    for target, name, value in (("apply/console.env", "TF_VAR_stripe_test_webhook_secret", secret),
+    for target, name, value in (("apply/console.env", "TF_VAR_stripe_webhook_secret", secret),
                                 ("apply/console.env", "TF_VAR_checkout_price_ids", compact),
                                 ("plan/console.env", "TF_VAR_checkout_price_ids", compact),
                                 ("apply/console.env", "TF_VAR_credit_packs", packs_line),
-                                ("plan/console.env", "TF_VAR_credit_packs", packs_line)):
+                                ("plan/console.env", "TF_VAR_credit_packs", packs_line),
+                                ("apply/console.env", "TF_VAR_checkout_coupons", coupons_line),
+                                ("plan/console.env", "TF_VAR_checkout_coupons", coupons_line)):
         subprocess.run([PLACE_KEY, target, name, "--replace"], input=value.encode(), env=env, capture_output=True, check=True)
-    print("platform-console: webhook secret, " + str(len(prices)) + " box prices and " + str(len(packs)) + " credit packs placed; run a console apply next", flush=True)
+    print("platform-console: webhook secret, " + str(len(prices)) + " box prices and " + str(len(packs)) + " credit packs and " + str(len(found)) + " coupons placed; run a console apply next", flush=True)
     return 0
 
 
