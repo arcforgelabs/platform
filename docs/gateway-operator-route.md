@@ -261,8 +261,19 @@ Rules:
 - A disconnect no longer makes the outcome UNKNOWN: read the job again by its
   id. `lost` means the job's process ended without an exit code (for example a
   reboot); reconcile it, never start it again blindly.
-- The selector removes only finished jobs older than seven days, and refuses a
-  new start when 500 jobs are kept. Running and lost jobs stay.
+- One job keeps at most 8 MiB of output; after that the job runs on and its
+  output is drained, not kept, so an owner never fails a write. The selector
+  refuses a new start when 500 jobs or 64 MiB of output are kept, because
+  `/run` also holds the gateway locks. It removes only finished jobs older than
+  seven days; running and lost jobs stay.
+- `job-read` gives whole lines while a job runs; the last part of a line comes
+  in a later read. `follow` raises `FollowBroken` with the offset to read again
+  from when a read fails.
+- A refusal (bad command, other account, limits) exits 2, which the client
+  reports like any nonzero transport result. Check `job-list` before you start
+  the same job again.
+- Revoke: jobs now outlive the connection. Before an explicit revoke, read
+  `job-list` and reconcile every `running` job.
 - An owner already never prints a secret value (each owner's own rule). The job
   file holds only what the plain form already sent to Arc over SSH.
 - Many sessions of one machine can start and read jobs at the same time. The

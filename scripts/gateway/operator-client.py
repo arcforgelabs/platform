@@ -20,6 +20,13 @@ class Refused(Exception):
     pass
 
 
+class FollowBroken(Refused):
+    """A read failed while following; the job itself is not changed. Read again from offset."""
+    def __init__(self, job, offset):
+        super().__init__("job read failed; read " + job + " again from offset " + str(offset))
+        self.job, self.offset = job, offset
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -167,10 +174,14 @@ def follow(job, config, on_output, *, offset=0, poll=10, sleep=time.sleep):
     """Give each new piece of output to on_output while the job runs; return the last read.
 
     A transport failure here does not change the job: it keeps running on the
-    gateway. Read it again from the last offset; never start it again blindly.
+    gateway. FollowBroken carries the offset to read again from; never start the
+    job again blindly.
     """
     while True:
-        answer = read(job, offset, config)
+        try:
+            answer = read(job, offset, config)
+        except Refused:
+            raise FollowBroken(job, offset) from None
         if answer["text"]:
             on_output(answer["text"])
         offset = answer["next"]

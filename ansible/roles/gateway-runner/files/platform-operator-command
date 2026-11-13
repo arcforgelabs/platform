@@ -17,6 +17,8 @@ JOB_ID = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}"
 READ_LIMIT = 65536
 KEEP_SECONDS = 7 * 86400
 MAX_JOBS = 500
+JOB_OUTPUT_LIMIT = 8 * 1048576     # One job's kept output; the rest is drained, not kept.
+ALL_OUTPUT_LIMIT = 64 * 1048576    # All kept jobs of one account; /run also holds the locks.
 HAVEN_ONLY = ("/usr/local/sbin/platform-reviewed-plan", "/usr/local/sbin/platform-reviewed-apply",
               "/usr/local/sbin/platform-retire-worker", "/usr/local/sbin/platform-customer-gateway")
 ENV = {"PATH": "/opt/platform-tools/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}
@@ -76,20 +78,31 @@ def admitted(rows, account):
     return account in ("arc-operator", "aegis-operator") and (rows[0][0] not in HAVEN_ONLY or account == "arc-operator")
 
 
-def run_rows(rows, **streams):
-    """Run each owner in order; stop at the first nonzero. Same exit codes for both forms."""
+def run_rows(rows, sink=None):
+    """Run each owner in order; stop at the first nonzero. Same exit codes for both forms.
+
+    Without a sink the owner inherits the SSH pipe (plain form). With a sink, stdout
+    and stderr go through one pipe to sink(bytes), so a job's file keeps both in order.
+    """
     for row in rows:
         try:
-            result = subprocess.run(["/usr/bin/sudo", "-n", *row], env=ENV, stdin=subprocess.DEVNULL, **streams)
+            if sink is None:
+                code = subprocess.run(["/usr/bin/sudo", "-n", *row], env=ENV, stdin=subprocess.DEVNULL).returncode
+            else:
+                with subprocess.Popen(["/usr/bin/sudo", "-n", *row], env=ENV, stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
+                    for data in iter(lambda: os.read(child.stdout.fileno(), 65536), b""):
+                        sink(data)
+                    code = child.wait()
         except OSError:
             message = "operator outcome unknown; reconcile before retry\n"
-            if streams:
-                streams["stderr"].write(message.encode())
-            else:
+            if sink is None:
                 sys.stderr.write(message)
+            else:
+                sink(message.encode())
             return 124
-        if result.returncode:
-            return result.returncode if result.returncode > 0 else 125
+        if code:
+            return code if code > 0 else 125
     return 0
 
 
@@ -118,11 +131,14 @@ def job_root(account):
 
 
 def job_state(directory):
-    try:
-        code = int((directory / "exit").read_text())
+    def finished():
+        try:
+            return int((directory / "exit").read_text())
+        except (OSError, ValueError):
+            return None
+    code = finished()
+    if code is not None:
         return "done", code
-    except (OSError, ValueError):
-        pass
     try:
         pid, ticks = (directory / "pid").read_text().split()
     except (OSError, ValueError):
@@ -132,7 +148,10 @@ def job_state(directory):
         except OSError:
             young = False
         return ("starting" if young else "lost"), None
-    return ("running" if start_ticks(int(pid)) == ticks else "lost"), None
+    if start_ticks(int(pid)) == ticks:
+        return "running", None
+    code = finished()  # The job may have written its exit code and ended just now.
+    return ("done", code) if code is not None else ("lost", None)
 
 
 def prune(root):
@@ -152,7 +171,16 @@ def run_job(directory, rows):
     out = os.open(directory / "output", os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
     with os.fdopen(out, "ab", buffering=0) as stream:
         write_file(directory / "pid", str(os.getpid()) + " " + str(start_ticks(os.getpid())))
-        code = run_rows(rows, stdout=stream, stderr=stream)
+        kept = [0]
+        def sink(data):
+            # Past the limit, keep reading so the owner never blocks or fails a write.
+            if kept[0] < JOB_OUTPUT_LIMIT:
+                part = data[:JOB_OUTPUT_LIMIT - kept[0]]
+                stream.write(part)
+                kept[0] += len(part)
+                if kept[0] >= JOB_OUTPUT_LIMIT:
+                    stream.write(b"\n[job output limit reached; the job runs on, later output is not kept]\n")
+        code = run_rows(rows, sink)
     write_file(directory / "exit", str(code))
     return code
 
@@ -181,13 +209,19 @@ def start_job(inner, account):
         raise ValueError("this command cannot run as a detached job")
     root = job_root(account)
     prune(root)
-    if sum(1 for _ in root.iterdir()) >= MAX_JOBS:
-        raise ValueError("too many jobs kept; reconcile")
+    kept = list(root.iterdir())
+    size = sum((d / "output").stat().st_size for d in kept if (d / "output").is_file())
+    if len(kept) >= MAX_JOBS or size >= ALL_OUTPUT_LIMIT:
+        raise ValueError("too many jobs or too much output kept; reconcile")
     job = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + secrets.token_hex(4)
     directory = root / job
     directory.mkdir(mode=0o700)
     write_file(directory / "command", inner)
-    detach(directory, rows)
+    try:
+        detach(directory, rows)
+    except OSError:
+        shutil.rmtree(directory)  # Nothing started: leave no job that reads as lost.
+        raise
     return {"job": job, "command": inner}
 
 
@@ -202,8 +236,13 @@ def read_job(job, offset, account):
             size = os.fstat(stream.fileno()).st_size
             stream.seek(min(offset, size))
             data = stream.read(READ_LIMIT)
-    if len(data) == READ_LIMIT and b"\n" in data:
-        data = data[:data.rindex(b"\n") + 1]  # Whole lines only; the rest comes next read.
+    if state != "done" or len(data) == READ_LIMIT:
+        # Whole lines only while more can come; the rest comes next read. A full read
+        # with no newline at all goes as it is, so a reader never stops.
+        if b"\n" in data:
+            data = data[:data.rindex(b"\n") + 1]
+        elif len(data) < READ_LIMIT:
+            data = b""
     following = min(offset, size) + len(data)
     return {"job": job, "command": command, "state": state, "exit": code, "offset": min(offset, size),
             "next": following, "more": following < size, "text": data.decode("utf-8", "replace")}

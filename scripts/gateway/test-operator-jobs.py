@@ -54,23 +54,26 @@ class Selector(unittest.TestCase):
         return code, (json.loads(out.getvalue()) if out.getvalue() else None)
 
     @staticmethod
-    def owner(lines, code=0):
-        """Stands in for sudo: writes to the stream the job gave it, like a real owner."""
-        def run(argv, **kwargs):
-            for line in lines:
-                kwargs["stdout"].write(line.encode())
-            return subprocess.CompletedProcess(argv, code)
-        return run
+    def owner(lines, code=0, seen=None):
+        """Stands in for sudo: a real child that prints the lines and exits with code."""
+        real = subprocess.Popen
+        def popen(argv, **kwargs):
+            if seen is not None:
+                seen.append(argv)
+            script = "".join("printf '%s\\n' " + repr(line.rstrip("\n")) + ";" for line in lines) + " exit " + str(code)
+            return real(["/bin/sh", "-c", script], **kwargs)
+        return popen
 
     def test_job_outlives_the_caller_and_its_output_reads_live_by_offset(self):
         # Real double fork: the caller returns at once, the job finishes on its own.
         lines = ["waiting: role-run holds gateway-role.lock\n", "got gateway-role.lock\n", "Plan: 0 to add\n"]
-        with patch.object(forced.subprocess, "run", side_effect=self.owner(lines)) as run:
+        seen = []
+        with patch.object(forced.subprocess, "Popen", side_effect=self.owner(lines, seen=seen)):
             code, started = self.wire("job-start tofu-plan-console " + SHA)
         self.assertEqual(code, 0)
         self.assertRegex(started["job"], forced.JOB_ID)
         self.assertEqual(started["command"], "tofu-plan-console " + SHA)
-        run.assert_not_called()  # The owner ran in the detached child, not in the caller.
+        self.assertEqual(seen, [])  # The owner runs in the detached child, not in the caller.
         directory = self.jobs / "arc-operator" / started["job"]
         for _ in range(200):
             if (directory / "exit").exists():
@@ -88,13 +91,15 @@ class Selector(unittest.TestCase):
         directory = self.jobs / "arc-operator" / "20261113T000000Z-00000001"
         directory.mkdir()
         rows = forced.commands("wazuh-manager " + SHA)
-        with patch.object(forced.subprocess, "run", side_effect=self.owner(["failed\n"], 3)) as run:
+        seen = []
+        with patch.object(forced.subprocess, "Popen", side_effect=self.owner(["failed\n"], 3, seen)):
             self.assertEqual(forced.run_job(directory, rows), 3)
-        self.assertEqual(run.call_count, 1, "a nonzero owner stops the follow-up status")
+        self.assertEqual(seen, [["/usr/bin/sudo", "-n", "/usr/local/sbin/platform-wazuh", "manager", SHA]],
+                         "a nonzero owner stops the follow-up status")
         self.assertEqual((directory / "exit").read_text(), "3")
         other = self.jobs / "arc-operator" / "20261113T000000Z-00000002"
         other.mkdir()
-        with patch.object(forced.subprocess, "run", side_effect=OSError):
+        with patch.object(forced.subprocess, "Popen", side_effect=OSError):
             self.assertEqual(forced.run_job(other, rows), 124)
         self.assertIn("reconcile", (other / "output").read_text())
 
@@ -157,6 +162,43 @@ class Selector(unittest.TestCase):
         forced.prune(root)
         self.assertEqual(sorted(p.name for p in root.iterdir()), sorted([fresh.name, running.name]))
 
+    def test_output_limit_keeps_the_job_running_and_total_limit_refuses_start(self):
+        directory = self.jobs / "arc-operator" / "20261113T000000Z-000000b1"
+        directory.mkdir()
+        with patch.object(forced, "JOB_OUTPUT_LIMIT", 10), patch.object(forced.subprocess, "Popen", side_effect=self.owner(["0123456789abcdef", "more"], 0)):
+            self.assertEqual(forced.run_job(directory, forced.commands("role-run " + SHA)), 0)
+        text = (directory / "output").read_text()
+        self.assertTrue(text.startswith("0123456789\n[job output limit reached"))
+        self.assertNotIn("more", text)
+        with patch.object(forced, "ALL_OUTPUT_LIMIT", 5), patch.object(forced, "detach") as detach:
+            self.assertEqual(self.wire("job-start role-run " + SHA)[0], 2)
+            detach.assert_not_called()
+
+    def test_partial_line_waits_while_running_and_fork_failure_leaves_no_job(self):
+        directory = self.jobs / "arc-operator" / "20261113T000000Z-000000c1"
+        directory.mkdir()
+        (directory / "command").write_text("role-run " + SHA)
+        (directory / "output").write_bytes("one\ntwo half \xc3".encode("latin-1"))
+        (directory / "pid").write_text(str(os.getpid()) + " " + forced.start_ticks(os.getpid()))
+        first = self.wire("job-read " + directory.name + " 0")[1]
+        self.assertEqual((first["text"], first["next"]), ("one\n", 4))
+        (directory / "exit").write_text("0")
+        self.assertTrue(self.wire("job-read " + directory.name + " 4")[1]["text"].startswith("two half"))
+        with patch.object(forced.os, "fork", side_effect=OSError):
+            self.assertEqual(self.wire("job-start role-run " + SHA)[0], 2)
+        self.assertEqual([d.name for d in (self.jobs / "arc-operator").iterdir()], [directory.name])
+
+    def test_exit_written_just_before_the_process_ends_reads_done(self):
+        directory = self.jobs / "arc-operator" / "20261113T000000Z-000000d1"
+        directory.mkdir()
+        (directory / "pid").write_text(str(os.getpid()) + " 1")
+        real = forced.start_ticks
+        def ended(pid):
+            (directory / "exit").write_text("0")  # Lands between the two reads.
+            return real(pid)
+        with patch.object(forced, "start_ticks", side_effect=ended):
+            self.assertEqual(forced.job_state(directory), ("done", 0))
+
 
 class Client(unittest.TestCase):
     def test_wire_forms_are_checked_before_credentials(self):
@@ -196,6 +238,14 @@ class Client(unittest.TestCase):
         self.assertEqual(pieces, ["waiting: x holds y\n", "a" * 10, "done\n"])
         self.assertEqual(sent, ["job-read " + job + " 0", "job-read " + job + " 19", "job-read " + job + " 29"])
         self.assertEqual(naps, [7])  # No wait while more output is ready.
+
+    def test_follow_gives_back_the_offset_when_a_read_fails(self):
+        job = "20261113T000000Z-000000ee"
+        replies = [json.dumps({"job": job, "state": "running", "text": "a\n", "next": 2, "more": False}).encode(), client.Refused("transport")]
+        with patch.object(client, "request", side_effect=replies):
+            with self.assertRaises(client.FollowBroken) as broken:
+                client.follow(job, {}, lambda text: None, sleep=lambda s: None)
+        self.assertEqual((broken.exception.job, broken.exception.offset), (job, 2))
 
     def test_start_and_read_check_the_answer(self):
         with patch.object(client, "request", return_value=b'{"job": "../x"}'), self.assertRaises(client.Refused):
