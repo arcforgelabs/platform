@@ -13,7 +13,7 @@ import sys
 
 
 def commands(original):
-    plan = re.fullmatch(r"tofu-plan-(console|keycloak|customers|estate) ([0-9a-f]{40})", original)
+    plan = re.fullmatch(r"tofu-plan-(arc-a2a|clawsweeper-worker|console|crabbox-coordinator|customers|docs-site|edge-logs|edge-rules|estate|github|grafana|keycloak|keycloak-host|maintenance-gateway|oce-canary|octopool|prod-forge-gateway|prod-forge-openbao|retire|staff-keycloak|staff-keycloak-host|stripe|tailscale|vultr-identities|wazuh-host|work-gateway|xforge-p4-backup|zone-security) ([0-9a-f]{40})", original)
     if plan:
         return [("/usr/local/sbin/platform-reviewed-plan", "tofu/" + plan[1], plan[2])]
     # #1118: apply at the Deploy record's exact add and change counts; no delete.
@@ -27,6 +27,16 @@ def commands(original):
     check = re.fullmatch(r"1066 customer-check-c0test ([0-9a-f]{40})", original)
     if check:
         return [("/usr/local/sbin/platform-customer-gateway", "check", "c0test", check[1])]
+    # Deploy gate step 4: no-stop job types (scripts/gateway/lanes.toml), Haven only.
+    box = re.fullmatch(r"customer-(check|apply|users|sandbox-test|backup-now|restore-test) ([bc][0-9abcdefghjkmnpqrstvwxyz]{5}) ([0-9a-f]{40})", original)
+    if box:
+        return [("/usr/local/sbin/platform-customer-gateway", *box.groups())]
+    staff = re.fullmatch(r"staff-keycloak-(check|apply) ([0-9a-f]{40})", original)
+    if staff:
+        return [("/usr/local/sbin/platform-staff-keycloak", *staff.groups())]
+    bao = re.fullmatch(r"openbao-(playbook-check|raft-playbook-check|unseal-playbook-check|agent-check|raft-check|snapshot-check|transit-check|gate) ([0-9a-f]{40})", original)
+    if bao:
+        return [("/usr/local/sbin/platform-openbao", *bao.groups())]
     if original == "wazuh-status":
         return [("/usr/local/sbin/platform-wazuh", "status")]
     # Gate test 6 (tofu/grafana README): Alloy off on wazuh-1 for a fixed 20 minutes.
@@ -74,7 +84,8 @@ def main():
     # OS account is authoritative; caller environment cannot impersonate Haven.
     account = pwd.getpwuid(os.getuid()).pw_name
     if account not in ("arc-operator", "aegis-operator") or (
-        rows[0][0] in ("/usr/local/sbin/platform-reviewed-plan", "/usr/local/sbin/platform-reviewed-apply", "/usr/local/sbin/platform-retire-worker", "/usr/local/sbin/platform-customer-gateway")
+        rows[0][0] in ("/usr/local/sbin/platform-reviewed-plan", "/usr/local/sbin/platform-reviewed-apply", "/usr/local/sbin/platform-retire-worker", "/usr/local/sbin/platform-customer-gateway",
+                       "/usr/local/sbin/platform-staff-keycloak", "/usr/local/sbin/platform-openbao")
         and account != "arc-operator"
     ):
         print("operator account refused", file=sys.stderr)
