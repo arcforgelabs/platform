@@ -48,6 +48,8 @@
     append: true
     password: "!"
   register: openclaw_gateway_account
+  # Its uid sets openclaw_gateway_env, which every short job needs; on a built box it changes nothing.
+  tags: [always]
 
 - name: Keep the service user's systemd manager running with nobody signed in
   ansible.builtin.command:
@@ -63,6 +65,7 @@
       HOME: "{{ openclaw_gateway_home }}"
       XDG_RUNTIME_DIR: "/run/user/{{ uid }}"
       DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ uid }}/bus"
+  tags: [always]
 
 - name: Make the swap file
   ansible.builtin.command:
