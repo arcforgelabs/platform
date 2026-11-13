@@ -85,8 +85,9 @@ Samuel's one named exception (account model design review Q1, 11 November
 [`platform-order-runner`](../ansible/roles/gateway-runner/files/platform-order-runner).
 It may change only `customers/<account>.yaml` (by a one-file pull request
 from a branch `order-runner/<order id>` that the required check merges; the
-preflight step `order-runner-scope.py` fails any other change on that branch), apply only an exact one-box plan of
-`tofu/customers` and one new record in `tofu/console`, and run only the fixed
+preflight step `order-runner-scope.py` fails any other change on that branch), apply only an exact one-box plan in
+that box's own state of `tofu/customers` (`tofu/customers@box-<box id>`) and
+one new record in `tofu/console`, and run only the fixed
 customer jobs. The order's product gives the box its build type through the
 catalogue on main, and each build type has its own exact plan list: a
 standard box may not make bare metal, and a team server (platform#1097) may
@@ -94,10 +95,12 @@ not make a Linode. It opens and closes its own Deploy record per order, and any
 surprise leaves the record open and halts every later order.
 
 `platform-tofu` admits it (`PLATFORM_TOFU_JOB=order-runner`, root only, no
-terminal) for four commands on `tofu/customers` and `tofu/console` only:
+terminal) for four commands on the own state of one box
+(`tofu/customers@box-<box id>`) and on `tofu/console` only:
 `init`, `plan` saved under `/var/lib/platform-order-runner/`, `show -json` of
 that file, and `apply` of that saved file, with any `TF_CLI_ARGS*`,
-`TF_DATA_DIR` or `TF_WORKSPACE` removed. Every other raw command or stack is
+`TF_DATA_DIR` or `TF_WORKSPACE` removed. The shared state of `tofu/customers`
+(the support group, the build token) is closed to it. Every other raw command or stack is
 refused, so the runner applies only a plan that its own checks have read. This
 guards against the runner's own mistakes; it is not a boundary against root.
 
@@ -124,6 +127,7 @@ At the time of writing (check the owner files above):
 | `sudo -n platform-tofu destroy-target tofu/<stack> <address>` | Delete one resource; it stops unless the plan is exactly that one delete |
 | `sudo -n platform-tofu new-state-key tofu/<stack>` | Print a new encrypted state passphrase file |
 | `sudo -n platform-tofu list-outputs tofu/<stack>` | Read the stack's outputs (addresses, IDs). Each sensitive output shows as `<sensitive>` |
+| `sudo -n platform-tofu plan\|apply\|destroy-target\|list-outputs tofu/customers@box-<box id>` | The same forms on the own state of one customer box ([tofu/customers](../tofu/customers/README.md#one-state-for-each-box)). It has its own lock, so it runs beside other boxes |
 | `sudo -n platform-testbox plan main` / `sweep <deploy record> main [<plan id> ...]` / `show <run id>` | Internal test boxes (platform#804): `plan` shows the plans, cost and Crabbox commands and calls no provider; `sweep` makes, tests and deletes one cloud box per enabled plan from main's code; `show` prints one run's manifests and the Crabbox machine lists taken after each plan |
 | `sudo -n <script> ...` for each `platform_mint_scripts` entry | Mint or place a key (`mint-token`, `linode-mint-token`, `place-key`, ...), run a role or job (`platform-role-self`, `platform-openbao`, `platform-wazuh`, `platform-workstation`, `platform-customer-gateway`, `platform-staff-keycloak`, `platform-console migrate|stripe-values`), staff Keycloak jobs |
 

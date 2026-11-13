@@ -29,8 +29,10 @@ Stages of one order (the order ID, a UUID, is the idempotency key):
    platform/ci-gate and squash-merge it at the expected head. The merge
    commit must change exactly that file, to exactly the rendered bytes
    (check_merge).
-4. tofu/customers at that commit: saved plan, check_customers_plan, apply
-   the saved plan, then a plan that must be empty.
+4. tofu/customers at that commit, in the box's own state
+   (tofu/customers@box-<box id>, box_state): saved plan,
+   check_customers_plan, apply the saved plan, then a plan that must be
+   empty. The shared state of that stack is never open to the runner.
 5. tofu/console at that commit: check_console_plan (one new KV record).
 6. Keycloak: the box's two groups, the buyer in /boxes/<box>/administer.
 7. The box's backup key. Until the standing minter exists (platform#812
@@ -866,14 +868,26 @@ CLAWROUTER_JOB = "/usr/local/libexec/platform-runner/platform-clawrouter"
 CLAWROUTER_ENABLED = "/etc/arcforge/platform/clawrouter.enabled"
 
 
+def box_state(box: str) -> str:
+    """The own OpenTofu state of one box, as platform-tofu names it.
+
+    Each box has its own state and its own host lock (tofu/customers README,
+    One state for each box), so two orders build at the same time and a plan
+    here can hold no other box.
+    """
+    if not BOX_ID.fullmatch(box):
+        raise Refused("invalid box id")
+    return f"tofu/customers@box-{box}"
+
+
 def tofu_runner(path: str = TOFU):
     """tofu(dest, stack, *args, out=None): one admitted platform-tofu command.
 
     PLATFORM_TOFU_JOB=order-runner, as root, with no terminal; platform-tofu
     admits only init, a saved plan into STATE, show -json of it and apply of
-    it, in tofu/customers or tofu/console (order_runner_args). Output goes to
-    the journal; it holds plan addresses, never a secret value (the stacks
-    mark them sensitive).
+    it, in the own state of one box (box_state) or in tofu/console
+    (order_runner_args). Output goes to the journal; it holds plan addresses,
+    never a secret value (the stacks mark them sensitive).
     """
     import subprocess
 
@@ -905,8 +919,9 @@ def apply_stack(tofu, dest: str, stack: str, order_id: str, check, state: dict, 
     plan; any other plan is checked again. Returns check()'s answer, or the
     one saved before.
     """
+    name = stack.split("/")[1].split("@")[0]  # customers or console: the plan file's name
     tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color")
-    planfile, plan = saved_plan(tofu, dest, stack, f"{order_id}-{stack.split('/')[1]}", state_dir)
+    planfile, plan = saved_plan(tofu, dest, stack, f"{order_id}-{name}", state_dir)
     if not changes(plan) and flag in state:
         return state[flag]
     answer = check(plan)
@@ -914,7 +929,7 @@ def apply_stack(tofu, dest: str, stack: str, order_id: str, check, state: dict, 
         state[flag] = answer if answer is not None else True
     save()
     tofu(dest, stack, "apply", "-input=false", "-no-color", planfile)
-    _, after = saved_plan(tofu, dest, stack, f"{order_id}-{stack.split('/')[1]}-after", state_dir)
+    _, after = saved_plan(tofu, dest, stack, f"{order_id}-{name}-after", state_dir)
     if changes(after):
         raise Refused(f"{stack} is not empty after the apply")
     return state[flag]
@@ -952,12 +967,12 @@ def build_box(state: dict, deps: dict) -> dict:
     with deps["checkout"](sha) as dest:
         if 4 not in done:
             begin(4)
-            made = apply_stack(deps["tofu"], dest, "tofu/customers", oid,
+            made = apply_stack(deps["tofu"], dest, box_state(box), oid,
                                lambda plan: check_customers_plan(plan, box, build), state, "customers_plan", save, state_dir)
             done.add(4)
             state["done"] = sorted(done)
             mark(state, "4", deps)
-            step(4, f"Stage 4: tofu/customers at {sha}: applied {len(made)} new resources of box `{box}`; the next plan is empty.")
+            step(4, f"Stage 4: `{box_state(box)}` at {sha}: applied {len(made)} new resources of box `{box}` in its own state; the next plan is empty.")
         if 5 not in done:
             begin(5)
             apply_stack(deps["tofu"], dest, "tofu/console", oid,
@@ -1040,7 +1055,7 @@ def mint_ask(box: str) -> str:
     """The one Deploy record comment that asks an operator for the backup key."""
     return "\n".join([
         f"Stage 7 waits: the backup key of `{box}` (no standing minter yet, platform#812).",
-        "Operator: read the host addresses with `sudo -n platform-tofu list-outputs tofu/customers`"
+        f"Operator: read the host addresses with `sudo -n platform-tofu list-outputs {box_state(box)}`"
         f" (`gateways` -> `{box}` -> `public_ips`), then mint the key with the YubiKey approval:",
         "",
         "```bash",

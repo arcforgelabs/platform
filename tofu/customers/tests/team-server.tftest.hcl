@@ -48,6 +48,10 @@ variables {
   tailscale_oauth_client = "tskey-client-kTEST-notreal"
   gateway_ssh_public_key = "ssh-ed25519 AAAATEST gateway"
   customers_dir          = "tests/fixtures/team-server"
+  # These runs plan the shared state (the default workspace), so every
+  # fixture box is named as a box of the shared state. tests/state plans the own
+  # state of one box.
+  shared_state_boxes = ["cacme0", "czed00", "cqrs00", "c7k2mq", "b4x9tz"]
 }
 
 # A team server (platform#1097): the order runner writes build for it. It is

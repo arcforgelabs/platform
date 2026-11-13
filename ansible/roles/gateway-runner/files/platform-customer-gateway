@@ -134,11 +134,30 @@ def parse(argv: list[str]) -> tuple[str, str, str]:
     raise SystemExit(__doc__.split("\n\n")[1])
 
 
-def customer_outputs(dest: str, env: dict) -> dict:
-    out = subprocess.run([PLATFORM_TOFU, "output", "tofu/customers"], cwd=dest, env=env, stdout=subprocess.PIPE)
-    if out.returncode:
-        raise ValueError("platform-tofu could not read tofu/customers' outputs")
-    return json.loads(out.stdout)
+def customer_outputs(dest: str, env: dict, client: str) -> dict:
+    """The customers stack's outputs for one box.
+
+    The shared state gives the build token and the boxes built before each
+    box had its own state. Any other box is in its own state,
+    tofu/customers@box-<box id> (tofu/customers README, One state for each
+    box): its gateways and host_secrets entries come from there.
+    """
+    def read(stack):
+        out = subprocess.run([PLATFORM_TOFU, "output", stack], cwd=dest, env=env, stdout=subprocess.PIPE)
+        if out.returncode:
+            raise ValueError(f"platform-tofu could not read the outputs of {stack}")
+        return json.loads(out.stdout)
+
+    outputs = read("tofu/customers")
+    if client in ((outputs.get("gateways") or {}).get("value") or {}):
+        return outputs
+    own = read(f"tofu/customers@box-{client}")
+    for name in ("gateways", "host_secrets"):
+        value = ((own.get(name) or {}).get("value") or {}).get(client)
+        if value is not None:
+            entry = outputs.setdefault(name, {})
+            entry["value"] = {**(entry.get("value") or {}), client: value}
+    return outputs
 
 
 def tunnel_token(outputs: dict, client: str) -> str:
@@ -655,7 +674,7 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
             print(f"platform-customer-gateway: model-login {client}", file=sys.stderr)
             if maintenance or team:
                 return model_login(dest, client, maintenance, team)
-            return model_login(dest, client, env=ssh_env(customer_outputs(dest, env), env))
+            return model_login(dest, client, env=ssh_env(customer_outputs(dest, env, client), env))
         if mode == "keys":
             internal_backup(client, initialize=True)
             print("platform-customer-gateway: independent backup custody ready", file=sys.stderr)
@@ -668,7 +687,7 @@ def run_gateway(mode: str, client: str, sha: str, maintenance: bool = False, tea
         if maintenance or team:
             secrets, internal_identity = maintenance_inputs(dest, env, team=team)
         else:
-            outputs = customer_outputs(dest, env)
+            outputs = customer_outputs(dest, env, client)
             built = ((outputs.get("gateways") or {}).get("value") or {}).get(client) or {}
             if built.get("account", account) != account:
                 raise ValueError(f"tofu/customers built {client} for another account; apply tofu/customers first")

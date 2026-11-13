@@ -1,5 +1,6 @@
 # Ids and host names only, keyed by box ID. The Ansible inventory for the
-# openclaw-gateway role reads this list. account is the customer file.
+# openclaw-gateway role reads this list. account is the customer file. Each
+# state lists only its own boxes: the own state of a box lists that one box.
 output "gateways" {
   value = {
     for k, g in merge(module.gateway, module.team_server) : k => {
@@ -28,11 +29,12 @@ output "host_secrets" {
 }
 
 # Never printed. platform-customer-gateway gives it to cloudflared through
-# the environment of one Ansible run (platform#986).
+# the environment of one Ansible run (platform#986). Only the shared state
+# holds it; the own state of a box has no value here.
 output "build_service_token" {
   sensitive = true
-  value = {
-    client_id     = cloudflare_zero_trust_access_service_token.build.client_id
-    client_secret = cloudflare_zero_trust_access_service_token.build.client_secret
-  }
+  value = local.shared ? {
+    client_id     = cloudflare_zero_trust_access_service_token.build[0].client_id
+    client_secret = cloudflare_zero_trust_access_service_token.build[0].client_secret
+  } : null
 }
