@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flow on OpenClaw</title>
+<meta name="ex-theme" content="arc-forge">
+<link rel="stylesheet" href="kit/tokens.css">
+<link rel="stylesheet" href="kit/explainer.css">
+</head>
+<body class="ex-page">
+<nav class="ex-rail" aria-label="Sections"></nav>
+<div class="ex-shell">
+<section class="ex-section" style="padding-top:0">
+  <div class="ex-title"><h1>Flow on OpenClaw</h1><p>A job is the spine. Invoices and bills hang off it, Xero holds the books, and few Xero calls are spent. OpenClaw does sign-in, chat, timers, backups and hosting. Code does the money, AI does the judgment.</p><div class="ex-meta">Design review · 13 November 2026 · version 5: OpenClaw automations, Xero plugin door · proposal, not approved</div></div>
+</section>
+
+<section class="ex-section" id="spine">
+  <div class="ex-head"><span class="ex-n">01</span><h2>Two money lanes on one job</h2><p>Money in and money out both link to a job's hidden ID that never changes. Both end in one money picture. Anything odd goes to one list for a person.</p></div>
+  <div id="fig-spine"></div>
+</section>
+
+<section class="ex-section" id="code">
+  <div class="ex-head"><span class="ex-n">02</span><h2>Where the code goes</h2><p>Band width is lines of code, in thousands. Flow's logic moves in, rewritten for SQLite. Its screens are written again as native views. OpenClaw replaces about a tenth. Flow's call-saving code moves to the Xero plugin, which keeps its bill engine.</p></div>
+  <div id="fig-code"></div>
+</section>
+
+<section class="ex-section" id="gateway">
+  <div class="ex-head"><span class="ex-n">03</span><h2>Inside one Gateway</h2><p>The Xero plugin is the one door to Xero, as Granola is for Knowledge. An OpenClaw automation script, with no model, moves changed records into Flow on a timer. AI scribes do the judgment work. Use the switch to compare with Knowledge.</p></div>
+  <div id="fig-gateway"></div>
+</section>
+
+<section class="ex-section" id="calls">
+  <div class="ex-head"><span class="ex-n">04</span><h2>Few Xero calls, no model</h2><p>The Octopool and CI gate ideas are already in Flow's Xero code. A tick shows each one Flow has today. They move into the Xero plugin, where the Xero calls happen.</p></div>
+  <div id="fig-savers"></div>
+  <div id="fig-budget"></div>
+</section>
+
+<section class="ex-section" id="decisions">
+  <div class="ex-head"><span class="ex-n">05</span><h2>Your answers and the next cards</h2><p>Six answers changed the design. Six new cards in the thread hold the specifics that are left.</p></div>
+  <div id="fig-decisions"></div>
+</section>
+</div>
+
+<script src="kit/themes.js"></script>
+<script src="kit/charts.js"></script>
+<script src="kit/draw.js"></script>
+<script src="kit/canvas.js"></script>
+<script src="kit/logos.js"></script>
+<script>
+window.EX = {};
+function live(el, fn) {
+  fn(); var w = el.clientWidth;
+  if (window.ResizeObserver) new ResizeObserver(function () { if (Math.abs(el.clientWidth - w) > 1) { w = el.clientWidth; fn(); } }).observe(el);
+}
+
+/* ---------- 01 job spine ---------- */
+var IN = [
+  ['door', 'Job opened', 'hidden ID + any name', 'A job opens with a hidden ID that never changes, and a display name the business chooses.', ['The hidden ID is the link for every invoice, bill, payment and note.', 'The display name can be a Flow reference by default, or the business\'s own scheme.', 'A job from another system, such as a case system, keeps its own number as well.', 'Source idea: Flow docs/JOB_INVOICE_LINKS.md and the billing obligation ledger.']],
+  ['gear', 'Work done', 'board stages', 'The job moves across the job board by stage until the work is done.', ['The board is Flow\'s main view today.', 'The owner can also move a job by asking the agent.']],
+  ['check', 'Ready to bill', 'lines priced', 'The job is ready when its lines have prices from the price list and no rule holds it.', ['Invoice rules check each job: When, If, Then.', 'A held job waits for a person.']],
+  ['file', 'Invoice', 'draft in Xero', 'Flow drafts the invoice in Xero through its one Xero door.', ['A live check first makes sure Xero has no invoice for this job.', 'Flow keeps the exact copy as sent.']],
+  ['coin', 'Paid', 'from Xero copy', 'Payments come from Flow\'s copy of Xero, not from new calls each time.', ['Part payments and credit notes count.', 'The daily check finds a payment that a webhook missed.']],
+  ['check', 'Matched', 'bank line', 'The payment is matched to a bank line, so the money is proved.', ['Bank lines come from Xero first.', 'A direct bank feed, such as Redbark, is a later socket.']]
+];
+var OUT = [
+  ['mail', 'Bill arrives', 'email, Peppol, photo', 'A supplier bill reaches Xero by email-in, Peppol e-invoice or a photo.', ['Xero does the capture. We do not build our own reader of scanned bills.', 'Source: Xero plugin docs/ap-buildout-plan.md, decision 2.']],
+  ['eye', 'Checked', 'against the PDF', 'Flow checks the Xero draft against the supplier\'s own PDF.', ['A model reads the PDF. Code compares totals, lines and the invoice number.', 'Xero says one amount, the PDF says another: it goes to a person.', 'Source: Xero plugin bill inbox and source-document check.']],
+  ['shield', 'Approved', 'rules and limits', 'The bill is approved by fixed rules, or by a person over a limit.', ['Approval limits and routing are the only rules Flow keeps itself.', 'Payment terms and default accounts stay in Xero.']],
+  ['branch', 'On a job', 'job cost', 'A bill can link to a job, so each job shows its cost and profit.', ['This is new. Flow and the Xero plugin do not do it today.']],
+  ['coin', 'Paid', 'from Xero copy', 'Bill payments come from Flow\'s copy of Xero.', ['Cash-basis tax is counted on payment.']],
+  ['check', 'Matched', 'bank line', 'The bill payment is matched to a bank line.', ['Same matcher as money in.']]
+];
+IN.forEach(function (s, i) { EX['in.' + i] = {t: s[1], l: 'Money in', d: s[3], x: s[4]}; });
+OUT.forEach(function (s, i) { EX['out.' + i] = {t: s[1], l: 'Money out', d: s[3], x: s[4]}; });
+EX.picture = {t: 'Money picture', l: 'Dashboard', d: 'The money picture is the dashboard: owed, overdue, bills due, cash, and profit for each job.', x: ['It works on a phone, in the Accounts page and the side panel.', 'The owner can ask the agent about any number on it.']};
+EX.person = {t: 'Needs a person', l: 'Queue', d: 'Needs a person is one list of items that code cannot settle.', x: ['A held job, a bill that does not match its PDF, a payment with no invoice.', 'The agent explains each item and can do the fix when the owner says yes.']};
+EX.job = {t: 'Job ID', l: 'Spine', d: 'The job ID is a long hidden ID that never changes and links both money lanes.', x: ['It is a UUID, like a session ID. Version 7 sorts by the time it was made.', 'Display numbers are separate: a Flow reference such as J-1042 by default, the Xero invoice number, or the business\'s own scheme. They can change.', 'Flow warns when two records show the same display number.', 'Samuel, 13 November: the hidden ID is required; the Flow reference is only a default.']};
+
+live(document.getElementById('fig-spine'), function () {
+  var D = ExDraw, el = document.getElementById('fig-spine'), W = Math.floor(Math.min(el.clientWidth || 960, 980)), b = '';
+  if (W >= 760) {
+    var pw = 150, n = IN.length, cw = (W - pw - 40) / n, r = 22, yIn = 80, yJob = 175, yOut = 270, xPic = W - pw - 10;
+    b += D.t(10, 20, 'MONEY IN', 'ex-tm') + D.t(10, yOut + 78, 'MONEY OUT', 'ex-tm');
+    IN.forEach(function (s, i) { var x = 10 + cw * i + cw / 2; b += (i === 3 ? D.logo(x, yIn, {id: 'i' + i, ex: 'in.' + i, src: LOGO.xero, r: r}) : D.badge(x, yIn, {id: 'i' + i, ex: 'in.' + i, icon: s[0], r: r})) + D.t(x, yIn - r - 22, s[1], 'ex-t', 'middle') + D.t(x, yIn - r - 6, s[2], 'ex-ts', 'middle'); });
+    OUT.forEach(function (s, i) { var x = 10 + cw * i + cw / 2; b += (i === 0 ? D.logo(x, yOut, {id: 'o' + i, ex: 'out.' + i, src: LOGO.xero, r: r}) : D.badge(x, yOut, {id: 'o' + i, ex: 'out.' + i, icon: s[0], r: r, tone: i === 3 ? 'key' : ''})) + D.t(x, yOut + r + 20, s[1], 'ex-t', 'middle') + D.t(x, yOut + r + 36, s[2], 'ex-ts', 'middle'); });
+    for (var i = 0; i < n - 1; i++) { b += D.link('i' + i, 'i' + (i + 1), {from: 'right', to: 'left'}); b += D.link('o' + i, 'o' + (i + 1), {from: 'right', to: 'left'}); }
+    b += D.box('job', 10 + cw * 0.15, yJob - 22, cw * 3.7, 44, {icon: 'key', title: 'Job 0196f3c2-7a1e…', sub: 'hidden ID never changes', ex: 'job', tone: 'key'});
+    b += D.link('job', 'i0', {from: 'top', fromAt: (cw * 0.35) / (cw * 3.7), to: 'bottom', tone: 'key'});
+    b += D.link('i3', 'job', {from: 'bottom', to: 'top', toAt: (cw * 3.35) / (cw * 3.7), tone: 'key'});
+    b += D.link('o3', 'job', {from: 'top', to: 'bottom', toAt: (cw * 3.35) / (cw * 3.7), tone: 'key'});
+    b += D.box('picture', xPic, yIn - 30, pw, 60, {icon: 'gauge', title: 'Money picture', sub: 'phone and panel', ex: 'picture', tone: 'key'});
+    b += D.box('person', xPic, yOut - 30, pw, 60, {icon: 'person', title: 'Needs a person', sub: 'one list', ex: 'person'});
+    b += D.link('i' + (n - 1), 'picture', {from: 'right', to: 'left'});
+    b += D.link('o' + (n - 1), 'person', {from: 'right', to: 'left', dashed: true});
+    b += D.link('person', 'picture', {from: 'top', to: 'bottom', dashed: true});
+    D.svg(el, W, yOut + 90, b, 'Money in and money out linked by one job number');
+  } else {
+    var y = 30, x = 34, step = 64;
+    b += D.t(10, 16, 'MONEY IN', 'ex-tm');
+    IN.forEach(function (s, i) { b += D.badge(x, y + 20, {id: 'i' + i, ex: 'in.' + i, icon: s[0], r: 20, tone: i === 3 ? 'key' : ''}) + D.t(x + 32, y + 16, s[1], 'ex-t') + D.t(x + 32, y + 33, s[2], 'ex-ts'); y += step; });
+    for (var a = 0; a < IN.length - 1; a++) b += D.link('i' + a, 'i' + (a + 1), {from: 'bottom', to: 'top'});
+    b += D.box('job', 10, y, W - 20, 48, {icon: 'key', title: 'Job 0196f3c2…', sub: 'hidden ID links both lanes', ex: 'job', tone: 'key'}); y += 72;
+    b += D.t(10, y, 'MONEY OUT', 'ex-tm'); y += 14;
+    OUT.forEach(function (s, i) { b += D.badge(x, y + 20, {id: 'o' + i, ex: 'out.' + i, icon: s[0], r: 20, tone: i === 1 ? 'alt' : (i === 3 ? 'key' : '')}) + D.t(x + 32, y + 16, s[1], 'ex-t') + D.t(x + 32, y + 33, s[2], 'ex-ts'); y += step; });
+    for (var c = 0; c < OUT.length - 1; c++) b += D.link('o' + c, 'o' + (c + 1), {from: 'bottom', to: 'top'});
+    b += D.box('picture', 10, y + 6, W - 20, 52, {icon: 'gauge', title: 'Money picture', ex: 'picture', tone: 'key'});
+    b += D.box('person', 10, y + 70, W - 20, 52, {icon: 'person', title: 'Needs a person', ex: 'person'});
+    D.svg(el, W, y + 134, b, 'Money in and money out linked by one job number');
+  }
+});
+
+/* ---------- 02 code sankey ---------- */
+var kl = function (t, d, x) { return {t: t, l: 'Code', d: d, x: x}; };
+ExCharts.sankey(document.getElementById('fig-code'), {unit: 'k', height: 360, labelW: 170, nodes: [
+  {id: 'flow', col: 0, title: 'Flow 44.5k', ex: kl('Flow today', 'Flow today is the hosted web app, about 44,500 lines of server and screen code.', ['Engines 10.0k, integrations 13.0k, screens 14.1k, API 1.7k, database 1.4k, sign-in 1.1k, theme 1.4k, agents 0.4k.', 'It has 122 test files. They are the proof that the moved code still works.'])},
+  {id: 'xplug', col: 0, title: 'Xero plugin 18.5k', ex: kl('Xero plugin today', 'Our Xero plugin is about 18,500 lines, mostly Python, built for an internal finance agent.', ['It has the bill inbox, approval policy, PDF check, finance rules, reports, payroll and a browser helper for Xero\'s bank screen.'])},
+  {id: 'keep', col: 1, title: 'Ported to the plugin', layer: 'key', ex: kl('Ported to the plugin', 'This is Flow logic that moves into the plugin: jobs, invoices, bills, matching and the Xero door.', ['About 22k lines. The logic and tests move. The SQL is rewritten for SQLite, the Knowledge way.'])},
+  {id: 'ui', col: 1, title: 'Native screens', ex: kl('Native screens', 'Flow\'s screens are written again with OpenClaw\'s own page, panel and theme.', ['Samuel chose this on 13 November.', 'About 13k lines of Flow screens are the guide, not the code.', 'The screens the video needs come first.'])},
+  {id: 'oc', col: 1, title: 'OpenClaw does it', ex: kl('OpenClaw does it', 'OpenClaw does it is the code we delete because the Gateway gives it.', ['Clerk sign-in 1.1k, theme 1.4k, AI bots 0.7k, monitoring 0.5k, Replit release and update 0.3k, web server shell 0.5k.', 'About 4.8k lines, a tenth of Flow.'])},
+  {id: 'sea', col: 1, title: 'Seazona socket', ex: kl('Seazona socket', 'The Seazona socket is the dental case system adapter, about 5.5k lines.', ['It stays an optional socket for dental labs.', 'A general business never loads it.'])},
+  {id: 'stay', col: 1, title: 'Xero plugin, grows', ex: kl('Xero plugin, grows', 'The Xero plugin stays the one door to Xero and takes Flow\'s call-saving code.', ['Its bill inbox, approval policy and PDF check stay in it.', 'Flow\'s budget, change cursors and webhook inbox, about 3k lines, move into it.'])}
+], links: [
+  {from: 'flow', to: 'keep', value: 17.0, layer: 'key'},
+  {from: 'flow', to: 'stay', value: 3.0, ex: kl('Call-saving code', 'Flow\'s Xero budget, change cursors and webhook inbox move into the Xero plugin.', ['About 3k lines.'])},
+  {from: 'flow', to: 'ui', value: 14.2},
+  {from: 'flow', to: 'oc', value: 4.8},
+  {from: 'flow', to: 'sea', value: 5.5},
+  {from: 'xplug', to: 'stay', value: 18.5}
+]});
+
+/* ---------- 03 gateway map ---------- */
+var G = {
+  gw: ['Your Gateway', 'one box, one business', 'The Gateway is the business\'s own OpenClaw box.', ['On Arc first, connected to Samuel\'s own Xero organisation.']],
+  signin: ['Sign-in', 'Cloudflare Access', 'Sign-in is the Gateway sign-in behind Cloudflare Access. It replaces Clerk.', ['Owner-only actions need a check inside Flow, because OpenClaw has read and write roles only.']],
+  agent: ['Agent and chat', 'talk on the phone', 'The agent is how the owner talks to Flow on a phone.', ['It calls Flow tools. The tools read Flow\'s copy, so a question costs no Xero call.', 'It replaces Flow\'s own AI bots and agent key.']],
+  backup: ['Backups', 'Gateway backup', 'Backups are the Gateway\'s own backup of plugin data.', ['Flow declares its SQLite files under backupResources, as Knowledge keeps its own files, and OpenClaw snapshots them safely.']],
+  scribes: ['AI scribes', 'automations with a model', 'AI scribes are OpenClaw automations that start an agent turn for work that needs judgment.', ['Read bill PDFs, suggest links, explain Needs a person, draft reminders, write a weekly summary.', 'Same shape as Learn from Granola in Knowledge. Tokens are spent only here.']],
+  screens: ['Native screens', 'board, accounts, bills', 'The screens are new OpenClaw native views in the Control UI page and side panel.', ['One typed operation serves the page, the panel and the agent tool.', 'Samuel chose this on 13 November.']],
+  engine: ['Money engine', 'jobs, invoices, bills, matching', 'The money engine is Flow\'s logic: jobs, ledger, invoices, bills, rules and matching.', ['Matching is code with tests. The model never decides a money match.', 'Seazona and a bank feed join later as sockets.']],
+  db: ['Flow database', 'SQLite, like Knowledge', 'The Flow database is Node\'s built-in SQLite, in files Flow keeps in the Gateway state folder, as Knowledge does.', ['Database work runs in a worker thread, so the Gateway does not slow down.', 'Every record has a hidden ID that never changes.']],
+  tools: ['Flow tools', 'flow_* operations', 'Flow tools are the typed operations that the page, the agent and scripts all call.', ['A save tool checks each record before it keeps it, whoever calls it.', 'Each record keeps its Xero ID, so a second save updates it.']],
+  script: ['Sync script', 'automation timer, no model', 'The sync script is an OpenClaw automation with a script payload: plain code on a timer, with no model.', ['It calls the Xero plugin\'s tools as MCP.xero, then Flow\'s save tool.', 'It keeps its change cursor in the job state between runs.', 'Up to 200 tool calls and 15 minutes a run. Runs, errors and alerts show on the Automations page.', 'This is the native path for two plugins to work together with no model.']],
+  xplug: ['Xero plugin', 'sign-in, budget, bills', 'The Xero plugin is the one door to Xero: it holds the sign-in, spends to a call budget and keeps the bill engine.', ['It is a separate OpenClaw connection, as Granola is for Knowledge.', 'Flow\'s budget, change cursor and webhook code moves into it.', 'Its bill inbox, approval policy and PDF check stay in it.']],
+  xero: ['Xero', 'the books', 'Xero is the accounting service and the record of truth for the books.', ['Each customer uses their own Xero app, likely on the free plan.', 'A webhook path through Cloudflare Access lets Xero say what changed.']]
+};
+Object.keys(G).forEach(function (k) { EX['g.' + k] = {t: G[k][0], l: 'Part', d: G[k][2], x: G[k][3]}; });
+var K = {
+  page: ['Scribes tab', 'checks Granola state', 'The Scribes tab checks the Granola plugin with plugins.inspect and shows Install, Turn on or Connect.', ['Source: openclaw extensions/knowledge/src/scribes-state.ts.', 'Flow copies this part: its page shows Connect Xero the same way.']],
+  plug: ['Granola plugin', 'holds sign-in', 'The Granola plugin is a separate plugin that holds the Granola sign-in and gives tools.', ['Tools: list_meetings, get_meetings, get_meeting_transcript.']],
+  run: ['Scribe run', 'scheduled agent turn', 'The scribe is a scheduled agent run that reads with Granola tools and writes with Knowledge tools.', ['Weekdays at 10 AM, 2 PM and 6 PM.', 'Every run spends model tokens. That is why Flow does not copy this part: you chose plain code with no model.', 'OpenClaw has no supported way for one third-party plugin\'s code to call another in the background.']],
+  store: ['Knowledge store', 'pages and checkpoint', 'The Knowledge store keeps each meeting with its Granola ID and a checkpoint page.', ['Flow keeps the same idea: each record keeps its Xero ID and a change cursor.']],
+  cloud: ['Granola', 'outside service', 'Granola is the meeting notes service.', ['Only the Granola plugin talks to it.']]
+};
+Object.keys(K).forEach(function (k) { EX['k.' + k] = {t: K[k][0], l: 'Knowledge pattern', d: K[k][2], x: K[k][3]}; });
+
+function gateway(el) {
+  var D = ExDraw, W = Math.floor(Math.min(el.clientWidth || 960, 980)), b = '', h = 54;
+  var IC = {signin: 'lock', agent: 'agent', backup: 'vault', scribes: 'spark', screens: 'phone', engine: 'gear', db: 'database', tools: 'box', script: 'clock', xplug: 'door'};
+  var bx = function (id, x, y, w, tone) { var g = G[id]; return D.box(id, x, y, w, h, {title: g[0], sub: g[1], ex: 'g.' + id, tone: tone, icon: IC[id]}); };
+  if (W >= 760) {
+    var ow = 110, zw = W - ow - 24, cw = (zw - 56) / 3, xa = 24, xb = xa + cw + 14, xc = xb + cw + 14, ys = [62, 136, 210, 284, 370];
+    b += D.hit('g.gw', '<rect class="ex-box ex-box--off" x="10" y="10" width="' + zw + '" height="' + (ys[4] + h + 16) + '" rx="14"/>');
+    b += D.logo(34, 34, {id: 'oclogo', ex: 'g.gw', src: LOGO.openclaw, r: 14}) + D.t(56, 39, 'OPENCLAW GIVES', 'ex-tm');
+    b += D.logo(xb + 10, 34, {id: 'flogo', ex: 'g.engine', src: LOGO.flow, r: 14}) + D.t(xb + 32, 39, 'FLOW PLUGIN', 'ex-tm');
+    b += D.logo(xc + 10, 34, {id: 'xlogo', ex: 'g.xplug', src: LOGO.xero, r: 14}) + D.t(xc + 32, 39, 'XERO PLUGIN', 'ex-tm');
+    b += bx('signin', xa, ys[0], cw) + bx('agent', xa, ys[1], cw) + bx('backup', xa, ys[2], cw) + bx('scribes', xa, ys[3], cw);
+    b += bx('screens', xb, ys[0], cw) + bx('engine', xb, ys[1], cw) + bx('db', xb, ys[2], cw) + bx('tools', xb, ys[3], cw);
+    b += bx('xplug', xc, ys[3], cw, 'key') + bx('script', xb, ys[4], cw * 2 + 14, 'key');
+    b += D.logo(W - ow / 2 - 4, ys[3] + h / 2, {id: 'xero', ex: 'g.xero', src: LOGO.xero, r: 28}) + D.t(W - ow / 2 - 4, ys[3] + h / 2 + 46, 'Xero', 'ex-ts', 'middle');
+    b += D.link('signin', 'screens', {from: 'right', to: 'left'}) + D.link('agent', 'engine', {from: 'right', to: 'left'}) + D.link('backup', 'db', {from: 'right', to: 'left'}) + D.link('scribes', 'tools', {from: 'right', to: 'left', dashed: true});
+    b += D.link('screens', 'engine', {from: 'bottom', to: 'top'}) + D.link('engine', 'db', {from: 'bottom', to: 'top'}) + D.link('tools', 'db', {from: 'top', to: 'bottom'});
+    b += D.link('script', 'tools', {from: 'top', fromAt: 0.25, to: 'bottom', tone: 'key'}) + D.link('script', 'xplug', {from: 'top', fromAt: 0.75, to: 'bottom', tone: 'key'});
+    b += D.link('xplug', 'xero', {from: 'right', to: 'left', tone: 'key', id: 'dx'}) + D.dots('dx', 2, 3, 'key');
+    D.svg(el, W, ys[4] + h + 30, b, 'Flow and the Xero plugin inside one Gateway, joined by an automation script');
+  } else {
+    var w = W - 20, y = 10, order = ['signin', 'screens', 'agent', 'engine', 'db', 'tools', 'script', 'xplug'], gap = 22;
+    order.forEach(function (id) { b += bx(id, 10, y, w, id === 'script' || id === 'xplug' ? 'key' : ''); y += h + gap; });
+    b += D.logo(40, y + 28, {id: 'xero', ex: 'g.xero', src: LOGO.xero, r: 26}) + D.t(80, y + 24, 'Xero', 'ex-t') + D.t(80, y + 42, 'the books', 'ex-ts'); y += h + 16;
+    for (var j = 0; j < order.length - 1; j++) b += D.link(order[j], order[j + 1], {from: 'bottom', to: 'top', tone: j >= 5 ? 'key' : ''});
+    b += D.link('xplug', 'xero', {from: 'bottom', fromAt: 30 / w, tone: 'key'});
+    D.svg(el, W, y, b, 'Flow and the Xero plugin inside one Gateway, joined by an automation script');
+  }
+}
+function knowledge(el) {
+  var D = ExDraw, W = Math.floor(Math.min(el.clientWidth || 960, 980)), b = '', h = 60;
+  var kb = function (id, x, y, w, tone) { var k = K[id]; return D.box('k' + id, x, y, w, h, {title: k[0], sub: k[1], ex: 'k.' + id, tone: tone, icon: {page: 'eye', plug: 'gear', run: 'agent', store: 'database', cloud: 'cloud'}[id]}); };
+  if (W >= 760) {
+    var cw = (W - 40) / 3, x1 = 10, x2 = x1 + cw + 10, x3 = x2 + cw + 10, y1 = 20, y2 = 140, y3 = 260;
+    b += kb('page', x1, y1, cw) + kb('run', x2, y2, cw, 'alt') + kb('store', x1, y3, cw);
+    b += D.logo(x3 + cw / 2, y1 + h / 2, {id: 'kplug', ex: 'k.plug', src: LOGO.granola, r: 28}) + D.t(x3 + cw / 2 + 36, y1 + h / 2 - 2, 'Granola plugin', 'ex-t') + D.t(x3 + cw / 2 + 36, y1 + h / 2 + 16, 'holds sign-in', 'ex-ts');
+    b += D.logo(x3 + cw / 2, y3 + h / 2, {id: 'kcloud', ex: 'k.cloud', src: LOGO.granola, r: 28}) + D.t(x3 + cw / 2 + 36, y3 + h / 2 - 2, 'Granola', 'ex-t') + D.t(x3 + cw / 2 + 36, y3 + h / 2 + 16, 'outside service', 'ex-ts');
+    b += D.link('kpage', 'kplug', {from: 'right', to: 'left', dashed: true}) + D.t(W / 2, y1 + h / 2 - 8, 'checks state', 'ex-ts', 'middle');
+    b += D.link('krun', 'kplug', {from: 'top', fromAt: 0.8, tone: 'key'}) + D.t(x2 + cw * 0.8 - 8, y2 - 10, 'model reads', 'ex-ts', 'end');
+    b += D.link('krun', 'kstore', {from: 'bottom', fromAt: 0.2, to: 'top', toAt: 0.8, tone: 'key'}) + D.t(x2 + cw * 0.2 + 8, y2 + h + 22, 'model writes', 'ex-ts');
+    b += D.link('kplug', 'kcloud', {from: 'bottom', to: 'top', id: 'kpc'}) + D.dots('kpc', 2, 3) + D.link('kstore', 'kpage', {from: 'top', fromAt: 0.2, to: 'bottom', toAt: 0.2});
+    D.svg(el, W, y3 + h + 14, b, 'Knowledge reads Granola with a scheduled agent run');
+  } else {
+    var w = W - 20, y = 10, ids = ['cloud', 'plug', 'run', 'store', 'page'];
+    ids.forEach(function (id) { if (id === 'plug' || id === 'cloud') { b += D.logo(40, y + 30, {id: 'k' + id, ex: 'k.' + id, src: LOGO.granola, r: 26}) + D.t(80, y + 26, K[id][0], 'ex-t') + D.t(80, y + 44, K[id][1], 'ex-ts'); } else { b += kb(id, 10, y, w, id === 'run' ? 'alt' : ''); } y += h + 24; });
+    for (var i = 0; i < ids.length - 1; i++) b += D.link('k' + ids[i], 'k' + ids[i + 1], {from: 'bottom', to: 'top', tone: i === 1 || i === 2 ? 'key' : ''});
+    D.svg(el, W, y, b, 'Knowledge reads Granola with a scheduled agent run');
+  }
+}
+ExCharts.views(document.getElementById('fig-gateway'), {label: 'Gateway', start: 'flow', views: [
+  {id: 'flow', label: 'Flow on OpenClaw', draw: gateway},
+  {id: 'kg', label: 'Knowledge + Granola', draw: knowledge}
+]});
+
+/* ---------- 04 savers + budget ---------- */
+var SAVERS = [
+  [1, 'Ask only for changes', 'change cursors', 'Each read asks Xero only for records changed since the last read.', ['Octopool sends GitHub an ETag for the same reason.', 'In Flow: server/integrations/xero/mirror.js keeps one cursor per record type.']],
+  [1, 'Let Xero tell us', 'webhook inbox', 'Xero sends a webhook with a record ID, and Flow reads only that record.', ['Flow reads up to 50 waiting invoices in one call.', 'While webhooks arrive, the timer read waits an hour, not 15 minutes.', 'Gap: on a Gateway, the webhook needs one public path through Cloudflare Access. Card.', 'In Flow: webhooks.js.']],
+  [1, 'One copy for all', 'agent reads the copy', 'Flow keeps one copy of the books, and every reader uses it.', ['Octopool joins equal questions into one GitHub call.', 'The agent\'s questions read Flow\'s copy, so chat costs no Xero call.']],
+  [1, 'Settled stays settled', 'daily check only', 'A paid or void record is not read again on a timer.', ['Octopool keeps finished CI results longer.', 'In Flow: one daily summary read of all invoices, about 1,000 a call, finds what changed quietly.']],
+  [0, 'Match only what changed', 'change scope', 'The matcher runs again only on records that changed, and the records joined to them.', ['The CI gate runs only the lanes a change touches.', 'To check: Flow\'s pipeline runs every two minutes over its own copy. It costs no Xero call, but it may scan more than it needs to.']],
+  [1, 'Spend to a budget', 'governor with lanes', 'Every Xero call passes the governor, which keeps a minute and a day budget.', ['It follows Xero\'s remaining-calls header and opens a circuit when the day is used up.', 'It counts calls by lane, so the Xero card shows where the budget went.', 'In Flow: governor.js and call-guard.js.']]
+];
+SAVERS.forEach(function (s, i) { EX['sv.' + i] = {t: s[1], l: s[0] ? 'In Flow today' : 'To check', d: s[3], x: s[4]}; });
+live(document.getElementById('fig-savers'), function () {
+  var D = ExDraw, el = document.getElementById('fig-savers'), W = Math.floor(Math.min(el.clientWidth || 960, 980)), b = '';
+  var cols = W >= 720 ? 3 : 1, gx = 12, cw = Math.floor((W - 20 - (cols - 1) * gx) / cols), h = 62, gy = 14;
+  SAVERS.forEach(function (s, i) {
+    var x = 10 + (i % cols) * (cw + gx), y = 10 + Math.floor(i / cols) * (h + gy);
+    b += D.box('sv' + i, x, y, cw, h, {icon: s[0] ? 'check' : 'warn', title: s[1], sub: s[2], ex: 'sv.' + i, tone: s[0] ? '' : 'key'});
+  });
+  D.svg(el, W, 10 + Math.ceil(SAVERS.length / cols) * (h + gy), b, 'Six ways Flow saves Xero calls');
+});
+ExCharts.bars(document.getElementById('fig-budget'), {label: 'Xero calls in one day, one business (estimate)', rows: [
+  {label: 'Read all each time', value: 2400, ex: {t: 'Read all each time', l: 'Estimate', d: 'Read every record again every 15 minutes.', x: ['About 25 calls, 96 times a day.', 'Over the free plan limit.']}},
+  {label: 'Changes only', value: 480, ex: {t: 'Changes only', l: 'Estimate', d: 'Ask for changes only, every 15 minutes, on 5 record types.', x: ['96 times 5 calls.']}},
+  {label: 'Flow today', value: 150, layer: 'key', ex: {t: 'Flow today', l: 'Estimate', d: 'Webhooks, hourly change reads and one daily check, as Flow does now.', x: ['A guess for a business with 2,000 invoices.', 'The first week on Arc gives real counts on Flow\'s Xero card.']}},
+  {label: 'Free plan limit', value: 1000, ex: {t: 'Free plan limit', l: 'Limit', d: 'The daily call limit for each organisation on Xero\'s free Starter plan.', x: ['Flow\'s governor code says 1,000 on Starter and 5,000 on Core and above.', 'All plans: 60 a minute and 5 at the same time.', 'Xero also meters data downloaded. To check on Xero\'s pricing page.']}}
+]});
+
+/* ---------- 05 decisions ---------- */
+var A = function (t, d, x) { return {t: t, l: 'Answered', d: d, x: x}; };
+var Q = function (t, d, x) { return {t: t, l: 'New card', d: d, x: x}; };
+ExCharts.tree(document.getElementById('fig-decisions'), {label: 'Decisions', cols: ['TOPIC', 'YOUR ANSWER OR MY RECOMMENDATION'],
+  root: {title: 'Flow on OpenClaw', sub: '12 choices', layer: 'key', ex: {t: 'Decisions', l: 'Cards', d: 'The decisions are the architecture choices, one card each.', x: ['Six answered on 13 November. Six new cards are in the thread.']}, children: [
+    {title: 'Answered', sub: '6', ex: A('Answered', 'Samuel answered six cards on 13 November.', ['Each answer is on its card in the thread.']), children: [
+      {title: 'Core: reconcile, own copy', sub: 'own invoices later', ex: A('Core', 'Rely on Xero for the books. Flow keeps a copy.', ['Samuel: simpler to rely on Xero, which people need anyway.'])},
+      {title: 'Sync: code, no model', sub: 'few calls, free', ex: A('Sync', 'Plain code moves the records. No model.', ['Samuel: API rates; it needs to scale and be free.'])},
+      {title: 'Jobs: in the core', sub: 'hidden ID never changes', ex: A('Jobs', 'Jobs are the core. Flow is a job management system.', ['Samuel: invoices cannot be managed well without jobs. Reuse Flow for speed.'])},
+      {title: 'Bills: full, step 1', sub: 'from the Xero plugin', ex: A('Bills', 'Bills are handled in full from the first build.', ['Samuel: bills are a big pain. Use the bill work in our Xero plugin.'])},
+      {title: 'Bank lines: Xero first', sub: 'bank feed socket later', ex: A('Bank lines', 'Bank lines come from Xero first. A direct feed such as Redbark is a later socket.', ['A new supplier needs approval.'])},
+      {title: 'Xero join: re-advised', sub: 'see the new door card', ex: A('Xero join', 'The Knowledge pattern was checked. Its page check fits; its model run does not fit your no-model answer.', ['So the old card is replaced by the door card.'])}
+    ]},
+    {title: 'New cards', sub: '6', ex: Q('New cards', 'Six new cards hold what is left.', ['My recommendation is first on each card.']), children: [
+      {title: 'Base: move Flow in', sub: 'not a new build', ex: Q('Base', 'Move Flow\'s code into the plugin, and delete what OpenClaw gives.', ['Fastest path to the video, and Flow\'s 122 test files prove it.'])},
+      {title: 'Database: SQLite (answered)', sub: 'the Knowledge way', ex: A('Database', 'Rewrite to SQLite, the way the Knowledge plugin stores its data.', ['Samuel: follow the Knowledge example, even if it means rewriting.'])},
+      {title: 'Xero: plugin + sync script', sub: 'OpenClaw automation, no model', ex: Q('Door', 'The Xero plugin is the one door. An OpenClaw automation script with no model moves records into Flow.', ['Samuel: use OpenClaw\'s own automations for timers, with AI where it helps.'])},
+      {title: 'Screens: native (answered)', sub: 'slower to build, cleaner', ex: A('Screens', 'New native screens with OpenClaw parts.', ['Samuel chose this on the card.'])},
+      {title: 'Job ID (answered)', sub: 'hidden UUID, names separate', ex: A('Job ID', 'A detailed hidden ID that never changes. Display numbers are the business\'s choice; a Flow reference is only a default.', [])},
+      {title: 'Webhooks: path now (answered)', sub: 'one public path', ex: A('Webhooks', 'Open one Xero webhook path through Cloudflare Access now.', ['It needs a Platform change and a security review. Flow checks the Xero signature on every event.'])}
+    ]}
+  ]}
+});
+</script>
+<script src="kit/explainer.js"></script>
+</body>
+</html>

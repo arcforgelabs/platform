@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Knowledge build guide</title>
+<meta name="ex-theme" content="arc-forge">
+<link rel="stylesheet" href="kit/tokens.css">
+<link rel="stylesheet" href="kit/explainer.css">
+</head>
+<body class="ex-page">
+<nav class="ex-rail" aria-label="Sections"></nav>
+<div class="ex-shell">
+<section class="ex-section" style="padding-top:0">
+  <div class="ex-title"><h1>Knowledge build guide</h1><p>How the Knowledge plugin builds its database, how it tests it, and how OpenClaw joins it to Granola. Each part shows what Flow copies for Xero. The last part shows where fixed money rules live.</p><div class="ex-meta">Source check · 13 November 2026 · openclaw main of 10 November: extensions/knowledge, workboard, lobster, docs/automation</div></div>
+</section>
+
+<section class="ex-section" id="db">
+  <div class="ex-head"><span class="ex-n">01</span><h2>The database</h2><p>Plain SQLite files in the Gateway's state folder. All file work runs in a worker thread, so the Gateway never waits. Use the switch to see Flow's copy.</p></div>
+  <div id="fig-db"></div>
+</section>
+
+<section class="ex-section" id="schema">
+  <div class="ex-head"><span class="ex-n">02</span><h2>Opening a file</h2><p>Every open runs the same six steps. A schema change is a new numbered step that only adds. Old files always open; a file from a newer release is refused.</p></div>
+  <div id="fig-schema"></div>
+</section>
+
+<section class="ex-section" id="tests">
+  <div class="ex-head"><span class="ex-n">03</span><h2>The tests</h2><p>66 test files next to the code, run with Vitest. They use real SQLite files in temporary folders, not fakes. Each box opens the Flow test we copy.</p></div>
+  <div id="fig-tests"></div>
+</section>
+
+<section class="ex-section" id="contracts">
+  <div class="ex-head"><span class="ex-n">04</span><h2>The contracts</h2><p>Knowledge and Granola never import each other. Six small contracts join them. Flow and Xero use the same six.</p></div>
+  <div id="fig-contracts"></div>
+</section>
+
+<section class="ex-section" id="rules">
+  <div class="ex-head"><span class="ex-n">05</span><h2>Fixed money rules</h2><p>Knowledge does not show this part. OpenClaw has no general rules engine. OpenClaw runs and gates the rules; only the Rule box is Flow code.</p></div>
+  <div id="fig-rules"></div>
+</section>
+</div>
+
+<script src="kit/themes.js"></script>
+<script src="kit/charts.js"></script>
+<script src="kit/draw.js"></script>
+<script src="kit/canvas.js"></script>
+<script src="kit/logos.js"></script>
+<script>
+window.EX = {};
+function live(el, fn) {
+  fn(); var w = el.clientWidth;
+  if (window.ResizeObserver) new ResizeObserver(function () { if (Math.abs(el.clientWidth - w) > 1) { w = el.clientWidth; fn(); } }).observe(el);
+}
+function mark(D, x, y, o) { return LOGO[o.mark] ? D.logo(x, y, {id: o.id, ex: o.ex, src: LOGO[o.mark], r: o.r, tone: o.tone}) : D.badge(x, y, {id: o.id, ex: o.ex, icon: o.mark, r: o.r, tone: o.tone}); }
+
+/* 01 database */
+var DB = {
+  k: {main: ['Main thread', 'tools, screens, access checks', 'agent', 'The main thread runs the tools and the screens. It checks who may read and write.', ['storage-client.ts sends each operation to the worker by name.', 'The worker asks the main thread to check access again in the middle of a write.']],
+      worker: ['Storage worker', 'one per store, own thread', 'server', 'The worker thread does all SQLite, Git and file work.', ['storage-worker.ts and storage-host.ts. A named table of operations; nothing else can run.', 'If access is lost in the middle of a write, the write stops and nothing is published.']],
+      files: [['database', 'registry.sqlite', 'which stores exist', 'One small file lists the stores and their state.', ['Tables: stores, bindings, meta, operations.', 'If it is missing while stores exist, Knowledge stops and asks for a restore. It never builds a new empty one.']],
+              ['database', 'state.sqlite', 'one per store', 'One file per store holds the journal, history and search index.', ['Tables: mutations (request IDs), history (append only), observations, git_jobs, session_activity.', 'SQLite full-text search for keywords.']],
+              ['file', 'vault folder', 'Markdown + Git', 'The pages themselves are Markdown files with a local Git history.', ['People can read the files without OpenClaw.']]],
+      backup: ['No backup entry', 'Knowledge relies on Git', 'Knowledge does not declare backupResources.', ['Logbook does: it lists logbook/logbook.sqlite, and OpenClaw takes a checked snapshot.']]},
+  f: {main: ['Main thread', 'flow_* tools, native screens', 'agent', 'Flow\'s tools and screens run here, with the same access checks.', ['One contract feeds both the screens and the agent tools.']],
+      worker: ['Books worker', 'one per Xero organisation', 'server', 'One worker thread does all Flow database work for one organisation.', ['Copy storage-client.ts, storage-host.ts and storage-protocol.ts nearly as they are.']],
+      files: [['database', 'registry.sqlite', 'organisations', 'Lists each connected organisation and its file.', ['Same four tables as Knowledge.']],
+              ['database', 'books.sqlite', 'one per organisation', 'Work items, invoice and bill links, payments, rules, history and search.', ['Hidden record IDs (UUID v7) as keys.', 'Money in whole cents, never floats.', 'An append-only history table, like Knowledge.']],
+              ['xero', 'Xero', 'the books of record', 'Xero keeps the legal books. Flow keeps links, work and rules.', ['Flow never stores a second ledger.']]],
+      backup: ['backupResources', 'verified snapshots', 'Flow lists its files in backupResources, like Logbook.', ['OpenClaw then takes checked SQLite snapshots in every backup.']]}
+};
+Object.keys(DB).forEach(function (v) { var L = DB[v];
+  EX[v + 'main'] = {t: L.main[0], l: 'Part', d: L.main[3], x: L.main[4]};
+  EX[v + 'worker'] = {t: L.worker[0], l: 'Part', d: L.worker[3], x: L.worker[4]};
+  L.files.forEach(function (f, i) { EX[v + 'f' + i] = {t: f[1], l: 'File', d: f[3], x: f[4]}; });
+  EX[v + 'bk'] = {t: L.backup[0], l: 'Backup', d: L.backup[2], x: L.backup[3]};
+});
+function dbFig(el, v) {
+  var D = ExDraw, L = DB[v], W = Math.floor(Math.min(el.clientWidth || 960, 980)), b = '', h = 58;
+  var wide = W >= 700, cw = wide ? Math.min(360, W * 0.42) : W - 20, x0 = wide ? (W - cw) / 2 : 10;
+  b += D.logo(26, 22, {id: v + 'oc', ex: v + 'oc', src: LOGO.openclaw, r: 14}) + D.t(48, 27, 'GATEWAY STATE FOLDER', 'ex-tm');
+  var y = 56;
+  b += D.box(v + 'main', x0, y, cw, h, {icon: L.main[2], title: L.main[0], sub: L.main[1], ex: v + 'main'}); y += h + 46;
+  b += D.box(v + 'worker', x0, y, cw, h, {icon: L.worker[2], title: L.worker[0], sub: L.worker[1], ex: v + 'worker', tone: 'key'});
+  b += D.link(v + 'main', v + 'worker', {from: 'bottom', to: 'top', id: v + 'mw'}) + D.dots(v + 'mw', 2, 3);
+  y += h + 50;
+  var n = L.files.length, fw = wide ? (W - 20 - (n - 1) * 16) / n : W - 20;
+  L.files.forEach(function (f, i) {
+    var fx = wide ? 10 + i * (fw + 16) : 10, fy = wide ? y : y + i * (h + 16), id = v + 'f' + i;
+    if (LOGO[f[0]]) { b += D.box(id, fx, fy, fw, h, {icon: 'cloud', title: f[1], sub: f[2], ex: id}); b += D.logo(fx + fw - 22, fy + h / 2, {id: id + 'lg', ex: id, src: LOGO[f[0]], r: 13}); }
+    else b += D.box(id, fx, fy, fw, h, {icon: f[0], title: f[1], sub: f[2], ex: id});
+    if (!LOGO[f[0]]) b += D.link(v + 'worker', id, {from: 'bottom', to: wide ? 'top' : 'left', fromAt: wide ? (i + 1) / (n + 1) : 0.08});
+    else b += D.link(v + 'f1', id, {from: wide ? 'right' : 'bottom', to: wide ? 'left' : 'top', dashed: true});
+  });
+  y += wide ? h : n * (h + 16) - 16;
+  y += 40;
+  b += D.box(v + 'bk', x0, y, cw, 50, {icon: 'shield', title: L.backup[0], sub: L.backup[1], ex: v + 'bk'});
+  if (wide) b += D.link(v + 'f1', v + 'bk', {from: 'bottom', to: 'top', dashed: true});
+  D.svg(el, W, y + 58, b, v === 'k' ? 'Knowledge database layout' : 'Flow database layout, copied from Knowledge');
+}
+EX.koc = EX.foc = {t: 'Gateway state folder', l: 'OpenClaw', d: 'Each plugin keeps its own files in the Gateway\'s state folder.', x: ['The plugin owns its files. OpenClaw owns backup and restore.']};
+ExCharts.views(document.getElementById('fig-db'), {label: 'Database', start: 'k', views: [
+  {id: 'k', label: 'Knowledge', draw: function (el) { dbFig(el, 'k'); }},
+  {id: 'f', label: 'Flow (copy)', draw: function (el) { dbFig(el, 'f'); }}
+]});
+
+/* shared steps figure */
+function steps(id, list, prefix, label, keyAt) {
+  list.forEach(function (s, i) { EX[prefix + i] = {t: s[1], l: 'Step ' + (i + 1), d: s[3], x: s[4]}; });
+  live(document.getElementById(id), function () {
+    var D = ExDraw, el = document.getElementById(id), W = Math.floor(Math.min(el.clientWidth || 960, 980)), b = '', n = list.length;
+    if (W >= 760) {
+      var cw = (W - 20) / n;
+      list.forEach(function (s, i) { b += mark(D, 10 + cw * i + cw / 2, 46, {id: prefix + 'b' + i, ex: prefix + i, mark: s[0], r: 26, tone: keyAt.indexOf(i) >= 0 ? 'key' : ''}); b += D.t(10 + cw * i + cw / 2, 100, s[1], 'ex-t', 'middle') + D.t(10 + cw * i + cw / 2, 118, s[2], 'ex-ts', 'middle'); });
+      for (var i = 0; i < n - 1; i++) b += D.link(prefix + 'b' + i, prefix + 'b' + (i + 1), {from: 'right', to: 'left', tone: 'key'});
+      D.svg(el, W, 132, b, label);
+    } else {
+      var y = 34;
+      list.forEach(function (s, i) { b += mark(D, 40, y, {id: prefix + 'b' + i, ex: prefix + i, mark: s[0], r: 22, tone: keyAt.indexOf(i) >= 0 ? 'key' : ''}); b += D.t(76, y - 2, s[1], 'ex-t') + D.t(76, y + 16, s[2], 'ex-ts'); y += 70; });
+      for (var j = 0; j < n - 1; j++) b += D.link(prefix + 'b' + j, prefix + 'b' + (j + 1), {from: 'bottom', to: 'top', tone: 'key'});
+      D.svg(el, W, y - 18, b, label);
+    }
+  });
+}
+steps('fig-schema', [
+  ['database', 'Read the stamp', 'knowledge_schema', 'Read the version stamp from the knowledge_schema table.', ['If it is the latest, stop here. Most opens end here.']],
+  ['no', 'Refuse newer', 'never guess', 'A file written by a newer release is refused, not changed.', ['UnrecognizedSchema error. An older Gateway never damages newer data.']],
+  ['lock', 'Take write lock', 'BEGIN IMMEDIATE', 'Take the write lock, then read the stamp again.', ['Another connection may have upgraded the file while this one waited.']],
+  ['eye', 'Date old files', 'detect by tables', 'A file from before stamps is dated by which tables it has.', ['A file that matches no known shape is refused, not reset.']],
+  ['branch', 'Add steps', 'numbered, add only', 'Run each missing numbered step in order, in the same lock.', ['Steps only add tables and columns. STRICT tables, CHECK limits on states.']],
+  ['check', 'Stamp', 'new version', 'Write the new version stamp, then let go of the lock.', ['Flow copies storage-schema.ts as it is, with a flow_schema table.']]
+], 'sc', 'Six steps when Knowledge opens a database file', [1, 4]);
+
+/* 03 tests */
+var TESTS = [
+  ['database', 'Every old schema opens', 'storage-schema.test.ts', 'Builds files exactly as each earlier release wrote them, then opens them.', ['it.each over versions 1 to 5. Fixtures in test-fixtures/legacy-schemas.', 'Flow: a file from each Flow release opens, keeps its IDs and is brought current.']],
+  ['bolt', 'Crash at each stage', 'lifecycle, ingestion', 'Stops a write at every stage, then restarts and checks.', ['it.each over stages: no half-written result is ever visible.', 'Flow: stop an invoice link or a payment match at each stage; restart; no half match.']],
+  ['check', 'All or nothing', 'batch writes', 'One bad item late in a batch rejects the whole batch.', ['Flow: a sync batch with one bad row writes nothing.']],
+  ['key', 'Same source, no rewrite', 'source receipts', 'Same source ID and hash: nothing is written again. Changed bytes: must be reconciled.', ['Flow: the same Xero invoice with the same hash costs no write. This is the call saver test.']],
+  ['lock', 'Access lost mid-write', 'storage-worker.test.ts', 'Access is taken away in the middle of a worker write.', ['The write fails and nothing is published.', 'Flow: same test for flow_* writes.']],
+  ['shield', 'Bad files fail closed', 'real-vault.test.ts', 'A wrong, damaged or linked database file is refused, never replaced.', ['Flow: never make a fresh empty books file over a broken one.']],
+  ['people', 'Who can see what', 'scope tests', 'One agent or conversation never sees another one\'s records.', ['Flow: one organisation never sees another\'s.']],
+  ['eye', 'Plugin states', 'scribes-state.test.ts', 'Maps plugins.inspect answers to missing, disabled, needs sign-in and ready.', ['Flow: the same four states for the Xero plugin.']],
+  ['file', 'Skills ship whole', 'skill-packaging.test.ts', 'Each skill and its reference files are in the package.', ['Flow: the money skills and their references ship whole.']]
+];
+TESTS.forEach(function (t, i) { EX['ts' + i] = {t: t[1], l: 'Test', d: t[3], x: t[4]}; });
+live(document.getElementById('fig-tests'), function () {
+  var D = ExDraw, el = document.getElementById('fig-tests'), W = Math.floor(Math.min(el.clientWidth || 960, 980)), b = '', h = 56, g = 14;
+  var cols = W >= 860 ? 3 : (W >= 560 ? 2 : 1), cw = (W - 20 - (cols - 1) * g) / cols;
+  TESTS.forEach(function (t, i) { var c = i % cols, r = Math.floor(i / cols); b += D.box('ts' + i, 10 + c * (cw + g), 10 + r * (h + g), cw, h, {icon: t[0], title: t[1], sub: t[2], ex: 'ts' + i, tone: i === 3 ? 'key' : ''}); });
+  D.svg(el, W, 10 + Math.ceil(TESTS.length / cols) * (h + g), b, 'Nine kinds of Knowledge test');
+});
+
+/* 04 contracts */
+var CON = [
+  ['Who holds the sign-in', ['granola', 'Granola plugin', 'MCP server + sign-in', 'The Granola plugin declares its MCP server. OpenClaw holds the sign-in.', ['Knowledge never sees the key.']], ['xero', 'Xero plugin', 'MCP server "xero"', 'The Xero plugin holds the Xero sign-in and the call budget.', ['Today its local MCP server has no sign-in check. Add one before customers.']]],
+  ['Is it ready', ['openclaw', 'plugins.inspect', 'four states', 'The Gateway reports missing, disabled, needs sign-in or ready, from each MCP server\'s sign-in state.', ['The Scribes tab reads this. No Granola code runs.']], ['openclaw', 'plugins.inspect', 'same four states', 'Flow\'s Connect screen reads the Xero plugin the same way.', ['The Xero plugin must report its Xero sign-in as an MCP sign-in state.']]],
+  ['Tool names', ['granola', 'granola__list_meetings', 'and 2 more', 'Tools are named server__tool and pass the normal tool policy.', ['Scripts call them as MCP.granola.list_meetings().']], ['xero', 'xero__listInvoices', 'and 80 more', 'Same naming. The sync script calls MCP.xero.*.', ['Proved on the test Gateway: 81 tools seen.']]],
+  ['How to read the source', ['file', 'source-acquisition.md', 'skill reference', 'A written contract: IDs, paging, complete reads, skip meetings still recording.', ['A missing cursor is a failed read, not an empty page.']], ['file', 'xero-acquisition.md', 'to write', 'Flow writes the same contract for Xero: IDs, paging, If-Modified-Since, rate limits.', ['Same rule: a short read is a failure, not success.']]],
+  ['Did it change', ['key', 'knowledge_source_check', 'provider, key, sha256', 'Answers missing, unchanged or changed for one source item.', ['Unchanged costs nothing. Changed must be reconciled.']], ['key', 'flow_source_check', 'xero, InvoiceID, sha256', 'The same check for each Xero record. The main call saver.', ['Same shape, so Flow can copy the tests.']]],
+  ['Typed operations', ['database', 'Feature contract', 'TypeBox, one for UI + tools', 'defineFeatureContract declares each query and action once, with limits.', ['Screens and agent tools call the same checked operation.']], ['flow', 'Flow contract', 'same pattern', 'flow_* tools and native screens from one contract.', ['Every input has size and value limits.']]]
+];
+CON.forEach(function (c, i) { EX['cl' + i] = {t: c[1][1], l: 'Knowledge + Granola', d: c[1][3], x: c[1][4]}; EX['cr' + i] = {t: c[2][1], l: 'Flow + Xero', d: c[2][3], x: c[2][4]}; EX['cn' + i] = {t: c[0], l: 'Contract', d: c[0] + ': the same contract on both sides.', x: []}; });
+live(document.getElementById('fig-contracts'), function () {
+  var D = ExDraw, el = document.getElementById('fig-contracts'), W = Math.floor(Math.min(el.clientWidth || 960, 980)), b = '', h = 54;
+  var wide = W >= 640, cw = wide ? (W - 20 - 70) / 2 : W - 30, y = 0;
+  if (wide) {
+    b += D.logo(26, 18, {id: 'hk', ex: 'hk', src: LOGO.granola, r: 13}) + D.t(46, 23, 'KNOWLEDGE + GRANOLA', 'ex-tm');
+    b += D.logo(10 + cw + 70 + 16, 18, {id: 'hx', ex: 'hx', src: LOGO.xero, r: 13}) + D.t(10 + cw + 70 + 36, 23, 'FLOW + XERO', 'ex-tm');
+    y = 46;
+  }
+  CON.forEach(function (c, i) {
+    var L = c[1], R = c[2], lx = 10, rx = wide ? 10 + cw + 70 : 20;
+    b += D.t(lx, y + 12, (i + 1) + ' · ' + c[0].toUpperCase(), 'ex-tm'); y += 22;
+    var ly = y, ry = wide ? y : y + h + 30;
+    b += D.box('cl' + i, lx, ly, cw, h, {icon: LOGO[L[0]] ? 'box' : L[0], title: L[1], sub: L[2], ex: 'cl' + i});
+    if (LOGO[L[0]]) b += D.logo(lx + cw - 22, ly + h / 2, {id: 'cll' + i, ex: 'cl' + i, src: LOGO[L[0]], r: 12});
+    b += D.box('cr' + i, rx, ry, cw, h, {icon: LOGO[R[0]] ? 'box' : R[0], title: R[1], sub: R[2], ex: 'cr' + i, tone: i === 4 ? 'key' : ''});
+    if (LOGO[R[0]]) b += D.logo(rx + cw - 22, ry + h / 2, {id: 'crl' + i, ex: 'cr' + i, src: LOGO[R[0]], r: 12});
+    b += D.link('cl' + i, 'cr' + i, wide ? {from: 'right', to: 'left', dashed: true} : {from: 'bottom', fromAt: 0.04, to: 'top', toAt: 0.0, dashed: true});
+    y = (wide ? ly : ry) + h + 22;
+  });
+  D.svg(el, W, y, b, 'Six contracts between Knowledge and Granola, and the Flow and Xero copies');
+});
+EX.hk = {t: 'Knowledge + Granola', l: 'Today', d: 'The contracts as they work today in OpenClaw.', x: []};
+EX.hx = {t: 'Flow + Xero', l: 'Proposal', d: 'The same contracts for Flow and our Xero plugin.', x: []};
+
+/* 05 rules */
+var RULES = [
+  ['openclaw', 'Trigger', 'OpenClaw automations', 'When the rules run. Flow has no scheduler of its own.', ['Timers, condition triggers that skip the model when nothing changed, and script payloads.', 'The Xero sync script runs the rules on each changed item.']],
+  ['flow', 'Rule', 'Flow rule engine', 'What should happen to a work item. Fixed, tested and editable by the owner.', ['Port Flow\'s When, If, Then rules (invoice-rules.js, 600 lines): fields, tests, actions, exceptions.', 'Store each rule as data with a TypeBox schema, like Workboard\'s column rules (any-of list, one fallback).', 'A pure function checks a rule against an item. No timer, no queue, no network.', 'Examples: hold a job with no practitioner; mark remakes No Charge; bills over a limit need approval.']],
+  ['shield', 'Gate', 'Lobster or plugin approvals', 'Who must say yes before money moves.', ['Lobster: typed pipelines that stop for approval and continue from a resume token.', 'plugin.approval.* with before_tool_call: one write waits for a person.']],
+  ['box', 'Workboard rules', 'the native shape to copy', 'Workboard (OpenClaw, November 2026) keeps its column rules as data and checks them with one small function.', ['match: health, run, pullRequest, archived; each a list of allowed values.', 'A list of matches means any of them. One column is the fallback.', 'Flow\'s rules copy this shape.']],
+  ['agent', 'Judgement', 'decision model, fuzzy only', 'Only fuzzy choices, with a confidence. Never money math.', ['Which job a bill belongs to; is this PDF the same as the Xero draft.', 'Low confidence goes to a person.']],
+  ['no', 'Policy plugin', 'not a fit: config drift', 'The Policy plugin checks the Gateway\'s configuration for drift.', ['It does not check business records.']]
+];
+RULES.forEach(function (r, i) { EX['ru' + i] = {t: r[1], l: i === 1 ? 'Flow code' : 'OpenClaw', d: r[3], x: r[4]}; });
+live(document.getElementById('fig-rules'), function () {
+  var D = ExDraw, el = document.getElementById('fig-rules'), W = Math.floor(Math.min(el.clientWidth || 960, 980)), b = '', h = 58;
+  var wide = W >= 700, cw = wide ? (W - 20 - 2 * 40) / 3 : W - 20, y0 = 44, gy = wide ? 70 : 30;
+  b += D.badge(24, 18, {id: 'rwi', ex: 'rwi', icon: 'branch', r: 12}) + D.t(44, 23, 'A WORK ITEM CHANGES', 'ex-tm');
+  RULES.forEach(function (r, i) {
+    var c = wide ? i % 3 : 0, row = wide ? Math.floor(i / 3) : i, x = 10 + c * (cw + 40), y = y0 + row * (h + gy);
+    b += D.box('ru' + i, x, y, cw, h, {icon: LOGO[r[0]] ? 'box' : r[0], title: r[1], sub: r[2], ex: 'ru' + i, tone: i === 1 ? 'key' : ''});
+    if (LOGO[r[0]]) b += D.logo(x + cw - 22, y + h / 2, {id: 'rul' + i, ex: 'ru' + i, src: LOGO[r[0]], r: 12});
+  });
+  b += D.link('ru0', 'ru1', wide ? {from: 'right', to: 'left', id: 'r01'} : {from: 'bottom', to: 'top', id: 'r01'}) + D.dots('r01', 2, 3);
+  b += D.link('ru1', 'ru2', wide ? {from: 'right', to: 'left', tone: 'key', id: 'r12'} : {from: 'bottom', to: 'top', tone: 'key', id: 'r12'}) + D.dots('r12', 2, 3, 'key');
+  if (wide) {
+    b += D.link('ru3', 'ru1', {from: 'top', fromAt: 0.8, to: 'bottom', toAt: 0.2, dashed: true}) + D.t(10 + cw * 0.8 + 10, y0 + h + gy - 14, 'shape', 'ex-ts');
+    b += D.link('ru4', 'ru1', {from: 'top', to: 'bottom', toAt: 0.6, dashed: true}) + D.t(10 + cw + 40 + cw * 0.6 + 8, y0 + h + gy / 2 + 4, 'suggests', 'ex-ts');
+  }
+  var rows = wide ? 2 : RULES.length;
+  D.svg(el, W, y0 + rows * (h + gy) - gy + 8, b, 'Who owns each part of a fixed money rule');
+});
+EX.rwi = {t: 'A work item changes', l: 'Start', d: 'A job, bill or invoice changes in Xero or in Flow.', x: []};
+</script>
+<script src="kit/explainer.js"></script>
+</body>
+</html>
