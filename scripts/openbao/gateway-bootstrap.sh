@@ -24,7 +24,10 @@
 #   6. secrets/openbao/unseal-r2-writer.sops.yaml    from the unseal box's own
 #      key at /etc/arcforge/secrets/openbao/unseal-r2-writer.env (platform#675):
 #      one key for its snapshots and its audit logs, from its addresses only.
-# Both R2 env files hold R2_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.
+#   7. secrets/openbao/prod-forge-openbao-{2,3}-{r2,audit}-writer.sops.yaml
+#      from each extra Raft voter's own keys at
+#      /etc/arcforge/secrets/openbao/<host>-{r2,audit}-writer.env (platform#743).
+# Each R2 env files hold R2_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.
 # See ansible/roles/openbao/README.md and docs/secrets/register.toml for scope.
 # Then it opens one pull request with the SOPS files. Merge it before the
 # Ansible apply. The host stack's state passphrase is not made here: it is
@@ -138,10 +141,31 @@ if [ ! -f "$REPO/secrets/openbao/unseal-r2-writer.sops.yaml" ]; then
   fi
 fi
 
+# 7. Each extra Raft voter's own R2 writer keys (platform#743): one for
+#    snapshots and one for audit logs, each from that box's addresses only.
+#    The inventory reads secrets/openbao/<host>-{r2,audit}-writer.sops.yaml.
+for host in prod-forge-openbao-2 prod-forge-openbao-3; do
+  for kind in r2-writer audit-writer; do
+    env_file="/etc/arcforge/secrets/openbao/$host-$kind.env"
+    out="secrets/openbao/$host-$kind.sops.yaml"
+    [ -f "$REPO/$out" ] && continue
+    if [ -f "$env_file" ]; then
+      # shellcheck source=/dev/null
+      (. "$env_file"
+        printf 'r2_account_id: %s\nr2_access_key_id: %s\nr2_secret_access_key: %s\n' \
+          "$R2_ACCOUNT_ID" "$R2_ACCESS_KEY_ID" "$R2_SECRET_ACCESS_KEY") |
+        sops_encrypt_to "$out" yaml
+      changed+=("$out")
+    else
+      say "waiting: $env_file is missing; mint it on the gateway after Samuel types go (#743)"
+    fi
+  done
+done
+
 if [ ${#changed[@]} -gt 0 ]; then
   open_pr "chore/openbao-bootstrap-$(date -u +%Y%m%d%H%M)" \
     "chore: add the OpenBao bootstrap secrets (SOPS)" \
-    "Related: #25. Related: #219. Made by scripts/openbao/gateway-bootstrap.sh on prod-forge-gateway. SOPS-encrypted to .sops.yaml; no value in this body." \
+    "Related: #25. Related: #219. Related: #743. Made by scripts/openbao/gateway-bootstrap.sh on prod-forge-gateway. SOPS-encrypted to .sops.yaml; no value in this body." \
     "${changed[@]}"
 else
   say "nothing new to commit"

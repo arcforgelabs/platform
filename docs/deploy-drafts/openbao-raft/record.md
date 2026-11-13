@@ -36,9 +36,9 @@ Order:
 4. Mint all FOUR in one staff-approve --count 4 batch (one sign-in), exact repeated
    kv-admin/cloudflare/master reads. Mint commands must each pass --preflight
    first; never --any-ip. Minting/key delivery is NOT authorised by this source PR.
-5. Seal each env to its matching inventory SOPS filename using the established
-   approved bootstrap path; its source extension is a FOLLOW-UP gate, not an
-   arbitrary sudo shell. Parent coordinates with #748 bootstrap owner. Register
+5. Seal each env to its matching inventory SOPS filename with
+   `sudo -n platform-openbao bootstrap main` (step 7 of gateway-bootstrap.sh,
+   #743); it opens one pull request with the four SOPS files. Set the
    four planned register rows in docs/secrets/register.toml to live, with observed
    made/expires dates in that mint/secret PR.
    No token exists yet; no empty encrypted placeholders in this change.
