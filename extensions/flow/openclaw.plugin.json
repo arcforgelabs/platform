@@ -27,9 +27,9 @@
     "productivity"
   ],
   "controlUi": {
-    "entry": "dist/control-ui/688406f93b1aa022d7d0ab55d47dbb6a38fec300da55b0f0bbaf7fd644d73236/index.js",
+    "entry": "dist/control-ui/59ae406b8b7ba7cc1fa35d2aee7ac559786eb58a2a0b48894607838c248683f7/index.js",
     "styles": [
-      "dist/control-ui/688406f93b1aa022d7d0ab55d47dbb6a38fec300da55b0f0bbaf7fd644d73236/index.css"
+      "dist/control-ui/59ae406b8b7ba7cc1fa35d2aee7ac559786eb58a2a0b48894607838c248683f7/index.css"
     ]
   },
   "contracts": {
