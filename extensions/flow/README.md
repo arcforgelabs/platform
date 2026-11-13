@@ -5,9 +5,25 @@ inspired by [Flow](https://github.com/arcforgelabs/flow). The owner sees money
 owed, money overdue and invoices by status on a native **Accounts** page and
 side panel, and asks the agent to do the work.
 
-Status: stage 0 skeleton. The screens, the operations and the agent tools work,
-but no data source is set up yet, so every count is zero. The data source waits
-on the architecture choice (own store, hosted Flow, or a port of Flow's engines).
+Status: stage 1, storage. Flow keeps its own book of record. Xero sync, rules
+and the new screens come next, so the page still shows zeros.
+
+## Storage
+
+Flow follows the storage pattern of OpenClaw's Knowledge plugin, written against
+plain `node:sqlite` so it uses no private plugin SDK subpath.
+
+| Path in the Gateway state folder | Holds |
+| --- | --- |
+| `flow/registry.sqlite` | Each connected organisation and its books file |
+| `flow/books/<org id>.sqlite` | One organisation's book of record: work items, source receipts, source inbox, append-only history, request receipts |
+
+- All books work runs in one worker thread per organisation (`src/storage/worker.ts`).
+- Each schema change is a numbered step that only adds. A file from a newer Flow, or a file that is not a Flow database, is refused and left unchanged.
+- Every record has a hidden UUID v7 ID that never changes. Display numbers are optional and may repeat; repeats are reported.
+- `sourceCheck` answers missing, unchanged or changed for a source record (provider, key, SHA-256). An unchanged record costs no write. A changed record never overwrites Flow's copy: it goes to the source inbox for a rule or a person.
+- Batches are all or nothing, and a replayed request ID returns its first receipt.
+- `backupResources` includes the `flow` folder, so OpenClaw backups take verified SQLite snapshots.
 
 ## What it adds
 

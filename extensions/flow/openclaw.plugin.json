@@ -3,6 +3,13 @@
   "name": "Flow by Arc Forge",
   "description": "Accounts dashboard: invoices, money owed and overdue, managed by talking to your agent.",
   "version": "0.1.0",
+  "backupResources": [
+    {
+      "disposition": "include",
+      "scope": "state",
+      "relativePath": "flow"
+    }
+  ],
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
