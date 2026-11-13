@@ -16,9 +16,8 @@
 #
 # Samuel, 13 November 2026: all staff use a second step; the factor for each
 # access level is a policy. The router admin level needs a hardware security
-# key. The group and the factor claim come from tofu/keycloak (access levels,
-# owned by the Keycloak login work); their names are variables until that
-# change is proved.
+# key. The group (/clawrouter-admins in group_paths) and the factor claim
+# (amr contains hwk) come from tofu/keycloak (#1187, proved on Keycloak 26.8.1).
 
 # Made by tofu/keycloak. The plan fails here until that stack is applied.
 data "cloudflare_zero_trust_access_identity_providers" "all" {

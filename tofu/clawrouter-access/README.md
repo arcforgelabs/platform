@@ -8,7 +8,7 @@ Read-only check of the live rules first: platform#1173.
 ```text
 person  -> Access app "ClawRouter dashboard"
            /dashboard, /v1/session, /v1/playground, /v1/oauth/callback
-           Arc Forge sign-in, AND group /arcforge/clawrouter-admins, AND amr = hwk
+           Arc Forge sign-in, AND group /clawrouter-admins, AND amr contains hwk
 gateway -> Access app "ClawRouter admin interface", /v1/admin
            the gateway service token (precedence 1), or the same person rule (2)
            then the router's own admin token
@@ -28,15 +28,16 @@ box. No upstream request for a smaller admin token now.
 | `cloudflare_zero_trust_access_application.people` | The four upstream people paths. Only Arc Forge sign-in, no chooser. |
 | `cloudflare_zero_trust_access_application.admin` | `/v1/admin`: the gateway token first, then the admins rule, because the dashboard calls the admin interface in the browser. |
 
-## Not proved yet
+## Proved, and still open
 
-- The group path and the `amr` claim come from the access level change in
-  `tofu/keycloak` (the Keycloak login work). Their names are variables with
-  draft defaults. Change them to the proved names before the first plan.
-- Cloudflare Access must receive `amr` as a custom claim of the Arc Forge
-  sign-in identity provider (`claims` in `tofu/keycloak/main.tf`), and an
-  OIDC claim rule must match one value inside a list claim. Prove both with a
-  test person before the Deploy record.
+- Proved on Keycloak 26.8.1 (#1187): members of `var.clawrouter_admins` in
+  `tofu/keycloak` are in `/clawrouter-admins` (claim `group_paths`), and a
+  security key sign-in carries `amr` = `["pwd", "hwk"]` in the ID token and
+  the Access sign-in.
+- The sign-in that first adds a security key carries only `["pwd"]`. The
+  dashboard refuses that one sign-in; the next sign-in passes. This is safe.
+- #1187 must be applied before this stack, or the people door admits nobody
+  (the gateway door still works).
 - Hand-built Access apps on the same host may exist (platform#1173). They must
   be imported or removed in the same Deploy record, so that no older app opens
   a path more widely than this stack.

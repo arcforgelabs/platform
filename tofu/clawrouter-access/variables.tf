@@ -45,18 +45,18 @@ variable "group_claim" {
 
 variable "admin_group_path" {
   type        = string
-  description = "The full path of the router admin group in Arc Forge sign-in. Draft name until the access level change in tofu/keycloak is proved."
-  default     = "/arcforge/clawrouter-admins"
+  description = "The full path of the router admin group in Arc Forge sign-in (tofu/keycloak var.clawrouter_admins, #1187; proved on Keycloak 26.8.1)."
+  default     = "/clawrouter-admins"
 
   validation {
     condition     = startswith(var.admin_group_path, "/") && length(var.admin_group_path) > 1
-    error_message = "Give the full group path, for example /arcforge/clawrouter-admins."
+    error_message = "Give the full group path, for example /clawrouter-admins."
   }
 }
 
 variable "factor_claim" {
   type        = string
-  description = "The claim that names the sign-in factor (Keycloak's authentication method reference mapper). Draft until proved."
+  description = "The claim that names the sign-in factor (Keycloak's authentication method reference mapper; a security key sign-in gives [\"pwd\", \"hwk\"], #1187)."
   default     = "amr"
 }
 
