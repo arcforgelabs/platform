@@ -9,6 +9,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -347,19 +348,40 @@ class Plans(unittest.TestCase):
             *extra,
         ]}
 
-    def test_the_console_plan_adds_exactly_the_box(self):
+    def test_the_console_plan_only_adds_boxes_and_this_box_is_one(self):
         old = [{"name": "c0test", "hostname": "c0test.arcforge.space"}]
         new = {"name": "b4x9tz", "account": "c7k2mq", "hostname": "b4x9tz.arcforge.space"}
-        r.check_console_plan(self.console(old, old + [new]), "b4x9tz", "c7k2mq")
+        other = {"name": "b5y0v1", "account": "cqrs00", "hostname": "b5y0v1.arcforge.space"}
+        self.assertEqual(r.check_console_plan(self.console(old, old + [new]), "b4x9tz", "c7k2mq"), 0)
+        # Another order's box, merged and not yet listed, comes with it.
+        self.assertEqual(r.check_console_plan(self.console(old, old + [other, new]), "b4x9tz", "c7k2mq"), 1)
         bad = [
-            self.console(old, [new]),
-            self.console(old, old + [new, {**new, "name": "b5y0v1"}]),
-            self.console(old, old + [{**new, "account": "czzzzz"}]),
+            self.console(old, [new]),                                           # a record leaves the list
+            self.console(old, [{**old[0], "hostname": "x.arcforge.space"}, new]),  # a record changes
+            self.console(old, old + [other]),                                   # not this box
+            self.console(old, old + [{**new, "account": "czzzzz"}]),            # this box for another account
+            self.console(old, old + [new, new]),                                # the same record twice
+            self.console(old, old + [new, {**new, "account": "cqrs00"}]),       # the box name twice
+            self.console(old, old + [new, {"name": "console", "account": "c7k2mq"}]),  # not a box
+            self.console(old, old + [new, "b5y0v1"]),
+            self.console(old, old),
             self.console(old, old + [new], [change("cloudflare_workers_script.console", ["update"])]),
+            {"resource_changes": [change(r.CLAWS_KV, ["delete", "create"], None, {"value": "[]"}, {"value": json.dumps([new])})]},
+            {"resource_changes": [change(r.CLAWS_KV, ["update"], None, {"value": "{}"}, {"value": json.dumps([new])})]},
         ]
         for plan in bad:
             with self.subTest(plan=plan), self.assertRaises(Refused):
                 r.check_console_plan(plan, "b4x9tz", "c7k2mq")
+
+    def test_an_empty_console_plan_counts_only_when_the_box_is_in_the_list(self):
+        new = {"name": "b4x9tz", "account": "c7k2mq"}
+        value = {"value": json.dumps([new])}
+        same = {"resource_changes": [change(r.CLAWS_KV, ["no-op"], None, value, value)]}
+        self.assertTrue(r.listed(same, "b4x9tz", "c7k2mq"))
+        self.assertFalse(r.listed(same, "b5y0v1", "c7k2mq"))
+        self.assertFalse(r.listed(same, "b4x9tz", "cqrs00"))
+        self.assertFalse(r.listed({"resource_changes": []}, "b4x9tz", "c7k2mq"))
+        self.assertFalse(r.listed(self.console([], [new]), "b4x9tz", "c7k2mq"), "a plan with a change is not empty")
 
 
 class Record(unittest.TestCase):
@@ -408,13 +430,32 @@ class Gates(unittest.TestCase):
     def test_installed_but_off_until_activation(self):
         defaults = (FILES.parent / "defaults" / "main.yml").read_text()
         self.assertIn("platform_order_runner_enabled: false", defaults)
-        service = (FILES / "platform-order-runner.service").read_text()
+        service = (FILES / "platform-order-runner@.service").read_text()
         self.assertIn(f"ConditionPathExists={r.ENABLED}", service)
         self.assertIn("platform-order-runner run\n", service)
         tasks = (FILES.parent / "tasks" / "order-runner.yml").read_text()
-        self.assertIn("enabled: \"{{ platform_order_runner_enabled }}\"", tasks)
-        # Root only: never in an operator's sudo list.
-        self.assertNotIn("platform-order-runner", (FILES.parent / "defaults" / "main.yml").read_text().split("platform_mint_scripts:")[1].split("\n\n")[0])
+        # Each worker timer runs only when the runner is enabled and the
+        # worker is inside the pool size.
+        self.assertIn("enabled: \"{{ platform_order_runner_enabled and item <= platform_order_runner_workers }}\"", tasks)
+        self.assertIn("platform_order_runner_workers: 3", defaults)
+        # The single unit from before the pool is stopped and removed, never left beside the workers.
+        self.assertIn("systemctl disable --now platform-order-runner.timer", tasks)
+        self.assertFalse((FILES / "platform-order-runner.service").exists() or (FILES / "platform-order-runner.timer").exists())
+
+    def test_a_resume_names_one_order_or_the_latch_tag(self):
+        tasks = (FILES.parent / "tasks" / "order-runner.yml").read_text()
+        one = tasks.split("- name: Remove the stop of the order the reviewed resume names\n")[1].split("\n- name:")[0]
+        self.assertIn('path: "/var/lib/platform-order-runner/halted/{{ platform_order_runner_resume }}"', one)
+        self.assertIn("state: absent", one)
+        pattern = one.split("platform_order_runner_resume is match('")[1].split("')")[0]
+        # Only an order ID reaches that path: the same form as the runner's own.
+        self.assertEqual(pattern, "^" + r.UUID.pattern + "$")
+        self.assertTrue(re.search(pattern, ORDER_A))
+        for bad in ("", "console", "../HALT", ORDER_A + "/..", "x/" + ORDER_A, "ABCDEF12-1111-4111-8111-111111111111", "*"):
+            self.assertFalse(re.search(pattern, bad), bad)
+        latch = tasks.split("- name: Remove the halt latch the reviewed resume names\n")[1].split("\n- name:")[0]
+        self.assertIn("path: " + r.HALT, latch)
+        self.assertIn("| b64decode | trim) == platform_order_runner_resume", latch)
 
 
 class PlatformTofuAdmitsOnlyTheRunnersCommands(unittest.TestCase):
@@ -510,6 +551,7 @@ import base64
 MAIN = "a" * 40
 HEAD = "b" * 40
 MERGE = "c" * 40
+NEWEST = "d" * 40  # main when stage 5 runs: the merge commit or a later one
 SUB = "sub_TESTabcdef12"
 
 
@@ -778,17 +820,181 @@ class ToMerge(unittest.TestCase):
             self.assertFalse(any(p.endswith("/pulls") and m == "POST" for m, p in gh.calls))
 
 
+ORDER_C = "44444444-4444-4444-8444-444444444444"
+
+
+class Leases:
+    """Stands in for the host locks of run_once: a name is held or free."""
+
+    def __init__(self, taken=()):
+        self.taken, self.log = set(taken), []
+
+    def lease(self, name):
+        if name in self.taken:
+            return None
+        self.taken.add(name)
+        self.log.append(name)
+        return name
+
+    def release(self, name):
+        self.taken.discard(name)
+
+
 class Tick(unittest.TestCase):
-    def test_a_surprise_sets_the_halt_latch_and_reports_halted(self):
+    def deps(self, state, api, stripe=None, gh=None, leases=None):
+        deps = {"api": api, "gh": gh or FakeGitHub(ci="running"), "state": state, "halt": os.path.join(state, "HALT"),
+                "stripe": stripe or (lambda path: subscription()), "owner": OWNER, "choose": lambda: "x4k9t"}
+        if leases:
+            deps.update(lease=leases.lease, release=leases.release)
+        return deps
+
+    @staticmethod
+    def by_order(**status):
+        """Stripe's answer for each order: canceled for a named order, else paid."""
+        def stripe(path):
+            oid = next(o for o, sub in (("A", ORDER_A), ("B", ORDER_B), ("C", ORDER_C)) if sub[:8] in path)
+            real = {"A": ORDER_A, "B": ORDER_B, "C": ORDER_C}[oid]
+            return subscription(status=status.get(oid, "active"), metadata={"order_id": real})
+        return stripe
+
+    ACCOUNTS = {ORDER_A: "c7k2mq", ORDER_B: "cqrs00", ORDER_C: "czed00"}
+
+    def rows(self, *orders, account=None):
+        return [row(order_id=o, subscription_id="sub_" + o[:8] + "abcdef", account_id=account or self.ACCOUNTS[o])
+                for o in orders]
+
+    def each_order_its_own_github(self, deps, stripe):
+        """The fake GitHub holds one pull request, so each order gets its own:
+        the Stripe read at stage 1 names the order that is in work."""
+        fakes, current = {}, []
+
+        def read(path):
+            current[:] = [o for o in (ORDER_A, ORDER_B, ORDER_C) if o[:8] in path]
+            return stripe(path)
+
+        deps.update(stripe=read, owner=lambda account, uid: uid == BUYER,
+                    gh=lambda *a: fakes.setdefault(current[0], FakeGitHub(ci="running"))(*a))
+        return deps
+
+    def test_a_surprise_stops_that_order_and_reports_halted(self):
         with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as state:
             checkout(root)
             api = FakeAPI([row()])
-            deps = {"api": api, "gh": FakeGitHub(), "state": state, "halt": os.path.join(state, "HALT"),
-                    "stripe": lambda path: subscription(status="canceled"), "owner": OWNER, "choose": lambda: "x4k9t"}
+            deps = self.deps(state, api, stripe=lambda path: subscription(status="canceled"))
             self.assertEqual(r.tick(deps, root, MAIN), 1)
-            self.assertTrue(os.path.exists(deps["halt"]))
-            self.assertEqual(Path(deps["halt"]).read_text(), ORDER_A + "\n")
+            self.assertEqual(r.halted_orders(state), [ORDER_A])
+            self.assertFalse(os.path.exists(deps["halt"]), "one stopped order does not stop the others")
             self.assertEqual(api.reports[-1][:2], (ORDER_A, "halted"))
+            # No worker takes it again.
+            del api.reports[:]
+            self.assertEqual(r.tick(deps, root, MAIN), 0)
+            self.assertEqual(api.reports, [])
+
+    def test_a_stopped_order_does_not_hold_the_line(self):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as state:
+            checkout(root)
+            api = FakeAPI(self.rows(ORDER_A, ORDER_B))
+            deps = self.each_order_its_own_github(self.deps(state, api), self.by_order(A="canceled"))
+            self.assertEqual(r.tick(deps, root, MAIN), 1)  # A stops; the pass ends
+            self.assertEqual(r.tick(deps, root, MAIN), 0)  # B starts (and waits for its check)
+            self.assertEqual(r.halted_orders(state), [ORDER_A])
+            self.assertIn((ORDER_B, "building", 3, "cqrs00"), api.reports)
+
+    def test_a_waiting_order_does_not_hold_the_line(self):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as state:
+            checkout(root)
+            api = FakeAPI(self.rows(ORDER_A, ORDER_B))
+            deps = self.each_order_its_own_github(self.deps(state, api), self.by_order())
+            self.assertEqual(r.tick(deps, root, MAIN), 0)
+            started = {rep[0] for rep in api.reports if rep[1:3] == ("building", 3)}
+            self.assertEqual(started, {ORDER_A, ORDER_B}, "both orders are in work after one pass")
+            self.assertEqual(r.halted_orders(state), [])
+
+    def test_a_later_order_of_the_same_account_waits_for_the_older_one(self):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as state:
+            checkout(root)
+            api = FakeAPI(self.rows(ORDER_A, ORDER_B, account="c7k2mq"))
+            deps = self.deps(state, api, stripe=self.by_order())
+            for _ in range(2):  # A waits for its check; B never starts behind it
+                self.assertEqual(r.tick(deps, root, MAIN), 0)
+            self.assertEqual({rep[0] for rep in api.reports}, {ORDER_A})
+            # Also behind a stopped order: Samuel decides that account first.
+            # The console lists a halted order last; the paid time gives the age.
+            r.halt_order(state, deps["halt"], ORDER_A)
+            older, newer = self.rows(ORDER_A, ORDER_B, account="c7k2mq")
+            api.rows = [{**newer, "paid_at": 2000}, {**older, "paid_at": 1000, "runner": {"state": "halted"}}]
+            del api.reports[:]
+            self.assertEqual(r.tick(deps, root, MAIN), 0)
+            self.assertEqual(api.reports, [])
+
+    def test_the_oldest_order_of_an_account_is_by_paid_time_not_by_place(self):
+        a, b, c = self.rows(ORDER_A, ORDER_B, ORDER_C, account="c7k2mq")
+        other = self.rows(ORDER_A)[0] | {"order_id": ORDER_C, "account_id": "cqrs00"}
+        self.assertEqual(r.oldest_of_each_account([{**a, "paid_at": 30}, {**b, "paid_at": 10}, {**c, "paid_at": 20}]),
+                         {"c7k2mq": ORDER_B})
+        self.assertEqual(r.oldest_of_each_account([{**b, "paid_at": 5}, {**a, "paid_at": 5}, other]),
+                         {"c7k2mq": ORDER_A, "cqrs00": ORDER_C})
+        # Rows of a wrong form name no account; stage 1 refuses them.
+        self.assertEqual(r.oldest_of_each_account(["x", {"account_id": "../x", "order_id": ORDER_A},
+                                                   {**a, "paid_at": True}, {**b, "paid_at": 7}]), {"c7k2mq": ORDER_B})
+
+    def test_the_third_stopped_order_sets_the_halt_latch(self):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as state:
+            checkout(root)
+            api = FakeAPI(self.rows(ORDER_A, ORDER_B, ORDER_C))
+            deps = self.deps(state, api, stripe=self.by_order(A="canceled", B="canceled", C="canceled"))
+            self.assertEqual([r.tick(deps, root, MAIN) for _ in range(2)], [1, 1])
+            self.assertFalse(os.path.exists(deps["halt"]))
+            self.assertEqual(r.tick(deps, root, MAIN), 1)
+            self.assertEqual(r.halted_orders(state), sorted([ORDER_A, ORDER_B, ORDER_C]))
+            self.assertEqual(Path(deps["halt"]).read_text(), "orders\n")
+
+    def test_the_halt_latch_stops_the_pass(self):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as state:
+            checkout(root)
+            api = FakeAPI([row()])
+            deps = self.deps(state, api)
+            r.halt(state, deps["halt"], "manual")
+            self.assertEqual(r.tick(deps, root, MAIN), 1)
+            self.assertEqual(api.reports, [])
+
+    def test_a_worker_skips_an_order_that_another_worker_holds(self):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as state:
+            checkout(root)
+            api = FakeAPI([row()])
+            leases = Leases(taken={"order-" + ORDER_A})
+            self.assertEqual(r.tick(self.deps(state, api, leases=leases), root, MAIN), 0)
+            self.assertEqual(api.reports, [])
+            self.assertEqual(leases.log, [])
+
+    def test_two_orders_of_one_account_never_run_at_the_same_time(self):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as state:
+            checkout(root)
+            api = FakeAPI(self.rows(ORDER_B, account="c7k2mq"))
+            # Another worker builds order A of the same account (this pass
+            # read the order list after A left it).
+            leases = Leases(taken={"order-" + ORDER_A, "order-account-c7k2mq"})
+            self.assertEqual(r.tick(self.deps(state, api, stripe=self.by_order(), leases=leases), root, MAIN), 0)
+            self.assertEqual(api.reports, [])
+            self.assertEqual(leases.taken, {"order-" + ORDER_A, "order-account-c7k2mq"}, "the order lease is given back")
+
+    def test_leases_are_given_back_after_the_order(self):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as state:
+            checkout(root)
+            for stripe in (self.by_order(), self.by_order(A="canceled")):  # a wait, then a stop
+                leases = Leases()
+                r.tick(self.deps(state, FakeAPI(self.rows(ORDER_A)), stripe=stripe, leases=leases), root, MAIN)
+                self.assertEqual(leases.log, ["order-" + ORDER_A, "order-account-c7k2mq"])
+                self.assertEqual(leases.taken, set())
+
+    def test_an_account_id_of_a_wrong_form_is_never_a_lease_name(self):
+        with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as state:
+            checkout(root)
+            leases = Leases()
+            api = FakeAPI([row(account_id="../../etc")])
+            self.assertEqual(r.tick(self.deps(state, api, leases=leases), root, MAIN), 1)
+            self.assertEqual(leases.log, ["order-" + ORDER_A])
+            self.assertEqual(r.halted_orders(state), [ORDER_A])
 
     def test_a_console_that_is_down_is_not_a_surprise(self):
         class Down(FakeAPI):
@@ -826,18 +1032,28 @@ BOX_STATE = "tofu/customers@box-bx4k9t"  # the own state of BuildBox.BOX
 
 
 class FakeTofu:
-    """Plans per stack: the first plan of each stack, then empty ones."""
+    """Plans per stack: the first plan of each stack, then empty ones. An
+    applied box list stays: later console plans show it with no change."""
 
-    def __init__(self, plans):
+    def __init__(self, plans, listed=None):
         self.plans = {k: list(v) for k, v in plans.items()}
-        self.saved, self.calls = {}, []
+        self.saved, self.calls, self.trees = {}, [], []
+        self.kv = {"value": json.dumps(listed)} if listed is not None else None
 
     def __call__(self, dest, stack, *args, out=False):
         self.calls.append((stack, args[0]))
+        self.trees.append((stack, args[0], dest))
+        if args[0] == "apply":
+            for c in self.saved[args[-1]]["resource_changes"]:
+                if c["address"] == r.CLAWS_KV and c["change"]["actions"] == ["update"]:
+                    self.kv = c["change"]["after"]
         if args[0] == "plan":
             path = args[-1].removeprefix("-out=")
             queue = self.plans[stack]
-            self.saved[path] = queue.pop(0) if queue else {"resource_changes": []}
+            empty = {"resource_changes": []}
+            if stack == "tofu/console" and self.kv:
+                empty = {"resource_changes": [change(r.CLAWS_KV, ["no-op"], "cloudflare_workers_kv", self.kv, self.kv)]}
+            self.saved[path] = queue.pop(0) if queue else empty
         if args[0] == "show":
             return json.dumps(self.saved[args[-1]]).encode()
         return b""
@@ -850,15 +1066,63 @@ class BuildBox(unittest.TestCase):
         gh, api, kc = FakeGitHub(), FakeAPI(), []
         gh.issues.append({"number": 901, "body": r.record_marker(ORDER_A)})
         state = state or {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901}
+        self.console_lock = []
 
         @contextlib.contextmanager
         def checkout(sha):
-            self.assertEqual(sha, MERGE, "stages 4 and 5 plan at the merge commit")
-            yield state_dir
+            # Stage 4 plans at the merge commit, stage 5 at the newest main.
+            self.assertIn(sha, (MERGE, NEWEST))
+            tree = os.path.join(state_dir, sha[:1])
+            os.makedirs(tree, exist_ok=True)
+            yield tree
+
+        @contextlib.contextmanager
+        def console_lock():
+            self.console_lock.append("taken")
+            try:
+                yield
+            finally:
+                self.console_lock.append("free")
 
         deps = {"api": api, "gh": gh, "state": state_dir, "checkout": checkout, "tofu": tofu,
-                "keycloak_new_box": lambda *a: kc.append(a), "backup_key": backup, "gateway": gateway}
+                "keycloak_new_box": lambda *a: kc.append(a), "backup_key": backup, "gateway": gateway,
+                "main": lambda: NEWEST, "console_lock": console_lock}
         return r.build_box(state, deps), gh, api, kc
+
+    def test_stage_5_runs_alone_at_the_newest_main(self):
+        with tempfile.TemporaryDirectory() as d:
+            tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+            self.run_build(d, tofu)
+            self.assertEqual({tree for stack, _, tree in tofu.trees if stack == BOX_STATE}, {os.path.join(d, MERGE[:1])})
+            self.assertEqual({tree for stack, _, tree in tofu.trees if stack == "tofu/console"}, {os.path.join(d, NEWEST[:1])})
+            self.assertEqual(self.console_lock, ["taken", "free"])
+
+    def test_stage_5_finds_the_box_that_another_order_listed(self):
+        # Another order's stage 5 ran first at a main that had both boxes.
+        listed = [{"name": self.BOX, "account": "c7k2mq"}]
+        with tempfile.TemporaryDirectory() as d:
+            tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": []}, listed=listed)
+            state, gh, api, kc = self.run_build(d, tofu)
+            self.assertEqual(state["done"], [4, 5, 6, 7, 8, 9])
+            self.assertNotIn(("tofu/console", "apply"), tofu.calls)
+
+    def test_stage_5_stops_when_the_list_has_no_such_box_and_no_change(self):
+        with tempfile.TemporaryDirectory() as d:
+            tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": []}, listed=[{"name": "c0test"}])
+            with self.assertRaises(Refused):
+                self.run_build(d, tofu)
+            self.assertNotIn(("tofu/console", "apply"), tofu.calls)
+
+    def test_stage_5_never_applies_a_plan_that_takes_a_box_away(self):
+        gone = {"resource_changes": [change(r.CLAWS_KV, ["update"], None,
+                                            {"value": json.dumps([{"name": "b5y0v1", "account": "cqrs00"}])},
+                                            {"value": json.dumps([{"name": self.BOX, "account": "c7k2mq"}])})]}
+        with tempfile.TemporaryDirectory() as d:
+            tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [gone]})
+            with self.assertRaises(Refused):
+                self.run_build(d, tofu)
+            self.assertNotIn(("tofu/console", "apply"), tofu.calls)
+            self.assertEqual(self.console_lock, ["taken", "free"], "a stop frees the console lock")
 
     def test_every_stage_once_then_the_record_closes(self):
         with tempfile.TemporaryDirectory() as d:
@@ -890,8 +1154,9 @@ class BuildBox(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             state = {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901,
                      "done": [4], "customers_plan": ["x"], "console_plan": True}
-            # Stage 5 was applied but not recorded: its first plan is empty.
-            tofu = FakeTofu({BOX_STATE: [], "tofu/console": []})
+            # Stage 5 was applied but not recorded: its first plan is empty,
+            # and the box is in the list.
+            tofu = FakeTofu({BOX_STATE: [], "tofu/console": []}, listed=[{"name": self.BOX, "account": "c7k2mq"}])
             done, *_ = self.run_build(d, tofu, state=state)
             self.assertEqual(done["done"], [4, 5, 6, 7, 8, 9])
             self.assertFalse(any(c == (BOX_STATE, "plan") for c in tofu.calls))
