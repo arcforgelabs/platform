@@ -106,3 +106,36 @@ resource "cloudflare_zero_trust_access_application" "admin" {
     { id = cloudflare_zero_trust_access_policy.admins.id, precedence = 2 },
   ]
 }
+
+# Read only: every Access app on the router's host, so that the plan itself
+# lists hand-built apps (platform#1173). A hand-built app on a people or admin
+# path can open it more widely than this stack; one on a model path can lock
+# the boxes out. Each one must be imported here or deleted in the Deploy
+# record before the apply.
+data "cloudflare_zero_trust_access_applications" "all" {
+  account_id = var.account_id
+  max_items  = 1000
+}
+
+locals {
+  managed_app_names = ["ClawRouter dashboard", "ClawRouter admin interface"]
+
+  apps_on_host = [
+    for a in data.cloudflare_zero_trust_access_applications.all.result : {
+      id       = a.id
+      name     = a.name
+      paths    = distinct(compact(concat([a.domain], [for d in coalesce(a.destinations, []) : try(d.uri, null)])))
+      policies = [for p in coalesce(a.policies, []) : p.name]
+    }
+    if anytrue([for u in concat([coalesce(a.domain, "")], [for d in coalesce(a.destinations, []) : coalesce(try(d.uri, null), "")]) : startswith(u, var.hostname)])
+  ]
+
+  unmanaged_apps = [for a in local.apps_on_host : a if !contains(local.managed_app_names, a.name)]
+}
+
+check "no_hand_built_app_on_host" {
+  assert {
+    condition     = length(local.unmanaged_apps) == 0
+    error_message = "Hand-built Access apps on ${var.hostname}: ${jsonencode(local.unmanaged_apps)}. Import each one here or delete it in the Deploy record before the apply (platform#1173)."
+  }
+}

@@ -38,9 +38,12 @@ box. No upstream request for a smaller admin token now.
   dashboard refuses that one sign-in; the next sign-in passes. This is safe.
 - Deploy #1191 (the #1187 apply) must be verified before this stack, or the people door admits nobody
   (the gateway door still works).
-- Hand-built Access apps on the same host may exist (platform#1173). They must
-  be imported or removed in the same Deploy record, so that no older app opens
-  a path more widely than this stack.
+- Hand-built Access apps are on the same host: Arc's anonymous read
+  (platform#1173) shows an Access login on `/dashboard/home` and
+  `/v1/admin/policies`. The plan lists every app on the host (output
+  `access_apps_on_host`) and warns (check `no_hand_built_app_on_host`) for each
+  app this stack does not own. Each one is imported or removed in the same
+  Deploy record, so that no older app opens a path more widely than this stack.
 - The router checks Access tokens against its configured audience. After the
   apply, the router owner sets the new `people_aud` and `admin_aud` values.
 
