@@ -120,7 +120,7 @@ class Selector(unittest.TestCase):
 
     def test_refusals_before_any_owner_runs(self):
         bad = ["job-start 781 device-pickup 1234", "job-start job-list", "job-start job-start role-run " + SHA,
-               "job-start role-run main", "job-start role-run " + SHA + ";id", "job-start ", "job-start",
+               "job-start role-run main", "job-start admit role-run " + SHA, "job-start role-run " + SHA + ";id", "job-start ", "job-start",
                "job-read ../../etc 0", "job-read 20261113T000000Z-0000000z 0", "job-read 20261113T000000Z-00000001 -1",
                "job-read 20261113T000000Z-00000001 01", "job-read 20261113T000000Z-00000001", "job-list all",
                "job-read 20261113T000000Z-00000099 0", "job-stop 20261113T000000Z-00000001"]
@@ -202,7 +202,7 @@ class Selector(unittest.TestCase):
 
 class Client(unittest.TestCase):
     def test_wire_forms_are_checked_before_credentials(self):
-        for wire in ("job-start 781 device-pickup 12", "job-start role-run main", "job-start nothing",
+        for wire in ("job-start 781 device-pickup 12", "job-start role-run main", "job-start admit role-run " + SHA, "job-start nothing",
                      "job-read 20261113T000000Z-00000001 -1", "job-read x 0", "job-list now", "job-start"):
             with self.subTest(wire=wire), patch.object(client, "trusted_file") as read:
                 with self.assertRaises(client.Refused):

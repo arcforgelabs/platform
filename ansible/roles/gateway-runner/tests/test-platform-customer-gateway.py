@@ -73,7 +73,7 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         def run(cmd, **kw):
             if cmd[0] == pcg.PLATFORM_TOFU:
                 self.assertEqual(cmd[1:], ["output", "tofu/customers"])
-                self.assertEqual(kw["cwd"], os.path.join(work, "c0test", SHA))
+                self.assertTrue(kw["cwd"].startswith(os.path.join(work, "c0test", SHA + ".read-")))
                 return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS).encode())
             extra = json.loads(cmd[3])
             path = extra["openclaw_gateway_controller_secrets"]
@@ -89,7 +89,10 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         self.assertEqual(seen["extra"]["customer"], "c0test")
         self.assertTrue(seen["extra"]["openclaw_gateway_ssh_ca"].startswith("ecdsa-sha2-nistp256 "))
         self.assertEqual(seen["extra"]["openclaw_gateway_support_expiry"], "20271112000000")
-        self.assertEqual(seen["cwd"], os.path.join(work, "c0test", SHA, "ansible"))
+        # A check shares the box lock, so it gets its own checkout, removed after the run.
+        self.assertEqual(os.path.dirname(os.path.dirname(seen["cwd"])), os.path.join(work, "c0test"))
+        self.assertTrue(os.path.basename(os.path.dirname(seen["cwd"])).startswith(SHA + ".read-"))
+        self.assertFalse(os.path.exists(os.path.dirname(seen["cwd"])), "the read-only checkout outlived the run")
         self.assertEqual(seen["mode"], 0o600)
         self.assertEqual(seen["secrets"], {"tunnel_token": "tun-1", "r2_access_key_id": "id-1",
                                            "r2_secret_access_key": "sec-1",
@@ -105,8 +108,37 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         self.assertNotIn("svc-secret-1", " ".join(seen["cmd"]))
         self.assertNotIn("svc-secret-1", json.dumps(seen["secrets"]))
         self.assertFalse(os.path.exists(seen["path"]), "the secrets file outlived the run")
-        self.assertIn(("customer-c0test", False), rs.locks)
+        self.assertIn(("customer-c0test", True), rs.locks)
         self.assertIn(("gateway-role", True), rs.locks)
+
+    def test_a_box_with_its_own_state_reads_that_state_and_the_shared_build_token(self):
+        own = {"gateways": {"value": {"b4x9tz": {"account": "c7k2mq", "ssh_ca_key": None}}},
+               "host_secrets": {"value": {"b4x9tz": {"tunnel_token": "tun-own"}}}}
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd[1:])
+            self.assertEqual((cmd[0], kw["cwd"]), (pcg.PLATFORM_TOFU, "/work"))
+            return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS if cmd[2] == "tofu/customers" else own).encode())
+
+        with mock.patch.object(pcg.subprocess, "run", side_effect=run):
+            outputs = pcg.customer_outputs("/work", {}, "b4x9tz")
+            self.assertEqual(calls, [["output", "tofu/customers"], ["output", "tofu/customers@box-b4x9tz"]])
+            self.assertEqual(pcg.tunnel_token(outputs, "b4x9tz"), "tun-own")
+            self.assertEqual(outputs["gateways"]["value"]["b4x9tz"]["account"], "c7k2mq")
+            # The build token is only in the shared state.
+            self.assertEqual(pcg.ssh_env(outputs, {})["TUNNEL_SERVICE_TOKEN_ID"], "svc-id-1.access")
+            # A box of the shared state needs one read.
+            del calls[:]
+            self.assertEqual(pcg.tunnel_token(pcg.customer_outputs("/work", {}, "c0test"), "c0test"), "tun-1")
+            self.assertEqual(calls, [["output", "tofu/customers"]])
+
+        def fail_own(cmd, **kw):
+            return types.SimpleNamespace(returncode=0 if cmd[2] == "tofu/customers" else 1, stdout=json.dumps(OUTPUTS).encode())
+
+        with mock.patch.object(pcg.subprocess, "run", side_effect=fail_own):
+            with self.assertRaisesRegex(ValueError, "tofu/customers@box-b4x9tz"):
+                pcg.customer_outputs("/work", {}, "b4x9tz")
 
     def test_customer_passphrase_custody_is_one_fixed_openbao_path_per_client(self):
         with mock.patch.object(pcg, "backup_custody", return_value={"backup_passphrase": "x"}) as custody:
@@ -174,10 +206,46 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
 
         with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
             self.assertEqual(pcg.main(["backup-now", "c0test", "main"]), 0)
-        self.assertEqual(len(seen["cmd"]), 4, "backup-now must not be a --check run")
+        # A short job: the config (current storage keys first), the backup and the checks, never a --check run.
+        self.assertEqual(seen["cmd"][4:], ["--tags", "preflight,config,backups,checks"])
         extra = json.loads(seen["cmd"][3])
         self.assertIs(extra["openclaw_gateway_backup_now"], True)
+        self.assertIn(("customer-c0test", False), rs.locks)
         self.assertNotIn("openclaw_gateway_restore_test", extra)
+
+    def test_a_writing_run_uses_the_fixed_checkout_and_removes_left_read_checkouts(self):
+        rs, work, secrets = self.fake()
+        # A read-only run killed by a signal runs no finally: its checkout (with secrets) stays.
+        left = os.path.join(work, "c0test", SHA + ".read-killed")
+        os.makedirs(left)
+        seen = {}
+
+        def run(cmd, **kw):
+            if cmd[0] == pcg.PLATFORM_TOFU:
+                return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS).encode())
+            seen.update(cwd=kw["cwd"])
+            return types.SimpleNamespace(returncode=0)
+
+        with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
+            self.assertEqual(pcg.main(["apply", "c0test", SHA]), 0)
+        self.assertEqual(seen["cwd"], os.path.join(work, "c0test", SHA, "ansible"))
+        self.assertFalse(os.path.exists(left), "a writer under the exclusive lock removes a left read checkout")
+
+    def test_a_failed_check_still_removes_its_checkout(self):
+        rs, work, secrets = self.fake()
+        seen = {}
+
+        def run(cmd, **kw):
+            if cmd[0] == pcg.PLATFORM_TOFU:
+                seen.update(cwd=kw["cwd"])
+                return types.SimpleNamespace(returncode=1, stdout=b"")
+            raise AssertionError("Ansible ran without the box outputs")
+
+        with self.patched(rs, work, secrets), mock.patch.object(pcg.subprocess, "run", side_effect=run):
+            self.assertNotEqual(pcg.main(["check", "c0test", SHA]), 0)
+        checkout = os.path.join(work, "c0test", os.path.relpath(seen["cwd"], os.path.join(work, "c0test")).split(os.sep)[0])
+        self.assertTrue(os.path.basename(checkout).startswith(SHA + ".read-"))
+        self.assertFalse(os.path.exists(checkout), "the read-only checkout outlived a failed run")
 
     def test_model_login_runs_one_fixed_command_through_the_tunnel(self):
         rs, work, secrets = self.fake(backup=None)
@@ -665,7 +733,12 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
             self.assertEqual(seen["mode"], 0o600)
             self.assertNotIn("ann@quarry.example", " ".join(seen["cmd"]))
             self.assertFalse(os.path.exists(seen["users_file"]), "the user list outlived the run")
-            self.assertIn(("customer-b4x9tz", False), rs.locks)
+            # A check reads only, so it shares the box lock; a write takes it alone.
+            self.assertIn(("customer-b4x9tz", mode == "check"), rs.locks)
+            if mode == "users":
+                self.assertEqual(seen["cmd"][6:], ["--tags", "preflight,config,checks"])
+            if mode == "apply":
+                self.assertEqual(len(seen["cmd"]), 6, "apply runs the whole playbook")
         self.assertEqual(seen["cmd"][6:], ["--check", "--diff"])
 
     def test_box_built_for_another_account_is_refused(self):

@@ -1,5 +1,10 @@
 #!/usr/bin/python3 -I
-"""Certificate-only forced command for arc-operator. No shell or arbitrary sudo."""
+"""Certificate-only forced command for arc-operator. No shell or arbitrary sudo.
+
+"admit <job>" runs nothing: it checks that the route and the account admit
+<job>, and that sudo would allow each of its commands (sudo -n -l). Exit 0:
+admitted; 3: sudo refuses a command (a route is missing); 2: refused.
+An agent runs it before it asks for a go, so a missing route shows first."""
 import json
 import os
 from pathlib import Path
@@ -291,8 +296,9 @@ def main():
             return 2
         print(json.dumps(answer))
         return 0
+    admit_only = original.startswith("admit ")
     try:
-        rows = commands(original)
+        rows = commands(original[len("admit "):] if admit_only else original)
     except ValueError:
         print("operator command refused", file=sys.stderr)
         return 2
@@ -300,6 +306,15 @@ def main():
         print("operator account refused", file=sys.stderr)
         return 2
     print("operator account=" + account, file=sys.stderr)
+    if admit_only:
+        for row in rows:
+            listed = subprocess.run(["/usr/bin/sudo", "-n", "-l", *row], env=ENV, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if listed.returncode:
+                print("admit: sudo refuses " + " ".join(row), file=sys.stderr)
+                return 3
+            print("admit: allowed " + " ".join(row), file=sys.stderr)
+        return 0
     return run_rows(rows)
 
 

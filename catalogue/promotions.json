@@ -1,7 +1,6 @@
 {
   "arcforge-team-server": {
     "label": "Arc Forge own team server",
-    "code": "ARCFORGE-TEAM-100",
     "percent_off": 100,
     "duration": "forever",
     "products": ["team-server"],

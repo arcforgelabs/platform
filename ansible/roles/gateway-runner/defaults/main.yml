@@ -105,10 +105,22 @@ platform_box_users_sync_enabled: true
 # the activation Deploy record turns it on, with the enabled marker.
 platform_order_runner_enabled: false
 
-# The halt latch tag (an order ID, "console" or "manual") that the next role
-# run may remove (tasks/order-runner.yml). Empty: never. Set it in a reviewed
-# pull request after the fix, and set it back to empty after the run.
+# How many orders build at the same time: one worker timer for each
+# (platform-order-runner@<n>). Each box has its own OpenTofu state and lock,
+# so the builds do not wait for each other. The max is only how many timers
+# a role run turns off again when the size goes down.
+platform_order_runner_workers: 3
+platform_order_runner_workers_max: 8
+
+# What the next role run may resume (tasks/order-runner.yml): the ID of one
+# stopped order, or the halt latch tag ("console", "orders" or "manual").
+# Empty: nothing. Set it in a reviewed pull request after the fix, and set it
+# back to empty after the run.
 platform_order_runner_resume: ""
+
+# The ClawRouter usage meter timer (tasks/clawrouter.yml). Off: only its
+# activation Deploy record turns it on, with /etc/arcforge/platform/clawrouter.enabled.
+platform_clawrouter_meter_enabled: false
 
 # The secret register timer (tasks/secret-register.yml). false stops and
 # disables it at the next role run; Grafana's "Key register not read" then

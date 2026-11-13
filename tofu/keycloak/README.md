@@ -298,6 +298,30 @@ actions and the `arcforge browser` flow. It covers a password, a one-time
 code, a recovery code and a passkey. When you change any of those here,
 change that file in the same pull request; the lane runs on both.
 
+## Account sign-in rules (signin-rules.tf)
+
+The second step stays each person's choice unless a rule covers them
+(Samuel, 13 Nov 2026). A rule is a realm role that the `arcforge browser`
+flow enforces:
+
+| Role | At every sign-in |
+| --- | --- |
+| `signin-second-step` | A second step (code app, security key or recovery code). A person with none sets up a code app first. A passkey sign-in counts. |
+| `signin-security-key` | A security key, also after a passkey. A code app is not enough. |
+
+A person gets a rule from a group. `arcforge-staff-signin` holds every
+enabled `application_staff` person (the staff floor: a second step, not a
+security key). `clawrouter-admins` holds `var.clawrouter_admins` (a protected
+operator input; each must be in the roster). An account Owner's own choice in
+the console gives the account's members a role: that is a console change,
+not in this stack yet.
+
+Each step names its method in the token's `amr` claim: `pwd`, `otp` or
+`hwk` (security key). The `cloudflare-access` client has the amr mapper and
+the Access sign-in passes `amr` through, so a door can ask for `hwk`. The
+sign-in that first adds a security key names only `pwd`; the next one names
+`hwk`. Proof: `ui/e2e/signin-rules.spec.ts` on the real Keycloak.
+
 ## The Arc Forge account (internal.tf)
 
 Arc Forge runs its own boxes in the Platform console as an ordinary account:

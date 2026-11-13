@@ -1,0 +1,30 @@
+---
+# ClawRouter for paid boxes (platform-clawrouter): the order runner's per-box
+# policy, budget and key, and the usage meter to Metronome. Root only, not in
+# any sudo rule. Off until its activation Deploy record writes
+# /etc/arcforge/platform/clawrouter.enabled and sets
+# platform_clawrouter_meter_enabled.
+- name: Install the ClawRouter job
+  ansible.builtin.copy:
+    src: platform-clawrouter
+    dest: "{{ platform_libexec_dir }}/platform-clawrouter"
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Install the ClawRouter meter units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [platform-clawrouter-meter.service, platform-clawrouter-meter.timer]
+  register: platform_clawrouter_units
+
+- name: Start (or stop) the ClawRouter meter timer
+  ansible.builtin.systemd_service:
+    name: platform-clawrouter-meter.timer
+    enabled: "{{ platform_clawrouter_meter_enabled }}"
+    state: "{{ 'started' if platform_clawrouter_meter_enabled else 'stopped' }}"
+    daemon_reload: "{{ platform_clawrouter_units is changed }}"

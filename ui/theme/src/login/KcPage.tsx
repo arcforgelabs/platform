@@ -18,6 +18,7 @@ const LoginVerifyEmail = lazy(() => import('./pages/LoginVerifyEmail'))
 const Register = lazy(() => import('./pages/Register'))
 const SelectAuthenticator = lazy(() => import('./pages/SelectAuthenticator'))
 const SelectOrganization = lazy(() => import('./pages/SelectOrganization'))
+const WebauthnAuthenticate = lazy(() => import('./pages/WebauthnAuthenticate'))
 const WebauthnRegister = lazy(() => import('./pages/WebauthnRegister'))
 const UserProfileFormFields = lazy(
   () => import('keycloakify/login/UserProfileFormFields')
@@ -67,6 +68,8 @@ export default function KcPage({ kcContext }: { kcContext: KcContext }) {
             return <SelectAuthenticator kcContext={kcContext} {...common} />
           case 'select-organization.ftl':
             return <SelectOrganization kcContext={kcContext} {...common} />
+          case 'webauthn-authenticate.ftl':
+            return <WebauthnAuthenticate kcContext={kcContext} {...common} />
           case 'webauthn-register.ftl':
             return <WebauthnRegister kcContext={kcContext} {...common} />
           default:

@@ -88,7 +88,10 @@ def request(command, config):
     reads = bool(re.fullmatch(r"job-read " + JOB_ID + r" (0|[1-9][0-9]{0,11})", command)) or command == "job-list"
     if started and started[1].startswith("781 "):
         raise Refused("the private pickup cannot run as a job")
+    # "admit <job>" asks the gateway if it would admit <job>, and runs nothing (deploy gate step 2).
     command_checked = started[1] if started else command
+    if not started and command_checked.startswith("admit "):
+        command_checked = command_checked[len("admit "):]
     pickup = re.fullmatch(r"781 device-pickup ([1-9][0-9]{0,6})", command_checked)
     job = re.fullmatch(r"(role-run|wazuh-manager|wazuh-agent-(?:gateway|keycloak|openbao|openbao-2|openbao-3|openbao-unseal)|wazuh-manager-check|wazuh-agent-(?:gateway|keycloak|openbao|openbao-2|openbao-3|openbao-unseal)-check) [0-9a-f]{40}", command_checked)
     team = re.fullmatch(r"846 team-(check|layout|apply|sandbox-test|restore-test|tunnel-proof|tunnel-proof-cleanup) [0-9a-f]{40}", command_checked)

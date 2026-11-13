@@ -1,0 +1,11 @@
+# Sends ClawRouter box usage to Metronome (platform-clawrouter meter).
+[Unit]
+Description=Send ClawRouter box usage to Metronome
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/arcforge/platform/clawrouter.enabled
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/platform-runner/platform-clawrouter meter
+TimeoutStartSec=10min
