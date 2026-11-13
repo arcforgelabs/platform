@@ -84,6 +84,7 @@ NAMES = (
     "TF_VAR_hostname", "TF_VAR_widget_hostname", "TF_VAR_staff",
     "TF_VAR_support_email", "TF_VAR_staff_identity_provider_id",
     "TF_VAR_application_staff", "TF_VAR_internal_account_owner",
+    "TF_VAR_clawrouter_admins",
     # Dedicated Octopool custody; only apply/octopool.env accepts these.
     "TF_VAR_worker_secrets", "TF_VAR_oauth_client_id",
     "TF_VAR_schema_ready", "TF_VAR_serve_hostname",
@@ -197,7 +198,9 @@ def write(path: str, text: str) -> None:
 
 ACTIVATION_NAMES = {"TF_VAR_hostname", "TF_VAR_widget_hostname", "TF_VAR_staff",
                     "TF_VAR_support_email", "TF_VAR_staff_identity_provider_id",
-                    "TF_VAR_application_staff", "TF_VAR_internal_account_owner"}
+                    "TF_VAR_application_staff", "TF_VAR_internal_account_owner",
+                    "TF_VAR_clawrouter_admins"}
+KEYCLOAK_INPUTS = ("TF_VAR_application_staff", "TF_VAR_internal_account_owner", "TF_VAR_clawrouter_admins")
 STAFF_EMAIL = re.compile(r"[a-z0-9][a-z0-9._+-]*@arcforge[.]au")
 
 
@@ -222,7 +225,7 @@ def activation_value(target: str, name: str, value: str) -> bool:
         return True
     if name not in ACTIVATION_NAMES:
         return False
-    stacks = ("keycloak",) if name in ("TF_VAR_application_staff", "TF_VAR_internal_account_owner") else ("maintenance-gateway", "work-gateway")
+    stacks = ("keycloak",) if name in KEYCLOAK_INPUTS else ("maintenance-gateway", "work-gateway")
     if target.split("/", 1)[1] not in tuple(stack + ".env" for stack in stacks):
         die("this activation input belongs only to its internal stack")
     # Match every separator used by later env-file splitlines() reads.
@@ -235,6 +238,16 @@ def activation_value(target: str, name: str, value: str) -> bool:
             valid = valid and ((value == "team.arcforge.space") if name == "TF_VAR_hostname" else (value != "team.arcforge.space"))
     elif name in ("TF_VAR_support_email", "TF_VAR_internal_account_owner"):
         valid = valid and bool(STAFF_EMAIL.fullmatch(value)) and value != "identity@arcforge.au"
+    elif name == "TF_VAR_clawrouter_admins":
+        # tofu/keycloak signin-rules.tf: a JSON list of distinct roster emails
+        # (the stack checks that each is in application_staff); [] removes all.
+        try:
+            emails = json.loads(value)
+        except ValueError:
+            emails = None
+        valid = valid and isinstance(emails, list) and len(emails) <= 50
+        valid = valid and all(isinstance(e, str) and STAFF_EMAIL.fullmatch(e) and e != "identity@arcforge.au"
+                              for e in emails) and len(set(emails)) == len(emails)
     elif name == "TF_VAR_staff_identity_provider_id":
         valid = valid and bool(re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", value))
     else:
