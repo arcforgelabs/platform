@@ -15,7 +15,7 @@ variable "state_stacks" {
   # Retain xforge-b2 for encrypted state recovery only. Its source and jobs
   # are retired. Removing this entry would propose deleting the state bucket.
   default = [
-    "arc-a2a", "bootstrap", "clawsweeper-worker", "console", "crabbox-coordinator", "customers", "docs-site", "edge-logs", "edge-rules", "estate", "github", "grafana",
+    "arc-a2a", "bootstrap", "clawsweeper-worker", "console", "crabbox-coordinator", "customers", "docs-site", "edge-logs", "edge-rules", "estate", "gateway-widgets", "github", "grafana",
     "keycloak", "keycloak-host", "maintenance-gateway", "octopool", "prod-arc-node", "prod-forge-gateway", "prod-forge-openbao", "retire",
     "staff-keycloak", "staff-keycloak-host", "stripe", "tailscale", "vultr-identities", "wazuh-host", "work-gateway", "xforge-b2",
     "xforge-p4-backup", "zone-security",
