@@ -81,10 +81,13 @@ resource "stripe_webhook_endpoint" "console" {
   description = "Platform console checkout and credit top-ups (tofu/stripe)"
 }
 
-# The cost lever (checkout.ts allow_promotion_codes): a waived or reduced box
-# is a coupon behind a promotion code, limited to named catalogue boxes.
-# Sandbox only, so a code here waives nothing that costs money: a test-mode
-# payment is free. Live codes get their own stack with the live prices.
+# The cost lever (Samuel, 12 and 13 Nov 2026): a waived or reduced box is a
+# coupon, limited to named catalogue boxes and to a number of uses. Nobody
+# types a code: staff give an account a grant in the console database
+# (account_grants), and the checkout puts that promotion's coupon on the
+# session (ui/worker/checkout.ts admit). The order runner accepts a free
+# order only when Stripe shows this coupon, by its metadata. Live: a coupon
+# here waives real money, so max_redemptions is the hard cap.
 resource "stripe_coupon" "promo" {
   for_each = local.promos
 
@@ -96,18 +99,5 @@ resource "stripe_coupon" "promo" {
 
   applies_to {
     products = [for sku in each.value.products : stripe_product.box[sku].id]
-  }
-}
-
-resource "stripe_promotion_code" "promo" {
-  for_each = local.promos
-
-  code            = each.value.code
-  max_redemptions = each.value.max_redemptions
-  metadata        = { promotion = each.key }
-
-  promotion {
-    type   = "coupon"
-    coupon = stripe_coupon.promo[each.key].id
   }
 }

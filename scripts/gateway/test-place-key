@@ -382,22 +382,46 @@ class PlaceKeyTests(unittest.TestCase):
             os.chmod(target, 0o600)
         key, hook = "rk_test_" + "a1" * 20, "whsec_" + "b2" * 20
         prices = '{"personal":"price_1AbCdEfGh","team-server":"price_2AbCdEfGh"}'
-        for destination, name, value in (("apply/console.env", "TF_VAR_stripe_test_secret_key", key),
-                                         ("apply/console.env", "TF_VAR_stripe_test_webhook_secret", hook),
+        coupons = '{"arcforge-team-server":{"coupon":"Zk3_xY-9","products":["team-server"]}}'
+        for destination, name, value in (("apply/console.env", "TF_VAR_stripe_secret_key", key),
+                                         ("apply/console.env", "TF_VAR_stripe_webhook_secret", hook),
                                          ("plan/console.env", "TF_VAR_checkout_price_ids", prices),
-                                         ("apply/console.env", "TF_VAR_checkout_price_ids", prices)):
-            code, out, err = self.run_main([destination, name], value)
+                                         ("apply/console.env", "TF_VAR_checkout_price_ids", prices),
+                                         ("apply/console.env", "TF_VAR_stripe_secret_key", "rk_live_" + "c3" * 20),
+                                         ("plan/console.env", "TF_VAR_checkout_coupons", coupons),
+                                         ("apply/console.env", "TF_VAR_checkout_coupons", coupons),
+                                         ("apply/console.env", "TF_VAR_checkout_coupons", "{}")):
+            code, out, err = self.run_main([destination, name, "--replace"], value)
             self.assertEqual(code, 0, err)
             self.assertNotIn(value, out + err)
-        for destination, name, value in (("plan/console.env", "TF_VAR_stripe_test_secret_key", key),
-                                         ("apply/tailscale.env", "TF_VAR_stripe_test_webhook_secret", hook),
-                                         ("apply/console.env", "TF_VAR_stripe_test_secret_key", "sk_live_" + "a1" * 20),
-                                         ("apply/console.env", "TF_VAR_stripe_test_secret_key", "sk_test_" + "a1" * 20),
+        for destination, name, value in (("plan/console.env", "TF_VAR_stripe_secret_key", key),
+                                         ("apply/tailscale.env", "TF_VAR_stripe_webhook_secret", hook),
+                                         ("apply/console.env", "TF_VAR_stripe_secret_key", "sk_live_" + "a1" * 20),
+                                         ("apply/console.env", "TF_VAR_stripe_secret_key", "sk_test_" + "a1" * 20),
                                          ("apply/console.env", "TF_VAR_checkout_price_ids", '{"personal":"prod_1AbCdEfGh"}'),
                                          ("apply/tailscale.env", "TF_VAR_checkout_price_ids", prices),
+                                         ("apply/tailscale.env", "TF_VAR_checkout_coupons", coupons),
+                                         ("apply/console.env", "TF_VAR_checkout_coupons", '{"deal":{"coupon":"a b","products":["x"]}}'),
+                                         ("apply/console.env", "TF_VAR_checkout_coupons", '{"deal":{"coupon":"co_1","products":[]}}'),
                                          ("apply/console.env", "TF_VAR_stripe_api_key", key)):
             code, _, _ = self.run_main([destination, name, "--replace"], value)
             self.assertEqual(code, 1, (destination, name))
+
+    def test_the_stripe_stack_takes_only_a_restricted_live_key(self):
+        for env in ("plan", "apply"):
+            target = os.path.join(self.dir, env, "stripe.env")
+            os.makedirs(os.path.dirname(target), 0o700, exist_ok=True)
+            with open(target, "w") as stream:
+                stream.write("AWS_ACCESS_KEY_ID=preserved\n")
+            os.chmod(target, 0o600)
+        live = "rk_live_" + "d4" * 20
+        for env in ("plan", "apply"):
+            code, out, err = self.run_main([f"{env}/stripe.env", "TF_VAR_stripe_api_key"], live)
+            self.assertEqual(code, 0, err)
+            self.assertNotIn(live, out + err)
+        for value in ("rk_test_" + "d4" * 20, "sk_live_" + "d4" * 20):
+            code, _, _ = self.run_main(["apply/stripe.env", "TF_VAR_stripe_api_key", "--replace"], value)
+            self.assertEqual(code, 1, value)
 
     def test_console_credit_values_have_their_form_and_files(self):
         for env in ("plan", "apply"):
