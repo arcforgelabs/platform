@@ -331,8 +331,39 @@ wait_lock() { # <fd> <flock mode flag> <lock file> <who holds it>
   echo "got $3; starting" >&2 || true
 }
 
+parent_holds_a_lock() { # a parent process holds a flock on a lock in $LOCK_DIR (/proc/locks)
+  # A wrong "yes" only skips the marker (fairness), never a lock. This run's
+  # own flocks show the short-lived flock helper's pid, so they are not seen:
+  # marker_wait runs once, before this run's first lock, instead.
+  local inodes holders pid=$PPID
+  inodes=" $(find "$LOCK_DIR" -maxdepth 1 -name '*.lock' -printf '%i ') " || return 1
+  holders=" $(awk -v i="$inodes" '$2 == "FLOCK" { n = split($6, a, ":"); if (index(i, " " a[n] " ")) printf "%s ", $5 }' /proc/locks) "
+  while [ "${pid:-0}" -ge 1 ]; do
+    case "$holders" in *" $pid "*) return 0 ;; esac
+    [ "$pid" -eq 1 ] && break
+    pid=$(sed 's/.*) //' "/proc/$pid/stat" 2>/dev/null | cut -d' ' -f2) || return 1
+  done
+  return 1
+}
+
+marker_passed=
+marker_wait() { # once per run, before its first lock, while it holds nothing
+  # A role run that waits for the role lock holds the marker alone: a new run
+  # waits behind it, so new runs cannot keep it out (platform-role-self
+  # host_lock). Only checked. A run started by a job that holds a lock (a box
+  # job, an order runner tick) skips it: the role run already waits for that
+  # job. Never checked while this run holds a lock, so no cycle with a child.
+  [ -z "$marker_passed" ] || return 0
+  marker_passed=1
+  parent_holds_a_lock && return 0
+  exec 7>"$LOCK_DIR/gateway-role.intent"
+  wait_lock 7 -s "$LOCK_DIR/gateway-role.intent" "a waiting gateway role run"
+  exec 7>&-
+}
+
 role_shared() { # a gateway role run (platform-role-self) holds it alone (#527)
   root_dir "$LOCK_DIR"
+  marker_wait
   exec 8>"$LOCK_DIR/gateway-role.lock"
   wait_lock 8 -s "$LOCK_DIR/gateway-role.lock" "a gateway role run"
 }
@@ -345,6 +376,7 @@ lock() { # one OpenTofu run per state on this host: a stack, or one box's own st
   # runs that really run. A role run takes no stack lock, so no deadlock.
   # The own state of a box (customers@box-<box id>) has its own lock: it and
   # the stack's shared state share no resource, so they run side by side.
+  marker_wait
   exec 9>"$LOCK_DIR/$key.lock"
   wait_lock 9 -x "$LOCK_DIR/$key.lock" "another run on this ${workspace:+box of the }stack"
   role_shared
