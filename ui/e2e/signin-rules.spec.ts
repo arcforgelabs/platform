@@ -10,8 +10,8 @@ import {
   expectConsole,
   freshPage,
   grantRole,
+  nextCode,
   password,
-  totp,
   useArcforgeBrowserFlow,
   useSigninRules,
   withCode,
@@ -60,7 +60,7 @@ test('second step required: set up, then asked once each time', async ({ page, b
     await expect(page.getByRole('heading', { name: 'Set up two-step sign-in' })).toBeVisible()
     await page.getByText("Can't scan? Use a setup key").click()
     key = (await page.locator('#kc-totp-secret-key').innerText()).trim()
-    await page.getByLabel('Code from the app').fill(totp(key))
+    await page.getByLabel('Code from the app').fill(await nextCode(key))
     await page.getByRole('button', { name: 'Verify' }).click()
     await expectConsole(page)
   })
