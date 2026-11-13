@@ -1017,8 +1017,8 @@ def build_box(state: dict, deps: dict) -> dict:
     commit; tofu (tofu_runner); keycloak_new_box(account, box, uid);
     backup_key(box, dest); gateway(mode, box, sha) -> exit code; main() ->
     the newest commit on main, and console_lock() -> a context manager that
-    lets one order at a time run stage 5 (both optional: one worker, the
-    merge commit).
+    lets one order at a time run stage 5 and raises Wait when another order
+    has it (both optional: one worker, the merge commit).
 
     Each stage is recorded in the state file and on the Deploy record, so a
     later tick goes on from the last finished stage.
@@ -1402,7 +1402,13 @@ def run_once() -> int:
 
         @contextlib.contextmanager
         def console_lock():
-            fd = rs.host_lock(CONSOLE_LOCK)  # waits in line, as every host lock
+            # Never a wait: this worker holds the role lock shared, and a wait
+            # here would hold a role run back for no work. The order goes on
+            # at a later pass.
+            try:
+                fd = rs.host_lock(CONSOLE_LOCK, wait=0)
+            except rs.Refused:
+                raise Wait("another order has the tofu/console stage") from None
             try:
                 yield
             finally:

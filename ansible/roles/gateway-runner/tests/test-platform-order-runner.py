@@ -1062,7 +1062,8 @@ class FakeTofu:
 class BuildBox(unittest.TestCase):
     BOX = "bx4k9t"
 
-    def run_build(self, state_dir, tofu, gateway=lambda mode, box, sha: 0, backup=lambda box, dest: None, state=None):
+    def run_build(self, state_dir, tofu, gateway=lambda mode, box, sha: 0, backup=lambda box, dest: None, state=None,
+                  console_busy=False):
         gh, api, kc = FakeGitHub(), FakeAPI(), []
         gh.issues.append({"number": 901, "body": r.record_marker(ORDER_A)})
         state = state or {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901}
@@ -1078,6 +1079,8 @@ class BuildBox(unittest.TestCase):
 
         @contextlib.contextmanager
         def console_lock():
+            if console_busy:
+                raise r.Wait("another order has the tofu/console stage")
             self.console_lock.append("taken")
             try:
                 yield
@@ -1096,6 +1099,17 @@ class BuildBox(unittest.TestCase):
             self.assertEqual({tree for stack, _, tree in tofu.trees if stack == BOX_STATE}, {os.path.join(d, MERGE[:1])})
             self.assertEqual({tree for stack, _, tree in tofu.trees if stack == "tofu/console"}, {os.path.join(d, NEWEST[:1])})
             self.assertEqual(self.console_lock, ["taken", "free"])
+
+    def test_stage_5_waits_while_another_order_has_the_console_stage(self):
+        # The lock is busy: no wait under the role lock, the order goes on later.
+        with tempfile.TemporaryDirectory() as d:
+            tofu = FakeTofu({BOX_STATE: [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+            with self.assertRaises(r.Wait):
+                self.run_build(d, tofu, console_busy=True)
+            self.assertEqual(r.load_state(d, ORDER_A)["done"], [4])
+            self.assertFalse([call for call in tofu.calls if call[0] == "tofu/console"])
+            state, gh, api, kc = self.run_build(d, tofu, state=r.load_state(d, ORDER_A))
+            self.assertEqual(state["done"], [4, 5, 6, 7, 8, 9])
 
     def test_stage_5_finds_the_box_that_another_order_listed(self):
         # Another order's stage 5 ran first at a main that had both boxes.

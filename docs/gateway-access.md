@@ -113,7 +113,9 @@ about 60 seconds (`platform-order-runner@<n>.timer`, three by default:
 `platform_order_runner_workers`). Each worker takes a lease on one order, so
 several orders build at the same time: each box has its own OpenTofu state
 and lock, two orders of one account run one after the other, and only the
-`tofu/console` stage runs one order at a time. Nothing runs it: the timers stay
+`tofu/console` stage runs one order at a time (an order that finds it busy
+goes on at a later pass; a worker never waits for it under the role lock).
+Nothing runs it: the timers stay
 stopped while `platform_order_runner_enabled` is false, and each service runs
 only when `/etc/arcforge/platform/order-runner.enabled` exists. The
 activation Deploy record sets both. Its preflight still lists what is
