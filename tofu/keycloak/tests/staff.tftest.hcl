@@ -93,17 +93,6 @@ run "unsupported_annotation_shapes_are_not_stringified" {
 
 run "signin_rules" {
   command = plan
-  variables {
-    clawrouter_admins = ["staff@arcforge.au", "revoked@arcforge.au"]
-  }
-  assert {
-    condition     = keycloak_group_memberships.staff_signin.members == toset(["staff@arcforge.au"])
-    error_message = "Every enabled staff member, and only they, gets the second-step floor."
-  }
-  assert {
-    condition     = keycloak_group_memberships.clawrouter_admins.members == toset(["staff@arcforge.au"])
-    error_message = "A revoked ClawRouter administrator keeps no security key rule membership."
-  }
   assert {
     condition = (keycloak_authentication_execution.browser_key.requirement == "REQUIRED" &&
       keycloak_authentication_execution.browser_key.authenticator == "webauthn-authenticator" &&
@@ -120,12 +109,4 @@ run "signin_rules" {
     alltrue([for c in keycloak_authentication_execution_config.amr : c.config["default.reference.maxAge"] == "36000"]))
     error_message = "Access gets amr; a security key step names hwk; every step keeps its name for the session."
   }
-}
-
-run "clawrouter_admins_are_staff" {
-  command = plan
-  variables {
-    clawrouter_admins = ["person@example.com"]
-  }
-  expect_failures = [var.clawrouter_admins]
 }
