@@ -175,7 +175,7 @@ def load_catalogue(root: str) -> tuple[dict, set]:
     for sku, entry in catalogue.items():
         if not SKU.fullmatch(sku) or not isinstance(entry, dict):
             raise Refused("a catalogue product has an invalid name or entry")
-        if set(entry) - {"label", "build", "price_state", "draft_price_aud_month"}:
+        if set(entry) - {"label", "build", "price_state", "draft_price_aud_month", "router_budget_aud_month"}:
             raise Refused("a catalogue product has an unknown field")
         if not isinstance(entry.get("price_state"), str) or entry["price_state"] not in PRICE_STATES:
             raise Refused("a catalogue product has no price state")
@@ -803,6 +803,8 @@ def to_merge(row: dict, root: str, main_sha: str, deps: dict) -> dict:
 # ---- Stages 4 to 9 -----------------------------------------------------------
 
 GATEWAY_JOB = "/usr/local/sbin/platform-customer-gateway"
+CLAWROUTER_JOB = "/usr/local/libexec/platform-runner/platform-clawrouter"
+CLAWROUTER_ENABLED = "/etc/arcforge/platform/clawrouter.enabled"
 
 
 def tofu_runner(path: str = TOFU):
@@ -931,6 +933,13 @@ def build_box(state: dict, deps: dict) -> dict:
             step(7, f"Stage 7: backup key for `{box}-gw-backups` placed.")
         if 8 not in done:
             begin(8)
+            # The box's router policy, budget and key before its role run
+            # (platform-clawrouter ensure-box). Off until its own activation.
+            note = deps["router"](box, account, order["sku"], dest) if "router" in deps else None
+            if note and not state.get("router_noted"):
+                state["router_noted"] = True
+                save()
+                comment(gh, state["record"], f"Stage 8: ClawRouter: {note}")
             for mode in ("apply", "restore-test"):
                 code = deps["gateway"](mode, box, sha)
                 if code:
@@ -1125,6 +1134,16 @@ def run_once() -> int:
             except ValueError as error:
                 raise Refused(str(error)) from None
 
+        def router(box, account, sku, dest):
+            if not os.path.exists(CLAWROUTER_ENABLED):
+                return "not enabled yet; the box has no router key (platform-clawrouter)"
+            env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8", "PLATFORM_CHECKOUT": dest}
+            done = subprocess.run([CLAWROUTER_JOB, "ensure-box", box, account, sku], env=env,
+                                  stdin=subprocess.DEVNULL, capture_output=True, text=True)
+            if done.returncode:
+                raise Refused("platform-clawrouter ensure-box failed")
+            return done.stdout.strip().removeprefix("platform-clawrouter: ")
+
         def gateway(mode, box, sha):
             env = {"PATH": rs.PATH, "HOME": "/root", "LANG": "C.UTF-8"}
             return subprocess.run([GATEWAY_JOB, mode, box, sha], env=env, stdin=subprocess.DEVNULL).returncode
@@ -1134,7 +1153,7 @@ def run_once() -> int:
             "api": api, "gh": gh, "stripe": stripe, "owner": owner, "state": STATE, "halt": HALT,
             "choose": lambda: "".join(secrets.choice(alphabet) for _ in range(5)),
             "checkout": checkout, "tofu": tofu_runner(), "keycloak_new_box": pcg.keycloak_new_box,
-            "backup_key": attended_backup_key, "gateway": gateway,
+            "backup_key": attended_backup_key, "gateway": gateway, "router": router,
         }
         main_sha = rs.resolve(token_tool.github, REPO, token, "main")
         with checkout(main_sha) as root:

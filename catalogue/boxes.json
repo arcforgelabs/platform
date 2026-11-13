@@ -9,6 +9,7 @@
     "label": "Team server",
     "build": "team-server",
     "price_state": "draft",
-    "draft_price_aud_month": 11465
+    "draft_price_aud_month": 11465,
+    "router_budget_aud_month": 200
   }
 }
