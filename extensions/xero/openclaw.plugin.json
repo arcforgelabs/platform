@@ -41,6 +41,11 @@
         "description": "Read the redacted OAuth PKCE contract."
       },
       {
+        "id": "connection",
+        "method": "xero.connection",
+        "description": "Read the plain Xero sign-in state without network access or token fields."
+      },
+      {
         "id": "tenants.local",
         "method": "xero.tenants.local",
         "description": "List locally recorded Xero tenants without refreshing."

@@ -711,10 +711,17 @@ def test_auth_status_and_tenant_use_cli() -> None:
         assert result.returncode == 0, result.stderr
         status = json.loads(result.stdout)
         assert status["ok"] is True
+        assert status["identity_approved"] is True
         if xero_core.Fernet is not None:
             assert status["token_store_encrypted"] is True
         assert status["has_refresh_token"] is True
         assert status["stored"]["access_token"] != "access-token-secret"
+
+        stranger_path = Path(temp_dir) / "stranger.json"
+        xero_core.TokenStore(stranger_path).save({"xero_user_email": "stranger@example.test", "tenants": []})
+        stranger = json.loads(run_cli("auth", "status", store=stranger_path).stdout)
+        assert stranger["ok"] is True
+        assert stranger["identity_approved"] is False
 
         result = run_cli("tenants", "use", "tenant-new", store=store_path)
         assert result.returncode == 0, result.stderr

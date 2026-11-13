@@ -167,6 +167,41 @@ export async function readOauthContract(config = {}) {
   };
 }
 
+/**
+ * One plain sign-in state for screens and other plugins: one local CLI call, no network,
+ * no token fields. plugins.inspect cannot see this sign-in, because the connector keeps
+ * its own approved-identity token store rather than an OpenClaw MCP sign-in.
+ */
+export function connectionState(auth) {
+  const status = auth?.ok ? auth.payload : null;
+  if (!status || typeof status !== "object") return "unavailable";
+  if (!status.ok) return "needs-sign-in";
+  if (status.identity_approved !== true) return "needs-approval";
+  if (!status.tenant_count) return "no-organisation";
+  return status.active_tenant_id ? "ready" : "choose-organisation";
+}
+
+export async function readConnection(config = {}) {
+  const paths = pathsFor(config);
+  try {
+    await access(paths.cli);
+  } catch {
+    return { ok: false, mode: "xero-openclaw-connection", state: "unavailable", tenantCount: 0 };
+  }
+  const auth = await execJson(paths.cli, ["auth", "status"], {
+    cwd: paths.root,
+    timeoutMs: config.commandTimeoutMs || 30000,
+  });
+  const state = connectionState(auth);
+  return {
+    ok: state === "ready",
+    mode: "xero-openclaw-connection",
+    networkAccess: false,
+    state,
+    tenantCount: Number(auth.payload?.tenant_count) || 0,
+  };
+}
+
 export async function readLocalTenants(config = {}) {
   const paths = pathsFor(config);
   const timeoutMs = config.commandTimeoutMs || 30000;
@@ -363,6 +398,7 @@ function gatewayHandler(run) {
 function registerGateway(api, config) {
   api.registerGatewayMethod("xero.status", gatewayHandler(() => readStatus(config)), { scope: "operator.read" });
   api.registerGatewayMethod("xero.oauth.contract", gatewayHandler(() => readOauthContract(config)), { scope: "operator.read" });
+  api.registerGatewayMethod("xero.connection", gatewayHandler(() => readConnection(config)), { scope: "operator.read" });
   api.registerGatewayMethod("xero.tenants.local", gatewayHandler(() => readLocalTenants(config)), { scope: "operator.read" });
 }
 

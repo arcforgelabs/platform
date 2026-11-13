@@ -121,7 +121,11 @@ with `xero_status` in a fresh session.
   bill's original upload as base64) and `xero_evidence_audit` (bills or
   invoices with no source document)
 - Read-only Gateway bindings: `xero.status`, `xero.oauth.contract`,
-  `xero.tenants.local`
+  `xero.connection`, `xero.tenants.local`. `xero.connection` runs one local
+  `auth status` call and returns one plain state: `ready`, `needs-sign-in`,
+  `needs-approval`, `no-organisation`, `choose-organisation` or
+  `unavailable`. `plugins.inspect` cannot report this sign-in, because the
+  connector keeps its own approved-identity token store.
 - CLI command: `openclaw xero ...`
 
 ## Host files

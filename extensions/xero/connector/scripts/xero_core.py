@@ -1805,8 +1805,14 @@ def command_auth_status(args: argparse.Namespace) -> int:
     store_info = store.describe()
     exists = bool(payload)
     expires_at = int(payload.get("expires_at") or 0) if exists else 0
+    try:
+        assert_stored_identity_is_approved(payload)
+        identity_approved = True
+    except XeroCliError:
+        identity_approved = False
     status = {
         "ok": exists,
+        "identity_approved": identity_approved,
         "token_store": str(store.path),
         "token_store_backup": str(store.backup_path()),
         "token_store_backup_exists": store.backup_path().exists(),

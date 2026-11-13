@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import plugin from "../index.js";
 import {
+  connectionState,
   MAX_ATTACHMENT_DOWNLOAD_BYTES,
   childEnvironment,
   connectorRoot,
@@ -55,7 +56,7 @@ test("native plugin registers only operator.read Gateway bindings", () => {
   plugin.register(api);
   assert.deepEqual(
     api.gatewayMethods.map(({ name }) => name),
-    ["xero.status", "xero.oauth.contract", "xero.tenants.local"],
+    ["xero.status", "xero.oauth.contract", "xero.connection", "xero.tenants.local"],
   );
   assert.ok(api.gatewayMethods.every(({ options }) => options.scope === "operator.read"));
   assert.deepEqual(api.tools.map(({ name }) => name), [
@@ -105,7 +106,7 @@ test("manifest exposes one native MCP server and no dashboard writes", async () 
   assert.ok(manifest.mcpServers.xero.connectionTimeoutMs <= 10000);
   assert.ok(manifest.mcpServers.xero.requestTimeoutMs > 120000);
   assert.equal(manifest.configSchema.properties.sharedServiceAutoStart.default, true);
-  assert.equal(manifest.dashboard.dataBindings.length, 3);
+  assert.equal(manifest.dashboard.dataBindings.length, 4);
   assert.deepEqual(manifest.dashboard.actionVerbs, []);
   assert.equal(manifest.configSchema.additionalProperties, false);
   assert.equal(manifest.configContracts, undefined);
@@ -424,4 +425,15 @@ test("xero_changes checks its input before running the connector", async () => {
   });
   assert.equal((await runChanges({}, { kind: "invoices", page: 0 })).ok, false);
   assert.equal((await runChanges({}, { kind: "invoices", since: "yesterday" })).ok, false);
+});
+
+test("connection state maps auth status without token fields", () => {
+  const status = (payload, ok = true) => connectionState({ ok, payload });
+  assert.equal(connectionState(undefined), "unavailable");
+  assert.equal(status({ ok: true }, false), "unavailable");
+  assert.equal(status({ ok: false }), "needs-sign-in");
+  assert.equal(status({ ok: true, identity_approved: false, tenant_count: 1 }), "needs-approval");
+  assert.equal(status({ ok: true, identity_approved: true, tenant_count: 0 }), "no-organisation");
+  assert.equal(status({ ok: true, identity_approved: true, tenant_count: 2 }), "choose-organisation");
+  assert.equal(status({ ok: true, identity_approved: true, tenant_count: 1, active_tenant_id: "t" }), "ready");
 });
