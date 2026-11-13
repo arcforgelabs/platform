@@ -359,6 +359,30 @@ typed yes when the task authority already covers the step: the
 | YubiKey sign-in in the window that `scripts/openbao/staff-approve.sh` opens (with `--expect`, no typed `yes`) | One batch of `mint-token` and `linode-mint-token` runs, at most 8: each run reads the Cloudflare master or the Linode parent from OpenBao once (platform#221, #690) |
 | A provider console click (for example **Copy** on a new Tailscale OAuth client) | Only where the provider has no API; `scripts/gateway/place-copied` then moves it with no paste |
 
+### Rehearsal before the ask
+
+Run each job's rehearsal before you ask Samuel for a go, and write the results
+in the Deploy record's **Rehearsal** section. A fault then shows before the go,
+not in the live run.
+
+1. **Plan:** `sudo -n platform-tofu plan tofu/<stack>` for a stack job; write
+   its add, change and destroy counts.
+2. **Dry run:** the job's check mode, which shows each change and makes none:
+   `platform-customer-gateway check`, `platform-team-gateway check`,
+   `platform-wazuh ... --check`, or for OpenBao `sudo -n platform-openbao
+   playbook-check|raft-playbook-check|unseal-playbook-check|agent-check main`.
+   A check step holds the same locks as the real step. A step with no check
+   mode (a script step such as `init`) writes `none:` and the reason.
+3. **Route check:** on Arc's fixed route, send `admit <job>` (for example
+   `admit wazuh-manager <main sha>`). It runs nothing. It checks the route,
+   the account and that sudo allows each command (`sudo -n -l`). Exit 0:
+   admitted; exit 3: sudo refuses a command, so a route is missing; build it
+   first (a pull request and a role run).
+4. **Key scopes:** `scripts/gateway/queue-check preflight <record>`.
+
+A fix found here goes into the job's own files and runs under the same go
+(see "One go for a queue").
+
 ### One go for a queue
 
 Use a queue go only where the [decision framework](decision-framework.md)

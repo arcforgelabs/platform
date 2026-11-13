@@ -71,17 +71,19 @@ def capture(argv, env):
 
 def request(command, config):
     # Config is an owner-installed, non-secret mapping, NOT chat-supplied overrides.
-    pickup = re.fullmatch(r"781 device-pickup ([1-9][0-9]{0,6})", command)
-    job = re.fullmatch(r"(role-run|wazuh-manager|wazuh-agent-(?:gateway|keycloak|openbao|openbao-2|openbao-3|openbao-unseal)|wazuh-manager-check|wazuh-agent-(?:gateway|keycloak|openbao|openbao-2|openbao-3|openbao-unseal)-check) [0-9a-f]{40}", command)
-    team = re.fullmatch(r"846 team-(check|layout|apply|sandbox-test|restore-test|tunnel-proof|tunnel-proof-cleanup) [0-9a-f]{40}", command)
-    plan = re.fullmatch(r"tofu-plan-(console|keycloak|customers|estate) [0-9a-f]{40}", command)
+    # "admit <job>" asks the gateway if it would admit <job>, and runs nothing (deploy gate step 2).
+    inner = command[len("admit "):] if command.startswith("admit ") else command
+    pickup = re.fullmatch(r"781 device-pickup ([1-9][0-9]{0,6})", inner)
+    job = re.fullmatch(r"(role-run|wazuh-manager|wazuh-agent-(?:gateway|keycloak|openbao|openbao-2|openbao-3|openbao-unseal)|wazuh-manager-check|wazuh-agent-(?:gateway|keycloak|openbao|openbao-2|openbao-3|openbao-unseal)-check) [0-9a-f]{40}", inner)
+    team = re.fullmatch(r"846 team-(check|layout|apply|sandbox-test|restore-test|tunnel-proof|tunnel-proof-cleanup) [0-9a-f]{40}", inner)
+    plan = re.fullmatch(r"tofu-plan-(console|keycloak|customers|estate) [0-9a-f]{40}", inner)
     # #1047: the fixed retired-Worker delete, Haven only like the plan route.
-    retire = re.fullmatch(r"1047 retire-worker-(hooks|connect) [0-9a-f]{40}", command)
+    retire = re.fullmatch(r"1047 retire-worker-(hooks|connect) [0-9a-f]{40}", inner)
     # #1118: the bounded apply at the Deploy record's exact counts, Haven only.
-    apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", command)
+    apply = re.fullmatch(r"1118 tofu-apply-(prod-forge-openbao|grafana|stripe|console) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})", inner)
     # #1066: the read-only check run of the test box, Haven only.
-    check = re.fullmatch(r"1066 customer-check-c0test [0-9a-f]{40}", command)
-    status = command in ("wazuh-status", "wazuh-alloy-pause")
+    check = re.fullmatch(r"1066 customer-check-c0test [0-9a-f]{40}", inner)
+    status = inner in ("wazuh-status", "wazuh-alloy-pause")
     if not plan and not apply and not retire and not check and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
         raise Refused("invalid command")
     # Owner-installed selection only: role, principal and account are inseparable.

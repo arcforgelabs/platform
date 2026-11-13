@@ -442,6 +442,39 @@ class IntegrationTests(unittest.TestCase):
                 client.deliver_approval(123, cfg, lambda **_: {"accepted": False}, audience=cfg["samuel_private_audience"], expected_path="kv-admin/data/cloudflare/master")
             self.assertNotIn(uri, str(error.exception))
 
+    def test_admit_checks_the_route_and_sudo_and_runs_nothing(self):
+        # Deploy gate step 2: an agent asks "would the gateway admit this job?" before the go.
+        sha = "a" * 40
+        cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example",
+               "known_hosts": "/unused-fixture", "machine_token_file": "/unused-token"}
+        class CredentialBoundary(Exception):
+            pass
+        with patch.object(client, "trusted_file", side_effect=CredentialBoundary), self.assertRaises(CredentialBoundary):
+            client.request("admit wazuh-manager " + sha, cfg)
+        for bad in ("admit id", "admit admit role-run " + sha, "admit  role-run " + sha):
+            with patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
+                client.request(bad, cfg)
+            read.assert_not_called()
+        with patch.object(client, "trusted_file") as read, self.assertRaises(client.Refused):
+            client.request("admit tofu-plan-console " + sha, dict(cfg, machine_identity="prod-arc-maint-01"))
+        read.assert_not_called()
+        for codes, expected in (((0, 0), 0), ((0, 1), 3)):
+            calls = []
+            def sudo(args, **kwargs):
+                calls.append(args)
+                return subprocess.CompletedProcess(args, codes[len(calls) - 1])
+            with self.subTest(codes=codes), patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": "admit wazuh-manager " + sha}), \
+                    patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name="arc-operator")), \
+                    patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run", side_effect=sudo):
+                self.assertEqual(forced.main(), expected)
+            self.assertTrue(calls and all(c[:3] == ["/usr/bin/sudo", "-n", "-l"] for c in calls), calls)
+        for wire, account in (("admit id", "arc-operator"), ("admit tofu-plan-console " + sha, "aegis-operator")):
+            with self.subTest(wire=wire), patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), \
+                    patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), \
+                    patch.object(forced.sys, "argv", ["selector"]), patch.object(forced.subprocess, "run") as run:
+                self.assertEqual(forced.main(), 2)
+                run.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

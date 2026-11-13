@@ -40,8 +40,8 @@ pwd > ran-in
 
 class PlatformOpenbaoTests(unittest.TestCase):
     def test_step_table_is_fixed(self):
-        self.assertEqual(sorted(po.STEPS), ["agent", "arc-keys", "bootstrap", "drill", "drill-playbook", "drill-token-mint", "drill-token-revoke", "gate", "handoff-clear", "init", "playbook", "raft-check", "raft-playbook", "raft-staff", "seal-migrate", "snapshot-check", "staff", "transit-check",
-                          "unseal-init", "unseal-open", "unseal-playbook", "unseal-reset"])
+        self.assertEqual(sorted(po.STEPS), ["agent", "agent-check", "arc-keys", "bootstrap", "drill", "drill-playbook", "drill-token-mint", "drill-token-revoke", "gate", "handoff-clear", "init", "playbook", "playbook-check", "raft-check", "raft-playbook", "raft-playbook-check", "raft-staff", "seal-migrate", "snapshot-check", "staff", "transit-check",
+                          "unseal-init", "unseal-open", "unseal-playbook", "unseal-playbook-check", "unseal-reset"])
         self.assertEqual(po.STEPS["drill-playbook"],
                          ("ansible", ["ansible-playbook", "-i", "inventory/drill.yml", "playbooks/openbao.yml"]))
         self.assertEqual(po.STEPS["raft-playbook"], ("ansible", ["ansible-playbook", "playbooks/openbao-raft.yml"]))
@@ -59,6 +59,9 @@ class PlatformOpenbaoTests(unittest.TestCase):
         self.assertEqual(po.STEPS["unseal-open"], ("", ["scripts/openbao/unseal-open.sh"]))
         self.assertEqual(po.STEPS["unseal-reset"], ("", ["scripts/openbao/unseal-reset.sh"]))
         self.assertEqual(po.STEPS["seal-migrate"], ("", ["scripts/openbao/seal-migrate.sh"]))
+        # Deploy gate step 2: a dry run for each playbook step, the same playbook in check mode.
+        for step in ("playbook", "raft-playbook", "unseal-playbook", "agent"):
+            self.assertEqual(po.STEPS[step + "-check"], (po.STEPS[step][0], [*po.STEPS[step][1], "--check", "--diff"]))
 
     def test_argv_takes_one_known_step_and_one_commit(self):
         with mock.patch.object(po.os, "geteuid", return_value=0):
