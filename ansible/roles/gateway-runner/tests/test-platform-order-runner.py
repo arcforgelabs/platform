@@ -828,6 +828,27 @@ class BuildBox(unittest.TestCase):
             self.assertEqual(state["done"], [4, 5, 6, 7, 8, 9])
             self.assertEqual(api.reports[-1], (ORDER_A, "built", 9, self.BOX))
 
+    def test_stage_8_sets_the_router_policy_once_before_the_role_run(self):
+        with tempfile.TemporaryDirectory() as d:
+            tofu = FakeTofu({"tofu/customers": [box_plan(self.BOX)], "tofu/console": [console_plan(self.BOX, "c7k2mq")]})
+            order_seen, ran = [], []
+            gh, api = FakeGitHub(), FakeAPI()
+            gh.issues.append({"number": 901, "body": r.record_marker(ORDER_A)})
+
+            @contextlib.contextmanager
+            def checkout(sha):
+                yield d
+
+            deps = {"api": api, "gh": gh, "state": d, "checkout": checkout, "tofu": tofu,
+                    "keycloak_new_box": lambda *a: None, "backup_key": lambda box, dest: None,
+                    "router": lambda box, account, sku, dest: order_seen.append((box, account, sku)) or "policy set",
+                    "gateway": lambda mode, box, sha: ran.append(mode) or 0}
+            state = {"order": order(), "box": self.BOX, "build": "standard", "merge": MERGE, "record": 901}
+            done = r.build_box(state, deps)
+            self.assertEqual(order_seen, [(self.BOX, "c7k2mq", order()["sku"])])
+            self.assertTrue(done["router_noted"])
+            self.assertEqual(ran, ["apply", "restore-test"])
+
     def test_the_mint_ask_names_only_the_box_and_no_value(self):
         ask = r.mint_ask(self.BOX)
         self.assertIn(f"sudo mint-token mint {self.BOX}-gw-backups", ask)
