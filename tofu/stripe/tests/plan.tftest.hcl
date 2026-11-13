@@ -74,7 +74,7 @@ run "the_team_server_code_waives_only_the_team_server" {
   command = apply
 
   assert {
-    condition     = stripe_coupon.promo["arcforge-team-server"].percent_off == 100 && stripe_coupon.promo["arcforge-team-server"].duration == "forever" && stripe_coupon.promo["arcforge-team-server"].applies_to[0].products == [stripe_product.box["team-server"].id]
+    condition     = stripe_coupon.promo["arcforge-team-server"].percent_off == 100 && stripe_coupon.promo["arcforge-team-server"].duration == "forever" && length(stripe_coupon.promo["arcforge-team-server"].applies_to[0].products) == 1 && stripe_coupon.promo["arcforge-team-server"].applies_to[0].products[0] == stripe_product.box["team-server"].id
     error_message = "Our team server code is 100% off, for good, on the team server product only."
   }
 

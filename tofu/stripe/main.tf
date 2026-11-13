@@ -5,8 +5,8 @@
 # archived (active = false) when it leaves the state.
 
 locals {
-  boxes = jsondecode(file("${var.catalogue_dir}/boxes.json"))
-  packs = jsondecode(file("${var.catalogue_dir}/credit-packs.json"))
+  boxes  = jsondecode(file("${var.catalogue_dir}/boxes.json"))
+  packs  = jsondecode(file("${var.catalogue_dir}/credit-packs.json"))
   promos = jsondecode(file("${var.catalogue_dir}/promotions.json"))
 
   # The events ui/worker/checkout.ts handles, and nothing else.
