@@ -134,7 +134,9 @@ class Selector(unittest.TestCase):
     def test_account_bounds_hold_for_jobs(self):
         self.account("aegis-operator")
         with patch.object(forced, "detach") as detach:
-            self.assertEqual(self.wire("job-start tofu-plan-console " + SHA)[0], 2)  # Haven only.
+            for fixed in ("tofu-plan-console", "1184 widgets-state-key", "1184 widgets-bootstrap-plan",
+                          "1184 widgets-bootstrap", "1184 widgets-mint", "1184 widgets-plan", "1184 widgets-apply"):
+                self.assertEqual(self.wire("job-start " + fixed + " " + SHA)[0], 2)  # Haven only.
             self.assertEqual(self.wire("job-start 846 team-check " + SHA)[0], 0)
             detach.assert_called_once()
         self.assertEqual(len(list((self.jobs / "arc-operator").iterdir())), 0)  # Aegis writes only its own.
@@ -216,7 +218,8 @@ class Client(unittest.TestCase):
             pass
         cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example",
                "known_hosts": "/unused", "machine_token_file": "/unused"}
-        for wire in ("job-start role-run " + SHA, "job-read 20261113T000000Z-00000001 0", "job-list"):
+        for wire in ("job-start role-run " + SHA, "job-start 1184 widgets-mint " + SHA,
+                     "job-read 20261113T000000Z-00000001 0", "job-list"):
             with self.subTest(wire=wire), patch.object(client, "trusted_file", side_effect=CredentialBoundary):
                 with self.assertRaises(CredentialBoundary):
                     client.request(wire, cfg)

@@ -182,6 +182,7 @@ jobs:
         python3 -I scripts/gateway/test-operator-client.py
         python3 -I scripts/gateway/test-operator-jobs.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-retire-worker.py
+        python3 -I ansible/roles/gateway-runner/tests/test-platform-gateway-widgets.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-order-runner.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-box-users-sync.py
         python3 -I ansible/roles/gateway-runner/tests/test-platform-clawrouter.py

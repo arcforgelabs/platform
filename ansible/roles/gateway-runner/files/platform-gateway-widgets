@@ -1,0 +1,318 @@
+#!/usr/bin/python3 -I
+"""Fixed Arc #1184 route for Gandalf #1164. Root only; no live authority implied.
+
+platform-gateway-widgets state-key|bootstrap-plan|bootstrap|mint|plan|apply FULL_MAIN_SHA
+Only state-key returns SOPS ciphertext. All other output is names/status only.
+Pending files deliberately block retries after unknown effects. Never remove them
+until the Deploy owner reconciles the original operation and any provider keys.
+"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import uuid
+import yaml
+
+
+def tools_root(path):
+    parts = os.path.realpath(path).split("/")
+    shelf = (len(parts) > 5 and parts[1:4] == ["opt", "platform-tools", "releases"]
+             and len(parts[4]) == 40 and set(parts[4]) <= set("0123456789abcdef"))
+    return "/".join(parts[:5]) if shelf else "/usr/local"
+
+
+TOOLS = tools_root(__file__)
+ROLE_SELF = f"{TOOLS}/sbin/platform-role-self"
+TOFU = f"{TOOLS}/sbin/platform-tofu"
+MINT = f"{TOOLS}/sbin/mint-token"
+REPO = "arcforgelabs/platform"
+SECRETS = Path("/etc/arcforge/secrets/platform")
+JOB = SECRETS / "gateway-widgets-job"
+KEY = Path("/etc/arcforge/platform/tofu-state/gateway-widgets.sops.yaml")
+STACK = "tofu/gateway-widgets"
+BUCKET = "arcforge-platform-tfstate-gateway-widgets"
+ACCOUNT = "fdc03af65091401927c0557d895df743"
+IP = "194.195.127.214/32"
+BOOTSTRAP_TOKEN = "platform-1184-bootstrap"
+BOOTSTRAP_ADDRESS = 'cloudflare_r2_bucket.state["gateway-widgets"]'
+DNS_ADDRESS = "cloudflare_dns_record.gandalf_widgets"
+RS = None
+
+
+class Refused(Exception):
+    pass
+
+
+def exclusive(path, data):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    directory = os.open(Path(path).parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def private(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as f:
+        info = os.fstat(f.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+            raise Refused("custody file is not root-private")
+        return f.read()
+
+
+def ciphertext(data):
+    body = yaml.safe_load(data)
+    if (not isinstance(body, dict) or set(body) != {"passphrase", "sops"}
+            or not isinstance(body["passphrase"], str) or not body["passphrase"].startswith("ENC[AES256_GCM,")
+            or not isinstance(body["sops"], dict) or not body["sops"].get("mac", "").startswith("ENC[AES256_GCM,")):
+        raise Refused("state key is incomplete; reconcile original generation, never rotate on retry")
+    return data
+
+
+def state_key(dest):
+    pending = KEY.with_name("gateway-widgets.pending.sops.yaml")
+    if KEY.exists():
+        data = ciphertext(private(KEY))
+        if pending.exists() and private(pending) != data:
+            raise Refused("installed and pending state keys differ")
+        return data
+    if pending.exists():
+        return ciphertext(private(pending))
+    if (Path(dest) / "secrets/tofu-state/gateway-widgets.sops.yaml").exists():
+        raise Refused("reviewed state key exists; install it with the role before continuing")
+    # Reserve custody before randomness; an interrupted generator must not rotate.
+    exclusive(pending, b"")
+    result = subprocess.run([TOFU, "new-state-key", STACK], cwd=dest,
+                            env={"PATH": RS.PATH, "HOME": "/root", "LANG": "C.UTF-8"},
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if result.returncode:
+        raise Refused("state-key generation stopped; reconcile pending custody")
+    data = ciphertext(result.stdout)
+    # Keep the reserved inode, including on any interrupted write.
+    with open(pending, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    return data
+
+
+def attended(args):
+    # Device-pickup is bound to the actual mint child PID, never a caller path.
+    child = subprocess.Popen([MINT, "--job-approval", *args], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             env={"PATH": RS.PATH, "LANG": "C.UTF-8"})
+    print(f"platform-gateway-widgets: approval process {child.pid}", file=sys.stderr, flush=True)
+    if child.wait():
+        raise Refused("attended mint/revoke stopped; reconcile before retry")
+
+
+def mint(name, path, perms, fields, ttl="90d"):
+    attended(["mint", name, *perms, "--ttl", ttl, "--allow-ip", IP,
+              "--env-file", str(path), "--fields", fields])
+
+
+def env_values(path):
+    values = dict(line.split("=", 1) for line in private(path).decode().splitlines() if line)
+    return values
+
+
+def env_bytes(values):
+    return "".join(f"{k}={v}\n" for k, v in values.items()).encode()
+
+
+def mint_stack():
+    paths = [SECRETS / kind / "gateway-widgets.env" for kind in ("plan", "apply")]
+    if any(os.path.lexists(p) for p in paths):
+        raise Refused("existing widget credentials retained; no automatic overwrite or rotation")
+    # Kept on failure (including partial mint/install), not silently retried.
+    exclusive(JOB / "mint.pending", b"Deploy #1184: reconcile token names and partial custody before retry\n")
+    for kind, dns, item in (("plan", "Read", "Read"), ("apply", "Write", "Write")):
+        state = JOB / f"{kind}-state.env"
+        provider = JOB / f"{kind}-dns.env"
+        mint(f"platform-gateway-widgets-{kind}-state", state,
+             ["--perm", f"Workers R2 Storage Bucket Item {item}", "--bucket", BUCKET], "s3")
+        mint(f"platform-gateway-widgets-{kind}", provider,
+             ["--perm", f"DNS {dns}", "--perm", "Zone Read", "--zone-name", "arcforge.au"], "cf")
+        exclusive(paths[0 if kind == "plan" else 1], env_bytes({**env_values(state), **env_values(provider)}))
+    # Source pieces retain the exact keys after a partial install; remove only on success.
+    for kind in ("plan", "apply"):
+        for suffix in ("state", "dns"):
+            (JOB / f"{kind}-{suffix}.env").unlink()
+    (JOB / "mint.pending").unlink()
+
+
+def tofu(dest, stack, *args, read_only=False):
+    env = {"PATH": RS.PATH, "HOME": "/root", "LANG": "C.UTF-8", "PLATFORM_TOFU_JOB": "gateway-widgets"}
+    if read_only:
+        env["PLATFORM_WIDGETS_PLAN"] = "1"
+    result = subprocess.run([TOFU, "tofu", stack, *args], cwd=dest, env=env,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if result.returncode:
+        raise Refused("tofu stopped; outcome may be partial; reconcile before retry")
+    return json.loads(result.stdout) if args[0] == "show" else None
+
+
+def check_plan(plan, bootstrap=False, empty=False):
+    # Inspect the FULL refreshed plan, never -target. Outputs are harmless, but
+    # deferred/incomplete plans, drift on unrelated resources and imports are not.
+    if plan.get("errored") or plan.get("complete") is False or plan.get("deferred_changes"):
+        raise Refused("incomplete plan")
+    address = BOOTSTRAP_ADDRESS if bootstrap else DNS_ADDRESS
+    changed = []
+    for row in plan.get("resource_changes", []):
+        body = row["change"]
+        actions = body["actions"]
+        if body.get("importing") is not None or row.get("previous_address"):
+            raise Refused("plan imports or moves a resource")
+        if actions == ["no-op"] or (row.get("mode") == "data" and actions == ["read"]):
+            continue
+        if row["address"] != address or actions != ["create"]:
+            raise Refused("plan contains an unrelated address or forbidden action")
+        after = body["after"]
+        if bootstrap:
+            expected = {"account_id": ACCOUNT, "name": BUCKET, "location": "oc", "storage_class": "Standard"}
+        else:
+            expected = {"name": "gandalf-widgets.arcforge.au", "type": "CNAME",
+                        "content": "6597e99e-3abb-4856-a430-f5b984eabc82.cfargotunnel.com", "proxied": True, "ttl": 1}
+        if any(after.get(k) != v for k, v in expected.items()):
+            raise Refused("planned resource identity differs from Gandalf contract")
+        changed.append(row["address"])
+    if changed != ([] if empty else [address]):
+        raise Refused("plan is not the expected single create or post-apply no-change")
+
+
+def planned(dest, stack, read_only=False):
+    flags = ["-lock=false"] if read_only else []
+    tofu(dest, stack, "plan", "-input=false", "-no-color", *flags, "-out=widgets.tfplan", read_only=read_only)
+    return tofu(dest, stack, "show", "-json", "widgets.tfplan", read_only=read_only)
+
+
+def stack_run(dest, bootstrap=False, apply=False):
+    stack = "tofu/bootstrap" if bootstrap else STACK
+    read_only = not bootstrap and not apply
+    tofu(dest, stack, "init", "-input=false", "-lockfile=readonly", "-no-color", read_only=read_only)
+    check_plan(planned(dest, stack, read_only), bootstrap=bootstrap)
+    receipt = {"stack": stack, "create": BOOTSTRAP_ADDRESS if bootstrap else DNS_ADDRESS,
+               "plan": [1, 0, 0], "refreshed": True, "applied": False}
+    if apply:
+        # A disconnect or nonzero after this marker blocks all subsequent jobs.
+        marker = JOB / ("bootstrap-apply.pending" if bootstrap else "apply.pending")
+        exclusive(marker, b"Reconcile original apply and state before retry\n")
+        tofu(dest, stack, "apply", "-input=false", "-no-color", "widgets.tfplan")
+        check_plan(planned(dest, stack), bootstrap=bootstrap, empty=True)
+        marker.unlink()
+        receipt.update(applied=True, post_apply_plan=[0, 0, 0])
+    print(json.dumps(receipt))
+
+
+def bootstrap(dest, apply=True):
+    # Account-wide R2 administration is unavoidable for bucket creation. It is
+    # short-lived, never a retained credential, separate from bootstrap S3.
+    marker = JOB / "bootstrap.pending"
+    path = JOB / "bootstrap.env"
+    state = JOB / "bootstrap-state.env"
+    if any(os.path.lexists(p) for p in (path, state)):
+        raise Refused("unknown bootstrap job credentials preserved; reconcile before mint")
+    # A new random suffix cannot revoke another job's or an unknown preexisting token.
+    name = BOOTSTRAP_TOKEN + "-" + uuid.uuid4().hex
+    exclusive(marker, json.dumps({"tokens": [name, name + "-state"], "ttl": "1h"}).encode())
+    try:
+        mint(name, path, ["--perm", "Workers R2 Storage Write"], "cf", "1h")
+        values = env_values(path)
+        mint(name + "-state", state,
+             ["--perm", "Workers R2 Storage Bucket Item Write", "--bucket", "arcforge-platform-tfstate-bootstrap"],
+             "s3", "1h")
+        values.update(env_values(state))
+        # This file is ours, never the existing bootstrap environment.
+        with open(path, "wb") as f:
+            f.write(env_bytes(values))
+        stack_run(dest, bootstrap=True, apply=apply)
+    finally:
+        # Also attempt revoke after mint failure/unknown result. Failure keeps the
+        # journal; no later job or blind re-mint is admitted. TTL is a backstop.
+        revoke_failed = False
+        for token_name in (name, name + "-state"):
+            try:
+                attended(["revoke", token_name, "--only-ip", IP])
+            except Exception:
+                revoke_failed = True
+        # Never retain the broad token locally, even when revocation is uncertain.
+        # Names and the bounded expiry stay in the non-secret marker for recovery.
+        for kept in (path, state):
+            if kept.exists():
+                kept.unlink()
+        if revoke_failed:
+            raise Refused("bootstrap revoke incomplete; retained journal requires reconciliation")
+        marker.unlink()
+
+
+def run(mode, dest):
+    JOB.mkdir(mode=0o700, exist_ok=True)
+    info = JOB.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+        raise Refused("job custody directory is not root-private")
+    if any(JOB.glob("*.pending")):
+        raise Refused("pending operation: reconcile on Deploy #1184 before retry")
+    if mode == "state-key":
+        sys.stdout.buffer.write(state_key(dest))
+    elif mode in ("bootstrap-plan", "bootstrap"):
+        bootstrap(dest, apply=mode == "bootstrap")
+    elif mode == "mint":
+        mint_stack()
+    else:
+        stack_run(dest, apply=mode == "apply")
+    return 0
+
+
+def main(argv):
+    global RS
+    if (len(argv) != 2 or argv[0] not in ("state-key", "bootstrap-plan", "bootstrap", "mint", "plan", "apply")
+            or not re.fullmatch(r"[0-9a-f]{40}", argv[1])):
+        raise SystemExit(__doc__)
+    if os.geteuid() != 0:
+        raise SystemExit("run as root")
+    loader = importlib.machinery.SourceFileLoader("platform_role_self", ROLE_SELF)
+    RS = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(RS)
+    locks = []
+    try:
+        locks.append(RS.host_lock("gateway-widgets-job", lock_dir=RS.LOCK_DIR))
+        locks.append(RS.host_lock(RS.ROLE_LOCK, shared=True, lock_dir=RS.LOCK_DIR))
+        with open(RS.CONFIG) as source:
+            if json.load(source)["repo"] != REPO:
+                raise Refused("unexpected repository")
+        token_tool = RS.load("platform_github_token", f"{RS.LIBEXEC}/platform-github-token")
+        plan_source = RS.load("platform_plan_source", f"{RS.LIBEXEC}/platform-plan-source")
+        token = token_tool.installation_token({"contents": "read"})
+        sha = RS.resolve(token_tool.github, REPO, token, argv[1])
+        with tempfile.TemporaryDirectory(prefix="gateway-widgets-", dir=RS.LOCK_DIR) as dest:
+            with plan_source.tarball(REPO, token, sha) as stream:
+                base = REPO.replace("/", "-")
+                RS.unpack(stream, dest, (f"{base}-{sha}", f"{base}-{sha[:7]}"))
+            print(f"platform-gateway-widgets: {argv[0]} from main {sha}", file=sys.stderr)
+            result = run(argv[0], dest)
+            if argv[0] != "state-key":
+                print(json.dumps({"source": sha, "mode": argv[0], "status": "complete"}))
+            return result
+    except Exception as error:
+        # Even parsers/transport errors can contain key material. Never echo them.
+        print(f"platform-gateway-widgets: stopped ({type(error).__name__}); reconcile Deploy #1184 before retry", file=sys.stderr)
+        return 1
+    finally:
+        for fd in reversed(locks):
+            os.close(fd)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

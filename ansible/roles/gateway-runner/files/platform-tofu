@@ -119,6 +119,9 @@ state_passphrase() { # <stack name> <out file>
 # The stack's credentials, as an env file with allowlisted names only.
 credentials() { # <plan|apply> <stack name> <out file>
   local file="$SECRETS/$1/$2.env" key value
+  if [ "${PLATFORM_TOFU_JOB:-}" = gateway-widgets ] && [ "$2" = bootstrap ]; then
+    file="$SECRETS/gateway-widgets-job/bootstrap.env"
+  fi
   [ -f "$file" ] || die "no $file; the stack has no $1 keys on this host"
   : >"$3"
   while IFS='=' read -r key value; do
@@ -270,6 +273,26 @@ reviewed_apply_args() { # <stack> <tofu args...>: return 0 only for an allowed c
 }
 # <<< reviewed-apply-args
 
+widgets_ok=0
+# >>> widgets-args
+widgets_args() {
+  local stack="$1"
+  shift
+  case "$stack" in tofu/bootstrap | tofu/gateway-widgets) ;; *) return 1 ;; esac
+  [ -z "${workspace:-}" ] || return 1
+  local a IFS=' '
+  for a in "$@"; do [[ "$a" =~ [[:space:]] ]] && return 1; done
+  [[ "$*" == 'init -input=false -lockfile=readonly -no-color' ]] && return 0
+  [[ "$*" == 'plan -input=false -no-color -out=widgets.tfplan' ]] && return 0
+  if [ "$stack" = tofu/gateway-widgets ] && [ "${PLATFORM_WIDGETS_PLAN:-}" = 1 ]; then
+    [[ "$*" == 'plan -input=false -no-color -lock=false -out=widgets.tfplan' ]] && return 0
+  fi
+  [[ "$*" == 'show -json widgets.tfplan' ]] && return 0
+  [[ "$*" == 'apply -input=false -no-color widgets.tfplan' ]] && return 0
+  return 1
+}
+# <<< widgets-args
+
 # Root or an operator, interactive, in a copy of merged main.
 root_only() {
   # A reviewed root job with its own plan checks (platform-retire-worker,
@@ -282,6 +305,9 @@ root_only() {
     return 0
   fi
   if [ "${PLATFORM_TOFU_JOB:-}" = reviewed-apply ] && [ "$(id -u)" = 0 ] && [ "$reviewed_apply_ok" = 1 ]; then
+    return 0
+  fi
+  if [ "${PLATFORM_TOFU_JOB:-}" = gateway-widgets ] && [ "$(id -u)" = 0 ] && [ "$widgets_ok" = 1 ]; then
     return 0
   fi
   [ -t 0 ] || die "$mode is interactive: run it from a root shell on the gateway"
@@ -467,10 +493,21 @@ raw() {
     unset TF_DATA_DIR TF_WORKSPACE TF_CLI_CONFIG_FILE TF_PLUGIN_CACHE_DIR
     reviewed_apply_ok=1
   fi
+  if [ "${PLATFORM_TOFU_JOB:-}" = gateway-widgets ]; then
+    widgets_args "$@" || die "fixed widget job command refused"
+    while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep -E '^TF_CLI_ARGS' || true)
+    unset TF_DATA_DIR TF_WORKSPACE TF_CLI_CONFIG_FILE TF_PLUGIN_CACHE_DIR
+    widgets_ok=1
+  fi
   shift
   root_only
   lock "$name"
-  load_env apply "$name"
+  if [ "${PLATFORM_TOFU_JOB:-}" = gateway-widgets ] && [ "${PLATFORM_WIDGETS_PLAN:-}" = 1 ]; then
+    [ "$stack" = tofu/gateway-widgets ] && [ "$1" != apply ] || die "widget read-only job refused"
+    load_env plan "$name"
+  else
+    load_env apply "$name"
+  fi
   cd "$stack"
   if [ "$1" != init ]; then box_state; fi
   tofu "$@"

@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""Offline #1184 owner proof. Real files/parsers; replace provider/process boundaries.
+
+Gate: exact Gandalf creates, preserved custody, and no apply before full-plan
+validation. No fixture supplies the guard or cleanup being asserted.
+"""
+import copy
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import types
+import unittest
+from contextlib import redirect_stderr
+from unittest.mock import patch
+from jinja2 import Template
+
+FILES = Path(__file__).resolve().parent.parent / "files"
+loader = importlib.machinery.SourceFileLoader("widgets", str(FILES / "platform-gateway-widgets"))
+w = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+loader.exec_module(w)
+SHA = "b" * 40
+CIPHER = b'passphrase: ENC[AES256_GCM,synthetic]\nsops:\n  mac: ENC[AES256_GCM,synthetic]\n'
+DNS = {"address": "cloudflare_dns_record.gandalf_widgets", "mode": "managed", "change": {
+    "actions": ["create"], "after": {"name": "gandalf-widgets.arcforge.au", "type": "CNAME",
+    "content": "6597e99e-3abb-4856-a430-f5b984eabc82.cfargotunnel.com", "proxied": True, "ttl": 1}}}
+BUCKET = {"address": 'cloudflare_r2_bucket.state["gateway-widgets"]', "mode": "managed", "change": {
+    "actions": ["create"], "after": {"account_id": "fdc03af65091401927c0557d895df743",
+    "name": "arcforge-platform-tfstate-gateway-widgets", "location": "oc", "storage_class": "Standard"}}}
+
+
+def plan(row=None):
+    return {"resource_changes": [copy.deepcopy(row)] if row else []}
+
+
+class PlanGate(unittest.TestCase):
+    def test_exact_create_then_no_change_and_reject_other_effects(self):
+        for bootstrap, good in ((False, DNS), (True, BUCKET)):
+            w.check_plan(plan(good), bootstrap)
+            w.check_plan(plan(), bootstrap, empty=True)
+            variants = []
+            for actions in (["update"], ["delete"], ["create", "delete"], ["forget"]):
+                row = copy.deepcopy(good); row["change"]["actions"] = actions; variants.append(plan(row))
+            for address in ('cloudflare_r2_bucket.state["wit"]', "cloudflare_dns_record.chat"):
+                row = copy.deepcopy(good); row["address"] = address; variants.append(plan(row))
+            row = copy.deepcopy(good); row["previous_address"] = "old.resource"; variants.append(plan(row))
+            row = copy.deepcopy(good); row["change"]["importing"] = {"id": "other"}; variants.append(plan(row))
+            row = copy.deepcopy(good); row["change"]["after"]["name"] = "other"; variants.append(plan(row))
+            variants.extend([plan(), {**plan(good), "complete": False},
+                             {"resource_changes": [copy.deepcopy(good), copy.deepcopy(good)]},
+                             {"resource_changes": [copy.deepcopy(good), {"address": "unrelated", "change": {"actions": ["update"]}}]}])
+            for bad in variants:
+                with self.subTest(bootstrap=bootstrap, bad=bad), self.assertRaises(w.Refused):
+                    w.check_plan(bad, bootstrap)
+
+    def test_root_arguments_never_admit_stack_path_counts_or_flags(self):
+        for argv in (["plan", "main"], ["wit", SHA], ["apply", SHA, "1", "0"],
+                     ["mint", SHA, "/tmp/key"], ["state-key", SHA, "tofu/other"], ["apply", SHA.upper()]):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit):
+                w.main(argv)
+
+    def test_wrong_uid_and_secret_bearing_errors_are_safe(self):
+        with patch.object(w.os, "geteuid", return_value=1000), self.assertRaises(SystemExit):
+            w.main(["plan", SHA])
+        def load(module):
+            module.LOCK_DIR = "/tmp"
+            def denied(*args, **kwargs):
+                raise ValueError("synthetic-private-token")
+            module.host_lock = denied
+        output = io.StringIO()
+        with patch.object(w.os, "geteuid", return_value=0), \
+             patch.object(w.importlib.machinery.SourceFileLoader, "exec_module", side_effect=load), redirect_stderr(output):
+            self.assertEqual(w.main(["plan", SHA]), 1)
+        self.assertIn("ValueError", output.getvalue())
+        self.assertNotIn("synthetic-private-token", output.getvalue())
+
+
+class CustodyAndEffects(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        for name in ("plan", "apply", "job", "keys"):
+            (self.root / name).mkdir(mode=0o700)
+        for name, value in (("SECRETS", self.root), ("JOB", self.root / "job"),
+                            ("KEY", self.root / "keys/gateway-widgets.sops.yaml"),
+                            ("RS", types.SimpleNamespace(PATH="/usr/bin:/bin"))):
+            p = patch.object(w, name, value); p.start(); self.addCleanup(p.stop)
+        # Production runs as root. Only observed ownership differs in this unprivileged fixture.
+        original = os.fstat
+        def owned(fd):
+            values = list(original(fd)); values[4] = 0; return os.stat_result(values)
+        p = patch.object(w.os, "fstat", side_effect=owned); p.start(); self.addCleanup(p.stop)
+        self.calls = []
+
+    def boundary(self, plans, fail=None):
+        def run(argv, **kwargs):
+            self.calls.append(argv)
+            self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+            self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
+            self.assertNotIn("TF_CLI_ARGS", kwargs["env"])
+            if argv[1] == "new-state-key":
+                return subprocess.CompletedProcess(argv, 0, stdout=CIPHER)
+            out = json.dumps(plans.pop(0)).encode() if argv[3] == "show" else b""
+            return subprocess.CompletedProcess(argv, 1 if argv[3] == fail else 0, stdout=out)
+        return run
+
+    def test_state_key_returns_same_pending_ciphertext_after_disconnect_and_preserves_installed(self):
+        with patch.object(w.subprocess, "run", side_effect=self.boundary([])) as run:
+            first = w.state_key(self.root)
+            self.assertEqual(w.state_key(self.root), first)
+            self.assertEqual(run.call_count, 1)
+            w.exclusive(w.KEY, first)
+            self.assertEqual(w.state_key(self.root), first)
+            self.assertEqual(run.call_count, 1)
+        self.assertEqual(first, CIPHER)
+        w.KEY.unlink()
+        pending = w.KEY.with_name("gateway-widgets.pending.sops.yaml")
+        pending.write_bytes(b"")
+        with patch.object(w.subprocess, "run") as run, self.assertRaises(w.Refused):
+            w.state_key(self.root)
+        run.assert_not_called()
+
+    def test_private_file_rejects_symlink_and_public_mode(self):
+        file = self.root / "unknown"; file.write_bytes(CIPHER); file.chmod(0o644)
+        with self.assertRaises(w.Refused): w.private(file)
+        link = self.root / "link"; link.symlink_to(file)
+        with self.assertRaises(OSError): w.private(link)
+        with self.assertRaises(FileExistsError): w.exclusive(file, b"overwrite")
+        self.assertEqual(file.read_bytes(), CIPHER)
+
+    def test_apply_validates_before_effect_then_requires_post_apply_no_change(self):
+        for plans, fail, applied, pending in (([plan(DNS), plan()], None, True, False),
+                ([plan(BUCKET)], None, False, False), ([plan(DNS)], "apply", True, True),
+                ([plan(DNS), plan(DNS)], None, True, True)):
+            self.calls = []
+            marker = w.JOB / "apply.pending"
+            if marker.exists(): marker.unlink()
+            with patch.object(w.subprocess, "run", side_effect=self.boundary(plans, fail)):
+                if applied and not pending:
+                    w.stack_run(self.root, apply=True)
+                else:
+                    with self.assertRaises(w.Refused): w.stack_run(self.root, apply=True)
+            self.assertEqual(any(c[3] == "apply" for c in self.calls), applied)
+            self.assertEqual(marker.exists(), pending)
+            if applied:
+                self.assertEqual([c[3] for c in self.calls[:4]], ["init", "plan", "show", "apply"])
+
+    def test_plan_uses_only_read_credentials_and_never_applies(self):
+        with patch.object(w.subprocess, "run", side_effect=self.boundary([plan(DNS)])) as run:
+            w.stack_run(self.root)
+        self.assertTrue(all(call.kwargs["env"]["PLATFORM_WIDGETS_PLAN"] == "1" for call in run.call_args_list))
+        self.assertFalse(any(c[3] == "apply" for c in self.calls))
+        self.calls = []
+        with patch.object(w.subprocess, "run", side_effect=self.boundary([plan(BUCKET)])):
+            w.stack_run(self.root, bootstrap=True, apply=False)
+        self.assertFalse(any(c[3] == "apply" for c in self.calls))
+        self.assertFalse((w.JOB / "bootstrap-apply.pending").exists())
+
+    def test_mints_separate_bucket_only_and_zone_only_keys_without_overwriting_existing_env(self):
+        def attended(args):
+            self.calls.append(args)
+            path = Path(args[args.index("--env-file") + 1])
+            w.exclusive(path, b"AWS_ACCESS_KEY_ID=synthetic-id\nAWS_SECRET_ACCESS_KEY=synthetic-s3\n"
+                        if args[-1] == "s3" else b"CLOUDFLARE_API_TOKEN=synthetic-dns\n")
+        with patch.object(w, "attended", side_effect=attended):
+            w.mint_stack()
+        self.assertEqual(len(self.calls), 4)
+        for state, dns in zip(self.calls[::2], self.calls[1::2]):
+            self.assertIn("--bucket", state); self.assertNotIn("--zone-name", state)
+            self.assertIn("--zone-name", dns); self.assertNotIn("--bucket", dns)
+            self.assertIn("arcforge.au", dns)
+        before = (self.root / "plan/gateway-widgets.env").read_bytes()
+        with patch.object(w, "attended") as mint, self.assertRaises(w.Refused): w.mint_stack()
+        mint.assert_not_called()
+        self.assertEqual((self.root / "plan/gateway-widgets.env").read_bytes(), before)
+
+    def test_partial_mint_and_unknown_bootstrap_files_never_get_overwritten_or_retried(self):
+        with patch.object(w, "attended", side_effect=w.Refused("uncertain")) as mint:
+            with self.assertRaises(w.Refused): w.mint_stack()
+            with self.assertRaises(FileExistsError): w.mint_stack()
+            self.assertEqual(mint.call_count, 1)
+        unknown = w.JOB / "bootstrap.env"
+        w.exclusive(unknown, b"UNKNOWN=retained\n")
+        with patch.object(w, "attended") as mint, self.assertRaises(w.Refused): w.bootstrap(self.root)
+        mint.assert_not_called()
+        self.assertEqual(unknown.read_bytes(), b"UNKNOWN=retained\n")
+
+    def test_bootstrap_revoke_is_attempted_on_bad_plan_and_preserves_original_env(self):
+        original = self.root / "apply/bootstrap.env"; w.exclusive(original, b"UNKNOWN=preserve\n")
+        def attended(args):
+            self.calls.append(args)
+            if args[0] == "mint":
+                path = Path(args[args.index("--env-file") + 1])
+                w.exclusive(path, b"CLOUDFLARE_API_TOKEN=synthetic-admin\n" if args[-1] == "cf"
+                            else b"AWS_ACCESS_KEY_ID=synthetic-id\nAWS_SECRET_ACCESS_KEY=synthetic-s3\n")
+        with patch.object(w, "attended", side_effect=attended), \
+             patch.object(w.subprocess, "run", side_effect=self.boundary([plan(DNS)])):
+            with self.assertRaises(w.Refused): w.bootstrap(self.root)
+        self.assertEqual([c[0] for c in self.calls[:2]], ["mint", "mint"])
+        self.assertEqual([c[0] for c in self.calls[-2:]], ["revoke", "revoke"])
+        self.assertFalse(any(len(c) > 3 and c[3] == "apply" for c in self.calls))
+        self.assertEqual(original.read_bytes(), b"UNKNOWN=preserve\n")
+        self.assertFalse((w.JOB / "bootstrap.env").exists())
+
+    def test_bootstrap_success_and_revoke_uncertainty_remove_broad_secrets_but_keep_journal(self):
+        for apply, revoke_fails in ((False, False), (True, False), (True, True)):
+            self.calls = []
+            def attended(args):
+                self.calls.append(args)
+                if args[0] == "mint":
+                    w.exclusive(Path(args[args.index("--env-file") + 1]),
+                                b"CLOUDFLARE_API_TOKEN=synthetic-admin\n" if args[-1] == "cf" else
+                                b"AWS_ACCESS_KEY_ID=synthetic-id\nAWS_SECRET_ACCESS_KEY=synthetic-s3\n")
+                elif revoke_fails:
+                    raise w.Refused("synthetic-private-token")
+            with patch.object(w, "attended", side_effect=attended), \
+                 patch.object(w.subprocess, "run", side_effect=self.boundary([plan(BUCKET), plan()])):
+                if revoke_fails:
+                    with self.assertRaises(w.Refused): w.bootstrap(self.root, apply=apply)
+                else:
+                    w.bootstrap(self.root, apply=apply)
+            self.assertEqual([c[0] for c in self.calls[-2:]], ["revoke", "revoke"])
+            self.assertEqual(any(len(c) > 3 and c[3] == "apply" for c in self.calls), apply)
+            self.assertFalse((w.JOB / "bootstrap.env").exists())
+            self.assertFalse((w.JOB / "bootstrap-state.env").exists())
+            self.assertEqual((w.JOB / "bootstrap.pending").exists(), revoke_fails)
+            if revoke_fails:
+                self.assertNotIn(b"synthetic-", (w.JOB / "bootstrap.pending").read_bytes())
+                info = list(w.JOB.stat()); info[4] = 0
+                with patch.object(Path, "lstat", return_value=os.stat_result(info)), \
+                     patch.object(w, "mint_stack") as mint, self.assertRaises(w.Refused):
+                    w.run("mint", self.root)
+                mint.assert_not_called()
+
+
+
+class IndependentGates(unittest.TestCase):
+    def test_tofu_gate_admits_only_fixed_saved_plan_calls_and_no_workspace(self):
+        source = (FILES / "platform-tofu").read_text()
+        fn = source.split("# >>> widgets-args\n")[1].split("# <<< widgets-args")[0]
+        read_args = ["plan", "-input=false", "-no-color", "-lock=false", "-out=widgets.tfplan"]
+        for stack, read, allowed in (("tofu/gateway-widgets", "1", True), ("tofu/gateway-widgets", "", False),
+                                     ("tofu/bootstrap", "1", False)):
+            result = subprocess.run(["bash", "-c", fn + 'PLATFORM_WIDGETS_PLAN="$1"; shift; widgets_args "$@"', "x", read, stack, *read_args])
+            self.assertEqual(result.returncode == 0, allowed)
+        for stack in ("tofu/bootstrap", "tofu/gateway-widgets", "tofu/other", "tofu/../bootstrap"):
+            for args in (("init", "-input=false", "-lockfile=readonly", "-no-color"),
+                         ("plan", "-input=false", "-no-color", "-out=widgets.tfplan"),
+                         ("show", "-json", "widgets.tfplan"), ("apply", "-input=false", "-no-color", "widgets.tfplan"),
+                         ("apply", "-input=false", "-no-color", "/tmp/widgets.tfplan"),
+                         ("plan", "-input=false", "-no-color", "-out=widgets.tfplan", "-target=x")):
+                for workspace in ("", "box-x"):
+                    result = subprocess.run(["bash", "-c", fn + 'workspace="$1"; shift; widgets_args "$@"', "x", workspace, stack, *args])
+                    self.assertEqual(result.returncode == 0, stack in ("tofu/bootstrap", "tofu/gateway-widgets") and len(args) <= 4
+                                     and "/tmp/widgets.tfplan" not in args and not workspace)
+
+    def test_sudo_grants_no_aegis_or_direct_tofu_or_extra_arguments(self):
+        template = Template((FILES.parent / "templates/openclaw-operator-sudoers.j2").read_text())
+        for account in ("arc-operator", "aegis-operator"):
+            text = template.render(ansible_managed="fixture", platform_cert_operator={"account": account})
+            rules = [line.split("platform-gateway-widgets ", 1)[1] for line in text.splitlines() if "NOPASSWD: /usr/local/sbin/platform-gateway-widgets " in line]
+            for args in ("plan " + SHA, "apply " + SHA, "plan main", "mint " + SHA + " /tmp/key", "apply " + SHA + " 1 0"):
+                got = any(re.fullmatch(rule.strip("^$"), args) for rule in rules)
+                self.assertEqual(bool(got), account == "arc-operator" and args in ("plan " + SHA, "apply " + SHA))
+
+
+if __name__ == "__main__":
+    unittest.main()
