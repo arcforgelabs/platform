@@ -89,6 +89,12 @@ Mail goes through the Google Workspace SMTP relay, for both realms. The
 relay must accept the host's external address (identity@, Workspace admin
 console, once).
 
+## Distinguish staff and admin passkeys
+
+For identical browser choices on an existing key, see the
+[passkey-name repair record and operator checkpoints](../../docs/operations/staff-keycloak-passkey-names.md).
+This changes stored name fields, not account names, credentials or policy.
+
 ## Rotate the signing key
 
 1. Add a new `keycloak_realm_keystore_rsa_generated` with `active = false`
