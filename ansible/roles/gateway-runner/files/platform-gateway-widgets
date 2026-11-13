@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Fixed Arc #1184 route for Gandalf #1164. Root only; no live authority implied.
 
-platform-gateway-widgets state-key|bootstrap|mint|plan|apply FULL_MAIN_SHA
+platform-gateway-widgets state-key|bootstrap-plan|bootstrap|mint|plan|apply FULL_MAIN_SHA
 Only state-key returns SOPS ciphertext. All other output is names/status only.
 Pending files deliberately block retries after unknown effects. Never remove them
 until the Deploy owner reconciles the original operation and any provider keys.
@@ -216,7 +216,7 @@ def stack_run(dest, bootstrap=False, apply=False):
     print(json.dumps(receipt))
 
 
-def bootstrap(dest):
+def bootstrap(dest, apply=True):
     # Account-wide R2 administration is unavoidable for bucket creation. It is
     # short-lived, never a retained credential, separate from bootstrap S3.
     marker = JOB / "bootstrap.pending"
@@ -237,7 +237,7 @@ def bootstrap(dest):
         # This file is ours, never the existing bootstrap environment.
         with open(path, "wb") as f:
             f.write(env_bytes(values))
-        stack_run(dest, bootstrap=True, apply=True)
+        stack_run(dest, bootstrap=True, apply=apply)
     finally:
         # Also attempt revoke after mint failure/unknown result. Failure keeps the
         # journal; no later job or blind re-mint is admitted. TTL is a backstop.
@@ -266,8 +266,8 @@ def run(mode, dest):
         raise Refused("pending operation: reconcile on Deploy #1184 before retry")
     if mode == "state-key":
         sys.stdout.buffer.write(state_key(dest))
-    elif mode == "bootstrap":
-        bootstrap(dest)
+    elif mode in ("bootstrap-plan", "bootstrap"):
+        bootstrap(dest, apply=mode == "bootstrap")
     elif mode == "mint":
         mint_stack()
     else:
@@ -277,7 +277,7 @@ def run(mode, dest):
 
 def main(argv):
     global RS
-    if (len(argv) != 2 or argv[0] not in ("state-key", "bootstrap", "mint", "plan", "apply")
+    if (len(argv) != 2 or argv[0] not in ("state-key", "bootstrap-plan", "bootstrap", "mint", "plan", "apply")
             or not re.fullmatch(r"[0-9a-f]{40}", argv[1])):
         raise SystemExit(__doc__)
     if os.geteuid() != 0:

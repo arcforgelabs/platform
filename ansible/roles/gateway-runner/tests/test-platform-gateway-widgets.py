@@ -155,6 +155,11 @@ class CustodyAndEffects(unittest.TestCase):
             w.stack_run(self.root)
         self.assertTrue(all(call.kwargs["env"]["PLATFORM_WIDGETS_PLAN"] == "1" for call in run.call_args_list))
         self.assertFalse(any(c[3] == "apply" for c in self.calls))
+        self.calls = []
+        with patch.object(w.subprocess, "run", side_effect=self.boundary([plan(BUCKET)])):
+            w.stack_run(self.root, bootstrap=True, apply=False)
+        self.assertFalse(any(c[3] == "apply" for c in self.calls))
+        self.assertFalse((w.JOB / "bootstrap-apply.pending").exists())
 
     def test_mints_separate_bucket_only_and_zone_only_keys_without_overwriting_existing_env(self):
         def attended(args):
@@ -203,7 +208,7 @@ class CustodyAndEffects(unittest.TestCase):
         self.assertFalse((w.JOB / "bootstrap.env").exists())
 
     def test_bootstrap_success_and_revoke_uncertainty_remove_broad_secrets_but_keep_journal(self):
-        for revoke_fails in (False, True):
+        for apply, revoke_fails in ((False, False), (True, False), (True, True)):
             self.calls = []
             def attended(args):
                 self.calls.append(args)
@@ -216,10 +221,11 @@ class CustodyAndEffects(unittest.TestCase):
             with patch.object(w, "attended", side_effect=attended), \
                  patch.object(w.subprocess, "run", side_effect=self.boundary([plan(BUCKET), plan()])):
                 if revoke_fails:
-                    with self.assertRaises(w.Refused): w.bootstrap(self.root)
+                    with self.assertRaises(w.Refused): w.bootstrap(self.root, apply=apply)
                 else:
-                    w.bootstrap(self.root)
+                    w.bootstrap(self.root, apply=apply)
             self.assertEqual([c[0] for c in self.calls[-2:]], ["revoke", "revoke"])
+            self.assertEqual(any(len(c) > 3 and c[3] == "apply" for c in self.calls), apply)
             self.assertFalse((w.JOB / "bootstrap.env").exists())
             self.assertFalse((w.JOB / "bootstrap-state.env").exists())
             self.assertEqual((w.JOB / "bootstrap.pending").exists(), revoke_fails)

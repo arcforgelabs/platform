@@ -17,6 +17,7 @@ shared samuel access. Its source supports only these requests (and their
 existing admit prefix), with a full 40-character lowercase reviewed main SHA:
 
     1184 widgets-state-key SHA
+    1184 widgets-bootstrap-plan SHA
     1184 widgets-bootstrap SHA
     1184 widgets-mint SHA
     1184 widgets-plan SHA
@@ -45,13 +46,15 @@ uses the existing stack lock and saved-plan state serial check.
    the role to install it. This lifecycle cannot be faked in the route PR:
    generation is a later live gateway operation. The state-passphrase register
    group already covers this key. Preserve the pending recovery copy.
-4. widgets-bootstrap mints a one-hour account R2 administration key and a
+4. widgets-bootstrap-plan rehearses the full refreshed plan without apply.
+   Run it before the live go. widgets-bootstrap repeats that plan and applies
+   only after Samuel gives the live go. Both mint a one-hour R2 administration key and a
    separate one-hour S3 object writer for the bootstrap state bucket. Every
    mint and revoke uses the existing attended --job-approval owner. The full
    refreshed bootstrap plan must create ONLY
    cloudflare_r2_bucket.state["gateway-widgets"], with the exact account,
    bucket name, oc location and Standard class. No -target, unrelated change,
-   import, move, update, replacement or delete. It applies that saved plan
+   import, move, update, replacement or delete. The apply mode uses that saved plan
    and requires a refreshed second plan with no resource changes. The existing
    state_stacks entry is retained; bootstrap is NOT added to generic apply.
    PLAN_REFRESH=false in bootstrap's ordinary read-only plan is NOT drift proof.
@@ -78,13 +81,15 @@ uses the existing stack lock and saved-plan state serial check.
 Every token is limited to 194.195.127.214/32; verify gateway IPv4 egress first.
 If the verified egress differs, stop for a reviewed source correction; no
 caller address override. Record made/expires/revoke metadata, never values.
-Bootstrap normally requires four attended approvals (two mints, two revokes),
-then widgets-mint requires four. Each job prints the actual mint process PID;
-use the existing private device-pickup path. The updated Haven transport
-streams ONLY this numeric progress grammar while the job waits, never raw
-SSH/provider diagnostics. Use updated reviewed client source; the old capture
-buffers progress until completion and cannot support this ceremony. Never log
-an approval URL/code. Verified native private delivery is still required.
+Each bootstrap mode requires four attended approvals: two mints and two revokes.
+The credential setup needs four more. Each job prints the actual mint process PID.
+Start an attended mode with the existing job-start form.
+Read its original job ID with job-read while it waits.
+Use the numeric PID with the private device-pickup route.
+The detached job keeps its outcome if the connection closes.
+Do not start a second job to recover the first.
+Keep approval links and codes out of job logs.
+Verified native private delivery remains required.
 
 ### DNS cut
 

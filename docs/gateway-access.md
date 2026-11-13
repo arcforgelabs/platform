@@ -196,8 +196,9 @@ root-owned platform-reviewed-apply for `tofu/prod-forge-openbao`,
 only when it is exactly the Deploy record's creates and updates, with no
 delete, replace, import or move, then checks that a second plan is empty; see
 [bounded reviewed apply](gateway-operator-route.md#bounded-reviewed-apply-1118).
-The separate Arc-only 1184 widgets-state-key|bootstrap|mint|plan|apply SHA
-route runs only platform-gateway-widgets for Gandalf #1164. Bootstrap admits
+The separate Arc-only 1184 widgets-state-key|bootstrap-plan|bootstrap|mint|plan|apply SHA
+route runs only platform-gateway-widgets for Gandalf #1164. The bootstrap-plan
+mode shows its full refreshed plan without apply before the live go. Bootstrap admits
 ONLY the exact gateway-widgets bucket create in the full refreshed plan;
 DNS admits ONLY its fixed CNAME create. It grants no arbitrary stack, target,
 flags, path, counts, shared samuel login, Aegis or Wit operation. State-key
@@ -532,9 +533,12 @@ so they hold the box for a short time. Users, model sign-in and a full set-up
 all write the same OpenClaw config file and restart the Gateway, so two writes
 to one box never run together. Writes to different boxes run at the same time.
 
-Arc and Aegis get a job's output when the job ends, so they see the
-`waiting:` line only then. A job that stops at the limit exits nonzero and
-nothing ran; the operator route still reports any nonzero exit as "reconcile".
+With the plain form, Arc and Aegis get a job's stdout only when the job ends,
+and never its `waiting:` line. With `job-start` (#1170), the job runs on after
+the connection closes and any session reads its full output, lock lines
+included, while it runs ([detached jobs](gateway-operator-route.md#detached-jobs-and-live-output-1170)).
+A job that stops at the limit exits nonzero and nothing ran; the operator
+route still reports any nonzero exit as "reconcile".
 
 `queue-check job` checks newest main and the window when a job is sent, and
 names that commit. The job runs that commit (it is pinned), so it runs the
