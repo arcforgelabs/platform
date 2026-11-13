@@ -29,7 +29,10 @@ terraform {
   backend "s3" {
     bucket = "arcforge-platform-tfstate-customers"
     key    = "terraform.tfstate"
-    region = "auto"
+    # The own state of a box: boxes/box-<box id>/terraform.tfstate, with its
+    # own lock file (main.tf, One state for each box).
+    workspace_key_prefix = "boxes"
+    region               = "auto"
     endpoints = {
       s3 = "https://fdc03af65091401927c0557d895df743.r2.cloudflarestorage.com"
     }

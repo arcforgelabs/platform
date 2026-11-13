@@ -108,6 +108,35 @@ class PlatformCustomerGatewayTests(unittest.TestCase):
         self.assertIn(("customer-c0test", False), rs.locks)
         self.assertIn(("gateway-role", True), rs.locks)
 
+    def test_a_box_with_its_own_state_reads_that_state_and_the_shared_build_token(self):
+        own = {"gateways": {"value": {"b4x9tz": {"account": "c7k2mq", "ssh_ca_key": None}}},
+               "host_secrets": {"value": {"b4x9tz": {"tunnel_token": "tun-own"}}}}
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd[1:])
+            self.assertEqual((cmd[0], kw["cwd"]), (pcg.PLATFORM_TOFU, "/work"))
+            return types.SimpleNamespace(returncode=0, stdout=json.dumps(OUTPUTS if cmd[2] == "tofu/customers" else own).encode())
+
+        with mock.patch.object(pcg.subprocess, "run", side_effect=run):
+            outputs = pcg.customer_outputs("/work", {}, "b4x9tz")
+            self.assertEqual(calls, [["output", "tofu/customers"], ["output", "tofu/customers@box-b4x9tz"]])
+            self.assertEqual(pcg.tunnel_token(outputs, "b4x9tz"), "tun-own")
+            self.assertEqual(outputs["gateways"]["value"]["b4x9tz"]["account"], "c7k2mq")
+            # The build token is only in the shared state.
+            self.assertEqual(pcg.ssh_env(outputs, {})["TUNNEL_SERVICE_TOKEN_ID"], "svc-id-1.access")
+            # A box of the shared state needs one read.
+            del calls[:]
+            self.assertEqual(pcg.tunnel_token(pcg.customer_outputs("/work", {}, "c0test"), "c0test"), "tun-1")
+            self.assertEqual(calls, [["output", "tofu/customers"]])
+
+        def fail_own(cmd, **kw):
+            return types.SimpleNamespace(returncode=0 if cmd[2] == "tofu/customers" else 1, stdout=json.dumps(OUTPUTS).encode())
+
+        with mock.patch.object(pcg.subprocess, "run", side_effect=fail_own):
+            with self.assertRaisesRegex(ValueError, "tofu/customers@box-b4x9tz"):
+                pcg.customer_outputs("/work", {}, "b4x9tz")
+
     def test_customer_passphrase_custody_is_one_fixed_openbao_path_per_client(self):
         with mock.patch.object(pcg, "backup_custody", return_value={"backup_passphrase": "x"}) as custody:
             self.assertEqual(pcg.customer_backup("c0test", True), {"backup_passphrase": "x"})
