@@ -6,6 +6,8 @@ Defaults:{{ platform_cert_operator.account }} env_reset, !requiretty
 {% if platform_cert_operator.account == 'arc-operator' %}
 # Read-only #1020 and #1066 plans; never expose platform-tofu itself to this account.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-plan ^tofu/(console|keycloak|customers|estate) [0-9a-f]{40}$
+# Bounded apply at the Deploy record's exact counts, no delete (#1118); never platform-tofu itself.
+arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-reviewed-apply ^tofu/(prod-forge-openbao|grafana|stripe|console) [0-9a-f]{40} (0|[1-9][0-9]{0,2}) (0|[1-9][0-9]{0,2})$
 # Read-only check run of the test box only (#1066); never apply or another box.
 arc-operator ALL=(root) NOPASSWD: /usr/local/sbin/platform-customer-gateway ^check c0test [0-9a-f]{40}$
 # Fixed retired-Worker delete (#1047); the Deploy record and Samuel's go still apply.

@@ -173,6 +173,12 @@ sandbox, never direct platform-tofu sudo. The Arc-only
 test box; its secret tasks are `no_log`): no apply, `users`, other box or
 `main` alias. They add no apply permission or
 secret grant to Arc or Aegis; see the [bounded plan activation checklist](gateway-operator-route.md#bounded-read-only-console-and-keycloak-plans-1020).
+The separate Arc-only `1118 tofu-apply-<stack> SHA <add> <change>` runs
+root-owned platform-reviewed-apply for `tofu/prod-forge-openbao`,
+`tofu/grafana`, `tofu/stripe` or `tofu/console` only. It applies the saved plan
+only when it is exactly the Deploy record's creates and updates, with no
+delete, replace, import or move, then checks that a second plan is empty; see
+[bounded reviewed apply](gateway-operator-route.md#bounded-reviewed-apply-1118).
 The separate Arc-only `1047 retire-worker-hooks SHA` and
 `1047 retire-worker-connect SHA` run root-owned platform-retire-worker for
 that one retired Worker and its custom domain in `tofu/retire`: three
