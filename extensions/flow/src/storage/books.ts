@@ -439,6 +439,30 @@ export class Books {
     }
   }
 
+  /** Work items by kind and state, and how many changes wait for a decision. */
+  counts(): { byKind: { kind: WorkItemKind; state: string; count: number }[]; openChanges: number } {
+    const byKind = this.db.prepare("SELECT kind, state, count(*) AS count FROM work_items GROUP BY kind, state ORDER BY kind, state").all() as {
+      kind: WorkItemKind; state: string; count: number;
+    }[];
+    const open = (this.db.prepare("SELECT count(*) AS n FROM source_inbox WHERE state='open'").get() as { n: number }).n;
+    return { byKind: byKind.map((r) => ({ ...r })), openChanges: open };
+  }
+
+  /** Newest work items first, optionally of one kind. */
+  listWorkItems(input: { kind?: WorkItemKind; limit?: number } = {}): WorkItem[] {
+    const limit = Math.min(Math.max(input.limit ?? 50, 1), 200);
+    const rows = input.kind
+      ? this.db.prepare("SELECT * FROM work_items WHERE kind=? ORDER BY updated_at DESC, id DESC LIMIT ?").all(input.kind, limit)
+      : this.db.prepare("SELECT * FROM work_items ORDER BY updated_at DESC, id DESC LIMIT ?").all(limit);
+    return (rows as Row[]).map(toItem);
+  }
+
+  /** Open changes, oldest first, each with what the rules say. */
+  openChanges(limit = 50): (Decision & { change: InboxEntry })[] {
+    const rows = this.db.prepare("SELECT sequence FROM source_inbox WHERE state='open' ORDER BY sequence LIMIT ?").all(Math.min(Math.max(limit, 1), 200)) as { sequence: number }[];
+    return rows.map((r) => this.decideChange(r.sequence));
+  }
+
   openInbox(): { sequence: number; provider: string; key: string; workItemId: string }[] {
     return (
       this.db.prepare("SELECT sequence, provider, key, work_item_id FROM source_inbox WHERE state='open' ORDER BY sequence").all() as {

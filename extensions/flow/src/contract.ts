@@ -132,6 +132,12 @@ const InboxEntry = Type.Object({
   item: WorkItem,
   proposed: NewItem,
 });
+const ChangeDecision = Type.Object({
+  verdict: Type.Union([Type.Literal("proceed"), Type.Literal("hold"), Type.Literal("skip"), Type.Literal("no_charge")]),
+  hits: Type.Array(RuleHit, { maxItems: 100 }),
+  flags: Type.Array(RuleHit, { maxItems: 100 }),
+  change: InboxEntry,
+});
 const SettleChange = Type.Object(
   {
     orgId: OrgId,
@@ -256,17 +262,39 @@ export const contract = defineFeatureContract({
       }),
       tool: { name: "flow_decide", label: "Check the rules" },
     },
+    "work.counts": {
+      kind: "query",
+      description: "Count work items by kind and state, and the changes that wait for a decision.",
+      input: Type.Object({ orgId: OrgId }, { additionalProperties: false }),
+      output: Type.Object({
+        byKind: Type.Array(Type.Object({ kind: Kind, state: Type.String(), count: Type.Integer() }), { maxItems: 1000 }),
+        openChanges: Type.Integer(),
+      }),
+      tool: { name: "flow_count_work_items", label: "Count work items" },
+    },
+    "work.list": {
+      kind: "query",
+      description: "List work items, newest first, optionally of one kind.",
+      input: Type.Object(
+        { orgId: OrgId, kind: Type.Optional(Kind), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })) },
+        { additionalProperties: false },
+      ),
+      output: Type.Object({ items: Type.Array(WorkItem, { maxItems: 200 }) }),
+      tool: { name: "flow_list_work_items", label: "List work items" },
+    },
+    changes: {
+      kind: "query",
+      description: "List open changes from the other system, oldest first, each with what the rules say.",
+      input: Type.Object({ orgId: OrgId, limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })) }, { additionalProperties: false }),
+      output: Type.Object({ changes: Type.Array(ChangeDecision, { maxItems: 200 }) }),
+      tool: { name: "flow_list_changes", label: "List changes" },
+    },
     "change.get": {
       kind: "query",
       description:
         "Read one source inbox entry: Flow's record, the change the other system proposes, and what the source_changed rules say (proceed, hold or skip).",
       input: Type.Object({ orgId: OrgId, sequence: Type.Integer({ minimum: 1 }) }, { additionalProperties: false }),
-      output: Type.Object({
-        verdict: Type.Union([Type.Literal("proceed"), Type.Literal("hold"), Type.Literal("skip"), Type.Literal("no_charge")]),
-        hits: Type.Array(RuleHit, { maxItems: 100 }),
-        flags: Type.Array(RuleHit, { maxItems: 100 }),
-        change: InboxEntry,
-      }),
+      output: ChangeDecision,
       tool: { name: "flow_get_change", label: "Read a change" },
     },
     "change.apply": {

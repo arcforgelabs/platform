@@ -3,6 +3,7 @@ import { contract } from "./contract.js";
 import { listView, summarise, todayIn } from "./ledger.js";
 import { checkApply, describeChange, Grants } from "./rules/gate.js";
 import { emptySource, type LedgerSource } from "./source.js";
+import type { WorkItemKind } from "./storage/books.js";
 import { FlowStore } from "./storage/store.js";
 
 type Ctx = { source: string };
@@ -15,14 +16,20 @@ export function handlers(
   now: () => Date = () => new Date(),
   timeZone?: string,
   grants: Grants = new Grants(),
+  /** Tells open screens to refresh after a write. */
+  changed: () => void = () => {},
 ) {
+  const wrote = <T>(value: T) => {
+    changed();
+    return value;
+  };
   const settle = async (input: { orgId?: string; requestId: string; sequence: number }, apply: boolean, context?: Ctx) => {
     const orgId = store.orgFor(input.orgId).orgId;
     const books = await store.books(orgId);
     const decision = await books.decideChange(input.sequence);
     const actor = actorOf(context);
     if (apply) checkApply(decision, actor, () => grants.take(Grants.key(orgId, decision.change)));
-    return books.settleChange({ requestId: input.requestId, actor, sequence: input.sequence, sha256: decision.change.sha256, apply });
+    return wrote(await books.settleChange({ requestId: input.requestId, actor, sequence: input.sequence, sha256: decision.change.sha256, apply }));
   };
   return {
     summary: async () => {
@@ -46,7 +53,7 @@ export function handlers(
     "work.write": async (
       input: { orgId?: string; requestId: string; items: Parameters<Awaited<ReturnType<FlowStore["books"]>>["writeBatch"]>[0]["items"] },
       context?: Ctx,
-    ) => (await store.books(input.orgId)).writeBatch({ requestId: input.requestId, actor: actorOf(context), items: input.items }),
+    ) => wrote(await (await store.books(input.orgId)).writeBatch({ requestId: input.requestId, actor: actorOf(context), items: input.items })),
     "work.get": async ({ orgId, id }: { orgId?: string; id: string }) => {
       const books = await store.books(orgId);
       const [item, history] = await Promise.all([books.getWorkItem(id), books.history(id)]);
@@ -57,15 +64,24 @@ export function handlers(
       input: { orgId?: string; requestId: string; id?: string; revision?: number; rule: unknown },
       context?: Ctx,
     ) =>
-      (await store.books(input.orgId)).saveRule({
-        requestId: input.requestId,
-        actor: actorOf(context),
-        id: input.id,
-        revision: input.revision,
-        rule: input.rule,
-      }),
+      wrote(
+        await (await store.books(input.orgId)).saveRule({
+          requestId: input.requestId,
+          actor: actorOf(context),
+          id: input.id,
+          revision: input.revision,
+          rule: input.rule,
+        }),
+      ),
     "rules.decide": async ({ orgId, id, trigger }: { orgId?: string; id: string; trigger?: "item_ready" | "source_changed" }) =>
       (await store.books(orgId)).decide({ id, trigger: trigger ?? "item_ready" }),
+    "work.counts": async ({ orgId }: { orgId?: string }) => (await store.books(orgId)).counts(),
+    "work.list": async ({ orgId, kind, limit }: { orgId?: string; kind?: WorkItemKind; limit?: number }) => ({
+      items: await (await store.books(orgId)).listWorkItems({ kind, limit }),
+    }),
+    changes: async ({ orgId, limit }: { orgId?: string; limit?: number }) => ({
+      changes: await (await store.books(orgId)).openChanges(limit),
+    }),
     "change.get": async ({ orgId, sequence }: { orgId?: string; sequence: number }) =>
       (await store.books(orgId)).decideChange(sequence),
     "change.apply": (input: { orgId?: string; requestId: string; sequence: number }, context?: Ctx) => settle(input, true, context),
@@ -115,12 +131,12 @@ export default defineFeaturePlugin({
   contract,
   name: "Flow by Arc Forge",
   description: "Accounts and work: Flow's own book of record, kept in sync with Xero, managed by talking to your agent.",
-  setup(api) {
+  setup(api, events) {
     const store = new FlowStore(() => api.runtime.state.resolveStateDir(process.env));
     const grants = new Grants();
     api.registerService?.({ id: "flow-books", start() {}, stop: () => store.close() });
     api.on("before_tool_call", changeGate(store, grants));
-    return handlers(emptySource, store, undefined, undefined, grants);
+    return handlers(emptySource, store, undefined, undefined, grants, () => events.emit("changed", { at: new Date().toISOString() }));
   },
 });
 

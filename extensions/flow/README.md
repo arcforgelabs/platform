@@ -6,8 +6,8 @@ owed, money overdue and invoices by status on a native **Accounts** page and
 side panel, and asks the agent to do the work.
 
 Status: stage 1. Flow keeps its own book of record, has a no-model Xero sync
-script (`automations/xero-sync.js`), fixed money rules and approval gates. The
-new screens come next, so the page still shows zeros.
+script (`automations/xero-sync.js`), fixed money rules, approval gates and
+native screens over the book of record.
 
 ## Storage
 
@@ -53,13 +53,12 @@ Lobster's SDK resume token is plain base64 JSON with the items inside and no sig
 
 | Surface | Name | What it does |
 | --- | --- | --- |
-| Page and sidebar entry | Accounts | Money owed and overdue, and counts for Draft, Awaiting payment, Overdue, Paid and Void |
-| Side panel | Accounts | The same view beside a chat, for phones |
-| Agent tool | `flow_summary` | Reads the same summary as the page |
-| Agent tool | `flow_list_invoices` | Lists invoices in one view, overdue oldest first |
+| Page, sidebar entry and side panel | Accounts | Tabs: **Overview** (needs a person, counts by kind), **Work** (newest items, by kind), **Changes** (Apply or Keep each change from Xero), **Rules** (turn each rule on or off) |
+| Agent tools | `flow_*` | Organisations, work items, source checks and inbox, changes, rules and decisions; see `openclaw.plugin.json` |
 
-Both operations are queries, so they need the `operator.read` scope. People and
-access come from the Gateway sign-in. Flow keeps no user list of its own.
+A person's tap on the page is the approval: the gate asks only agents and
+scripts. Every write sends a `changed` event, so open screens refresh. People
+and access come from the Gateway sign-in; Flow keeps no user list of its own.
 
 ## Build and check
 

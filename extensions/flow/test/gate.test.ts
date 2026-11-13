@@ -97,3 +97,21 @@ describe("the gate", () => {
     books.close();
   });
 });
+
+describe("reads for the screens", () => {
+  it("counts, lists and open changes reflect the book; a settled change leaves the list", () => {
+    const { books, id, sequence } = bookWithChange();
+    books.writeBatch({ requestId: "sync-00000009", actor: "sync", items: [{ kind: "bill", state: "draft", amountCents: 500 }] });
+    expect(books.counts()).toEqual({
+      byKind: [{ kind: "bill", state: "draft", count: 1 }, { kind: "invoice", state: "awaiting", count: 1 }],
+      openChanges: 1,
+    });
+    expect(books.listWorkItems({ kind: "invoice" }).map((i) => i.id)).toEqual([id]);
+    expect(books.listWorkItems().map((i) => i.kind).sort()).toEqual(["bill", "invoice"]);
+    expect(books.openChanges()).toEqual([expect.objectContaining({ verdict: "hold", change: expect.objectContaining({ sequence }) })]);
+    books.settleChange({ requestId: "chg-00000009", actor: "operator", sequence, sha256: sha("v2"), apply: false });
+    expect(books.openChanges()).toEqual([]);
+    expect(books.counts().openChanges).toBe(0);
+    books.close();
+  });
+});

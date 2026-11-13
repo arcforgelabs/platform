@@ -79,7 +79,8 @@ it("the hook asks a person before an agent applies a held change; deny or no hoo
   const { Grants } = (await import(path.join(root, "dist/rules/gate.js"))) as typeof import("../src/rules/gate.js");
   const store = new FlowStore(() => temp.make());
   const grants = new Grants();
-  const h = handlers({ status: async () => ({ connected: false }), invoices: async () => [] }, store, undefined, undefined, grants);
+  let refreshes = 0;
+  const h = handlers({ status: async () => ({ connected: false }), invoices: async () => [] }, store, undefined, undefined, grants, () => refreshes++);
   const gate = changeGate(store, grants);
   await h["organisation.add"]({ label: "Sample Org" });
   const ref = { provider: "xero", key: "inv-9", sha256: sha("v1") };
@@ -102,6 +103,8 @@ it("the hook asks a person before an agent applies a held change; deny or no hoo
   await expect(h["change.apply"](call.params, { source: "tool" })).resolves.toMatchObject({ state: "applied" });
   expect((await h["work.get"]({ id })).item).toMatchObject({ state: "paid", revision: 2 });
   expect(await gate(call)).toBeUndefined(); // settled: nothing left to ask
+  expect(refreshes).toBe(3); // two writes and one applied change; refused calls send nothing
+  expect((await h.changes({})).changes).toEqual([]);
   expect(await gate({ toolName: "flow_rules", params: {} })).toBeUndefined();
   await store.close();
 });

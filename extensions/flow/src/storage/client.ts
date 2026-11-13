@@ -1,6 +1,6 @@
 import { Worker } from "node:worker_threads";
 import type { Decision, Trigger } from "../rules/engine.js";
-import type { BatchInput, BatchReceipt, InboxEntry, SavedRule, SaveRuleInput, SettleInput, SourceRef, SourceState, WorkItem } from "./books.js";
+import type { BatchInput, BatchReceipt, InboxEntry, SavedRule, SaveRuleInput, SettleInput, SourceRef, SourceState, WorkItem, WorkItemKind } from "./books.js";
 import type { BooksOp, FromWorker } from "./protocol.js";
 
 /** An error the books worker reported; `name` keeps the worker's error class name. */
@@ -95,6 +95,15 @@ export class BooksClient {
   }
   settleChange(input: SettleInput) {
     return this.call<InboxEntry>("settleChange", input);
+  }
+  listWorkItems(input: { kind?: WorkItemKind; limit?: number }) {
+    return this.call<WorkItem[]>("listWorkItems", input);
+  }
+  counts() {
+    return this.call<{ byKind: { kind: WorkItemKind; state: string; count: number }[]; openChanges: number }>("counts", {});
+  }
+  openChanges(limit?: number) {
+    return this.call<(Decision & { change: InboxEntry })[]>("openChanges", { limit });
   }
 
   /** Close the database and stop the worker. */
