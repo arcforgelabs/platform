@@ -234,6 +234,54 @@ review or approval: the coordinator still owns those gates and the Deploy record
    gap separately; do not infer it or add a state/write route. No apply follows
    from this approval. Retain the Deploy/issue until verified.
 
+### Detached jobs and live output (#JOBS)
+
+Before this, a request held one SSH connection for the whole job, the client
+dropped the job's stderr (so the lock `waiting:` and `got` lines never
+showed), and Arc saw the output only when the job ended. A dropped connection
+made the outcome UNKNOWN. So one Arc session ran one job at a time.
+
+Three more wire forms on the same certificate route. None adds a sudo rule:
+
+| Wire form | What it does |
+|---|---|
+| `job-start <fixed command>` | Checks the command exactly as the plain form does (same jobs, same SHA rules, same Haven-only routes), then starts it in a new session that does not end with the SSH connection. Answers `{"job": "<id>", "command": ...}` at once. `781 device-pickup` is refused: its private link must never go to a file. |
+| `job-read <id> <offset>` | Answers the job's state (`starting`, `running`, `done` or `lost`), its exit code when done, and up to 64 KiB of new output from `offset`, in whole lines. `next` is the offset for the next read. |
+| `job-list` | The newest 50 jobs of this account: id, command, state, exit code. |
+
+Rules:
+
+- The job's stdout and stderr both go to one file, so a reader sees the lock
+  lines as they happen. The exit codes are the same as the plain form: the
+  first nonzero owner stops the job, and 124 means the owner's outcome is
+  unknown.
+- Each account has its own folder, `/run/platform-operator-jobs/<account>`,
+  made by the role at boot (tmpfs, `0700`, owned by that account). arc-operator
+  cannot read aegis-operator jobs, and the other way. Root can read both.
+- A disconnect no longer makes the outcome UNKNOWN: read the job again by its
+  id. `lost` means the job's process ended without an exit code (for example a
+  reboot); reconcile it, never start it again blindly.
+- The selector removes only finished jobs older than seven days, and refuses a
+  new start when 500 jobs are kept. Running and lost jobs stay.
+- An owner already never prints a secret value (each owner's own rule). The job
+  file holds only what the plain form already sent to Arc over SSH.
+- Many sessions of one machine can start and read jobs at the same time. The
+  code locks still decide which jobs run together (gateway-access.md, Locks and
+  merges). A job id is not an approval: the Deploy record and Samuel's go still
+  come first.
+
+The client library has `start(command, config)`, `read(job, offset, config)`,
+`jobs(config)` and `follow(job, config, on_output)`. `follow` reads every 10
+seconds (a new five-minute certificate each read) and gives each new piece of
+output to the caller, so Arc can post it to the thread or issue as it comes.
+
+Live acceptance, after the role run that installs this: start
+`job-start wazuh-status`, read it to `done`, then start a check job (for
+example `wazuh-manager-check SHA`), close the connection at once, and read the
+job to `done` from a new connection. Check that logind does not kill the
+detached job when the SSH session closes (`KillUserProcesses=no`, the Debian
+default).
+
 ### Final Wazuh status
 
 The separate literal request is `wazuh-status`.

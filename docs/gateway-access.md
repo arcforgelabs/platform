@@ -431,9 +431,12 @@ run; while jobs keep running it can still reach its one-hour limit. A job that
 takes a second lock inside its run (a customer job's own OpenTofu stack) can
 wait for that one too, while it holds its first lock.
 
-Arc and Aegis get a job's output when the job ends, so they see the
-`waiting:` line only then. A job that stops at the limit exits nonzero and
-nothing ran; the operator route still reports any nonzero exit as "reconcile".
+With the plain form, Arc and Aegis get a job's stdout only when the job ends,
+and never its `waiting:` line. With `job-start` (#JOBS), the job runs on after
+the connection closes and any session reads its full output, lock lines
+included, while it runs ([detached jobs](gateway-operator-route.md#detached-jobs-and-live-output-jobs)).
+A job that stops at the limit exits nonzero and nothing ran; the operator
+route still reports any nonzero exit as "reconcile".
 
 `queue-check job` checks newest main and the window when a job is sent. A job
 that then waits in line runs at that checked commit, even if main moves or the

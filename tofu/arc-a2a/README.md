@@ -60,15 +60,32 @@ defaults stay: 30 requests a minute, a 120 s reply wait.
 
 ## Order (Deploy record)
 
-1. Check Haven's OpenClaw version has the A2A channel (read only).
-2. `tofu/bootstrap` apply: makes the bucket `arcforge-platform-tfstate-arc-a2a`.
-3. `platform-tofu new-state-key tofu/arc-a2a`.
-4. Mint the plan and apply tokens (below), with `--ttl 90d` and the gateway's addresses only.
-5. Plan it on the gateway: `sudo -n platform-tofu plan tofu/arc-a2a`.
-6. Apply. Then check from the gateway: `/a2a/v1` without the service token gets the Access refusal, and `/` with the service token still gets the Access login.
-7. Haven's owner sets the keys above and restarts the Gateway.
-8. Samuel adds the Claude-side network secret (below).
-9. A new Claude thread sends one harmless task and one `/status` task. Proof: a reply, and `TASK_STATE_REJECTED` for the slash command. The thread records both on #529.
+Deploy record #531. State on 13 November 2026:
+
+| Step | State |
+|---|---|
+| 1. Check Haven's OpenClaw version has the A2A channel (read only) | Done: 2026.10.9 has it; agent ids `arc`, `roboforge`. |
+| 2. `tofu/bootstrap` apply: bucket `arcforge-platform-tfstate-arc-a2a` | Done. |
+| 3. `platform-tofu new-state-key tofu/arc-a2a` | Done (#534). |
+| 4. Mint the plan and apply tokens (below), `--ttl 90d`, gateway addresses only | Done; they end 2027-01-31. |
+| 5. Plan on the gateway | Done. |
+| 6. Apply, then the Access checks | Done: 4 added; `/a2a/v1` without the token gets 403, `/` still gets the Access login. |
+| 7. The peer token reaches Haven | Done through OpenBao (#592): `secret/arc/a2a`, read by Arc's Agent token. |
+| 8. Samuel adds the Claude-side network secret | Done (#592) for the environment named there. |
+| 9. Haven's owner sets the keys above (`exposeAgents: ["arc"]`, token from `secret/arc/a2a`) and restarts the Gateway | Open. |
+| 10. A new Claude thread sends one harmless task and one `/status` task. Proof: a reply, and `TASK_STATE_REJECTED` for the slash command. The thread records both on #531 | Open. A Claude cloud environment without the network secret gets 403 at `/a2a/v1`; the proof thread must run in the environment that has it. |
+
+## Many threads, many Arc sessions
+
+Each A2A peer and context gets its own Arc session (stock behaviour). So each
+Claude thread that sends a task gets its own Arc session, and these sessions
+work at the same time. For gateway work, a thread sends a task such as "start
+`<fixed command>` for Deploy #N at SHA, post the job id on #N". Arc starts it
+with `job-start` and answers with the job id; any later task (from this
+thread or another) can ask for `job-read <id> <offset>`
+([detached jobs](../../docs/gateway-operator-route.md#detached-jobs-and-live-output-jobs)).
+The door gives no approval: a peer cannot resolve an approval, and the Deploy
+record and Samuel's go still come first.
 
 ## Credentials
 
@@ -80,8 +97,10 @@ Names only. Each file is `root:root 0600` on prod-forge-gateway in
 | `plan/arc-a2a.env` | `CLOUDFLARE_API_TOKEN`: Access Apps and Policies Read, Access Service Tokens Read. `AWS_*`: Item Read on `arcforge-platform-tfstate-arc-a2a` only. |
 | `apply/arc-a2a.env` | `CLOUDFLARE_API_TOKEN`: Access Apps and Policies Write, Access Service Tokens Write. `AWS_*`: Item Write on the state bucket only. |
 
-The peer token and the service token come from the stack's outputs with
-`output -raw` on the gateway. They go to two places only:
+The peer token and the service token come from the stack's outputs. An
+operator cannot read a sensitive output (`platform-tofu tofu` is root only);
+the `platform-openbao arc-keys` job writes them where they go (#592). They go
+to two places only:
 
 - Haven's Gateway environment, as `A2A_CLAUDE_TOKEN`.
 - The Claude cloud environment, as a Network secret for `team.arcforge.au`
