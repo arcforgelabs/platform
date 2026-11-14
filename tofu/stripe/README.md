@@ -65,8 +65,11 @@ after a price or promotion change.
 
 On Arc's route each of these steps is a fixed job
 ([first team server order jobs](../../docs/gateway-operator-route.md#first-team-server-order-jobs-1166)):
-`1166 order-stripe-state-key`, `1166 order-state-buckets`,
-`1166 order-stripe-state-keys`, `1118 tofu-apply-stripe`,
+`1166 order-stripe-state-key`, `1166 order-state-setup` (the state buckets
+and the two R2 state keys with one approval; or `1166 order-state-buckets`,
+then `1166 order-stripe-state-keys`, step by step),
+`1166 order-place-key-stripe-plan` and `1166 order-place-key-stripe-apply`
+(the two restricted keys), `1118 tofu-apply-stripe`,
 `1166 console-stripe-values` and `1118 tofu-apply-console`. The state key's
 ciphertext goes into `secrets/tofu-state/stripe.sops.yaml` in a reviewed pull
 request, and a role run installs it, before the first apply.

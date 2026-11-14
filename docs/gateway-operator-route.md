@@ -216,8 +216,8 @@ needs a terminal or a YubiKey during apply cannot be added.
 Handover #1166 needs gateway steps that the certificate route did not have.
 Each one is a fixed job at a full reviewed main SHA. Haven/Arc only; Aegis
 and ordinary requests are refused. No `main` alias, stack, path, target,
-identity or option is admitted, and the forced command gives every job an
-empty stdin.
+identity or option is admitted. The forced command gives every job an
+empty input, but the key input job.
 
 | Wire | Installed owner | What it does |
 |---|---|---|
@@ -229,7 +229,11 @@ empty stdin.
 | `1166 order-stripe-state-key SHA` | `platform-order-setup stripe-state-key SHA` | Makes the tofu/stripe state passphrase once and prints its SOPS ciphertext for a reviewed pull request (`secrets/tofu-state/stripe.sops.yaml`); a second run prints the same ciphertext |
 | `1166 order-state-buckets SHA` | `platform-order-setup state-buckets SHA` | Makes the `stripe` and `clawrouter-access` state buckets through tofu/bootstrap, and nothing else |
 | `1166 order-stripe-state-keys SHA` | `platform-order-setup stripe-state-keys SHA` | Mints the two R2 state keys of tofu/stripe into `plan/stripe.env` and `apply/stripe.env` |
+| `1166 order-state-setup SHA` | `platform-order-setup state-setup SHA` | The two jobs above in one job, with one device approval for the listed steps |
 | `1166 order-backup-key-<box id> SHA` | `platform-order-setup backup-key <box id> SHA` | Stage 7: mints the backup key of one box into the file the order runner waits for |
+| `1166 order-place-key-<slot>` | `platform-order-setup place-key <slot>` | Key input job: takes one console-made key on the session's input and gives it to the installed `place-key` for the one fixed target of the slot. Refused when the slot holds a key |
+| `1166 order-replace-key-<slot>` | `platform-order-setup replace-key <slot>` | The same, and writes over the key of the slot |
+| `1166 order-remove-key-vultr-owner` | `platform-order-setup remove-key vultr-owner` | Takes the one-time Vultr owner key out of `apply/vultr-identities.env` (tofu/vultr-identities README, step 6) |
 
 These jobs give Arc one more apply stack, three jobs that move a secret
 inside the gateway and three jobs that mint a key with a person's approval.
@@ -261,6 +265,20 @@ the job waits.
   made is cleared by one approved read and never blocks the job. The receipt
   (`made`, `applied`) prints before the revoke, so a stop after the apply
   still shows what was made.
+- `order-state-setup` is `order-state-buckets`, then
+  `order-stripe-state-keys`, with one approval (Samuel chose "Yes, one
+  approval for a list" on 14 November 2026). It uses
+  `mint-token --job-approval batch`: the job gives the whole list first (the
+  1 hour token, its revoke, each missing state key; at most 4 steps), every
+  step is checked and printed before the sign-in, and the parent key is read
+  once. The job prints one `approval process <pid>` line and one
+  `this one approval covers step <n> of <m>: <mint|revoke> <token name>`
+  line for each step; Arc gives those lines to `deliver_approval(...,
+  covers=[...])`, so Samuel's private message lists every step. Each step
+  must be the next listed one, or nothing runs for it. A plan that is
+  refused still ends the token and mints no state key. With this job the
+  order needs 2 approvals (this one and the backup key), not 5. The two
+  single jobs stay for a run that must go step by step.
 - `order-stripe-state-keys` and `order-backup-key-<box id>` never write over
   a file, and mint-token never makes a second token with a name in use, so a
   job that stopped can run again.
@@ -272,9 +290,43 @@ the job waits.
 The lane of each job is in [lanes.toml](../scripts/gateway/lanes.toml).
 Source support is not a live go.
 
-Not on this route: a key that a person makes in a provider console (the four
-Stripe restricted keys, the Vultr owner key, the GitHub App key) still needs
-a placement path. `tofu/customers` shared-state apply is not on this route.
+#### Key input job
+
+A key that a person makes in a provider console cannot come from OpenTofu
+state. Samuel, 14 November 2026, for this order: "you can do it in the jobs
+for this order of root. That's fine with me, so long as the result means that
+we get the team server up running today." The move of these keys to OpenBao
+is separate work, after the order.
+
+| Slot | Target of `place-key` |
+|---|---|
+| `stripe-plan` | `plan/stripe.env` `TF_VAR_stripe_api_key` |
+| `stripe-apply` | `apply/stripe.env` `TF_VAR_stripe_api_key` |
+| `console-checkout` | `apply/console.env` `TF_VAR_stripe_secret_key` |
+| `runner-stripe` | `order-runner/stripe-restricted-key` |
+| `vultr-owner` | `apply/vultr-identities.env` `VULTR_API_KEY` (one-time; removed after `order-vultr-keys`) |
+
+- The caller names a slot only. The file and the env name are fixed in
+  `platform-order-setup`; `place-key` checks the form of the key and writes
+  it (a new file renamed into place, root, 0600).
+- The key is on the input only: never in argv, a log, the job list or the
+  output. The forced command does not read it; the root owner reads at most
+  8192 bytes and gives them to `place-key`. Only `place-key`'s own lines are
+  shown; they name the file and the env name.
+- It is not a detached job: `job-start` refuses it, because a job has no
+  session input. It takes no commit, because it runs the installed
+  `place-key` and reads no source.
+- Arc's client: `place_key(slot, config, read_secret)` in
+  `scripts/gateway/operator-client.py`. `read_secret` is an adapter of the
+  owning turn that gives the key from a private source (for example the
+  clipboard of the browser that showed it), never from chat text or model
+  input. The client checks the form before it sends.
+- An env file must be there first: the state key job makes `plan/stripe.env`
+  and `apply/stripe.env`. The form cannot tell a read key from a write key,
+  so the `tofu/stripe` plan is the proof of `stripe-plan`.
+
+Not on this route: the `tofu/customers` shared-state apply. The GitHub App
+step of #1166 is a permission click in the browser and places no key.
 
 ### Bounded read-only Console and Keycloak plans (#1020)
 

@@ -587,6 +587,123 @@ class MintTokenTest(unittest.TestCase):
         self.assert_no_secret_leak(json.dumps(out))
 
 
+class BatchTest(unittest.TestCase):
+    """One approved master read for a listed batch of mint and revoke steps."""
+    setUp, tearDown = MintTokenTest.setUp, MintTokenTest.tearDown
+    existing, argv_log, assert_no_secret_leak = MintTokenTest.existing, MintTokenTest.argv_log, MintTokenTest.assert_no_secret_leak
+    NOW = datetime(2026, 10, 15, 3, 0, tzinfo=timezone.utc)
+    IP = ["--allow-ip", "194.195.127.214/32"]
+
+    def steps(self):
+        self.temp = os.path.join(self.secrets, "bootstrap.env")
+        self.plan = os.path.join(self.secrets, "plan.env")
+        return [["mint", "platform-temp", "--perm", "Workers R2 Storage Write", "--ttl", "1h", *self.IP, "--env-file", self.temp],
+                ["revoke", "platform-temp", "--only-ip", "194.195.127.214/32"],
+                ["mint", "platform-plan-state", "--perm", "Workers R2 Storage Bucket Item Read", "--bucket", "b", *self.IP,
+                 "--env-file", self.plan, "--fields", "s3"]]
+
+    def run_batch(self, steps, answers, argv=("--job-approval", "batch")):
+        """answers: one callable for each wait; it does the caller's work and gives the caller's line."""
+        reads = []
+
+        class Caller:
+            def __init__(self):
+                self.lines = [json.dumps(steps) + "\n" if not isinstance(steps, str) else steps]
+                self.waits = iter(answers)
+
+            def readline(self):
+                if self.lines:
+                    return self.lines.pop()
+                return next(self.waits)()
+
+        def master(**kwargs):
+            reads.append(kwargs)
+            return MASTER
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with unittest.mock.patch.object(mt, "master_from_openbao", side_effect=master), redirect_stdout(out), \
+                 unittest.mock.patch.object(mt.sys, "stderr", err):
+                mt.main(list(argv), stdin=Caller(), curl=self.curl, now=self.NOW)
+        finally:
+            self.reads, self.out, self.err = reads, out.getvalue(), err.getvalue()
+            self.assert_no_secret_leak(self.out + self.err)
+
+    def posts(self):
+        return self.argv_log().count('"POST"')
+
+    def test_listed_steps_run_in_order_with_one_read_and_wait_for_the_caller(self):
+        seen = []
+
+        def after_mint():
+            # The caller works with the key between the mint and its revoke.
+            seen.append((os.path.exists(self.temp), os.path.exists(self.plan)))
+            self.existing([{"id": "tok-temp", "name": "platform-temp", "condition": {"request_ip": {"in": ["194.195.127.214/32"]}}}])
+            return "next\n"
+
+        def after_revoke():
+            seen.append(read(os.path.join(self.state, "deleted.log")))
+            self.existing([])
+            return "next\n"
+        self.run_batch(self.steps(), [after_mint, after_revoke])
+        self.assertEqual(self.reads, [{"job_approval": True}])  # one read, by the device approval
+        self.assertEqual(seen[0], (True, False))
+        self.assertEqual(seen[1], "tok-temp\n")
+        self.assertTrue(os.path.exists(self.plan))
+        self.assertEqual(self.posts(), 2)
+        # stdout carries only the step lines; the list is shown before the read.
+        self.assertEqual([json.loads(line) for line in self.out.splitlines()],
+                         [{"batch_step": 1, "of": 3, "done": "mint"}, {"batch_step": 2, "of": 3, "done": "revoke"},
+                          {"batch_step": 3, "of": 3, "done": "mint"}])
+        for line in ("batch step 1 of 3: mint platform-temp", "batch step 2 of 3: revoke platform-temp",
+                     "batch step 3 of 3: mint platform-plan-state"):
+            self.assertIn("mint-token: " + line, self.err)
+
+    def test_the_caller_can_stop_and_a_failed_step_stops_the_later_steps(self):
+        for answer in ("", "stop\n", "next", "next \n"):
+            with self.subTest(answer=answer), self.assertRaises(SystemExit):
+                self.setUp()
+                self.run_batch(self.steps(), [lambda: answer])
+            self.assertEqual(self.posts(), 1)
+            self.assertFalse(os.path.exists(os.path.join(self.state, "deleted.log")))
+            self.assertIn("the later steps did not run", self.err)
+        # The revoke finds no token: it stops, and the mint after it never runs.
+        self.setUp()
+        with self.assertRaises(SystemExit):
+            self.run_batch(self.steps(), [lambda: "next\n", lambda: self.fail("no wait after a failed step")])
+        self.assertEqual(self.posts(), 1)
+        self.assertFalse(os.path.exists(self.plan))
+
+    def test_a_bad_list_or_a_bad_step_stops_before_the_read(self):
+        good = self.steps()
+        open(os.path.join(self.secrets, "there.env"), "w").close()
+        bad = ["not json\n", "{}\n", "[]\n", "", json.dumps(good * 3) + "\n", json.dumps([["list"]]) + "\n",
+               json.dumps([["rotate", "--plan", "-"]]) + "\n", json.dumps([["batch"]]) + "\n", json.dumps([good[0], "revoke x"]) + "\n",
+               json.dumps([["mint", 7]]) + "\n", json.dumps([[]]) + "\n", json.dumps([good[0] + ["--dry-run"]]) + "\n",
+               json.dumps([good[0] + ["--preflight"]]) + "\n", json.dumps([good[1] + ["--dry-run"]]) + "\n",
+               json.dumps([good[0], ["mint", "x", "--perm", "p", "--env-file", self.temp]]) + "\n",       # no --allow-ip
+               json.dumps([good[0][:-1] + [os.path.join(self.secrets, "there.env")]]) + "\n",             # never over a file
+               json.dumps([["--master", "stdin", "mint", "x"]]) + "\n"]
+        for line in bad:
+            with self.subTest(line=line[:60]), self.assertRaises(SystemExit):
+                self.run_batch(line, [])
+            self.assertEqual(self.reads, [])
+            self.assertEqual(self.argv_log(), "")
+        self.assertEqual(len(good * 3), mt.BATCH_MAX + 1)
+
+    def test_batch_is_only_for_the_job_approval(self):
+        for argv in (["batch"], ["--master", "stdin", "batch"], ["--master", "stdin", "--job-approval", "batch"]):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit):
+                self.run_batch(self.steps(), [], argv)
+            self.assertEqual(self.reads, [])
+            self.assertEqual(self.argv_log(), "")
+        # A person's sudo always carries these; a root job starts the tool with a fixed environment.
+        for name in ("SUDO_USER", "SUDO_UID"):
+            with self.subTest(name=name), unittest.mock.patch.dict(os.environ, {name: "1000"}), self.assertRaises(SystemExit):
+                self.run_batch(self.steps(), [])
+            self.assertEqual(self.reads, [])
+            self.assertIn("not for a person's sudo", self.err)
+
+
 class OpenBaoClientTest(unittest.TestCase):
     def test_master_comes_from_openbao_by_default(self):
         # Since 3 Nov 2026 the master lives only in OpenBao (Deploy #621).

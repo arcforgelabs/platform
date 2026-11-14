@@ -12,6 +12,7 @@ that the platform stacks need, with plain `curl`.
     sudo mint-token list [--prefix <name prefix>] [--perm <text> ...]
     sudo mint-token rotate --plan <file or -> [--only <stem> ...] [--due-days 30] [--ttl 90d] [--dry-run]
     sudo mint-token --job-approval approval-test [--parent cloudflare|linode]
+    <steps> | sudo mint-token --job-approval batch
 
 The master token comes from OpenBao kv-admin/cloudflare/master (field
 token, platform#221), its only home since 3 Nov 2026. That read
@@ -90,8 +91,19 @@ name need the API, so only the real run checks them.
 --dry-run makes no change: mint resolves the permission groups and prints the
 request body; revoke prints the token ids it would delete. Both still read
 from the API, so they still need the master token.
+
+--job-approval batch is for a root job that needs several mints and revokes
+in one run (platform-order-setup state-setup); it is refused under a person's
+sudo. The job gives the whole list
+as one JSON line on stdin: 1 to 8 argument lists, each a mint or a revoke.
+Every step is checked and printed before the sign-in, so one device approval
+covers a list that cannot change. The parent is read once. After each step
+the tool prints one JSON line on stdout and waits for the line "next" on
+stdin; anything else, or a step that fails, stops the batch with the later
+steps not run.
 """
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -841,6 +853,60 @@ def cmd_list(api: Api, a: argparse.Namespace) -> None:
     print(json.dumps(rows, indent=2))
 
 
+BATCH_MAX = 8  # the most reads staff-approve.sh takes in one sitting (#693)
+
+
+def load_batch(line: str, now: datetime) -> list:
+    """The listed steps of one batch: each a mint or a revoke, each checked
+    here, before the sign-in, so a bad step never uses up an approval."""
+    try:
+        steps = json.loads(line)
+    except ValueError:
+        steps = None
+    if (not isinstance(steps, list) or not 1 <= len(steps) <= BATCH_MAX
+            or not all(isinstance(step, list) and step and step[0] in ("mint", "revoke")
+                       and all(isinstance(word, str) for word in step) for step in steps)):
+        die(f"batch takes one JSON line on stdin: a list of 1 to {BATCH_MAX} mint or revoke argument lists")
+    listed = []
+    for step in steps:
+        a = parser().parse_args(step)
+        if a.dry_run or getattr(a, "preflight", False):
+            die("a batch step is a real mint or revoke: no --dry-run and no --preflight")
+        listed.append((a, check_mint(a, now) if a.cmd == "mint" else None))
+    return listed
+
+
+def cmd_batch(stdin, curl: str, now: datetime) -> None:
+    """One approved master read for a listed batch of mints and revokes.
+
+    The caller (a root job) gives the whole list first. Every step is checked
+    and printed before the sign-in, so the person approves a list that cannot
+    change. The steps then run in the listed order with that one read. After
+    each step this prints one JSON line on stdout and waits for a line "next"
+    on stdin before the next step, so the caller can work between two steps
+    (make a bucket with a key before the key is revoked). Any other line, or
+    the end of stdin, stops the batch: the later steps do not run. A step that
+    fails stops it too. The master is held only in this process and its curl
+    config file on /run, as for rotate, and goes when the process ends."""
+    listed = load_batch(stdin.readline(), now)
+    for number, (a, _) in enumerate(listed, 1):
+        names = a.name if a.cmd == "revoke" else [a.name]
+        print(f"mint-token: batch step {number} of {len(listed)}: {a.cmd} {' '.join(names)}", file=sys.stderr, flush=True)
+    api = Api(master_from_openbao(job_approval=True), curl=curl)
+    try:
+        for number, (a, checked) in enumerate(listed, 1):
+            with contextlib.redirect_stdout(sys.stderr):  # stdout carries only the step lines
+                if a.cmd == "mint":
+                    cmd_mint(api, a, checked)
+                else:
+                    cmd_revoke(api, a)
+            print(json.dumps({"batch_step": number, "of": len(listed), "done": a.cmd}), flush=True)
+            if number < len(listed) and stdin.readline() != "next\n":
+                die(f"the caller stopped the batch after step {number} of {len(listed)}; the later steps did not run")
+    finally:
+        api.close()
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="mint-token", description=__doc__.split("\n\n")[0])
     p.add_argument("--master", choices=["openbao", "stdin"], default="openbao",
@@ -884,6 +950,7 @@ def parser() -> argparse.ArgumentParser:
     rot.add_argument("--dry-run", action="store_true")
     t = sub.add_parser("approval-test", help="with --job-approval: device flow and private pickup only; no parent read")
     t.add_argument("--parent", choices=["cloudflare", "linode"], default="cloudflare")
+    sub.add_parser("batch", help="with --job-approval: one approval for a listed batch of mint and revoke steps (one JSON line on stdin)")
     ls = sub.add_parser("list")
     ls.add_argument("--prefix", default="")
     ls.add_argument("--perm", action="append", default=[],
@@ -904,6 +971,15 @@ def main(argv: list[str], stdin=sys.stdin, curl: str = CURL, now: datetime | Non
         if not a.job_approval:
             die("approval-test needs --job-approval")
         approval_test(MASTER_PATH if a.parent == "cloudflare" else "kv-admin/data/linode/parent")
+        return
+    if a.cmd == "batch":
+        if not a.job_approval:
+            die("batch needs --job-approval")
+        # sudo always sets these for the command a person runs. A root job
+        # starts this tool with its own fixed environment.
+        if os.environ.get("SUDO_USER") or os.environ.get("SUDO_UID"):
+            die("batch is for a root job with a fixed step list, not for a person's sudo")
+        cmd_batch(stdin, curl, now)
         return
     master = (master_from_openbao(job_approval=True) if a.job_approval else master_from_openbao()) \
         if a.master == "openbao" else stdin.readline().strip()

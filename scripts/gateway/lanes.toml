@@ -295,9 +295,25 @@ why = "makes the stripe and clawrouter-access state buckets with an account R2 w
 lane = "one-sitting"
 why = "two R2 state keys for tofu/stripe, each minted with Samuel's device approval"
 
+[job."order-setup.state-setup"]
+lane = "named-go"
+why = "state-buckets and stripe-state-keys in one job with one device approval for the listed steps (the 1 hour token, its revoke, each missing state key); Samuel chose \"Yes, one approval for a list\" on 14 Nov 2026"
+
 [job."order-setup.backup-key"]
 lane = "one-sitting"
 why = "stage 7 backup key of one ordered box, minted with Samuel's device approval; bucket and host address come from the box's own state"
+
+[job."order-setup.place-key"]
+lane = "named-go"
+why = "Arc gives one console-made key of the first team server order on the job's input; root writes it to the one fixed file of its slot. Samuel, 14 Nov 2026: \"you can do it in the jobs for this order of root. That's fine with me, so long as the result means that we get the team server up running today.\""
+
+[job."order-setup.replace-key"]
+lane = "named-go"
+why = "the same job, and it writes over the key of the slot"
+
+[job."order-setup.remove-key"]
+lane = "named-go"
+why = "takes the one-time Vultr owner key out of apply/vultr-identities.env after the two customers keys are placed"
 
 [job."retire-worker.delete"]
 lane = "named-go"

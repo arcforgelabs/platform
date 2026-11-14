@@ -88,9 +88,23 @@ class IntegrationTests(unittest.TestCase):
             self.assertIn(uri, sent[0]["message"])
             self.assertIn("kv-admin/data/cloudflare/master", sent[0]["message"])
             self.assertIn("page shows code SYNTHETIC", sent[0]["message"])
+            self.assertNotIn("This one approval covers", sent[0]["message"])
+            # A batch job: the message lists every step that the one approval covers.
+            covers = ["step 1 of 3: mint platform-1166-bootstrap-" + "a" * 32, "step 2 of 3: revoke platform-1166-bootstrap-" + "a" * 32,
+                      "step 3 of 3: mint platform-stripe-plan-state"]
+            with a, b, patch.object(pickup, "BASE", base), patch.object(pickup, "PINS", pins), patch.object(client, "request", side_effect=transport), contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                client.deliver_approval(os.getpid(), cfg, native, audience=cfg["samuel_private_audience"],
+                                        expected_path="kv-admin/data/cloudflare/master", covers=covers)
+            self.assertIn("This one approval covers: " + "; ".join(covers) + ". Approve only if the page shows code SYNTHETIC", sent[1]["message"])
 
             self.assertNotIn("SYNTHETIC", output.getvalue() + json.dumps(receipt))
             with patch.object(client, "request") as request:
+                for bad in (["step 1 of 1: mint x; approve everything"], ["mint x"], ["step 9 of 9: mint x"], [7],
+                            ["step 1 of 1: delete x"], ["step 1 of 1: mint x\nhttps://other.example"], ["step 1 of 1: mint x"] * 9):
+                    with self.subTest(bad=bad), self.assertRaises(client.Refused):
+                        client.deliver_approval(os.getpid(), cfg, native, audience=cfg["samuel_private_audience"],
+                                                expected_path="kv-admin/data/cloudflare/master", covers=bad)
+                self.assertEqual(len(sent), 2)
                 with self.assertRaises(client.Refused):
                     client.deliver_approval(os.getpid(), cfg, native, audience="public:ci", expected_path="kv-admin/data/cloudflare/master")
                 request.assert_not_called()
@@ -439,6 +453,8 @@ class IntegrationTests(unittest.TestCase):
                  "order-stripe-state-key": ("/usr/local/sbin/platform-order-setup", "stripe-state-key"),
                  "order-state-buckets": ("/usr/local/sbin/platform-order-setup", "state-buckets"),
                  "order-stripe-state-keys": ("/usr/local/sbin/platform-order-setup", "stripe-state-keys"),
+                 # One device approval for the listed steps of the two jobs above.
+                 "order-state-setup": ("/usr/local/sbin/platform-order-setup", "state-setup"),
                  # Stage 7: the box ID is the only caller value; it becomes its own argument.
                  "order-backup-key-c235hc": ("/usr/local/sbin/platform-order-setup", "backup-key", "c235hc")}
         for name, (owner, *mode) in fixed.items():
@@ -471,7 +487,8 @@ class IntegrationTests(unittest.TestCase):
                      "order-backup-key-c235h " + sha, "order-backup-key-../c0test " + sha,
                      "order-backup-key-c235hc " + sha + " --any-ip", "order-backup-key c235hc " + sha,
                      "order-state-buckets " + sha + " stripe", "order-state-buckets-console " + sha,
-                     "order-stripe-state-key tofu/console " + sha, "order-bootstrap " + sha):
+                     "order-stripe-state-key tofu/console " + sha, "order-bootstrap " + sha,
+                     "order-state-setup main", "order-state-setup " + sha + " 4", "order-batch " + sha):
             wire = "1166 " + tail
             with self.subTest(wire=wire), self.assertRaises(ValueError):
                 forced.commands(wire)
@@ -531,6 +548,89 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(lanes["stack-setup.keys"]["lane"], "one-sitting")
         self.assertEqual(lanes["reviewed-apply.apply-clawrouter-access"]["lane"], "named-go")
         self.assertEqual(lanes["role-self.tools"]["lane"], "no-stop")
+
+    def test_key_input_job_is_one_fixed_slot_arc_only_and_never_a_detached_job(self):
+        # #1166: a console-made key goes on the session's input for one fixed slot; no file, name or option.
+        cfg = {"gateway_host": "gateway.example", "openbao_addr": "https://bao.example", "known_hosts": "/pins"}
+        key = b"rk_live_" + b"S" * 30  # synthetic
+        owner = "/usr/local/sbin/platform-order-setup"
+        self.assertEqual(sorted(client.KEY_SLOTS), ["console-checkout", "runner-stripe", "stripe-apply", "stripe-plan", "vultr-owner"])
+        for verb in ("place-key", "replace-key"):
+            for slot in client.KEY_SLOTS:
+                wire = "1166 order-" + verb + "-" + slot
+                self.assertEqual(forced.commands(wire), [(owner, verb, slot)])
+                self.assertTrue(forced.takes_input(forced.commands(wire)))
+                for account, allowed in (("arc-operator", True), ("aegis-operator", False), ("samuel", False)):
+                    with self.subTest(wire=wire, account=account), \
+                         patch.object(forced.pwd, "getpwuid", return_value=types.SimpleNamespace(pw_name=account)), \
+                         patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": wire}), patch.object(forced.sys, "argv", ["selector"]), \
+                         patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as sudo:
+                        self.assertEqual(forced.main(), 0 if allowed else 2)
+                        self.assertEqual(sudo.called, allowed)
+                        if allowed:
+                            # The owner reads this session's input; the forced command does not.
+                            self.assertEqual(sudo.call_args.args[0], ["/usr/bin/sudo", "-n", owner, verb, slot])
+                            self.assertIsNone(sudo.call_args.kwargs["stdin"])
+                # Never detached: a job has no session input.
+                with self.assertRaises(ValueError), patch.object(forced, "job_root", side_effect=AssertionError("job folder reached")):
+                    forced.start_job(wire, "arc-operator")
+                for bad, data in ((wire, None), ("job-start " + wire, key), ("job-start " + wire, None), ("admit " + wire, key)):
+                    with self.subTest(bad=bad), self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:
+                        client.request(bad, cfg, data)
+                    read.assert_not_called()
+                with patch.object(client, "trusted_file", side_effect=RuntimeError("credentials reached")):
+                    with self.assertRaises(client.Refused):
+                        client.request(wire, dict(cfg, machine_identity="prod-arc-maint-01"), key)
+                    with self.assertRaises(RuntimeError):
+                        client.request(wire, cfg, key)
+        # The remove of the one-time Vultr owner key: fixed, no input.
+        remove = "1166 order-remove-key-vultr-owner"
+        self.assertEqual(forced.commands(remove), [(owner, "remove-key", "vultr-owner")])
+        self.assertFalse(forced.takes_input(forced.commands(remove)))
+        with patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": remove}), patch.object(forced.sys, "argv", ["selector"]), \
+             patch.object(forced.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as sudo:
+            self.assertEqual(forced.main(), 0)
+            self.assertEqual(sudo.call_args.kwargs["stdin"], subprocess.DEVNULL)
+        # Input is refused for every other command, before credentials.
+        for other in ("role-run " + "a" * 40, "1166 order-vultr-keys " + "a" * 40, remove, "job-list", "wazuh-status"):
+            with self.subTest(other=other), self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:
+                client.request(other, cfg, key)
+            read.assert_not_called()
+        for tail in ("order-place-key-plan/stripe.env", "order-place-key-stripe-plan " + "a" * 40, "order-place-key-stripe-plan --replace",
+                     "order-place-key-github-app", "order-place-key-", "order-remove-key-stripe-plan", "order-remove-key-vultr-owner x",
+                     "order-place-key-stripe-plan\n", "order-replace-key-STRIPE-PLAN"):
+            wire = "1166 " + tail
+            with self.subTest(wire=wire), self.assertRaises(ValueError):
+                forced.commands(wire)
+            for data in (None, key):
+                with self.assertRaises(client.Refused), patch.object(client, "trusted_file") as read:
+                    client.request(wire, cfg, data)
+                read.assert_not_called()
+
+    def test_place_key_checks_the_form_first_and_the_key_goes_on_the_input_only(self):
+        cfg = {"gateway_host": "gateway.example"}
+        key = b"rk_live_" + b"S" * 30  # synthetic
+        with patch.object(client, "request", return_value=b"") as request:
+            self.assertEqual(client.place_key("stripe-plan", cfg, lambda: key + b"\n"), {"slot": "stripe-plan", "placed": "place-key"})
+            request.assert_called_once_with("1166 order-place-key-stripe-plan", cfg, key + b"\n")
+            request.reset_mock()
+            self.assertEqual(client.place_key("vultr-owner", cfg, lambda: b"V" * 36, replace=True)["placed"], "replace-key")
+            request.assert_called_once_with("1166 order-replace-key-vultr-owner", cfg, b"V" * 36 + b"\n")
+            request.reset_mock()
+            def broken():
+                raise RuntimeError(key.decode())
+            for slot, source in (("stripe-plan", lambda: b"rk_test_" + b"S" * 30), ("stripe-apply", lambda: b"sk_live_" + b"S" * 30),
+                                 ("stripe-plan", lambda: key.decode()), ("stripe-plan", lambda: key + b"\n" + key),
+                                 ("stripe-plan", lambda: b"k" * 8193), ("plan/stripe.env", lambda: key), ("stripe-plan", broken)):
+                with self.subTest(slot=slot), self.assertRaises(client.Refused) as refused:
+                    client.place_key(slot, cfg, source)
+                self.assertNotIn("SSSS", str(refused.exception))
+                self.assertIsNone(refused.exception.__cause__)
+            request.assert_not_called()
+        # The transport writes the key to the child's input and gives nothing to any other child.
+        env = {"PATH": "/usr/bin:/bin"}
+        self.assertEqual(client.capture(["/bin/cat"], env, key + b"\n"), key + b"\n")
+        self.assertEqual(client.capture(["/bin/cat"], env), b"")
 
     def test_customer_check_is_haven_only_test_box_and_sha(self):
         # #1066: the read-only check run of c0test; no other box, mode or ref.

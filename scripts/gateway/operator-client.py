@@ -52,9 +52,21 @@ def trusted_file(path, private=False):
         return stream.read(65537)
 
 
-def capture(argv, env):
-    """Bound captured output, not privileged remote lifetime. No raw diagnostics escape."""
-    with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env) as child:
+def capture(argv, env, data=None):
+    """Bound captured output, not privileged remote lifetime. No raw diagnostics escape.
+
+    data: the one key of the key input job, at most 8192 bytes, written to the
+    child's input and nowhere else. Every other call gives the child no input."""
+    with subprocess.Popen(argv, stdin=subprocess.DEVNULL if data is None else subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env) as child:
+        if data is not None:
+            try:
+                # One pipe buffer holds it, so this never blocks on the child's output.
+                child.stdin.write(data)
+                child.stdin.close()
+            except OSError:
+                child.kill()
+                raise Refused("transport failed; remote outcome unknown, reconcile") from None
         with selectors.DefaultSelector() as selector:
             selector.register(child.stdout, selectors.EVENT_READ, "out")
             selector.register(child.stderr, selectors.EVENT_READ, "err")
@@ -80,8 +92,22 @@ def capture(argv, env):
 JOB_ID = r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}"
 
 
-def request(command, config):
+KEY_SLOTS = {
+    # slot -> the form place-key takes for it on the gateway (scripts/gateway/place-key).
+    "stripe-plan": r"rk_live_[A-Za-z0-9]{20,200}",
+    "stripe-apply": r"rk_live_[A-Za-z0-9]{20,200}",
+    "console-checkout": r"rk_(live|test)_[A-Za-z0-9]{20,200}",
+    "runner-stripe": r"rk_(live|test)_[A-Za-z0-9]{20,200}",
+    "vultr-owner": r"[A-Za-z0-9._-]{8,200}",
+}
+KEYED = r"1166 order-(place-key|replace-key)-(" + "|".join(KEY_SLOTS) + r")"
+
+
+def request(command, config, data=None):
     # Config is an owner-installed, non-secret mapping, NOT chat-supplied overrides.
+    # data: only the key input job of #1166 sends input, and it always does (place_key).
+    if (data is not None) != bool(re.fullmatch(KEYED, command)):
+        raise Refused("only the key input job takes input, and it needs one key")
     # #1170: job-start wraps one fixed command (never the private pickup);
     # job-read and job-list take only a job id and an offset, and run no owner.
     started = re.fullmatch(r"job-start(?:-as [a-z0-9][a-z0-9._-]{0,39})? (\S.*)", command)
@@ -110,7 +136,12 @@ def request(command, config):
     # #1066: the read-only check run of the test box, Haven only.
     check = re.fullmatch(r"1066 customer-check-c0test [0-9a-f]{40}", command_checked)
     # #1166: the fixed jobs of the first team server order, Haven only.
-    order = re.fullmatch(r"1166 (console-(migrate|stripe-values|runner-token)|order-(vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|backup-key-[bc][0-9a-hjkmnp-tv-z]{5})) [0-9a-f]{40}", command_checked)
+    order = re.fullmatch(r"1166 (console-(migrate|stripe-values|runner-token)|order-(vultr-keys|stripe-state-key|state-buckets|stripe-state-keys|state-setup|backup-key-[bc][0-9a-hjkmnp-tv-z]{5})) [0-9a-f]{40}", command_checked)
+    # Console-made keys of the order: one key on the input for one fixed slot; never a detached job.
+    keyed = re.fullmatch(KEYED, command_checked)
+    if keyed and started:
+        raise Refused("the key input job cannot run as a detached job")
+    order = order or keyed or (command_checked == "1166 order-remove-key-vultr-owner")
     status = command_checked in ("wazuh-status", "wazuh-alloy-pause")
     if not reads and not setup and not tools and not widgets and not plan and not lane and not apply and not retire and not check and not order and not job and not team and not status and not (pickup and int(pickup[1]) <= 4194304):
         raise Refused("invalid command")
@@ -156,7 +187,33 @@ def request(command, config):
         ssh = ["/usr/bin/ssh", "-F", "/dev/null", "-p", "2222", "-T", "-i", key]
         for option in ["BatchMode=yes", "IdentitiesOnly=yes", "IdentityAgent=none", "StrictHostKeyChecking=yes", "GlobalKnownHostsFile=/dev/null", "UserKnownHostsFile=" + known, "KnownHostsCommand=none", "ForwardAgent=no", "ClearAllForwardings=yes", "PermitLocalCommand=no", "ControlMaster=no", "ControlPath=none", "ControlPersist=no", "ConnectTimeout=15", "ServerAliveInterval=15", "ServerAliveCountMax=2", "PreferredAuthentications=publickey", "PasswordAuthentication=no", "KbdInteractiveAuthentication=no"]:
             ssh += ["-o", option]
-        return capture(ssh + [account + "@" + host, command], env)
+        argv = ssh + [account + "@" + host, command]
+        return capture(argv, env) if data is None else capture(argv, env, data)
+
+
+def place_key(slot, config, read_secret, *, replace=False):
+    """Place one console-made key of the first team server order (#1166) on the gateway.
+
+    read_secret: an adapter of the owning turn. It returns the key as bytes from a
+    private source (for example the clipboard of the browser that showed it), never
+    from chat text or model input. The key goes to SSH on its input only: it is
+    never returned, logged or in argv. The form is checked here first,
+    and place-key checks it again on the gateway. Returns the slot and the verb only.
+    """
+    if slot not in KEY_SLOTS:
+        raise Refused("unknown key slot")
+    try:
+        data = read_secret()
+    except Exception:
+        raise Refused("the private key source failed; nothing was sent") from None
+    if not isinstance(data, bytes) or len(data) > 8192:
+        raise Refused("the private key source must give one key as bytes")
+    data = data.strip(b"\r\n")
+    if not re.fullmatch(KEY_SLOTS[slot].encode(), data):
+        raise Refused("the private key source did not hold one key of the form of " + slot)
+    verb = "replace-key" if replace else "place-key"
+    request("1166 order-" + verb + "-" + slot, config, data + b"\n")
+    return {"slot": slot, "placed": verb}
 
 
 def start(command, config, caller=None):
@@ -209,12 +266,17 @@ def follow(job, config, on_output, *, offset=0, poll=10, sleep=time.sleep):
         sleep(poll)
 
 
-def deliver_approval(pid, config, send_private, *, audience, expected_path):
+def deliver_approval(pid, config, send_private, *, audience, expected_path, covers=()):
     """Native-tool adapter supplied by owning OpenClaw turn; no CLI/HTTP messaging fallback.
 
     The owner must have verified this exact audience as Samuel's private destination.
     Callback returns an accepted native delivery receipt. No URI/code in return/logs.
+    covers: for a batch job, the "this one approval covers step ..." lines of the job
+    output (step, verb and token name only), so the message lists every step.
     """
+    covers = list(covers)
+    if len(covers) > 8 or not all(isinstance(line, str) and re.fullmatch(r"step [1-8] of [1-8]: (mint|revoke) [a-z0-9][a-z0-9-]{0,99}", line) for line in covers):
+        raise Refused("unverified batch step list")
     if not audience or audience != config.get("samuel_private_audience"):
         raise Refused("unverified private audience")
     if expected_path not in ("kv-admin/data/cloudflare/master", "kv-admin/data/linode/parent"):
@@ -234,7 +296,9 @@ def deliver_approval(pid, config, send_private, *, audience, expected_path):
         raise Refused("pickup does not match expected parent and comparable code")
     try:
         receipt = send_private(audience=audience, message="Gateway job " + str(pid) + " asks to read " + expected_path +
-                               " (for your record; the Keycloak page does not show it). Approve only if the page shows code " +
+                               " (for your record; the Keycloak page does not show it)." +
+                               (" This one approval covers: " + "; ".join(covers) + "." if covers else "") +
+                               " Approve only if the page shows code " +
                                code + ". If a consent screen shows, the client must say vendor-parent approval. " + uri)
     except Exception:
         raise Refused("private delivery failed; outcome unconfirmed, reconcile") from None
