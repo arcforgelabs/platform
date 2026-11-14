@@ -26,7 +26,7 @@ KEEP_SECONDS = 7 * 86400
 MAX_JOBS = 500
 JOB_OUTPUT_LIMIT = 8 * 1048576     # One job's kept output; the rest is drained, not kept.
 ALL_OUTPUT_LIMIT = 64 * 1048576    # All kept jobs of one account; /run also holds the locks.
-HAVEN_ONLY = ("/usr/local/sbin/platform-reviewed-plan", "/usr/local/sbin/platform-reviewed-apply",
+HAVEN_ONLY = ("/usr/local/sbin/platform-stripe-cleanup", "/usr/local/sbin/platform-reviewed-plan", "/usr/local/sbin/platform-reviewed-apply",
               "/usr/local/sbin/platform-retire-worker", "/usr/local/sbin/platform-gateway-widgets",
               "/usr/local/sbin/platform-customer-gateway",
               "/usr/local/sbin/platform-staff-keycloak", "/usr/local/sbin/platform-openbao",
@@ -59,6 +59,9 @@ def commands(original):
     widgets = re.fullmatch(r"1184 widgets-(state-key|bootstrap-plan|bootstrap|mint|setup|plan|apply|reconcile|clear-bootstrap-marker) ([0-9a-f]{40})", original)
     if widgets:
         return [("/usr/local/sbin/platform-gateway-widgets", *widgets.groups())]
+    cleanup = re.fullmatch(r"1266 stripe-cleanup-(check|apply) ([0-9a-f]{40})", original)
+    if cleanup:
+        return [("/usr/local/sbin/platform-stripe-cleanup", *cleanup.groups())]
     retire = re.fullmatch(r"1047 retire-worker-(hooks|connect) ([0-9a-f]{40})", original)
     if retire:
         return [("/usr/local/sbin/platform-retire-worker", retire[1], retire[2])]

@@ -499,6 +499,12 @@ This extends no provider-secret read, public route or private infrastructure gra
 Use the source-owned profile-adoption operation for the captured profile JSON.
 Never copy an apply credential into a plan file.
 
+## Legacy Stripe retirement (#1266)
+
+Haven-only `1266 stripe-cleanup-check|apply SHA` retires only the source-defined
+legacy inventory and protects all eleven #1238 objects. See the
+[scope, custody, admission and no-repeat recovery contract](operations/stripe-cleanup-1266.md).
+
 ## What Samuel does by hand
 
 Samuel's hand steps are the tool gates below. Ask for them all in one
