@@ -459,7 +459,7 @@ class IntegrationTests(unittest.TestCase):
 
     def test_gandalf_widgets_are_fixed_and_arc_only_before_credentials_or_sudo(self):
         sha = "b" * 40
-        for mode in ("state-key", "bootstrap-plan", "bootstrap", "mint", "plan", "apply", "reconcile"):
+        for mode in ("state-key", "bootstrap-plan", "bootstrap", "mint", "plan", "apply", "reconcile", "clear-bootstrap-marker"):
             wire = "1184 widgets-" + mode + " " + sha
             self.assertEqual(forced.commands(wire), [("/usr/local/sbin/platform-gateway-widgets", mode, sha)])
             for account, machine, allowed in (("arc-operator", "prod-arc-haven", True),
@@ -477,7 +477,8 @@ class IntegrationTests(unittest.TestCase):
                     self.assertEqual(forced.main(), 0 if allowed else 2)
                     self.assertEqual(sudo.called, allowed)
         for tail in ("apply main", "apply " + sha + " 1 0", "apply " + sha + " --target=x",
-                     "mint " + sha + " /tmp/key", "wit " + sha, "reconcile main", "reconcile " + sha + " clear", "../apply " + sha, "plan " + sha + "\n"):
+                     "mint " + sha + " /tmp/key", "wit " + sha, "reconcile main", "reconcile " + sha + " clear", "clear-bootstrap-marker main",
+                     "clear-bootstrap-marker " + sha + " --force", "clear-marker " + sha, "clear-apply-marker " + sha, "../apply " + sha, "plan " + sha + "\n"):
             wire = "1184 widgets-" + tail
             with self.subTest(wire=wire), self.assertRaises(ValueError):
                 forced.commands(wire)
