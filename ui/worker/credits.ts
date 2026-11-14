@@ -250,6 +250,31 @@ export async function ensureContract(
 
 // The Owner starts a top-up. The row comes first, so a lost Stripe answer
 // replays the same session (Stripe idempotency key) and never a second one.
+// A paid plan gives its account a Metronome customer and contract at once,
+// not only at the first top-up: the ClawRouter meter names the account by
+// its ingest alias, so a plan-only account needs a customer for its use.
+// Not configured (no Metronome, or a Stripe key of the other mode): nothing.
+// A Metronome failure never fails the plan's webhook; the next paid invoice
+// or the first top-up makes them. Safe to repeat (ensureContract).
+export async function meterAccount(
+  env: CreditsEnv,
+  accountId: string,
+  now = Date.now()
+): Promise<'made' | 'skipped' | 'failed'> {
+  let c: ReturnType<typeof configured>
+  try {
+    c = configured(env)
+  } catch {
+    return 'skipped'
+  }
+  try {
+    await ensureContract(c.db, c.metronome, c.mc, accountId, now)
+    return 'made'
+  } catch {
+    return 'failed'
+  }
+}
+
 export async function createTopUp(
   env: CreditsEnv,
   input: { accountId: string; uid: string; sku: string }

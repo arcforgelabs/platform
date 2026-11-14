@@ -1,5 +1,5 @@
 import Stripe from 'stripe'
-import { creditEvent, type CreditsEnv } from './credits'
+import { creditEvent, meterAccount, type CreditsEnv } from './credits'
 
 // Optional until platform activation; missing bindings always fail closed.
 export interface CheckoutEnv {
@@ -583,6 +583,16 @@ async function webhook(
   if (event.type === 'invoice.paid') await openAccount(db, orderId!, accounts)
   // Failure after commit returns 503: Stripe retry or scheduled replay drains SAME queue.
   await flushCheckoutOutbox(env)
+  // A paid plan's account is metered from now on (credits.ts meterAccount).
+  // It never fails this webhook.
+  if (event.type === 'invoice.paid') {
+    const owner = await db
+      .prepare('SELECT account_id FROM checkout_orders WHERE id = ?')
+      .bind(orderId!)
+      .first<{ account_id: string | null }>()
+    if (owner?.account_id)
+      await meterAccount(env as CreditsEnv, owner.account_id)
+  }
   return json({ received: true })
 }
 export async function handleCheckout(
